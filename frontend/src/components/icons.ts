@@ -1,0 +1,26 @@
+import type { PanelId } from "../stores/panelStore";
+
+/**
+ * 面板图标（类 VSCode Codicons 线描风格 SVG，避免使用 emoji）。
+ * 每个图标为 24x24 viewBox 的描边路径，渲染时用 v-html 注入 <svg class="codicon">。
+ * 颜色继承 currentColor（受父元素文字色控制），尺寸由使用处的 CSS 控制。
+ */
+const ICON_PATHS: Record<PanelId, string> = {
+  // 会话管理：终端窗口
+  sessions: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3"/><path d="M13 15h4"/>',
+  // 文件管理：文件夹
+  "file-tree": '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  // 快速命令：闪电
+  "quick-commands": '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+  // 命令历史：时钟
+  "command-history": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  // 设置：齿轮（类 VSCode/Material 的描边齿轮——带轮齿外圈 + 中心圆孔）
+  settings: '<path d="M19.14 12.94c.04-.62.02-1.25-.06-1.88l2.05-1.58a.5.5 0 0 0 .12-.64l-1.94-3.36a.5.5 0 0 0-.6-.22l-2.42.93a7.4 7.4 0 0 0-1.62-.94l-.37-2.56a.5.5 0 0 0-.49-.42h-3.88a.5.5 0 0 0-.49.42l-.37 2.56a7.4 7.4 0 0 0-1.62.94l-2.42-.93a.5.5 0 0 0-.6.22L2.7 8.84a.5.5 0 0 0 .12.64l2.05 1.58a7.49 7.49 0 0 0 0 1.88l-2.05 1.58a.5.5 0 0 0-.12.64l1.94 3.36a.5.5 0 0 0 .6.22l2.42-.93c.5.38 1.04.7 1.62.94l.37 2.56a.5.5 0 0 0 .49.42h3.88a.5.5 0 0 0 .49-.42l.37-2.56a7.4 7.4 0 0 0 1.62-.94l2.42.93a.5.5 0 0 0 .6-.22l1.94-3.36a.5.5 0 0 0-.12-.64l-2.05-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/>',
+  // SSH 密钥：钥匙
+  "ssh-keys": '<circle cx="8" cy="8" r="4"/><path d="M11 11l8 8M16 16l3-3M14 14l2-2"/>',
+  // 资源监控：活动折线图
+  "resource-monitor": '<path d="M3 12h4l3 8 4-16 3 8h4"/>',
+};
+
+export const getPanelIconSvg = (id: PanelId): string =>
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="codicon" aria-hidden="true">${ICON_PATHS[id]}</svg>`;

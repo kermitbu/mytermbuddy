@@ -1,0 +1,280 @@
+/**
+ * Panel Store —— 管理 7 个 Dock 面板的状态
+ *
+ * - 维护 7 个固定面板（会话/文件/快速命令/历史/设置/密钥/资源监控）
+ * - 每个面板独立维护 dockSide（'left' | 'right'）和 active（是否独占显示）
+ * - 左栏/右栏各最多显示一个面板（VSCode 独占模式）
+ * - 左/右栏宽度可拖拽调整
+ * - 隐藏的面板完全不渲染
+
+ * 数据流向：
+ * - 面板状态 100% 前端管理，不 invoke Rust
+ * - 会话列表/文件树等真实数据由对应 Phase 的 Rust event 推送
+
+ * 性能注意：
+ * - state 里没有大数组，无需 markRaw
+ * - 所有状态变更都是同步 set，不涉及深层 watch
+ */
+import { defineStore } from "pinia";
+import { ref, computed } from "vue";
+
+export type DockSide = "left" | "right";
+
+/** 面板 ID（固定 7 个，不允许动态增减） */
+export type PanelId =
+  | "sessions"
+  | "file-tree"
+  | "quick-commands"
+  | "command-history"
+  | "settings"
+  | "ssh-keys"
+  | "resource-monitor";
+
+/** 单个面板的状态 */
+export interface Panel {
+  /** 唯一标识 */
+  id: PanelId;
+  /** Activity Bar 上显示的 icon（emoji，Phase 1 用 emoji，后续可换 SVG） */
+  icon: string;
+  /** 面板标题 */
+  title: string;
+  /** 默认 dock 边 */
+  defaultSide: DockSide;
+  /** 当前 dock 边（可被拖拽改变） */
+  dockSide: DockSide;
+  /** 是否在该栏独占显示（VSCode 模式：同栏最多一个 active） */
+  active: boolean;
+  /** 展示位置：sidebar=侧栏独占面板；page=主区独立页面（如设置，不可 dock） */
+  openIn: "sidebar" | "page";
+}
+
+/** 7 个面板的初始定义（固定，不允许动态增减）；settings 为主区页面（VSCode 风格），其余为侧栏面板 */
+const INITIAL_PANELS: Panel[] = [
+  { id: "sessions",         icon: "📂", title: "会话管理",   defaultSide: "left",  dockSide: "left",  active: true,  openIn: "sidebar" },
+  { id: "file-tree",        icon: "📁", title: "文件管理",   defaultSide: "left",  dockSide: "left",  active: false, openIn: "sidebar" },
+  { id: "quick-commands",   icon: "⚡", title: "快速命令",   defaultSide: "left",  dockSide: "left",  active: false, openIn: "sidebar" },
+  { id: "command-history", icon: "🐚", title: "命令历史",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
+  { id: "settings",         icon: "⚙️", title: "设置",       defaultSide: "right", dockSide: "right", active: false, openIn: "page" },
+  { id: "ssh-keys",         icon: "🔑", title: "SSH 密钥",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
+  { id: "resource-monitor", icon: "💻", title: "资源监控",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
+];
+
+export const usePanelStore = defineStore("panel", () => {
+  // --- state ---
+
+  /** 7 个固定面板（ref 包裹数组，数组元素的 dockSide/active 会响应式变化） */
+  const panels = ref<Panel[]>(INITIAL_PANELS.map((p) => ({ ...p })));
+
+  /** 左栏宽度（px，可拖拽调整） */
+  const leftWidth = ref<number>(280);
+
+  /** 右栏宽度（px，可拖拽调整） */
+  const rightWidth = ref<number>(320);
+
+  /** 完全隐藏的面板 id 集合（点击 Activity Bar 已选中的 icon 可收起） */
+  const hiddenIds = ref<Set<PanelId>>(new Set());
+
+  /** 各 UI 区域显隐（布局开关 / VSCode 风格，true=显示） */
+  const showActivityBar = ref(true);
+  const showLeftSidebar = ref(true);
+  const showRightSidebar = ref(true);
+
+  /** 当前打开的主区独立页面（如设置页，null=未打开）。Phase 2 会被正式 Tab 系统替代 */
+  const mainPage = ref<PanelId | null>(null);
+
+  /** 打开主区页面前的侧栏显隐快照（页面关闭时恢复，无需响应式） */
+  let sidebarVisibleBeforePage = { left: true, right: true };
+
+  // --- getters ---
+
+  /** 左栏当前独占显示的面板（最多 1 个；主区页面型面板如设置不参与侧栏渲染） */
+  const activeLeftPanel = computed<Panel | null>(() => {
+    return (
+      panels.value.find(
+        (p) =>
+          p.dockSide === "left" &&
+          p.active &&
+          p.openIn !== "page" &&
+          !hiddenIds.value.has(p.id),
+      ) ?? null
+    );
+  });
+
+  /** 右栏当前独占显示的面板（最多 1 个；主区页面型面板如设置不参与侧栏渲染） */
+  const activeRightPanel = computed<Panel | null>(() => {
+    return (
+      panels.value.find(
+        (p) =>
+          p.dockSide === "right" &&
+          p.active &&
+          p.openIn !== "page" &&
+          !hiddenIds.value.has(p.id),
+      ) ?? null
+    );
+  });
+
+  /** 工具函数：按 id 找面板 */
+  const getPanel = (id: PanelId): Panel | undefined =>
+    panels.value.find((p) => p.id === id);
+
+  // --- actions ---
+
+  /**
+   * 点击 Activity Bar icon：切换该面板在其 dockSide 的 active 状态。
+   * VSCode 独占模式：同 dockSide 只能有一个 active。
+   * - 点击未 active 的 → 设为 active，同栏其他面板设为 inactive
+   * - 点击已 active 的 → 隐藏该面板（整栏收起，后续点击重新展开）
+   */
+  /**
+   * 点击 Activity Bar icon：切换该面板在其 dockSide 栏的 active 状态（VSCode 独占模式）。
+   * - 点击未 active 的 → 设为 active，展开该栏，同栏其他面板 inactive
+   * - 点击已 active 且栏可见的 → 收起该栏，并取消该图标的选中（active=false），
+   *   使"栏关闭"与"图标不高亮"视觉一致；再次点击同一图标重新激活并展开
+   */
+  const selectPanel = (id: PanelId) => {
+    const target = getPanel(id);
+    if (!target) return;
+
+    // 主区页面型面板（如设置）：切换 mainPage 开合，同步图标高亮
+    if (target.openIn === "page") {
+      const opening = mainPage.value !== target.id;
+      mainPage.value = opening ? target.id : null;
+      target.active = opening;
+      // 页面打开期间收起两侧栏（资源监控等主机相关页面不与设置页并存），关闭时恢复原状
+      if (opening) {
+        sidebarVisibleBeforePage = {
+          left: showLeftSidebar.value,
+          right: showRightSidebar.value,
+        };
+        showLeftSidebar.value = false;
+        showRightSidebar.value = false;
+      } else {
+        showLeftSidebar.value = sidebarVisibleBeforePage.left;
+        showRightSidebar.value = sidebarVisibleBeforePage.right;
+      }
+      return;
+    }
+
+    const side = target.dockSide;
+    const sideVisible = side === "left" ? showLeftSidebar : showRightSidebar;
+
+    // 已 active 且栏可见 → 收起该栏，并取消选中（避免栏关闭后图标仍高亮）
+    if (target.active && sideVisible.value) {
+      sideVisible.value = false;
+      target.active = false;
+      return;
+    }
+
+    // 否则展开该栏并独占激活该面板（同栏其他 inactive）
+    sideVisible.value = true;
+    if (hiddenIds.value.has(id)) hiddenIds.value.delete(id);
+    for (const p of panels.value) {
+      if (p.dockSide === side) p.active = p.id === id;
+    }
+  };
+
+  /**
+   * 拖拽 dock：修改面板的 dockSide。
+   * 拖拽完成后，如果目标栏当前有 active 面板 → 切到被拖拽面板；
+   * 如果目标栏没有 active 面板 → 被拖拽面板自动成为 active。
+   */
+  const dockPanel = (id: PanelId, newSide: DockSide) => {
+    const target = getPanel(id);
+    // 主区页面型面板（如设置）不可 dock
+    if (!target || target.openIn === "page" || target.dockSide === newSide)
+      return;
+
+    const oldSide = target.dockSide;
+    target.dockSide = newSide;
+    target.active = false;
+
+    // 新栏若已有 active 面板 → 让其他 inactive，被拖拽面板成为新 active（独占）
+    const hasActiveInNewSide = panels.value.some(
+      (p) => p.id !== id && p.dockSide === newSide && p.active,
+    );
+    if (hasActiveInNewSide) {
+      for (const p of panels.value) {
+        if (p.dockSide === newSide && p.id !== id) p.active = false;
+      }
+    }
+    target.active = true;
+
+    // VSCode 风格：拖走后旧栏收起（无内容），新栏展开显示被拖拽面板
+    const oldVisible = oldSide === "left" ? showLeftSidebar : showRightSidebar;
+    const newVisible = newSide === "left" ? showLeftSidebar : showRightSidebar;
+    oldVisible.value = false;
+    newVisible.value = true;
+  };
+
+  /**
+   * 根据鼠标 clientX 判定 dock 到哪一侧，作为拖拽 dock 的唯一坐标判定来源。
+   * 区域划分（Activity Bar 固定 48px 在最左）：
+   * - clientX <= 48 + leftWidth（左栏右边界）→ 'left'
+   * - clientX >= innerWidth - rightWidth（右栏左边界）→ 'right'
+   * - 落在中间主区 → null（拖拽取消，不改变 dockSide）
+   * Activity Bar 与侧边面板标题区共用同一判定，保证行为一致。
+   */
+  const dockSideFromX = (clientX: number): DockSide | null => {
+    const leftBound = 48 + leftWidth.value; // Activity Bar 48px + 左栏宽
+    const rightBound = window.innerWidth - rightWidth.value;
+    if (clientX <= leftBound) return "left";
+    if (clientX >= rightBound) return "right";
+    // 落点在中部主区：按中线二分，拖到屏幕右半即停靠右侧（贴合"拖到右边"直觉，
+    // 避免落在主区时整次拖拽被取消导致面板 dockSide 不变、原栏不隐藏）
+    return clientX < (leftBound + rightBound) / 2 ? "left" : "right";
+  };
+
+  /**
+   * 拖拽 dock 到鼠标位置对应的栏：用 dockSideFromX 判定目标侧，
+   * 落点为主区则视为取消（不改变 dockSide）。判定有效且与当前侧不同才调 dockPanel。
+   */
+  const dockPanelByX = (id: PanelId, clientX: number) => {
+    const target = dockSideFromX(clientX);
+    if (target) dockPanel(id, target);
+  };
+
+  /** 设置左栏宽度（拖拽分割条时调用） */
+  const setLeftWidth = (w: number) => {
+    // 约束范围：180px ~ 480px
+    leftWidth.value = Math.max(180, Math.min(480, w));
+  };
+
+  /** 设置右栏宽度（拖拽分割条时调用） */
+  const setRightWidth = (w: number) => {
+    rightWidth.value = Math.max(200, Math.min(560, w));
+  };
+
+  /** 完全隐藏面板（比 active=false 更强） */
+  const hidePanel = (id: PanelId) => hiddenIds.value.add(id);
+
+  /** 恢复隐藏面板 */
+  const showPanel = (id: PanelId) => {
+    hiddenIds.value.delete(id);
+    selectPanel(id);
+  };
+
+  return {
+    // state
+    panels,
+    leftWidth,
+    rightWidth,
+    hiddenIds,
+    showActivityBar,
+    showLeftSidebar,
+    showRightSidebar,
+    mainPage,
+    // getters
+    activeLeftPanel,
+    activeRightPanel,
+    getPanel,
+    // actions
+    selectPanel,
+    dockPanel,
+    dockPanelByX,
+    dockSideFromX,
+    setLeftWidth,
+    setRightWidth,
+    hidePanel,
+    showPanel,
+  };
+});

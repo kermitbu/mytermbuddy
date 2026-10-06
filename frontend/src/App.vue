@@ -1,0 +1,260 @@
+<script setup lang="ts">
+/**
+ * App.vue —— 全局布局容器
+ *
+ * Phase 1 实现内容（纯前端，零业务后端）：
+ * - Activity Bar（7 个 icon，左侧固定 48px）
+ * - 左栏（独占模式，显示 activeLeftPanel，宽度可拖拽）
+ * - 中间主区（Phase 1 占位，Phase 2 才加 Pane）
+ * - 右栏（独占模式，显示 activeRightPanel，宽度可拖拽）
+ * - 两个 SplitBar（可拖拽调整左/右栏宽度）
+ * - Activity Bar icon 可拖拽 dock 到另一栏（改变 panel.dockSide）
+ * - 侧边面板标题区也可拖拽 dock 到另一栏（Phase 1 修复）
+ * - 拖拽 dock 时目标栏显示蓝色高亮提示（dock-drag-move 事件驱动）
+ * - SplitBar 可拖拽调整左/右栏宽度
+ * - 全部是 Vue DOM，零 Rust invoke
+ *
+ * 性能注意（CODING_STANDARD 9.7/9.8 节）：
+ * - CSS `contain: paint; will-change: contents;` 加在主区 Canvas 元素上（Phase 2）
+ * - 所有响应式状态变更都是同步 set，没有深层 watch
+ * - v-show 而不是 v-if 控制左/右栏显示（避免 DOM 销毁重建开销）
+ */
+import { ref, computed } from "vue";
+import { usePanelStore, type DockSide } from "./stores/panelStore";
+import ActivityBar from "./components/ActivityBar.vue";
+import SidePanel from "./components/SidePanel.vue";
+import SplitBar from "./components/SplitBar.vue";
+import MainArea from "./components/MainArea.vue";
+import TitleBar from "./components/TitleBar.vue";
+import { getPanelIconSvg } from "./components/icons";
+
+const store = usePanelStore();
+
+// ========== 分割条拖拽 ==========
+
+type SplitterSide = "left" | "right";
+
+const activeSplitter = ref<SplitterSide | null>(null);
+let splitterStartX = 0;
+let splitterStartWidth = 0;
+
+/** 分割条 pointerdown —— 开始拖拽 */
+const onSplitterPointerDown = (side: SplitterSide, e: PointerEvent) => {
+  activeSplitter.value = side;
+  splitterStartX = e.clientX;
+  splitterStartWidth =
+    side === "left" ? store.leftWidth : store.rightWidth;
+  (e.target as HTMLElement).setPointerCapture(e.pointerId);
+  document.body.style.cursor = "col-resize";
+  document.body.style.userSelect = "none";
+  e.preventDefault();
+};
+
+/** 全局 pointermove —— 拖拽中更新宽度 */
+const onGlobalPointerMove = (e: PointerEvent) => {
+  if (activeSplitter.value) {
+    const delta = e.clientX - splitterStartX;
+    const newWidth =
+      activeSplitter.value === "left"
+        ? splitterStartWidth + delta
+        : splitterStartWidth - delta;
+    if (activeSplitter.value === "left") {
+      store.setLeftWidth(newWidth);
+    } else {
+      store.setRightWidth(newWidth);
+    }
+  }
+};
+
+/** 全局 pointerup —— 分割条拖拽结束；顺带清 dock 高亮（拖拽 dock 意外结束也清） */
+const onGlobalPointerUp = () => {
+  if (activeSplitter.value) {
+    activeSplitter.value = null;
+    document.body.style.cursor = "";
+    document.body.style.userSelect = "";
+  }
+  dockHint.value = null;
+};
+
+// ========== 拖拽 dock 高亮 + ghost 预览 ==========
+
+/** 拖拽 dock 时目标栏高亮提示（'left' | 'right' | null），由 SidePanel/ActivityBar 广播驱动 */
+const dockHint = ref<DockSide | null>(null);
+
+/**
+ * 拖拽中跟随鼠标的 ghost 预览。dock-drag-start 时记录被拖拽面板与初始指针位置，
+ * dock-drag-move 时更新坐标，dock-drag-end 时清空。模板用它渲染一个 fixed 预览元素。
+ */
+const draggingGhost = ref<{ panelId: string; x: number; y: number } | null>(null);
+const ghostPanel = computed(() =>
+  store.panels.find((p) => p.id === draggingGhost.value?.panelId) ?? null,
+);
+
+/** 拖拽起点：记录被拖拽面板 + 初始指针位置，立即出现 ghost 预览 */
+const onDockDragStart = (e: Event) => {
+  const detail = (e as CustomEvent<{ x: number; y: number; panelId: string }>).detail;
+  draggingGhost.value = { panelId: detail.panelId, x: detail.x, y: detail.y };
+};
+
+/** 拖拽中：根据鼠标 x 判定高亮目标栏，并同步 ghost 位置 */
+const onDockDragMove = (e: Event) => {
+  const detail = (e as CustomEvent<{ x: number; y: number; panelId: string }>).detail;
+  dockHint.value = store.dockSideFromX(detail.x);
+  if (draggingGhost.value) {
+    draggingGhost.value.x = detail.x;
+    draggingGhost.value.y = detail.y;
+  }
+};
+
+/** 拖拽结束：清高亮 + 清 ghost */
+const onDockDragEnd = () => {
+  dockHint.value = null;
+  draggingGhost.value = null;
+};
+
+// 注册全局 pointer 事件（监听整个 body，保证拖拽不丢事件）
+if (typeof window !== "undefined") {
+  window.addEventListener("pointermove", onGlobalPointerMove);
+  window.addEventListener("pointerup", onGlobalPointerUp);
+  window.addEventListener("pointercancel", onGlobalPointerUp);
+  window.addEventListener("dock-drag-move", onDockDragMove as EventListener);
+  window.addEventListener("dock-drag-end", onDockDragEnd as EventListener);
+  window.addEventListener("dock-drag-start", onDockDragStart as EventListener);
+}
+</script>
+
+<template>
+  <div id="root">
+    <div class="app-layout">
+      <!-- 顶部自定义标题栏（VSCode 风格，需 tauri.conf decorations=false） -->
+      <TitleBar />
+
+      <!-- 工作区：活动栏 + 左栏 + 主区 + 右栏 -->
+      <div class="workbench">
+        <ActivityBar v-show="store.showActivityBar" />
+
+        <SidePanel
+          v-show="store.activeLeftPanel && store.showLeftSidebar"
+          dock-side="left"
+          :highlight="dockHint === 'left'"
+          :style="{ width: `${store.leftWidth}px` }"
+        />
+        <div
+          v-if="store.activeLeftPanel && store.showLeftSidebar"
+          class="splitter-zone"
+          @pointerdown="onSplitterPointerDown('left', $event)"
+        >
+          <SplitBar />
+        </div>
+
+        <!-- 中间主区（Phase 1 占位） -->
+        <MainArea />
+
+        <!-- 右分割条 + 右栏 -->
+        <div
+          v-if="store.activeRightPanel && store.showRightSidebar"
+          class="splitter-zone"
+          @pointerdown="onSplitterPointerDown('right', $event)"
+        >
+          <SplitBar />
+        </div>
+        <SidePanel
+          v-show="store.activeRightPanel && store.showRightSidebar"
+          dock-side="right"
+          :highlight="dockHint === 'right'"
+          :style="{ width: `${store.rightWidth}px` }"
+        />
+
+        <!-- 拖拽 dock 时跟随鼠标的预览（pointer-events:none，不拦截指针事件） -->
+        <div
+          v-if="draggingGhost"
+          class="drag-ghost"
+          :style="{ left: draggingGhost?.x + 'px', top: draggingGhost?.y + 'px' }"
+        >
+          <span class="ghost-icon" v-html="ghostPanel ? getPanelIconSvg(ghostPanel.id) : ''" />
+          <span class="ghost-title">{{ ghostPanel?.title }}</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style>
+/* 全局样式 */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body, #app, #root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #11111b;
+  color: #cdd6f4;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+</style>
+
+<style scoped>
+.app-layout {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  /* CODING_STANDARD 9.8: CSS containment — 告诉浏览器整个 app 是独立布局单元 */
+  contain: layout paint style;
+}
+
+.workbench {
+  flex: 1;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.splitter-zone {
+  display: flex;
+  align-items: stretch;
+  cursor: col-resize;
+  flex-shrink: 0;
+}
+
+/* 拖拽 dock 时跟随鼠标的预览卡片 */
+.drag-ghost {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: rgba(49, 50, 68, 0.92);
+  border: 1px solid #89b4fa;
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  font-size: 12px;
+  color: #cdd6f4;
+  transform: translate(14px, 14px);
+  will-change: left, top;
+}
+
+.ghost-icon {
+  display: flex;
+  align-items: center;
+}
+.ghost-icon :deep(.codicon) {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.ghost-title {
+  font-weight: 600;
+}
+</style>

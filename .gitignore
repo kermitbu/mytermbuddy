@@ -1,0 +1,24 @@
+# ===== Rust / Cargo =====
+/target
+
+# ===== Tauri 自动生成（由 tauri-build 重建，无需纳入版本控制）=====
+/gen/schemas
+
+# ===== 前端依赖与构建产物 =====
+node_modules
+/frontend/dist
+
+# ===== 日志 =====
+*.log
+
+# ===== 环境变量 =====
+.env
+.env.*
+
+# ===== 系统 / IDE =====
+.DS_Store
+Thumbs.db
+.vscode/
+
+# ===== 临时文件 =====
+*.tmp

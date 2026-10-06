@@ -1,0 +1,29 @@
+[package]
+name = "myterm"
+version = "0.1.0"
+edition = "2021"
+description = "MyTerm —— VSCode 级终端 IDE (Phase 1)"
+authors = ["MyTerm Team"]
+
+[dependencies]
+tauri = { version = "=2.12.1", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+env_logger = "0.11"
+
+[build-dependencies]
+tauri-build = { version = "=2.7.1", features = [] }
+
+# CODING_STANDARD 9.9 节构建硬约束
+[profile.release]
+opt-level = 3           # 最高优化等级
+lto = true              # 链接时优化，减小体积 + 优化更充分
+codegen-units = 1       # 单编译单元，优化更充分（编译慢但性能好）
+strip = true             # 符号剥离，减小体积 + 加载快
+panic = "abort"          # 崩溃直接 abort，不展开 unwinding（减小体积）
+
+# Windows MSVC release 也 strip
+[profile.release.package."*"]
+opt-level = "z"
+strip = "symbols"

@@ -38,7 +38,7 @@
 ║    ║  ⚙ 📋 prod-01    (未连)   ║  │ │  hello                          │ │  ║  Activity Bar 点哪个icon      ║
 ║ 🔑 ║  ───────────────────────  ║  │ │  $ tail -f access.log            │ │  ║  右栏就显示那个面板            ║
 ║    ║  ── server-01 会话 ──── │  │ │  ...                            │ │  ║  当前选中：💻 资源监控          ║
-║ 🔌 ║  ▼ 选中主机，切换下方面板│  │ │                                 │ │  ║                              ║
+║    ║  ▼ 选中主机，切换下方面板│  │ │                                 │ │  ║                              ║
 ║    ║    ├─ bash ✓  [活动 pane1] │  │ │  Rust Term grid → Canvas 绘制   │ │  ║                              ║
 ║ ⚙️ ║    ├─ tail -f access.log ✓ │  │ │  批量攒包 16ms / ≥ 4KB          │ │  ║                              ║
 ║    ║    ├─ kubectl logs ⏳     ║  │ └───────────────────────────────────┘ │  ║                              ║
@@ -48,7 +48,7 @@
  ▲              ▲                               ▲                                     ▲
  │              │                               │                                     │
  └ Activity Bar └ 左栏（独占一个面板）           └ 主区（每个 Pane 结构如下）            └ 右栏（独占一个面板）
-   (8 个 icon)    当前选中 dockSide='left' 的                                          当前选中 dockSide='right' 的
+   (7 个 icon)    当前选中 dockSide='left' 的                                          当前选中 dockSide='right' 的
                   那个 icon 对应的面板                                                  那个 icon 对应的面板
                   宽度可拖拽调                                                          宽度可拖拽调
 
@@ -143,10 +143,10 @@
 
 Panel store 是**纯前端**，零 Rust 依赖。核心字段：
 
-- **Panel 接口**：8 个面板，每个包含 id（固定标识）、icon、title、dockSide（'left' 或 'right'，独立决定 dock 哪边）、active（该 icon 当前是否被点击选中，选中后该栏独占显示此面板）
-- **全局状态**：panels 列表（固定 8 个）、leftWidth（左栏宽度可拖拽调整，默认 280px）、rightWidth（右栏宽度默认 320px）、hidden（Set，完全隐藏的面板 id，Activity Bar icon 不显示）
-- **当前显示逻辑**：左栏显示 panels 中 dockSide='left' 且 active=true 的那一个；右栏显示 panels 中 dockSide='right' 且 active=true 的那一个；**左栏和右栏各自最多显示 1 个面板**（独占）
-- **动作**：selectPanel（点击 Activity Bar icon 时，把同 dockSide 的其他面板设为 inactive，目标面板设为 active；如果目标已经 active 则收起对应栏）、toggleDock（从左切到右或反过来，只改 dockSide，不改 active）、hide/show（隐藏/显示面板，Activity Bar icon 消失/出现）、setWidth（拖拽分割条时实时更新）
+- **Panel 接口**：7 个面板，每个包含 id（固定标识）、icon、title、dockSide（'left' 或 'right'，独立决定 dock 哪边）、active（该 icon 当前是否被点击选中）、openIn（'sidebar'=侧栏独占面板；'page'=主区独立页面，点击后主区整页打开并收起两侧栏、不可 dock；设置面板为 page 型）
+- **全局状态**：panels 列表（固定 7 个）、leftWidth（左栏宽度可拖拽调整，默认 280px）、rightWidth（右栏宽度默认 320px）、hidden（Set，完全隐藏的面板 id，Activity Bar icon 不显示）、mainPage（当前打开的主区 page 型面板 id，null=未打开）
+- **当前显示逻辑**：左栏显示 panels 中 dockSide='left' 且 active=true 且 openIn='sidebar' 的那一个；右栏显示 panels 中 dockSide='right' 且 active=true 且 openIn='sidebar' 的那一个；**左栏和右栏各自最多显示 1 个面板**（独占）；openIn='page' 的面板整页替换主区内容
+- **动作**：selectPanel（点击 Activity Bar icon：page 型面板切换 mainPage 开合并同步图标高亮；sidebar 型面板把同 dockSide 的其他面板设为 inactive，目标面板设为 active，如果目标已经 active 则收起对应栏）、dockPanel（拖拽 icon 到另一栏，只改 dockSide，不改 active；page 型不可 dock）、hide/show（隐藏/显示面板，Activity Bar icon 消失/出现）、setWidth（拖拽分割条时实时更新）
 
 面板内容需要 invoke Rust（比如文件树 ls、SSH 密钥列表、资源监控数据），但面板的 dock 位置、显示隐藏、当前选中、栏宽度全部纯前端管理。
 
@@ -437,7 +437,7 @@ SessionInfo（会话条目 — 下层会话详情的每一行）
 | **3** | Rust 后端本地 PTY + alacritty_terminal::Term + Canvas 2D 真实字符绘制 + key_event_to_bytes 纯函数 + 16ms / ≥4KB 批量攒包推送 + Term grid → Canvas 遍历绘制 | alacritty_terminal, portable-pty | 单 pane 跑 bash，敲命令出输出，≥ 50fps，Ctrl+C / Ctrl+D 生效 |
 | **4** | SessionManager（Rust 后端）+ 多会话管理（多 PTY 实例）+ 会话管理面板接真实数据（HostEntry + SessionInfo event 推送）+ 会话面板双层渲染（上主机列表 + 下会话详情） | **无**（Phase 3 已齐全） | 会话管理面板显示真实主机列表（✓●✕⚙ 状态）+ 点击会话激活对应 Pane tab |
 | **5** | SSH 会话（russh）+ 密码登录 + 主机列表 ●/✕ 状态联动 + SSH 会话显示在会话面板 | russh                                       | 新增 SSH tab，密码登录远程服务器，会话面板显示 SSH 主机 |
-| **6** | SFTP 远程文件树（文件管理面板接真实数据）+ SSH 密钥管理面板 + 连接状态面板 + 资源监控面板（通过 SSH remote 执行 top/vmstat） | **无**（russh 已在 Phase 5） | 文件树浏览远程目录 + 密钥列表 + SSH 延迟/带宽 + CPU/MEM/DISK/NET 曲线 |
+| **6** | SFTP 远程文件树（文件管理面板接真实数据）+ SSH 密钥管理面板 + 资源监控面板（通过 SSH remote 执行 top/vmstat） | **无**（russh 已在 Phase 5） | 文件树浏览远程目录 + 密钥列表 + CPU/MEM/DISK/NET 曲线 |
 | **7** | Config 文件（serde 反序列化）+ 主题 + 字体大小 + shell 配置 + 快捷键配置 | serde, serde_json, thiserror                | 启动加载 config.json，主题生效                  |
 | **8** | 终端滚动（alacritty_terminal scrollback）+ 文本选择（鼠标拖选 + Canvas 2D 绘制高亮）+ 复制粘贴（剪贴板 + 右键菜单） | 无                                          | 鼠标选中文本，Ctrl+C 复制                       |
 | **9** | 快捷键绑定（全局 + 终端内）+ 命令面板（Ctrl+Shift+P）+ 会话历史（跨 pane 搜索 + 一键重执行） | 无                                          | Ctrl+Shift+P 打开命令面板                       |
