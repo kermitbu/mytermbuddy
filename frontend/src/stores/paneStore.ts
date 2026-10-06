@@ -1,0 +1,363 @@
+/**
+ * Pane Store —— 主区 pane 树 + 终端 tab 管理（Phase 2 纯前端占位，Phase 3 接真实终端）
+ *
+ * 核心模型：二叉树分屏（类 VSCode 编辑器布局）
+ * - 叶子（PaneLeaf）= 一个 Pane 容器，内含若干 tab（终端会话标签）
+ * - 分裂（PaneSplit）= 两个子节点按方向（horizontal 左右 / vertical 上下）排列，ratio 控制占比
+ * - 拆分即「把某 tab 所在 leaf 的位置替换为一个 split」，关闭收空 leaf 时树自动收缩
+ *
+ * 联动关系：
+ * - 左栏会话面板选中会话 → MainArea watch → openSessionTab（已有则激活，没有则开新 tab）
+ * - tab 拖拽分屏用 HTML5 drag/drop：dragover 在 pane 边缘 25% 区域显示放置指示，drop 执行移动/分屏
+ *
+ * 性能注意（CODING_STANDARD 第 9 节）：
+ * - 树形操作（拆分/收缩）用不可变重建（节点数 < 10，成本可忽略）；单 leaf 内的 tab 增删用就地 mutate
+ * - dropHint 是跨 pane 实例的单一放置指示状态（同 sessionStore.dragOverGroupId 的设计动机）
+ */
+import { defineStore } from "pinia";
+import { ref } from "vue";
+
+/** 终端 tab（Phase 2 占位：仅标题 + 可选的会话关联；Phase 3 增加 pane 字节流通道关联） */
+export interface TermTab {
+  id: string;
+  title: string;
+  /** 关联的会话 id（用于会话面板选中时定位/复用已开 tab） */
+  sessionId?: string;
+}
+
+/** 叶子节点：一个 Pane 容器（TabBar + Canvas 显示区） */
+export interface PaneLeaf {
+  kind: "leaf";
+  id: string;
+  tabs: TermTab[];
+  activeTabId: string | null;
+}
+
+/** 分裂节点：两个子节点按方向排列 */
+export interface PaneSplit {
+  kind: "split";
+  id: string;
+  /** horizontal = 左右分屏；vertical = 上下分屏 */
+  direction: "horizontal" | "vertical";
+  /** 第一个子节点占比（0~1，分割条可拖拽调整） */
+  ratio: number;
+  children: [PaneNode, PaneNode];
+}
+
+export type PaneNode = PaneLeaf | PaneSplit;
+
+/** tab 拖到 pane 内的落点区域：中心=移动到该 pane，四边=在该边缘分屏 */
+export type DropEdge = "center" | "top" | "bottom" | "left" | "right";
+
+/** tab 拖拽数据类型标记（dataTransfer 自定义 type，dragover 阶段通过 types 识别来源） */
+const TAB_MIME = "application/x-myterm-tab";
+
+/** 放置指示最小占比阈值：边缘 25% 区域触发分屏 */
+const EDGE_ZONE = 0.25;
+
+/** 分割条可拖到的占比上下限（保证每个 pane 有最小可用面积） */
+const RATIO_MIN = 0.15;
+const RATIO_MAX = 0.85;
+
+// --- 纯函数树操作（不可变重建 split 分支，leaf 对象原样复用以便后续 mutate） ---
+
+/** 生成自增 id（pane/tab 共用计数器，避免 Date.now() 同毫秒碰撞） */
+let seq = 0;
+const nextId = (prefix: string) => `${prefix}_${seq++}`;
+
+/** 构造一个只含指定 tabs 的叶子 */
+const makeLeaf = (tabs: TermTab[]): PaneLeaf => ({
+  kind: "leaf",
+  id: nextId("pane"),
+  tabs,
+  activeTabId: tabs.length ? tabs[tabs.length - 1].id : null,
+});
+
+/** 在目标 leaf 的位置插入一个 split（side 决定新 leaf 放在原 leaf 的前/后）；找不到目标则原样返回（调用方保证树非空） */
+const insertSplit = (
+  node: PaneNode,
+  paneId: string,
+  direction: PaneSplit["direction"],
+  side: "before" | "after",
+  newLeaf: PaneLeaf,
+): PaneNode => {
+  if (node.kind === "leaf") {
+    if (node.id !== paneId) return node;
+    const children: [PaneNode, PaneNode] =
+      side === "before" ? [newLeaf, node] : [node, newLeaf];
+    return { kind: "split", id: nextId("split"), direction, ratio: 0.5, children };
+  }
+  // split：递归重建，任一侧命中即替换该侧（children 元素恒非空，递归结果也恒非空）
+  const [a, b] = node.children;
+  const na = insertSplit(a, paneId, direction, side, newLeaf);
+  if (na !== a) return { ...node, children: [na, b] };
+  const nb = insertSplit(b, paneId, direction, side, newLeaf);
+  if (nb !== b) return { ...node, children: [a, nb] };
+  return node;
+};
+
+/** 从树中移除指定 leaf 并收缩空 split（只剩一个 child 的 split 用 child 顶替）；树空返回 null */
+const removeLeaf = (node: PaneNode | null, paneId: string): PaneNode | null => {
+  if (!node) return null;
+  if (node.kind === "leaf") return node.id === paneId ? null : node;
+  const [a, b] = node.children;
+  const na = removeLeaf(a, paneId);
+  const nb = removeLeaf(b, paneId);
+  if (na && nb) return { ...node, children: [na, nb] };
+  return na ?? nb; // 一侧被移除 → 用另一侧顶替本 split
+};
+
+/** 深度优先查找 leaf */
+const findLeaf = (node: PaneNode | null, paneId: string): PaneLeaf | null => {
+  if (!node) return null;
+  if (node.kind === "leaf") return node.id === paneId ? node : null;
+  return findLeaf(node.children[0], paneId) ?? findLeaf(node.children[1], paneId);
+};
+
+/** 查找第一个 leaf（树收缩/新 tab 落位兜底用） */
+const firstLeaf = (node: PaneNode | null): PaneLeaf | null => {
+  if (!node) return null;
+  if (node.kind === "leaf") return node;
+  return firstLeaf(node.children[0]) ?? firstLeaf(node.children[1]);
+};
+
+/** 按会话 id 查找已开的 tab（返回 tab 所在 leaf id，用于激活定位） */
+const findTabBySession = (
+  node: PaneNode | null,
+  sessionId: string,
+): { paneId: string; tab: TermTab } | null => {
+  if (!node) return null;
+  if (node.kind === "leaf") {
+    const tab = node.tabs.find((t) => t.sessionId === sessionId);
+    return tab ? { paneId: node.id, tab } : null;
+  }
+  return findTabBySession(node.children[0], sessionId) ?? findTabBySession(node.children[1], sessionId);
+};
+
+export const usePaneStore = defineStore("pane", () => {
+  // --- state ---
+
+  /** pane 树根（null = 主区无任何 pane，显示空态占位） */
+  const root = ref<PaneNode | null>(null);
+
+  /** 活动 pane（新 tab 的落位目标；点击 pane / 激活 tab 时更新） */
+  const activePaneId = ref<string | null>(null);
+
+  /** tab 拖拽时的放置指示（单一数据源：{paneId, edge}，供目标 pane 渲染高亮遮罩） */
+  const dropHint = ref<{ paneId: string; edge: DropEdge } | null>(null);
+
+  /**
+   * 当前被拖拽的 tab（模块级普通变量，非响应式：拖拽源信息只需在 drop 时消费一次，
+   * 无需驱动视图；dataTransfer 仅作跨组件兜底标识）
+   */
+  let dragPayload: { paneId: string; tabId: string } | null = null;
+
+  // --- 内部工具 ---
+
+  /** 修正某 leaf 的 activeTabId（目标被移除时回退到最后一个 tab） */
+  const fixActiveTab = (leaf: PaneLeaf, removedTabId: string) => {
+    if (leaf.activeTabId !== removedTabId) return;
+    leaf.activeTabId = leaf.tabs.length ? leaf.tabs[leaf.tabs.length - 1].id : null;
+  };
+
+  /** 从 leaf 移除 tab；leaf 变空则收缩树；返回该 tab（供移动/拆分复用），找不到返回 null */
+  const takeTab = (paneId: string, tabId: string): TermTab | null => {
+    const leaf = findLeaf(root.value, paneId);
+    if (!leaf) return null;
+    const idx = leaf.tabs.findIndex((t) => t.id === tabId);
+    if (idx === -1) return null;
+    const [tab] = leaf.tabs.splice(idx, 1);
+    fixActiveTab(leaf, tabId);
+    if (!leaf.tabs.length) {
+      root.value = removeLeaf(root.value, paneId);
+      if (activePaneId.value === paneId) activePaneId.value = firstLeaf(root.value)?.id ?? null;
+    }
+    return tab;
+  };
+
+  /** 把 tab 放入 leaf 并激活该 pane（放哪不管树形，只动 leaf 内部） */
+  const putTab = (paneId: string, tab: TermTab) => {
+    const leaf = findLeaf(root.value, paneId);
+    if (!leaf) return;
+    leaf.tabs.push(tab);
+    leaf.activeTabId = tab.id;
+    activePaneId.value = paneId;
+  };
+
+  // --- actions ---
+
+  /** 点击 pane 任意区域 → 设为活动 pane（新 tab 落位目标） */
+  const activatePane = (paneId: string) => {
+    activePaneId.value = paneId;
+  };
+
+  /** 点击 tab → 激活该 tab 并把所在 pane 设为活动 pane */
+  const activateTab = (paneId: string, tabId: string) => {
+    const leaf = findLeaf(root.value, paneId);
+    if (!leaf) return;
+    leaf.activeTabId = tabId;
+    activePaneId.value = paneId;
+  };
+
+  /**
+   * 会话面板选中会话 → 打开/激活对应 tab：
+   * - 已有该会话的 tab → 激活其 pane + tab（不重复开）
+   * - 没有 → 在活动 pane 开新 tab；无活动 pane 时落到第一个 leaf；树为空则建根 leaf
+   */
+  const openSessionTab = (session: { id: string; name: string } | null) => {
+    if (!session) return;
+    const existing = findTabBySession(root.value, session.id);
+    if (existing) {
+      activateTab(existing.paneId, existing.tab.id);
+      return;
+    }
+    const target =
+      (activePaneId.value ? findLeaf(root.value, activePaneId.value) : null) ??
+      firstLeaf(root.value);
+    const tab: TermTab = { id: nextId("tab"), title: session.name, sessionId: session.id };
+    if (target) {
+      putTab(target.id, tab);
+    } else {
+      const leaf = makeLeaf([tab]);
+      root.value = leaf;
+      activePaneId.value = leaf.id;
+    }
+  };
+
+  /** 关闭 tab：从 leaf 移除；空 leaf 收缩树；活动 pane 失效时回退到第一个 leaf */
+  const closeTab = (paneId: string, tabId: string) => {
+    const leaf = findLeaf(root.value, paneId);
+    if (!leaf) return;
+    const idx = leaf.tabs.findIndex((t) => t.id === tabId);
+    if (idx === -1) return;
+    leaf.tabs.splice(idx, 1);
+    fixActiveTab(leaf, tabId);
+    if (!leaf.tabs.length) {
+      root.value = removeLeaf(root.value, paneId);
+      if (activePaneId.value === paneId) activePaneId.value = firstLeaf(root.value)?.id ?? null;
+    }
+  };
+
+  /**
+   * 右键 tab 拆分（分屏入口一）：把该 tab 移到原 pane 右侧（horizontal）或下侧（vertical）的新 pane。
+   * 流程：先按目标 leaf 位置插入 split（新 leaf 持有该 tab），再从原 leaf 摘走 tab（空则收缩）。
+   */
+  const splitTab = (paneId: string, tabId: string, direction: PaneSplit["direction"]) => {
+    const tree = root.value;
+    const leaf = findLeaf(tree, paneId);
+    const tab = leaf?.tabs.find((t) => t.id === tabId);
+    if (!tree || !leaf || !tab) return;
+    const newLeaf = makeLeaf([tab]);
+    root.value = insertSplit(tree, paneId, direction, "after", newLeaf);
+    takeTab(paneId, tabId);
+    activePaneId.value = newLeaf.id;
+  };
+
+  /** 分割条拖拽 → 更新 split 占比（按 id 深度查找后就地 mutate，仅改一个数字） */
+  const setSplitRatio = (splitId: string, ratio: number) => {
+    const walk = (node: PaneNode | null): PaneSplit | null => {
+      if (!node) return null;
+      if (node.kind === "split") {
+        if (node.id === splitId) return node;
+        return walk(node.children[0]) ?? walk(node.children[1]);
+      }
+      return null;
+    };
+    const target = walk(root.value);
+    if (target) {
+      target.ratio = Math.max(RATIO_MIN, Math.min(RATIO_MAX, ratio));
+    }
+  };
+
+  // --- tab 拖拽分屏（分屏入口二） ---
+
+  /** tab dragstart：记录拖拽源（模块变量）+ 写入 dataTransfer（跨组件识别） */
+  const beginTabDrag = (paneId: string, tabId: string, e: DragEvent) => {
+    dragPayload = { paneId, tabId };
+    e.dataTransfer?.setData(TAB_MIME, tabId);
+    if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+  };
+
+  /** tab dragend（drop 之外松手/取消）：清空拖拽源与放置指示 */
+  const endTabDrag = () => {
+    dragPayload = null;
+    dropHint.value = null;
+  };
+
+  /**
+   * pane dragover：计算落点区域并刷新放置指示。
+   * 落点判定（相对 pane 显示区）：四边 25% 内为边缘分屏区，其余为中心移动区。
+   */
+  const dragOverPane = (paneId: string, e: DragEvent) => {
+    if (!dragPayload || !e.dataTransfer?.types.includes(TAB_MIME)) return;
+    e.preventDefault(); // 允许 drop
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const rx = (e.clientX - rect.left) / rect.width;
+    const ry = (e.clientY - rect.top) / rect.height;
+    let edge: DropEdge = "center";
+    if (rx < EDGE_ZONE) edge = "left";
+    else if (rx > 1 - EDGE_ZONE) edge = "right";
+    else if (ry < EDGE_ZONE) edge = "top";
+    else if (ry > 1 - EDGE_ZONE) edge = "bottom";
+    dropHint.value = { paneId, edge };
+  };
+
+  /** pane 拖离（drop 之外离开）：只清自己 pane 的指示，避免拖到别的 pane 时闪烁 */
+  const dragLeavePane = (paneId: string) => {
+    if (dropHint.value?.paneId === paneId) dropHint.value = null;
+  };
+
+  /**
+   * pane drop：按落点执行「中心=移动 tab 到该 pane」或「边缘=在该边缘分屏」。
+   * 统一模式：新 leaf 持有 tab 先插入树，再从源 leaf 摘走（空则收缩）。
+   */
+  const dropOnPane = (targetPaneId: string) => {
+    const payload = dragPayload;
+    const edge = dropHint.value?.edge ?? "center";
+    dropHint.value = null;
+    if (!payload) return;
+    const { paneId: fromPaneId, tabId } = payload;
+    if (fromPaneId === targetPaneId && edge === "center") return; // 拖回原 pane 中心：无操作
+
+    const tree = root.value;
+    const leaf = findLeaf(tree, fromPaneId);
+    const tab = leaf?.tabs.find((t) => t.id === tabId);
+    if (!tree || !tab) return;
+
+    if (edge === "center") {
+      // 移动到目标 pane（不改变树形）
+      putTab(targetPaneId, tab);
+      takeTab(fromPaneId, tabId);
+      return;
+    }
+
+    // 边缘分屏：top/bottom → vertical（上下），left/right → horizontal（左右）
+    const direction: PaneSplit["direction"] =
+      edge === "top" || edge === "bottom" ? "vertical" : "horizontal";
+    const side: "before" | "after" = edge === "top" || edge === "left" ? "before" : "after";
+    const newLeaf = makeLeaf([tab]);
+    root.value = insertSplit(tree, targetPaneId, direction, side, newLeaf);
+    takeTab(fromPaneId, tabId);
+    activePaneId.value = newLeaf.id;
+  };
+
+  return {
+    // state
+    root,
+    activePaneId,
+    dropHint,
+    // actions
+    activatePane,
+    activateTab,
+    openSessionTab,
+    closeTab,
+    splitTab,
+    setSplitRatio,
+    beginTabDrag,
+    endTabDrag,
+    dragOverPane,
+    dragLeavePane,
+    dropOnPane,
+  };
+});

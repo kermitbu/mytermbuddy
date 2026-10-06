@@ -1,21 +1,31 @@
 <script setup lang="ts">
 /**
- * MainArea —— 主区（终端区域占位）
+ * MainArea —— 主区（终端工作区）
  *
- * Phase 1：纯占位（没有 Pane、没有 Tab Bar、没有 Canvas 2D）。
- * Phase 2 才添加 Pane 容器 + Tab Bar + Canvas 灰框 + 拖拽分屏。
+ * Phase 2：Pane 容器 + Tab Bar + Canvas 2D 灰框占位 + 多 pane 分屏（PaneView 递归渲染）。
+ * - 渲染优先级：设置页(mainPage) > 命令群发分块视图 > pane 工作区
+ * - 左栏会话面板选中会话 → watch 联动 paneStore.openSessionTab（已有 tab 激活，没有则新开）
+ * - pane 树为空时显示空态占位
  *
  * Phase 3 才接 Rust 后端 PTY + Term + Canvas 真实绘制。
- *
- * 当前根据「会话管理」选中的会话显示占位内容；打开主区页面（如设置）时整页替换占位。
  */
-import { computed } from "vue";
+import { computed, watch } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
 import { usePanelStore } from "../stores/panelStore";
+import { usePaneStore } from "../stores/paneStore";
 import { getPanelIconSvg } from "./icons";
 import SettingsPage from "./SettingsPage.vue";
+import PaneView from "./PaneView.vue";
 const session = useSessionStore();
 const panel = usePanelStore();
+const pane = usePaneStore();
+
+// 会话面板选中变化 → 打开/激活对应终端 tab（树空时自动建根 leaf）
+watch(
+  () => session.selectedSessionId,
+  () => pane.openSessionTab(session.selectedSession),
+  { immediate: true },
+);
 
 /**
  * 命令群发分块网格布局：
@@ -34,7 +44,7 @@ const broadcastGridStyle = computed(() => {
 
 <template>
   <div class="main-area">
-    <!-- 主区独立页面（VSCode 风格，如设置；Phase 2 会被正式 Tab 系统替代） -->
+    <!-- 主区独立页面（VSCode 风格，如设置） -->
     <SettingsPage v-if="panel.mainPage === 'settings'" />
     <template v-else>
       <!-- 命令群发视图：勾选目标后自动分块（不复用会话 pane），Phase 4 在此接各主机实时输出 -->
@@ -64,20 +74,15 @@ const broadcastGridStyle = computed(() => {
           </div>
         </div>
       </div>
-      <div v-else-if="session.selectedSession" class="main-placeholder">
-        <div class="placeholder-icon" v-html="getPanelIconSvg('sessions')" />
-        <div class="placeholder-text">
-          <h2>会话：{{ session.selectedSession.name }}</h2>
-          <p>主机：{{ session.selectedHost?.name ?? "—" }}</p>
-          <p>Phase 2 实现：Pane + Tab Bar + Canvas 2D 灰框 + 拖拽分屏</p>
-          <p>Phase 3 实现：本地 PTY + Term + Canvas 真实字符绘制</p>
-        </div>
-      </div>
-      <div v-else class="main-placeholder">
-        <div class="placeholder-icon" v-html="getPanelIconSvg('sessions')" />
-        <div class="placeholder-text">
-          <h2>主区（终端区域）</h2>
-          <p>在左侧「会话管理」选择一个会话以打开终端</p>
+      <!-- pane 工作区：递归渲染 pane 树；树空显示占位 -->
+      <div v-else class="pane-workspace">
+        <PaneView v-if="pane.root" :node="pane.root" />
+        <div v-else class="main-placeholder">
+          <div class="placeholder-icon" v-html="getPanelIconSvg('sessions')" />
+          <div class="placeholder-text">
+            <h2>主区（终端区域）</h2>
+            <p>在左侧「会话管理」选择一个会话以打开终端</p>
+          </div>
         </div>
       </div>
     </template>
@@ -88,14 +93,23 @@ const broadcastGridStyle = computed(() => {
 .main-area {
   flex: 1;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  align-items: stretch;
   background: #11111b;
   overflow: hidden;
 }
 
+/* pane 工作区占满主区 */
+.pane-workspace {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+}
+
 .main-placeholder {
+  flex: 1;
   text-align: center;
+  align-self: center;
   color: #6c7086;
 }
 

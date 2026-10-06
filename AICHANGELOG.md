@@ -4,6 +4,22 @@
 > 新条目置顶，条目之间仅空一行，不使用 `---` 分隔线。
 > 预开发阶段（一行代码没写之前）的所有规范/架构/提示词调整汇总成一条。Phase 0（代码迭代开始）后每 Phase 一条。
 
+## 2026-10-06 Phase 2：主区 Pane 容器 + Tab Bar + Canvas 灰框占位 + 多 pane 分屏 + tokio runtime 装配
+
+**性质**：Phase 2 迭代（纯前端布局层 + Rust 装配，无业务后端、无 Tauri command/event）。
+
+**动机**：落实 PROMPT_TEMPLATE 阶段表 Phase 2——把主区从 Phase 1 占位升级为 VSCode 式 pane/tab 工作区，并预置 Phase 3 起所有异步任务依赖的 tokio runtime，为接 PTY 留好装配位。
+
+**改动**：
+1. `stores/paneStore.ts`（新增）：pane 二叉树模型（PaneLeaf=容器+tabs / PaneSplit=方向+ratio+双子）；actions 覆盖 openSessionTab（会话选中联动，已有 tab 激活不重复开）、activatePane/activateTab、closeTab（空 leaf 自动收缩树）、splitTab（右键拆分）、setSplitRatio（分割条拖拽）、tab 拖拽分屏（beginTabDrag/dragOverPane/dropOnPane：中心=移动 tab，四边 25% 区域=边缘分屏）。树形变化用不可变重建（节点数小，成本可忽略），单 leaf 内 tab 增删用就地 mutate；dropHint 为跨 pane 实例的单一放置指示状态。
+2. `components/PaneView.vue`（新增）：递归渲染 pane 树——split 分支输出双子树 + 可拖拽分割条（pointer capture，按方向换算占比，clamp 0.15~0.85）；leaf 分支输出 TabBar（点击激活 / × 关闭 / HTML5 拖拽 / 右键「向右拆分/向下拆分」菜单）+ Canvas 2D 灰框占位（contain: paint，居中提示文案，Phase 3 替换真实绘制）+ 放置指示遮罩。右键菜单 Teleport 到 body，全局关闭监听随实例卸载清理。
+3. `components/MainArea.vue`：占位分支替换为 pane 工作区（优先级保持 设置页 > 群发分块 > pane）；watch 会话选中 → `paneStore.openSessionTab`（immediate，启动即开 s1 的 tab）；树空显示空态占位。
+4. `src/main.rs` + `Cargo.toml`：新增 tokio（rt-multi-thread）依赖，`Arc<Runtime>` 经 `.manage()` 注入 Tauri State，本阶段无消费者（Phase 3 command 经 `tauri::State<Arc<Runtime>>` 取用）。
+
+**约束与权衡**：insertSplit 保持非空签名（调用方以局部变量收窄根节点，避免 `PaneNode | null` 在递归处污染 children 元组类型）；tab 拖拽依赖 tauri.conf.json `dragDropEnabled: false`（勿回退）；群发视图/设置页打开时 pane 区域被覆盖属预期。
+
+**验证**：`npm run build` 通过（vue-tsc + vite，66 modules）；`cargo check` / `cargo clippy -- -D warnings` 零 warning。
+
 ## 2026-10-06 规划：Phase 6 SSH 密钥面板功能集定稿（密钥列表 + 凭据对库上下两块）
 
 **性质**：预开发规划（仅 PROMPT_TEMPLATE，无代码改动）。
