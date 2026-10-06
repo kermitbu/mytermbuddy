@@ -19,8 +19,9 @@
  * - 所有响应式状态变更都是同步 set，没有深层 watch
  * - v-show 而不是 v-if 控制左/右栏显示（避免 DOM 销毁重建开销）
  */
-import { ref, computed } from "vue";
+import { ref, computed, onMounted } from "vue";
 import { usePanelStore, type DockSide } from "./stores/panelStore";
+import { useSessionStore } from "./stores/sessionStore";
 import ActivityBar from "./components/ActivityBar.vue";
 import SidePanel from "./components/SidePanel.vue";
 import SplitBar from "./components/SplitBar.vue";
@@ -30,6 +31,11 @@ import { getPanelIconSvg } from "./components/icons";
 import { useQuickCommandStore } from "./stores/quickCommandStore";
 
 const store = usePanelStore();
+
+// 启动后检测本机可用 shell，在「会话管理」生成「本地环境」子分组
+onMounted(() => {
+  useSessionStore().initLocalShells();
+});
 
 // 快速命令全局快捷键触发（store 内匹配 → 命中即占位发送 + 广播事件给面板提示；Phase 9 收编统一快捷键管理）
 useQuickCommandStore().bindShortcutTrigger();

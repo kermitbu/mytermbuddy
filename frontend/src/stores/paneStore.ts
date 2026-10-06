@@ -17,12 +17,12 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 
-/** 终端 tab（Phase 2 占位：仅标题 + 可选的会话关联；Phase 3 增加 pane 字节流通道关联） */
+/** 终端 tab（sessionId 必填：每个 tab 对应一个真实后端会话/PTY） */
 export interface TermTab {
   id: string;
   title: string;
-  /** 关联的会话 id（用于会话面板选中时定位/复用已开 tab） */
-  sessionId?: string;
+  /** 关联的会话 id（用于会话面板选中时定位/复用已开 tab + 后端 PTY 会话标识） */
+  sessionId: string;
 }
 
 /** 叶子节点：一个 Pane 容器（TabBar + Canvas 显示区） */

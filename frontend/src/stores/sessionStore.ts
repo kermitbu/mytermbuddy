@@ -13,6 +13,7 @@
  */
 import { defineStore } from "pinia";
 import { ref, computed, reactive } from "vue";
+import { invoke } from "@tauri-apps/api/core";
 
 export interface Host {
   id: string;
@@ -22,6 +23,8 @@ export interface Host {
   user?: string;
   password?: string;
   port?: number;
+  /** 本地 shell 种类（"powershell"/"cmd"/"gitbash"/"wsl" 等）；存在时点击直接开本地终端，不走 SSH 会话 */
+  shell?: string;
 }
 
 export interface HostGroup {
@@ -74,7 +77,10 @@ export const useSessionStore = defineStore("session", () => {
 
   // --- getters ---
   const allHosts = computed(() => hostGroups.value.flatMap((g) => g.hosts));
-  const connectedHosts = computed(() => allHosts.value.filter((h) => h.connected));
+  // 已连接主机（第二段列表）：排除本地 shell 主机（它们直接开终端，不进 SSH 会话/群发目标）
+  const connectedHosts = computed(() =>
+    allHosts.value.filter((h) => h.connected && !h.shell),
+  );
   const selectedHost = computed(
     () => allHosts.value.find((h) => h.id === selectedHostId.value) ?? null,
   );
@@ -236,6 +242,33 @@ export const useSessionStore = defineStore("session", () => {
     target.hosts.push(moved);
   };
 
+  /** 本地环境分组 id（检测出的 shell 主机归入此分组，点击直接开本地终端） */
+  const LOCAL_ENV_GROUP = "local-env";
+
+  /** 检测本机可用 shell，在主机分组下生成「本地环境」子分组（仅保留环境中存在的）。
+   *  Tauri 未就绪 / 调用失败时静默跳过，不影响既有会话树。 */
+  const initLocalShells = async () => {
+    try {
+      const shells = await invoke<{ id: string; name: string; available: boolean }[]>(
+        "detect_local_shells",
+      );
+      const avail = shells.filter((s) => s.available);
+      let g = hostGroups.value.find((x) => x.id === LOCAL_ENV_GROUP);
+      if (!g) {
+        g = { id: LOCAL_ENV_GROUP, name: "本地环境", hosts: [] };
+        hostGroups.value.push(g);
+      }
+      g.hosts = avail.map((s) => ({
+        id: `local-${s.id}`,
+        name: s.name,
+        connected: true,
+        shell: s.id,
+      }));
+    } catch (e) {
+      console.warn("detect_local_shells failed:", e);
+    }
+  };
+
   // --- 命令群发（Phase 1 仅 UI 占位，Phase 4 接 Rust broadcast_command 真实写入多 PTY） ---
   /** 群发目标主机 id 集合（仅已连接主机可勾选；整体替换赋值保证响应式） */
   const broadcastTargetIds = ref<Set<string>>(new Set());
@@ -290,6 +323,7 @@ export const useSessionStore = defineStore("session", () => {
     expandAllGroups,
     areAllGroupsCollapsed,
     moveHost,
+    initLocalShells,
     dragOverGroupId,
     setDragOverGroup,
     collapsedGroups,

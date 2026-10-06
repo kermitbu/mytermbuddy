@@ -7,10 +7,22 @@
  */
 import { useSessionStore } from "../stores/sessionStore";
 import type { HostGroup } from "../stores/sessionStore";
+import { usePaneStore } from "../stores/paneStore";
 
 defineOptions({ name: "GroupTree" });
 defineProps<{ groups: HostGroup[]; depth: number }>();
 const session = useSessionStore();
+const pane = usePaneStore();
+
+// 点击主机：本地 shell 主机直接开本地终端（sessionId 编码 shell 种类）；
+// 其余主机沿用 SSH 选中流程（决定第三段会话列表）
+const onHostClick = (h: { id: string; name: string; shell?: string }) => {
+  if (h.shell) {
+    pane.openSessionTab({ id: `local-${h.shell}`, name: h.name });
+  } else {
+    session.selectHost(h.id);
+  }
+};
 
 // --- 拖拽：把主机拖到其它分组（含嵌套） ---
 // 高亮用 store 全局单一状态：递归树各实例私有 ref 会造成父子同时高亮、拖完残留
@@ -68,8 +80,8 @@ const onDrop = (e: DragEvent, groupId: string) => {
         class="sp-item"
         :class="{ sel: session.selectedHostId === h.id }"
         :style="{ paddingLeft: 12 + (depth + 1) * 14 + 'px' }"
-        draggable="true"
-        @click="session.selectHost(h.id)"
+        :draggable="!h.shell"
+        @click="onHostClick(h)"
         @dragstart="onDragStart($event, h.id)"
         @dragend="session.setDragOverGroup(null)"
       >
@@ -146,7 +158,7 @@ const onDrop = (e: DragEvent, groupId: string) => {
   gap: 8px;
   height: 26px;
   padding: 0 12px;
-  cursor: pointer;
+  cursor: default;
   font-size: 12px;
   color: #cdd6f4;
 }

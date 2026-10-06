@@ -4,16 +4,18 @@
  *
  * 组件职责：
  * - split 节点：按方向（horizontal 左右 / vertical 上下）渲染两个子 PaneView + 可拖拽分割条（调 ratio）
- * - leaf 节点：渲染 TabBar（tab 点击激活 / × 关闭 / 右键拆分菜单 / HTML5 拖拽）+ Canvas 2D 灰框占位
+ * - leaf 节点：渲染 TabBar（tab 点击激活 / × 关闭 / 右键拆分菜单 / HTML5 拖拽）+ TerminalCanvas 终端显示
  * - tab 拖到 pane 边缘 25% 区域 → 该边缘分屏；拖到中心 → 移动到该 pane（指示遮罩由 paneStore.dropHint 驱动）
  *
  * props：
  * - node：当前子树的根节点（PaneLeaf | PaneSplit）
  *
- * 说明：Phase 2 Canvas 不画真实字符，仅灰框 + 居中提示；Phase 3 接 Rust grid 快照后替换绘制逻辑。
+ * 说明：Phase 3 起显示区为 TerminalCanvas（订阅 Rust session.output 快照 + Canvas 2D 真实渲染）。
  */
-import { ref, computed, onUnmounted } from "vue";
+import { ref, onUnmounted } from "vue";
+import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore, type PaneNode, type TermTab } from "../stores/paneStore";
+import TerminalCanvas from "./TerminalCanvas.vue";
 
 defineOptions({ name: "PaneView" });
 
@@ -81,13 +83,12 @@ const splitFromMenu = (direction: "horizontal" | "vertical") => {
   closeTabMenu();
 };
 
-/** 当前 pane 的活动 tab（leaf 分支渲染用；局部变量承接 props.node 让类型收窄在回调内生效） */
-const activeTab = computed(() => {
-  const node = props.node;
-  return node.kind === "leaf"
-    ? (node.tabs.find((t) => t.id === node.activeTabId) ?? null)
-    : null;
-});
+/** 显式关闭 tab（× 按钮）：同步关掉后端 PTY 会话（TerminalCanvas 卸载不负责关闭——拖拽分屏也会重建组件） */
+const closeTabAndSession = (tab: TermTab) => {
+  if (props.node.kind !== "leaf") return;
+  invoke("close_session", { sessionId: tab.sessionId }).catch(() => {});
+  store.closeTab(props.node.id, tab.id);
+};
 
 // ========== 全局监听：点击任意处 / Esc 关闭右键菜单（随实例卸载移除，避免树收缩后监听泄漏） ==========
 const onGlobalPointerDown = () => closeTabMenu();
@@ -141,23 +142,25 @@ onUnmounted(() => {
         @contextmenu.prevent="openTabMenu($event, t)"
       >
         <span class="t-title">{{ t.title }}</span>
-        <span class="t-close" title="关闭" @click.stop="store.closeTab(node.id, t.id)">×</span>
+        <span class="t-close" title="关闭" @click.stop="closeTabAndSession(t)">×</span>
       </div>
     </div>
 
-    <!-- Canvas 显示区：拖放落点判定 + 放置指示 + 灰框占位 -->
+    <!-- 终端显示区：每个 tab 一个 TerminalCanvas（v-show 保持后台会话持续渲染/输出），+ 拖放落点判定 -->
     <div
       class="pane-body"
       @dragover="store.dragOverPane(node.id, $event)"
       @dragleave="store.dragLeavePane(node.id)"
       @drop.prevent="store.dropOnPane(node.id)"
     >
-      <canvas class="term-canvas" />
-      <div v-if="activeTab" class="canvas-hint">
-        <p class="hint-title">{{ activeTab.title }}</p>
-        <p class="hint-sub">Canvas 2D 占位 · Phase 3 接 Rust grid 真实渲染</p>
-      </div>
-      <div v-else class="canvas-empty">无标签页 · 拖入 tab 或从左侧「会话管理」打开</div>
+      <template v-for="t in node.tabs" :key="t.id">
+        <TerminalCanvas
+          v-show="t.id === node.activeTabId"
+          :session-id="t.sessionId"
+          :active="t.id === node.activeTabId"
+        />
+      </template>
+      <div v-if="!node.tabs.length" class="canvas-empty">无标签页 · 拖入 tab 或从左侧「会话管理」打开</div>
 
       <!-- tab 拖放放置指示（边缘分屏区 / 中心移动区） -->
       <div
@@ -296,41 +299,16 @@ onUnmounted(() => {
   color: #cdd6f4;
 }
 
-/* 显示区：canvas 灰框占满，提示文字居中 */
+/* 显示区：TerminalCanvas 占满（自带背景与绘制），拖放指示覆盖其上 */
 .pane-body {
   position: relative;
   flex: 1;
+  display: flex; /* 让 .term-body 的 flex:1 生效，撑满可用高度（否则高度塌陷溢出被裁剪） */
+  flex-direction: column;
   min-height: 0;
   padding: 4px;
   overflow: hidden;
-}
-.term-canvas {
-  width: 100%;
-  height: 100%;
-  display: block;
   background: #11111b;
-  border: 1px solid #313244;
-  border-radius: 6px;
-  /* CODING_STANDARD 9.8：Canvas 独立成绘制层，布局变化不影响外部 */
-  contain: paint;
-}
-.canvas-hint {
-  position: absolute;
-  inset: 4px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  pointer-events: none;
-}
-.hint-title {
-  font-size: 14px;
-  color: #cdd6f4;
-}
-.hint-sub {
-  font-size: 11px;
-  color: #6c7086;
 }
 .canvas-empty {
   position: absolute;
