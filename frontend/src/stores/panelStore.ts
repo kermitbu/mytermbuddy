@@ -48,15 +48,15 @@ export interface Panel {
   openIn: "sidebar" | "page";
 }
 
-/** 7 个面板的初始定义（固定，不允许动态增减）；settings 为主区页面（VSCode 风格），其余为侧栏面板 */
+/** 7 个面板的初始定义（固定，不允许动态增减；数组顺序即 Activity Bar 图标顺序，settings 固定最底部）；settings 为主区页面（VSCode 风格），其余为侧栏面板 */
 const INITIAL_PANELS: Panel[] = [
   { id: "sessions",         icon: "📂", title: "会话管理",   defaultSide: "left",  dockSide: "left",  active: true,  openIn: "sidebar" },
   { id: "file-tree",        icon: "📁", title: "文件管理",   defaultSide: "left",  dockSide: "left",  active: false, openIn: "sidebar" },
   { id: "quick-commands",   icon: "⚡", title: "快速命令",   defaultSide: "left",  dockSide: "left",  active: false, openIn: "sidebar" },
   { id: "command-history", icon: "🐚", title: "命令历史",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
-  { id: "settings",         icon: "⚙️", title: "设置",       defaultSide: "right", dockSide: "right", active: false, openIn: "page" },
   { id: "ssh-keys",         icon: "🔑", title: "SSH 密钥",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "resource-monitor", icon: "💻", title: "资源监控",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
+  { id: "settings",         icon: "⚙️", title: "设置",       defaultSide: "right", dockSide: "right", active: false, openIn: "page" },
 ];
 
 export const usePanelStore = defineStore("panel", () => {

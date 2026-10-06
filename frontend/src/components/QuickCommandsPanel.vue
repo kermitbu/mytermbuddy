@@ -1,0 +1,470 @@
+<script setup lang="ts">
+/**
+ * QuickCommandsPanel —— 快速命令面板（单级分组 + 折叠 + 新建/删除）
+ *
+ * 交互与会话面板一致：分区头折叠 / 折叠所有 / 弹窗新建（样式共享 side-panel-shared.css）。
+ * Phase 1：纯前端内存数据（quickCommandStore），▶ 发送仅提示。
+ * Phase 4：发送写入当前活动终端 PTY；数据随 config.json 持久化。
+ */
+import {
+  computed,
+  onMounted,
+  onUnmounted,
+  reactive,
+  ref,
+} from "vue";
+import {
+  useQuickCommandStore,
+  normalizeShortcutEvent,
+  type QuickCommand,
+  type QuickCommandGroup,
+} from "../stores/quickCommandStore";
+
+const qc = useQuickCommandStore();
+
+/** 分区折叠（false=展开） */
+const collapsed = reactive({ list: false });
+const toggle = () => (collapsed.list = !collapsed.list);
+
+/** 折叠所有 = 分区收起 + 全部分组折叠；再次点击全部展开 */
+const allCollapsed = computed(() => collapsed.list && qc.areAllGroupsCollapsed);
+const toggleAll = () => {
+  const expand = allCollapsed.value;
+  collapsed.list = !expand;
+  if (expand) qc.expandAllGroups();
+  else qc.collapseAllGroups();
+};
+
+// --- 列表展示行：分组行 + 组内命令行 + 根级命令行，扁平化后单循环渲染（避免模板重复） ---
+interface GroupRow {
+  kind: "group";
+  key: string;
+  group: QuickCommandGroup;
+}
+interface CommandRow {
+  kind: "command";
+  key: string;
+  command: QuickCommand;
+  /** 缩进层级：组内命令 1，未分组命令 0 */
+  depth: number;
+}
+type Row = GroupRow | CommandRow;
+
+const rows = computed<Row[]>(() => {
+  const list: Row[] = [];
+  for (const g of qc.groups) {
+    list.push({ kind: "group", key: `g-${g.id}`, group: g });
+    if (!g.collapsed) {
+      for (const c of qc.commandsIn(g.id)) {
+        list.push({ kind: "command", key: c.id, command: c, depth: 1 });
+      }
+    }
+  }
+  for (const c of qc.rootCommands) {
+    list.push({ kind: "command", key: c.id, command: c, depth: 0 });
+  }
+  return list;
+});
+
+// --- 发送提示（Phase 4 接真实终端后移除提示） ---
+const sendTip = ref("");
+let tipTimer: number | undefined;
+const onSend = (command: QuickCommand) => {
+  if (!qc.sendCommand(command.id)) return;
+  sendTip.value = `已发送「${command.name}」（Phase 4 接真实终端后生效）`;
+  window.clearTimeout(tipTimer);
+  tipTimer = window.setTimeout(() => (sendTip.value = ""), 2500);
+};
+// 全局快捷键触发的提示（触发逻辑在 store.bindShortcutTrigger，App.vue 绑定）
+const onShortcutTriggered = (e: Event) => {
+  const name = (e as CustomEvent<{ name: string }>).detail.name;
+  sendTip.value = `快捷键已触发「${name}」（Phase 4 接真实终端后生效）`;
+  window.clearTimeout(tipTimer);
+  tipTimer = window.setTimeout(() => (sendTip.value = ""), 2500);
+};
+onMounted(() =>
+  window.addEventListener("quick-command-triggered", onShortcutTriggered as EventListener),
+);
+onUnmounted(() => {
+  window.clearTimeout(tipTimer);
+  window.removeEventListener("quick-command-triggered", onShortcutTriggered as EventListener);
+});
+
+// --- 新建/编辑命令弹窗：分组可填可选；快捷键通过按键录制（Esc 清除） ---
+const showCommandDialog = ref(false);
+const groupOpen = ref(false);
+/** null = 新建，否则为编辑中的命令 id */
+const editingId = ref<string | null>(null);
+const cmdName = ref("");
+const cmdCommand = ref("");
+const cmdGroupName = ref("");
+const cmdShortcut = ref<string | null>(null);
+const openCommandDialog = (command?: QuickCommand) => {
+  editingId.value = command?.id ?? null;
+  cmdName.value = command?.name ?? "";
+  cmdCommand.value = command?.command ?? "";
+  cmdGroupName.value = command
+    ? qc.groups.find((g) => g.id === command.groupId)?.name ?? ""
+    : "";
+  cmdShortcut.value = command?.shortcut ?? null;
+  showCommandDialog.value = true;
+};
+const confirmCommand = () => {
+  const input = {
+    name: cmdName.value,
+    command: cmdCommand.value,
+    groupName: cmdGroupName.value,
+    shortcut: cmdShortcut.value,
+  };
+  if (editingId.value) qc.updateCommand(editingId.value, input);
+  else qc.createCommand(input);
+  showCommandDialog.value = false;
+};
+/** 快捷键录制：捕获按键归一化后存入表单；Esc 清除已录制组合 */
+const onShortcutKeydown = (e: KeyboardEvent) => {
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.key === "Escape") {
+    cmdShortcut.value = null;
+    return;
+  }
+  const combo = normalizeShortcutEvent(e);
+  if (combo) cmdShortcut.value = combo;
+};
+
+// --- 新建分组弹窗 ---
+const showGroupDialog = ref(false);
+const groupNameInput = ref("");
+const confirmCreateGroup = () => {
+  if (!groupNameInput.value.trim()) return;
+  qc.createGroup(groupNameInput.value);
+  showGroupDialog.value = false;
+};
+</script>
+
+<template>
+  <div class="quick-panel">
+    <section class="sp-section">
+      <div class="sp-head" @click="toggle">
+        <span class="sp-caret" :class="{ 'is-collapsed': collapsed.list }">
+          <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
+        </span>
+        <span class="sp-head-title">快速命令</span>
+        <div class="sp-tools">
+          <button class="sp-tool" title="新建命令" @click.stop="openCommandDialog()">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
+          </button>
+          <button class="sp-tool" title="新建分组" @click.stop="showGroupDialog = true">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3.5h4L7 5h7v7.5H1.5z" /><path d="M8 7v4M6 9h4" /></svg>
+          </button>
+          <button
+            class="sp-tool"
+            :title="allCollapsed ? '展开所有' : '折叠所有'"
+            @click.stop="toggleAll"
+          >
+            <svg v-if="allCollapsed" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4l5 5 5-5" /><path d="M3 8l5 5 5-5" /></svg>
+            <svg v-else viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8l5-5 5 5" /><path d="M3 12l5-5 5 5" /></svg>
+          </button>
+        </div>
+      </div>
+      <div v-show="!collapsed.list" class="sp-list">
+        <template v-for="row in rows" :key="row.key">
+          <!-- 分组行：点击折叠组内命令；hover 显示删除 -->
+          <div
+            v-if="row.kind === 'group'"
+            class="qc-group-title"
+            @click="qc.toggleGroup(row.group.id)"
+          >
+            <span class="sp-caret" :class="{ 'is-collapsed': row.group.collapsed }">
+              <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
+            </span>
+            <span class="qc-group-name">{{ row.group.name }}</span>
+            <span class="qc-count">{{ qc.commandsIn(row.group.id).length }}</span>
+            <button
+              class="qc-del"
+              title="删除分组（组内命令移到未分组）"
+              @click.stop="qc.removeGroup(row.group.id)"
+            >×</button>
+          </div>
+          <!-- 命令行：depth 控制缩进；名称 + 命令预览；hover 显示发送/删除 -->
+          <div
+            v-else
+            class="sp-item qc-item"
+            :class="{ sel: qc.selectedCommandId === row.command.id }"
+            :style="{ paddingLeft: `${12 + row.depth * 16}px` }"
+            :title="row.command.command"
+            @click="qc.select(row.command.id)"
+          >
+            <span v-if="row.command.shortcut" class="qc-key">{{ row.command.shortcut }}</span>
+            <span class="qc-name">{{ row.command.name }}</span>
+            <span class="qc-cmd">{{ row.command.command }}</span>
+            <span class="qc-actions" @click.stop>
+              <button
+                class="sp-tool"
+                title="发送到当前终端（Phase 4）"
+                @click.stop="onSend(row.command)"
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 3.5l8 4.5-8 4.5z" /></svg>
+              </button>
+              <button
+                class="sp-tool"
+                title="编辑命令"
+                @click.stop="openCommandDialog(row.command)"
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.5 2.5l2 2L6 12l-2.7.7.7-2.7z" /></svg>
+              </button>
+              <button
+                class="sp-tool"
+                title="删除命令"
+                @click.stop="qc.removeCommand(row.command.id)"
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+              </button>
+            </span>
+          </div>
+        </template>
+        <div v-if="!rows.length" class="sp-empty">暂无快速命令，点击 ＋ 新建</div>
+      </div>
+      <div v-if="sendTip" class="qc-tip">{{ sendTip }}</div>
+    </section>
+  </div>
+
+  <!-- 新建/编辑命令弹窗 -->
+  <Teleport to="body">
+    <div v-if="showCommandDialog" class="modal-mask" @click.self="showCommandDialog = false">
+      <div class="modal">
+        <div class="modal-title">{{ editingId ? "编辑命令" : "新建命令" }}</div>
+        <div class="modal-body">
+          <p class="modal-desc">
+            保存常用命令，点击 ▶ 发送到当前活动终端（Phase 4）。名称可空，缺省取命令首词；快捷键录制时避免浏览器/系统保留组合（如 Ctrl+W/T/N）。
+          </p>
+          <label class="modal-row">
+            <span>名称</span>
+            <input v-model="cmdName" placeholder="如 清理日志（可空）" @keyup.enter="confirmCommand" />
+          </label>
+          <label class="modal-row">
+            <span>命令</span>
+            <input v-model="cmdCommand" placeholder="如 sudo journalctl --vacuum-time=7d" @keyup.enter="confirmCommand" />
+          </label>
+          <label class="modal-row">
+            <span>快捷键</span>
+            <div class="shortcut-box">
+              <input
+                class="shortcut-input"
+                :value="cmdShortcut ?? ''"
+                placeholder="点击后按下组合键（Esc 清除）"
+                readonly
+                @keydown="onShortcutKeydown"
+              />
+              <button
+                v-if="cmdShortcut"
+                class="shortcut-clear"
+                title="清除快捷键"
+                @click="cmdShortcut = null"
+              >×</button>
+            </div>
+          </label>
+          <label class="modal-row">
+            <span>分组</span>
+            <div class="group-combo">
+              <input
+                v-model="cmdGroupName"
+                placeholder="选择已有分组或输入新分组（可空）"
+                @focus="groupOpen = true"
+                @blur="groupOpen = false"
+                @keyup.enter="confirmCommand"
+              />
+              <div v-show="groupOpen" class="group-pop">
+                <div
+                  v-for="g in qc.groups"
+                  :key="g.id"
+                  @mousedown.prevent="cmdGroupName = g.name; groupOpen = false"
+                >
+                  {{ g.name }}
+                </div>
+              </div>
+            </div>
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" @click="showCommandDialog = false">取消</button>
+          <button class="btn ok" @click="confirmCommand">{{ editingId ? "保存" : "确定" }}</button>
+        </div>
+      </div>
+    </div>
+  </Teleport>
+
+  <!-- 新建分组弹窗 -->
+  <Teleport to="body">
+    <div v-if="showGroupDialog" class="modal-mask" @click.self="showGroupDialog = false">
+      <div class="modal">
+        <div class="modal-title">新建分组</div>
+        <div class="modal-body">
+          <p class="modal-desc">新建一个快速命令分组（如按用途划分：系统状态、网络、日志排查）。</p>
+          <label class="modal-row">
+            <span>名称</span>
+            <input v-model="groupNameInput" placeholder="如 日志排查" @keyup.enter="confirmCreateGroup" />
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" @click="showGroupDialog = false">取消</button>
+          <button class="btn ok" @click="confirmCreateGroup">确定</button>
+        </div>
+      </div>
+    </div>
+  </Teleport>
+</template>
+
+<style scoped src="./side-panel-shared.css"></style>
+
+<style scoped>
+.quick-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow-y: auto;
+}
+
+/* 分组行：比条目略矮，hover 才显示删除按钮 */
+.qc-group-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  font-size: 11px;
+  color: #a6adc8;
+  padding: 0 8px 0 4px;
+  cursor: pointer;
+  user-select: none;
+}
+.qc-group-title:hover {
+  color: #cdd6f4;
+}
+.qc-group-title:hover .sp-caret {
+  color: #cdd6f4;
+}
+
+.qc-group-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qc-count {
+  font-size: 10px;
+  color: #6c7086;
+}
+
+.qc-del {
+  display: none;
+  margin-left: auto;
+  width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: #6c7086;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+}
+.qc-group-title:hover .qc-del {
+  display: inline-flex;
+}
+.qc-del:hover {
+  background: #45475a;
+  color: #f38ba8;
+}
+
+/* 命令行：名称固定宽 + 命令预览截断；hover 才显示操作按钮 */
+.qc-name {
+  flex-shrink: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qc-cmd {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 11px;
+  color: #6c7086;
+}
+
+.qc-actions {
+  display: none;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+}
+.qc-item:hover .qc-actions {
+  display: inline-flex;
+}
+
+/* 快捷键徽标（行内展示在名称前） */
+.qc-key {
+  flex-shrink: 0;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 10px;
+  color: #89b4fa;
+  background: #11111b;
+  border: 1px solid #585b70;
+  border-radius: 3px;
+  padding: 0 4px;
+  line-height: 14px;
+}
+
+/* 快捷键录制输入：点击聚焦后按下组合键即录制 */
+.shortcut-box {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+}
+
+.shortcut-input {
+  flex: 1;
+  min-width: 0;
+  background: #11111b;
+  border: 1px solid #45475a;
+  color: #89b4fa;
+  border-radius: 4px;
+  font-size: 12px;
+  padding: 5px 8px;
+  outline: none;
+  font-family: Consolas, "Courier New", monospace;
+  cursor: pointer;
+}
+
+.shortcut-input:focus {
+  border-color: #89b4fa;
+}
+
+.shortcut-clear {
+  width: 26px;
+  flex-shrink: 0;
+  border: 1px solid #45475a;
+  background: #313244;
+  color: #cdd6f4;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.shortcut-clear:hover {
+  background: #45475a;
+}
+
+.qc-tip {
+  padding: 0 12px 8px;
+  font-size: 11px;
+  color: #a6e3a1;
+}
+</style>

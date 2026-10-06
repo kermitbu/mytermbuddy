@@ -27,8 +27,12 @@ import SplitBar from "./components/SplitBar.vue";
 import MainArea from "./components/MainArea.vue";
 import TitleBar from "./components/TitleBar.vue";
 import { getPanelIconSvg } from "./components/icons";
+import { useQuickCommandStore } from "./stores/quickCommandStore";
 
 const store = usePanelStore();
+
+// 快速命令全局快捷键触发（store 内匹配 → 命中即占位发送 + 广播事件给面板提示；Phase 9 收编统一快捷键管理）
+useQuickCommandStore().bindShortcutTrigger();
 
 // ========== 分割条拖拽 ==========
 

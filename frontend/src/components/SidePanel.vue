@@ -15,6 +15,7 @@
 import { computed, ref } from "vue";
 import { usePanelStore, type DockSide } from "../stores/panelStore";
 import SessionPanel from "./SessionPanel.vue";
+import QuickCommandsPanel from "./QuickCommandsPanel.vue";
 import { getPanelIconSvg } from "./icons";
 
 const props = defineProps<{ dockSide: DockSide; highlight?: boolean }>();
@@ -110,6 +111,11 @@ const onHeaderPointerUp = (e: PointerEvent) => {
         <SessionPanel />
       </template>
 
+      <!-- 快速命令面板：单级分组 + 折叠 + 新建/删除（Phase 4 接真实发送） -->
+      <template v-else-if="panel.id === 'quick-commands'">
+        <QuickCommandsPanel />
+      </template>
+
       <!-- 文件管理面板 -->
       <template v-else-if="panel.id === 'file-tree'">
         <section class="generic-section">
@@ -126,16 +132,14 @@ const onHeaderPointerUp = (e: PointerEvent) => {
         </section>
       </template>
 
-      <!-- 其他面板（快速命令 / 历史 / 设置 / 密钥 / 资源监控） -->
+      <!-- 其他面板（命令历史 / 设置 / SSH 密钥） -->
       <template v-else>
         <section class="generic-section">
           <h4>{{ panel.title }}</h4>
           <p class="placeholder">（Phase {{
-            panel.id === 'quick-commands' ? 4 :
             panel.id === 'command-history' ? 9 :
             panel.id === 'settings' ? 7 :
             panel.id === 'ssh-keys' ? 6 :
-            panel.id === 'resource-monitor' ? 4 :
             '?'
           }} 实现）</p>
         </section>

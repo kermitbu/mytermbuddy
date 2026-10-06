@@ -236,6 +236,42 @@ export const useSessionStore = defineStore("session", () => {
     target.hosts.push(moved);
   };
 
+  // --- 命令群发（Phase 1 仅 UI 占位，Phase 4 接 Rust broadcast_command 真实写入多 PTY） ---
+  /** 群发目标主机 id 集合（仅已连接主机可勾选；整体替换赋值保证响应式） */
+  const broadcastTargetIds = ref<Set<string>>(new Set());
+  /** 勾选/取消勾选群发目标主机 */
+  const toggleBroadcastTarget = (id: string) => {
+    const next = new Set(broadcastTargetIds.value);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    broadcastTargetIds.value = next;
+  };
+  /** 有效群发目标数：勾选中且当前仍已连接的主机数（掉线自动不计入） */
+  const broadcastTargetCount = computed(
+    () =>
+      allHosts.value.filter(
+        (h) => h.connected && broadcastTargetIds.value.has(h.id),
+      ).length,
+  );
+  /** 群发目标主机列表（勾选中且仍已连接），主区分块视图按此渲染 */
+  const broadcastTargetHosts = computed(() =>
+    allHosts.value.filter(
+      (h) => h.connected && broadcastTargetIds.value.has(h.id),
+    ),
+  );
+  /** 最近一次群发的命令（null=尚未群发），主区分块内回显 */
+  const lastBroadcast = ref<{ command: string } | null>(null);
+  /** 群发命令：Phase 1 占位（无真实 PTY），返回实际送达主机数 */
+  const broadcastCommand = (input: string): number => {
+    const text = input.trim();
+    const count = broadcastTargetCount.value;
+    if (!text || !count) return 0;
+    lastBroadcast.value = { command: text };
+    // TODO(Phase 4): invoke("broadcast_command", { hostIds, input }) 批量写入各会话 PTY，
+    // 并按主机订阅输出事件回填到各分块（替换 lastBroadcast 占位回显）
+    return count;
+  };
+
   return {
     hostGroups,
     sessions,
@@ -258,5 +294,11 @@ export const useSessionStore = defineStore("session", () => {
     setDragOverGroup,
     collapsedGroups,
     toggleGroup,
+    broadcastTargetIds,
+    toggleBroadcastTarget,
+    broadcastTargetCount,
+    broadcastTargetHosts,
+    lastBroadcast,
+    broadcastCommand,
   };
 });

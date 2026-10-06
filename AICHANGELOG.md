@@ -4,6 +4,168 @@
 > 新条目置顶，条目之间仅空一行，不使用 `---` 分隔线。
 > 预开发阶段（一行代码没写之前）的所有规范/架构/提示词调整汇总成一条。Phase 0（代码迭代开始）后每 Phase 一条。
 
+## 2026-10-06 规划：Phase 6 SSH 密钥面板功能集定稿（密钥列表 + 凭据对库上下两块）
+
+**性质**：预开发规划（仅 PROMPT_TEMPLATE，无代码改动）。
+
+**动机**：讨论 SSH 密钥面板是否需要会话式分组折叠——结论是不需要（密钥数量级小，业界均为平铺，信息密度优先）；用户进一步提出参照 WindTerm OneKey，把面板分为上（密钥）/下（凭据对）两块。
+
+**定稿内容**（写入 Phase 6 行与验收标准）：
+1. 密钥列表（上块）：生成 ed25519/RSA / 导入 / 删除（提示绑定主机数）/ 行内算法徽标 + 指纹 + 绑定计数 / ⬆ 一键推送公钥到 authorized_keys。
+2. 凭据对库（下块）：用户名+密码 独立成库（OneKey 模式），新建主机时选用、连接时未配置认证自动提示选择；落盘加密存储。
+3. 新建主机弹窗认证方式改为「凭据对 / 密钥」引用，替换 Phase 1 占位的明文密码字段。
+4. 验收标准：生成密钥→推送→密钥登录成功；新建凭据对→主机引用→连接自动填充。
+
+## 2026-10-06 新增：快速命令快捷键（录制/展示/全局触发）+ 命令二次编辑
+
+**性质**：新功能 UI（Phase 1 占位数据）。
+
+**动机**：用户要求新建命令时可设置快捷键、已有命令可二次编辑、列表中在名称前显示快捷键方便直用。
+
+**改动**：
+1. `quickCommandStore.ts`：`QuickCommand` 增加 `shortcut` 字段；导出 `normalizeShortcutEvent`（修饰键顺序固定 Ctrl+Alt+Shift+Meta，录制与全局匹配共用同一规则）；`ensureGroup` 抽出供新建/编辑共用；新增 `updateCommand`（编辑）；新增 `bindShortcutTrigger`（全局 keydown 匹配 → 占位发送 + 广播 `quick-command-triggered` 事件；输入框聚焦时不拦截；TODO Phase 9 收编统一快捷键管理并处理与标题栏快捷键冲突）。
+2. `QuickCommandsPanel.vue`：命令行名称前显示快捷键徽标（等宽字体蓝描边）；hover 操作加「编辑」（铅笔），弹窗改为新建/编辑二合一（标题/按钮文案随 editingId 切换）；快捷键录制输入（点击聚焦后按组合键即录制，Esc 清除，× 清空按钮）；监听全局触发事件显示提示。
+3. `App.vue`：挂载时调用 `bindShortcutTrigger()` 一次（面板开合不影响快捷键生效）。
+4. 种子数据：「实时进程 top」预置 Ctrl+Alt+T 演示。
+
+**验证**：`npm run build` 通过（vue-tsc + vite build，61 modules；修复工具栏新建按钮将 PointerEvent 传入可选参的类型错误）。
+
+## 2026-10-06 新增：快速命令面板分组管理（分组/折叠/新建/删除）+ 侧栏样式抽取共享
+
+**性质**：新功能 UI（Phase 1 占位数据）+ 重构。
+
+**动机**：用户要求快速命令面板像会话面板一样支持新建、分组、折叠。
+
+**改动**：
+1. 重构：抽取 `side-panel-shared.css`（分区头/折叠箭头/条目/工具按钮/弹窗/分组下拉），SessionPanel 与 QuickCommandsPanel 通过 `<style scoped src>` 共享，SessionPanel 样式块瘦身约 200 行（视觉零变化）。
+2. 新增 `quickCommandStore.ts`：单级分组 + 折叠 + 命令 CRUD；新建命令时分组可填可选（填新名自动建组、名称缺省取命令首词）；删除分组时组内命令上移到未分组（不丢数据）；▶ 发送为 Phase 4 占位（TODO 标注写入活动 pane PTY）。
+3. 新增 `QuickCommandsPanel.vue`：分组行（点击折叠 + 计数 + hover 删除）、命令行（名称 + 等宽字体命令预览 + hover 发送/删除，depth 缩进）、折叠所有与分组折叠联动、新建命令/分组弹窗复用共享样式；展示行在 computed 中扁平化（分组行 + 命令行单循环渲染，避免模板重复）。
+4. `SidePanel.vue`：quick-commands 面板接 QuickCommandsPanel，占位 fallback 清理。
+5. PROMPT_TEMPLATE Phase 4 任务行与验收标准同步（快速命令分组管理 + ▶ 发送）。
+
+**验证**：`npm run build` 通过（vue-tsc + vite build，61 modules）。
+
+## 2026-10-06 新增：命令群发主区自动分块视图（不复用会话 pane）
+
+**性质**：新功能 UI（Phase 1 占位数据）。
+
+**动机**：群发后各主机执行结果不同，需要并排直接对比。用户要求勾选目标后主区自动分块（2→左右、3→左中右、4→田字），不复用现有会话 pane。
+
+**改动**：
+1. `sessionStore.ts`：新增 `broadcastTargetHosts`（目标主机列表计算属性，主区按此渲染）、`lastBroadcast`（最近群发命令）；`broadcastCommand` 群发时回填 `lastBroadcast`，TODO 标注 Phase 4 改为订阅各主机输出事件回填。
+2. `MainArea.vue`：新增群发分块视图（优先级：设置页 > 群发视图 > 会话占位）——CSS Grid 布局，`≤3 台单行铺开（2→左右、3→左中右），≥4 台按 ceil(√n) 列折行（4→田字）`；每块 = 主机头部（绿点 + 名称 + 「群发目标」徽标）+ 独立滚动输出区，未群发显示「等待群发命令…」，群发后回显 `$ 命令` + 占位说明；勾选变动实时增减分块，全部取消自动退出视图。
+3. `SessionPanel.vue`：群发提示文案改为「结果见主区分块（Phase 4 接实时输出）」。
+4. PROMPT_TEMPLATE Phase 4 任务行与验收标准同步（分块网格 + 折行规则）。
+
+**验证**：`npm run build` 通过（vue-tsc + vite build，55 modules）。
+
+## 2026-10-06 调整：命令群发分区改为勾选目标后才出现
+
+**性质**：交互调整，纯前端。
+
+**动机**：用户反馈群发分区应按需出现——未勾选任何目标时不显示，避免常驻占位。
+
+**改动**（SessionPanel.vue）：第四段「命令群发」加 `v-if="session.broadcastTargetCount > 0"`，勾选≥1 台已连接主机才渲染，全部取消勾选自动消失；标题计数简化为恒显「已选 N 台」（不再有「未选目标」分支）。
+
+**验证**：`npm run build` 通过（vue-tsc + vite build，55 modules）。
+
+## 2026-10-06 新增：会话管理面板「命令群发」（UI 布局，Phase 4 接真实执行）
+
+**性质**：新功能 UI（Phase 1 占位数据）。
+
+**动机**：用户需要同时向多个窗口会话执行相同命令。经讨论定名「命令群发」，位置集成在会话管理面板（不新增活动栏 icon），真实执行依赖 PTY 故写入 PROMPT_TEMPLATE Phase 4 任务行。
+
+**改动**：
+1. `sessionStore.ts`：新增 `broadcastTargetIds`（目标主机 Set，整体替换赋值保证响应式）、`toggleBroadcastTarget`、`broadcastTargetCount`（勾选中且仍已连接的主机数，掉线自动剔除）、`broadcastCommand`（Phase 1 占位，返回送达数，TODO 标注 Phase 4 invoke broadcast_command）。
+2. `SessionPanel.vue`：第二段「已连接主机」每行新增群发勾选框（独立于行选中，@click.stop）；面板底部新增吸底「命令群发」分区——标题行右侧显示目标计数、输入框（回车群发）+ ▶ 发送按钮，未选目标时禁用；群发后绿色提示 2.5s（计时器随组件卸载清理）；该分区纳入「折叠所有」联动。
+
+**验证**：`npm run build` 通过（vue-tsc + vite build，55 modules）。
+
+## 2026-10-06 调整：「文件」菜单改名「会话(S)」并接访问键
+
+**性质**：文案 + 交互调整，纯前端。
+
+**动机**：用户要求「文件」菜单改名为「会话(S)」——终端软件以会话为中心，「文件」不符合产品语义。
+
+**改动**（TitleBar.vue）：菜单名改为「会话(S)」（菜单内「新建连接…」条目沿用）；`onMenuKeydown` 增加 Alt+S 访问键弹出/收起该菜单，与标注的 (S) 名实相符。
+
+**验证**：`npm run build` 通过（vue-tsc + vite build，55 modules）。
+
+## 2026-10-06 修复：标题栏下拉菜单被侧栏遮挡
+
+**性质**：Bug 修复，纯前端。
+
+**动机**：用户反馈左侧栏显示时，标题栏下拉菜单跑到侧栏背面看不到。
+
+**根因**：`.titlebar` 的 `backdrop-filter` 形成独立层叠上下文，内部下拉菜单的 `z-index: 10000` 被困在该上下文中；侧栏在 DOM 中靠后且同样有 `backdrop-filter`，整层绘制在标题栏之上。
+
+**改动**（TitleBar.vue）：`.titlebar` 增加 `position: relative; z-index: 100`，整体提升标题栏层叠层级，下拉菜单随上下文浮于侧栏之上。
+
+**验证**：`npm run build` 通过（vue-tsc + vite build，55 modules）。
+
+## 2026-10-06 调整：标题栏布局开关按钮胶囊化并放大
+
+**性质**：样式调整，纯前端。
+
+**动机**：用户要求右侧布局开关按钮（≡◧◨）加大，且 hover 效果参照左侧菜单的胶囊化样式。
+
+**改动**（TitleBar.vue）：`.tb-layout-btn` 与 `.tb-win-btn` 拆分——布局开关改为 32px 胶囊（border-radius 6px、字号 16→18px、宽 42px）；窗口控制按钮保持 Windows 惯例的通高热区不变；两者共用 hover 背景色不变。
+
+**验证**：`npm run build` 通过（vue-tsc + vite build，55 modules）。
+
+## 2026-10-06 调整：菜单胶囊化选中态 + 下拉菜单快捷键
+
+**性质**：样式 + 交互增强，纯前端。
+
+**动机**：用户反馈菜单（文件/编辑/视图/帮助）hover/选中态上下贴边太满，希望圆角括住文字即可；并要求下拉菜单项增加快捷键提示。
+
+**改动**（TitleBar.vue）：
+1. `.tb-menu-btn` 从 44px 通高改为 30px 胶囊（border-radius 6px + 垂直居中留白），hover/active 括住文字不再贴边。
+2. `MenuItem` 新增 `shortcut` 字段，下拉项右侧置灰右对齐显示快捷键提示；新增全局 keydown（Phase 9 快捷键体系前的最小实现）：Ctrl+B 主侧栏 / Ctrl+Alt+B 辅助侧栏 / Ctrl+Shift+B 活动栏 / Ctrl+, 首选项（先匹配 Alt/Shift 组合避免 Ctrl+B 截胡）。
+3. 「首选项」从 Phase 7 占位改为真实动作——打开主区设置页。
+
+**验证**：`npm run build` 通过（vue-tsc + vite build，55 modules）。
+
+## 2026-10-06 调整：撤销标题文字，加大菜单字体与右侧按钮
+
+**性质**：视觉调整，纯前端。
+
+**动机**：用户澄清「MyTerm」应用名称文字是此前刻意移除的（设计意图：仅 logo + 菜单，不放标题文字），上一轮补标题文字属于误判；真实诉求是菜单字体和右侧布局/窗口按钮大小要与 44px 栏高匹配。
+
+**改动**（TitleBar.vue）：移除 `.tb-title`（模板与样式，意图复用：标题栏不放应用名文字）；菜单按钮字号维持 14px；右侧布局按钮（≡◧◨）与窗口按钮（—▢✕）字号 13px → 16px、宽度 38px → 46px。
+
+**验证**：`npm run build` 通过（vue-tsc + vite build，55 modules）。
+
+## 2026-10-06 修复：标题栏补应用名称文字并加大字号
+
+**性质**：视觉补全，纯前端。
+
+**动机**：用户反馈标题栏变高后标题字体没变大。排查发现标题栏此前只渲染 logo + 菜单，应用名称文字一直缺失；菜单字号 12→13px 变化过小不明显。
+
+**改动**（TitleBar.vue）：logo 右侧新增 `<span class="tb-title">MyTerm</span>`（16px 加粗，与组件注释「logo + 标题 + 菜单栏」的设计对齐）；菜单按钮字号 13px → 14px。
+
+**验证**：`npm run build` 通过（vue-tsc + vite build，55 modules）。
+
+## 2026-10-06 调整：标题栏加高 35px → 44px，更舒展
+
+**性质**：视觉调整，纯前端。
+
+**动机**：用户反馈标题栏太窄、观感憋屈小气。
+
+**改动**（TitleBar.vue，仅样式）：`.titlebar` 与菜单/布局/窗口按钮高度 35px → 44px；字号 12px → 13px；logo 18px → 22px；按钮 padding、分隔符与间距同步放大；下拉菜单 `top` 对齐 44px。
+
+**验证**：`npm run build` 通过（vue-tsc + vite build，55 modules）。
+
+## 2026-10-06 调整：设置图标固定到活动栏最底部（VSCode 风格）
+
+**性质**：视觉顺序调整，纯前端。
+
+**动机**：用户要求设置（dock）图标放到活动栏最下面，与 VSCode 齿轮位于底部一致。
+
+**改动**：`panelStore.ts` 的 `INITIAL_PANELS` 数组中 `settings` 移至末位（数组顺序即 Activity Bar 图标渲染顺序），注释补充「settings 固定最底部」约定。
+
+**验证**：`npm run build` 通过（vue-tsc + vite build，55 modules）。
+
 ## 2026-10-06 同步：PROMPT_TEMPLATE.md 对齐连接状态移除与设置主区页面
 
 **性质**：文档同步（总纲与代码现实对齐）。

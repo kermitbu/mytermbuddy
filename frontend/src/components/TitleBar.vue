@@ -18,6 +18,8 @@ const store = usePanelStore();
 
 interface MenuItem {
   label: string;
+  /** 右侧显示的快捷键提示（如 "Ctrl+B"） */
+  shortcut?: string;
   disabled?: boolean;
   action?: () => void;
   checked?: () => boolean;
@@ -28,14 +30,21 @@ interface MenuGroup {
 }
 
 const menus: MenuGroup[] = [
-  { name: "文件", items: [{ label: "新建连接…（Phase 5 实现）", disabled: true }] },
-  { name: "编辑", items: [{ label: "首选项（Phase 7 实现）", disabled: true }] },
+  // 会话菜单（访问键 Alt+S）：终端软件以「会话」为中心，文件菜单不符合产品语义
+  { name: "会话(S)", items: [{ label: "新建连接…（Phase 5 实现）", disabled: true }] },
+  {
+    name: "编辑",
+    items: [
+      // 首选项：打开主区设置页面（设置已从 Phase 7 占位落地为独立页面）
+      { label: "首选项", shortcut: "Ctrl+,", action: () => store.selectPanel("settings") },
+    ],
+  },
   {
     name: "视图",
     items: [
-      { label: "切换活动栏", action: () => (store.showActivityBar = !store.showActivityBar), checked: () => store.showActivityBar },
-      { label: "切换主侧栏", action: () => (store.showLeftSidebar = !store.showLeftSidebar), checked: () => store.showLeftSidebar },
-      { label: "切换辅助侧栏", action: () => (store.showRightSidebar = !store.showRightSidebar), checked: () => store.showRightSidebar },
+      { label: "切换活动栏", shortcut: "Ctrl+Shift+B", action: () => (store.showActivityBar = !store.showActivityBar), checked: () => store.showActivityBar },
+      { label: "切换主侧栏", shortcut: "Ctrl+B", action: () => (store.showLeftSidebar = !store.showLeftSidebar), checked: () => store.showLeftSidebar },
+      { label: "切换辅助侧栏", shortcut: "Ctrl+Alt+B", action: () => (store.showRightSidebar = !store.showRightSidebar), checked: () => store.showRightSidebar },
     ],
   },
   { name: "帮助", items: [{ label: "关于 MyTerm（Phase 8 实现）", disabled: true }] },
@@ -61,6 +70,35 @@ const onDocClick = (e: MouseEvent) => {
 };
 onMounted(() => document.addEventListener("click", onDocClick));
 onUnmounted(() => document.removeEventListener("click", onDocClick));
+
+// 菜单快捷键（全局，Phase 9 快捷键体系落地前的最小实现）：
+// Ctrl+B 主侧栏 / Ctrl+Alt+B 辅助侧栏 / Ctrl+Shift+B 活动栏 / Ctrl+, 首选项（设置页）
+// 注意：先匹配修饰键多的组合（Alt/Shift），否则 Ctrl+B 会截胡 Ctrl+Alt+B / Ctrl+Shift+B
+const onMenuKeydown = (e: KeyboardEvent) => {
+  // Alt+S：会话菜单访问键（菜单名标注的 (S)）
+  if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    toggleMenu("会话(S)");
+    return;
+  }
+  if (!(e.ctrlKey || e.metaKey)) return;
+  const key = e.key.toLowerCase();
+  if (key === "b" && e.altKey) {
+    store.showRightSidebar = !store.showRightSidebar;
+  } else if (key === "b" && e.shiftKey) {
+    store.showActivityBar = !store.showActivityBar;
+  } else if (key === "b") {
+    store.showLeftSidebar = !store.showLeftSidebar;
+  } else if (key === ",") {
+    store.selectPanel("settings");
+  } else {
+    return;
+  }
+  e.preventDefault();
+  closeMenu();
+};
+onMounted(() => window.addEventListener("keydown", onMenuKeydown));
+onUnmounted(() => window.removeEventListener("keydown", onMenuKeydown));
 
 // 窗口控制（仅 Tauri 环境生效）
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -116,6 +154,7 @@ const onDragStart = (e: MouseEvent) => {
           >
             <span class="tb-check">{{ it.checked && it.checked() ? "✓" : "" }}</span>
             <span class="tb-label">{{ it.label }}</span>
+            <span v-if="it.shortcut" class="tb-shortcut">{{ it.shortcut }}</span>
           </div>
         </div>
       </nav>
@@ -138,45 +177,53 @@ const onDragStart = (e: MouseEvent) => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 35px;
+  height: 44px;
   flex-shrink: 0;
+  /* 标题栏的 backdrop-filter 会形成独立层叠上下文，下拉菜单的 z-index 被困在里面；
+     必须整体提升标题栏层级，否则 DOM 靠后的侧栏（同样有 backdrop-filter）会盖住下拉菜单 */
+  position: relative;
+  z-index: 100;
   background: rgba(30, 30, 46, 0.85);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid #313244;
   color: #cdd6f4;
-  font-size: 12px;
+  font-size: 13px;
   user-select: none;
 }
 
 .tb-left {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding-left: 8px;
+  gap: 6px;
+  padding-left: 12px;
 }
 
 .tb-logo {
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
   object-fit: contain;
-  border-radius: 4px;
+  border-radius: 5px;
 }
 
 .tb-menu {
   display: flex;
   align-items: center;
   position: relative;
+  margin-left: 4px;
 }
 
 .tb-menu-btn {
   background: none;
   border: none;
   color: #cdd6f4;
-  height: 35px;
-  padding: 0 8px;
+  /* 胶囊样式：不上下贴边，圆角括住文字 */
+  height: 30px;
+  margin: 0 2px;
+  border-radius: 6px;
+  padding: 0 10px;
   cursor: pointer;
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .tb-menu-btn:hover,
@@ -186,7 +233,7 @@ const onDragStart = (e: MouseEvent) => {
 
 .tb-dropdown {
   position: absolute;
-  top: 35px;
+  top: 44px;
   left: 0;
   min-width: 200px;
   background: #1e1e2e;
@@ -223,6 +270,14 @@ const onDragStart = (e: MouseEvent) => {
   color: #89b4fa;
 }
 
+/* 菜单项右侧快捷键提示：右对齐置灰 */
+.tb-shortcut {
+  margin-left: auto;
+  padding-left: 32px;
+  color: #6c7086;
+  font-size: 12px;
+}
+
 .tb-right {
   display: flex;
   align-items: center;
@@ -230,15 +285,28 @@ const onDragStart = (e: MouseEvent) => {
   padding-right: 4px;
 }
 
-.tb-layout-btn,
+/* 布局开关：胶囊样式（同左侧菜单），图标更大 */
+.tb-layout-btn {
+  background: none;
+  border: none;
+  color: #cdd6f4;
+  height: 32px;
+  min-width: 42px;
+  margin: 0 2px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 18px;
+}
+
+/* 窗口控制：保持 Windows 惯例的通高热区 */
 .tb-win-btn {
   background: none;
   border: none;
   color: #cdd6f4;
-  height: 35px;
-  min-width: 34px;
+  height: 44px;
+  min-width: 46px;
   cursor: pointer;
-  font-size: 13px;
+  font-size: 16px;
 }
 
 .tb-layout-btn:hover,
@@ -253,8 +321,8 @@ const onDragStart = (e: MouseEvent) => {
 
 .tb-sep {
   width: 1px;
-  height: 18px;
+  height: 20px;
   background: #313244;
-  margin: 0 4px;
+  margin: 0 6px;
 }
 </style>

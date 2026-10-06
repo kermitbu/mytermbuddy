@@ -9,12 +9,27 @@
  *
  * 当前根据「会话管理」选中的会话显示占位内容；打开主区页面（如设置）时整页替换占位。
  */
+import { computed } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
 import { usePanelStore } from "../stores/panelStore";
 import { getPanelIconSvg } from "./icons";
 import SettingsPage from "./SettingsPage.vue";
 const session = useSessionStore();
 const panel = usePanelStore();
+
+/**
+ * 命令群发分块网格布局：
+ * ≤3 台单行铺开（2→左右、3→左中右），≥4 台按 ceil(√n) 列折行（4→田字、5~6→3列2行…）
+ */
+const broadcastGridStyle = computed(() => {
+  const n = session.broadcastTargetHosts.length;
+  const cols = n <= 3 ? n : Math.ceil(Math.sqrt(n));
+  const rows = Math.ceil(n / cols);
+  return {
+    gridTemplateColumns: `repeat(${cols}, 1fr)`,
+    gridTemplateRows: `repeat(${rows}, 1fr)`,
+  };
+});
 </script>
 
 <template>
@@ -22,7 +37,34 @@ const panel = usePanelStore();
     <!-- 主区独立页面（VSCode 风格，如设置；Phase 2 会被正式 Tab 系统替代） -->
     <SettingsPage v-if="panel.mainPage === 'settings'" />
     <template v-else>
-      <div v-if="session.selectedSession" class="main-placeholder">
+      <!-- 命令群发视图：勾选目标后自动分块（不复用会话 pane），Phase 4 在此接各主机实时输出 -->
+      <div
+        v-if="session.broadcastTargetHosts.length"
+        class="broadcast-grid"
+        :style="broadcastGridStyle"
+      >
+        <div
+          v-for="h in session.broadcastTargetHosts"
+          :key="h.id"
+          class="bpane"
+        >
+          <div class="bpane-head">
+            <span class="bpane-dot" />
+            <span class="bpane-title">{{ h.name }}</span>
+            <span class="bpane-badge">群发目标</span>
+          </div>
+          <div class="bpane-body">
+            <template v-if="session.lastBroadcast">
+              <div class="bpane-cmd">$ {{ session.lastBroadcast.command }}</div>
+              <div class="bpane-out">
+                （Phase 4 接真实执行，此处实时显示 {{ h.name }} 的输出）
+              </div>
+            </template>
+            <div v-else class="bpane-wait">等待群发命令…（在左栏输入并发送）</div>
+          </div>
+        </div>
+      </div>
+      <div v-else-if="session.selectedSession" class="main-placeholder">
         <div class="placeholder-icon" v-html="getPanelIconSvg('sessions')" />
         <div class="placeholder-text">
           <h2>会话：{{ session.selectedSession.name }}</h2>
@@ -76,5 +118,78 @@ const panel = usePanelStore();
 .placeholder-text p {
   margin: 4px 0;
   font-size: 12px;
+}
+
+/* 命令群发分块：1px 缝隙 + 深底色形成分隔线观感，每块独立头部与滚动输出区 */
+.broadcast-grid {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  gap: 1px;
+  padding: 1px;
+  background: #313244;
+}
+.bpane {
+  background: #181825;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.bpane-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: #1e1e2e;
+  border-bottom: 1px solid #313244;
+  font-size: 12px;
+  color: #cdd6f4;
+  flex-shrink: 0;
+}
+.bpane-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #a6e3a1;
+  flex-shrink: 0;
+}
+.bpane-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bpane-badge {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 10px;
+  color: #89b4fa;
+  border: 1px solid #89b4fa;
+  border-radius: 3px;
+  padding: 0 4px;
+  line-height: 14px;
+}
+.bpane-body {
+  flex: 1;
+  overflow: auto;
+  padding: 8px 10px;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #cdd6f4;
+}
+.bpane-cmd {
+  color: #a6e3a1;
+  margin-bottom: 6px;
+  word-break: break-all;
+}
+.bpane-out,
+.bpane-wait {
+  color: #6c7086;
+  font-style: italic;
+}
+.bpane-wait {
+  color: #585b70;
 }
 </style>
