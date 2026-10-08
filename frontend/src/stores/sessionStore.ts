@@ -14,6 +14,7 @@
 import { defineStore } from "pinia";
 import { ref, computed, reactive } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import { usePaneStore, type PaneNode } from "./paneStore";
 
 export interface Host {
   id: string;
@@ -39,6 +40,9 @@ export interface Session {
   hostId: string;
   name: string;
 }
+
+/** 拖拽放置位置：into=嵌套进目标分组；before/after=作为目标节点的同级前/后插入 */
+export type DropPosition = "into" | "before" | "after";
 
 /** Phase 1 占位数据：两个环境分组 + 各 2 主机（含 1 个已连接） */
 const INITIAL_GROUPS: HostGroup[] = [
@@ -70,6 +74,8 @@ const INITIAL_SESSIONS: Session[] = [
 
 export const useSessionStore = defineStore("session", () => {
   // --- state ---
+  // 主区 pane 树（引入以按主机汇总已开终端；paneStore 不反向依赖本 store，无循环引用）
+  const pane = usePaneStore();
   const hostGroups = ref<HostGroup[]>(INITIAL_GROUPS);
   const sessions = ref<Session[]>(INITIAL_SESSIONS);
   const selectedHostId = ref<string | null>("h1");
@@ -77,20 +83,65 @@ export const useSessionStore = defineStore("session", () => {
 
   // --- getters ---
   const allHosts = computed(() => hostGroups.value.flatMap((g) => g.hosts));
-  // 已连接主机（第二段列表）：排除本地 shell 主机（它们直接开终端，不进 SSH 会话/群发目标）
+  // 已连接主机（群发/SSH 目标用）：排除本地 shell 主机（它们直接开终端，不走 SSH 会话/群发目标）
   const connectedHosts = computed(() =>
     allHosts.value.filter((h) => h.connected && !h.shell),
   );
+  /**
+   * 第二段「已连接主机」展示列表：
+   * - 已连接的非 shell 主机（h1/h3 等）始终在列；
+   * - 本地 shell 主机（PowerShell/CMD）首次双击打开终端（主区产生 tab）后自动出现，
+   *   关闭其所有 tab 后移出——与用户预期「双击打开则已连接列表中增加一条」一致。
+   */
+  const connectedHostList = computed<Host[]>(() => {
+    const opened = new Set<string>();
+    const walk = (node: PaneNode | null) => {
+      if (!node) return;
+      if (node.kind === "leaf") {
+        for (const t of node.tabs) if (t.hostId) opened.add(t.hostId);
+      } else {
+        walk(node.children[0]);
+        walk(node.children[1]);
+      }
+    };
+    walk(pane.root);
+    return allHosts.value.filter(
+      (h) => h.connected && (!h.shell || opened.has(h.id)),
+    );
+  });
   const selectedHost = computed(
     () => allHosts.value.find((h) => h.id === selectedHostId.value) ?? null,
   );
-  const selectedHostSessions = computed(() =>
-    selectedHostId.value
-      ? sessions.value.filter((s) => s.hostId === selectedHostId.value)
-      : [],
-  );
+  /**
+   * 选中主机的「会话」列表（第三段）：
+   * - 本地 shell 主机（host.shell 存在）→ 动态取自主区已开终端 tab，按 hostId 汇总，
+   *   因此一个主机可显示多个 cmd（双击多次 = 多个 tab），与 SSH 主机行为一致。
+   * - 占位 SSH 主机（无 shell）→ 沿用静态会话列表（Phase 4 接真实连接后改为动态）。
+   */
+  const selectedHostSessions = computed<Session[]>(() => {
+    const hid = selectedHostId.value;
+    if (!hid) return [];
+    const host = allHosts.value.find((h) => h.id === hid);
+    if (host?.shell) {
+      const out: Session[] = [];
+      const walk = (node: PaneNode | null) => {
+        if (!node) return;
+        if (node.kind === "leaf") {
+          for (const t of node.tabs) {
+            if (t.hostId === hid) out.push({ id: t.id, hostId: hid, name: t.title });
+          }
+        } else {
+          walk(node.children[0]);
+          walk(node.children[1]);
+        }
+      };
+      walk(pane.root);
+      return out;
+    }
+    return sessions.value.filter((s) => s.hostId === hid);
+  });
   const selectedSession = computed(
-    () => sessions.value.find((s) => s.id === selectedSessionId.value) ?? null,
+    () => selectedHostSessions.value.find((s) => s.id === selectedSessionId.value) ?? null,
   );
 
   // --- actions ---
@@ -99,6 +150,19 @@ export const useSessionStore = defineStore("session", () => {
   };
   const selectSession = (id: string) => {
     selectedSessionId.value = id;
+    const s = sessions.value.find((x) => x.id === id);
+    if (s) selectedHostId.value = s.hostId;
+  };
+  /**
+   * 重命名会话：shell 会话的标题权威来源是主区 tab（第三段动态读取它），故优先改 tab 标题，
+   * 改名即与左侧「会话」列表、主区 tab 双向联动；静态 SSH 会话无 tab，则改静态会话列表。
+   */
+  const renameSession = (id: string, name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    pane.renameTab(id, trimmed);
+    const s = sessions.value.find((x) => x.id === id);
+    if (s) s.name = trimmed;
   };
 
   /** 按「/」分隔的路径定位或新建分组（如 环境/区域/集群），逐级缺失则创建，返回最深一层分组 */
@@ -214,32 +278,201 @@ export const useSessionStore = defineStore("session", () => {
     return undefined;
   };
 
-  // 拖拽悬停高亮：全局单一状态（树是递归组件，各实例私有 ref 会导致父子同时高亮、拖完残留）
-  const dragOverGroupId = ref<string | null>(null);
-  const setDragOverGroup = (id: string | null) => {
-    dragOverGroupId.value = id;
+  // 拖拽悬停高亮：全局单一状态（递归树各实例私有 ref 会造成父子同时高亮、拖完残留）。
+  // 带位置信息：into=嵌套进目标分组；before/after=作为目标节点的同级前/后插入（上下重排）。
+  const dragOver = ref<{ id: string; position: DropPosition } | null>(null);
+  const setDragOver = (t: { id: string; position: DropPosition } | null) => {
+    dragOver.value = t;
+  };
+  /** 当前正在拖拽的节点（dragover 阶段 dataTransfer 不可读类型，需在 store 记住源，用于判定「拖回父级=提取」 */
+  const draggingId = ref<string | null>(null);
+  const draggingType = ref<"host" | "group" | null>(null);
+  const setDragging = (id: string | null, type: "host" | "group" | null) => {
+    draggingId.value = id;
+    draggingType.value = type;
   };
 
-  /** 拖拽：把主机从原分组移到目标分组（含嵌套定位与跨层移动）；主机已在目标分组时保持原位不重排 */
-  const moveHost = (hostId: string, targetGroupId: string) => {
-    const target = findGroupById(hostGroups.value, targetGroupId);
-    // 放回原分组（含主机本就直属于目标分组）视为无操作，避免顺序被重排到末尾
-    if (target?.hosts.some((h) => h.id === hostId)) return;
-    let moved: Host | undefined;
-    const removeFrom = (groups: HostGroup[]): boolean => {
-      for (const g of groups) {
-        const idx = g.hosts.findIndex((h) => h.id === hostId);
-        if (idx !== -1) {
-          moved = g.hosts.splice(idx, 1)[0];
-          return true;
-        }
-        if (g.children && removeFrom(g.children)) return true;
+  /** 递归定位节点（host 或 group）在树中的位置，返回其所在数组、下标与父分组 */
+  const findLocation = (
+    groups: HostGroup[],
+    id: string,
+    parentGroup: HostGroup | null = null,
+  ): { node: Host | HostGroup; list: (Host | HostGroup)[]; index: number; parentGroup: HostGroup | null } | null => {
+    for (let i = 0; i < groups.length; i++) {
+      const g = groups[i];
+      if (g.id === id) return { node: g, list: groups, index: i, parentGroup };
+      const hi = g.hosts.findIndex((h) => h.id === id);
+      if (hi !== -1) return { node: g.hosts[hi], list: g.hosts, index: hi, parentGroup: g };
+      if (g.children && g.children.length) {
+        const r = findLocation(g.children, id, g);
+        if (r) return r;
       }
-      return false;
+    }
+    return null;
+  };
+
+  /** 判断 ancestorId 是否为 nodeId 的祖先（含间接），用于阻止把分组拖进自身子树 */
+  const isDescendant = (ancestorId: string, nodeId: string): boolean => {
+    const a = findGroupById(hostGroups.value, ancestorId);
+    if (!a) return false;
+    let found = false;
+    const walk = (groups: HostGroup[]) => {
+      for (const g of groups) {
+        if (g.id === nodeId) {
+          found = true;
+          return;
+        }
+        if (g.children) walk(g.children);
+      }
     };
-    removeFrom(hostGroups.value);
-    if (!target || !moved) return;
-    target.hosts.push(moved);
+    walk(a.children ?? []);
+    return found;
+  };
+
+  /** 根级空白 drop 区的虚拟 id（与真实分组 id 不会冲突） */
+  const ROOT_DROP_ID = "__root__";
+
+  /** 查节点（host 或 group）的直接父分组；group 在根级时返回 null */
+  const parentGroupOf = (id: string): HostGroup | null => {
+    let found: HostGroup | null = null;
+    const walk = (groups: HostGroup[], parent: HostGroup | null) => {
+      for (const g of groups) {
+        if (g.id === id || g.hosts.some((h) => h.id === id)) {
+          found = parent;
+          return;
+        }
+        if (g.children) walk(g.children, g);
+      }
+    };
+    walk(hostGroups.value, null);
+    return found;
+  };
+
+  /**
+   * 通用拖拽移动：把 dragType 节点（host/group）移动到目标位置。
+   * - position="into"：作为目标分组的子级（host→hosts，group→children，末尾追加）
+   * - position="before"/"after"：作为目标节点（targetType）的同级前/后插入（上下重排）
+   * 不合法组合按直觉回退：host 落 group 上→归入该 group；group 落 host 上→作为该 host 所在分组的子分组。
+   */
+  const moveNode = (
+    dragId: string,
+    dragType: "host" | "group",
+    targetId: string,
+    targetType: "host" | "group",
+    position: DropPosition,
+  ) => {
+    if (dragId === targetId) return;
+    // 不能把分组移入自身或后代（会破坏树）
+    if (dragType === "group" && isDescendant(dragId, targetId)) return;
+
+    // into 且 host 已在目标分组：无操作，避免被重排到末尾
+    if (position === "into" && dragType === "host") {
+      const tg = findGroupById(hostGroups.value, targetId);
+      if (tg && tg.hosts.some((h) => h.id === dragId)) return;
+    }
+
+    const loc = findLocation(hostGroups.value, dragId);
+    if (!loc) return;
+    const [moved] = loc.list.splice(loc.index, 1);
+    if (!moved) return;
+
+    if (position === "into") {
+      const tg = findGroupById(hostGroups.value, targetId);
+      if (!tg) {
+        loc.list.splice(loc.index, 0, moved);
+        return;
+      }
+      if (dragType === "host") tg.hosts.push(moved as Host);
+      else {
+        tg.children = tg.children ?? [];
+        tg.children.push(moved as HostGroup);
+      }
+      return;
+    }
+
+    // before / after：插入目标同级列表
+    const tloc = findLocation(hostGroups.value, targetId);
+    if (!tloc) {
+      loc.list.splice(loc.index, 0, moved);
+      return;
+    }
+    let list: (Host | HostGroup)[] = tloc.list;
+    let idx = tloc.index;
+    if (dragType === "host") {
+      if (targetType === "host") {
+        idx = position === "before" ? tloc.index : tloc.index + 1;
+      } else {
+        // host 拖到分组同级位置（before/after）= 提取意图：
+        // 目标是嵌套子分组 → 提到其父分组的 hosts 末尾（上移一层）；
+        // 目标已在根级（host 无法放根级）→ 回退归入该分组
+        const tg = findGroupById(hostGroups.value, targetId);
+        if (!tg) {
+          loc.list.splice(loc.index, 0, moved);
+          return;
+        }
+        const gp = parentGroupOf(targetId);
+        if (gp) {
+          gp.hosts.push(moved as Host);
+        } else {
+          // 目标已在根级（host 无法放根级）：若 host 本就属于该分组则原位还原（no-op），否则归入
+          if (loc.parentGroup === tg) {
+            loc.list.splice(loc.index, 0, moved);
+            return;
+          }
+          tg.hosts.push(moved as Host);
+        }
+        return;
+      }
+    } else {
+      if (targetType === "group") {
+        idx = position === "before" ? tloc.index : tloc.index + 1;
+      } else {
+        // group 拖到 host 同级位置 → 作为该 host 所在分组的子分组（前→首，后→尾）
+        const tg = findGroupById(hostGroups.value, targetId);
+        if (!tg) {
+          loc.list.splice(loc.index, 0, moved);
+          return;
+        }
+        tg.children = tg.children ?? [];
+        idx = position === "before" ? 0 : tg.children.length;
+        list = tg.children;
+      }
+    }
+    list.splice(idx, 0, moved);
+  };
+
+  /** 拖到树空白区（根级）：分组提到根级末尾；主机提到其顶层祖先分组的 hosts 末尾。
+   *  已处于该目标位置时还原原位（no-op），避免拖一下就被重排到末尾。 */
+  const moveNodeToRoot = (dragId: string, dragType: "host" | "group") => {
+    if (!dragId) return;
+    const loc = findLocation(hostGroups.value, dragId);
+    if (!loc) return;
+    const [moved] = loc.list.splice(loc.index, 1);
+    if (!moved) return;
+    if (dragType === "group") {
+      // 已在根级 = no-op，插回原位
+      if (hostGroups.value.includes(moved as HostGroup)) {
+        loc.list.splice(loc.index, 0, moved);
+        return;
+      }
+      hostGroups.value.push(moved as HostGroup);
+      return;
+    }
+    // host 沿父分组链上溯到顶层根分组；已在顶层分组 = no-op，插回原位
+    let top = loc.parentGroup;
+    if (top) {
+      let up = parentGroupOf(top.id);
+      while (up) {
+        top = up;
+        up = parentGroupOf(top.id);
+      }
+      if (loc.parentGroup === top) {
+        loc.list.splice(loc.index, 0, moved);
+        return;
+      }
+    }
+    if (top) top.hosts.push(moved as Host);
+    else if (hostGroups.value.length) hostGroups.value[0].hosts.push(moved as Host);
   };
 
   /** 本地环境分组 id（检测出的 shell 主机归入此分组，点击直接开本地终端） */
@@ -312,20 +545,29 @@ export const useSessionStore = defineStore("session", () => {
     selectedSessionId,
     allHosts,
     connectedHosts,
+    connectedHostList,
     selectedHost,
     selectedHostSessions,
     selectedSession,
     selectHost,
     selectSession,
+    renameSession,
     createHost,
     createGroup,
     collapseAllGroups,
     expandAllGroups,
     areAllGroupsCollapsed,
-    moveHost,
     initLocalShells,
-    dragOverGroupId,
-    setDragOverGroup,
+    dragOver,
+    setDragOver,
+    draggingId,
+    draggingType,
+    setDragging,
+    isDescendant,
+    parentGroupOf,
+    ROOT_DROP_ID,
+    moveNode,
+    moveNodeToRoot,
     collapsedGroups,
     toggleGroup,
     broadcastTargetIds,

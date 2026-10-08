@@ -21,6 +21,8 @@ const props = defineProps<{
   sessionId: string;
   /** 是否为当前显示的 tab（决定键盘捕获与聚焦） */
   active: boolean;
+  /** shell 种类（"powershell"/"cmd"/…），本地环境主机必有；透传给 create_session 启动正确 shell */
+  shell?: string;
 }>();
 
 // ===== Rust 快照结构（字段名与 serde 序列化对齐，snake_case） =====
@@ -117,7 +119,7 @@ let resizeObserver: ResizeObserver | null = null;
 const requestCreate = () => {
   if (createRequested || cols < 2 || rows < 2) return;
   createRequested = true;
-  invoke("create_session", { sessionId: props.sessionId, cols, rows, shell: null }).catch((err) =>
+  invoke("create_session", { sessionId: props.sessionId, cols, rows, shell: props.shell ?? null }).catch((err) =>
     console.error("create_session failed:", err),
   );
 };

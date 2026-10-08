@@ -17,6 +17,43 @@ const toggle = (key: "groups" | "connected" | "sessions" | "broadcast") => {
   collapsed[key] = !collapsed[key];
 };
 
+// --- 第三段「会话」内联改名：双击进入编辑，回车/失焦提交，Esc 取消 ---
+const vFocus = { mounted: (el: HTMLInputElement) => { el.focus(); el.select(); } };
+const editingId = ref<string | null>(null);
+const editingName = ref("");
+const startEdit = (s: { id: string; name: string }) => {
+  editingId.value = s.id;
+  editingName.value = s.name;
+};
+/**
+ * Windows 习惯：两次「有间隔的单击」改名——间隔太短（< RENAME_MIN，等同双击）不改名，
+ * 间隔太长（> RENAME_MAX，视为两次独立选中）也不改名；只有落在 [MIN, MAX] 区间才进入改名。
+ */
+const RENAME_MIN = 500;
+const RENAME_MAX = 1000;
+let lastClickId: string | null = null;
+let lastClickTs = 0;
+const onSessionClick = (s: { id: string; name: string }) => {
+  if (editingId.value === s.id) return;
+  const now = Date.now();
+  const gap = now - lastClickTs;
+  if (lastClickId === s.id && gap >= RENAME_MIN && gap <= RENAME_MAX) {
+    lastClickId = null;
+    startEdit(s);
+  } else {
+    lastClickId = s.id;
+    lastClickTs = now;
+    session.selectSession(s.id);
+  }
+};
+const commitEdit = (s: { id: string }) => {
+  session.renameSession(s.id, editingName.value);
+  editingId.value = null;
+};
+const cancelEdit = () => {
+  editingId.value = null;
+};
+
 
 // --- 新建主机（弹窗）：Phase 1 仅前端生成，默认已连接并自动产生会话；Phase 4 接入 Rust 真实连接 ---
 // 分组可填可选：填已有分组名则归入，填新名则新建分组
@@ -94,6 +131,23 @@ const toggleAll = () => {
   }
 };
 
+/** 拖到树空白区（根级）：分组提到根级末尾；主机提到其顶层祖先分组（见 moveNodeToRoot） */
+const onDropRoot = (e: DragEvent) => {
+  const nid = e.dataTransfer?.getData("text/node-id");
+  const ntype = e.dataTransfer?.getData("text/node-type") as "host" | "group" | undefined;
+  session.setDragOver(null);
+  session.setDragging(null, null);
+  if (nid && ntype) session.moveNodeToRoot(nid, ntype);
+};
+
+/** 根级空白区拖拽高亮（内部分组块已 stopPropagation，此处仅空白区触发） */
+const onDragOverRoot = () => {
+  session.setDragOver({ id: session.ROOT_DROP_ID, position: "into" });
+};
+const onLeaveRoot = () => {
+  if (session.dragOver?.id === session.ROOT_DROP_ID) session.setDragOver(null);
+};
+
 // --- 命令群发：勾选已连接主机为目标，底部输入框回车群发（Phase 1 占位，Phase 4 接真实 PTY） ---
 const broadcastInput = ref("");
 const broadcastTip = ref("");
@@ -138,7 +192,15 @@ onUnmounted(() => window.clearTimeout(tipTimer));
           </button>
         </div>
       </div>
-      <div v-show="!collapsed.groups" class="sp-list">
+      <!-- 树空白区也允许放置：拖到根级空白 = 提到最外层（分组→根级末尾；主机→顶层祖先分组） -->
+      <div
+        v-show="!collapsed.groups"
+        class="sp-list"
+        :class="{ 'drop-root': session.dragOver?.id === session.ROOT_DROP_ID }"
+        @dragover.prevent="onDragOverRoot"
+        @dragleave="onLeaveRoot"
+        @drop.prevent="onDropRoot"
+      >
         <GroupTree :groups="session.hostGroups" :depth="0" />
       </div>
     </section>
@@ -153,7 +215,7 @@ onUnmounted(() => window.clearTimeout(tipTimer));
       </div>
       <div v-show="!collapsed.connected" class="sp-list">
         <div
-          v-for="h in session.connectedHosts"
+          v-for="h in session.connectedHostList"
           :key="h.id"
           class="sp-item"
           :class="{ sel: session.selectedHostId === h.id }"
@@ -171,7 +233,7 @@ onUnmounted(() => window.clearTimeout(tipTimer));
           <span class="sp-dot on" />
           <span class="sp-name">{{ h.name }}</span>
         </div>
-        <div v-if="!session.connectedHosts.length" class="sp-empty">无已连接主机</div>
+        <div v-if="!session.connectedHostList.length" class="sp-empty">无已连接主机</div>
       </div>
     </section>
 
@@ -189,9 +251,20 @@ onUnmounted(() => window.clearTimeout(tipTimer));
           :key="s.id"
           class="sp-item"
           :class="{ sel: session.selectedSessionId === s.id }"
-          @click="session.selectSession(s.id)"
+          @click="onSessionClick(s)"
         >
-          <span class="sp-name">{{ s.name }}</span>
+          <input
+            v-if="editingId === s.id"
+            v-model="editingName"
+            v-focus
+            class="sp-rename-input"
+            :size="Math.max(4, editingName.length || 4)"
+            @click.stop
+            @keydown.enter="commitEdit(s)"
+            @keydown.esc="cancelEdit"
+            @blur="commitEdit(s)"
+          />
+          <span v-else class="sp-name">{{ s.name }}</span>
         </div>
         <div v-if="!session.selectedHostSessions.length" class="sp-empty">
           该主机暂无会话
@@ -326,6 +399,12 @@ onUnmounted(() => window.clearTimeout(tipTimer));
   margin-bottom: 4px;
 }
 
+/* 根级空白放置区高亮：拖到树空白处（提到最外层）时整块描边 */
+.sp-list.drop-root {
+  box-shadow: inset 0 0 0 1px #89b4fa;
+  border-radius: 4px;
+}
+
 .sp-group-title {
   display: flex;
   align-items: center;
@@ -438,5 +517,17 @@ onUnmounted(() => window.clearTimeout(tipTimer));
 .broadcast-tip {
   font-size: 11px;
   color: #a6e3a1;
+}
+.sp-rename-input {
+  flex: 0 1 auto;
+  min-width: 60px;
+  width: auto;
+  background: #11111b;
+  border: 1px solid #89b4fa;
+  border-radius: 4px;
+  color: #cdd6f4;
+  font-size: 11px;
+  padding: 1px 4px;
+  outline: none;
 }
 </style>

@@ -16,13 +16,18 @@
  */
 import { defineStore } from "pinia";
 import { ref } from "vue";
+import { useSessionStore } from "./sessionStore";
 
-/** 终端 tab（sessionId 必填：每个 tab 对应一个真实后端会话/PTY） */
+/** 终端 tab（每个 tab 对应一个真实后端会话/PTY，sessionId 全局唯一） */
 export interface TermTab {
   id: string;
   title: string;
-  /** 关联的会话 id（用于会话面板选中时定位/复用已开 tab + 后端 PTY 会话标识） */
+  /** 关联的后端会话 id（= create_session 的 session_id，全局唯一，用于定位/关闭 PTY） */
   sessionId: string;
+  /** 所属主机 id（本地 shell 主机或 SSH 主机），用于会话面板按主机汇总已开终端 */
+  hostId?: string;
+  /** shell 种类（"powershell"/"cmd"/…），本地环境必有；透传给 create_session 启动正确 shell */
+  shell?: string;
 }
 
 /** 叶子节点：一个 Pane 容器（TabBar + Canvas 显示区） */
@@ -64,6 +69,8 @@ const RATIO_MAX = 0.85;
 /** 生成自增 id（pane/tab 共用计数器，避免 Date.now() 同毫秒碰撞） */
 let seq = 0;
 const nextId = (prefix: string) => `${prefix}_${seq++}`;
+/** 每个主机已开终端的计数（用于 tab 标题编号，便于区分同一主机的多个同名 shell） */
+const hostSeq = new Map<string, number>();
 
 /** 构造一个只含指定 tabs 的叶子 */
 const makeLeaf = (tabs: TermTab[]): PaneLeaf => ({
@@ -191,12 +198,28 @@ export const usePaneStore = defineStore("pane", () => {
     activePaneId.value = paneId;
   };
 
-  /** 点击 tab → 激活该 tab 并把所在 pane 设为活动 pane */
+  /**
+   * 点击 tab → 激活该 tab 并把所在 pane 设为活动 pane。
+   * 同时让左栏「已连接主机」（selectedHostId）与「会话」（selectedSessionId）
+   * 跟随当前 tab 高亮：本地 shell tab 直接用 tab.hostId；SSH 占位 tab 无 hostId 时
+   * 退而从 sessionStore.sessions 按 sessionId 反查 hostId。
+   */
   const activateTab = (paneId: string, tabId: string) => {
     const leaf = findLeaf(root.value, paneId);
     if (!leaf) return;
     leaf.activeTabId = tabId;
     activePaneId.value = paneId;
+
+    const tab = leaf.tabs.find((t) => t.id === tabId);
+    if (!tab) return;
+    const session = useSessionStore();
+    let hid: string | null = tab.hostId ?? null;
+    if (!hid) {
+      const s = session.sessions.find((x) => x.id === tab.sessionId);
+      hid = s?.hostId ?? null;
+    }
+    session.selectedHostId = hid;
+    session.selectedSessionId = tab.sessionId;
   };
 
   /**
@@ -224,6 +247,48 @@ export const usePaneStore = defineStore("pane", () => {
     }
   };
 
+  /**
+   * 为主机开一个「新终端」：永远新建独立 tab（全局唯一 sessionId），**不复用**已有 tab。
+   *
+   * 与 `openSessionTab`（选中已有会话时切换，不新建）的区别：本函数用于双击/右键「打开」主机，
+   * 语义是「再开一个终端」，因此同一主机可开多个（本地 cmd 双击多次 = 多个 cmd tab），
+   * 行为向 SSH 主机一致（一个主机多个会话）。
+   *
+   * # 参数
+   * - host：{ id, name, shell? }；shell 为 shell 种类（本地环境必有，SSH 占位主机暂无）。
+   *
+   * # 返回
+   * 新 tab 的 sessionId（调用方据此同步会话面板选中态）。
+   */
+  const openTerminalForHost = (host: {
+    id: string;
+    name: string;
+    shell?: string;
+  }): string => {
+    const sessionId = `term-${seq++}`;
+    // 同主机内按顺序编号（如 "1. PowerShell" / "2. PowerShell"），关闭后计数继续递增以便区分
+    const n = (hostSeq.get(host.id) ?? 0) + 1;
+    hostSeq.set(host.id, n);
+    const tab: TermTab = {
+      id: sessionId,
+      title: `${n}. ${host.name}`,
+      sessionId,
+      hostId: host.id,
+      shell: host.shell,
+    };
+    const target =
+      (activePaneId.value ? findLeaf(root.value, activePaneId.value) : null) ??
+      firstLeaf(root.value);
+    if (target) {
+      putTab(target.id, tab);
+    } else {
+      const leaf = makeLeaf([tab]);
+      root.value = leaf;
+      activePaneId.value = leaf.id;
+    }
+    return sessionId;
+  };
+
   /** 关闭 tab：从 leaf 移除；空 leaf 收缩树；活动 pane 失效时回退到第一个 leaf */
   const closeTab = (paneId: string, tabId: string) => {
     const leaf = findLeaf(root.value, paneId);
@@ -236,6 +301,26 @@ export const usePaneStore = defineStore("pane", () => {
       root.value = removeLeaf(root.value, paneId);
       if (activePaneId.value === paneId) activePaneId.value = firstLeaf(root.value)?.id ?? null;
     }
+  };
+
+  /**
+   * 重命名 tab：遍历整棵树定位 tab 并改标题。主区 tab 与左侧「会话」列表（shell 主机动态读取
+   * 此标题）共用同一字段，故改名一处即两处联动。
+   */
+  const renameTab = (tabId: string, name: string) => {
+    const walk = (node: PaneNode | null): boolean => {
+      if (!node) return false;
+      if (node.kind === "leaf") {
+        const t = node.tabs.find((x) => x.id === tabId);
+        if (t) {
+          t.title = name;
+          return true;
+        }
+        return false;
+      }
+      return walk(node.children[0]) || walk(node.children[1]);
+    };
+    walk(root.value);
   };
 
   /**
@@ -342,6 +427,28 @@ export const usePaneStore = defineStore("pane", () => {
     activePaneId.value = newLeaf.id;
   };
 
+  /**
+   * tab 落到另一个 tab 上（同 pane 的 TabBar 内）：重排顺序。
+   * 仅处理「同 leaf 内」的重排；跨 pane 的 tab 移动仍由 pane 显示区 drop 负责。
+   */
+  const dropOnTab = (targetPaneId: string, targetTabId: string) => {
+    const payload = dragPayload;
+    dragPayload = null;
+    dropHint.value = null;
+    if (!payload) return;
+    const { paneId: fromPaneId, tabId: fromTabId } = payload;
+    if (fromPaneId !== targetPaneId) return; // 跨 pane：交给 pane 级 drop
+    const leaf = findLeaf(root.value, targetPaneId);
+    if (!leaf) return;
+    const fromIdx = leaf.tabs.findIndex((t) => t.id === fromTabId);
+    const toIdx = leaf.tabs.findIndex((t) => t.id === targetTabId);
+    if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return;
+    const tabs = leaf.tabs.slice();
+    const [moved] = tabs.splice(fromIdx, 1);
+    tabs.splice(toIdx, 0, moved);
+    leaf.tabs = tabs;
+  };
+
   return {
     // state
     root,
@@ -351,7 +458,9 @@ export const usePaneStore = defineStore("pane", () => {
     activatePane,
     activateTab,
     openSessionTab,
+    openTerminalForHost,
     closeTab,
+    renameTab,
     splitTab,
     setSplitRatio,
     beginTabDrag,
@@ -359,5 +468,6 @@ export const usePaneStore = defineStore("pane", () => {
     dragOverPane,
     dragLeavePane,
     dropOnPane,
+    dropOnTab,
   };
 });

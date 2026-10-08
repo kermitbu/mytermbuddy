@@ -4,6 +4,283 @@
 > 新条目置顶，条目之间仅空一行，不使用 `---` 分隔线。
 > 预开发阶段（一行代码没写之前）的所有规范/架构/提示词调整汇总成一条。Phase 0（代码迭代开始）后每 Phase 一条。
 
+## 2026-10-08 功能：主机分组支持分组拖拽（嵌套子分组）+ 上下重排
+
+**性质**：交互增强（段1 主机分组树拖拽）。
+
+**动机**：用户要求分组也能拖动——A 分组拖到 B 分组里成为其子分组；并且分组/主机项都可通过拖拽调整上下摆放顺序。
+
+**改动点**：
+- `sessionStore`：
+  - 拖拽高亮状态由单一 `dragOverGroupId` 升级为带位置的 `dragOver: { id, position: 'into'|'before'|'after' }`（新增 `DropPosition` 导出类型）。
+  - 新增通用 `moveNode(dragId, dragType, targetId, targetType, position)`：递归 `findLocation` 定位节点所在数组与下标；`isDescendant` 阻止把分组拖入自身子树；`into`=作为目标分组子级（host→hosts / group→children 末尾追加），`before/after`=同级前/后插入（上下重排）。非法组合按直觉回退：host 落 group 上→归入该 group；group 落 host 上→作为该 host 所在分组的子分组（前→首/后→尾）。移除旧的 `moveHost`/`dragOverGroupId`/`setDragOverGroup`。
+- `GroupTree.vue`：分组标题 `draggable="true"`（与主机同样可拖）；拖拽源写入 `node-id`+`node-type`+`text/plain`（Firefox 兜底）。放置判定：落在分组「区块」(标题/项目之外的空白)=嵌套(`into`)；落在分组标题/主机项上按光标上/下半区=同级 `before/after`。高亮：`.sp-group.drag-over`（嵌套，左蓝条）、`.drop-before`/`.drop-after`（上下蓝条）。子项 `.stop` 阻止冒泡到父分组避免误高亮。
+
+**约束与权衡**：本地 shell 主机（`h.shell` 存在）仍 `:draggable="!h.shell"` 不可拖（保持既往约定）；`into` 且 host 已在目标分组则无操作（避免重排到末尾）。双击/右键开终端、单击选中逻辑未变。
+
+**验证**：`npm run build` 通过（vue-tsc 零 error）。
+
+## 2026-10-08 精简：主机分组（段1）去除已连接绿点（由段2「已连接主机」表达）
+
+**性质**：UI 精简（会话管理面板块 1）。
+
+**动机**：用户指出段1 主机分组里的绿点（已连接标识）与段2「已连接主机」列表重复，可移除。
+
+**改动点**：
+- `GroupTree.vue`：移除主机项 `<span class="sp-dot" :class="h.connected ? 'on' : 'off'">` 的 DOM 与配套 `.sp-dot / .sp-dot.on / .sp-dot.off` 样式（仅 GroupTree 作用域使用，段2 在 `ConnectedHosts.vue` 独立样式不受影响）。主机名 `<span class="sp-name">` 直接顶到项内边距，无对齐依赖。
+
+**约束与权衡**：主机分组保留完整的增删/拖拽/双击开终端等能力，仅去掉视觉冗余的连通性标识；连通性信息仍由段2 列表承载。Host.connected 字段保留（数据语义未变）。
+
+**验证**：`npm run build` 通过（vue-tsc 零 error）。
+
+## 2026-10-08 交互：左侧 Activity Bar 去掉持久选中态，改为 hover/点击动效
+
+**性质**：交互/视觉微调（左侧 dock）。
+
+**动机**：用户要求左侧 dock 不显示选中（高亮/指示条）状态，改为 hover 有动作、点击有动作。
+
+**改动点**：
+- `ActivityBar.vue`：移除 `.activity-icon.active` 背景高亮与左边缘 `.icon-indicator`（2px 蓝条）及其 DOM 元素；模板 `:class` 去掉 `active`，新增 `pulsing`。
+- 新增 `pulseId` ref：点击 `onIconClick` 切换面板后给该 icon 打 `pulsing` 类，`setTimeout(220ms)` 清除；CSS `@keyframes icon-pop`（scale 1→0.82→1）作点击回弹反馈。
+- hover：`.icon-emoji` 加 `transition: transform` 与 `.activity-icon:hover .icon-emoji { transform: scale(1.12) }` 轻微放大反馈。
+- **整框不变色**：移除 `.activity-icon:hover` 的背景高亮（用户要求只 icon 有动效、方框背景不变）；拖拽半透明也改为仅作用于 `.icon-emoji`（`dragging` 类），不动整框。
+- 面板 `active` 状态仍由 `store.selectPanel` 维护（功能不变），仅不再渲染持久选中样式。顶部注释同步更新。
+
+**约束与权衡**：点击脉冲与 hover 放大共用 `.icon-emoji` 的 transform，脉冲动画播放期间覆盖 hover 缩放，结束后回归 hover 态，无冲突；拖拽（dragging 半透明）逻辑不受影响。
+
+**验证**：`npm run build` 通过（vue-tsc 零 error）。
+
+## 2026-10-08 微调：标题栏高度收窄 4px（44→40）
+
+**性质**：样式微调（TitleBar 尺寸）。
+
+**动机**：用户建议标题栏再稍窄 2~4px 更协调。
+
+**改动点**：
+- `TitleBar.vue`：`.titlebar` 高度 `44px → 40px`；联动 `.tb-dropdown` 的 `top: 44px → 40px`（菜单对齐标题栏下沿）、`.tb-win-btn` 高度 `44px → 40px`（避免按钮溢出标题栏）。
+
+**约束与权衡**：菜单按钮 `.tb-menu-btn`（30px）、布局按钮 `.tb-layout-btn`（32px）均低于 40px，不受高度缩减影响；下拉菜单位置仅依赖 titlebar 高度，已同步。
+
+**验证**：`npm run build` 通过（vue-tsc 零 error）。
+
+## 2026-10-08 修复：标题栏窗口控制改为 VS Code（codicon）风格 + 最大化/还原区分
+
+**性质**：UI 风格对齐（TitleBar 窗口控制）。
+
+**动机**：(1) 用户指出右上角最大化按钮在「已最大化/未最大化」时图标无区别，应可区分；(2) 后续用户认为 `▢/▣` Unicode 字形「有些怪」，要求与 VS Code 风格一致。
+
+**改动点**：
+- `TitleBar.vue`：窗口控制三个按钮（最小/最大/关闭）整体改为内联 SVG，路径取自 VS Code `codicon`（`chrome-minimize`/`chrome-maximize`/`chrome-restore`/`chrome-close`），`viewBox=0 0 16 16`、`fill: currentColor`，尺寸 12px，与 VS Code 标题栏一致。
+- 最大化按钮按 `isMaximized` 切换图标：未最大化显方框（maximize），已最大化显「叠放双框」（restore）；提示文案同步「最大化 / 向下还原」。
+- 移除此前为区分态加的 `.is-max` 蓝字高亮——VS Code 仅靠图标形状区分，不额外染色（避免「怪」观感）；`isMaximized` 状态仍由挂载时 `isMaximized()` 初值 + `onResized` 订阅同步。
+
+**约束与权衡**：仅 Tauri 生效；浏览器预览 `isTauri` 为 false，`isMaximized` 恒 false，显示 maximize 常态。布局按钮（≡/◧/◨）保持文字图标不变，仅窗口控制走 SVG。
+
+**验证**：`npm run build` 通过（vue-tsc 零 error）。
+
+## 2026-10-08 修复：改名输入框按内容宽度自适应（不撑满窄 tab）
+
+**性质**：样式/交互微调（改名 input 宽度）。
+
+**动机**：用户指出标题较窄的 tab 进入改名时，输入框因 `flex: 1` 撑满整条 tab（最宽 180px），窄标题也被拉宽，不合适。
+
+**改动点**：
+- `PaneView.vue`：`.t-rename` 去掉 `flex: 1`，改为 `flex: 0 1 auto; width: auto;`，并给 input 绑 `:size="Math.max(4, editingName.length || 4)"`，宽度随文字长度自适应（最小 40px）。
+- `SessionPanel.vue`：段3 改名框 `.sp-rename-input` 从无样式（默认 20 字符宽）补为 `flex: 0 1 auto; width: auto;`，同样绑 `:size` 按内容自适应（最小 60px），保持两侧一致。
+
+**约束与权衡**：用 `size` 属性估算宽度（`size` 按平均字符宽，CJK 略窄于实际，可接受）；未引入隐藏 span 测量，保持简单。tab 仍受 `max-width: 180px` 约束，超长名照常截断。
+
+**验证**：`npm run build` 通过（vue-tsc 零 error）。
+
+## 2026-10-08 修复：分组拖到分组上应默认嵌套（含空分组/标题区）
+
+**性质**：交互修复（段1 分组树拖拽判定）。
+
+**动机**：用户实测发现「把测试环境拖到生产环境里作为二级目录」做不到——原实现把分组标题（及仅含标题的空分组整块）判成 `before/after` 同级重排，导致分组拖到分组上永远被当重排、无法嵌套。
+
+**改动点**：
+- `GroupTree.vue` 新增 `computeGroupPosition(e)`：落到分组**标题区**（含空分组，整块即标题）一律 `into`（嵌套）；仅落在分组**体的上/下边缘 15% 带**才返回 `before`/`after`（同级重排）；分组体内部其余区域也 `into`。
+- 分组容器 `.sp-group` 的 `dragover`/`drop` 改走 `onDragOverGroup`/`onDropGroup`（内部用 `computeGroupPosition`），不再由标题单独拦截；标题移除自身 `dragover`/`drop` 与 `drop-before/after` 类，事件冒泡到容器统一判定。
+- 新增 `.sp-group.drop-before`/`.drop-after` 蓝色上下横条（拖到分组顶/底边缘重排时），`into` 维持 `.drag-over` 左蓝条+底色高亮。
+- 主机项仍走 `onDragOverPos`/`onDropPos`（host 间 `before/after` 重排），分组间重排现可经「拖到分组顶/底边缘」或「拖到某主机项上→归入该主机所在分组」实现。
+
+**约束与权衡**：分组拖到分组 = 默认成为子分组（最常用直觉）；想与某分组同级排序时，把拖拽源停在目标分组的**最上/最下边缘**即可。本地 shell 主机仍不可拖。
+
+**验证**：`npm run build` 通过（vue-tsc 零 error）。
+
+## 2026-10-08 功能：tab 可在同 pane 内拖拽调换顺序
+
+**性质**：主区交互增强（TabBar 内 tab 重排，复用既有拖拽机制）。
+
+**动机**：用户要求 tab 的顺序可拖拽调换（同一条 TabBar 内调整先后）。
+
+**改动点**：
+- `paneStore.dropOnTab(targetPaneId, targetTabId)`：新增同 leaf 内重排——读取模块变量 `dragPayload`（拖拽源），仅当 `fromPaneId === targetPaneId` 时，从 `leaf.tabs` 取出源 tab 插入到目标 tab 之前/位置（splice 重排后整体赋值触发响应式），其余情况忽略（跨 pane 移动仍由 pane 显示区 drop 负责）。
+- `PaneView.vue`：`.t-tab` 增加 `@dragover.prevent="onTabDragOver(t)"`、`@dragleave="clearDropTarget"`、`@drop.stop="onTabDrop(t)"`；新增 `dropTargetTabId` 状态与 `onTabDragOver/onTabDrop/clearDropTarget`，拖拽悬停目标 tab 高亮（`.t-tab.is-drop-target` 蓝色描边），`dragend` 一并清除高亮。tab 上的 `dragover` 仅 `preventDefault`（允许 drop），不复用 `dragOverPane`，避免误显分屏指示。
+
+**约束与权衡**：重排只在同一 leaf（同一条 TabBar）生效；跨 pane 移动 tab 仍是拖到目标 pane 显示区中心（既有行为）。重排不改变 tab 的激活态与所属主机/会话，段2/段3 不受影响。
+
+**验证**：`npm run build` 通过（vue-tsc 零 error）。
+
+## 2026-10-08 功能：双击 tab 标题为该主机再开一个新会话
+
+**性质**：主区交互增强（pane tab → 复用开终端逻辑，与段1「打开主机」同语义）。
+
+**动机**：用户要求双击主区 tab 的「标题」即可为该 tab 所属主机再开一个会话（新 tab），免去回到段1 双击主机；改名入口是「两次有间隔单击」，与双击不冲突。
+
+**改动点**：
+- `PaneView.vue`：标题 `<span class="t-title">` 增加 `@dblclick="onTabTitleDblClick(t)"`；新增 `onTabTitleDblClick`（取 `t.hostId` → `session.allHosts` 反查 Host → `store.openTerminalForHost(host)` 开新 tab，沿用 `hostSeq` 编号与「再开一个终端」语义）；新建后若 `activePaneId` 存在则 `activateTab` 自动激活并联动段2/段3 高亮。无 `hostId` 或查不到主机则忽略。
+
+**约束与权衡**：复用 `openTerminalForHost`（与段1 双击/右键「打开」完全一致），故本地 shell 主机（PowerShell/CMD）双击标题即多开带编号 tab、段3 动态聚合；SSH 占位主机复用时亦开新 tab，但其段3 列表依赖静态 `sessions`（本函数不额外登记会话条目，属既有架构取舍，用户当前场景为本地环境）。
+
+**验证**：`npm run build` 通过（vue-tsc 零 error）。
+
+## 2026-10-08 功能：点选主区 tab 自动联动段2/段3 高亮
+
+**性质**：交互联动（主区 pane ↔ 会话树面板）。
+
+**动机**：用户要求点击主区某个 tab 时，左栏「已连接主机」（段2，selectedHostId）与「会话」（段3，selectedSessionId）应自动跟随高亮到该 tab 对应的主机与会话，形成双向一致。
+
+**改动点**：
+- `paneStore.activateTab`：激活 tab 后，调用 `useSessionStore()` 同步 `selectedHostId` / `selectedSessionId`。hostId 取 `tab.hostId`（本地 shell tab 直接有）；SSH 占位 tab 无 `hostId` 时，从 `sessionStore.sessions` 按 `tab.sessionId` 反查 hostId；查不到则置 null。
+- `sessionStore.selectSession`：补全 `selectedHostId` 设置（原先只设 `selectedSessionId`），与文件头注释一致——按 sessionId 在 `sessions` 中反查 hostId 后写入；查不到则保持原值不覆盖。
+
+**约束与权衡**：paneStore 与 sessionStore 互为导入（已存在），Pinia store 在 action 内 `useXStore()` 惰性取用，循环依赖安全；本地 shell tab 的会话 id 即 tab id，由段2 选中驱动段3 动态聚合（见前条目），与本次 tab→段2/段3 高亮互不冲突。
+
+**验证**：`npm run build` 通过（vue-tsc 零 error）。
+
+## 2026-10-08 功能：会话支持改名，段3 列表与主区 tab 双向联动
+
+**性质**：前端交互增强（会话树 ↔ 主区 pane 共享标题字段）。
+
+**动机**：用户要求会话可改名，且改名入口两处都有——左侧「会话」列表（段3）与主区 tab 标签，任一处改完另一处即时同步。序号前缀（如 `1. PowerShell`）为默认行为，改名后覆盖默认名。改名触发遵循 Windows 资源管理器习惯：对**同一项两次有间隔的单击**才进入改名——间隔太短（< 500ms，等同双击）不改名，间隔太长（> 2000ms，视为两次独立选中）也不改名，仅落在区间 [500ms, 2000ms] 才改名。
+
+**改动点**：
+- `paneStore`：新增 `renameTab(tabId, name)`，遍历整棵树定位 tab 并改 `TermTab.title`（唯一数据源）。
+- `sessionStore`：新增 `renameSession(id, name)`——shell 会话优先改主区 tab 标题（段3 动态读取它），静态 SSH 会话无 tab 则改静态会话列表；空名忽略。
+- `SessionPanel`：段3 会话项单击首先选中（`selectSession`），再次单击同一已选中项进入内联 `input` 编辑（`onSessionClick`），回车/失焦提交、`Esc` 取消，调用 `renameSession`；编辑态自动全选文字，`v-focus` 改为 `focus()+select()`。
+- `PaneView`：主区 tab 标签单击首先激活（`activateTab`），再次单击同一已激活 tab 进入内联 `input` 编辑（`onTabClick`，编辑时 `draggable` 置否避免误拖），回车/失焦提交、`Esc` 取消，调用 `renameTab`；编辑态同样自动全选。
+- 改名校验：`renameSession`/`renameTab` 对空名（trim 后为空）忽略不写入，即清空提交自动回退到修改前的名字（不做强制提示，更顺手）。
+- 两处输入框样式分别补在 `side-panel-shared.css`（`.sp-rename-input`）与 `PaneView` scoped 样式（`.t-rename`）。
+
+**约束与权衡**：段3 对 shell 主机本就动态汇总主区 tab，故改名 `TermTab.title` 自然同时反映到段3 与主区 tab，无需额外同步逻辑；静态 SSH 会话（Phase 4 前无 tab）改名走静态列表。改名不重置序号——`hostSeq` 计数不变，仅显示文案变化。
+
+**验证**：`npm run build` 通过（vue-tsc 零 error）。
+
+## 2026-10-08 修复：段1双击开终端须联动段2/段3（本地 shell 进已连接列表 + 会话带编号）
+
+**性质**：交互行为纠正（前端），会话树 ↔ 主区 pane。
+
+**动机**：用户纠正——段1「主机分组」里双击「本地环境」开新 tab 时：① 若是首次打开，应把该主机加入段2「已连接主机」；② 同时在段3「会话」增加一条带编号项；③ 段2 选中某主机时，段3 列出该主机所有已开会话供点击切换。上一条「双击不联动」理解有误，本条补正。
+
+**改动点**：
+- `sessionStore`：新增 `connectedHostList`（段2 展示用）= 已连接非 shell 主机（始终在列）∪ 主区有 ≥1 个 tab 的本地 shell 主机（首次打开后自动出现）；保留原 `connectedHosts`（剔除 shell）给群发等 SSH 语义使用。
+- `SessionPanel`：段2 的 `v-for` 与空态改读 `session.connectedHostList`。
+- `GroupTree.openHost`（双击/右键「打开」）：开 tab 后调用 `session.selectHost(h.id)` + `session.selectSession(id)`，使主机进入段2 选中态、段3 立即列出其带编号会话并高亮新项。
+- `GroupTree.onHostClick`（段1 单击）：仍不调用 `selectHost`（仅双击触发联动，避免单击误切换）。
+
+**约束与权衡**：shell 主机按「主区是否有其 tab」推导是否出现在段2——关闭其全部 tab 后自动移出（符合「未连接」直觉）；段3 对 shell 主机动态汇总其全部 tab，开多个 tab 即多条带编号会话（`PowerShell #1`/`#2`…），点击切换。SSH 占位主机段3 沿用静态会话，真实连接待 Phase 4 统一改动态。
+
+**验证**：`npm run build` 通过（vue-tsc 零 error）。
+
+## 2026-10-08 修复：主机分组双击仅开新 tab（不联动）+ 新开终端按主机编号
+
+**性质**：交互行为纠正（前端），会话树 ↔ 主区 pane。
+
+**动机**：用户纠正上一条实现——(1) 第一段「主机分组」列表双击应只开新 tab，**不做会话面板联动切换**（不抢占选中态、不自动聚焦/切换）；会话切换只由第二段「已连接主机」选中后在第三段会话里点击触发。(2) 新开终端都叫同名（如 PowerShell）无法区分，需带编号。
+
+**改动点**：
+- `paneStore.openTerminalForHost`：新增 `hostSeq: Map<hostId, number>`，同主机内按自增序号给 tab 标题编号（`1. PowerShell` / `2. PowerShell`…），关闭后计数继续递增以便区分；函数不再写入任何会话面板选中态。
+- `GroupTree.openHost`（双击/右键「打开」）：仅调用 `pane.openTerminalForHost(h)` 开新 tab，去掉原先的 `session.selectSession(id)` 联动切换。
+- `GroupTree.onHostClick`（第一段「主机分组」单击）：**改为不再调用 `selectHost`**，即第一段单击/双击/右键都不触发会话面板切换；`onHostContextMenu` 同样去掉 `selectHost`。会话切换仅由第二段「已连接主机」单击 `selectHost` 触发。
+
+**约束与权衡**：第三段「会话」的会话切换逻辑（点击切换已开终端）保持不变，仅由第二段「已连接主机」列表选中后驱动，与用户预期一致；本地 shell 主机（host.shell 存在）的已开终端 tab 在主区多 tab 中可见、且当其主机在第二段被选中时于第三段动态汇总（带编号），满足「会话里显示多个 cmd」。
+
+**验证**：`npm run build` 通过（vue-tsc 零 error）。
+
+## 2026-10-08 功能：主机可开多个终端 + 会话列表动态汇总
+
+**性质**：前端交互增强（会话树 ↔ 主区 pane 联动），联动 sessionStore 与 paneStore。
+
+**动机**：用户要求本地环境/已连接主机都能像 SSH 一样「开多个终端」——双击 cmd 应每次都开一个新 tab（而非聚焦已有），且第三段「会话」列表应动态反映该主机已开的终端（一个主机可显示多个 cmd）。此前 `openSessionTab` 按 sessionId 去重，重复双击同一 shell 只是聚焦旧 tab，开不出多个；shell 也仅靠 sessionId 前缀 `local-<kind>` 推导，未显式传递。
+
+**改动点**：
+- `paneStore`：`TermTab` 增加 `hostId?` / `shell?`；新增 `openTerminalForHost(host)`——永远新建全局唯一 sessionId 的独立 tab（不复用），并记录 hostId + shell；`openSessionTab` 维持「选中即切换、去重」语义，供会话列表点击复用。
+- `TerminalCanvas`：新增 `shell?` prop，调 `create_session` 时显式透传 `shell`（替代原先恒为 `null`），后端据此启动正确 shell；`PaneView` 向 `TerminalCanvas` 传 `:shell="t.shell"`。
+- `GroupTree`：`openHost`（双击/右键「打开」）改为 `pane.openTerminalForHost(h)` + `session.selectSession(id)`；单击仍只 `selectHost`（不误开窗口）。
+- `sessionStore`：`selectedHostSessions` 改为动态——本地 shell 主机（host.shell 存在）按 hostId 从 pane 树汇总已开终端 tab；占位 SSH 主机沿用静态会话（Phase 4 接真实连接后统一改为动态）。`selectedSession` 从动态列表解析，点击会话即切换对应 tab。
+
+**约束与权衡**：本次仅前端，未改 Rust（`create_session` 的 `shell` 参数此前已实现）。占位 SSH 主机双击暂以默认 shell 开终端（真实 SSH 待 Phase 4）；本地 shell 主机为本次动态汇总的主路径。
+
+**验证**：`npm run build` 通过（vue-tsc 零 error）。
+
+## 2026-10-06 功能：Windows 本地 shell 检测 + 「本地环境」子分组
+
+**性质**：Phase 3 增强（后端命令 + 前端会话树），联动 Rust 与前端。
+
+**动机**：用户要求 Windows 下会话管理支持 PowerShell / CMD / Git Bash / WSL，检测环境中真实存在的才提供，并在主机分组下新增「本地环境」子分组。
+
+**后端改动（`src/session/local.rs` + `mod.rs` + `main.rs`）**：
+- 新增 `ShellKind` 枚举（Powershell / Pwsh / Cmd / GitBash / Wsl / UnixShell）与 `parse`、平台 `default`（Win→PowerShell，类 Unix→$SHELL）。
+- 新增 Tauri 命令 `detect_local_shells`：按平台候选清单逐个探测可用性——Windows 走 `cmd /c where` + 已知安装路径（Git Bash `C:\Program Files\Git\bin\bash.exe`、PowerShell 7 `C:\Program Files\PowerShell\7\pwsh.exe`、`wsl.exe` 等）；类 Unix 走 `sh -c command -v`。只回传 `available:true` 的。
+- `shell_command(shell)` 按种类选可执行与启动参数（Git Bash 用 `bash.exe --login -i`；WSL 用 `wsl.exe`；其余 Windows 默认带 `-NoLogo`）。
+- `create_session` 增加 `shell: Option<String>` 参数，shell 种类推导优先级：**显式参数 > session_id 前缀 `local-<kind>` > 平台默认**。这样 `TerminalCanvas` 只需传 sessionId（`local-powershell` 等）即可让后端重启对应 shell，无需改动 tab 模型。
+
+**前端改动（`sessionStore.ts` / `GroupTree.vue` / `TerminalCanvas.vue` / `App.vue`）**：
+- `Host` 增加 `shell?: string`；`connectedHosts`（已连接主机段）排除本地 shell 主机（避免进 SSH 会话/群发目标死路）。
+- 新增 `initLocalShells`：调用 `detect_local_shells`，仅把环境中存在的 shell 作为主机归入「本地环境」分组（`id=local-<kind>`、`shell=<kind>`、`connected:true`）。`App.vue` `onMounted` 触发，Tauri 未就绪时静默跳过。
+- `GroupTree` 点击本地 shell 主机：`pane.openSessionTab({ id: 'local-<kind>', name })` 直接开本地终端；本地 shell 主机 `draggable=false`（不可拖入其它分组）。
+- `TerminalCanvas` 调 `create_session` 显式传 `shell: null`（由后端按 sessionId 前缀推导）。
+
+**验证**：`cargo check` 通过；`npm run build` 通过（69 modules）。启动后「会话管理 → 本地环境」列出本机可用 shell，点击即开对应终端；不存在的（如未装 Git Bash）不出现。
+
+## 2026-10-06 修复：Phase 3 终端卡死不响应（快照只在首帧/resize 推送）
+
+**性质**：Phase 3 严重 bug 修复（后端逻辑），Rust 侧。
+
+**动机**：用户反馈启动后「bash 窗口很久都不响应」。复现日志（`run_out2.txt`）显示会话首屏 banner 正常到达，但之后约 60 秒无任何快照推送，敲键回显/命令输出均不渲染，终端表现为完全冻结；用户强制关闭窗口后进程以 `0xffffffff` 退出。
+
+**根因**：`src/session/local.rs` 的 `term_task` 用 `dirty` 标志控制是否 `build_snapshot` 并 `emit`。`dirty` 初始为 `true`（推首帧），但**只有 resize 分支会把它重新置 `true`**；PTY 读循环把输出 `push` 进队列后，`term_task` 每个 tick `drain` 并 `feed_bytes` 更新了 Term，却从不置 `dirty`，于是快照永不重推——前端永远停在首帧。键盘输入其实已送达 PTY（链路正常），只是 shell 回显/命令输出不被渲染，观感等同「卡死不响应」。
+
+**改动**：`term_task` 的 tick 分支先 `drain` 取出整批输出，若非空（`has_output`）即 `dirty = true`，再逐包 `feed_bytes`；resize 分支保持原逻辑。这样只要有新输出就重推快照（仍沿用 16ms 批量攒包，无每字符推送）。
+
+**验证**：`cargo check` 通过（Finished dev profile）；`npm run build` 通过（69 modules）。重启 `cargo run` 后：首屏 banner → 敲 `dir`/`ls` 出输出 → Ctrl+C 中断均实时渲染，终端恢复响应（原 60s 冻结与崩溃应为冻结 UI 被强关所致，根因解除后应不再出现）。
+
+## 2026-10-06 调整：主机项光标改回系统默认箭头
+
+**性质**：视觉微调（光标样式），纯前端。
+
+**动机**：用户再次确认不必为可拖拽主机项设置抓取（grab）光标，普通箭头指针即可（历史已移除 grab/grabbing）。
+
+**改动**：`GroupTree.vue` 的 `.sp-item` 由 `cursor: pointer`（手型）改为 `cursor: default`（系统箭头）；拖拽过程中浏览器原生拖拽光标属 HTML5 行为不受影响。
+
+**验证**：`npm run build` 通过。
+
+## 2026-10-06 Phase 3：本地 PTY 终端 + alacritty Term + Canvas 2D 真实字符渲染
+
+**性质**：Phase 3 迭代（首个终端业务后端，新增依赖 alacritty_terminal 0.24 / portable-pty 0.8 / tokio time+sync+macros）。
+
+**动机**：落实 PROMPT_TEMPLATE 阶段表 Phase 3——每个终端 tab 接一个真实本地 PTY，Rust 侧 VT 解析 + grid 快照批量推送，前端 Canvas 2D 真实字符渲染，验收「敲命令出输出、Ctrl+C/D 生效」。
+
+**改动**：
+1. `src/terminal/keys.rs`（新增）：key_event_to_bytes 纯函数——Ctrl+字母/散点控制字符、方向键/编辑键 CSI 序列（含 1;mod 修饰编码）、F1-F12（SS3/CSI）、Alt 前缀 ESC 组合、UTF-8 可打印字符；附 8 个单测（cargo test 全过）。
+2. `src/terminal/mod.rs`（新增）：TermState 封装（Term<VoidListener> + vte Processor + 自定义 GridSize 实现 Dimensions，scrolling_history=0 留 Phase 8）；build_snapshot 按连续同色 cell 游程编码生成可见区快照（颜色 id 约定：0/1=默认 fg/bg、2..257=调色板、≥0xFF000000=真彩 RGB；flags bit0 bold/bit1 italic/bit2 dim），宽字符 spacer 跳过由前端按字符 advance 渲染。
+3. `src/channel.rs`（新增）：PTY 输出→Term 用有界丢旧队列 DropOldQueue（容量 256；std mpsc 的 SyncSender 无 receiver 访问权做不到丢旧，故以 Mutex+VecDeque 实现 push 满丢旧/drain mem::take 零分配排空）；前端输入→PTY stdin 走 tokio mpsc(256) try_send 丢新。
+4. `src/session/local.rs`（新增）：spawn_local_session 每会话恰好 2 个后台任务——spawn_blocking PTY 读循环（栈上 4KB 缓冲，EOF 断连）+ tokio Term task（16ms tick 排空队列→parser.advance 攒包→快照 emit `session.output`；select 即时消费键盘输入写 writer / resize 改 grid）。
+5. `src/session/mod.rs`（新增）：SessionHandle（input_tx/resize_tx/master/child）+ SessionRegistry（Mutex<HashMap>，闭包式短锁访问，command 全同步无跨 await 持锁）；5 个 command：create_session（幂等，存在即 resize）/handle_input/write_session（4KB 上限，IME/群发预留）/resize_session/close_session（先 kill 后 remove）。
+6. `src/main.rs`：装配三模块 + 注册 commands（业务不进 main）。
+7. `frontend/src/components/TerminalCanvas.vue`（新增）：纯渲染组件——订阅 session.output 过滤 sessionId，快照存普通变量（禁入 reactive）；rAF 脏检查（无新快照直接 return）；游程绘制（纯 ASCII 整串 fillText 合并调用、混排逐字符网格 advance、bold 0-7 色提升亮色、dim 降透明度、block 光标）；DPR 适配 + imageSmoothingEnabled=false + contain:paint；keydown 保留组合（F5/F11/F12/Ctrl+Shift+I/J/C/R）放行、其余 preventDefault 后 invoke handle_input；compositionend→write_session；ResizeObserver→行列变化才 debounce 80ms resize；挂载即 create_session（幂等），v-show 保持后台 tab 会话持续输出。
+8. `components/PaneView.vue`：灰框占位替换为 TerminalCanvas（每 tab 一个，v-show 显隐）；× 关闭按钮 → closeTabAndSession（显式 close_session；组件卸载不关会话——拖拽分屏也会销毁重建组件）。
+9. `stores/paneStore.ts`：TermTab.sessionId 改必填（每 tab 对应真实后端会话）。
+10. `components/PaneView.vue`（验收修复）：.pane-body 补 `display:flex`——非 flex 容器中 .term-body 的 `flex:1` 失效，高度塌陷溢出 63px 被 overflow:hidden 裁剪（浏览器 getBoundingClientRect 实测 307px > 244px）。
+11. `src/session/local.rs`（验收修复）：spawn 后立即做一次「rows-1 → rows」真实尺寸变化强制 conhost 刷新输出泵——ConPTY 偶发输出冻结（子进程存活但输出停在初始 16 字节序列，外部 resize 后才恢复）；另 pty_read_loop 前 3 包打点。
+12. `src/session/mod.rs`（验收修复）：create_session 全路径诊断日志（spawning/ready/spawn failed），PTY 首屏黑屏时看日志即知断在哪一环。
+13. `src/session/local.rs` + `components/TerminalCanvas.vue`（黑屏根因修复）：Tauri v2 事件名不允许 `.`，`session.output` 使前端 listen reject 并中断 onMounted（rAF 循环永不启动），而 invoke 与后端 emit 均正常，形成「后端日志全通、前端纯黑」的割裂现象。事件名改为 `session-output`；listen 补 try/catch，注册失败不再中断挂载。诊断手段：debug_status command 把前端状态写回窗口标题定位（已随修复移除）。
+
+**约束与权衡**：PTY 输出丢旧用 DropOldQueue 而非 std mpsc（SendError 取回数据方案不如 VecDeque 直观，语义等价且免 channel 反向依赖）；create_session 幂等分支直接走 resize（tab 拖拽分屏重建 canvas 不丢会话）；resize_session 与 Term grid resize 分离（master.resize 同步直调 + resize_tx 通知 Term task），丢中间帧无影响。
+
+**验证**：`cargo check` / `cargo clippy -- -D warnings` 零 warning；`cargo test` 8/8 通过（按键映射）；`npm run build` 通过（69 modules）。手动验收步骤：`cargo tauri dev` → 左栏选会话开 tab → PowerShell banner 出现 → 敲 dir/ls 出输出 → Ctrl+C 中断 / Ctrl+D 或 exit 关 shell → 拖分割条行列自适应 → 右键拆分后两 pane 独立会话。
+
 ## 2026-10-06 Phase 2：主区 Pane 容器 + Tab Bar + Canvas 灰框占位 + 多 pane 分屏 + tokio runtime 装配
 
 **性质**：Phase 2 迭代（纯前端布局层 + Rust 装配，无业务后端、无 Tauri command/event）。

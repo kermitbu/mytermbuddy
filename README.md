@@ -12,21 +12,29 @@ VSCode 级终端 IDE（Tauri 2 + Rust + Vue 3）。
 
 ## 安装依赖
 
+Tauri 配置（`tauri.conf.json`）与 Rust 工程在**项目根目录**，Tauri CLI 需从根目录启动。CLI 装在这里；前端依赖装在 `frontend/`：
+
 ```bash
+# 根目录：安装 Tauri CLI
+npm install
+# 前端目录：安装 Vue / Vite 等
 cd frontend
 npm install
 ```
 
+> 不要从 `frontend` 直接调裸 `cargo run` / `cargo tauri`：`cargo tauri` 需另装 Rust 版 CLI；裸 `cargo run` 不会拉起前端开发服务器，窗口里也读不到前端资源。
+
 ## 开发运行
 
-一条命令同时启动前端（Vite）与原生层（cargo）：
+一条命令完成「编译 Rust 后端 + 启动 Vite 开发服务器 + 弹出 Tauri 窗口」。在**项目根目录**执行：
 
 ```bash
-cd frontend
-npm run dev:all
+npm run tauri dev
 ```
 
-会弹出 Tauri 窗口；前端改动经 Vite HMR 热更新，Rust 改动触发 cargo 重新编译。
+（在 `frontend/` 下执行 `npm run tauri dev` 也行，脚本会委托到根目录的 CLI。）
+
+前端改动经 Vite HMR 热更新，Rust 改动触发 cargo 重新编译。首次会按 `tauri.conf.json` 的 `beforeDevCommand`（`npm --prefix ./frontend run dev`）拉起 Vite。
 
 仅启动前端预览（不含原生窗口，窗口控制等能力不可用）：
 
@@ -35,21 +43,21 @@ cd frontend
 npm run dev
 ```
 
-## 生产构建
+## 生产构建（产出可用 exe）
+
+在项目根目录执行：
 
 ```bash
-cd frontend
-npm run build       # 构建前端到 frontend/dist（含 vue-tsc 类型检查）
-cd ..
-cargo tauri build   # 打包原生应用
+npm run tauri build
 ```
 
-也可分步执行：
+该命令先执行 `beforeBuildCommand`（构建前端到 `./frontend/dist`），再把前端资源编入二进制并编译 Rust，最终产物是**自包含的可执行程序**：
 
-```bash
-cd frontend && npm run build
-cargo build --release
 ```
+target/release/myterm.exe
+```
+
+直接双击即可运行，无需 Node / Rust / 前端文件，目标机只需 WebView2 运行时（Win10/11 一般已预装）。`bundle.active` 当前为 `false`，故不生成 `.msi` 安装包；需要安装包时把它改为 `true` 并装好 WiX / NSIS 即可。
 
 ## 仅校验前端
 
@@ -58,4 +66,4 @@ cd frontend
 npm run build
 ```
 
-该命令执行 `vue-tsc` 类型检查与 `vite build`，不产出原生安装包。
+该命令执行 `vue-tsc` 类型检查与 `vite build`，不产出原生程序。

@@ -4,9 +4,9 @@
  *
  * 职责：
  * - 显示 7 个固定面板的 icon
- * - 点击切换该面板在其 dockSide 的 active 状态（VSCode 独占模式）
+ * - 点击切换该面板在其 dockSide 的 active 状态（VSCode 独占模式，但**不显示持久选中态**）
  * - 拖拽 icon 到另一栏 → 改变该面板的 dockSide
- * - 当前 active 的面板 icon 高亮（左边缘 2px 指示条）
+ * - 交互反馈：hover 图标轻微放大；点击播放一次缩放回弹脉冲（pulsing），不保留选中高亮/指示条
 
  * 性能注意：
  * - Activity Bar 是纯静态列表（7 个 icon 固定），不依赖深层 watch
@@ -79,7 +79,15 @@ const onIconClick = (panel: Panel) => {
     return;
   }
   store.selectPanel(panel.id);
+  // 点击脉冲反馈（不依赖持久选中态）：短暂给该 icon 加 pulsing 类，动画结束后清除
+  pulseId.value = panel.id;
+  setTimeout(() => {
+    if (pulseId.value === panel.id) pulseId.value = null;
+  }, 220);
 };
+
+/** 当前正在播放点击脉冲动画的 icon（null = 无），用于轻量点击反馈 */
+const pulseId = ref<string | null>(null);
 </script>
 
 <template>
@@ -89,9 +97,9 @@ const onIconClick = (panel: Panel) => {
       :key="panel.id"
       class="activity-icon"
       :class="{
-        active: panel.active && !store.hiddenIds.has(panel.id),
         hidden: store.hiddenIds.has(panel.id),
         dragging: dragging && dragPanelId === panel.id,
+        pulsing: pulseId === panel.id,
       }"
       :title="panel.title"
       @pointerdown="onIconPointerDown($event, panel)"
@@ -99,7 +107,6 @@ const onIconClick = (panel: Panel) => {
       @pointerup="onIconPointerUp($event, panel)"
       @click="onIconClick(panel)"
     >
-      <span class="icon-indicator" />
       <span class="icon-emoji" v-html="getPanelIconSvg(panel.id)" />
     </div>
   </div>
@@ -130,44 +137,43 @@ const onIconClick = (panel: Panel) => {
   transition: background-color 0.15s;
 }
 
-.activity-icon:hover {
-  background: #313244;
-}
-
-.activity-icon.active {
-  background: #313244;
-}
-
 .activity-icon.hidden {
   opacity: 0.4;
 }
 
-/* 拖拽中：源 icon 半透明，提示已被"拿起" */
-.activity-icon.dragging {
+/* 拖拽中：源 icon 半透明，提示已被"拿起"（仅 icon 部分，不动整框背景） */
+.activity-icon.dragging .icon-emoji {
   opacity: 0.35;
-}
-
-.icon-indicator {
-  position: absolute;
-  left: 0;
-  top: 8px;
-  bottom: 8px;
-  width: 2px;
-  background: #89b4fa;
-  border-radius: 0 2px 2px 0;
-  opacity: 0;
-  transition: opacity 0.15s;
-}
-
-.activity-icon.active .icon-indicator {
-  opacity: 1;
 }
 
 .icon-emoji {
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: transform 0.15s ease;
 }
+
+/* hover：图标轻微放大，给出悬停反馈（取代持久选中态） */
+.activity-icon:hover .icon-emoji {
+  transform: scale(1.12);
+}
+
+/* 点击脉冲：缩放回弹一次，作为点击的动作反馈 */
+@keyframes icon-pop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(0.82);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.activity-icon.pulsing .icon-emoji {
+  animation: icon-pop 0.22s ease;
+}
+
 .icon-emoji :deep(.codicon) {
   width: 20px;
   height: 20px;

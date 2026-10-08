@@ -15,12 +15,80 @@
 import { ref, onUnmounted } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore, type PaneNode, type TermTab } from "../stores/paneStore";
+import { useSessionStore } from "../stores/sessionStore";
 import TerminalCanvas from "./TerminalCanvas.vue";
 
 defineOptions({ name: "PaneView" });
 
 const props = defineProps<{ node: PaneNode }>();
 const store = usePaneStore();
+const session = useSessionStore();
+
+// ========== tab 内联改名（双击标签进入，回车/失焦提交，Esc 取消） ==========
+// 改名写入 TermTab.title，段3「会话」列表动态读取它，故两处天然联动
+const vFocus = { mounted: (el: HTMLInputElement) => { el.focus(); el.select(); } };
+const editingTabId = ref<string | null>(null);
+const editingName = ref("");
+const startTabRename = (t: TermTab) => {
+  editingTabId.value = t.id;
+  editingName.value = t.title;
+};
+/**
+ * Windows 习惯：两次「有间隔的单击」改名——间隔太短（< RENAME_MIN，等同双击）不改名，
+ * 间隔太长（> RENAME_MAX，视为两次独立激活）也不改名；只有落在 [MIN, MAX] 区间才进入改名。
+ */
+const RENAME_MIN = 500;
+const RENAME_MAX = 1000;
+let lastTabClickId: string | null = null;
+let lastTabClickTs = 0;
+const onTabClick = (paneId: string, t: TermTab) => {
+  if (editingTabId.value === t.id) return;
+  const now = Date.now();
+  const gap = now - lastTabClickTs;
+  if (lastTabClickId === t.id && gap >= RENAME_MIN && gap <= RENAME_MAX) {
+    lastTabClickId = null;
+    startTabRename(t);
+  } else {
+    lastTabClickId = t.id;
+    lastTabClickTs = now;
+    store.activateTab(paneId, t.id);
+  }
+};
+const commitTabRename = (t: TermTab) => {
+  const name = editingName.value.trim();
+  if (name) store.renameTab(t.id, name);
+  editingTabId.value = null;
+};
+
+/**
+ * 双击 tab 标题 = 为「该 tab 所属主机」再开一个新会话（新 tab，沿用 hostSeq 编号与 openTerminalForHost 语义）。
+ * 改名入口是「两次有间隔单击」，与双击不冲突；新建后自动激活并联动段2/段3 高亮。
+ * 无 hostId（理论上不存在）则忽略。
+ */
+const onTabTitleDblClick = (t: TermTab) => {
+  if (!t.hostId) return;
+  const host = session.allHosts.find((h) => h.id === t.hostId);
+  if (!host) return;
+  const newId = store.openTerminalForHost(host);
+  if (store.activePaneId) store.activateTab(store.activePaneId, newId);
+};
+
+// ========== tab 同 pane 内拖拽重排（视觉指示） ==========
+/** 当前作为放置目标的 tab id（null = 无） */
+const dropTargetTabId = ref<string | null>(null);
+const onTabDragOver = (t: TermTab) => {
+  dropTargetTabId.value = t.id;
+};
+const onTabDrop = (t: TermTab) => {
+  dropTargetTabId.value = null;
+  store.dropOnTab(props.node.id, t.id);
+};
+const clearDropTarget = () => {
+  dropTargetTabId.value = null;
+};
+const cancelTabRename = () => {
+  editingTabId.value = null;
+};
 
 // ========== 分割条拖拽（仅 split 分支） ==========
 
@@ -134,14 +202,28 @@ onUnmounted(() => {
         v-for="t in node.tabs"
         :key="t.id"
         class="t-tab"
-        :class="{ 'is-active': t.id === node.activeTabId }"
-        draggable="true"
-        @click="store.activateTab(node.id, t.id)"
+        :class="{ 'is-active': t.id === node.activeTabId, 'is-drop-target': dropTargetTabId === t.id }"
+        :draggable="editingTabId !== t.id"
+        @click="onTabClick(node.id, t)"
         @dragstart="store.beginTabDrag(node.id, t.id, $event)"
-        @dragend="store.endTabDrag()"
+        @dragend="store.endTabDrag(); clearDropTarget()"
+        @dragover.prevent="onTabDragOver(t)"
+        @dragleave="clearDropTarget"
+        @drop.stop="onTabDrop(t)"
         @contextmenu.prevent="openTabMenu($event, t)"
       >
-        <span class="t-title">{{ t.title }}</span>
+        <input
+          v-if="editingTabId === t.id"
+          v-model="editingName"
+          v-focus
+          class="t-rename"
+          :size="Math.max(4, editingName.length || 4)"
+          @click.stop
+          @keydown.enter="commitTabRename(t)"
+          @keydown.esc="cancelTabRename"
+          @blur="commitTabRename(t)"
+        />
+        <span v-else class="t-title" @dblclick="onTabTitleDblClick(t)">{{ t.title }}</span>
         <span class="t-close" title="关闭" @click.stop="closeTabAndSession(t)">×</span>
       </div>
     </div>
@@ -157,6 +239,7 @@ onUnmounted(() => {
         <TerminalCanvas
           v-show="t.id === node.activeTabId"
           :session-id="t.sessionId"
+          :shell="t.shell"
           :active="t.id === node.activeTabId"
         />
       </template>
@@ -278,9 +361,26 @@ onUnmounted(() => {
   border-color: #313244;
   box-shadow: inset 0 2px 0 #89b4fa;
 }
+.t-tab.is-drop-target {
+  outline: 2px solid #89b4fa;
+  outline-offset: -2px;
+  background: #31324466;
+}
 .t-title {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.t-rename {
+  flex: 0 1 auto;
+  min-width: 40px;
+  width: auto;
+  background: #11111b;
+  border: 1px solid #89b4fa;
+  border-radius: 4px;
+  color: #cdd6f4;
+  font-size: 12px;
+  padding: 1px 4px;
+  outline: none;
 }
 .t-close {
   display: flex;

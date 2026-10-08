@@ -111,6 +111,19 @@ const toggleMax = () => {
 const close = () => {
   if (isTauri) getCurrentWindow().close();
 };
+
+// 最大化状态：标题栏「最大化」按钮的图标/提示随状态变化（最大化显示「向下还原」）
+const isMaximized = ref(false);
+let unlistenResize: (() => void) | null = null;
+onMounted(async () => {
+  if (!isTauri) return;
+  const w = getCurrentWindow();
+  isMaximized.value = await w.isMaximized();
+  unlistenResize = await w.onResized(async () => {
+    isMaximized.value = await w.isMaximized();
+  });
+});
+onUnmounted(() => unlistenResize?.());
 // 标题栏拖拽移动窗口（data-tauri-drag-region 在本环境未触发，故主动调用 startDragging）。
 // 但 startDragging 必须在 mousedown 同步调用，会启动 OS 拖拽会话并吞掉 dblclick —— 故检测双击序列，
 // 第二次快速 mousedown 跳过 startDragging，让 @dblclick 正常触发最大化/还原。
@@ -165,9 +178,21 @@ const onDragStart = (e: MouseEvent) => {
       <button class="tb-layout-btn" title="切换主侧栏" @mousedown.stop @click="store.showLeftSidebar = !store.showLeftSidebar">◧</button>
       <button class="tb-layout-btn" title="切换辅助侧栏" @mousedown.stop @click="store.showRightSidebar = !store.showRightSidebar">◨</button>
       <span class="tb-sep" />
-      <button class="tb-win-btn" title="最小化" @mousedown.stop @click="minimize">—</button>
-      <button class="tb-win-btn" title="最大化" @mousedown.stop @click="toggleMax">▢</button>
-      <button class="tb-win-btn tb-close" title="关闭" @mousedown.stop @click="close">✕</button>
+      <button class="tb-win-btn" title="最小化" @mousedown.stop @click="minimize">
+        <svg class="tb-win-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12v1H2z" /></svg>
+      </button>
+      <button
+        class="tb-win-btn"
+        :title="isMaximized ? '向下还原' : '最大化'"
+        @mousedown.stop
+        @click="toggleMax"
+      >
+        <svg v-if="!isMaximized" class="tb-win-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h12v12H2V2zm1 1v10h10V3H3z" /></svg>
+        <svg v-else class="tb-win-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3h8v8h-1V4H6V3zm-2 2h8v8H3V5zm1 1v6h6V6H4z" /></svg>
+      </button>
+      <button class="tb-win-btn tb-close" title="关闭" @mousedown.stop @click="close">
+        <svg class="tb-win-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 6.6L4.4 3l-1.4 1.4L6.6 8 3 11.6 4.4 13 8 9.4l3.6 3.6 1.4-1.4L9.4 8 13 4.4 11.6 3z" /></svg>
+      </button>
     </div>
   </div>
 </template>
@@ -177,7 +202,7 @@ const onDragStart = (e: MouseEvent) => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 44px;
+  height: 40px;
   flex-shrink: 0;
   /* 标题栏的 backdrop-filter 会形成独立层叠上下文，下拉菜单的 z-index 被困在里面；
      必须整体提升标题栏层级，否则 DOM 靠后的侧栏（同样有 backdrop-filter）会盖住下拉菜单 */
@@ -233,7 +258,7 @@ const onDragStart = (e: MouseEvent) => {
 
 .tb-dropdown {
   position: absolute;
-  top: 44px;
+  top: 40px;
   left: 0;
   min-width: 200px;
   background: #1e1e2e;
@@ -298,15 +323,24 @@ const onDragStart = (e: MouseEvent) => {
   font-size: 18px;
 }
 
-/* 窗口控制：保持 Windows 惯例的通高热区 */
+/* 窗口控制：保持 Windows 惯例的通高热区；图标用 codicon 风格 SVG（与 VS Code 一致） */
 .tb-win-btn {
   background: none;
   border: none;
   color: #cdd6f4;
-  height: 44px;
+  height: 40px;
   min-width: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
   font-size: 16px;
+}
+
+.tb-win-ico {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
 }
 
 .tb-layout-btn:hover,

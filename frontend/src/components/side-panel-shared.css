@@ -103,6 +103,19 @@
   white-space: nowrap;
 }
 
+/* 段3 会话内联改名输入框（双击进入，与主区 tab 共享 TermTab.title） */
+.sp-rename-input {
+  width: 100%;
+  min-width: 40px;
+  background: #11111b;
+  border: 1px solid #89b4fa;
+  border-radius: 4px;
+  color: #cdd6f4;
+  font-size: 12px;
+  padding: 1px 4px;
+  outline: none;
+}
+
 .sp-empty {
   padding: 4px 12px;
   font-size: 12px;

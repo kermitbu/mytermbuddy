@@ -5,8 +5,9 @@
  * 每个分组标题可点击折叠/展开，主机相对所在分组缩进，子分组再缩进，
  * 形成清晰的层次关系。折叠状态来自 sessionStore.collapsedGroups（按 id 记录）。
  */
+import { ref } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
-import type { HostGroup } from "../stores/sessionStore";
+import type { Host, HostGroup, DropPosition } from "../stores/sessionStore";
 import { usePaneStore } from "../stores/paneStore";
 
 defineOptions({ name: "GroupTree" });
@@ -14,41 +15,138 @@ defineProps<{ groups: HostGroup[]; depth: number }>();
 const session = useSessionStore();
 const pane = usePaneStore();
 
-// 点击主机：本地 shell 主机直接开本地终端（sessionId 编码 shell 种类）；
-// 其余主机沿用 SSH 选中流程（决定第三段会话列表）
-const onHostClick = (h: { id: string; name: string; shell?: string }) => {
-  if (h.shell) {
-    pane.openSessionTab({ id: `local-${h.shell}`, name: h.name });
-  } else {
-    session.selectHost(h.id);
-  }
+/**
+ * 第一段「主机分组」单击主机：不做任何选中/联动切换——会话切换只由第二段
+ * 「已连接主机」单击触发。此处故意不调用 selectHost。开终端请用双击 / 右键「打开」。
+ */
+const onHostClick = () => {};
+
+/**
+ * 双击 / 右键「打开」= 为主机开一个「新终端」（永远新建独立 tab，可开多个，与 SSH 一致）。
+ * 同时：选中该主机 → 首次打开时它自动出现在第二段「已连接主机」；
+ *       选中新会话 → 第三段「会话」立即列出该带编号项（多个 tab 即多条），供点击切换。
+ * shell 种类随 tab 透传到 create_session，确保启动正确 shell。
+ */
+const openHost = (h: Host) => {
+  const id = pane.openTerminalForHost(h);
+  session.selectHost(h.id);
+  session.selectSession(id);
 };
 
-// --- 拖拽：把主机拖到其它分组（含嵌套） ---
-// 高亮用 store 全局单一状态：递归树各实例私有 ref 会造成父子同时高亮、拖完残留
-const onDragStart = (e: DragEvent, hostId: string) => {
-  if (!e.dataTransfer) return;
-  e.dataTransfer.setData("text/host-id", hostId);
-  e.dataTransfer.effectAllowed = "move";
+// --- 右键菜单：作为双击的等价入口，避免纯单击误开窗口 ---
+const ctxMenu = ref<{ x: number; y: number; host: Host } | null>(null);
+const onHostContextMenu = (e: MouseEvent, h: Host) => {
+  // 与双击等价：仅弹出「打开」菜单，不调用 selectHost（避免联动切换，开 tab 不抢占选中态）
+  e.preventDefault();
+  ctxMenu.value = { x: e.clientX, y: e.clientY, host: h };
 };
-const onDragOver = (e: DragEvent, groupId: string) => {
-  // 关键：必须 preventDefault 才允许放置，否则光标变禁止图标
+const closeCtxMenu = () => {
+  ctxMenu.value = null;
+};
+
+// --- 拖拽：主机 / 分组 可在分组间移动、嵌套、上下重排 ---
+// 拖拽源在 dataTransfer 写入 node-id + node-type；放置目标分两种：
+//  - 落在分组「区块」上（标题/项目之外的空白处）= 嵌套进该分组（into）
+//  - 落在分组标题 / 主机项上，按光标在元素上/下半区 = 作为同级 before/after（上下重排）
+const onDragStart = (e: DragEvent, id: string, type: "host" | "group") => {
+  if (!e.dataTransfer) return;
+  e.dataTransfer.setData("text/node-id", id);
+  e.dataTransfer.setData("text/node-type", type);
+  // Firefox 需要 text/plain 才会真正发起拖拽，兜底写入
+  e.dataTransfer.setData("text/plain", id);
+  e.dataTransfer.effectAllowed = "move";
+  // 记住拖拽源（dragover 阶段 dataTransfer 不可读类型，提取判定需要）
+  session.setDragging(id, type);
+};
+
+const onDragEnd = () => {
+  session.setDragOver(null);
+  session.setDragging(null, null);
+};
+
+/** 按光标在元素的上/下半区判定 before / after（用于同级插入重排） */
+const positionFromEvent = (e: DragEvent): DropPosition => {
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  return e.clientY < r.top + r.height / 2 ? "before" : "after";
+};
+
+/** 分组块内的放置位置：
+ *  - 拖拽源（host/group）已处于目标组内（host 的父分组 / group 的祖先）→ 提取为同级前/后（before/after）
+ *  - 标题区（含空分组，整块即标题）→ 嵌套进该分组（into）
+ *  - 分组体的上/下边缘（15% 带）→ 同级 before/after（上下重排）
+ *  - 其余（分组体内部）→ 嵌套（into）
+ * 这样「把 A 分组拖到 B 分组上」默认成子分组；把已嵌套的 A 拖回 B 上则被「提取」为 B 的同级。 */
+const computeGroupPosition = (e: DragEvent, targetId: string): DropPosition => {
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const mid = rect.top + rect.height / 2;
+  const targetEl = e.target as HTMLElement;
+  const onTitle = !!targetEl.closest(".sp-group-title");
+  // 主机源：拖回自己父分组的标题 = 提取到上一层（组内空白仍按常规判定，避免放回原组误触提取）
+  if (onTitle && session.draggingType === "host" && session.draggingId) {
+    const parent = session.parentGroupOf(session.draggingId);
+    if (parent?.id === targetId) return e.clientY < mid ? "before" : "after";
+  }
+  // 分组源已处于目标组的祖先链内 → 拖到该组任意位置即视为「提出到同级」
+  if (session.draggingType === "group" && session.draggingId && session.isDescendant(targetId, session.draggingId)) {
+    return e.clientY < mid ? "before" : "after";
+  }
+  if (onTitle) return "into";
+  const r = (e.clientY - rect.top) / rect.height;
+  if (r < 0.15) return "before";
+  if (r > 0.85) return "after";
+  return "into";
+};
+
+// 分组区块（标题/项目之外）= 嵌套进该分组（或边缘/提取重排，见 computeGroupPosition）
+const onDragOverGroup = (e: DragEvent, id: string) => {
   e.preventDefault();
   if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-  session.setDragOverGroup(groupId);
+  session.setDragOver({ id, position: computeGroupPosition(e, id) });
 };
-const onGroupLeave = (e: DragEvent, groupId: string) => {
+
+// 分组标题 / 主机项 = 同级前/后插入（上下重排）；.stop 阻止冒泡到父分组，避免父也高亮
+const onDragOverPos = (e: DragEvent, id: string) => {
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+  session.setDragOver({ id, position: positionFromEvent(e) });
+};
+
+const onGroupLeave = (e: DragEvent, id: string) => {
   // 仅当真正离开本分组（而非进入其内部子分组）才清除高亮
   const cur = e.currentTarget as Node;
   const rel = e.relatedTarget as Node | null;
   if (rel && cur.contains(rel)) return;
-  if (session.dragOverGroupId === groupId) session.setDragOverGroup(null);
+  if (session.dragOver?.id === id) session.setDragOver(null);
 };
-const onDrop = (e: DragEvent, groupId: string) => {
-  if (!e.dataTransfer) return;
-  const hostId = e.dataTransfer.getData("text/host-id");
-  session.setDragOverGroup(null);
-  if (hostId) session.moveHost(hostId, groupId);
+
+// drop 一律采用 dragover 时高亮的 position（所见即所得）：
+// drop 事件里 e.target / 拖拽态可能与 dragover 不同，重算会造成「高亮 before、落地 into」分裂
+const posFromDragOver = (id: string): DropPosition | null => {
+  return session.dragOver?.id === id ? session.dragOver.position : null;
+};
+
+const onDropGroup = (e: DragEvent, id: string) => {
+  e.preventDefault();
+  e.stopPropagation();
+  const nid = e.dataTransfer?.getData("text/node-id");
+  const ntype = e.dataTransfer?.getData("text/node-type") as "host" | "group" | undefined;
+  // 先取高亮位置再清状态（computeGroupPosition 依赖 draggingId，清空后重算会失效）
+  const pos = posFromDragOver(id) ?? computeGroupPosition(e, id);
+  session.setDragOver(null);
+  session.setDragging(null, null);
+  if (nid && ntype) session.moveNode(nid, ntype, id, "group", pos);
+};
+
+const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
+  e.preventDefault();
+  e.stopPropagation();
+  const nid = e.dataTransfer?.getData("text/node-id");
+  const ntype = e.dataTransfer?.getData("text/node-type") as "host" | "group" | undefined;
+  const pos = posFromDragOver(id) ?? positionFromEvent(e);
+  session.setDragOver(null);
+  session.setDragging(null, null);
+  if (nid && ntype) session.moveNode(nid, ntype, id, type, pos);
 };
 </script>
 
@@ -57,16 +155,23 @@ const onDrop = (e: DragEvent, groupId: string) => {
     v-for="g in groups"
     :key="g.id"
     class="sp-group"
-    :class="{ 'drag-over': session.dragOverGroupId === g.id }"
-    @dragenter.prevent.stop="onDragOver($event, g.id)"
-    @dragover.prevent.stop="onDragOver($event, g.id)"
+    :class="{
+      'drag-over': session.dragOver?.id === g.id && session.dragOver.position === 'into',
+      'drop-before': session.dragOver?.id === g.id && session.dragOver.position === 'before',
+      'drop-after': session.dragOver?.id === g.id && session.dragOver.position === 'after',
+    }"
+    @dragenter.prevent.stop="onDragOverGroup($event, g.id)"
+    @dragover.prevent.stop="onDragOverGroup($event, g.id)"
     @dragleave="onGroupLeave($event, g.id)"
-    @drop.prevent.stop="onDrop($event, g.id)"
+    @drop.prevent.stop="onDropGroup($event, g.id)"
   >
     <div
       class="sp-group-title"
       :style="{ paddingLeft: 12 + depth * 14 + 'px' }"
+      draggable="true"
       @click="session.toggleGroup(g.id)"
+      @dragstart="onDragStart($event, g.id, 'group')"
+      @dragend="onDragEnd"
     >
       <span class="sp-caret" :class="{ 'is-collapsed': session.collapsedGroups[g.id] }">
         <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
@@ -78,19 +183,44 @@ const onDrop = (e: DragEvent, groupId: string) => {
         v-for="h in g.hosts"
         :key="h.id"
         class="sp-item"
-        :class="{ sel: session.selectedHostId === h.id }"
+        :class="{
+          sel: session.selectedHostId === h.id,
+          'drop-before': session.dragOver?.id === h.id && session.dragOver.position === 'before',
+          'drop-after': session.dragOver?.id === h.id && session.dragOver.position === 'after',
+        }"
         :style="{ paddingLeft: 12 + (depth + 1) * 14 + 'px' }"
         :draggable="!h.shell"
-        @click="onHostClick(h)"
-        @dragstart="onDragStart($event, h.id)"
-        @dragend="session.setDragOverGroup(null)"
+        @click="onHostClick"
+        @dblclick="openHost(h)"
+        @contextmenu="onHostContextMenu($event, h)"
+        @dragstart="onDragStart($event, h.id, 'host')"
+        @dragend="onDragEnd"
+        @dragover.prevent.stop="onDragOverPos($event, h.id)"
+        @drop.prevent.stop="onDropPos($event, h.id, 'host')"
       >
-        <span class="sp-dot" :class="h.connected ? 'on' : 'off'" />
         <span class="sp-name">{{ h.name }}</span>
       </div>
       <GroupTree v-if="g.children && g.children.length" :groups="g.children" :depth="depth + 1" />
     </div>
   </div>
+
+  <!-- 右键菜单：与双击等价，开新终端（纯单击仅选中，防误触） -->
+  <Teleport to="body">
+    <div
+      v-if="ctxMenu"
+      class="ctx-backdrop"
+      @click="closeCtxMenu"
+      @contextmenu.prevent="closeCtxMenu"
+    >
+      <div
+        class="ctx-menu"
+        :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
+        @click.stop
+      >
+        <div class="ctx-item" @click="openHost(ctxMenu.host); closeCtxMenu()">打开</div>
+      </div>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -112,13 +242,31 @@ const onDrop = (e: DragEvent, groupId: string) => {
 .sp-group-title:hover {
   color: #cdd6f4;
 }
-/* 拖拽放置目标高亮（整个分组区块） */
+/* 拖拽放置目标高亮（整个分组区块 = 嵌套进该分组） */
 .sp-group.drag-over {
   background: #313244;
   box-shadow: inset 2px 0 0 #89b4fa;
 }
 .sp-group.drag-over > .sp-group-title {
   color: #cdd6f4;
+}
+
+/* 同级重排指示：分组块自身的上/下沿蓝色横条（拖到分组顶/底边缘时） */
+.sp-group.drop-before {
+  box-shadow: inset 0 2px 0 #89b4fa;
+}
+.sp-group.drop-after {
+  box-shadow: inset 0 -2px 0 #89b4fa;
+}
+
+/* 同级插入指示（上下重排）：标题/项目上/下沿的蓝色横条 */
+.sp-group-title.drop-before,
+.sp-item.drop-before {
+  box-shadow: inset 0 2px 0 #89b4fa;
+}
+.sp-group-title.drop-after,
+.sp-item.drop-after {
+  box-shadow: inset 0 -2px 0 #89b4fa;
 }
 
 .sp-group-title:hover .sp-caret {
@@ -158,7 +306,7 @@ const onDrop = (e: DragEvent, groupId: string) => {
   gap: 8px;
   height: 26px;
   padding: 0 12px;
-  cursor: default;
+  cursor: pointer;
   font-size: 12px;
   color: #cdd6f4;
 }
@@ -171,24 +319,35 @@ const onDrop = (e: DragEvent, groupId: string) => {
   background: #45475a;
 }
 
-.sp-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.sp-dot.on {
-  background: #a6e3a1;
-}
-
-.sp-dot.off {
-  background: #585b70;
-}
-
 .sp-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 右键上下文菜单（双击的等价入口，开新终端） */
+.ctx-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+}
+.ctx-menu {
+  position: absolute;
+  min-width: 120px;
+  background: #1e1e2e;
+  border: 1px solid #45475a;
+  border-radius: 6px;
+  padding: 4px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  color: #cdd6f4;
+  font-size: 12px;
+}
+.ctx-item {
+  padding: 6px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.ctx-item:hover {
+  background: #313244;
 }
 </style>

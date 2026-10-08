@@ -1,10 +1,16 @@
 //! MyTerm —— 主入口
 //!
-//! Phase 2 职责：Tauri 空壳 + 窗口启动 + tokio runtime 装配（Arc<Runtime> 注入 Tauri State）。
-//! 本阶段 runtime 无实际消费者；Phase 3 起 command 通过 `tauri::State<Arc<Runtime>>`
-//! 取用并 spawn PTY / 终端读写任务。业务逻辑按规范放独立 module，不进本文件。
+//! Phase 3 职责：在 Phase 2 的 tokio runtime 装配之上，接入终端业务模块：
+//! `channel`（每 pane 独立 channel 对、容量 256、方向性丢弃策略）、
+//! `terminal`（alacritty_terminal::Term 封装 + grid 游程快照 + 按键映射纯函数）、
+//! `session`（本地 PTY 会话 + SessionRegistry + Tauri commands）。
+//! 本文件只做装配（模块声明 + State 注入 + command 注册），业务逻辑不进本文件。
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod channel;
+mod session;
+mod terminal;
 
 use std::sync::Arc;
 use tokio::runtime::Runtime;
@@ -20,13 +26,20 @@ fn main() {
         .filter_level(log::LevelFilter::Warn)
         .init();
 
-    // Phase 2：多线程 tokio runtime 全局唯一实例。
-    // Arc 包一层满足 Tauri managed state 的 Send + Sync + 'static 要求，
-    // 后续所有异步任务共享该 runtime，避免各模块自建 runtime 开销。
+    // 全局唯一多线程 tokio runtime（Phase 2 引入），PTY/Term 后台任务共享
     let runtime = Arc::new(Runtime::new().expect("failed to create tokio runtime"));
 
     tauri::Builder::default()
         .manage(runtime)
+        .manage(session::SessionRegistry::new())
+        .invoke_handler(tauri::generate_handler![
+            session::create_session,
+            session::local::detect_local_shells,
+            session::handle_input,
+            session::write_session,
+            session::resize_session,
+            session::close_session,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
