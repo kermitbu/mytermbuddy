@@ -10,13 +10,14 @@
  * props：
  * - node：当前子树的根节点（PaneLeaf | PaneSplit）
  *
- * 说明：Phase 3 起显示区为 TerminalCanvas（订阅 Rust session.output 快照 + Canvas 2D 真实渲染）。
+ * 说明：Phase 3 起显示区为 TerminalCanvas（订阅 Rust `session-output` 快照 + Canvas 2D 真实渲染）。
  */
 import { ref, onUnmounted } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore, type PaneNode, type TermTab } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
 import TerminalCanvas from "./TerminalCanvas.vue";
+import BroadcastView from "./BroadcastView.vue";
 
 defineOptions({ name: "PaneView" });
 
@@ -151,10 +152,12 @@ const splitFromMenu = (direction: "horizontal" | "vertical") => {
   closeTabMenu();
 };
 
-/** 显式关闭 tab（× 按钮）：同步关掉后端 PTY 会话（TerminalCanvas 卸载不负责关闭——拖拽分屏也会重建组件） */
+/** 显式关闭 tab（× 按钮）：终端 tab 同步关掉后端 PTY 会话；群发视图 tab 无对应会话，仅关 tab */
 const closeTabAndSession = (tab: TermTab) => {
   if (props.node.kind !== "leaf") return;
-  invoke("close_session", { sessionId: tab.sessionId }).catch(() => {});
+  if (tab.kind !== "broadcast") {
+    invoke("close_session", { sessionId: tab.sessionId }).catch(() => {});
+  }
   store.closeTab(props.node.id, tab.id);
 };
 
@@ -236,10 +239,16 @@ onUnmounted(() => {
       @drop.prevent="store.dropOnPane(node.id)"
     >
       <template v-for="t in node.tabs" :key="t.id">
+        <!-- 群发视图 tab：独立分块组件（无单会话，不挂 TerminalCanvas）；其余 tab 仍为 TerminalCanvas。
+        //  全部挂载 + v-show 切换可见，保留后台终端 tab 的输出订阅（与原有 v-show 语义一致） -->
+        <BroadcastView v-if="t.kind === 'broadcast'" v-show="t.id === node.activeTabId" />
         <TerminalCanvas
+          v-else
           v-show="t.id === node.activeTabId"
           :session-id="t.sessionId"
           :shell="t.shell"
+          :host-id="t.hostId"
+          :session-name="t.title"
           :active="t.id === node.activeTabId"
         />
       </template>

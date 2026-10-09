@@ -14,6 +14,7 @@
 import { defineStore } from "pinia";
 import { ref, computed, reactive } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { usePaneStore, type PaneNode } from "./paneStore";
 
 export interface Host {
@@ -26,6 +27,42 @@ export interface Host {
   port?: number;
   /** 本地 shell 种类（"powershell"/"cmd"/"gitbash"/"wsl" 等）；存在时点击直接开本地终端，不走 SSH 会话 */
   shell?: string;
+  /** 连接状态（来自 Rust SessionManager）：connected/connecting/disconnected/preset */
+  status?: string;
+  /** 活跃会话数（badge 显示，来自 Rust session-list 事件） */
+  sessionCount?: number;
+  /** 主机类型（local/ssh/preset），用于图标与分流 */
+  hostType?: string;
+  /** 所属分组路径（多级用 / 分隔），来自 Rust，前端据此渲染嵌套分组 */
+  group?: string;
+}
+
+/** Rust SessionManager 推送的主机条目（字段名与 serde 序列化对齐） */
+export interface RustHost {
+  host_id: string;
+  host_type: string;
+  display_name: string;
+  host_addr: string;
+  status: string;
+  session_count: number;
+  last_connected_at: number | null;
+  group: string;
+}
+
+/** Rust SessionManager 推送的会话条目 */
+export interface RustSession {
+  session_id: string;
+  host_id: string;
+  display_name: string;
+  status: string;
+  is_active: boolean;
+  created_at: number;
+}
+
+/** `session-list` 事件 / `list_sessions` 命令完整载荷 */
+export interface RustSessionList {
+  hosts: RustHost[];
+  sessions: RustSession[];
 }
 
 export interface HostGroup {
@@ -83,32 +120,14 @@ export const useSessionStore = defineStore("session", () => {
 
   // --- getters ---
   const allHosts = computed(() => hostGroups.value.flatMap((g) => g.hosts));
-  // 已连接主机（群发/SSH 目标用）：排除本地 shell 主机（它们直接开终端，不走 SSH 会话/群发目标）
-  const connectedHosts = computed(() =>
-    allHosts.value.filter((h) => h.connected && !h.shell),
-  );
+  // 已连接主机（群发/SSH 目标用）：真实数据源下本地 shell 也视为已连接，纳入目标
+  const connectedHosts = computed(() => allHosts.value.filter((h) => h.connected));
   /**
-   * 第二段「已连接主机」展示列表：
-   * - 已连接的非 shell 主机（h1/h3 等）始终在列；
-   * - 本地 shell 主机（PowerShell/CMD）首次双击打开终端（主区产生 tab）后自动出现，
-   *   关闭其所有 tab 后移出——与用户预期「双击打开则已连接列表中增加一条」一致。
+   * 第二段「已连接主机」展示列表：真实数据源下所有 connected 主机均列出
+   * （本地 shell 始终可开终端，直接计入；预设/SSH 主机按 connected 标记显示）。
+   * 选中后在第三段列出该主机会话（本地 shell 取主区已开 tab，其余取 Rust 会话列表）。
    */
-  const connectedHostList = computed<Host[]>(() => {
-    const opened = new Set<string>();
-    const walk = (node: PaneNode | null) => {
-      if (!node) return;
-      if (node.kind === "leaf") {
-        for (const t of node.tabs) if (t.hostId) opened.add(t.hostId);
-      } else {
-        walk(node.children[0]);
-        walk(node.children[1]);
-      }
-    };
-    walk(pane.root);
-    return allHosts.value.filter(
-      (h) => h.connected && (!h.shell || opened.has(h.id)),
-    );
-  });
+  const connectedHostList = computed<Host[]>(() => allHosts.value.filter((h) => h.connected));
   const selectedHost = computed(
     () => allHosts.value.find((h) => h.id === selectedHostId.value) ?? null,
   );
@@ -255,6 +274,10 @@ export const useSessionStore = defineStore("session", () => {
     sessions.value.push({ id: sid, hostId: id, name: "bash" });
     selectedHostId.value = id;
     selectedSessionId.value = sid;
+    // 持久化到 Rust（后端记录该预设主机，事件回推后会再次合并，id 对齐不重复）
+    invoke("add_host", { hostId: id, name: host.name, group: groupName }).catch(
+      (e) => console.warn("add_host failed:", e),
+    );
   };
 
   // 每个分组独立折叠（按 id 记录），供递归树组件使用
@@ -475,42 +498,131 @@ export const useSessionStore = defineStore("session", () => {
     else if (hostGroups.value.length) hostGroups.value[0].hosts.push(moved as Host);
   };
 
-  /** 本地环境分组 id（检测出的 shell 主机归入此分组，点击直接开本地终端） */
-  const LOCAL_ENV_GROUP = "local-env";
+  /** 本地环境分组名（Rust 种子本地 shell 时的默认分组路径） */
+  const LOCAL_ENV_GROUP = "本地环境";
 
-  /** 检测本机可用 shell，在主机分组下生成「本地环境」子分组（仅保留环境中存在的）。
-   *  Tauri 未就绪 / 调用失败时静默跳过，不影响既有会话树。 */
-  const initLocalShells = async () => {
+  /**
+   * 启动会话数据同步：拉取一次全量列表，并订阅 `session-list` 事件持续更新。
+   * 真实数据优先：主机/会话状态以 Rust SessionManager 为准，前端分组树仅在
+   * 客户端手动新建分组/拖拽归类时变更，事件到达时按 id 合并（更新状态、按 group 移动、补新增）。
+   * Tauri 未就绪 / 调用失败时静默跳过，不阻塞面板渲染。
+   */
+  const initSessionSync = async () => {
     try {
-      const shells = await invoke<{ id: string; name: string; available: boolean }[]>(
-        "detect_local_shells",
-      );
-      const avail = shells.filter((s) => s.available);
-      let g = hostGroups.value.find((x) => x.id === LOCAL_ENV_GROUP);
-      if (!g) {
-        g = { id: LOCAL_ENV_GROUP, name: "本地环境", hosts: [] };
-        hostGroups.value.push(g);
-      }
-      g.hosts = avail.map((s) => ({
-        id: `local-${s.id}`,
-        name: s.name,
-        connected: true,
-        shell: s.id,
-      }));
+      const list = await invoke<RustSessionList>("list_sessions");
+      applySessionList(list);
+      // 持续订阅：后端会话增删/状态/分组变化都会推送全量快照
+      const unlisten = await listen<RustSessionList>("session-list", (e) => {
+        applySessionList(e.payload);
+      });
+      // 组件卸载保护：store 单例通常不卸载，但保留反注册能力避免潜在泄漏
+      void unlisten;
     } catch (e) {
-      console.warn("detect_local_shells failed:", e);
+      console.warn("session-list sync failed:", e);
     }
   };
 
-  // --- 命令群发（Phase 1 仅 UI 占位，Phase 4 接 Rust broadcast_command 真实写入多 PTY） ---
+  /**
+   * 把 Rust 推送的全量列表合并进前端分组树（按主机 id 对齐）：
+   * - 已存在的主机：更新 connected/sessionCount/status；若 Rust 分组路径与当前位置不一致则移动到目标分组；
+   * - Rust 中存在、树中不存在的主机（如新种子的本地 shell）：按 group 路径建组并加入；
+   * - 树中存在、Rust 中不存在的主机（客户端手动预设，Rust 未掌握）：保留不动。
+   * 同时用 Rust 会话列表覆盖 `sessions`（非 shell 主机的段3 取此；shell 主机段3 仍取主区 tab）。
+   */
+  const applySessionList = (list: RustSessionList) => {
+    const remaining = new Map(list.hosts.map((h) => [h.host_id, h]));
+    // 收集树中现有主机及其当前分组路径
+    const cur: { host: Host; path: string[] }[] = [];
+    const walk = (groups: HostGroup[], path: string[]) => {
+      for (const g of groups) {
+        const p = [...path, g.name];
+        for (const h of g.hosts) cur.push({ host: h, path: p });
+        if (g.children) walk(g.children, p);
+      }
+    };
+    walk(hostGroups.value, []);
+    for (const c of cur) {
+      const rh = remaining.get(c.host.id);
+      if (!rh) continue; // 客户端预设：Rust 不掌握，保留
+      c.host.connected = rh.status !== "disconnected";
+      c.host.sessionCount = rh.session_count;
+      c.host.status = rh.status;
+      const target = rh.group ? rh.group.split("/").map((s) => s.trim()).filter(Boolean) : [];
+      const same = target.length === c.path.length && target.every((s, i) => s === c.path[i]);
+      if (!same) moveHostToPath(c.host, target);
+      remaining.delete(c.host.id);
+    }
+    // 新增 Rust 中存在、树中缺失的主机
+    for (const rh of remaining.values()) {
+      const host: Host = {
+        id: rh.host_id,
+        name: rh.display_name,
+        connected: rh.status !== "disconnected",
+        sessionCount: rh.session_count,
+        status: rh.status,
+        hostType: rh.host_type,
+        shell: rh.host_id.startsWith("local-") ? rh.host_id.slice("local-".length) : undefined,
+        group: rh.group,
+      };
+      const path = rh.group ? rh.group.split("/").map((s) => s.trim()).filter(Boolean) : [];
+      const g = ensureGroupPath(path.join("/"));
+      g.hosts.push(host);
+    }
+    // 会话列表覆盖（非 shell 主机段3 使用；shell 主机段3 由主区 tab 动态汇总）
+    sessions.value = list.sessions.map((s) => ({
+      id: s.session_id,
+      hostId: s.host_id,
+      name: s.display_name,
+    }));
+  };
+
+  /** 计算主机当前所在分组的完整路径（组名数组，从根到父） */
+  const hostCurrentPath = (id: string): string[] => {
+    const chain: string[] = [];
+    let p = parentGroupOf(id);
+    while (p) {
+      chain.unshift(p.name);
+      const gp = parentGroupOf(p.id);
+      if (!gp) break;
+      p = gp;
+    }
+    return chain;
+  };
+
+  /** 把主机移动到目标分组路径（路径为空时归入首个根分组或新建「未分组」） */
+  const moveHostToPath = (host: Host, path: string[]) => {
+    const loc = findLocation(hostGroups.value, host.id);
+    if (!loc) return;
+    loc.list.splice(loc.index, 1); // 先从原父分组移除
+    const g = path.length
+      ? ensureGroupPath(path.join("/"))
+      : hostGroups.value[0] ?? null;
+    if (g) g.hosts.push(host);
+    else hostGroups.value.push({ id: `g_${Date.now()}_${Math.random().toString(36).slice(2)}`, name: "未分组", hosts: [host] });
+  };
+
+  /** 拖拽归类后持久化分组到 Rust（后端记录 group，事件回推后前端按新路径重排） */
+  const setHostGroup = (hostId: string, group: string) => {
+    invoke("set_host_group", { hostId, group }).catch((e) => console.warn("set_host_group failed:", e));
+  };
+
+  // --- 命令群发（Phase 4 接 Rust broadcast_command 真实写入多 PTY） ---
   /** 群发目标主机 id 集合（仅已连接主机可勾选；整体替换赋值保证响应式） */
   const broadcastTargetIds = ref<Set<string>>(new Set());
-  /** 勾选/取消勾选群发目标主机 */
+  /** 勾选/取消勾选群发目标主机；勾选后自动打开「群发」视图 tab，全部取消则关闭该 tab（原有终端 tab 不受影响） */
   const toggleBroadcastTarget = (id: string) => {
     const next = new Set(broadcastTargetIds.value);
     if (next.has(id)) next.delete(id);
     else next.add(id);
     broadcastTargetIds.value = next;
+    if (next.size === 0) pane.closeBroadcastTab();
+    else pane.openBroadcastTab();
+  };
+  /** 清空所有群发目标（关闭「群发」视图 tab 时调用，终止当前群发操作并取消勾选） */
+  const clearBroadcastTargets = () => {
+    if (broadcastTargetIds.value.size === 0) return;
+    broadcastTargetIds.value = new Set();
+    pane.closeBroadcastTab();
   };
   /** 有效群发目标数：勾选中且当前仍已连接的主机数（掉线自动不计入） */
   const broadcastTargetCount = computed(
@@ -519,23 +631,27 @@ export const useSessionStore = defineStore("session", () => {
         (h) => h.connected && broadcastTargetIds.value.has(h.id),
       ).length,
   );
-  /** 群发目标主机列表（勾选中且仍已连接），主区分块视图按此渲染 */
+  /** 群发目标主机列表（勾选中且仍已连接），「群发」视图 tab 按此渲染分块 */
   const broadcastTargetHosts = computed(() =>
     allHosts.value.filter(
       (h) => h.connected && broadcastTargetIds.value.has(h.id),
     ),
   );
-  /** 最近一次群发的命令（null=尚未群发），主区分块内回显 */
-  const lastBroadcast = ref<{ command: string } | null>(null);
-  /** 群发命令：Phase 1 占位（无真实 PTY），返回实际送达主机数 */
-  const broadcastCommand = (input: string): number => {
+  /** 群发专用会话 id：每台目标主机一个独立会话（bc_<hostId>），分块内终端画布挂载时
+   *  幂等 create_session。写独立会话而非用户已开的交互 tab，避免群发命令污染
+   *  正在全屏交互（vim/top 等）的会话。 */
+  const broadcastSessionIdOf = (hostId: string): string => `bc_${hostId}`;
+  /** 群发命令：把命令真实写入各目标主机的群发会话 PTY（后端追加换行执行）。
+   *  返回后端实际送达的会话数（无命令/未勾选/会话缺失时小于勾选数）。 */
+  const broadcastCommand = async (input: string): Promise<number> => {
     const text = input.trim();
-    const count = broadcastTargetCount.value;
-    if (!text || !count) return 0;
-    lastBroadcast.value = { command: text };
-    // TODO(Phase 4): invoke("broadcast_command", { hostIds, input }) 批量写入各会话 PTY，
-    // 并按主机订阅输出事件回填到各分块（替换 lastBroadcast 占位回显）
-    return count;
+    const targets = broadcastTargetHosts.value;
+    if (!text || !targets.length) return 0;
+    const n = await invoke<number>("broadcast_command", {
+      sessionIds: targets.map((h) => broadcastSessionIdOf(h.id)),
+      input: text,
+    });
+    return n;
   };
 
   return {
@@ -557,7 +673,9 @@ export const useSessionStore = defineStore("session", () => {
     collapseAllGroups,
     expandAllGroups,
     areAllGroupsCollapsed,
-    initLocalShells,
+    initSessionSync,
+    setHostGroup,
+    hostCurrentPath,
     dragOver,
     setDragOver,
     draggingId,
@@ -572,9 +690,10 @@ export const useSessionStore = defineStore("session", () => {
     toggleGroup,
     broadcastTargetIds,
     toggleBroadcastTarget,
+    clearBroadcastTargets,
     broadcastTargetCount,
     broadcastTargetHosts,
-    lastBroadcast,
+    broadcastSessionIdOf,
     broadcastCommand,
   };
 });

@@ -1,0 +1,145 @@
+<script setup lang="ts">
+/**
+ * BroadcastBar —— 命令群发输入栏（位于主窗口底部，替代原先左侧会话面板的群发分区）。
+ *
+ * 仅在勾选了群发目标（broadcastTargetCount > 0）时出现；回车或点 ▶ 群发。
+ * 关闭「群发」视图 tab 会清空目标勾选（clearBroadcastTargets），本栏随之隐藏。
+ */
+import { ref, nextTick, onUnmounted } from "vue";
+import { useSessionStore } from "../stores/sessionStore";
+
+const session = useSessionStore();
+const broadcastInput = ref("");
+const broadcastTip = ref("");
+const taRef = ref<HTMLTextAreaElement | null>(null);
+let tipTimer: number | undefined;
+
+/** 内容变化时按 scrollHeight 自适应高度（上限封顶，超出则内部滚动） */
+const autoResize = () => {
+  const el = taRef.value;
+  if (!el) return;
+  el.style.height = "auto";
+  el.style.height = Math.min(el.scrollHeight, 120) + "px";
+};
+
+const sendBroadcast = async () => {
+  const input = broadcastInput.value.trim();
+  if (!input) return;
+  // 真实群发：后端把命令写入各目标主机的群发会话 PTY，返回实际送达数
+  const count = await session.broadcastCommand(input);
+  broadcastInput.value = "";
+  nextTick(autoResize);
+  if (count > 0) {
+    const total = session.broadcastTargetCount;
+    broadcastTip.value =
+      count === total
+        ? `已群发到 ${count} 台主机`
+        : `已送达 ${count}/${total} 台（其余会话未就绪或队列满）`;
+    window.clearTimeout(tipTimer);
+    tipTimer = window.setTimeout(() => (broadcastTip.value = ""), 2500);
+  }
+};
+onUnmounted(() => window.clearTimeout(tipTimer));
+</script>
+
+<template>
+  <div class="broadcast-bar">
+    <div class="bb-info">
+      <span class="bb-dot" />
+      群发到 {{ session.broadcastTargetCount }} 台已连接主机
+    </div>
+    <div class="bb-row">
+      <textarea
+        ref="taRef"
+        v-model="broadcastInput"
+        class="bb-input"
+        rows="1"
+        wrap="soft"
+        placeholder="输入命令，回车群发到已勾选主机（Shift+Enter 换行）"
+        @input="autoResize"
+        @keydown.enter.exact.prevent="sendBroadcast"
+      ></textarea>
+      <button class="bb-send" title="群发命令（回车）" @click="sendBroadcast">▶ 群发</button>
+    </div>
+    <div v-if="broadcastTip" class="bb-tip">{{ broadcastTip }}</div>
+  </div>
+</template>
+
+<style scoped>
+/* 主窗口底部群发栏：吸底、顶部描边，与主区等宽 */
+.broadcast-bar {
+  flex-shrink: 0;
+  border-top: 1px solid #313244;
+  background: #1e1e2e;
+  padding: 8px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bb-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #a6adc8;
+}
+
+.bb-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #89b4fa;
+  flex-shrink: 0;
+}
+
+.bb-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+/* textarea 自动换行，高度随内容自适应（autoResize 封顶 120px），超出内部滚动 */
+.bb-input {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  background: #11111b;
+  border: 1px solid #45475a;
+  color: #cdd6f4;
+  border-radius: 4px;
+  font-size: 12px;
+  font-family: inherit;
+  line-height: 1.5;
+  padding: 5px 8px;
+  outline: none;
+  white-space: pre-wrap;
+  word-break: break-all;
+  overflow-y: auto;
+}
+
+.bb-input:focus {
+  border-color: #89b4fa;
+}
+
+.bb-send {
+  flex-shrink: 0;
+  border: none;
+  border-radius: 4px;
+  background: #89b4fa;
+  color: #11111b;
+  font-size: 12px;
+  padding: 0 12px;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.bb-send:hover {
+  background: #74a0f0;
+}
+
+.bb-tip {
+  font-size: 11px;
+  color: #a6e3a1;
+}
+</style>

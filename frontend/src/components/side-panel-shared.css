@@ -103,6 +103,23 @@
   white-space: nowrap;
 }
 
+/* 已开会话数 badge：推到条目右侧，提示该主机当前活跃终端数（段1 分组树不再显示，避免冗余） */
+.sp-badge {
+  margin-left: auto;
+  font-size: 10px;
+  line-height: 1;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: #45475a;
+  color: #cdd6f4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 /* 段3 会话内联改名输入框（双击进入，与主区 tab 共享 TermTab.title） */
 .sp-rename-input {
   width: 100%;

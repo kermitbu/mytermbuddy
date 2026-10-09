@@ -11,13 +11,13 @@
 use std::io::{Read, Write};
 use std::time::Duration;
 
-use portable_pty::{CommandBuilder, NativePtySystem, PtySystem, PtySize};
+use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
 use tauri::{AppHandle, Emitter};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::Receiver;
 
-use crate::channel::{CHANNEL_CAP, DropOldQueue};
-use crate::terminal::{TermState, build_snapshot};
+use crate::channel::{DropOldQueue, CHANNEL_CAP};
+use crate::terminal::{build_snapshot, TermState};
 
 /// tick 间隔：终端输出批量攒包周期（16ms ≈ 一帧）
 const FLUSH_INTERVAL_MS: u64 = 16;
@@ -214,7 +214,12 @@ pub fn spawn_local_session(
 ) -> Result<super::SessionHandle, String> {
     let pty_system = NativePtySystem::default();
     let pair = pty_system
-        .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+        .openpty(PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
         .map_err(|e| format!("openpty failed: {e}"))?;
 
     let child = pair
@@ -226,17 +231,36 @@ pub fn spawn_local_session(
 
     // 防御：ConPTY 偶发输出泵冻结（子进程存活但输出停在初始序列，resize 后才恢复）。
     // 创建后立即做一次真实尺寸变化再复原，强制 conhost 刷新输出泵，消除首屏黑屏。
-    let shrink = PtySize { rows: rows.saturating_sub(1).max(2), cols, pixel_width: 0, pixel_height: 0 };
+    let shrink = PtySize {
+        rows: rows.saturating_sub(1).max(2),
+        cols,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
     let _ = pair.master.resize(shrink);
-    let _ = pair.master.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
+    let _ = pair.master.resize(PtySize {
+        rows,
+        cols,
+        pixel_width: 0,
+        pixel_height: 0,
+    });
 
-    let reader = pair.master.try_clone_reader().map_err(|e| format!("clone reader failed: {e}"))?;
-    let writer = pair.master.take_writer().map_err(|e| format!("take writer failed: {e}"))?;
+    let reader = pair
+        .master
+        .try_clone_reader()
+        .map_err(|e| format!("clone reader failed: {e}"))?;
+    let writer = pair
+        .master
+        .take_writer()
+        .map_err(|e| format!("take writer failed: {e}"))?;
 
     // channel 对：输出（丢旧队列）+ 输入（tokio mpsc，丢新）+ resize 控制通道
     let (input_tx, input_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(PTY_QUEUE_CAP);
     let (resize_tx, resize_rx) = tokio::sync::mpsc::channel::<(u16, u16)>(16);
     let pty_out = std::sync::Arc::new(DropOldQueue::new(PTY_QUEUE_CAP));
+
+    // Term 状态共享句柄：term_task 独占锁做攒包/快照；滚动 command 短锁改 display_offset
+    let term_state = std::sync::Arc::new(std::sync::Mutex::new(TermState::new(cols, rows)));
 
     // PTY read task：阻塞读放 spawn_blocking，不占 async worker 线程
     let out_for_reader = std::sync::Arc::clone(&pty_out);
@@ -246,7 +270,7 @@ pub fn spawn_local_session(
     runtime.spawn(term_task(
         session_id.clone(),
         app,
-        TermState::new(cols, rows),
+        std::sync::Arc::clone(&term_state),
         writer,
         pty_out,
         input_rx,
@@ -256,6 +280,7 @@ pub fn spawn_local_session(
     Ok(super::SessionHandle {
         input_tx,
         resize_tx,
+        term: term_state,
         master: pair.master,
         child: std::sync::Mutex::new(child),
     })
@@ -280,7 +305,11 @@ fn pty_read_loop(mut reader: Box<dyn Read + Send>, out: &DropOldQueue) {
                     log::info!("pty_read_loop: first {} bytes received", n);
                 } else if early_count < 2 {
                     early_count += 1;
-                    log::info!("pty_read_loop: packet +{} bytes (early {})", n, early_count + 1);
+                    log::info!(
+                        "pty_read_loop: packet +{} bytes (early {})",
+                        n,
+                        early_count + 1
+                    );
                 }
                 out.push(Vec::from(&buf[..n]));
             }
@@ -292,40 +321,41 @@ fn pty_read_loop(mut reader: Box<dyn Read + Send>, out: &DropOldQueue) {
     }
 }
 
-/// Term 主循环：16ms tick 攒包推快照 + select 即时处理输入/resize
+/// Term 主循环：16ms tick 攒包推快照 + select 即时处理输入/resize。
+/// state 由滚动 command 共享（Arc<Mutex>）：锁段内纯同步操作，不跨 await。
 async fn term_task(
     session_id: String,
     app: AppHandle,
-    mut state: TermState,
+    state: std::sync::Arc<std::sync::Mutex<TermState>>,
     mut writer: Box<dyn Write + Send>,
     pty_out: std::sync::Arc<DropOldQueue>,
     mut input_rx: Receiver<Vec<u8>>,
     mut resize_rx: Receiver<(u16, u16)>,
 ) {
     let mut ticker = tokio::time::interval(Duration::from_millis(FLUSH_INTERVAL_MS));
-    let mut dirty = true; // 首帧强制推送
     let mut first_emit = true; // 诊断：证明快照推送链路已通
     loop {
         tokio::select! {
             _ = ticker.tick() => {
-                // 排空 PTY 字节（move 语义零 clone）；只要有新输出就标脏，
-                // 否则快照永不重推、前端停在首帧，终端表现为「卡死不响应」
-                let batches = pty_out.drain();
-                let has_output = !batches.is_empty();
-                for bytes in batches {
-                    state.feed_bytes(&bytes);
-                }
-                if has_output {
-                    dirty = true;
-                }
-                // resize 请求在 tick 内排空（Term grid 重排后需重推快照）
-                while let Ok((cols, rows)) = resize_rx.try_recv() {
-                    state.resize(cols, rows);
-                    dirty = true;
-                }
-                if dirty {
-                    dirty = false;
-                    let snapshot = build_snapshot(state.term(), &session_id);
+                // 锁段：排空 PTY 字节 + resize + 快照生成（dirty 由 TermState 内部标记）
+                let snapshot = {
+                    let mut st = state.lock().expect("term state poisoned");
+                    // 排空 PTY 字节（move 语义零 clone）；只要有新输出 feed_bytes 内部就置脏，
+                    // 否则快照永不重推、前端停在首帧，终端表现为「卡死不响应」
+                    for bytes in pty_out.drain() {
+                        st.feed_bytes(&bytes);
+                    }
+                    // resize 请求在 tick 内排空（Term grid 重排后需重推快照）
+                    while let Ok((cols, rows)) = resize_rx.try_recv() {
+                        st.resize(cols, rows);
+                    }
+                    if st.take_dirty() {
+                        Some(build_snapshot(st.term(), &session_id))
+                    } else {
+                        None
+                    }
+                };
+                if let Some(snapshot) = snapshot {
                     // 诊断日志：仅首帧打点，避免 60fps 刷屏
                     if first_emit {
                         first_emit = false;
@@ -343,8 +373,8 @@ async fn term_task(
                 }
             }
             Some((cols, rows)) = resize_rx.recv() => {
-                state.resize(cols, rows);
-                dirty = true;
+                // 立即路径的 resize：置脏即可，快照由下一 tick 统一推送
+                state.lock().expect("term state poisoned").resize(cols, rows);
             }
         }
     }

@@ -21,7 +21,10 @@ pub struct DropOldQueue {
 
 impl DropOldQueue {
     pub fn new(cap: usize) -> Self {
-        Self { queue: Mutex::new(VecDeque::with_capacity(cap)), cap }
+        Self {
+            queue: Mutex::new(VecDeque::with_capacity(cap)),
+            cap,
+        }
     }
 
     /// 入队：满则丢最旧一条再入队（语义上等价 mpsc 的丢旧策略）

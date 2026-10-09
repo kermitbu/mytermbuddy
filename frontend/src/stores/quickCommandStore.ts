@@ -8,6 +8,8 @@
  */
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
+import { invoke } from "@tauri-apps/api/core";
+import { usePaneStore } from "./paneStore";
 
 /** 快速命令条目：name 用于侧栏显示，command 为实际发送内容 */
 export interface QuickCommand {
@@ -62,6 +64,8 @@ export const useQuickCommandStore = defineStore("quickCommand", () => {
 
   /** 当前选中（高亮）的命令 */
   const selectedCommandId = ref<string | null>(null);
+  /** 最近一次成功发送的快速命令（用于面板轻提示） */
+  const lastSent = ref<{ name: string } | null>(null);
 
   // --- 查询 ---
   /** 未分组（根级）命令 */
@@ -149,11 +153,16 @@ export const useQuickCommandStore = defineStore("quickCommand", () => {
   /** 选中命令（高亮） */
   const select = (id: string) => (selectedCommandId.value = id);
 
-  /** 发送命令到当前活动终端：Phase 4 占位，返回命中的命令（null=不存在） */
+  /** 发送命令到当前活动终端：写入活动 pane 选中 tab 的 PTY（write_session 末尾补换行使其执行） */
   const sendCommand = (id: string): QuickCommand | null => {
     const command = commands.value.find((c) => c.id === id);
     if (!command) return null;
-    // TODO(Phase 4): invoke("send_to_session", { sessionId, input }) 写入活动 pane 的 PTY
+    const sid = usePaneStore().activeSessionId;
+    if (sid) {
+      invoke("write_session", { sessionId: sid, input: command.command })
+        .then(() => lastSent.value = { name: command.name })
+        .catch((e) => console.warn("quick command send failed:", e));
+    }
     return command;
   };
 
@@ -201,6 +210,7 @@ export const useQuickCommandStore = defineStore("quickCommand", () => {
     expandAllGroups,
     select,
     sendCommand,
+    lastSent,
     bindShortcutTrigger,
   };
 });

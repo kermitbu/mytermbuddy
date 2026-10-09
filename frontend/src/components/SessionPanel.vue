@@ -6,14 +6,14 @@
  * 第二段：已连接主机列表（点击选中 → 决定第三段）
  * 第三段：选中主机的会话列表（二级选项，点击 → 主窗体切到该会话）
  */
-import { computed, onUnmounted, reactive, ref } from "vue";
+import { computed, reactive, ref } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
 import GroupTree from "./GroupTree.vue";
 
 const session = useSessionStore();
 // 三段折叠状态（false=展开，true=折叠），类 VSCode 资源管理器分区
-const collapsed = reactive({ groups: false, connected: false, sessions: false, broadcast: false });
-const toggle = (key: "groups" | "connected" | "sessions" | "broadcast") => {
+const collapsed = reactive({ groups: false, connected: false, sessions: false });
+const toggle = (key: "groups" | "connected" | "sessions") => {
   collapsed[key] = !collapsed[key];
 };
 
@@ -112,7 +112,6 @@ const allCollapsed = computed(
     collapsed.groups &&
     collapsed.connected &&
     collapsed.sessions &&
-    collapsed.broadcast &&
     session.areAllGroupsCollapsed(),
 );
 const toggleAll = () => {
@@ -120,13 +119,11 @@ const toggleAll = () => {
     collapsed.groups = false;
     collapsed.connected = false;
     collapsed.sessions = false;
-    collapsed.broadcast = false;
     session.expandAllGroups();
   } else {
     collapsed.groups = true;
     collapsed.connected = true;
     collapsed.sessions = true;
-    collapsed.broadcast = true;
     session.collapseAllGroups();
   }
 };
@@ -147,23 +144,6 @@ const onDragOverRoot = () => {
 const onLeaveRoot = () => {
   if (session.dragOver?.id === session.ROOT_DROP_ID) session.setDragOver(null);
 };
-
-// --- 命令群发：勾选已连接主机为目标，底部输入框回车群发（Phase 1 占位，Phase 4 接真实 PTY） ---
-const broadcastInput = ref("");
-const broadcastTip = ref("");
-let tipTimer: number | undefined;
-const sendBroadcast = () => {
-  const input = broadcastInput.value.trim();
-  if (!input) return;
-  const count = session.broadcastCommand(input);
-  broadcastInput.value = "";
-  if (count > 0) {
-    broadcastTip.value = `已群发到 ${count} 台主机，结果见主区分块（Phase 4 接实时输出）`;
-    window.clearTimeout(tipTimer);
-    tipTimer = window.setTimeout(() => (broadcastTip.value = ""), 2500);
-  }
-};
-onUnmounted(() => window.clearTimeout(tipTimer));
 </script>
 
 <template>
@@ -232,6 +212,8 @@ onUnmounted(() => window.clearTimeout(tipTimer));
           </span>
           <span class="sp-dot on" />
           <span class="sp-name">{{ h.name }}</span>
+          <!-- 会话数 badge：来自 Rust SessionManager session_count，显示该主机当前已开终端数 -->
+          <span v-if="h.sessionCount" class="sp-badge">{{ h.sessionCount }}</span>
         </div>
         <div v-if="!session.connectedHostList.length" class="sp-empty">无已连接主机</div>
       </div>
@@ -269,34 +251,6 @@ onUnmounted(() => window.clearTimeout(tipTimer));
         <div v-if="!session.selectedHostSessions.length" class="sp-empty">
           该主机暂无会话
         </div>
-      </div>
-    </section>
-
-    <!-- 第四段：命令群发（勾选目标后才出现；目标 = 第二段勾选的已连接主机，Phase 1 占位，Phase 4 接真实 PTY） -->
-    <section v-if="session.broadcastTargetCount > 0" class="sp-section broadcast-section">
-      <div class="sp-head" @click="toggle('broadcast')">
-        <span class="sp-caret" :class="{ 'is-collapsed': collapsed.broadcast }">
-          <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
-        </span>
-        <span class="sp-head-title">命令群发</span>
-        <span class="sp-broadcast-count">已选 {{ session.broadcastTargetCount }} 台</span>
-      </div>
-      <div v-show="!collapsed.broadcast" class="broadcast-body">
-        <div class="broadcast-row">
-          <input
-            v-model="broadcastInput"
-            :disabled="!session.broadcastTargetCount"
-            placeholder="输入命令，回车群发到已勾选主机"
-            @keyup.enter="sendBroadcast"
-          />
-          <button
-            class="broadcast-send"
-            :disabled="!session.broadcastTargetCount"
-            title="群发命令"
-            @click="sendBroadcast"
-          >▶</button>
-        </div>
-        <div v-if="broadcastTip" class="broadcast-tip">{{ broadcastTip }}</div>
       </div>
     </section>
   </div>
@@ -452,72 +406,6 @@ onUnmounted(() => window.clearTimeout(tipTimer));
   stroke-linejoin: round;
 }
 
-/* 命令群发分区：吸底、顶部描边（其余分区是 border-bottom） */
-.broadcast-section {
-  margin-top: auto;
-  border-bottom: none;
-  border-top: 1px solid #313244;
-}
-.sp-broadcast-count {
-  margin-left: auto;
-  font-size: 10px;
-  color: #6c7086;
-  font-style: italic;
-}
-.broadcast-body {
-  padding: 8px 12px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.broadcast-row {
-  display: flex;
-  gap: 6px;
-}
-.broadcast-row input {
-  flex: 1;
-  min-width: 0;
-  background: #11111b;
-  border: 1px solid #45475a;
-  color: #cdd6f4;
-  border-radius: 4px;
-  font-size: 12px;
-  padding: 5px 8px;
-  outline: none;
-}
-.broadcast-row input:focus {
-  border-color: #89b4fa;
-}
-.broadcast-row input:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.broadcast-send {
-  width: 26px;
-  height: 26px;
-  flex-shrink: 0;
-  border: none;
-  border-radius: 4px;
-  background: #89b4fa;
-  color: #11111b;
-  font-size: 11px;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.12s ease, opacity 0.12s ease;
-}
-.broadcast-send:hover {
-  background: #74a0f0;
-}
-.broadcast-send:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-.broadcast-tip {
-  font-size: 11px;
-  color: #a6e3a1;
-}
 .sp-rename-input {
   flex: 0 1 auto;
   min-width: 60px;

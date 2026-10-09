@@ -27,14 +27,16 @@ import SidePanel from "./components/SidePanel.vue";
 import SplitBar from "./components/SplitBar.vue";
 import MainArea from "./components/MainArea.vue";
 import TitleBar from "./components/TitleBar.vue";
+import BroadcastBar from "./components/BroadcastBar.vue";
 import { getPanelIconSvg } from "./components/icons";
 import { useQuickCommandStore } from "./stores/quickCommandStore";
 
 const store = usePanelStore();
+const session = useSessionStore();
 
 // 启动后检测本机可用 shell，在「会话管理」生成「本地环境」子分组
 onMounted(() => {
-  useSessionStore().initLocalShells();
+  useSessionStore().initSessionSync();
 });
 
 // 快速命令全局快捷键触发（store 内匹配 → 命中即占位发送 + 广播事件给面板提示；Phase 9 收编统一快捷键管理）
@@ -157,8 +159,11 @@ if (typeof window !== "undefined") {
           <SplitBar />
         </div>
 
-        <!-- 中间主区（Phase 1 占位） -->
-        <MainArea />
+        <!-- 中间主区：纵向容器（主区 + 底部群发栏），与活动栏/侧栏同列 -->
+        <div class="main-wrap">
+          <MainArea />
+          <BroadcastBar v-if="session.broadcastTargetCount > 0" />
+        </div>
 
         <!-- 右分割条 + 右栏 -->
         <div
@@ -225,6 +230,15 @@ html, body, #app, #root {
   display: flex;
   width: 100%;
   height: 100%;
+  overflow: hidden;
+}
+
+/* 主区纵向容器：主区 + 底部群发栏（在 row 布局的工作区里作为单列子项） */
+.main-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
 }
 

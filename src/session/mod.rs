@@ -17,19 +17,23 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use portable_pty::{Child, MasterPty, PtySize};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::Sender;
 
+use crate::session::local::LocalShell;
 use crate::session::local::ShellKind;
-use crate::terminal::keys::{KeyEvent, key_event_to_bytes};
+use crate::terminal::keys::{key_event_to_bytes, KeyEvent};
 
-/// 一个活会话的句柄：command 侧通过它投递输入 / 调整尺寸 / 终止进程
+/// 一个活会话的句柄：command 侧通过它投递输入 / 调整尺寸 / 滚动 / 终止进程
 pub struct SessionHandle {
     /// ui_to_backend 发送端（容量 256，丢新——用户输入保持有序，满了丢最新）
     pub input_tx: Sender<Vec<u8>>,
     /// Term 尺寸调整通道（cols, rows）
     pub resize_tx: Sender<(u16, u16)>,
+    /// Term 状态共享句柄（term_task 持锁攒包/快照；滚动 command 短锁访问，
+    /// std Mutex 锁段内无 await，不阻塞 tick 排空）
+    pub term: Arc<Mutex<crate::terminal::TermState>>,
     /// PTY master（portable-pty 返回类型即 Box<dyn MasterPty + Send>；
     /// 只在 command 同步持注册表锁期间访问，无需 Sync）
     pub master: Box<dyn MasterPty + Send>,
@@ -71,20 +75,42 @@ impl SessionRegistry {
 
     /// 投递输入字节（满则丢新，返回是否入队成功）
     pub fn send_input(&self, session_id: &str, bytes: Vec<u8>) -> bool {
-        self.with_handle(session_id, |h| h.input_tx.try_send(bytes).is_ok()).unwrap_or(false)
+        self.with_handle(session_id, |h| h.input_tx.try_send(bytes).is_ok())
+            .unwrap_or(false)
     }
 
     /// 终端尺寸调整：Term grid（走 channel）+ PTY master（直接调）同步改
     pub fn resize(&self, session_id: &str, cols: u16, rows: u16) -> Result<(), String> {
         self.with_handle(session_id, |h| {
             h.master
-                .resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+                .resize(PtySize {
+                    rows,
+                    cols,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                })
                 .map_err(|e| e.to_string())?;
             // 满则丢新：resize 低频，窗口拖动中丢中间帧无影响
             let _ = h.resize_tx.try_send((cols, rows));
             Ok(())
         })
         .unwrap_or_else(|| Err(format!("session not found: {session_id}")))
+    }
+
+    /// 终端滚动（相对）：正 delta 回看历史，负 delta 向实时区；置脏由 term_task 快照重推
+    pub fn term_scroll(&self, session_id: &str, delta: i32) -> Result<(), String> {
+        self.with_handle(session_id, |h| {
+            h.term.lock().expect("term state poisoned").scroll(delta);
+        })
+        .ok_or_else(|| format!("session not found: {session_id}"))
+    }
+
+    /// 终端滚动（绝对）：offset 0=实时底部，max=历史最顶；滚动条拖拽用
+    pub fn term_scroll_to(&self, session_id: &str, offset: usize) -> Result<(), String> {
+        self.with_handle(session_id, |h| {
+            h.term.lock().expect("term state poisoned").scroll_to(offset);
+        })
+        .ok_or_else(|| format!("session not found: {session_id}"))
     }
 
     /// 关闭并移除会话：先移出注册表（拿到所有权）再 kill 子进程，
@@ -107,27 +133,299 @@ impl SessionRegistry {
     }
 }
 
+// ===== SessionManager：主机/会话列表（Phase 4 会话面板真实数据源） =====
+
+/// 主机条目（会话面板第一段「主机列表」每一行的数据源）。
+///
+/// 与 PROMPT_TEMPLATE 后端数据模型一致：host_type 区分本地 shell / SSH 预设，
+/// status 区分 ✓已连接 / ●连接中 / ✕已断开 / ⚙预设未连，session_count 用于 badge。
+/// group 为分组路径（支持「环境/区域」多级，用 `/` 分隔），前端据此渲染嵌套分组树。
+#[derive(Clone, serde::Serialize)]
+pub struct HostEntry {
+    /// 主机唯一标识（本地 shell 形如 `local-<shellId>`，由前端按此 id 关联会话）
+    pub host_id: String,
+    /// 主机类型：`local`（本机 shell） / `ssh`（SSH 预设） / `preset`（未连接预设）
+    pub host_type: String,
+    /// 展示名（如 `PowerShell` / `prod-web-01`）
+    pub display_name: String,
+    /// 主机地址（本地 shell 为空，SSH 为 IP/域名）
+    pub host_addr: String,
+    /// 连接状态：`connected` / `connecting` / `disconnected` / `preset`
+    pub status: String,
+    /// 活跃会话数（badge 显示）
+    pub session_count: u32,
+    /// 最近一次连接时间戳（毫秒；断连时展示用），无则 null
+    pub last_connected_at: Option<u64>,
+    /// 所属分组路径（多级用 `/` 分隔，如 `生产环境/华东`）
+    pub group: String,
+}
+
+/// 会话条目（会话面板第三段「会话详情」每一行的数据源）。
+#[derive(Clone, serde::Serialize)]
+pub struct SessionInfo {
+    /// 会话唯一标识（= create_session 的 session_id，对应一个 PTY）
+    pub session_id: String,
+    /// 归属主机 id
+    pub host_id: String,
+    /// 展示名（如 `1. PowerShell` / `top`）
+    pub display_name: String,
+    /// 会话状态：`active` / `connecting` / `disconnected`
+    pub status: String,
+    /// 是否为当前活动会话（主区对应 tab 激活中）
+    pub is_active: bool,
+    /// 创建时间戳（毫秒）
+    pub created_at: u64,
+}
+
+/// `session-list` 事件 / `list_sessions` 命令的完整载荷（全量快照）
+#[derive(Clone, serde::Serialize)]
+pub struct SessionList {
+    /// 全部主机条目
+    pub hosts: Vec<HostEntry>,
+    /// 全部活跃会话条目
+    pub sessions: Vec<SessionInfo>,
+}
+
+/// 当前 Unix 毫秒时间戳（冷路径，仅状态变更时调用，无性能顾虑）
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// 由主机类型与活跃会话数推导连接状态（单一事实来源，保证前端「已连接」列表随会话开关刷新）：
+/// - 预设主机（`preset`）无真实 SSH 连接，固定 `preset`；
+/// - 其余主机：有活跃会话 → `connected`，会话归零 → `disconnected`。
+fn derive_status(host_type: &str, session_count: u32) -> String {
+    if host_type == "preset" {
+        return "preset".into();
+    }
+    if session_count == 0 {
+        "disconnected".into()
+    } else {
+        "connected".into()
+    }
+}
+
+/// 会话管理器：维护主机条目 + 会话条目，状态变更时经 Tauri event 推送全量快照。
+///
+/// # 线程安全
+/// 内部用 `std::sync::Mutex` 保护（command 均为同步调用，持锁做短操作后立即释放，
+/// 无跨 await 持锁）。AppHandle 存于独立 Mutex，emit 时克隆（Arc 内部，O(1)）后释放，
+/// 不与其他锁形成嵌套竞争。
+pub struct SessionManager {
+    inner: Mutex<SessionManagerInner>,
+    /// 用于推送 `session-list` 事件；setup 阶段注入（Tauri 未就绪前为 None）
+    app: Mutex<Option<AppHandle>>,
+}
+
+/// SessionManager 内部可变状态（持锁访问）
+struct SessionManagerInner {
+    /// 主机条目表（按 host_id 索引）
+    hosts: std::collections::HashMap<String, HostEntry>,
+    /// 会话条目表（按 session_id 索引）
+    sessions: std::collections::HashMap<String, SessionInfo>,
+}
+
+impl SessionManager {
+    /// 新建空管理器（AppHandle 在 Tauri setup 阶段注入）
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(SessionManagerInner {
+                hosts: std::collections::HashMap::new(),
+                sessions: std::collections::HashMap::new(),
+            }),
+            app: Mutex::new(None),
+        }
+    }
+
+    /// 注入 AppHandle（Tauri setup 阶段调用一次，用于后续 emit 事件）
+    pub fn set_app(&self, app: AppHandle) {
+        *self.app.lock().expect("session manager app poisoned") = Some(app);
+    }
+
+    /// 用本机可用 shell 初始化本地主机条目（setup 阶段调用）。
+    ///
+    /// 每个可用 shell 生成一个 `local-<shellId>` 主机（如 `local-cmd` / `local-powershell`），
+    /// 归入「本地环境」分组；初始状态 `disconnected`（尚无活跃会话），打开终端后会话数 +1，状态转 `connected`。
+    /// 注意 host_id 必须带 `local-` 前缀：前端据此解析 `shell` 种类、后端 `create_session` 回退推导也依赖此前缀。
+    pub fn seed_local_shells(&self, shells: &[LocalShell]) {
+        let mut inner = self.inner.lock().expect("session manager poisoned");
+        for s in shells {
+            if !s.available {
+                continue;
+            }
+            let host_id = format!("local-{}", s.id);
+            inner
+                .hosts
+                .entry(host_id.clone())
+                .or_insert_with(|| HostEntry {
+                    host_id,
+                    host_type: "local".into(),
+                    display_name: s.name.clone(),
+                    host_addr: String::new(),
+                    status: derive_status("local", 0),
+                    session_count: 0,
+                    last_connected_at: None,
+                    group: "本地环境".into(),
+                });
+        }
+    }
+
+    /// 注册一个会话：确保归属主机存在，会话数 +1，追加会话条目，随后推送列表。
+    ///
+    /// # 参数
+    /// - `host_id`：会话归属主机（本地 shell 为 `local-<shellId>`；未知 id 则补建占位主机）
+    /// - `session_id`：PTY 会话标识（= create_session 的入参）
+    /// - `display_name`：会话展示名（如 `1. PowerShell`）
+    pub fn register_session(&self, host_id: &str, session_id: &str, display_name: &str) {
+        {
+            let mut inner = self.inner.lock().expect("session manager poisoned");
+            let host = inner
+                .hosts
+                .entry(host_id.to_string())
+                .or_insert_with(|| HostEntry {
+                    host_id: host_id.to_string(),
+                    host_type: "unknown".into(),
+                    display_name: host_id.to_string(),
+                    host_addr: String::new(),
+                    status: derive_status("unknown", 0),
+                    session_count: 0,
+                    last_connected_at: None,
+                    group: "未分组".into(),
+                });
+            host.session_count += 1;
+            host.status = derive_status(&host.host_type, host.session_count);
+            host.last_connected_at = Some(now_ms());
+            inner.sessions.insert(
+                session_id.to_string(),
+                SessionInfo {
+                    session_id: session_id.to_string(),
+                    host_id: host_id.to_string(),
+                    display_name: display_name.to_string(),
+                    status: "active".into(),
+                    is_active: true,
+                    created_at: now_ms(),
+                },
+            );
+        }
+        self.emit_list();
+    }
+
+    /// 注销一个会话：移除会话条目，归属主机会话数 -1；会话归零时状态转 `disconnected`
+    /// （前端「已连接」列表据此移除该主机），preset 主机固定保持 `preset`。
+    pub fn unregister_session(&self, session_id: &str) {
+        {
+            let mut inner = self.inner.lock().expect("session manager poisoned");
+            if let Some(info) = inner.sessions.remove(session_id) {
+                if let Some(host) = inner.hosts.get_mut(&info.host_id) {
+                    host.session_count = host.session_count.saturating_sub(1);
+                    host.status = derive_status(&host.host_type, host.session_count);
+                }
+            }
+        }
+        self.emit_list();
+    }
+
+    /// 修改主机所属分组（前端拖拽归类后调用），随后推送列表让前端重建嵌套分组树。
+    pub fn set_host_group(&self, host_id: &str, group: &str) {
+        {
+            let mut inner = self.inner.lock().expect("session manager poisoned");
+            if let Some(host) = inner.hosts.get_mut(host_id) {
+                host.group = group.to_string();
+            }
+        }
+        self.emit_list();
+    }
+
+    /// 新增预设主机（前端「新建主机」调用，Phase 5 前仅占位，无真实 SSH 连接）。
+    pub fn add_host(&self, host_id: &str, name: &str, group: &str) {
+        {
+            let mut inner = self.inner.lock().expect("session manager poisoned");
+            inner
+                .hosts
+                .entry(host_id.to_string())
+                .or_insert_with(|| HostEntry {
+                    host_id: host_id.to_string(),
+                    host_type: "preset".into(),
+                    display_name: name.to_string(),
+                    host_addr: String::new(),
+                    status: "preset".into(),
+                    session_count: 0,
+                    last_connected_at: None,
+                    group: group.to_string(),
+                });
+        }
+        self.emit_list();
+    }
+
+    /// 生成当前全量快照（冷路径，调用频率低，clone 可接受）
+    pub fn snapshot(&self) -> SessionList {
+        let inner = self.inner.lock().expect("session manager poisoned");
+        let mut hosts: Vec<HostEntry> = inner.hosts.values().cloned().collect();
+        let mut sessions: Vec<SessionInfo> = inner.sessions.values().cloned().collect();
+        // 稳定排序：主机按 group→display_name，会话按 host_id→created_at，便于前端 diff
+        hosts.sort_by(|a, b| {
+            a.group
+                .cmp(&b.group)
+                .then(a.display_name.cmp(&b.display_name))
+        });
+        sessions.sort_by(|a, b| {
+            a.host_id
+                .cmp(&b.host_id)
+                .then(a.created_at.cmp(&b.created_at))
+        });
+        SessionList { hosts, sessions }
+    }
+
+    /// 推送 `session-list` 事件（Tauri 事件名按规范 `{domain}.{action}`）。
+    /// 无订阅者 / 窗口关闭时 emit 失败属正常，静默忽略。
+    fn emit_list(&self) {
+        let app = self
+            .app
+            .lock()
+            .expect("session manager app poisoned")
+            .clone();
+        if let Some(app) = app {
+            let _ = app.emit("session-list", self.snapshot());
+        }
+    }
+}
+
 // ===== Tauri commands =====
 
 /// 创建本地 PTY 会话（幂等：同 id 已存在则只调整尺寸）
 ///
 /// `shell` 显式指定 shell 种类（"powershell"/"cmd"/"gitbash"/"wsl" 等）；
 /// 省略时按 session_id 前缀 `local-<kind>` 推导，再否则取平台默认。
+/// 创建本地 PTY 会话（幂等：同 id 已存在则只调整尺寸）
+///
+/// `shell` 显式指定 shell 种类（"powershell"/"cmd"/"gitbash"/"wsl" 等）；
+/// 省略时按 session_id 前缀 `local-<kind>` 推导，再否则取平台默认。
+/// `host_id` 为归属主机标识（本地 shell 形如 `local-<shellId>`），`display_name` 为会话展示名。
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn create_session(
     runtime: State<'_, Arc<Runtime>>,
     registry: State<'_, SessionRegistry>,
+    manager: State<'_, SessionManager>,
     app: AppHandle,
     session_id: String,
+    host_id: String,
     cols: u16,
     rows: u16,
     shell: Option<String>,
+    display_name: String,
 ) -> Result<(), String> {
     // IPC 数据校验（安全第 11 条）：尺寸合理上限，防止异常值撑爆 grid
     let cols = cols.clamp(2, 500);
     let rows = rows.clamp(2, 200);
     if session_id.is_empty() || session_id.len() > 64 {
         return Err("invalid session_id".into());
+    }
+    if host_id.is_empty() || host_id.len() > 64 {
+        return Err("invalid host_id".into());
     }
     if registry.contains(&session_id) {
         log::debug!("create_session: {session_id} already exists, resize to {cols}x{rows}");
@@ -141,11 +439,20 @@ pub fn create_session(
         }
         None => ShellKind::default(),
     };
-    log::info!("create_session: spawning local session {session_id} ({cols}x{rows}) shell={shell_kind:?}");
-    let handle = local::spawn_local_session(&runtime, app, session_id.clone(), shell_kind, cols, rows)
-        .inspect_err(|e| log::error!("create_session: spawn failed for {session_id}: {e}"))?;
+    log::info!(
+        "create_session: spawning local session {session_id} ({cols}x{rows}) shell={shell_kind:?}"
+    );
+    let handle =
+        local::spawn_local_session(&runtime, app, session_id.clone(), shell_kind, cols, rows)
+            .inspect_err(|e| log::error!("create_session: spawn failed for {session_id}: {e}"))?;
     log::info!("create_session: session {session_id} ready");
-    registry.insert(session_id, handle);
+    registry.insert(session_id.clone(), handle);
+    // 登记到 SessionManager：归属主机会话数 +1，并推送 session-list 更新面板。
+    // 群发专用会话（bc_ 前缀）是分块的执行容器而非用户资产：不注册、不推送，
+    // 否则 session-list 同步会在「已连接主机」里凭空长出 bc_ 主机
+    if !session_id.starts_with("bc_") {
+        manager.register_session(&host_id, &session_id, &display_name);
+    }
     Ok(())
 }
 
@@ -163,7 +470,12 @@ pub fn handle_input(
     if key.is_empty() || key.len() > 32 {
         return Ok(());
     }
-    if let Some(bytes) = key_event_to_bytes(KeyEvent { key: &key, ctrl, alt, shift }) {
+    if let Some(bytes) = key_event_to_bytes(KeyEvent {
+        key: &key,
+        ctrl,
+        alt,
+        shift,
+    }) {
         if !registry.send_input(&session_id, bytes) {
             return Err(format!("session not found or queue full: {session_id}"));
         }
@@ -201,9 +513,110 @@ pub fn resize_session(
     registry.resize(&session_id, cols, rows)
 }
 
-/// 关闭会话：kill 子进程并从注册表移除
+/// 关闭会话：kill 子进程并从注册表移除，同时从 SessionManager 注销（会话数 -1，推送列表）
 #[tauri::command]
-pub fn close_session(registry: State<'_, SessionRegistry>, session_id: String) -> Result<(), String> {
+pub fn close_session(
+    registry: State<'_, SessionRegistry>,
+    manager: State<'_, SessionManager>,
+    session_id: String,
+) -> Result<(), String> {
     registry.kill_then_remove(&session_id);
+    manager.unregister_session(&session_id);
     Ok(())
+}
+
+/// 获取全量主机/会话列表快照（面板初始化时拉取一次；后续变更由 `session-list` 事件推送）。
+///
+/// # 返回
+/// 当前所有 HostEntry + SessionInfo 的全量快照。
+#[tauri::command]
+pub fn list_sessions(manager: State<'_, SessionManager>) -> SessionList {
+    manager.snapshot()
+}
+
+/// 修改主机所属分组（前端拖拽归类后调用）。分组路径支持「环境/区域」多级（`/` 分隔）。
+///
+/// # 参数
+/// - `host_id`：目标主机标识
+/// - `group`：新分组路径（如 `生产环境/华东`）
+#[tauri::command]
+pub fn set_host_group(manager: State<'_, SessionManager>, host_id: String, group: String) {
+    manager.set_host_group(&host_id, &group);
+}
+
+/// 新增预设主机（前端「新建主机」调用；Phase 5 前仅占位，无真实 SSH 连接）。
+///
+/// # 参数
+/// - `host_id`：前端生成的唯一标识
+/// - `name`：展示名
+/// - `group`：所属分组路径
+#[tauri::command]
+pub fn add_host(manager: State<'_, SessionManager>, host_id: String, name: String, group: String) {
+    manager.add_host(&host_id, &name, &group);
+}
+
+/// 命令群发：把同一命令写入指定群发会话的 PTY（追加换行使其执行）。
+///
+/// 前端为每台目标主机分配一个专用群发会话（`bc_<host_id>`，由分块内终端画布
+/// 挂载时幂等创建）。写独立会话而非用户已开的交互 tab，避免群发命令污染
+/// 正在全屏交互（vim/top 等）的会话。
+///
+/// # 参数
+/// - `session_ids`：目标群发会话 id 列表
+/// - `input`：要群发的命令文本（长度上限 4KB，超出视为异常）
+///
+/// # 返回
+/// 实际送达的会话数（会话不存在或队列满则不计入）。
+///
+/// # 性能
+/// 低频操作（用户回车触发），内部遍历会话逐个 try_send，无 batch 需求。
+#[tauri::command]
+pub fn broadcast_command(
+    registry: State<'_, SessionRegistry>,
+    session_ids: Vec<String>,
+    input: String,
+) -> Result<u32, String> {
+    // IPC 校验：文本长度上限 4KB（与安全第 11 条一致）
+    if input.len() > 4096 {
+        return Err("broadcast input too long".into());
+    }
+    if session_ids.is_empty() || input.trim().is_empty() {
+        return Ok(0);
+    }
+    // 命令后追加回车（CR），使其在各会话 PTY 中立即执行：ConPTY 输入按行模式处理，
+    // 需要 CR 才触发执行；LF 只会被回显不执行（命令显示在画布上但 shell 无响应）
+    let mut bytes = input.into_bytes();
+    bytes.push(b'\r');
+    let mut delivered = 0u32;
+    for sid in session_ids {
+        // 复用 SessionRegistry 的输入投递（丢新策略），满则跳过该会话
+        if registry.send_input(&sid, bytes.clone()) {
+            delivered += 1;
+        }
+    }
+    Ok(delivered)
+}
+
+/// 终端滚动（相对）：正 delta 回看历史，负 delta 向实时区（前端滚轮，每次 ±3 行）。
+/// 滚动只改 display_offset 不动 grid，term_task 下一 tick 推送滚动后的新快照。
+///
+/// # 性能
+/// 高频操作（滚轮 ~60 次/秒），实现为纯内存 scroll_display + 短锁，无 IO。
+#[tauri::command]
+pub fn term_scroll(
+    registry: State<'_, SessionRegistry>,
+    session_id: String,
+    delta: i32,
+) -> Result<(), String> {
+    registry.term_scroll(&session_id, delta)
+}
+
+/// 终端滚动（绝对）：滚动条点击/拖拽，直接跳到指定 offset（0=实时底部）。
+#[tauri::command]
+pub fn term_scroll_to(
+    registry: State<'_, SessionRegistry>,
+    session_id: String,
+    offset: u32,
+) -> Result<(), String> {
+    registry.term_scroll_to(&session_id, offset as usize)
 }

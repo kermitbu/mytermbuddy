@@ -15,14 +15,18 @@
 pub mod keys;
 
 use alacritty_terminal::event::VoidListener;
-use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Config, Term};
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use serde::Serialize;
 
-/// grid 尺寸：实现 alacritty Dimensions trait（total=screen，Phase 3 无 scrollback）
+/// 回看历史上限（行）：10k 行足够日常排障翻页，单会话内存约几 MB
+const SCROLLBACK_LINES: usize = 10_000;
+
+/// grid 尺寸：实现 alacritty Dimensions trait（total=screen；scrollback 由 Term 内部
+/// 的 grid 历史区承担，不进入 Dimensions）
 #[derive(Clone, Copy)]
 pub struct GridSize {
     pub cols: usize,
@@ -41,25 +45,45 @@ impl Dimensions for GridSize {
     }
 }
 
-/// Term + VT 解析器组合：字节流唯一入口是 `feed_bytes`（vte 逐字节推进，Term 实现 Handler）
+/// Term + VT 解析器组合：字节流唯一入口是 `feed_bytes`（vte 逐字节推进，Term 实现 Handler）。
+///
+/// 共享约定：TermState 装在 `Arc<Mutex<>>` 里（SessionHandle.term 供滚动 command
+/// 短锁访问，term_task 持锁攒包/快照），所以 dirty 标志收进结构体而非 task 局部变量。
 pub struct TermState {
     term: Term<VoidListener>,
     parser: alacritty_terminal::vte::ansi::Processor,
+    /// 内容/滚动/尺寸变化标记：term_task 每 tick 检查并重置，决定是否重推快照
+    dirty: bool,
 }
 
 impl TermState {
-    /// scrolling_history 置 0：Phase 8 做滚动条时再开 scrollback，避免多会话白占内存
+    /// scrollback 上限 SCROLLBACK_LINES 行（0=不保留历史，超长输出直接丢弃）
     pub fn new(cols: u16, rows: u16) -> Self {
-        let config = Config { scrolling_history: 0, ..Config::default() };
+        let config = Config {
+            scrolling_history: SCROLLBACK_LINES,
+            ..Config::default()
+        };
         Self {
-            term: Term::new(config, &GridSize { cols: cols as usize, rows: rows as usize }, VoidListener),
+            term: Term::new(
+                config,
+                &GridSize {
+                    cols: cols as usize,
+                    rows: rows as usize,
+                },
+                VoidListener,
+            ),
             parser: alacritty_terminal::vte::ansi::Processor::new(),
+            dirty: true, // 首帧强制推送
         }
     }
 
-    /// 调整 grid 尺寸
+    /// 调整 grid 尺寸（alacritty 内部自动重排并保留 scrollback）
     pub fn resize(&mut self, cols: u16, rows: u16) {
-        self.term.resize(GridSize { cols: cols as usize, rows: rows as usize });
+        self.term.resize(GridSize {
+            cols: cols as usize,
+            rows: rows as usize,
+        });
+        self.dirty = true;
     }
 
     /// 喂入 PTY 输出字节（vte 0.13 的 advance 逐字节处理，终端 VT 解析的标准路径）
@@ -67,6 +91,27 @@ impl TermState {
         for byte in bytes {
             self.parser.advance(&mut self.term, *byte);
         }
+        self.dirty = true;
+    }
+
+    /// 相对滚动：正 delta 回看历史，负 delta 向实时区；到头/到底自动钳制
+    pub fn scroll(&mut self, delta: i32) {
+        if delta != 0 {
+            self.term.scroll_display(Scroll::Delta(delta));
+            self.dirty = true;
+        }
+    }
+
+    /// 绝对滚动到指定 offset（0=实时底部，max=历史最顶），滚动条拖拽用
+    pub fn scroll_to(&mut self, offset: usize) {
+        let cur = self.term.grid().display_offset();
+        // scroll_display 只有相对 Delta：目标与当前的差值即滚动量
+        self.scroll(offset as i32 - cur as i32);
+    }
+
+    /// 取走 dirty 标志（读后即清，term_task 每 tick 一次）
+    pub fn take_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.dirty)
     }
 
     pub fn term(&self) -> &Term<VoidListener> {
@@ -96,10 +141,14 @@ pub struct TermSnapshot {
     pub session_id: String,
     pub cols: usize,
     pub rows: usize,
-    /// 光标列（0 起；行号超出显示区时前端不画光标）
+    /// 光标列（0 起；屏上 y = cursor_y - display_offset，超出可见区不画光标）
     pub cursor_x: usize,
     pub cursor_y: i32,
-    /// 可见区行快照（每 tick 无输出时整个 event 不推送）
+    /// 当前向上滚动行数（0=实时底部；负 Line 索引 = 历史区，前端滚动条定位用）
+    pub display_offset: usize,
+    /// 回看历史实际行数（滚动条长度比例；0=无历史不显示滚动条）
+    pub history_rows: usize,
+    /// 可见区行快照（每 tick 无输出且不脏时整个 event 不推送）
     pub lines: Vec<LineSnapshot>,
 }
 
@@ -156,15 +205,19 @@ fn flags_id(flags: Flags) -> u8 {
     out
 }
 
-/// 遍历 Term 可见 grid，生成游程编码快照（热路径：仅字符串按 run 粒度分配，cell 级零 clone）
+/// 遍历 Term 显示窗口（随 display_offset 移动，滚动时渲染历史区），生成游程编码快照
+/// （热路径：仅字符串按 run 粒度分配，cell 级零 clone）
 pub fn build_snapshot(term: &Term<VoidListener>, session_id: &str) -> TermSnapshot {
     let grid = term.grid();
     let cols = grid.columns();
     let rows = grid.screen_lines();
+    // 显示窗口顶 = 屏幕坐标 - 滚动偏移；负 Line 直接索引 grid 历史区
+    let offset = term.grid().display_offset();
+    let window_top = -(offset as i32);
 
     let mut lines = Vec::with_capacity(rows);
     for row in 0..rows {
-        let line = Line(row as i32);
+        let line = Line(window_top + row as i32);
         let mut runs: Vec<RunSnapshot> = Vec::new();
         // 当前游程状态（哨兵值保证首个 cell 必然触发新开游程）
         let (mut cur_fg, mut cur_bg, mut cur_flags) = (u32::MAX, u32::MAX, u8::MAX);
@@ -180,7 +233,12 @@ pub fn build_snapshot(term: &Term<VoidListener>, session_id: &str) -> TermSnapsh
             if fg != cur_fg || bg != cur_bg || flags != cur_flags {
                 if !text.is_empty() {
                     // 颜色切换前把已积累的游程推走（take 零 clone 移交）
-                    runs.push(RunSnapshot { fg: cur_fg, bg: cur_bg, flags: cur_flags, text: std::mem::take(&mut text) });
+                    runs.push(RunSnapshot {
+                        fg: cur_fg,
+                        bg: cur_bg,
+                        flags: cur_flags,
+                        text: std::mem::take(&mut text),
+                    });
                 }
                 cur_fg = fg;
                 cur_bg = bg;
@@ -189,7 +247,12 @@ pub fn build_snapshot(term: &Term<VoidListener>, session_id: &str) -> TermSnapsh
             text.push(cell.c);
         }
         if !text.is_empty() {
-            runs.push(RunSnapshot { fg: cur_fg, bg: cur_bg, flags: cur_flags, text });
+            runs.push(RunSnapshot {
+                fg: cur_fg,
+                bg: cur_bg,
+                flags: cur_flags,
+                text,
+            });
         }
         lines.push(LineSnapshot { row, runs });
     }
@@ -201,6 +264,8 @@ pub fn build_snapshot(term: &Term<VoidListener>, session_id: &str) -> TermSnapsh
         rows,
         cursor_x: cursor.column.0,
         cursor_y: cursor.line.0,
+        display_offset: offset,
+        history_rows: grid.history_size(),
         lines,
     }
 }

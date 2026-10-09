@@ -135,7 +135,11 @@ const onDropGroup = (e: DragEvent, id: string) => {
   const pos = posFromDragOver(id) ?? computeGroupPosition(e, id);
   session.setDragOver(null);
   session.setDragging(null, null);
-  if (nid && ntype) session.moveNode(nid, ntype, id, "group", pos);
+  if (nid && ntype) {
+    session.moveNode(nid, ntype, id, "group", pos);
+    // 主机拖拽归类后持久化分组路径（提取/嵌套/同级同理），后端事件回推后前端按新路径重排
+    if (ntype === "host") session.setHostGroup(nid, session.hostCurrentPath(nid).join("/"));
+  }
 };
 
 const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
@@ -146,7 +150,11 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
   const pos = posFromDragOver(id) ?? positionFromEvent(e);
   session.setDragOver(null);
   session.setDragging(null, null);
-  if (nid && ntype) session.moveNode(nid, ntype, id, type, pos);
+  if (nid && ntype) {
+    session.moveNode(nid, ntype, id, type, pos);
+    // 主机拖拽归类后持久化分组路径（同级重排也适用：同一分组内位置变化无需更新）
+    if (ntype === "host") session.setHostGroup(nid, session.hostCurrentPath(nid).join("/"));
+  }
 };
 </script>
 

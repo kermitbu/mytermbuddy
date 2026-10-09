@@ -13,6 +13,7 @@ mod session;
 mod terminal;
 
 use std::sync::Arc;
+use tauri::Manager;
 use tokio::runtime::Runtime;
 
 fn main() {
@@ -32,6 +33,16 @@ fn main() {
     tauri::Builder::default()
         .manage(runtime)
         .manage(session::SessionRegistry::new())
+        .manage(session::SessionManager::new())
+        .setup(|app| {
+            // setup 阶段注入 AppHandle 并种子本地 shell 主机：此时 Tauri 已就绪，
+            // 可安全克隆 handle 供后续事件推送；本地 shell 检测为同步调用，无阻塞风险。
+            let handle = app.handle().clone();
+            let manager = app.state::<session::SessionManager>();
+            manager.set_app(handle);
+            manager.seed_local_shells(&session::local::detect_local_shells());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             session::create_session,
             session::local::detect_local_shells,
@@ -39,6 +50,12 @@ fn main() {
             session::write_session,
             session::resize_session,
             session::close_session,
+            session::list_sessions,
+            session::set_host_group,
+            session::add_host,
+            session::broadcast_command,
+            session::term_scroll,
+            session::term_scroll_to,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

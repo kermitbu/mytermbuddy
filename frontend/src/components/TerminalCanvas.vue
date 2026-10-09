@@ -3,7 +3,7 @@
  * TerminalCanvas —— 终端渲染组件（纯渲染，不持后端 Term 引用）
  *
  * 数据流（架构铁律 ③④）：
- * - 输出：订阅 Rust `session.output` event → 快照存普通变量（禁入 reactive，9.8.1）
+ * - 输出：订阅 Rust `session-output` event → 快照存普通变量（禁入 reactive，9.8.1）
  *   → rAF 循环检测 dirty → Canvas 2D 按游程绘制（连续同色一次 fillRect/fillText）
  * - 输入：keydown → invoke handle_input（Rust key_event_to_bytes 映射）；
  *   IME 组合输入 compositionend → invoke write_session
@@ -17,12 +17,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 const props = defineProps<{
-  /** 关联的后端会话 id（= TermTab.sessionId） */
-  sessionId: string;
+  /** 关联的后端会话 id（= TermTab.sessionId）；群发视图 tab 不渲染本组件，故允许缺省 */
+  sessionId?: string;
   /** 是否为当前显示的 tab（决定键盘捕获与聚焦） */
   active: boolean;
   /** shell 种类（"powershell"/"cmd"/…），本地环境主机必有；透传给 create_session 启动正确 shell */
   shell?: string;
+  /** 归属主机 id（如 `local-powershell`），透传给 create_session 以登记会话到对应主机 */
+  hostId?: string;
+  /** 会话展示名（如 `1. PowerShell`），透传给 create_session 写入 SessionManager */
+  sessionName?: string;
 }>();
 
 // ===== Rust 快照结构（字段名与 serde 序列化对齐，snake_case） =====
@@ -41,7 +45,12 @@ interface TermSnapshot {
   cols: number;
   rows: number;
   cursor_x: number;
+  /** grid 绝对行（0=屏顶）；屏上 y = cursor_y - display_offset */
   cursor_y: number;
+  /** 当前向上滚动行数（0=实时底部），前端滚动条定位 */
+  display_offset: number;
+  /** 回看历史实际行数（0=无历史不显示滚动条） */
+  history_rows: number;
   lines: LineSnapshot[];
 }
 
@@ -109,6 +118,10 @@ let cellH = 16;
 /** 当前行列数（决定 PTY 尺寸） */
 let cols = 0;
 let rows = 0;
+/** 滚轮累积滚动行数（rAF 每帧合并成一次 invoke，避免高频 IPC） */
+let pendingScroll = 0;
+/** 滚动条拖拽中（mousedown 起至 mouseup） */
+let draggingScrollbar = false;
 /** 会话创建请求是否已发出（首帧拿到有效尺寸才 create） */
 let createRequested = false;
 let resizeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -118,10 +131,16 @@ let resizeObserver: ResizeObserver | null = null;
 
 const requestCreate = () => {
   if (createRequested || cols < 2 || rows < 2) return;
+  if (!props.sessionId) return;
   createRequested = true;
-  invoke("create_session", { sessionId: props.sessionId, cols, rows, shell: props.shell ?? null }).catch((err) =>
-    console.error("create_session failed:", err),
-  );
+  invoke("create_session", {
+    sessionId: props.sessionId,
+    hostId: props.hostId ?? props.sessionId,
+    cols,
+    rows,
+    shell: props.shell ?? null,
+    displayName: props.sessionName ?? props.sessionId,
+  }).catch((err) => console.error("create_session failed:", err));
 };
 
 /** 尺寸变化 → 防抖后同步 PTY/Term grid（80ms：分割条拖拽中间帧不刷后端） */
@@ -199,13 +218,25 @@ const drawRun = (run: RunSnapshot, rowY: number, startX: number): number => {
   return x;
 };
 
+/** 滚动条几何：返回 thumb 的 (y, height)，无历史时返回 null */
+const scrollbarThumb = (viewH: number, history: number, offset: number, rows: number) => {
+  if (history <= rows) return null; // 内容未超屏，不显示滚动条
+  const total = history + rows;
+  const thumbH = Math.max(24, (rows / total) * viewH);
+  // offset=0（实时底部）→ thumb 贴底；offset=history（滚到顶）→ thumb 贴顶
+  const pos = (history - offset) / history;
+  return { y: pos * (viewH - thumbH), h: thumbH };
+};
+
 const draw = () => {
   const canvas = canvasEl.value;
   if (!canvas || !ctx || !snapshot) return;
+  const viewW = canvas.width / dpr;
+  const viewH = canvas.height / dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.imageSmoothingEnabled = false; // 9.7.5 终端像素禁抗锯齿
   ctx.fillStyle = DEFAULT_BG;
-  ctx.fillRect(0, 0, canvas.width / dpr, canvas.height / dpr);
+  ctx.fillRect(0, 0, viewW, viewH);
   ctx.textBaseline = "alphabetic";
 
   for (const line of snapshot.lines) {
@@ -216,17 +247,30 @@ const draw = () => {
     }
   }
 
-  // 光标（位置越界不画，如行尾光标处于 grid 缓冲边缘）
+  // 光标：grid 绝对行换算到当前滚动视图的屏上行，越界（滚出视口）不画
   const cx = snapshot.cursor_x;
-  const cy = snapshot.cursor_y;
+  const cy = snapshot.cursor_y - snapshot.display_offset;
   if (cx >= 0 && cx < snapshot.cols && cy >= 0 && cy < snapshot.rows) {
     ctx.fillStyle = CURSOR_COLOR;
     ctx.fillRect(cx * cellW, cy * cellH, cellW, cellH);
   }
+
+  // 滚动条：右缘 4px 半透明 thumb（有 scrollback 历史时）
+  const thumb = scrollbarThumb(viewH, snapshot.history_rows, snapshot.display_offset, snapshot.rows);
+  if (thumb) {
+    ctx.fillStyle = "rgba(88, 91, 112, 0.55)";
+    ctx.fillRect(viewW - 6, thumb.y, 4, thumb.h);
+  }
 };
 
-/** rAF 循环：入口先查脏标记，无新快照直接跳过（9.7.4 禁止每帧重画） */
+/** rAF 循环：入口先 flush 滚轮累积 + 查脏标记，无事直接跳过（9.7.4 禁止每帧重画） */
 const loop = () => {
+  if (pendingScroll !== 0) {
+    const delta = pendingScroll;
+    pendingScroll = 0;
+    // 一帧内的多次滚轮合并为一次 IPC（正 delta 回看历史，负 delta 向实时区）
+    invoke("term_scroll", { sessionId: props.sessionId, delta }).catch(() => {});
+  }
   if (dirty) {
     dirty = false;
     draw();
@@ -243,6 +287,14 @@ const RESERVED = (e: KeyboardEvent): boolean =>
 
 const onKeydown = (e: KeyboardEvent) => {
   if (!props.active || RESERVED(e)) return;
+  // 终端惯例：Shift+PageUp/PageDown 本地翻页滚动（不发给 shell）
+  if (props.sessionId && e.shiftKey && (e.key === "PageUp" || e.key === "PageDown")) {
+    e.preventDefault();
+    e.stopPropagation();
+    const delta = e.key === "PageUp" ? rows : -rows;
+    invoke("term_scroll", { sessionId: props.sessionId, delta }).catch(() => {});
+    return;
+  }
   // 终端聚焦时接管所有按键：阻止浏览器默认行为（空格滚动、' 查找等）
   e.preventDefault();
   e.stopPropagation();
@@ -259,6 +311,50 @@ const onKeydown = (e: KeyboardEvent) => {
 const onCompositionEnd = (e: CompositionEvent) => {
   if (!e.data) return;
   invoke("write_session", { sessionId: props.sessionId, text: e.data }).catch(() => {});
+};
+
+// ===== 滚动交互（滚轮 + 滚动条拖拽） =====
+
+const onWheel = (e: WheelEvent) => {
+  // Ctrl+滚轮放行给浏览器缩放；无会话不处理
+  if (e.ctrlKey || !props.sessionId) return;
+  e.preventDefault();
+  // 一格滚 3 行：deltaY<0（向上滚）回看历史 = 正 delta
+  pendingScroll += e.deltaY < 0 ? 3 : -3;
+};
+
+/** 把轨道点击/拖拽 y 换算成目标 offset 并跳转（点击处视为 thumb 中心） */
+const scrollToTrackY = (clientY: number) => {
+  const canvas = canvasEl.value;
+  if (!canvas || !snapshot || !props.sessionId) return;
+  const rect = canvas.getBoundingClientRect();
+  const thumb = scrollbarThumb(rect.height, snapshot.history_rows, snapshot.display_offset, snapshot.rows);
+  if (!thumb) return;
+  const trackH = rect.height - thumb.h;
+  const ratio = Math.min(1, Math.max(0, (clientY - rect.top - thumb.h / 2) / trackH));
+  // 比例 0=滚到顶（offset=history），1=实时底部（offset=0）
+  const target = Math.round(snapshot.history_rows * (1 - ratio));
+  invoke("term_scroll_to", { sessionId: props.sessionId, offset: target }).catch(() => {});
+};
+
+const onMouseDown = (e: MouseEvent) => {
+  if (!props.sessionId) return;
+  const canvas = canvasEl.value;
+  if (!canvas) return;
+  const rect = canvas.getBoundingClientRect();
+  // 命中右缘滚动条区（12px 命中带）且有历史才进入拖拽
+  if (snapshot && snapshot.history_rows > snapshot.rows && e.clientX - rect.left > rect.width - 12) {
+    e.preventDefault();
+    draggingScrollbar = true;
+    scrollToTrackY(e.clientY);
+  }
+};
+const onMouseMove = (e: MouseEvent) => {
+  // 按住拖出画布也能跟随（监听在 window 上）
+  if (draggingScrollbar) scrollToTrackY(e.clientY);
+};
+const onMouseUp = () => {
+  draggingScrollbar = false;
 };
 
 // ===== 生命周期 =====
@@ -298,6 +394,11 @@ onMounted(async () => {
     unlisten?.();
     return;
   }
+  // 滚动事件：wheel/mousedown 绑画布，拖拽跟随绑 window（拖出画布不断线）
+  canvas.addEventListener("wheel", onWheel, { passive: false });
+  canvas.addEventListener("mousedown", onMouseDown);
+  window.addEventListener("mousemove", onMouseMove);
+  window.addEventListener("mouseup", onMouseUp);
   raf = requestAnimationFrame(loop);
 });
 
@@ -307,6 +408,13 @@ onUnmounted(() => {
   unlisten = null;
   cancelAnimationFrame(raf);
   resizeObserver?.disconnect();
+  const canvas = canvasEl.value;
+  if (canvas) {
+    canvas.removeEventListener("wheel", onWheel);
+    canvas.removeEventListener("mousedown", onMouseDown);
+  }
+  window.removeEventListener("mousemove", onMouseMove);
+  window.removeEventListener("mouseup", onMouseUp);
   if (resizeTimer) clearTimeout(resizeTimer);
   // 注意：这里不 close_session —— tab 拖拽分屏也会销毁重建本组件，
   // 会话关闭由 PaneView 的显式「× 关闭 tab」处理器负责。

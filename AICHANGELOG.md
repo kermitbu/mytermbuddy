@@ -4,6 +4,125 @@
 > 新条目置顶，条目之间仅空一行，不使用 `---` 分隔线。
 > 预开发阶段（一行代码没写之前）的所有规范/架构/提示词调整汇总成一条。Phase 0（代码迭代开始）后每 Phase 一条。
 
+## 2026-10-09 终端 scrollback + 滚动条（群发超长输出可回看）
+
+**性质**：功能实现。需求：群发分块输出超长时应有纵向滚动条方便查看结果（终端 tab 同样受益）。
+
+**关键改动点**：
+- `terminal/mod.rs`：scrollback 从 0 开到 10k 行（`SCROLLBACK_LINES`）；`TermState` 新增 `scroll/scroll_to/take_dirty`（dirty 收进结构体）；`build_snapshot` 改为按 `display_offset` 平移的显示窗口遍历（`Line(window_top + row)`，负 Line 直接索引 grid 历史区）；快照新增 `display_offset`/`history_rows` 字段。
+- `local.rs`：`TermState` 装入 `Arc<Mutex<>>`（SessionHandle.term 共享给滚动 command 短锁访问；term_task 锁段内纯同步不跨 await），dirty 标志从 task 局部变量移入 TermState。
+- `session/mod.rs`：`SessionHandle` 新增 `term` 字段；registry 新增 `term_scroll/term_scroll_to`；两个 command `term_scroll`（相对 ±N 行，滚轮/Shift+PageUp）、`term_scroll_to`（绝对 offset，滚动条拖拽）已注册 main.rs。
+- `TerminalCanvas.vue`：滚轮一格 3 行（累积进 `pendingScroll`，rAF 每帧合并成一次 IPC）；右缘 4px 半透明 thumb（内容未超屏不显示）；mousedown 命中右缘 12px 命中带进入拖拽，window mousemove 跟随；`Shift+PageUp/PageDown` 本地翻页（不发给 shell）；光标 y 按 `cursor_y - display_offset` 换算，滚出视口不画。
+
+**约束与权衡**：滚动只改 display_offset 不动 grid，快照经 16ms tick 重推（滚动响应 ≤1 帧 + 16ms）；滚轮高频 IPC 用 rAF 合并（60/s → ≤1 invoke/帧）；`alacritty_terminal 0.24.2` 的 `Scroll` 枚举在 `grid` 模块、`display_offset` 是 `Grid` 的方法（字段私有）——Term 侧无独立 getter。
+
+**验证**：`cargo clippy -- -D warnings` 零警告；`npm run build` 通过。验收：会话里跑超长输出（如 `dir -Recurse`）→ 分块/终端出现滚动条 → 滚轮回看历史、拖拽 thumb 跳转、Shift+PageUp/PgDn 翻页；滚回底部后继续观察实时输出。回到底部可用滚轮滚到底或点击滚动条最下端（offset=0）。
+
+## 2026-10-09 群发验收修复：bc_ 会话误注册成主机 + ConPTY 回车符
+
+**性质**：缺陷修复（上一条群发真实执行的手动验收问题）。
+
+**现象**：(1) 勾选主机后「已连接主机」凭空多出条目，反复勾选持续增长；(2) 群发命令回显在分块画布上但 shell 不执行。
+
+**根因与修复**：
+- `TerminalCanvas` 的 `hostId` 缺省回落到 `sessionId`，BroadcastView 分块未传 → `create_session("bc_h1", host_id="bc_h1")` 把群发会话注册成新主机并推送 session-list，前端 `applySessionList` 按新主机合并进分组树。修复：BroadcastView 补传真实 `hostId`/`sessionName`；后端 `create_session` 对 `bc_` 前缀会话跳过 `manager.register_session`（群发会话是执行容器而非用户资产，不进 session-list、不涨主机 session_count）。已长出的脏数据是内存态，重启即清。
+- 群发命令追加 `\n`（LF）：ConPTY 输入按行模式处理，仅 CR 触发执行，LF 只回显不执行。修复：`broadcast_command` 改追加 `\r`——与按键路径 Enter 编码（keys.rs `"Enter" => \r`）一致，即群发模拟的正是「按下回车键」。CR 为终端标准 Enter 编码，Linux 侧 tty 行规程 ICRNL 默认转换处理，无需按会话类型区分。
+- 补充：分块未传 `shell` → `bc_` 会话按平台默认起 PowerShell，与主机所选 bash 不符。修复：BroadcastView 透传 `h.shell`（"gitbash"/"wsl" 等，ShellKind::parse 直接支持）。
+
+**验证**：`cargo check` 零错误零警告；`npm run build` 通过。验收：勾选主机不再新增「已连接主机」条目；群发 `dir` 各分块真实执行并回显输出。
+
+## 2026-10-09 群发真实执行：分块接入实时终端画布 + 专用群发会话
+
+**性质**：功能实现（Phase 4 群发接真实 PTY，替换 BroadcastView 占位文案）。
+
+**需求**：用户要求实现群发分块「（Phase 4 接真实执行，此处实时显示 test-app-01 的输出）」占位对应的真实执行与实时回显。
+
+**关键改动点**：
+- 后端 `broadcast_command` 参数从 `host_ids`（写入主机的全部活跃会话）改为 `session_ids`（精确写入指定会话），并移除 `SessionManager` 依赖。原「写主机全部会话」会把群发命令塞进用户正在交互的 tab（vim/top 被污染），改为前端显式指定会话集合。
+- 群发会话语义：每台目标主机一个**专用群发会话** `bc_<hostId>`，由分块内终端画布挂载时幂等 `create_session` 创建（复用 Phase 3 幂等设计，重复勾选不重复建会话）。
+- `sessionStore`：`broadcastCommand` 重写为 async（`invoke("broadcast_command", { sessionIds, input })`，返回后端实际送达数）；新增 `broadcastSessionIdOf(hostId)`；删除 `lastBroadcast`（唯一消费者是占位渲染）与 `ensureHostTab` 依赖（群发不再往 pane 塞 tab）；`paneStore.ensureHostTab` 连同导出一并删除（死代码）。
+- `BroadcastView.vue`：分块输出区由占位文案替换为内嵌 `TerminalCanvas`（`:active="false"` 不自动抢焦点，点击分块可本地键入）；`bpane-body` 改为无 padding flex 容器，渲染交给画布 DPR 绘制。
+- `BroadcastBar.vue`：`sendBroadcast` await 送达数，提示区分「全部送达」与「N/M 台（会话未就绪或队列满）」。
+
+**约束与权衡**：bc_ 会话在取消勾选/关闭群发 tab 时不关闭（TerminalCanvas 卸载不 close 的拖拽分屏规则），泄漏上限 = 出现过的目标主机数，重复勾选幂等复用，应用退出全部回收；群发与用户 tab 会话完全隔离是安全优先的取舍（失去「延续 tab 内 cwd 状态」的群发方式，但多主机群发本就各机独立）。
+
+**验证**：`cargo check` 零错误零警告；`npm run build` 75 modules 通过。手动验收：勾选 ≥2 台主机 → 群发 tab 分块各自出现 PowerShell 提示符 → 底部输入 `dir` 回车 → 各分块实时显示各自输出 → 取消勾选分块随之消失。
+
+## 2026-10-09 群发 UX：关闭群发 tab 即取消勾选 + 命令输入框移至主窗口底部
+
+**性质**：交互改进（Phase 4 群发表征）。
+
+**需求**：用户希望 (1) 关掉「群发」tab 时自动取消所有勾选、终止当前群发；(2) 群发命令输入框放到主窗口底部，而非左侧会话面板。
+
+**关键改动点**：
+- `sessionStore` 新增 `clearBroadcastTargets()`：清空 `broadcastTargetIds` 并关闭群发视图 tab（幂等）。
+- `paneStore.closeTab`：被关闭的 tab 为 `kind === "broadcast"` 时调用 `clearBroadcastTargets()`，即关 tab = 取消勾选（与取消最后一个勾选的链路一致，无递归风险——tab 已先移除，二次 close 走早退）。
+- 左侧 `SessionPanel` 移除「命令群发」分区（输入框、吸底样式、第四段折叠状态）；命令输入框逻辑迁至新建的 `BroadcastBar.vue`。
+- 新增 `BroadcastBar.vue`（主窗口底部栏：显示「群发到 N 台」+ 输入框 + ▶ 群发 + 发送提示），仅当有勾选目标时显示。
+- `App.vue` 把主区包进纵向 `.main-wrap`（主区 + 底部栏），`MainArea` 补 `min-width/min-height: 0` 适配列布局。
+
+**约束与权衡**：底部栏不自动抢焦点（避免打断终端输入）；仅当 `broadcastTargetCount > 0` 出现，与之前「勾选才显示」一致。SessionPanel 现严格为「主机分组 / 已连接主机 / 会话」三段。
+
+## 2026-10-09 修复：勾选群发后覆盖整个主区、原有 tab 全不可见
+
+**性质**：交互修复（Phase 4 群发表征）。
+
+**背景 / 动机**：用户反馈「一勾选群发所有 tab 页都看不到了」。根因：原 `MainArea` 在 `broadcastTargetHosts.length > 0` 时用 overlay 把整个 `pane-workspace` 替换成群发网格，导致用户已开的终端 tab 全部被遮住；且发送时 `arrangeBroadcastGrid` 又会把整棵 pane 树重排，进一步打乱布局。
+
+**关键改动点**：
+- 群发改为「在 pane 系统内新开一个 `群发` tab，tab 内按主机分块」：`TermTab` 增加 `kind: "terminal" | "broadcast"`；`paneStore` 新增 `openBroadcastTab`/`closeBroadcastTab`（已有则激活，否则在活动 leaf 新建）。
+- `sessionStore.toggleBroadcastTarget`：勾选后自动开/激活群发 tab，全部取消则关闭之；原有终端 tab 全程不受影响。
+- 新增 `BroadcastView.vue` 承载分块网格（从 `MainArea` 迁出），`PaneView` 对 broadcast tab 渲染该组件、且不对其调 `close_session`；终端 tab 仍用 `TerminalCanvas` 且保持全部挂载 + `v-show`（后台输出订阅不变）。
+- 删除 `MainArea` 的群发 overlay 与相关样式、`paneStore.arrangeBroadcastGrid`（与 BroadcastView 重复），`broadcastCommand` 不再重排 pane 树。
+
+**约束与权衡**：群发视图 tab 标题随目标数动态为 `群发 (N)`；当前每块输出仍为 Phase 4 占位（真实逐主机回显 Phase 5 接入）。`TermTab.sessionId` 改为可选以容纳无会话的群发视图 tab；`TerminalCanvas.sessionId` 同步可选并加空值守卫。
+
+## 2026-10-09 修复：双击本地环境任意 shell 都打开 PowerShell（Phase 4 回归）
+
+**性质**：Bug 修复（Phase 4 seed 链路）。
+
+**背景 / 动机**：用户反馈「本地环境不管打开哪个，开的都是 PowerShell」。根因：`seed_local_shells` 写入的 `host_id` 为 `s.id`（如 `cmd`/`powershell`），漏了约定前缀 `local-`。而前端 `applySessionList` 用 `host_id.startsWith("local-")` 解析 `shell` 种类、后端 `create_session` 也靠 `local-` 前缀回退推导 shell。前缀缺失 → `host.shell` 恒为 `undefined` → `create_session` 收不到 shell 且 `session_id` 是 `term-xxx`（非 `local-` 前缀）→ 退化成平台默认 PowerShell。
+
+**关键改动点**：`src/session/mod.rs` `seed_local_shells`：主机 `host_id` 改为 `local-<shellId>`（如 `local-cmd` / `local-powershell`），与 `HostEntry` 文档约定及 `create_session` 回退推导一致。前端据此正确解析出 `cmd`/`gitbash`/`wsl` 等 `shell` 透传，双击打开即启动正确 shell。
+
+**约束与权衡**：仅修 seed 前缀，不动前端解析与前缀约定；`host_id` 现已与 `create_session` 回退、`applySessionList` 的 shell 解析三处一致。
+
+## 2026-10-09 修复：关闭会话后「已连接主机」列表不刷新（一直保留）
+
+**性质**：Bug 修复（Phase 4 会话状态推导语义）。
+
+**背景 / 动机**：用户反馈「已连接的主机，关闭后列表不更新，只要打开就一直保留」。根因：`unregister_session` 只把 `session_count -1`，未改 `host.status`；前端「已连接」列表按 `status !== "disconnected"` 过滤，故关闭后仍判定为已连接，永久滞留。
+
+**关键改动点**：
+- `src/session/mod.rs` 新增 `derive_status(host_type, session_count)`：状态由「活跃会话数」单一事实来源推导——preset 主机固定 `preset`；其余有会话=`connected`、会话归零=`disconnected`。
+- `register_session` / `unregister_session` 据此设置 `host.status`；`seed_local_shells` 初始状态改为 `disconnected`（尚未开终端）。
+- 由此「已连接主机」列表随会话开关实时刷新：开终端→出现，关会话→移除。
+
+**约束与权衡**：本地 shell 在未开终端时显示为 `disconnected`（段1 树中图标 ✕），仅「已连接」列表（段2）在有活跃会话时出现；语义一致、单一事实来源。PTY 进程自行退出（如 `exit`）未触发 unregister 的情况仍属独立生命周期问题，不在本次修复范围。
+
+## 2026-10-09 Phase 4：会话管理面板接真实数据 + 多会话 + 命令群发 + 快速命令真实发送
+
+**性质**：后端新模块（会话管理器）+ 前后端集成（真实主机/会话列表、群发、快速命令发送）。
+
+**背景 / 动机**：Phase 1~3 的会话管理面板是前端占位数据，主机/会话均不真实。Phase 4 按 PROMPT_TEMPLATE 把会话面板接到 Rust 推送的真实数据，支持多会话管理、命令群发到多台主机会话、快速命令真实写入活动终端。经与用户确认采用「真实数据优先 + 分组作视图层」（主机/状态来自 Rust，前端分组仅作展示归类、拖拽归类持久化回 Rust），本次实现「核心优先」（真实列表、双击激活、群发分块网格；快速命令配置持久化留待下一轮）。
+
+**关键改动点**：
+- 后端 `src/session/mod.rs` 新增 `SessionManager`（`std::sync::Mutex` 保护 HostEntry/SessionInfo 表；持有 AppHandle，状态变更经 Tauri 事件 `session.list` 推送全量快照）。新增 `HostEntry/SessionInfo/SessionList` 模型，字段对齐前端。
+- 新增 Tauri 命令：`list_sessions`（拉取快照）、`set_host_group`（拖拽归类持久化）、`add_host`（新建预设主机占位）、`broadcast_command`（把命令写入多台主机活跃会话 PTY，末尾补换行使其执行；返回送达会话数）。
+- `create_session` 增加 `host_id`/`display_name` 参数，创建会话后调用 `register_session` 登记到归属主机（会话数 +1）；`close_session` 增加 `unregister_session`（会话数 -1）。`main.rs` 在 `setup` 注入 AppHandle 并种子本机可用 shell 主机（归入「本地环境」分组）。
+- 前端 `sessionStore`：由前端占位改为消费 `session.list` 事件（按主机 id 合并：更新状态/会话数、按 group 路径移动、补新增）；`initLocalShells` 改为 `initSessionSync`（拉取一次 + 订阅事件）；`broadcastCommand` 改为真实群发 + 主区分块网格；拖拽主机后 `setHostGroup` 持久化分组路径；新建主机 `add_host` 持久化。
+- 透传通道：`TermTab`/`TerminalCanvas`/`PaneView` 把 `hostId` 与会话展示名传给 `create_session`（Rust 据此归属主机）。
+- `paneStore` 新增 `ensureHostTab`（确保主机有会话 tab）、`arrangeBroadcastGrid`（按 ≤3 单行 / ≥4 按 √n 折行排布分块网格）、`activeSessionId`（快速命令发送目标）。
+- 快速命令 `sendCommand` 由占位改为真实写入活动终端 PTY（`write_session`），并显示最近发送提示。
+- 主机项新增会话数 badge。
+
+**约束与权衡**：
+- Tauri 命令内禁 `.await`，`SessionManager` 全同步（cold path 短锁），AppHandle 存独立 Mutex、emit 时克隆后释放，不与状态锁形成嵌套竞争（打破死锁）。
+- 事件 `session.list` 为全量快照（仅状态变更时推送，非逐字符输出流），符合 CODING_STANDARD「批量事件」约束；输出流仍走既有 `session-output`（每会话 per-char）。
+- 前端分组树为客户端结构、按 Rust 主机 id 合并；仅拖拽归类/新建主机会回写 Rust，其余分组操作（建空组、排序）为前端本地态，重载不持久化（持久化留待后续 Phase）。
+- 本地 shell 主机始终视为已连接（本机随时可开终端），故第二段「已连接主机」默认列出本地 shell，便于勾选群发；预设/SSH 主机状态由 Rust 标记。
+- 快速命令配置（分组/快捷键）持久化按范围约定留待下一轮，本次仅实现真实发送。
+
 ## 2026-10-08 功能：主机分组支持分组拖拽（嵌套子分组）+ 上下重排
 
 **性质**：交互增强（段1 主机分组树拖拽）。

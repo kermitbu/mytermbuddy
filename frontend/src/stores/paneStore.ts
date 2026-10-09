@@ -15,19 +15,22 @@
  * - dropHint 是跨 pane 实例的单一放置指示状态（同 sessionStore.dragOverGroupId 的设计动机）
  */
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { ref, computed } from "vue";
 import { useSessionStore } from "./sessionStore";
 
 /** 终端 tab（每个 tab 对应一个真实后端会话/PTY，sessionId 全局唯一） */
 export interface TermTab {
   id: string;
   title: string;
-  /** 关联的后端会话 id（= create_session 的 session_id，全局唯一，用于定位/关闭 PTY） */
-  sessionId: string;
+  /** 关联的后端会话 id（= create_session 的 session_id，全局唯一，用于定位/关闭 PTY）；
+   *  群发视图 tab 无对应单会话，可省略 */
+  sessionId?: string;
   /** 所属主机 id（本地 shell 主机或 SSH 主机），用于会话面板按主机汇总已开终端 */
   hostId?: string;
   /** shell 种类（"powershell"/"cmd"/…），本地环境必有；透传给 create_session 启动正确 shell */
   shell?: string;
+  /** tab 类型：terminal=普通终端；broadcast=命令群发分块视图（无对应单会话，不调 close_session） */
+  kind?: "terminal" | "broadcast";
 }
 
 /** 叶子节点：一个 Pane 容器（TabBar + Canvas 显示区） */
@@ -219,7 +222,7 @@ export const usePaneStore = defineStore("pane", () => {
       hid = s?.hostId ?? null;
     }
     session.selectedHostId = hid;
-    session.selectedSessionId = tab.sessionId;
+    session.selectedSessionId = tab.sessionId ?? null;
   };
 
   /**
@@ -289,14 +292,82 @@ export const usePaneStore = defineStore("pane", () => {
     return sessionId;
   };
 
-  /** 关闭 tab：从 leaf 移除；空 leaf 收缩树；活动 pane 失效时回退到第一个 leaf */
+  /** 群发视图 tab 的固定 id（全局唯一，树上只应存在一个） */
+  const BROADCAST_TAB_ID = "broadcast-view";
+
+  /** 打开/激活「命令群发」视图 tab：在活动 leaf 新建一个 broadcast 类型 tab 并激活，
+   * 已有则直接激活。原有终端 tab 不受影响——群发不再覆盖整个主区，用户仍可随时切回先前打开的 tab。 */
+  const openBroadcastTab = () => {
+    // 用容器对象持有结果：闭包内捕获的 `let` 在外部 if 处会被 TS 收窄成 never，容器属性可规避
+    const slot: { v: { paneId: string; tab: TermTab } | null } = { v: null };
+    const walk = (node: PaneNode | null) => {
+      if (!node || slot.v) return;
+      if (node.kind === "leaf") {
+        const t = node.tabs.find((x) => x.kind === "broadcast");
+        if (t) slot.v = { paneId: node.id, tab: t };
+      } else {
+        walk(node.children[0]);
+        walk(node.children[1]);
+      }
+    };
+    walk(root.value);
+    const count = useSessionStore().broadcastTargetHosts.length;
+    if (slot.v) {
+      slot.v.tab.title = `群发 (${count})`;
+      activateTab(slot.v.paneId, slot.v.tab.id);
+      return;
+    }
+    const tab: TermTab = { id: BROADCAST_TAB_ID, title: `群发 (${count})`, kind: "broadcast" };
+    const target =
+      (activePaneId.value ? findLeaf(root.value, activePaneId.value) : null) ?? firstLeaf(root.value);
+    if (target) {
+      putTab(target.id, tab);
+      activateTab(target.id, tab.id);
+    } else {
+      const leaf = makeLeaf([tab]);
+      root.value = leaf;
+      activePaneId.value = leaf.id;
+    }
+  };
+
+  /** 关闭群发视图 tab（目标全部取消勾选时调用），仅移除该视图 tab，不动任何终端 tab */
+  const closeBroadcastTab = () => {
+    const slot: { v: { paneId: string; tabId: string } | null } = { v: null };
+    const walk = (node: PaneNode | null) => {
+      if (!node || slot.v) return;
+      if (node.kind === "leaf") {
+        const t = node.tabs.find((x) => x.kind === "broadcast");
+        if (t) slot.v = { paneId: node.id, tabId: t.id };
+      } else {
+        walk(node.children[0]);
+        walk(node.children[1]);
+      }
+    };
+    walk(root.value);
+    if (slot.v) closeTab(slot.v.paneId, slot.v.tabId);
+  };
+
+  /** 当前活动会话 id（活动 pane 的选中 tab；无活动 pane 时取首个 leaf 的选中 tab），快速命令发送目标用 */
+  const activeSessionId = computed<string | null>(() => {
+    const leaf = activePaneId.value ? findLeaf(root.value, activePaneId.value) : firstLeaf(root.value);
+    const tab = leaf?.tabs.find((t) => t.id === leaf.activeTabId) ?? leaf?.tabs[0];
+    return tab?.sessionId ?? null;
+  });
+
+  /** 关闭 tab：从 leaf 移除；空 leaf 收缩树；活动 pane 失效时回退到第一个 leaf。
+   *  关闭「群发」视图 tab 时同步清空群发勾选（终止当前群发操作）。 */
   const closeTab = (paneId: string, tabId: string) => {
     const leaf = findLeaf(root.value, paneId);
     if (!leaf) return;
     const idx = leaf.tabs.findIndex((t) => t.id === tabId);
     if (idx === -1) return;
+    const tab = leaf.tabs[idx];
     leaf.tabs.splice(idx, 1);
     fixActiveTab(leaf, tabId);
+    if (tab?.kind === "broadcast") {
+      // 关掉群发视图 → 取消所有群发勾选（清空目标集合并关闭视图 tab，后者已在进行中故幂等）
+      useSessionStore().clearBroadcastTargets();
+    }
     if (!leaf.tabs.length) {
       root.value = removeLeaf(root.value, paneId);
       if (activePaneId.value === paneId) activePaneId.value = firstLeaf(root.value)?.id ?? null;
@@ -459,6 +530,8 @@ export const usePaneStore = defineStore("pane", () => {
     activateTab,
     openSessionTab,
     openTerminalForHost,
+    openBroadcastTab,
+    closeBroadcastTab,
     closeTab,
     renameTab,
     splitTab,
@@ -469,5 +542,6 @@ export const usePaneStore = defineStore("pane", () => {
     dragLeavePane,
     dropOnPane,
     dropOnTab,
+    activeSessionId,
   };
 });

@@ -148,42 +148,112 @@ mod tests {
 
     #[test]
     fn ctrl_c_is_etx() {
-        assert_bytes(key_event_to_bytes(KeyEvent { key: "c", ctrl: true, alt: false, shift: false }), &[0x03]);
+        assert_bytes(
+            key_event_to_bytes(KeyEvent {
+                key: "c",
+                ctrl: true,
+                alt: false,
+                shift: false,
+            }),
+            &[0x03],
+        );
     }
 
     #[test]
     fn ctrl_d_is_eot() {
-        assert_bytes(key_event_to_bytes(KeyEvent { key: "d", ctrl: true, alt: false, shift: false }), &[0x04]);
+        assert_bytes(
+            key_event_to_bytes(KeyEvent {
+                key: "d",
+                ctrl: true,
+                alt: false,
+                shift: false,
+            }),
+            &[0x04],
+        );
     }
 
     #[test]
     fn enter_is_cr() {
-        assert_bytes(key_event_to_bytes(KeyEvent { key: "Enter", ctrl: false, alt: false, shift: false }), b"\r");
+        assert_bytes(
+            key_event_to_bytes(KeyEvent {
+                key: "Enter",
+                ctrl: false,
+                alt: false,
+                shift: false,
+            }),
+            b"\r",
+        );
     }
 
     #[test]
     fn arrow_up_plain_and_with_ctrl() {
-        assert_bytes(key_event_to_bytes(KeyEvent { key: "ArrowUp", ctrl: false, alt: false, shift: false }), b"\x1b[A");
-        assert_bytes(key_event_to_bytes(KeyEvent { key: "ArrowUp", ctrl: true, alt: false, shift: false }), b"\x1b[1;5A");
+        assert_bytes(
+            key_event_to_bytes(KeyEvent {
+                key: "ArrowUp",
+                ctrl: false,
+                alt: false,
+                shift: false,
+            }),
+            b"\x1b[A",
+        );
+        assert_bytes(
+            key_event_to_bytes(KeyEvent {
+                key: "ArrowUp",
+                ctrl: true,
+                alt: false,
+                shift: false,
+            }),
+            b"\x1b[1;5A",
+        );
     }
 
     #[test]
     fn delete_is_csi_3_tilde() {
-        assert_bytes(key_event_to_bytes(KeyEvent { key: "Delete", ctrl: false, alt: false, shift: false }), b"\x1b[3~");
+        assert_bytes(
+            key_event_to_bytes(KeyEvent {
+                key: "Delete",
+                ctrl: false,
+                alt: false,
+                shift: false,
+            }),
+            b"\x1b[3~",
+        );
     }
 
     #[test]
     fn alt_b_gets_esc_prefix() {
-        assert_bytes(key_event_to_bytes(KeyEvent { key: "b", ctrl: false, alt: true, shift: false }), b"\x1bb");
+        assert_bytes(
+            key_event_to_bytes(KeyEvent {
+                key: "b",
+                ctrl: false,
+                alt: true,
+                shift: false,
+            }),
+            b"\x1bb",
+        );
     }
 
     #[test]
     fn utf8_char_passes_through() {
-        assert_bytes(key_event_to_bytes(KeyEvent { key: "中", ctrl: false, alt: false, shift: false }), "中".as_bytes());
+        assert_bytes(
+            key_event_to_bytes(KeyEvent {
+                key: "中",
+                ctrl: false,
+                alt: false,
+                shift: false,
+            }),
+            "中".as_bytes(),
+        );
     }
 
     #[test]
     fn meta_like_unknown_returns_none() {
-        assert!(key_event_to_bytes(KeyEvent { key: "Dead", ctrl: false, alt: false, shift: false }).is_none());
+        assert!(key_event_to_bytes(KeyEvent {
+            key: "Dead",
+            ctrl: false,
+            alt: false,
+            shift: false
+        })
+        .is_none());
     }
 }
