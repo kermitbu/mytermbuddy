@@ -14,8 +14,9 @@
  * - SplitBar 可拖拽调整左/右栏宽度
  * - 全部是 Vue DOM，零 Rust invoke
  *
- * 性能注意（CODING_STANDARD 9.7/9.8 节）：
- * - CSS `contain: paint; will-change: contents;` 加在主区 Canvas 元素上（Phase 2）
+ * 性能注意（CODING_STANDARD 1.4/1.7/1.8 节）：
+ * - 终端 Canvas 的 `contain: paint layout; will-change: transform;`（禁用 `will-change: contents`，非标准）在 TerminalCanvas.vue 内
+ * - 主区布局用 `contain: layout paint style;` 隔离重排/重绘（见下方 .app-layout）
  * - 所有响应式状态变更都是同步 set，没有深层 watch
  * - v-show 而不是 v-if 控制左/右栏显示（避免 DOM 销毁重建开销）
  */

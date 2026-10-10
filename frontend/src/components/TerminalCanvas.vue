@@ -202,7 +202,14 @@ const drawRun = (run: RunSnapshot, rowY: number, startX: number): number => {
 
   ctx.fillStyle = fg;
   let x = startX;
-  const hasWide = [...run.text].some((ch) => isWide(ch.codePointAt(0) ?? 0));
+  // 先判是否含宽字符：for...of 按码点迭代，避免为纯 ASCII 整串找宽字符而分配数组（热路径零分配，对齐 1.2.3）
+  let hasWide = false;
+  for (const ch of run.text) {
+    if (isWide(ch.codePointAt(0) ?? 0)) {
+      hasWide = true;
+      break;
+    }
+  }
   if (!hasWide) {
     // 等宽字体纯 ASCII：整串一次 fillText（连续同色合并绘制，CODING_STANDARD 架构铁律 3）
     ctx.fillText(run.text, x, rowY + cellH - (cellH - FONT_PX) / 2 - 2);
@@ -452,7 +459,7 @@ defineExpose({ focus });
 </template>
 
 <style scoped>
-/* CODING_STANDARD 9.8.5：独立绘制区域，重排/重绘不向外扩散 */
+/* CODING_STANDARD 1.4.2：独立绘制区域，重排/重绘不向外扩散；will-change 用标准 transform（contents 非标准不推荐） */
 .term-body {
   position: relative;
   flex: 1;
@@ -466,8 +473,8 @@ defineExpose({ focus });
   height: 100%;
   outline: none;
   cursor: text;
-  contain: paint;
-  will-change: contents;
+  contain: paint layout;
+  will-change: transform;
 }
 .term-canvas.is-focused {
   box-shadow: inset 0 0 0 1px #45475a;

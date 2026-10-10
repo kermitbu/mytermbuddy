@@ -4,6 +4,23 @@
 > 新条目置顶，条目之间仅空一行，不使用 `---` 分隔线。
 > 预开发阶段（一行代码没写之前）的所有规范/架构/提示词调整汇总成一条。Phase 0（代码迭代开始）后每 Phase 一条。
 
+## 2026-10-10 对照修订后 TS 规约审查并修复前端代码
+**性质**：代码审查 + 缺陷修复。需求：按修订后的 TS_CODING_STANDARD.md 复查 `frontend/src` 合规性。
+
+**背景/动机**：刚据豆包评审修订完前端规约（区分 error/warning、Canvas `will-change` 标准化、rAF 禁大对象分配、triggerRef 同模块等），需回查既有代码是否仍合规、有无真实缺陷。
+
+**关键改动点（4 处明确违规/bug 已修）**：
+- `TerminalCanvas.vue`：Canvas CSS `will-change: contents`（非标准）→ 改 `contain: paint layout; will-change: transform;`（对齐 1.4.2）。
+- `TerminalCanvas.vue`：绘制热路径每 run 做 `[...run.text].some` 分配数组 → 改 `for...of` 按码点迭代，零分配（对齐 1.2.3）。
+- `quickCommandStore.ts`：`bindShortcutTrigger` 匿名监听、无幂等保护（重复调用会重复发命令且不可移除）→ 加 `shortcutListenerBound` 锁 + 命名句柄（对齐 1.5）。
+- `App.vue`：顶部性能注释写 `will-change: contents`「加在主区 Canvas」，实际在 `TerminalCanvas.vue` 且值已不合标准 → 更正注释指向真实位置与正确 CSS。
+
+**合规确认（无需改，规约必要且代码做对）**：快照存普通变量不进响应式（1.1）；rAF 查脏不每帧重画（1.2.2）；各组件 `addEventListener`/`ResizeObserver`/rAF 均在 `onUnmounted` 对称清理（1.5）；滚轮累积 rAF 合并 IPC（1.3）；后台 tab `v-show` 保终端（1.7）；无 `deep:true` watch、热路径无深拷贝。
+
+**报告未强改（当前规模风险低，待定）**：`PaneView` 递归实例各挂一对全局 `window` 监听（N 节点=N×2，已清理非泄漏，可上提单例）；`TerminalCanvas` 空闲常驻 60fps rAF（可改按需调度）；`App.vue` 根级拖拽监听未包 `onMounted`/`onUnmounted`（根不卸载影响极小）。
+
+**验证**：`npx vue-tsc --noEmit` 零 error；lint 零诊断。
+
 ## 2026-10-10 修订 TS_CODING_STANDARD.md（据豆包评审逐条修正）
 **性质**：流程/规范修订。需求：按豆包评审修正前端规约中理想化/有张力/技术偏差/缺失项。
 
