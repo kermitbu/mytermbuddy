@@ -53,6 +53,8 @@ fn main() {
             session::list_sessions,
             session::set_host_group,
             session::add_host,
+            session::create_broadcast,
+            session::close_broadcast,
             session::broadcast_command,
             session::term_scroll,
             session::term_scroll_to,

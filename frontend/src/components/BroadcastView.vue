@@ -17,7 +17,7 @@ const session = useSessionStore();
 
 /** 分块网格布局：≤3 台单行铺开（2→左右、3→左中右），≥4 台按 ceil(√n) 列折行 */
 const gridStyle = computed(() => {
-  const n = session.broadcastTargetHosts.length;
+  const n = session.broadcastTargets.length;
   const cols = n <= 3 ? n : Math.ceil(Math.sqrt(n));
   const rows = Math.ceil(n / cols);
   return {
@@ -29,21 +29,20 @@ const gridStyle = computed(() => {
 
 <template>
   <div class="broadcast-grid" :style="gridStyle">
-    <div v-for="h in session.broadcastTargetHosts" :key="h.id" class="bpane">
+    <div v-for="t in session.broadcastTargets" :key="t.key" class="bpane">
       <div class="bpane-head">
         <span class="bpane-dot" />
-        <span class="bpane-title">{{ h.name }}</span>
-        <span class="bpane-badge">群发目标</span>
+        <span class="bpane-title">{{ t.label }}</span>
+        <span class="bpane-badge">{{ t.kind === "session" ? "复用会话" : "群发目标" }}</span>
       </div>
       <div class="bpane-body">
-        <!-- 专属群发会话的实时画布；active=false 不自动抢焦点，点击分块即可本地键入。
-             hostId/sessionName/shell 传真实主机信息：避免后端把 bc_ 会话误注册成新主机，
-             并让群发会话使用与主机一致的 shell（不传则后端按平台默认起 PowerShell） -->
+        <!-- 实时画布：session 类复用原会话 PTY（镜像主区窗口输出），host 类写 bc_ 新会话。
+             active=false 不自动抢焦点，点击分块即可本地键入。 -->
         <TerminalCanvas
-          :session-id="session.broadcastSessionIdOf(h.id)"
-          :host-id="h.id"
-          :session-name="h.name"
-          :shell="h.shell"
+          :session-id="t.sessionId"
+          :host-id="t.hostId ?? ''"
+          :session-name="t.label"
+          :shell="t.shell"
           :active="false"
         />
       </div>

@@ -65,6 +65,23 @@ export interface RustSessionList {
   sessions: RustSession[];
 }
 
+/** 群发目标条目（弹窗选择后生成，驱动 BroadcastView 网格与 broadcastCommand）。
+ * - kind 'session'：主区已打开的终端 tab（复用其原 sessionId，网格内镜像同一 PTY 输出）
+ * - kind 'host'：尚未打开的主机，群发时按 bc_<hostId> 新开专属群发会话 */
+export interface BroadcastTarget {
+  /** 唯一键（v-for / 去重）：session 取 sessionId，host 取 `host:<hostId>` */
+  key: string;
+  kind: "session" | "host";
+  /** 展示名（会话标题或主机名） */
+  label: string;
+  /** 真实写入的 PTY 会话 id：session 用原 sessionId 复用，host 用 bc_<hostId> 新开 */
+  sessionId: string;
+  /** 归属主机 id（host 类必填，session 类来自原 tab） */
+  hostId?: string;
+  /** shell 种类（透传 create_session，确保群发会话用对 shell） */
+  shell?: string;
+}
+
 export interface HostGroup {
   id: string;
   name: string;
@@ -607,51 +624,51 @@ export const useSessionStore = defineStore("session", () => {
   };
 
   // --- 命令群发（Phase 4 接 Rust broadcast_command 真实写入多 PTY） ---
-  /** 群发目标主机 id 集合（仅已连接主机可勾选；整体替换赋值保证响应式） */
-  const broadcastTargetIds = ref<Set<string>>(new Set());
-  /** 勾选/取消勾选群发目标主机；勾选后自动打开「群发」视图 tab，全部取消则关闭该 tab（原有终端 tab 不受影响） */
-  const toggleBroadcastTarget = (id: string) => {
-    const next = new Set(broadcastTargetIds.value);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    broadcastTargetIds.value = next;
-    if (next.size === 0) pane.closeBroadcastTab();
-    else pane.openBroadcastTab();
+  /** 群发目标列表（弹窗选择后整体写入；每个目标自带会话标识，可复用已开会话或新开 bc_ 会话） */
+  const broadcastTargets = ref<BroadcastTarget[]>([]);
+  /** 后端群发会话 id（create_broadcast 返回）；broadcast_command 按此 id 扇出，
+   *  体现「群发 = 单一会话对象关联多个已连接主机」的数据模型 */
+  const broadcastSessionId = ref<string>("");
+  /** 群发目标选择弹窗显隐（全局，由顶部「会话」菜单触发，App.vue 挂载弹窗） */
+  const showBroadcastDialog = ref(false);
+  /** 弹窗确认后整体替换群发目标：先在后端建群发会话（记录成员），再开「群发」tab。
+   *  空列表则关 tab（取消当前群发）。create_broadcast 失败仅记日志，仍按本地目标兜底。 */
+  const setBroadcastTargets = async (targets: BroadcastTarget[]) => {
+    broadcastTargets.value = targets;
+    if (targets.length === 0) {
+      pane.closeBroadcastTab();
+      return;
+    }
+    try {
+      broadcastSessionId.value = await invoke<string>("create_broadcast", {
+        members: targets.map((t) => ({ hostId: t.hostId ?? "", sessionId: t.sessionId })),
+      });
+    } catch (e) {
+      console.warn("create_broadcast failed:", e);
+      broadcastSessionId.value = "";
+    }
+    pane.openBroadcastTab();
   };
-  /** 清空所有群发目标（关闭「群发」视图 tab 时调用，终止当前群发操作并取消勾选） */
+  /** 清空所有群发目标（关闭「群发」视图 tab 时调用，终止当前群发操作并回收后端群发会话） */
   const clearBroadcastTargets = () => {
-    if (broadcastTargetIds.value.size === 0) return;
-    broadcastTargetIds.value = new Set();
+    if (broadcastTargets.value.length === 0) return;
+    const id = broadcastSessionId.value;
+    broadcastTargets.value = [];
+    broadcastSessionId.value = "";
     pane.closeBroadcastTab();
+    if (id) invoke("close_broadcast", { broadcastId: id }).catch((e) => console.warn("close_broadcast failed:", e));
   };
-  /** 有效群发目标数：勾选中且当前仍已连接的主机数（掉线自动不计入） */
-  const broadcastTargetCount = computed(
-    () =>
-      allHosts.value.filter(
-        (h) => h.connected && broadcastTargetIds.value.has(h.id),
-      ).length,
-  );
-  /** 群发目标主机列表（勾选中且仍已连接），「群发」视图 tab 按此渲染分块 */
-  const broadcastTargetHosts = computed(() =>
-    allHosts.value.filter(
-      (h) => h.connected && broadcastTargetIds.value.has(h.id),
-    ),
-  );
-  /** 群发专用会话 id：每台目标主机一个独立会话（bc_<hostId>），分块内终端画布挂载时
-   *  幂等 create_session。写独立会话而非用户已开的交互 tab，避免群发命令污染
-   *  正在全屏交互（vim/top 等）的会话。 */
-  const broadcastSessionIdOf = (hostId: string): string => `bc_${hostId}`;
-  /** 群发命令：把命令真实写入各目标主机的群发会话 PTY（后端追加换行执行）。
-   *  返回后端实际送达的会话数（无命令/未勾选/会话缺失时小于勾选数）。 */
+  /** 有效群发目标数（= 已选目标条数） */
+  const broadcastTargetCount = computed(() => broadcastTargets.value.length);
+  /** 群发命令：把命令真实写入后端群发会话关联的全部目标 PTY（后端按 broadcast_id 扇出，
+   *  已开会话复用原会话、host 写 bc_ 会话），后端追加换行执行。返回后端实际送达数。 */
   const broadcastCommand = async (input: string): Promise<number> => {
     const text = input.trim();
-    const targets = broadcastTargetHosts.value;
-    if (!text || !targets.length) return 0;
-    const n = await invoke<number>("broadcast_command", {
-      sessionIds: targets.map((h) => broadcastSessionIdOf(h.id)),
+    if (!text || !broadcastSessionId.value) return 0;
+    return await invoke<number>("broadcast_command", {
+      broadcastId: broadcastSessionId.value,
       input: text,
     });
-    return n;
   };
 
   return {
@@ -688,12 +705,12 @@ export const useSessionStore = defineStore("session", () => {
     moveNodeToRoot,
     collapsedGroups,
     toggleGroup,
-    broadcastTargetIds,
-    toggleBroadcastTarget,
+    broadcastTargets,
+    broadcastSessionId,
+    showBroadcastDialog,
+    setBroadcastTargets,
     clearBroadcastTargets,
     broadcastTargetCount,
-    broadcastTargetHosts,
-    broadcastSessionIdOf,
     broadcastCommand,
   };
 });

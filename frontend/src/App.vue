@@ -21,6 +21,7 @@
  */
 import { ref, computed, onMounted } from "vue";
 import { usePanelStore, type DockSide } from "./stores/panelStore";
+import { usePaneStore } from "./stores/paneStore";
 import { useSessionStore } from "./stores/sessionStore";
 import ActivityBar from "./components/ActivityBar.vue";
 import SidePanel from "./components/SidePanel.vue";
@@ -28,10 +29,12 @@ import SplitBar from "./components/SplitBar.vue";
 import MainArea from "./components/MainArea.vue";
 import TitleBar from "./components/TitleBar.vue";
 import BroadcastBar from "./components/BroadcastBar.vue";
+import BroadcastTargetDialog from "./components/BroadcastTargetDialog.vue";
 import { getPanelIconSvg } from "./components/icons";
 import { useQuickCommandStore } from "./stores/quickCommandStore";
 
 const store = usePanelStore();
+const pane = usePaneStore();
 const session = useSessionStore();
 
 // 启动后检测本机可用 shell，在「会话管理」生成「本地环境」子分组
@@ -162,7 +165,7 @@ if (typeof window !== "undefined") {
         <!-- 中间主区：纵向容器（主区 + 底部群发栏），与活动栏/侧栏同列 -->
         <div class="main-wrap">
           <MainArea />
-          <BroadcastBar v-if="session.broadcastTargetCount > 0" />
+          <BroadcastBar v-if="session.broadcastTargetCount > 0 && pane.activeTabIsBroadcast" />
         </div>
 
         <!-- 右分割条 + 右栏 -->
@@ -192,6 +195,8 @@ if (typeof window !== "undefined") {
       </div>
     </div>
   </div>
+  <!-- 群发目标选择弹窗（全局挂载，由顶部「会话」菜单触发，挂载点无关，内部 Teleport 到 body） -->
+  <BroadcastTargetDialog v-if="session.showBroadcastDialog" @close="session.showBroadcastDialog = false" />
 </template>
 
 <style>

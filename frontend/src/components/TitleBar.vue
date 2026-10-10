@@ -12,9 +12,11 @@
  */
 import { ref, onMounted, onUnmounted } from "vue";
 import { usePanelStore } from "../stores/panelStore";
+import { useSessionStore } from "../stores/sessionStore";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 const store = usePanelStore();
+const session = useSessionStore();
 
 interface MenuItem {
   label: string;
@@ -31,7 +33,13 @@ interface MenuGroup {
 
 const menus: MenuGroup[] = [
   // 会话菜单（访问键 Alt+S）：终端软件以「会话」为中心，文件菜单不符合产品语义
-  { name: "会话(S)", items: [{ label: "新建连接…（Phase 5 实现）", disabled: true }] },
+  {
+    name: "会话(S)",
+    items: [
+      { label: "新建群发…", action: () => (session.showBroadcastDialog = true) },
+      { label: "新建连接…（Phase 5 实现）", disabled: true },
+    ],
+  },
   {
     name: "编辑",
     items: [

@@ -177,6 +177,30 @@ pub struct SessionInfo {
     pub created_at: u64,
 }
 
+/// 群发成员：一个已连接主机 + 其目标 PTY 会话。
+///
+/// `host_id` 体现「群发关联哪些已连接主机」；`session_id` 是真正投递命令的 PTY 会话
+/// （已开会话复用原 sessionId，未开主机为 `bc_<host_id>` 新开会话）。
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BroadcastMember {
+    pub host_id: String,
+    pub session_id: String,
+}
+
+/// 群发会话：Phase 4「命令群发」在后端建模为**单一会话对象**，关联多个已连接主机。
+///
+/// 与前端 `broadcastTargets` 一一对应（members 即各目标会话）。仅作数据模型，
+/// 不进 `session-list` 快照、不在左侧面板展示；网格分块仍按 members 逐个渲染，
+/// 概念上与「一个群发会话关联多个已连接主机」保持一致。
+#[derive(Clone, serde::Serialize)]
+pub struct BroadcastSession {
+    /// 群发会话唯一标识（`broadcast-<ts>`）
+    pub id: String,
+    /// 成员列表：每个成员关联一个已连接主机及其目标 PTY 会话
+    pub members: Vec<BroadcastMember>,
+}
+
 /// `session-list` 事件 / `list_sessions` 命令的完整载荷（全量快照）
 #[derive(Clone, serde::Serialize)]
 pub struct SessionList {
@@ -226,6 +250,8 @@ struct SessionManagerInner {
     hosts: std::collections::HashMap<String, HostEntry>,
     /// 会话条目表（按 session_id 索引）
     sessions: std::collections::HashMap<String, SessionInfo>,
+    /// 群发会话表（按 broadcast id 索引）；仅数据模型，不进 session-list 快照
+    broadcasts: std::collections::HashMap<String, BroadcastSession>,
 }
 
 impl SessionManager {
@@ -235,6 +261,7 @@ impl SessionManager {
             inner: Mutex::new(SessionManagerInner {
                 hosts: std::collections::HashMap::new(),
                 sessions: std::collections::HashMap::new(),
+                broadcasts: std::collections::HashMap::new(),
             }),
             app: Mutex::new(None),
         }
@@ -358,6 +385,40 @@ impl SessionManager {
                 });
         }
         self.emit_list();
+    }
+
+    /// 创建/替换一个群发会话：记录其成员（每个成员 = 一个已连接主机 + 目标 PTY 会话），
+    /// 返回群发会话 id。群发在后端表现为**单一会话对象**，关联多个已连接主机。
+    pub fn create_broadcast(&self, members: Vec<BroadcastMember>) -> String {
+        let id = format!("broadcast-{}", now_ms());
+        let mut inner = self.inner.lock().expect("session manager poisoned");
+        inner
+            .broadcasts
+            .insert(id.clone(), BroadcastSession { id: id.clone(), members });
+        id
+    }
+
+    /// 取群发会话的成员列表（broadcast_command 据此扇出到各目标 PTY 会话）。
+    pub fn broadcast_members(&self, broadcast_id: &str) -> Option<Vec<BroadcastMember>> {
+        let inner = self.inner.lock().expect("session manager poisoned");
+        inner.broadcasts.get(broadcast_id).map(|b| b.members.clone())
+    }
+
+    /// 关闭群发会话：移除记录，并 kill 其专属的 `bc_` 成员会话（已开会话保持原样）。
+    /// `bc_` 会话是群发专用容器，群发结束后回收，避免注册表里堆积孤儿 PTY。
+    pub fn close_broadcast(&self, registry: &SessionRegistry, broadcast_id: &str) {
+        let members = {
+            let mut inner = self.inner.lock().expect("session manager poisoned");
+            inner.broadcasts.remove(broadcast_id).map(|b| b.members)
+        };
+        if let Some(members) = members {
+            for m in members {
+                // 仅回收群发专属会话；已开会话（复用原 sessionId）由用户自己关闭
+                if m.session_id.starts_with("bc_") {
+                    registry.kill_then_remove(&m.session_id);
+                }
+            }
+        }
     }
 
     /// 生成当前全量快照（冷路径，调用频率低，clone 可接受）
@@ -555,32 +616,65 @@ pub fn add_host(manager: State<'_, SessionManager>, host_id: String, name: Strin
     manager.add_host(&host_id, &name, &group);
 }
 
-/// 命令群发：把同一命令写入指定群发会话的 PTY（追加换行使其执行）。
+/// 创建群发会话（数据模型层）：记录成员（每个成员 = 一个已连接主机 + 目标 PTY 会话）。
 ///
-/// 前端为每台目标主机分配一个专用群发会话（`bc_<host_id>`，由分块内终端画布
-/// 挂载时幂等创建）。写独立会话而非用户已开的交互 tab，避免群发命令污染
+/// 与前端 `broadcastTargets` 一一对应；群发在后端表现为单一会话对象。返回群发会话 id，
+/// 后续 `broadcast_command` 按此 id 扇出。网格分块仍由前端按 members 逐个渲染。
+///
+/// # 参数
+/// - `members`：目标成员列表（`hostId` + `sessionId`）
+#[tauri::command]
+pub fn create_broadcast(
+    manager: State<'_, SessionManager>,
+    members: Vec<BroadcastMember>,
+) -> Result<String, String> {
+    Ok(manager.create_broadcast(members))
+}
+
+/// 关闭群发会话（数据模型层）：移除记录并回收其专属 `bc_` 成员会话。
+///
+/// # 参数
+/// - `broadcast_id`：群发会话 id
+#[tauri::command]
+pub fn close_broadcast(
+    registry: State<'_, SessionRegistry>,
+    manager: State<'_, SessionManager>,
+    broadcast_id: String,
+) {
+    manager.close_broadcast(&registry, &broadcast_id);
+}
+
+/// 命令群发：把同一命令写入某群发会话关联的全部目标 PTY（追加换行使其执行）。
+///
+/// 群发在后端建模为单一会话对象（`create_broadcast` 创建），此处按 `broadcast_id`
+/// 取出成员并扇出。写独立会话而非用户已开的交互 tab，避免群发命令污染
 /// 正在全屏交互（vim/top 等）的会话。
 ///
 /// # 参数
-/// - `session_ids`：目标群发会话 id 列表
+/// - `broadcast_id`：群发会话 id
 /// - `input`：要群发的命令文本（长度上限 4KB，超出视为异常）
 ///
 /// # 返回
 /// 实际送达的会话数（会话不存在或队列满则不计入）。
 ///
 /// # 性能
-/// 低频操作（用户回车触发），内部遍历会话逐个 try_send，无 batch 需求。
+/// 低频操作（用户回车触发），内部遍历成员逐个 try_send，无 batch 需求。
 #[tauri::command]
 pub fn broadcast_command(
     registry: State<'_, SessionRegistry>,
-    session_ids: Vec<String>,
+    manager: State<'_, SessionManager>,
+    broadcast_id: String,
     input: String,
 ) -> Result<u32, String> {
     // IPC 校验：文本长度上限 4KB（与安全第 11 条一致）
     if input.len() > 4096 {
         return Err("broadcast input too long".into());
     }
-    if session_ids.is_empty() || input.trim().is_empty() {
+    let members = match manager.broadcast_members(&broadcast_id) {
+        Some(m) if !m.is_empty() => m,
+        _ => return Ok(0),
+    };
+    if input.trim().is_empty() {
         return Ok(0);
     }
     // 命令后追加回车（CR），使其在各会话 PTY 中立即执行：ConPTY 输入按行模式处理，
@@ -588,9 +682,9 @@ pub fn broadcast_command(
     let mut bytes = input.into_bytes();
     bytes.push(b'\r');
     let mut delivered = 0u32;
-    for sid in session_ids {
+    for m in members {
         // 复用 SessionRegistry 的输入投递（丢新策略），满则跳过该会话
-        if registry.send_input(&sid, bytes.clone()) {
+        if registry.send_input(&m.session_id, bytes.clone()) {
             delivered += 1;
         }
     }

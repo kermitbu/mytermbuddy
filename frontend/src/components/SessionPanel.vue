@@ -201,15 +201,6 @@ const onLeaveRoot = () => {
           :class="{ sel: session.selectedHostId === h.id }"
           @click="session.selectHost(h.id)"
         >
-          <!-- 群发目标勾选框：点击只切换勾选，不触发行选中 -->
-          <span
-            class="sp-check"
-            :class="{ on: session.broadcastTargetIds.has(h.id) }"
-            title="勾选为命令群发目标"
-            @click.stop="session.toggleBroadcastTarget(h.id)"
-          >
-            <svg v-if="session.broadcastTargetIds.has(h.id)" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.5 3.5L13 5" /></svg>
-          </span>
           <span class="sp-dot on" />
           <span class="sp-name">{{ h.name }}</span>
           <!-- 会话数 badge：来自 Rust SessionManager session_count，显示该主机当前已开终端数 -->

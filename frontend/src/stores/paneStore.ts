@@ -311,7 +311,7 @@ export const usePaneStore = defineStore("pane", () => {
       }
     };
     walk(root.value);
-    const count = useSessionStore().broadcastTargetHosts.length;
+    const count = useSessionStore().broadcastTargets.length;
     if (slot.v) {
       slot.v.tab.title = `群发 (${count})`;
       activateTab(slot.v.paneId, slot.v.tab.id);
@@ -352,6 +352,14 @@ export const usePaneStore = defineStore("pane", () => {
     const leaf = activePaneId.value ? findLeaf(root.value, activePaneId.value) : firstLeaf(root.value);
     const tab = leaf?.tabs.find((t) => t.id === leaf.activeTabId) ?? leaf?.tabs[0];
     return tab?.sessionId ?? null;
+  });
+
+  /** 当前激活的 tab 是否为「群发」视图 tab：底部群发输入框仅在此为 true 时显示，
+   *  使发送窗口跟随群发 tab（切走即隐藏，切回即显示）。 */
+  const activeTabIsBroadcast = computed(() => {
+    const leaf = activePaneId.value ? findLeaf(root.value, activePaneId.value) : firstLeaf(root.value);
+    const tab = leaf?.tabs.find((t) => t.id === leaf.activeTabId) ?? leaf?.tabs[0];
+    return tab?.kind === "broadcast";
   });
 
   /** 关闭 tab：从 leaf 移除；空 leaf 收缩树；活动 pane 失效时回退到第一个 leaf。
@@ -543,5 +551,6 @@ export const usePaneStore = defineStore("pane", () => {
     dropOnPane,
     dropOnTab,
     activeSessionId,
+    activeTabIsBroadcast,
   };
 });
