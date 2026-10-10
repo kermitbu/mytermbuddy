@@ -13,10 +13,15 @@
  * - 拖拽事件用 Pointer Events（统一鼠标/触控板/触屏）
  */
 import { ref } from "vue";
-import { usePanelStore, type Panel } from "../stores/panelStore";
+import { usePanelStore, type Panel, type PanelId } from "../stores/panelStore";
+import { usePaneStore } from "../stores/paneStore";
 import { getPanelIconSvg } from "./icons";
 
 const store = usePanelStore();
+const pane = usePaneStore();
+
+/** 资源监控仅对"具体会话"可用：未开任何具体会话、或当前激活的是群发会话时禁用图标 */
+const isResourceDisabled = (id: PanelId) => id === "resource-monitor" && !pane.activeSessionId;
 
 /** 拖拽状态：dragging 表示正在拖，didDrag 表示拖拽中发生过移动（用于区分点击） */
 const dragging = ref(false);
@@ -78,6 +83,8 @@ const onIconClick = (panel: Panel) => {
     didDrag.value = false;
     return;
   }
+  // 资源监控按钮：无具体会话时禁用（避免群发会话下误开）
+  if (isResourceDisabled(panel.id)) return;
   store.selectPanel(panel.id);
   // 点击脉冲反馈（不依赖持久选中态）：短暂给该 icon 加 pulsing 类，动画结束后清除
   pulseId.value = panel.id;
@@ -100,8 +107,9 @@ const pulseId = ref<string | null>(null);
         hidden: store.hiddenIds.has(panel.id),
         dragging: dragging && dragPanelId === panel.id,
         pulsing: pulseId === panel.id,
+        disabled: isResourceDisabled(panel.id),
       }"
-      :title="panel.title"
+      :title="isResourceDisabled(panel.id) ? '资源监控仅对具体会话可用（请先打开一个终端会话）' : panel.title"
       @pointerdown="onIconPointerDown($event, panel)"
       @pointermove="onIconPointerMove"
       @pointerup="onIconPointerUp($event, panel)"
@@ -139,6 +147,13 @@ const pulseId = ref<string | null>(null);
 
 .activity-icon.hidden {
   opacity: 0.4;
+}
+
+/* 资源监控等按钮在无具体会话时禁用：降低不透明度 + 禁止指针 */
+.activity-icon.disabled {
+  opacity: 0.35;
+  pointer-events: none;
+  cursor: not-allowed;
 }
 
 /* 拖拽中：源 icon 半透明，提示已被"拿起"（仅 icon 部分，不动整框背景） */

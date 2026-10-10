@@ -154,7 +154,7 @@ const onDragStart = (e: MouseEvent) => {
 
 <template>
   <div class="titlebar" @mousedown="onDragStart" @dblclick="toggleMax">
-    <div class="tb-left" @dblclick.stop>
+    <div class="tb-left">
       <img class="tb-logo" src="/app-icon.png" alt="MyTerm" />
       <nav class="tb-menu">
         <button
@@ -164,14 +164,16 @@ const onDragStart = (e: MouseEvent) => {
           :class="{ active: openMenu === m.name }"
           @mousedown.stop
           @click.stop="toggleMenu(m.name)"
+          @dblclick.stop
         >{{ m.name }}</button>
-        <div v-if="openMenu" class="tb-dropdown" @mousedown.stop @click.stop>
+        <div v-if="openMenu" class="tb-dropdown" @mousedown.stop @click.stop @dblclick.stop>
           <div
             v-for="(it, i) in (menus.find((m) => m.name === openMenu)?.items ?? [])"
             :key="i"
             class="tb-item"
             :class="{ disabled: it.disabled }"
             @click="runItem(it)"
+            @dblclick.stop
           >
             <span class="tb-check">{{ it.checked && it.checked() ? "✓" : "" }}</span>
             <span class="tb-label">{{ it.label }}</span>
@@ -181,14 +183,29 @@ const onDragStart = (e: MouseEvent) => {
       </nav>
     </div>
 
-    <div class="tb-right" @dblclick.stop>
-      <button class="tb-layout-btn" title="切换活动栏" @mousedown.stop @click="store.showActivityBar = !store.showActivityBar">≡</button>
-      <button class="tb-layout-btn" title="切换主侧栏" @mousedown.stop @click="store.showLeftSidebar = !store.showLeftSidebar">◧</button>
-      <button class="tb-layout-btn" title="切换辅助侧栏" @mousedown.stop @click="store.showRightSidebar = !store.showRightSidebar">◨</button>
+    <!-- 标题栏搜索框：点击/聚焦打开搜索面板（搜索主窗体终端文本，与 dock 搜索入口一致），VSCode 风格。
+         .tb-center 不再拦截 dblclick，空白区可双击最大化；仅搜索框自身 @dblclick.stop 避免双击输入框触发最大化 -->
+    <div class="tb-center">
+      <input
+        class="tb-search"
+        type="text"
+        readonly
+        placeholder="搜索主窗体终端文本…"
+        @focus="store.selectPanel('search')"
+        @click="store.selectPanel('search')"
+        @dblclick.stop
+      />
+    </div>
+
+    <div class="tb-right">
+      <button class="tb-layout-btn" title="切换活动栏" @mousedown.stop @click="store.showActivityBar = !store.showActivityBar" @dblclick.stop>≡</button>
+      <button class="tb-layout-btn" title="切换主侧栏" @mousedown.stop @click="store.showLeftSidebar = !store.showLeftSidebar" @dblclick.stop>◧</button>
+      <button class="tb-layout-btn" title="切换辅助侧栏" @mousedown.stop @click="store.showRightSidebar = !store.showRightSidebar" @dblclick.stop>◨</button>
       <span class="tb-sep" />
-      <button class="tb-win-btn" title="最小化" @mousedown.stop @click="minimize">
+      <button class="tb-win-btn" title="最小化" @mousedown.stop @click="minimize" @dblclick.stop>
         <svg class="tb-win-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12v1H2z" /></svg>
       </button>
+      <!-- 最大化按钮不拦截 dblclick：双击它也会触发标题栏最大化/还原（与单击切换一致） -->
       <button
         class="tb-win-btn"
         :title="isMaximized ? '向下还原' : '最大化'"
@@ -198,7 +215,7 @@ const onDragStart = (e: MouseEvent) => {
         <svg v-if="!isMaximized" class="tb-win-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h12v12H2V2zm1 1v10h10V3H3z" /></svg>
         <svg v-else class="tb-win-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3h8v8h-1V4H6V3zm-2 2h8v8H3V5zm1 1v6h6V6H4z" /></svg>
       </button>
-      <button class="tb-win-btn tb-close" title="关闭" @mousedown.stop @click="close">
+      <button class="tb-win-btn tb-close" title="关闭" @mousedown.stop @click="close" @dblclick.stop>
         <svg class="tb-win-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 6.6L4.4 3l-1.4 1.4L6.6 8 3 11.6 4.4 13 8 9.4l3.6 3.6 1.4-1.4L9.4 8 13 4.4 11.6 3z" /></svg>
       </button>
     </div>
@@ -244,6 +261,32 @@ const onDragStart = (e: MouseEvent) => {
   align-items: center;
   position: relative;
   margin-left: 4px;
+}
+
+/* 标题栏居中搜索框：胶囊样式，聚焦/点击打开命令面板 */
+.tb-center {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  padding: 0 16px;
+}
+
+.tb-search {
+  width: 360px;
+  max-width: 50vw;
+  height: 28px;
+  border: 1px solid #313244;
+  border-radius: 14px;
+  background: #181825;
+  color: #a6adc8;
+  font-size: 12px;
+  padding: 0 14px;
+  outline: none;
+  cursor: text;
+}
+
+.tb-search:focus {
+  border-color: #89b4fa;
 }
 
 .tb-menu-btn {

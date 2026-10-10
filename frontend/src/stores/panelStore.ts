@@ -1,7 +1,7 @@
 /**
- * Panel Store —— 管理 7 个 Dock 面板的状态
+ * Panel Store —— 管理 8 个 Dock 面板的状态
  *
- * - 维护 7 个固定面板（会话/文件/快速命令/历史/设置/密钥/资源监控）
+ * - 维护 8 个固定面板（会话/文件/快速命令/搜索/历史/设置/密钥/资源监控）
  * - 每个面板独立维护 dockSide（'left' | 'right'）和 active（是否独占显示）
  * - 左栏/右栏各最多显示一个面板（VSCode 独占模式）
  * - 左/右栏宽度可拖拽调整
@@ -25,6 +25,7 @@ export type PanelId =
   | "sessions"
   | "file-tree"
   | "quick-commands"
+  | "search"
   | "command-history"
   | "settings"
   | "ssh-keys"
@@ -48,13 +49,16 @@ export interface Panel {
   openIn: "sidebar" | "page";
 }
 
-/** 7 个面板的初始定义（固定，不允许动态增减；数组顺序即 Activity Bar 图标顺序，settings 固定最底部）；settings 为主区页面（VSCode 风格），其余为侧栏面板 */
+/** 8 个面板的初始定义（固定，不允许动态增减；settings 为主区页面固定最底部，其余按 dockSide 归左右栏）。
+ *  默认列归属：左栏 = 会话管理 / 文件管理 / 搜索 / SSH 密钥；右栏 = 快速命令 / 命令历史 / 资源监控。
+ *  搜索面板（search）功能为搜索主窗体终端文本（VSCode 风格），真实匹配 Phase 9 落地。 */
 const INITIAL_PANELS: Panel[] = [
   { id: "sessions",         icon: "📂", title: "会话管理",   defaultSide: "left",  dockSide: "left",  active: true,  openIn: "sidebar" },
   { id: "file-tree",        icon: "📁", title: "文件管理",   defaultSide: "left",  dockSide: "left",  active: false, openIn: "sidebar" },
-  { id: "quick-commands",   icon: "⚡", title: "快速命令",   defaultSide: "left",  dockSide: "left",  active: false, openIn: "sidebar" },
+  { id: "search",           icon: "🔍", title: "搜索",       defaultSide: "left",  dockSide: "left",  active: false, openIn: "sidebar" },
+  { id: "ssh-keys",         icon: "🔑", title: "SSH 密钥",   defaultSide: "left",  dockSide: "left",  active: false, openIn: "sidebar" },
+  { id: "quick-commands",   icon: "⚡", title: "快速命令",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "command-history", icon: "🐚", title: "命令历史",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
-  { id: "ssh-keys",         icon: "🔑", title: "SSH 密钥",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "resource-monitor", icon: "💻", title: "资源监控",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "settings",         icon: "⚙️", title: "设置",       defaultSide: "right", dockSide: "right", active: false, openIn: "page" },
 ];
@@ -127,6 +131,9 @@ export const usePanelStore = defineStore("panel", () => {
    */
   /**
    * 点击 Activity Bar icon：切换该面板在其 dockSide 栏的 active 状态（VSCode 独占模式）。
+   * - 点击设置等主区页面型面板 → 独占主区，期间收起两侧栏；再次点击退出并恢复两侧栏显隐
+   * - 点击侧栏面板时若正处于设置页：先退出设置页（主区回到进入设置前的终端 tab 页、
+   *   两侧栏恢复原显隐），再按下方规则切换到所点功能，避免设置页与侧栏面板并存
    * - 点击未 active 的 → 设为 active，展开该栏，同栏其他面板 inactive
    * - 点击已 active 且栏可见的 → 收起该栏，并取消该图标的选中（active=false），
    *   使"栏关闭"与"图标不高亮"视觉一致；再次点击同一图标重新激活并展开
@@ -153,6 +160,16 @@ export const usePanelStore = defineStore("panel", () => {
         showRightSidebar.value = sidebarVisibleBeforePage.right;
       }
       return;
+    }
+
+    // 若当前正处于设置等主区页面：先退出该页面（主区还原为进入设置前的终端 tab 页，
+    // 两侧栏恢复进入前的显隐），再切换到所点功能，避免设置页与侧栏面板并存
+    if (mainPage.value) {
+      const settingsPanel = getPanel("settings");
+      if (settingsPanel) settingsPanel.active = false;
+      mainPage.value = null;
+      showLeftSidebar.value = sidebarVisibleBeforePage.left;
+      showRightSidebar.value = sidebarVisibleBeforePage.right;
     }
 
     const side = target.dockSide;

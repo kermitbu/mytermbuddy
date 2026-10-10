@@ -12,6 +12,8 @@ const ICON_PATHS: Record<PanelId, string> = {
   "file-tree": '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   // 快速命令：闪电
   "quick-commands": '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+  // 搜索：放大镜（VSCode 风格，搜索主窗体终端文本）
+  search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
   // 命令历史：时钟
   "command-history": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   // 设置：齿轮（类 VSCode/Material 的描边齿轮——带轮齿外圈 + 中心圆孔）

@@ -437,10 +437,10 @@ SessionInfo（会话条目 — 下层会话详情的每一行）
 | **3** | Rust 后端本地 PTY + alacritty_terminal::Term + Canvas 2D 真实字符绘制 + key_event_to_bytes 纯函数 + 16ms / ≥4KB 批量攒包推送 + Term grid → Canvas 遍历绘制 | alacritty_terminal, portable-pty | 单 pane 跑 bash，敲命令出输出，≥ 50fps，Ctrl+C / Ctrl+D 生效 |
 | **4** | SessionManager（Rust 后端）+ 多会话管理（多 PTY 实例）+ 会话管理面板接真实数据（HostEntry + SessionInfo event 推送）+ 会话面板双层渲染（上主机列表 + 下会话详情）+ 命令群发（broadcast_command 批量写入多 PTY；面板勾选 + 底部群发输入框 + 主区自动分块网格视图 Phase 1 已布局）+ 快速命令面板分组管理（单级分组/折叠/新建/编辑/删除/快捷键录制与全局触发 Phase 1 已布局，Phase 4 接真实发送与 config 持久化，Phase 9 快捷键冲突收编） | **无**（Phase 3 已齐全） | 会话管理面板显示真实主机列表（✓●✕⚙ 状态）+ 点击会话激活对应 Pane tab + 勾选多台主机群发命令，主区分块网格实时显示各主机同步输出（≤3 台单行铺开，≥4 台按 √n 折行）+ 快速命令 ▶ 发送到活动终端 |
 | **5** | SSH 会话（russh）+ 密码登录 + 主机列表 ●/✕ 状态联动 + SSH 会话显示在会话面板 | russh                                       | 新增 SSH tab，密码登录远程服务器，会话面板显示 SSH 主机 |
-| **6** | SFTP 远程文件树（文件管理面板接真实数据）+ SSH 密钥管理面板（**上下两块**：上块=密钥列表，生成 ed25519/RSA / 导入 / 删除（提示绑定主机数）/ 行内显示算法徽标+指纹+绑定计数 / ⬆ 一键推送公钥到 authorized_keys；下块=凭据对库「用户名+密码」，WindTerm OneKey 模式：新建主机时选用、连接时未配置认证则自动提示选择；落盘加密存储）+ 资源监控面板（通过 SSH remote 执行 top/vmstat）。新建主机弹窗认证方式改为「凭据对 / 密钥」引用（替换 Phase 1 占位的明文密码字段） | **无**（russh 已在 Phase 5） | 文件树浏览远程目录 + 生成密钥→推送→密钥登录成功 + 新建凭据对→主机引用→连接自动填充 + CPU/MEM/DISK/NET 曲线 |
-| **7** | Config 文件（serde 反序列化）+ 主题 + 字体大小 + shell 配置 + 快捷键配置 | serde, serde_json, thiserror                | 启动加载 config.json，主题生效                  |
+| **6** | SFTP 远程文件树（文件管理面板接真实数据）+ SSH 密钥管理面板（**上下两块**：上块=密钥列表，生成 ed25519/RSA / 导入 / 删除（提示绑定主机数）/ 行内显示算法徽标+指纹+绑定计数 / ⬆ 一键推送公钥到 authorized_keys；下块=凭据对库「用户名+密码」，WindTerm OneKey 模式：新建主机时选用、连接时未配置认证则自动提示选择；落盘加密存储）+ 资源监控面板（通过 SSH remote 执行 top/vmstat）。新建主机弹窗认证方式改为「凭据对 / 密钥」引用（替换 Phase 1 占位的明文密码字段） | **无**（russh 已在 Phase 5） | 文件树浏览远程目录 + 生成密钥→推送→密钥登录成功 + 新建凭据对→主机引用→连接自动填充 + CPU/MEM/DISK/NET 曲线（资源监控绑定当前活动具体会话，群发会话下隐藏，无具体会话时图标禁用） |
+| **7** | Config 文件（serde 反序列化）+ 主题 + 字体大小 + shell 配置 + 快捷键配置 + **Dock「主题」入口**（打开主题切换，多套配色风格）+ 状态栏接入 config（编码/语言动态值；状态栏已在先行实现） | serde, serde_json, thiserror                | 启动加载 config.json，主题生效，Dock 主题入口可切换多套配色 |
 | **8** | 终端滚动（alacritty_terminal scrollback）+ 文本选择（鼠标拖选 + Canvas 2D 绘制高亮）+ 复制粘贴（剪贴板 + 右键菜单） | 无                                          | 鼠标选中文本，Ctrl+C 复制                       |
-| **9** | 快捷键绑定（全局 + 终端内）+ 命令面板（Ctrl+Shift+P）+ 会话历史（跨 pane 搜索 + 一键重执行） | 无                                          | Ctrl+Shift+P 打开命令面板                       |
+| **9** | 快捷键绑定（全局 + 终端内）+ **搜索面板**（dock「搜索」入口 + 标题栏搜索框，VSCode 风格检索主窗体终端文本/滚动缓冲，列出匹配行与定位）+ 命令面板（Ctrl+Shift+P，搜索功能/命令）+ 会话历史（跨 pane 搜索 + 一键重执行） | 无 | dock「搜索」面板与标题栏搜索框可检索主窗体终端文本；Ctrl+Shift+P 打开命令面板 |
 
 **规则**：每次只做一个 Phase；Phase 之间可以插入小的 bugfix / refactor，但不跨 Phase 提前实现。Phase 1-2 零业务后端（只有 Tauri 空壳和 Vue 布局骨架），Phase 3 才开始写第一个终端功能（本地 PTY）。
 

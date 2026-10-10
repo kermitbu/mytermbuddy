@@ -14,6 +14,7 @@
  */
 import { computed, ref } from "vue";
 import { usePanelStore, type DockSide } from "../stores/panelStore";
+import { usePaneStore } from "../stores/paneStore";
 import SessionPanel from "./SessionPanel.vue";
 import QuickCommandsPanel from "./QuickCommandsPanel.vue";
 import { getPanelIconSvg } from "./icons";
@@ -21,6 +22,7 @@ import { getPanelIconSvg } from "./icons";
 const props = defineProps<{ dockSide: DockSide; highlight?: boolean }>();
 
 const store = usePanelStore();
+const pane = usePaneStore();
 
 /** 本栏当前独占显示的面板 */
 const panel = computed(() =>
@@ -124,11 +126,24 @@ const onHeaderPointerUp = (e: PointerEvent) => {
         </section>
       </template>
 
-      <!-- 资源监控面板 -->
+      <!-- 资源监控面板：绑定当前活动的具体会话；群发会话 / 无会话时隐藏画面 -->
       <template v-else-if="panel.id === 'resource-monitor'">
-        <section class="generic-section">
+        <section class="generic-section" v-if="pane.activeSessionId">
+          <h4>资源监控 · {{ pane.activeSessionId }}</h4>
+          <p class="placeholder">（Phase 6 实现：绑定会话 {{ pane.activeSessionId }} 的 CPU ████ + MEM ███ + DISK + NET 曲线）</p>
+        </section>
+        <section class="generic-section" v-else>
           <h4>资源监控</h4>
-          <p class="placeholder">（Phase 6 实现：CPU ████ 42% + MEM ███ 65% + DISK + NET 曲线）</p>
+          <p class="placeholder">请打开一个具体会话以查看资源监控<br />（群发会话不支持资源监控）</p>
+        </section>
+      </template>
+
+      <!-- 搜索面板：搜索主窗体终端文本（VSCode 风格）；真实匹配 Phase 9 落地 -->
+      <template v-else-if="panel.id === 'search'">
+        <section class="generic-section">
+          <h4>搜索</h4>
+          <input class="search-input" type="text" placeholder="搜索主窗体终端文本…" />
+          <p class="placeholder">（Phase 9 实现：检索各终端滚动缓冲 / 主窗体文本，列出匹配行与定位）</p>
         </section>
       </template>
 
@@ -246,6 +261,23 @@ const onHeaderPointerUp = (e: PointerEvent) => {
   color: #6c7086;
   font-style: italic;
   line-height: 1.6;
+}
+
+.search-input {
+  width: 100%;
+  height: 30px;
+  border: 1px solid #313244;
+  border-radius: 6px;
+  background: #181825;
+  color: #cdd6f4;
+  font-size: 12px;
+  padding: 0 10px;
+  outline: none;
+  margin-bottom: 8px;
+}
+
+.search-input:focus {
+  border-color: #89b4fa;
 }
 
 /* 会话面板内部的水平分割条 */

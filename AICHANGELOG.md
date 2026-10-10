@@ -4,6 +4,74 @@
 > 新条目置顶，条目之间仅空一行，不使用 `---` 分隔线。
 > 预开发阶段（一行代码没写之前）的所有规范/架构/提示词调整汇总成一条。Phase 0（代码迭代开始）后每 Phase 一条。
 
+## 2026-10-10 设置页退出时切换 dock 功能应先关闭设置页
+**性质**：Bug 修复 + 行为修正。需求：进入设置后点击其它 dock 功能，应先关闭设置画面、主区回到进入设置前的终端 tab 页，再切换到所点功能。
+
+**背景/动机**：原 `selectPanel` 的侧栏分支未处理「当前正处于设置页」的情况——在设置页点 资源监控/会话管理 时 `mainPage` 仍停在 `'settings'`，设置页持续渲染不关闭，被点面板只挂到侧栏，表现为「设置画面没关掉、资源监控显示不对」。
+
+**关键改动点**：
+- `panelStore.ts` `selectPanel` 侧栏分支开头新增：若 `mainPage.value` 非零（处于设置页），先 `getPanel("settings").active=false`、`mainPage.value=null`，并把 `showLeftSidebar/showRightSidebar` 恢复为 `sidebarVisibleBeforePage` 快照，再继续按原规则激活所点面板。页面型分支维持「进设置收起两侧栏 + 记录快照、退出恢复」不变。
+
+**约束与权衡**：仅修正「设置页 + 侧栏并存」这一状态，未改动「点已激活图标=收起该栏」的 VSCode 独占交互；返回后若某侧栏仍激活，再次点它在展开/收起间切换（同 VSCode）。
+
+**验证**：`vue-tsc` 零类型错误。手动：设置→资源监控→会话管理，设置页关闭、主区回到终端 tab、所点面板在对应侧栏展开。
+
+## 2026-10-10 标题栏双击最大化：空白区可最大化、控件不触发
+**性质**：Bug 修复。需求：双击标题栏空白处应最大化/还原窗口；部分区域无响应让用户怀疑受搜索框影响。
+
+**背景/动机**：`.tb-left`/`.tb-center`/`.tb-right` 三个大容器都挂了 `@dblclick.stop`，而 `.tb-center` 是 `flex:1` 占满中间，导致整块中间（含搜索框）与左右区双击都被吞掉，只有极少数缝隙能响应，表现「有些能有些不能」。
+
+**关键改动点**：
+- `TitleBar.vue`：把 `@dblclick.stop` 从 `.tb-left`/`.tb-center`/`.tb-right` 三个容器移除；改为加在真正的交互控件上——菜单按钮、下拉项、布局按钮、最小化/关闭按钮、搜索 `<input>`（控件本身双击不触发最大化）。最大化按钮故意不加 `.stop`，双击它同样最大化/还原（与单击切换一致）。
+
+**约束与权衡**：单点标题栏空白仍可拖拽移动（`onDragStart` 在 mousedown 同步调 `startDragging`）；双击序列由 `onDragStart` 的 300ms 同位移判定跳过拖拽、交给 `@dblclick`。
+
+**验证**：`vue-tsc` 零类型错误。手动：双击标题栏各处空白区均最大化/还原；双击搜索框/按钮不触发窗口缩放。
+
+## 2026-10-10 dock 面板默认左右栏归属调整
+**性质**：结构调整。需求：会话管理/文件管理/搜索/SSH 密钥 默认在左栏；快速命令/命令历史/资源监控 默认在右栏；设置仍为主区页面。
+
+**背景/动机**：原默认列归属不符合用户心智（搜索曾被放在 dock 底部、快速命令在左），按用户要求重排固定面板的默认 `dockSide`。
+
+**关键改动点**：
+- `panelStore.ts` `INITIAL_PANELS` 重排：左栏 = sessions/file-tree/search/ssh-keys，右栏 = quick-commands/command-history/resource-monitor，settings 仍 `openIn:"page"` 置底；`defaultSide` 与 `dockSide` 同步。`PanelId` 新增 `search`（先于 command-history）。
+- `icons.ts` `ICON_PATHS` 补 `search` 放大镜 SVG（否则 `Record<PanelId,string>` 缺键编译失败）。
+
+**约束与权衡**：固定 8 个面板不变（仍不允许动态增减）；ActivityBar 按 `dockSide` 排序渲染，数组顺序即栏内图标顺序。
+
+**验证**：`vue-tsc` 零类型错误。
+
+## 2026-10-10 搜索改回常规 dock 面板（搜索主窗体终端文本），移除命令面板
+**性质**：结构调整 + 功能澄清。需求：dock 搜索应是常规 dock 图标（与上方功能一致、可独占切换），放在命令历史上方，功能是搜索主窗体终端文本（VSCode 风格），而非底部按钮 + 命令面板。
+
+**背景/动机**：之前误把 dock 搜索做成底部独立按钮 + 全局命令面板（搜索命令/功能），与用户期望「搜索主窗体文本」不符。
+
+**关键改动点**：
+- `panelStore.ts`：新增面板 `search`（dockSide 右、openIn 侧栏），置于 `command-history` 之前；移除 `showCommandPalette/openCommandPalette/closeCommandPalette` 状态与导出。
+- `ActivityBar.vue`：删除底部 `.activity-extra` 搜索按钮及其样式；图标统一走 `getPanelIconSvg`。
+- `SidePanel.vue`：新增 `search` 分支，渲染搜索输入框 + Phase 9 占位（检索终端滚动缓冲）。
+- `TitleBar.vue`：标题栏搜索框 `@focus/@click` 由 `openCommandPalette()` 改为 `selectPanel('search')`。
+- `App.vue`：移除 `CommandPalette.vue` 挂载与导入；删除 `CommandPalette.vue` 文件。
+- `PROMPT_TEMPLATE.md`：Phase 9 将 dock/标题栏搜索更正为内容搜索，命令面板单列 Phase 9 实现。
+
+**约束与权衡**：真实文本匹配需终端缓冲区（Phase 8 才落地），故搜索面板当前为占位，归 Phase 9；未顺手实现内容检索本身。
+
+**验证**：`vue-tsc` 零类型错误；`cargo check` 不受影响（纯前端改动）。
+
+## 2026-10-10 群发后端数据模型：单一群发会话关联多个已连接主机（仅数据模型层）
+**性质**：功能实现（数据模型层）。需求：群发在后端建模为「一个会话对象关联多个已连接主机」，左侧面板/网格展示不变（用户确认仅数据模型层）。
+
+**背景/动机**：原 `broadcast_command` 直接吃一串 `session_ids`，没有「群发=一个会话」的概念；为与前端 `broadcastTargets` 对齐，引入 `BroadcastSession`。
+
+**关键改动点**：
+- `session/mod.rs`：新增 `BroadcastMember{ host_id, session_id }` 与 `BroadcastSession{ id, members }`；`SessionManagerInner` 新增 `broadcasts` 表；新增 `create_broadcast(members)->id`、`broadcast_members(id)`、`close_broadcast(registry, id)`（回收专属 `bc_` 成员会话，已开会话保留）。
+- `session/mod.rs` 命令：`create_broadcast`/`close_broadcast` 注册到 `main.rs`；`broadcast_command` 签名由 `session_ids: Vec<String>` 改为 `broadcast_id: String`，内部按 `broadcast_members` 扇出到各 `session_id`（仍追加 CR 执行、4KB 上限、丢新策略）。
+- 前端 `sessionStore.ts`：新增 `broadcastSessionId`；`setBroadcastTargets` 调 `create_broadcast`（失败兜底仍按本地目标）；`clearBroadcastTargets` 调 `close_broadcast`；`broadcastCommand` 按 `broadcast_id` 扇出。
+
+**约束与权衡**：`bc_` 会话是群发专用容器，群发结束由 `close_broadcast` kill 回收，避免 registry 堆积孤儿 PTY；已开会话复用原 sessionId、不污染交互 tab。左侧面板/网格不展示 `broadcasts`（仅数据模型）。
+
+**验证**：`cargo check` 通过；`vue-tsc` 零类型错误。
+
 ## 2026-10-09 终端 scrollback + 滚动条（群发超长输出可回看）
 
 **性质**：功能实现。需求：群发分块输出超长时应有纵向滚动条方便查看结果（终端 tab 同样受益）。

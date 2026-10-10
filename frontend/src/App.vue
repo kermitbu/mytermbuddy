@@ -30,6 +30,7 @@ import MainArea from "./components/MainArea.vue";
 import TitleBar from "./components/TitleBar.vue";
 import BroadcastBar from "./components/BroadcastBar.vue";
 import BroadcastTargetDialog from "./components/BroadcastTargetDialog.vue";
+import StatusBar from "./components/StatusBar.vue";
 import { getPanelIconSvg } from "./components/icons";
 import { useQuickCommandStore } from "./stores/quickCommandStore";
 
@@ -193,6 +194,9 @@ if (typeof window !== "undefined") {
           <span class="ghost-title">{{ ghostPanel?.title }}</span>
         </div>
       </div>
+
+      <!-- 底部状态栏（编码 / 语言 / 活动会话 / 连接信息） -->
+      <StatusBar />
     </div>
   </div>
   <!-- 群发目标选择弹窗（全局挂载，由顶部「会话」菜单触发，挂载点无关，内部 Teleport 到 body） -->
