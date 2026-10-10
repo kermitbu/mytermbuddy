@@ -4,6 +4,33 @@
 > 新条目置顶，条目之间仅空一行，不使用 `---` 分隔线。
 > 预开发阶段（一行代码没写之前）的所有规范/架构/提示词调整汇总成一条。Phase 0（代码迭代开始）后每 Phase 一条。
 
+## 2026-10-10 快速命令提示改为真实结果 + 显示目标终端
+**性质**：缺陷修复（诊断 + UX）。需求：用户反馈点快速命令显示"已发送"但 WSL 无反应，需定位。
+
+**背景/动机**：上一轮已补 CR 修复"不执行"，但用户仍报无反应。排查 `putTab` 会激活新 tab、`activeSessionId` 取活动 tab sessionId、Enter 键发送 `b"\r"`（keys.rs）与快速命令补的 `\r` 一致——链路正确。仍可能：① 命令发到了非 WSL 的活动终端（提示未告知目标）；② `write_session` 实际失败被 `.catch` 吞掉、提示却乐观显示"已发送"。原 tip 是误导式乐观提示（违反诚实反馈）。
+
+**关键改动点**：
+- `paneStore.ts`：新增 `activeTabTitle` computed（活动 tab 标题），导出供发送提示展示目标终端。
+- `quickCommandStore.ts`：`sendCommand` 改 `async` 返回真实结果 `{ ok, name, target, error? }`，`await invoke` 后如实返回；快捷键触发把结果带入 `quick-command-triggered` 事件。
+- `QuickCommandsPanel.vue`：`onSend`/`onShortcutTriggered` 按真实结果提示——成功显示「已发送「X」到 <终端名>」；无终端显示「请先打开终端」；失败显示「发送失败（<终端>）：<原因>」。
+
+**约束与权衡**：不在未定位前臆改发送目标；先以诚实提示暴露"发到哪/是否失败"，再据现象决定（若显示发到 WSL 仍无反应=PTY 投递问题需运行时日志；若发到别的终端=活动 tab 未指向 WSL 的激活 bug）。
+
+**验证**：`npx vue-tsc --noEmit` 零 error；lint 零诊断。待用户复测确认 tip 指向与成败。
+
+## 2026-10-10 修复快速命令发送不生效（缺 CR 不执行）
+**性质**：缺陷修复。需求：快速命令 ▶ / 全局快捷键点击后终端无响应。
+
+**背景/动机**：用户反馈快速命令不起作用、疑问是否 Phase 4 未实现。排查确认 Phase 4 的真实发送已接通（`sendCommand` 调 `write_session`），但命令缺换行符——ConPTY 行模式需 `CR(\r)` 才执行，`LF` 仅回显不执行；后端 `broadcast_command` 已正确补 `b'\r'`，快速命令路径漏补，故命令写入 PTY 却不回车、shell 无响应。面板 tip 仍写「Phase 4 接真实终端后生效」误导。
+
+**关键改动点**：
+- `quickCommandStore.ts`：`sendCommand` 发送前补 `CR`（已含 `\r`/`\n` 行尾则不重复补），与 `broadcast_command` 一致；无活动终端返回 `null` 由调用方提示先开终端。
+- `QuickCommandsPanel.vue`：`onSend`/`onShortcutTriggered` 提示区分「已发送当前终端」与「请先打开终端」；清理 3 处 `（Phase 4）` 占位文字；组件头注释改为「发送已接通，持久化/快捷键冲突收编待做」。
+
+**约束与权衡**：换行符在前端补（保持 `write_session` 为原始字节原语），与 broadcast 在后端补的分工不同但语义一致；不重复补行尾避免双回车。
+
+**验证**：`npx vue-tsc --noEmit` 零 error；lint 零诊断。
+
 ## 2026-10-10 对照修订后 TS 规约审查并修复前端代码
 **性质**：代码审查 + 缺陷修复。需求：按修订后的 TS_CODING_STANDARD.md 复查 `frontend/src` 合规性。
 

@@ -153,17 +153,30 @@ export const useQuickCommandStore = defineStore("quickCommand", () => {
   /** 选中命令（高亮） */
   const select = (id: string) => (selectedCommandId.value = id);
 
-  /** 发送命令到当前活动终端：写入活动 pane 选中 tab 的 PTY（write_session 末尾补换行使其执行） */
-  const sendCommand = (id: string): QuickCommand | null => {
+  /**
+   * 发送命令到当前活动终端：写入活动 pane 选中 tab 的 PTY。
+   * 命令后补 CR（\r）使其执行——与后端 broadcast_command 一致：ConPTY 行模式需 CR 才触发，
+   * LF 仅回显不执行（命令显示但不响应）；已含行尾符则不重复补。
+   * 返回真实结果（含目标终端标题与失败原因），调用方据此如实提示，避免"已发送"误导。
+   */
+  const sendCommand = async (
+    id: string,
+  ): Promise<{ ok: boolean; name: string; target: string | null; error?: string }> => {
     const command = commands.value.find((c) => c.id === id);
-    if (!command) return null;
-    const sid = usePaneStore().activeSessionId;
-    if (sid) {
-      invoke("write_session", { sessionId: sid, input: command.command })
-        .then(() => lastSent.value = { name: command.name })
-        .catch((e) => console.warn("quick command send failed:", e));
+    if (!command) return { ok: false, name: "", target: null };
+    const pane = usePaneStore();
+    const sid = pane.activeSessionId;
+    const target = pane.activeTabTitle;
+    if (!sid) return { ok: false, name: command.name, target: null };
+    const input = /[\r\n]$/.test(command.command) ? command.command : command.command + "\r";
+    try {
+      await invoke("write_session", { sessionId: sid, text: input });
+      lastSent.value = { name: command.name };
+      return { ok: true, name: command.name, target };
+    } catch (e) {
+      console.warn("quick command send failed:", e);
+      return { ok: false, name: command.name, target, error: String(e) };
     }
-    return command;
   };
 
   /**
@@ -191,9 +204,12 @@ export const useQuickCommandStore = defineStore("quickCommand", () => {
       const command = commands.value.find((c) => c.shortcut === combo);
       if (!command) return;
       e.preventDefault();
-      sendCommand(command.id);
-      window.dispatchEvent(
-        new CustomEvent("quick-command-triggered", { detail: { name: command.name } }),
+      void sendCommand(command.id).then((res) =>
+        window.dispatchEvent(
+          new CustomEvent("quick-command-triggered", {
+            detail: { name: res.name, ok: res.ok, target: res.target, error: res.error },
+          }),
+        ),
       );
     };
     window.addEventListener("keydown", onShortcutKeydown);

@@ -3,8 +3,9 @@
  * QuickCommandsPanel —— 快速命令面板（单级分组 + 折叠 + 新建/删除）
  *
  * 交互与会话面板一致：分区头折叠 / 折叠所有 / 弹窗新建（样式共享 side-panel-shared.css）。
- * Phase 1：纯前端内存数据（quickCommandStore），▶ 发送仅提示。
- * Phase 4：发送写入当前活动终端 PTY；数据随 config.json 持久化。
+ * 数据：quickCommandStore 内存态（Phase 1 布局）。
+ * 发送：▶ / 全局快捷键均已接真实终端（write_session + CR 执行，见 quickCommandStore.sendCommand）。
+ * 待做：数据随 config.json 持久化（原 Phase 4 后半）、快捷键与标题栏快捷键冲突收编（Phase 9）。
  */
 import {
   computed,
@@ -66,21 +67,37 @@ const rows = computed<Row[]>(() => {
   return list;
 });
 
-// --- 发送提示（Phase 4 接真实终端后移除提示） ---
+// --- 发送提示（已接真实终端：▶ / 快捷键均走 write_session + CR 执行） ---
 const sendTip = ref("");
 let tipTimer: number | undefined;
-const onSend = (command: QuickCommand) => {
-  if (!qc.sendCommand(command.id)) return;
-  sendTip.value = `已发送「${command.name}」（Phase 4 接真实终端后生效）`;
+const showTip = (msg: string) => {
+  sendTip.value = msg;
   window.clearTimeout(tipTimer);
   tipTimer = window.setTimeout(() => (sendTip.value = ""), 2500);
 };
-// 全局快捷键触发的提示（触发逻辑在 store.bindShortcutTrigger，App.vue 绑定）
+const onSend = (command: QuickCommand) => {
+  void qc.sendCommand(command.id).then((res) => {
+    if (!res.ok && !res.target) {
+      showTip("请先打开一个终端，再发送快速命令");
+      return;
+    }
+    if (res.ok) {
+      showTip(`已发送「${res.name}」到 ${res.target ?? "当前终端"}`);
+    } else {
+      showTip(`发送失败（${res.target ?? "当前终端"}）：${res.error ?? "未知错误"}`);
+    }
+  });
+};
+// 全局快捷键触发的提示（触发逻辑在 store.bindShortcutTrigger，App.vue 绑定；携带真实结果与目标）
 const onShortcutTriggered = (e: Event) => {
-  const name = (e as CustomEvent<{ name: string }>).detail.name;
-  sendTip.value = `快捷键已触发「${name}」（Phase 4 接真实终端后生效）`;
-  window.clearTimeout(tipTimer);
-  tipTimer = window.setTimeout(() => (sendTip.value = ""), 2500);
+  const d = (e as CustomEvent<{ name: string; ok: boolean; target: string | null; error?: string }>).detail;
+  if (d.ok) {
+    showTip(`快捷键已触发「${d.name}」（已发送到 ${d.target ?? "当前终端"}）`);
+  } else if (!d.target) {
+    showTip("请先打开一个终端，再触发快捷键");
+  } else {
+    showTip(`快捷键发送失败（${d.target}）：${d.error ?? "未知错误"}`);
+  }
 };
 onMounted(() =>
   window.addEventListener("quick-command-triggered", onShortcutTriggered as EventListener),
@@ -201,7 +218,7 @@ const confirmCreateGroup = () => {
             <span class="qc-actions" @click.stop>
               <button
                 class="sp-tool"
-                title="发送到当前终端（Phase 4）"
+                title="发送到当前终端"
                 @click.stop="onSend(row.command)"
               >
                 <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 3.5l8 4.5-8 4.5z" /></svg>
@@ -236,7 +253,7 @@ const confirmCreateGroup = () => {
         <div class="modal-title">{{ editingId ? "编辑命令" : "新建命令" }}</div>
         <div class="modal-body">
           <p class="modal-desc">
-            保存常用命令，点击 ▶ 发送到当前活动终端（Phase 4）。名称可空，缺省取命令首词；快捷键录制时避免浏览器/系统保留组合（如 Ctrl+W/T/N）。
+            保存常用命令，点击 ▶ 发送到当前活动终端。名称可空，缺省取命令首词；快捷键录制时避免浏览器/系统保留组合（如 Ctrl+W/T/N）。
           </p>
           <label class="modal-row">
             <span>名称</span>

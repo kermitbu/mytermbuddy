@@ -354,6 +354,13 @@ export const usePaneStore = defineStore("pane", () => {
     return tab?.sessionId ?? null;
   });
 
+  /** 当前活动 tab 的标题（如 "1. WSL"），快速命令发送提示展示「发到哪个终端」，避免发错终端却显示"已发送" */
+  const activeTabTitle = computed<string | null>(() => {
+    const leaf = activePaneId.value ? findLeaf(root.value, activePaneId.value) : firstLeaf(root.value);
+    const tab = leaf?.tabs.find((t) => t.id === leaf.activeTabId) ?? leaf?.tabs[0];
+    return tab?.title ?? null;
+  });
+
   /** 当前激活的 tab 是否为「群发」视图 tab：底部群发输入框仅在此为 true 时显示，
    *  使发送窗口跟随群发 tab（切走即隐藏，切回即显示）。 */
   const activeTabIsBroadcast = computed(() => {
@@ -551,6 +558,7 @@ export const usePaneStore = defineStore("pane", () => {
     dropOnPane,
     dropOnTab,
     activeSessionId,
+    activeTabTitle,
     activeTabIsBroadcast,
   };
 });
