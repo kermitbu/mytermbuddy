@@ -128,6 +128,13 @@ let draggingScrollbar = false;
 let createRequested = false;
 let resizeTimer: ReturnType<typeof setTimeout> | null = null;
 let resizeObserver: ResizeObserver | null = null;
+/** 文本选择：sr/er 为内容行 line_id（= 屏上行 - display_offset，手动滚动时恒定，高亮粘内容）；
+ * sc/ec 为显示列。null=无选区。普通变量，禁入响应式 */
+let selection: { sr: number; sc: number; er: number; ec: number } | null = null;
+/** 拖拽选择进行中（mousedown 起、mouseup 止）；与滚动条拖拽互斥 */
+let selecting = false;
+/** 拖拽选择时鼠标的最新 clientY（window 级监听，可超出画布）；供 loop 判断出界自动滚屏 */
+let dragClientY = 0;
 
 // ===== 会话创建 / 尺寸同步 =====
 
@@ -288,10 +295,56 @@ const draw = () => {
     ctx.fillStyle = "rgba(88, 91, 112, 0.55)";
     ctx.fillRect(viewW - 6, thumb.y, 4, thumb.h);
   }
+
+  // 文本选区高亮：叠加半透明矩形（复用本帧绘制，零额外重绘开销）；按归一化 (行,列) 范围逐行画
+  const n = normSelection();
+  if (n) {
+    ctx.fillStyle = "rgba(137, 180, 250, 0.35)";
+    for (const line of snapshot.lines) {
+      const lid = line.row - snapshot.display_offset; // 内容行（随滚动稳定，高亮粘内容）
+      if (lid < n.r0 || lid > n.r1) continue;
+      let cs: number, ce: number;
+      if (n.r0 === n.r1) {
+        cs = n.c0;
+        ce = n.c1;
+      } else if (lid === n.r0) {
+        cs = n.c0;
+        ce = snapshot.cols;
+      } else if (lid === n.r1) {
+        cs = 0;
+        ce = n.c1;
+      } else {
+        cs = 0;
+        ce = snapshot.cols;
+      }
+      if (ce > cs) ctx.fillRect(cs * cellW, line.row * cellH, (ce - cs) * cellW, cellH);
+    }
+  }
 };
 
 /** rAF 循环：入口先 flush 滚轮累积 + 查脏标记，无事直接跳过（9.7.4 禁止每帧重画） */
 const loop = () => {
+  // 拖拽选择自动滚屏：鼠标停在视口顶/底外且有屏幕外内容时，逐帧滚动并扩展选区焦点
+  if (selecting && snapshot && canvasEl.value) {
+    const snap = snapshot;
+    const rect = canvasEl.value.getBoundingClientRect();
+    const overTop = rect.top - dragClientY; // >0：在顶外，应回看更老历史
+    const overBottom = dragClientY - rect.bottom; // >0：在底外，应回实时区
+    if (overTop > 0 || overBottom > 0) {
+      const dir = overTop > 0 ? 1 : -1; // 1=向上(看历史,delta>0)；-1=向下(实时,delta<0)
+      const overPx = Math.max(overTop, overBottom);
+      const step = Math.min(8, Math.max(1, Math.round(overPx / cellH))); // 离边界越远滚越快
+      // 预测滚动后的 offset 并 clamp 到 [0, history_rows]
+      const newOff = Math.min(snap.history_rows, Math.max(0, snap.display_offset + dir * step));
+      const actual = newOff - snap.display_offset;
+      if (actual !== 0) {
+        pendingScroll += actual; // 复用现有 IPC 合并通道（每帧至多一次 term_scroll）
+        // 焦点粘在视口边界行（滚动后该行的 line_id），选区随内容自动延伸
+        if (selection) selection.er = (dir > 0 ? 0 : snap.rows - 1) - newOff;
+        dirty = true;
+      }
+    }
+  }
   if (pendingScroll !== 0) {
     const delta = pendingScroll;
     pendingScroll = 0;
@@ -340,6 +393,119 @@ const onCompositionEnd = (e: CompositionEvent) => {
   invoke("write_session", { sessionId: props.sessionId, text: e.data }).catch(() => {});
 };
 
+// ===== 文本选择（流式选择：起点→终点按行顺序，行尾不连下一行行首；复用 rAF 绘制，零额外重绘） =====
+
+/** 鼠标事件 → 屏上行/列（clamp 到视口；列含宽字符占 2 格，与绘制侧一致） */
+const cellFromEvent = (e: MouseEvent, rect: DOMRect) => {
+  if (!snapshot) return null;
+  const col = Math.floor((e.clientX - rect.left) / cellW);
+  const viewRow = Math.floor((e.clientY - rect.top) / cellH);
+  return {
+    row: Math.max(0, Math.min(snapshot.rows - 1, viewRow)),
+    col: Math.max(0, Math.min(snapshot.cols, col)),
+  };
+};
+
+/** 取某行显示列 [c0,c1) 对应文本（按字符显示宽度推进，宽字符占 2 列；越界即截断） */
+const rowSubText = (runs: RunSnapshot[], c0: number, c1: number): string => {
+  let out = "";
+  let col = 0;
+  for (const run of runs) {
+    for (const ch of run.text) {
+      const w = isWide(ch.codePointAt(0) ?? 0) ? 2 : 1;
+      if (col >= c1) return out;
+      if (col >= c0) out += ch;
+      col += w;
+    }
+  }
+  return out;
+};
+
+/** 双击选词：以点击列为中心向两侧扩展至空白/行界 */
+const selectWord = (row: number, col: number) => {
+  if (!snapshot) return;
+  const line = snapshot.lines.find((l) => l.row === row);
+  if (!line) return;
+  const chars: { ch: string; w: number }[] = [];
+  for (const run of line.runs) {
+    for (const ch of run.text) chars.push({ ch, w: isWide(ch.codePointAt(0) ?? 0) ? 2 : 1 });
+  }
+  let ci = -1;
+  let c = 0;
+  for (let i = 0; i < chars.length; i++) {
+    if (c <= col && col < c + chars[i].w) {
+      ci = i;
+      break;
+    }
+    c += chars[i].w;
+  }
+  if (ci < 0) return;
+  let s = ci;
+  while (s > 0 && chars[s - 1].ch !== " " && chars[s - 1].ch !== "\t") s--;
+  let e = ci;
+  while (e < chars.length - 1 && chars[e + 1].ch !== " " && chars[e + 1].ch !== "\t") e++;
+  let startCol = 0;
+  for (let i = 0; i < s; i++) startCol += chars[i].w;
+  let endCol = startCol;
+  for (let i = s; i <= e; i++) endCol += chars[i].w;
+  // 用内容行 line_id（屏上行 - display_offset）记录，滚动后高亮仍粘原内容
+  const lid = row - snapshot.display_offset;
+  selection = { sr: lid, sc: startCol, er: lid, ec: endCol };
+  dirty = true;
+};
+
+/** 选区归一化（anchor→focus 按 (行,列) 字典序），供绘制与复制共用 */
+const normSelection = () => {
+  if (!selection) return null;
+  let r0 = selection.sr,
+    c0 = selection.sc,
+    r1 = selection.er,
+    c1 = selection.ec;
+  if (r0 > r1 || (r0 === r1 && c0 > c1)) {
+    const tr = r0,
+      tc = c0;
+    r0 = r1;
+    c0 = c1;
+    r1 = tr;
+    c1 = tc;
+  }
+  return { r0, c0, r1, c1 };
+};
+
+/** mouseup 时一次性拼接选区文本并写剪贴板（热路径外，仅释放时执行一次） */
+const copySelection = () => {
+  const n = normSelection();
+  if (!n || !snapshot) return;
+  const snap = snapshot; // 固定引用，供 .find 回调闭包安全访问
+  const parts: string[] = [];
+  for (let lid = n.r0; lid <= n.r1; lid++) {
+    // 按内容行 line_id 定位当前可见行（lid = 屏上行 - display_offset）；视口外行（已滚出）补空
+    const line = snap.lines.find((l) => l.row - snap.display_offset === lid);
+    if (!line) {
+      parts.push("");
+      continue;
+    }
+    let cs: number, ce: number;
+    if (n.r0 === n.r1) {
+      cs = n.c0;
+      ce = n.c1;
+    } else if (lid === n.r0) {
+      cs = n.c0;
+      ce = snapshot.cols;
+    } else if (lid === n.r1) {
+      cs = 0;
+      ce = n.c1;
+    } else {
+      cs = 0;
+      ce = snapshot.cols;
+    }
+    // 去行尾空白（不影响行内），贴近常见终端复制习惯
+    parts.push(rowSubText(line.runs, cs, ce).replace(/[ \t]+$/, ""));
+  }
+  const text = parts.join("\n");
+  if (text) navigator.clipboard?.writeText(text).catch(() => {});
+};
+
 // ===== 滚动交互（滚轮 + 滚动条拖拽） =====
 
 const onWheel = (e: WheelEvent) => {
@@ -367,21 +533,64 @@ const scrollToTrackY = (clientY: number) => {
 const onMouseDown = (e: MouseEvent) => {
   if (!props.sessionId) return;
   const canvas = canvasEl.value;
-  if (!canvas) return;
+  if (!canvas || !snapshot) return;
   const rect = canvas.getBoundingClientRect();
   // 命中右缘滚动条区（12px 命中带）且有历史才进入拖拽
-  if (snapshot && snapshot.history_rows > snapshot.rows && e.clientX - rect.left > rect.width - 12) {
+  if (snapshot.history_rows > snapshot.rows && e.clientX - rect.left > rect.width - 12) {
     e.preventDefault();
     draggingScrollbar = true;
     scrollToTrackY(e.clientY);
+    return;
   }
+  // 文本选择：三击选整行 / 双击选词 / 单击拖拽选区域
+  const cell = cellFromEvent(e, rect);
+  if (!cell) return;
+  e.preventDefault();
+  const lid = cell.row - snapshot.display_offset; // 内容行 line_id，滚动稳定
+  if (e.detail >= 3) {
+    selection = { sr: lid, sc: 0, er: lid, ec: snapshot.cols };
+  } else if (e.detail === 2) {
+    selectWord(cell.row, cell.col);
+  } else {
+    selecting = true;
+    selection = { sr: lid, sc: cell.col, er: lid, ec: cell.col };
+  }
+  dirty = true;
 };
 const onMouseMove = (e: MouseEvent) => {
   // 按住拖出画布也能跟随（监听在 window 上）
-  if (draggingScrollbar) scrollToTrackY(e.clientY);
+  if (draggingScrollbar) {
+    scrollToTrackY(e.clientY);
+    return;
+  }
+  if (selecting) {
+    dragClientY = e.clientY; // 记录位置，供 loop 判断出界自动滚屏
+    if (snapshot && canvasEl.value) {
+      const snap = snapshot; // 固定引用，避免跨函数调用后 TS 收窄失效
+      const cell = cellFromEvent(e, canvasEl.value.getBoundingClientRect());
+      if (cell && selection) {
+        selection.er = cell.row - snap.display_offset; // 焦点也用 line_id
+        selection.ec = cell.col;
+        dirty = true; // 仅标脏，重绘由 rAF 合并（每帧至多一次）
+      }
+    }
+  }
 };
 const onMouseUp = () => {
-  draggingScrollbar = false;
+  if (draggingScrollbar) {
+    draggingScrollbar = false;
+    return;
+  }
+  if (selecting) {
+    selecting = false;
+    // 零宽选区（纯点击）= 取消选择
+    if (selection && selection.sr === selection.er && selection.sc === selection.ec) {
+      selection = null;
+    } else {
+      copySelection(); // 释放即复制到剪贴板（经典终端「选择即复制」）
+    }
+    dirty = true;
+  }
 };
 
 // ===== 生命周期 =====
@@ -493,6 +702,10 @@ defineExpose({ focus });
   height: 100%;
   outline: none;
   cursor: text;
+  /* 禁用浏览器原生文本选择/拖拽影像，选择由本组件自管理（流式选区 + 复制） */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
   contain: paint layout;
   will-change: transform;
 }

@@ -1466,4 +1466,19 @@ npm run dev:all
 - 关键改动点：russh 0.51 → 0.62.4（Cargo.toml）；vite 5.3 → 7、@vitejs/plugin-vue 5 → 6（package.json）。russh 0.62 默认加密后端 aws-lc-rs 的 aws-lc-sys 需要 NASM（本机未装）→ 构建硬失败；改用 ring 后端（default-features=false, features=["flate2","ring","rsa"]），与 0.51 一致、纯编译无 NASM 依赖，ssh.rs 无需改动（现有 API 写法恰好兼容 0.62）。vite 7 需 Node ≥20.19，本机 Node v24.15.0 满足；plugin-vue 同步升 6。
 - 约束与权衡：russh 改用 ring 而非上游默认 aws-lc-rs（取舍：放弃 aws-lc-rs 的 FIPS/性能特性，换取免 NASM 的构建环境兼容性；ring 覆盖 SSH 所需的 AES-GCM/ChaCha20-Poly1305 与 ECDSA/Ed25519/RSA 校验，功能完整）。若日后环境装了 NASM，可切回默认 aws-lc-rs 后端以贴近上游推荐。vite 7 升级未改任何源码/配置语义，仅依赖版本联动。
 
+## 2026-10-10 终端文本选择（流式选区 + 选择即复制）
+- 背景/动机：主窗体此前只能输入并显示执行结果，无法框选复制输出——这是终端基本能力。用户要求实现选择功能且性能尽可能好。
+- 关键改动点：仅前端 `TerminalCanvas.vue`（纯 canvas 渲染，后端 TermSnapshot 已含完整 runs 文本，无需改 Rust）。选区状态存普通变量 `selection`（屏上行/列，禁入响应式）；高亮在 `draw()` 末尾叠加半透明矩形，**复用既有 rAF 绘制通道，零额外重绘**——拖拽时只 `dirty=true`，每帧至多一次重绘。复制仅在 `mouseup` 写一次剪贴板（「选择即复制」）。支持：拖拽区域选择、双击选词（按空白/制表符边界扩展）、三击选整行；行尾空白在复制时剔除；宽字符按 2 列正确换算。canvas 加 `user-select:none` 避免与浏览器原生选择冲突。
+- 约束与权衡：复制文本直接拼接 runs（含空格），行内/行尾语义与常见终端一致。未引入鼠标自动滚屏（拖出视口边界不自动翻页），如需可后续补充。
+
+## 2026-10-10 修复：选区随滚动粘内容（line_id 而非屏上行）
+- 背景/动机：初版选区用屏上行/列，滚轮滚回看历史时高亮停在原屏幕位置、内容已变——用户反馈「选择完全不是同一内容」。需让高亮随内容移动。
+- 关键改动点：`TerminalCanvas.vue` 选区锚点/焦点改用语义稳定的**内容行 line_id = 屏上行 - display_offset**（对齐后端 `build_snapshot` 的 `Line(window_top + row)`、`window_top = -display_offset`）。mousedown/mousemove/selectWord 记录 line_id；draw 高亮与 copySelection 均按 `line.row - display_offset` 反查当前可见行。手动滚动只滑动窗口、内容 line_id 恒定，故高亮与复制文本恒定粘在原内容上。
+- 约束与权衡：line_id 基于 alacritty 的 Line 索引，对「手动滚回归看历史」完全稳定（已解决主诉）；对「终端持续输出自动下移」场景，Line 索引会随内容推入历史而整体偏移（与 xterm 在输出写入选区时清选区的边界一致），本实现不额外处理，仍由下次点击清除。性能 unaffected：仍复用 rAF + 仅标脏，零额外重绘。
+
+## 2026-10-10 拖拽选择自动滚屏（出界翻页）
+- 背景/动机：用户要求拖拽选择到视口顶/底边界外、屏幕外还有内容时，需自动滚动以延伸选区。
+- 关键改动点：`TerminalCanvas.vue`：新增 `dragClientY` 记录拖拽中鼠标 clientY（window 级 mousemove 监听，可超出画布）；在既有 `loop()`（每帧 rAF）中，若 `selecting` 且鼠标在视口顶/底外，按出界像素算速度（1~8 行/帧，越远越快）累积 `pendingScroll` 并复用现有 `invoke("term_scroll")` IPC 合并通道（每帧至多一次），同时把选区焦点 `er` 设为滚动后视口边界行的 `line_id`（顶外=0-newOff，底外=rows-1-newOff），选区随内容自动延伸。滚动量基于当前 `snapshot.display_offset` 预测并 clamp 到 `[0, history_rows]`，到边界则停止滚动。
+- 约束与权衡：自动滚屏仅在选择拖拽进行中生效（selecting=false 即停，不干扰普通滚动条/滚轮）；焦点用预测 offset 的边界行 line_id，与后端实际滚动量一致（边界 clamp 时 actual=0 不滚、焦点保持）。性能最优：滚动走既有 pendingScroll 合并（一帧一次 IPC），绘制仍由 dirty 驱动、零额外重绘循环。
+
 </details>
