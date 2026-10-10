@@ -4,6 +4,38 @@
 > 新条目置顶，条目之间仅空一行，不使用 `---` 分隔线。
 > 预开发阶段（一行代码没写之前）的所有规范/架构/提示词调整汇总成一条。Phase 0（代码迭代开始）后每 Phase 一条。
 
+## 2026-10-10 修订 TS_CODING_STANDARD.md（据豆包评审逐条修正）
+**性质**：流程/规范修订。需求：按豆包评审修正前端规约中理想化/有张力/技术偏差/缺失项。
+
+**背景/动机**：豆包评审指出硬门槛理想化（warning 一刀切、noUnusedLocals 误伤 SFC）、规则张力（一次只做一件事 vs 性能 checklist）、技术偏差（Canvas will-change 非标准、rAF 零分配绝对化、markRaw 副作用、IPC 阈值写死、triggerRef 跨模块）、缺失（版本声明/a11y/包体积）、表述重复（DoD 与正例重列）。
+
+**关键改动点**：
+- 区分 error/warning：零 error 为硬门槛，warning 允许但须 PR/AICHANGELOG 逐条说明或登 `.vue-tsc-ignore`，禁 `@ts-ignore`/`const _unused` 垃圾代码。
+- Vue SFC 未用变量：由 vue-tsc 识别模板引用，ESLint 待引入（`@vue/eslint-config-typescript`）；明确禁为消报错写 hack。
+- 「一次只做一件事」粒度=功能/bug 级，commit 按关注点拆分，不要求拆 PR。
+- `triggerRef` 须与 `shallowRef` 同模块；markRaw 后响应式元数据用单独 `ref` 暴露。
+- rAF 内「禁止大对象分配」（小对象字面量允许，引擎有 nursery 优化）；IPC 16ms/4KB 阈值可覆盖且须注释原因。
+- Canvas `contain: paint layout` + `will-change: transform`（`contents` 标注非标准不推荐）。
+- 新增版本基线（Vue≥3.5 / Pinia≥4 / `@tauri-apps/api`≥2 即 Tauri v2 / TS≥5.7 / vue-tsc≥2）。
+- 补 a11y 基础要求与包体积约束（按需引入/<500KB gzip 首屏预算）。
+- DoD 与 1.10 清单改为引用章节编号去重；反例 `new Array`→`Uint8Array`。
+
+**约束与权衡**：项目当前 ESLint 未引入，规范标明「待引入」；warning 允许但需登记，避免为合规而 hack（评审核心关切）。
+
+**验证**：文档评审；对应前端代码尚未因此改动。
+
+## 2026-10-10 新增 TS_CODING_STANDARD.md 前端专属规约
+**性质**：流程/规范建设。需求：工程 TS 代码占比大，需与 Rust 母规约同样严格的 TS/Vue 专属代码规约，聚焦性能与可维护性。
+
+**背景/动机**：现有 `CODING_STANDARD.md` 以 Rust 为核心，前端规则分散在 9.7/9.8 等节；缺少成体系的前端性能红线（响应式/rAF/监听清理/克隆决策）与可维护性条款（类型纪律、store 边界、测试、DoD）。
+
+**关键改动点**：
+- 新建 `TS_CODING_STANDARD.md`（母规约为 `CODING_STANDARD.md`），对齐总则并细化：性能硬约束（大对象 `markRaw`/`shallowRef`、rAF 合并与零分配、IPC 聊天抑制、Canvas 禁抗锯齿+`contain`+`v-show`、监听清理、克隆决策、v-if/v-show、key/虚拟滚动、重排）、类型纪律（strict/零 any/显式 props-emits/store 返回显式）、状态边界（App.vue 只装配、单一数据源、action 单一职责）、组件/异步/IPC/错误/命名/注释/测试/lint 规范，以及前端 DoD 与反例正例。
+
+**约束与权衡**：母规约 9.6/9.7/9.8 性能红线在本文件直接复用并扩展，冲突以母规约为准；本文件为母规约的前端补充，不自成体系重复。
+
+**验证**：文档评审；后续前端迭代按本文件第 12 节 DoD 执行。
+
 ## 2026-10-10 设置页退出时切换 dock 功能应先关闭设置页
 **性质**：Bug 修复 + 行为修正。需求：进入设置后点击其它 dock 功能，应先关闭设置画面、主区回到进入设置前的终端 tab 页，再切换到所点功能。
 
