@@ -16,6 +16,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"
 # Phase 3：终端 VT 解析引擎 + 本地 PTY
 alacritty_terminal = "0.24"
 portable-pty = "0.8"
+# Phase 5：SSH 客户端（密码登录；依赖清单 CODING_STANDARD 2.3 预声明版本）。
+# 0.62 默认加密后端 aws-lc-rs 需要 NASM（本机未装）；改用 ring 后端（与 0.51 一致，纯编译无 NASM 依赖）。
+russh = { version = "0.62.4", default-features = false, features = ["flate2", "ring", "rsa"] }
 
 [build-dependencies]
 tauri-build = { version = "=2.7.1", features = [] }

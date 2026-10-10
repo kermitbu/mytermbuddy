@@ -27,6 +27,8 @@ const props = defineProps<{
   hostId?: string;
   /** 会话展示名（如 `1. PowerShell`），透传给 create_session 写入 SessionManager */
   sessionName?: string;
+  /** SSH 连接信息（Phase 5）：存在时为 SSH 会话，挂载时调 create_ssh_session 而非 create_session */
+  ssh?: { host: string; port: number; user: string; password: string; group: string; displayName: string };
 }>();
 
 // ===== Rust 快照结构（字段名与 serde 序列化对齐，snake_case） =====
@@ -133,14 +135,32 @@ const requestCreate = () => {
   if (createRequested || cols < 2 || rows < 2) return;
   if (!props.sessionId) return;
   createRequested = true;
-  invoke("create_session", {
-    sessionId: props.sessionId,
-    hostId: props.hostId ?? props.sessionId,
-    cols,
-    rows,
-    shell: props.shell ?? null,
-    displayName: props.sessionName ?? props.sessionId,
-  }).catch((err) => console.error("create_session failed:", err));
+  if (props.ssh) {
+    // SSH 会话：密码登录远程主机（Phase 5）。同 session_id 已存在则后端只 resize，天然幂等。
+    const s = props.ssh;
+    invoke("create_ssh_session", {
+      sessionId: props.sessionId,
+      hostId: props.hostId ?? props.sessionId,
+      host: s.host,
+      port: s.port,
+      user: s.user,
+      password: s.password,
+      cols,
+      rows,
+      displayName: s.displayName,
+      group: s.group,
+    }).catch((err) => console.error("create_ssh_session failed:", err));
+  } else {
+    // 本地 PTY 会话。同 session_id 已存在则后端只 resize，天然幂等。
+    invoke("create_session", {
+      sessionId: props.sessionId,
+      hostId: props.hostId ?? props.sessionId,
+      cols,
+      rows,
+      shell: props.shell ?? null,
+      displayName: props.sessionName ?? props.sessionId,
+    }).catch((err) => console.error("create_session failed:", err));
+  }
 };
 
 /** 尺寸变化 → 防抖后同步 PTY/Term grid（80ms：分割条拖拽中间帧不刷后端） */

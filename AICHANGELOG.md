@@ -1456,4 +1456,14 @@ npm run dev:all
 - 关键改动点：创建 PROMPT_TEMPLATE.md（团队迭代指令模板）、CODING_STANDARD.md（Rust 编码规范）、AICHANGELOG.md（变更记录初始化）。
 - 约束与权衡：最初版 CODING_STANDARD 写了硬编码文件树，后续用户指出不应限制文件结构，改为只约束行为和质量。
 
+## 2026-10-10 Phase 5 - SSH 会话（russh + 密码登录）+ 清理占位假会话
+- 背景/动机：Phase 4 已接 Rust 真实会话数据，但新建主机仍是空壳、缺少远程连接能力。Phase 5 目标：新增 SSH tab，密码登录远程服务器，会话面板显示 SSH 主机并联动 ●/✕ 状态。同时清理 Phase 1 遗留的占位假会话（prod-web-01 等无真实连接的伪主机/伪会话），避免面板出现无法连接的幽灵条目。
+- 关键改动点：后端新增 src/session/ssh.rs（russh 0.51 客户端，TCP 连接 → 密码认证 → 开 shell 通道 → 单 task 合并读/写/攒包/关闭；channel.split 为 read/write 半端，读端 wait() 入丢旧队列、写端 data/window_change 走 AsyncRead）；SessionHandle 改造为 master/child 改为 Option、新增 ssh_close_tx 关闭信号（kill_then_remove 兼容 SSH 关闭）；SessionManager 新增 ensure_ssh_host（status=connecting）/set_host_status；新增 create_ssh_session command（同步 handler，runtime.spawn 异步连接 task，立即返回，连接结果经 session-list 事件联动 connected/disconnected）。前端：TermTab 增 ssh 字段、TerminalCanvas 挂载时按 ssh 是否存在分流调 create_ssh_session/create_session、PaneView 透传 :ssh、SessionPanel 新建主机弹窗已含 IP/用户/密码/端口、sessionStore.createHost 按地址分流（SSH 开真实连接 tab、不再预置假 bash 会话）、applySessionList 同步 hostType/address/status。Cargo.toml 新增 russh = "^0.51"（依赖清单 CODING_STANDARD 2.3 预声明版本）。
+- 约束与权衡：command handler 不 .await，异步连接 spawn 到注入的 tokio runtime，状态靠 session-list 事件驱动（符合 CODING_STANDARD 5.3）；SSH 复用与本地一致的 SessionHandle 抽象 + DropOldQueue（容量 256）+ TermState 批量攒包 16ms，前端 TerminalCanvas 零感知来源差异；密码仅本次连接使用、不落盘、日志禁止打印（安全第 11 条）；russh handler 接受所有主机密钥（开发态不做 known_hosts 校验，Phase 6 密钥管理再加钉固）；新增依赖按 CODING_STANDARD 2.4 在迭代说明点明（russh ^0.51，SSH 客户端唯一可行选择，活跃维护）。
+
+## 2026-10-10 依赖升级：russh 0.62.4 + vite 7
+- 背景/动机：用户询问 russh 能否升到 0.62.4、vite 能否升到 7。实测验证可行性并落地。
+- 关键改动点：russh 0.51 → 0.62.4（Cargo.toml）；vite 5.3 → 7、@vitejs/plugin-vue 5 → 6（package.json）。russh 0.62 默认加密后端 aws-lc-rs 的 aws-lc-sys 需要 NASM（本机未装）→ 构建硬失败；改用 ring 后端（default-features=false, features=["flate2","ring","rsa"]），与 0.51 一致、纯编译无 NASM 依赖，ssh.rs 无需改动（现有 API 写法恰好兼容 0.62）。vite 7 需 Node ≥20.19，本机 Node v24.15.0 满足；plugin-vue 同步升 6。
+- 约束与权衡：russh 改用 ring 而非上游默认 aws-lc-rs（取舍：放弃 aws-lc-rs 的 FIPS/性能特性，换取免 NASM 的构建环境兼容性；ring 覆盖 SSH 所需的 AES-GCM/ChaCha20-Poly1305 与 ECDSA/Ed25519/RSA 校验，功能完整）。若日后环境装了 NASM，可切回默认 aws-lc-rs 后端以贴近上游推荐。vite 7 升级未改任何源码/配置语义，仅依赖版本联动。
+
 </details>

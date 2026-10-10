@@ -249,6 +249,7 @@ onUnmounted(() => {
           :shell="t.shell"
           :host-id="t.hostId"
           :session-name="t.title"
+          :ssh="t.ssh"
           :active="t.id === node.activeTabId"
         />
       </template>

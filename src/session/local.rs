@@ -281,8 +281,9 @@ pub fn spawn_local_session(
         input_tx,
         resize_tx,
         term: term_state,
-        master: pair.master,
-        child: std::sync::Mutex::new(child),
+        master: Some(pair.master),
+        child: Some(std::sync::Mutex::new(child)),
+        ssh_close_tx: None,
     })
 }
 

@@ -98,42 +98,16 @@ export interface Session {
 /** 拖拽放置位置：into=嵌套进目标分组；before/after=作为目标节点的同级前/后插入 */
 export type DropPosition = "into" | "before" | "after";
 
-/** Phase 1 占位数据：两个环境分组 + 各 2 主机（含 1 个已连接） */
-const INITIAL_GROUPS: HostGroup[] = [
-  {
-    id: "g1",
-    name: "生产环境",
-    hosts: [
-      { id: "h1", name: "prod-web-01", connected: true },
-      { id: "h2", name: "prod-db-01", connected: false },
-    ],
-  },
-  {
-    id: "g2",
-    name: "测试环境",
-    hosts: [
-      { id: "h3", name: "test-app-01", connected: true },
-      { id: "h4", name: "test-app-02", connected: false },
-    ],
-  },
-];
-
-/** Phase 1 占位数据：每个已连接主机的若干会话 */
-const INITIAL_SESSIONS: Session[] = [
-  { id: "s1", hostId: "h1", name: "bash" },
-  { id: "s2", hostId: "h1", name: "vim config" },
-  { id: "s3", hostId: "h3", name: "top" },
-  { id: "s4", hostId: "h3", name: "logs tail" },
-];
-
 export const useSessionStore = defineStore("session", () => {
   // --- state ---
   // 主区 pane 树（引入以按主机汇总已开终端；paneStore 不反向依赖本 store，无循环引用）
   const pane = usePaneStore();
-  const hostGroups = ref<HostGroup[]>(INITIAL_GROUPS);
-  const sessions = ref<Session[]>(INITIAL_SESSIONS);
-  const selectedHostId = ref<string | null>("h1");
-  const selectedSessionId = ref<string | null>("s1");
+  // 主机/会话列表以 Rust SessionManager 推送的真实数据为准（initSessionSync 拉取 + 订阅 session-list）；
+  // 不预置占位假数据，避免会话面板出现无真实连接的伪主机（Phase 1 的演示分组已移除）。
+  const hostGroups = ref<HostGroup[]>([]);
+  const sessions = ref<Session[]>([]);
+  const selectedHostId = ref<string | null>(null);
+  const selectedSessionId = ref<string | null>(null);
 
   // --- getters ---
   const allHosts = computed(() => hostGroups.value.flatMap((g) => g.hosts));
@@ -267,34 +241,57 @@ export const useSessionStore = defineStore("session", () => {
   const createHost = (payload: {
     name: string;
     groupName: string;
-    address: string;
-    user: string;
-    password: string;
-    port: number;
+    address?: string;
+    user?: string;
+    password?: string;
+    port?: number;
   }) => {
+    // 带地址 = SSH 真实连接目标（Phase 5）；无地址 = 本地预设主机
+    const isSsh = !!(payload.address && payload.address.trim());
     const id = `h_${Date.now()}_${hostSeq++}`;
+    const name =
+      payload.name.trim() ||
+      (isSsh ? `${payload.user}@${payload.address ?? ""}` : `host-${hostGroups.value.length + 1}`);
     const host: Host = {
       id,
-      name: payload.name.trim() || `host-${hostGroups.value.length + 1}`,
-      connected: true, // Phase 1 占位：新建即视为已连接
-      address: payload.address.trim(),
-      user: payload.user.trim(),
+      name,
+      connected: false,
+      hostType: isSsh ? "ssh" : "local",
+      address: payload.address,
+      user: payload.user,
       password: payload.password,
       port: payload.port,
+      status: isSsh ? "connecting" : undefined,
     };
-    const groupName = payload.groupName.trim() || "默认分组";
+    const groupName = payload.groupName.trim() || (isSsh ? "SSH" : "默认分组");
     // 分组支持「a/b/c」路径：逐级定位或新建，主机归入最深一层
     const group = ensureGroupPath(groupName);
     group.hosts.push(host);
-    // 连接成功后活动会话随主机自动出现（Phase 1 占位一个默认 bash 会话）
-    const sid = `s_${Date.now()}_${sessionSeq++}`;
-    sessions.value.push({ id: sid, hostId: id, name: "bash" });
     selectedHostId.value = id;
-    selectedSessionId.value = sid;
-    // 持久化到 Rust（后端记录该预设主机，事件回推后会再次合并，id 对齐不重复）
-    invoke("add_host", { hostId: id, name: host.name, group: groupName }).catch(
-      (e) => console.warn("add_host failed:", e),
-    );
+    if (isSsh) {
+      // SSH：开终端 tab，TerminalCanvas 挂载时调 create_ssh_session 建立真实连接（幂等）；
+      // 不预置假会话，会话由 Rust 连接成功后经 session-list 推送
+      const sid = pane.openTerminalForHost({
+        id,
+        name,
+        ssh: {
+          host: payload.address ?? "",
+          port: payload.port || 22,
+          user: payload.user || "",
+          password: payload.password || "",
+          group: groupName,
+          displayName: name,
+        },
+      });
+      selectedSessionId.value = sid;
+    } else {
+      // 本地预设：add_host 登记 + 开本地 tab（缺省 bash）
+      const sid = pane.openTerminalForHost({ id, name, shell: "bash" });
+      invoke("add_host", { hostId: id, name, group: groupName }).catch(
+        (e) => console.warn("add_host failed:", e),
+      );
+      selectedSessionId.value = sid;
+    }
   };
 
   // 每个分组独立折叠（按 id 记录），供递归树组件使用
@@ -564,6 +561,8 @@ export const useSessionStore = defineStore("session", () => {
       c.host.connected = rh.status !== "disconnected";
       c.host.sessionCount = rh.session_count;
       c.host.status = rh.status;
+      c.host.hostType = rh.host_type;
+      c.host.address = rh.host_addr;
       const target = rh.group ? rh.group.split("/").map((s) => s.trim()).filter(Boolean) : [];
       const same = target.length === c.path.length && target.every((s, i) => s === c.path[i]);
       if (!same) moveHostToPath(c.host, target);
@@ -578,6 +577,7 @@ export const useSessionStore = defineStore("session", () => {
         sessionCount: rh.session_count,
         status: rh.status,
         hostType: rh.host_type,
+        address: rh.host_addr,
         shell: rh.host_id.startsWith("local-") ? rh.host_id.slice("local-".length) : undefined,
         group: rh.group,
       };

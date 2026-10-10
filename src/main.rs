@@ -45,6 +45,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             session::create_session,
+            session::create_ssh_session,
             session::local::detect_local_shells,
             session::handle_input,
             session::write_session,

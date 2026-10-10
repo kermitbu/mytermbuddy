@@ -29,6 +29,9 @@ export interface TermTab {
   hostId?: string;
   /** shell 种类（"powershell"/"cmd"/…），本地环境必有；透传给 create_session 启动正确 shell */
   shell?: string;
+  /** SSH 连接信息：存在时为 SSH 会话，TerminalCanvas 挂载时调 create_ssh_session 建立真实连接；
+   *  不含本地 shell（本地走 shell 字段）；密码仅本次连接使用，不落盘 */
+  ssh?: { host: string; port: number; user: string; password: string; group: string; displayName: string };
   /** tab 类型：terminal=普通终端；broadcast=命令群发分块视图（无对应单会话，不调 close_session） */
   kind?: "terminal" | "broadcast";
 }
@@ -267,6 +270,7 @@ export const usePaneStore = defineStore("pane", () => {
     id: string;
     name: string;
     shell?: string;
+    ssh?: TermTab["ssh"];
   }): string => {
     const sessionId = `term-${seq++}`;
     // 同主机内按顺序编号（如 "1. PowerShell" / "2. PowerShell"），关闭后计数继续递增以便区分
@@ -278,6 +282,7 @@ export const usePaneStore = defineStore("pane", () => {
       sessionId,
       hostId: host.id,
       shell: host.shell,
+      ssh: host.ssh,
     };
     const target =
       (activePaneId.value ? findLeaf(root.value, activePaneId.value) : null) ??
