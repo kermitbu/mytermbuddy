@@ -189,7 +189,7 @@ const scheduleResize = () => {
   }, 80);
 };
 
-/** 重设 canvas 物理尺寸（DPR 适配）+ 重算行列；返回行列是否变化 */
+/** 重设 canvas 物理尺寸（DPR 适配）+ 重算行列；位图仅在尺寸真正变化时重设，避免每帧清空画布 */
 const fitCanvas = (rect: DOMRect) => {
   const canvas = canvasEl.value;
   if (!canvas || !ctx) return;
@@ -197,8 +197,13 @@ const fitCanvas = (rect: DOMRect) => {
   const w = Math.floor(rect.width);
   const h = Math.floor(rect.height);
   if (w < 20 || h < 20) return; // display:none（后台 tab）跳过
-  canvas.width = w * dpr;
-  canvas.height = h * dpr;
+  const newW = w * dpr;
+  const newH = h * dpr;
+  // 仅当位图尺寸变化才重设（重设 canvas.width/height 会清空画布），减少最大化/拖拽时的闪烁
+  if (canvas.width !== newW || canvas.height !== newH) {
+    canvas.width = newW;
+    canvas.height = newH;
+  }
   const nc = Math.max(2, Math.floor(w / cellW));
   const nr = Math.max(2, Math.floor(h / cellH));
   const changed = nc !== cols || nr !== rows;
@@ -523,6 +528,11 @@ const onWheel = (e: WheelEvent) => {
   pendingScroll += e.deltaY < 0 ? 3 : -3;
 };
 
+/** window 尺寸变化兜底：重算 canvas 位图与行列（覆盖 ResizeObserver 在最大化时漏触发的场景） */
+const onWindowResize = () => {
+  if (bodyEl.value) fitCanvas(bodyEl.value.getBoundingClientRect());
+};
+
 /** 把轨道点击/拖拽 y 换算成目标 offset 并跳转（点击处视为 thumb 中心） */
 const scrollToTrackY = (clientY: number) => {
   const canvas = canvasEl.value;
@@ -621,6 +631,9 @@ onMounted(async () => {
     if (rect) fitCanvas(rect);
   });
   if (bodyEl.value) resizeObserver.observe(bodyEl.value);
+  // 兜底：Tauri 窗口最大化/还原时子元素 ResizeObserver 可能不触发或拿到动画中间尺寸，
+  // 监听 window resize 主动重算 canvas 位图与行列，保证底部正确渲染。
+  window.addEventListener("resize", onWindowResize);
 
   // 订阅后端输出事件（过滤本会话 id；卸载时反注册）。
   // try/catch 必须包住 listen：一旦 reject 会中断后续 rAF 启动（黑屏且无任何提示）
@@ -660,6 +673,7 @@ onUnmounted(() => {
   }
   window.removeEventListener("mousemove", onMouseMove);
   window.removeEventListener("mouseup", onMouseUp);
+  window.removeEventListener("resize", onWindowResize);
   if (resizeTimer) clearTimeout(resizeTimer);
   if (props.sessionId) dropSnapshot(props.sessionId);
   // 注意：这里不 close_session —— tab 拖拽分屏也会销毁重建本组件，

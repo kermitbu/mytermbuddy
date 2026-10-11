@@ -42,6 +42,13 @@ const closeCtxMenu = () => {
   ctxMenu.value = null;
 };
 
+/** 右键「删除」：二次确认后真正删除（清分组树 + 关 tab + 同步后端） */
+const deleteHostCtx = (h: Host) => {
+  if (window.confirm(`确定删除连接「${h.name}」？\n该操作不可恢复，且会关闭其所有已开终端。`)) {
+    session.deleteHost(h.id);
+  }
+};
+
 // --- 拖拽：主机 / 分组 可在分组间移动、嵌套、上下重排 ---
 // 拖拽源在 dataTransfer 写入 node-id + node-type；放置目标分两种：
 //  - 落在分组「区块」上（标题/项目之外的空白处）= 嵌套进该分组（into）
@@ -204,7 +211,7 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
         @dragover.prevent.stop="onDragOverPos($event, h.id)"
         @drop.prevent.stop="onDropPos($event, h.id, 'host')"
       >
-        <span class="sp-ico">{{ nf(hostGlyph(h)) }}</span>
+        <span class="sp-ico" :style="h.iconColor ? { color: h.iconColor } : null">{{ nf(hostGlyph(h)) }}</span>
         <span class="sp-name">{{ h.name }}</span>
       </div>
       <GroupTree v-if="g.children && g.children.length" :groups="g.children" :depth="depth + 1" />
@@ -226,6 +233,7 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
       >
         <div class="ctx-item" @click="session.openEditHost(ctxMenu.host); closeCtxMenu()">编辑</div>
         <div class="ctx-item" @click="openHost(ctxMenu.host); closeCtxMenu()">打开</div>
+        <div class="ctx-item danger" @click="deleteHostCtx(ctxMenu.host); closeCtxMenu()">删除</div>
       </div>
     </div>
   </Teleport>
@@ -366,5 +374,11 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
 }
 .ctx-item:hover {
   background: #313244;
+}
+.ctx-item.danger {
+  color: #f38ba8;
+}
+.ctx-item.danger:hover {
+  background: rgba(243, 139, 168, 0.15);
 }
 </style>

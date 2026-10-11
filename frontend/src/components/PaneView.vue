@@ -20,9 +20,12 @@ import TerminalCanvas from "./TerminalCanvas.vue";
 import BroadcastView from "./BroadcastView.vue";
 import { hostGlyph, NERD, nf } from "../nerdIcons";
 
-/** tab 前的 Nerd Fonts 图标：群发视图→喇叭；其余按主机类型（ssh→linux 企鹅 / 本地→终端或 windows） */
+/** tab 前的 Nerd Fonts 图标：群发视图→喇叭；其余按主机（优先用户自定义图标/颜色，反查 session 主机） */
 const tabGlyph = (t: TermTab): number =>
-  t.kind === "broadcast" ? NERD.bullhorn : hostGlyph(t);
+  t.kind === "broadcast" ? NERD.bullhorn : hostGlyph(t.hostId ? (session.findHostById(t.hostId) ?? t) : t);
+/** tab 图标的自定义颜色（来自主机 iconColor），无则返回 undefined 沿用默认 */
+const tabColor = (t: TermTab): string | undefined =>
+  t.kind === "broadcast" ? undefined : (t.hostId ? session.findHostById(t.hostId)?.iconColor : undefined);
 
 defineOptions({ name: "PaneView" });
 
@@ -233,7 +236,7 @@ onUnmounted(() => {
           @blur="commitTabRename(t)"
         />
         <template v-else>
-          <span class="t-ico">{{ nf(tabGlyph(t)) }}</span>
+          <span class="t-ico" :style="tabColor(t) ? { color: tabColor(t) } : null">{{ nf(tabGlyph(t)) }}</span>
           <span class="t-title" @dblclick="onTabTitleDblClick(t)">{{ t.title }}</span>
         </template>
         <span class="t-close" title="关闭" @click.stop="closeTabAndSession(t)">×</span>

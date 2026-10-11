@@ -35,6 +35,10 @@ export interface Host {
   hostType?: string;
   /** 所属分组路径（多级用 / 分隔），来自 Rust，前端据此渲染嵌套分组 */
   group?: string;
+  /** 用户为连接挑选的图标 codepoint（Nerd Fonts nf-linux-* 等）；存在时覆盖默认 hostGlyph 逻辑 */
+  icon?: number;
+  /** 用户为连接图标挑选的颜色（十六进制，如 #89b4fa）；存在时侧栏/标签页图标用该色，否则沿用默认 */
+  iconColor?: string;
 }
 
 /** Rust SessionManager 推送的主机条目（字段名与 serde 序列化对齐） */
@@ -183,6 +187,26 @@ export const useSessionStore = defineStore("session", () => {
     editingHostId.value = h.id;
     showNewHostDialog.value = true; // 编辑也从全局弹窗打开（弹窗已提升为 App 级组件，不依赖侧栏）
   };
+
+  /**
+   * 删除连接：从分组树递归移除该主机、清选中/编辑态、关闭其所有已开终端 tab，
+   * 并同步后端 remove_host（清注册表）。删除不可逆，调用方（右键菜单）应先确认。
+   */
+  const deleteHost = (id: string) => {
+    const loc = findLocation(hostGroups.value, id);
+    if (loc) loc.list.splice(loc.index, 1);
+    if (selectedHostId.value === id) selectedHostId.value = null;
+    if (editingHostId.value === id) {
+      editingHostId.value = null;
+      showNewHostDialog.value = false;
+    }
+    // 关闭该主机下所有已开终端 tab（清理运行中会话视图）
+    pane.closeHostTabs(id);
+    // 清掉引用该主机的本地静态会话（SSH 占位会话），避免孤儿项
+    sessions.value = sessions.value.filter((s) => s.hostId !== id);
+    // 同步后端注册表（失败仅告警，不阻断前端删除）
+    invoke("remove_host", { hostId: id }).catch((e) => console.warn("remove_host failed:", e));
+  };
   /**
    * 「新建连接」弹窗显隐（store 级布尔，标题栏菜单与侧栏「连接管理」按钮共用同一全局弹窗）。
    * 弹窗 DOM 已提升为 App 级 NewHostDialog 组件（Teleport 到 body），故与侧栏是否可见无关；
@@ -214,7 +238,7 @@ export const useSessionStore = defineStore("session", () => {
   };
   const updateHost = (
     id: string,
-    patch: { name: string; groupName: string; address?: string; user?: string; password?: string; port?: number },
+    patch: { name: string; groupName: string; address?: string; user?: string; password?: string; port?: number; icon?: number; iconColor?: string },
   ) => {
     const host = findHostById(id);
     if (!host) return;
@@ -224,6 +248,8 @@ export const useSessionStore = defineStore("session", () => {
     if (patch.user !== undefined) host.user = patch.user;
     host.password = patch.password && patch.password.length ? patch.password : host.password;
     if (patch.port !== undefined) host.port = patch.port;
+    if (patch.icon !== undefined) host.icon = patch.icon;
+    if (patch.iconColor !== undefined) host.iconColor = patch.iconColor || undefined;
     const newPath = (patch.groupName || "").split("/").map((s) => s.trim()).filter(Boolean);
     const oldPath = hostCurrentPath(id);
     const changed = newPath.length !== oldPath.length || newPath.some((s, i) => s !== oldPath[i]);
@@ -310,6 +336,8 @@ export const useSessionStore = defineStore("session", () => {
     user?: string;
     password?: string;
     port?: number;
+    icon?: number;
+    iconColor?: string;
   }) => {
     // 带地址 = SSH 真实连接目标（Phase 5）；无地址 = 本地预设主机
     const isSsh = !!(payload.address && payload.address.trim());
@@ -326,6 +354,8 @@ export const useSessionStore = defineStore("session", () => {
       user: payload.user,
       password: payload.password,
       port: payload.port,
+      icon: payload.icon,
+      iconColor: payload.iconColor || undefined,
       status: isSsh ? "connecting" : undefined,
     };
     const groupName = payload.groupName.trim() || (isSsh ? "SSH" : "默认分组");
@@ -813,6 +843,7 @@ export const useSessionStore = defineStore("session", () => {
     findHostById,
     editingHostId,
     openEditHost,
+    deleteHost,
     updateHost,
     showNewHostDialog,
     requestCreateHost,

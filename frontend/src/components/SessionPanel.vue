@@ -169,7 +169,7 @@ const onLeaveRoot = () => {
           @click="session.selectHost(h.id)"
         >
           <span class="sp-dot on" />
-          <span class="sp-ico">{{ nf(hostGlyph(h)) }}</span>
+          <span class="sp-ico" :style="h.iconColor ? { color: h.iconColor } : null">{{ nf(hostGlyph(h)) }}</span>
           <span class="sp-name">{{ h.name }}</span>
           <!-- 会话数 badge：来自 Rust SessionManager session_count，显示该主机当前已开终端数 -->
           <span v-if="h.sessionCount" class="sp-badge">{{ h.sessionCount }}</span>

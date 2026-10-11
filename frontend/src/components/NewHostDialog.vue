@@ -7,8 +7,15 @@
  * 二者都只调 session.requestCreateHost()（不再联动侧栏开关），所以即使左侧侧栏关闭也能弹窗。
  * 新建确认后连接会出现在分组树中，用户打开侧栏即可看到。
  */
-import { ref, watch } from "vue";
+import { ref, watch, computed } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
+import { LINUX_ICONS, nf } from "../nerdIcons";
+
+/** 图标颜色快捷预设（Catppuccin 调色板），点击即填到 hostColor */
+const COLOR_SWATCHES = [
+  "#89b4fa", "#a6e3a1", "#f38ba8", "#fab387",
+  "#f9e2af", "#cba6f7", "#94e2d5", "#f5c2e7",
+];
 
 const session = useSessionStore();
 
@@ -19,6 +26,10 @@ const hostAddress = ref("");
 const hostUser = ref("");
 const hostPassword = ref("");
 const hostPort = ref(22);
+/** 为主机挑选的图标 codepoint（nf-linux-* 系列）。默认选第一个「Linux (Tux)」企鹅 */
+const hostIcon = ref(0xf31a);
+/** 为主机图标挑选的颜色（十六进制），默认蓝色（与色板第一个一致，预选高亮） */
+const hostColor = ref("#89b4fa");
 
 // 弹窗打开（新建或编辑）时预填表单；同时监听显隐与编辑目标，任一变化都重算
 watch(
@@ -37,6 +48,8 @@ watch(
       hostUser.value = h.user ?? "";
       hostPassword.value = "";
       hostPort.value = h.port ?? 22;
+      hostIcon.value = typeof h.icon === "number" ? h.icon : 0xf31a;
+      hostColor.value = h.iconColor ?? "#89b4fa";
     } else {
       hostGroupName.value = session.hostGroups[0]?.name ?? "";
       hostName.value = "";
@@ -44,11 +57,23 @@ watch(
       hostUser.value = "";
       hostPassword.value = "";
       hostPort.value = 22;
+      hostIcon.value = 0xf31a;
+      hostColor.value = "#89b4fa";
     }
   },
 );
 
+/** 必要信息齐全才可确认：IP、用户、分组必填；新建时密码必填（编辑可留空保留原密码） */
+const canConfirm = computed(() => {
+  const addr = hostAddress.value.trim();
+  const user = hostUser.value.trim();
+  const group = hostGroupName.value.trim();
+  const pwdOk = session.editingHostId ? true : hostPassword.value.length > 0;
+  return !!addr && !!user && !!group && pwdOk;
+});
+
 const confirmHost = () => {
+  if (!canConfirm.value) return;
   if (!hostGroupName.value.trim()) return;
   const payload = {
     name: hostName.value.trim(),
@@ -57,6 +82,8 @@ const confirmHost = () => {
     user: hostUser.value.trim(),
     password: hostPassword.value, // 密码不 trim（可能含有意空格）
     port: Number(hostPort.value) || 22,
+    icon: hostIcon.value,
+    iconColor: hostColor.value,
   };
   if (session.editingHostId) {
     session.updateHost(session.editingHostId, payload);
@@ -78,31 +105,73 @@ const cancelHost = () => {
       <div class="modal">
         <div class="modal-title">{{ session.editingHostId ? '编辑连接' : '新建连接' }}</div>
         <div class="modal-body">
-          <p class="modal-desc">
-            配置新主机的 SSH 连接信息。通常只需 IP、用户名与密码即可登录；主机名仅用于侧栏显示。
-          </p>
           <label class="modal-row">
             <span>IP</span>
-            <input v-model="hostAddress" placeholder="host 或 ip" @keyup.enter="confirmHost" />
+            <input v-model="hostAddress" placeholder="主机 IP 或域名（必填）" @keyup.enter="confirmHost" />
           </label>
           <label class="modal-row">
             <span>用户</span>
-            <input v-model="hostUser" placeholder="如 root" @keyup.enter="confirmHost" />
+            <input v-model="hostUser" placeholder="登录用户名（必填，如 root）" @keyup.enter="confirmHost" />
           </label>
           <label class="modal-row">
             <span>密码</span>
-            <input v-model="hostPassword" type="password" :placeholder="session.editingHostId ? '留空则保留原密码' : '登录密码'" @keyup.enter="confirmHost" />
+            <input v-model="hostPassword" type="password" :placeholder="session.editingHostId ? '留空则保留原密码' : '登录密码（必填）'" @keyup.enter="confirmHost" />
           </label>
           <label class="modal-row">
             <span>端口</span>
             <input v-model="hostPort" type="number" placeholder="22" @keyup.enter="confirmHost" />
+          </label>
+          <label class="modal-row icon-row">
+            <span>图标</span>
+            <div class="icon-grid">
+              <button
+                v-for="ic in LINUX_ICONS"
+                :key="ic.cp"
+                type="button"
+                class="icon-cell"
+                :class="{ sel: hostIcon === ic.cp }"
+                :style="{ color: hostColor || '#cdd6f4' }"
+                :title="ic.label"
+                @click="hostIcon = ic.cp"
+              >{{ nf(ic.cp) }}</button>
+            </div>
+          </label>
+          <label class="modal-row color-row">
+            <span>颜色</span>
+            <div class="color-row-body">
+              <input
+                class="color-input"
+                type="color"
+                v-model="hostColor"
+                title="自定义图标颜色"
+              />
+              <div class="swatches">
+                <button
+                  v-for="c in COLOR_SWATCHES"
+                  :key="c"
+                  type="button"
+                  class="swatch"
+                  :class="{ sel: hostColor.toLowerCase() === c }"
+                  :style="{ background: c }"
+                  :title="c"
+                  @click="hostColor = c"
+                ></button>
+                <button
+                  v-if="hostColor"
+                  type="button"
+                  class="swatch clear"
+                  title="恢复默认色"
+                  @click="hostColor = ''"
+                >×</button>
+              </div>
+            </div>
           </label>
           <label class="modal-row">
             <span>分组</span>
             <div class="group-combo">
               <input
                 v-model="hostGroupName"
-                placeholder="选择或输入新分组（可用 / 多级，如 环境/区域）"
+                placeholder="分组（必填，可 / 多级，如 环境/区域）"
                 @focus="groupOpen = true"
                 @blur="groupOpen = false"
                 @keyup.enter="confirmHost"
@@ -125,7 +194,7 @@ const cancelHost = () => {
         </div>
         <div class="modal-actions">
           <button class="btn" @click="cancelHost">取消</button>
-          <button class="btn ok" @click="confirmHost">确定</button>
+          <button class="btn ok" :disabled="!canConfirm" @click="confirmHost">确定</button>
         </div>
       </div>
     </div>
@@ -133,3 +202,103 @@ const cancelHost = () => {
 </template>
 
 <style scoped src="./side-panel-shared.css"></style>
+
+<style scoped>
+/* 弹窗加宽（新建/编辑连接内容较多：图标网格 + 颜色 + 多字段） */
+.modal {
+  width: 440px;
+}
+/* 图标选择：一行自动换行的 Nerd Font 字形网格（nf-linux-* 系列） */
+.icon-row {
+  align-items: flex-start;
+}
+.icon-row > span {
+  padding-top: 6px;
+}
+.icon-grid {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(30px, 1fr));
+  gap: 4px;
+}
+.icon-cell {
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #45475a;
+  border-radius: 4px;
+  background: #11111b;
+  color: #cdd6f4;
+  font-family: var(--nerd-font);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+/* hover 不做任何变色（仅指针手势），避免鼠标划过让图标看起来像被选中；
+   只有真正 `.sel` 的那一个保持蓝色高亮 */
+.icon-cell:hover {
+  cursor: pointer;
+}
+.icon-cell.sel {
+  border-color: #89b4fa;
+  background: rgba(137, 180, 250, 0.18);
+}
+/* 图标颜色行 */
+.color-row {
+  align-items: center;
+}
+.color-row-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.color-input {
+  width: 34px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid #45475a;
+  border-radius: 4px;
+  background: #11111b;
+  cursor: pointer;
+}
+.color-input::-webkit-color-swatch-wrapper {
+  padding: 2px;
+}
+.color-input::-webkit-color-swatch {
+  border: none;
+  border-radius: 2px;
+}
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.swatch {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid #45475a;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.swatch.sel {
+  border-color: #cdd6f4;
+  box-shadow: 0 0 0 1px #cdd6f4;
+}
+.swatch.clear {
+  background: #11111b;
+  color: #a6adc8;
+  font-size: 13px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+</style>

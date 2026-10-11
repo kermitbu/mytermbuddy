@@ -449,6 +449,26 @@ export const usePaneStore = defineStore("pane", () => {
   };
 
   /**
+   * 关闭某主机下所有已开终端 tab（删除主机时调用，清理其运行中的会话视图）。
+   * 先整树收集 (paneId, tabId) 再逐个 closeTab：closeTab 会就地 splice，
+   * 同 leaf 的多个 tab 按收集顺序逐个关，直到最后一个才收缩空 leaf，故不会漏关。
+   */
+  const closeHostTabs = (hostId: string) => {
+    const hits: { paneId: string; tabId: string }[] = [];
+    const walk = (node: PaneNode | null) => {
+      if (!node) return;
+      if (node.kind === "leaf") {
+        for (const t of node.tabs) if (t.hostId === hostId) hits.push({ paneId: node.id, tabId: t.id });
+      } else {
+        walk(node.children[0]);
+        walk(node.children[1]);
+      }
+    };
+    walk(root.value);
+    for (const h of hits) closeTab(h.paneId, h.tabId);
+  };
+
+  /**
    * 右键 tab 拆分（分屏入口一）：把该 tab 移到原 pane 右侧（horizontal）或下侧（vertical）的新 pane。
    * 流程：先按目标 leaf 位置插入 split（新 leaf 持有该 tab），再从原 leaf 摘走 tab（空则收缩）。
    */
@@ -609,6 +629,7 @@ export const usePaneStore = defineStore("pane", () => {
     closeTab,
     renameTab,
     updateHostConnection,
+    closeHostTabs,
     splitTab,
     setSplitRatio,
     beginTabDrag,

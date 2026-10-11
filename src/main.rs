@@ -54,6 +54,7 @@ fn main() {
             session::list_sessions,
             session::set_host_group,
             session::add_host,
+            session::remove_host,
             session::create_broadcast,
             session::close_broadcast,
             session::broadcast_command,

@@ -26,6 +26,8 @@ export interface TermSnap {
   display_offset: number;
   /** 屏上可见行数（决定跳转时居中偏移） */
   rows: number;
+  /** 回看历史实际行数（用于换算 1-based 绝对行号） */
+  history_rows: number;
   /** 当前屏上可见行（数量 ≈ rows） */
   lines: SnapLine[];
 }

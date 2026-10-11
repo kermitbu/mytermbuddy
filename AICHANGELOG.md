@@ -1,6 +1,37 @@
 # AI 变更记录
 
+## 2026-10-11 连接图标选择：默认选企鹅 + 区分 hover 与选中 + Linux 为主
+- 结论（用户澄清）：默认**应当**选中第一个图标（Linux 企鹅），真正的问题是——鼠标划过网格时，hover 高亮与「已选中」用了同款蓝色，导致划到哪个（尤其第一个）看起来都像被选中。
+- 修复① 默认选第一个：`hostIcon` 默认恢复为 `0xf31a`（企鹅）；新建/编辑预填未选时均回退 `0xf31a`；`confirmHost` 直接存 `hostIcon.value`（不再改 undefined）。
+- 修复② 区分 hover 与选中（关键）：`.icon-cell:hover` 改为中性灰边框(#585b70)+深灰底(#313244)，与 `.sel` 的蓝色边框(#89b4fa)+浅蓝底明显不同；并加 `.icon-cell.sel:hover` 让已选中项悬停仍保持蓝色。这样鼠标划过网格不再产生「被选中」的错觉。
+- 修复③ 顺序以 Linux 为主：`nerdIcons.ts` 的 `LINUX_ICONS` 重排——企鹅(0xf31a)置顶，随后常见发行版 Ubuntu/Debian/Fedora/CentOS/AlmaLinux/Red Hat/Arch/Mint/Manjaro/openSUSE…，小众/专业发行版靠后，**Windows(0xf17a) 与 macOS(Apple 0xf302) 放到最后**。
+- 验证：vue-tsc + vite build 通过（无 lint 错误）。
+
+## 2026-10-11 连接管理新增「删除连接」选项
+- 需求：侧栏连接树（GroupTree）右键菜单原只有「编辑/打开」，现增加「删除」。
+- Rust：`session/mod.rs` 新增 `SessionManager::remove_host`（从注册表 `inner.hosts` 移除并 `emit_list`），并加对称 Tauri 命令 `#[tauri::command] remove_host`；`src/main.rs` 的 `generate_handler` 注册该命令（与 `add_host` 配对）。
+- `paneStore.ts`：新增 `closeHostTabs(hostId)`，整树收集该主机下所有 tab 后逐个 `closeTab`（同 leaf 多 tab 按序关、最后一个才收缩空 leaf），删除连接时清理其运行中会话视图。
+- `sessionStore.ts`：新增 `deleteHost(id)`——`findLocation` 递归从分组树摘除主机；清 `selectedHostId`/`editingHostId`（并关弹窗）；调 `pane.closeHostTabs(id)` 关 tab；过滤掉引用该主机的本地静态会话；最后 `invoke("remove_host", {hostId})` 同步后端（失败仅告警不阻断）。已加入 store 导出。
+- `GroupTree.vue`：右键菜单新增红色「删除」项（`.ctx-item.danger`，Catppuccin 红 #f38ba8），点击经 `window.confirm` 二次确认（提示含连接名与「会关闭所有已开终端」）后再 `session.deleteHost`。
+- 验证：vue-tsc + vite build 通过（前端 92 modules）；`cargo check` 通过（remove_host 命令编译 + 注册无误）。
+- 说明：主机数据为前端内存态（无 localStorage 持久化，重启由 seedTestHost 等重建），故删除仅影响当前会话；若后续接入持久化，删除亦应同步落盘。
+
 > 每次非平凡改动必须追加一条。格式与意图复用机制见 CODING_STANDARD.md 第 14 节。
+
+## 2026-10-11 连接弹窗加宽 + 图标支持自定义颜色
+- 弹窗加宽：`NewHostDialog` 专属 scoped 样式把 `.modal` 宽度由 320px 提到 440px（仅影响新建/编辑连接弹窗，不改共享文件以免波及其它弹窗）。
+- 图标自定义颜色：新增 `Host.iconColor?: string`。`createHost`/`updateHost` payload 增加 `iconColor`。
+  - `NewHostDialog.vue`：图标行下方新增「颜色」行——原生取色器 `<input type="color">` + 8 个 Catppuccin 预设色板（点击即填）；右侧 `×` 清除恢复默认色。所选颜色实时预览到上方图标网格（`:style` 绑定 `hostColor`）。默认空 = 沿用默认色。
+  - 渲染处绑定颜色：侧栏分组树 `GroupTree`、会话面板 `SessionPanel` 的 `.sp-ico`，以及主区 `PaneView` 的 `.t-ico`，均加 `:style="iconColor ? { color } : null"`。
+  - `PaneView` 改 `tabGlyph`/`tabColor` 按 `hostId` 反查 `session.findHostById` 取主机图标与颜色（TermTab 本身不带 icon 字段），故编辑主机图标/颜色后已开 tab 实时生效。
+- 验证：vue-tsc + vite build 通过（92 modules）。
+
+## 2026-10-11 新建/编辑连接弹窗增加 nf-linux-* 图标选择
+- `nerdIcons.ts`：新增 `LINUX_ICONS`（15 个 nf-linux-* 发行版/系统字形：Tux/Arch/Debian/Fedora/Gentoo/Mint/Manjaro/Raspberry Pi/Red Hat/SUSE/Ubuntu/openSUSE/Void/Slackware/CentOS/FreeBSD），codepoint 取自 Nerd Fonts Seti-UI「linux」集，随打包的 AdwaitaMono Nerd Font 分发无需本机安装。`hostGlyph` 改为优先返回主机自带 `icon` 字段，否则回退原 ssh/local 默认逻辑。
+- `sessionStore.ts`：`Host` 接口加可选 `icon?: number`；`createHost` / `updateHost` 的 payload 增加 `icon`，写入并随连接保存。
+- `NewHostDialog.vue`：在「分组」行上方新增「图标」行——一排自动换行的 Nerd Font 字形按钮组成的网格，选中项蓝色高亮（`rgba(137,180,250,0.18)` + `#89b4fa`）；新建默认 Tux(0xf312)，编辑时预填主机已有 `icon`。提交时把 `icon` 一并传给 store。
+- 图标在侧栏分组树（GroupTree）与主区 tab（PaneView）均经 `hostGlyph` 渲染，故用户所选图标自动同步到两处，无需额外改动。
+- 验证：vue-tsc + vite build 通过（92 modules）。
 > 新条目置顶，条目之间仅空一行，不使用 `---` 分隔线。
 > 预开发阶段（一行代码没写之前）的所有规范/架构/提示词调整汇总成一条。Phase 0（代码迭代开始）后每 Phase 一条。
 

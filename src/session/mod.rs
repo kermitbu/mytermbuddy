@@ -407,6 +407,16 @@ impl SessionManager {
         self.emit_list();
     }
 
+    /// 删除主机条目（前端「删除连接」调用）：从注册表移除该 host_id 并广播最新列表。
+    /// 仅清理元数据；该主机已开的 PTY 会话由前端负责关闭（见 frontend deleteHost → closeHostTabs）。
+    pub fn remove_host(&self, host_id: &str) {
+        {
+            let mut inner = self.inner.lock().expect("session manager poisoned");
+            inner.hosts.remove(host_id);
+        }
+        self.emit_list();
+    }
+
     /// 新增/更新 SSH 主机条目（前端「新建主机」调用，Phase 5 起为真实 SSH 连接目标）。
     ///
     /// 与 `add_host`（preset）不同：SSH 主机带地址与端口，初始状态 `connecting`，
@@ -737,6 +747,12 @@ pub fn set_host_group(manager: State<'_, SessionManager>, host_id: String, group
 #[tauri::command]
 pub fn add_host(manager: State<'_, SessionManager>, host_id: String, name: String, group: String) {
     manager.add_host(&host_id, &name, &group);
+}
+
+/// 删除主机（前端「删除连接」调用；仅清注册表元数据，已开 PTY 由前端关闭）。
+#[tauri::command]
+pub fn remove_host(manager: State<'_, SessionManager>, host_id: String) {
+    manager.remove_host(&host_id);
 }
 
 /// 创建群发会话（数据模型层）：记录成员（每个成员 = 一个已连接主机 + 目标 PTY 会话）。

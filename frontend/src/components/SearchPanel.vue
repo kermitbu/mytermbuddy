@@ -35,8 +35,10 @@ interface MatchResult {
   paneId: string;
   tabId: string;
   tabTitle: string;
-  /** 整体历史行索引（用于跳转：term_scroll_to 的 offset） */
+  /** 命中行在内容中的滚动坐标（0=最新底行，正=历史区；用于跳转：term_scroll_to 的 offset） */
   absLine: number;
+  /** 1-based 绝对行号（从上往下递增，仅展示用） */
+  lineNo: number;
   /** 整行可见文本 */
   rowText: string;
   /** 命中起点/终点（列，用于高亮） */
@@ -80,12 +82,16 @@ const runSearch = () => {
     if (scope.value === "active" && sid !== activeSid) continue;
     const snap = getSnapshot(sid);
     if (!snap) continue;
-    const base = snap.display_offset; // 屏顶行对应的整体历史行
+    const base = snap.display_offset; // 屏顶行的滚动坐标（距底部上滚行数）
+    const total = snap.history_rows + snap.rows; // 内容总行数（用于换算 1-based 行号）
     // 用 global 副本逐行收集所有命中（原 re 可能非 global）
     const gre = new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g");
     for (const line of snap.lines) {
       const text = line.runs.map((r) => r.text).join("");
-      const absLine = base + line.row;
+      // 屏上第 row 行的滚动坐标 = display_offset - row（越往下越靠近底部 0）
+      const scrollCoord = base - line.row;
+      const absLine = scrollCoord;
+      const lineNo = total - scrollCoord; // 1-based 绝对行号（从上往下递增）
       gre.lastIndex = 0;
       let m: RegExpExecArray | null;
       while ((m = gre.exec(text))) {
@@ -95,6 +101,7 @@ const runSearch = () => {
           tabId: tab.id,
           tabTitle: tab.title,
           absLine,
+          lineNo,
           rowText: text,
           start: m.index,
           end: m.index + m[0].length,
@@ -112,8 +119,9 @@ const jump = (r: MatchResult) => {
   pane.activateTab(r.paneId, r.tabId);
   const snap = getSnapshot(r.sessionId);
   const rows = snap?.rows ?? 0;
-  // 居中：offset = max(0, absLine - floor(rows/2))；term_scroll_to 的 offset 即屏顶显示的整体历史行
-  const offset = Math.max(0, r.absLine - Math.floor(rows / 2));
+  // 终端坐标下「屏上行 row」的滚动坐标 = display_offset - row，故命中点居中需令
+  // display_offset = 命中滚动坐标 + ⌊rows/2⌋；term_scroll_to 的 offset 即 display_offset。
+  const offset = Math.max(0, r.absLine + Math.floor(rows / 2));
   invoke("term_scroll_to", { sessionId: r.sessionId, offset }).catch(() => {});
 };
 
@@ -218,7 +226,7 @@ onBeforeUnmount(() => {
       >
         <div class="res-head">
           <span class="res-tab">{{ r.tabTitle }}</span>
-          <span class="res-line-no">行 {{ r.absLine }}</span>
+          <span class="res-line-no">行 {{ r.lineNo }}</span>
         </div>
         <div class="res-line" v-html="highlightHtml(r.rowText, r.start, r.end)"></div>
       </div>

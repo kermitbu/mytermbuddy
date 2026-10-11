@@ -303,6 +303,23 @@
   background: #74a0f0;
 }
 
+/* 必填未齐时禁用确定按钮（灰显、不可点） */
+.modal-actions .btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.modal-actions .btn:disabled:hover {
+  background: #313244;
+}
+.modal-actions .btn.ok:disabled {
+  background: #45475a;
+  border-color: #45475a;
+  color: #6c7086;
+}
+.modal-actions .btn.ok:disabled:hover {
+  background: #45475a;
+}
+
 /* ========== 分组可填可选自定义下拉（替换原生 datalist，统一深色风格） ========== */
 .group-combo {
   position: relative;
