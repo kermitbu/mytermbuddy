@@ -1378,11 +1378,34 @@ npm run dev:all
 <details>
 <summary>汇总前的完整历史（15 条）</summary>
 
+## 2026-10-11 嵌入 Adwaita Mono Nerd Font（图标免安装，随 exe 分发）
+- 用户把字体放在 `C:\Users\kermit\Downloads\AdwaitaMono (1)`，复制 `AdwaitaMonoNerdFont-Regular.ttf`（默认等宽版，family 名即 `AdwaitaMono Nerd Font`）到 `frontend/src/assets/fonts/`。
+- `nerd-font.css` 加 `@font-face`（normal/normal，`font-display: swap`）引用该本地文件；`--nerd-font` 变量首项仍为 `AdwaitaMono Nerd Font`。浏览器直接加载打包字体，不再依赖用户系统安装（之前显示方框 = 系统无该字体回退 tofu）。
+- 验证：vite build 通过（91 modules），`dist/assets/AdwaitaMonoNerdFont-Regular-*.ttf`（4.07MB）已随前端资源产出；Tauri 打包时 dist 进 exe，图标字体随应用分发。
+- 说明：终端本体字体仍是 JetBrains Mono Nerd Font（lazyvim 风格，见上条），仍依赖系统安装 JetBrains Mono Nerd Font；如需也嵌入，同理复制并加 @font-face。src/assets 下 ttf 为二进制，建议加 .gitignore 避免提交仓库。
+
+## 2026-10-11 主机 / 终端 tab 前加 Nerd Fonts 图标（nf-linux- 风格）
+- 新建 `frontend/src/nerdIcons.ts`：导出 NERD codepoint 映射 + `nf()` + `hostGlyph()`（按主机类型选图标）。图标取 Font Awesome 集：ssh 主机→`nf-fa-linux`（企鹅 0xf17c，对齐用户说的「nf-linux-」）、本地 powershell/cmd→`nf-fa-windows`、本地其它→`nf-fa-terminal`、群发→`nf-fa-bullhorn`。
+- 三处加入图标（淡蓝 #89b4fa，需本机装有 Nerd Font 才能渲染，否则豆腐块）：
+  - `GroupTree.vue` 分组树主机项（连接管理主列表）
+  - `SessionPanel.vue`「已连接主机」项
+  - `PaneView.vue` 主区终端 tab（ssh→企鹅 / 本地→终端或 windows / 群发→喇叭）
+- 验证：vue-tsc + vite build 通过（90 modules）。
+
 ## 2026-10-11 终端字体改为 LazyVim 风格（JetBrains Mono Nerd Font）
 - 用户偏好 LazyVim 观感。终端为 Canvas 自绘，字体由 `TerminalCanvas.vue` 的 `FONT` 常量控制。
 - 改为 LazyVim 标志字体 `JetBrains Mono Nerd Font`（带图标字形），逐级回退：`JetBrains Mono → FiraCode Nerd Font → Cascadia Code → Cascadia Mono → Consolas → Courier New → monospace`；字号 13→14px。
 - 说明：需在本机安装 **JetBrains Mono Nerd Font**（nerd-fonts）才能看到图标字形，否则按 fallback 串回退到 Consolas 等宽。LazyVim 默认 `guifont=monospace:h17`，想要完全一致可把 `FONT_PX` 调到 17。
 - 验证：vue-tsc + vite build 通过（89 modules）。
+
+## 2026-10-11 全量统一为本地打包字体（换机器一致，无需安装）
+- 你打包的 `AdwaitaMonoNerdFont-Regular.ttf`（Nerd Font，含图标字形）已在 `src/nerd-font.css` 通过 `@font-face` 定义，并随前端资源分发（构建后位于 `dist/assets/*.ttf`，打到 exe 后不依赖系统字体）。
+- 本次把所有写死系统字体/未打包字体的地方统一首选该打包字体：
+  - `TerminalCanvas.vue`：`FONT_FAMILY` 首选由 `JetBrainsMono Nerd Font`（未打包）改为 `"AdwaitaMono Nerd Font"`，终端渲染不再依赖本机是否装 JetBrains Mono 即可看到图标字形与一致字形。
+  - `App.vue`：根 `font-family` 由系统无衬线栈改为打包 Nerd Font 栈（整体 LazyVim 风等宽观感）。
+  - `SearchPanel.vue` / `QuickCommandsPanel.vue`：原 `Consolas, "Courier New", monospace` 改为 `var(--nerd-font)`。
+- 回退链保留 `JetBrainsMono/FiraCode/Cascadia/Consolas/Courier New/monospace` 仅作极端兜底。`--nerd-font` 变量本身亦首选 `AdwaitaMono Nerd Font`。
+- 验证：vue-tsc + vite build 通过（91 modules，ttf 资源 4.07 MB 进包）。
 
 ## 2026-10-11 搜索框对齐 VSCode 截图（左侧箭头 + 框内右侧图标 + 右下角 …）
 - 参考用户提供的 VSCode 搜索面板截图，搜索面板布局改为：左侧 `›` 展开箭头（点击旋转 90° 展开/收起搜索选项）、输入框**内部**右侧嵌 `Aa`（区分大小写）/ `ab`（全词匹配，带下划线，对齐 codicon-whole-word）/ `.*`（正则）三个切换按钮，输入框右下角 `…` 展开更多选项。

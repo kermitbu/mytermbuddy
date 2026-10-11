@@ -410,7 +410,7 @@ const confirmCreateGroup = () => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: Consolas, "Courier New", monospace;
+  font-family: var(--nerd-font);
   font-size: 11px;
   color: #6c7086;
 }
@@ -428,7 +428,7 @@ const confirmCreateGroup = () => {
 /* 快捷键徽标（行内展示在名称前） */
 .qc-key {
   flex-shrink: 0;
-  font-family: Consolas, "Courier New", monospace;
+  font-family: var(--nerd-font);
   font-size: 10px;
   color: #89b4fa;
   background: #11111b;
@@ -456,7 +456,7 @@ const confirmCreateGroup = () => {
   font-size: 12px;
   padding: 5px 8px;
   outline: none;
-  font-family: Consolas, "Courier New", monospace;
+  font-family: var(--nerd-font);
   cursor: pointer;
 }
 

@@ -8,6 +8,7 @@
 import { ref } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
 import type { Host, HostGroup, DropPosition } from "../stores/sessionStore";
+import { hostGlyph, nf } from "../nerdIcons";
 
 defineOptions({ name: "GroupTree" });
 defineProps<{ groups: HostGroup[]; depth: number }>();
@@ -203,6 +204,7 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
         @dragover.prevent.stop="onDragOverPos($event, h.id)"
         @drop.prevent.stop="onDropPos($event, h.id, 'host')"
       >
+        <span class="sp-ico">{{ nf(hostGlyph(h)) }}</span>
         <span class="sp-name">{{ h.name }}</span>
       </div>
       <GroupTree v-if="g.children && g.children.length" :groups="g.children" :depth="depth + 1" />
@@ -329,6 +331,15 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 主机项前的 Nerd Fonts 图标（linux 企鹅 / windows / 终端），需本机装有 Nerd Font */
+.sp-ico {
+  flex-shrink: 0;
+  font-family: var(--nerd-font);
+  font-size: 13px;
+  color: #89b4fa;
+  line-height: 1;
 }
 
 /* 右键上下文菜单（双击的等价入口，开新终端） */

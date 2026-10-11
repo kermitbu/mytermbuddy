@@ -58,10 +58,10 @@ interface TermSnapshot {
 }
 
 // ===== 渲染常量（Catppuccin Mocha 调色板，与全局主题一致） =====
-// 字体族沿用 LazyVim 标志性字体 JetBrains Mono Nerd Font（带图标字形），逐级回退到常见等宽字体。
-// 注意：需在本机安装 "JetBrains Mono Nerd Font"（nerd-fonts）才能看到图标字形，否则回退 Consolas/系统 monospace。
-// 字号 14px（LazyVim 默认 guifont 为 17px，想要完全一致可改大 FONT_PX）。
-const FONT_FAMILY = '"JetBrainsMono Nerd Font", "JetBrains Mono", "FiraCode Nerd Font", "Cascadia Code", "Cascadia Mono", Consolas, "Courier New", monospace';
+// 字体族首选本地打包的 "AdwaitaMono Nerd Font"（见 src/nerd-font.css 的 @font-face），
+// 随应用分发，换机器无需安装额外字体即可看到图标字形与一致字形。
+// 逐级回退到其它常见 Nerd Font / 系统等宽字体，保证任意环境都能等宽渲染。
+const FONT_FAMILY = '"AdwaitaMono Nerd Font", "JetBrainsMono Nerd Font", "FiraCode Nerd Font", "Cascadia Code", "Cascadia Mono", Consolas, "Courier New", monospace';
 const FONT_PX = 14;
 const FONT = `${FONT_PX}px ${FONT_FAMILY}`;
 const DEFAULT_FG = "#cdd6f4";

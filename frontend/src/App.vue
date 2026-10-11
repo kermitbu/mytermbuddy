@@ -221,7 +221,7 @@ html, body, #app, #root {
   overflow: hidden;
   background: #11111b;
   color: #cdd6f4;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: "AdwaitaMono Nerd Font", "JetBrainsMono Nerd Font", "FiraCode Nerd Font", "Cascadia Code", "Cascadia Mono", Consolas, "Courier New", monospace;
   font-size: 13px;
   -webkit-font-smoothing: antialiased;
 }

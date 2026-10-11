@@ -9,6 +9,7 @@
 import { computed, reactive, ref } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
 import GroupTree from "./GroupTree.vue";
+import { hostGlyph, nf } from "../nerdIcons";
 
 const session = useSessionStore();
 // 三段折叠状态（false=展开，true=折叠），类 VSCode 资源管理器分区
@@ -168,6 +169,7 @@ const onLeaveRoot = () => {
           @click="session.selectHost(h.id)"
         >
           <span class="sp-dot on" />
+          <span class="sp-ico">{{ nf(hostGlyph(h)) }}</span>
           <span class="sp-name">{{ h.name }}</span>
           <!-- 会话数 badge：来自 Rust SessionManager session_count，显示该主机当前已开终端数 -->
           <span v-if="h.sessionCount" class="sp-badge">{{ h.sessionCount }}</span>
@@ -324,5 +326,14 @@ const onLeaveRoot = () => {
   font-size: 11px;
   padding: 1px 4px;
   outline: none;
+}
+
+/* 已连接主机项前的 Nerd Fonts 图标（与 GroupTree 主机项一致） */
+.sp-ico {
+  flex-shrink: 0;
+  font-family: var(--nerd-font);
+  font-size: 13px;
+  color: #89b4fa;
+  line-height: 1;
 }
 </style>

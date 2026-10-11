@@ -310,7 +310,7 @@ onBeforeUnmount(() => {
   background: transparent;
   color: #6c7086;
   font-size: 12px;
-  font-family: Consolas, "Courier New", monospace;
+  font-family: var(--nerd-font);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -444,7 +444,7 @@ onBeforeUnmount(() => {
   color: #cdd6f4;
   white-space: pre-wrap;
   word-break: break-all;
-  font-family: Consolas, "Courier New", monospace;
+  font-family: var(--nerd-font);
   line-height: 1.5;
 }
 .res-line :deep(mark) {

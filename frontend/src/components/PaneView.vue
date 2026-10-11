@@ -18,6 +18,11 @@ import { usePaneStore, type PaneNode, type TermTab } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
 import TerminalCanvas from "./TerminalCanvas.vue";
 import BroadcastView from "./BroadcastView.vue";
+import { hostGlyph, NERD, nf } from "../nerdIcons";
+
+/** tab 前的 Nerd Fonts 图标：群发视图→喇叭；其余按主机类型（ssh→linux 企鹅 / 本地→终端或 windows） */
+const tabGlyph = (t: TermTab): number =>
+  t.kind === "broadcast" ? NERD.bullhorn : hostGlyph(t);
 
 defineOptions({ name: "PaneView" });
 
@@ -227,7 +232,10 @@ onUnmounted(() => {
           @keydown.esc="cancelTabRename"
           @blur="commitTabRename(t)"
         />
-        <span v-else class="t-title" @dblclick="onTabTitleDblClick(t)">{{ t.title }}</span>
+        <template v-else>
+          <span class="t-ico">{{ nf(tabGlyph(t)) }}</span>
+          <span class="t-title" @dblclick="onTabTitleDblClick(t)">{{ t.title }}</span>
+        </template>
         <span class="t-close" title="关闭" @click.stop="closeTabAndSession(t)">×</span>
       </div>
     </div>
@@ -380,6 +388,14 @@ onUnmounted(() => {
 .t-title {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* tab 标题前的 Nerd Fonts 图标（linux 企鹅 / windows / 终端 / 喇叭），需本机装有 Nerd Font */
+.t-ico {
+  flex-shrink: 0;
+  font-family: var(--nerd-font);
+  font-size: 13px;
+  color: #89b4fa;
+  line-height: 1;
 }
 .t-rename {
   flex: 0 1 auto;
