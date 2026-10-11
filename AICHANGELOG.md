@@ -1378,6 +1378,14 @@ npm run dev:all
 <details>
 <summary>汇总前的完整历史（15 条）</summary>
 
+## 2026-10-11 修复测试机打开变成 PowerShell + 种子填入真实 SSH 凭证
+- 背景/动机：用户点击预置「测试机 138」打开的竟是本地 PowerShell，而非远程 SSH；并补齐凭证（用户 kermit / 密码 Dfitc@123456 / 端口 22）。
+- 根因：`GroupTree.openHost` 直接把 `Host` 实例透传给 `pane.openTerminalForHost(h)`；但该函数需要显式 `ssh` 连接对象（`Host` 类型刻意不含 `ssh` 字段），导致 `tab.ssh` 为空，后端 `create_ssh_session` 收不到连接参数而回退本地 shell（PowerShell/cmd）。手动新建的连接之所以正常，是因为 `createHost` 在调 `openTerminalForHost` 时显式构造了 `ssh` 对象——分组树打开这条路径漏了。
+- 关键改动点：`GroupTree.openHost` 改为按 `hostType` 显式构造入参——SSH 主机传 `ssh:{host,port,user,password,group,displayName}`（缺省 port 22、空 user/password 转空串、group 取 `h.group`）；本地主机传 `shell`。`sessionStore.seedTestHost` 把测试机凭证从空改为 `user:"kermit"`、`password:"Dfitc@123456"`、`port:22`。
+- 约束与权衡：类型边界保留（`Host` 仍是展示/分组元数据，不含连接对象）；打开入口统一收敛到「显式构造 ssh」这一条路径，与 `createHost` 一致。同时把该坑沉淀为编码规范（见下）。
+- 规范强化：TS_CODING_STANDARD.md 新增 §3.6（`Host` 不含 ssh，打开 SSH 必须显式构造，禁透传）与 §4.7（弹窗/Modal 必须全局挂载于 App，禁寄生侧栏组件、调用方禁为渲染弹窗切侧栏）；CODING_STANDARD.md §9.8 新增第 6、7 条对齐上述两条。
+- 验证：vue-tsc + vite build 通过（85 modules），零 lint 错误。
+
 ## 2026-10-11 修复「新建连接」与侧栏联动 + 弹窗提升为全局
 - 背景/动机：用户反馈标题栏「新建连接」会先关闭左侧「连接管理」侧栏，再点又打开侧栏+弹窗——二者不应联动，新建后只要侧栏开着能看到即可。
 - 根因：新建/编辑连接弹窗 DOM 写在 SessionPanel 内，而 SessionPanel 仅在侧栏可见时挂载；标题栏菜单项为让弹窗能渲染，被迫 `store.showLeftSidebar=true; store.selectPanel("sessions")` 先开侧栏。

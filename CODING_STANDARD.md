@@ -467,6 +467,8 @@ Tauri IPC 是本项目性能最大风险点，必须遵守：
 3. **activity bar / 侧栏面板用 v-if**：非频繁切换的面板（设置、SSH 密钥）用 `v-if` 懒加载，减少初始 DOM 节点数量。
 4. **禁止深度 watch**：**禁止**对 snapshot、grid、session 列表做 `watch(() => state.snapshot, ..., { deep: true })`。深层 watch 遍历整个数组触发响应式，每帧开销 ~5ms。改成浅比较或事件驱动。
 5. **Canvas DOM 元素加 CSS containment**：Canvas 元素的 CSS 必须包含 `contain: paint; will-change: contents;`。告诉浏览器这是独立绘制区域，重排/重绘不向外扩散。
+6. **弹窗全局挂载（对齐前端 TS 规约 §4.7）**：新建/编辑/设置等 Modal 在 `App.vue` 挂载一次（`Teleport to="body"`），显隐由 store 布尔控制；禁止寄生在只在侧栏可见时才挂载的面板组件内；调用方不得为渲染弹窗而切换侧栏/布局（曾出现标题栏「新建连接」与侧栏联动的 bug）。
+7. **打开 SSH 主机必须显式构造连接对象（对齐前端 TS 规约 §3.6）**：`Host` 不含 `ssh` 字段，走 `openTerminalForHost` 时 SSH 主机须构造 `ssh:{host,port,user,password,group,displayName}`，严禁透传 `Host`（否则回退本地 shell）。
 
 ### 9.9 构建硬约束
 

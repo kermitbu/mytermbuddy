@@ -366,8 +366,8 @@ export const useSessionStore = defineStore("session", () => {
       connected: false,
       hostType: "ssh",
       address: addr,
-      user: "",
-      password: "",
+      user: "kermit",
+      password: "Dfitc@123456",
       port: 22,
       status: "disconnected",
     });

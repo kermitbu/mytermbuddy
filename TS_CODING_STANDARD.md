@@ -101,6 +101,7 @@
 3. **跨组件通信走 store 或事件**：全局弹窗用 Pinia 状态 + `<Teleport to="body">`；`window` 自定义事件按 `event_name` 分类型（如 `term-output`、`dock-drag-move`），新增类型不修改现有分发逻辑（对齐母规约 1.4）。
 4. **前端不持有 Term 引用**：终端字节流/绘制只在 Canvas；DOM 只做布局。禁止在前端 store/组件里存 Rust Term/PTY 对象。
 5. **store action 单一职责**：一个 action 只做一件事（如 `selectPanel` 只管面板开关），**禁止**在一个 action 里混入无关逻辑（对齐母规约 1.6 command 单一职责）。
+6. **`Host` 不含 ssh 连接对象，打开 SSH 必须显式构造**：`Host` 聚合类型只存展示/分组元数据（address/user/password/port/hostType/group），**不含** `ssh` 连接对象字段。凡走 `pane.openTerminalForHost` 的「打开主机 / 新建会话」入口（分组树双击、右键「打开」、新建连接确认后开 tab），SSH 主机必须显式构造 `ssh: { host, port, user, password, group, displayName }` 再传入；**严禁**直接透传 `Host` 实例（否则 `tab.ssh` 为空，后端回退本地 shell 如 PowerShell，而非建 SSH 连接）。本地主机传 `shell`。此边界是类型系统刻意设计，违反即静默退化为本地终端。
 
 ---
 
@@ -112,6 +113,7 @@
 4. **模板表达式简洁**：模板里禁止写复杂逻辑/方法调用（重计算移 `computed`/`watch`）；`v-if` 条件用已算好的布尔。
 5. **弹窗层叠**：全局弹窗用 `<Teleport to="body">`，避免父级 `backdrop-filter`/`transform` 创建层叠上下文把下拉/弹窗困住（曾出现标题栏下拉被侧栏盖住，靠提升 z-index 解决）。
 6. **基础可访问性（a11y）**：Canvas 终端画布天然不可访问，但周围 UI（按钮、菜单、设置页、弹窗）须基本键盘可达与语义标注——可交互元素用原生 `<button>`/`<input>` 而非 `<div @click>`；必要的 `role`/`aria-label`/`tabindex` 补上；主流程（菜单、设置、弹窗开关）支持键盘操作（Tab 聚焦 / Enter 触发 / Esc 关闭）。
+7. **弹窗/Modal 必须全局挂载，不依赖面板挂载时机**：新建/编辑/设置等弹窗组件在 `App.vue` 挂载一次（`<Teleport to="body">`），显隐由对应 store 布尔（如 `showNewHostDialog`）控制；**禁止**把弹窗 DOM 放进只在特定面板/侧栏可见时才挂载的组件（如 `SessionPanel`）。调用方按钮只置该布尔，**禁止**为「让弹窗能渲染」去切换侧栏/布局可见性（曾发生标题栏「新建连接」被迫先开「连接管理」侧栏、再点又关的联动 bug，根因就是弹窗寄生在侧栏组件内）。多个入口（标题栏菜单、面板分区头）共用同一全局弹窗，行为一致。
 
 ---
 

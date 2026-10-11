@@ -28,7 +28,24 @@ const onHostClick = () => {};
  * shell 种类随 tab 透传到 create_session，确保启动正确 shell。
  */
 const openHost = (h: Host) => {
-  const id = pane.openTerminalForHost(h);
+  // 关键：openTerminalForHost 需要显式 ssh 连接对象，Host 本身不含 ssh 字段；
+  // 若直接透传 Host，tab.ssh 为空，后端会回退本地 shell（如 PowerShell）而非建 SSH 连接。
+  const id = pane.openTerminalForHost(
+    h.hostType === "ssh" && h.address
+      ? {
+          id: h.id,
+          name: h.name,
+          ssh: {
+            host: h.address,
+            port: h.port || 22,
+            user: h.user || "",
+            password: h.password || "",
+            group: h.group ?? "",
+            displayName: h.name,
+          },
+        }
+      : { id: h.id, name: h.name, shell: h.shell },
+  );
   session.selectHost(h.id);
   session.selectSession(id);
 };
