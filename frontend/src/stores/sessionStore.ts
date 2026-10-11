@@ -175,6 +175,50 @@ export const useSessionStore = defineStore("session", () => {
     if (s) s.name = trimmed;
   };
 
+  /** 编辑已存在主机的连接配置（IP/用户/密码/端口/分组/显示名）：更新前端 Host 对象，
+   *  分组变化时移动并持久化；同步已开 tab 的 ssh/shell 配置（下次新建该主机终端用新参数，
+   *  已建立连接不自动重连，符合终端工具常理）。密码留空则保留原值（编辑时不回显、不清空）。 */
+  const editingHostId = ref<string | null>(null);
+  const openEditHost = (h: Host) => {
+    editingHostId.value = h.id;
+  };
+  /**
+   * 「新建连接」弹窗显隐（store 级布尔，侧栏按钮与标题栏菜单共用同一弹窗）。
+   * 弹窗 DOM 在 SessionPanel 内 Teleport 到 body，故需侧栏「连接管理」面板可见才会渲染；
+   * requestCreateHost 仅置此布尔，展开侧栏/选中面板由调用方（标题栏菜单）负责。
+   */
+  const showNewHostDialog = ref(false);
+  const requestCreateHost = () => {
+    showNewHostDialog.value = true;
+  };
+  const updateHost = (
+    id: string,
+    patch: { name: string; groupName: string; address?: string; user?: string; password?: string; port?: number },
+  ) => {
+    const host = findHostById(id);
+    if (!host) return;
+    const name = patch.name.trim() || host.name;
+    host.name = name;
+    if (patch.address !== undefined) host.address = patch.address;
+    if (patch.user !== undefined) host.user = patch.user;
+    host.password = patch.password && patch.password.length ? patch.password : host.password;
+    if (patch.port !== undefined) host.port = patch.port;
+    const newPath = (patch.groupName || "").split("/").map((s) => s.trim()).filter(Boolean);
+    const oldPath = hostCurrentPath(id);
+    const changed = newPath.length !== oldPath.length || newPath.some((s, i) => s !== oldPath[i]);
+    if (changed) {
+      moveHostToPath(host, newPath);
+      setHostGroup(id, newPath.join("/"));
+    }
+    pane.updateHostConnection(id, {
+      name,
+      address: host.address,
+      user: host.user,
+      password: host.password,
+      port: host.port,
+    });
+  };
+
   /** 按「/」分隔的路径定位或新建分组（如 环境/区域/集群），逐级缺失则创建，返回最深一层分组 */
   let groupSeq = 0;
   const ensureGroupPath = (path: string): HostGroup => {
@@ -294,6 +338,39 @@ export const useSessionStore = defineStore("session", () => {
     }
   };
 
+  /**
+   * 预置测试连接：每次启动确保存在 192.168.100.138 的 SSH 主机（用户要求免手动重复添加）。
+   * 仅向分组树加一条 Host，不自动开 tab、不调后端（SSH 连接参数本就不落盘）；
+   * 同地址已存在（含后端 session-list 推送）则跳过，避免重复。打开前需先「编辑」填用户名/密码（端口默认 22）。
+   */
+  const seedTestHost = () => {
+    const addr = "192.168.100.138";
+    const exists = (() => {
+      let found = false;
+      const walk = (gs: HostGroup[]) => {
+        for (const g of gs) {
+          if (g.hosts.some((h) => h.address === addr)) found = true;
+          if (g.children) walk(g.children);
+        }
+      };
+      walk(hostGroups.value);
+      return found;
+    })();
+    if (exists) return;
+    const group = ensureGroupPath("测试");
+    group.hosts.push({
+      id: "h_seed_test_138",
+      name: "测试机 138",
+      connected: false,
+      hostType: "ssh",
+      address: addr,
+      user: "",
+      password: "",
+      port: 22,
+      status: "disconnected",
+    });
+  };
+
   // 每个分组独立折叠（按 id 记录），供递归树组件使用
   const collapsedGroups = reactive<Record<string, boolean>>({});
   const toggleGroup = (id: string) => {
@@ -346,9 +423,25 @@ export const useSessionStore = defineStore("session", () => {
       }
     }
     return null;
-  };
+    };
 
-  /** 判断 ancestorId 是否为 nodeId 的祖先（含间接），用于阻止把分组拖进自身子树 */
+    /** 按 id 递归查找主机（编辑主机弹窗预填用） */
+    const findHostById = (id: string): Host | null => {
+      const walk = (groups: HostGroup[]): Host | null => {
+        for (const g of groups) {
+          const h = g.hosts.find((x) => x.id === id);
+          if (h) return h;
+          if (g.children) {
+            const r = walk(g.children);
+            if (r) return r;
+          }
+        }
+        return null;
+      };
+      return walk(hostGroups.value);
+    };
+
+    /** 判断 ancestorId 是否为 nodeId 的祖先（含间接），用于阻止把分组拖进自身子树 */
   const isDescendant = (ancestorId: string, nodeId: string): boolean => {
     const a = findGroupById(hostGroups.value, ancestorId);
     if (!a) return false;
@@ -534,6 +627,8 @@ export const useSessionStore = defineStore("session", () => {
     } catch (e) {
       console.warn("session-list sync failed:", e);
     }
+    // 始终确保测试连接存在（即便后端不可用，前端也有条目可编辑/打开）
+    seedTestHost();
   };
 
   /**
@@ -686,6 +781,12 @@ export const useSessionStore = defineStore("session", () => {
     selectSession,
     renameSession,
     createHost,
+    findHostById,
+    editingHostId,
+    openEditHost,
+    updateHost,
+    showNewHostDialog,
+    requestCreateHost,
     createGroup,
     collapseAllGroups,
     expandAllGroups,

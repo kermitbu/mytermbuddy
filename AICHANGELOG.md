@@ -1378,6 +1378,24 @@ npm run dev:all
 <details>
 <summary>汇总前的完整历史（15 条）</summary>
 
+## 2026-10-11 预置测试连接（免重启重复添加）
+- 背景/动机：用户要求每次重启（前端内存态重置）不必手动重新添加 ssh 192.168.100.138，需一个常驻「测试连接」。
+- 关键改动点：sessionStore 新增 `seedTestHost()`，在 `initSessionSync`（无论后端 list_sessions 拉取成败）末尾调用——向分组树加一条 SSH 主机（id 固定 `h_seed_test_138`、address `192.168.100.138`、port 22、name「测试机 138」、分组「测试」、user/password 留空、status disconnected）。同地址已存在（含后端 session-list 推送）则跳过，避免重复；仅加 Host 条目，不自动开 tab、不调后端 add_host（SSH 连接参数本就不落盘，符合现有约束）。利用 `applySessionList` 只增不减的特性：种子先入树，后端空拉取不会清掉它。
+- 约束与权衡：固定 id 便于与后端推送按 id 对齐；user/password 留空需「打开」前先右键「编辑」填凭证（上一轮已支持编辑）；若用户手动删了该条目，重启仍会重新种子（符合「不用每次加」诉求）。
+- 验证：vue-tsc + vite build 通过，零 lint 错误。
+
+## 2026-10-11 会话管理更名连接管理 + 分区按钮 hover 显示 + 标题栏新建连接
+- 背景/动机：用户反馈 (1)「会话管理」概念改为「连接管理」更贴切；(2) 主机分组头部的工具按钮应像 VSCode 那样鼠标移上去才显示；(3) 标题栏「会话」菜单加「新建连接」，与侧栏新建按钮同一弹窗。
+- 关键改动点：UI 文案「会话」→「连接」——侧栏第三段标题「会话」→「连接」、弹窗标题「新建/编辑主机」→「新建/编辑连接」、侧栏按钮 tooltip「新建主机」→「新建连接」、活动栏面板标题「会话管理」→「连接管理」（panelStore）、标题栏菜单「会话(S)」→「连接(C)」且访问键 Alt+S→Alt+C。VSCode 风格：SessionPanel 分区头工具按钮（新建连接/新建分组/折叠所有）默认 `opacity:0`，`.sp-head:hover .sp-tools` 时淡入。跨组件新建连接：sessionStore 新增 `showNewHostDialog` 布尔与 `requestCreateHost()`；侧栏按钮与标题栏菜单共用同一弹窗（弹窗 DOM 在 SessionPanel 内 Teleport，由 store 布尔驱动 v-if）；标题栏菜单项 action 先 `store.showLeftSidebar=true` + `store.selectPanel("sessions")` 确保面板可见再 `requestCreateHost()`（因侧栏用 v-if 卸载，布尔驱动可避免 watch 信号错过挂载时机）。
+- 约束与权衡：仅改面向用户的 UI 文案，不批量重命名内部 store/类型名（sessionStore/paneStore 字段保留，避免大范围重构与回归）；`activeLeftPanel` 是只读属性，设置面板走 `selectPanel()` 而非直接赋值。按钮 hover 隐藏后用户需悬停分区头才发现工具，与 VSCode 行为一致（可发现性靠 hover 提示）。
+- 验证：vue-tsc + vite build 通过，零 lint 错误。
+
+## 2026-10-11 会话（主机连接）二次编辑
+- 背景/动机：用户反馈已添加的主机（SSH 连接配置：IP/用户/密码/端口/分组/显示名）无法二次修改——此前 SessionPanel 只有「新建主机」弹窗，右键菜单仅有「打开」。
+- 关键改动点：复用新建主机弹窗做「编辑模式」。sessionStore 新增 `editingHostId`/`openEditHost`/`updateHost`/`findHostById`；SessionPanel 用 `watch(editingHostId)` 预填表单并弹窗（密码不回显、留空=保留原值），确认时按 editingHostId 分流新建/更新；GroupTree 右键菜单新增「编辑」项。updateHost 改前端 Host 对象、分组变化时 `moveHostToPath`+`setHostGroup` 持久化，并调用 paneStore 新增的 `updateHostConnection` 同步所有该 hostId 已开 tab 的 ssh 配置与 title（保留编号前缀）。已建立 PTY 连接不自动重连，下次「打开」该主机用新参数建连。
+- 约束与权衡：后端无 update_host 命令（SSH 连接参数本就不落盘，仅 group/status 持久化），故编辑仅更新前端状态与已开 tab；符合终端工具「改连接信息需重开终端」常理。密码安全：编辑弹窗不回显原密码，留空即保留——避免明文暴露与误清空。本地 shell 主机 display_name 由 tab 标题权威，编辑 SSH 主机则同步 ssh.displayName。
+- 验证：vue-tsc + vite build 通过，零 lint 错误。
+
 ## 2026-10-03 全面性能硬约束（4 个子节 + 17 条红线 + 6 项基准测试）
 - 背景/动机：用户明确要求"要性能尽可能好"，当前规范里的性能约束只有 clone 决策顺序、Canvas 两层优化、IPC 批量攒包这几块，不成体系且不够硬。需要补齐 Rust 后端、Tauri/WebView2、Vue/Pinia、构建四个维度的可执行硬约束。
 - 关键改动点：CODING_STANDARD 新增 9.6 Rust 后端硬约束（channel 硬容量 256、Vec 预分配、热路径禁 format!/Box、spawn 数量上限、Mutex try_lock）；9.7 Tauri/WebView2 硬约束（GPU 强制加速、禁透明/毛玻璃、rAF 无脏数据跳过、Canvas 禁抗锯齿）；9.8 Vue/Pinia 硬约束（markRaw snapshot、v-show 替 v-if、禁深度 watch、CSS containment）；9.9 构建硬约束（release profile 4 项参数、log max_level_warn、vite esbuild 压缩 + 关 source map、包体积目标）。总则新增第 13 条"性能硬约束优先级最高"。检查清单新增两组：性能硬约束红线（17 条逐项验证）+ 性能基准测试（6 项每 Phase DoD 必须跑）。

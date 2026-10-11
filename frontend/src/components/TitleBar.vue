@@ -32,12 +32,12 @@ interface MenuGroup {
 }
 
 const menus: MenuGroup[] = [
-  // 会话菜单（访问键 Alt+S）：终端软件以「会话」为中心，文件菜单不符合产品语义
+  // 连接菜单（访问键 Alt+C）：终端软件以「连接」为中心，文件菜单不符合产品语义
   {
-    name: "会话(S)",
+    name: "连接(C)",
     items: [
+      { label: "新建连接…", action: () => { store.showLeftSidebar = true; store.selectPanel("sessions"); session.requestCreateHost(); } },
       { label: "新建群发…", action: () => (session.showBroadcastDialog = true) },
-      { label: "新建连接…（Phase 5 实现）", disabled: true },
     ],
   },
   {
@@ -83,10 +83,10 @@ onUnmounted(() => document.removeEventListener("click", onDocClick));
 // Ctrl+B 主侧栏 / Ctrl+Alt+B 辅助侧栏 / Ctrl+Shift+B 活动栏 / Ctrl+, 首选项（设置页）
 // 注意：先匹配修饰键多的组合（Alt/Shift），否则 Ctrl+B 会截胡 Ctrl+Alt+B / Ctrl+Shift+B
 const onMenuKeydown = (e: KeyboardEvent) => {
-  // Alt+S：会话菜单访问键（菜单名标注的 (S)）
-  if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "s") {
+  // Alt+C：连接菜单访问键（菜单名标注的 (C)）
+  if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "c") {
     e.preventDefault();
-    toggleMenu("会话(S)");
+    toggleMenu("连接(C)");
     return;
   }
   if (!(e.ctrlKey || e.metaKey)) return;

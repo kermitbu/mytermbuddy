@@ -225,6 +225,7 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
         :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
         @click.stop
       >
+        <div class="ctx-item" @click="session.openEditHost(ctxMenu.host); closeCtxMenu()">编辑</div>
         <div class="ctx-item" @click="openHost(ctxMenu.host); closeCtxMenu()">打开</div>
       </div>
     </div>

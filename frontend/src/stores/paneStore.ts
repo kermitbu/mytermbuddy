@@ -415,6 +415,40 @@ export const usePaneStore = defineStore("pane", () => {
   };
 
   /**
+   * 同步已开终端 tab 的 SSH 连接配置（编辑主机后调用）：按 hostId 找到所有 tab，
+   * 更新其 ssh 字段（密码/地址/用户/端口/显示名），并刷新 title 显示名（保留编号前缀）。
+   * 已建立的 PTY 连接不自动重连，下次「打开」该主机会用新参数建连。
+   */
+  const updateHostConnection = (
+    hostId: string,
+    patch: { name?: string; address?: string; user?: string; password?: string; port?: number },
+  ) => {
+    const walk = (node: PaneNode | null): void => {
+      if (!node) return;
+      if (node.kind === "leaf") {
+        for (const t of node.tabs) {
+          if (t.hostId !== hostId) continue;
+          if (t.ssh) {
+            if (patch.address !== undefined) t.ssh.host = patch.address;
+            if (patch.user !== undefined) t.ssh.user = patch.user;
+            if (patch.password !== undefined) t.ssh.password = patch.password;
+            if (patch.port !== undefined) t.ssh.port = patch.port;
+            if (patch.name !== undefined) t.ssh.displayName = patch.name;
+          }
+          if (patch.name !== undefined) {
+            const prefix = t.title.includes(". ") ? t.title.split(". ")[0] : "";
+            t.title = prefix ? `${prefix}. ${patch.name}` : patch.name;
+          }
+        }
+      } else {
+        walk(node.children[0]);
+        walk(node.children[1]);
+      }
+    };
+    walk(root.value);
+  };
+
+  /**
    * 右键 tab 拆分（分屏入口一）：把该 tab 移到原 pane 右侧（horizontal）或下侧（vertical）的新 pane。
    * 流程：先按目标 leaf 位置插入 split（新 leaf 持有该 tab），再从原 leaf 摘走 tab（空则收缩）。
    */
@@ -554,6 +588,7 @@ export const usePaneStore = defineStore("pane", () => {
     closeBroadcastTab,
     closeTab,
     renameTab,
+    updateHostConnection,
     splitTab,
     setSplitRatio,
     beginTabDrag,

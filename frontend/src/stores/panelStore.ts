@@ -53,7 +53,7 @@ export interface Panel {
  *  默认列归属：左栏 = 会话管理 / 文件管理 / 搜索 / SSH 密钥；右栏 = 快速命令 / 命令历史 / 资源监控。
  *  搜索面板（search）功能为搜索主窗体终端文本（VSCode 风格），真实匹配 Phase 9 落地。 */
 const INITIAL_PANELS: Panel[] = [
-  { id: "sessions",         icon: "📂", title: "会话管理",   defaultSide: "left",  dockSide: "left",  active: true,  openIn: "sidebar" },
+  { id: "sessions",         icon: "📂", title: "连接管理",   defaultSide: "left",  dockSide: "left",  active: true,  openIn: "sidebar" },
   { id: "file-tree",        icon: "📁", title: "文件管理",   defaultSide: "left",  dockSide: "left",  active: false, openIn: "sidebar" },
   { id: "search",           icon: "🔍", title: "搜索",       defaultSide: "left",  dockSide: "left",  active: false, openIn: "sidebar" },
   { id: "ssh-keys",         icon: "🔑", title: "SSH 密钥",   defaultSide: "left",  dockSide: "left",  active: false, openIn: "sidebar" },
