@@ -1378,6 +1378,12 @@ npm run dev:all
 <details>
 <summary>汇总前的完整历史（15 条）</summary>
 
+## 2026-10-11 终端字体改为 LazyVim 风格（JetBrains Mono Nerd Font）
+- 用户偏好 LazyVim 观感。终端为 Canvas 自绘，字体由 `TerminalCanvas.vue` 的 `FONT` 常量控制。
+- 改为 LazyVim 标志字体 `JetBrains Mono Nerd Font`（带图标字形），逐级回退：`JetBrains Mono → FiraCode Nerd Font → Cascadia Code → Cascadia Mono → Consolas → Courier New → monospace`；字号 13→14px。
+- 说明：需在本机安装 **JetBrains Mono Nerd Font**（nerd-fonts）才能看到图标字形，否则按 fallback 串回退到 Consolas 等宽。LazyVim 默认 `guifont=monospace:h17`，想要完全一致可把 `FONT_PX` 调到 17。
+- 验证：vue-tsc + vite build 通过（89 modules）。
+
 ## 2026-10-11 搜索框对齐 VSCode 截图（左侧箭头 + 框内右侧图标 + 右下角 …）
 - 参考用户提供的 VSCode 搜索面板截图，搜索面板布局改为：左侧 `›` 展开箭头（点击旋转 90° 展开/收起搜索选项）、输入框**内部**右侧嵌 `Aa`（区分大小写）/ `ab`（全词匹配，带下划线，对齐 codicon-whole-word）/ `.*`（正则）三个切换按钮，输入框右下角 `…` 展开更多选项。
 - 新增「搜索选项」区（`›` 与 `…` 共用展开态）：范围（全部打开的终端 / 仅当前终端）、结果上限（默认 500，防海量输出卡顿）、↻ 重新搜索。
