@@ -51,11 +51,11 @@ watch(
 const confirmHost = () => {
   if (!hostGroupName.value.trim()) return;
   const payload = {
-    name: hostName.value,
-    groupName: hostGroupName.value,
-    address: hostAddress.value,
-    user: hostUser.value,
-    password: hostPassword.value,
+    name: hostName.value.trim(),
+    groupName: hostGroupName.value.trim(),
+    address: hostAddress.value.trim(), // 去首尾空格，避免 "192.168.100.138 " 之类被原样传后端导致解析失败 (os error 11001)
+    user: hostUser.value.trim(),
+    password: hostPassword.value, // 密码不 trim（可能含有意空格）
     port: Number(hostPort.value) || 22,
   };
   if (session.editingHostId) {

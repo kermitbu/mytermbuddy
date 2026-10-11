@@ -145,6 +145,8 @@ const requestCreate = () => {
   if (props.ssh) {
     // SSH 会话：密码登录远程主机（Phase 5）。同 session_id 已存在则后端只 resize，天然幂等。
     const s = props.ssh;
+    // 诊断：打印实际传给后端的主机串，便于排查连接失败（如 "不知道这样的主机" os error 11001 = host 非空但无法解析）
+    console.log("[ssh] create_ssh_session →", { host: s.host, port: s.port, user: s.user, group: s.group, displayName: s.displayName });
     invoke("create_ssh_session", {
       sessionId: props.sessionId,
       hostId: props.hostId ?? props.sessionId,

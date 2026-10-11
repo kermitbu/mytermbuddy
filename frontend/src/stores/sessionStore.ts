@@ -193,6 +193,25 @@ export const useSessionStore = defineStore("session", () => {
     editingHostId.value = null; // 确保是「新建」而非「编辑」残留态
     showNewHostDialog.value = true;
   };
+  /**
+   * 为主机打开一个新终端 tab（双击分组树主机 / 双击主区 tab 标题「再开一个」共用，单一来源）。
+   * 关键：`Host` 不含 `ssh` 连接对象，必须显式构造 `ssh` 再传给 `openTerminalForHost`（见 TS 规约 §3.6）；
+   * 直接透传 `Host` 会让 `tab.ssh` 为空、后端回退本地 shell（如 PowerShell）。SSH 主机构造 ssh 对象，本地主机传 shell。
+   */
+  const openHostNewTab = (h: Host): string => {
+    const sid = pane.openTerminalForHost(
+      h.hostType === "ssh" && h.address
+        ? {
+            id: h.id,
+            name: h.name,
+            ssh: { host: h.address.trim(), port: h.port || 22, user: (h.user || "").trim(), password: h.password || "", group: h.group ?? "", displayName: h.name },
+          }
+        : { id: h.id, name: h.name, shell: h.shell },
+    );
+    selectHost(h.id);
+    selectSession(sid);
+    return sid;
+  };
   const updateHost = (
     id: string,
     patch: { name: string; groupName: string; address?: string; user?: string; password?: string; port?: number },
@@ -365,6 +384,7 @@ export const useSessionStore = defineStore("session", () => {
       name: "测试机 138",
       connected: false,
       hostType: "ssh",
+      group: "测试",
       address: addr,
       user: "kermit",
       password: "Dfitc@123456",
@@ -659,7 +679,13 @@ export const useSessionStore = defineStore("session", () => {
       c.host.sessionCount = rh.session_count;
       c.host.status = rh.status;
       c.host.hostType = rh.host_type;
-      c.host.address = rh.host_addr;
+      // 后端 host_addr 形如 "ip:port"，必须拆出纯地址；否则二次打开会把 ":port" 当主机名 → os error 11001
+      const ci = rh.host_addr.lastIndexOf(":");
+      c.host.address = ci > 0 ? rh.host_addr.slice(0, ci) : rh.host_addr;
+      if (ci > 0) {
+        const p = Number(rh.host_addr.slice(ci + 1));
+        if (p) c.host.port = p;
+      }
       const target = rh.group ? rh.group.split("/").map((s) => s.trim()).filter(Boolean) : [];
       const same = target.length === c.path.length && target.every((s, i) => s === c.path[i]);
       if (!same) moveHostToPath(c.host, target);
@@ -674,7 +700,8 @@ export const useSessionStore = defineStore("session", () => {
         sessionCount: rh.session_count,
         status: rh.status,
         hostType: rh.host_type,
-        address: rh.host_addr,
+        address: (() => { const i = rh.host_addr.lastIndexOf(":"); return i > 0 ? rh.host_addr.slice(0, i) : rh.host_addr; })(),
+        port: (() => { const i = rh.host_addr.lastIndexOf(":"); const p = i > 0 ? Number(rh.host_addr.slice(i + 1)) : 0; return p || 22; })(),
         shell: rh.host_id.startsWith("local-") ? rh.host_id.slice("local-".length) : undefined,
         group: rh.group,
       };
@@ -789,6 +816,7 @@ export const useSessionStore = defineStore("session", () => {
     updateHost,
     showNewHostDialog,
     requestCreateHost,
+    openHostNewTab,
     createGroup,
     collapseAllGroups,
     expandAllGroups,

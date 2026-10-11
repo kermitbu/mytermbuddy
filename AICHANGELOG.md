@@ -1378,6 +1378,27 @@ npm run dev:all
 <details>
 <summary>汇总前的完整历史（15 条）</summary>
 
+## 2026-10-11 修复分组乱跑 + 二次打开 SSH 报 "不知道这样的主机" (os error 11001)
+- 现象：打开【测试机138】时主机从「测试」分组跑到「本地环境」；再次打开（term-2）后端报 `ssh connect failed: 不知道这样的主机 (os error 11001)`。
+- 根因（两个叠加 bug）：
+  1. `applySessionList` 把后端回推的 `rh.host_addr`（后端 `ensure_ssh_host` 存为 `format!("{addr}:{port}")` = `"192.168.100.138:22"`，见 src/session/mod.rs:432）**原样赋给 `c.host.address`**。第 1 次打开时 `address` 还是纯净 IP、连接正常发起；后端回推把 `address` 污染成 `192.168.100.138:22`；第 2 次打开把整串当主机名传给 russh → 解析失败 11001。
+  2. `seedTestHost` 漏设 `group` 字段 → `openHostNewTab` 传 `group: ""` → 后端 `ensure_ssh_host` 把主机记到空分组，前端显示为「本地环境」。
+- 改动：`applySessionList` 两处（现有主机覆盖行681、新增主机分支行696）对 `host_addr` 用 `lastIndexOf(":")` 拆出纯 `address` 与 `port`（兼容 IPv6 `[::1]:22`）；`seedTestHost` 补 `group: "测试"`，并确保 `user/password` 预置（kermit / Dfitc@123456）。`TerminalCanvas` 的连接前 `[ssh] create_ssh_session →` 日志保留以便排查。
+- 验证：vue-tsc + vite build 通过（85 modules）。重启后：138 留在「测试」分组、多次双击均用纯净 IP 连接。
+
+## 2026-10-11 防御 SSH 连接 "不知道这样的主机" (os error 11001) + 诊断日志
+- 现象：双击已打开的 138 再开一个 tab，后端报 `ssh connect failed: 不知道这样的主机 (os error 11001)`。
+- 分析：11001 = WSAHOST_NOT_FOUND，host 字符串非空但无法解析；已核对前后端字段映射正确（`TerminalCanvas` 传 `host=s.host` → 后端 `create_ssh_session(host: String)`），故问题在传过去的 host 串本身——多为首尾空格 / 带 `:端口` / `ssh://` 前缀 / 填成了主机名（后端 `host.is_empty()` 校验通过，所以不是空串）。保存与开 tab 两处此前均未 trim。
+- 改动：`NewHostDialog.confirmHost` 对 address/user/groupName/name 做 trim（密码不 trim，避免误删有意空格）；`sessionStore.openHostNewTab` 构造 ssh 时对 address/user 再 trim（双保险）；`TerminalCanvas` 发起 `create_ssh_session` 前 `console.log` 打印实际 host/port/user，便于定位。
+- 验证：vue-tsc + vite build 通过（85 modules）。待用户在 DevTools 看 `[ssh] create_ssh_session →` 实际 host 值，并确认左侧 138 编辑框 IP 为纯 `192.168.100.138` 且 `Test-NetConnection 192.168.100.138 -Port 22` 可达。
+
+## 2026-10-11 修复双击主区 tab「再开一个」也回退 PowerShell（统一开主机入口）
+- 背景/动机：上一轮修了分组树双击/右键「打开」后，用户反馈双击主区已存在的 138 tab 标题想「再开一个」，新 tab 仍是 PowerShell——同一类 bug 的第二个入口。
+- 根因：`PaneView.onTabTitleDblClick`（`PaneView.vue:73`）调 `store.openTerminalForHost(host)`，直接把 `Host` 透传进去（与之前 GroupTree 的错法一致），`tab.ssh` 为空 → 后端回退本地 shell。
+- 关键改动点：把「构造 ssh 对象并开新 tab」抽成 `sessionStore.openHostNewTab(h)`，作为分组树与主区 tab 双击的**单一来源**（SSH 构造 `ssh:{host,port,user,password,group,displayName}`，本地传 `shell`，内部顺带 `selectHost`/`selectSession`）；`GroupTree.openHost` 与 `PaneView.onTabTitleDblClick` 均改调它，删掉各自内联的透传/构造；并清理 `GroupTree` 因不再使用而残留的 `usePaneStore` 导入与声明。
+- 约束与权衡：彻底收敛到 TS 规约 §3.6 要求的单一构造路径，未来任何「打开主机」入口都应走 `openHostNewTab`，不再有第二个漏构造 ssh 的地方。行为不变（双击 tab 再开一个同主机会话、自动激活并联动段2/段3）。
+- 验证：vue-tsc + vite build 通过（85 modules），零 lint 错误。
+
 ## 2026-10-11 修复测试机打开变成 PowerShell + 种子填入真实 SSH 凭证
 - 背景/动机：用户点击预置「测试机 138」打开的竟是本地 PowerShell，而非远程 SSH；并补齐凭证（用户 kermit / 密码 Dfitc@123456 / 端口 22）。
 - 根因：`GroupTree.openHost` 直接把 `Host` 实例透传给 `pane.openTerminalForHost(h)`；但该函数需要显式 `ssh` 连接对象（`Host` 类型刻意不含 `ssh` 字段），导致 `tab.ssh` 为空，后端 `create_ssh_session` 收不到连接参数而回退本地 shell（PowerShell/cmd）。手动新建的连接之所以正常，是因为 `createHost` 在调 `openTerminalForHost` 时显式构造了 `ssh` 对象——分组树打开这条路径漏了。

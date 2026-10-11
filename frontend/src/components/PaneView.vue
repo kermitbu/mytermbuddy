@@ -70,7 +70,8 @@ const onTabTitleDblClick = (t: TermTab) => {
   if (!t.hostId) return;
   const host = session.allHosts.find((h) => h.id === t.hostId);
   if (!host) return;
-  const newId = store.openTerminalForHost(host);
+  // 走 store.openHostNewTab：内部显式构造 ssh 对象，避免直接透传 Host 导致回退本地 shell
+  const newId = session.openHostNewTab(host);
   if (store.activePaneId) store.activateTab(store.activePaneId, newId);
 };
 

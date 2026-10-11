@@ -8,12 +8,10 @@
 import { ref } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
 import type { Host, HostGroup, DropPosition } from "../stores/sessionStore";
-import { usePaneStore } from "../stores/paneStore";
 
 defineOptions({ name: "GroupTree" });
 defineProps<{ groups: HostGroup[]; depth: number }>();
 const session = useSessionStore();
-const pane = usePaneStore();
 
 /**
  * 第一段「主机分组」单击主机：不做任何选中/联动切换——会话切换只由第二段
@@ -28,26 +26,8 @@ const onHostClick = () => {};
  * shell 种类随 tab 透传到 create_session，确保启动正确 shell。
  */
 const openHost = (h: Host) => {
-  // 关键：openTerminalForHost 需要显式 ssh 连接对象，Host 本身不含 ssh 字段；
-  // 若直接透传 Host，tab.ssh 为空，后端会回退本地 shell（如 PowerShell）而非建 SSH 连接。
-  const id = pane.openTerminalForHost(
-    h.hostType === "ssh" && h.address
-      ? {
-          id: h.id,
-          name: h.name,
-          ssh: {
-            host: h.address,
-            port: h.port || 22,
-            user: h.user || "",
-            password: h.password || "",
-            group: h.group ?? "",
-            displayName: h.name,
-          },
-        }
-      : { id: h.id, name: h.name, shell: h.shell },
-  );
-  session.selectHost(h.id);
-  session.selectSession(id);
+  // 统一走 store 的 openHostNewTab（内部显式构造 ssh 对象，避免回退本地 shell）
+  session.openHostNewTab(h);
 };
 
 // --- 右键菜单：作为双击的等价入口，避免纯单击误开窗口 ---
