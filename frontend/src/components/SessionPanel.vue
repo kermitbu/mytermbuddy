@@ -6,7 +6,7 @@
  * 第二段：已连接主机列表（点击选中 → 决定第三段）
  * 第三段：选中主机的会话列表（二级选项，点击 → 主窗体切到该会话）
  */
-import { computed, reactive, ref, watch } from "vue";
+import { computed, reactive, ref } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
 import GroupTree from "./GroupTree.vue";
 
@@ -54,67 +54,6 @@ const cancelEdit = () => {
   editingId.value = null;
 };
 
-
-// --- 新建主机（弹窗）：Phase 1 仅前端生成，默认已连接并自动产生会话；Phase 4 接入 Rust 真实连接 ---
-// 分组可填可选：填已有分组名则归入，填新名则新建分组
-const groupOpen = ref(false);
-const hostName = ref("");
-const hostGroupName = ref("");
-const hostAddress = ref("");
-const hostUser = ref("");
-const hostPassword = ref("");
-const hostPort = ref(22);
-const openHostDialog = () => {
-  session.editingHostId = null; // 确保是「新建」而非「编辑」残留态
-  hostGroupName.value = session.hostGroups[0]?.name ?? "";
-  hostName.value = "";
-  hostAddress.value = "";
-  hostUser.value = "";
-  hostPassword.value = "";
-  hostPort.value = 22;
-  session.showNewHostDialog = true;
-};
-const confirmHost = () => {
-  if (!hostGroupName.value.trim()) return;
-  const payload = {
-    name: hostName.value,
-    groupName: hostGroupName.value,
-    address: hostAddress.value,
-    user: hostUser.value,
-    password: hostPassword.value,
-    port: Number(hostPort.value) || 22,
-  };
-  if (session.editingHostId) {
-    session.updateHost(session.editingHostId, payload);
-    session.editingHostId = null;
-  } else {
-    session.createHost(payload);
-  }
-  session.showNewHostDialog = false;
-};
-const cancelHost = () => {
-  session.editingHostId = null;
-  session.showNewHostDialog = false;
-};
-// 编辑模式：store 置 editingHostId 后，从树中拉出主机预填表单并弹窗（密码不回显，留空=保留原密码）
-watch(
-  () => session.editingHostId,
-  (id) => {
-    if (!id) return;
-    const h = session.findHostById(id);
-    if (!h) {
-      session.editingHostId = null;
-      return;
-    }
-    hostName.value = h.name ?? "";
-    hostGroupName.value = session.hostCurrentPath(id).join("/") || (session.hostGroups[0]?.name ?? "");
-    hostAddress.value = h.address ?? "";
-    hostUser.value = h.user ?? "";
-    hostPassword.value = "";
-    hostPort.value = h.port ?? 22;
-    session.showNewHostDialog = true;
-  },
-);
 
 
 // --- 新建分组（弹窗）：Phase 1 仅前端生成顶层分组；Phase 4 可对接真实分组同步 ---
@@ -183,7 +122,7 @@ const onLeaveRoot = () => {
         </span>
         <span class="sp-head-title">主机分组</span>
         <div class="sp-tools">
-          <button class="sp-tool" title="新建连接" @click.stop="openHostDialog">
+          <button class="sp-tool" title="新建连接" @click.stop="session.requestCreateHost()">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
           </button>
           <button class="sp-tool" title="新建分组" @click.stop="openGroupDialog">
@@ -272,65 +211,6 @@ const onLeaveRoot = () => {
       </div>
     </section>
   </div>
-
-  <!-- 新建主机弹窗 -->
-  <Teleport to="body">
-    <div v-if="session.showNewHostDialog" class="modal-mask" @click.self="cancelHost">
-      <div class="modal">
-        <div class="modal-title">{{ session.editingHostId ? '编辑连接' : '新建连接' }}</div>
-        <div class="modal-body">
-          <p class="modal-desc">
-            配置新主机的 SSH 连接信息。通常只需 IP、用户名与密码即可登录；主机名仅用于侧栏显示。
-          </p>
-          <label class="modal-row">
-            <span>IP</span>
-            <input v-model="hostAddress" placeholder="host 或 ip" @keyup.enter="confirmHost" />
-          </label>
-          <label class="modal-row">
-            <span>用户</span>
-            <input v-model="hostUser" placeholder="如 root" @keyup.enter="confirmHost" />
-          </label>
-          <label class="modal-row">
-            <span>密码</span>
-            <input v-model="hostPassword" type="password" :placeholder="session.editingHostId ? '留空则保留原密码' : '登录密码'" @keyup.enter="confirmHost" />
-          </label>
-          <label class="modal-row">
-            <span>端口</span>
-            <input v-model="hostPort" type="number" placeholder="22" @keyup.enter="confirmHost" />
-          </label>
-          <label class="modal-row">
-            <span>分组</span>
-            <div class="group-combo">
-              <input
-                v-model="hostGroupName"
-                placeholder="选择或输入新分组（可用 / 多级，如 环境/区域）"
-                @focus="groupOpen = true"
-                @blur="groupOpen = false"
-                @keyup.enter="confirmHost"
-              />
-              <div v-show="groupOpen" class="group-pop">
-                <div
-                  v-for="g in session.hostGroups"
-                  :key="g.id"
-                  @mousedown.prevent="hostGroupName = g.name; groupOpen = false"
-                >
-                  {{ g.name }}
-                </div>
-              </div>
-            </div>
-          </label>
-          <label class="modal-row">
-            <span>主机名</span>
-            <input v-model="hostName" placeholder="如 prod-web-01（可空）" @keyup.enter="confirmHost" />
-          </label>
-        </div>
-        <div class="modal-actions">
-          <button class="btn" @click="cancelHost">取消</button>
-          <button class="btn ok" @click="confirmHost">确定</button>
-        </div>
-      </div>
-    </div>
-  </Teleport>
 
   <!-- 新建分组弹窗 -->
   <Teleport to="body">

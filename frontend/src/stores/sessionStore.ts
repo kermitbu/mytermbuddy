@@ -181,14 +181,16 @@ export const useSessionStore = defineStore("session", () => {
   const editingHostId = ref<string | null>(null);
   const openEditHost = (h: Host) => {
     editingHostId.value = h.id;
+    showNewHostDialog.value = true; // 编辑也从全局弹窗打开（弹窗已提升为 App 级组件，不依赖侧栏）
   };
   /**
-   * 「新建连接」弹窗显隐（store 级布尔，侧栏按钮与标题栏菜单共用同一弹窗）。
-   * 弹窗 DOM 在 SessionPanel 内 Teleport 到 body，故需侧栏「连接管理」面板可见才会渲染；
-   * requestCreateHost 仅置此布尔，展开侧栏/选中面板由调用方（标题栏菜单）负责。
+   * 「新建连接」弹窗显隐（store 级布尔，标题栏菜单与侧栏「连接管理」按钮共用同一全局弹窗）。
+   * 弹窗 DOM 已提升为 App 级 NewHostDialog 组件（Teleport 到 body），故与侧栏是否可见无关；
+   * requestCreateHost 仅置此布尔 + 清编辑态，调用方无需（也不应）联动侧栏显隐。
    */
   const showNewHostDialog = ref(false);
   const requestCreateHost = () => {
+    editingHostId.value = null; // 确保是「新建」而非「编辑」残留态
     showNewHostDialog.value = true;
   };
   const updateHost = (

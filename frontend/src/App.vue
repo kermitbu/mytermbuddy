@@ -31,6 +31,7 @@ import MainArea from "./components/MainArea.vue";
 import TitleBar from "./components/TitleBar.vue";
 import BroadcastBar from "./components/BroadcastBar.vue";
 import BroadcastTargetDialog from "./components/BroadcastTargetDialog.vue";
+import NewHostDialog from "./components/NewHostDialog.vue";
 import StatusBar from "./components/StatusBar.vue";
 import { getPanelIconSvg } from "./components/icons";
 import { useQuickCommandStore } from "./stores/quickCommandStore";
@@ -202,6 +203,8 @@ if (typeof window !== "undefined") {
   </div>
   <!-- 群发目标选择弹窗（全局挂载，由顶部「会话」菜单触发，挂载点无关，内部 Teleport 到 body） -->
   <BroadcastTargetDialog v-if="session.showBroadcastDialog" @close="session.showBroadcastDialog = false" />
+  <!-- 新建/编辑连接弹窗（全局挂载，独立于侧栏显隐；标题栏与侧栏按钮共用） -->
+  <NewHostDialog />
 </template>
 
 <style>

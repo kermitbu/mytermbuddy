@@ -1378,6 +1378,13 @@ npm run dev:all
 <details>
 <summary>汇总前的完整历史（15 条）</summary>
 
+## 2026-10-11 修复「新建连接」与侧栏联动 + 弹窗提升为全局
+- 背景/动机：用户反馈标题栏「新建连接」会先关闭左侧「连接管理」侧栏，再点又打开侧栏+弹窗——二者不应联动，新建后只要侧栏开着能看到即可。
+- 根因：新建/编辑连接弹窗 DOM 写在 SessionPanel 内，而 SessionPanel 仅在侧栏可见时挂载；标题栏菜单项为让弹窗能渲染，被迫 `store.showLeftSidebar=true; store.selectPanel("sessions")` 先开侧栏。
+- 关键改动点：新增全局组件 `NewHostDialog.vue`（`<Teleport to="body">`，由 `App.vue` 挂载一次），承载新建/编辑连接表单（从 SessionPanel 迁出，复用 `side-panel-shared.css` 弹窗样式）；`sessionStore.requestCreateHost()` 仅置 `showNewHostDialog=true` + 清编辑态（不再要求调用方联动侧栏），`openEditHost()` 同时置 `showNewHostDialog=true`；`TitleBar.vue`「新建连接…」菜单项改为只 `session.requestCreateHost()`；`SessionPanel` 删除新建/编辑弹窗的 script 与模板块、移除仅弹窗使用的 `watch` 导入，分区头「新建连接」按钮改调 `session.requestCreateHost()`。
+- 约束与权衡：弹窗显隐完全由 store 布尔控制，与侧栏可见性解耦；标题栏与侧栏共用同一全局弹窗，行为一致；新建确认后连接进入分组树，用户打开侧栏即可见。编辑入口（GroupTree 右键）仍经 `openEditHost` → 同一弹窗。
+- 验证：vue-tsc + vite build 通过（85 modules），零 lint 错误。
+
 ## 2026-10-11 预置测试连接（免重启重复添加）
 - 背景/动机：用户要求每次重启（前端内存态重置）不必手动重新添加 ssh 192.168.100.138，需一个常驻「测试连接」。
 - 关键改动点：sessionStore 新增 `seedTestHost()`，在 `initSessionSync`（无论后端 list_sessions 拉取成败）末尾调用——向分组树加一条 SSH 主机（id 固定 `h_seed_test_138`、address `192.168.100.138`、port 22、name「测试机 138」、分组「测试」、user/password 留空、status disconnected）。同地址已存在（含后端 session-list 推送）则跳过，避免重复；仅加 Host 条目，不自动开 tab、不调后端 add_host（SSH 连接参数本就不落盘，符合现有约束）。利用 `applySessionList` 只增不减的特性：种子先入树，后端空拉取不会清掉它。
