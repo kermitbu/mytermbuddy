@@ -1378,6 +1378,28 @@ npm run dev:all
 <details>
 <summary>汇总前的完整历史（15 条）</summary>
 
+## 2026-10-11 搜索框对齐 VSCode 截图（左侧箭头 + 框内右侧图标 + 右下角 …）
+- 参考用户提供的 VSCode 搜索面板截图，搜索面板布局改为：左侧 `›` 展开箭头（点击旋转 90° 展开/收起搜索选项）、输入框**内部**右侧嵌 `Aa`（区分大小写）/ `ab`（全词匹配，带下划线，对齐 codicon-whole-word）/ `.*`（正则）三个切换按钮，输入框右下角 `…` 展开更多选项。
+- 新增「搜索选项」区（`›` 与 `…` 共用展开态）：范围（全部打开的终端 / 仅当前终端）、结果上限（默认 500，防海量输出卡顿）、↻ 重新搜索。
+- `runSearch` 支持 `scope`/`limit`；watch 依赖同步加入；命中达上限显示 "N+ 个结果"。
+- 配色沿用项目 Catppuccin 暗色主题（截图是 VSCode 浅色，仅借其**布局**，不改主题）。
+- 验证：vue-tsc + vite build 通过（89 modules）。
+
+## 2026-10-11 搜索面板改为 VSCode 风格（切换按钮移到输入框右侧）
+- 按用户要求把搜索框视觉对齐 VSCode：输入框右侧一排 toggle 按钮 **Aa（区分大小写）/ ab（全词匹配）/ .*（正则）**，激活态蓝色高亮（rgba(137,180,250,0.16) + #89b4fa）；最右侧保留 ↻ 重新搜索。原本输入框下方的复选横排（.opts）移除。输入框 padding-right 预留 104px 给右侧按钮区，避免文字被遮挡。
+- 验证：vue-tsc + vite build 通过（89 modules）。
+
+## 2026-10-11 实现搜索面板（dock 搜索主窗体终端文本，VSCode 风格）
+- 动机：Activity Bar 已有 search 面板（panelStore PanelId "search"，注释标记「真实匹配 Phase 9 落地」），此前是占位。用户要求像 VSCode 一样搜索主面板显示的内容，支持大小写/全词/正则，结果列表显示、点击跳转到对应位置。
+- 架构约束：终端是 Canvas 2D 自绘（TerminalCanvas），文本来自后端 `session-output` 推送的 `TermSnapshot.lines[].runs[].text`，无 xterm.js、无 scrollToLine；但后端已有 `term_scroll_to({sessionId, offset})`（TerminalCanvas:532）可用于跳转。
+- 关键改动：
+  1. 新增 `stores/termRegistry.ts`：非响应式 `Map<sessionId, TermSnap>`，TerminalCanvas 收到 `session-output` 时 `registerSnapshot` 登记最新快照、`onUnmounted` 时 `dropSnapshot`（避免进响应式系统导致每帧重渲）。
+  2. `paneStore.collectTabs()`：深度遍历 pane 树收集所有 `{paneId, tab}`（broadcast tab 无会话，搜索时跳过）。
+  3. 新增 `components/SearchPanel.vue`：输入框 + 区分大小写/全词/正则 三复选 + 实时防抖(150ms)搜索；遍历 collectTabs 对每个 tab 取快照、逐行拼接文本、正则匹配收集命中（行号=display_offset+row、命中列用于高亮）；结果按匹配列出（tab 标题·行号·整行文本，命中片段 <mark> 黄底高亮）；点击 → `activateTab` + `invoke term_scroll_to` 把匹配行居中（offset=max(0, absLine-floor(rows/2))）。
+  4. `SidePanel` 的 search 占位区替换为 `<SearchPanel />`。
+- 范围说明：前端仅持有**屏幕可见**快照，故当前搜索范围是各打开终端的可见内容；完整滚动历史搜索需后端配合（序列化 scrollback 或新增 search command），后续可扩展。
+- 验证：vue-tsc + vite build 通过（89 modules）。
+
 ## 2026-10-11 修复分组乱跑 + 二次打开 SSH 报 "不知道这样的主机" (os error 11001)
 - 现象：打开【测试机138】时主机从「测试」分组跑到「本地环境」；再次打开（term-2）后端报 `ssh connect failed: 不知道这样的主机 (os error 11001)`。
 - 根因（两个叠加 bug）：

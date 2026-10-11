@@ -15,6 +15,7 @@
 import { ref, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { registerSnapshot, dropSnapshot } from "../stores/termRegistry";
 
 const props = defineProps<{
   /** 关联的后端会话 id（= TermTab.sessionId）；群发视图 tab 不渲染本组件，故允许缺省 */
@@ -623,6 +624,8 @@ onMounted(async () => {
     unlisten = await listen<TermSnapshot>("session-output", (e) => {
       if (e.payload.session_id !== props.sessionId) return;
       snapshot = e.payload;
+      // 登记到全局快照表：供搜索面板遍历主窗体各终端的可见文本（非响应式，避免重渲）
+      if (props.sessionId) registerSnapshot(props.sessionId, snapshot);
       dirty = true;
     });
   } catch (err) {
@@ -654,6 +657,7 @@ onUnmounted(() => {
   window.removeEventListener("mousemove", onMouseMove);
   window.removeEventListener("mouseup", onMouseUp);
   if (resizeTimer) clearTimeout(resizeTimer);
+  if (props.sessionId) dropSnapshot(props.sessionId);
   // 注意：这里不 close_session —— tab 拖拽分屏也会销毁重建本组件，
   // 会话关闭由 PaneView 的显式「× 关闭 tab」处理器负责。
 });

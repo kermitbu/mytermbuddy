@@ -574,6 +574,25 @@ export const usePaneStore = defineStore("pane", () => {
     leaf.tabs = tabs;
   };
 
+  /**
+   * 遍历整个 pane 树，收集所有已开 tab 及其所属 leaf（供搜索面板定位 sessionId/paneId/tabId）。
+   * 群发视图 tab（kind==='broadcast'）无单会话，搜索时跳过。
+   */
+  const collectTabs = (): { paneId: string; tab: TermTab }[] => {
+    const out: { paneId: string; tab: TermTab }[] = [];
+    const walk = (n: PaneNode | null) => {
+      if (!n) return;
+      if (n.kind === "leaf") {
+        for (const t of n.tabs) out.push({ paneId: n.id, tab: t });
+      } else {
+        walk(n.children[0]);
+        walk(n.children[1]);
+      }
+    };
+    walk(root.value);
+    return out;
+  };
+
   return {
     // state
     root,
@@ -582,6 +601,7 @@ export const usePaneStore = defineStore("pane", () => {
     // actions
     activatePane,
     activateTab,
+    collectTabs,
     openSessionTab,
     openTerminalForHost,
     openBroadcastTab,

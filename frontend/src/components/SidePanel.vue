@@ -17,6 +17,7 @@ import { usePanelStore, type DockSide } from "../stores/panelStore";
 import { usePaneStore } from "../stores/paneStore";
 import SessionPanel from "./SessionPanel.vue";
 import QuickCommandsPanel from "./QuickCommandsPanel.vue";
+import SearchPanel from "./SearchPanel.vue";
 import { getPanelIconSvg } from "./icons";
 
 const props = defineProps<{ dockSide: DockSide; highlight?: boolean }>();
@@ -138,13 +139,9 @@ const onHeaderPointerUp = (e: PointerEvent) => {
         </section>
       </template>
 
-      <!-- 搜索面板：搜索主窗体终端文本（VSCode 风格）；真实匹配 Phase 9 落地 -->
+      <!-- 搜索面板：搜索主窗体终端文本（VSCode 风格，支持大小写/全词/正则，结果列表点击跳转） -->
       <template v-else-if="panel.id === 'search'">
-        <section class="generic-section">
-          <h4>搜索</h4>
-          <input class="search-input" type="text" placeholder="搜索主窗体终端文本…" />
-          <p class="placeholder">（Phase 9 实现：检索各终端滚动缓冲 / 主窗体文本，列出匹配行与定位）</p>
-        </section>
+        <SearchPanel />
       </template>
 
       <!-- 其他面板（命令历史 / 设置 / SSH 密钥） -->

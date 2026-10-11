@@ -1,0 +1,463 @@
+<script setup lang="ts">
+/**
+ * SearchPanel —— 搜索「主窗体终端文本」（VSCode 风格，替代原 Phase 9 占位）
+ *
+ * 行为：
+ * - 检索当前所有打开终端 tab 的「屏幕可见内容」（前端仅持有可见快照，见 termRegistry）
+ * - 支持：区分大小写 / 全词匹配 / 正则表达式（与 VSCode 搜索框一致）
+ * - 结果按匹配逐个列出：所属 tab 标题 + 行号 + 整行文本（命中片段黄色高亮）
+ * - 点击结果 → 激活该 tab 并将匹配行滚动到视口居中（invoke term_scroll_to）
+ *
+ * 范围说明：仅搜可见缓冲；完整滚动历史搜索需后端配合（序列化 scrollback 或新增 search command）。
+ */
+import { ref, watch, onBeforeUnmount } from "vue";
+import { invoke } from "@tauri-apps/api/core";
+import { usePaneStore } from "../stores/paneStore";
+import { getSnapshot } from "../stores/termRegistry";
+
+const pane = usePaneStore();
+
+const query = ref("");
+const caseSensitive = ref(false);
+const wholeWord = ref(false);
+const useRegex = ref(false);
+const results = ref<MatchResult[]>([]);
+const error = ref("");
+/** 是否展开「搜索选项」（对应 VSCode 搜索框左侧 > 与右下角 …） */
+const showOpts = ref(false);
+/** 搜索范围：all=全部打开的终端；active=仅当前活动终端 */
+const scope = ref<"all" | "active">("all");
+/** 结果上限，防止海量输出卡顿 */
+const limit = ref(500);
+
+interface MatchResult {
+  sessionId: string;
+  paneId: string;
+  tabId: string;
+  tabTitle: string;
+  /** 整体历史行索引（用于跳转：term_scroll_to 的 offset） */
+  absLine: number;
+  /** 整行可见文本 */
+  rowText: string;
+  /** 命中起点/终点（列，用于高亮） */
+  start: number;
+  end: number;
+}
+
+/** 转义正则特殊字符（非正则模式时按字面量匹配） */
+const escapeRegex = (s: string): string =>
+  s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** 构造 RegExp；正则非法时返回 null 并置 error */
+const buildRegex = (): RegExp | null => {
+  const q = query.value;
+  if (!q) return null;
+  let src = useRegex.value ? q : escapeRegex(q);
+  if (wholeWord.value) src = `\\b(?:${src})\\b`;
+  try {
+    return new RegExp(src, caseSensitive.value ? "" : "i");
+  } catch (e) {
+    error.value = "正则表达式无效：" + (e as Error).message;
+    return null;
+  }
+};
+
+/** 执行搜索：遍历所有 tab 的可见快照，逐行匹配收集命中 */
+const runSearch = () => {
+  error.value = "";
+  results.value = [];
+  const re = buildRegex();
+  if (!re) return;
+  const tabs = pane.collectTabs();
+  const activeSid = pane.activeSessionId;
+  const max = Math.max(1, Number(limit.value) || 500);
+  const out: MatchResult[] = [];
+  outer: for (const { paneId, tab } of tabs) {
+    if (tab.kind === "broadcast") continue;
+    const sid = tab.sessionId;
+    if (!sid) continue;
+    // 范围过滤：仅当前活动终端时跳过其它 tab
+    if (scope.value === "active" && sid !== activeSid) continue;
+    const snap = getSnapshot(sid);
+    if (!snap) continue;
+    const base = snap.display_offset; // 屏顶行对应的整体历史行
+    // 用 global 副本逐行收集所有命中（原 re 可能非 global）
+    const gre = new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g");
+    for (const line of snap.lines) {
+      const text = line.runs.map((r) => r.text).join("");
+      const absLine = base + line.row;
+      gre.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = gre.exec(text))) {
+        out.push({
+          sessionId: sid,
+          paneId,
+          tabId: tab.id,
+          tabTitle: tab.title,
+          absLine,
+          rowText: text,
+          start: m.index,
+          end: m.index + m[0].length,
+        });
+        if (m[0].length === 0) gre.lastIndex++; // 空匹配防死循环
+        if (out.length >= max) break outer; // 达到上限提前结束
+      }
+    }
+  }
+  results.value = out;
+};
+
+/** 点击结果：激活 tab + 滚动匹配行到视口居中 */
+const jump = (r: MatchResult) => {
+  pane.activateTab(r.paneId, r.tabId);
+  const snap = getSnapshot(r.sessionId);
+  const rows = snap?.rows ?? 0;
+  // 居中：offset = max(0, absLine - floor(rows/2))；term_scroll_to 的 offset 即屏顶显示的整体历史行
+  const offset = Math.max(0, r.absLine - Math.floor(rows / 2));
+  invoke("term_scroll_to", { sessionId: r.sessionId, offset }).catch(() => {});
+};
+
+/** 转义 HTML，避免行文本里的 < > & 破坏高亮结构 */
+const escapeHtml = (s: string): string =>
+  s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c] as string));
+
+/** 生成带 <mark> 的高亮 HTML */
+const highlightHtml = (text: string, start: number, end: number): string =>
+  escapeHtml(text.slice(0, start)) +
+  "<mark>" +
+  escapeHtml(text.slice(start, end)) +
+  "</mark>" +
+  escapeHtml(text.slice(end));
+
+// 输入/选项变化即实时搜索（防抖 150ms）
+let timer: ReturnType<typeof setTimeout> | null = null;
+watch(
+  [query, caseSensitive, wholeWord, useRegex, scope, limit],
+  () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(runSearch, 150);
+  },
+  { immediate: false },
+);
+onBeforeUnmount(() => {
+  if (timer) clearTimeout(timer);
+});
+</script>
+
+<template>
+  <div class="search-panel">
+    <div class="search-bar">
+      <div class="search-input-row">
+        <button
+          class="expand"
+          :class="{ open: showOpts }"
+          title="切换搜索选项"
+          @click="showOpts = !showOpts"
+        >›</button>
+        <div class="input-wrap">
+          <input
+            v-model="query"
+            class="q"
+            type="text"
+            placeholder="搜索"
+            @keyup.enter="runSearch"
+          />
+          <div class="toggles">
+            <button
+              class="tg"
+              :class="{ active: caseSensitive }"
+              title="区分大小写 (Aa)"
+              @click="caseSensitive = !caseSensitive"
+            >Aa</button>
+            <button
+              class="tg tg-word"
+              :class="{ active: wholeWord }"
+              title="全词匹配"
+              @click="wholeWord = !wholeWord"
+            >ab</button>
+            <button
+              class="tg"
+              :class="{ active: useRegex }"
+              title="正则表达式 (.*)"
+              @click="useRegex = !useRegex"
+            >.*</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="meta-row">
+        <span class="meta">
+          <span v-if="error" class="err">{{ error }}</span>
+          <span v-else-if="query">{{ results.length }} 个结果{{ results.length >= (Number(limit) || 500) ? "+" : "" }}</span>
+        </span>
+        <button class="more" :class="{ open: showOpts }" title="更多搜索选项" @click="showOpts = !showOpts">…</button>
+      </div>
+
+      <div class="opts" v-if="showOpts">
+        <label class="opt">
+          <span class="opt-label">范围</span>
+          <select v-model="scope">
+            <option value="all">全部打开的终端</option>
+            <option value="active">仅当前终端</option>
+          </select>
+        </label>
+        <label class="opt">
+          <span class="opt-label">上限</span>
+          <input v-model.number="limit" class="num" type="number" min="1" step="100" />
+        </label>
+        <button class="rescan" @click="runSearch">↻ 重新搜索</button>
+      </div>
+    </div>
+
+    <div class="results">
+      <div
+        v-for="(r, i) in results"
+        :key="i"
+        class="res"
+        @click="jump(r)"
+      >
+        <div class="res-head">
+          <span class="res-tab">{{ r.tabTitle }}</span>
+          <span class="res-line-no">行 {{ r.absLine }}</span>
+        </div>
+        <div class="res-line" v-html="highlightHtml(r.rowText, r.start, r.end)"></div>
+      </div>
+      <div v-if="query && !results.length && !error" class="empty">无匹配</div>
+      <div v-if="!query" class="hint">
+        输入关键字后自动搜索当前所有打开终端的可见内容。
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.search-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  font-size: 12px;
+}
+.search-bar {
+  padding: 8px 12px;
+  border-bottom: 1px solid #313244;
+  flex-shrink: 0;
+}
+/* VSCode 风格：左侧展开箭头 + 输入框（框内右侧 Aa/ab/.* 切换按钮） */
+.search-input-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+/* 左侧展开箭头（对应 VSCode 搜索框左侧 >） */
+.expand {
+  flex-shrink: 0;
+  width: 16px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #a6adc8;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.12s ease;
+}
+.expand.open {
+  transform: rotate(90deg);
+}
+.expand:hover {
+  color: #cdd6f4;
+}
+.input-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.q {
+  width: 100%;
+  height: 30px;
+  border: 1px solid #313244;
+  border-radius: 6px;
+  background: #181825;
+  color: #cdd6f4;
+  font-size: 12px;
+  /* 右侧预留图标区宽度，避免输入文字被按钮遮挡 */
+  padding: 0 84px 0 10px;
+  outline: none;
+  box-sizing: border-box;
+}
+.q:focus {
+  border-color: #89b4fa;
+}
+.toggles {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.tg {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #6c7086;
+  font-size: 12px;
+  font-family: Consolas, "Courier New", monospace;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.tg:hover {
+  background: #313244;
+  color: #cdd6f4;
+}
+/* 激活态：蓝色高亮（VSCode 风格） */
+.tg.active {
+  color: #89b4fa;
+  background: rgba(137, 180, 250, 0.16);
+}
+/* 全词匹配图标：ab 带下划线（对齐 VSCode codicon-whole-word） */
+.tg-word {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 20px;
+  margin-top: 4px;
+}
+.meta {
+  color: #6c7086;
+}
+.err {
+  color: #f38ba8;
+}
+/* 右下角 … 更多搜索选项（对应 VSCode 搜索框右下角省略号） */
+.more {
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #6c7086;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.more:hover,
+.more.open {
+  color: #cdd6f4;
+  background: #313244;
+}
+.opts {
+  margin-top: 6px;
+  padding: 8px;
+  border: 1px solid #313244;
+  border-radius: 6px;
+  background: #181825;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.opt-label {
+  width: 32px;
+  color: #a6adc8;
+}
+.opt select,
+.opt .num {
+  flex: 1;
+  height: 24px;
+  border: 1px solid #313244;
+  border-radius: 4px;
+  background: #1e1e2e;
+  color: #cdd6f4;
+  font-size: 12px;
+  padding: 0 6px;
+  outline: none;
+}
+.opt select:focus,
+.opt .num:focus {
+  border-color: #89b4fa;
+}
+.rescan {
+  height: 24px;
+  border: 1px solid #313244;
+  border-radius: 4px;
+  background: #1e1e2e;
+  color: #a6adc8;
+  font-size: 12px;
+  cursor: pointer;
+}
+.rescan:hover {
+  border-color: #89b4fa;
+  color: #cdd6f4;
+}
+.results {
+  flex: 1;
+  overflow: auto;
+  padding: 4px 0;
+}
+.res {
+  padding: 6px 12px;
+  border-bottom: 1px solid #1e1e2e;
+  cursor: pointer;
+}
+.res:hover {
+  background: #31324466;
+}
+.res-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+.res-tab {
+  color: #89b4fa;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.res-line-no {
+  color: #6c7086;
+  flex-shrink: 0;
+}
+.res-line {
+  color: #cdd6f4;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-family: Consolas, "Courier New", monospace;
+  line-height: 1.5;
+}
+.res-line :deep(mark) {
+  background: #f9e2af;
+  color: #11111b;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+.empty,
+.hint {
+  padding: 12px;
+  color: #585b70;
+  font-style: italic;
+  line-height: 1.6;
+}
+</style>
