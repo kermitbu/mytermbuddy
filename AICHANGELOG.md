@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-10-11 终端窗口最大化后无法输入（失焦修复）
+- 背景/动机：连接终端后正常输入（如 `ls` 可执行），但点击窗口最大化/还原后立刻收不到键盘输入。后端 `create_session`/`resize_session`/`handle_input` 均为幂等（仅调整 PTY 尺寸、不关闭会话），排除后端挂掉；定位为前端焦点问题。
+- 根因：`onKeydown` 绑定在 canvas 上，靠 canvas 持有 DOM 焦点才捕获键盘事件；初始聚焦由 `props.active` 的 watch 触发 `focus()`。窗口最大化是系统级操作，会让 WebView2 失焦，而 `active` 状态未改变，focus watch 不触发，canvas 拿不回焦点，故 keydown 不再派发到终端。
+- 关键改动点：`TerminalCanvas.vue` 的 `onWindowResize`（window resize 兜底）在重算 canvas 位图后，若 `props.active` 为真且当前未在输入框/文本域/可编辑区打字（`document.activeElement` 判定），则调用 `canvasEl.value?.focus({ preventScroll: true })` 主动夺回焦点。
+- 约束与权衡：仅当本终端为活动态才夺回焦点，避免切到别的 pane 时误抢；避让弹窗输入框（搜索框/新建连接等 input、textarea、contentEditable），否则会抢走用户正在输入的光标。该兜底与 `active` watch 的聚焦互补，不冲突。
+- 验证：vue-tsc + vite build 通过（前端 92 modules，无 lint 错误）。
+
 ## 2026-10-11 连接图标选择：默认选企鹅 + 区分 hover 与选中 + Linux 为主
 - 结论（用户澄清）：默认**应当**选中第一个图标（Linux 企鹅），真正的问题是——鼠标划过网格时，hover 高亮与「已选中」用了同款蓝色，导致划到哪个（尤其第一个）看起来都像被选中。
 - 修复① 默认选第一个：`hostIcon` 默认恢复为 `0xf31a`（企鹅）；新建/编辑预填未选时均回退 `0xf31a`；`confirmHost` 直接存 `hostIcon.value`（不再改 undefined）。

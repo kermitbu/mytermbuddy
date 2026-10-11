@@ -528,9 +528,19 @@ const onWheel = (e: WheelEvent) => {
   pendingScroll += e.deltaY < 0 ? 3 : -3;
 };
 
-/** window 尺寸变化兜底：重算 canvas 位图与行列（覆盖 ResizeObserver 在最大化时漏触发的场景） */
+/** window 尺寸变化兜底：重算 canvas 位图与行列（覆盖 ResizeObserver 在最大化时漏触发的场景）。
+ * 同时：若本终端为活动态，主动夺回焦点——Windows 上窗口最大化/还原会让 WebView 失焦，
+ * 而 active 状态未变、focus watch 不触发，导致 keydown 不再捕获（表现为「无法输入」）。
+ * 避让正在输入中的弹窗（输入框/文本域/可编辑区），避免抢走其光标。 */
 const onWindowResize = () => {
   if (bodyEl.value) fitCanvas(bodyEl.value.getBoundingClientRect());
+  if (!props.active) return;
+  const ae = document.activeElement as HTMLElement | null;
+  const typing =
+    ae instanceof HTMLInputElement ||
+    ae instanceof HTMLTextAreaElement ||
+    !!ae?.isContentEditable;
+  if (!typing) canvasEl.value?.focus({ preventScroll: true });
 };
 
 /** 把轨道点击/拖拽 y 换算成目标 offset 并跳转（点击处视为 thumb 中心） */
