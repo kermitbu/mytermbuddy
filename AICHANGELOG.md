@@ -1,5 +1,17 @@
 # AI 变更记录
 
+## 2026-10-11 搜索覆盖整个会话缓冲区（含滚动历史）
+- 背景/动机：用户反馈搜索不好用——搜半天没反应、反复试才搜到，且「就是超长不好找才搜索」。根因：原搜索只遍历前端持有的「可见快照」（`getSnapshot` 仅含当前屏幕 rows 行），而快照只在后端有输出时经 `session-output` 推送，滚动查看的历史行本就不在快照里；能否命中取决于快照恰巧包含目标内容。
+- 关键改动点：后端 `terminal/mod.rs` 新增 `build_full_buffer`（遍历历史区 `Line(-history_size)` 至可见区，`abs_line = -L` 与既有 `scrollCoord` 约定一致）+ 序列化结构 `TermBuffer`/`BufferLine`；`session/mod.rs` 新增 `search_buffer` 方法与 `term_search_buffer` 命令，`main.rs` 注册。前端 `SearchPanel.runSearch` 改为对每个目标会话 `invoke("term_search_buffer")` 拉完整缓冲区后全量匹配（不再依赖 `getSnapshot` 的可见行）。
+- 约束与权衡：完整缓冲区上限由 `SCROLLBACK_LINES`（1 万行）决定，单次搜索经 IPC 传入前端全量文本匹配；超长输出命中可能很多，沿用既有 `limit`（默认 500）截断。命中后 `term_scroll_to` 跳转回对应行（`TermState::scroll` 已置脏，画面会刷新）。每行仅传文本不带颜色，搜索与结果高亮不受影响。范围仍受「全部/当前」开关控制（默认当前激活终端）。
+- 验证：cargo check 通过；vue-tsc + vite build 通过（前端 92 modules，无 lint 错误）。
+
+## 2026-10-11 搜索默认范围改为「仅当前激活终端」
+- 背景/动机：搜索面板的搜索范围默认是「全部打开的终端」，但用户多数时候只想在当前正看的这个终端里找内容，默认全量反而干扰。
+- 关键改动点：`SearchPanel.vue` 的 `scope` 默认值由 `"all"` 改为 `"active"`（仅当前活动终端）；下拉项「全部打开的终端 / 仅当前终端」仍保留，需要时可手动切回全量。
+- 约束与权衡：默认收窄到当前激活会话（`pane.activeSessionId`），其余多开终端不再参与匹配，结果更聚焦；跨终端搜索仍是同一选项切换即得，无功能损失。
+- 验证：vue-tsc + vite build 通过（前端 92 modules，无 lint 错误）。
+
 ## 2026-10-11 终端窗口最大化后无法输入（失焦修复）
 - 背景/动机：连接终端后正常输入（如 `ls` 可执行），但点击窗口最大化/还原后立刻收不到键盘输入。后端 `create_session`/`resize_session`/`handle_input` 均为幂等（仅调整 PTY 尺寸、不关闭会话），排除后端挂掉；定位为前端焦点问题。
 - 根因：`onKeydown` 绑定在 canvas 上，靠 canvas 持有 DOM 焦点才捕获键盘事件；初始聚焦由 `props.active` 的 watch 触发 `focus()`。窗口最大化是系统级操作，会让 WebView2 失焦，而 `active` 状态未改变，focus watch 不触发，canvas 拿不回焦点，故 keydown 不再派发到终端。

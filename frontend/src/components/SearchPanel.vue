@@ -8,7 +8,8 @@
  * - 结果按匹配逐个列出：所属 tab 标题 + 行号 + 整行文本（命中片段黄色高亮）
  * - 点击结果 → 激活该 tab 并将匹配行滚动到视口居中（invoke term_scroll_to）
  *
- * 范围说明：仅搜可见缓冲；完整滚动历史搜索需后端配合（序列化 scrollback 或新增 search command）。
+ * 范围说明：搜索「完整缓冲区」（历史 scrollback + 可见区，由后端 term_search_buffer 导出），
+ *   不再受限于事件流推送的可见快照；超长输出也能全量查找，命中后跳转回终端对应行。
  */
 import { ref, watch, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
@@ -25,8 +26,8 @@ const results = ref<MatchResult[]>([]);
 const error = ref("");
 /** 是否展开「搜索选项」（对应 VSCode 搜索框左侧 > 与右下角 …） */
 const showOpts = ref(false);
-/** 搜索范围：all=全部打开的终端；active=仅当前活动终端 */
-const scope = ref<"all" | "active">("all");
+/** 搜索范围：all=全部打开的终端；active=仅当前活动终端（默认，贴合「搜当前这个终端」的直觉） */
+const scope = ref<"all" | "active">("active");
 /** 结果上限，防止海量输出卡顿 */
 const limit = ref(500);
 
@@ -44,6 +45,15 @@ interface MatchResult {
   /** 命中起点/终点（列，用于高亮） */
   start: number;
   end: number;
+}
+
+/** 后端 term_search_buffer 返回的完整缓冲区（历史+可见） */
+interface TermBuffer {
+  session_id: string;
+  cols: number;
+  rows: number;
+  history_rows: number;
+  lines: { line_no: number; abs_line: number; text: string }[];
 }
 
 /** 转义正则特殊字符（非正则模式时按字面量匹配） */
@@ -64,8 +74,10 @@ const buildRegex = (): RegExp | null => {
   }
 };
 
-/** 执行搜索：遍历所有 tab 的可见快照，逐行匹配收集命中 */
-const runSearch = () => {
+/** 执行搜索：遍历目标终端的完整缓冲区（历史+可见），逐行匹配收集命中。
+ * 改用后端 term_search_buffer 导出的完整缓冲区，而非事件流推送的可见快照——
+ * 这样即使内容已滚上去（scrollback）也能搜到，契合「超长输出不好找才搜索」的诉求。 */
+const runSearch = async () => {
   error.value = "";
   results.value = [];
   const re = buildRegex();
@@ -73,25 +85,27 @@ const runSearch = () => {
   const tabs = pane.collectTabs();
   const activeSid = pane.activeSessionId;
   const max = Math.max(1, Number(limit.value) || 500);
+  // 并行拉取目标会话的完整缓冲区（范围=active 时只拉当前终端），失败忽略该会话
+  const loaded = await Promise.all(
+    tabs.map(async ({ paneId, tab }) => {
+      if (tab.kind === "broadcast") return null;
+      const sid = tab.sessionId;
+      if (!sid) return null;
+      if (scope.value === "active" && sid !== activeSid) return null;
+      const buf = await invoke<TermBuffer>("term_search_buffer", { sessionId: sid })
+        .catch(() => null);
+      return buf ? { paneId, tab, buf } : null;
+    }),
+  );
+  const gre = new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g");
   const out: MatchResult[] = [];
-  outer: for (const { paneId, tab } of tabs) {
-    if (tab.kind === "broadcast") continue;
+  outer: for (const item of loaded) {
+    if (!item) continue;
+    const { paneId, tab, buf } = item;
     const sid = tab.sessionId;
     if (!sid) continue;
-    // 范围过滤：仅当前活动终端时跳过其它 tab
-    if (scope.value === "active" && sid !== activeSid) continue;
-    const snap = getSnapshot(sid);
-    if (!snap) continue;
-    const base = snap.display_offset; // 屏顶行的滚动坐标（距底部上滚行数）
-    const total = snap.history_rows + snap.rows; // 内容总行数（用于换算 1-based 行号）
-    // 用 global 副本逐行收集所有命中（原 re 可能非 global）
-    const gre = new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g");
-    for (const line of snap.lines) {
-      const text = line.runs.map((r) => r.text).join("");
-      // 屏上第 row 行的滚动坐标 = display_offset - row（越往下越靠近底部 0）
-      const scrollCoord = base - line.row;
-      const absLine = scrollCoord;
-      const lineNo = total - scrollCoord; // 1-based 绝对行号（从上往下递增）
+    for (const line of buf.lines) {
+      const text = line.text;
       gre.lastIndex = 0;
       let m: RegExpExecArray | null;
       while ((m = gre.exec(text))) {
@@ -100,8 +114,8 @@ const runSearch = () => {
           paneId,
           tabId: tab.id,
           tabTitle: tab.title,
-          absLine,
-          lineNo,
+          absLine: line.abs_line,
+          lineNo: line.line_no,
           rowText: text,
           start: m.index,
           end: m.index + m[0].length,
@@ -232,7 +246,7 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="query && !results.length && !error" class="empty">无匹配</div>
       <div v-if="!query" class="hint">
-        输入关键字后自动搜索当前所有打开终端的可见内容。
+        输入关键字后自动搜索当前会话缓冲区的全部内容（含已滚上去的历史）。
       </div>
     </div>
   </div>

@@ -269,3 +269,54 @@ pub fn build_snapshot(term: &Term<VoidListener>, session_id: &str) -> TermSnapsh
         lines,
     }
 }
+
+/// 完整缓冲区单行（搜索用，仅文本，无需游程颜色）
+#[derive(Serialize, Clone)]
+pub struct BufferLine {
+    /// 1-based 绝对行号（历史最早=1，实时底行=history_rows+rows）
+    pub line_no: u32,
+    /// 滚动坐标 absLine：0=实时底行；历史行为正、可见底行为负（与 build_snapshot 的 scrollCoord 约定一致）
+    pub abs_line: i32,
+    /// 整行可见文本（已去尾随空白）
+    pub text: String,
+}
+
+/// 会话完整缓冲区（历史 scrollback + 当前可见），供前端搜索面板全量匹配
+#[derive(Serialize)]
+pub struct TermBuffer {
+    pub session_id: String,
+    pub cols: usize,
+    pub rows: usize,
+    pub history_rows: usize,
+    pub lines: Vec<BufferLine>,
+}
+
+/// 导出会话完整缓冲区（历史区 + 可见区），用于「搜索整个会话内容（含已滚上去的历史）」。
+/// 遍历从最早历史（Line(-history_size)）到实时底行（Line(rows-1)）；
+/// abs_line = -L（与 build_snapshot 的 scrollCoord 约定一致，便于命中后 term_scroll_to 跳转居中）。
+pub fn build_full_buffer(term: &Term<VoidListener>, session_id: &str) -> TermBuffer {
+    let grid = term.grid();
+    let cols = grid.columns();
+    let rows = grid.screen_lines();
+    let hist = grid.history_size();
+    let mut lines = Vec::with_capacity(hist + rows);
+    for l in -(hist as i32)..(rows as i32) {
+        let line = Line(l);
+        let mut text = String::with_capacity(cols);
+        for c in 0..cols {
+            text.push(grid[line][Column(c)].c);
+        }
+        lines.push(BufferLine {
+            line_no: (hist as i32 + l + 1) as u32,
+            abs_line: -l,
+            text: text.trim_end().to_string(),
+        });
+    }
+    TermBuffer {
+        session_id: session_id.to_string(),
+        cols,
+        rows,
+        history_rows: hist,
+        lines,
+    }
+}

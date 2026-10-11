@@ -60,6 +60,7 @@ fn main() {
             session::broadcast_command,
             session::term_scroll,
             session::term_scroll_to,
+            session::term_search_buffer,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

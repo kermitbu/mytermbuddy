@@ -27,6 +27,7 @@ use tokio::sync::mpsc::Sender;
 use crate::session::local::LocalShell;
 use crate::session::local::ShellKind;
 use crate::terminal::keys::{key_event_to_bytes, KeyEvent};
+use crate::terminal::{build_full_buffer, TermBuffer};
 
 /// 一个活会话的句柄：command 侧通过它投递输入 / 调整尺寸 / 滚动 / 终止进程。
 ///
@@ -124,6 +125,14 @@ impl SessionRegistry {
             h.term.lock().expect("term state poisoned").scroll_to(offset);
         })
         .ok_or_else(|| format!("session not found: {session_id}"))
+    }
+
+    /// 导出完整缓冲区（历史+可见）供搜索：短锁访问 Term 状态构建，不依赖事件流快照
+    pub fn search_buffer(&self, session_id: &str) -> Option<TermBuffer> {
+        self.with_handle(session_id, |h| {
+            let st = h.term.lock().expect("term state poisoned");
+            build_full_buffer(st.term(), session_id)
+        })
     }
 
     /// 关闭并移除会话：先移出注册表（拿到所有权）再 kill 子进程，
@@ -852,4 +861,14 @@ pub fn term_scroll_to(
     offset: u32,
 ) -> Result<(), String> {
     registry.term_scroll_to(&session_id, offset as usize)
+}
+
+/// 取会话完整缓冲区（历史+可见）用于搜索：覆盖事件流快照仅含可见行的局限，
+/// 支持在超长输出里全量查找（含已滚上去的历史区）。
+#[tauri::command]
+pub fn term_search_buffer(
+    registry: State<'_, SessionRegistry>,
+    session_id: String,
+) -> Option<TermBuffer> {
+    registry.search_buffer(&session_id)
 }
