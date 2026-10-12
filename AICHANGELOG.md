@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-10-12 修复 SSH 会话放大窗口后终端不重排 / 不扩容（ISSUE-001）
+- 背景/动机：KNOWN_ISSUES ISSUE-001——SSH 会话放大窗口后已有内容维持旧尺寸、后续输出仍按旧宽度排版；本地 shell 会话正常。根因已定位：`ssh_session_task` 的 `resize_rx` 被两处消费且各只更新一侧——select 的 resize 分支只调 `window_change` 通知远端 PTY，不重设本地 `TermState`、不置 dirty；而 `resize_session` 到达时 task 通常正阻塞在 select 上，消息几乎总被 resize 分支取走，本地 grid 尺寸不变、下一 tick `take_dirty()` 为 false 不推快照，前端停留在旧网格（本地网格宽度决定显示换行宽度，故「不重排」与「新输出按旧宽度」同源）。
+- 关键改动点：
+  - `src/session/ssh.rs` → `ssh_session_task` resize 分支：`window_change` 之后同一分支内 `term_state.lock().expect("term state poisoned").resize(cols, rows)`，本地与远端两侧在同一路径一起更新（resize 内部置 dirty，快照仍由下一 tick 统一 emit）；tick 分支 `try_recv` 排空保留作兜底并补注释说明（`TermState::resize` 幂等）。
+  - `src/session/mod.rs` → `SessionRegistry::resize`：PTY `master.resize` 失败不再提前 return——先 `resize_tx.try_send` 保证 Term 侧一定收到消息，PTY 错误仅作为返回值上报，避免「PTY 改失败时本地 Term 也不重排」。
+  - `frontend/src/components/TerminalCanvas.vue` → `scheduleResize`：`invoke("resize_session")` 的 `.catch` 由静默吞掉改为 `console.warn` 记录会话 id 与错误，保留此类问题的可观测线索。
+- 约束与权衡：快照仍只由 tick  emit（不新增即时 emit 路径），保持 16ms 攒包批处理不变；tick 内 `try_recv` 兜底与 select 分支重复应用同一尺寸无副作用（幂等）；前端仅补日志不改控制流。SSH 连测试机 138 的实机复验（输出超一屏 → 放大窗口 → 已按新宽度重排）待用户执行，本地会话行为无回归风险（路径未动）。
+- 验证：`cargo check` 通过；`npx vue-tsc --noEmit` 零 error。
+
 ## 2026-10-12 修复「连接管理」列表双击出现文字选择高亮
 - 现象：在左侧「连接管理」面板双击主机/会话列表项时，会选中条目文字并出现蓝色高亮。
 - 根因：列表条目样式 `.sp-item` 未设置 `user-select: none`（仅分区头 `.sp-head`/`.sp-group-title` 设了），双击即触发浏览器默认文本选择。

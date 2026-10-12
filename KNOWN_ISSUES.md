@@ -6,8 +6,9 @@
 
 ## ISSUE-001 SSH 会话放大窗口后终端不重排 / 不扩容
 
-- **状态**：已定位根因，**待修复**（需能连上测试机 138 才能验证）
+- **状态**：**代码已修复**，待连测试机 138 实机复验
 - **记录日期**：2026-10-12
+- **修复日期**：2026-10-12
 - **影响面**：仅 **SSH 会话**；本地 shell 会话（PowerShell/CMD/GitBash/WSL）**正常**
 
 ### 现象
@@ -52,20 +53,18 @@
 即 PTY 与本地 Term 两侧在同一路径上一起更新，状态一致，所以本地无此问题。
 SSH 侧缺的正是「同一分支里同时改远端 + 本地」这一步。
 
-### 修复方向（待实施）
+### 修复实施记录（2026-10-12，已按以下方向落地）
 
-`src/session/ssh.rs` → `ssh_session_task`，让 resize 分支同时做两件事：
+1. `src/session/ssh.rs` → `ssh_session_task` resize 分支：`window_change` 通知远端后，
+   同一分支内 `term_state.lock()...resize(cols, rows)` 重排本地 Term（resize 内部置 dirty，
+   下一 tick 推快照）——本地与远端两侧在同一路径上一起更新，与本地会话 `term_task` 行为对齐。
+   tick 分支的 `try_recv` 排空保留作兜底（`TermState::resize` 幂等，重复应用无副作用）。
+2. `src/session/mod.rs` → `SessionRegistry::resize`：改为「先 `resize_tx.try_send` 保证 Term 侧
+   一定收到消息，PTY `master.resize` 失败仅作为错误返回，不提前 return」。
+3. `frontend/src/components/TerminalCanvas.vue` → `scheduleResize`：`invoke("resize_session")`
+   的 `.catch` 由静默吞掉改为 `console.warn` 记录会话 id 与错误，保留可观测线索。
 
-```rust
-// resize：既通知远端 PTY，也重排本地 Term（resize 内部会置 dirty → 下一 tick 推快照）
-Some((cols, rows)) = resize_rx.recv() => {
-    let _ = write_half.window_change(cols as u32, rows as u32, 0, 0).await;
-    term_state.lock().expect("term state poisoned").resize(cols, rows);
-}
-```
-
-tick 分支里的 `try_recv` 排空可保留作兜底（`TermState::resize` 幂等），也可移除；
-**要点是不能再出现「只有一路更新、且只更新单侧」**。
+验证方式（138 可用后，同下方步骤）。
 
 ### 顺带发现（非本次现象根因，建议一并修）
 

@@ -226,9 +226,14 @@ async fn ssh_session_task(
                     break;
                 }
             }
-            // resize：调 window_change（cols/rows 转 u32）
+            // resize：同一分支内同时更新两侧——通知远端 PTY + 重排本地 Term。
+            // 缺任一侧都会破坏显示一致性：只通知远端则本地 grid 尺寸不变、dirty 不置位，
+            // 下一 tick 不推快照，前端停留在旧网格（已有内容不重排、新输出按旧宽度排版）；
+            // 只重排本地则远端仍按旧尺寸排版（与本地会话 term_task 的 resize 分支行为对齐）
             Some((cols, rows)) = resize_rx.recv() => {
                 let _ = write_half.window_change(cols as u32, rows as u32, 0, 0).await;
+                // resize 内部置 dirty → 下一 tick 推送新快照（快照由 tick 统一 emit，此处不直接发）
+                term_state.lock().expect("term state poisoned").resize(cols, rows);
             }
             // 16ms tick：排空远端输出 → Term → 攒包推快照
             _ = ticker.tick() => {
@@ -237,6 +242,7 @@ async fn ssh_session_task(
                     for bytes in pty_out.drain() {
                         st.feed_bytes(&bytes);
                     }
+                    // 兜底：排空 select 两次轮询之间到达的 resize（TermState::resize 幂等，重复应用无副作用）
                     while let Ok((cols, rows)) = resize_rx.try_recv() {
                         st.resize(cols, rows);
                     }

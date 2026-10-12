@@ -89,24 +89,32 @@ impl SessionRegistry {
             .unwrap_or(false)
     }
 
-    /// 终端尺寸调整：Term grid（走 channel）+ PTY master（直接调）同步改
+    /// 终端尺寸调整：Term grid（走 channel）+ PTY master（直接调）同步改。
+    ///
+    /// 投递顺序保证：本地 Term 侧一定收到 resize 消息（先发 channel，PTY 失败仅作为
+    /// 错误返回，不阻断）——否则 PTY resize 失败时本地 grid 也不重排，前端停留在旧尺寸。
     pub fn resize(&self, session_id: &str, cols: u16, rows: u16) -> Result<(), String> {
         self.with_handle(session_id, |h| {
             // SSH 会话无 PTY master，尺寸调整只走 resize_tx（后台 task 调 window_change）；
             // 本地 PTY 同时调 master.resize 与 resize_tx（两者幂等，低频丢新无影响）
-            if let Some(master) = &h.master {
-                master
+            let pty_err = match &h.master {
+                Some(master) => master
                     .resize(PtySize {
                         rows,
                         cols,
                         pixel_width: 0,
                         pixel_height: 0,
                     })
-                    .map_err(|e| e.to_string())?;
-            }
+                    .err()
+                    .map(|e| e.to_string()),
+                None => None,
+            };
             // 满则丢新：resize 低频，窗口拖动中丢中间帧无影响
             let _ = h.resize_tx.try_send((cols, rows));
-            Ok(())
+            match pty_err {
+                Some(e) => Err(e),
+                None => Ok(()),
+            }
         })
         .unwrap_or_else(|| Err(format!("session not found: {session_id}")))
     }

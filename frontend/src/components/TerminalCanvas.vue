@@ -184,7 +184,8 @@ const scheduleResize = () => {
     resizeTimer = null;
     if (cols < 2 || rows < 2) return;
     createRequested
-      ? invoke("resize_session", { sessionId: props.sessionId, cols, rows }).catch(() => {})
+      ? invoke("resize_session", { sessionId: props.sessionId, cols, rows })
+          .catch((err) => console.warn(`resize_session failed for ${props.sessionId}:`, err))
       : requestCreate();
   }, 80);
 };
