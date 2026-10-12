@@ -325,6 +325,8 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
   cursor: pointer;
   font-size: 12px;
   color: #cdd6f4;
+  /* 主机条目非文本内容：禁止双击/拖拽选中文字 */
+  user-select: none;
 }
 
 .sp-item:hover {

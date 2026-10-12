@@ -1,5 +1,11 @@
 # AI 变更记录
 
+## 2026-10-12 修复「连接管理」列表双击出现文字选择高亮
+- 现象：在左侧「连接管理」面板双击主机/会话列表项时，会选中条目文字并出现蓝色高亮。
+- 根因：列表条目样式 `.sp-item` 未设置 `user-select: none`（仅分区头 `.sp-head`/`.sp-group-title` 设了），双击即触发浏览器默认文本选择。
+- 关键改动点：为 `.sp-item` 补 `user-select: none`——`side-panel-shared.css`（覆盖「已连接主机」「连接」列表，QuickCommandsPanel 共用同样式）与 `GroupTree.vue`（覆盖「主机分组」树内主机条目）各一处；同时给内联改名输入框 `.sp-rename-input` 补 `user-select: text`，避免被父级 none 影响改名时选字。
+- 验证：`npx vue-tsc --noEmit` 通过。
+
 ## 2026-10-12 修复新开本地会话天生多 1 行空白 scrollback（滚动后内容整体下移一行、光标相对错位）
 - 现象：打开本地 cmd tab 后，在终端区向上滚动（或单击/滚动），可见内容整体下移约一行，光标相对提示符往上串了一行（其绝对位置未变），滚轮向下可滚回；「Microsoft Windows [版本 …]」横幅上方露出一行空白。
 - 根因：cmd/ConPTY 启动固定发 `ESC[2J`（= alacritty `ClearMode::All`），而 alacritty `Grid::clear_viewport` 即便在空屏上也会「至少向上滚 1 行」，把 1 行空白推进 scrollback。于是每个新建本地 cmd 会话天生带 1 行空白历史（`history_size()==1`）；此后任意正向滚动都会把这行空白露出并让可见内容整体下移一行（`display_offset` 0→1，光标 `cursor_y - display_offset` 同步上串）。用临时探针以真实 ConPTY + alacritty `Term` 逐字节重放定位：history 0→1 精确发生在 `ESC[2J` 的 `J` 字节；与 ConPTY 的「先缩后放」两次 resize 无关（不做 dance 结果一致）。
