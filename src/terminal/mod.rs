@@ -91,7 +91,37 @@ impl TermState {
         for byte in bytes {
             self.parser.advance(&mut self.term, *byte);
         }
+        self.discard_startup_blank_history();
         self.dirty = true;
+    }
+
+    /// 丢弃会话启动时 alacritty 多推入 scrollback 的那 1 行空白。
+    ///
+    /// 成因：cmd/ConPTY 启动固定发 `ESC[2J`（= ClearMode::All），alacritty 的
+    /// `Grid::clear_viewport` 在空屏上仍会「至少上滚 1 行」，把 1 行空白推进 scrollback。
+    /// 此后任意向上滚动都会露出这行空白，使可见内容整体下移一行、光标相对错位。
+    ///
+    /// 安全条件（避免误删用户真实历史）：仅在处于实时底部、历史恰好只有这 1 行、且该行
+    /// 为空白（全空格且无属性修饰）时才清空历史。真实输出产生的历史会令行数 > 1，自然不会命中。
+    fn discard_startup_blank_history(&mut self) {
+        let (offset, hist, cols) = {
+            let grid = self.term.grid();
+            (grid.display_offset(), grid.history_size(), grid.columns())
+        };
+        if offset != 0 || hist != 1 {
+            return;
+        }
+        let blank = {
+            let grid = self.term.grid();
+            let line = Line(-1);
+            (0..cols).all(|c| {
+                let cell = &grid[line][Column(c)];
+                cell.c == ' ' && cell.flags.is_empty()
+            })
+        };
+        if blank {
+            self.term.grid_mut().clear_history();
+        }
     }
 
     /// 相对滚动：正 delta 回看历史，负 delta 向实时区；到头/到底自动钳制

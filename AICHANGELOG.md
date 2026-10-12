@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-10-12 修复新开本地会话天生多 1 行空白 scrollback（滚动后内容整体下移一行、光标相对错位）
+- 现象：打开本地 cmd tab 后，在终端区向上滚动（或单击/滚动），可见内容整体下移约一行，光标相对提示符往上串了一行（其绝对位置未变），滚轮向下可滚回；「Microsoft Windows [版本 …]」横幅上方露出一行空白。
+- 根因：cmd/ConPTY 启动固定发 `ESC[2J`（= alacritty `ClearMode::All`），而 alacritty `Grid::clear_viewport` 即便在空屏上也会「至少向上滚 1 行」，把 1 行空白推进 scrollback。于是每个新建本地 cmd 会话天生带 1 行空白历史（`history_size()==1`）；此后任意正向滚动都会把这行空白露出并让可见内容整体下移一行（`display_offset` 0→1，光标 `cursor_y - display_offset` 同步上串）。用临时探针以真实 ConPTY + alacritty `Term` 逐字节重放定位：history 0→1 精确发生在 `ESC[2J` 的 `J` 字节；与 ConPTY 的「先缩后放」两次 resize 无关（不做 dance 结果一致）。
+- 关键改动点：`src/terminal/mod.rs` 的 `TermState` 新增 `discard_startup_blank_history()`，在 `feed_bytes` 每次喂入后调用；当且仅当「处于实时底部（offset==0）、历史恰好只有 1 行、且该行全为空白（空格且无属性修饰）」时调用 `grid.clear_history()` 丢弃这行幻影空白。真实输出产生的历史会使行数 > 1，条件自然不再命中，用户真实 scrollback 不会被误删。探针验证：清历史后 `hr 1→0`、可见区首行仍为启动横幅。
+- 附带：`TerminalCanvas.vue` 中「单击误滚」的旧诊断/旧判定（`diag` 浮层、`onDocMouseDown` 全局监听、快照打点等）已全部移除；`onMouseDown` 进入选择态时同步初始化 `dragClientY` 保留（避免首次 mousemove 前自动滚屏用旧值误判出界）。后端 `terminal/mod.rs`、`session/mod.rs` 的临时 offset 诊断 `eprintln` 已移除，临时探针测试文件已删除。
+- 验证：`cargo check` 通过；`npx vue-tsc --noEmit` 通过。
+
 ## 2026-10-11 搜索覆盖整个会话缓冲区（含滚动历史）
 - 背景/动机：用户反馈搜索不好用——搜半天没反应、反复试才搜到，且「就是超长不好找才搜索」。根因：原搜索只遍历前端持有的「可见快照」（`getSnapshot` 仅含当前屏幕 rows 行），而快照只在后端有输出时经 `session-output` 推送，滚动查看的历史行本就不在快照里；能否命中取决于快照恰巧包含目标内容。
 - 关键改动点：后端 `terminal/mod.rs` 新增 `build_full_buffer`（遍历历史区 `Line(-history_size)` 至可见区，`abs_line = -L` 与既有 `scrollCoord` 约定一致）+ 序列化结构 `TermBuffer`/`BufferLine`；`session/mod.rs` 新增 `search_buffer` 方法与 `term_search_buffer` 命令，`main.rs` 注册。前端 `SearchPanel.runSearch` 改为对每个目标会话 `invoke("term_search_buffer")` 拉完整缓冲区后全量匹配（不再依赖 `getSnapshot` 的可见行）。

@@ -580,6 +580,8 @@ const onMouseDown = (e: MouseEvent) => {
     selectWord(cell.row, cell.col);
   } else {
     selecting = true;
+    // 按下即同步拖拽坐标：避免首次 mousemove 前 rAF 自动滚屏用上一轮的旧值误判指针出界
+    dragClientY = e.clientY;
     selection = { sr: lid, sc: cell.col, er: lid, ec: cell.col };
   }
   dirty = true;
