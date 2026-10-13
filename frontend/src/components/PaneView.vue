@@ -262,7 +262,7 @@ onUnmounted(() => {
           :host-id="t.hostId"
           :session-name="t.title"
           :ssh="t.ssh"
-          :active="t.id === node.activeTabId"
+          :active="t.id === node.activeTabId && node.id === store.activePaneId"
         />
       </template>
       <div v-if="!node.tabs.length" class="canvas-empty">无标签页 · 拖入 tab 或从左侧「会话管理」打开</div>

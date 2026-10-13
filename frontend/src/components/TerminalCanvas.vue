@@ -267,7 +267,11 @@ const drawRun = (run: RunSnapshot, rowY: number, startX: number): number => {
 
 /** 滚动条几何：返回 thumb 的 (y, height)，无历史时返回 null */
 const scrollbarThumb = (viewH: number, history: number, offset: number, rows: number) => {
-  if (history <= rows) return null; // 内容未超屏，不显示滚动条
+  // 仅「无历史」才不显示滚动条：历史行数 ≤ 可见行数时仍有可滚内容——放大窗口后
+  // alacritty 会把部分 scrollback 拉回可见区，history 可能远小于 rows 但不为 0
+  // （实测 31→6），此时旧条件 history<=rows 会误判为「内容未超屏」，滚动条消失、
+  // 用户失去可滚动线索，表现为「放大后无法滚动」
+  if (history === 0) return null;
   const total = history + rows;
   const thumbH = Math.max(24, (rows / total) * viewH);
   // offset=0（实时底部）→ thumb 贴底；offset=history（滚到顶）→ thumb 贴顶
@@ -362,7 +366,9 @@ const loop = () => {
     const delta = pendingScroll;
     pendingScroll = 0;
     // 一帧内的多次滚轮合并为一次 IPC（正 delta 回看历史，负 delta 向实时区）
-    invoke("term_scroll", { sessionId: props.sessionId, delta }).catch(() => {});
+    invoke("term_scroll", { sessionId: props.sessionId, delta }).catch((err) =>
+      console.warn(`term_scroll failed for ${props.sessionId}:`, err),
+    );
   }
   if (dirty) {
     dirty = false;
@@ -379,13 +385,19 @@ const RESERVED = (e: KeyboardEvent): boolean =>
   (e.ctrlKey && e.shiftKey && ["I", "J", "C", "R"].includes(e.key));
 
 const onKeydown = (e: KeyboardEvent) => {
-  if (!props.active || RESERVED(e)) return;
+  if (RESERVED(e) || !props.sessionId) return;
+  // 不再以 props.active 门控键盘：keydown 能派发到画布即说明画布持有 DOM 焦点
+  // （事件目标必为焦点元素），此时门控只会丢真实输入——群发分块 active 恒 false
+  // （语义就是「点击哪块键入哪块」），多 pane 下点击非活动 pane 的画布后
+  // props 尚未刷新也会丢首字符。焦点管理由 active watch / 点击聚焦负责。
   // 终端惯例：Shift+PageUp/PageDown 本地翻页滚动（不发给 shell）
-  if (props.sessionId && e.shiftKey && (e.key === "PageUp" || e.key === "PageDown")) {
+  if (e.shiftKey && (e.key === "PageUp" || e.key === "PageDown")) {
     e.preventDefault();
     e.stopPropagation();
     const delta = e.key === "PageUp" ? rows : -rows;
-    invoke("term_scroll", { sessionId: props.sessionId, delta }).catch(() => {});
+    invoke("term_scroll", { sessionId: props.sessionId, delta }).catch((err) =>
+      console.warn(`term_scroll(PageUp/Down) failed for ${props.sessionId}:`, err),
+    );
     return;
   }
   // 终端聚焦时接管所有按键：阻止浏览器默认行为（空格滚动、' 查找等）
@@ -402,7 +414,7 @@ const onKeydown = (e: KeyboardEvent) => {
 
 /** IME 组合输入完成 → 直写字节流（中文/日文等 keydown 拿不到最终文本） */
 const onCompositionEnd = (e: CompositionEvent) => {
-  if (!e.data) return;
+  if (!e.data || !props.sessionId) return;
   invoke("write_session", { sessionId: props.sessionId, text: e.data }).catch(() => {});
 };
 
@@ -530,12 +542,13 @@ const onWheel = (e: WheelEvent) => {
 };
 
 /** window 尺寸变化兜底：重算 canvas 位图与行列（覆盖 ResizeObserver 在最大化时漏触发的场景）。
- * 同时：若本终端为活动态，主动夺回焦点——Windows 上窗口最大化/还原会让 WebView 失焦，
+ * 同时：若本终端为活动态、或仍持有 DOM 焦点（群发分块 active 恒 false，但用户可能正在其中键入），
+ * 主动夺回焦点——Windows 上窗口最大化/还原会让 WebView 失焦，
  * 而 active 状态未变、focus watch 不触发，导致 keydown 不再捕获（表现为「无法输入」）。
  * 避让正在输入中的弹窗（输入框/文本域/可编辑区），避免抢走其光标。 */
 const onWindowResize = () => {
   if (bodyEl.value) fitCanvas(bodyEl.value.getBoundingClientRect());
-  if (!props.active) return;
+  if (!props.active && document.activeElement !== canvasEl.value) return;
   const ae = document.activeElement as HTMLElement | null;
   const typing =
     ae instanceof HTMLInputElement ||
@@ -555,16 +568,23 @@ const scrollToTrackY = (clientY: number) => {
   const ratio = Math.min(1, Math.max(0, (clientY - rect.top - thumb.h / 2) / trackH));
   // 比例 0=滚到顶（offset=history），1=实时底部（offset=0）
   const target = Math.round(snapshot.history_rows * (1 - ratio));
-  invoke("term_scroll_to", { sessionId: props.sessionId, offset: target }).catch(() => {});
+  invoke("term_scroll_to", { sessionId: props.sessionId, offset: target }).catch((err) =>
+    console.warn(`term_scroll_to failed for ${props.sessionId}:`, err),
+  );
 };
 
 const onMouseDown = (e: MouseEvent) => {
   if (!props.sessionId) return;
   const canvas = canvasEl.value;
   if (!canvas || !snapshot) return;
+  // preventDefault 会连带取消浏览器「点击聚焦」默认行为：终端必须点一下就能打字，
+  // 否则从侧栏/搜索框/别的 pane 点回终端后画布没有 DOM 焦点，keydown 不再派发到画布
+  // （表现为「无法输入」，且 Shift+PgUp/PgDn 翻页滚动一并失效）。这里显式补回聚焦，
+  // 滚动条拖拽路径同样受益（拖完即可直接键入）。
+  canvas.focus({ preventScroll: true });
   const rect = canvas.getBoundingClientRect();
-  // 命中右缘滚动条区（12px 命中带）且有历史才进入拖拽
-  if (snapshot.history_rows > snapshot.rows && e.clientX - rect.left > rect.width - 12) {
+  // 命中右缘滚动条区（12px 命中带）有历史即进入拖拽（与 scrollbarThumb 的 history===0 判据一致）
+  if (snapshot.history_rows > 0 && e.clientX - rect.left > rect.width - 12) {
     e.preventDefault();
     draggingScrollbar = true;
     scrollToTrackY(e.clientY);

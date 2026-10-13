@@ -350,3 +350,79 @@ pub fn build_full_buffer(term: &Term<VoidListener>, session_id: &str) -> TermBuf
         lines,
     }
 }
+
+#[cfg(test)]
+mod probe {
+    use super::*;
+
+    fn lines(n: usize, prefix: &str) -> String {
+        let mut s = String::new();
+        for i in 0..n {
+            s.push_str(prefix);
+            s.push_str(&format!("{i:04}"));
+            s.push('\r');
+            s.push('\n');
+        }
+        s
+    }
+
+    fn dump(tag: &str, st: &TermState) {
+        let g = st.term.grid();
+        let buf = build_full_buffer(st.term(), "p");
+        let first = buf.lines.first().map(|l| l.text.trim().to_string()).unwrap_or_default();
+        let last = buf.lines.last().map(|l| l.text.trim().to_string()).unwrap_or_default();
+        let total = buf.lines.len();
+        let nonblank = buf.lines.iter().filter(|l| !l.text.trim().is_empty()).count();
+        println!(
+            "[{tag}] hist={} screen={} cols={} offset={} buf_total={} nonblank={} first={first:?} last={last:?}",
+            g.history_size(),
+            g.screen_lines(),
+            g.columns(),
+            g.display_offset(),
+            total,
+            nonblank
+        );
+    }
+
+    #[test]
+    fn probe_grow_and_scroll() {
+        // 场景1：60 行输出（30 行屏，history≈30）→ 放大 80x30 → 150x55
+        let mut st = TermState::new(80, 30);
+        st.feed_bytes(lines(60, "L").as_bytes());
+        dump("feed60", &st);
+        st.resize(150, 55);
+        dump("grow150x55", &st);
+        st.scroll(10);
+        dump("scroll10", &st);
+        let snap = build_snapshot(st.term(), "p");
+        println!(
+            "snap rows={} hist={} off={} top_line={:?}",
+            snap.rows,
+            snap.history_rows,
+            snap.display_offset,
+            snap.lines.first().map(|l| l.runs.iter().map(|r| r.text.clone()).collect::<String>())
+        );
+
+        // 场景2：35 行（history 5 < 新增 25 行）→ 放大，验证内容是否被 grow_lines 丢弃
+        let mut st2 = TermState::new(80, 30);
+        st2.feed_bytes(lines(35, "M").as_bytes());
+        dump("feed35", &st2);
+        st2.resize(150, 55);
+        dump("grow35", &st2);
+        st2.scroll(5);
+        dump("grow35-scroll5", &st2);
+
+        // 场景3：重复 resize（模拟最大化动画期间前端多次下发 30↔55）
+        let mut st3 = TermState::new(80, 30);
+        st3.feed_bytes(lines(60, "N").as_bytes());
+        dump("feed60c", &st3);
+        st3.resize(150, 55);
+        dump("c1-55", &st3);
+        st3.resize(150, 30);
+        dump("c2-30", &st3);
+        st3.resize(150, 55);
+        dump("c3-55", &st3);
+        st3.scroll(20);
+        dump("c4-scroll20", &st3);
+    }
+}

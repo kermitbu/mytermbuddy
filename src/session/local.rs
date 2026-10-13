@@ -12,7 +12,7 @@ use std::io::{Read, Write};
 use std::time::Duration;
 
 use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::Receiver;
 
@@ -262,9 +262,14 @@ pub fn spawn_local_session(
     // Term 状态共享句柄：term_task 独占锁做攒包/快照；滚动 command 短锁改 display_offset
     let term_state = std::sync::Arc::new(std::sync::Mutex::new(TermState::new(cols, rows)));
 
+    // PTY 死亡通知（read task → term task，容量 1 一次性信号）：shell 退出/读错误时
+    // term_task 立即收尾，避免 16ms tick 空转 + 注册表残留僵尸会话
+    // （僵尸会话表现为：输入写入即失败、滚动置脏但无快照重推、面板仍显示已连接）
+    let (dead_tx, dead_rx) = tokio::sync::mpsc::channel::<()>(1);
+
     // PTY read task：阻塞读放 spawn_blocking，不占 async worker 线程
     let out_for_reader = std::sync::Arc::clone(&pty_out);
-    runtime.spawn_blocking(move || pty_read_loop(reader, &out_for_reader));
+    runtime.spawn_blocking(move || pty_read_loop(reader, &out_for_reader, dead_tx));
 
     // Term task：Term + writer 独占，tick 攒包推送
     runtime.spawn(term_task(
@@ -275,6 +280,7 @@ pub fn spawn_local_session(
         pty_out,
         input_rx,
         resize_rx,
+        dead_rx,
     ));
 
     Ok(super::SessionHandle {
@@ -287,8 +293,12 @@ pub fn spawn_local_session(
     })
 }
 
-/// PTY 读循环：read → move 进丢旧队列；读到 EOF/错误即结束（Term task 侧感知断连）
-fn pty_read_loop(mut reader: Box<dyn Read + Send>, out: &DropOldQueue) {
+/// PTY 读循环：read → move 进丢旧队列；读到 EOF/错误即结束并通知 term task（PTY 已断）
+fn pty_read_loop(
+    mut reader: Box<dyn Read + Send>,
+    out: &DropOldQueue,
+    dead_tx: tokio::sync::mpsc::Sender<()>,
+) {
     // 栈上固定缓冲（9.6.2/9.6.4：热路径禁 Box、缓冲预分配）
     let mut buf = [0u8; 4096];
     let mut first = true;
@@ -320,9 +330,11 @@ fn pty_read_loop(mut reader: Box<dyn Read + Send>, out: &DropOldQueue) {
             }
         }
     }
+    // PTY 已断（shell 退出或读错误）：通知 term task 收尾（容量 1，满则丢弃无妨）
+    let _ = dead_tx.try_send(());
 }
 
-/// Term 主循环：16ms tick 攒包推快照 + select 即时处理输入/resize。
+/// Term 主循环：16ms tick 攒包推快照 + select 即时处理输入/resize/PTY 死亡。
 /// state 由滚动 command 共享（Arc<Mutex>）：锁段内纯同步操作，不跨 await。
 async fn term_task(
     session_id: String,
@@ -332,6 +344,7 @@ async fn term_task(
     pty_out: std::sync::Arc<DropOldQueue>,
     mut input_rx: Receiver<Vec<u8>>,
     mut resize_rx: Receiver<(u16, u16)>,
+    mut dead_rx: Receiver<()>,
 ) {
     let mut ticker = tokio::time::interval(Duration::from_millis(FLUSH_INTERVAL_MS));
     let mut first_emit = true; // 诊断：证明快照推送链路已通
@@ -377,6 +390,19 @@ async fn term_task(
                 // 立即路径的 resize：置脏即可，快照由下一 tick 统一推送
                 state.lock().expect("term state poisoned").resize(cols, rows);
             }
+            // PTY 死亡（shell 退出 / 读错误）：会话已终结，跳出主循环收尾
+            _ = dead_rx.recv() => break,
         }
     }
+
+    // 收尾：PTY 已断或写失败 → 会话终结。移出注册表 + 注销会话，并通知前端关闭对应 tab。
+    // 若不做清理：注册表残留僵尸会话（滚动置脏但无 tick 推快照、输入写入即失败），
+    // session-list 仍显示该主机「已连接」，前端 tab 成为无法输入/无法滚动的死视图。
+    // unregister 幂等（用户已手动关过 tab 时为 no-op），session-ended 前端亦按 id 幂等关闭。
+    let registry = app.state::<crate::session::SessionRegistry>();
+    let mgr = app.state::<crate::session::SessionManager>();
+    registry.kill_then_remove(&session_id);
+    mgr.unregister_session(&session_id);
+    let _ = app.emit("session-ended", session_id.clone());
+    log::info!("local session ended: {session_id}");
 }

@@ -21,6 +21,7 @@
  * - v-show 而不是 v-if 控制左/右栏显示（避免 DOM 销毁重建开销）
  */
 import { ref, computed, onMounted } from "vue";
+import { listen } from "@tauri-apps/api/event";
 import { usePanelStore, type DockSide } from "./stores/panelStore";
 import { usePaneStore } from "./stores/paneStore";
 import { useSessionStore } from "./stores/sessionStore";
@@ -40,9 +41,20 @@ const store = usePanelStore();
 const pane = usePaneStore();
 const session = useSessionStore();
 
-// 启动后检测本机可用 shell，在「会话管理」生成「本地环境」子分组
-onMounted(() => {
+// 启动后检测本机可用 shell，在「会话管理」生成「本地环境」子分组；
+// 并订阅后端「会话结束」事件（本地 shell 退出 / SSH 断连 / 连接失败）：按 sessionId
+// 关闭对应 tab——后端此时已清理注册表，前端保留 tab 只会得到无法输入、无法滚动的死视图。
+onMounted(async () => {
   useSessionStore().initSessionSync();
+  try {
+    await listen<string>("session-ended", (e) => {
+      const hit = pane.collectTabs().find((x) => x.tab.sessionId === e.payload);
+      // 找不到 = 用户已手动关过该 tab（幂等）；bc_ 群发会话无 tab，同样安全跳过
+      if (hit) pane.closeTab(hit.paneId, hit.tab.id);
+    });
+  } catch (err) {
+    console.error("session-ended listen failed:", err);
+  }
 });
 
 // 快速命令全局快捷键触发（store 内匹配 → 命中即占位发送 + 广播事件给面板提示；Phase 9 收编统一快捷键管理）

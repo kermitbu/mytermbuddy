@@ -1,5 +1,30 @@
 # AI 变更记录
 
+## 2026-10-13 修复「输出超一屏后滚动看不到最前面内容」（滚动条误隐）并补完审计余项
+- 背景/动机：用户反馈「cmd 输入 ls（msys64 ls.exe）输出超过一屏后，滚动时最前面的 Windows 版本 banner 不显示了」。用真实 ConPTY 探针（spawn 真 cmd.exe + PTY 抖动 + 输入真 `ls` + 按真实应用方式逐块喂 TermState）复现并定位。
+- 探针结论（后端无缺陷，已实证）：真实启动字节为 `ESC[?9001h ESC[?1004h ESC[?25l ESC[2J ESC[m ESC[H` + banner + `ESC]0;…BEL` + `ESC[4;1H` + 提示符；msys64 `ls` 在 PTY 下输出为逐行纯文本（`\r\n` 结尾，无 ESC[2J/3J/2K）。逐块喂入后 hist 单调增长（0→1→7→17→21），**banner 始终在缓冲区最老行（buf[0]）**，`scroll(100000)` 滚顶后快照首行即 banner；`ESC[2J` 只把可见区推进历史不清历史，`ESC[3J` 才会清 scrollback（msys ls 不发）。即内容不丢、滚轮链路（wheel→pendingScroll→rAF 合并→term_scroll→scroll_display→dirty→tick 快照）健康。
+- 根因（前端，可滚但不可发现）：实测 hist=21 而 rows=30——`scrollbarThumb` 的隐藏条件写的是 `history <= rows`（应为「仅无历史」），`onMouseDown` 滚动条命中带同样是 `history_rows > snapshot.rows`。于是有 21 行历史可滚时**滚动条不显示、右缘拖拽无响应**，用户只剩滚轮每格 3 行一条慢路，体感就是「最前面的内容不显示了/无法滚动」。放大窗口后 alacritty `grow_lines` 把 scrollback 拉回可见区使 hist 坍缩（21→0 或 77→6），该误判同样触发——与上一条「放大后无法滚动」同源。
+- 关键改动点：
+  1. `TerminalCanvas.vue` `scrollbarThumb`：隐藏条件 `history <= rows` → `history === 0`（历史 ≤ 可见行数时仍有可滚内容，必须显示 thumb）。
+  2. `TerminalCanvas.vue` `onMouseDown`：滚动条命中带 `history_rows > snapshot.rows` → `history_rows > 0`，与绘制条件对齐（拖右缘即可跳转/拖拽）。
+  3. `TerminalCanvas.vue`：`term_scroll`（rAF 合并处与 Shift+PageUp/PageDown 翻页）与 `term_scroll_to`（滚动条拖拽、SearchPanel 跳转沿用同函数）的 `.catch(() => {})` 静默吞错改为 `console.warn` 记录会话 id 与错误，与 `resize_session` 修复口径一致。
+  4. `paneStore.ts` `closeHostTabs`（删除连接路径）：原来只关前端 tab 不关后端会话，SessionRegistry 留下孤儿 term_task/PTY/子进程；补 `invoke("close_session")`（群发视图 tab 无单会话跳过；× 按钮路径本就关闭，此处对齐）。
+- 约束与权衡：alacritty「放大把 scrollback 拉回可见区」是标准终端行为（xterm.js 同），不反向 hack grid；内容全部上屏时确实无历史可滚（探针测试锁定该契约：hist=0 时 scroll 为 no-op 且内容全在可见区）。滚动条现在只要 hist>0 即显示，hist 很小时 thumb 较高（`max(24, …)`），属可接受的视觉表达。
+- 验证：真实 cmd + msys64 ls 探针逐块复现（hist 0→21、banner 留存、滚顶可见）后探针已移除；`cargo check`/`cargo test`（9 passed）通过；`npx vue-tsc --noEmit` 零 error。
+
+## 2026-10-13 审计并修复多 tab / 放大 / 页面切换下的无法输入与无法滚动问题
+- 背景/动机：用户反馈「启动 cmd → 输出超出一屏 → 双击标题栏放大 → 内容无法滚动」，并要求整体排查多 tab、放大、页面切换等操作下可能的无法输入/无法滚动。对 `TerminalCanvas.vue`/`PaneView.vue`/`paneStore`/`App.vue` 与 Rust session 侧做了全链路审计，并用 alacritty `Term` 探针实证放大后的历史/滚动行为。
+- 审计结论（探针实证，非缺陷）：放大窗口时 alacritty `Grid::grow_lines` 会把 `min(新增行数, history)` 行历史拉回可见区并同步裁剪，`display_offset` 下移；内容远超一屏时放大后历史仍在、滚动正常（100 行输出 24→60 行：history 77→41，offset 3→41 可到顶，快照字段一致）；内容仅略超一屏时放大后 history=0、无历史可滚——属终端正确行为（内容已全部可见）。后端滚动链路（wheel→pendingScroll→rAF 合并→term_scroll→scroll_display→dirty→tick 快照）本身健康，「放大后无法滚动」在该场景下不是代码缺陷。
+- 关键改动点（4 处真实缺陷）：
+  1. `TerminalCanvas.vue` `onMouseDown`：`e.preventDefault()` 会连带阻止浏览器「点击聚焦」——从侧栏/搜索框/其他 pane 点回终端后画布没有 DOM 焦点，keydown 不再派发到画布（无法输入，Shift+PgUp/PgDn 本地翻页滚动一并失效）。在 preventDefault 后显式 `canvas.focus({ preventScroll: true })` 补回聚焦；`BroadcastView` 注释声明的「点击分块即可本地键入」也由此真正生效。
+  2. `TerminalCanvas.vue` `onKeydown`：移除 `props.active` 门控（保留 RESERVED 与新增 `!props.sessionId` 防御）。keydown 能派发到画布即说明画布持有 DOM 焦点（事件目标必为焦点元素），门控只会丢真实输入：群发分块 active 恒 false 导致键入被全丢；多 pane 下点击非活动 pane 的画布后 props 尚未刷新也会丢首字符。焦点管理仍由 active watch / 点击聚焦负责；`onCompositionEnd` 补同类 sessionId 防御。
+  3. `PaneView.vue`：`active` prop 由「本 pane 内的活动 tab」收紧为「全局活动终端」（`t.id === node.activeTabId && node.id === store.activePaneId`）。原语义下多 pane 会有多个画布同时 active=true：window resize 时各画布焦点夺回互相抢焦（可能抢到用户不在使用的 pane），键盘接管路由随之混乱。新语义全局仅一个画布参与抢焦，且 active=true 必然 v-show 可见（不会聚焦隐藏画布）。
+  4. `TerminalCanvas.vue` `onWindowResize`：焦点夺回条件从「仅 active」扩展为「active 或仍持有 DOM 焦点」，覆盖群发分块（active 恒 false）中正在键入时最大化窗口失焦的场景。
+- 僵尸会话修复（Rust，同类「无法输入/无法滚动」根因）：本地 shell 退出（`exit`）/读错误时 `pty_read_loop` 直接结束，而 `term_task` 的 select 各路均不完成 → 16ms tick 永久空转，直到某次写入失败才退出，且退出后无任何清理：注册表残留 handle（Term 常驻内存）、滚动置脏但无 tick 推快照（无法滚动）、输入写入即失败（无法输入）、session-list 仍显示已连接。修复：read task 退出时经容量 1 的 dead 通道通知 term task；term_task 新增 dead 分支即退出，收尾执行 `kill_then_remove` + `unregister_session` 并 emit `session-ended`。SSH 侧两类同类缺口一并修：会话 task 退出原先只注销 SessionManager、不同步移出 SessionRegistry（handle 残留）；连接失败路径同样只清理 Manager——占位 handle 无人消费输入、无 task 推快照，前端 tab 成为僵尸视图。现两者均补 registry 清理 + `session-ended`。
+- 前端联动：`App.vue` 订阅 `session-ended`，按 sessionId 找到对应 tab 并 `closeTab`（幂等：用户已手动关过、或 `bc_` 群发会话无 tab 时安全跳过）。行为变化：shell 退出 / SSH 断连 / 连接失败后对应 tab 自动关闭，不再保留无法输入/滚动的死视图。
+- 约束与权衡：自动关 tab 是当前架构（无「已退出」状态视图）下的务实选择，代价是断连即丢最后画面、连接失败原因仅记 Rust 日志前端不可见——登记为 `KNOWN_ISSUES.md` ISSUE-002，后续可做「会话已结束」状态视图 + 失败原因回显，由用户决定是否手动关 tab。移除 `onKeydown` active 门控的安全性基于「keydown 事件目标必为焦点元素」：画布不可见时浏览器会将焦点移出，不存在隐藏画布收到键入的路径。
+- 验证：`cargo check` 通过；`cargo fmt --check` 中本次改动区域干净（存量 diff 位于未改动代码与探针 WIP，未一并重排）；`npx vue-tsc --noEmit` 零 error；IDE 诊断零新增。放大/滚动行为经探针实证（见上）。
+
 ## 2026-10-12 修复 SSH 会话放大窗口后终端不重排 / 不扩容（ISSUE-001）
 - 背景/动机：KNOWN_ISSUES ISSUE-001——SSH 会话放大窗口后已有内容维持旧尺寸、后续输出仍按旧宽度排版；本地 shell 会话正常。根因已定位：`ssh_session_task` 的 `resize_rx` 被两处消费且各只更新一侧——select 的 resize 分支只调 `window_change` 通知远端 PTY，不重设本地 `TermState`、不置 dirty；而 `resize_session` 到达时 task 通常正阻塞在 select 上，消息几乎总被 resize 分支取走，本地 grid 尺寸不变、下一 tick `take_dirty()` 为 false 不推快照，前端停留在旧网格（本地网格宽度决定显示换行宽度，故「不重排」与「新输出按旧宽度」同源）。
 - 关键改动点：
@@ -14,6 +39,7 @@
 - 根因：列表条目样式 `.sp-item` 未设置 `user-select: none`（仅分区头 `.sp-head`/`.sp-group-title` 设了），双击即触发浏览器默认文本选择。
 - 关键改动点：为 `.sp-item` 补 `user-select: none`——`side-panel-shared.css`（覆盖「已连接主机」「连接」列表，QuickCommandsPanel 共用同样式）与 `GroupTree.vue`（覆盖「主机分组」树内主机条目）各一处；同时给内联改名输入框 `.sp-rename-input` 补 `user-select: text`，避免被父级 none 影响改名时选字。
 - 验证：`npx vue-tsc --noEmit` 通过。
+
 
 ## 2026-10-12 修复新开本地会话天生多 1 行空白 scrollback（滚动后内容整体下移一行、光标相对错位）
 - 现象：打开本地 cmd tab 后，在终端区向上滚动（或单击/滚动），可见内容整体下移约一行，光标相对提示符往上串了一行（其绝对位置未变），滚轮向下可滚回；「Microsoft Windows [版本 …]」横幅上方露出一行空白。

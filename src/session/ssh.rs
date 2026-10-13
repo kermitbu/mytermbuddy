@@ -121,10 +121,15 @@ async fn ssh_connect_task(
     .await
     {
         log::error!("ssh connect failed for {session_id}: {e}");
-        // 连接失败：主机状态转 disconnected，并移除占位会话条目（释放注册表）
+        // 连接失败：主机状态转 disconnected，移除占位会话条目（释放注册表），
+        // 并通知前端关闭对应 tab——占位 handle 无人消费输入、无 task 推快照，
+        // 前端保留 tab 即得到无法输入/无法滚动的僵尸视图（连接失败原因见 Rust 日志）
         let mgr = app.state::<crate::session::SessionManager>();
+        let registry = app.state::<crate::session::SessionRegistry>();
+        registry.kill_then_remove(&session_id);
         mgr.set_host_status(&params.host_id, "disconnected");
         mgr.unregister_session(&session_id);
+        let _ = app.emit("session-ended", session_id);
     }
 }
 
@@ -270,9 +275,14 @@ async fn ssh_session_task(
         }
     }
 
-    // 退出：远端断开或用户关闭 → 注销会话 + 主机状态转 disconnected
+    // 退出：远端断开或用户关闭 → 移出注册表 + 注销会话 + 主机状态转 disconnected，
+    // 并通知前端关闭对应 tab。不同步移出注册表会残留僵尸 handle（Term 常驻内存）；
+    // 前端保留 tab 也只会得到无法输入/滚动的死视图，故按 id 幂等关闭。
+    let registry = app.state::<crate::session::SessionRegistry>();
     let mgr = app.state::<crate::session::SessionManager>();
+    registry.kill_then_remove(&session_id);
     mgr.unregister_session(&session_id);
     mgr.set_host_status(&host_id, "disconnected");
+    let _ = app.emit("session-ended", session_id.clone());
     log::info!("ssh session ended: {session_id}");
 }

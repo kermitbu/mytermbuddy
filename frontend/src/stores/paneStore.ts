@@ -16,6 +16,7 @@
  */
 import { defineStore } from "pinia";
 import { ref, computed } from "vue";
+import { invoke } from "@tauri-apps/api/core";
 import { useSessionStore } from "./sessionStore";
 
 /** 终端 tab（每个 tab 对应一个真实后端会话/PTY，sessionId 全局唯一） */
@@ -453,12 +454,21 @@ export const usePaneStore = defineStore("pane", () => {
    * 先整树收集 (paneId, tabId) 再逐个 closeTab：closeTab 会就地 splice，
    * 同 leaf 的多个 tab 按收集顺序逐个关，直到最后一个才收缩空 leaf，故不会漏关。
    */
+  /**
+   * 关闭某主机下所有已开终端 tab（删除主机时调用，清理其运行中会话视图）。
+   * 先整树收集 (paneId, tabId) 再逐个 closeTab：closeTab 会就地 splice，
+   * 同 leaf 的多个 tab 按收集顺序逐个关，直到最后一个才收缩空 leaf，故不会漏关。
+   * 关 tab 后同步关闭后端 PTY 会话：只关前端 tab 会在 SessionRegistry 留下孤儿
+   * term_task/PTY/子进程（× 按钮路径 closeTabAndSession 本就关闭，此处对齐）。
+   */
   const closeHostTabs = (hostId: string) => {
-    const hits: { paneId: string; tabId: string }[] = [];
+    const hits: { paneId: string; tabId: string; sessionId?: string; kind?: TermTab["kind"] }[] = [];
     const walk = (node: PaneNode | null) => {
       if (!node) return;
       if (node.kind === "leaf") {
-        for (const t of node.tabs) if (t.hostId === hostId) hits.push({ paneId: node.id, tabId: t.id });
+        for (const t of node.tabs)
+          if (t.hostId === hostId)
+            hits.push({ paneId: node.id, tabId: t.id, sessionId: t.sessionId, kind: t.kind });
       } else {
         walk(node.children[0]);
         walk(node.children[1]);
@@ -466,6 +476,14 @@ export const usePaneStore = defineStore("pane", () => {
     };
     walk(root.value);
     for (const h of hits) closeTab(h.paneId, h.tabId);
+    for (const h of hits) {
+      // 群发视图 tab 无对应单会话；已关过的会话后端幂等（kill_then_remove 返回 false）
+      if (h.kind !== "broadcast" && h.sessionId) {
+        invoke("close_session", { sessionId: h.sessionId }).catch((e) =>
+          console.warn(`close_session failed for ${h.sessionId}:`, e),
+        );
+      }
+    }
   };
 
   /**
