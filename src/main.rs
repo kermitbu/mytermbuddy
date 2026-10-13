@@ -40,13 +40,27 @@ fn main() {
             let handle = app.handle().clone();
             let manager = app.state::<session::SessionManager>();
             manager.set_app(handle);
+            // 固定位置快速 seed（PowerShell / CMD / pwsh / 标准路径 Git Bash），同步、瞬时、不阻塞 UI
             manager.seed_local_shells(&session::local::detect_local_shells());
+            // 旁路深度检测：搜索 Git Bash 非标路径 + 枚举 WSL 发行版，完成后再 seed 并推送 session-list。
+            // 该检测需同步 spawn 进程（wsl.exe）属阻塞操作，走项目 tokio runtime 的 spawn_blocking 阻塞池
+            // （第 6.2 节约束：禁止 std::thread::spawn 混着 tokio 任务），不占用 tokio worker 也不阻塞启动。
+            let rt = app.state::<Arc<Runtime>>().inner().clone();
+            let deep_app = app.handle().clone();
+            rt.spawn_blocking(move || {
+                let deep = session::local::detect_local_shells_deep();
+                if !deep.is_empty() {
+                    let mgr = deep_app.state::<session::SessionManager>();
+                    mgr.seed_local_shells_and_notify(&deep);
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             session::create_session,
             session::create_ssh_session,
             session::local::detect_local_shells,
+            session::local::detect_local_shells_deep,
             session::handle_input,
             session::write_session,
             session::resize_session,

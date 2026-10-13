@@ -130,7 +130,10 @@ impl SessionRegistry {
     /// 终端滚动（绝对）：offset 0=实时底部，max=历史最顶；滚动条拖拽用
     pub fn term_scroll_to(&self, session_id: &str, offset: usize) -> Result<(), String> {
         self.with_handle(session_id, |h| {
-            h.term.lock().expect("term state poisoned").scroll_to(offset);
+            h.term
+                .lock()
+                .expect("term state poisoned")
+                .scroll_to(offset);
         })
         .ok_or_else(|| format!("session not found: {session_id}"))
     }
@@ -193,6 +196,8 @@ pub struct HostEntry {
     pub session_count: u32,
     /// 最近一次连接时间戳（毫秒；断连时展示用），无则 null
     pub last_connected_at: Option<u64>,
+    /// 本地 shell 的可执行命令覆盖（gitbash 非固定路径 / wsl 发行版需要；其余为 None，启动命令由后端推导）
+    pub exec_path: Option<String>,
     /// 所属分组路径（多级用 `/` 分隔，如 `生产环境/华东`）
     pub group: String,
 }
@@ -332,9 +337,27 @@ impl SessionManager {
                     status: derive_status("local", 0),
                     session_count: 0,
                     last_connected_at: None,
+                    exec_path: s.exec_path.clone(),
                     group: "本地环境".into(),
                 });
         }
+    }
+
+    /// 后台深度检测完成后 seed：等价于 `seed_local_shells` + 主动推送一次 `session-list`，
+    /// 让前端在启动稍后阶段补上 Git Bash（非标路径）/ WSL 各发行版主机，无需刷新即可见。
+    pub fn seed_local_shells_and_notify(&self, shells: &[LocalShell]) {
+        self.seed_local_shells(shells);
+        self.emit_list();
+    }
+
+    /// 取某主机的可执行命令覆盖（无则返回 None，由调用方按 ShellKind 推导默认命令）。
+    pub fn host_exec(&self, host_id: &str) -> Option<String> {
+        self.inner
+            .lock()
+            .expect("session manager poisoned")
+            .hosts
+            .get(host_id)
+            .and_then(|h| h.exec_path.clone())
     }
 
     /// 注册一个会话：确保归属主机存在，会话数 +1，追加会话条目，随后推送列表。
@@ -357,6 +380,7 @@ impl SessionManager {
                     status: derive_status("unknown", 0),
                     session_count: 0,
                     last_connected_at: None,
+                    exec_path: None,
                     group: "未分组".into(),
                 });
             host.session_count += 1;
@@ -418,6 +442,7 @@ impl SessionManager {
                     status: "preset".into(),
                     session_count: 0,
                     last_connected_at: None,
+                    exec_path: None,
                     group: group.to_string(),
                 });
         }
@@ -452,6 +477,7 @@ impl SessionManager {
                     status: "connecting".into(),
                     session_count: 0,
                     last_connected_at: None,
+                    exec_path: None,
                     group: group.to_string(),
                 });
             entry.host_type = "ssh".into();
@@ -479,16 +505,23 @@ impl SessionManager {
     pub fn create_broadcast(&self, members: Vec<BroadcastMember>) -> String {
         let id = format!("broadcast-{}", now_ms());
         let mut inner = self.inner.lock().expect("session manager poisoned");
-        inner
-            .broadcasts
-            .insert(id.clone(), BroadcastSession { id: id.clone(), members });
+        inner.broadcasts.insert(
+            id.clone(),
+            BroadcastSession {
+                id: id.clone(),
+                members,
+            },
+        );
         id
     }
 
     /// 取群发会话的成员列表（broadcast_command 据此扇出到各目标 PTY 会话）。
     pub fn broadcast_members(&self, broadcast_id: &str) -> Option<Vec<BroadcastMember>> {
         let inner = self.inner.lock().expect("session manager poisoned");
-        inner.broadcasts.get(broadcast_id).map(|b| b.members.clone())
+        inner
+            .broadcasts
+            .get(broadcast_id)
+            .map(|b| b.members.clone())
     }
 
     /// 关闭群发会话：移除记录，并 kill 其专属的 `bc_` 成员会话（已开会话保持原样）。
@@ -590,9 +623,23 @@ pub fn create_session(
     log::info!(
         "create_session: spawning local session {session_id} ({cols}x{rows}) shell={shell_kind:?}"
     );
-    let handle =
-        local::spawn_local_session(&runtime, app, session_id.clone(), shell_kind, cols, rows)
-            .inspect_err(|e| log::error!("create_session: spawn failed for {session_id}: {e}"))?;
+    // 本地 shell 主机可能在后台深度检测阶段才确定具体启动命令（非标 gitbash 路径 / wsl 发行版），
+    // 从已 seed 的主机条目取 exec 覆盖，优先于按 ShellKind 推导的默认命令。
+    let exec_override = if host_id.starts_with("local-") {
+        manager.host_exec(&host_id)
+    } else {
+        None
+    };
+    let handle = local::spawn_local_session(
+        &runtime,
+        app,
+        session_id.clone(),
+        shell_kind,
+        exec_override,
+        cols,
+        rows,
+    )
+    .inspect_err(|e| log::error!("create_session: spawn failed for {session_id}: {e}"))?;
     log::info!("create_session: session {session_id} ready");
     registry.insert(session_id.clone(), handle);
     // 登记到 SessionManager：归属主机会话数 +1，并推送 session-list 更新面板。
@@ -610,7 +657,9 @@ pub fn create_session(
 /// 立即返回 `Ok(())`；真实连接结果经 `session-list` 事件联动（connected / disconnected）。
 /// 使用 `runtime` 注入的 tokio runtime spawn 连接 task，handler 本身不 `.await`（CODING_STANDARD 5.3）。
 /// 前端「新建主机」弹窗按 camelCase 传参，与 Rust 签名严格匹配。
+// 参数较多但拆 builder 反而更糟（CODING_STANDARD §17 明确允许 too_many_arguments）
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn create_ssh_session(
     runtime: State<'_, Arc<Runtime>>,
     registry: State<'_, SessionRegistry>,
@@ -662,7 +711,7 @@ pub fn create_ssh_session(
         cols,
         rows,
     };
-    let handle = ssh::spawn_ssh_session(&**runtime, app, session_id.clone(), params);
+    let handle = ssh::spawn_ssh_session(&runtime, app, session_id.clone(), params);
     registry.insert(session_id, handle);
     Ok(())
 }

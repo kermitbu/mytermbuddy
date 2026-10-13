@@ -72,7 +72,10 @@ pub fn spawn_ssh_session(
     let (resize_tx, resize_rx) = tokio::sync::mpsc::channel::<(u16, u16)>(16);
     let (close_tx, close_rx) = tokio::sync::mpsc::channel::<()>(1);
 
-    let term_state = Arc::new(std::sync::Mutex::new(TermState::new(params.cols, params.rows)));
+    let term_state = Arc::new(std::sync::Mutex::new(TermState::new(
+        params.cols,
+        params.rows,
+    )));
 
     // 占位 SessionHandle：PTY 字段为 None，关闭走 ssh_close_tx；
     // 连接成功前输入进队缓冲（连接失败随 handle 移除丢弃），不影响主流程。
@@ -86,13 +89,7 @@ pub fn spawn_ssh_session(
     };
 
     runtime.spawn(ssh_connect_task(
-        app,
-        session_id,
-        params,
-        term_state,
-        input_rx,
-        resize_rx,
-        close_rx,
+        app, session_id, params, term_state, input_rx, resize_rx, close_rx,
     ));
 
     handle
@@ -200,6 +197,8 @@ async fn connect_and_run(
 ///
 /// 读与写共用同一 russh Channel（split 为 read/write 半端：读用 `wait`、写用 `data`/`window_change`，互不冲突）。
 /// select! 五路：关闭信号 / 键盘输入 / resize / 16ms tick / 远端数据；任意一路结束即退出。
+// 参数较多但拆 builder 反而更糟（CODING_STANDARD §17 明确允许 too_many_arguments）
+#[allow(clippy::too_many_arguments)]
 async fn ssh_session_task(
     app: AppHandle,
     session_id: String,

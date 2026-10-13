@@ -369,10 +369,22 @@ mod probe {
     fn dump(tag: &str, st: &TermState) {
         let g = st.term.grid();
         let buf = build_full_buffer(st.term(), "p");
-        let first = buf.lines.first().map(|l| l.text.trim().to_string()).unwrap_or_default();
-        let last = buf.lines.last().map(|l| l.text.trim().to_string()).unwrap_or_default();
+        let first = buf
+            .lines
+            .first()
+            .map(|l| l.text.trim().to_string())
+            .unwrap_or_default();
+        let last = buf
+            .lines
+            .last()
+            .map(|l| l.text.trim().to_string())
+            .unwrap_or_default();
         let total = buf.lines.len();
-        let nonblank = buf.lines.iter().filter(|l| !l.text.trim().is_empty()).count();
+        let nonblank = buf
+            .lines
+            .iter()
+            .filter(|l| !l.text.trim().is_empty())
+            .count();
         println!(
             "[{tag}] hist={} screen={} cols={} offset={} buf_total={} nonblank={} first={first:?} last={last:?}",
             g.history_size(),
@@ -400,7 +412,9 @@ mod probe {
             snap.rows,
             snap.history_rows,
             snap.display_offset,
-            snap.lines.first().map(|l| l.runs.iter().map(|r| r.text.clone()).collect::<String>())
+            snap.lines
+                .first()
+                .map(|l| l.runs.iter().map(|r| r.text.clone()).collect::<String>())
         );
 
         // 场景2：35 行（history 5 < 新增 25 行）→ 放大，验证内容是否被 grow_lines 丢弃

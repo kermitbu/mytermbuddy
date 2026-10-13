@@ -1,5 +1,25 @@
 # AI 变更记录
 
+## 2026-10-13 修复 WSL 发行版名乱码（字间多空格）+ 无名空条目 + 双击打不开会话
+- 背景/动机：用户反馈截图——「本地环境」下除 `Ubuntu` 外多出一个无名条目；`Ubuntu` 名字每个字符间像是多了空格、风格与其它项不一致；双击该条目只开出空 tab，未建立会话。
+- 根因（探针实证）：`wsl.exe -l -q` **仅在进程环境含 `WSL_UTF8` 时输出 UTF-8，否则在管道下输出 UTF-16LE**。本机 shell 恰好设了 `WSL_UTF8=1`，但 Tauri 应用进程的环境没有它 → wsl 返回 UTF-16LE（实测无 `WSL_UTF8` 时字节为 `55 00 62 00 …`）。`enumerate_wsl_distros` 原先用 `String::from_utf8_lossy` 解码 UTF-16LE，导致：(a) 每个 ASCII 字符后夹一个 NUL（U+0000），前端渲染为「字与字之间多出空格」；(b) 末尾 `\r\0\n\0` 之后残留一个只剩 NUL 的片段，而 `trim()` 不把 U+0000 当空白 → 通过空行过滤 → 生成 `display_name` 为空、`exec_path = "wsl.exe -d \0"` 的伪主机（列表里的无名条目），双击时 `wsl -d <乱码>` 找不到发行版 → 会话立即失败，前端 `.catch` 吞错后只留空 tab（默认发行版的 `*` 标记也因尾随 NUL 未被正确去除）。
+- 关键改动点：`local.rs` `enumerate_wsl_distros` 给 `wsl.exe` **显式注入 `WSL_UTF8=1`** 强制 UTF-8 输出（确定性修复）；同时新增 `decode_wsl_output` 兜底——检测字节流是否含 NUL（ASCII 文本每两字节夹一个 0x00；合法 UTF-8 不会出现 NUL，故不误判），是则按 UTF-16LE 逐 u16 解码，否则按 UTF-8，兼容不支持 `WSL_UTF8` 的旧版 wsl；并逐行去 BOM、去默认发行版 `*` 后缀、去空行。
+- 约束与权衡：以「注入环境变量强制 UTF-8」为主、「NUL 启发式解码」为兜底，双保险覆盖新旧 wsl；均为启动期冷路径（一次），无性能顾虑。`wsl -d Ubuntu-24.04 -e echo` 实测可正常启动，确认修复后 exec 有效。空 tab 的通用 UX（create_session 失败后未关闭 tab）不在本次范围，留待按需处理。
+- 验证：探针实证 `WSL_UTF8` 有无时的字节差异；`wsl -d Ubuntu-24.04 -e echo WSL_OK` 输出正常；`cargo clippy --all-targets --all-features -- -D warnings` 零错误零警告；`cargo fmt --all` 已执行。待 `npm run tauri dev` 实机确认发行版名正常、无无名条目、双击可正常进入 WSL 会话。
+
+## 2026-10-13 启动期旁路检测 Git Bash / WSL（WSL 按具体发行版名逐行展示）
+- 背景/动机：不是每台机器都装了 Git Bash / WSL，且可能装多个 WSL 子系统。原实现统一枚举并把 WSL 笼统显示成「WSL」。按用户要求改为启动期旁路检测：固定位置快速显示，未命中再后台搜索；WSL 不再显示「WSL」，而是以具体发行版名（如 Ubuntu / Debian）逐行展示，支持一台机器多个子系统。
+- 关键改动点：
+  1. `local.rs` `detect_local_shells`（同步、固定位置、不 spawn 进程）：只 seed PowerShell / PowerShell 7 / CMD / 标准路径 Git Bash，移除笼统的「WSL」候选，启动瞬时、不阻塞 UI。
+  2. 新增 `detect_local_shells_deep`（后台执行）：Git Bash 未命中标准路径时搜 GIT_HOME、scoop、C:\\Git、C:\\tools\\Git、C:\\ProgramData\\Git；存在 `wsl.exe` 时以 `wsl.exe -l -q` 枚举全部发行版，每个发行版独立成行（`host_id = local-wsl-<Distro>`、`name` 即发行版名、`exec_path = "wsl.exe -d <Distro>"`）。
+  3. `local.rs` `spawn_local_session` 增加 `exec_override` 参数；新增 `resolve_command`：有覆盖命令时直接拆分使用，否则按 `ShellKind` 推导默认命令（非标 Git Bash / WSL 发行版由此走正确可执行）。
+  4. `mod.rs` `HostEntry` 增 `exec_path`；`seed_local_shells` 写入该字段；新增 `host_exec`（取主机可执行覆盖）与 `seed_local_shells_and_notify`（seed 后 emit `session-list` 推送前端）；`create_session` 取主机 `exec_path` 作为 `exec_override` 传入 spawn。
+  5. `main.rs` setup：同步快速 seed 后，用项目 `Arc<Runtime>` 的 `spawn_blocking` 后台跑深度检测（遵守第 6.2 节「禁止 std::thread::spawn 混着 tokio 任务」约束），完成后自动推列表更新面板，不阻塞启动。
+  6. 前端 `sessionStore.ts` `initSessionSync`：改为先订阅 `session-list` 再拉初始快照，避免后台深度检测事件早于监听而漏更新。
+  7. 顺带修复存量 clippy（`too_many_arguments` 依 §17 明确允许，补 `#[allow(clippy::too_many_arguments)]`；`&**runtime`→`&runtime` 修 `explicit_auto_deref`），满足交付前 `cargo clippy -D warnings` 零警告。
+- 约束与权衡：深度检测需同步 spawn `wsl.exe`（阻塞），故走 tokio `spawn_blocking` 阻塞池，不占 worker 线程、不阻塞启动；WSL 发行版名直接作为展示名（不再缀「WSL」），仍归入同一「本地环境」分组；快速路径不展示笼统「WSL」，避免无 WSL 机器出现无意义空条目；WSL 默认发行版名带的 `*` 后缀在解析时已去除。
+- 验证：`cargo check` 通过；`cargo clippy --all-targets --all-features -- -D warnings` 零错误零警告；`cargo fmt --all` 已执行；`npx vue-tsc --noEmit` 零 error。建议 `npm run tauri dev` 实机验证多 WSL 发行版是否逐行展示、非标 Git Bash 路径是否被搜到。
+
 ## 2026-10-13 修复「输出超一屏后滚动看不到最前面内容」（滚动条误隐）并补完审计余项
 - 背景/动机：用户反馈「cmd 输入 ls（msys64 ls.exe）输出超过一屏后，滚动时最前面的 Windows 版本 banner 不显示了」。用真实 ConPTY 探针（spawn 真 cmd.exe + PTY 抖动 + 输入真 `ls` + 按真实应用方式逐块喂 TermState）复现并定位。
 - 探针结论（后端无缺陷，已实证）：真实启动字节为 `ESC[?9001h ESC[?1004h ESC[?25l ESC[2J ESC[m ESC[H` + banner + `ESC]0;…BEL` + `ESC[4;1H` + 提示符；msys64 `ls` 在 PTY 下输出为逐行纯文本（`\r\n` 结尾，无 ESC[2J/3J/2K）。逐块喂入后 hist 单调增长（0→1→7→17→21），**banner 始终在缓冲区最老行（buf[0]）**，`scroll(100000)` 滚顶后快照首行即 banner；`ESC[2J` 只把可见区推进历史不清历史，`ESC[3J` 才会清 scrollback（msys ls 不发）。即内容不丢、滚轮链路（wheel→pendingScroll→rAF 合并→term_scroll→scroll_display→dirty→tick 快照）健康。

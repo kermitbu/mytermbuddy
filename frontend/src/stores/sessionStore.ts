@@ -668,12 +668,13 @@ export const useSessionStore = defineStore("session", () => {
    */
   const initSessionSync = async () => {
     try {
-      const list = await invoke<RustSessionList>("list_sessions");
-      applySessionList(list);
-      // 持续订阅：后端会话增删/状态/分组变化都会推送全量快照
+      // 先订阅再拉快照：后端在启动期可能有「后台深度检测」（Git Bash 非标路径 / WSL 发行版枚举）
+      // 通过 session-list 事件补推，先建立监听可避免事件早于订阅而漏更新的竞态。
       const unlisten = await listen<RustSessionList>("session-list", (e) => {
         applySessionList(e.payload);
       });
+      const list = await invoke<RustSessionList>("list_sessions");
+      applySessionList(list);
       // 组件卸载保护：store 单例通常不卸载，但保留反注册能力避免潜在泄漏
       void unlisten;
     } catch (e) {

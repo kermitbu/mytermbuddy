@@ -67,9 +67,14 @@ pub struct LocalShell {
     pub id: String,
     pub name: String,
     pub available: bool,
+    /// 解析出的可执行命令（gitbash 非固定位置 / wsl 发行版需要；其余为 None，启动命令由 `shell_command` 推导）
+    pub exec_path: Option<String>,
 }
 
-/// 检测环境中存在的本地 shell（按平台给候选清单，逐个判定可用性）
+/// 启动期「固定位置」快速检测：仅判定 PATH / 已知安装目录是否命中，**不 spawn 进程**，
+/// 因此瞬时完成、可同步 seed（PowerShell / CMD / pwsh 必在，Git Bash 命中标准路径即在）。
+/// 注意 WSL 不在此列——其发行版需经 `wsl -l -q` 枚举（见 `detect_local_shells_deep`），
+/// 故启动时先不显示笼统的「WSL」，待后台枚举出具体发行版（Ubuntu/Debian…）再单独成行。
 #[tauri::command]
 pub fn detect_local_shells() -> Vec<LocalShell> {
     #[cfg(windows)]
@@ -79,7 +84,6 @@ pub fn detect_local_shells() -> Vec<LocalShell> {
             ("pwsh", "PowerShell 7"),
             ("cmd", "命令提示符 (CMD)"),
             ("gitbash", "Git Bash"),
-            ("wsl", "WSL"),
         ];
         candidates
             .iter()
@@ -87,6 +91,7 @@ pub fn detect_local_shells() -> Vec<LocalShell> {
                 id: id.to_string(),
                 name: name.to_string(),
                 available: shell_available(id),
+                exec_path: None,
             })
             .collect()
     }
@@ -104,8 +109,126 @@ pub fn detect_local_shells() -> Vec<LocalShell> {
                 id: id.to_string(),
                 name: name.to_string(),
                 available: shell_available(id),
+                exec_path: None,
             })
             .collect()
+    }
+}
+
+/// 旁路深度检测（在启动阶段后台线程执行，会 spawn `wsl.exe` 并遍历额外目录，**不阻塞 UI**）。
+///
+/// - Git Bash：固定位置未命中时，再扫描常见非标安装路径（GIT_HOME、scoop、`C:\tools\Git` 等）；
+/// - WSL：存在 `wsl.exe` 时通过 `wsl -l -q` 枚举全部已安装发行版，每个发行版独立成行、
+///   以发行版名展示（如 `Ubuntu` / `Debian`），不再笼统显示「WSL」。
+///
+/// 返回条目 `available` 均为 true，由调用方（setup 后台线程）seed 进「本地环境」分组并推送 `session-list`。
+#[tauri::command]
+pub fn detect_local_shells_deep() -> Vec<LocalShell> {
+    let mut out: Vec<LocalShell> = Vec::new();
+    // Git Bash：固定位置已命中则不重复；否则搜非标路径
+    if !shell_available("gitbash") {
+        if let Some(p) = find_gitbash_extra() {
+            out.push(LocalShell {
+                id: "gitbash".into(),
+                name: "Git Bash".into(),
+                available: true,
+                exec_path: Some(p),
+            });
+        }
+    }
+    // WSL：存在 wsl.exe 才枚举发行版（每台机器可能装了多个，也可能一个都没装）
+    #[cfg(windows)]
+    if shell_available("wsl") {
+        for distro in enumerate_wsl_distros() {
+            out.push(LocalShell {
+                id: format!("wsl-{}", distro),
+                name: distro.clone(),
+                available: true,
+                exec_path: Some(format!("wsl.exe -d {}", distro)),
+            });
+        }
+    }
+    out
+}
+
+/// 在固定位置之外的常见路径搜索 Git Bash 可执行文件，返回首个命中路径。
+fn find_gitbash_extra() -> Option<String> {
+    let extra = [
+        "C:\\Git\\bin\\bash.exe",
+        "C:\\tools\\Git\\bin\\bash.exe",
+        "C:\\ProgramData\\Git\\bin\\bash.exe",
+    ];
+    for p in extra {
+        if path_exists(p) {
+            return Some(p.to_string());
+        }
+    }
+    // 环境变量 GIT_HOME/bin/bash.exe
+    if let Ok(home) = std::env::var("GIT_HOME") {
+        let p = std::path::Path::new(&home).join("bin").join("bash.exe");
+        if p.exists() {
+            return Some(p.to_string_lossy().into_owned());
+        }
+    }
+    // scoop：%USERPROFILE%\scoop\apps\git\current\bin\bash.exe
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        let p = std::path::Path::new(&profile)
+            .join("scoop")
+            .join("apps")
+            .join("git")
+            .join("current")
+            .join("bin")
+            .join("bash.exe");
+        if p.exists() {
+            return Some(p.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
+/// 通过 `wsl.exe -l -q` 枚举已安装发行版名。
+///
+/// 编码注意：`wsl.exe` 仅在设置了 `WSL_UTF8` 时以 UTF-8 输出，否则在 Windows 管道下输出
+/// **UTF-16LE**——直接按 UTF-8 解码会得到 NUL 交错的字符串（渲染为「字与字之间多出空格」）
+/// 并残留只剩 NUL 的空白行（列表里表现为一个无名条目，其 `wsl -d <乱码>` 无法启动会话）。
+/// 因此这里**显式注入 `WSL_UTF8=1`** 强制 UTF-8；对不支持该变量的旧版 wsl 仍可能输出
+/// UTF-16LE，交由 `decode_wsl_output` 兜底解码。最后逐行去掉默认发行版 `*` 标记、BOM 与空行。
+fn enumerate_wsl_distros() -> Vec<String> {
+    let Ok(out) = std::process::Command::new("wsl.exe")
+        .env("WSL_UTF8", "1")
+        .args(["-l", "-q"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    decode_wsl_output(&out.stdout)
+        .lines()
+        .map(|l| {
+            l.trim()
+                .trim_start_matches('\u{feff}')
+                .trim_end_matches('*')
+                .trim()
+                .to_string()
+        })
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+/// 解码 `wsl.exe` 的输出：含 NUL 字节（UTF-16LE 特征，ASCII 文本每两个字节夹一个 0x00）时按
+/// UTF-16LE 解码，否则按 UTF-8 处理。合法 UTF-8 文本不会出现 NUL 字节，故该启发式不会误判。
+fn decode_wsl_output(raw: &[u8]) -> String {
+    let looks_utf16 = raw.len().is_multiple_of(2) && raw.iter().skip(1).step_by(2).any(|&b| b == 0);
+    if looks_utf16 {
+        let units: Vec<u16> = raw
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(raw).into_owned()
     }
 }
 
@@ -166,6 +289,22 @@ fn path_exists(p: &str) -> bool {
     std::path::Path::new(p).exists()
 }
 
+/// 解析最终启动命令：给定 `exec_override`（如 `wsl.exe -d Ubuntu` / 非标 gitbash 路径）时
+/// 直接拆分使用；否则按 ShellKind 推导默认命令。
+fn resolve_command(shell: ShellKind, exec_override: &Option<String>) -> CommandBuilder {
+    match exec_override {
+        Some(exec) => {
+            let mut it = exec.split_whitespace();
+            let mut cmd = CommandBuilder::new(it.next().unwrap_or("wsl.exe"));
+            for a in it {
+                cmd.arg(a);
+            }
+            cmd
+        }
+        None => shell_command(shell),
+    }
+}
+
 /// 构造 shell 启动命令（按种类选择可执行与启动参数）
 fn shell_command(shell: ShellKind) -> CommandBuilder {
     match shell {
@@ -209,6 +348,7 @@ pub fn spawn_local_session(
     app: AppHandle,
     session_id: String,
     shell: ShellKind,
+    exec_override: Option<String>,
     cols: u16,
     rows: u16,
 ) -> Result<super::SessionHandle, String> {
@@ -224,7 +364,7 @@ pub fn spawn_local_session(
 
     let child = pair
         .slave
-        .spawn_command(shell_command(shell))
+        .spawn_command(resolve_command(shell, &exec_override))
         .map_err(|e| format!("spawn shell failed: {e}"))?;
     // 父进程侧不再需要 slave（shell 已持有），立即释放句柄
     drop(pair.slave);
@@ -336,6 +476,8 @@ fn pty_read_loop(
 
 /// Term 主循环：16ms tick 攒包推快照 + select 即时处理输入/resize/PTY 死亡。
 /// state 由滚动 command 共享（Arc<Mutex>）：锁段内纯同步操作，不跨 await。
+// 参数较多但拆 builder 反而更糟（CODING_STANDARD §17 明确允许 too_many_arguments）
+#[allow(clippy::too_many_arguments)]
 async fn term_task(
     session_id: String,
     app: AppHandle,
