@@ -76,7 +76,42 @@ export const LINUX_ICONS: LinuxIcon[] = [
 export const NERD_FONT_FAMILY =
   '"AdwaitaMono Nerd Font", "JetBrainsMono Nerd Font", "FiraCode Nerd Font", "Cascadia Code", monospace';
 
-/** 按主机信息决定图标：用户显式选的 icon 优先；否则 ssh 远程→linux 企鹅；本地按 shell 区分 powershell/cmd/gitbash/其它→终端 */
+/** WSL 发行版名 → nf-linux-* 图标 codepoint（取自主机 shell 标识里的发行版名，如 `local-wsl-Ubuntu-24.04` 的 shell 为 `wsl-ubuntu-24.04`）。
+ * 未匹配到具体发行版时回退到「Linux (Tux)」企鹅（0xf31a，即新建窗口图标列表的第一项 / 默认项）。 */
+const WSL_DISTRO_ICONS: { test: RegExp; cp: number }[] = [
+  { test: /ubuntu/i, cp: 0xf31b },
+  { test: /debian/i, cp: 0xf306 },
+  { test: /fedora/i, cp: 0xf30a },
+  { test: /centos/i, cp: 0xf304 },
+  { test: /alma(?:linux)?/i, cp: 0xf31d },
+  { test: /(?:red\s?hat|rhel)/i, cp: 0xf316 },
+  { test: /arch/i, cp: 0xf303 },
+  { test: /mint/i, cp: 0xf30e },
+  { test: /manjaro/i, cp: 0xf312 },
+  { test: /opensuse|suse/i, cp: 0xf314 },
+  { test: /raspberry|rpi/i, cp: 0xf315 },
+  { test: /gentoo/i, cp: 0xf30d },
+  { test: /freebsd/i, cp: 0xf30c },
+  { test: /alpine/i, cp: 0xf300 },
+  { test: /docker/i, cp: 0xf308 },
+  { test: /elementary/i, cp: 0xf309 },
+  { test: /mageia/i, cp: 0xf310 },
+  { test: /mandriva/i, cp: 0xf311 },
+  { test: /nix/i, cp: 0xf313 },
+  { test: /slackware/i, cp: 0xf318 },
+  { test: /sabayon/i, cp: 0xf317 },
+];
+
+/** 由 WSL 发行版名解析图标；无匹配回退 Tux 企鹅（0xf31a）。 */
+export const wslGlyph = (distro: string): number => {
+  for (const { test, cp } of WSL_DISTRO_ICONS) {
+    if (test.test(distro)) return cp;
+  }
+  return 0xf31a; // Linux (Tux)
+};
+
+/** 按主机信息决定图标：用户显式选的 icon 优先；否则 ssh 远程→linux 企鹅；本地按 shell 区分：
+ * WSL 发行版→对应 nf-linux-* 图标（默认 Tux），powershell/cmd/gitbash 各自图标，其余本地 shell→终端。 */
 export const hostGlyph = (h: {
   hostType?: string;
   shell?: string;
@@ -86,6 +121,10 @@ export const hostGlyph = (h: {
   if (typeof h.icon === "number") return h.icon;
   if (h.hostType === "ssh" || h.ssh) return NERD.linux;
   const s = (h.shell || "").toLowerCase();
+  if (s.startsWith("wsl")) {
+    // shell 形如 `wsl-ubuntu-24-04`（host_id 去掉 `local-` 前缀），截取发行版名选对应 Linux 图标
+    return wslGlyph(s.replace(/^wsl[-_]/, "").replace(/[-_]/g, " "));
+  }
   if (s.includes("gitbash") || s.includes("git_bash")) return NERD.gitbash;
   if (s.includes("powershell")) return NERD.powershell;
   if (s.includes("cmd")) return NERD.cmd;

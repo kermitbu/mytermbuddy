@@ -1,5 +1,23 @@
 # AI 变更记录
 
+## 2026-10-13 WSL 主机图标改为对应 Linux 发行版图标（取自新建窗口图标列表）
+- 背景/动机：WSL 主机此前在侧栏/标签页前显示通用「终端」图标（0xf120），与真实发行版不符。用户要求换成具体的 Linux 图标，且从「新建连接」弹窗的图标列表里挑一个合适的。
+- 关键改动点（`frontend/src/nerdIcons.ts`，纯前端、后端无改动）：
+  1. 新增 `wslGlyph(distro)`：依据 WSL 发行版名匹配 `nf-linux-*` 图标（Ubuntu→0xf31b、Debian→0xf306、Fedora→0xf30a 等共 21 个常见发行版），未匹配到时回退「Linux (Tux)」企鹅（0xf31a，即新建窗口图标列表第一项/默认项）。
+  2. `hostGlyph` 新增分支：`shell` 以 `wsl` 开头（WSL 主机的 shell 形如 `wsl-ubuntu-24-04`，由 host_id 去 `local-` 前缀得到）→ 截取发行版名调用 `wslGlyph` 选图标；其余本地 shell（powershell/cmd/gitbash）与 SSH 逻辑不变。
+  3. 选中的码位全部落在打包字体已核对的 `nf-linux-*` 区间（0xf300–0xf31d），随应用分发、无需本机额外字体即可渲染；与 NewHostDialog 图标选择器共用的同一套 `LINUX_ICONS` 字形，视觉一致。
+- 约束与权衡：仅依据发行版名做关键字匹配（不 spawn `wsl.exe` 查精确版本，避免额外开销/阻塞）；用户显式在新建窗口挑的 `icon` 仍优先于自动推导（hostGlyph 第一道判断）。图标由 shell 标识派生、无需持久化。
+- 验证：`npx vue-tsc --noEmit` 零 error。建议 `npm run tauri dev` 实机确认「本地环境」下 WSL 发行版（如 Ubuntu）显示对应企鹅/发行版图标，而非通用终端图标。
+
+## 2026-10-13 增设 WSL / SSH 启动遮罩提示（缓解冷启动数秒黑屏误判「不好用」）
+- 背景/动机：WSL 首次打开需数秒启动子系统，期间 PTY 无输出，终端画布纯黑，用户误以为程序坏掉。用户要求给出明确提示，告知「正在启动」而非静默黑屏。
+- 关键改动点（`frontend/src/components/TerminalCanvas.vue`，纯前端、后端无改动）：
+  1. 新增 `@term-starting` 遮罩层：仅对「启动慢」的会话展示——`shell` 以 `wsl-` 开头（WSL 发行版，如 `wsl-ubuntu-24-04`）或存在 `ssh` 对象（远程连接）；本地 PowerShell/CMD/GitBash 瞬时启动，`shouldShowStarting()` 为 false，不展示。
+  2. 触发时机：`requestCreate` 发出 `create_session`/`create_ssh_session` 后若属慢启动会话即显示遮罩并起 30s 兜底定时器。
+  3. 收起时机：`session-output` 监听器收到**首个含真实可见文本**的快照（shell 提示符等）即 `hideStarting()`；空 grid 首帧（term_task 每 16ms 推送的无内容帧）不算，确保遮罩覆盖真正冷启动窗口而非闪一下就消失。30s 兜底定时器无论如何收起，避免极端卡死。
+  4. 文案区分：WSL →「正在启动 WSL 子系统… / 首次启动需要几秒钟，请稍候」；SSH →「正在连接远程主机… / 建立连接中，请稍候」。含旋转 spinner 动画，遮罩 `pointer-events: none` 不拦截键盘/鼠标输入。
+- 约束与权衡：判定依据复用既有 `TermSnapshot` 流式字段（lines/runs/text），不新增后端 IPC；暖启动（已运行的 WSL 发行版）首个内容帧秒到，遮罩几乎不可见；本地瞬时 shell 完全不展示，避免无谓遮挡。`npx vue-tsc --noEmit` 零 error。建议 `npm run tauri dev` 实机确认：冷启动 WSL 时显示「正在启动 WSL 子系统…」，数秒后自动消失进入终端。
+
 ## 2026-10-13 修复 WSL 发行版名乱码（字间多空格）+ 无名空条目 + 双击打不开会话
 - 背景/动机：用户反馈截图——「本地环境」下除 `Ubuntu` 外多出一个无名条目；`Ubuntu` 名字每个字符间像是多了空格、风格与其它项不一致；双击该条目只开出空 tab，未建立会话。
 - 根因（探针实证）：`wsl.exe -l -q` **仅在进程环境含 `WSL_UTF8` 时输出 UTF-8，否则在管道下输出 UTF-16LE**。本机 shell 恰好设了 `WSL_UTF8=1`，但 Tauri 应用进程的环境没有它 → wsl 返回 UTF-16LE（实测无 `WSL_UTF8` 时字节为 `55 00 62 00 …`）。`enumerate_wsl_distros` 原先用 `String::from_utf8_lossy` 解码 UTF-16LE，导致：(a) 每个 ASCII 字符后夹一个 NUL（U+0000），前端渲染为「字与字之间多出空格」；(b) 末尾 `\r\0\n\0` 之后残留一个只剩 NUL 的片段，而 `trim()` 不把 U+0000 当空白 → 通过空行过滤 → 生成 `display_name` 为空、`exec_path = "wsl.exe -d \0"` 的伪主机（列表里的无名条目），双击时 `wsl -d <乱码>` 找不到发行版 → 会话立即失败，前端 `.catch` 吞错后只留空 tab（默认发行版的 `*` 标记也因尾随 NUL 未被正确去除）。

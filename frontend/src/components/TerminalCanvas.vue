@@ -12,7 +12,7 @@
  * 生命周期：挂载即 create_session（幂等，后端已存在则只 resize），后台 tab 的
  * 会话持续存活（v-show 不销毁），符合终端 IDE「后台会话继续输出」语义。
  */
-import { ref, watch, onMounted, onUnmounted, nextTick } from "vue";
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { registerSnapshot, dropSnapshot } from "../stores/termRegistry";
@@ -131,6 +131,38 @@ let pendingScroll = 0;
 let draggingScrollbar = false;
 /** 会话创建请求是否已发出（首帧拿到有效尺寸才 create） */
 let createRequested = false;
+
+// ===== 启动/连接提示遮罩（WSL 冷启动 / SSH 连接可能数秒无输出，避免黑屏误判「不好用」） =====
+const showStarting = ref(false);
+let startHideTimer: ReturnType<typeof setTimeout> | null = null;
+/** 仅 WSL / SSH 这类「启动慢」场景展示提示；本地 PowerShell/CMD/GitBash 瞬时启动，不挡视线 */
+const isWslShell = () => !!props.shell && props.shell.startsWith("wsl-");
+const shouldShowStarting = () => isWslShell() || !!props.ssh;
+const startingTitle = computed(() =>
+  isWslShell() ? "正在启动 WSL 子系统…" : "正在连接远程主机…",
+);
+const startingSub = computed(() =>
+  isWslShell() ? "首次启动需要几秒钟，请稍候" : "建立连接中，请稍候",
+);
+/** 收起提示（收到首个真实输出 / 兜底超时都会调用） */
+const hideStarting = () => {
+  if (!showStarting.value) return;
+  showStarting.value = false;
+  if (startHideTimer) {
+    clearTimeout(startHideTimer);
+    startHideTimer = null;
+  }
+};
+/** 快照是否含任意可见文本：PTY 真正开始出内容（如 shell 提示符）才算「启动完成」，
+ * 而非 term_task 每 16ms 推送的空 grid 首帧。 */
+const snapshotHasContent = (s: TermSnapshot): boolean => {
+  for (const line of s.lines) {
+    for (const run of line.runs) {
+      if (run.text && run.text.trim().length > 0) return true;
+    }
+  }
+  return false;
+};
 let resizeTimer: ReturnType<typeof setTimeout> | null = null;
 let resizeObserver: ResizeObserver | null = null;
 /** 文本选择：sr/er 为内容行 line_id（= 屏上行 - display_offset，手动滚动时恒定，高亮粘内容）；
@@ -147,6 +179,12 @@ const requestCreate = () => {
   if (createRequested || cols < 2 || rows < 2) return;
   if (!props.sessionId) return;
   createRequested = true;
+  // WSL 冷启动 / SSH 连接会有数秒无输出窗口，先弹「正在启动」提示；收到首个真实输出即隐藏（见 session-output 监听）
+  if (shouldShowStarting() && !showStarting.value) {
+    showStarting.value = true;
+    if (startHideTimer) clearTimeout(startHideTimer);
+    startHideTimer = setTimeout(hideStarting, 30000); // 兜底：30s 后无论如何收起，避免卡死
+  }
   if (props.ssh) {
     // SSH 会话：密码登录远程主机（Phase 5）。同 session_id 已存在则后端只 resize，天然幂等。
     const s = props.ssh;
@@ -676,6 +714,8 @@ onMounted(async () => {
       snapshot = e.payload;
       // 登记到全局快照表：供搜索面板遍历主窗体各终端的可见文本（非响应式，避免重渲）
       if (props.sessionId) registerSnapshot(props.sessionId, snapshot);
+      // 收到首个含真实文本的输出（shell 提示符等）即收起「正在启动」遮罩
+      if (snapshotHasContent(e.payload)) hideStarting();
       dirty = true;
     });
   } catch (err) {
@@ -695,6 +735,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   disposed = true;
+  if (startHideTimer) clearTimeout(startHideTimer);
   unlisten?.();
   unlisten = null;
   cancelAnimationFrame(raf);
@@ -741,6 +782,12 @@ defineExpose({ focus });
       @focus="focused = true"
       @blur="focused = false"
     />
+    <!-- 启动/连接提示：WSL 冷启动 / SSH 连接数秒无输出时覆盖显示，收到首个真实输出后由监听器隐藏 -->
+    <div v-if="showStarting" class="term-starting">
+      <div class="spin-ring" />
+      <div class="start-title">{{ startingTitle }}</div>
+      <div class="start-sub">{{ startingSub }}</div>
+    </div>
   </div>
 </template>
 
@@ -768,5 +815,41 @@ defineExpose({ focus });
 }
 .term-canvas.is-focused {
   box-shadow: inset 0 0 0 1px #45475a;
+}
+/* 启动/连接提示遮罩：覆盖在画布上，纯展示、不拦截输入（pointer-events:none） */
+.term-starting {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: #11111b;
+  pointer-events: none;
+}
+.spin-ring {
+  width: 28px;
+  height: 28px;
+  border: 3px solid #313244;
+  border-top-color: #89b4fa;
+  border-radius: 50%;
+  animation: starting-spin 0.8s linear infinite;
+}
+@keyframes starting-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.start-title {
+  color: #cdd6f4;
+  font-size: 13px;
+  font-family: var(--ui-font, system-ui, sans-serif);
+}
+.start-sub {
+  color: #6c7086;
+  font-size: 11px;
+  font-family: var(--ui-font, system-ui, sans-serif);
 }
 </style>
