@@ -2605,6 +2605,7 @@ dependencies = [
  "env_logger",
  "log",
  "portable-pty",
+ "ring",
  "russh",
  "serde",
  "serde_json",

@@ -1,0 +1,197 @@
+//! secrets —— 机密数据加密落盘（Phase 6 地基）
+//!
+//! 为凭据对（用户名+密码）、SSH 密钥私钥/元数据、known_hosts 等提供**加密存储**。
+//! 设计（首版，可演进）：
+//! - 单一密文文件 `secrets.bin`（位于 app_config_dir），整体为一个 JSON 对象：
+//!   `{ "<namespace>": { "<key>": <Value> } }`，序列化后用主密钥 AES-256-GCM 加密。
+//! - 主密钥 `master.key`（32 字节随机）与密文同目录；首版同机存放（标注：后续可升级到
+//!   OS keyring 保存主密钥，进一步降低同机泄露面）。
+//! - 每条记录加密用随机 12 字节 nonce，密文前端为 `nonce || ciphertext+tag`。
+//! - 命名空间隔离：`credentials` / `keys` / `known_hosts` 等，前端与内部复用同一套 KV 接口。
+//!
+//! 安全约束（CODING_STANDARD）：日志禁止打印明文密码/私钥；IPC 仅本地回环，仍建议上层
+//! 尽量做到「密码只在 Rust 内存、按 id 引用」，前端只拿脱敏元数据（见 M2/M3）。
+
+use std::path::{Path, PathBuf};
+
+use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
+use ring::rand::{SecureRandom, SystemRandom};
+use serde_json::{Map, Value};
+use tauri::{AppHandle, Manager};
+
+/// 密文文件名（整体加密的 KV JSON）
+const SECRETS_FILE: &str = "secrets.bin";
+/// 主密钥文件名（32 字节；首版与密文同目录）
+const MASTER_FILE: &str = "master.key";
+/// AES-256-GCM nonce 长度
+const NONCE_LEN: usize = 12;
+
+/// 加密存储引擎：持有主密钥与目录，提供命名空间 KV 操作。
+pub struct SecretsStore {
+    dir: PathBuf,
+    master: [u8; 32],
+}
+
+impl SecretsStore {
+    /// 初始化：确保目录存在并加载/创建主密钥。
+    pub fn init(dir: PathBuf) -> Result<Self, String> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("create secrets dir failed: {e}"))?;
+        let master = load_or_create_master(&dir)?;
+        Ok(Self { dir, master })
+    }
+
+    fn file_path(&self) -> PathBuf {
+        self.dir.join(SECRETS_FILE)
+    }
+
+    /// 读取并解密整个 KV Map；文件不存在/解密失败均返回空 Map（首次使用或损坏）。
+    fn load_map(&self) -> Map<String, Value> {
+        match std::fs::read(self.file_path()) {
+            Ok(blob) => match decrypt(&blob, &self.master) {
+                Ok(pt) => serde_json::from_slice::<Value>(&pt)
+                    .ok()
+                    .and_then(|v| v.as_object().cloned())
+                    .unwrap_or_default(),
+                Err(e) => {
+                    log::warn!("secrets: decrypt failed ({e}); treating as empty");
+                    Map::new()
+                }
+            },
+            Err(_) => Map::new(),
+        }
+    }
+
+    /// 序列化并加密写回整个 KV Map。
+    fn save_map(&self, map: &Map<String, Value>) -> Result<(), String> {
+        let pt = serde_json::to_vec(&Value::Object(map.clone()))
+            .map_err(|e| format!("serialize secrets failed: {e}"))?;
+        let blob = encrypt(&pt, &self.master)?;
+        std::fs::write(self.file_path(), blob).map_err(|e| format!("write secrets failed: {e}"))
+    }
+
+    /// 取某命名空间下某键的值。
+    pub fn get(&self, ns: &str, key: &str) -> Option<Value> {
+        self.load_map().get(ns)?.as_object()?.get(key).cloned()
+    }
+
+    /// 写入/更新某命名空间下某键。
+    pub fn set(&self, ns: &str, key: &str, val: Value) -> Result<(), String> {
+        let mut map = self.load_map();
+        let entry = map
+            .entry(ns.to_string())
+            .or_insert_with(|| Value::Object(Map::new()));
+        entry
+            .as_object_mut()
+            .ok_or_else(|| format!("namespace {ns} is not an object"))?
+            .insert(key.to_string(), val);
+        self.save_map(&map)
+    }
+
+    /// 删除某命名空间下某键。
+    pub fn remove(&self, ns: &str, key: &str) -> Result<(), String> {
+        let mut map = self.load_map();
+        if let Some(obj) = map.get_mut(ns).and_then(|v| v.as_object_mut()) {
+            obj.remove(key);
+        }
+        self.save_map(&map)
+    }
+
+    /// 列出某命名空间下所有键。
+    pub fn list(&self, ns: &str) -> Vec<String> {
+        self.load_map()
+            .get(ns)
+            .and_then(|v| v.as_object())
+            .map(|o| o.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+}
+
+/// 解析存储目录：优先 app_config_dir，失败回退临时目录。
+fn secrets_dir(app: &AppHandle) -> PathBuf {
+    app.path()
+        .app_config_dir()
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join("secrets")
+}
+
+/// 便捷：按 AppHandle 构造 SecretsStore（命令入口用；文件小，每次操作读写在可接受范围）。
+fn store(app: &AppHandle) -> Result<SecretsStore, String> {
+    SecretsStore::init(secrets_dir(app))
+}
+
+/// 加载或创建 32 字节主密钥。
+fn load_or_create_master(dir: &Path) -> Result<[u8; 32], String> {
+    let p = dir.join(MASTER_FILE);
+    if let Ok(bytes) = std::fs::read(&p) {
+        if bytes.len() == 32 {
+            let mut m = [0u8; 32];
+            m.copy_from_slice(&bytes);
+            return Ok(m);
+        }
+        return Err("master.key corrupt (len != 32)".into());
+    }
+    let rng = SystemRandom::new();
+    let mut m = [0u8; 32];
+    rng.fill(&mut m).map_err(|_| "rng failed".to_string())?;
+    std::fs::write(&p, m).map_err(|e| format!("write master.key failed: {e}"))?;
+    Ok(m)
+}
+
+/// AES-256-GCM 加密：返回 `nonce(12) || ciphertext+tag`。
+fn encrypt(plaintext: &[u8], master: &[u8; 32]) -> Result<Vec<u8>, String> {
+    let ubk = UnboundKey::new(&AES_256_GCM, master).map_err(|_| "aead key init failed".to_string())?;
+    let key = LessSafeKey::new(ubk);
+    let rng = SystemRandom::new();
+    let mut nonce_bytes = [0u8; NONCE_LEN];
+    rng.fill(&mut nonce_bytes).map_err(|_| "rng failed".to_string())?;
+    let nonce = Nonce::assume_unique_for_key(nonce_bytes);
+    let mut in_out = plaintext.to_vec();
+    key.seal_in_place_append_tag(nonce, Aad::empty(), &mut in_out)
+        .map_err(|_| "encrypt failed".to_string())?;
+    let mut blob = Vec::with_capacity(NONCE_LEN + in_out.len());
+    blob.extend_from_slice(&nonce_bytes);
+    blob.extend_from_slice(&in_out);
+    Ok(blob)
+}
+
+/// AES-256-GCM 解密：输入 `nonce(12) || ciphertext+tag`。
+fn decrypt(blob: &[u8], master: &[u8; 32]) -> Result<Vec<u8>, String> {
+    if blob.len() < NONCE_LEN {
+        return Err("ciphertext too short".into());
+    }
+    let (n, ct) = blob.split_at(NONCE_LEN);
+    let ubk = UnboundKey::new(&AES_256_GCM, master).map_err(|_| "aead key init failed".to_string())?;
+    let key = LessSafeKey::new(ubk);
+    let nonce = Nonce::try_assume_unique_for_key(n).map_err(|_| "bad nonce".to_string())?;
+    let mut buf = ct.to_vec();
+    let pt = key
+        .open_in_place(nonce, Aad::empty(), &mut buf)
+        .map_err(|_| "decrypt failed".to_string())?;
+    Ok(pt.to_vec())
+}
+
+// --- Tauri commands（前端与内部共用 KV 接口） ---
+
+/// 读取某命名空间下某键的值（无则 null）。
+#[tauri::command]
+pub fn secret_kv_get(app: AppHandle, ns: String, k: String) -> Option<Value> {
+    store(&app).ok()?.get(&ns, &k)
+}
+
+/// 写入/更新某命名空间下某键。
+#[tauri::command]
+pub fn secret_kv_set(app: AppHandle, ns: String, k: String, v: Value) -> Result<(), String> {
+    store(&app)?.set(&ns, &k, v)
+}
+
+/// 删除某命名空间下某键。
+#[tauri::command]
+pub fn secret_kv_remove(app: AppHandle, ns: String, k: String) -> Result<(), String> {
+    store(&app)?.remove(&ns, &k)
+}
+
+/// 列出某命名空间下所有键。
+#[tauri::command]
+pub fn secret_kv_list(app: AppHandle, ns: String) -> Vec<String> {
+    store(&app).map(|s| s.list(&ns)).unwrap_or_default()
+}

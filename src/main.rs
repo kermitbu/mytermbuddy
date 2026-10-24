@@ -9,6 +9,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod channel;
+mod secrets;
 mod session;
 mod terminal;
 
@@ -75,6 +76,10 @@ fn main() {
             session::term_scroll,
             session::term_scroll_to,
             session::term_search_buffer,
+            secrets::secret_kv_get,
+            secrets::secret_kv_set,
+            secrets::secret_kv_remove,
+            secrets::secret_kv_list,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

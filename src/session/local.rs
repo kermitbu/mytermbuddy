@@ -249,6 +249,8 @@ fn shell_available(id: &str) -> bool {
                 exe_in_path("pwsh.exe") || path_exists("C:\\Program Files\\PowerShell\\7\\pwsh.exe")
             }
             "cmd" => path_exists("C:\\Windows\\System32\\cmd.exe"),
+            // 管理员 CMD 与 cmd 同源：可启动性跟随 cmd.exe；实际以 gsudo 提权，gsudo 是否存在运行时再校验
+            "admincmd" => path_exists("C:\\Windows\\System32\\cmd.exe"),
             "gitbash" => {
                 path_exists("C:\\Program Files\\Git\\bin\\bash.exe")
                     || path_exists("C:\\Program Files (x86)\\Git\\bin\\bash.exe")

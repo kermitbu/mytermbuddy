@@ -1,5 +1,17 @@
 # AI 变更记录
 
+## 2026-10-24 修复：管理员 CMD 项不显示（available 判定疏漏）
+- 背景/动机：用户本地环境列表看不到「管理员 CMD」。
+- 根因：① `detect_local_shells` 新增了 admincmd 候选，但 `shell_available("admincmd")` 无分支、落 `_ => false`，启动 seed 时被 `if !s.available { continue; }` 跳过；② 属 Rust 改动，`tauri dev` 需重启重新编译才生效（前端 HMR 不重编 Rust）。
+- 关键改动点（`src/session/local.rs`）：`shell_available` 增加 `"admincmd" => path_exists("C:\\Windows\\System32\\cmd.exe")`（与 cmd 同源；gsudo 是否存在运行时再校验）。
+- 验证：`cargo check` 通过；需重启 `tauri dev` 重新编译后生效。
+
+## 2026-10-24 修复：回看历史时行号/时间只显示顶部一小段（gutter 下界量纲错误）
+- 背景/动机：连接后多行回车超过一屏，向上滚动回看历史，行号/时间只出现在视口顶部一部分、下方全空（截图 1–28 行有、下面没有）。
+- 根因：`TerminalCanvas.vue` gutter 下界用 `inputRow = cursor_y - display_offset`（这是「内容行 lid」量纲），却与屏上行 `line.row` 比较。仅 `display_offset=0` 时两者相等；向上回看时 `display_offset` 增大使 `inputRow` 变小，导致只有顶部 `row<=inputRow` 的行被标注。
+- 关键改动点：下界改为按屏上行判断——`display_offset>0`（回看历史）时 `inputRow = rows-1`（可见行都是真实历史内容，整屏标注）；`display_offset=0`（实时底部）时 `inputRow = cursor_y`（只标到输入行，下方屏幕留白不标）。
+- 验证：`vue-tsc` + `vite build` 通过，lint 零错误；纯前端绘制修正。
+
 ## 2026-10-24 全局所有"手指"光标统一为默认箭头（pointer/not-allowed→default，不做特殊处理）
 - 背景/动机：用户要求所有出现手指（pointer）的地方一律换成箭头，禁用态也不做特殊（not-allowed 一并换）。
 - 关键改动点：全局（`frontend/src`）把 `cursor: pointer` 与 `cursor: not-allowed` 全部改为 `cursor: default`（grab/grabbing 此前已改）。覆盖 BroadcastTargetDialog / BroadcastBar / TitleBar / PaneView / NewHostDialog / SettingsPage / SearchPanel / QuickCommandsPanel 及侧栏 shared / GroupTree / SessionPanel。

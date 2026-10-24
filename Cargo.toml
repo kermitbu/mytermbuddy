@@ -19,6 +19,8 @@ portable-pty = "0.8"
 # Phase 5：SSH 客户端（密码登录；依赖清单 CODING_STANDARD 2.3 预声明版本）。
 # 0.62 默认加密后端 aws-lc-rs 需要 NASM（本机未装）；改用 ring 后端（与 0.51 一致，纯编译无 NASM 依赖）。
 russh = { version = "0.62.4", default-features = false, features = ["flate2", "ring", "rsa"] }
+# Phase 6：凭据/密钥/known_hosts 加密落盘。ring 已是 russh 的加密后端，显式声明以直接用其 AEAD(KDF)。
+ring = "0.17"
 
 [build-dependencies]
 tauri-build = { version = "=2.7.1", features = [] }

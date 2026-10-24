@@ -410,9 +410,13 @@ const draw = () => {
   const gw = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) * cellW;
   const baseline = (rh: number) => rh + cellH - (cellH - fontPx) / 2 - 2;
   const showGutter = !snapshot.is_alt && (panel.showLineNumbers || panel.showTimestamps);
-  // 输入行（光标）的屏幕行 = cursor_y - display_offset（与光标绘制同源）；
-  // 只有「输入行及其之上」的行显示行号/时间（含空格空行），输入行下方屏幕空白不画。
-  const inputRow = snapshot.cursor_y - snapshot.display_offset;
+  // gutter 下界（按屏上行 line.row 判断）：
+  // - 停在实时底部（display_offset=0）：光标所在屏行即输入行，只标注输入行及其之上，
+  //   输入行下方的屏幕留白不画（此时 cursor_y = 光标屏上行）。
+  // - 向上回看历史（display_offset>0）：可见行都是真实历史内容行，整屏都标注。
+  // （旧实现用 `cursor_y - display_offset` 作下界，那是「内容行」量纲，却与屏上行 line.row
+  //  比较；回看时该值随滚动变小，导致只有视口顶部一小段标行号/时间、下方全空。）
+  const inputRow = snapshot.display_offset > 0 ? snapshot.rows - 1 : snapshot.cursor_y;
   for (const line of snapshot.lines) {
     const rowY = line.row * cellH;
     // gutter：时间（最左侧，方括号括起）+ 行号（右对齐）；alt-screen 或关闭时不画
