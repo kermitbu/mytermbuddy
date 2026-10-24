@@ -79,8 +79,10 @@ let FONT = `${fontPx}px ${FONT_FAMILY}`;
 const DEFAULT_FG = "#cdd6f4";
 const DEFAULT_BG = "#11111b";
 const CURSOR_COLOR = "rgba(137, 180, 250, 0.55)";
-/** 行号/时间 gutter 文本色（muted，与侧栏序号一致） */
-const GUTTER_COLOR = "#6c7086";
+/** gutter 行号色（Catppuccin surface2，较暗，弱化为背景参考，不抢眼） */
+const GUTTER_LN_COLOR = "#585b70";
+/** gutter 时间色（Catppuccin overlay1，稍亮于行号以可辨识，仍 muted 不喧宾夺主） */
+const GUTTER_TS_COLOR = "#7f849c";
 /** gutter 时间固定位数（HH:MM:SS = 8 字符） */
 const TIME_CHARS = 8;
 /** gutter 占用字符宽（含行号/时间区与右留白）；未开启任何增强返回 0；行号宽度由 lnWidth 动态给定 */
@@ -142,8 +144,8 @@ const isWide = (code: number): boolean =>
 // ===== 组件状态（快照/度量均为普通变量，禁入 Vue 响应式） =====
 const panel = usePanelStore();
 const canvasEl = ref<HTMLCanvasElement | null>(null);
-/** 行号最小宽度（1-999 行时占 3 字符、右对齐） */
-const LINE_NO_MIN = 3;
+/** 行号最小宽度（默认 2 字符，右对齐；≥100 行自动加宽到 3，≥1000 到 4…） */
+const LINE_NO_MIN = 2;
 /** 当前行号显示宽度（随最大行号位数单调只增：1000+→4，10000+→5…），避免滚动时 gutter 抖动 */
 let lineNoWidth = LINE_NO_MIN;
 const bodyEl = ref<HTMLElement | null>(null);
@@ -408,23 +410,31 @@ const draw = () => {
   const gw = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) * cellW;
   const baseline = (rh: number) => rh + cellH - (cellH - fontPx) / 2 - 2;
   const showGutter = !snapshot.is_alt && (panel.showLineNumbers || panel.showTimestamps);
+  // 输入行（光标）的屏幕行 = cursor_y - display_offset（与光标绘制同源）；
+  // 只有「输入行及其之上」的行显示行号/时间（含空格空行），输入行下方屏幕空白不画。
+  const inputRow = snapshot.cursor_y - snapshot.display_offset;
   for (const line of snapshot.lines) {
     const rowY = line.row * cellH;
     // gutter：时间（最左侧，方括号括起）+ 行号（右对齐）；alt-screen 或关闭时不画
-    if (showGutter) {
+    if (showGutter && line.row <= inputRow) {
       ctx.font = FONT;
-      ctx.fillStyle = GUTTER_COLOR;
       ctx.globalAlpha = 1;
       const rightEdge = gw - cellW; // 右留白 1 格
-      // 行号：右对齐贴近右留白（按实际位数右对齐，短行号靠右、左侧留空格）
+      // 行号：用 textAlign=right 精确右对齐到 rightEdge，避免依赖 cellW 估算产生偏差
       if (panel.showLineNumbers) {
-        const s = line.line_no.toString();
-        ctx.fillText(s, rightEdge - s.length * cellW, baseline(rowY));
+        ctx.fillStyle = GUTTER_LN_COLOR;
+        ctx.textAlign = "right";
+        ctx.fillText(line.line_no.toString(), rightEdge, baseline(rowY));
+        ctx.textAlign = "left";
       }
-      // 时间：最左侧，方括号 [HH:MM:SS] 括起，左对齐紧贴 gutter 左缘（0）
+      // 时间：最左侧，方括号 [HH:MM:SS] 括起，左对齐紧贴 gutter 左缘，稍亮以可辨识
       if (panel.showTimestamps) {
         const t = fmtTime(line.timestamp);
-        if (t) ctx.fillText(`[${t}]`, 0, baseline(rowY));
+        if (t) {
+          ctx.fillStyle = GUTTER_TS_COLOR;
+          ctx.textAlign = "left";
+          ctx.fillText(`[${t}]`, 0, baseline(rowY));
+        }
       }
     }
     let x = gw;
@@ -585,7 +595,10 @@ const onCompositionEnd = (e: CompositionEvent) => {
 /** 鼠标事件 → 屏上行/列（clamp 到视口；列含宽字符占 2 格，与绘制侧一致） */
 const cellFromEvent = (e: MouseEvent, rect: DOMRect) => {
   if (!snapshot) return null;
-  const col = Math.floor((e.clientX - rect.left) / cellW);
+  // 终端内容整体右移 gutter 宽度（时间/行号），点击列须先减去 gutter 字符数再换算内容列，
+  // 否则选区/光标会整体右偏一个 gutter 宽度（表现为选中 https://www 却高亮到后面的字符）。
+  const gwChars = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth);
+  const col = Math.floor((e.clientX - rect.left) / cellW) - gwChars;
   const viewRow = Math.floor((e.clientY - rect.top) / cellH);
   return {
     row: Math.max(0, Math.min(snapshot.rows - 1, viewRow)),

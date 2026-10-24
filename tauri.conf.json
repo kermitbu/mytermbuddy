@@ -29,9 +29,6 @@
     ],
     "security": {
       "csp": null
-    },
-    "watcher": {
-      "ignorePatterns": ["frontend/**"]
     }
   },
   "bundle": {

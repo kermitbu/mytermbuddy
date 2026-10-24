@@ -1,5 +1,19 @@
 # AI 变更记录
 
+## 2026-10-24 修复：开启行号/时间后文本选区/光标整体右偏（漏减 gutter 偏移）
+- 背景/动机：选中某行 `https://www` 时实际高亮到其后约一个 gutter 宽度的字符（如 `depin.org/`），选区与点击位置错位。
+- 根因：终端内容因 gutter（时间 `[HH:MM:SS]` + 行号）整体右移 `gw = gutterChars(...) * cellW`，但鼠标事件换算内容列的 `cellFromEvent` 仅用 `(clientX - rect.left) / cellW`，未减去 gutter 字符数，导致列号整体偏大一个 gutter 宽度（时间10 + 分隔1 + 行号2 + 右留白1 = 14 字符）。
+- 关键改动点（`frontend/src/components/TerminalCanvas.vue` 的 `cellFromEvent`）：`col = Math.floor((clientX - rect.left) / cellW) - gutterChars(showLineNumbers, showTimestamps, lineNoWidth)`，再 clamp 到 `[0, cols]`。绘制侧（选区/光标）本就按 `gw + col*cellW` 反算，坐标修正后两侧一致。
+- 验证：`vue-tsc` + `vite build` 通过，lint 零错误；纯前端坐标修正，后端无改动。
+
+## 2026-10-24 gutter 优化：显示范围以输入行(光标)为下界(含空格行) + 行号时间差异化配色 + 行号精确右对齐
+- 背景/动机：内容不足一屏时，屏幕下方空白行不应标注（噪点）；但输入行及其之上的空格/空行应完整标注。且行号/时间同色、行号疑似未右对齐。
+- 关键改动点（`frontend/src/components/TerminalCanvas.vue`）：
+  1. （修订）显示下界改为「当前输入行（光标）」：`inputRow = snapshot.cursor_y - snapshot.display_offset`（与光标绘制同源）。只绘制 `line.row <= inputRow` 的行——输入行及其上方的每一行（**含空格/空行**）都显示行号/时间，输入行下方屏幕空白不画。撤销了此前「按是否有非空白内容过滤」的逻辑：终端空白行是空格填充，按空白过滤会误伤应显示的空格行；现统一以光标行为界，既保证输入行上方（含空格）完整标注，又避免底部无内容的屏幕留白被标注。回看历史（display_offset>0）时光标落在视口底行，故所有可见历史行均显示。
+  2. 配色差异化且弱化：拆 `GUTTER_COLOR` 为 `GUTTER_LN_COLOR = #585b70`（Catppuccin surface2，较暗）与 `GUTTER_TS_COLOR = #7f849c`（overlay1，稍亮），两者有层次但不抢主文本 `#cdd6f4` 的视觉焦点。
+  3. 行号精确右对齐：由 `rightEdge - s.length * cellW` 估算改为 `ctx.textAlign = "right"` + `fillText(s, rightEdge, ...)`，画完重置 `textAlign = "left"`（时间保持左对齐），避免 cellW 估算/字体度量导致的偏差。
+- 验证：`vue-tsc` + `vite build` 通过，lint 零错误；纯前端绘制调整，后端无改动。
+
 ## 2026-10-24 主屏显示缩放：Ctrl+滚轮 / Ctrl+±（含 Ctrl+0 复位）
 - 背景/动机：用户希望主屏终端内容可缩放查看（放大排障、缩小看更多）。要求两种入口：Ctrl+滚轮连续缩放、Ctrl+加减号单步缩放。
 - 关键改动点（`frontend/src/components/TerminalCanvas.vue`）：
