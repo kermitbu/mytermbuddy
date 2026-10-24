@@ -390,12 +390,12 @@ export const useSessionStore = defineStore("session", () => {
   };
 
   /**
-   * 预置测试连接：每次启动确保存在 192.168.100.138 的 SSH 主机（用户要求免手动重复添加）。
+   * 预置测试连接：每次启动确保存在 192.168.100.137 的 SSH 主机（用户要求免手动重复添加）。
    * 仅向分组树加一条 Host，不自动开 tab、不调后端（SSH 连接参数本就不落盘）；
    * 同地址已存在（含后端 session-list 推送）则跳过，避免重复。打开前需先「编辑」填用户名/密码（端口默认 22）。
    */
   const seedTestHost = () => {
-    const addr = "192.168.100.138";
+    const addr = "192.168.100.137";
     const exists = (() => {
       let found = false;
       const walk = (gs: HostGroup[]) => {
@@ -410,8 +410,8 @@ export const useSessionStore = defineStore("session", () => {
     if (exists) return;
     const group = ensureGroupPath("测试");
     group.hosts.push({
-      id: "h_seed_test_138",
-      name: "测试机 138",
+      id: "h_seed_test_137",
+      name: "测试机 137",
       connected: false,
       hostType: "ssh",
       group: "测试",

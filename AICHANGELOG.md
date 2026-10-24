@@ -1,5 +1,45 @@
 # AI 变更记录
 
+## 2026-10-24 行号/时间功能修复：一次性大量输出时历史行漏时间（取巧批次时间）
+- 背景/动机：行号/时间功能上线后，跑 `ss` 等一次性超量输出时，只有最后停在屏幕上的几十行有时间，向上滚动看历史「有的行有时间、有的没有」。根因：原实现只对「当前可见窗口内的行」打时间戳；而一次性大量输出时中间数百行在到达瞬间已滚入历史区、从未进入任一帧的可见窗口，故 time 始终是 0，滚动查看即缺失。
+- 关键改动点（`src/terminal/mod.rs` 的 `TermState::snapshot`）：采用用户提议的取巧方案——不逐行记时，只在「确有新输出的 dirty tick」取一次 `now`（批次时间，同一 tick 产生的多行时间一致，即「一样就都一样」）；并把时间戳赋给「本次产生的所有行」，范围 `[prev_max_line_no+1, 实时底行(history_size+rows)]`，**含已滚入历史区、当前不可见的行**。后续滚动到这些行时从 `line_times` 取回，时间不再缺失。`line_times` 索引基于稳定的绝对内容行号（与搜索一致），scrollback 淘汰时头部 drain 同步，新增时尾部 resize。
+- 约束与权衡：同批次（同一 tick 瞬间到达）的多行时间相同，不做逐行精确时间（性能更优、实现更简）；若某批次跨多个 tick 缓慢产生，不同 tick 的 `now` 自然不同，行间时间呈现批次级差异。时间精度为「输出批次」级（≤16ms 窗口），满足排障，不引入每字符系统调用。
+- 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零警告通过；前端无改动（时间戳字段与绘制已就位）。
+
+## 2026-10-24 主窗体显示绝对行号 + 逐行时间戳（alt-screen 自动隐藏，配置/视图菜单开关）
+- 背景/动机：用户希望主窗体输出带行号与每行时间便于排障，但 top/vim/less 等全屏程序（alt-screen）不显示；并要求可在配置/视图菜单开启。经确认：行号=绝对内容行号（与搜索一致）、时间=逐行精确输出时间、配置用前端本地持久化（暂不建 config.json）。
+- 后端（`src/terminal/mod.rs`）：
+  - `LineSnapshot` 增 `line_no: u32`（绝对内容行号，算法与 `build_full_buffer` 一致：`(window_top+row)+history_size+1`，滚动时稳定）与 `timestamp: i64`（毫秒，0=无）；`TermSnapshot` 增 `is_alt: bool`。
+  - `TermState` 增 `line_times: Vec<i64>`（索引=line_no-1）与 `prev_max_line_no: u32`；原自由函数 `build_snapshot` 重构为实例方法 `TermState::snapshot`：仅对「本次新输出」行（line_no>prev_max）打 `SystemTime::now()`，历史行保留产生时间；与 scrollback 同步（淘汰时头部 drain 并下调 prev_max，扩张时尾部 resize）；`is_alt` 用 `term.mode().contains(TermMode::ALT_SCREEN)`。
+  - `src/session/{local,ssh}.rs` 调用处改为 `st.snapshot(&session_id)`；测试 `probe_grow_and_scroll` 同步更新。
+- 前端：
+  - `termRegistry.ts` 的 `SnapLine/TermSnap` 与 `TerminalCanvas.vue` 自有 `TermSnapshot/LineSnapshot` 补 `line_no/timestamp/is_alt`。
+  - `panelStore.ts` 增 `showLineNumbers/showTimestamps`（从 localStorage 初始化 + `watch` 持久化）。
+  - `TitleBar.vue`「视图」组增「显示行号」「显示时间」两个 `checked` 勾选项。
+  - `TerminalCanvas.vue`：开启增强时在左侧预留 gutter（行号 5 位 + 时间 8 位 HH:MM:SS），`fitCanvas` 的 `cols` 扣除 gutter 宽度；绘制行号（右对齐 muted）/时间，文本/光标/选区 x 起算点右移 gutter；`is_alt` 时跳过行号/时间绘制（但空间仍预留，避免终端宽度随 alt 切换抖动）；开关变化 `watch` 触发 `fitCanvas` 重测 → 后端 resize。
+- 约束与权衡：时间戳基于「行号窗口 + 新输出行赋值当前时间」，history 被大量淘汰/清屏重排时边界行时间可能错位（已知瑕疵，排障场景可接受）；行号固定 5 位（超 99999 行极罕见）；gutter 预留致开启时终端逻辑 cols 略减并触发一次 resize；配置按用户选择走前端 localStorage，未建 config.json 系统（Phase 7 再统一）。
+- 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零警告通过；`npm run build` 通过。
+
+## 2026-10-24 超屏回看历史时隐藏提示符光标（修复滚动「光标上跳」）
+- 背景/动机：连接终端、`ss` 等输出超屏后向上滚动（scrollback）查看历史时，实心光标块粘着它的 grid 绝对行随视口上移，从屏幕底部「向上跳」进历史内容里，影响阅读且不符合主流终端（WindTerm/Windows Terminal）在回看历史时隐藏提示符光标的习惯。
+- 关键改动点（`frontend/src/components/TerminalCanvas.vue` 绘制循环）：光标绘制条件由「`cy` 落在视口内即画」收紧为「`cy` 落在视口内 **且 `display_offset === 0`（实时底部）**」。回看历史（`display_offset > 0`）时提示符在视口外/历史区，不再绘制光标；滚回实时底部时光标重现并停在提示符处。
+- 约束与权衡：仅影响渲染（光标绘制），未改动滚动逻辑、快照结构或 Rust 后端；`term_scroll_to`/`term_scroll` 等滚动命令行为不变，搜索跳转高亮等逻辑不受影响。
+- 验证：`vue-tsc` + `vite build` 通过，无 lint 错误。
+
+## 2026-10-24 连接管理底部分组改名为「会话」并为会话项加顺序号
+- 背景/动机：连接管理（SessionPanel）最底部第三段原本显示标题「连接」且无序号；用户要求该分组名为「会话」，且每个会话项按列表顺序显示序号（1/2/3…）。
+- 关键改动点（`frontend/src/components/SessionPanel.vue`）：
+  1. 第三段分区标题文字「连接」→「会话」。
+  2. `v-for="s in ..."` 改为 `v-for="(s, idx) in ..."`，每个会话条目首部新增 `<span class="sp-idx">{{ idx + 1 }}</span>`（编辑态也显示），并新增 `.sp-idx` 样式（左侧 18px 固定宽、muted 色、右对齐、tabular-nums，不挤占名称）。
+- 约束与权衡：序号用 `idx + 1`（基于当前选中主机的会话列表顺序），仅展示、不参与 key（key 仍是 `s.id`）；样式为纯展示补充，未改动 store 逻辑与 Rust 后端。
+- 验证：`vue-tsc` + `vite build` 通过，无 lint 错误。
+
+## 2026-10-24 内容超屏回看历史时敲回车自动滚回光标（提示符）处
+- 背景/动机：终端内容超过一屏、视口因回看历史（或搜索跳转）停在历史上方时，用户敲回车期望「回到光标/提示符处」执行，而不是让回车看似作用于历史高亮块、且后续因后端 auto-scroll 导致高亮块错位下移一行。
+- 关键改动点（`frontend/src/components/TerminalCanvas.vue`）：新增 `scrollToPrompt()`——`onKeydown` 捕获到 `Enter` 时，先读 `getSnapshot(sessionId).display_offset`，若 `>0`（停在历史上方）则 `invoke("term_scroll_to", { offset: 0 })` 把视口滚回实时底部（光标/提示符处），再发送回车。后端 `term_scroll_to` 的 `offset=0` 即实时底部，已在该位置时不重复发滚动命令，无副作用。
+- 约束与权衡：仅针对回车键（用户明确要求「敲回车」），未对所有输入键铺开；复用既有 `getSnapshot` 与 `term_scroll_to` 接口，未改动任何 Rust 后端。普通字符输入仍走原有逻辑（聚焦/搜索跳转行为不受影响）。
+- 验证：`vue-tsc` + `vite build` 通过，无 lint 错误。
+
 ## 2026-10-13 WSL 主机图标改为对应 Linux 发行版图标（取自新建窗口图标列表）
 - 背景/动机：WSL 主机此前在侧栏/标签页前显示通用「终端」图标（0xf120），与真实发行版不符。用户要求换成具体的 Linux 图标，且从「新建连接」弹窗的图标列表里挑一个合适的。
 - 关键改动点（`frontend/src/nerdIcons.ts`，纯前端、后端无改动）：
@@ -69,7 +109,7 @@
   - `src/session/ssh.rs` → `ssh_session_task` resize 分支：`window_change` 之后同一分支内 `term_state.lock().expect("term state poisoned").resize(cols, rows)`，本地与远端两侧在同一路径一起更新（resize 内部置 dirty，快照仍由下一 tick 统一 emit）；tick 分支 `try_recv` 排空保留作兜底并补注释说明（`TermState::resize` 幂等）。
   - `src/session/mod.rs` → `SessionRegistry::resize`：PTY `master.resize` 失败不再提前 return——先 `resize_tx.try_send` 保证 Term 侧一定收到消息，PTY 错误仅作为返回值上报，避免「PTY 改失败时本地 Term 也不重排」。
   - `frontend/src/components/TerminalCanvas.vue` → `scheduleResize`：`invoke("resize_session")` 的 `.catch` 由静默吞掉改为 `console.warn` 记录会话 id 与错误，保留此类问题的可观测线索。
-- 约束与权衡：快照仍只由 tick  emit（不新增即时 emit 路径），保持 16ms 攒包批处理不变；tick 内 `try_recv` 兜底与 select 分支重复应用同一尺寸无副作用（幂等）；前端仅补日志不改控制流。SSH 连测试机 138 的实机复验（输出超一屏 → 放大窗口 → 已按新宽度重排）待用户执行，本地会话行为无回归风险（路径未动）。
+- 约束与权衡：快照仍只由 tick  emit（不新增即时 emit 路径），保持 16ms 攒包批处理不变；tick 内 `try_recv` 兜底与 select 分支重复应用同一尺寸无副作用（幂等）；前端仅补日志不改控制流。SSH 连测试机 137 的实机复验（输出超一屏 → 放大窗口 → 已按新宽度重排）待用户执行，本地会话行为无回归风险（路径未动）。
 - 验证：`cargo check` 通过；`npx vue-tsc --noEmit` 零 error。
 
 ## 2026-10-12 修复「连接管理」列表双击出现文字选择高亮
@@ -1566,28 +1606,28 @@ npm run dev:all
 - 验证：vue-tsc + vite build 通过（89 modules）。
 
 ## 2026-10-11 修复分组乱跑 + 二次打开 SSH 报 "不知道这样的主机" (os error 11001)
-- 现象：打开【测试机138】时主机从「测试」分组跑到「本地环境」；再次打开（term-2）后端报 `ssh connect failed: 不知道这样的主机 (os error 11001)`。
+- 现象：打开【测试机137】时主机从「测试」分组跑到「本地环境」；再次打开（term-2）后端报 `ssh connect failed: 不知道这样的主机 (os error 11001)`。
 - 根因（两个叠加 bug）：
-  1. `applySessionList` 把后端回推的 `rh.host_addr`（后端 `ensure_ssh_host` 存为 `format!("{addr}:{port}")` = `"192.168.100.138:22"`，见 src/session/mod.rs:432）**原样赋给 `c.host.address`**。第 1 次打开时 `address` 还是纯净 IP、连接正常发起；后端回推把 `address` 污染成 `192.168.100.138:22`；第 2 次打开把整串当主机名传给 russh → 解析失败 11001。
+  1. `applySessionList` 把后端回推的 `rh.host_addr`（后端 `ensure_ssh_host` 存为 `format!("{addr}:{port}")` = `"192.168.100.137:22"`，见 src/session/mod.rs:432）**原样赋给 `c.host.address`**。第 1 次打开时 `address` 还是纯净 IP、连接正常发起；后端回推把 `address` 污染成 `192.168.100.137:22`；第 2 次打开把整串当主机名传给 russh → 解析失败 11001。
   2. `seedTestHost` 漏设 `group` 字段 → `openHostNewTab` 传 `group: ""` → 后端 `ensure_ssh_host` 把主机记到空分组，前端显示为「本地环境」。
 - 改动：`applySessionList` 两处（现有主机覆盖行681、新增主机分支行696）对 `host_addr` 用 `lastIndexOf(":")` 拆出纯 `address` 与 `port`（兼容 IPv6 `[::1]:22`）；`seedTestHost` 补 `group: "测试"`，并确保 `user/password` 预置（kermit / Dfitc@123456）。`TerminalCanvas` 的连接前 `[ssh] create_ssh_session →` 日志保留以便排查。
-- 验证：vue-tsc + vite build 通过（85 modules）。重启后：138 留在「测试」分组、多次双击均用纯净 IP 连接。
+- 验证：vue-tsc + vite build 通过（85 modules）。重启后：137 留在「测试」分组、多次双击均用纯净 IP 连接。
 
 ## 2026-10-11 防御 SSH 连接 "不知道这样的主机" (os error 11001) + 诊断日志
-- 现象：双击已打开的 138 再开一个 tab，后端报 `ssh connect failed: 不知道这样的主机 (os error 11001)`。
+- 现象：双击已打开的 137 再开一个 tab，后端报 `ssh connect failed: 不知道这样的主机 (os error 11001)`。
 - 分析：11001 = WSAHOST_NOT_FOUND，host 字符串非空但无法解析；已核对前后端字段映射正确（`TerminalCanvas` 传 `host=s.host` → 后端 `create_ssh_session(host: String)`），故问题在传过去的 host 串本身——多为首尾空格 / 带 `:端口` / `ssh://` 前缀 / 填成了主机名（后端 `host.is_empty()` 校验通过，所以不是空串）。保存与开 tab 两处此前均未 trim。
 - 改动：`NewHostDialog.confirmHost` 对 address/user/groupName/name 做 trim（密码不 trim，避免误删有意空格）；`sessionStore.openHostNewTab` 构造 ssh 时对 address/user 再 trim（双保险）；`TerminalCanvas` 发起 `create_ssh_session` 前 `console.log` 打印实际 host/port/user，便于定位。
-- 验证：vue-tsc + vite build 通过（85 modules）。待用户在 DevTools 看 `[ssh] create_ssh_session →` 实际 host 值，并确认左侧 138 编辑框 IP 为纯 `192.168.100.138` 且 `Test-NetConnection 192.168.100.138 -Port 22` 可达。
+- 验证：vue-tsc + vite build 通过（85 modules）。待用户在 DevTools 看 `[ssh] create_ssh_session →` 实际 host 值，并确认左侧 137 编辑框 IP 为纯 `192.168.100.137` 且 `Test-NetConnection 192.168.100.137 -Port 22` 可达。
 
 ## 2026-10-11 修复双击主区 tab「再开一个」也回退 PowerShell（统一开主机入口）
-- 背景/动机：上一轮修了分组树双击/右键「打开」后，用户反馈双击主区已存在的 138 tab 标题想「再开一个」，新 tab 仍是 PowerShell——同一类 bug 的第二个入口。
+- 背景/动机：上一轮修了分组树双击/右键「打开」后，用户反馈双击主区已存在的 137 tab 标题想「再开一个」，新 tab 仍是 PowerShell——同一类 bug 的第二个入口。
 - 根因：`PaneView.onTabTitleDblClick`（`PaneView.vue:73`）调 `store.openTerminalForHost(host)`，直接把 `Host` 透传进去（与之前 GroupTree 的错法一致），`tab.ssh` 为空 → 后端回退本地 shell。
 - 关键改动点：把「构造 ssh 对象并开新 tab」抽成 `sessionStore.openHostNewTab(h)`，作为分组树与主区 tab 双击的**单一来源**（SSH 构造 `ssh:{host,port,user,password,group,displayName}`，本地传 `shell`，内部顺带 `selectHost`/`selectSession`）；`GroupTree.openHost` 与 `PaneView.onTabTitleDblClick` 均改调它，删掉各自内联的透传/构造；并清理 `GroupTree` 因不再使用而残留的 `usePaneStore` 导入与声明。
 - 约束与权衡：彻底收敛到 TS 规约 §3.6 要求的单一构造路径，未来任何「打开主机」入口都应走 `openHostNewTab`，不再有第二个漏构造 ssh 的地方。行为不变（双击 tab 再开一个同主机会话、自动激活并联动段2/段3）。
 - 验证：vue-tsc + vite build 通过（85 modules），零 lint 错误。
 
 ## 2026-10-11 修复测试机打开变成 PowerShell + 种子填入真实 SSH 凭证
-- 背景/动机：用户点击预置「测试机 138」打开的竟是本地 PowerShell，而非远程 SSH；并补齐凭证（用户 kermit / 密码 Dfitc@123456 / 端口 22）。
+- 背景/动机：用户点击预置「测试机 137」打开的竟是本地 PowerShell，而非远程 SSH；并补齐凭证（用户 kermit / 密码 Dfitc@123456 / 端口 22）。
 - 根因：`GroupTree.openHost` 直接把 `Host` 实例透传给 `pane.openTerminalForHost(h)`；但该函数需要显式 `ssh` 连接对象（`Host` 类型刻意不含 `ssh` 字段），导致 `tab.ssh` 为空，后端 `create_ssh_session` 收不到连接参数而回退本地 shell（PowerShell/cmd）。手动新建的连接之所以正常，是因为 `createHost` 在调 `openTerminalForHost` 时显式构造了 `ssh` 对象——分组树打开这条路径漏了。
 - 关键改动点：`GroupTree.openHost` 改为按 `hostType` 显式构造入参——SSH 主机传 `ssh:{host,port,user,password,group,displayName}`（缺省 port 22、空 user/password 转空串、group 取 `h.group`）；本地主机传 `shell`。`sessionStore.seedTestHost` 把测试机凭证从空改为 `user:"kermit"`、`password:"Dfitc@123456"`、`port:22`。
 - 约束与权衡：类型边界保留（`Host` 仍是展示/分组元数据，不含连接对象）；打开入口统一收敛到「显式构造 ssh」这一条路径，与 `createHost` 一致。同时把该坑沉淀为编码规范（见下）。
@@ -1602,8 +1642,8 @@ npm run dev:all
 - 验证：vue-tsc + vite build 通过（85 modules），零 lint 错误。
 
 ## 2026-10-11 预置测试连接（免重启重复添加）
-- 背景/动机：用户要求每次重启（前端内存态重置）不必手动重新添加 ssh 192.168.100.138，需一个常驻「测试连接」。
-- 关键改动点：sessionStore 新增 `seedTestHost()`，在 `initSessionSync`（无论后端 list_sessions 拉取成败）末尾调用——向分组树加一条 SSH 主机（id 固定 `h_seed_test_138`、address `192.168.100.138`、port 22、name「测试机 138」、分组「测试」、user/password 留空、status disconnected）。同地址已存在（含后端 session-list 推送）则跳过，避免重复；仅加 Host 条目，不自动开 tab、不调后端 add_host（SSH 连接参数本就不落盘，符合现有约束）。利用 `applySessionList` 只增不减的特性：种子先入树，后端空拉取不会清掉它。
+- 背景/动机：用户要求每次重启（前端内存态重置）不必手动重新添加 ssh 192.168.100.137，需一个常驻「测试连接」。
+- 关键改动点：sessionStore 新增 `seedTestHost()`，在 `initSessionSync`（无论后端 list_sessions 拉取成败）末尾调用——向分组树加一条 SSH 主机（id 固定 `h_seed_test_137`、address `192.168.100.137`、port 22、name「测试机 137」、分组「测试」、user/password 留空、status disconnected）。同地址已存在（含后端 session-list 推送）则跳过，避免重复；仅加 Host 条目，不自动开 tab、不调后端 add_host（SSH 连接参数本就不落盘，符合现有约束）。利用 `applySessionList` 只增不减的特性：种子先入树，后端空拉取不会清掉它。
 - 约束与权衡：固定 id 便于与后端推送按 id 对齐；user/password 留空需「打开」前先右键「编辑」填凭证（上一轮已支持编辑）；若用户手动删了该条目，重启仍会重新种子（符合「不用每次加」诉求）。
 - 验证：vue-tsc + vite build 通过，零 lint 错误。
 

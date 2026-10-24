@@ -17,7 +17,7 @@ use tokio::runtime::Runtime;
 use tokio::sync::mpsc::Receiver;
 
 use crate::channel::{DropOldQueue, CHANNEL_CAP};
-use crate::terminal::{build_snapshot, TermState};
+use crate::terminal::TermState;
 
 /// tick 间隔：终端输出批量攒包周期（16ms ≈ 一帧）
 const FLUSH_INTERVAL_MS: u64 = 16;
@@ -506,7 +506,7 @@ async fn term_task(
                         st.resize(cols, rows);
                     }
                     if st.take_dirty() {
-                        Some(build_snapshot(st.term(), &session_id))
+                        Some(st.snapshot(&session_id))
                     } else {
                         None
                     }

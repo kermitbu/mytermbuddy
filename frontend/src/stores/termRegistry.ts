@@ -19,6 +19,10 @@ export interface SnapLine {
   row: number;
   /** 游程文本（拼接即得本行可见文本） */
   runs: { text: string }[];
+  /** 绝对内容行号（1-based，与搜索结果一致） */
+  line_no: number;
+  /** 该行内容到达时间（毫秒，Unix epoch；0=无） */
+  timestamp: number;
 }
 
 export interface TermSnap {
@@ -28,6 +32,8 @@ export interface TermSnap {
   rows: number;
   /** 回看历史实际行数（用于换算 1-based 绝对行号） */
   history_rows: number;
+  /** 是否处于 alt-screen（top/vim/less 等应用模式）：前端据此隐藏行号/时间 */
+  is_alt: boolean;
   /** 当前屏上可见行（数量 ≈ rows） */
   lines: SnapLine[];
 }

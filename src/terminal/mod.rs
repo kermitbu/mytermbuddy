@@ -18,9 +18,10 @@ use alacritty_terminal::event::VoidListener;
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::Flags;
-use alacritty_terminal::term::{Config, Term};
+use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use serde::Serialize;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 回看历史上限（行）：10k 行足够日常排障翻页，单会话内存约几 MB
 const SCROLLBACK_LINES: usize = 10_000;
@@ -54,6 +55,11 @@ pub struct TermState {
     parser: alacritty_terminal::vte::ansi::Processor,
     /// 内容/滚动/尺寸变化标记：term_task 每 tick 检查并重置，决定是否重推快照
     dirty: bool,
+    /// 逐行时间戳（毫秒，Unix epoch；0=无）：索引 = 绝对内容行号(line_no) - 1，与 scrollback
+    /// 同步滑移（淘汰时头部 drain，追加时尾部 resize）；仅新输出行赋当前时间，历史行保留产生时间
+    line_times: Vec<i64>,
+    /// 已见过的最大绝对行号（line_no）；用于判断哪些行是「本次新输出」需打时间戳
+    prev_max_line_no: u32,
 }
 
 impl TermState {
@@ -74,6 +80,8 @@ impl TermState {
             ),
             parser: alacritty_terminal::vte::ansi::Processor::new(),
             dirty: true, // 首帧强制推送
+            line_times: Vec::new(),
+            prev_max_line_no: 0,
         }
     }
 
@@ -147,6 +155,129 @@ impl TermState {
     pub fn term(&self) -> &Term<VoidListener> {
         &self.term
     }
+
+    /// 生成快照（含绝对行号、逐行时间戳、alt-screen 标记）。
+    ///
+    /// 行号：显示窗口每行按 grid 绝对位置映射为 1-based 内容行号（历史最早=1，实时底=
+    /// history_rows+rows），滚动时稳定，与 `build_full_buffer` 算法一致（搜索行号同源）。
+    /// 时间戳：仅对「本次新输出」的行（line_no 超过 prev_max_line_no）打当前时间；历史行保留
+    /// 其产生时间。与 scrollback 同步：history_rows 缩减时头部 drain 并下调 prev_max，扩张时
+    /// 尾部 resize，保证 line_no 索引与当前窗口对齐。
+    /// alt-screen：`term.mode()` 含 `ALT_SCREEN`（top/vim/less 等应用模式）时置 true，前端隐藏行号/时间。
+    pub fn snapshot(&mut self, session_id: &str) -> TermSnapshot {
+        let grid = self.term.grid();
+        let cols = grid.columns();
+        let rows = grid.screen_lines();
+        // 显示窗口顶 = 屏幕坐标 - 滚动偏移；负 Line 直接索引 grid 历史区
+        let offset = grid.display_offset();
+        let history_size = grid.history_size();
+        let window_top = -(offset as i32);
+
+        // 第一阶段：只读 grid，收集每行游程 + 绝对行号（时间戳暂置 0）
+        let mut lines: Vec<LineSnapshot> = Vec::with_capacity(rows);
+        let mut line_nos: Vec<u32> = Vec::with_capacity(rows);
+        for row in 0..rows {
+            let line = Line(window_top + row as i32);
+            let mut runs: Vec<RunSnapshot> = Vec::new();
+            // 当前游程状态（哨兵值保证首个 cell 必然触发新开游程）
+            let (mut cur_fg, mut cur_bg, mut cur_flags) = (u32::MAX, u32::MAX, u8::MAX);
+            let mut text = String::new();
+            for col in 0..cols {
+                let cell = &grid[line][Column(col)];
+                // 双宽字符的第二格是占位 spacer，不产出文本（宽度由前端按字符宽度渲染）
+                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    continue;
+                }
+                let (fg, bg, flags) = (color_id(cell.fg), color_id(cell.bg), flags_id(cell.flags));
+                if fg != cur_fg || bg != cur_bg || flags != cur_flags {
+                    if !text.is_empty() {
+                        // 颜色切换前把已积累的游程推走（take 零 clone 移交）
+                        runs.push(RunSnapshot {
+                            fg: cur_fg,
+                            bg: cur_bg,
+                            flags: cur_flags,
+                            text: std::mem::take(&mut text),
+                        });
+                    }
+                    cur_fg = fg;
+                    cur_bg = bg;
+                    cur_flags = flags;
+                }
+                text.push(cell.c);
+            }
+            if !text.is_empty() {
+                runs.push(RunSnapshot {
+                    fg: cur_fg,
+                    bg: cur_bg,
+                    flags: cur_flags,
+                    text,
+                });
+            }
+            // 绝对内容行号：窗口行对应的 grid Line 索引平移到 [1, history_size+rows]
+            let line_no = (((window_top + row as i32) + history_size as i32 + 1).max(0)) as u32;
+            line_nos.push(line_no);
+            lines.push(LineSnapshot {
+                row,
+                runs,
+                line_no,
+                timestamp: 0,
+            });
+        }
+        // 取光标与 alt-screen 标记（仍处 grid 不可变借用阶段）
+        let cursor = grid.cursor.point;
+        let is_alt = self.term.mode().contains(TermMode::ALT_SCREEN);
+
+        // 第二阶段：维护行时间戳（与 scrollback 同步后，回填到 lines）
+        // 取巧方案：不逐行记时，只在有输出的 dirty tick 取一次 now（批次时间）；并给「本次产生的
+        // 所有行」打时间戳——含已滚入历史区、当前不可见的行。否则一次性大量输出（如 ss）时，中间行
+        // 从未进入可见窗口，只有最后留在屏上的几十行被打时间，滚动看历史就「只有最后一屏有」。
+        // 行号 line_no 是自会话开始的绝对内容顺序号（与搜索一致），稳定不漂移，line_times[ln-1] 索引稳定。
+        let total = history_size + rows;
+        if self.line_times.len() > total {
+            let drained = self.line_times.len() - total;
+            self.line_times.drain(0..drained);
+            self.prev_max_line_no = self.prev_max_line_no.saturating_sub(drained as u32);
+        } else if self.line_times.len() < total {
+            self.line_times.resize(total, 0);
+        }
+        // 本次新增行的下界 = 上次记录的最大行号 +1，上界 = 实时底行（history_size + rows，与滚动无关）
+        let new_bottom = (history_size + rows) as u32;
+        if new_bottom > self.prev_max_line_no {
+            // 仅当确有新输出时取一次系统时间（批次时间：同一 tick 产生的多行时间一致，即「一样就都一样」）
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            for ln in (self.prev_max_line_no + 1)..=new_bottom {
+                let idx = ln as usize - 1;
+                if idx < self.line_times.len() {
+                    self.line_times[idx] = now;
+                }
+            }
+            self.prev_max_line_no = new_bottom;
+        }
+        // 回填可见行时间戳（历史/可见行均从 line_times 取；已产生的行都有值，未产生的为 0）
+        for (ln, ls) in line_nos.iter().zip(lines.iter_mut()) {
+            let idx = (*ln as usize).saturating_sub(1);
+            ls.timestamp = if idx < self.line_times.len() {
+                self.line_times[idx]
+            } else {
+                0
+            };
+        }
+
+        TermSnapshot {
+            session_id: session_id.to_string(),
+            cols,
+            rows,
+            cursor_x: cursor.column.0,
+            cursor_y: cursor.line.0,
+            display_offset: offset,
+            history_rows: history_size,
+            is_alt,
+            lines,
+        }
+    }
 }
 
 /// 单个游程：同 fg/bg/flags 的连续文本段
@@ -158,11 +289,15 @@ pub struct RunSnapshot {
     pub text: String,
 }
 
-/// 一行快照：行号 + 该行全部游程
+/// 一行快照：行号 + 该行全部游程 + 该行时间戳
 #[derive(Serialize, Clone)]
 pub struct LineSnapshot {
     pub row: usize,
     pub runs: Vec<RunSnapshot>,
+    /// 绝对内容行号（1-based；历史最早=1，实时底=history_rows+rows）；滚动时稳定，与搜索一致
+    pub line_no: u32,
+    /// 该行内容到达时间（毫秒，Unix epoch；0=早于统计起点/未知）
+    pub timestamp: i64,
 }
 
 /// 终端快照（Tauri event `session.output` 的 payload）
@@ -178,6 +313,8 @@ pub struct TermSnapshot {
     pub display_offset: usize,
     /// 回看历史实际行数（滚动条长度比例；0=无历史不显示滚动条）
     pub history_rows: usize,
+    /// 是否处于 alt-screen（应用模式，如 top/vim/less）：前端据此隐藏行号/时间
+    pub is_alt: bool,
     /// 可见区行快照（每 tick 无输出且不脏时整个 event 不推送）
     pub lines: Vec<LineSnapshot>,
 }
@@ -233,71 +370,6 @@ fn flags_id(flags: Flags) -> u8 {
         out |= 4;
     }
     out
-}
-
-/// 遍历 Term 显示窗口（随 display_offset 移动，滚动时渲染历史区），生成游程编码快照
-/// （热路径：仅字符串按 run 粒度分配，cell 级零 clone）
-pub fn build_snapshot(term: &Term<VoidListener>, session_id: &str) -> TermSnapshot {
-    let grid = term.grid();
-    let cols = grid.columns();
-    let rows = grid.screen_lines();
-    // 显示窗口顶 = 屏幕坐标 - 滚动偏移；负 Line 直接索引 grid 历史区
-    let offset = term.grid().display_offset();
-    let window_top = -(offset as i32);
-
-    let mut lines = Vec::with_capacity(rows);
-    for row in 0..rows {
-        let line = Line(window_top + row as i32);
-        let mut runs: Vec<RunSnapshot> = Vec::new();
-        // 当前游程状态（哨兵值保证首个 cell 必然触发新开游程）
-        let (mut cur_fg, mut cur_bg, mut cur_flags) = (u32::MAX, u32::MAX, u8::MAX);
-        let mut text = String::new();
-
-        for col in 0..cols {
-            let cell = &grid[line][Column(col)];
-            // 双宽字符的第二格是占位 spacer，不产出文本（宽度由前端按字符宽度渲染）
-            if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                continue;
-            }
-            let (fg, bg, flags) = (color_id(cell.fg), color_id(cell.bg), flags_id(cell.flags));
-            if fg != cur_fg || bg != cur_bg || flags != cur_flags {
-                if !text.is_empty() {
-                    // 颜色切换前把已积累的游程推走（take 零 clone 移交）
-                    runs.push(RunSnapshot {
-                        fg: cur_fg,
-                        bg: cur_bg,
-                        flags: cur_flags,
-                        text: std::mem::take(&mut text),
-                    });
-                }
-                cur_fg = fg;
-                cur_bg = bg;
-                cur_flags = flags;
-            }
-            text.push(cell.c);
-        }
-        if !text.is_empty() {
-            runs.push(RunSnapshot {
-                fg: cur_fg,
-                bg: cur_bg,
-                flags: cur_flags,
-                text,
-            });
-        }
-        lines.push(LineSnapshot { row, runs });
-    }
-
-    let cursor = grid.cursor.point;
-    TermSnapshot {
-        session_id: session_id.to_string(),
-        cols,
-        rows,
-        cursor_x: cursor.column.0,
-        cursor_y: cursor.line.0,
-        display_offset: offset,
-        history_rows: grid.history_size(),
-        lines,
-    }
 }
 
 /// 完整缓冲区单行（搜索用，仅文本，无需游程颜色）
@@ -406,7 +478,7 @@ mod probe {
         dump("grow150x55", &st);
         st.scroll(10);
         dump("scroll10", &st);
-        let snap = build_snapshot(st.term(), "p");
+        let snap = st.snapshot("p");
         println!(
             "snap rows={} hist={} off={} top_line={:?}",
             snap.rows,

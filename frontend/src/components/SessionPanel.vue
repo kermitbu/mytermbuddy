@@ -268,6 +268,18 @@ const onLeaveRoot = () => {
   border-radius: 4px;
 }
 
+/* 会话列表顺序号：左侧固定宽度、muted 色、右对齐贴近名称；编辑态也显示，不挤占名称 */
+.sp-idx {
+  flex-shrink: 0;
+  width: 18px;
+  text-align: right;
+  margin-right: 2px;
+  color: #6c7086;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
 .sp-group-title {
   display: flex;
   align-items: center;

@@ -15,7 +15,8 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { registerSnapshot, dropSnapshot } from "../stores/termRegistry";
+import { registerSnapshot, dropSnapshot, getSnapshot } from "../stores/termRegistry";
+import { usePanelStore } from "../stores/panelStore";
 
 const props = defineProps<{
   /** 关联的后端会话 id（= TermTab.sessionId）；群发视图 tab 不渲染本组件，故允许缺省 */
@@ -42,6 +43,10 @@ interface RunSnapshot {
 interface LineSnapshot {
   row: number;
   runs: RunSnapshot[];
+  /** 绝对内容行号（1-based，与搜索一致） */
+  line_no: number;
+  /** 该行内容到达时间（毫秒，Unix epoch；0=无） */
+  timestamp: number;
 }
 interface TermSnapshot {
   session_id: string;
@@ -54,6 +59,8 @@ interface TermSnapshot {
   display_offset: number;
   /** 回看历史实际行数（0=无历史不显示滚动条） */
   history_rows: number;
+  /** 是否处于 alt-screen（top/vim/less 等）；前端据此隐藏行号/时间 */
+  is_alt: boolean;
   lines: LineSnapshot[];
 }
 
@@ -67,6 +74,26 @@ const FONT = `${FONT_PX}px ${FONT_FAMILY}`;
 const DEFAULT_FG = "#cdd6f4";
 const DEFAULT_BG = "#11111b";
 const CURSOR_COLOR = "rgba(137, 180, 250, 0.55)";
+/** 行号/时间 gutter 文本色（muted，与侧栏序号一致） */
+const GUTTER_COLOR = "#6c7086";
+/** gutter 时间固定位数（HH:MM:SS = 8 字符） */
+const TIME_CHARS = 8;
+/** gutter 占用字符宽（含行号/时间区与右留白）；未开启任何增强返回 0；行号宽度由 lnWidth 动态给定 */
+const gutterChars = (showLn: boolean, showTs: boolean, lnWidth: number): number => {
+  if (!showLn && !showTs) return 0;
+  let chars = 0;
+  if (showTs) chars += TIME_CHARS + 2; // 最左侧时间：[HH:MM:SS] = 8 数字 + 2 方括号
+  if (showTs && showLn) chars += 1; // 时间↔行号的 1 空格分隔
+  if (showLn) chars += lnWidth;
+  return chars + 1; // 右留白 1 格
+};
+/** 毫秒时间戳 → HH:MM:SS（本地时间；0 视为无时间） */
+const fmtTime = (ms: number): string => {
+  if (!ms) return "";
+  const d = new Date(ms);
+  const p = (n: number) => n.toString().padStart(2, "0");
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+};
 /** ANSI 16 色（0-15），16-231 色立方 / 232-255 灰阶按 xterm 公式现算 */
 const ANSI16 = [
   "#45475a", "#f38ba8", "#a6e3a1", "#f9e2af",
@@ -108,7 +135,12 @@ const isWide = (code: number): boolean =>
   (code >= 0x20000 && code <= 0x3fffd);
 
 // ===== 组件状态（快照/度量均为普通变量，禁入 Vue 响应式） =====
+const panel = usePanelStore();
 const canvasEl = ref<HTMLCanvasElement | null>(null);
+/** 行号最小宽度（1-999 行时占 3 字符、右对齐） */
+const LINE_NO_MIN = 3;
+/** 当前行号显示宽度（随最大行号位数单调只增：1000+→4，10000+→5…），避免滚动时 gutter 抖动 */
+let lineNoWidth = LINE_NO_MIN;
 const bodyEl = ref<HTMLElement | null>(null);
 const focused = ref(false);
 
@@ -243,7 +275,9 @@ const fitCanvas = (rect: DOMRect) => {
     canvas.width = newW;
     canvas.height = newH;
   }
-  const nc = Math.max(2, Math.floor(w / cellW));
+  // gutter（行号/时间）预留空间：开启增强时终端内容右移，cols 相应缩小，保证终端逻辑宽度稳定
+  const gw = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) * cellW;
+  const nc = Math.max(2, Math.floor((w - gw) / cellW));
   const nr = Math.max(2, Math.floor(h / cellH));
   const changed = nc !== cols || nr !== rows;
   cols = nc;
@@ -254,6 +288,15 @@ const fitCanvas = (rect: DOMRect) => {
     scheduleResize();
   }
 };
+
+// 行号/时间开关变化 → gutter 宽度改变 → 终端逻辑 cols 变化，需重新测量并通知后端 resize
+watch(
+  [() => panel.showLineNumbers, () => panel.showTimestamps],
+  () => {
+    const c = canvasEl.value;
+    if (c) fitCanvas(c.getBoundingClientRect());
+  },
+);
 
 // ===== 绘制 =====
 
@@ -328,20 +371,52 @@ const draw = () => {
   ctx.fillRect(0, 0, viewW, viewH);
   ctx.textBaseline = "alphabetic";
 
+  // 行号宽度按当前最大行号位数自适应（下限 3，单调只增，避免滚动抖动）；跨千位时整体加宽并触发一次 resize
+  let maxLn = 0;
+  for (const l of snapshot.lines) if (l.line_no > maxLn) maxLn = l.line_no;
+  const needLn = Math.max(LINE_NO_MIN, String(maxLn).length);
+  if (needLn > lineNoWidth) {
+    lineNoWidth = needLn;
+    const c = canvasEl.value;
+    if (c) fitCanvas(c.getBoundingClientRect()); // 重新测量 → 后端 resize，下一帧生效
+  }
+  // gutter（行号/时间）宽度：开启增强时终端内容右移；alt-screen 不绘制但空间仍预留，避免终端宽度抖动
+  const gw = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) * cellW;
+  const baseline = (rh: number) => rh + cellH - (cellH - FONT_PX) / 2 - 2;
+  const showGutter = !snapshot.is_alt && (panel.showLineNumbers || panel.showTimestamps);
   for (const line of snapshot.lines) {
     const rowY = line.row * cellH;
-    let x = 0;
+    // gutter：时间（最左侧，方括号括起）+ 行号（右对齐）；alt-screen 或关闭时不画
+    if (showGutter) {
+      ctx.font = FONT;
+      ctx.fillStyle = GUTTER_COLOR;
+      ctx.globalAlpha = 1;
+      const rightEdge = gw - cellW; // 右留白 1 格
+      // 行号：右对齐贴近右留白（宽度随 lineNoWidth 自适应，短行号前留空格）
+      if (panel.showLineNumbers) {
+        const s = line.line_no.toString();
+        ctx.fillText(s, rightEdge - lineNoWidth * cellW, baseline(rowY));
+      }
+      // 时间：最左侧，方括号 [HH:MM:SS] 括起，左对齐紧贴 gutter 左缘（0）
+      if (panel.showTimestamps) {
+        const t = fmtTime(line.timestamp);
+        if (t) ctx.fillText(`[${t}]`, 0, baseline(rowY));
+      }
+    }
+    let x = gw;
     for (const run of line.runs) {
       x = drawRun(run, rowY, x);
     }
   }
 
-  // 光标：grid 绝对行换算到当前滚动视图的屏上行，越界（滚出视口）不画
+  // 光标：grid 绝对行换算到当前滚动视图的屏上行。回看历史（display_offset>0）时
+  // 提示符在视口外/历史区，隐藏光标，避免实心光标块粘着历史内容上移造成「光标上跳」；
+  // 仅在实时底部（display_offset=0）绘制光标，使其始终停在提示符处。
   const cx = snapshot.cursor_x;
   const cy = snapshot.cursor_y - snapshot.display_offset;
-  if (cx >= 0 && cx < snapshot.cols && cy >= 0 && cy < snapshot.rows) {
+  if (cx >= 0 && cx < snapshot.cols && cy >= 0 && cy < snapshot.rows && snapshot.display_offset === 0) {
     ctx.fillStyle = CURSOR_COLOR;
-    ctx.fillRect(cx * cellW, cy * cellH, cellW, cellH);
+    ctx.fillRect(gw + cx * cellW, cy * cellH, cellW, cellH);
   }
 
   // 滚动条：右缘 4px 半透明 thumb（有 scrollback 历史时）
@@ -372,7 +447,7 @@ const draw = () => {
         cs = 0;
         ce = snapshot.cols;
       }
-      if (ce > cs) ctx.fillRect(cs * cellW, line.row * cellH, (ce - cs) * cellW, cellH);
+      if (ce > cs) ctx.fillRect(gw + cs * cellW, line.row * cellH, (ce - cs) * cellW, cellH);
     }
   }
 };
@@ -422,6 +497,21 @@ const RESERVED = (e: KeyboardEvent): boolean =>
   e.key === "F5" || e.key === "F11" || e.key === "F12" ||
   (e.ctrlKey && e.shiftKey && ["I", "J", "C", "R"].includes(e.key));
 
+/** 回车（Enter）在终端惯例里是在提示符提交命令/换行。若视口因回看历史
+ * （display_offset>0，即内容超过一屏且停在历史上方）停在历史上，回车前先把
+ * 视口滚回实时底部（光标/提示符处）：否则回车被 shell 在提示符处理、后端
+ * auto-scroll 让历史高亮块错位下移一行。仅在视口不在底部时发滚动命令，
+ * 已到底部（display_offset=0）不重复发，无副作用。 */
+const scrollToPrompt = () => {
+  if (!props.sessionId) return;
+  const snap = getSnapshot(props.sessionId);
+  if (snap && snap.display_offset > 0) {
+    invoke("term_scroll_to", { sessionId: props.sessionId, offset: 0 }).catch((err) =>
+      console.warn(`term_scroll_to(0) failed for ${props.sessionId}:`, err),
+    );
+  }
+};
+
 const onKeydown = (e: KeyboardEvent) => {
   if (RESERVED(e) || !props.sessionId) return;
   // 不再以 props.active 门控键盘：keydown 能派发到画布即说明画布持有 DOM 焦点
@@ -441,6 +531,8 @@ const onKeydown = (e: KeyboardEvent) => {
   // 终端聚焦时接管所有按键：阻止浏览器默认行为（空格滚动、' 查找等）
   e.preventDefault();
   e.stopPropagation();
+  // 回车（Enter）：先滚回光标/提示符处，再发送回车，保证回车作用于实时底部而非历史
+  if (e.key === "Enter") scrollToPrompt();
   invoke("handle_input", {
     sessionId: props.sessionId,
     key: e.key,

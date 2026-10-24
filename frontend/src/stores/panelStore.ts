@@ -16,7 +16,7 @@
  * - 所有状态变更都是同步 set，不涉及深层 watch
  */
 import { defineStore } from "pinia";
-import { ref, computed } from "vue";
+import { ref, computed, watch } from "vue";
 
 export type DockSide = "left" | "right";
 
@@ -82,6 +82,30 @@ export const usePanelStore = defineStore("panel", () => {
   const showActivityBar = ref(true);
   const showLeftSidebar = ref(true);
   const showRightSidebar = ref(true);
+
+  // 终端显示增强：行号 / 每行时间戳（前端本地持久化，不依赖后端 config 系统；Phase 7 再统一）
+  const DISPLAY_LS_KEY = "myterm.display";
+  const loadDisplayPref = (): { ln: boolean; ts: boolean } => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(DISPLAY_LS_KEY) || "{}");
+      return { ln: saved.lineNumbers === true, ts: saved.timestamps === true };
+    } catch {
+      return { ln: false, ts: false };
+    }
+  };
+  const displayPref = loadDisplayPref();
+  const showLineNumbers = ref(displayPref.ln);
+  const showTimestamps = ref(displayPref.ts);
+  watch([showLineNumbers, showTimestamps], () => {
+    try {
+      localStorage.setItem(
+        DISPLAY_LS_KEY,
+        JSON.stringify({ lineNumbers: showLineNumbers.value, timestamps: showTimestamps.value }),
+      );
+    } catch {
+      /* localStorage 不可用时静默忽略，不影响终端使用 */
+    }
+  });
 
   /** 当前打开的主区独立页面（如设置页，null=未打开）。Phase 2 会被正式 Tab 系统替代 */
   const mainPage = ref<PanelId | null>(null);
@@ -279,6 +303,8 @@ export const usePanelStore = defineStore("panel", () => {
     showActivityBar,
     showLeftSidebar,
     showRightSidebar,
+    showLineNumbers,
+    showTimestamps,
     mainPage,
     // getters
     activeLeftPanel,
