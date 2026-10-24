@@ -141,7 +141,7 @@ const pulseId = ref<string | null>(null);
   justify-content: center;
   width: 48px;
   height: 44px;
-  cursor: pointer;
+  cursor: default;
   transition: background-color 0.15s;
 }
 
@@ -153,7 +153,7 @@ const pulseId = ref<string | null>(null);
 .activity-icon.disabled {
   opacity: 0.35;
   pointer-events: none;
-  cursor: not-allowed;
+  cursor: default;
 }
 
 /* 拖拽中：源 icon 半透明，提示已被"拿起"（仅 icon 部分，不动整框背景） */
@@ -166,6 +166,11 @@ const pulseId = ref<string | null>(null);
   align-items: center;
   justify-content: center;
   transition: transform 0.15s ease;
+}
+
+/* hover：图标轻微放大，给出悬停反馈（取代持久选中态） */
+.activity-icon:hover .icon-emoji {
+  transform: scale(1.12);
 }
 
 /* 点击脉冲：缩放回弹一次，作为点击的动作反馈 */

@@ -625,11 +625,24 @@ pub fn create_session(
     );
     // 本地 shell 主机可能在后台深度检测阶段才确定具体启动命令（非标 gitbash 路径 / wsl 发行版），
     // 从已 seed 的主机条目取 exec 覆盖，优先于按 ShellKind 推导的默认命令。
-    let exec_override = if host_id.starts_with("local-") {
+    let mut exec_override = if host_id.starts_with("local-") {
         manager.host_exec(&host_id)
     } else {
         None
     };
+    // 管理员 CMD：以 gsudo 提权运行（内嵌终端经 gsudo 桥接 UAC 后的提权 CMD 的 I/O）。
+    // gsudo 缺失则友好提示，避免静默失败。
+    if shell_kind == ShellKind::AdminCmd {
+        match crate::session::local::find_gsudo(&app) {
+            Some(g) => exec_override = Some(format!("\"{}\" cmd.exe", g)),
+            None => {
+                return Err(
+                    "未找到 gsudo，无法以管理员身份启动 CMD。请将 gsudo.exe 放入应用目录/PATH，或以管理员身份运行 MyTerm。"
+                        .into(),
+                )
+            }
+        }
+    }
     let handle = local::spawn_local_session(
         &runtime,
         app,

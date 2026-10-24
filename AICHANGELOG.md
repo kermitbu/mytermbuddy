@@ -1,8 +1,28 @@
 # AI 变更记录
 
-## 2026-10-24 活动栏（左侧图标菜单）hover 不再放大图标
-- 背景/动机：鼠标在活动栏图标间挪动时，图标 hover 会 `scale(1.12)` 放大，视觉上不断"更换图标样式"，用户希望静止一致。
-- 关键改动点（`frontend/src/components/ActivityBar.vue`）：移除 `.activity-icon:hover .icon-emoji` 的 `transform: scale(1.12)`，hover 时图标保持原样。点击脉冲（缩放回弹）与拖拽源半透明保留，作为动作/拿起反馈。
+## 2026-10-24 新增「管理员 CMD」本地项（gsudo 内嵌提权）
+- 背景/动机：用户希望在本地环境列表增加「管理员 CMD」，点击后像 WindTerm 那样弹提权确认，确认后在 MyTerm 内嵌打开管理员权限的 CMD（而非弹独立窗口）。Windows 内嵌 ConPTY 无法让子进程比父进程权限更高，须借 gsudo 桥接（普通权限 MyTerm 跑 `gsudo cmd.exe`，gsudo 弹 UAC 并把提权后 CMD 的 I/O 转回当前终端）。
+- 关键改动点：
+  1. `src/session/local.rs`：`ShellKind` 增加 `AdminCmd`（derive 补 `PartialEq`）；`parse("admincmd")`；`detect_local_shells`（Windows）新增候选 `("admincmd","管理员 CMD")`（仅 Windows 显示）；`shell_command(AdminCmd)` 兜底分支；新增 `find_gsudo(app)`（优先 `resource_dir/gsudo.exe`，回退系统 PATH）；`resolve_command` 改用引号感知的 `split_cmd`，支持 gsudo 绝对路径含空格（Program Files 下）。
+  2. `src/session/mod.rs` `create_session`：当 `shell_kind == AdminCmd` 时，用 `find_gsudo` 解析 gsudo 绝对路径并以 `exec_override = "<gsudo> cmd.exe"` 启动；找不到 gsudo 返回友好错误提示（引导安装/管理员运行）。
+  3. 前端无需改动：`local-admincmd` 作为普通本地 shell 透传（hostGlyph 对 `admincmd` 含 `cmd` 匹配 CMD 图标）；点击后内嵌会话经 gsudo 桥接 UAC 后的提权 CMD 的 I/O。
+  4. `tauri.conf.json`：预留 `bundle.resources: ["gsudo.exe"]` 以便打包包含；因本机网络被墙无法获取 gsudo.exe，暂时移除该声明以免 dev build 因资源缺失失败，待放入 gsudo.exe 后可恢复。
+- 依赖：gsudo（MIT，gerardog/gsudo）单文件 exe，需置于项目根 `gsudo.exe` 或系统 PATH。
+- 验证：`cargo check` 通过；前端 `npm run build` 此前已通过。运行时需 gsudo 存在方可内嵌提权。
+
+## 2026-10-24 修正：会话序号统一由会话名自带，并给远程 SSH 补序号
+- 背景/动机：第三段"连接"列表需区分同一主机的多个会话；本地会话名本带序号（`1. CMD`，内容色）而远程 SSH 会话名缺序号；上版误加浅色 `.sp-idx` 导致本地出现双序号且颜色不一。
+- 根因：本地会话 display_name 走 `sessionName`(=tab 标题，带 `N. ` 前缀)，SSH 走 `ssh.displayName`(=主机名，无前缀)，两者不一致。
+- 关键改动点：
+  1. 撤销 `SessionPanel.vue` 第三段浅色序号（`<span class="sp-idx">` 与 `.sp-idx` 样式），序号不再单独渲染，统一由会话名自带（内容色），无双序号、颜色统一。
+  2. `paneStore.openTerminalForHost`：SSH 的 `displayName` 改用与本地一致的带编号标题 `${n}. ${host.name}`，使远程 SSH 会话在"连接"列表也显示序号。
+- 验证：`vue-tsc` + `vite build` 通过，lint 零错误。
+
+## 2026-10-24 活动栏统一鼠标光标（撤销去放大）
+- 背景/动机：用户反馈鼠标在活动栏图标间移动时"鼠标光标变化"（pointer/not-allowed 切换），希望始终一种光标；上版误改为"去掉 hover 放大"并非所要。
+- 关键改动点（`frontend/src/components/ActivityBar.vue`）：
+  1. 撤销去放大：恢复 `.activity-icon:hover .icon-emoji { transform: scale(1.12) }`。
+  2. 统一光标：`.activity-icon` 与 `.activity-icon.disabled` 的 `cursor` 由 `pointer`/`not-allowed` 改为 `default`，鼠标移动时始终默认箭头、不再切换指针样式。
 - 验证：`vue-tsc` + `vite build` 通过，lint 零错误；纯 CSS 交互调整。
 
 ## 2026-10-24 列表图标改用品牌色 + 新建连接默认色取列表文字色

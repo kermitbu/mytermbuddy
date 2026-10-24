@@ -277,13 +277,16 @@ export const usePaneStore = defineStore("pane", () => {
     // 同主机内按顺序编号（如 "1. PowerShell" / "2. PowerShell"），关闭后计数继续递增以便区分
     const n = (hostSeq.get(host.id) ?? 0) + 1;
     hostSeq.set(host.id, n);
+    // 统一带序号标题：本地 shell 走 sessionName(=title)，SSH 走 ssh.displayName；两者用同一带编号
+    // 标题，保证「连接」列表里本地/远程会话都显示一致的内容色序号（此前 SSH 会话名缺序号）。
+    const title = `${n}. ${host.name}`;
     const tab: TermTab = {
       id: sessionId,
-      title: `${n}. ${host.name}`,
+      title,
       sessionId,
       hostId: host.id,
       shell: host.shell,
-      ssh: host.ssh,
+      ssh: host.ssh ? { ...host.ssh, displayName: title } : host.ssh,
     };
     const target =
       (activePaneId.value ? findLeaf(root.value, activePaneId.value) : null) ??

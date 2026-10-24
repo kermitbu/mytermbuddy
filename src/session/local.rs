@@ -26,13 +26,15 @@ const FLUSH_INTERVAL_MS: u64 = 16;
 const PTY_QUEUE_CAP: usize = CHANNEL_CAP;
 
 /// 本地 shell 种类（Windows 检测 powershell/cmd/gitbash/wsl；类 Unix 检测 bash/zsh/fish/sh）
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ShellKind {
     Powershell,
     Pwsh,
     Cmd,
     GitBash,
     Wsl,
+    /// 管理员 CMD：以 gsudo 提权运行（内嵌终端经 gsudo 桥接 UAC 后的提权 CMD 的 I/O）
+    AdminCmd,
     /// 类 Unix 默认：走 $SHELL（或回退 /bin/bash）
     UnixShell,
 }
@@ -46,6 +48,7 @@ impl ShellKind {
             "cmd" => ShellKind::Cmd,
             "gitbash" => ShellKind::GitBash,
             "wsl" => ShellKind::Wsl,
+            "admincmd" => ShellKind::AdminCmd,
             "unix" => ShellKind::UnixShell,
             _ => return None,
         })
@@ -83,6 +86,7 @@ pub fn detect_local_shells() -> Vec<LocalShell> {
             ("powershell", "PowerShell"),
             ("pwsh", "PowerShell 7"),
             ("cmd", "命令提示符 (CMD)"),
+            ("admincmd", "管理员 CMD"),
             ("gitbash", "Git Bash"),
         ];
         candidates
@@ -289,13 +293,28 @@ fn path_exists(p: &str) -> bool {
     std::path::Path::new(p).exists()
 }
 
-/// 解析最终启动命令：给定 `exec_override`（如 `wsl.exe -d Ubuntu` / 非标 gitbash 路径）时
-/// 直接拆分使用；否则按 ShellKind 推导默认命令。
+/// 定位 gsudo 可执行文件：优先应用内置资源目录（开发态为项目根、打包后为 resources 目录），
+/// 回退到系统 PATH 中的 `gsudo`。找不到返回 None（调用方据此提示用户安装 / 以管理员运行）。
+pub fn find_gsudo(app: &AppHandle) -> Option<String> {
+    if let Ok(rd) = app.path().resource_dir() {
+        let p = rd.join("gsudo.exe");
+        if p.is_file() {
+            return Some(p.to_string_lossy().into_owned());
+        }
+    }
+    if exe_in_path("gsudo.exe") || exe_in_path("gsudo") {
+        return Some("gsudo".to_string());
+    }
+    None
+}
+
+/// 解析最终启动命令：给定 `exec_override`（如 `wsl.exe -d Ubuntu` / 非标 gitbash 路径 /
+/// 含空格的 gsudo 绝对路径）时拆分使用；否则按 ShellKind 推导默认命令。
 fn resolve_command(shell: ShellKind, exec_override: &Option<String>) -> CommandBuilder {
     match exec_override {
         Some(exec) => {
-            let mut it = exec.split_whitespace();
-            let mut cmd = CommandBuilder::new(it.next().unwrap_or("wsl.exe"));
+            let mut it = split_cmd(exec).into_iter();
+            let mut cmd = CommandBuilder::new(it.next().unwrap_or_else(|| "wsl.exe".to_string()));
             for a in it {
                 cmd.arg(a);
             }
@@ -303,6 +322,29 @@ fn resolve_command(shell: ShellKind, exec_override: &Option<String>) -> CommandB
         }
         None => shell_command(shell),
     }
+}
+
+/// 按空白切分命令行，但双引号内的空白保留（允许可执行路径含空格，如
+/// `"C:\Program Files\MyTerm\resources\gsudo.exe" cmd.exe`）。
+fn split_cmd(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_q = false;
+    for c in s.chars() {
+        if c == '"' {
+            in_q = !in_q;
+        } else if c.is_whitespace() && !in_q {
+            if !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+        } else {
+            cur.push(c);
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
 }
 
 /// 构造 shell 启动命令（按种类选择可执行与启动参数）
@@ -333,6 +375,13 @@ fn shell_command(shell: ShellKind) -> CommandBuilder {
             cmd
         }
         ShellKind::Wsl => CommandBuilder::new("wsl.exe"),
+        ShellKind::AdminCmd => {
+            // gsudo 实际路径由 create_session 解析后以 exec_override 注入（绝对路径或 PATH），
+            // 此处仅占位；正常情况下不会走到（exec_override 优先），作为兜底用 PATH 中的 gsudo。
+            let mut cmd = CommandBuilder::new("gsudo");
+            cmd.arg("cmd.exe");
+            cmd
+        }
         ShellKind::UnixShell => {
             let sh = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
             let mut cmd = CommandBuilder::new(sh);
