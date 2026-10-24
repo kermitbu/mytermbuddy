@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-10-24 主屏显示缩放：Ctrl+滚轮 / Ctrl+±（含 Ctrl+0 复位）
+- 背景/动机：用户希望主屏终端内容可缩放查看（放大排障、缩小看更多）。要求两种入口：Ctrl+滚轮连续缩放、Ctrl+加减号单步缩放。
+- 关键改动点（`frontend/src/components/TerminalCanvas.vue`）：
+  1. 固定的 `FONT_PX`/`FONT` 常量改为可变 `fontPx`/`FONT`（`let`），新增 `FONT_DEFAULT=14`/`FONT_MIN=8`/`FONT_MAX=40`/`ZOOM_STEP=1`；抽出 `updateMetrics()` 按 `fontPx` 重算 `cellW`/`cellH` 与 `FONT`（供文本/光标/选区/gutter/滚动条统一使用），`applyZoom(px)` 做范围 clamp 后调 `updateMetrics()` 并 `fitCanvas()` 重测 `cols/rows`。
+  2. `onWheel`：原 `Ctrl+滚轮` 放行浏览器，现改为 `Ctrl` 按下时按 `deltaY` 幅度换算步长缩放（`preventDefault` 阻止整页缩放）。
+  3. `onKeydown`：新增拦截 `Ctrl/Cmd + (+/=/-/0)`——`+`/`=` 放大、`-` 缩小（各 ±`ZOOM_STEP`）、`0` 复位到 `FONT_DEFAULT`；均 `preventDefault` 且不向 shell 发送，避免误输入与浏览器整页缩放。
+- 约束与权衡：缩放仅改前端字号度量与终端逻辑 `cols/rows`（后端 PTY 尺寸随之 resize，与「显示行号/时间」开关、行号宽度自适应共用 `fitCanvas` 机制），不改变字符语义；行高固定 1.25 倍跟随字号。范围限制在 8–40px 避免不可读。纯前端交互，未改动 Rust 后端。
+- 验证：`vue-tsc` + `vite build` 通过，无 lint 错误。
+
 ## 2026-10-24 行号/时间功能修复：一次性大量输出时历史行漏时间（取巧批次时间）
 - 背景/动机：行号/时间功能上线后，跑 `ss` 等一次性超量输出时，只有最后停在屏幕上的几十行有时间，向上滚动看历史「有的行有时间、有的没有」。根因：原实现只对「当前可见窗口内的行」打时间戳；而一次性大量输出时中间数百行在到达瞬间已滚入历史区、从未进入任一帧的可见窗口，故 time 始终是 0，滚动查看即缺失。
 - 关键改动点（`src/terminal/mod.rs` 的 `TermState::snapshot`）：采用用户提议的取巧方案——不逐行记时，只在「确有新输出的 dirty tick」取一次 `now`（批次时间，同一 tick 产生的多行时间一致，即「一样就都一样」）；并把时间戳赋给「本次产生的所有行」，范围 `[prev_max_line_no+1, 实时底行(history_size+rows)]`，**含已滚入历史区、当前不可见的行**。后续滚动到这些行时从 `line_times` 取回，时间不再缺失。`line_times` 索引基于稳定的绝对内容行号（与搜索一致），scrollback 淘汰时头部 drain 同步，新增时尾部 resize。

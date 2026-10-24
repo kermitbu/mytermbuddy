@@ -69,8 +69,13 @@ interface TermSnapshot {
 // 随应用分发，换机器无需安装额外字体即可看到图标字形与一致字形。
 // 逐级回退到其它常见 Nerd Font / 系统等宽字体，保证任意环境都能等宽渲染。
 const FONT_FAMILY = '"AdwaitaMono Nerd Font", "JetBrainsMono Nerd Font", "FiraCode Nerd Font", "Cascadia Code", "Cascadia Mono", Consolas, "Courier New", monospace';
-const FONT_PX = 14;
-const FONT = `${FONT_PX}px ${FONT_FAMILY}`;
+/** 终端字号（css px）：可被 Ctrl+滚轮 / Ctrl+± 缩放，仅前端度量，不影响 PTY 字符语义 */
+const FONT_DEFAULT = 14;
+let fontPx = FONT_DEFAULT;
+const FONT_MIN = 8;
+const FONT_MAX = 40;
+const ZOOM_STEP = 1; // Ctrl+± 单步缩放像素
+let FONT = `${fontPx}px ${FONT_FAMILY}`;
 const DEFAULT_FG = "#cdd6f4";
 const DEFAULT_BG = "#11111b";
 const CURSOR_COLOR = "rgba(137, 180, 250, 0.55)";
@@ -289,6 +294,25 @@ const fitCanvas = (rect: DOMRect) => {
   }
 };
 
+/** 按当前 fontPx 重算字体度量（cell 宽高）；FONT 同步更新供绘制使用 */
+const updateMetrics = () => {
+  if (!ctx) return;
+  FONT = `${fontPx}px ${FONT_FAMILY}`;
+  ctx.font = FONT;
+  const m = ctx.measureText("W");
+  cellW = Math.max(4, Math.ceil(m.width));
+  cellH = Math.max(8, Math.round(fontPx * 1.25));
+};
+/** 缩放主屏幕显示：仅改前端字号度量并重测终端 cols/rows（后端 PTY 尺寸随之 resize） */
+const applyZoom = (px: number) => {
+  const clamped = Math.max(FONT_MIN, Math.min(FONT_MAX, Math.round(px)));
+  if (clamped === fontPx) return;
+  fontPx = clamped;
+  updateMetrics();
+  const c = canvasEl.value;
+  if (c) fitCanvas(c.getBoundingClientRect()); // 重测 → 后端 resize，下一帧生效
+};
+
 // 行号/时间开关变化 → gutter 宽度改变 → 终端逻辑 cols 变化，需重新测量并通知后端 resize
 watch(
   [() => panel.showLineNumbers, () => panel.showTimestamps],
@@ -333,12 +357,12 @@ const drawRun = (run: RunSnapshot, rowY: number, startX: number): number => {
   }
   if (!hasWide) {
     // 等宽字体纯 ASCII：整串一次 fillText（连续同色合并绘制，CODING_STANDARD 架构铁律 3）
-    ctx.fillText(run.text, x, rowY + cellH - (cellH - FONT_PX) / 2 - 2);
+    ctx.fillText(run.text, x, rowY + cellH - (cellH - fontPx) / 2 - 2);
     x += run.text.length * cellW;
   } else {
     // 混排：逐字符按网格 advance（wide 字符占 2 格）
     for (const ch of run.text) {
-      ctx.fillText(ch, x, rowY + cellH - (cellH - FONT_PX) / 2 - 2);
+      ctx.fillText(ch, x, rowY + cellH - (cellH - fontPx) / 2 - 2);
       x += isWide(ch.codePointAt(0) ?? 0) ? cellW * 2 : cellW;
     }
   }
@@ -382,7 +406,7 @@ const draw = () => {
   }
   // gutter（行号/时间）宽度：开启增强时终端内容右移；alt-screen 不绘制但空间仍预留，避免终端宽度抖动
   const gw = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) * cellW;
-  const baseline = (rh: number) => rh + cellH - (cellH - FONT_PX) / 2 - 2;
+  const baseline = (rh: number) => rh + cellH - (cellH - fontPx) / 2 - 2;
   const showGutter = !snapshot.is_alt && (panel.showLineNumbers || panel.showTimestamps);
   for (const line of snapshot.lines) {
     const rowY = line.row * cellH;
@@ -392,10 +416,10 @@ const draw = () => {
       ctx.fillStyle = GUTTER_COLOR;
       ctx.globalAlpha = 1;
       const rightEdge = gw - cellW; // 右留白 1 格
-      // 行号：右对齐贴近右留白（宽度随 lineNoWidth 自适应，短行号前留空格）
+      // 行号：右对齐贴近右留白（按实际位数右对齐，短行号靠右、左侧留空格）
       if (panel.showLineNumbers) {
         const s = line.line_no.toString();
-        ctx.fillText(s, rightEdge - lineNoWidth * cellW, baseline(rowY));
+        ctx.fillText(s, rightEdge - s.length * cellW, baseline(rowY));
       }
       // 时间：最左侧，方括号 [HH:MM:SS] 括起，左对齐紧贴 gutter 左缘（0）
       if (panel.showTimestamps) {
@@ -526,6 +550,14 @@ const onKeydown = (e: KeyboardEvent) => {
     invoke("term_scroll", { sessionId: props.sessionId, delta }).catch((err) =>
       console.warn(`term_scroll(PageUp/Down) failed for ${props.sessionId}:`, err),
     );
+    return;
+  }
+  // Ctrl/Cmd + +/-/0：缩放主屏幕显示（前端度量，不发送后端、不触发浏览器整页缩放）
+  if ((e.ctrlKey || e.metaKey) && (e.key === "+" || e.key === "=" || e.key === "-" || e.key === "0")) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === "0") applyZoom(FONT_DEFAULT);
+    else applyZoom(fontPx + (e.key === "-" ? -ZOOM_STEP : ZOOM_STEP));
     return;
   }
   // 终端聚焦时接管所有按键：阻止浏览器默认行为（空格滚动、' 查找等）
@@ -664,8 +696,16 @@ const copySelection = () => {
 // ===== 滚动交互（滚轮 + 滚动条拖拽） =====
 
 const onWheel = (e: WheelEvent) => {
-  // Ctrl+滚轮放行给浏览器缩放；无会话不处理
-  if (e.ctrlKey || !props.sessionId) return;
+  if (!props.sessionId) return;
+  // Ctrl+滚轮：缩放主屏幕显示（前端度量缩放，不发送后端、不触发浏览器整页缩放）
+  if (e.ctrlKey) {
+    e.preventDefault();
+    e.stopPropagation();
+    // 上滚放大、下滚缩小；按 deltaY 幅度换算步长，鼠标滚轮与触控板都顺手
+    const step = Math.max(1, Math.round(Math.abs(e.deltaY) / 40));
+    applyZoom(fontPx + (e.deltaY < 0 ? step : -step));
+    return;
+  }
   e.preventDefault();
   // 一格滚 3 行：deltaY<0（向上滚）回看历史 = 正 delta
   pendingScroll += e.deltaY < 0 ? 3 : -3;
@@ -781,11 +821,8 @@ onMounted(async () => {
   ctx = canvas.getContext("2d");
   if (!ctx) return;
 
-  // 字体度量：以 'W' 为基准 cell，行高 1.25 倍
-  ctx.font = FONT;
-  const m = ctx.measureText("W");
-  cellW = Math.max(4, Math.ceil(m.width));
-  cellH = Math.max(8, Math.round(FONT_PX * 1.25));
+  // 字体度量：以 'W' 为基准 cell，行高 1.25 倍（随缩放重算）
+  updateMetrics();
 
   // 初始 fit + 观察容器尺寸变化（含 pane 分割拖拽 / 窗口缩放）
   if (bodyEl.value) fitCanvas(bodyEl.value.getBoundingClientRect());
