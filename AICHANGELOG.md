@@ -1,5 +1,19 @@
 # AI 变更记录
 
+## 2026-10-24 活动栏（左侧图标菜单）hover 不再放大图标
+- 背景/动机：鼠标在活动栏图标间挪动时，图标 hover 会 `scale(1.12)` 放大，视觉上不断"更换图标样式"，用户希望静止一致。
+- 关键改动点（`frontend/src/components/ActivityBar.vue`）：移除 `.activity-icon:hover .icon-emoji` 的 `transform: scale(1.12)`，hover 时图标保持原样。点击脉冲（缩放回弹）与拖拽源半透明保留，作为动作/拿起反馈。
+- 验证：`vue-tsc` + `vite build` 通过，lint 零错误；纯 CSS 交互调整。
+
+## 2026-10-24 列表图标改用品牌色 + 新建连接默认色取列表文字色
+- 背景/动机：侧栏分组树、已连接主机、标签页的 Nerd Font 图标统一主题蓝(#89b4fa)，单调；新建/编辑连接弹窗默认色也是蓝色，与列表文字色不符。
+- 关键改动点：
+  1. `frontend/src/nerdIcons.ts` 新增 `GLYPH_COLORS` 品牌色映射（Ubuntu 橙 #e95420、Debian #d70a53、Docker #2496ed、Git Bash #f05032、PowerShell #5391fe、Windows #0078d4、macOS #a2aaad、Arch/Fedora/CentOS/NixOS 等各发行版）、`glyphColor(cp)` 与 `hostGlyphColor(h)`（用户显式 iconColor 优先；旧默认蓝 #89b4fa 视为未选色回退品牌色；未收录回退列表文字色 #cdd6f4）。
+  2. `GroupTree.vue` / `SessionPanel.vue` 主机项图标改为 `:style="{ color: hostGlyphColor(h) }"`；`PaneView.vue` 标签页 `tabColor` 改用 hostGlyphColor（群发用喇叭色）。
+  3. `NewHostDialog.vue` 新建/编辑默认色由 #89b4fa 改为列表文字色 #cdd6f4；色板首位加入 #cdd6f4 并默认高亮。
+- 约束与权衡：品牌色仅为前端展示映射，不写入数据；用户显式所选色仍优先。旧数据存 #89b4fa 时会被当作未选色→显示品牌色，避免历史连接一刀切蓝。
+- 验证：`vue-tsc` + `vite build` 通过（修复 GLYPH_COLORS 中 NERD.windows 与显式 0xf17a 重复键的 TS1117）。
+
 ## 2026-10-24 修复：开启行号/时间后文本选区/光标整体右偏（漏减 gutter 偏移）
 - 背景/动机：选中某行 `https://www` 时实际高亮到其后约一个 gutter 宽度的字符（如 `depin.org/`），选区与点击位置错位。
 - 根因：终端内容因 gutter（时间 `[HH:MM:SS]` + 行号）整体右移 `gw = gutterChars(...) * cellW`，但鼠标事件换算内容列的 `cellFromEvent` 仅用 `(clientX - rect.left) / cellW`，未减去 gutter 字符数，导致列号整体偏大一个 gutter 宽度（时间10 + 分隔1 + 行号2 + 右留白1 = 14 字符）。

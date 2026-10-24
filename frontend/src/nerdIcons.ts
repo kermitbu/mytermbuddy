@@ -130,3 +130,61 @@ export const hostGlyph = (h: {
   if (s.includes("cmd")) return NERD.cmd;
   return NERD.terminal;
 };
+
+/**
+ * 图标品牌色：按 Nerd Font 字形 codepoint 映射该发行版/工具的代表色，
+ * 让侧栏、标签页等列表里的图标不再统一主题蓝。未收录的字形回退到列表文字色。
+ * （颜色仅用于字形着色，不涉及数据持久化。）
+ */
+const GLYPH_COLORS: Record<number, string> = {
+  [NERD.linux]: "#f9e2af", // Tux / SSH Linux
+  [NERD.server]: "#94e2d5", // 服务器机架
+  [NERD.terminal]: "#a6e3a1", // 本地终端
+  [NERD.windows]: "#0078d4", // Windows
+  [NERD.powershell]: "#5391fe", // PowerShell
+  [NERD.cmd]: "#c9c9c9", // 命令提示符 CMD（灰白）
+  [NERD.gitbash]: "#f05032", // Git Bash（Git 橙）
+  [NERD.bullhorn]: "#f9e2af", // 群发
+  0xf31a: "#f9e2af", // Linux (Tux)
+  0xf31b: "#e95420", // Ubuntu
+  0xf306: "#d70a53", // Debian
+  0xf30a: "#51a2da", // Fedora
+  0xf304: "#932279", // CentOS
+  0xf31d: "#00a3e0", // AlmaLinux
+  0xf316: "#ee0000", // Red Hat
+  0xf303: "#1793d1", // Arch
+  0xf30e: "#86be43", // Mint
+  0xf312: "#35bfab", // Manjaro
+  0xf314: "#73ba25", // openSUSE
+  0xf315: "#a22846", // Raspberry Pi
+  0xf30d: "#9c8fd0", // Gentoo
+  0xf30c: "#ab2b28", // FreeBSD
+  0xf300: "#0d597f", // Alpine
+  0xf301: "#3b82f6", // AOSC
+  0xf305: "#53a3da", // CoreOS
+  0xf307: "#8b5cf6", // Devuan
+  0xf308: "#2496ed", // Docker
+  0xf309: "#64baff", // Elementary
+  0xf310: "#2397d4", // Mageia
+  0xf311: "#ffcc00", // Mandriva
+  0xf313: "#5277c3", // NixOS
+  0xf318: "#cbd5e1", // Slackware
+  0xf317: "#c0392b", // Sabayon
+  0xf302: "#a2aaad", // macOS
+};
+
+/** 取字形品牌色；未收录回退列表文字色（不抢眼） */
+export const glyphColor = (cp: number): string => GLYPH_COLORS[cp] ?? "#cdd6f4";
+
+/** 主机图标显示色：用户显式选色优先；旧版本默认蓝(#89b4fa)视为未选色，回退到图标品牌色 */
+export const hostGlyphColor = (h: {
+  iconColor?: string;
+  hostType?: string;
+  shell?: string;
+  ssh?: unknown;
+  icon?: number;
+}): string => {
+  const c = h.iconColor?.trim();
+  if (c && c.toLowerCase() !== "#89b4fa") return c;
+  return glyphColor(hostGlyph(h));
+};

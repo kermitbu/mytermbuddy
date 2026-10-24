@@ -168,11 +168,6 @@ const pulseId = ref<string | null>(null);
   transition: transform 0.15s ease;
 }
 
-/* hover：图标轻微放大，给出悬停反馈（取代持久选中态） */
-.activity-icon:hover .icon-emoji {
-  transform: scale(1.12);
-}
-
 /* 点击脉冲：缩放回弹一次，作为点击的动作反馈 */
 @keyframes icon-pop {
   0% {

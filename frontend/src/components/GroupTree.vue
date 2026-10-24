@@ -8,7 +8,7 @@
 import { ref } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
 import type { Host, HostGroup, DropPosition } from "../stores/sessionStore";
-import { hostGlyph, nf } from "../nerdIcons";
+import { hostGlyph, hostGlyphColor, nf } from "../nerdIcons";
 
 defineOptions({ name: "GroupTree" });
 defineProps<{ groups: HostGroup[]; depth: number }>();
@@ -211,7 +211,7 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
         @dragover.prevent.stop="onDragOverPos($event, h.id)"
         @drop.prevent.stop="onDropPos($event, h.id, 'host')"
       >
-        <span class="sp-ico" :style="h.iconColor ? { color: h.iconColor } : null">{{ nf(hostGlyph(h)) }}</span>
+        <span class="sp-ico" :style="{ color: hostGlyphColor(h) }">{{ nf(hostGlyph(h)) }}</span>
         <span class="sp-name">{{ h.name }}</span>
       </div>
       <GroupTree v-if="g.children && g.children.length" :groups="g.children" :depth="depth + 1" />

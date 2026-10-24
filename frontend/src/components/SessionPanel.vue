@@ -9,7 +9,7 @@
 import { computed, reactive, ref } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
 import GroupTree from "./GroupTree.vue";
-import { hostGlyph, nf } from "../nerdIcons";
+import { hostGlyph, hostGlyphColor, nf } from "../nerdIcons";
 
 const session = useSessionStore();
 // 三段折叠状态（false=展开，true=折叠），类 VSCode 资源管理器分区
@@ -169,7 +169,7 @@ const onLeaveRoot = () => {
           @click="session.selectHost(h.id)"
         >
           <span class="sp-dot on" />
-          <span class="sp-ico" :style="h.iconColor ? { color: h.iconColor } : null">{{ nf(hostGlyph(h)) }}</span>
+          <span class="sp-ico" :style="{ color: hostGlyphColor(h) }">{{ nf(hostGlyph(h)) }}</span>
           <span class="sp-name">{{ h.name }}</span>
           <!-- 会话数 badge：来自 Rust SessionManager session_count，显示该主机当前已开终端数 -->
           <span v-if="h.sessionCount" class="sp-badge">{{ h.sessionCount }}</span>

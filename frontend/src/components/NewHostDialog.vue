@@ -11,11 +11,15 @@ import { ref, watch, computed } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
 import { LINUX_ICONS, nf } from "../nerdIcons";
 
-/** 图标颜色快捷预设（Catppuccin 调色板），点击即填到 hostColor */
+/** 图标颜色快捷预设（Catppuccin 调色板），点击即填到 hostColor；新建连接时从中随机选取一个作默认色 */
 const COLOR_SWATCHES = [
-  "#89b4fa", "#a6e3a1", "#f38ba8", "#fab387",
+  "#cdd6f4", "#89b4fa", "#a6e3a1", "#f38ba8", "#fab387",
   "#f9e2af", "#cba6f7", "#94e2d5", "#f5c2e7",
 ];
+
+/** 从预设色板随机取一个颜色，作为新建连接的默认图标色（每次打开对话框重新随机） */
+const randomColor = (): string =>
+  COLOR_SWATCHES[Math.floor(Math.random() * COLOR_SWATCHES.length)];
 
 const session = useSessionStore();
 
@@ -28,8 +32,8 @@ const hostPassword = ref("");
 const hostPort = ref(22);
 /** 为主机挑选的图标 codepoint（nf-linux-* 系列）。默认选第一个「Linux (Tux)」企鹅 */
 const hostIcon = ref(0xf31a);
-/** 为主机图标挑选的颜色（十六进制），默认蓝色（与色板第一个一致，预选高亮） */
-const hostColor = ref("#89b4fa");
+/** 为主机图标挑选的颜色（十六进制）。新建时随机选一个；编辑时取已有色或回退列表文字色 */
+const hostColor = ref("#cdd6f4");
 
 // 弹窗打开（新建或编辑）时预填表单；同时监听显隐与编辑目标，任一变化都重算
 watch(
@@ -49,7 +53,7 @@ watch(
       hostPassword.value = "";
       hostPort.value = h.port ?? 22;
       hostIcon.value = typeof h.icon === "number" ? h.icon : 0xf31a;
-      hostColor.value = h.iconColor ?? "#89b4fa";
+      hostColor.value = h.iconColor ?? "#cdd6f4";
     } else {
       hostGroupName.value = session.hostGroups[0]?.name ?? "";
       hostName.value = "";
@@ -58,7 +62,7 @@ watch(
       hostPassword.value = "";
       hostPort.value = 22;
       hostIcon.value = 0xf31a;
-      hostColor.value = "#89b4fa";
+      hostColor.value = randomColor();
     }
   },
 );
