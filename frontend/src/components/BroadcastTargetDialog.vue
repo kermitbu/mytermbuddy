@@ -151,7 +151,7 @@ const cancel = () => emit("close");
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
-  cursor: pointer;
+  cursor: default;
   font-size: 12px;
   color: #cdd6f4;
 }
@@ -211,6 +211,6 @@ const cancel = () => emit("close");
 }
 .bc-dialog .btn.ok:disabled {
   opacity: 0.5;
-  cursor: not-allowed;
+  cursor: default;
 }
 </style>

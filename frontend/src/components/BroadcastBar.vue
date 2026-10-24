@@ -130,7 +130,7 @@ onUnmounted(() => window.clearTimeout(tipTimer));
   color: #11111b;
   font-size: 12px;
   padding: 0 12px;
-  cursor: pointer;
+  cursor: default;
   transition: background 0.12s ease;
 }
 

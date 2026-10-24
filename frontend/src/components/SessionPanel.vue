@@ -275,7 +275,7 @@ const onLeaveRoot = () => {
   font-size: 11px;
   color: #a6adc8;
   padding: 3px 12px;
-  cursor: pointer;
+  cursor: default;
   user-select: none;
 }
 .sp-group-title:hover {
@@ -295,7 +295,7 @@ const onLeaveRoot = () => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
+  cursor: default;
   transition: background 0.12s ease, border-color 0.12s ease;
 }
 .sp-check:hover {

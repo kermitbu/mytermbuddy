@@ -1,5 +1,25 @@
 # AI 变更记录
 
+## 2026-10-24 全局所有"手指"光标统一为默认箭头（pointer/not-allowed→default，不做特殊处理）
+- 背景/动机：用户要求所有出现手指（pointer）的地方一律换成箭头，禁用态也不做特殊（not-allowed 一并换）。
+- 关键改动点：全局（`frontend/src`）把 `cursor: pointer` 与 `cursor: not-allowed` 全部改为 `cursor: default`（grab/grabbing 此前已改）。覆盖 BroadcastTargetDialog / BroadcastBar / TitleBar / PaneView / NewHostDialog / SettingsPage / SearchPanel / QuickCommandsPanel 及侧栏 shared / GroupTree / SessionPanel。
+- 保留：`cursor: text`（终端/输入框文本光标）与 `col-resize`/`row-resize`（分隔条调整）——非手指且有功能意义。
+- 验证：全局搜索无 pointer/not-allowed/grab/grabbing 残留；`vue-tsc` + `vite build` 通过，lint 零错误。
+
+## 2026-10-24 侧栏列表"手指"光标统一改为默认箭头（pointer→default）
+- 背景/动机：鼠标移到侧栏连接管理等列表上时光标变手指（pointer），用户使用大光标时希望一律箭头、避免误判/误触。
+- 关键改动点：
+  1. `side-panel-shared.css`：`.sp-head`/`.sp-item`/`.sp-tool`/`.modal-actions .btn`/`.group-pop div` 的 `cursor: pointer` → `default`（弹窗禁用态 `not-allowed` 保留）。
+  2. `GroupTree.vue`：`.sp-group-title`/`.sp-item`/`.ctx-item` 的 pointer → default。
+  3. `SessionPanel.vue`：`.sp-group-title`/`.sp-check` 的 pointer → default。
+- 验证：`vue-tsc` + `vite build` 通过，lint 零错误；纯 CSS 光标调整。
+
+## 2026-10-24 去掉侧栏面板标题栏抓手光标（grab→default）
+- 背景/动机：鼠标放到「连接管理」等侧栏面板标题上时光标变成抓手（grab/grabbing），用户使用大光标时抓手非常显眼，想点菜单栏菜单时易被误判/误触。
+- 根因：`SidePanel.vue` 的 `.panel-header`（dock 拖拽入口）设了 `cursor: grab`，`:active` 设 `cursor: grabbing`。
+- 关键改动点：`.panel-header` 与 `.panel-header:active` 的 `cursor` 均由 grab/grabbing 改为 `default`；dock 拖拽功能保留（由 pointer events 驱动，不依赖光标样式）。
+- 验证：`vue-tsc` + `vite build` 通过，lint 零错误；纯 CSS 光标调整。
+
 ## 2026-10-24 新增「管理员 CMD」本地项（gsudo 内嵌提权）
 - 背景/动机：用户希望在本地环境列表增加「管理员 CMD」，点击后像 WindTerm 那样弹提权确认，确认后在 MyTerm 内嵌打开管理员权限的 CMD（而非弹独立窗口）。Windows 内嵌 ConPTY 无法让子进程比父进程权限更高，须借 gsudo 桥接（普通权限 MyTerm 跑 `gsudo cmd.exe`，gsudo 弹 UAC 并把提权后 CMD 的 I/O 转回当前终端）。
 - 关键改动点：

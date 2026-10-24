@@ -251,7 +251,7 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
   font-size: 11px;
   color: #a6adc8;
   padding: 3px 12px;
-  cursor: pointer;
+  cursor: default;
   user-select: none;
 }
 
@@ -322,7 +322,7 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
   gap: 8px;
   height: 26px;
   padding: 0 12px;
-  cursor: pointer;
+  cursor: default;
   font-size: 12px;
   color: #cdd6f4;
   /* 主机条目非文本内容：禁止双击/拖拽选中文字 */
@@ -372,7 +372,7 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
 .ctx-item {
   padding: 6px 10px;
   border-radius: 4px;
-  cursor: pointer;
+  cursor: default;
 }
 .ctx-item:hover {
   background: #313244;

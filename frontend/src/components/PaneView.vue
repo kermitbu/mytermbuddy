@@ -372,7 +372,7 @@ onUnmounted(() => {
   border: 1px solid transparent;
   border-bottom: none;
   border-radius: 6px 6px 0 0;
-  cursor: pointer;
+  cursor: default;
   user-select: none;
   white-space: nowrap;
 }
@@ -513,7 +513,7 @@ onUnmounted(() => {
   color: #cdd6f4;
   font-size: 12px;
   text-align: left;
-  cursor: pointer;
+  cursor: default;
 }
 .ctx-item:hover {
   background: #45475a;

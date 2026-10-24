@@ -173,7 +173,7 @@ const GROUPS: { title: string; items: SettingItem[] }[] = [
   background: transparent;
   color: #a6adc8;
   border-radius: 4px;
-  cursor: pointer;
+  cursor: default;
   transition: background 0.12s ease, color 0.12s ease;
 }
 .close-btn:hover {

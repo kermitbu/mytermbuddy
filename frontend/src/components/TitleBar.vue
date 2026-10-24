@@ -300,7 +300,7 @@ const onDragStart = (e: MouseEvent) => {
   margin: 0 2px;
   border-radius: 6px;
   padding: 0 10px;
-  cursor: pointer;
+  cursor: default;
   font-size: 14px;
 }
 
@@ -327,7 +327,7 @@ const onDragStart = (e: MouseEvent) => {
   align-items: center;
   gap: 8px;
   padding: 6px 12px;
-  cursor: pointer;
+  cursor: default;
 }
 
 .tb-item:hover {
@@ -372,7 +372,7 @@ const onDragStart = (e: MouseEvent) => {
   min-width: 42px;
   margin: 0 2px;
   border-radius: 6px;
-  cursor: pointer;
+  cursor: default;
   font-size: 18px;
 }
 
@@ -386,7 +386,7 @@ const onDragStart = (e: MouseEvent) => {
   display: flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
+  cursor: default;
   font-size: 16px;
 }
 

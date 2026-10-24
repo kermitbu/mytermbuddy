@@ -190,13 +190,15 @@ const onHeaderPointerUp = (e: PointerEvent) => {
   padding: 0 12px;
   background: #313244;
   border-bottom: 1px solid #45475a;
-  cursor: grab;
+  cursor: default;
   user-select: none;
   flex-shrink: 0;
 }
 
+/* dock 拖拽仍可用（pointer events 驱动），但不再用 grab/grabbing 抓手光标：
+   用户使用大光标时抓手非常显眼，放到面板标题上易被误判/误触，故统一为默认箭头 */
 .panel-header:active {
-  cursor: grabbing;
+  cursor: default;
 }
 
 /* 拖拽中：源标题区半透明，提示已被"拿起" */

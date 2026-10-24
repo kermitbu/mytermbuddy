@@ -281,7 +281,7 @@ onBeforeUnmount(() => {
   color: #a6adc8;
   font-size: 14px;
   line-height: 1;
-  cursor: pointer;
+  cursor: default;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -333,7 +333,7 @@ onBeforeUnmount(() => {
   color: #6c7086;
   font-size: 12px;
   font-family: var(--nerd-font);
-  cursor: pointer;
+  cursor: default;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -377,7 +377,7 @@ onBeforeUnmount(() => {
   color: #6c7086;
   font-size: 14px;
   line-height: 1;
-  cursor: pointer;
+  cursor: default;
 }
 .more:hover,
 .more.open {
@@ -426,7 +426,7 @@ onBeforeUnmount(() => {
   background: #1e1e2e;
   color: #a6adc8;
   font-size: 12px;
-  cursor: pointer;
+  cursor: default;
 }
 .rescan:hover {
   border-color: #89b4fa;
@@ -440,7 +440,7 @@ onBeforeUnmount(() => {
 .res {
   padding: 6px 12px;
   border-bottom: 1px solid #1e1e2e;
-  cursor: pointer;
+  cursor: default;
 }
 .res:hover {
   background: #31324466;

@@ -351,7 +351,7 @@ const confirmCreateGroup = () => {
   font-size: 11px;
   color: #a6adc8;
   padding: 0 8px 0 4px;
-  cursor: pointer;
+  cursor: default;
   user-select: none;
 }
 .qc-group-title:hover {
@@ -383,7 +383,7 @@ const confirmCreateGroup = () => {
   background: transparent;
   color: #6c7086;
   border-radius: 4px;
-  cursor: pointer;
+  cursor: default;
   font-size: 13px;
   line-height: 1;
 }
@@ -457,7 +457,7 @@ const confirmCreateGroup = () => {
   padding: 5px 8px;
   outline: none;
   font-family: var(--nerd-font);
-  cursor: pointer;
+  cursor: default;
 }
 
 .shortcut-input:focus {
@@ -471,7 +471,7 @@ const confirmCreateGroup = () => {
   background: #313244;
   color: #cdd6f4;
   border-radius: 4px;
-  cursor: pointer;
+  cursor: default;
   font-size: 12px;
 }
 

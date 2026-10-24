@@ -239,13 +239,13 @@ const cancelHost = () => {
   font-family: var(--nerd-font);
   font-size: 15px;
   line-height: 1;
-  cursor: pointer;
+  cursor: default;
   padding: 0;
 }
 /* hover 不做任何变色（仅指针手势），避免鼠标划过让图标看起来像被选中；
    只有真正 `.sel` 的那一个保持蓝色高亮 */
 .icon-cell:hover {
-  cursor: pointer;
+  cursor: default;
 }
 .icon-cell.sel {
   border-color: #89b4fa;
@@ -269,7 +269,7 @@ const cancelHost = () => {
   border: 1px solid #45475a;
   border-radius: 4px;
   background: #11111b;
-  cursor: pointer;
+  cursor: default;
 }
 .color-input::-webkit-color-swatch-wrapper {
   padding: 2px;
@@ -290,7 +290,7 @@ const cancelHost = () => {
   padding: 0;
   border: 1px solid #45475a;
   border-radius: 3px;
-  cursor: pointer;
+  cursor: default;
 }
 .swatch.sel {
   border-color: #cdd6f4;
