@@ -114,8 +114,8 @@ fn secrets_dir(app: &AppHandle) -> PathBuf {
         .join("secrets")
 }
 
-/// 便捷：按 AppHandle 构造 SecretsStore（命令入口用；文件小，每次操作读写在可接受范围）。
-fn store(app: &AppHandle) -> Result<SecretsStore, String> {
+/// 便捷：按 AppHandle 打开存储（命令入口与内部模块共用；文件小，每次操作读写在可接受范围）。
+pub fn open(app: &AppHandle) -> Result<SecretsStore, String> {
     SecretsStore::init(secrets_dir(app))
 }
 
@@ -175,23 +175,23 @@ fn decrypt(blob: &[u8], master: &[u8; 32]) -> Result<Vec<u8>, String> {
 /// 读取某命名空间下某键的值（无则 null）。
 #[tauri::command]
 pub fn secret_kv_get(app: AppHandle, ns: String, k: String) -> Option<Value> {
-    store(&app).ok()?.get(&ns, &k)
+    open(&app).ok()?.get(&ns, &k)
 }
 
 /// 写入/更新某命名空间下某键。
 #[tauri::command]
 pub fn secret_kv_set(app: AppHandle, ns: String, k: String, v: Value) -> Result<(), String> {
-    store(&app)?.set(&ns, &k, v)
+    open(&app)?.set(&ns, &k, v)
 }
 
 /// 删除某命名空间下某键。
 #[tauri::command]
 pub fn secret_kv_remove(app: AppHandle, ns: String, k: String) -> Result<(), String> {
-    store(&app)?.remove(&ns, &k)
+    open(&app)?.remove(&ns, &k)
 }
 
 /// 列出某命名空间下所有键。
 #[tauri::command]
 pub fn secret_kv_list(app: AppHandle, ns: String) -> Vec<String> {
-    store(&app).map(|s| s.list(&ns)).unwrap_or_default()
+    open(&app).map(|s| s.list(&ns)).unwrap_or_default()
 }

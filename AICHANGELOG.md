@@ -1,5 +1,22 @@
 # AI 变更记录
 
+## 2026-10-24 Phase6 开工：M0 安全加密存储 + M1(部分) known_hosts 主机密钥钉固
+- 背景/动机：开始实现 Phase 6（拆解见 `PHASE6-PLAN.md`）。采用默认决策：加密用 `ring`（russh 已在用，尽量零新增下载）、主机密钥 TOFU 钉固、SFTP/监控后续复用当前活动具体会话连接。
+- 关键改动点：
+  1. M0 `src/secrets.rs`（新增）：`SecretsStore`（AES-256-GCM 整体加密单文件 `secrets.bin` + 32 字节随机主密钥 `master.key`，位于 app_config_dir/secrets）；命名空间 KV API；tauri commands `secret_kv_get/set/remove/list`。`Cargo.toml` 显式加 `ring 0.17`；`main.rs` 注册模块与命令。已知取舍：主密钥与密文同机存放（后续可升级 OS keyring）。
+  2. M1(known_hosts) `src/session/ssh.rs`：`SshHandler` 由“总是接受”改为 TOFU 钉固——首次接受并记录 `host:port→公钥`，已记录且一致则接受，公钥变更则拒绝（防中间人）；known_hosts 经 M0 加密存储（namespace `known_hosts`）。
+- 验证：`cargo check` 通过。M1 剩余（密钥登录 `authenticate_publickey`）与 M1b/M2–M6 待续。
+
+## 2026-10-25 Phase6 M1 密钥登录 + M1b 暴露底层 SSH Handle
+- 背景/动机：继续 Phase6。M1 补齐 SSH 公钥（密钥）登录，保留现有 password 方案；M1b 暴露底层 russh Handle 供 SFTP/资源监控在同一连接开额外 channel（不影响交互式 PTY）。
+- 关键改动点（`src/session/ssh.rs`、`src/session/mod.rs`）：
+  1. `SshConnectParams` 新增 `public_key: Option<PublicKeyRef>`（公钥认证引用：私钥可来自加密存储 `keys` 命名空间的 `key_id`，或内联 `key_data`，可选 `passphrase`）；为 None 时退回密码登录——**现有 password 方案完全保留**。
+  2. `connect_and_run` 认证改为 `authenticate()`：优先 `authenticate_publickey`（私钥经 `russh::keys::load_secret_key` 解析/解密 openssh/pem/加密，再用 `PrivateKeyWithHashAlg::new(Arc, None)` 构造），失败回退密码。
+  3. M1b：连接成功后把 `russh::client::Handle<SshHandler>` 包进 `Arc` 存入 `SessionRegistry.ssh_handles`（因 Handle 自身不可 Clone，用 Arc 共享）；会话结束时 `detach_ssh_handle` 摘除。新增 `attach_ssh_handle`/`get_ssh_handle`/`detach_ssh_handle`；`get_ssh_handle` 预留给 M5 SFTP / M6 资源监控（同连接开 sftp/exec channel，不影响 PTY）。
+  4. `SshHandler` 改为 `pub` 以便注册表引用其类型。
+- 验证：`cargo check` 通过（无警告）。密钥登录需在 M3 密钥管理面板接 UI 与加密存储 `keys` 命名空间后才可在前端触发；当前后端 `create_ssh_session` 仍传 `public_key: None`（密码路径不变）。
+- 依赖说明：未新增 crate（私钥解析复用 russh 自带 `russh::keys`，加密沿用 `ring`）。
+
 ## 2026-10-24 修复：管理员 CMD 项不显示（available 判定疏漏）
 - 背景/动机：用户本地环境列表看不到「管理员 CMD」。
 - 根因：① `detect_local_shells` 新增了 admincmd 候选，但 `shell_available("admincmd")` 无分支、落 `_ => false`，启动 seed 时被 `if !s.available { continue; }` 跳过；② 属 Rust 改动，`tauri dev` 需重启重新编译才生效（前端 HMR 不重编 Rust）。

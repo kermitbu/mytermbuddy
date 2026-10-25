@@ -7,10 +7,12 @@
 //! - 尺寸：resize_rx → `channel.window_change`
 //! 攒包 / 快照 / 16ms flush 复用与本地一致的 TermState + build_snapshot，前端 TerminalCanvas 无需感知来源。
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use russh::client::{self, Config, Handler};
+use russh::keys::{PrivateKey, PrivateKeyWithHashAlg};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc::Receiver;
 
@@ -39,22 +41,133 @@ pub struct SshConnectParams {
     pub cols: u16,
     /// 初始行数（PTY 尺寸）
     pub rows: u16,
+    /// SSH 公钥认证引用（Phase 6 M1）；为 None 时退回密码登录（保留现有 password 方案）
+    pub public_key: Option<PublicKeyRef>,
 }
 
-/// russh client handler：接受所有主机密钥。
+/// 公钥认证引用（Phase 6 M1）：私钥可来自加密存储（key_id）或直接内联（key_data）。
+pub struct PublicKeyRef {
+    /// 加密存储 `keys` 命名空间下的密钥 id（优先，私钥不跨境 IPC）
+    pub key_id: Option<String>,
+    /// 直接内联私钥内容（OpenSSH/PEM 格式）；与 key_id 二选一
+    pub key_data: Option<String>,
+    /// 加密私钥的口令（可选）
+    pub passphrase: Option<String>,
+}
+
+/// russh client handler：known_hosts 主机密钥钉固（TOFU，Phase 6 M1）。
 ///
-/// 开发态不做 known_hosts 校验（容忍自签/未知主机）；Phase 6 接入密钥管理后补主机密钥钉固。
-struct SshHandler;
+/// - 首次见到某 `host:port`：接受并记录其公钥（trust on first use）。
+/// - 已记录且公钥一致：接受。
+/// - 已记录但公钥**变更**：拒绝（防范中间人；比旧版“总是接受”更安全）。
+/// known_hosts 经 `secrets` 加密存储（namespace `known_hosts` / key `hosts`）。
+pub struct SshHandler {
+    host: String,
+    port: u16,
+    app: AppHandle,
+    /// `host:port` → OpenSSH 公钥串；连接前预加载，TOFU 时插入并持久化
+    known: Arc<std::sync::Mutex<HashMap<String, String>>>,
+}
 
 impl Handler for SshHandler {
     type Error = russh::Error;
 
     async fn check_server_key(
         &mut self,
-        _server_public_key: &russh::keys::ssh_key::PublicKey,
+        server_public_key: &russh::keys::ssh_key::PublicKey,
     ) -> Result<bool, Self::Error> {
-        Ok(true)
+        // 序列化失败按拒绝处理（保守，不裸放行）
+        let openssh = match server_public_key.to_openssh() {
+            Ok(s) => s,
+            Err(_) => return Ok(false),
+        };
+        let key = format!("{}:{}", self.host, self.port);
+        let mut known = self.known.lock().expect("known_hosts lock poisoned");
+        match known.get(&key) {
+            Some(saved) if *saved == openssh => Ok(true),
+            Some(_) => {
+                log::warn!("ssh host key CHANGED for {key}; refusing (possible MITM)");
+                Ok(false)
+            }
+            None => {
+                known.insert(key.clone(), openssh);
+                persist_known_hosts(&self.app, &known);
+                log::info!("ssh host key recorded (TOFU) for {key}");
+                Ok(true)
+            }
+        }
     }
+}
+
+/// 从加密存储加载 known_hosts（`known_hosts` / `hosts`）。
+fn load_known_hosts(app: &AppHandle) -> HashMap<String, String> {
+    crate::secrets::open(app)
+        .ok()
+        .and_then(|s| s.get("known_hosts", "hosts"))
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default()
+}
+
+/// 持久化 known_hosts 到加密存储。
+fn persist_known_hosts(app: &AppHandle, map: &HashMap<String, String>) {
+    if let Ok(store) = crate::secrets::open(app) {
+        let _ = store.set(
+            "known_hosts",
+            "hosts",
+            serde_json::to_value(map).unwrap_or(serde_json::Value::Null),
+        );
+    }
+}
+
+/// SSH 认证：优先公钥（public_key 引用），否则密码（保留现有方案）。
+async fn authenticate(
+    session: &mut client::Handle<SshHandler>,
+    params: &SshConnectParams,
+    app: &AppHandle,
+) -> Result<russh::client::AuthResult, String> {
+    if let Some(pk) = &params.public_key {
+        let key_data = resolve_private_key(app, pk)?;
+        let private = load_private_key(&key_data, pk.passphrase.as_deref())?;
+        let key_with_hash = PrivateKeyWithHashAlg::new(Arc::new(private), None);
+        session
+            .authenticate_publickey(&params.user, key_with_hash)
+            .await
+            .map_err(|e| format!("ssh 公钥认证失败: {e}"))
+    } else {
+        session
+            .authenticate_password(&params.user, &params.password)
+            .await
+            .map_err(|e| format!("ssh 认证失败: {e}"))
+    }
+}
+
+/// 解析私钥来源：key_id 从加密存储 `keys` 命名空间取 `private_key` 字段，否则用内联 key_data。
+fn resolve_private_key(app: &AppHandle, pk: &PublicKeyRef) -> Result<String, String> {
+    match (&pk.key_id, &pk.key_data) {
+        (Some(id), _) => {
+            let store =
+                crate::secrets::open(app).map_err(|e| format!("加密存储打开失败: {e}"))?;
+            let val = store
+                .get("keys", id)
+                .ok_or_else(|| format!("未找到密钥 {id}"))?;
+            val.get("private_key")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .ok_or_else(|| format!("密钥 {id} 缺失 private_key 字段"))
+        }
+        (None, Some(d)) => Ok(d.clone()),
+        (None, None) => Err("公钥认证缺少私钥来源".into()),
+    }
+}
+
+/// 解析 / 解密私钥（支持 OpenSSH / PEM；加密私钥透传 passphrase 由 russh 便捷函数处理）。
+fn load_private_key(data: &str, passphrase: Option<&str>) -> Result<PrivateKey, String> {
+    // 优先 russh 便捷函数：统一处理 OpenSSH / PEM 以及加密私钥（passphrase 透传）
+    if let Ok(k) = russh::keys::load_secret_key(data, passphrase) {
+        return Ok(k);
+    }
+    // 回退：直接解析未加密 OpenSSH 格式私钥
+    PrivateKey::from_openssh(data).map_err(|e| format!("解析私钥失败: {e}"))
 }
 
 /// 建立 SSH 连接并装配后台 task，返回 command 侧 SessionHandle。
@@ -141,16 +254,19 @@ async fn connect_and_run(
     close_rx: Receiver<()>,
 ) -> Result<(), String> {
     let config = Arc::new(Config::default());
-    let mut session = client::connect(config, (params.host.as_str(), params.port), SshHandler)
+    let handler = SshHandler {
+        host: params.host.clone(),
+        port: params.port,
+        app: app.clone(),
+        known: Arc::new(std::sync::Mutex::new(load_known_hosts(app))),
+    };
+    let mut session = client::connect(config, (params.host.as_str(), params.port), handler)
         .await
         .map_err(|e| format!("ssh 连接失败: {e}"))?;
 
-    let auth = session
-        .authenticate_password(&params.user, &params.password)
-        .await
-        .map_err(|e| format!("ssh 认证失败: {e}"))?;
+    let auth = authenticate(&mut session, params, app).await?;
     if !auth.success() {
-        return Err("ssh 认证失败：密码错误或认证方式不支持".into());
+        return Err("ssh 认证失败：凭证错误或认证方式不支持".into());
     }
 
     let channel = session
@@ -174,15 +290,21 @@ async fn connect_and_run(
         .await
         .map_err(|e| format!("ssh 启动 shell 失败: {e}"))?;
 
-    // 连接成功：登记会话（host status → connected），随后启动读/写/攒包 task
+    // 连接成功：登记会话（host status → connected）
     let mgr = app.state::<crate::session::SessionManager>();
     mgr.register_session(&params.host_id, session_id, &params.display_name);
+
+    // M1b（Phase 6）：暴露底层 russh Handle，供 SFTP / 资源监控在同一连接开额外 channel，
+    // 不影响当前交互式 PTY 会话（russh 多 channel 是标准能力）。Arc 共享底层连接。
+    let registry = app.state::<crate::session::SessionRegistry>();
+    let handle = Arc::new(session);
+    registry.attach_ssh_handle(session_id, Arc::clone(&handle));
 
     ssh_session_task(
         app.clone(),
         session_id.to_string(),
         params.host_id.clone(),
-        session,
+        handle,
         channel,
         term_state,
         input_rx,
@@ -203,7 +325,7 @@ async fn ssh_session_task(
     app: AppHandle,
     session_id: String,
     host_id: String,
-    _session: client::Handle<SshHandler>,
+    _session: Arc<client::Handle<SshHandler>>,
     channel: russh::Channel<russh::client::Msg>,
     term_state: Arc<std::sync::Mutex<TermState>>,
     mut input_rx: Receiver<Vec<u8>>,
@@ -280,6 +402,7 @@ async fn ssh_session_task(
     let registry = app.state::<crate::session::SessionRegistry>();
     let mgr = app.state::<crate::session::SessionManager>();
     registry.kill_then_remove(&session_id);
+    registry.detach_ssh_handle(&session_id);
     mgr.unregister_session(&session_id);
     mgr.set_host_status(&host_id, "disconnected");
     let _ = app.emit("session-ended", session_id.clone());

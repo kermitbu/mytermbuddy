@@ -55,6 +55,9 @@ pub struct SessionHandle {
 #[derive(Default)]
 pub struct SessionRegistry {
     sessions: Mutex<HashMap<String, SessionHandle>>,
+    /// Phase 6 M1b：SSH 会话底层 russh Handle（供 SFTP / 资源监控复用同一连接开额外 channel）。
+    /// 用 Arc 共享（russh Handle 自身不可 Clone）：注册表与后台 task 各持一份，refcount 归零时连接关闭。
+    ssh_handles: Mutex<HashMap<String, Arc<russh::client::Handle<crate::session::ssh::SshHandler>>>>,
 }
 
 impl SessionRegistry {
@@ -75,6 +78,40 @@ impl SessionRegistry {
             .lock()
             .expect("session registry poisoned")
             .contains_key(session_id)
+    }
+
+    /// Phase 6 M1b：登记 SSH 会话底层 russh Handle，供 SFTP / 资源监控在同一连接开额外 channel。
+    pub fn attach_ssh_handle(
+        &self,
+        session_id: &str,
+        handle: Arc<russh::client::Handle<crate::session::ssh::SshHandler>>,
+    ) {
+        self.ssh_handles
+            .lock()
+            .expect("ssh handles poisoned")
+            .insert(session_id.to_string(), handle);
+    }
+
+    /// 取 SSH 会话底层 russh Handle 的克隆（Arc 共享，不影响原会话）；无则 None。
+    /// 预留给 M5 SFTP / M6 资源监控（在同一连接开额外 channel）。
+    #[allow(dead_code)]
+    pub fn get_ssh_handle(
+        &self,
+        session_id: &str,
+    ) -> Option<Arc<russh::client::Handle<crate::session::ssh::SshHandler>>> {
+        self.ssh_handles
+            .lock()
+            .expect("ssh handles poisoned")
+            .get(session_id)
+            .cloned()
+    }
+
+    /// 会话结束时摘除底层 russh Handle（与 kill_then_remove 配套）。
+    pub fn detach_ssh_handle(&self, session_id: &str) {
+        self.ssh_handles
+            .lock()
+            .expect("ssh handles poisoned")
+            .remove(session_id);
     }
 
     /// 闭包式短锁访问（command 均为同步调用，闭包内禁止 await）
@@ -723,6 +760,7 @@ pub fn create_ssh_session(
         password,
         cols,
         rows,
+        public_key: None,
     };
     let handle = ssh::spawn_ssh_session(&runtime, app, session_id.clone(), params);
     registry.insert(session_id, handle);
