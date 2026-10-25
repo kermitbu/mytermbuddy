@@ -67,3 +67,9 @@ npm run build
 ```
 
 该命令执行 `vue-tsc` 类型检查与 `vite build`，不产出原生程序。
+
+
+## 依赖：
+```
+libcairo2-dev pkg-config libglib2.0-dev libatk1.0-dev libpango1.0-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libwebkit2gtk-4.1-dev
+```
