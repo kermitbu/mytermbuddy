@@ -10,6 +10,7 @@
 
 mod channel;
 mod key_manager;
+mod monitor;
 mod sftp;
 mod secrets;
 mod session;
@@ -98,6 +99,7 @@ fn main() {
             sftp::sftp_mkdir,
             sftp::sftp_remove,
             sftp::sftp_rename,
+            monitor::monitor_snapshot,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

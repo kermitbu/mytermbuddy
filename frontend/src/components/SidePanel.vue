@@ -20,6 +20,7 @@ import QuickCommandsPanel from "./QuickCommandsPanel.vue";
 import SearchPanel from "./SearchPanel.vue";
 import SshKeysPanel from "./SshKeysPanel.vue";
 import SftpPanel from "./SftpPanel.vue";
+import ResourceMonitorPanel from "./ResourceMonitorPanel.vue";
 import { getPanelIconSvg } from "./icons";
 
 const props = defineProps<{ dockSide: DockSide; highlight?: boolean }>();
@@ -126,16 +127,9 @@ const onHeaderPointerUp = (e: PointerEvent) => {
         <SftpPanel />
       </template>
 
-      <!-- 资源监控面板：绑定当前活动的具体会话；群发会话 / 无会话时隐藏画面 -->
+      <!-- 资源监控面板（Phase 6 M6）：复用 M1b Handle 开 exec channel 采集远端 CPU/内存/磁盘 -->
       <template v-else-if="panel.id === 'resource-monitor'">
-        <section class="generic-section" v-if="pane.activeSessionId">
-          <h4>资源监控 · {{ pane.activeSessionId }}</h4>
-          <p class="placeholder">（Phase 6 实现：绑定会话 {{ pane.activeSessionId }} 的 CPU ████ + MEM ███ + DISK + NET 曲线）</p>
-        </section>
-        <section class="generic-section" v-else>
-          <h4>资源监控</h4>
-          <p class="placeholder">请打开一个具体会话以查看资源监控<br />（群发会话不支持资源监控）</p>
-        </section>
+        <ResourceMonitorPanel />
       </template>
 
       <!-- 搜索面板：搜索主窗体终端文本（VSCode 风格，支持大小写/全词/正则，结果列表点击跳转） -->

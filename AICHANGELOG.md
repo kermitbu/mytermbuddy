@@ -38,6 +38,16 @@
 - 取舍/约束：每次操作新建独立 SFTP channel（开销小、断开即回收），未做连接池；单文件传输上限 25MB（经 IPC 字节传输的安全护栏，避免大字节撑爆内存），大文件提示走 scp；`sftp_remove` 仅能删空目录（递归删留待后续）；上传/下载走内存字节，非本地路径流式（零新增 Tauri 插件依赖）。
 - 下一步：M6 资源监控（复用 M1b Handle 开 exec channel 采集 CPU/内存/磁盘）。
 
+## 2026-10-27 Phase6 M6 资源监控（复用 M1b Handle 开 exec channel 采集 CPU/内存/磁盘）
+- 背景/动机：M1b 已暴露 SSH 会话底层 russh Handle 供复用；M5 已用其开 SFTP channel。M6 在同一连接上开独立的 exec channel，执行只读采集命令解析 `/proc` 与 `df`，提供远端 CPU/内存/磁盘/负载/开机时长的实时概览，与 PTY 交互式会话互不干扰。
+- 关键改动点：
+  1. 后端 `src/monitor.rs` 新建：命令 `monitor_snapshot`（async）；`run_exec` 复用 M3 `key_push` 的 exec 模式（`channel_open_session` + `exec(true, cmd)` + 读 `ChannelMsg::Data`）；采集脚本纯只读（awk 解析 `/proc/stat`、`/proc/loadavg`、`/proc/meminfo`、`/proc/uptime` 与 `df -B1 /`），按前缀分段解析；CPU 使用率基于两次采样的节拍增量（用 `OnceLock<Mutex<HashMap<session_id,(busy,total)>>>` 存基线，首帧为 0）；解析处对缺失字段降级为 0（安全护栏）。
+  2. 前端 `ResourceMonitorPanel.vue` 新建（接入 `panelStore` 已预留的 `resource-monitor` 面板 id，右栏）：从 `paneStore.collectTabs()` 过滤 SSH 会话下拉选择（默认选中当前活动 SSH 会话）；前端按 2s 固定间隔轮询 `monitor_snapshot`（每次轮询独立开 exec channel，断开即回收，无需长驻任务）；仪表盘展示 CPU%/核数、内存已用/总量、磁盘(/)已用/总量、负载(1/5/15)、开机时长，并展示上次刷新时间。
+  3. `SidePanel.vue` 把原 `resource-monitor` 占位替换为 `<ResourceMonitorPanel />`。
+- 验证：`cargo check`（0 warning）与 `npm run build`（vue-tsc + vite）均通过。
+- 取舍/约束：前端轮询而非后端长驻推送（实现更简、断开自愈）；每次轮询独立开 exec channel（开销小）；采集依赖远端 Linux 的 `/proc` 与 `df`/`nproc`（目标为 Linux 服务器，BSD/macOS 不适用，缺失字段降级为 0）；CPU% 需两次采样，首帧显示 0。
+- 下一步：Phase6 收尾（资源监控 NET 曲线、递归删目录等增强可后续补）。
+
 ## 2026-10-25 Phase6 M2 凭据对库 + M3 SSH 密钥管理面板
 - 背景/动机：继续 Phase6。M2 提供凭据对 CRUD（加密落盘 + 脱敏）；M3 提供密钥生成/导入/列表/详情/删除/推送公钥，并接前端面板。
 - 关键改动点：
