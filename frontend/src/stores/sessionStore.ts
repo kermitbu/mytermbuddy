@@ -39,6 +39,14 @@ export interface Host {
   icon?: number;
   /** 用户为连接图标挑选的颜色（十六进制，如 #89b4fa）；存在时侧栏/标签页图标用该色，否则沿用默认 */
   iconColor?: string;
+  /** Phase 6 M4 认证方式：password=密码登录；key=引用密钥库密钥（keyId）；key_inline=内联私钥（keyData） */
+  authMethod?: "password" | "key" | "key_inline";
+  /** 密钥库中的密钥 id（authMethod=key 时使用） */
+  keyId?: string;
+  /** 内联私钥内容（authMethod=key_inline 时使用，明文仅前端内存，不落盘） */
+  keyData?: string;
+  /** 私钥/加密私钥的口令（可选） */
+  keyPassphrase?: string;
 }
 
 /** Rust SessionManager 推送的主机条目（字段名与 serde 序列化对齐） */
@@ -228,7 +236,7 @@ export const useSessionStore = defineStore("session", () => {
         ? {
             id: h.id,
             name: h.name,
-            ssh: { host: h.address.trim(), port: h.port || 22, user: (h.user || "").trim(), password: h.password || "", group: h.group ?? "", displayName: h.name },
+            ssh: { host: h.address.trim(), port: h.port || 22, user: (h.user || "").trim(), password: h.password || "", group: h.group ?? "", displayName: h.name, keyId: h.keyId, keyData: h.keyData, keyPassphrase: h.keyPassphrase },
           }
         : { id: h.id, name: h.name, shell: h.shell },
     );
@@ -238,7 +246,20 @@ export const useSessionStore = defineStore("session", () => {
   };
   const updateHost = (
     id: string,
-    patch: { name: string; groupName: string; address?: string; user?: string; password?: string; port?: number; icon?: number; iconColor?: string },
+    patch: {
+      name: string;
+      groupName: string;
+      address?: string;
+      user?: string;
+      password?: string;
+      port?: number;
+      icon?: number;
+      iconColor?: string;
+      authMethod?: "password" | "key" | "key_inline";
+      keyId?: string;
+      keyData?: string;
+      keyPassphrase?: string;
+    },
   ) => {
     const host = findHostById(id);
     if (!host) return;
@@ -250,6 +271,10 @@ export const useSessionStore = defineStore("session", () => {
     if (patch.port !== undefined) host.port = patch.port;
     if (patch.icon !== undefined) host.icon = patch.icon;
     if (patch.iconColor !== undefined) host.iconColor = patch.iconColor || undefined;
+    if (patch.authMethod !== undefined) host.authMethod = patch.authMethod;
+    if (patch.keyId !== undefined) host.keyId = patch.keyId;
+    if (patch.keyData !== undefined) host.keyData = patch.keyData;
+    if (patch.keyPassphrase !== undefined) host.keyPassphrase = patch.keyPassphrase;
     const newPath = (patch.groupName || "").split("/").map((s) => s.trim()).filter(Boolean);
     const oldPath = hostCurrentPath(id);
     const changed = newPath.length !== oldPath.length || newPath.some((s, i) => s !== oldPath[i]);
@@ -263,6 +288,9 @@ export const useSessionStore = defineStore("session", () => {
       user: host.user,
       password: host.password,
       port: host.port,
+      keyId: host.keyId,
+      keyData: host.keyData,
+      keyPassphrase: host.keyPassphrase,
     });
   };
 
@@ -338,6 +366,10 @@ export const useSessionStore = defineStore("session", () => {
     port?: number;
     icon?: number;
     iconColor?: string;
+    authMethod?: "password" | "key" | "key_inline";
+    keyId?: string;
+    keyData?: string;
+    keyPassphrase?: string;
   }) => {
     // 带地址 = SSH 真实连接目标（Phase 5）；无地址 = 本地预设主机
     const isSsh = !!(payload.address && payload.address.trim());
@@ -357,6 +389,10 @@ export const useSessionStore = defineStore("session", () => {
       icon: payload.icon,
       iconColor: payload.iconColor || undefined,
       status: isSsh ? "connecting" : undefined,
+      authMethod: payload.authMethod,
+      keyId: payload.keyId,
+      keyData: payload.keyData,
+      keyPassphrase: payload.keyPassphrase,
     };
     const groupName = payload.groupName.trim() || (isSsh ? "SSH" : "默认分组");
     // 分组支持「a/b/c」路径：逐级定位或新建，主机归入最深一层
@@ -376,6 +412,9 @@ export const useSessionStore = defineStore("session", () => {
           password: payload.password || "",
           group: groupName,
           displayName: name,
+          keyId: payload.keyId,
+          keyData: payload.keyData,
+          keyPassphrase: payload.keyPassphrase,
         },
       });
       selectedSessionId.value = sid;

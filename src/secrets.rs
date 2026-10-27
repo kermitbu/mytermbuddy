@@ -13,6 +13,7 @@
 //! 尽量做到「密码只在 Rust 内存、按 id 引用」，前端只拿脱敏元数据（见 M2/M3）。
 
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -119,6 +120,14 @@ pub fn open(app: &AppHandle) -> Result<SecretsStore, String> {
     SecretsStore::init(secrets_dir(app))
 }
 
+/// 当前毫秒时间戳（元数据 `created_at` 用）。
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 /// 加载或创建 32 字节主密钥。
 fn load_or_create_master(dir: &Path) -> Result<[u8; 32], String> {
     let p = dir.join(MASTER_FILE);
@@ -194,4 +203,89 @@ pub fn secret_kv_remove(app: AppHandle, ns: String, k: String) -> Result<(), Str
 #[tauri::command]
 pub fn secret_kv_list(app: AppHandle, ns: String) -> Vec<String> {
     open(&app).map(|s| s.list(&ns)).unwrap_or_default()
+}
+
+// --- 凭据对库（Phase 6 M2）：`credentials` 命名空间，列表脱敏（不回传明文密码） ---
+
+/// 凭据对元数据（脱敏：仅暴露是否含密码，不回传明文）。
+#[derive(serde::Serialize)]
+pub struct CredentialMeta {
+    pub id: String,
+    pub username: String,
+    pub has_password: bool,
+    pub bindings: Vec<String>,
+    pub created_at: u64,
+}
+
+fn bindings_of(v: &Value) -> Vec<String> {
+    v.get("bindings")
+        .and_then(|x| serde_json::from_value(x.clone()).ok())
+        .unwrap_or_default()
+}
+
+/// 列出所有凭据对（脱敏）。
+#[tauri::command]
+pub fn credential_list(app: AppHandle) -> Result<Vec<CredentialMeta>, String> {
+    let store = open(&app)?;
+    let mut out = Vec::new();
+    for id in store.list("credentials") {
+        if let Some(v) = store.get("credentials", &id) {
+            out.push(CredentialMeta {
+                id: v.get("id").and_then(|x| x.as_str()).unwrap_or(&id).to_string(),
+                username: v.get("username").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                has_password: v
+                    .get("password")
+                    .and_then(|x| x.as_str())
+                    .map(|s| !s.is_empty())
+                    .unwrap_or(false),
+                bindings: bindings_of(&v),
+                created_at: v.get("created_at").and_then(|x| x.as_u64()).unwrap_or(0),
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// 新建 / 更新凭据对（用户名 + 密码，加密落盘）。
+#[tauri::command]
+pub fn credential_create(
+    app: AppHandle,
+    id: String,
+    username: String,
+    password: String,
+) -> Result<CredentialMeta, String> {
+    if id.is_empty() || id.len() > 128 {
+        return Err("invalid credential id".into());
+    }
+    if username.len() > 256 || password.len() > 1024 {
+        return Err("credential field too long".into());
+    }
+    let created_at = now_ms();
+    let val = serde_json::json!({
+        "id": id,
+        "username": username,
+        "password": password,
+        "bindings": [],
+        "created_at": created_at,
+    });
+    open(&app)?.set("credentials", &id, val)?;
+    Ok(CredentialMeta {
+        id,
+        username,
+        has_password: !password.is_empty(),
+        bindings: vec![],
+        created_at,
+    })
+}
+
+/// 删除凭据对。
+#[tauri::command]
+pub fn credential_delete(app: AppHandle, id: String) -> Result<(), String> {
+    open(&app)?.remove("credentials", &id)
+}
+
+/// 取凭据对详情（含明文密码；仅连接时由 Rust 内存使用，前端不应常驻）。
+#[tauri::command]
+pub fn credential_get(app: AppHandle, id: String) -> Result<Value, String> {
+    open(&app)?.get("credentials", &id).ok_or_else(|| format!("凭据 {id} 不存在"))
 }

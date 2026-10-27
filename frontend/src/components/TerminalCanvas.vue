@@ -30,7 +30,20 @@ const props = defineProps<{
   /** 会话展示名（如 `1. PowerShell`），透传给 create_session 写入 SessionManager */
   sessionName?: string;
   /** SSH 连接信息（Phase 5）：存在时为 SSH 会话，挂载时调 create_ssh_session 而非 create_session */
-  ssh?: { host: string; port: number; user: string; password: string; group: string; displayName: string };
+  ssh?: {
+    host: string;
+    port: number;
+    user: string;
+    password: string;
+    group: string;
+    displayName: string;
+    /** Phase 6 M4：密钥库密钥 id（与 keyData 二选一） */
+    keyId?: string;
+    /** Phase 6 M4：内联私钥内容 */
+    keyData?: string;
+    /** Phase 6 M4：私钥口令（可选） */
+    keyPassphrase?: string;
+  };
 }>();
 
 // ===== Rust 快照结构（字段名与 serde 序列化对齐，snake_case） =====
@@ -225,10 +238,16 @@ const requestCreate = () => {
     startHideTimer = setTimeout(hideStarting, 30000); // 兜底：30s 后无论如何收起，避免卡死
   }
   if (props.ssh) {
-    // SSH 会话：密码登录远程主机（Phase 5）。同 session_id 已存在则后端只 resize，天然幂等。
+    // SSH 会话：密码或公钥登录远程主机（Phase 6 M4）。同 session_id 已存在则后端只 resize，天然幂等。
     const s = props.ssh;
+    // Phase 6 M4：公钥认证引用（密钥库 key_id 或内联 key_data）；密码方式传 null，后端退回 password
+    const publicKey = s.keyData
+      ? { keyData: s.keyData, keyId: null, passphrase: s.keyPassphrase || null }
+      : s.keyId
+        ? { keyId: s.keyId, keyData: null, passphrase: s.keyPassphrase || null }
+        : null;
     // 诊断：打印实际传给后端的主机串，便于排查连接失败（如 "不知道这样的主机" os error 11001 = host 非空但无法解析）
-    console.log("[ssh] create_ssh_session →", { host: s.host, port: s.port, user: s.user, group: s.group, displayName: s.displayName });
+    console.log("[ssh] create_ssh_session →", { host: s.host, port: s.port, user: s.user, group: s.group, displayName: s.displayName, auth: publicKey ? "pubkey" : "password" });
     invoke("create_ssh_session", {
       sessionId: props.sessionId,
       hostId: props.hostId ?? props.sessionId,
@@ -240,6 +259,7 @@ const requestCreate = () => {
       rows,
       displayName: s.displayName,
       group: s.group,
+      publicKey,
     }).catch((err) => console.error("create_ssh_session failed:", err));
   } else {
     // 本地 PTY 会话。同 session_id 已存在则后端只 resize，天然幂等。

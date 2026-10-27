@@ -46,12 +46,17 @@ pub struct SshConnectParams {
 }
 
 /// 公钥认证引用（Phase 6 M1）：私钥可来自加密存储（key_id）或直接内联（key_data）。
+/// 作为 Tauri 命令参数反序列化；字段均 `Option` 且 `#[serde(default)]` 宽容解析（前端可只传部分字段）。
+#[derive(Clone, serde::Deserialize)]
 pub struct PublicKeyRef {
     /// 加密存储 `keys` 命名空间下的密钥 id（优先，私钥不跨境 IPC）
+    #[serde(default)]
     pub key_id: Option<String>,
     /// 直接内联私钥内容（OpenSSH/PEM 格式）；与 key_id 二选一
+    #[serde(default)]
     pub key_data: Option<String>,
     /// 加密私钥的口令（可选）
+    #[serde(default)]
     pub passphrase: Option<String>,
 }
 

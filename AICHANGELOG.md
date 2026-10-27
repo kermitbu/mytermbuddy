@@ -17,6 +17,36 @@
 - 验证：`cargo check` 通过（无警告）。密钥登录需在 M3 密钥管理面板接 UI 与加密存储 `keys` 命名空间后才可在前端触发；当前后端 `create_ssh_session` 仍传 `public_key: None`（密码路径不变）。
 - 依赖说明：未新增 crate（私钥解析复用 russh 自带 `russh::keys`，加密沿用 `ring`）。
 
+## 2026-10-25 Phase6 M4 新建主机弹窗认证改造（密钥/私钥替代明文 password + bindings 维护）
+- 背景/动机：M1 公钥登录已就绪但前端无法触发；M3 密钥管理面板已可生成/导入密钥。M4 把认证从「仅明文 password」升级为「密码 / 密钥库引用 / 内联私钥」三选一，并维护 主机→密钥 绑定。
+- 关键改动点：
+  1. 后端 `create_ssh_session`（`src/session/mod.rs`）新增 `public_key: Option<ssh::PublicKeyRef>` 参数；构造 `SshConnectParams` 时填入（原 `public_key: None` → 用参数）。认证逻辑（M1 的 `authenticate`）优先公钥、回退密码。新增公钥引用护栏（内联私钥 ≤16KB、key_id 长度护栏）。
+  2. `PublicKeyRef`（`src/session/ssh.rs`）加 `#[derive(Clone, serde::Deserialize)]` 与字段 `#[serde(default)]`，作为命令参数宽容解析（前端可只传部分字段 / null）。
+  3. bindings 维护：`src/key_manager.rs` 新增内部函数 `add_key_binding`，在 `create_ssh_session` 通过密钥库密钥登录时把 `host_id` 去重追加到该密钥的 `bindings`，供 SSH 密钥面板展示「绑定了几个主机」。
+  4. 前端：`Host` 接口（`sessionStore.ts`）与 `TermTab.ssh`（`paneStore.ts`）扩展 `authMethod / keyId / keyData / keyPassphrase`；`createHost` / `updateHost` / `openHostNewTab` / `updateHostConnection` 全链路透传；`TerminalCanvas.vue` 向 `create_ssh_session` 传 `publicKey`；`NewHostDialog.vue` 新增认证方式分段选择（密码 / 密钥库下拉选已保存密钥 / 私钥粘贴 OpenSSH-PEM，二者均支持可选口令；编辑模式恢复认证字段，内联私钥明文不回填）。
+- 验证：`cargo check` 与 `npm run build`（vue-tsc + vite）均通过。
+- 取舍：bindings 仅做正向绑定（新建/连接时加），主机删除/改密钥时的旧绑定清理留待后续；内联私钥同 password 待遇（仅前端内存、不落盘）。
+- 下一步：M5 SFTP 文件管理器（复用 M1b 的 russh Handle 开 sftp channel）、M6 资源监控。
+
+## 2026-10-27 Phase6 M5 SFTP 文件管理器（复用 M1b Handle 开独立 SFTP channel）
+- 背景/动机：M1b 已暴露 SSH 会话底层 russh Handle 供复用；M4 让前端可触发公钥登录。M5 在同一连接上开独立的 SFTP subsystem channel，提供远程文件浏览/上传下载/新建目录/删除/重命名，与 PTY 交互式会话互不干扰。
+- 关键改动点：
+  1. 依赖：`Cargo.toml` 新增纯 Rust 的 `russh-sftp = "3.0.1"`（与 russh 0.62 兼容，未冲突；传递引入 dashmap/tokio-util/serde_bytes 等）。
+  2. 后端 `src/sftp.rs` 新建：命令均为 `async fn`（Tauri 2 原生支持，直接 `.await` russh 异步 API）——`sftp_list`（目录浏览，自动跳过 `.`/`..`）、`sftp_read`（读取小文件，>25MB 提示走 scp）、`sftp_write`（上传字节、覆盖写，>25MB 拒绝）、`sftp_mkdir`、`sftp_remove`（按元数据类型自动选 remove_file/remove_dir）、`sftp_rename`。核心 `open_sftp` 复用 `SessionRegistry::get_ssh_handle` 取 `Arc<Handle>`，开 `channel_open_session` + `request_subsystem(true, "sftp")` + `SftpSession::new(chan.into_stream())`，操作完 `close` 回收。
+  3. 前端 `SftpPanel.vue` 新增（接入 `panelStore` 预留的 `file-tree` 面板 id）：从 `paneStore.collectTabs()` 过滤 SSH 会话下拉选择；目录导航（进入/上级/根/刷新）；双击目录进入、双击文件经 `sftp_read` 下载为 Blob；工具栏支持新建目录/上传（`<input type=file>` 读字节经 `sftp_write`）/删除/重命名；列表展示图标·名称·大小·mtime·权限（octal）。`SidePanel.vue` 把原 `file-tree` 占位替换为 `<SftpPanel />`。
+- 验证：`cargo check`（0 warning）与 `npm run build`（vue-tsc + vite）均通过。
+- 取舍/约束：每次操作新建独立 SFTP channel（开销小、断开即回收），未做连接池；单文件传输上限 25MB（经 IPC 字节传输的安全护栏，避免大字节撑爆内存），大文件提示走 scp；`sftp_remove` 仅能删空目录（递归删留待后续）；上传/下载走内存字节，非本地路径流式（零新增 Tauri 插件依赖）。
+- 下一步：M6 资源监控（复用 M1b Handle 开 exec channel 采集 CPU/内存/磁盘）。
+
+## 2026-10-25 Phase6 M2 凭据对库 + M3 SSH 密钥管理面板
+- 背景/动机：继续 Phase6。M2 提供凭据对 CRUD（加密落盘 + 脱敏）；M3 提供密钥生成/导入/列表/详情/删除/推送公钥，并接前端面板。
+- 关键改动点：
+  1. M2 凭据对（`src/secrets.rs`）：新增 `credential_list/create/delete/get`，存于加密存储 `credentials` 命名空间；列表脱敏（只回传 `has_password`，不回传明文密码）；`credential_get` 回传明文仅用于连接（Rust 内存，前端不常驻）。
+  2. M3 密钥管理（`src/key_manager.rs` 新增）：`key_generate`（当前仅 ed25519，用 ring 生成种子 + `Ed25519Keypair::from_seed`，私钥归一为未加密 OpenSSH 存 `keys` 命名空间）、`key_import`（解析 OpenSSH/PEM，加密私钥透传 passphrase 解密后归一）、`key_list`（脱敏：算法徽标/指纹/绑定数）、`key_get`（含私钥，供登录/推送）、`key_delete`、`key_push`（复用 M1b 暴露的 russh Handle 在同一连接开 exec channel，把公钥幂等追加到远端 `~/.ssh/authorized_keys`，不影响 PTY 会话）。
+  3. 前端（`frontend/src/stores/sshKeysStore.ts` 新增、`SshKeysPanel.vue` 新增、`SidePanel.vue` 接入）：上块密钥（生成/导入/列表含算法徽标·指纹截断·绑定计数·推送/删除）、下块凭据（新建/列表脱敏/删除）；推送需当前活动会话（无则提示先开终端）。
+- 验证：`cargo check` 与 `npm run build`（vue-tsc + vite）均通过，3 个前端文件 0 lint。
+- 取舍/待续：RSA 生成暂未实现（`key_generate` 对非 ed25519 返回提示改用「导入」）；主机→密钥/凭据的 `bindings` 维护留待 M4（新建主机弹窗引用时填充）。
+
 ## 2026-10-24 修复：管理员 CMD 项不显示（available 判定疏漏）
 - 背景/动机：用户本地环境列表看不到「管理员 CMD」。
 - 根因：① `detect_local_shells` 新增了 admincmd 候选，但 `shell_available("admincmd")` 无分支、落 `_ => false`，启动 seed 时被 `if !s.available { continue; }` 跳过；② 属 Rust 改动，`tauri dev` 需重启重新编译才生效（前端 HMR 不重编 Rust）。

@@ -9,6 +9,7 @@
  */
 import { ref, watch, computed } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
+import { useSshKeysStore } from "../stores/sshKeysStore";
 import { LINUX_ICONS, nf } from "../nerdIcons";
 
 /** 图标颜色快捷预设（Catppuccin 调色板），点击即填到 hostColor；新建连接时从中随机选取一个作默认色 */
@@ -22,6 +23,7 @@ const randomColor = (): string =>
   COLOR_SWATCHES[Math.floor(Math.random() * COLOR_SWATCHES.length)];
 
 const session = useSessionStore();
+const ks = useSshKeysStore();
 
 const groupOpen = ref(false);
 const hostName = ref("");
@@ -35,11 +37,18 @@ const hostIcon = ref(0xf31a);
 /** 为主机图标挑选的颜色（十六进制）。新建时随机选一个；编辑时取已有色或回退列表文字色 */
 const hostColor = ref("#cdd6f4");
 
+// Phase 6 M4：认证方式（password=密码 / key=引用密钥库密钥 / key_inline=内联私钥）
+const authMethod = ref<"password" | "key" | "key_inline">("password");
+const selectedKeyId = ref("");
+const inlineKeyData = ref("");
+const keyPassphrase = ref("");
+
 // 弹窗打开（新建或编辑）时预填表单；同时监听显隐与编辑目标，任一变化都重算
 watch(
   () => [session.showNewHostDialog, session.editingHostId] as const,
   ([open]) => {
     if (!open) return;
+    void ks.loadKeys();
     if (session.editingHostId) {
       const h = session.findHostById(session.editingHostId);
       if (!h) {
@@ -54,6 +63,10 @@ watch(
       hostPort.value = h.port ?? 22;
       hostIcon.value = typeof h.icon === "number" ? h.icon : 0xf31a;
       hostColor.value = h.iconColor ?? "#cdd6f4";
+      authMethod.value = h.authMethod || "password";
+      selectedKeyId.value = h.keyId ?? "";
+      inlineKeyData.value = ""; // 不回填内联私钥明文
+      keyPassphrase.value = h.keyPassphrase ?? "";
     } else {
       hostGroupName.value = session.hostGroups[0]?.name ?? "";
       hostName.value = "";
@@ -63,17 +76,28 @@ watch(
       hostPort.value = 22;
       hostIcon.value = 0xf31a;
       hostColor.value = randomColor();
+      authMethod.value = "password";
+      selectedKeyId.value = "";
+      inlineKeyData.value = "";
+      keyPassphrase.value = "";
     }
   },
 );
 
-/** 必要信息齐全才可确认：IP、用户、分组必填；新建时密码必填（编辑可留空保留原密码） */
+/** 必要信息齐全才可确认：IP、用户、分组必填；按认证方式校验对应凭证 */
 const canConfirm = computed(() => {
   const addr = hostAddress.value.trim();
   const user = hostUser.value.trim();
   const group = hostGroupName.value.trim();
-  const pwdOk = session.editingHostId ? true : hostPassword.value.length > 0;
-  return !!addr && !!user && !!group && pwdOk;
+  const authOk =
+    authMethod.value === "key"
+      ? !!selectedKeyId.value
+      : authMethod.value === "key_inline"
+        ? inlineKeyData.value.trim().length > 0
+        : session.editingHostId
+          ? true
+          : hostPassword.value.length > 0;
+  return !!addr && !!user && !!group && authOk;
 });
 
 const confirmHost = () => {
@@ -88,6 +112,10 @@ const confirmHost = () => {
     port: Number(hostPort.value) || 22,
     icon: hostIcon.value,
     iconColor: hostColor.value,
+    authMethod: authMethod.value,
+    keyId: authMethod.value === "key" ? selectedKeyId.value : undefined,
+    keyData: authMethod.value === "key_inline" ? inlineKeyData.value : undefined,
+    keyPassphrase: keyPassphrase.value || undefined,
   };
   if (session.editingHostId) {
     session.updateHost(session.editingHostId, payload);
@@ -118,8 +146,31 @@ const cancelHost = () => {
             <input v-model="hostUser" placeholder="登录用户名（必填，如 root）" @keyup.enter="confirmHost" />
           </label>
           <label class="modal-row">
+            <span>认证</span>
+            <div class="auth-seg">
+              <button type="button" :class="{ sel: authMethod === 'password' }" @click="authMethod = 'password'">密码</button>
+              <button type="button" :class="{ sel: authMethod === 'key' }" @click="authMethod = 'key'">密钥库</button>
+              <button type="button" :class="{ sel: authMethod === 'key_inline' }" @click="authMethod = 'key_inline'">私钥</button>
+            </div>
+          </label>
+          <label class="modal-row" v-if="authMethod === 'password'">
             <span>密码</span>
             <input v-model="hostPassword" type="password" :placeholder="session.editingHostId ? '留空则保留原密码' : '登录密码（必填）'" @keyup.enter="confirmHost" />
+          </label>
+          <label class="modal-row" v-else-if="authMethod === 'key'">
+            <span>密钥</span>
+            <select v-model="selectedKeyId" class="auth-key-select">
+              <option value="">选择已保存密钥…</option>
+              <option v-for="k in ks.keys" :key="k.id" :value="k.id">{{ k.id }}（{{ k.algorithm }}）</option>
+            </select>
+          </label>
+          <label class="modal-row" v-if="authMethod === 'key' || authMethod === 'key_inline'">
+            <span>口令</span>
+            <input v-model="keyPassphrase" type="password" placeholder="私钥口令（可选）" @keyup.enter="confirmHost" />
+          </label>
+          <label class="modal-row" v-if="authMethod === 'key_inline'">
+            <span>私钥</span>
+            <textarea v-model="inlineKeyData" rows="5" placeholder="粘贴 OpenSSH / PEM 私钥内容" class="auth-key-area"></textarea>
           </label>
           <label class="modal-row">
             <span>端口</span>
@@ -304,5 +355,47 @@ const cancelHost = () => {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+/* M4 认证方式分段选择 + 密钥下拉 / 私钥文本域 */
+.auth-seg {
+  display: flex;
+  gap: 4px;
+}
+.auth-seg button {
+  flex: 1;
+  height: 28px;
+  border: 1px solid #45475a;
+  border-radius: 4px;
+  background: #11111b;
+  color: #cdd6f4;
+  font-size: 12px;
+  cursor: default;
+}
+.auth-seg button.sel {
+  border-color: #89b4fa;
+  background: rgba(137, 180, 250, 0.18);
+  color: #89b4fa;
+}
+.auth-key-select {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  border: 1px solid #45475a;
+  border-radius: 4px;
+  background: #11111b;
+  color: #cdd6f4;
+  font-size: 12px;
+}
+.auth-key-area {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid #45475a;
+  border-radius: 4px;
+  background: #11111b;
+  color: #cdd6f4;
+  font-family: var(--nerd-font);
+  font-size: 11px;
+  line-height: 1.4;
+  resize: vertical;
 }
 </style>

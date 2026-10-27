@@ -9,6 +9,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod channel;
+mod key_manager;
+mod sftp;
 mod secrets;
 mod session;
 mod terminal;
@@ -80,6 +82,22 @@ fn main() {
             secrets::secret_kv_set,
             secrets::secret_kv_remove,
             secrets::secret_kv_list,
+            secrets::credential_list,
+            secrets::credential_create,
+            secrets::credential_delete,
+            secrets::credential_get,
+            key_manager::key_generate,
+            key_manager::key_import,
+            key_manager::key_list,
+            key_manager::key_get,
+            key_manager::key_delete,
+            key_manager::key_push,
+            sftp::sftp_list,
+            sftp::sftp_read,
+            sftp::sftp_write,
+            sftp::sftp_mkdir,
+            sftp::sftp_remove,
+            sftp::sftp_rename,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

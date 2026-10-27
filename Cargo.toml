@@ -21,6 +21,7 @@ portable-pty = "0.8"
 russh = { version = "0.62.4", default-features = false, features = ["flate2", "ring", "rsa"] }
 # Phase 6：凭据/密钥/known_hosts 加密落盘。ring 已是 russh 的加密后端，显式声明以直接用其 AEAD(KDF)。
 ring = "0.17"
+russh-sftp = "3.0.1"
 
 [build-dependencies]
 tauri-build = { version = "=2.7.1", features = [] }

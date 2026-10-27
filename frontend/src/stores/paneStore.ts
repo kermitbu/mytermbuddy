@@ -32,7 +32,20 @@ export interface TermTab {
   shell?: string;
   /** SSH 连接信息：存在时为 SSH 会话，TerminalCanvas 挂载时调 create_ssh_session 建立真实连接；
    *  不含本地 shell（本地走 shell 字段）；密码仅本次连接使用，不落盘 */
-  ssh?: { host: string; port: number; user: string; password: string; group: string; displayName: string };
+  ssh?: {
+    host: string;
+    port: number;
+    user: string;
+    password: string;
+    group: string;
+    displayName: string;
+    /** Phase 6 M4：密钥库密钥 id（与 keyData 二选一） */
+    keyId?: string;
+    /** Phase 6 M4：内联私钥内容 */
+    keyData?: string;
+    /** Phase 6 M4：私钥口令（可选） */
+    keyPassphrase?: string;
+  };
   /** tab 类型：terminal=普通终端；broadcast=命令群发分块视图（无对应单会话，不调 close_session） */
   kind?: "terminal" | "broadcast";
 }
@@ -425,7 +438,16 @@ export const usePaneStore = defineStore("pane", () => {
    */
   const updateHostConnection = (
     hostId: string,
-    patch: { name?: string; address?: string; user?: string; password?: string; port?: number },
+    patch: {
+      name?: string;
+      address?: string;
+      user?: string;
+      password?: string;
+      port?: number;
+      keyId?: string;
+      keyData?: string;
+      keyPassphrase?: string;
+    },
   ) => {
     const walk = (node: PaneNode | null): void => {
       if (!node) return;
@@ -438,6 +460,9 @@ export const usePaneStore = defineStore("pane", () => {
             if (patch.password !== undefined) t.ssh.password = patch.password;
             if (patch.port !== undefined) t.ssh.port = patch.port;
             if (patch.name !== undefined) t.ssh.displayName = patch.name;
+            if (patch.keyId !== undefined) t.ssh.keyId = patch.keyId;
+            if (patch.keyData !== undefined) t.ssh.keyData = patch.keyData;
+            if (patch.keyPassphrase !== undefined) t.ssh.keyPassphrase = patch.keyPassphrase;
           }
           if (patch.name !== undefined) {
             const prefix = t.title.includes(". ") ? t.title.split(". ")[0] : "";

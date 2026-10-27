@@ -18,6 +18,8 @@ import { usePaneStore } from "../stores/paneStore";
 import SessionPanel from "./SessionPanel.vue";
 import QuickCommandsPanel from "./QuickCommandsPanel.vue";
 import SearchPanel from "./SearchPanel.vue";
+import SshKeysPanel from "./SshKeysPanel.vue";
+import SftpPanel from "./SftpPanel.vue";
 import { getPanelIconSvg } from "./icons";
 
 const props = defineProps<{ dockSide: DockSide; highlight?: boolean }>();
@@ -119,12 +121,9 @@ const onHeaderPointerUp = (e: PointerEvent) => {
         <QuickCommandsPanel />
       </template>
 
-      <!-- 文件管理面板 -->
+      <!-- 文件管理面板（Phase 6 M5）：SFTP 远程文件管理器 -->
       <template v-else-if="panel.id === 'file-tree'">
-        <section class="generic-section">
-          <h4>文件树</h4>
-          <p class="placeholder">（Phase 6 实现：SFTP 远程文件树 + 本地文件树 + 拖拽上传）</p>
-        </section>
+        <SftpPanel />
       </template>
 
       <!-- 资源监控面板：绑定当前活动的具体会话；群发会话 / 无会话时隐藏画面 -->
@@ -142,6 +141,11 @@ const onHeaderPointerUp = (e: PointerEvent) => {
       <!-- 搜索面板：搜索主窗体终端文本（VSCode 风格，支持大小写/全词/正则，结果列表点击跳转） -->
       <template v-else-if="panel.id === 'search'">
         <SearchPanel />
+      </template>
+
+      <!-- SSH 密钥管理面板（Phase 6 M3）：密钥生成/导入/推送 + 凭据对库 -->
+      <template v-else-if="panel.id === 'ssh-keys'">
+        <SshKeysPanel />
       </template>
 
       <!-- 其他面板（命令历史 / 设置 / SSH 密钥） -->

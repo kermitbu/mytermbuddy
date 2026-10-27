@@ -725,6 +725,7 @@ pub fn create_ssh_session(
     rows: u16,
     display_name: String,
     group: String,
+    public_key: Option<ssh::PublicKeyRef>,
 ) -> Result<(), String> {
     // IPC 数据校验（安全第 11 条）：尺寸合理上限 + 关键字段非空/长度护栏，禁止信任前端输入
     let cols = cols.clamp(2, 500);
@@ -745,12 +746,32 @@ pub fn create_ssh_session(
     if password.len() > 256 {
         return Err("password too long".into());
     }
+    // 公钥引用护栏：内联私钥长度上限、key_id 长度（过大直接拒绝，避免异常内存占用）
+    if let Some(pk) = &public_key {
+        if let Some(d) = &pk.key_data {
+            if d.len() > 16384 {
+                return Err("key data too long".into());
+            }
+        }
+        if let Some(id) = &pk.key_id {
+            if id.is_empty() || id.len() > 128 {
+                return Err("invalid key id".into());
+            }
+        }
+    }
     // 幂等：已存在的会话只调整尺寸（与 create_session 一致），避免重复连接
     if registry.contains(&session_id) {
         return registry.resize(&session_id, cols, rows);
     }
     // 先置主机状态 connecting（面板即时显示 ●），连接结果由后台 task 覆盖
     manager.ensure_ssh_host(&host_id, &display_name, &host, port, &group);
+    // M4（Phase 6）：若本次通过密钥库中的某把密钥登录，把 host_id 追加到该密钥的 bindings（去重），
+    // 便于 SSH 密钥面板展示「该密钥绑定了几个主机」。
+    if let Some(pk) = &public_key {
+        if let Some(kid) = &pk.key_id {
+            crate::key_manager::add_key_binding(&app, kid, &host_id);
+        }
+    }
     let params = ssh::SshConnectParams {
         host_id,
         display_name,
@@ -760,7 +781,7 @@ pub fn create_ssh_session(
         password,
         cols,
         rows,
-        public_key: None,
+        public_key: public_key.clone(),
     };
     let handle = ssh::spawn_ssh_session(&runtime, app, session_id.clone(), params);
     registry.insert(session_id, handle);
