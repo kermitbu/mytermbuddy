@@ -41,6 +41,8 @@ pub struct SshConnectParams {
     pub cols: u16,
     /// 初始行数（PTY 尺寸）
     pub rows: u16,
+    /// 回滚历史行数上限（来自 config.scrollbackLines）
+    pub scrollback: usize,
     /// SSH 公钥认证引用（Phase 6 M1）；为 None 时退回密码登录（保留现有 password 方案）
     pub public_key: Option<PublicKeyRef>,
 }
@@ -190,9 +192,10 @@ pub fn spawn_ssh_session(
     let (resize_tx, resize_rx) = tokio::sync::mpsc::channel::<(u16, u16)>(16);
     let (close_tx, close_rx) = tokio::sync::mpsc::channel::<()>(1);
 
-    let term_state = Arc::new(std::sync::Mutex::new(TermState::new(
+    let term_state = Arc::new(std::sync::Mutex::new(TermState::new_with_history(
         params.cols,
         params.rows,
+        params.scrollback,
     )));
 
     // 占位 SessionHandle：PTY 字段为 None，关闭走 ssh_close_tx；

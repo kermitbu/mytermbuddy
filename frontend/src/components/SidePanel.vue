@@ -149,7 +149,6 @@ const onHeaderPointerUp = (e: PointerEvent) => {
           <p class="placeholder">（Phase {{
             panel.id === 'command-history' ? 9 :
             panel.id === 'settings' ? 7 :
-            panel.id === 'ssh-keys' ? 6 :
             '?'
           }} 实现）</p>
         </section>
@@ -162,22 +161,22 @@ const onHeaderPointerUp = (e: PointerEvent) => {
 .side-panel {
   display: flex;
   flex-direction: column;
-  background: rgba(30, 30, 46, 0.72);
+  background: var(--bg-panel-translucent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border-right: 1px solid #313244;
+  border-right: 1px solid var(--border);
   flex-shrink: 0;
   overflow: hidden;
 }
 
 .side-panel.side-right {
   border-right: none;
-  border-left: 1px solid #313244;
+  border-left: 1px solid var(--border);
 }
 
 /* 拖拽 dock 时整栏蓝色高亮（App.vue 根据鼠标位置下发 highlight prop） */
 .side-panel.dock-hint {
-  box-shadow: 0 0 0 2px #89b4fa;
+  box-shadow: 0 0 0 2px var(--accent);
 }
 
 .panel-header {
@@ -186,8 +185,8 @@ const onHeaderPointerUp = (e: PointerEvent) => {
   gap: 8px;
   height: 36px;
   padding: 0 12px;
-  background: #313244;
-  border-bottom: 1px solid #45475a;
+  background: var(--border);
+  border-bottom: 1px solid var(--border-strong);
   cursor: default;
   user-select: none;
   flex-shrink: 0;
@@ -202,7 +201,7 @@ const onHeaderPointerUp = (e: PointerEvent) => {
 /* 拖拽中：源标题区半透明，提示已被"拿起" */
 .panel-header.dragging {
   opacity: 0.5;
-  background: #45475a;
+  background: var(--border-strong);
 }
 
 .panel-icon {
@@ -218,7 +217,7 @@ const onHeaderPointerUp = (e: PointerEvent) => {
 .panel-title {
   font-size: 12px;
   font-weight: 600;
-  color: #cdd6f4;
+  color: var(--fg);
 }
 
 .panel-content {
@@ -237,7 +236,7 @@ const onHeaderPointerUp = (e: PointerEvent) => {
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: #6c7086;
+  color: var(--fg-dim);
 }
 
 .generic-section {
@@ -249,13 +248,13 @@ const onHeaderPointerUp = (e: PointerEvent) => {
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: #6c7086;
+  color: var(--fg-dim);
 }
 
 .placeholder {
   margin: 0;
   font-size: 12px;
-  color: #6c7086;
+  color: var(--fg-dim);
   font-style: italic;
   line-height: 1.6;
 }
@@ -263,10 +262,10 @@ const onHeaderPointerUp = (e: PointerEvent) => {
 .search-input {
   width: 100%;
   height: 30px;
-  border: 1px solid #313244;
+  border: 1px solid var(--border);
   border-radius: 6px;
-  background: #181825;
-  color: #cdd6f4;
+  background: var(--bg-panel);
+  color: var(--fg);
   font-size: 12px;
   padding: 0 10px;
   outline: none;
@@ -274,13 +273,13 @@ const onHeaderPointerUp = (e: PointerEvent) => {
 }
 
 .search-input:focus {
-  border-color: #89b4fa;
+  border-color: var(--accent);
 }
 
 /* 会话面板内部的水平分割条 */
 .split-bar.horizontal {
   height: 3px;
-  background: #45475a;
+  background: var(--border-strong);
   margin: 8px 12px;
   border-radius: 2px;
   flex-shrink: 0;

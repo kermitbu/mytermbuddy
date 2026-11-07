@@ -9,6 +9,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod channel;
+mod config;
 mod key_manager;
 mod monitor;
 mod secrets;
@@ -57,6 +58,9 @@ fn main() {
             // setup 阶段注入 AppHandle 并种子本地 shell 主机：此时 Tauri 已就绪，
             // 可安全克隆 handle 供后续事件推送；本地 shell 检测为同步调用，无阻塞风险。
             let handle = app.handle().clone();
+            // Phase 7：加载 config.json（主题/字号/回滚/快捷键等），供设置页与各 command 读取。
+            // 放在 setup 内注册 State，是因为配置路径依赖 AppHandle（应用配置目录）。
+            app.manage(config::ConfigState::load(app.handle()));
             let manager = app.state::<session::SessionManager>();
             manager.set_app(handle);
             // 固定位置快速 seed（PowerShell / CMD / pwsh / 标准路径 Git Bash），同步、瞬时、不阻塞 UI
@@ -118,6 +122,9 @@ fn main() {
             shell_integration::shell_integration_status,
             shell_integration::set_shell_integration,
             shell_integration::take_open_directory,
+            config::get_config,
+            config::set_config,
+            config::reset_config,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -371,7 +371,7 @@ onUnmounted(() => {
 .split-divider {
   position: relative;
   flex: 0 0 1px;
-  background: #313244;
+  background: var(--border);
   z-index: 2;
 }
 .dir-horizontal > .split-divider {
@@ -385,7 +385,7 @@ onUnmounted(() => {
   height: 5px;
 }
 .split-divider:hover {
-  background: #89b4fa;
+  background: var(--accent);
 }
 
 /* ===== leaf：上 TabBar 下显示区 ===== */
@@ -397,7 +397,7 @@ onUnmounted(() => {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: #181825;
+  background: var(--bg-panel);
 }
 
 /* TabBar：VSCode 风格，活动 tab 顶部蓝条 */
@@ -406,14 +406,14 @@ onUnmounted(() => {
   align-items: stretch;
   gap: 1px;
   padding: 4px 6px 0;
-  background: #1e1e2e;
-  border-bottom: 1px solid #313244;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border);
   flex-shrink: 0;
   overflow-x: auto;
   /* 横向滚动条：VSCode 风格细条（无箭头按钮、半透明暗色、悬停变亮），
      替代 WebView2 默认的浅色原生滚动条，避免与深色主题格格不入 */
   scrollbar-width: thin;
-  scrollbar-color: #45475a transparent;
+  scrollbar-color: var(--border-strong) transparent;
 }
 /* Chromium/WebView2 自定义滚动条：6px 高、无按钮、圆角 thumb（兼顾低调与可拖拽） */
 .pane-tabbar::-webkit-scrollbar {
@@ -423,11 +423,11 @@ onUnmounted(() => {
   background: transparent;
 }
 .pane-tabbar::-webkit-scrollbar-thumb {
-  background: #45475a;
+  background: var(--border-strong);
   border-radius: 3px;
 }
 .pane-tabbar::-webkit-scrollbar-thumb:hover {
-  background: #585b70;
+  background: var(--fg-subtle);
 }
 /* 隐藏滚动条两端的三角形箭头按钮（原生样式的主要违和来源） */
 .pane-tabbar::-webkit-scrollbar-button {
@@ -442,7 +442,7 @@ onUnmounted(() => {
   padding: 5px 8px 5px 10px;
   max-width: 180px;
   font-size: 12px;
-  color: #a6adc8;
+  color: var(--fg-muted);
   background: transparent;
   border: 1px solid transparent;
   border-bottom: none;
@@ -455,13 +455,13 @@ onUnmounted(() => {
   background: #31324466;
 }
 .t-tab.is-active {
-  color: #cdd6f4;
-  background: #181825;
-  border-color: #313244;
-  box-shadow: inset 0 2px 0 #89b4fa;
+  color: var(--fg);
+  background: var(--bg-panel);
+  border-color: var(--border);
+  box-shadow: inset 0 2px 0 var(--accent);
 }
 .t-tab.is-drop-target {
-  outline: 2px solid #89b4fa;
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
   background: #31324466;
 }
@@ -474,17 +474,17 @@ onUnmounted(() => {
   flex-shrink: 0;
   font-family: var(--nerd-font);
   font-size: 13px;
-  color: #89b4fa;
+  color: var(--accent);
   line-height: 1;
 }
 .t-rename {
   flex: 0 1 auto;
   min-width: 40px;
   width: auto;
-  background: #11111b;
-  border: 1px solid #89b4fa;
+  background: var(--bg-base);
+  border: 1px solid var(--accent);
   border-radius: 4px;
-  color: #cdd6f4;
+  color: var(--fg);
   font-size: 12px;
   padding: 1px 4px;
   outline: none;
@@ -498,12 +498,12 @@ onUnmounted(() => {
   border-radius: 4px;
   font-size: 14px;
   line-height: 1;
-  color: #6c7086;
+  color: var(--fg-dim);
   flex-shrink: 0;
 }
 .t-close:hover {
-  background: #45475a;
-  color: #cdd6f4;
+  background: var(--border-strong);
+  color: var(--fg);
 }
 
 /* 显示区：TerminalCanvas 占满（自带背景与绘制），拖放指示覆盖其上 */
@@ -515,7 +515,7 @@ onUnmounted(() => {
   min-height: 0;
   padding: 4px;
   overflow: hidden;
-  background: #11111b;
+  background: var(--bg-base);
 }
 .canvas-empty {
   position: absolute;
@@ -524,7 +524,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   font-size: 12px;
-  color: #585b70;
+  color: var(--fg-subtle);
   pointer-events: none;
 }
 
@@ -532,8 +532,8 @@ onUnmounted(() => {
 .drop-indicator {
   position: absolute;
   pointer-events: none;
-  background: rgba(137, 180, 250, 0.16);
-  border: 2px solid #89b4fa;
+  background: var(--accent-soft);
+  border: 2px solid var(--accent);
   border-radius: 6px;
   z-index: 3;
 }
@@ -573,8 +573,8 @@ onUnmounted(() => {
   z-index: 9999;
   min-width: 120px;
   padding: 4px;
-  background: #1e1e2e;
-  border: 1px solid #45475a;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
@@ -585,18 +585,18 @@ onUnmounted(() => {
   border: none;
   border-radius: 5px;
   background: transparent;
-  color: #cdd6f4;
+  color: var(--fg);
   font-size: 12px;
   text-align: left;
   cursor: default;
 }
 .ctx-item:hover {
-  background: #45475a;
+  background: var(--border-strong);
 }
 /* 菜单分组分隔线：重命名与拆分操作视觉分区 */
 .ctx-sep {
   height: 1px;
   margin: 4px 6px;
-  background: #313244;
+  background: var(--border);
 }
 </style>

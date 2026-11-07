@@ -261,7 +261,7 @@ onBeforeUnmount(() => {
 }
 .search-bar {
   padding: 8px 12px;
-  border-bottom: 1px solid #313244;
+  border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
 /* VSCode 风格：左侧展开箭头 + 输入框（框内右侧 Aa/ab/.* 切换按钮） */
@@ -278,7 +278,7 @@ onBeforeUnmount(() => {
   padding: 0;
   border: none;
   background: transparent;
-  color: #a6adc8;
+  color: var(--fg-muted);
   font-size: 14px;
   line-height: 1;
   cursor: default;
@@ -291,7 +291,7 @@ onBeforeUnmount(() => {
   transform: rotate(90deg);
 }
 .expand:hover {
-  color: #cdd6f4;
+  color: var(--fg);
 }
 .input-wrap {
   position: relative;
@@ -301,10 +301,10 @@ onBeforeUnmount(() => {
 .q {
   width: 100%;
   height: 30px;
-  border: 1px solid #313244;
+  border: 1px solid var(--border);
   border-radius: 6px;
-  background: #181825;
-  color: #cdd6f4;
+  background: var(--bg-panel);
+  color: var(--fg);
   font-size: 12px;
   /* 右侧预留图标区宽度，避免输入文字被按钮遮挡 */
   padding: 0 84px 0 10px;
@@ -312,7 +312,7 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
 }
 .q:focus {
-  border-color: #89b4fa;
+  border-color: var(--accent);
 }
 .toggles {
   position: absolute;
@@ -330,7 +330,7 @@ onBeforeUnmount(() => {
   border: none;
   border-radius: 4px;
   background: transparent;
-  color: #6c7086;
+  color: var(--fg-dim);
   font-size: 12px;
   font-family: var(--nerd-font);
   cursor: default;
@@ -340,13 +340,13 @@ onBeforeUnmount(() => {
   line-height: 1;
 }
 .tg:hover {
-  background: #313244;
-  color: #cdd6f4;
+  background: var(--border);
+  color: var(--fg);
 }
 /* 激活态：蓝色高亮（VSCode 风格） */
 .tg.active {
-  color: #89b4fa;
-  background: rgba(137, 180, 250, 0.16);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 /* 全词匹配图标：ab 带下划线（对齐 VSCode codicon-whole-word） */
 .tg-word {
@@ -361,10 +361,10 @@ onBeforeUnmount(() => {
   margin-top: 4px;
 }
 .meta {
-  color: #6c7086;
+  color: var(--fg-dim);
 }
 .err {
-  color: #f38ba8;
+  color: var(--danger);
 }
 /* 右下角 … 更多搜索选项（对应 VSCode 搜索框右下角省略号） */
 .more {
@@ -374,22 +374,22 @@ onBeforeUnmount(() => {
   border: none;
   border-radius: 4px;
   background: transparent;
-  color: #6c7086;
+  color: var(--fg-dim);
   font-size: 14px;
   line-height: 1;
   cursor: default;
 }
 .more:hover,
 .more.open {
-  color: #cdd6f4;
-  background: #313244;
+  color: var(--fg);
+  background: var(--border);
 }
 .opts {
   margin-top: 6px;
   padding: 8px;
-  border: 1px solid #313244;
+  border: 1px solid var(--border);
   border-radius: 6px;
-  background: #181825;
+  background: var(--bg-panel);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -401,36 +401,36 @@ onBeforeUnmount(() => {
 }
 .opt-label {
   width: 32px;
-  color: #a6adc8;
+  color: var(--fg-muted);
 }
 .opt select,
 .opt .num {
   flex: 1;
   height: 24px;
-  border: 1px solid #313244;
+  border: 1px solid var(--border);
   border-radius: 4px;
-  background: #1e1e2e;
-  color: #cdd6f4;
+  background: var(--bg-elevated);
+  color: var(--fg);
   font-size: 12px;
   padding: 0 6px;
   outline: none;
 }
 .opt select:focus,
 .opt .num:focus {
-  border-color: #89b4fa;
+  border-color: var(--accent);
 }
 .rescan {
   height: 24px;
-  border: 1px solid #313244;
+  border: 1px solid var(--border);
   border-radius: 4px;
-  background: #1e1e2e;
-  color: #a6adc8;
+  background: var(--bg-elevated);
+  color: var(--fg-muted);
   font-size: 12px;
   cursor: default;
 }
 .rescan:hover {
-  border-color: #89b4fa;
-  color: #cdd6f4;
+  border-color: var(--accent);
+  color: var(--fg);
 }
 .results {
   flex: 1;
@@ -439,7 +439,7 @@ onBeforeUnmount(() => {
 }
 .res {
   padding: 6px 12px;
-  border-bottom: 1px solid #1e1e2e;
+  border-bottom: 1px solid var(--bg-elevated);
   cursor: default;
 }
 .res:hover {
@@ -452,33 +452,33 @@ onBeforeUnmount(() => {
   margin-bottom: 2px;
 }
 .res-tab {
-  color: #89b4fa;
+  color: var(--accent);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .res-line-no {
-  color: #6c7086;
+  color: var(--fg-dim);
   flex-shrink: 0;
 }
 .res-line {
-  color: #cdd6f4;
+  color: var(--fg);
   white-space: pre-wrap;
   word-break: break-all;
   font-family: var(--nerd-font);
   line-height: 1.5;
 }
 .res-line :deep(mark) {
-  background: #f9e2af;
-  color: #11111b;
+  background: var(--warning);
+  color: var(--bg-base);
   border-radius: 2px;
   padding: 0 1px;
 }
 .empty,
 .hint {
   padding: 12px;
-  color: #585b70;
+  color: var(--fg-subtle);
   font-style: italic;
   line-height: 1.6;
 }

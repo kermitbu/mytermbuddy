@@ -291,7 +291,7 @@ const onLeaveRoot = () => {
 
 /* 根级空白放置区高亮：拖到树空白处（提到最外层）时整块描边 */
 .sp-list.drop-root {
-  box-shadow: inset 0 0 0 1px #89b4fa;
+  box-shadow: inset 0 0 0 1px var(--accent);
   border-radius: 4px;
 }
 
@@ -300,16 +300,16 @@ const onLeaveRoot = () => {
   align-items: center;
   gap: 4px;
   font-size: 11px;
-  color: #a6adc8;
+  color: var(--fg-muted);
   padding: 3px 12px;
   cursor: default;
   user-select: none;
 }
 .sp-group-title:hover {
-  color: #cdd6f4;
+  color: var(--fg);
 }
 .sp-group-title:hover .sp-caret {
-  color: #cdd6f4;
+  color: var(--fg);
 }
 
 /* 群发目标勾选框：独立于行选中的自定义复选框 */
@@ -317,7 +317,7 @@ const onLeaveRoot = () => {
   width: 14px;
   height: 14px;
   flex-shrink: 0;
-  border: 1px solid #585b70;
+  border: 1px solid var(--fg-subtle);
   border-radius: 3px;
   display: inline-flex;
   align-items: center;
@@ -326,17 +326,17 @@ const onLeaveRoot = () => {
   transition: background 0.12s ease, border-color 0.12s ease;
 }
 .sp-check:hover {
-  border-color: #89b4fa;
+  border-color: var(--accent);
 }
 .sp-check.on {
-  background: #89b4fa;
-  border-color: #89b4fa;
+  background: var(--accent);
+  border-color: var(--accent);
 }
 .sp-check svg {
   width: 10px;
   height: 10px;
   fill: none;
-  stroke: #11111b;
+  stroke: var(--bg-base);
   stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -346,10 +346,10 @@ const onLeaveRoot = () => {
   flex: 0 1 auto;
   min-width: 60px;
   width: auto;
-  background: #11111b;
-  border: 1px solid #89b4fa;
+  background: var(--bg-base);
+  border: 1px solid var(--accent);
   border-radius: 4px;
-  color: #cdd6f4;
+  color: var(--fg);
   font-size: 11px;
   padding: 1px 4px;
   outline: none;
@@ -360,7 +360,7 @@ const onLeaveRoot = () => {
   flex-shrink: 0;
   font-family: var(--nerd-font);
   font-size: 13px;
-  color: #89b4fa;
+  color: var(--accent);
   line-height: 1;
 }
 
@@ -374,13 +374,13 @@ const onLeaveRoot = () => {
   flex-shrink: 0;
 }
 .sp-tree-host:hover .sp-caret {
-  color: #cdd6f4;
+  color: var(--fg);
 }
 
 /* 子节点容器：左侧引导线（类 VSCode 树），子项相对父节点缩进一级 */
 .sp-tree-children {
   margin-left: 19px;
-  border-left: 1px solid #313244;
+  border-left: 1px solid var(--border);
 }
 /* 子项文字对齐到父节点图标列（父节点 caret+状态点之后），形成清晰的父子层次 */
 .sp-tree-children .sp-item,

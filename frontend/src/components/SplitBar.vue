@@ -15,7 +15,7 @@
 .split-bar {
   width: 4px;
   height: 100%;
-  background: #313244;
+  background: var(--border);
   flex-shrink: 0;
   cursor: col-resize;
   transition: background-color 0.15s;
@@ -23,6 +23,6 @@
 
 .split-bar:hover,
 .split-bar:active {
-  background: #89b4fa;
+  background: var(--accent);
 }
 </style>

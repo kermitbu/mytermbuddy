@@ -755,6 +755,7 @@ pub fn create_session(
     runtime: State<'_, Arc<Runtime>>,
     registry: State<'_, SessionRegistry>,
     manager: State<'_, SessionManager>,
+    config: State<'_, crate::config::ConfigState>,
     app: AppHandle,
     session_id: String,
     host_id: String,
@@ -816,7 +817,7 @@ pub fn create_session(
             }
         }
     }
-    // 参数对象传入：本地会话启动所需的 6 个参数统一装进 LocalSessionSpec，
+    // 参数对象传入：本地会话启动所需的参数统一装进 LocalSessionSpec，
     // 避免 spawn 函数参数列表过长（clippy too_many_arguments）
     let handle = local::spawn_local_session(
         &runtime,
@@ -828,6 +829,7 @@ pub fn create_session(
             cols,
             rows,
             cwd,
+            scrollback: config.scrollback_lines(),
         },
     )
     .inspect_err(|e| log::error!("create_session: spawn failed for {session_id}: {e}"))?;
@@ -863,6 +865,7 @@ pub fn create_ssh_session(
     runtime: State<'_, Arc<Runtime>>,
     registry: State<'_, SessionRegistry>,
     manager: State<'_, SessionManager>,
+    config: State<'_, crate::config::ConfigState>,
     app: AppHandle,
     session_id: String,
     host_id: String,
@@ -930,6 +933,7 @@ pub fn create_ssh_session(
         password,
         cols,
         rows,
+        scrollback: config.scrollback_lines(),
         public_key: public_key.clone(),
     };
     let handle = ssh::spawn_ssh_session(&runtime, app, session_id.clone(), params);

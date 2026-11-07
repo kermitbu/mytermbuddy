@@ -64,9 +64,9 @@ const inBroadcast = computed(() => pane.activeTabIsBroadcast);
   height: 24px;
   flex-shrink: 0;
   padding: 0 12px;
-  background: #181825;
-  border-top: 1px solid #313244;
-  color: #a6adc8;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border);
+  color: var(--fg-muted);
   font-size: 12px;
   user-select: none;
 }
@@ -83,21 +83,21 @@ const inBroadcast = computed(() => pane.activeTabIsBroadcast);
 }
 
 .sb-item b {
-  color: #cdd6f4;
+  color: var(--fg);
   font-weight: 600;
 }
 
 .sb-sep {
   width: 1px;
   height: 12px;
-  background: #313244;
+  background: var(--border);
 }
 
 /* 群发进行中：高亮提示 */
 .sb-item.sb-on {
-  color: #f9e2af;
+  color: var(--warning);
 }
 .sb-item.sb-on b {
-  color: #f9e2af;
+  color: var(--warning);
 }
 </style>

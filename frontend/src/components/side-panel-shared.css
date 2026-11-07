@@ -6,7 +6,7 @@
 
 /* ========== 分区与折叠头 ========== */
 .sp-section {
-  border-bottom: 1px solid #313244;
+  border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
 
@@ -26,7 +26,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #6c7086;
+  color: var(--fg-dim);
   transition: color 0.12s ease;
 }
 
@@ -47,14 +47,14 @@
 }
 
 .sp-head:hover .sp-caret {
-  color: #cdd6f4;
+  color: var(--fg);
 }
 
 .sp-head-title {
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: #a6adc8;
+  color: var(--fg-muted);
   font-weight: 600;
 }
 
@@ -71,20 +71,20 @@
   padding: 0 12px;
   cursor: default;
   font-size: 12px;
-  color: #cdd6f4;
+  color: var(--fg);
   /* 列表条目非文本内容：禁止双击/拖拽选中文字（内联改名输入框另行放开） */
   user-select: none;
 }
 
 .sp-item:hover {
-  background: #313244;
+  background: var(--border);
 }
 
-/* 选中态：低饱和主题蓝填充（#89b4fa @14%）+ 左侧 2px accent 条，VSCode 树选中风格。
- * 原纯灰 #45475a 亮块在深底上过突兀；带色相的弱填充与 accent 蓝呼应更协调 */
+/* 选中态：低饱和主题蓝填充（var(--accent) @14%）+ 左侧 2px accent 条，VSCode 树选中风格。
+ * 原纯灰 var(--border-strong) 亮块在深底上过突兀；带色相的弱填充与 accent 蓝呼应更协调 */
 .sp-item.sel {
   background: rgba(137, 180, 250, 0.14);
-  box-shadow: inset 2px 0 0 #89b4fa;
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .sp-dot {
@@ -95,11 +95,11 @@
 }
 
 .sp-dot.on {
-  background: #a6e3a1;
+  background: var(--success);
 }
 
 .sp-dot.off {
-  background: #585b70;
+  background: var(--fg-subtle);
 }
 
 .sp-name {
@@ -117,8 +117,8 @@
   height: 16px;
   padding: 0 4px;
   border-radius: 8px;
-  background: #45475a;
-  color: #cdd6f4;
+  background: var(--border-strong);
+  color: var(--fg);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -129,10 +129,10 @@
 .sp-rename-input {
   width: 100%;
   min-width: 40px;
-  background: #11111b;
-  border: 1px solid #89b4fa;
+  background: var(--bg-base);
+  border: 1px solid var(--accent);
   border-radius: 4px;
-  color: #cdd6f4;
+  color: var(--fg);
   font-size: 12px;
   padding: 1px 4px;
   outline: none;
@@ -143,7 +143,7 @@
 .sp-empty {
   padding: 4px 12px;
   font-size: 12px;
-  color: #6c7086;
+  color: var(--fg-dim);
   font-style: italic;
 }
 
@@ -164,15 +164,15 @@
   justify-content: center;
   border: none;
   background: transparent;
-  color: #a6adc8;
+  color: var(--fg-muted);
   border-radius: 4px;
   cursor: default;
   transition: background 0.12s ease, color 0.12s ease;
 }
 
 .sp-tool:hover {
-  background: #45475a;
-  color: #cdd6f4;
+  background: var(--border-strong);
+  color: var(--fg);
 }
 
 .sp-tool svg {
@@ -198,18 +198,18 @@
 
 .modal {
   width: 320px;
-  background: #1e1e2e;
-  border: 1px solid #45475a;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
-  color: #cdd6f4;
+  color: var(--fg);
   font-size: 13px;
 }
 
 .modal-title {
   padding: 10px 14px;
   font-weight: 600;
-  border-bottom: 1px solid #313244;
+  border-bottom: 1px solid var(--border);
 }
 
 .modal-body {
@@ -223,15 +223,15 @@
   margin: 0 0 2px;
   font-size: 12px;
   line-height: 1.5;
-  color: #a6adc8;
+  color: var(--fg-muted);
 }
 
 .modal-desc code {
   padding: 1px 5px;
-  background: #11111b;
-  border: 1px solid #45475a;
+  background: var(--bg-base);
+  border: 1px solid var(--border-strong);
   border-radius: 3px;
-  color: #cdd6f4;
+  color: var(--fg);
   font-size: 11px;
 }
 
@@ -244,7 +244,7 @@
 .modal-row > span {
   width: 44px;
   flex-shrink: 0;
-  color: #a6adc8;
+  color: var(--fg-muted);
   font-size: 12px;
 }
 
@@ -252,9 +252,9 @@
 .modal-row select {
   flex: 1;
   min-width: 0;
-  background: #11111b;
-  border: 1px solid #45475a;
-  color: #cdd6f4;
+  background: var(--bg-base);
+  border: 1px solid var(--border-strong);
+  color: var(--fg);
   border-radius: 4px;
   font-size: 12px;
   padding: 5px 8px;
@@ -263,7 +263,7 @@
 
 .modal-row input:focus,
 .modal-row select:focus {
-  border-color: #89b4fa;
+  border-color: var(--accent);
 }
 
 /* 端口等数字框不显示上下增减按钮（spinner） */
@@ -283,27 +283,27 @@
   justify-content: flex-end;
   gap: 8px;
   padding: 10px 14px;
-  border-top: 1px solid #313244;
+  border-top: 1px solid var(--border);
 }
 
 .modal-actions .btn {
   padding: 5px 14px;
-  border: 1px solid #45475a;
-  background: #313244;
-  color: #cdd6f4;
+  border: 1px solid var(--border-strong);
+  background: var(--border);
+  color: var(--fg);
   border-radius: 4px;
   cursor: default;
   font-size: 12px;
 }
 
 .modal-actions .btn:hover {
-  background: #45475a;
+  background: var(--border-strong);
 }
 
 .modal-actions .btn.ok {
-  background: #89b4fa;
-  border-color: #89b4fa;
-  color: #11111b;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg-base);
 }
 
 .modal-actions .btn.ok:hover {
@@ -316,15 +316,15 @@
   cursor: default;
 }
 .modal-actions .btn:disabled:hover {
-  background: #313244;
+  background: var(--border);
 }
 .modal-actions .btn.ok:disabled {
-  background: #45475a;
-  border-color: #45475a;
-  color: #6c7086;
+  background: var(--border-strong);
+  border-color: var(--border-strong);
+  color: var(--fg-dim);
 }
 .modal-actions .btn.ok:disabled:hover {
-  background: #45475a;
+  background: var(--border-strong);
 }
 
 /* ========== 分组可填可选自定义下拉（替换原生 datalist，统一深色风格） ========== */
@@ -344,8 +344,8 @@
   left: 0;
   right: 0;
   z-index: 10;
-  background: #1e1e2e;
-  border: 1px solid #45475a;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
   max-height: 160px;
@@ -356,11 +356,11 @@
 .group-pop div {
   padding: 5px 8px;
   font-size: 12px;
-  color: #cdd6f4;
+  color: var(--fg);
   border-radius: 3px;
   cursor: default;
 }
 
 .group-pop div:hover {
-  background: #45475a;
+  background: var(--border-strong);
 }

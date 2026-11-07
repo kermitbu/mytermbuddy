@@ -17,6 +17,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { registerSnapshot, dropSnapshot, getSnapshot } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
+import { useConfigStore } from "../stores/configStore";
+import { getTheme } from "../theme";
 
 const props = defineProps<{
   /** 关联的后端会话 id（= TermTab.sessionId）；群发视图 tab 不渲染本组件，故允许缺省 */
@@ -84,20 +86,22 @@ interface TermSnapshot {
 // 随应用分发，换机器无需安装额外字体即可看到图标字形与一致字形。
 // 逐级回退到其它常见 Nerd Font / 系统等宽字体，保证任意环境都能等宽渲染。
 const FONT_FAMILY = '"AdwaitaMono Nerd Font", "JetBrainsMono Nerd Font", "FiraCode Nerd Font", "Cascadia Code", "Cascadia Mono", Consolas, "Courier New", monospace';
-/** 终端字号（css px）：可被 Ctrl+滚轮 / Ctrl+± 缩放，仅前端度量，不影响 PTY 字符语义 */
-const FONT_DEFAULT = 14;
-let fontPx = FONT_DEFAULT;
+/** 终端字号（css px）：初始值取自 config.json，运行时可被 Ctrl+滚轮 / Ctrl+± 临时缩放 */
+const cfg = useConfigStore();
+let fontPx = Math.max(8, Math.min(40, cfg.config.terminalFontSize)) || 14;
 const FONT_MIN = 8;
 const FONT_MAX = 40;
 const ZOOM_STEP = 1; // Ctrl+± 单步缩放像素
 let FONT = `${fontPx}px ${FONT_FAMILY}`;
-const DEFAULT_FG = "#cdd6f4";
-const DEFAULT_BG = "#11111b";
-const CURSOR_COLOR = "rgba(137, 180, 250, 0.55)";
-/** gutter 行号色（Catppuccin surface2，较暗，弱化为背景参考，不抢眼） */
-const GUTTER_LN_COLOR = "#585b70";
-/** gutter 时间色（Catppuccin overlay1，稍亮于行号以可辨识，仍 muted 不喧宾夺主） */
-const GUTTER_TS_COLOR = "#7f849c";
+/** 以下颜色均由当前主题动态赋值（applyTermPalette），不能用 const 固定为 Mocha */
+let DEFAULT_FG = getTheme(cfg.config.theme).term.fg;
+let DEFAULT_BG = getTheme(cfg.config.theme).term.bg;
+let CURSOR_COLOR = getTheme(cfg.config.theme).term.cursor;
+let SELECTION_COLOR = getTheme(cfg.config.theme).term.selection;
+/** gutter 行号色（取主题的弱化前景，避免抢眼） */
+let GUTTER_LN_COLOR = getTheme(cfg.config.theme).ui.fgSubtle;
+/** gutter 时间色（稍亮于行号以可辨识） */
+let GUTTER_TS_COLOR = getTheme(cfg.config.theme).ui.fgMuted;
 /** gutter 时间固定位数（HH:MM:SS = 8 字符） */
 const TIME_CHARS = 8;
 /** gutter 占用字符宽（含行号/时间区与右留白）；未开启任何增强返回 0；行号宽度由 lnWidth 动态给定 */
@@ -116,13 +120,8 @@ const fmtTime = (ms: number): string => {
   const p = (n: number) => n.toString().padStart(2, "0");
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 };
-/** ANSI 16 色（0-15），16-231 色立方 / 232-255 灰阶按 xterm 公式现算 */
-const ANSI16 = [
-  "#45475a", "#f38ba8", "#a6e3a1", "#f9e2af",
-  "#89b4fa", "#f5c2e7", "#94e2d5", "#bac2de",
-  "#585b70", "#f38ba8", "#a6e3a1", "#f9e2af",
-  "#89b4fa", "#f5c2e7", "#94e2d5", "#a6adc8",
-];
+/** ANSI 16 色（0-15），16-231 色立方 / 232-255 灰阶按 xterm 公式现算；色板随主题刷新 */
+let ANSI16 = getTheme(cfg.config.theme).term.ansi16;
 const CUBE_STEPS = [0, 95, 135, 175, 215, 255];
 
 /** 调色板索引 → CSS 颜色（256 色扩展） */
@@ -173,6 +172,9 @@ let unlisten: UnlistenFn | null = null;
 let disposed = false;
 let snapshot: TermSnapshot | null = null;
 let dirty = false;
+/** 光标闪烁当前是否可见 + 上次翻转时间（仅实时区闪烁） */
+let blinkOn = true;
+let lastBlinkToggle = 0;
 let raf = 0;
 let ctx: CanvasRenderingContext2D | null = null;
 let dpr = 1;
@@ -361,6 +363,27 @@ const applyZoom = (px: number) => {
   if (c) fitCanvas(c.getBoundingClientRect()); // 重测 → 后端 resize，下一帧生效
 };
 
+/** 主题切换：刷新 Canvas 用色板（下帧绘制时直接读取这些变量），并请求一次重绘 */
+const applyTermPalette = () => {
+  const t = getTheme(cfg.config.theme);
+  DEFAULT_FG = t.term.fg;
+  DEFAULT_BG = t.term.bg;
+  CURSOR_COLOR = t.term.cursor;
+  SELECTION_COLOR = t.term.selection;
+  GUTTER_LN_COLOR = t.ui.fgSubtle;
+  GUTTER_TS_COLOR = t.ui.fgMuted;
+  ANSI16 = t.term.ansi16;
+  dirty = true;
+};
+watch(() => cfg.config.theme, applyTermPalette);
+
+// 终端字号配置变化（设置页调整）→ 与 Ctrl+滚轮缩放走同一条重测路径
+watch(
+  () => cfg.config.terminalFontSize,
+  (px) => applyZoom(px),
+  { immediate: true },
+);
+
 // 行号/时间开关变化 → gutter 宽度改变 → 终端逻辑 cols 变化，需重新测量并通知后端 resize
 watch(
   [() => panel.showLineNumbers, () => panel.showTimestamps],
@@ -502,8 +525,19 @@ const draw = () => {
   const cx = snapshot.cursor_x;
   const cy = snapshot.cursor_y - snapshot.display_offset;
   if (cx >= 0 && cx < snapshot.cols && cy >= 0 && cy < snapshot.rows && snapshot.display_offset === 0) {
-    ctx.fillStyle = CURSOR_COLOR;
-    ctx.fillRect(gw + cx * cellW, cy * cellH, cellW, cellH);
+    // 光标形状跟随配置（block / bar / underline）；闪烁关闭时 blinkOn 恒为 true
+    if (blinkOn) {
+      const gx = gw + cx * cellW;
+      const gy = cy * cellH;
+      ctx.fillStyle = CURSOR_COLOR;
+      if (cfg.config.cursorStyle === "bar") {
+        ctx.fillRect(gx, gy, Math.max(1, Math.round(cellW * 0.14)), cellH);
+      } else if (cfg.config.cursorStyle === "underline") {
+        ctx.fillRect(gx, gy + cellH - 2, cellW, 2);
+      } else {
+        ctx.fillRect(gx, gy, cellW, cellH);
+      }
+    }
     // IME 承载层跟随光标格（CSS 像素，相对 .term-body），让输入法候选窗贴近实际输入位置；
     // 仅在位置变化时写 style，避免每帧无谓的样式计算
     const ime = imeEl.value;
@@ -525,7 +559,7 @@ const draw = () => {
   // 文本选区高亮：叠加半透明矩形（复用本帧绘制，零额外重绘开销）；按归一化 (行,列) 范围逐行画
   const n = normSelection();
   if (n) {
-    ctx.fillStyle = "rgba(137, 180, 250, 0.35)";
+    ctx.fillStyle = SELECTION_COLOR;
     for (const line of snapshot.lines) {
       const lid = line.row - snapshot.display_offset; // 内容行（随滚动稳定，高亮粘内容）
       if (lid < n.r0 || lid > n.r1) continue;
@@ -570,6 +604,17 @@ const loop = () => {
         dirty = true;
       }
     }
+  }
+  // 光标闪烁：实时区按 530ms 周期翻转可见性；回看历史时强制常亮（避免滚动时闪烁干扰阅读）
+  if (snapshot && snapshot.display_offset === 0 && cfg.config.cursorBlink) {
+    const now = performance.now();
+    if (now - lastBlinkToggle >= 530) {
+      lastBlinkToggle = now;
+      blinkOn = !blinkOn;
+      dirty = true;
+    }
+  } else if (!blinkOn) {
+    blinkOn = true;
   }
   if (pendingScroll !== 0) {
     const delta = pendingScroll;
@@ -643,7 +688,8 @@ const onKeydown = (e: KeyboardEvent) => {
   if ((e.ctrlKey || e.metaKey) && (e.key === "+" || e.key === "=" || e.key === "-" || e.key === "0")) {
     e.preventDefault();
     e.stopPropagation();
-    if (e.key === "0") applyZoom(FONT_DEFAULT);
+    // Ctrl+0：恢复为设置项里的终端字号
+    if (e.key === "0") applyZoom(cfg.config.terminalFontSize);
     else applyZoom(fontPx + (e.key === "-" ? -ZOOM_STEP : ZOOM_STEP));
     return;
   }
@@ -1078,7 +1124,7 @@ defineExpose({ focus });
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  background: #11111b;
+  background: var(--bg-base);
 }
 .term-canvas {
   display: block;
@@ -1094,7 +1140,7 @@ defineExpose({ focus });
   will-change: transform;
 }
 .term-canvas.is-focused {
-  box-shadow: inset 0 0 0 1px #45475a;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 /* IME 承载层：1px 透明 textarea，绝对定位到光标格。
  * 只承接键盘与输入法组字（Canvas 不可编辑，IME 只能在可编辑元素上启动），不参与视觉呈现 */
@@ -1125,14 +1171,14 @@ defineExpose({ focus });
   align-items: center;
   justify-content: center;
   gap: 12px;
-  background: #11111b;
+  background: var(--bg-base);
   pointer-events: none;
 }
 .spin-ring {
   width: 28px;
   height: 28px;
-  border: 3px solid #313244;
-  border-top-color: #89b4fa;
+  border: 3px solid var(--border);
+  border-top-color: var(--accent);
   border-radius: 50%;
   animation: starting-spin 0.8s linear infinite;
 }
@@ -1142,12 +1188,12 @@ defineExpose({ focus });
   }
 }
 .start-title {
-  color: #cdd6f4;
+  color: var(--fg);
   font-size: 13px;
   font-family: var(--ui-font, system-ui, sans-serif);
 }
 .start-sub {
-  color: #6c7086;
+  color: var(--fg-dim);
   font-size: 11px;
   font-family: var(--ui-font, system-ui, sans-serif);
 }

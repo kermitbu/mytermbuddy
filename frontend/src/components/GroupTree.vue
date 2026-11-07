@@ -248,44 +248,44 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
   align-items: center;
   gap: 4px;
   font-size: 11px;
-  color: #a6adc8;
+  color: var(--fg-muted);
   padding: 3px 12px;
   cursor: default;
   user-select: none;
 }
 
 .sp-group-title:hover {
-  color: #cdd6f4;
+  color: var(--fg);
 }
 /* 拖拽放置目标高亮（整个分组区块 = 嵌套进该分组） */
 .sp-group.drag-over {
-  background: #313244;
-  box-shadow: inset 2px 0 0 #89b4fa;
+  background: var(--border);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 .sp-group.drag-over > .sp-group-title {
-  color: #cdd6f4;
+  color: var(--fg);
 }
 
 /* 同级重排指示：分组块自身的上/下沿蓝色横条（拖到分组顶/底边缘时） */
 .sp-group.drop-before {
-  box-shadow: inset 0 2px 0 #89b4fa;
+  box-shadow: inset 0 2px 0 var(--accent);
 }
 .sp-group.drop-after {
-  box-shadow: inset 0 -2px 0 #89b4fa;
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 /* 同级插入指示（上下重排）：标题/项目上/下沿的蓝色横条 */
 .sp-group-title.drop-before,
 .sp-item.drop-before {
-  box-shadow: inset 0 2px 0 #89b4fa;
+  box-shadow: inset 0 2px 0 var(--accent);
 }
 .sp-group-title.drop-after,
 .sp-item.drop-after {
-  box-shadow: inset 0 -2px 0 #89b4fa;
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 .sp-group-title:hover .sp-caret {
-  color: #cdd6f4;
+  color: var(--fg);
 }
 
 .sp-caret {
@@ -294,7 +294,7 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #6c7086;
+  color: var(--fg-dim);
   transition: color 0.12s ease;
   flex-shrink: 0;
 }
@@ -323,13 +323,13 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
   padding: 0 12px;
   cursor: default;
   font-size: 12px;
-  color: #cdd6f4;
+  color: var(--fg);
   /* 主机条目非文本内容：禁止双击/拖拽选中文字 */
   user-select: none;
 }
 
 .sp-item:hover {
-  background: #313244;
+  background: var(--border);
 }
 
 .sp-name {
@@ -343,7 +343,7 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
   flex-shrink: 0;
   font-family: var(--nerd-font);
   font-size: 13px;
-  color: #89b4fa;
+  color: var(--accent);
   line-height: 1;
 }
 
@@ -356,12 +356,12 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
 .ctx-menu {
   position: absolute;
   min-width: 120px;
-  background: #1e1e2e;
-  border: 1px solid #45475a;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   padding: 4px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
-  color: #cdd6f4;
+  color: var(--fg);
   font-size: 12px;
 }
 .ctx-item {
@@ -370,10 +370,10 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
   cursor: default;
 }
 .ctx-item:hover {
-  background: #313244;
+  background: var(--border);
 }
 .ctx-item.danger {
-  color: #f38ba8;
+  color: var(--danger);
 }
 .ctx-item.danger:hover {
   background: rgba(243, 139, 168, 0.15);

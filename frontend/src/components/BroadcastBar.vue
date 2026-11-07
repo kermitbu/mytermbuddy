@@ -69,8 +69,8 @@ onUnmounted(() => window.clearTimeout(tipTimer));
 /* 主窗口底部群发栏：吸底、顶部描边，与主区等宽 */
 .broadcast-bar {
   flex-shrink: 0;
-  border-top: 1px solid #313244;
-  background: #1e1e2e;
+  border-top: 1px solid var(--border);
+  background: var(--bg-elevated);
   padding: 8px 12px 10px;
   display: flex;
   flex-direction: column;
@@ -82,14 +82,14 @@ onUnmounted(() => window.clearTimeout(tipTimer));
   align-items: center;
   gap: 6px;
   font-size: 11px;
-  color: #a6adc8;
+  color: var(--fg-muted);
 }
 
 .bb-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #89b4fa;
+  background: var(--accent);
   flex-shrink: 0;
 }
 
@@ -104,9 +104,9 @@ onUnmounted(() => window.clearTimeout(tipTimer));
   flex: 1;
   min-width: 0;
   resize: none;
-  background: #11111b;
-  border: 1px solid #45475a;
-  color: #cdd6f4;
+  background: var(--bg-base);
+  border: 1px solid var(--border-strong);
+  color: var(--fg);
   border-radius: 4px;
   font-size: 12px;
   font-family: inherit;
@@ -119,15 +119,15 @@ onUnmounted(() => window.clearTimeout(tipTimer));
 }
 
 .bb-input:focus {
-  border-color: #89b4fa;
+  border-color: var(--accent);
 }
 
 .bb-send {
   flex-shrink: 0;
   border: none;
   border-radius: 4px;
-  background: #89b4fa;
-  color: #11111b;
+  background: var(--accent);
+  color: var(--bg-base);
   font-size: 12px;
   padding: 0 12px;
   cursor: default;
@@ -140,6 +140,6 @@ onUnmounted(() => window.clearTimeout(tipTimer));
 
 .bb-tip {
   font-size: 11px;
-  color: #a6e3a1;
+  color: var(--success);
 }
 </style>

@@ -23,7 +23,9 @@ use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use serde::Serialize;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// 回看历史上限（行）：10k 行足够日常排障翻页，单会话内存约几 MB
+/// 回看历史上限（仅测试默认值）：生产环境由 config.scrollbackLines 传入，
+/// 见 `TermState::new_with_history`
+#[cfg(test)]
 const SCROLLBACK_LINES: usize = 10_000;
 
 /// 帧归一化的字节预算（护栏）：窗口内最多检查这么多字节，
@@ -154,10 +156,16 @@ pub struct TermState {
 }
 
 impl TermState {
-    /// scrollback 上限 SCROLLBACK_LINES 行（0=不保留历史，超长输出直接丢弃）
+    /// 测试专用默认构造（生产走 `new_with_history`，历史行数由配置决定）
+    #[cfg(test)]
     pub fn new(cols: u16, rows: u16) -> Self {
+        Self::new_with_history(cols, rows, SCROLLBACK_LINES)
+    }
+
+    /// 按配置的回滚行数创建（Phase 7：config.scrollbackLines，设置页可调）
+    pub fn new_with_history(cols: u16, rows: u16, history: usize) -> Self {
         let config = Config {
-            scrolling_history: SCROLLBACK_LINES,
+            scrolling_history: history,
             ..Config::default()
         };
         Self {

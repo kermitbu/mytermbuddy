@@ -165,9 +165,9 @@ onUnmounted(stopPoll);
 .monitor-session {
   width: 100%;
   height: 26px;
-  background: #11111b;
-  color: #cdd6f4;
-  border: 1px solid #45475a;
+  background: var(--bg-base);
+  color: var(--fg);
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   font-size: 12px;
 }
@@ -183,38 +183,38 @@ onUnmounted(stopPoll);
 }
 .gauge-label {
   font-size: 11px;
-  color: #a6adc8;
+  color: var(--fg-muted);
 }
 .bar {
   height: 8px;
-  background: #313244;
+  background: var(--border);
   border-radius: 4px;
   overflow: hidden;
 }
 .fill {
   height: 100%;
-  background: #89b4fa;
+  background: var(--accent);
   transition: width 0.4s ease;
 }
 .gauge-val {
   font-size: 12px;
-  color: #cdd6f4;
+  color: var(--fg);
 }
 .kv {
   font-size: 12px;
-  color: #cdd6f4;
+  color: var(--fg);
 }
 .kv.muted {
-  color: #6c7086;
+  color: var(--fg-dim);
 }
 .monitor-error {
-  color: #f38ba8;
+  color: var(--danger);
   font-size: 11px;
   word-break: break-all;
 }
 .monitor-empty,
 .monitor-hint {
-  color: #6c7086;
+  color: var(--fg-dim);
   font-size: 12px;
   padding: 8px 0;
 }

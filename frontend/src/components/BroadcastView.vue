@@ -58,11 +58,11 @@ const gridStyle = computed(() => {
   display: grid;
   gap: 1px;
   padding: 1px;
-  background: #313244;
+  background: var(--border);
 }
 
 .bpane {
-  background: #181825;
+  background: var(--bg-panel);
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -75,10 +75,10 @@ const gridStyle = computed(() => {
   align-items: center;
   gap: 6px;
   padding: 5px 10px;
-  background: #1e1e2e;
-  border-bottom: 1px solid #313244;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border);
   font-size: 12px;
-  color: #cdd6f4;
+  color: var(--fg);
   flex-shrink: 0;
 }
 
@@ -86,7 +86,7 @@ const gridStyle = computed(() => {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #a6e3a1;
+  background: var(--success);
   flex-shrink: 0;
 }
 
@@ -100,8 +100,8 @@ const gridStyle = computed(() => {
   margin-left: auto;
   flex-shrink: 0;
   font-size: 10px;
-  color: #89b4fa;
-  border: 1px solid #89b4fa;
+  color: var(--accent);
+  border: 1px solid var(--accent);
   border-radius: 3px;
   padding: 0 4px;
   line-height: 14px;
@@ -113,6 +113,6 @@ const gridStyle = computed(() => {
   min-height: 0;
   display: flex;
   overflow: hidden;
-  background: #11111b;
+  background: var(--bg-base);
 }
 </style>

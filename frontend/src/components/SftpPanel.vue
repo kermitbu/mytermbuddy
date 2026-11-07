@@ -262,30 +262,30 @@ function formatPerm(p?: number): string {
 .sftp-session {
   flex: 1;
   height: 26px;
-  background: #11111b;
-  color: #cdd6f4;
-  border: 1px solid #45475a;
+  background: var(--bg-base);
+  color: var(--fg);
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   font-size: 12px;
 }
 .sftp-toolbar button {
   height: 26px;
   min-width: 26px;
-  border: 1px solid #45475a;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
-  background: #11111b;
-  color: #cdd6f4;
+  background: var(--bg-base);
+  color: var(--fg);
   cursor: default;
 }
 .sftp-path {
   font-size: 11px;
-  color: #a6adc8;
+  color: var(--fg-muted);
   word-break: break-all;
 }
 .sftp-list {
   flex: 1;
   overflow: auto;
-  border: 1px solid #313244;
+  border: 1px solid var(--border);
   border-radius: 4px;
   min-height: 80px;
 }
@@ -298,7 +298,7 @@ function formatPerm(p?: number): string {
   cursor: default;
 }
 .sftp-row.sel {
-  background: rgba(137, 180, 250, 0.18);
+  background: var(--accent-soft);
 }
 .sftp-row:hover {
   background: rgba(255, 255, 255, 0.04);
@@ -317,26 +317,26 @@ function formatPerm(p?: number): string {
 .sftp-size {
   width: 64px;
   text-align: right;
-  color: #a6adc8;
+  color: var(--fg-muted);
 }
 .sftp-mtime {
   width: 120px;
-  color: #a6adc8;
+  color: var(--fg-muted);
   font-size: 11px;
 }
 .sftp-perm {
   width: 44px;
-  color: #a6adc8;
+  color: var(--fg-muted);
   font-size: 11px;
 }
 .sftp-empty {
   padding: 12px;
-  color: #6c7086;
+  color: var(--fg-dim);
   text-align: center;
   font-size: 12px;
 }
 .sftp-error {
-  color: #f38ba8;
+  color: var(--danger);
   font-size: 11px;
   word-break: break-all;
 }
@@ -347,15 +347,15 @@ function formatPerm(p?: number): string {
 }
 .sftp-actions button {
   height: 26px;
-  border: 1px solid #45475a;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
-  background: #11111b;
-  color: #cdd6f4;
+  background: var(--bg-base);
+  color: var(--fg);
   font-size: 12px;
   cursor: default;
 }
 .sftp-hint {
-  color: #6c7086;
+  color: var(--fg-dim);
   font-size: 12px;
   padding: 8px;
 }

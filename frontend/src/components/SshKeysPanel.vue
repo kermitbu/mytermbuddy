@@ -317,7 +317,7 @@ const onPush = async (keyId: string) => {
   height: 28px;
   padding: 0 8px;
   font-size: 12px;
-  color: #cdd6f4;
+  color: var(--fg);
   cursor: default;
   user-select: none;
 }
@@ -334,9 +334,9 @@ const onPush = async (keyId: string) => {
   flex-shrink: 0;
   font-family: var(--nerd-font);
   font-size: 10px;
-  color: #89b4fa;
-  background: #11111b;
-  border: 1px solid #585b70;
+  color: var(--accent);
+  background: var(--bg-base);
+  border: 1px solid var(--fg-subtle);
   border-radius: 3px;
   padding: 0 4px;
   line-height: 14px;
@@ -359,18 +359,18 @@ const onPush = async (keyId: string) => {
   white-space: nowrap;
   font-family: var(--nerd-font);
   font-size: 10px;
-  color: #6c7086;
+  color: var(--fg-dim);
 }
 
 .key-bind {
   flex-shrink: 0;
   font-size: 10px;
-  color: #f9e2af;
+  color: var(--warning);
 }
 
 .cred-user {
   flex-shrink: 0;
-  color: #a6adc8;
+  color: var(--fg-muted);
 }
 
 .cred-pw {
@@ -380,7 +380,7 @@ const onPush = async (keyId: string) => {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11px;
-  color: #6c7086;
+  color: var(--fg-dim);
 }
 
 .key-actions {
@@ -393,7 +393,7 @@ const onPush = async (keyId: string) => {
 .sk-error {
   padding: 0 12px 8px;
   font-size: 11px;
-  color: #f38ba8;
+  color: var(--danger);
   white-space: pre-wrap;
   word-break: break-all;
 }
@@ -401,6 +401,6 @@ const onPush = async (keyId: string) => {
 .sk-tip {
   padding: 0 12px 8px;
   font-size: 11px;
-  color: #a6e3a1;
+  color: var(--success);
 }
 </style>

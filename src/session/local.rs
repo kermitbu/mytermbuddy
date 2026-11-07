@@ -460,6 +460,8 @@ pub struct LocalSessionSpec {
     /// shell 起始工作目录（资源管理器右键「用 MyTerm 打开」传入）；
     /// 仅当路径确实存在且为目录时生效，无效路径回退 shell 默认目录，避免启动失败
     pub cwd: Option<String>,
+    /// 回滚历史行数上限（来自 config.scrollbackLines）
+    pub scrollback: usize,
 }
 
 /// 创建本地 PTY 会话：spawn shell + 启动读/Term 双任务，返回 command 侧句柄
@@ -475,6 +477,7 @@ pub fn spawn_local_session(
         cols,
         rows,
         cwd,
+        scrollback,
     } = spec;
     let pty_system = NativePtySystem::default();
     let pair = pty_system
@@ -535,7 +538,7 @@ pub fn spawn_local_session(
     // 仅本地 PTY 启用启动期前导换行归一化：ConPTY / login profile 会注入前导 CRLF，
     // 使 CMD / Git Bash 可见区顶部凭空多一空白行（PowerShell 无此现象）。
     // SSH 远端字节流不启用（远端 MOTD / rc 首行属于真实内容，本迭代不碰远程 SSH 处理）。
-    let mut term_state_inner = TermState::new(cols, rows);
+    let mut term_state_inner = TermState::new_with_history(cols, rows, scrollback);
     term_state_inner.enable_startup_crlf_strip();
     let term_state = std::sync::Arc::new(std::sync::Mutex::new(term_state_inner));
 

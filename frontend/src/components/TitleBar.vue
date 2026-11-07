@@ -238,8 +238,8 @@ const onDragStart = (e: MouseEvent) => {
   background: rgba(30, 30, 46, 0.85);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border-bottom: 1px solid #313244;
-  color: #cdd6f4;
+  border-bottom: 1px solid var(--border);
+  color: var(--fg);
   font-size: 13px;
   user-select: none;
 }
@@ -277,10 +277,10 @@ const onDragStart = (e: MouseEvent) => {
   width: 360px;
   max-width: 50vw;
   height: 28px;
-  border: 1px solid #313244;
+  border: 1px solid var(--border);
   border-radius: 14px;
-  background: #181825;
-  color: #a6adc8;
+  background: var(--bg-panel);
+  color: var(--fg-muted);
   font-size: 12px;
   padding: 0 14px;
   outline: none;
@@ -288,13 +288,13 @@ const onDragStart = (e: MouseEvent) => {
 }
 
 .tb-search:focus {
-  border-color: #89b4fa;
+  border-color: var(--accent);
 }
 
 .tb-menu-btn {
   background: none;
   border: none;
-  color: #cdd6f4;
+  color: var(--fg);
   /* 胶囊样式：不上下贴边，圆角括住文字 */
   height: 30px;
   margin: 0 2px;
@@ -306,7 +306,7 @@ const onDragStart = (e: MouseEvent) => {
 
 .tb-menu-btn:hover,
 .tb-menu-btn.active {
-  background: #313244;
+  background: var(--border);
 }
 
 .tb-dropdown {
@@ -314,8 +314,8 @@ const onDragStart = (e: MouseEvent) => {
   top: 40px;
   left: 0;
   min-width: 200px;
-  background: #1e1e2e;
-  border: 1px solid #313244;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
   border-radius: 6px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
   padding: 4px 0;
@@ -331,11 +331,11 @@ const onDragStart = (e: MouseEvent) => {
 }
 
 .tb-item:hover {
-  background: #313244;
+  background: var(--border);
 }
 
 .tb-item.disabled {
-  color: #6c7086;
+  color: var(--fg-dim);
   cursor: default;
 }
 
@@ -345,14 +345,14 @@ const onDragStart = (e: MouseEvent) => {
 
 .tb-check {
   width: 12px;
-  color: #89b4fa;
+  color: var(--accent);
 }
 
 /* 菜单项右侧快捷键提示：右对齐置灰 */
 .tb-shortcut {
   margin-left: auto;
   padding-left: 32px;
-  color: #6c7086;
+  color: var(--fg-dim);
   font-size: 12px;
 }
 
@@ -367,7 +367,7 @@ const onDragStart = (e: MouseEvent) => {
 .tb-layout-btn {
   background: none;
   border: none;
-  color: #cdd6f4;
+  color: var(--fg);
   height: 32px;
   min-width: 42px;
   margin: 0 2px;
@@ -380,7 +380,7 @@ const onDragStart = (e: MouseEvent) => {
 .tb-win-btn {
   background: none;
   border: none;
-  color: #cdd6f4;
+  color: var(--fg);
   height: 40px;
   min-width: 46px;
   display: flex;
@@ -398,18 +398,18 @@ const onDragStart = (e: MouseEvent) => {
 
 .tb-layout-btn:hover,
 .tb-win-btn:hover {
-  background: #313244;
+  background: var(--border);
 }
 
 .tb-close:hover {
-  background: #f38ba8;
-  color: #11111b;
+  background: var(--danger);
+  color: var(--bg-base);
 }
 
 .tb-sep {
   width: 1px;
   height: 20px;
-  background: #313244;
+  background: var(--border);
   margin: 0 6px;
 }
 </style>

@@ -283,10 +283,10 @@ const cancelHost = () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid #45475a;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
-  background: #11111b;
-  color: #cdd6f4;
+  background: var(--bg-base);
+  color: var(--fg);
   font-family: var(--nerd-font);
   font-size: 15px;
   line-height: 1;
@@ -299,8 +299,8 @@ const cancelHost = () => {
   cursor: default;
 }
 .icon-cell.sel {
-  border-color: #89b4fa;
-  background: rgba(137, 180, 250, 0.18);
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 /* 图标颜色行 */
 .color-row {
@@ -317,9 +317,9 @@ const cancelHost = () => {
   width: 34px;
   height: 26px;
   padding: 0;
-  border: 1px solid #45475a;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
-  background: #11111b;
+  background: var(--bg-base);
   cursor: default;
 }
 .color-input::-webkit-color-swatch-wrapper {
@@ -339,17 +339,17 @@ const cancelHost = () => {
   width: 18px;
   height: 18px;
   padding: 0;
-  border: 1px solid #45475a;
+  border: 1px solid var(--border-strong);
   border-radius: 3px;
   cursor: default;
 }
 .swatch.sel {
-  border-color: #cdd6f4;
-  box-shadow: 0 0 0 1px #cdd6f4;
+  border-color: var(--fg);
+  box-shadow: 0 0 0 1px var(--fg);
 }
 .swatch.clear {
-  background: #11111b;
-  color: #a6adc8;
+  background: var(--bg-base);
+  color: var(--fg-muted);
   font-size: 13px;
   line-height: 1;
   display: flex;
@@ -364,35 +364,35 @@ const cancelHost = () => {
 .auth-seg button {
   flex: 1;
   height: 28px;
-  border: 1px solid #45475a;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
-  background: #11111b;
-  color: #cdd6f4;
+  background: var(--bg-base);
+  color: var(--fg);
   font-size: 12px;
   cursor: default;
 }
 .auth-seg button.sel {
-  border-color: #89b4fa;
-  background: rgba(137, 180, 250, 0.18);
-  color: #89b4fa;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .auth-key-select {
   flex: 1;
   min-width: 0;
   height: 28px;
-  border: 1px solid #45475a;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
-  background: #11111b;
-  color: #cdd6f4;
+  background: var(--bg-base);
+  color: var(--fg);
   font-size: 12px;
 }
 .auth-key-area {
   flex: 1;
   min-width: 0;
-  border: 1px solid #45475a;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
-  background: #11111b;
-  color: #cdd6f4;
+  background: var(--bg-base);
+  color: var(--fg);
   font-family: var(--nerd-font);
   font-size: 11px;
   line-height: 1.4;

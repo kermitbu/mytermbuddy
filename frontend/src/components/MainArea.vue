@@ -15,6 +15,7 @@ import { usePanelStore } from "../stores/panelStore";
 import { usePaneStore } from "../stores/paneStore";
 import { getPanelIconSvg } from "./icons";
 import SettingsPage from "./SettingsPage.vue";
+import ThemePage from "./ThemePage.vue";
 import PaneView from "./PaneView.vue";
 const session = useSessionStore();
 const panel = usePanelStore();
@@ -30,8 +31,9 @@ watch(
 
 <template>
   <div class="main-area">
-    <!-- 主区独立页面（VSCode 风格，如设置） -->
+    <!-- 主区独立页面（VSCode 风格，如设置/主题） -->
     <SettingsPage v-if="panel.mainPage === 'settings'" />
+    <ThemePage v-else-if="panel.mainPage === 'theme'" />
     <!-- pane 工作区：递归渲染 pane 树（含普通终端 tab 与「群发」视图 tab，二者共存互不覆盖）；
     // 树空显示占位 -->
     <div v-else class="pane-workspace">
@@ -54,7 +56,7 @@ watch(
   min-height: 0;
   display: flex;
   align-items: stretch;
-  background: #11111b;
+  background: var(--bg-base);
   overflow: hidden;
 }
 
@@ -70,7 +72,7 @@ watch(
   flex: 1;
   text-align: center;
   align-self: center;
-  color: #6c7086;
+  color: var(--fg-dim);
 }
 
 .placeholder-icon {
@@ -86,7 +88,7 @@ watch(
 .placeholder-text h2 {
   margin: 0 0 12px 0;
   font-size: 18px;
-  color: #cdd6f4;
+  color: var(--fg);
 }
 
 .placeholder-text p {

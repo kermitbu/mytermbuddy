@@ -18,6 +18,7 @@ import { defineStore } from "pinia";
 import { ref, computed } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { useSessionStore } from "./sessionStore";
+import { useConfigStore } from "./configStore";
 
 /** 终端 tab（每个 tab 对应一个真实后端会话/PTY，sessionId 全局唯一） */
 export interface TermTab {
@@ -322,15 +323,37 @@ export const usePaneStore = defineStore("pane", () => {
   /** 群发视图 tab 的固定 id（全局唯一，树上只应存在一个） */
   const BROADCAST_TAB_ID = "broadcast-view";
 
+  /** 本地 shell id → 展示名（新建 tab / 右键打开目录共用） */
+  const LOCAL_SHELL_NAMES: Record<string, string> = {
+    powershell: "PowerShell",
+    pwsh: "PowerShell 7",
+    cmd: "命令提示符 (CMD)",
+    gitbash: "Git Bash",
+  };
+
+  /** 在活动 pane 新建本地终端 tab（shell 取自设置项 defaultShell） */
+  const openDefaultTerminal = (): string => {
+    const cfg = useConfigStore();
+    const shell = LOCAL_SHELL_NAMES[cfg.config.defaultShell] ? cfg.config.defaultShell : "powershell";
+    return openTerminalForHost({
+      id: `local-${shell}`,
+      name: LOCAL_SHELL_NAMES[shell] ?? "PowerShell",
+      shell,
+    });
+  };
+
   /** 资源管理器右键「用 MyTerm 打开」：在活动 pane 新建本地 tab，并以指定目录为起始工作目录。
-   *  固定用 PowerShell（Windows 必有），不复用上次选择，避免 shell 语义与目录场景混淆。 */
-  const openDirectoryTab = (dir: string): string =>
-    openTerminalForHost({
-      id: "local-powershell",
-      name: "PowerShell",
-      shell: "powershell",
+   *  shell 取设置项 defaultShell（与「新建终端」一致，避免两处默认值不一致）。 */
+  const openDirectoryTab = (dir: string): string => {
+    const cfg = useConfigStore();
+    const shell = LOCAL_SHELL_NAMES[cfg.config.defaultShell] ? cfg.config.defaultShell : "powershell";
+    return openTerminalForHost({
+      id: `local-${shell}`,
+      name: LOCAL_SHELL_NAMES[shell] ?? "PowerShell",
+      shell,
       cwd: dir,
     });
+  };
 
   /** 打开/激活「命令群发」视图 tab：在活动 leaf 新建一个 broadcast 类型 tab 并激活，
    * 已有则直接激活。原有终端 tab 不受影响——群发不再覆盖整个主区，用户仍可随时切回先前打开的 tab。 */
@@ -686,6 +709,7 @@ export const usePaneStore = defineStore("pane", () => {
     openSessionTab,
     openTerminalForHost,
     openDirectoryTab,
+    openDefaultTerminal,
     openBroadcastTab,
     closeBroadcastTab,
     closeTab,

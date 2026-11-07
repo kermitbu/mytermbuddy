@@ -137,13 +137,13 @@ const cancel = () => emit("close");
 }
 .bc-group-title {
   font-size: 12px;
-  color: #a6adc8;
+  color: var(--fg-muted);
   margin-bottom: 4px;
 }
 .bc-list {
   max-height: 220px;
   overflow-y: auto;
-  border: 1px solid #313244;
+  border: 1px solid var(--border);
   border-radius: 4px;
 }
 .bc-item {
@@ -153,15 +153,15 @@ const cancel = () => emit("close");
   padding: 6px 8px;
   cursor: default;
   font-size: 12px;
-  color: #cdd6f4;
+  color: var(--fg);
 }
 .bc-item:hover {
-  background: #313244;
+  background: var(--border);
 }
 .bc-check {
   width: 14px;
   height: 14px;
-  border: 1px solid #585b70;
+  border: 1px solid var(--fg-subtle);
   border-radius: 3px;
   flex-shrink: 0;
   display: flex;
@@ -169,14 +169,14 @@ const cancel = () => emit("close");
   justify-content: center;
 }
 .bc-check.on {
-  background: #89b4fa;
-  border-color: #89b4fa;
+  background: var(--accent);
+  border-color: var(--accent);
 }
 .bc-check svg {
   width: 12px;
   height: 12px;
   fill: none;
-  stroke: #11111b;
+  stroke: var(--bg-base);
   stroke-width: 2;
 }
 .bc-tag {
@@ -187,12 +187,12 @@ const cancel = () => emit("close");
   flex-shrink: 0;
 }
 .bc-tag.session {
-  color: #a6e3a1;
-  border: 1px solid #a6e3a1;
+  color: var(--success);
+  border: 1px solid var(--success);
 }
 .bc-tag.host {
-  color: #89b4fa;
-  border: 1px solid #89b4fa;
+  color: var(--accent);
+  border: 1px solid var(--accent);
 }
 .bc-label {
   overflow: hidden;
@@ -201,12 +201,12 @@ const cancel = () => emit("close");
 }
 .bc-empty {
   font-size: 12px;
-  color: #6c7086;
+  color: var(--fg-dim);
   padding: 6px 8px;
 }
 .bc-count {
   font-size: 12px;
-  color: #a6adc8;
+  color: var(--fg-muted);
   margin-right: auto;
 }
 .bc-dialog .btn.ok:disabled {

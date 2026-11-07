@@ -37,15 +37,19 @@ import NewHostDialog from "./components/NewHostDialog.vue";
 import StatusBar from "./components/StatusBar.vue";
 import { getPanelIconSvg } from "./components/icons";
 import { useQuickCommandStore } from "./stores/quickCommandStore";
+import { useConfigStore } from "./stores/configStore";
 
 const store = usePanelStore();
 const pane = usePaneStore();
 const session = useSessionStore();
+const cfg = useConfigStore();
 
 // 启动后检测本机可用 shell，在「会话管理」生成「本地环境」子分组；
 // 并订阅后端「会话结束」事件（本地 shell 退出 / SSH 断连 / 连接失败）：按 sessionId
 // 关闭对应 tab——后端此时已清理注册表，前端保留 tab 只会得到无法输入、无法滚动的死视图。
 onMounted(async () => {
+  // Phase 7：先加载 config.json（主题/字号/默认 shell/快捷键），再做其它初始化
+  await cfg.load();
   useSessionStore().initSessionSync();
   try {
     await listen<string>("session-ended", (e) => {
@@ -245,8 +249,8 @@ html, body, #app, #root {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #11111b;
-  color: #cdd6f4;
+  background: var(--bg-base);
+  color: var(--fg);
   font-family: "AdwaitaMono Nerd Font", "JetBrainsMono Nerd Font", "FiraCode Nerd Font", "Cascadia Code", "Cascadia Mono", Consolas, "Courier New", monospace;
   font-size: 13px;
   -webkit-font-smoothing: antialiased;
@@ -298,11 +302,11 @@ html, body, #app, #root {
   gap: 8px;
   padding: 6px 12px;
   background: rgba(49, 50, 68, 0.92);
-  border: 1px solid #89b4fa;
+  border: 1px solid var(--accent);
   border-radius: 8px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
   font-size: 12px;
-  color: #cdd6f4;
+  color: var(--fg);
   transform: translate(14px, 14px);
   will-change: left, top;
 }

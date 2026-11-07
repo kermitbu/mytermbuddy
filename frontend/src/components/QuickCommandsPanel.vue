@@ -349,16 +349,16 @@ const confirmCreateGroup = () => {
   gap: 4px;
   height: 24px;
   font-size: 11px;
-  color: #a6adc8;
+  color: var(--fg-muted);
   padding: 0 8px 0 4px;
   cursor: default;
   user-select: none;
 }
 .qc-group-title:hover {
-  color: #cdd6f4;
+  color: var(--fg);
 }
 .qc-group-title:hover .sp-caret {
-  color: #cdd6f4;
+  color: var(--fg);
 }
 
 .qc-group-name {
@@ -369,7 +369,7 @@ const confirmCreateGroup = () => {
 
 .qc-count {
   font-size: 10px;
-  color: #6c7086;
+  color: var(--fg-dim);
 }
 
 .qc-del {
@@ -381,7 +381,7 @@ const confirmCreateGroup = () => {
   justify-content: center;
   border: none;
   background: transparent;
-  color: #6c7086;
+  color: var(--fg-dim);
   border-radius: 4px;
   cursor: default;
   font-size: 13px;
@@ -391,8 +391,8 @@ const confirmCreateGroup = () => {
   display: inline-flex;
 }
 .qc-del:hover {
-  background: #45475a;
-  color: #f38ba8;
+  background: var(--border-strong);
+  color: var(--danger);
 }
 
 /* 命令行：名称固定宽 + 命令预览截断；hover 才显示操作按钮 */
@@ -412,7 +412,7 @@ const confirmCreateGroup = () => {
   white-space: nowrap;
   font-family: var(--nerd-font);
   font-size: 11px;
-  color: #6c7086;
+  color: var(--fg-dim);
 }
 
 .qc-actions {
@@ -430,9 +430,9 @@ const confirmCreateGroup = () => {
   flex-shrink: 0;
   font-family: var(--nerd-font);
   font-size: 10px;
-  color: #89b4fa;
-  background: #11111b;
-  border: 1px solid #585b70;
+  color: var(--accent);
+  background: var(--bg-base);
+  border: 1px solid var(--fg-subtle);
   border-radius: 3px;
   padding: 0 4px;
   line-height: 14px;
@@ -449,9 +449,9 @@ const confirmCreateGroup = () => {
 .shortcut-input {
   flex: 1;
   min-width: 0;
-  background: #11111b;
-  border: 1px solid #45475a;
-  color: #89b4fa;
+  background: var(--bg-base);
+  border: 1px solid var(--border-strong);
+  color: var(--accent);
   border-radius: 4px;
   font-size: 12px;
   padding: 5px 8px;
@@ -461,27 +461,27 @@ const confirmCreateGroup = () => {
 }
 
 .shortcut-input:focus {
-  border-color: #89b4fa;
+  border-color: var(--accent);
 }
 
 .shortcut-clear {
   width: 26px;
   flex-shrink: 0;
-  border: 1px solid #45475a;
-  background: #313244;
-  color: #cdd6f4;
+  border: 1px solid var(--border-strong);
+  background: var(--border);
+  color: var(--fg);
   border-radius: 4px;
   cursor: default;
   font-size: 12px;
 }
 
 .shortcut-clear:hover {
-  background: #45475a;
+  background: var(--border-strong);
 }
 
 .qc-tip {
   padding: 0 12px 8px;
   font-size: 11px;
-  color: #a6e3a1;
+  color: var(--success);
 }
 </style>

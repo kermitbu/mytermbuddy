@@ -2,17 +2,25 @@
 /**
  * SettingsPage —— 主区设置页面（VSCode 风格独立 Tab 页）
  *
- * 全宽展示设置项：每项含名称 + 控件 + 一行说明文字，分组呈现。
- * Phase 1 值仅存组件内 reactive（纯 UI 占位），Phase 7 接真实配置持久化。
- * 关闭方式：右上角 × 按钮、Esc 键、再次点击活动栏设置图标（store.selectPanel 切换）。
+ * Phase 7：所有设置项直连 configStore（config.json），改动即生效并防抖落盘：
+ * - 外观：主题 / 界面语言 / 界面字号 / 终端字号 / 光标样式 / 光标闪烁 / 行号 / 时间戳
+ * - 终端：回滚行数 / 复制去尾随空白 / 关闭运行中会话二次确认 / 默认 shell
+ * - 连接：SSH 超时 / 保活间隔
+ * - 快捷键：命令面板 / 搜索 / 新建终端 / 复制 / 粘贴 / 清屏
+ * - 系统集成：资源管理器右键菜单（写 HKCU 注册表，实时读取状态）
+ *
+ * 关闭方式：右上角 × 按钮、Esc 键、再次点击活动栏设置图标。
  */
-import { onMounted, onUnmounted, reactive, ref } from "vue";
+import { onMounted, onUnmounted, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { usePanelStore } from "../stores/panelStore";
+import { useConfigStore } from "../stores/configStore";
+import { THEMES } from "../theme";
 
 const panel = usePanelStore();
+const cfg = useConfigStore();
 
-/** 资源管理器右键菜单是否已注册（从后端注册表读取） */
+/** 资源管理器右键菜单是否已注册（真实状态来自注册表，不在 config.json 里） */
 const shellIntegration = ref(false);
 /** 写入注册表期间的忙碌标志，避免连点重复写 */
 const shellBusy = ref(false);
@@ -44,6 +52,21 @@ const toggleShellIntegration = async () => {
 /** 关闭设置页：复用 selectPanel 的切换语义（当前已开 → 关闭并取消图标高亮） */
 const close = () => panel.selectPanel("settings");
 
+/** 打开主题页（主题卡片预览比下拉框更直观） */
+const openThemePage = () => panel.selectPanel("theme");
+
+/** 恢复默认（后端 reset_config → 前端同步） */
+const resetting = ref(false);
+const resetAll = async () => {
+  if (resetting.value) return;
+  resetting.value = true;
+  try {
+    await cfg.reset();
+  } finally {
+    resetting.value = false;
+  }
+};
+
 // Esc 键关闭（挂载期间监听，卸载时移除）
 const onKeydown = (e: KeyboardEvent) => {
   if (e.key === "Escape") close();
@@ -53,85 +76,6 @@ onMounted(() => {
   void loadShellIntegration();
 });
 onUnmounted(() => window.removeEventListener("keydown", onKeydown));
-
-/** Phase 1 占位设置值（Phase 7 接真实配置） */
-const settings = reactive({
-  theme: "dark",
-  uiFontSize: 13,
-  cursorStyle: "block",
-  scrollbackLines: 1000,
-  connectTimeout: 10,
-  keepaliveInterval: 30,
-});
-
-/** 设置项分组结构：名称 / 说明 / 控件类型与选项 */
-interface SettingItem {
-  key: keyof typeof settings;
-  name: string;
-  desc: string;
-  control: "select" | "number";
-  options?: { value: string; label: string }[];
-}
-
-const GROUPS: { title: string; items: SettingItem[] }[] = [
-  {
-    title: "外观",
-    items: [
-      {
-        key: "theme",
-        name: "主题",
-        desc: "界面配色方案。Phase 1 仅支持深色（Catppuccin Mocha），浅色主题后续版本提供。",
-        control: "select",
-        options: [{ value: "dark", label: "深色" }],
-      },
-      {
-        key: "uiFontSize",
-        name: "界面字号",
-        desc: "侧栏、标签页等界面文字的大小（像素），终端字体大小在终端设置中单独调整。",
-        control: "number",
-      },
-    ],
-  },
-  {
-    title: "终端",
-    items: [
-      {
-        key: "cursorStyle",
-        name: "光标样式",
-        desc: "终端中光标的外观形状，会话内即时生效。",
-        control: "select",
-        options: [
-          { value: "block", label: "块状" },
-          { value: "bar", label: "竖线" },
-          { value: "underline", label: "下划线" },
-        ],
-      },
-      {
-        key: "scrollbackLines",
-        name: "回滚行数",
-        desc: "每个终端会话可向上回滚查看的历史行数，越大占用内存越多。",
-        control: "number",
-      },
-    ],
-  },
-  {
-    title: "连接",
-    items: [
-      {
-        key: "connectTimeout",
-        name: "连接超时（秒）",
-        desc: "建立 SSH 连接的最长等待时间，超时视为连接失败。",
-        control: "number",
-      },
-      {
-        key: "keepaliveInterval",
-        name: "保活间隔（秒）",
-        desc: "定期发送心跳包防止空闲连接被服务器或中间设备断开，0 表示禁用。",
-        control: "number",
-      },
-    ],
-  },
-];
 </script>
 
 <template>
@@ -144,28 +88,258 @@ const GROUPS: { title: string; items: SettingItem[] }[] = [
     </header>
 
     <div class="settings-body">
-      <section v-for="group in GROUPS" :key="group.title" class="settings-group">
-        <h2 class="group-title">{{ group.title }}</h2>
-        <div v-for="item in group.items" :key="item.key" class="setting-row">
+      <!-- ===== 外观 ===== -->
+      <section class="settings-group">
+        <h2 class="group-title">外观</h2>
+
+        <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">{{ item.name }}</div>
-            <div class="setting-desc">{{ item.desc }}</div>
+            <div class="setting-name">主题</div>
+            <div class="setting-desc">界面与终端的配色风格，点击右侧按钮可在主题页预览全部配色。</div>
+          </div>
+          <div class="setting-control wide-control">
+            <select v-model="cfg.config.theme">
+              <option v-for="t in THEMES" :key="t.id" :value="t.id">{{ t.label }}</option>
+            </select>
+            <button class="mini-btn" @click="openThemePage">预览</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">界面语言</div>
+            <div class="setting-desc">界面文案语言（初版已记录配置，仅状态栏少量文案跟随，后续逐步补齐）。</div>
           </div>
           <div class="setting-control">
-            <select v-if="item.control === 'select'" v-model="settings[item.key]">
-              <option v-for="opt in item.options" :key="opt.value" :value="opt.value">
-                {{ opt.label }}
-              </option>
+            <select v-model="cfg.config.language">
+              <option value="zh-CN">简体中文</option>
+              <option value="en-US">English</option>
             </select>
-            <input
-              v-else
-              v-model.number="settings[item.key]"
-              type="number"
-            />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">界面字号（px）</div>
+            <div class="setting-desc">侧栏、标签页等界面文字大小；终端字号在下一项单独设置。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model.number="cfg.config.uiFontSize" type="number" min="10" max="24" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">终端字号（px）</div>
+            <div class="setting-desc">终端字符大小，修改后 grid 自动重测并通知 PTY resize（会话内即时生效）。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model.number="cfg.config.terminalFontSize" type="number" min="8" max="40" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">光标样式</div>
+            <div class="setting-desc">终端光标外观：块状 / 竖线 / 下划线。</div>
+          </div>
+          <div class="setting-control">
+            <select v-model="cfg.config.cursorStyle">
+              <option value="block">块状</option>
+              <option value="bar">竖线</option>
+              <option value="underline">下划线</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">光标闪烁</div>
+            <div class="setting-desc">实时区光标按 530ms 周期闪烁；关闭后保持常亮。</div>
+          </div>
+          <div class="setting-control">
+            <label class="sp-switch" title="切换光标闪烁">
+              <input type="checkbox" v-model="cfg.config.cursorBlink" />
+              <span class="sp-switch-track" />
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">显示行号</div>
+            <div class="setting-desc">终端左侧显示绝对行号（含历史行），占用少量横向空间。</div>
+          </div>
+          <div class="setting-control">
+            <label class="sp-switch" title="切换行号显示">
+              <input type="checkbox" v-model="cfg.config.showLineNumbers" />
+              <span class="sp-switch-track" />
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">显示时间戳</div>
+            <div class="setting-desc">每行左侧显示该行内容到达的时间，便于排查长时间任务。</div>
+          </div>
+          <div class="setting-control">
+            <label class="sp-switch" title="切换时间戳显示">
+              <input type="checkbox" v-model="cfg.config.showTimestamps" />
+              <span class="sp-switch-track" />
+            </label>
           </div>
         </div>
       </section>
-      <!-- 系统集成：真实生效的设置（写当前用户注册表），与上方占位项区分 -->
+
+      <!-- ===== 终端 ===== -->
+      <section class="settings-group">
+        <h2 class="group-title">终端</h2>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">回滚行数</div>
+            <div class="setting-desc">每个会话保留的历史行数（1000 ~ 100000），超出后丢弃最旧的行。对已打开会话不生效，新会话才使用新值。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model.number="cfg.config.scrollbackLines" type="number" min="1000" max="100000" step="1000" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">复制时去掉行尾空白</div>
+            <div class="setting-desc">复制选中文本时裁剪每行行尾空格，避免粘贴后带出多余空白。</div>
+          </div>
+          <div class="setting-control">
+            <label class="sp-switch">
+              <input type="checkbox" v-model="cfg.config.copyTrimTrailing" />
+              <span class="sp-switch-track" />
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">关闭运行中会话时确认</div>
+            <div class="setting-desc">关闭仍在运行命令的终端 tab 时弹出确认，防止误关导致任务中断。</div>
+          </div>
+          <div class="setting-control">
+            <label class="sp-switch">
+              <input type="checkbox" v-model="cfg.config.confirmCloseRunning" />
+              <span class="sp-switch-track" />
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">默认 Shell</div>
+            <div class="setting-desc">新建本地终端时使用的 shell（资源管理器右键打开时同样使用）。</div>
+          </div>
+          <div class="setting-control">
+            <select v-model="cfg.config.defaultShell">
+              <option value="powershell">PowerShell</option>
+              <option value="pwsh">PowerShell 7</option>
+              <option value="cmd">命令提示符 (CMD)</option>
+              <option value="gitbash">Git Bash</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== 连接 ===== -->
+      <section class="settings-group">
+        <h2 class="group-title">连接</h2>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">连接超时（秒）</div>
+            <div class="setting-desc">建立 SSH 连接的最长等待时间，超时视为连接失败（初版已记录，接入 russh 待后续微调）。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model.number="cfg.config.connectTimeoutSecs" type="number" min="1" max="300" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">保活间隔（秒）</div>
+            <div class="setting-desc">定期发送心跳防止空闲连接被断开，0 表示禁用（初版已记录，待后续接入）。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model.number="cfg.config.keepaliveSecs" type="number" min="0" max="600" />
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== 快捷键 ===== -->
+      <section class="settings-group">
+        <h2 class="group-title">快捷键</h2>
+        <p class="group-note">格式为修饰键 + 主键，如 <code>Ctrl+Shift+P</code>；留空表示禁用该快捷键。</p>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">命令面板</div>
+            <div class="setting-desc">呼出命令面板（输入命令名执行）。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model="cfg.config.shortcuts.commandPalette" class="key-input" type="text" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">搜索</div>
+            <div class="setting-desc">打开搜索面板并聚焦搜索框。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model="cfg.config.shortcuts.search" class="key-input" type="text" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">新建终端</div>
+            <div class="setting-desc">在活动 pane 新建本地终端 tab。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model="cfg.config.shortcuts.newTerminal" class="key-input" type="text" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">复制</div>
+            <div class="setting-desc">复制终端选区（终端内 Ctrl+C 是中断信号，故默认 Ctrl+Shift+C）。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model="cfg.config.shortcuts.copy" class="key-input" type="text" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">粘贴</div>
+            <div class="setting-desc">粘贴剪贴板内容到终端（多行粘贴按行发送）。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model="cfg.config.shortcuts.paste" class="key-input" type="text" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">清屏</div>
+            <div class="setting-desc">向活动会话发送 Ctrl+L 清屏。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model="cfg.config.shortcuts.clearScreen" class="key-input" type="text" />
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== 系统集成 ===== -->
       <section class="settings-group">
         <h2 class="group-title">系统集成</h2>
         <div class="setting-row">
@@ -189,7 +363,12 @@ const GROUPS: { title: string; items: SettingItem[] }[] = [
           </div>
         </div>
       </section>
-      <p class="placeholder-note">以上设置项为 Phase 1 占位，Phase 7 接入真实配置读写与持久化。</p>
+
+      <div class="sp-footer">
+        <button class="reset-btn" :disabled="resetting" @click="resetAll">恢复默认设置</button>
+        <span v-if="cfg.saveError" class="save-error">保存失败：{{ cfg.saveError }}</span>
+        <span v-else class="save-hint">配置自动保存到 config.json</span>
+      </div>
     </div>
   </div>
 </template>
@@ -209,7 +388,7 @@ const GROUPS: { title: string; items: SettingItem[] }[] = [
   align-items: center;
   justify-content: space-between;
   padding: 10px 24px;
-  border-bottom: 1px solid #313244;
+  border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
 
@@ -217,7 +396,7 @@ const GROUPS: { title: string; items: SettingItem[] }[] = [
   margin: 0;
   font-size: 15px;
   font-weight: 600;
-  color: #cdd6f4;
+  color: var(--fg);
 }
 
 .close-btn {
@@ -228,14 +407,14 @@ const GROUPS: { title: string; items: SettingItem[] }[] = [
   justify-content: center;
   border: none;
   background: transparent;
-  color: #a6adc8;
+  color: var(--fg-muted);
   border-radius: 4px;
   cursor: default;
   transition: background 0.12s ease, color 0.12s ease;
 }
 .close-btn:hover {
-  background: #45475a;
-  color: #cdd6f4;
+  background: var(--border-strong);
+  color: var(--fg);
 }
 .close-btn svg {
   width: 14px;
@@ -254,7 +433,7 @@ const GROUPS: { title: string; items: SettingItem[] }[] = [
 }
 
 .settings-group {
-  max-width: 720px;
+  max-width: 760px;
   margin: 0 auto;
 }
 
@@ -262,9 +441,21 @@ const GROUPS: { title: string; items: SettingItem[] }[] = [
   margin: 16px 0 4px;
   font-size: 12px;
   font-weight: 600;
-  color: #89b4fa;
-  border-bottom: 1px solid #313244;
+  color: var(--accent);
+  border-bottom: 1px solid var(--border);
   padding-bottom: 6px;
+}
+
+.group-note {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+.group-note code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--bg-elevated);
+  color: var(--fg-muted);
 }
 
 /* 单条设置项：左信息（名称+说明），右控件 */
@@ -273,7 +464,7 @@ const GROUPS: { title: string; items: SettingItem[] }[] = [
   align-items: center;
   gap: 16px;
   padding: 10px 0;
-  border-bottom: 1px solid rgba(49, 50, 68, 0.5);
+  border-bottom: 1px solid var(--border);
 }
 
 .setting-info {
@@ -283,27 +474,38 @@ const GROUPS: { title: string; items: SettingItem[] }[] = [
 
 .setting-name {
   font-size: 13px;
-  color: #cdd6f4;
+  color: var(--fg);
 }
 
 .setting-desc {
   margin-top: 3px;
   font-size: 12px;
   line-height: 1.5;
-  color: #6c7086;
+  color: var(--fg-dim);
 }
 
 .setting-control {
   flex-shrink: 0;
-  width: 140px;
+  width: 150px;
+}
+
+/* 主题项：下拉框 + 预览按钮并排 */
+.wide-control {
+  width: 200px;
+  display: flex;
+  gap: 6px;
+}
+.wide-control select {
+  flex: 1;
+  min-width: 0;
 }
 
 .setting-control select,
 .setting-control input {
   width: 100%;
-  background: #11111b;
-  border: 1px solid #45475a;
-  color: #cdd6f4;
+  background: var(--bg-base);
+  border: 1px solid var(--border-strong);
+  color: var(--fg);
   border-radius: 4px;
   font-size: 12px;
   padding: 5px 8px;
@@ -312,7 +514,27 @@ const GROUPS: { title: string; items: SettingItem[] }[] = [
 
 .setting-control select:focus,
 .setting-control input:focus {
-  border-color: #89b4fa;
+  border-color: var(--accent);
+}
+
+/* 快捷键输入框用等宽字体，便于核对组合键 */
+.key-input {
+  font-family: Consolas, "Cascadia Mono", monospace;
+}
+
+.mini-btn {
+  flex-shrink: 0;
+  padding: 5px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--fg-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.mini-btn:hover {
+  border-color: var(--accent);
+  color: var(--fg);
 }
 
 /* 数字输入框隐藏 spinner，与弹窗风格一致 */
@@ -326,7 +548,7 @@ const GROUPS: { title: string; items: SettingItem[] }[] = [
   margin: 0;
 }
 
-/* ===== 开关控件（系统集成项）：VSCode 风格小巧滑块 ===== */
+/* ===== 开关控件：VSCode 风格小巧滑块 ===== */
 .sp-switch {
   position: relative;
   display: inline-block;
@@ -348,8 +570,8 @@ const GROUPS: { title: string; items: SettingItem[] }[] = [
   position: absolute;
   inset: 0;
   border-radius: 9px;
-  background: #313244;
-  border: 1px solid #45475a;
+  background: var(--border);
+  border: 1px solid var(--border-strong);
   transition: background 0.15s, border-color 0.15s;
   pointer-events: none;
 }
@@ -361,27 +583,53 @@ const GROUPS: { title: string; items: SettingItem[] }[] = [
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: #a6adc8;
+  background: var(--fg-muted);
   transition: transform 0.15s, background 0.15s;
 }
 .sp-switch input:checked + .sp-switch-track {
-  background: rgba(137, 180, 250, 0.28);
-  border-color: #89b4fa;
+  background: var(--accent-soft);
+  border-color: var(--accent);
 }
 .sp-switch input:checked + .sp-switch-track::after {
   transform: translateX(18px);
-  background: #89b4fa;
+  background: var(--accent);
 }
 .sp-switch input:disabled + .sp-switch-track {
   opacity: 0.5;
   cursor: default;
 }
 
-.placeholder-note {
-  max-width: 720px;
+.sp-footer {
+  max-width: 760px;
   margin: 20px auto 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.reset-btn {
+  padding: 5px 12px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--fg-muted);
   font-size: 12px;
+  cursor: pointer;
+}
+.reset-btn:hover:not(:disabled) {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.reset-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.save-hint {
+  font-size: 12px;
+  color: var(--fg-dim);
   font-style: italic;
-  color: #6c7086;
+}
+.save-error {
+  font-size: 12px;
+  color: var(--danger);
 }
 </style>

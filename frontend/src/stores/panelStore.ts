@@ -16,7 +16,8 @@
  * - 所有状态变更都是同步 set，不涉及深层 watch
  */
 import { defineStore } from "pinia";
-import { ref, computed, watch } from "vue";
+import { ref, computed } from "vue";
+import { useConfigStore } from "./configStore";
 
 export type DockSide = "left" | "right";
 
@@ -28,6 +29,7 @@ export type PanelId =
   | "search"
   | "command-history"
   | "settings"
+  | "theme"
   | "ssh-keys"
   | "resource-monitor";
 
@@ -60,6 +62,7 @@ const INITIAL_PANELS: Panel[] = [
   { id: "quick-commands",   icon: "⚡", title: "快速命令",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "command-history", icon: "🐚", title: "命令历史",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "resource-monitor", icon: "💻", title: "资源监控",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
+  { id: "theme",            icon: "🎨", title: "主题",       defaultSide: "right", dockSide: "right", active: false, openIn: "page" },
   { id: "settings",         icon: "⚙️", title: "设置",       defaultSide: "right", dockSide: "right", active: false, openIn: "page" },
 ];
 
@@ -83,28 +86,15 @@ export const usePanelStore = defineStore("panel", () => {
   const showLeftSidebar = ref(true);
   const showRightSidebar = ref(true);
 
-  // 终端显示增强：行号 / 每行时间戳（前端本地持久化，不依赖后端 config 系统；Phase 7 再统一）
-  const DISPLAY_LS_KEY = "myterm.display";
-  const loadDisplayPref = (): { ln: boolean; ts: boolean } => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(DISPLAY_LS_KEY) || "{}");
-      return { ln: saved.lineNumbers === true, ts: saved.timestamps === true };
-    } catch {
-      return { ln: false, ts: false };
-    }
-  };
-  const displayPref = loadDisplayPref();
-  const showLineNumbers = ref(displayPref.ln);
-  const showTimestamps = ref(displayPref.ts);
-  watch([showLineNumbers, showTimestamps], () => {
-    try {
-      localStorage.setItem(
-        DISPLAY_LS_KEY,
-        JSON.stringify({ lineNumbers: showLineNumbers.value, timestamps: showTimestamps.value }),
-      );
-    } catch {
-      /* localStorage 不可用时静默忽略，不影响终端使用 */
-    }
+  // 终端显示增强：行号 / 每行时间戳（Phase 7 起统一由 config.json 管理，面板 store 只做只读转发）
+  const cfg = useConfigStore();
+  const showLineNumbers = computed({
+    get: () => cfg.config.showLineNumbers,
+    set: (v: boolean) => (cfg.config.showLineNumbers = v),
+  });
+  const showTimestamps = computed({
+    get: () => cfg.config.showTimestamps,
+    set: (v: boolean) => (cfg.config.showTimestamps = v),
   });
 
   /** 当前打开的主区独立页面（如设置页，null=未打开）。Phase 2 会被正式 Tab 系统替代 */
