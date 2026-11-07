@@ -1,5 +1,26 @@
 # AI 变更记录
 
+## 2026-11-07 主机分组树移除常驻选中高亮（仅保留 hover）
+
+- 背景/动机：上一轮把「连接」段主机父节点改为仅折叠时高亮后，用户指出「连接」段**上面**的「主机分组」树里仍有常驻选中态（即 `GroupTree` 主机项按 `selectedHostId` 常亮）。按同一规则，分组树不应一直显示选中块，只有鼠标移入/点击时才有视觉反馈。
+- 关键改动点（仅 `GroupTree.vue`）：主机项 `:class` 移除 `sel: session.selectedHostId === h.id`，保留拖拽 `drop-before/drop-after` 状态；同步删除 scoped 样式里已无引用的 `.sp-item.sel` 规则（避免死样式）。
+- 约束与权衡：只调整视觉，不动 `selectHost`/`onHostClick` 逻辑——单击仍选中主机（驱动主区联动与连接树），只是不再常驻高亮；hover（`.sp-item:hover` 灰底）与拖拽指示不受影响。「连接」段的主机父节点规则（仅折叠时高亮）保持不变。
+- 验证：`npm run build` 通过。实机检查：分组树主机项无操作时无底色，hover 有灰底，拖拽前后插入线正常。
+
+## 2026-11-07 连接树选中态：主机父节点仅折叠时高亮
+
+- 背景/动机：用户反馈连接树默认一直有选中态、过于突兀，要求「具体连接（会话）才高亮，分组（主机父节点）默认不高亮，只有收缩时才高亮」。原实现父节点 `sel` 仅按 `selectedHostId` 判定，而主区切 tab 会自动 `selectHost` 并自动展开该主机，导致展开态下父节点与当前会话子节点**同时高亮**，形成上下两块常驻色块。
+- 关键改动点（仅 `SessionPanel.vue` 模板）：父节点 class 由 `{ sel: selectedHostId === host.id }` 改为 `{ sel: selectedHostId === host.id && !isExpanded(host.id) }`。展开时高亮只落在具体会话子节点；折叠时子节点不可见，由父节点承载该分组的选中指示。hover 效果（`.sp-item:hover` 灰底）保持不变。
+- 约束与权衡：不改 store 选中逻辑（`selectedHostId/selectedSessionId` 仍驱动主区联动与 `selectedSession`）；第一段「主机分组」树的主机项即具体连接、无子级展开，保持原选中高亮不变。副作用：展开态下点击主机若该主机无选中会话，则无高亮反馈——符合「展开时只有具体连接高亮」的要求。
+- 验证：`npm run build` 通过。实机检查：展开主机 → 仅会话行高亮；折叠主机 → 主机行高亮；hover 各项正常。
+
+## 2026-11-07 侧栏列表选中态配色：纯灰亮块 → 低饱和主题蓝 + accent 条
+
+- 背景/动机：用户反馈左边栏列表选择状态突兀。原 `.sp-item.sel` 为纯灰 `#45475a`（Mocha surface1），在 `#181825` 深底上形成高亮灰白块，无色相、与 accent 蓝不呼应。
+- 关键改动点：`side-panel-shared.css` 与 `GroupTree.vue`（scoped 重复定义）的 `.sp-item.sel` 统一改为 `rgba(137, 180, 250, 0.14)` + `box-shadow: inset 2px 0 0 #89b4fa`——VSCode 树选中风格：带色相的弱填充 + 左侧 2px accent 条；hover（`#313244`）与选中（蓝调弱填充）在色相上区分开，选中项上 hover 叠加自然。
+- 约束与权衡：分组树/连接树两处共用 `.sp-item.sel`，GroupTree 未引 shared css（历史独立样式），故两处同步修改保持一致；SftpPanel 的 `.sftp-row.sel`（`rgba(137,180,250,0.18)`）已是同风格低饱和蓝，未动；弹窗/菜单类选中（NewHostDialog/SearchPanel/TitleBar）非侧栏列表场景，不在本次范围。
+- 验证：`npm run build` 通过。实机刷新后侧栏点选主机/会话确认新选中态。
+
 ## 2026-11-07 侧边栏：「已连接主机」与「连接」整合为可展开连接树
 - 背景/动机：用户要求把侧边栏里平级的「已连接主机」和「连接」两段整合到一起，形成可展开的 tree。原来两段是 `SessionPanel.vue` 内两个平级 `<section>`：第二段平铺 `session.connectedHostList`（点击只 `selectHost`），第三段平铺 `session.selectedHostSessions`（依赖 `selectedHostId` 单向联动），不是父子关系；`panelStore` 里与之相关的面板 id 只有 `sessions`，并非两个独立面板。
 - 关键改动点：

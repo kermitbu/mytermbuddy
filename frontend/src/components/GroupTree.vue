@@ -197,7 +197,6 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
         :key="h.id"
         class="sp-item"
         :class="{
-          sel: session.selectedHostId === h.id,
           'drop-before': session.dragOver?.id === h.id && session.dragOver.position === 'before',
           'drop-after': session.dragOver?.id === h.id && session.dragOver.position === 'after',
         }"
@@ -331,10 +330,6 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
 
 .sp-item:hover {
   background: #313244;
-}
-
-.sp-item.sel {
-  background: #45475a;
 }
 
 .sp-name {

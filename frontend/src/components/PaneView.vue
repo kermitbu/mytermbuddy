@@ -359,6 +359,30 @@ onUnmounted(() => {
   border-bottom: 1px solid #313244;
   flex-shrink: 0;
   overflow-x: auto;
+  /* 横向滚动条：VSCode 风格细条（无箭头按钮、半透明暗色、悬停变亮），
+     替代 WebView2 默认的浅色原生滚动条，避免与深色主题格格不入 */
+  scrollbar-width: thin;
+  scrollbar-color: #45475a transparent;
+}
+/* Chromium/WebView2 自定义滚动条：4px 高、无按钮、圆角 thumb */
+.pane-tabbar::-webkit-scrollbar {
+  height: 4px;
+}
+.pane-tabbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.pane-tabbar::-webkit-scrollbar-thumb {
+  background: #45475a;
+  border-radius: 2px;
+}
+.pane-tabbar::-webkit-scrollbar-thumb:hover {
+  background: #585b70;
+}
+/* 隐藏滚动条两端的三角形箭头按钮（原生样式的主要违和来源） */
+.pane-tabbar::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
 }
 .t-tab {
   display: flex;

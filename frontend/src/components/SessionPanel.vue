@@ -191,10 +191,12 @@ const onLeaveRoot = () => {
       </div>
       <div v-show="!collapsed.connections" class="sp-list">
         <template v-for="node in connectionTree" :key="node.host.id">
-          <!-- 父节点：已连接主机；点击展开/折叠并选中 -->
+          <!-- 父节点：已连接主机；点击展开/折叠并选中。
+               选中高亮仅在「折叠」时出现——展开时下方具体会话已可见，高亮落在会话上；
+               折叠时才用父节点代表该分组，避免展开态父节点与子会话同时高亮显得重复突兀 -->
           <div
             class="sp-item sp-tree-host"
-            :class="{ sel: session.selectedHostId === node.host.id }"
+            :class="{ sel: session.selectedHostId === node.host.id && !isExpanded(node.host.id) }"
             @click="toggleHost(node.host.id)"
           >
             <span class="sp-caret" :class="{ 'is-collapsed': !isExpanded(node.host.id) }">

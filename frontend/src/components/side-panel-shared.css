@@ -80,8 +80,11 @@
   background: #313244;
 }
 
+/* 选中态：低饱和主题蓝填充（#89b4fa @14%）+ 左侧 2px accent 条，VSCode 树选中风格。
+ * 原纯灰 #45475a 亮块在深底上过突兀；带色相的弱填充与 accent 蓝呼应更协调 */
 .sp-item.sel {
-  background: #45475a;
+  background: rgba(137, 180, 250, 0.14);
+  box-shadow: inset 2px 0 0 #89b4fa;
 }
 
 .sp-dot {
