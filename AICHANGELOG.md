@@ -1,5 +1,11 @@
 # AI 变更记录
 
+## 2026-11-07 侧栏滚动条统一为主题深色细条
+
+- 现象：打开多个连接后侧栏出现 WebView2 默认的浅色原生滚动条，与深色主题不一致。
+- 原因：只有主区 tabbar 做了 `::-webkit-scrollbar` 定制，侧栏各面板的滚动容器（如 `SessionPanel` 的 `.session-panel`、`sp-list`、下拉列表等）仍用默认样式。
+- 修复：`SidePanel.vue` 新增非 scoped 样式块，以 `.side-panel` 为根统一绘制 8px 细滚动条（透明轨道、`var(--border-strong)` 圆角 thumb、悬停 `var(--fg-subtle)`、隐藏箭头按钮），并用 `scrollbar-width/color` 覆盖可继承路径；对内部子组件（各面板）全部生效。
+
 ## 2026-11-07 修复关闭激活 tab 后侧栏选中焦点丢失
 
 - 现象：打开两个 tab 并选中第二个，关闭第二个后侧栏的选中高亮消失，但键盘输入实际已落到第一个 tab（主区视觉与侧栏状态不一致）。

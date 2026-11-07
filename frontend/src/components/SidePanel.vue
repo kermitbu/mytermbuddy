@@ -287,3 +287,36 @@ const onHeaderPointerUp = (e: PointerEvent) => {
   flex-shrink: 0;
 }
 </style>
+
+<!-- 侧栏滚动条统一为 VSCode 风格细条（非 scoped：需作用于各面板子组件内部的滚动容器）。
+     WebView2 默认是浅色原生滚动条，与深色主题格格不入；这里按主题变量半透明暗色绘制。 -->
+<style>
+.side-panel {
+  /* 联动所有后代容器（这两个属性可继承），Firefox/新版 Chromium 走此路径 */
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+/* Chromium/WebView2：8px 竖/横滚动条、无箭头按钮、圆角 thumb，悬停提亮 */
+.side-panel *::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.side-panel *::-webkit-scrollbar-track {
+  background: transparent;
+}
+.side-panel *::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 4px;
+}
+.side-panel *::-webkit-scrollbar-thumb:hover {
+  background: var(--fg-subtle);
+}
+.side-panel *::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.side-panel *::-webkit-scrollbar-corner {
+  background: transparent;
+}
+</style>
