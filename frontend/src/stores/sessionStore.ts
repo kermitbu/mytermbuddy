@@ -1,15 +1,13 @@
 /**
- * Session Store —— 会话管理面板的数据（Phase 1 占位，Phase 4 接 Rust 推送真实数据）
+ * Session Store —— 会话管理面板的数据（主机/会话以 Rust SessionManager 推送为准）
  *
- * 三段式结构（类 VSCode 资源管理器）：
+ * 两段式结构（类 VSCode 资源管理器）：
  * - 主机分组（hostGroups）：所有管理的主机，按分组（环境）组织，像文件夹分组
- * - 已连接主机（connectedHosts）：connected === true 的主机，第二段列表
- * - 选中主机的会话（selectedHostSessions）：第三段，二级选项
+ * - 已连接主机树（connectedHostList + hostSessions）：主机为父节点，展开即列出该主机
+ *   下的会话子节点；原先平级的「已连接主机」与「连接」两段已整合为一棵可展开树
  *
- * 选中态：selectedHostId（第二段选中的主机）→ 决定第三段内容；
- *         selectedSessionId（第三段选中的会话）→ 主窗体 MainArea 切到该会话。
- *
- * 数据 100% 前端占位，不 invoke Rust。
+ * 选中态：selectedHostId（树中选中的主机）、selectedSessionId（树中选中的会话）；
+ *         selectedSession → 主窗体 MainArea 切到该会话。
  */
 import { defineStore } from "pinia";
 import { ref, computed, reactive } from "vue";
@@ -134,31 +132,30 @@ export const useSessionStore = defineStore("session", () => {
   // 已连接主机（群发/SSH 目标用）：真实数据源下本地 shell 也视为已连接，纳入目标
   const connectedHosts = computed(() => allHosts.value.filter((h) => h.connected));
   /**
-   * 第二段「已连接主机」展示列表：真实数据源下所有 connected 主机均列出
+   * 「已连接主机树」的父节点列表：真实数据源下所有 connected 主机均列出
    * （本地 shell 始终可开终端，直接计入；预设/SSH 主机按 connected 标记显示）。
-   * 选中后在第三段列出该主机会话（本地 shell 取主区已开 tab，其余取 Rust 会话列表）。
+   * 每个节点展开后由 `hostSessions(host.id)` 提供会话子项；状态栏也用它统计数量。
    */
   const connectedHostList = computed<Host[]>(() => allHosts.value.filter((h) => h.connected));
   const selectedHost = computed(
     () => allHosts.value.find((h) => h.id === selectedHostId.value) ?? null,
   );
   /**
-   * 选中主机的「会话」列表（第三段）：
+   * 指定主机的「会话」列表（可展开 tree 中主机节点的子项数据源，按 hostId 任意查询）。
    * - 本地 shell 主机（host.shell 存在）→ 动态取自主区已开终端 tab，按 hostId 汇总，
    *   因此一个主机可显示多个 cmd（双击多次 = 多个 tab），与 SSH 主机行为一致。
-   * - 占位 SSH 主机（无 shell）→ 沿用静态会话列表（Phase 4 接真实连接后改为动态）。
+   * - 其余主机 → 沿用 Rust 推送的会话列表。
    */
-  const selectedHostSessions = computed<Session[]>(() => {
-    const hid = selectedHostId.value;
-    if (!hid) return [];
-    const host = allHosts.value.find((h) => h.id === hid);
+  const hostSessions = (hostId: string): Session[] => {
+    if (!hostId) return [];
+    const host = allHosts.value.find((h) => h.id === hostId);
     if (host?.shell) {
       const out: Session[] = [];
       const walk = (node: PaneNode | null) => {
         if (!node) return;
         if (node.kind === "leaf") {
           for (const t of node.tabs) {
-            if (t.hostId === hid) out.push({ id: t.id, hostId: hid, name: t.title });
+            if (t.hostId === hostId) out.push({ id: t.id, hostId, name: t.title });
           }
         } else {
           walk(node.children[0]);
@@ -168,8 +165,12 @@ export const useSessionStore = defineStore("session", () => {
       walk(pane.root);
       return out;
     }
-    return sessions.value.filter((s) => s.hostId === hid);
-  });
+    return sessions.value.filter((s) => s.hostId === hostId);
+  };
+  /** 选中主机的会话列表：保留给 `selectedSession` / MainArea 联动，委托给通用查询 */
+  const selectedHostSessions = computed<Session[]>(() =>
+    hostSessions(selectedHostId.value ?? ""),
+  );
   const selectedSession = computed(
     () => selectedHostSessions.value.find((s) => s.id === selectedSessionId.value) ?? null,
   );
@@ -184,8 +185,8 @@ export const useSessionStore = defineStore("session", () => {
     if (s) selectedHostId.value = s.hostId;
   };
   /**
-   * 重命名会话：shell 会话的标题权威来源是主区 tab（第三段动态读取它），故优先改 tab 标题，
-   * 改名即与左侧「会话」列表、主区 tab 双向联动；静态 SSH 会话无 tab，则改静态会话列表。
+   * 重命名会话：shell 会话的标题权威来源是主区 tab（连接树子节点动态读取它），故优先改 tab 标题，
+   * 改名即与左侧连接树、主区 tab 双向联动；静态 SSH 会话无 tab，则改静态会话列表。
    */
   const renameSession = (id: string, name: string) => {
     const trimmed = name.trim();
@@ -883,6 +884,7 @@ export const useSessionStore = defineStore("session", () => {
     allHosts,
     connectedHosts,
     connectedHostList,
+    hostSessions,
     selectedHost,
     selectedHostSessions,
     selectedSession,

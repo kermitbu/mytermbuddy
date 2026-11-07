@@ -1,24 +1,50 @@
 <script setup lang="ts">
 /**
- * SessionPanel —— 会话管理三段式面板（类 VSCode 资源管理器）
+ * SessionPanel —— 会话管理两段式面板（类 VSCode 资源管理器）
  *
  * 第一段：主机分组（按环境组织，像文件夹分组，可折叠）
- * 第二段：已连接主机列表（点击选中 → 决定第三段）
- * 第三段：选中主机的会话列表（二级选项，点击 → 主窗体切到该会话）
+ * 第二段：连接树（原「已连接主机」+「连接」两段整合）——已连接主机为父节点，
+ *         展开后列出该主机的会话子节点；点击会话 → 主窗体切到该会话
  */
-import { computed, reactive, ref } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
 import GroupTree from "./GroupTree.vue";
 import { hostGlyph, hostGlyphColor, nf } from "../nerdIcons";
 
 const session = useSessionStore();
-// 三段折叠状态（false=展开，true=折叠），类 VSCode 资源管理器分区
-const collapsed = reactive({ groups: false, connected: false, sessions: false });
-const toggle = (key: "groups" | "connected" | "sessions") => {
+// 两段折叠状态（false=展开，true=折叠），类 VSCode 资源管理器分区
+const collapsed = reactive({ groups: false, connections: false });
+const toggle = (key: "groups" | "connections") => {
   collapsed[key] = !collapsed[key];
 };
 
-// --- 第三段「会话」内联改名：双击进入编辑，回车/失焦提交，Esc 取消 ---
+/** 连接树：主机父节点 + 该主机的会话子节点（一次 computed 生成，避免模板重复查询） */
+const connectionTree = computed(() =>
+  session.connectedHostList.map((h) => ({ host: h, sessions: session.hostSessions(h.id) })),
+);
+
+/** 主机节点展开状态（按 hostId）；响应式对象，新增键也会被 Vue 追踪 */
+const expandedHosts = reactive<Record<string, boolean>>({});
+const isExpanded = (id: string): boolean => !!expandedHosts[id];
+const toggleHost = (id: string) => {
+  expandedHosts[id] = !isExpanded(id);
+  session.selectHost(id);
+};
+// 主区切换 tab 会经 paneStore 联动 selectedHostId；自动展开对应主机，
+// 保持「当前会话所属主机可见」的原有体验。仅在该主机从未被手动折叠过时才自动展开。
+watch(
+  () => session.selectedHostId,
+  (id) => {
+    if (id && expandedHosts[id] === undefined) expandedHosts[id] = true;
+  },
+  { immediate: true },
+);
+/** 折叠/展开所有时统一设置所有主机节点 */
+const setAllHostsExpanded = (value: boolean) => {
+  for (const h of session.connectedHostList) expandedHosts[h.id] = value;
+};
+
+// --- 连接树会话子节点内联改名：两次有间隔的单击进入编辑，回车/失焦提交，Esc 取消 ---
 const vFocus = { mounted: (el: HTMLInputElement) => { el.focus(); el.select(); } };
 const editingId = ref<string | null>(null);
 const editingName = ref("");
@@ -34,7 +60,7 @@ const RENAME_MIN = 500;
 const RENAME_MAX = 1000;
 let lastClickId: string | null = null;
 let lastClickTs = 0;
-const onSessionClick = (s: { id: string; name: string }) => {
+const onSessionClick = (s: { id: string; name: string }, hostId: string) => {
   if (editingId.value === s.id) return;
   const now = Date.now();
   const gap = now - lastClickTs;
@@ -44,6 +70,9 @@ const onSessionClick = (s: { id: string; name: string }) => {
   } else {
     lastClickId = s.id;
     lastClickTs = now;
+    // 树里可同时展开多个主机，点非选中主机的会话时先切 selectedHostId，
+    // 保证 selectedHostSessions / selectedSession 与本节点一致，MainArea 才会切换
+    session.selectHost(hostId);
     session.selectSession(s.id);
   }
 };
@@ -77,21 +106,21 @@ const cancelCreateGroup = () => {
 const allCollapsed = computed(
   () =>
     collapsed.groups &&
-    collapsed.connected &&
-    collapsed.sessions &&
-    session.areAllGroupsCollapsed(),
+    collapsed.connections &&
+    session.areAllGroupsCollapsed() &&
+    session.connectedHostList.every((h) => !isExpanded(h.id)),
 );
 const toggleAll = () => {
   if (allCollapsed.value) {
     collapsed.groups = false;
-    collapsed.connected = false;
-    collapsed.sessions = false;
+    collapsed.connections = false;
     session.expandAllGroups();
+    setAllHostsExpanded(true);
   } else {
     collapsed.groups = true;
-    collapsed.connected = true;
-    collapsed.sessions = true;
+    collapsed.connections = true;
     session.collapseAllGroups();
+    setAllHostsExpanded(false);
   }
 };
 
@@ -152,64 +181,60 @@ const onLeaveRoot = () => {
       </div>
     </section>
 
-    <!-- 第二段：已连接主机 -->
+    <!-- 第二段：连接树（原「已连接主机」+「连接」两段整合，主机为父节点、会话为子节点） -->
     <section class="sp-section">
-      <div class="sp-head" @click="toggle('connected')">
-        <span class="sp-caret" :class="{ 'is-collapsed': collapsed.connected }">
-          <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
-        </span>
-        <span class="sp-head-title">已连接主机</span>
-      </div>
-      <div v-show="!collapsed.connected" class="sp-list">
-        <div
-          v-for="h in session.connectedHostList"
-          :key="h.id"
-          class="sp-item"
-          :class="{ sel: session.selectedHostId === h.id }"
-          @click="session.selectHost(h.id)"
-        >
-          <span class="sp-dot on" />
-          <span class="sp-ico" :style="{ color: hostGlyphColor(h) }">{{ nf(hostGlyph(h)) }}</span>
-          <span class="sp-name">{{ h.name }}</span>
-          <!-- 会话数 badge：来自 Rust SessionManager session_count，显示该主机当前已开终端数 -->
-          <span v-if="h.sessionCount" class="sp-badge">{{ h.sessionCount }}</span>
-        </div>
-        <div v-if="!session.connectedHostList.length" class="sp-empty">无已连接主机</div>
-      </div>
-    </section>
-
-    <!-- 第三段：选中主机的会话（二级选项） -->
-    <section class="sp-section">
-      <div class="sp-head" @click="toggle('sessions')">
-        <span class="sp-caret" :class="{ 'is-collapsed': collapsed.sessions }">
+      <div class="sp-head" @click="toggle('connections')">
+        <span class="sp-caret" :class="{ 'is-collapsed': collapsed.connections }">
           <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
         </span>
         <span class="sp-head-title">连接</span>
       </div>
-      <div v-show="!collapsed.sessions" class="sp-list">
-        <div
-          v-for="s in session.selectedHostSessions"
-          :key="s.id"
-          class="sp-item"
-          :class="{ sel: session.selectedSessionId === s.id }"
-          @click="onSessionClick(s)"
-        >
-          <input
-            v-if="editingId === s.id"
-            v-model="editingName"
-            v-focus
-            class="sp-rename-input"
-            :size="Math.max(4, editingName.length || 4)"
-            @click.stop
-            @keydown.enter="commitEdit(s)"
-            @keydown.esc="cancelEdit"
-            @blur="commitEdit(s)"
-          />
-          <span v-else class="sp-name">{{ s.name }}</span>
-        </div>
-        <div v-if="!session.selectedHostSessions.length" class="sp-empty">
-          该主机暂无会话
-        </div>
+      <div v-show="!collapsed.connections" class="sp-list">
+        <template v-for="node in connectionTree" :key="node.host.id">
+          <!-- 父节点：已连接主机；点击展开/折叠并选中 -->
+          <div
+            class="sp-item sp-tree-host"
+            :class="{ sel: session.selectedHostId === node.host.id }"
+            @click="toggleHost(node.host.id)"
+          >
+            <span class="sp-caret" :class="{ 'is-collapsed': !isExpanded(node.host.id) }">
+              <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
+            </span>
+            <span class="sp-dot on" />
+            <span class="sp-ico" :style="{ color: hostGlyphColor(node.host) }">
+              {{ nf(hostGlyph(node.host)) }}
+            </span>
+            <span class="sp-name">{{ node.host.name }}</span>
+            <!-- 会话数 badge：来自 Rust SessionManager session_count -->
+            <span v-if="node.host.sessionCount" class="sp-badge">{{ node.host.sessionCount }}</span>
+          </div>
+
+          <!-- 子节点：该主机的会话；缩进形成 tree 层级 -->
+          <div v-show="isExpanded(node.host.id)" class="sp-tree-children">
+            <div
+              v-for="s in node.sessions"
+              :key="s.id"
+              class="sp-item sp-tree-session"
+              :class="{ sel: session.selectedSessionId === s.id }"
+              @click="onSessionClick(s, node.host.id)"
+            >
+              <input
+                v-if="editingId === s.id"
+                v-model="editingName"
+                v-focus
+                class="sp-rename-input"
+                :size="Math.max(4, editingName.length || 4)"
+                @click.stop
+                @keydown.enter="commitEdit(s)"
+                @keydown.esc="cancelEdit"
+                @blur="commitEdit(s)"
+              />
+              <span v-else class="sp-name">{{ s.name }}</span>
+            </div>
+            <div v-if="!node.sessions.length" class="sp-empty">该主机暂无会话</div>
+          </div>
+        </template>
+        <div v-if="!connectionTree.length" class="sp-empty">无已连接主机</div>
       </div>
     </section>
   </div>
@@ -335,5 +360,29 @@ const onLeaveRoot = () => {
   font-size: 13px;
   color: #89b4fa;
   line-height: 1;
+}
+
+/* ===== 连接树：主机为父节点、会话为子节点 ===== */
+/* 父节点多一个 caret，缩小 gap 让 状态点/图标/名称 不被挤出 */
+.sp-tree-host {
+  gap: 6px;
+  cursor: default;
+}
+.sp-tree-host .sp-caret {
+  flex-shrink: 0;
+}
+.sp-tree-host:hover .sp-caret {
+  color: #cdd6f4;
+}
+
+/* 子节点容器：左侧引导线（类 VSCode 树），子项相对父节点缩进一级 */
+.sp-tree-children {
+  margin-left: 19px;
+  border-left: 1px solid #313244;
+}
+/* 子项文字对齐到父节点图标列（父节点 caret+状态点之后），形成清晰的父子层次 */
+.sp-tree-children .sp-item,
+.sp-tree-children .sp-empty {
+  padding-left: 32px;
 }
 </style>

@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-11-07 侧边栏：「已连接主机」与「连接」整合为可展开连接树
+- 背景/动机：用户要求把侧边栏里平级的「已连接主机」和「连接」两段整合到一起，形成可展开的 tree。原来两段是 `SessionPanel.vue` 内两个平级 `<section>`：第二段平铺 `session.connectedHostList`（点击只 `selectHost`），第三段平铺 `session.selectedHostSessions`（依赖 `selectedHostId` 单向联动），不是父子关系；`panelStore` 里与之相关的面板 id 只有 `sessions`，并非两个独立面板。
+- 关键改动点：
+  1. `frontend/src/stores/sessionStore.ts`：把 `selectedHostSessions` 内联的「按主机取会话」逻辑抽成通用函数 `hostSessions(hostId)`（本地 shell 主机会话动态取自主区 tab 并按 `hostId` 汇总、其余取 Rust 会话列表），并导出；`selectedHostSessions` 改为委托它的 computed，**保留原有导出**（`selectedSession` / `MainArea`、`connectedHostList` / `StatusBar` 均依赖，不能删）。`connectedHostList` 保留为树的父节点列表。同步更新顶部「三段式 + 数据 100% 前端占位」的过时注释。
+  2. `frontend/src/components/SessionPanel.vue`：三段式改为两段式——第一段「主机分组」不变；原第 2、3 段合并为一个标题为「连接」的 tree section。每个已连接主机是**父节点**（新增 caret 展开箭头 + 原有状态点/图标/名称/会话数 badge），点击 `toggleHost` 展开或折叠并 `selectHost`；其下 `hostSessions(host.id)` 生成的会话是**子节点**（缩进 + 左侧引导线），点击切会话、两次有间隔单击内联改名、空态「该主机暂无会话」均保留。新增 `connectionTree` computed 一次性生成 `{host, sessions}[]`，模板不重复查询；展开状态 `expandedHosts`（按 hostId，可同时展开多个主机），`watch(selectedHostId)` 在从未手动折叠过时自动展开，保持主区切 tab 的联动体验；`allCollapsed` / `toggleAll` 纳入主机节点，折叠所有/展开所有仍一键切换。点击会话子节点时**先 `selectHost(hostId)` 再 `selectSession`**，否则展开非选中主机的会话时 `selectedHostSessions` / `selectedSession` 仍指向旧主机，`MainArea` 不会切换。
+  3. 注释同步：`SidePanel.vue`（三段式 → 两段式）、`GroupTree.vue`（第二/三段描述 → 连接树）、`sessionStore.ts` 的 `renameSession` 注释。`side-panel-shared.css` 未改，树层级样式写在 `SessionPanel.vue` 的 scoped 样式里。
+- 约束与权衡：只改前端展示结构，后端 / Rust / session-list 协议零改动；纯前端局部 `expandedHosts` 不持久化（刷新重置，与 `collapsed` 一致）。`allHosts` 仍只汇总顶层 `g.hosts`，嵌套子分组里的主机不会出现在连接树父节点列表——这是原第二段就存在的既有行为，本次未扩大范围修正。选中高亮依赖 `openTerminalForHost` 中 `tab.id === sessionId`，已核对成立。未引入新依赖、未加新组件。
+- 验证：`npm run build`（`vue-tsc` 类型检查 + vite，103 模块）通过、IDE lint 0 条；`cargo fmt --all --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo clippy --release -- -D warnings`、`cargo test` 均通过（后端未改动，确认无回归）。实机效果建议 `npm run tauri dev` 打开多个本地终端后展开/折叠主机节点、点会话子节点切换、试折叠所有/展开所有。
+
 ## 2026-11-07 本地环境：管理员 CMD 改名 + 固定展示顺序
 - 背景/动机：用户要求把「管理员 CMD」改名为「命令提示符（管理员CMD）」，并把「本地环境」分组顺序调整为 CMD → PowerShell → Git Bash → WSL。此前顺序由 `SessionManager::snapshot()` 的 `group → display_name` 字典序决定（中文名按 Unicode 码点排，CMD/管理员 CMD 落到末尾），与用户期望不符。
 - 关键改动点：

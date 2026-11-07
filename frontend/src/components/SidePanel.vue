@@ -112,7 +112,7 @@ const onHeaderPointerUp = (e: PointerEvent) => {
 
     <!-- 面板内容（Phase 1 占位，Phase 4+ 接真实数据） -->
     <div class="panel-content">
-      <!-- 会话面板：三段式（主机分组 / 已连接主机 / 选中主机会话） -->
+      <!-- 会话面板：两段式（主机分组 / 连接树：主机为父、会话为子） -->
       <template v-if="panel.id === 'sessions'">
         <SessionPanel />
       </template>
