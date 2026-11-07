@@ -337,9 +337,9 @@ const onLeaveRoot = () => {
         <button class="sp-ctx-item" @click="closeHostConnections">关闭主机连接</button>
       </template>
       <template v-else>
-        <button class="sp-ctx-item" @click="closeConnection">关闭</button>
-        <button class="sp-ctx-item" @click="duplicateConnection">复制</button>
         <button class="sp-ctx-item" @click="renameConnection">重命名</button>
+        <button class="sp-ctx-item" @click="duplicateConnection">复制</button>
+        <button class="sp-ctx-item" @click="closeConnection">关闭</button>
       </template>
     </div>
   </Teleport>
