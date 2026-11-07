@@ -102,7 +102,7 @@ pub fn detect_local_shells() -> Vec<LocalShell> {
             ("powershell", "PowerShell"),
             ("pwsh", "PowerShell 7"),
             ("cmd", "命令提示符 (CMD)"),
-            ("admincmd", "管理员 CMD"),
+            ("admincmd", "命令提示符（管理员CMD）"),
             ("gitbash", "Git Bash"),
         ];
         candidates
@@ -138,8 +138,10 @@ pub fn detect_local_shells() -> Vec<LocalShell> {
 /// 旁路深度检测（在启动阶段后台线程执行，会 spawn `wsl.exe` 并遍历额外目录，**不阻塞 UI**）。
 ///
 /// - Git Bash：固定位置未命中时，再扫描常见非标安装路径（GIT_HOME、scoop、`C:\tools\Git` 等）；
-/// - WSL：存在 `wsl.exe` 时通过 `wsl -l -q` 枚举全部已安装发行版，每个发行版独立成行、
-///   以发行版名展示（如 `Ubuntu` / `Debian`），不再笼统显示「WSL」。
+/// - WSL：存在 `wsl.exe` 时通过 `wsl -l -q` 枚举已安装发行版，每个发行版独立成行、
+///   以发行版名展示（如 `Ubuntu` / `Debian`），不再笼统显示「WSL」；
+///   Docker Desktop 的内部发行版（`docker-desktop` / `docker-desktop-data`）不作为可交互
+///   shell 列出（见 `is_docker_internal_distro`）。
 ///
 /// 返回条目 `available` 均为 true，由调用方（setup 后台线程）seed 进「本地环境」分组并推送 `session-list`。
 #[tauri::command]
@@ -206,13 +208,46 @@ fn find_gitbash_extra() -> Option<String> {
     None
 }
 
-/// 通过 `wsl.exe -l -q` 枚举已安装发行版名。
+/// Docker Desktop 的 WSL2 后端内部发行版名（大小写不敏感）。
+///
+/// 这两个发行版由 Docker Desktop 自行管理：没有可交互的登录 shell、不提供用户环境，
+/// 且依赖 `ext4.vhdx` 数据盘；数据盘缺失/移动时 `wsl -d` 直接报
+/// `MountVhd/HCS/ERROR_PATH_NOT_FOUND`，在终端里表现为一条点开就失败的死条目。
+/// 故枚举 WSL 发行版时跳过，不生成「本地环境」主机。
+const DOCKER_INTERNAL_DISTROS: [&str; 2] = ["docker-desktop", "docker-desktop-data"];
+
+/// 是否为 Docker Desktop 内部发行版（应从可交互 shell 列表中排除）。
+fn is_docker_internal_distro(name: &str) -> bool {
+    DOCKER_INTERNAL_DISTROS
+        .iter()
+        .any(|d| name.eq_ignore_ascii_case(d))
+}
+
+/// 从 `wsl -l -q` 的解码文本提取可交互发行版名（纯函数，便于单测）。
+///
+/// 逐行去掉 BOM、默认发行版 `*` 标记与首尾空白，丢弃空行与 Docker Desktop 内部发行版。
+fn parse_wsl_distro_list(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|l| {
+            l.trim()
+                .trim_start_matches('\u{feff}')
+                .trim_end_matches('*')
+                .trim()
+                .to_string()
+        })
+        .filter(|l| !l.is_empty())
+        .filter(|l| !is_docker_internal_distro(l))
+        .collect()
+}
+
+/// 通过 `wsl.exe -l -q` 枚举**可交互**的已安装发行版名。
 ///
 /// 编码注意：`wsl.exe` 仅在设置了 `WSL_UTF8` 时以 UTF-8 输出，否则在 Windows 管道下输出
 /// **UTF-16LE**——直接按 UTF-8 解码会得到 NUL 交错的字符串（渲染为「字与字之间多出空格」）
 /// 并残留只剩 NUL 的空白行（列表里表现为一个无名条目，其 `wsl -d <乱码>` 无法启动会话）。
 /// 因此这里**显式注入 `WSL_UTF8=1`** 强制 UTF-8；对不支持该变量的旧版 wsl 仍可能输出
-/// UTF-16LE，交由 `decode_wsl_output` 兜底解码。最后逐行去掉默认发行版 `*` 标记、BOM 与空行。
+/// UTF-16LE，交由 `decode_wsl_output` 兜底解码。最后逐行去掉默认发行版 `*` 标记、BOM 与空行，
+/// 并过滤 Docker Desktop 内部发行版（见 `is_docker_internal_distro`）。
 fn enumerate_wsl_distros() -> Vec<String> {
     let Ok(out) = std::process::Command::new("wsl.exe")
         .env("WSL_UTF8", "1")
@@ -224,17 +259,7 @@ fn enumerate_wsl_distros() -> Vec<String> {
     if !out.status.success() {
         return Vec::new();
     }
-    decode_wsl_output(&out.stdout)
-        .lines()
-        .map(|l| {
-            l.trim()
-                .trim_start_matches('\u{feff}')
-                .trim_end_matches('*')
-                .trim()
-                .to_string()
-        })
-        .filter(|l| !l.is_empty())
-        .collect()
+    parse_wsl_distro_list(&decode_wsl_output(&out.stdout))
 }
 
 /// 解码 `wsl.exe` 的输出：含 NUL 字节（UTF-16LE 特征，ASCII 文本每两个字节夹一个 0x00）时按
@@ -635,4 +660,48 @@ async fn term_task(
     mgr.unregister_session(&session_id);
     let _ = app.emit("session-ended", session_id.clone());
     log::info!("local session ended: {session_id}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_docker_internal_distro, parse_wsl_distro_list};
+
+    #[test]
+    fn docker_internal_distros_are_ignored_case_insensitively() {
+        for name in [
+            "docker-desktop",
+            "docker-desktop-data",
+            "Docker-Desktop",
+            "DOCKER-DESKTOP-DATA",
+        ] {
+            assert!(is_docker_internal_distro(name), "应排除 {name}");
+        }
+        for name in ["Ubuntu-22.04", "Debian", "docker", "docker-desktop-user"] {
+            assert!(
+                !is_docker_internal_distro(name),
+                "普通发行版不应被误排除: {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn wsl_list_keeps_interactive_distros_only() {
+        // 模拟 `wsl -l -q`：含 BOM、默认发行版 `*` 标记、空行、CRLF 与两个 Docker 内部发行版
+        let text =
+            "\u{feff}Ubuntu-22.04*\r\ndocker-desktop\r\ndocker-desktop-data\r\n\r\nDebian\r\n";
+        assert_eq!(
+            parse_wsl_distro_list(text),
+            vec!["Ubuntu-22.04".to_string(), "Debian".to_string()]
+        );
+    }
+
+    #[test]
+    fn wsl_list_without_docker_is_unchanged() {
+        let text = "Ubuntu\r\nDebian\r\n";
+        assert_eq!(
+            parse_wsl_distro_list(text),
+            vec!["Ubuntu".to_string(), "Debian".to_string()]
+        );
+        assert!(parse_wsl_distro_list("docker-desktop").is_empty());
+    }
 }

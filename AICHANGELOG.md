@@ -1,5 +1,25 @@
 # AI 变更记录
 
+## 2026-11-07 本地环境：管理员 CMD 改名 + 固定展示顺序
+- 背景/动机：用户要求把「管理员 CMD」改名为「命令提示符（管理员CMD）」，并把「本地环境」分组顺序调整为 CMD → PowerShell → Git Bash → WSL。此前顺序由 `SessionManager::snapshot()` 的 `group → display_name` 字典序决定（中文名按 Unicode 码点排，CMD/管理员 CMD 落到末尾），与用户期望不符。
+- 关键改动点：
+  1. `src/session/local.rs`：`detect_local_shells()` 的候选项展示名 `("admincmd", "管理员 CMD")` 改为 `("admincmd", "命令提示符（管理员CMD）")`。**只改展示名**，`id` 仍为 `admincmd`（前端按 `host_id` 的 `local-` 后缀推导 shell 种类、后端 `create_session` 也据此解析，图标/启动逻辑零影响）。
+  2. `src/session/mod.rs`：新增常量 `LOCAL_ENV_GROUP`（与前端同名常量一致，`seed_local_shells` 改用它，消除字面量重复）与排序键函数 `local_shell_order(host_id)`，按 `local-` 后缀映射为 CMD(0，含 admincmd) → PowerShell(1，含 pwsh) → Git Bash(2) → WSL(3，`wsl-*`)，未知 id 排末尾。`snapshot()` 排序改为：先按 group；仅「本地环境」组内按该次序（同类别内再按 display_name 兜底），其它分组保持原字典序。前端按推送顺序插入分组树且无二次排序，故此处即最终展示顺序。
+  3. 新增 `#[cfg(test)] mod tests` 2 个单测：排序键的四类次序与同类变体/未知项归类；端到端 `snapshot()` 顺序断言（故意乱序 seed，断言输出为 `命令提示符 (CMD)` / `命令提示符（管理员CMD）` / `PowerShell` / `PowerShell 7` / `Git Bash` / `Ubuntu-22.04`）。
+- 约束与权衡：用户只点了四类主次序，未单列管理员 CMD 与 PowerShell 7——按同类归组处理（管理员 CMD 紧跟 CMD、PowerShell 7 紧跟 PowerShell）；若希望它们另排，改 `local_shell_order` 一行即可。排序键按 `host_id` 而非展示名分类，故以后改名不会打乱顺序；会话列表排序、SSH/测试分组的字典序均未改变。**需重启应用**：主机条目是启动时 seed 的纯内存数据，改名与顺序都要重启后重新推送 `session-list` 才生效。
+- 验证：`cargo test` 31/31 通过（含新增 2 个）、`cargo fmt --all --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo clippy --release -- -D warnings`、`npm run build` 均通过。
+
+## 2026-11-07 从「本地环境」移除 Docker Desktop 内部 WSL 发行版
+- 背景/动机：用户反馈 `docker-desktop` 不好用，决定先移除。报错 `无法将磁盘 "\\?\D:\dockerData\DockerDesktopWSL\main\ext4.vhdx" 附加到 WSL2 … MountVhd/HCS/ERROR_PATH_NOT_FOUND`。该条目不是前端硬编码，而是 `detect_local_shells_deep()` 通过 `wsl.exe -l -q` 枚举发行版后，经 `SessionManager::seed_local_shells*` 生成 `local-wsl-docker-desktop` 主机并随 `session-list` 推送到左侧「本地环境」。本机实测输出为 `Ubuntu-22.04` / `docker-desktop` / `docker-desktop-data`。
+- 判断依据：`docker-desktop` 与 `docker-desktop-data` 是 Docker Desktop 自行管理的 WSL2 后端**内部发行版**——没有可交互登录 shell、不提供用户环境，且依赖 `ext4.vhdx` 数据盘；数据盘缺失时 `wsl -d` 必然挂载失败。把它们当成普通发行版列成可双击终端，是一条点开就失败的死条目。故从「可交互 shell 枚举」中排除，而非修补启动命令。
+- 关键改动点（仅 `src/session/local.rs`）：
+  1. 新增 `DOCKER_INTERNAL_DISTROS` 常量与 `is_docker_internal_distro()`（大小写不敏感精确匹配两个内部发行版名，不误伤 `docker-desktop-user` 之类自定义发行版）。
+  2. 把原 `enumerate_wsl_distros()` 内联的「去 BOM / 去 `*` 默认标记 / 丢空行」清理链抽成纯函数 `parse_wsl_distro_list()`，并在其中追加 Docker 过滤；`enumerate_wsl_distros()` 改为调用它，行为不变、可单测。
+  3. 更新 `detect_local_shells_deep()` 与枚举函数的文档注释，说明只列可交互发行版。
+  4. 新增 `#[cfg(test)] mod tests` 3 个单测：大小写不敏感过滤且普通发行版不被误排除、模拟 `wsl -l -q` 输出（BOM / `*` / CRLF / 空行 / 两个 Docker 发行版）后只剩 `Ubuntu-22.04` 与 `Debian`、无 Docker 时列表不变。
+- 约束与权衡：seed 是纯内存 `or_insert_with`、前端分组树无持久化，故**需重启应用**条目才会消失；本次只是不再生成主机条目，未卸载 Docker Desktop、未注销 WSL 发行版、未改动用户数据。其余 WSL 发行版（如 `Ubuntu-22.04`）与全部本地 shell 不受影响；`detect_local_shells()` 快速检测路径本来就不含 WSL，无需改动。若日后 Docker Desktop 改用别的内部发行版名，只需扩充常量。
+- 验证：`cargo test` 29/29 通过（含新增 3 个）、`cargo fmt --all --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo clippy --release -- -D warnings`、`npm run build` 均通过。
+
 ## 2026-11-07 光标偏右：Canvas 文字绘制与网格用了两套宽度基准（全局修复）
 - 背景/动机：用户截图反馈 CMD **和** PowerShell 的光标都偏右两格、Git Bash 不偏。关键判据：PowerShell 本次完全未改动（上一轮 PROMPT 只动了 CMD），却同样偏右 → 与 PROMPT / 后端光标列 / ConPTY 定位序列都无关，是前端渲染的共性问题；Git Bash 输入行只有 `$ x`（col 2）看不出，CMD/PowerShell 提示符 16~21 列才明显，说明偏差**随列号累积**。
 - 定量诊断（两个临时实证，跑完即删）：

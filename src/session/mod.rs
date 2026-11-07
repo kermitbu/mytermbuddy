@@ -302,6 +302,97 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// 本地 shell 主机所属分组名（与前端 `LOCAL_ENV_GROUP` 一致）
+const LOCAL_ENV_GROUP: &str = "本地环境";
+
+/// 生成本地 shell 主机在「本地环境」分组内的展示次序：
+/// CMD → PowerShell → Git Bash → WSL（同类变体紧随其后：管理员 CMD 归 CMD、
+/// PowerShell 7 归 PowerShell），未知 id 排末尾。
+///
+/// 仅按 `host_id` 的 `local-` 后缀分类，与展示名无关，故改名不会打乱顺序。
+fn local_shell_order(host_id: &str) -> u8 {
+    match host_id.strip_prefix("local-") {
+        Some("cmd") | Some("admincmd") => 0,
+        Some("powershell") | Some("pwsh") => 1,
+        Some("gitbash") => 2,
+        Some(id) if id.starts_with("wsl-") => 3,
+        _ => u8::MAX,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{local_shell_order, LOCAL_ENV_GROUP};
+
+    #[test]
+    fn local_shell_order_groups_cmd_powershell_gitbash_wsl() {
+        // 四类主次序
+        assert!(local_shell_order("local-cmd") < local_shell_order("local-powershell"));
+        assert!(local_shell_order("local-powershell") < local_shell_order("local-gitbash"));
+        assert!(local_shell_order("local-gitbash") < local_shell_order("local-wsl-Ubuntu-22.04"));
+        // 同类变体归到对应类别
+        assert_eq!(
+            local_shell_order("local-admincmd"),
+            local_shell_order("local-cmd")
+        );
+        assert_eq!(
+            local_shell_order("local-pwsh"),
+            local_shell_order("local-powershell")
+        );
+        // 多个 WSL 发行版同类
+        assert_eq!(
+            local_shell_order("local-wsl-Debian"),
+            local_shell_order("local-wsl-Ubuntu-22.04")
+        );
+        // 非本地主机 / 未知 id 排末尾
+        assert_eq!(local_shell_order("h_seed_test_137"), u8::MAX);
+        assert_eq!(local_shell_order("local-unknown"), u8::MAX);
+        assert_eq!(LOCAL_ENV_GROUP, "本地环境");
+    }
+
+    #[test]
+    fn snapshot_orders_local_env_group_by_shell() {
+        let mgr = super::SessionManager::new();
+        // 故意乱序 seed，验证快照仍按固定 shell 次序输出
+        let shells = [
+            ("wsl-Ubuntu-22.04", "Ubuntu-22.04"),
+            ("gitbash", "Git Bash"),
+            ("pwsh", "PowerShell 7"),
+            ("powershell", "PowerShell"),
+            ("admincmd", "命令提示符（管理员CMD）"),
+            ("cmd", "命令提示符 (CMD)"),
+        ];
+        mgr.seed_local_shells(
+            &shells
+                .iter()
+                .map(|(id, name)| super::local::LocalShell {
+                    id: (*id).into(),
+                    name: (*name).into(),
+                    available: true,
+                    exec_path: None,
+                })
+                .collect::<Vec<_>>(),
+        );
+        let names: Vec<String> = mgr
+            .snapshot()
+            .hosts
+            .into_iter()
+            .map(|h| h.display_name)
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                "命令提示符 (CMD)",
+                "命令提示符（管理员CMD）",
+                "PowerShell",
+                "PowerShell 7",
+                "Git Bash",
+                "Ubuntu-22.04",
+            ]
+        );
+    }
+}
+
 /// 由主机类型与活跃会话数推导连接状态（单一事实来源，保证前端「已连接」列表随会话开关刷新）：
 /// - 预设主机（`preset`）无真实 SSH 连接，固定 `preset`；
 /// - 其余主机：有活跃会话 → `connected`，会话归零 → `disconnected`。
@@ -380,7 +471,7 @@ impl SessionManager {
                     session_count: 0,
                     last_connected_at: None,
                     exec_path: s.exec_path.clone(),
-                    group: "本地环境".into(),
+                    group: LOCAL_ENV_GROUP.into(),
                 });
         }
     }
@@ -612,11 +703,18 @@ impl SessionManager {
         let inner = self.inner.lock().expect("session manager poisoned");
         let mut hosts: Vec<HostEntry> = inner.hosts.values().cloned().collect();
         let mut sessions: Vec<SessionInfo> = inner.sessions.values().cloned().collect();
-        // 稳定排序：主机按 group→display_name，会话按 host_id→created_at，便于前端 diff
+        // 稳定排序：主机按 group；「本地环境」组内按固定 shell 次序，其余分组按 display_name；
+        // 会话按 host_id→created_at。前端按推送顺序插入分组树，故这里决定最终展示顺序。
         hosts.sort_by(|a, b| {
-            a.group
-                .cmp(&b.group)
-                .then(a.display_name.cmp(&b.display_name))
+            a.group.cmp(&b.group).then_with(|| {
+                if a.group == LOCAL_ENV_GROUP {
+                    local_shell_order(&a.host_id)
+                        .cmp(&local_shell_order(&b.host_id))
+                        .then(a.display_name.cmp(&b.display_name))
+                } else {
+                    a.display_name.cmp(&b.display_name)
+                }
+            })
         });
         sessions.sort_by(|a, b| {
             a.host_id
