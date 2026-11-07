@@ -445,15 +445,14 @@ onUnmounted(() => {
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
   overflow-x: auto;
-  /* 横向滚动条：VSCode 风格细条（无箭头按钮、透明轨道），
-     替代 WebView2 默认的浅色原生滚动条，避免与深色主题格格不入 */
-  scrollbar-width: thin;
-  /* 原生条常透明（仅占位/可拖拽），渐变显隐由自绘层 attachOverlayScrollbar 负责 */
+  /* 横向滚动条采用「覆盖式」：不让原生条占位，避免 tab 下沿与栏底之间凭空多出一条空隙；
+     显隐由 overlayScrollbar.ts 的自绘层负责（悬停/滚动时浮现，带渐变） */
+  scrollbar-width: none;
   scrollbar-color: transparent transparent;
 }
-/* Chromium/WebView2 自定义滚动条：4px 高、无按钮、圆角 thumb（压低 tab 栏底部占用） */
+/* Chromium/WebView2：原生条压成 0 高（仍可滚轮横向滚动），仅保留自绘浮层 */
 .pane-tabbar::-webkit-scrollbar {
-  height: 4px;
+  height: 0;
 }
 .pane-tabbar::-webkit-scrollbar-track {
   background: transparent;
