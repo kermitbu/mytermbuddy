@@ -1618,7 +1618,9 @@ defineExpose({ focus });
   opacity: 0;
   transition: opacity 0.12s, color 0.12s;
 }
-.sug-item:hover .sug-del {
+/* 鼠标悬停或键盘 ↑↓ 选中时都显示删除按钮，避免必须移动鼠标才能删 */
+.sug-item:hover .sug-del,
+.sug-item.active .sug-del {
   opacity: 1;
 }
 .sug-del:hover {
