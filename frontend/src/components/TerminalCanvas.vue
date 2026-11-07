@@ -18,7 +18,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { registerSnapshot, dropSnapshot, getSnapshot } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
-import { useCommandHistoryStore } from "../stores/commandHistoryStore";
+import { useCommandHistoryStore, type HistoryEntry } from "../stores/commandHistoryStore";
 import { getTheme } from "../theme";
 import { comboMatches } from "../shortcuts";
 
@@ -635,6 +635,86 @@ const loop = () => {
   raf = requestAnimationFrame(loop);
 };
 
+// ===== 命令行缓冲 + 命令历史前缀补全（内存 Trie，启动时载入高频命令） =====
+
+/** 当前命令行缓冲：Enter 时提交到命令历史（跨 pane 统一存储） */
+let lineBuf = "";
+const history = useCommandHistoryStore();
+/** 下拉最多展示条数（越多越占屏，继续输入可自然收窄） */
+const SUGGEST_MAX = 8;
+/** 候选行近似高度（px）：只用于估算弹窗高度、决定向上还是向下展开 */
+const SUGGEST_ROW_H = 24;
+const suggestions = ref<HistoryEntry[]>([]);
+const sugIndex = ref(-1);
+/** 弹窗相对 .term-body 的左上角与宽度（CSS px） */
+const sugPos = ref({ left: 0, top: 0, width: 320 });
+
+/** 关闭候选弹窗 */
+const hideSuggest = () => {
+  if (suggestions.value.length) suggestions.value = [];
+  sugIndex.value = -1;
+};
+
+/** 按光标位置定位弹窗：默认展开在光标下一行，底部空间不足时翻到光标上方 */
+const updateSuggestPos = () => {
+  const canvas = canvasEl.value;
+  if (!canvas || !snapshot) return;
+  const rect = canvas.getBoundingClientRect();
+  const gw = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) * cellW;
+  // 宽度自适应 pane（240~560px）；左边界跟随光标格，但保证右侧不超出 pane
+  const width = Math.min(560, Math.max(240, rect.width - 8));
+  const left = Math.min(gw + snapshot.cursor_x * cellW, Math.max(0, rect.width - width - 4));
+  const cursorY = (snapshot.cursor_y - snapshot.display_offset) * cellH;
+  const boxH = suggestions.value.length * SUGGEST_ROW_H + 24; // 24 ≈ 内边距 + 底部提示行
+  const top =
+    cursorY + cellH + 4 + boxH > rect.height
+      ? Math.max(0, cursorY - boxH - 2)
+      : cursorY + cellH + 4;
+  const cur = sugPos.value;
+  if (cur.left !== left || cur.top !== top || cur.width !== width) {
+    sugPos.value = { left, top, width };
+  }
+};
+
+/** 依据当前命令行缓冲刷新候选：全屏程序（vim/top 等 alt-screen）或回看历史时不打扰 */
+const refreshSuggest = () => {
+  if (!snapshot || snapshot.is_alt || snapshot.display_offset > 0) {
+    hideSuggest();
+    return;
+  }
+  // 至少 2 个字符才提示：单字符候选过多且噪音大
+  const prefix = lineBuf.trimStart();
+  if (prefix.length < 2) {
+    hideSuggest();
+    return;
+  }
+  const hits = history.suggest(prefix, SUGGEST_MAX);
+  suggestions.value = hits;
+  sugIndex.value = hits.length ? 0 : -1;
+  if (hits.length) updateSuggestPos();
+};
+
+/** ↑/↓ 在候选间循环切换 */
+const moveSuggest = (delta: number) => {
+  const n = suggestions.value.length;
+  if (!n) return;
+  sugIndex.value = (sugIndex.value + delta + n) % n;
+};
+
+/** Tab 补全：只把光标后缺失的后半段写入 PTY，避免重复发送已输入的字符 */
+const acceptSuggest = (idx = sugIndex.value) => {
+  if (!props.sessionId) return;
+  const item = suggestions.value[idx];
+  if (!item) return;
+  const suffix = item.command.slice(lineBuf.length);
+  lineBuf = item.command;
+  hideSuggest();
+  if (suffix) {
+    invoke("write_session", { sessionId: props.sessionId, text: suffix }).catch(() => {});
+  }
+  imeEl.value?.focus({ preventScroll: true });
+};
+
 // ===== 键盘 / IME 输入 =====
 
 /** 浏览器保留组合放行（调试工具 / 刷新），其余全部拦截转发后端 */
@@ -696,6 +776,21 @@ const onKeydown = (e: KeyboardEvent) => {
     clearScreen();
     return;
   }
+  // 补全弹窗打开时优先接管 Tab / ↑↓：Tab 补全、方向键切换候选（Esc 关闭后照常发给 shell）
+  if (suggestions.value.length) {
+    if (e.key === "Tab") {
+      e.preventDefault();
+      e.stopPropagation();
+      acceptSuggest();
+      return;
+    }
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      e.stopPropagation();
+      moveSuggest(e.key === "ArrowDown" ? 1 : -1);
+      return;
+    }
+  }
   if (RESERVED(e) || !props.sessionId) return;
   // 不再以 props.active 门控键盘：keydown 能派发到画布即说明画布持有 DOM 焦点
   // （事件目标必为焦点元素），此时门控只会丢真实输入——群发分块 active 恒 false
@@ -730,11 +825,14 @@ const onKeydown = (e: KeyboardEvent) => {
     scrollToPrompt();
   } else if (e.key === "Backspace") {
     lineBuf = lineBuf.slice(0, -1);
+    refreshSuggest();
   } else if (e.key === "Escape" || (e.ctrlKey && e.key.toLowerCase() === "c")) {
     // Esc / Ctrl+C：放弃当前行，清空采集缓冲（近似处理，shell 行编辑可能已改动缓冲）
     lineBuf = "";
+    refreshSuggest();
   } else if (!e.ctrlKey && !e.altKey && !e.metaKey && e.key.length === 1) {
     lineBuf += e.key;
+    refreshSuggest();
   }
   invoke("handle_input", {
     sessionId: props.sessionId,
@@ -902,10 +1000,6 @@ const copySelection = () => {
   if (text) invoke("write_clipboard_text", { text }).catch(() => {});
 };
 
-/** 当前命令行缓冲：Enter 时提交到命令历史（跨 pane 统一存储） */
-let lineBuf = "";
-const history = useCommandHistoryStore();
-
 /** 把输入文本按换行切分：完整行立即入库，最后一段留在缓冲区继续累积 */
 const rememberTypedText = (text: string) => {
   const parts = text.split(/\r\n|\n|\r/);
@@ -914,12 +1008,14 @@ const rememberTypedText = (text: string) => {
     rememberHistoryLine();
   }
   lineBuf += parts[parts.length - 1];
+  refreshSuggest();
 };
 
 /** 提交当前命令行（空命令不入库，避免只按回车产生噪声记录） */
 const rememberHistoryLine = () => {
   const cmd = lineBuf;
   lineBuf = "";
+  hideSuggest();
   if (!cmd.trim()) return;
   history.add(cmd, props.sessionId);
 };
@@ -953,6 +1049,7 @@ const onImePaste = (e: ClipboardEvent) => {
 const clearScreen = () => {
   if (!props.sessionId) return;
   lineBuf = "";
+  hideSuggest();
   invoke("clear_session", { sessionId: props.sessionId }).catch(() => {});
 };
 
@@ -1178,6 +1275,11 @@ onMounted(async () => {
       if (props.sessionId) registerSnapshot(props.sessionId, snapshot);
       // 收到首个含真实文本的输出（shell 提示符等）即收起「正在启动」遮罩
       if (snapshotHasContent(e.payload)) hideStarting();
+      // 补全弹窗跟随光标与滚动状态：进入全屏程序/回看历史时收起，否则重新定位
+      if (suggestions.value.length) {
+        if (snapshot.is_alt || snapshot.display_offset > 0) hideSuggest();
+        else updateSuggestPos();
+      }
       dirty = true;
     });
   } catch (err) {
@@ -1222,7 +1324,11 @@ watch(
   () => props.active,
   (now) => {
     dirty = true;
-    if (!now) return;
+    if (!now) {
+      // 切换到别的 pane：收起候选弹窗，避免残留在非活动终端上
+      hideSuggest();
+      return;
+    }
     nextTick(() => imeEl.value?.focus({ preventScroll: true }));
   },
   { immediate: true },
@@ -1260,6 +1366,24 @@ defineExpose({ focus });
       @focus="focused = true"
       @blur="focused = false"
     />
+    <!-- 命令历史前缀补全：跟随光标弹出（Tab 补全 / ↑↓ 选择 / Esc 关闭 / 点击采用） -->
+    <div
+      v-if="suggestions.length"
+      class="term-suggest"
+      :style="{ left: `${sugPos.left}px`, top: `${sugPos.top}px`, width: `${sugPos.width}px` }"
+    >
+      <button
+        v-for="(s, i) in suggestions"
+        :key="s.id"
+        class="sug-item"
+        :class="{ active: i === sugIndex }"
+        @mousedown.prevent="acceptSuggest(i)"
+      >
+        <span class="sug-cmd">{{ s.command }}</span>
+        <span class="sug-count" :class="{ hot: s.useCount >= 5 }">×{{ s.useCount }}</span>
+      </button>
+      <div class="sug-hint">Tab 补全 · ↑↓ 选择 · Esc 关闭</div>
+    </div>
     <!-- 右键菜单：复制 / 粘贴 / 清屏（fixed 定位在鼠标处，点击外部关闭） -->
     <div
       v-if="ctxMenu"
@@ -1323,6 +1447,68 @@ defineExpose({ focus });
   color: transparent;
   caret-color: transparent;
   white-space: pre;
+}
+/* ===== 命令历史补全弹窗（跟随光标，覆盖在画布上） ===== */
+.term-suggest {
+  position: absolute;
+  z-index: 6;
+  padding: 3px 0;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: calc(var(--ui-font-size) - 1px);
+}
+.sug-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 24px; /* 与脚本 SUGGEST_ROW_H 一致，保证弹窗高度估算准确 */
+  padding: 0 8px;
+  color: var(--fg);
+  background: transparent;
+  border: none;
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+.sug-item.active {
+  background: var(--accent-soft);
+}
+.sug-item.active .sug-cmd {
+  color: var(--accent);
+}
+.sug-cmd {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sug-count {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--bg-base);
+  color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+.sug-count.hot {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.sug-hint {
+  height: 20px;
+  line-height: 20px;
+  padding: 0 8px;
+  color: var(--fg-dim);
+  border-top: 1px solid var(--border);
+  background: var(--bg-base);
+  font-size: calc(var(--ui-font-size) - 3px);
 }
 /* 启动/连接提示遮罩：覆盖在画布上，纯展示、不拦截输入（pointer-events:none） */
 .term-starting {

@@ -11,6 +11,7 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import { HistoryTrie } from "../historyTrie";
 
 /** 一条命令历史（字段与 Rust HistoryEntry 对齐，camelCase） */
 export interface HistoryEntry {
@@ -26,24 +27,43 @@ export interface HistoryEntry {
   useCount: number;
 }
 
-/** 历史上限（与后端 MAX_ENTRIES 保持一致） */
+/** 历史面板展示上限（与后端 LIST_LIMIT 保持一致） */
 const MAX_ENTRIES = 500;
+/** 命令补全集上限（与后端 FREQUENT_LIMIT 保持一致） */
+const FREQUENT_LIMIT = 5000;
 
 export const useCommandHistoryStore = defineStore("commandHistory", () => {
-  /** 最新在前 */
+  /** 最新在前（面板用，最多 500 条） */
   const entries = ref<HistoryEntry[]>([]);
   /** 是否已从数据库加载过（避免重复拉取） */
   let loaded = false;
+  /** 高频命令前缀树（普通变量：只被输入逻辑读取，不需要响应式） */
+  let trie: HistoryTrie | null = null;
 
-  /** 从 SQLite 加载全部历史（启动时调用一次；失败回退空列表，不影响终端使用） */
+  /** 重建前缀树；传入顺序无关，节点内会按使用次数归位 */
+  const buildTrie = (list: HistoryEntry[]) => {
+    trie = new HistoryTrie();
+    trie.build(list);
+  };
+
+  /**
+   * 启动时加载：最近历史（面板）+ 高频历史（补全前缀树，最多 5000 条）。
+   * 两者并行请求；任一失败都降级为内存已有数据，不影响终端使用。
+   */
   const ensureLoaded = async () => {
     if (loaded) return;
     loaded = true;
-    try {
-      entries.value = await invoke<HistoryEntry[]>("history_list");
-    } catch (e) {
-      console.warn("加载命令历史失败：", e);
+    const [recent, frequent] = await Promise.allSettled([
+      invoke<HistoryEntry[]>("history_list"),
+      invoke<HistoryEntry[]>("history_frequent", { limit: FREQUENT_LIMIT }),
+    ]);
+    if (recent.status === "fulfilled") {
+      entries.value = recent.value;
+    } else {
+      console.warn("加载命令历史失败：", recent.reason);
     }
+    // 高频集加载失败时退化为最近历史：至少还有可用的补全候选
+    buildTrie(frequent.status === "fulfilled" ? frequent.value : entries.value);
   };
 
   /** 新增一条：本地先乐观累加次数并置顶，后端落库后用真实条目回填 */
@@ -63,6 +83,8 @@ export const useCommandHistoryStore = defineStore("commandHistory", () => {
       optimistic,
       ...entries.value.filter((e) => e.command !== cmd),
     ].slice(0, MAX_ENTRIES);
+    // 同步更新前缀树：新命令立即可被补全，重复命令则按新次数重新归位
+    trie?.insert(optimistic);
     invoke<HistoryEntry>("history_add", { command: cmd, sessionId: sessionId ?? null })
       .then((saved) => {
         const idx = entries.value.findIndex((e) => e.command === cmd);
@@ -78,14 +100,19 @@ export const useCommandHistoryStore = defineStore("commandHistory", () => {
     return entries.value.filter((e) => e.command.toLowerCase().includes(q));
   };
 
+  /** 前缀补全：返回使用次数最高的若干条候选（前缀树查询，O(前缀长度)） */
+  const suggest = (prefix: string, limit = 8): HistoryEntry[] =>
+    trie?.suggest(prefix, limit) ?? [];
+
   /** 清空历史：先清内存（界面立即反馈），再异步删库 */
   const clear = () => {
     entries.value = [];
+    buildTrie([]);
     invoke("history_clear").catch((e) => console.warn("清空命令历史失败：", e));
   };
 
   /** 是否为空（面板空状态） */
   const isEmpty = () => entries.value.length === 0;
 
-  return { entries, ensureLoaded, isEmpty, add, search, clear };
+  return { entries, ensureLoaded, isEmpty, add, search, suggest, clear };
 });

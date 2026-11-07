@@ -137,6 +137,7 @@ fn main() {
             config::set_config,
             config::reset_config,
             history::history_list,
+            history::history_frequent,
             history::history_add,
             history::history_clear,
             clipboard::read_clipboard_text,

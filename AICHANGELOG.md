@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-11-07 命令历史前缀补全（内存 Trie + 高频候选）
+
+- 后端新增 `history_frequent(limit)`：按 `use_count DESC, time DESC` 返回高频命令（默认/上限 5000 条）；`history_list` 仍只返回最近 500 条供面板展示；数据库保留上限由 500 提升到 5000，窄化测试用 `insert_limited` 传入小上限，避免插入数千条拖慢用例。
+- 前端新增 [historyTrie.ts](frontend/src/historyTrie.ts)：前缀树节点保存「经过该前缀的候选」（每个节点最多 12 条，按使用次数降序归位）；查询 O(前缀长度)，直接拿到排好序的候选，无需每次按键全量过滤排序。大小写不敏感匹配，返回原文条目。
+- `commandHistoryStore` 启动时并行加载最近历史与高频历史（失败降级），构建前缀树；新增/重复执行时增量 `insert` 保持树内次数与排序最新，清空时重建空树。
+- `TerminalCanvas` 键入 ≥2 个字符时在光标下方弹出候选（空间不足翻到上方）：`Tab` 补全（只发送缺失后半段）、`↑↓` 循环选择、`Esc` 关闭、鼠标点击采用；显示使用次数徽标（≥5 次强调色）。alt-screen（vim/top）或回看历史时自动收起，切换 pane 时隐藏。
+- 验证：`cargo test`、`cargo clippy --all-targets -D warnings` 零告警、`npm run build` 通过。
+
 ## 2026-11-07 命令历史记录使用次数并标记高频命令
 
 - 表新增 `use_count`（默认 1）：同命令再次执行时由「删旧插新」改为 `UPDATE` 计数 +1、刷新时间与来源并保留原 id（列表 key 稳定，排序改为按最近使用时间）。

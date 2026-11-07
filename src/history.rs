@@ -6,9 +6,10 @@
 //!
 //! 表 `command_history`：
 //! - `id` 自增主键（前端列表 key，不参与业务）；
-//! - `command` 命令原文（去重语义由「先删后插」实现，同命令只保留最新一条）；
+//! - `command` 命令原文（同一命令只保留一行，重复执行累加 `use_count`）；
 //! - `session_id` 来源会话（可能为空：群发或已关闭会话）；
-//! - `time` 执行时间（Unix 毫秒，面板按时间展示）。
+//! - `time` 最近一次执行时间（Unix 毫秒，面板按时间展示）；
+//! - `use_count` 累计执行次数（高频标记 + 命令补全排序依据）。
 
 use std::fs;
 use std::sync::Mutex;
@@ -20,8 +21,12 @@ use tauri::{AppHandle, State};
 
 /// 数据库文件名（与 config.yaml 同目录）
 const DB_FILE: &str = "history.db";
-/// 保留条数上限（与前端展示上限保持一致）
-pub const MAX_ENTRIES: i64 = 500;
+/// 数据库保留条数上限（同时是「高频补全集」的来源容量）
+pub const MAX_ENTRIES: i64 = 5000;
+/// 历史面板单次返回条数（最近 N 条足够翻查，避免前端一次渲染过多节点）
+const LIST_LIMIT: i64 = 500;
+/// 命令补全集上限：启动时按使用次数取前 N 条载入前端内存前缀树
+const FREQUENT_LIMIT: i64 = 5000;
 
 /// 建表语句（IF NOT EXISTS 保证重复启动幂等）
 /// `use_count` 记录同一命令被执行的累计次数（高频识别用）
@@ -109,6 +114,16 @@ fn insert(
     command: &str,
     session_id: Option<String>,
 ) -> rusqlite::Result<HistoryEntry> {
+    insert_limited(conn, command, session_id, MAX_ENTRIES)
+}
+
+/// 带截断上限的写入实现：`limit` 抽成参数，测试可用小规模数据验证淘汰逻辑
+fn insert_limited(
+    conn: &mut Connection,
+    command: &str,
+    session_id: Option<String>,
+    limit: i64,
+) -> rusqlite::Result<HistoryEntry> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -153,23 +168,44 @@ fn insert(
             }
         }
     };
-    // 超出上限时丢弃最久未使用的记录（按最近使用时间倒序保留最新 500 条）
+    // 超出上限时丢弃最久未使用的记录（按最近使用时间倒序保留最近 limit 条）
     tx.execute(
         "DELETE FROM command_history WHERE id NOT IN \
          (SELECT id FROM command_history ORDER BY time DESC, id DESC LIMIT ?1)",
-        params![MAX_ENTRIES],
+        params![limit],
     )?;
     tx.commit()?;
     Ok(entry)
 }
 
-/// 读取最近使用的 MAX_ENTRIES 条（时间倒序，最新在前）
-fn list(conn: &Connection) -> rusqlite::Result<Vec<HistoryEntry>> {
-    let mut stmt = conn.prepare(
+/// 读取最近 `limit` 条（时间倒序，最新在前）
+fn list(conn: &Connection, limit: i64) -> rusqlite::Result<Vec<HistoryEntry>> {
+    query_entries(
+        conn,
         "SELECT id, command, session_id, time, use_count FROM command_history \
          ORDER BY time DESC, id DESC LIMIT ?1",
-    )?;
-    let rows = stmt.query_map(params![MAX_ENTRIES], |row| {
+        limit,
+    )
+}
+
+/// 按使用次数倒序取前 `limit` 条（高频命令集合，供前端启动时建前缀树）
+fn frequency(conn: &Connection, limit: i64) -> rusqlite::Result<Vec<HistoryEntry>> {
+    query_entries(
+        conn,
+        "SELECT id, command, session_id, time, use_count FROM command_history \
+         ORDER BY use_count DESC, time DESC, id DESC LIMIT ?1",
+        limit,
+    )
+}
+
+/// 共用查询与行映射（列表与高频集查询字段一致，只差排序）
+fn query_entries(
+    conn: &Connection,
+    sql: &str,
+    limit: i64,
+) -> rusqlite::Result<Vec<HistoryEntry>> {
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(params![limit], |row| {
         Ok(HistoryEntry {
             id: row.get(0)?,
             command: row.get(1)?,
@@ -189,11 +225,24 @@ fn lock(state: &HistoryState) -> Result<std::sync::MutexGuard<'_, Connection>, S
         .map_err(|_| "命令历史数据库锁失败".to_string())
 }
 
-/// 列出全部历史（最新在前，最多 500 条）
+/// 列出最近历史（最新在前，最多 LIST_LIMIT 条）
 #[tauri::command]
 pub fn history_list(state: State<'_, HistoryState>) -> Result<Vec<HistoryEntry>, String> {
     let conn = lock(&state)?;
-    list(&conn).map_err(|e| format!("读取命令历史失败: {e}"))
+    list(&conn, LIST_LIMIT).map_err(|e| format!("读取命令历史失败: {e}"))
+}
+
+/// 列出高频历史（按使用次数倒序，默认取 FREQUENT_LIMIT 条）：
+/// 前端启动时把它载入内存并构建前缀树，用于输入时的命令补全。
+#[tauri::command]
+pub fn history_frequent(
+    state: State<'_, HistoryState>,
+    limit: Option<i64>,
+) -> Result<Vec<HistoryEntry>, String> {
+    // 收敛上限，避免误传超大值把整库拉进内存
+    let limit = limit.unwrap_or(FREQUENT_LIMIT).clamp(1, MAX_ENTRIES);
+    let conn = lock(&state)?;
+    frequency(&conn, limit).map_err(|e| format!("读取高频命令失败: {e}"))
 }
 
 /// 新增一条命令历史；返回落库后的完整条目（含真实 id），供前端替换乐观占位项
@@ -261,7 +310,7 @@ mod tests {
         let mut conn = mem();
         let first = insert(&mut conn, "ls", Some("s1".into())).expect("插入");
         let second = insert(&mut conn, "ls", Some("s2".into())).expect("插入");
-        let all = list(&conn).expect("读取");
+        let all = list(&conn, LIST_LIMIT).expect("读取");
         assert_eq!(all.len(), 1, "同命令应只保留一条");
         assert_eq!(all[0].id, first.id, "重复执行应保留原 id（列表 key 稳定）");
         assert_eq!(second.id, first.id);
@@ -270,14 +319,33 @@ mod tests {
     }
 
     #[test]
+    fn frequency_orders_by_use_count() {
+        let mut conn = mem();
+        // ls 用 3 次、git status 用 2 次、pwd 用 1 次：高频集合应按次数倒序
+        for _ in 0..3 {
+            insert(&mut conn, "ls", None).expect("插入");
+        }
+        for _ in 0..2 {
+            insert(&mut conn, "git status", None).expect("插入");
+        }
+        insert(&mut conn, "pwd", None).expect("插入");
+        let top = frequency(&conn, 10).expect("读取高频");
+        let cmds: Vec<&str> = top.iter().map(|e| e.command.as_str()).collect();
+        assert_eq!(cmds, vec!["ls", "git status", "pwd"]);
+        assert_eq!(top[0].use_count, 3);
+    }
+
+    #[test]
     fn insert_truncates_to_limit() {
         let mut conn = mem();
-        for i in 0..(MAX_ENTRIES + 5) {
-            insert(&mut conn, &format!("cmd-{i}"), None).expect("插入");
+        // 用小上限（50）验证淘汰逻辑，避免测试里插入数千条拖慢用例
+        let limit = 50;
+        for i in 0..(limit + 5) {
+            insert_limited(&mut conn, &format!("cmd-{i}"), None, limit).expect("插入");
         }
-        let all = list(&conn).expect("读取");
-        assert_eq!(all.len() as i64, MAX_ENTRIES, "应截断到上限");
-        assert_eq!(all[0].command, format!("cmd-{}", MAX_ENTRIES + 4), "最新一条在最前");
+        let all = list(&conn, limit).expect("读取");
+        assert_eq!(all.len() as i64, limit, "应截断到上限");
+        assert_eq!(all[0].command, format!("cmd-{}", limit + 4), "最新一条在最前");
         assert_eq!(
             all.last().map(|e| e.command.clone()).unwrap_or_default(),
             "cmd-5".to_string(),
