@@ -308,6 +308,13 @@ const onLeaveRoot = () => {
                 @blur="commitEdit(s)"
               />
               <span v-else class="sp-name">{{ s.name }}</span>
+              <!-- 悬停出现的关闭小叉：点击断开该连接（阻止冒泡避免触发选中/改名） -->
+              <span
+                v-if="editingId !== s.id"
+                class="sp-close"
+                title="关闭连接"
+                @click.stop="session.closeSession(s.id)"
+              >×</span>
             </div>
             <div v-if="!node.sessions.length" class="sp-empty">该主机暂无会话</div>
           </div>
@@ -365,6 +372,30 @@ const onLeaveRoot = () => {
 <style scoped src="./side-panel-shared.css"></style>
 
 <style scoped>
+/* 会话行悬停时出现的关闭小叉：默认隐藏（opacity 而非 display，始终占位避免行内文字抖动） */
+.sp-tree-session .sp-close {
+  margin-left: auto;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--fg-dim);
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.sp-tree-session:hover .sp-close {
+  opacity: 1;
+}
+.sp-tree-session .sp-close:hover {
+  background: var(--border-strong);
+  color: var(--fg);
+}
+
 /* 连接树右键菜单：深色浮层，配色全部取自主题 CSS 变量 */
 .sp-ctx-menu {
   position: fixed;
