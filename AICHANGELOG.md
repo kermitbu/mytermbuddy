@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-11-07 命令历史改用 SQLite 持久化
+
+- 前端 `commandHistoryStore` 不再使用 localStorage：启动时从后端加载一次；新增记录先乐观插入，落库后用返回的真实 id 回填；清空同步删库。
+- 新增 [src/history.rs](src/history.rs)：rusqlite（bundled，免依赖系统 SQLite）单连接 + Mutex；表 `command_history(id, command, session_id, time)`，写入时先删同命令再插（去重保留最新），并按 id 倒序截断到 500 条；磁盘不可用时降级为内存库，不阻塞终端功能。
+- 数据库路径与配置文件同策略：`config.rs` 抽出 `resolve_data_dir`（可执行程序同级有 `config.yaml` → 便携目录；否则 `~/.myterm`），`history.db` 与 `config.yaml` 同目录。
+- 新增命令 `history_list` / `history_add` / `history_clear`。
+- 验证：`cargo test` 39 通过（含新增去重与上限截断测试）、`cargo clippy -D warnings` 零告警、`npm run build` 通过。
+
 ## 2026-11-07 修复清屏（Ctrl+Shift+L）与 clear 不一致、顶部多空行
 
 - 问题：清屏原实现向 shell 发送 Ctrl+L（`\x0c`），由 PSReadLine 自行滚屏清屏，会在顶部留一行空行，且不清回滚历史，与执行 `clear` 的屏幕结果不同。

@@ -2,18 +2,19 @@
  * commandHistoryStore —— 命令历史（Phase 9「会话历史：跨 pane 搜索 + 一键重执行」）
  *
  * 采集方式：TerminalCanvas 在按键发送时维护当前命令行缓冲，Enter 时提交一条记录；
- * 因此天然覆盖所有 pane / 所有会话（跨 pane 统一存储），无需后端参与。
+ * 因此天然覆盖所有 pane / 所有会话（跨 pane 统一存储）。
  *
- * 存储：localStorage（最多 500 条，同命令再次执行只保留最新一条）。
+ * 存储：后端 SQLite（history.db，与 config.yaml 同目录、同一「便携优先」策略）。
  * 说明：这是「输入回显」级别的近似记录，shell 里用方向键调历史、行内编辑时光标位置
  * 可能与缓冲不一致；作为快速重执行列表足够，精确语义应由 shell 自己的 history 提供。
  */
 import { defineStore } from "pinia";
 import { ref } from "vue";
+import { invoke } from "@tauri-apps/api/core";
 
-/** 一条命令历史 */
+/** 一条命令历史（字段与 Rust HistoryEntry 对齐，camelCase） */
 export interface HistoryEntry {
-  /** 自增 id（列表 key，不参与业务） */
+  /** 数据库自增 id（列表 key，不参与业务） */
   id: number;
   /** 命令原文（已 trim） */
   command: string;
@@ -23,63 +24,59 @@ export interface HistoryEntry {
   time: number;
 }
 
-const STORAGE_KEY = "myterm.commandHistory";
-/** 历史上限：远超日常回溯需求，同时避免 localStorage 无限膨胀 */
+/** 历史上限（与后端 MAX_ENTRIES 保持一致） */
 const MAX_ENTRIES = 500;
-
-/** 从 localStorage 读取（损坏时回退空列表，不影响启动） */
-const loadEntries = (): HistoryEntry[] => {
-  try {
-    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
-    if (!Array.isArray(raw)) return [];
-    return raw.filter(
-      (e): e is HistoryEntry =>
-        !!e && typeof e.command === "string" && typeof e.time === "number",
-    );
-  } catch {
-    return [];
-  }
-};
 
 export const useCommandHistoryStore = defineStore("commandHistory", () => {
   /** 最新在前 */
-  const entries = ref<HistoryEntry[]>(loadEntries());
-  /** 当前是否已有命令（面板可据此显示空状态） */
-  const isEmpty = () => entries.value.length === 0;
+  const entries = ref<HistoryEntry[]>([]);
+  /** 是否已从数据库加载过（避免重复拉取） */
+  let loaded = false;
 
-  /** 写入 localStorage（失败静默：历史丢失不应影响终端使用） */
-  const persist = () => {
+  /** 从 SQLite 加载全部历史（启动时调用一次；失败回退空列表，不影响终端使用） */
+  const ensureLoaded = async () => {
+    if (loaded) return;
+    loaded = true;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(entries.value));
-    } catch {
-      /* ignore quota / privacy mode */
+      entries.value = await invoke<HistoryEntry[]>("history_list");
+    } catch (e) {
+      console.warn("加载命令历史失败：", e);
     }
   };
 
-  /** 新增一条：去重（同命令只保留最新）+ 截断到上限 */
+  /** 新增一条：本地先乐观插入，后端落库后用返回的真实 id 替换占位项 */
   const add = (command: string, sessionId?: string) => {
     const cmd = command.trim();
     if (!cmd) return;
-    const id = (entries.value[0]?.id ?? 0) + 1;
+    // 负数占位 id：临时唯一，落库后替换为数据库 id
+    const tempId = -Date.now();
     entries.value = [
-      { id, command: cmd, sessionId, time: Date.now() },
+      { id: tempId, command: cmd, sessionId, time: Date.now() },
       ...entries.value.filter((e) => e.command !== cmd),
     ].slice(0, MAX_ENTRIES);
-    persist();
+    invoke<HistoryEntry>("history_add", { command: cmd, sessionId: sessionId ?? null })
+      .then((saved) => {
+        const idx = entries.value.findIndex((e) => e.id === tempId);
+        if (idx >= 0) entries.value[idx] = saved;
+      })
+      .catch((e) => console.warn("保存命令历史失败：", e));
   };
 
-  /** 按关键字过滤（跨 pane：命令文本 + 可选会话过滤留给面板/调用方） */
+  /** 按关键字过滤（数据已全量在内存，≤500 条，前端过滤足够快） */
   const search = (keyword: string): HistoryEntry[] => {
     const q = keyword.trim().toLowerCase();
     if (!q) return entries.value;
     return entries.value.filter((e) => e.command.toLowerCase().includes(q));
   };
 
-  /** 清空历史 */
+  /** 清空历史：先清内存（界面立即反馈），再异步删库 */
   const clear = () => {
     entries.value = [];
-    persist();
+    invoke("history_clear").catch((e) => console.warn("清空命令历史失败：", e));
   };
 
-  return { entries, isEmpty, add, search, clear };
+  /** 是否为空（面板空状态） */
+  const isEmpty = () => entries.value.length === 0;
+
+  return { entries, ensureLoaded, isEmpty, add, search, clear };
 });

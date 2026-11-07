@@ -39,6 +39,7 @@ import CommandPalette from "./components/CommandPalette.vue";
 import { getPanelIconSvg } from "./components/icons";
 import { useQuickCommandStore } from "./stores/quickCommandStore";
 import { useConfigStore } from "./stores/configStore";
+import { useCommandHistoryStore } from "./stores/commandHistoryStore";
 
 const store = usePanelStore();
 const pane = usePaneStore();
@@ -51,6 +52,8 @@ const cfg = useConfigStore();
 onMounted(async () => {
   // Phase 7：先加载 config.yaml（主题/字号/默认 shell/快捷键），再做其它初始化
   await cfg.load();
+  // 命令历史从 SQLite 读取一次（先加载可避免与后续新增记录竞争）
+  await useCommandHistoryStore().ensureLoaded();
   useSessionStore().initSessionSync();
   try {
     await listen<string>("session-ended", (e) => {

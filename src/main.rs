@@ -11,6 +11,7 @@
 mod channel;
 mod clipboard;
 mod config;
+mod history;
 mod key_manager;
 mod monitor;
 mod secrets;
@@ -64,6 +65,12 @@ fn main() {
             // Phase 7：加载 config.yaml（主题/字号/回滚/快捷键等），供设置页与各 command 读取。
             // 放在 setup 内注册 State，是因为配置路径解析依赖 AppHandle（获取用户主目录）。
             app.manage(config::ConfigState::load(app.handle()));
+            // 命令历史改存 SQLite（history.db 与 config.yaml 同目录）；磁盘不可用时降级为内存库
+            let history_state = history::HistoryState::load(app.handle()).unwrap_or_else(|e| {
+                log::warn!("history: {e}，改用内存数据库");
+                history::HistoryState::in_memory().expect("内存数据库初始化失败")
+            });
+            app.manage(history_state);
             let manager = app.state::<session::SessionManager>();
             manager.set_app(handle);
             // 固定位置快速 seed（PowerShell / CMD / pwsh / 标准路径 Git Bash），同步、瞬时、不阻塞 UI
@@ -129,6 +136,9 @@ fn main() {
             config::get_config,
             config::set_config,
             config::reset_config,
+            history::history_list,
+            history::history_add,
+            history::history_clear,
             clipboard::read_clipboard_text,
             clipboard::write_clipboard_text,
         ])

@@ -28,6 +28,7 @@ russh-sftp = "3.0.1"
 tauri-plugin-single-instance = "2"
 # 终端粘贴：由 Rust 侧直接读系统剪贴板，避免 WebView 的网页式剪贴板权限弹窗
 tauri-plugin-clipboard-manager = "2"
+rusqlite = { version = "0.41.1", features = ["bundled"] }
 
 [build-dependencies]
 tauri-build = { version = "=2.7.1", features = [] }

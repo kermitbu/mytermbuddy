@@ -233,23 +233,28 @@ pub struct ConfigState {
     config: Mutex<AppConfig>,
 }
 
-/// 解析配置文件路径：
+/// 解析持久化数据目录（配置文件与命令历史数据库共用同一策略）：
 /// 1. 便携模式：可执行程序同级存在 `config.yaml` 时优先（绿色版可随包分发配置）；
-/// 2. 默认：用户目录下 `~/.myterm/config.yaml`。
-fn resolve_config_path(app: &AppHandle) -> PathBuf {
+/// 2. 默认：用户目录下 `~/.myterm`。
+pub fn resolve_data_dir(app: &AppHandle) -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let portable = dir.join(CONFIG_FILE);
             if portable.is_file() {
-                return portable;
+                return dir.to_path_buf();
             }
         }
     }
     app.path()
         .home_dir()
-        .map(|home| home.join(APP_DIR).join(CONFIG_FILE))
-        // home_dir 极端失败时退回当前工作目录，至少保证程序可运行
-        .unwrap_or_else(|_| PathBuf::from(CONFIG_FILE))
+        .map(|home| home.join(APP_DIR))
+        // home_dir 极端失败时退回相对目录，至少保证程序可运行
+        .unwrap_or_else(|_| PathBuf::from(APP_DIR))
+}
+
+/// 解析配置文件路径：数据目录 + `config.yaml`
+fn resolve_config_path(app: &AppHandle) -> PathBuf {
+    resolve_data_dir(app).join(CONFIG_FILE)
 }
 
 impl ConfigState {
