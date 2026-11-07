@@ -283,8 +283,6 @@ const onLeaveRoot = () => {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  /* 覆盖共享样式里的 flex-shrink: 0，允许分组区按内容收缩 */
-  flex-shrink: 1;
 }
 
 /* 分区标题（28px）不参与收缩，滚动只发生在下方列表 */
@@ -292,21 +290,25 @@ const onLeaveRoot = () => {
   flex-shrink: 0;
 }
 
-/* 主机分组区：高度贴合内容（flex-basis auto），最多占左栏 50%；
-   主机多到超过上限后，该区高度不再增长，改由内部列表滚动 */
+/* 主机分组区：高度贴合内容，最多占左栏 50%。
+   flex-shrink: 0 是关键——连接内容再多也不能把分组区压小（此前 shrink 为 1，
+   连接过多时按比例收缩，导致分组区被「挤占」出现滚动条） */
 .session-panel .sp-section--groups {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   max-height: 50%;
 }
 
+/* 列表占满分区剩余高度（超过 max-height 时由该列表内部滚动） */
 .session-panel .sp-section--groups .sp-list {
+  flex: 1 1 auto;
   overflow-y: auto;
   min-height: 0;
 }
 
-/* 连接区：占满剩余高度并内部独立滚动；连接少时列表自然贴在分组区下方 */
+/* 连接区：按内容高度、不主动撑满（连接少时列表紧贴分组区下方）；
+   空间不足时只收缩自己（flex-shrink: 1），在自身列表内滚动，且不影响分组区高度 */
 .session-panel .sp-section--connections {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-height: 0;
   overflow: hidden;
   border-bottom: none;
