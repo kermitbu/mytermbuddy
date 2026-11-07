@@ -25,6 +25,8 @@ const props = defineProps<{
   active: boolean;
   /** shell 种类（"powershell"/"cmd"/…），本地环境主机必有；透传给 create_session 启动正确 shell */
   shell?: string;
+  /** 本地 shell 起始工作目录（资源管理器右键「用 MyTerm 打开」传入），缺省用 shell 默认目录 */
+  cwd?: string;
   /** 归属主机 id（如 `local-powershell`），透传给 create_session 以登记会话到对应主机 */
   hostId?: string;
   /** 会话展示名（如 `1. PowerShell`），透传给 create_session 写入 SessionManager */
@@ -275,6 +277,7 @@ const requestCreate = () => {
       rows,
       shell: props.shell ?? null,
       displayName: props.sessionName ?? props.sessionId,
+      cwd: props.cwd ?? null,
     }).catch((err) => console.error("create_session failed:", err));
   }
 };

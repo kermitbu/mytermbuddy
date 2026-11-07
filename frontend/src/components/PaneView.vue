@@ -308,6 +308,7 @@ onUnmounted(() => {
           v-show="t.id === node.activeTabId"
           :session-id="t.sessionId"
           :shell="t.shell"
+          :cwd="t.cwd"
           :host-id="t.hostId"
           :session-name="t.title"
           :ssh="t.ssh"

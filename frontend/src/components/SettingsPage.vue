@@ -6,10 +6,40 @@
  * Phase 1 值仅存组件内 reactive（纯 UI 占位），Phase 7 接真实配置持久化。
  * 关闭方式：右上角 × 按钮、Esc 键、再次点击活动栏设置图标（store.selectPanel 切换）。
  */
-import { onMounted, onUnmounted, reactive } from "vue";
+import { onMounted, onUnmounted, reactive, ref } from "vue";
+import { invoke } from "@tauri-apps/api/core";
 import { usePanelStore } from "../stores/panelStore";
 
 const panel = usePanelStore();
+
+/** 资源管理器右键菜单是否已注册（从后端注册表读取） */
+const shellIntegration = ref(false);
+/** 写入注册表期间的忙碌标志，避免连点重复写 */
+const shellBusy = ref(false);
+
+const loadShellIntegration = async () => {
+  try {
+    shellIntegration.value = await invoke<boolean>("shell_integration_status");
+  } catch (err) {
+    console.warn("shell_integration_status failed:", err);
+  }
+};
+
+/** 切换右键菜单：先写后端再更新 UI，失败时回滚显示，保证 UI 与注册表一致 */
+const toggleShellIntegration = async () => {
+  if (shellBusy.value) return;
+  shellBusy.value = true;
+  const next = !shellIntegration.value;
+  try {
+    await invoke("set_shell_integration", { enabled: next });
+    shellIntegration.value = next;
+  } catch (err) {
+    console.error("set_shell_integration failed:", err);
+    shellIntegration.value = !next;
+  } finally {
+    shellBusy.value = false;
+  }
+};
 
 /** 关闭设置页：复用 selectPanel 的切换语义（当前已开 → 关闭并取消图标高亮） */
 const close = () => panel.selectPanel("settings");
@@ -18,7 +48,10 @@ const close = () => panel.selectPanel("settings");
 const onKeydown = (e: KeyboardEvent) => {
   if (e.key === "Escape") close();
 };
-onMounted(() => window.addEventListener("keydown", onKeydown));
+onMounted(() => {
+  window.addEventListener("keydown", onKeydown);
+  void loadShellIntegration();
+});
 onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
 /** Phase 1 占位设置值（Phase 7 接真实配置） */
@@ -129,6 +162,30 @@ const GROUPS: { title: string; items: SettingItem[] }[] = [
               v-model.number="settings[item.key]"
               type="number"
             />
+          </div>
+        </div>
+      </section>
+      <!-- 系统集成：真实生效的设置（写当前用户注册表），与上方占位项区分 -->
+      <section class="settings-group">
+        <h2 class="group-title">系统集成</h2>
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">资源管理器右键菜单</div>
+            <div class="setting-desc">
+              在文件夹或其空白处右键显示「用 MyTerm 打开」；点击后在当前窗口新建终端 tab，
+              并直接以该目录为起始工作目录。
+            </div>
+          </div>
+          <div class="setting-control">
+            <label class="sp-switch" title="启用/禁用右键菜单">
+              <input
+                type="checkbox"
+                :checked="shellIntegration"
+                :disabled="shellBusy"
+                @change="toggleShellIntegration"
+              />
+              <span class="sp-switch-track" />
+            </label>
           </div>
         </div>
       </section>
@@ -267,6 +324,57 @@ const GROUPS: { title: string; items: SettingItem[] }[] = [
 .setting-control input[type="number"]::-webkit-inner-spin-button {
   -webkit-appearance: none;
   margin: 0;
+}
+
+/* ===== 开关控件（系统集成项）：VSCode 风格小巧滑块 ===== */
+.sp-switch {
+  position: relative;
+  display: inline-block;
+  width: 36px;
+  height: 18px;
+  cursor: pointer;
+}
+/* 隐藏原生 checkbox（绝对定位覆盖，不受通用 input 样式影响） */
+.sp-switch input {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.sp-switch-track {
+  position: absolute;
+  inset: 0;
+  border-radius: 9px;
+  background: #313244;
+  border: 1px solid #45475a;
+  transition: background 0.15s, border-color 0.15s;
+  pointer-events: none;
+}
+.sp-switch-track::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #a6adc8;
+  transition: transform 0.15s, background 0.15s;
+}
+.sp-switch input:checked + .sp-switch-track {
+  background: rgba(137, 180, 250, 0.28);
+  border-color: #89b4fa;
+}
+.sp-switch input:checked + .sp-switch-track::after {
+  transform: translateX(18px);
+  background: #89b4fa;
+}
+.sp-switch input:disabled + .sp-switch-track {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .placeholder-note {

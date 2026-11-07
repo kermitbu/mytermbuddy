@@ -762,6 +762,7 @@ pub fn create_session(
     rows: u16,
     shell: Option<String>,
     display_name: String,
+    cwd: Option<String>,
 ) -> Result<(), String> {
     // IPC 数据校验（安全第 11 条）：尺寸合理上限，防止异常值撑爆 grid
     let cols = cols.clamp(2, 500);
@@ -815,14 +816,19 @@ pub fn create_session(
             }
         }
     }
+    // 参数对象传入：本地会话启动所需的 6 个参数统一装进 LocalSessionSpec，
+    // 避免 spawn 函数参数列表过长（clippy too_many_arguments）
     let handle = local::spawn_local_session(
         &runtime,
         app,
-        session_id.clone(),
-        shell_kind,
-        exec_override,
-        cols,
-        rows,
+        local::LocalSessionSpec {
+            session_id: session_id.clone(),
+            shell: shell_kind,
+            exec_override,
+            cols,
+            rows,
+            cwd,
+        },
     )
     .inspect_err(|e| log::error!("create_session: spawn failed for {session_id}: {e}"))?;
     log::info!("create_session: session {session_id} ready");

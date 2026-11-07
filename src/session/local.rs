@@ -450,16 +450,32 @@ fn shell_command(shell: ShellKind) -> CommandBuilder {
     }
 }
 
+/// 本地会话启动参数（参数对象，避免 spawn 函数参数列表过长）
+pub struct LocalSessionSpec {
+    pub session_id: String,
+    pub shell: ShellKind,
+    pub exec_override: Option<String>,
+    pub cols: u16,
+    pub rows: u16,
+    /// shell 起始工作目录（资源管理器右键「用 MyTerm 打开」传入）；
+    /// 仅当路径确实存在且为目录时生效，无效路径回退 shell 默认目录，避免启动失败
+    pub cwd: Option<String>,
+}
+
 /// 创建本地 PTY 会话：spawn shell + 启动读/Term 双任务，返回 command 侧句柄
 pub fn spawn_local_session(
     runtime: &Runtime,
     app: AppHandle,
-    session_id: String,
-    shell: ShellKind,
-    exec_override: Option<String>,
-    cols: u16,
-    rows: u16,
+    spec: LocalSessionSpec,
 ) -> Result<super::SessionHandle, String> {
+    let LocalSessionSpec {
+        session_id,
+        shell,
+        exec_override,
+        cols,
+        rows,
+        cwd,
+    } = spec;
     let pty_system = NativePtySystem::default();
     let pair = pty_system
         .openpty(PtySize {
@@ -470,9 +486,17 @@ pub fn spawn_local_session(
         })
         .map_err(|e| format!("openpty failed: {e}"))?;
 
+    // 启动命令：shell 种类 / exec 覆盖 + 可选起始目录（右键打开目录场景）
+    let mut command = resolve_command(shell, &exec_override);
+    if let Some(dir) = cwd.as_deref() {
+        // 目录不存在时不设置，交给 shell 用默认目录，避免 spawn 直接失败
+        if std::path::Path::new(dir).is_dir() {
+            command.cwd(dir);
+        }
+    }
     let child = pair
         .slave
-        .spawn_command(resolve_command(shell, &exec_override))
+        .spawn_command(command)
         .map_err(|e| format!("spawn shell failed: {e}"))?;
     // 父进程侧不再需要 slave（shell 已持有），立即释放句柄
     drop(pair.slave);

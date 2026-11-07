@@ -21,6 +21,7 @@
  * - v-show 而不是 v-if 控制左/右栏显示（避免 DOM 销毁重建开销）
  */
 import { ref, computed, onMounted } from "vue";
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { usePanelStore, type DockSide } from "./stores/panelStore";
 import { usePaneStore } from "./stores/paneStore";
@@ -55,6 +56,19 @@ onMounted(async () => {
   } catch (err) {
     console.error("session-ended listen failed:", err);
   }
+  // 资源管理器右键「用 MyTerm 打开」：运行中实例由单实例插件转发 open-directory 事件；
+  // 首次启动则从后端取走初始化目录参数（取一次即清空，避免重复开 tab）
+  const openDir = (dir: string) => {
+    if (dir) pane.openDirectoryTab(dir);
+  };
+  try {
+    await listen<string>("open-directory", (e) => openDir(e.payload));
+  } catch (err) {
+    console.error("open-directory listen failed:", err);
+  }
+  invoke<string | null>("take_open_directory")
+    .then((dir) => openDir(dir ?? ""))
+    .catch((err) => console.warn("take_open_directory failed:", err));
 });
 
 // 快速命令全局快捷键触发（store 内匹配 → 命中即占位发送 + 广播事件给面板提示；Phase 9 收编统一快捷键管理）

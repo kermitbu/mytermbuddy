@@ -30,6 +30,8 @@ export interface TermTab {
   hostId?: string;
   /** shell 种类（"powershell"/"cmd"/…），本地环境必有；透传给 create_session 启动正确 shell */
   shell?: string;
+  /** 本地 shell 起始工作目录（资源管理器右键「用 MyTerm 打开」时传入，缺省用 shell 默认目录） */
+  cwd?: string;
   /** SSH 连接信息：存在时为 SSH 会话，TerminalCanvas 挂载时调 create_ssh_session 建立真实连接；
    *  不含本地 shell（本地走 shell 字段）；密码仅本次连接使用，不落盘 */
   ssh?: {
@@ -285,6 +287,8 @@ export const usePaneStore = defineStore("pane", () => {
     name: string;
     shell?: string;
     ssh?: TermTab["ssh"];
+    /** 本地 shell 起始目录（资源管理器右键打开目录时使用） */
+    cwd?: string;
   }): string => {
     const sessionId = `term-${seq++}`;
     // 同主机内按顺序编号（如 "1. PowerShell" / "2. PowerShell"），关闭后计数继续递增以便区分
@@ -299,6 +303,7 @@ export const usePaneStore = defineStore("pane", () => {
       sessionId,
       hostId: host.id,
       shell: host.shell,
+      cwd: host.cwd,
       ssh: host.ssh ? { ...host.ssh, displayName: title } : host.ssh,
     };
     const target =
@@ -316,6 +321,16 @@ export const usePaneStore = defineStore("pane", () => {
 
   /** 群发视图 tab 的固定 id（全局唯一，树上只应存在一个） */
   const BROADCAST_TAB_ID = "broadcast-view";
+
+  /** 资源管理器右键「用 MyTerm 打开」：在活动 pane 新建本地 tab，并以指定目录为起始工作目录。
+   *  固定用 PowerShell（Windows 必有），不复用上次选择，避免 shell 语义与目录场景混淆。 */
+  const openDirectoryTab = (dir: string): string =>
+    openTerminalForHost({
+      id: "local-powershell",
+      name: "PowerShell",
+      shell: "powershell",
+      cwd: dir,
+    });
 
   /** 打开/激活「命令群发」视图 tab：在活动 leaf 新建一个 broadcast 类型 tab 并激活，
    * 已有则直接激活。原有终端 tab 不受影响——群发不再覆盖整个主区，用户仍可随时切回先前打开的 tab。 */
@@ -670,6 +685,7 @@ export const usePaneStore = defineStore("pane", () => {
     collectTabs,
     openSessionTab,
     openTerminalForHost,
+    openDirectoryTab,
     openBroadcastTab,
     closeBroadcastTab,
     closeTab,

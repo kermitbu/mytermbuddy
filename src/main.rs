@@ -14,10 +14,11 @@ mod monitor;
 mod secrets;
 mod session;
 mod sftp;
+mod shell_integration;
 mod terminal;
 
 use std::sync::Arc;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tokio::runtime::Runtime;
 
 fn main() {
@@ -35,9 +36,23 @@ fn main() {
     let runtime = Arc::new(Runtime::new().expect("failed to create tokio runtime"));
 
     tauri::Builder::default()
+        // 单实例必须最先注册：资源管理器右键再次唤起时，把目录参数转交已运行实例，
+        // 避免弹出第二个窗口（首次启动的目录参数走下面的 PendingOpenDirectory）
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.unminimize();
+                let _ = win.set_focus();
+            }
+            if let Some(dir) = shell_integration::directory_arg(&argv) {
+                let _ = app.emit("open-directory", dir);
+            }
+        }))
         .manage(runtime)
         .manage(session::SessionRegistry::new())
         .manage(session::SessionManager::new())
+        .manage(shell_integration::PendingOpenDirectory::new(
+            shell_integration::directory_arg(&std::env::args().collect::<Vec<_>>()),
+        ))
         .setup(|app| {
             // setup 阶段注入 AppHandle 并种子本地 shell 主机：此时 Tauri 已就绪，
             // 可安全克隆 handle 供后续事件推送；本地 shell 检测为同步调用，无阻塞风险。
@@ -100,6 +115,9 @@ fn main() {
             sftp::sftp_remove,
             sftp::sftp_rename,
             monitor::monitor_snapshot,
+            shell_integration::shell_integration_status,
+            shell_integration::set_shell_integration,
+            shell_integration::take_open_directory,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

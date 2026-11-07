@@ -1,5 +1,17 @@
 # AI 变更记录
 
+## 2026-11-07 设置页新增「资源管理器右键菜单」集成
+
+- 背景/动机：用户要求在设置里增加配置项，把 MyTerm 集成到资源管理器右键菜单——在某个文件夹（或其空白处）右键可选「用 MyTerm 打开」，即自动新建一个 tab 并把目录切到该文件夹。
+- 关键改动点（后端）：
+  1. 新增 `src/shell_integration.rs`：只写当前用户注册表（HKCU，免管理员权限）——`Directory\shell\MyTerm`（文件夹本体，参数 `%1`）与 `Directory\Background\shell\MyTerm`（目录空白处，参数 `%V`），菜单命令为 `"<exe>" "<目录>"`；提供 `shell_integration_status`（`reg query` 判定是否已注册）、`set_shell_integration(enabled)`（`reg add`/`reg delete`，幂等）、`take_open_directory`（取走首次启动携带的目录）。统一用 `reg.exe` 子进程，不引入 `winreg` 新依赖。
+  2. `Cargo.toml` 增加 `tauri-plugin-single-instance = "2"`：已运行实例被二次唤起时不再开新进程，而是 `unminimize + set_focus` 并向主窗口 `emit("open-directory", dir)`。
+  3. `main.rs`：注册单实例插件（回调里用 `shell_integration::directory_arg` 解析首个「确实存在的目录」参数）；`.manage(PendingOpenDirectory::new(启动参数中的目录))` 解决**首次启动**时前端尚未挂上 `listen` 的时序丢事件问题；注册三个新 command。
+  4. `session/local.rs`：`spawn_local_session` 改为参数对象 `LocalSessionSpec { session_id, shell, exec_override, cols, rows, cwd }`（同时修掉 clippy `too_many_arguments 8/7`），并新增 `cwd`——PTY spawn 时直接 `command.cwd(dir)`，目录不存在则回退 shell 默认目录，避免 spawn 直接失败；`session/mod.rs` 的 `create_session` 增加 `cwd` 参数并改用参数对象调用。
+- 关键改动点（前端）：`paneStore` 的 `TermTab` 增加 `cwd?` 并新增 `openDirectoryTab(dir)`（固定用 PowerShell 在活动 pane 新建 tab，不复用上次选择的 shell）；`PaneView` → `TerminalCanvas` 透传 `:cwd`，`create_session` invoke 带上 `cwd`；`App.vue` 同时监听 `open-directory` 事件与首次启动的 `take_open_directory`；`SettingsPage` 新增「系统集成」分组 + 开关（先写后端再更新 UI，失败回滚显示）。
+- 约束与权衡：`cwd` 在 spawn 时设置而非事后发 `cd`，无闪烁且语义清晰；菜单项固定新开 tab 而不复用已有 tab，符合「在当前窗口新开 tab」的诉求；`reg add` 失败会把 stderr 回传给前端便于提示。注意：dev 模式下注册的是 `target\debug\myterm.exe`，实机验证需用打包后的安装版，或在 dev 下重新点一次开关以刷新 exe 路径。
+- 验证：`cargo clippy --all-targets -- -D warnings` 零告警、`cargo test` 32 passed、`npm run build` 通过。实机需验：设置页打开开关 → 资源管理器右键文件夹/空白处出现「用 MyTerm 打开」→ 点击后（未运行则启动、已运行则聚焦）新建 tab 且提示符目录即为该文件夹；关闭开关后菜单项消失。
+
 ## 2026-11-07 修复中文输入被打断（组字期间 input 被误发送）
 
 - 背景/动机：上一版 IME 承载层上线后，用户反馈「候选框闪一下就消失、有的汉字能输入有的不能、输入内容乱」。根因是组字期间浏览器持续派发 `input` 事件（内容为未上屏的拼音字母），`onImeInput` 未区分组合态，把这些拼音当文本写进 PTY 并**清空承载层**——直接摧毁输入法内部组字状态，导致候选窗闪退与上屏丢字。
