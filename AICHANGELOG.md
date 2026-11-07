@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-11-07 左侧栏「主机分组 / 连接」改为各自独立滚动
+
+- 需求：主机分组与连接两部分各用独立滚动条；主机分组有最大可用高度，未达上限时连接区紧跟其下，主机过多时分组区定高、连接不再下移。
+- 实现：`SessionPanel.vue` 容器去掉整体 `overflow-y: auto`，改为 `overflow: hidden`；两个 section 标记为 `sp-section--groups` / `sp-section--connections`。
+  - 主机分组：`flex: 0 1 auto` + `max-height: 50%`（内容少时贴合内容高度，超过左栏一半后内部滚动）。
+  - 连接：`flex: 1 1 auto` + `min-height: 0`，列表区 `overflow-y: auto`，占满剩余高度独立滚动。
+  - 分区标题 `.sp-head` 设 `flex-shrink: 0`，滚动只发生在列表区。
+- 滚动条样式复用上一轮侧栏统一深色细条（`.side-panel *`），两区内部滚动均跟随主题。
+
 ## 2026-11-07 侧栏滚动条统一为主题深色细条
 
 - 现象：打开多个连接后侧栏出现 WebView2 默认的浅色原生滚动条，与深色主题不一致。

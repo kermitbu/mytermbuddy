@@ -144,8 +144,8 @@ const onLeaveRoot = () => {
 
 <template>
   <div class="session-panel">
-    <!-- 第一段：主机分组 -->
-    <section class="sp-section">
+    <!-- 第一段：主机分组（独立滚动；内容少时高度贴合内容，最多占左栏一半） -->
+    <section class="sp-section sp-section--groups">
       <div class="sp-head" @click="toggle('groups')">
         <span class="sp-caret" :class="{ 'is-collapsed': collapsed.groups }">
           <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
@@ -181,8 +181,9 @@ const onLeaveRoot = () => {
       </div>
     </section>
 
-    <!-- 第二段：连接树（原「已连接主机」+「连接」两段整合，主机为父节点、会话为子节点） -->
-    <section class="sp-section">
+    <!-- 第二段：连接树（原「已连接主机」+「连接」两段整合，主机为父节点、会话为子节点）。
+         独立滚动，占据主机分组区之后的剩余高度 -->
+    <section class="sp-section sp-section--connections">
       <div class="sp-head" @click="toggle('connections')">
         <span class="sp-caret" :class="{ 'is-collapsed': collapsed.connections }">
           <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
@@ -269,10 +270,51 @@ const onLeaveRoot = () => {
 <style scoped src="./side-panel-shared.css"></style>
 
 <style scoped>
+/* 左侧栏改为「两个分区各自滚动」：容器本身不再整体滚动 */
 .session-panel {
   display: flex;
   flex-direction: column;
   height: 100%;
+  overflow: hidden;
+}
+
+/* 分区通用：竖向 flex 容器，标题固定、列表区可收缩滚动 */
+.session-panel .sp-section {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  /* 覆盖共享样式里的 flex-shrink: 0，允许分组区按内容收缩 */
+  flex-shrink: 1;
+}
+
+/* 分区标题（28px）不参与收缩，滚动只发生在下方列表 */
+.session-panel .sp-section > .sp-head {
+  flex-shrink: 0;
+}
+
+/* 主机分组区：高度贴合内容（flex-basis auto），最多占左栏 50%；
+   主机多到超过上限后，该区高度不再增长，改由内部列表滚动 */
+.session-panel .sp-section--groups {
+  flex: 0 1 auto;
+  max-height: 50%;
+}
+
+.session-panel .sp-section--groups .sp-list {
+  overflow-y: auto;
+  min-height: 0;
+}
+
+/* 连接区：占满剩余高度并内部独立滚动；连接少时列表自然贴在分组区下方 */
+.session-panel .sp-section--connections {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  border-bottom: none;
+}
+
+.session-panel .sp-section--connections .sp-list {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
 }
 
