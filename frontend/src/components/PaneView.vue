@@ -163,6 +163,13 @@ const splitFromMenu = (direction: "horizontal" | "vertical") => {
   closeTabMenu();
 };
 
+/** 菜单项点击：进入内联改名（复用双击改名同一套状态与提交逻辑） */
+const renameFromMenu = () => {
+  if (!menu.value) return;
+  startTabRename(menu.value.tab);
+  closeTabMenu();
+};
+
 /** 显式关闭 tab（× 按钮）：终端 tab 同步关掉后端 PTY 会话；群发视图 tab 无对应会话，仅关 tab */
 const closeTabAndSession = (tab: TermTab) => {
   if (props.node.kind !== "leaf") return;
@@ -207,7 +214,13 @@ watch(
 );
 
 // ========== 全局监听：点击任意处 / Esc 关闭右键菜单（随实例卸载移除，避免树收缩后监听泄漏） ==========
-const onGlobalPointerDown = () => closeTabMenu();
+/** 菜单 DOM 引用：用于区分「点在菜单内部」还是「点在菜单外」 */
+const menuEl = ref<HTMLElement | null>(null);
+const onGlobalPointerDown = (e: PointerEvent) => {
+  // 点在菜单内部时不能关闭：捕获阶段先关会让 Vue 在 pointerup 前移除菜单 DOM，导致菜单项 click 落空
+  if (menuEl.value && e.target instanceof Node && menuEl.value.contains(e.target)) return;
+  closeTabMenu();
+};
 const onGlobalKeyDown = (e: KeyboardEvent) => {
   if (e.key === "Escape") closeTabMenu();
 };
@@ -315,10 +328,13 @@ onUnmounted(() => {
     <Teleport to="body">
       <div
         v-if="menu"
+        ref="menuEl"
         class="tab-ctx-menu"
         :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
         @pointerdown.stop
       >
+        <button class="ctx-item" @click="renameFromMenu">重命名</button>
+        <div class="ctx-sep" />
         <button class="ctx-item" @click="splitFromMenu('horizontal')">向右拆分</button>
         <button class="ctx-item" @click="splitFromMenu('vertical')">向下拆分</button>
       </div>
@@ -575,5 +591,11 @@ onUnmounted(() => {
 }
 .ctx-item:hover {
   background: #45475a;
+}
+/* 菜单分组分隔线：重命名与拆分操作视觉分区 */
+.ctx-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: #313244;
 }
 </style>
