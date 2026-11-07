@@ -615,6 +615,37 @@ export const usePaneStore = defineStore("pane", () => {
   };
 
   /**
+   * 按「连接」id 关闭会话（侧栏连接树右键「关闭」）：
+   * 本地 shell 会话的 id 是 tab.id，SSH/后端会话的 id 是 sessionId，统一按两者匹配主区 tab。
+   * 找到 tab → closeTab + close_session（与 × 按钮路径一致）；找不到 → 直接关后端 PTY。
+   */
+  const closeSessionById = (id: string) => {
+    const walk = (
+      node: PaneNode | null,
+    ): { paneId: string; tabId: string; sessionId?: string; kind?: TermTab["kind"] } | null => {
+      if (!node) return null;
+      if (node.kind === "leaf") {
+        const t = node.tabs.find((x) => x.id === id || x.sessionId === id);
+        return t ? { paneId: node.id, tabId: t.id, sessionId: t.sessionId, kind: t.kind } : null;
+      }
+      return walk(node.children[0]) ?? walk(node.children[1]);
+    };
+    const hit = walk(root.value);
+    if (!hit) {
+      invoke("close_session", { sessionId: id }).catch((e) =>
+        console.warn(`close_session failed for ${id}:`, e),
+      );
+      return;
+    }
+    closeTab(hit.paneId, hit.tabId);
+    if (hit.kind !== "broadcast" && hit.sessionId) {
+      invoke("close_session", { sessionId: hit.sessionId }).catch((e) =>
+        console.warn(`close_session failed for ${hit.sessionId}:`, e),
+      );
+    }
+  };
+
+  /**
    * 右键 tab 拆分（分屏入口一）：把该 tab 移到原 pane 右侧（horizontal）或下侧（vertical）的新 pane。
    * 流程：先按目标 leaf 位置插入 split（新 leaf 持有该 tab），再从原 leaf 摘走 tab（空则收缩）。
    */
@@ -776,6 +807,7 @@ export const usePaneStore = defineStore("pane", () => {
     openBroadcastTab,
     closeBroadcastTab,
     closeTab,
+    closeSessionById,
     renameTab,
     updateHostConnection,
     closeHostTabs,

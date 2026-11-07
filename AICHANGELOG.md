@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-11-07 侧栏连接树支持右键菜单
+
+- 需求：主机节点右键可关闭该主机连接；具体连接右键支持关闭 / 复制 / 重命名。
+- 实现：
+  - `SessionPanel.vue`：主机与会话节点绑定 `contextmenu`，弹出 Teleport 到 body 的深色菜单（按视口裁剪、点击外部或 Esc 关闭，样式全部取主题变量）；
+  - 主机菜单「关闭主机连接」→ `paneStore.closeHostTabs(hostId)`，关闭该主机全部终端 tab 与后端 PTY；
+  - 连接菜单「关闭」→ 新增 `sessionStore.closeSession(id)`，内部走新增的 `paneStore.closeSessionById(id)`：本地 shell 会话 id 是 tab.id、SSH 会话 id 是 sessionId，统一按两者定位 tab 后关闭，无对应视图则直接关后端 PTY；
+  - 「复制」→ `openHostNewTab(host)`，按同一主机配置（shell 或 SSH 参数）再开一个连接；「重命名」→ 复用连接树既有内联改名输入框。
+
 ## 2026-11-07 tab 滚动箭头改用 SVG 并在边界禁用
 
 - 需求：箭头风格更精致（用 SVG 绘制），且滚到两端时不要消失，改为不可点击，避免连点时误触最右 tab 的 × 关闭。

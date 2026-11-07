@@ -196,6 +196,15 @@ export const useSessionStore = defineStore("session", () => {
     if (s) s.name = trimmed;
   };
 
+  /**
+   * 关闭指定「连接」（侧栏连接树右键「关闭」）：委托 paneStore 按 tab.id/sessionId 定位并关后端 PTY；
+   * 静态会话列表（SSH）同步移除，避免等待后端推送期间残留。
+   */
+  const closeSession = (id: string) => {
+    pane.closeSessionById(id);
+    sessions.value = sessions.value.filter((s) => s.id !== id);
+  };
+
   /** 编辑已存在主机的连接配置（IP/用户/密码/端口/分组/显示名）：更新前端 Host 对象，
    *  分组变化时移动并持久化；同步已开 tab 的 ssh/shell 配置（下次新建该主机终端用新参数，
    *  已建立连接不自动重连，符合终端工具常理）。密码留空则保留原值（编辑时不回显、不清空）。 */
@@ -891,6 +900,7 @@ export const useSessionStore = defineStore("session", () => {
     selectHost,
     selectSession,
     renameSession,
+    closeSession,
     createHost,
     findHostById,
     editingHostId,

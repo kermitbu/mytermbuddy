@@ -6,12 +6,14 @@
  * 第二段：连接树（原「已连接主机」+「连接」两段整合）——已连接主机为父节点，
  *         展开后列出该主机的会话子节点；点击会话 → 主窗体切到该会话
  */
-import { computed, reactive, ref, watch } from "vue";
-import { useSessionStore } from "../stores/sessionStore";
+import { computed, reactive, ref, watch, onMounted, onUnmounted } from "vue";
+import { usePaneStore } from "../stores/paneStore";
+import { useSessionStore, type Host, type Session } from "../stores/sessionStore";
 import GroupTree from "./GroupTree.vue";
 import { hostGlyph, hostGlyphColor, nf } from "../nerdIcons";
 
 const session = useSessionStore();
+const pane = usePaneStore();
 // 两段折叠状态（false=展开，true=折叠），类 VSCode 资源管理器分区
 const collapsed = reactive({ groups: false, connections: false });
 const toggle = (key: "groups" | "connections") => {
@@ -83,6 +85,77 @@ const commitEdit = (s: { id: string }) => {
 const cancelEdit = () => {
   editingId.value = null;
 };
+
+// --- 连接树右键菜单：主机 = 关闭该主机全部连接；连接 = 关闭 / 复制 / 重命名 ---
+/** 菜单目标：主机父节点或某个具体连接（host 完整对象供「复制」复用其 shell/ssh 配置） */
+type MenuTarget =
+  | { kind: "host"; host: Host }
+  | { kind: "session"; session: Session; host: Host };
+const ctxMenu = ref<{ x: number; y: number; target: MenuTarget } | null>(null);
+const ctxMenuEl = ref<HTMLElement | null>(null);
+const closeMenu = () => {
+  ctxMenu.value = null;
+};
+
+/** 打开菜单：按视口边界裁剪，贴右/下边缘时菜单不会被截断 */
+const openMenu = (e: MouseEvent, target: MenuTarget) => {
+  const MENU_W = 160;
+  const MENU_H = target.kind === "host" ? 40 : 108;
+  ctxMenu.value = {
+    x: Math.min(e.clientX, window.innerWidth - MENU_W - 8),
+    y: Math.min(e.clientY, window.innerHeight - MENU_H - 8),
+    target,
+  };
+};
+
+/** 关闭主机的全部连接：终端 tab 与后端 PTY 一并关闭（复用删除主机所用的清理路径） */
+const closeHostConnections = () => {
+  const t = ctxMenu.value?.target;
+  closeMenu();
+  if (t?.kind !== "host") return;
+  pane.closeHostTabs(t.host.id);
+};
+
+/** 关闭单个连接：store 内按 tab.id / sessionId 统一定位 */
+const closeConnection = () => {
+  const t = ctxMenu.value?.target;
+  closeMenu();
+  if (t?.kind !== "session") return;
+  session.closeSession(t.session.id);
+};
+
+/** 复制连接：按同一主机配置再开一个终端 tab（本地 shell / SSH 参数沿用 Host） */
+const duplicateConnection = () => {
+  const t = ctxMenu.value?.target;
+  closeMenu();
+  if (t?.kind !== "session") return;
+  session.openHostNewTab(t.host);
+};
+
+/** 重命名连接：复用连接树的内联改名输入框 */
+const renameConnection = () => {
+  const t = ctxMenu.value?.target;
+  closeMenu();
+  if (t?.kind !== "session") return;
+  startEdit(t.session);
+};
+
+/** 点击菜单外部 / Esc 关闭；捕获阶段判断菜单内部，避免菜单项 click 落空 */
+const onGlobalPointerDown = (e: PointerEvent) => {
+  if (ctxMenuEl.value && e.target instanceof Node && ctxMenuEl.value.contains(e.target)) return;
+  closeMenu();
+};
+const onGlobalKeyDown = (e: KeyboardEvent) => {
+  if (e.key === "Escape") closeMenu();
+};
+onMounted(() => {
+  window.addEventListener("pointerdown", onGlobalPointerDown, true);
+  window.addEventListener("keydown", onGlobalKeyDown);
+});
+onUnmounted(() => {
+  window.removeEventListener("pointerdown", onGlobalPointerDown, true);
+  window.removeEventListener("keydown", onGlobalKeyDown);
+});
 
 
 
@@ -199,6 +272,7 @@ const onLeaveRoot = () => {
             class="sp-item sp-tree-host"
             :class="{ sel: session.selectedHostId === node.host.id && !isExpanded(node.host.id) }"
             @click="toggleHost(node.host.id)"
+            @contextmenu.prevent.stop="openMenu($event, { kind: 'host', host: node.host })"
           >
             <span class="sp-caret" :class="{ 'is-collapsed': !isExpanded(node.host.id) }">
               <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
@@ -220,6 +294,7 @@ const onLeaveRoot = () => {
               class="sp-item sp-tree-session"
               :class="{ sel: session.selectedSessionId === s.id }"
               @click="onSessionClick(s, node.host.id)"
+              @contextmenu.prevent.stop="openMenu($event, { kind: 'session', session: s, host: node.host })"
             >
               <input
                 v-if="editingId === s.id"
@@ -241,6 +316,26 @@ const onLeaveRoot = () => {
       </div>
     </section>
   </div>
+
+  <!-- 连接树右键菜单（Teleport 到 body，固定定位，避免被侧栏滚动容器裁剪） -->
+  <Teleport to="body">
+    <div
+      v-if="ctxMenu"
+      ref="ctxMenuEl"
+      class="sp-ctx-menu"
+      :style="{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px` }"
+      @contextmenu.prevent
+    >
+      <template v-if="ctxMenu.target.kind === 'host'">
+        <button class="sp-ctx-item" @click="closeHostConnections">关闭主机连接</button>
+      </template>
+      <template v-else>
+        <button class="sp-ctx-item" @click="closeConnection">关闭</button>
+        <button class="sp-ctx-item" @click="duplicateConnection">复制</button>
+        <button class="sp-ctx-item" @click="renameConnection">重命名</button>
+      </template>
+    </div>
+  </Teleport>
 
   <!-- 新建分组弹窗 -->
   <Teleport to="body">
@@ -270,6 +365,36 @@ const onLeaveRoot = () => {
 <style scoped src="./side-panel-shared.css"></style>
 
 <style scoped>
+/* 连接树右键菜单：深色浮层，配色全部取自主题 CSS 变量 */
+.sp-ctx-menu {
+  position: fixed;
+  z-index: 2000;
+  min-width: 152px;
+  padding: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+/* 菜单项：整行可点，悬停提亮；不使用手型光标以贴合桌面观感 */
+.sp-ctx-item {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 12px;
+  text-align: left;
+  cursor: default;
+}
+.sp-ctx-item:hover {
+  background: var(--bg-panel);
+  color: var(--fg);
+}
+
 /* 左侧栏改为「两个分区各自滚动」：容器本身不再整体滚动 */
 .session-panel {
   display: flex;
