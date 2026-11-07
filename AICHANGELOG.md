@@ -1,5 +1,11 @@
 # AI 变更记录
 
+## 2026-11-07 修复关闭激活 tab 后侧栏选中焦点丢失
+
+- 现象：打开两个 tab 并选中第二个，关闭第二个后侧栏的选中高亮消失，但键盘输入实际已落到第一个 tab（主区视觉与侧栏状态不一致）。
+- 根因：`paneStore.closeTab` 只把 leaf 的 `activeTabId` 回退到相邻 tab，没有同步 `sessionStore` 的 `selectedHostId / selectedSessionId`（该同步原先只在 `activateTab` 里做）。
+- 修复：新增内部 `syncActiveSelection()`，在「关闭的是活动 pane 的激活 tab」时调用，使侧栏选中焦点跟随回退后的 tab；树已空时清空选中。非活动 pane 关闭 tab 不受影响。
+
 ## 2026-11-07 tab 右键菜单新增「关闭标签页」
 
 - 需求：在 tab 页右键菜单增加关闭功能，关闭当前 tab。

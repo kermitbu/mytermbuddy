@@ -190,6 +190,26 @@ export const usePaneStore = defineStore("pane", () => {
     leaf.activeTabId = leaf.tabs.length ? leaf.tabs[leaf.tabs.length - 1].id : null;
   };
 
+  /**
+   * 让左侧「已连接主机 / 会话」选中态跟随当前活动 pane 的激活 tab。
+   * 关闭激活 tab 后必须调用：leaf 已回退到另一个 tab，若不同步选中，
+   * 侧栏高亮会消失，但键盘输入实际已落到回退的 tab 上（状态与所见不一致）。
+   * 树已空（没有任何 tab）时清空选中焦点。
+   */
+  const syncActiveSelection = () => {
+    const leaf = activePaneId.value
+      ? findLeaf(root.value, activePaneId.value)
+      : firstLeaf(root.value);
+    const tab = leaf?.tabs.find((t) => t.id === leaf.activeTabId) ?? leaf?.tabs[0];
+    if (!leaf || !tab) {
+      const session = useSessionStore();
+      session.selectedHostId = null;
+      session.selectedSessionId = null;
+      return;
+    }
+    activateTab(leaf.id, tab.id);
+  };
+
   /** 从 leaf 移除 tab；leaf 变空则收缩树；返回该 tab（供移动/拆分复用），找不到返回 null */
   const takeTab = (paneId: string, tabId: string): TermTab | null => {
     const leaf = findLeaf(root.value, paneId);
@@ -472,6 +492,9 @@ export const usePaneStore = defineStore("pane", () => {
     const idx = leaf.tabs.findIndex((t) => t.id === tabId);
     if (idx === -1) return;
     const tab = leaf.tabs[idx];
+    // 关闭的是「活动 pane 的激活 tab」：关闭后 leaf 会回退到相邻 tab，
+    // 需同步侧栏选中焦点，否则高亮消失但输入已落到回退的 tab（状态与所见不一致）
+    const wasActiveTabInActivePane = leaf.activeTabId === tabId && activePaneId.value === paneId;
     leaf.tabs.splice(idx, 1);
     fixActiveTab(leaf, tabId);
     if (tab?.kind === "broadcast") {
@@ -482,6 +505,7 @@ export const usePaneStore = defineStore("pane", () => {
       root.value = removeLeaf(root.value, paneId);
       if (activePaneId.value === paneId) activePaneId.value = firstLeaf(root.value)?.id ?? null;
     }
+    if (wasActiveTabInActivePane) syncActiveSelection();
   };
 
   /**
