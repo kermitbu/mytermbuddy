@@ -12,7 +12,7 @@
  *
  * 说明：Phase 3 起显示区为 TerminalCanvas（订阅 Rust `session-output` 快照 + Canvas 2D 真实渲染）。
  */
-import { ref, onUnmounted } from "vue";
+import { nextTick, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore, type PaneNode, type TermTab } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
@@ -172,6 +172,40 @@ const closeTabAndSession = (tab: TermTab) => {
   store.closeTab(props.node.id, tab.id);
 };
 
+// ========== 激活 tab 自动滚入可视区（VSCode 行为） ==========
+// tab 开多后标签会横向溢出：新开/切换的 tab 若在视口外，需要自动滚动，避免用户手动拖滚动条
+const tabbarEl = ref<HTMLElement | null>(null);
+
+/**
+ * 让当前激活 tab 完整露出：左侧被裁则向左滚、右侧被裁则向右滚，
+ * 仅做最小幅度滚动（已可见时不动），两端留 6px 与 tabbar 内边距一致。
+ */
+const revealActiveTab = () => {
+  const bar = tabbarEl.value;
+  if (!bar) return;
+  const active = bar.querySelector<HTMLElement>(".t-tab.is-active");
+  if (!active) return;
+  const barRect = bar.getBoundingClientRect();
+  const tabRect = active.getBoundingClientRect();
+  const EDGE = 6;
+  // 向左被裁：反向补齐左侧差值
+  if (tabRect.left < barRect.left + EDGE) {
+    bar.scrollLeft -= barRect.left + EDGE - tabRect.left;
+    return;
+  }
+  // 向右被裁：正向补齐右侧差值
+  if (tabRect.right > barRect.right - EDGE) {
+    bar.scrollLeft += tabRect.right - (barRect.right - EDGE);
+  }
+};
+
+// 只在 leaf 节点有 tabbar；nextTick 等新 tab 的 DOM 插入后再测量（否则量不到新标签）
+watch(
+  () => (props.node.kind === "leaf" ? props.node.activeTabId : null),
+  () => nextTick(revealActiveTab),
+  { immediate: true },
+);
+
 // ========== 全局监听：点击任意处 / Esc 关闭右键菜单（随实例卸载移除，避免树收缩后监听泄漏） ==========
 const onGlobalPointerDown = () => closeTabMenu();
 const onGlobalKeyDown = (e: KeyboardEvent) => {
@@ -211,7 +245,7 @@ onUnmounted(() => {
     @pointerdown="store.activatePane(node.id)"
   >
     <!-- Tab Bar：tab 点击激活 / × 关闭 / 可拖拽 / 右键拆分菜单 -->
-    <div class="pane-tabbar">
+    <div ref="tabbarEl" class="pane-tabbar">
       <div
         v-for="t in node.tabs"
         :key="t.id"

@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-11-07 TabBar 激活 tab 自动滚入可视区
+
+- 背景/动机：tab 开多后横向溢出，新打开的 tab 定位在视口右侧之外，标签不可见，必须手动拖滚动条才能找到，与 VSCode「激活编辑器自动滚动到可见」的体验不符。
+- 关键改动点（`PaneView.vue`）：新增 `tabbarEl` ref 绑定 `.pane-tabbar`；`revealActiveTab()` 用 `getBoundingClientRect` 对比 tabbar 与 `.t-tab.is-active`，左侧被裁则 `scrollLeft` 左移、右侧被裁则右移，只做**最小幅度**滚动、两端留 6px（与 tabbar 内边距一致），已可见时完全不滚动；`watch` 监听 leaf 节点 `activeTabId`，`nextTick` 后执行（保证新 tab DOM 已插入可测量），`immediate` 覆盖初次挂载；split 节点返回 `null` 天然跳过。
+- 约束与权衡：仅监听激活 tab 变化，不额外挂 ResizeObserver——窗口缩放导致激活 tab 被裁属独立场景，可后续按需补；未使用 `scrollIntoView`（会连带滚动祖先容器/页面），直接算 `scrollLeft` 更可控。
+- 验证：`npm run build` 通过。实机开 10+ 个 tab：新开一个应自动滚到可见；点击左侧被裁 tab 应自动左滚；关闭末尾 tab 后激活项也应回到可见区。
+
 ## 2026-11-07 TabBar 横向滚动条改为 VSCode 风格细暗条
 
 - 背景/动机：tab 开多后 `.pane-tabbar`（`overflow-x: auto`）露出 WebView2 默认滚动条——浅色、带两端三角箭头按钮、高 17px，与深色主题完全违和（用户截图确认）。
