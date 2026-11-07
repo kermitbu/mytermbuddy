@@ -94,6 +94,13 @@ const clearAll = () => {
         <code class="ch-cmd">{{ entry.command }}</code>
         <div class="ch-sub">
           <span class="ch-time">{{ formatTime(entry.time) }}</span>
+          <!-- 使用次数标记：≥5 次视为高频，用强调色提示；仅 1 次不显示避免噪音 -->
+          <span
+            v-if="entry.useCount > 1"
+            class="ch-count"
+            :class="{ frequent: entry.useCount >= 5 }"
+            :title="`该命令已执行 ${entry.useCount} 次`"
+          >×{{ entry.useCount }}</span>
           <span v-if="tabTitle(entry.sessionId)" class="ch-tab">
             {{ tabTitle(entry.sessionId) }}
           </span>
@@ -203,6 +210,20 @@ const clearAll = () => {
   margin-top: 2px;
   font-size: calc(var(--ui-font-size) - 2px);
   color: var(--fg-dim);
+}
+.ch-count {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--bg-elevated);
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+/* 高频命令（≥5 次）：强调色底 + 主题前景，便于一眼识别常用命令 */
+.ch-count.frequent {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
 }
 .ch-tab {
   overflow: hidden;

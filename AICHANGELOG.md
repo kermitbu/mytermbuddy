@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-11-07 命令历史记录使用次数并标记高频命令
+
+- 表新增 `use_count`（默认 1）：同命令再次执行时由「删旧插新」改为 `UPDATE` 计数 +1、刷新时间与来源并保留原 id（列表 key 稳定，排序改为按最近使用时间）。
+- 旧库自动迁移：启动时 `PRAGMA table_info` 检测缺列并 `ALTER TABLE ... ADD COLUMN use_count ... DEFAULT 1`，已有历史不丢。
+- 前端 `HistoryEntry` 增加 `useCount`，乐观更新时同步累加；命令历史面板每条显示 `×N`，≥5 次用强调色标记为高频，1 次不显示避免噪音。
+- 验证：`cargo test` 40 通过（新增旧表迁移与计数累加测试）、`cargo clippy -D warnings` 零告警、`npm run build` 通过。
+
 ## 2026-11-07 命令历史改用 SQLite 持久化
 
 - 前端 `commandHistoryStore` 不再使用 localStorage：启动时从后端加载一次；新增记录先乐观插入，落库后用返回的真实 id 回填；清空同步删库。

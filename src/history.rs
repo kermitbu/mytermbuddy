@@ -14,7 +14,7 @@ use std::fs;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use tauri::{AppHandle, State};
 
@@ -24,12 +24,14 @@ const DB_FILE: &str = "history.db";
 pub const MAX_ENTRIES: i64 = 500;
 
 /// 建表语句（IF NOT EXISTS 保证重复启动幂等）
+/// `use_count` 记录同一命令被执行的累计次数（高频识别用）
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS command_history (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         command TEXT NOT NULL,
         session_id TEXT,
-        time INTEGER NOT NULL
+        time INTEGER NOT NULL,
+        use_count INTEGER NOT NULL DEFAULT 1
     );
     CREATE INDEX IF NOT EXISTS idx_command_history_time ON command_history(time DESC);
 ";
@@ -42,6 +44,8 @@ pub struct HistoryEntry {
     pub command: String,
     pub session_id: Option<String>,
     pub time: i64,
+    /// 该命令累计执行次数（1=首次；高频命令据此标记）
+    pub use_count: i64,
 }
 
 /// 历史数据库状态：单连接 + Mutex（rusqlite Connection 非 Sync，不能直接放 State）
@@ -58,8 +62,7 @@ impl HistoryState {
         let path = dir.join(DB_FILE);
         let conn = Connection::open(&path)
             .map_err(|e| format!("打开数据库 {} 失败: {e}", path.display()))?;
-        conn.execute_batch(SCHEMA)
-            .map_err(|e| format!("初始化命令历史表失败: {e}"))?;
+        ensure_schema(&conn).map_err(|e| format!("初始化命令历史表失败: {e}"))?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -68,48 +71,103 @@ impl HistoryState {
     /// 内存库降级：磁盘不可用时历史仍能在本次会话内使用，不阻塞终端功能
     pub fn in_memory() -> Result<Self, String> {
         let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
-        conn.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
+        ensure_schema(&conn).map_err(|e| e.to_string())?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
     }
 }
 
-/// 插入一条：同命令先删后插（去重且保留最新），再按 id 倒序截断到上限
-fn insert(conn: &mut Connection, command: &str, session_id: Option<String>) -> rusqlite::Result<HistoryEntry> {
+/// 建表 + 兼容旧库：早期版本的表没有 `use_count` 列，启动时按需补列（默认 1，不丢数据）
+fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(SCHEMA)?;
+    let mut stmt = conn.prepare("PRAGMA table_info(command_history)")?;
+    let mut rows = stmt.query([])?;
+    let mut has_use_count = false;
+    while let Some(row) = rows.next()? {
+        // table_info 第 2 列（索引 1）是列名
+        let name: String = row.get(1)?;
+        if name == "use_count" {
+            has_use_count = true;
+            break;
+        }
+    }
+    drop(rows);
+    if !has_use_count {
+        conn.execute(
+            "ALTER TABLE command_history ADD COLUMN use_count INTEGER NOT NULL DEFAULT 1",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
+/// 写入一条：同命令累加使用次数并刷新最近时间（保留原 id，列表 key 稳定），
+/// 随后按最近使用时间倒序截断到上限。
+fn insert(
+    conn: &mut Connection,
+    command: &str,
+    session_id: Option<String>,
+) -> rusqlite::Result<HistoryEntry> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as i64;
     let tx = conn.transaction()?;
-    tx.execute(
-        "DELETE FROM command_history WHERE command = ?1",
-        params![command],
-    )?;
-    tx.execute(
-        "INSERT INTO command_history (command, session_id, time) VALUES (?1, ?2, ?3)",
-        params![command, session_id, now],
-    )?;
-    let id = tx.last_insert_rowid();
-    // 超出上限时丢弃最旧记录：按 id 倒序保留最新 MAX_ENTRIES 条
+    // 先查同命令是否已存在：存在 → 计数 +1；不存在 → 新插入计数 1
+    let existing: Option<(i64, i64)> = tx
+        .query_row(
+            "SELECT id, use_count FROM command_history WHERE command = ?1",
+            params![command],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let entry = match existing {
+        Some((id, count)) => {
+            let count = count + 1;
+            tx.execute(
+                "UPDATE command_history SET use_count = ?1, session_id = ?2, time = ?3 \
+                 WHERE id = ?4",
+                params![count, session_id, now, id],
+            )?;
+            HistoryEntry {
+                id,
+                command: command.to_string(),
+                session_id,
+                time: now,
+                use_count: count,
+            }
+        }
+        None => {
+            tx.execute(
+                "INSERT INTO command_history (command, session_id, time, use_count) \
+                 VALUES (?1, ?2, ?3, 1)",
+                params![command, session_id, now],
+            )?;
+            HistoryEntry {
+                id: tx.last_insert_rowid(),
+                command: command.to_string(),
+                session_id,
+                time: now,
+                use_count: 1,
+            }
+        }
+    };
+    // 超出上限时丢弃最久未使用的记录（按最近使用时间倒序保留最新 500 条）
     tx.execute(
         "DELETE FROM command_history WHERE id NOT IN \
-         (SELECT id FROM command_history ORDER BY id DESC LIMIT ?1)",
+         (SELECT id FROM command_history ORDER BY time DESC, id DESC LIMIT ?1)",
         params![MAX_ENTRIES],
     )?;
     tx.commit()?;
-    Ok(HistoryEntry {
-        id,
-        command: command.to_string(),
-        session_id,
-        time: now,
-    })
+    Ok(entry)
 }
 
-/// 读取最新 MAX_ENTRIES 条（id 倒序 = 时间倒序，最新在前）
+/// 读取最近使用的 MAX_ENTRIES 条（时间倒序，最新在前）
 fn list(conn: &Connection) -> rusqlite::Result<Vec<HistoryEntry>> {
     let mut stmt = conn.prepare(
-        "SELECT id, command, session_id, time FROM command_history ORDER BY id DESC LIMIT ?1",
+        "SELECT id, command, session_id, time, use_count FROM command_history \
+         ORDER BY time DESC, id DESC LIMIT ?1",
     )?;
     let rows = stmt.query_map(params![MAX_ENTRIES], |row| {
         Ok(HistoryEntry {
@@ -117,6 +175,7 @@ fn list(conn: &Connection) -> rusqlite::Result<Vec<HistoryEntry>> {
             command: row.get(1)?,
             session_id: row.get(2)?,
             time: row.get(3)?,
+            use_count: row.get(4)?,
         })
     })?;
     rows.collect()
@@ -168,19 +227,46 @@ mod tests {
     /// 内存数据库 + 同款建表语句
     fn mem() -> Connection {
         let conn = Connection::open_in_memory().expect("内存库");
-        conn.execute_batch(SCHEMA).expect("建表");
+        ensure_schema(&conn).expect("建表");
         conn
     }
 
     #[test]
-    fn insert_dedups_and_keeps_latest() {
+    fn ensure_schema_migrates_legacy_table() {
+        // 模拟早期版本表结构（无 use_count 列）并写入一条旧记录
+        let conn = Connection::open_in_memory().expect("内存库");
+        conn.execute_batch(
+            "CREATE TABLE command_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                command TEXT NOT NULL,
+                session_id TEXT,
+                time INTEGER NOT NULL
+            );
+            INSERT INTO command_history (command, session_id, time) VALUES ('old', NULL, 1);",
+        )
+        .expect("旧表");
+        ensure_schema(&conn).expect("迁移");
+        let count: i64 = conn
+            .query_row(
+                "SELECT use_count FROM command_history WHERE command = 'old'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("读取计数");
+        assert_eq!(count, 1, "旧记录迁移后默认计数为 1");
+    }
+
+    #[test]
+    fn insert_dedups_and_counts_usage() {
         let mut conn = mem();
-        insert(&mut conn, "ls", Some("s1".into())).expect("插入");
-        let newer = insert(&mut conn, "ls", Some("s2".into())).expect("插入");
+        let first = insert(&mut conn, "ls", Some("s1".into())).expect("插入");
+        let second = insert(&mut conn, "ls", Some("s2".into())).expect("插入");
         let all = list(&conn).expect("读取");
         assert_eq!(all.len(), 1, "同命令应只保留一条");
-        assert_eq!(all[0].id, newer.id, "应保留最新一次记录");
-        assert_eq!(all[0].session_id.as_deref(), Some("s2"));
+        assert_eq!(all[0].id, first.id, "重复执行应保留原 id（列表 key 稳定）");
+        assert_eq!(second.id, first.id);
+        assert_eq!(all[0].use_count, 2, "重复执行应累加使用次数");
+        assert_eq!(all[0].session_id.as_deref(), Some("s2"), "来源应刷新为最近一次");
     }
 
     #[test]

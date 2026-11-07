@@ -22,6 +22,8 @@ export interface HistoryEntry {
   sessionId?: string;
   /** 执行时间（毫秒） */
   time: number;
+  /** 该命令累计执行次数（1=首次；面板据此标记高频命令） */
+  useCount: number;
 }
 
 /** 历史上限（与后端 MAX_ENTRIES 保持一致） */
@@ -44,19 +46,26 @@ export const useCommandHistoryStore = defineStore("commandHistory", () => {
     }
   };
 
-  /** 新增一条：本地先乐观插入，后端落库后用返回的真实 id 替换占位项 */
+  /** 新增一条：本地先乐观累加次数并置顶，后端落库后用真实条目回填 */
   const add = (command: string, sessionId?: string) => {
     const cmd = command.trim();
     if (!cmd) return;
-    // 负数占位 id：临时唯一，落库后替换为数据库 id
-    const tempId = -Date.now();
+    const prev = entries.value.find((e) => e.command === cmd);
+    // 负数占位 id：首次新建时临时唯一，落库后替换为数据库 id
+    const optimistic: HistoryEntry = {
+      id: prev?.id ?? -Date.now(),
+      command: cmd,
+      sessionId,
+      time: Date.now(),
+      useCount: (prev?.useCount ?? 0) + 1,
+    };
     entries.value = [
-      { id: tempId, command: cmd, sessionId, time: Date.now() },
+      optimistic,
       ...entries.value.filter((e) => e.command !== cmd),
     ].slice(0, MAX_ENTRIES);
     invoke<HistoryEntry>("history_add", { command: cmd, sessionId: sessionId ?? null })
       .then((saved) => {
-        const idx = entries.value.findIndex((e) => e.id === tempId);
+        const idx = entries.value.findIndex((e) => e.command === cmd);
         if (idx >= 0) entries.value[idx] = saved;
       })
       .catch((e) => console.warn("保存命令历史失败：", e));
