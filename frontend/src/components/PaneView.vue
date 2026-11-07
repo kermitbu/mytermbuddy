@@ -242,20 +242,59 @@ const onGlobalKeyDown = (e: KeyboardEvent) => {
 window.addEventListener("pointerdown", onGlobalPointerDown, true); // 捕获阶段：先于 tab 点击关闭
 window.addEventListener("keydown", onGlobalKeyDown);
 
+// ========== tab 溢出时的左右滚动箭头 ==========
+/** 箭头显隐：仅在对应方向还有未露出的 tab 时显示 */
+const canScrollLeft = ref(false);
+const canScrollRight = ref(false);
+/** 单次点击的滚动步长（约 3 个标签宽度） */
+const TAB_SCROLL_STEP = 180;
+
+const updateTabScrollHints = () => {
+  const bar = tabbarEl.value;
+  if (!bar) return;
+  const max = bar.scrollWidth - bar.clientWidth;
+  canScrollLeft.value = bar.scrollLeft > 1;
+  canScrollRight.value = max > 1 && bar.scrollLeft < max - 1;
+};
+
+/** 点击箭头：固定步长平滑滚动（滚动事件会回头刷新箭头显隐） */
+const scrollTabs = (dir: -1 | 1) => {
+  tabbarEl.value?.scrollBy({ left: dir * TAB_SCROLL_STEP, behavior: "smooth" });
+};
+
+/** tab 增删/改名会改变总宽度，重新判断箭头显隐 */
+watch(
+  () =>
+    props.node.kind === "leaf"
+      ? props.node.tabs.map((t) => `${t.id}:${t.title}`).join("|")
+      : "",
+  () => nextTick(updateTabScrollHints),
+);
+
 // tab 栏横向滚动条：原生伪元素无法渐变，挂覆盖式自绘条（渐变显隐，见 overlayScrollbar.ts）。
-// 自绘层挂在 tabbar 的父级（不滚动的 .pane-leaf）：若挂在 tabbar 自身，thumb 会随横向滚动一起位移
+// 自绘层挂在 tabbar 的父级（不滚动的 .tabbar-wrap）：若挂在 tabbar 自身，thumb 会随横向滚动一起位移
 let tabbarScrollbarCleanup: (() => void) | null = null;
+/** tab 栏宽度变化（窗口缩放 / 侧栏开合 / 箭头出现占位）时刷新箭头显隐 */
+let tabbarResizeObserver: ResizeObserver | null = null;
 watch(tabbarEl, (el) => {
   tabbarScrollbarCleanup?.();
   tabbarScrollbarCleanup = el
     ? attachOverlayScrollbar(el, "horizontal", el.parentElement)
     : null;
+  tabbarResizeObserver?.disconnect();
+  tabbarResizeObserver = null;
+  if (el) {
+    tabbarResizeObserver = new ResizeObserver(updateTabScrollHints);
+    tabbarResizeObserver.observe(el);
+    nextTick(updateTabScrollHints);
+  }
 });
 
 onUnmounted(() => {
   window.removeEventListener("pointerdown", onGlobalPointerDown, true);
   window.removeEventListener("keydown", onGlobalKeyDown);
   tabbarScrollbarCleanup?.();
+  tabbarResizeObserver?.disconnect();
 });
 </script>
 
@@ -284,39 +323,54 @@ onUnmounted(() => {
     :class="{ 'is-active': node.id === store.activePaneId }"
     @pointerdown="store.activatePane(node.id)"
   >
-    <!-- Tab Bar：tab 点击激活 / × 关闭 / 可拖拽 / 右键拆分菜单 -->
-    <div ref="tabbarEl" class="pane-tabbar">
-      <div
-        v-for="t in node.tabs"
-        :key="t.id"
-        class="t-tab"
-        :class="{ 'is-active': t.id === node.activeTabId, 'is-drop-target': dropTargetTabId === t.id }"
-        :draggable="editingTabId !== t.id"
-        @click="onTabClick(node.id, t)"
-        @dragstart="store.beginTabDrag(node.id, t.id, $event)"
-        @dragend="store.endTabDrag(); clearDropTarget()"
-        @dragover.prevent="onTabDragOver(t)"
-        @dragleave="clearDropTarget"
-        @drop.stop="onTabDrop(t)"
-        @contextmenu.prevent="openTabMenu($event, t)"
-      >
-        <input
-          v-if="editingTabId === t.id"
-          v-model="editingName"
-          v-focus
-          class="t-rename"
-          :size="Math.max(4, editingName.length || 4)"
-          @click.stop
-          @keydown.enter="commitTabRename(t)"
-          @keydown.esc="cancelTabRename"
-          @blur="commitTabRename(t)"
-        />
-        <template v-else>
-          <span class="t-ico" :style="tabColor(t) ? { color: tabColor(t) } : null">{{ nf(tabGlyph(t)) }}</span>
-          <span class="t-title" @dblclick="onTabTitleDblClick(t)">{{ t.title }}</span>
-        </template>
-        <span class="t-close" title="关闭" @click.stop="closeTabAndSession(t)">×</span>
+    <!-- Tab Bar：tab 点击激活 / × 关闭 / 可拖拽 / 右键拆分菜单
+      tab 溢出时左右两端出现滚动箭头（仅溢出方向显示），点击按固定步长平滑滚动 -->
+    <div class="tabbar-wrap">
+      <button
+        v-if="canScrollLeft"
+        class="tab-arrow is-left"
+        title="向左滚动"
+        @click="scrollTabs(-1)"
+      >‹</button>
+      <div ref="tabbarEl" class="pane-tabbar" @scroll="updateTabScrollHints">
+        <div
+          v-for="t in node.tabs"
+          :key="t.id"
+          class="t-tab"
+          :class="{ 'is-active': t.id === node.activeTabId, 'is-drop-target': dropTargetTabId === t.id }"
+          :draggable="editingTabId !== t.id"
+          @click="onTabClick(node.id, t)"
+          @dragstart="store.beginTabDrag(node.id, t.id, $event)"
+          @dragend="store.endTabDrag(); clearDropTarget()"
+          @dragover.prevent="onTabDragOver(t)"
+          @dragleave="clearDropTarget"
+          @drop.stop="onTabDrop(t)"
+          @contextmenu.prevent="openTabMenu($event, t)"
+        >
+          <input
+            v-if="editingTabId === t.id"
+            v-model="editingName"
+            v-focus
+            class="t-rename"
+            :size="Math.max(4, editingName.length || 4)"
+            @click.stop
+            @keydown.enter="commitTabRename(t)"
+            @keydown.esc="cancelTabRename"
+            @blur="commitTabRename(t)"
+          />
+          <template v-else>
+            <span class="t-ico" :style="tabColor(t) ? { color: tabColor(t) } : null">{{ nf(tabGlyph(t)) }}</span>
+            <span class="t-title" @dblclick="onTabTitleDblClick(t)">{{ t.title }}</span>
+          </template>
+          <span class="t-close" title="关闭" @click.stop="closeTabAndSession(t)">×</span>
+        </div>
       </div>
+      <button
+        v-if="canScrollRight"
+        class="tab-arrow is-right"
+        title="向右滚动"
+        @click="scrollTabs(1)"
+      >›</button>
     </div>
 
     <!-- 终端显示区：每个 tab 一个 TerminalCanvas（v-show 保持后台会话持续渲染/输出），+ 拖放落点判定 -->
@@ -435,6 +489,37 @@ onUnmounted(() => {
 }
 
 /* TabBar：VSCode 风格，活动 tab 顶部蓝条 */
+/* 包裹层：左右箭头作为独立 flex 项占位，tabbar 自身负责横向滚动（箭头不遮挡 tab 内容） */
+.tabbar-wrap {
+  display: flex;
+  align-items: stretch;
+  flex-shrink: 0;
+}
+.tabbar-wrap .pane-tabbar {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* 左右滚动箭头：与 tab 栏同高同底色，hover 提亮（仅在对应方向还有溢出时渲染） */
+.tab-arrow {
+  flex-shrink: 0;
+  width: 20px;
+  padding: 0;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--fg-muted);
+  font-size: 15px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
+  user-select: none;
+}
+.tab-arrow:hover {
+  background: var(--bg-panel);
+  color: var(--fg);
+}
 .pane-tabbar {
   display: flex;
   align-items: stretch;
@@ -443,7 +528,6 @@ onUnmounted(() => {
   padding: 4px 6px 0;
   background: var(--bg-elevated);
   border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
   overflow-x: auto;
   /* 横向滚动条采用「覆盖式」：不让原生条占位，避免 tab 下沿与栏底之间凭空多出一条空隙；
      显隐由 overlayScrollbar.ts 的自绘层负责（悬停/滚动时浮现，带渐变） */
