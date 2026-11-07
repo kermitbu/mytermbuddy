@@ -110,7 +110,15 @@ const attachScrollbars = () => {
     const scrollX = st.overflowX === "auto" || st.overflowX === "scroll";
     if (!scrollY && !scrollX) continue;
     attachedEls.add(el);
-    scrollbarCleanups.push(attachOverlayScrollbar(el, scrollY ? "vertical" : "horizontal"));
+    // 竖向自绘层挂在侧栏根上（贴右边界/分隔线），避免受各面板内外边距影响而「离边太远」；
+    // 横向滚动条仍挂在容器自身（贴边逻辑只对竖向成立）
+    scrollbarCleanups.push(
+      attachOverlayScrollbar(
+        el,
+        scrollY ? "vertical" : "horizontal",
+        scrollY ? panelEl.value : null,
+      ),
+    );
   }
 };
 

@@ -18,18 +18,28 @@ export type ScrollOrientation = "vertical" | "horizontal";
 
 /**
  * 为指定滚动容器挂载渐变滚动条。
+ *
+ * @param el          被监听的滚动容器
+ * @param orientation 滚动方向
+ * @param host        可选：自绘层的挂载容器。侧栏面板的滚动容器常因内外边距而
+ *                    比侧栏边界内缩，thumb 若挂在容器上会「离分隔线较远」；
+ *                    传入侧栏根节点后，thumb 改挂到根上并贴右边界绘制（仍按 el 的
+ *                    可视区/滚动量计算长度与位置）。缺省时挂在 el 自身。
  * @returns 清理函数（元素卸载时必须调用，移除监听与自绘节点）
  */
 export function attachOverlayScrollbar(
   el: HTMLElement,
   orientation: ScrollOrientation,
+  host?: HTMLElement | null,
 ): () => void {
   // 幂等：同一容器只挂一层（重复扫描时不再叠加）
   if (el.dataset.osbAttached === "1") return () => {};
   el.dataset.osbAttached = "1";
 
-  const prevPosition = el.style.position;
-  if (getComputedStyle(el).position === "static") el.style.position = "relative";
+  const parent = host ?? el;
+  const parentIsHost = parent !== el;
+  const prevParentPosition = parent.style.position;
+  if (getComputedStyle(parent).position === "static") parent.style.position = "relative";
 
   const vertical = orientation === "vertical";
   const thumb = document.createElement("div");
@@ -41,10 +51,11 @@ export function attachOverlayScrollbar(
     "background:var(--border-strong)",
     `transition:opacity ${FADE_MS}ms ease`,
     "opacity:0",
+    "display:none",
     "z-index:3",
-    vertical ? `width:${THICKNESS}px;right:1px` : `height:${THICKNESS}px;bottom:1px`,
+    vertical ? `width:${THICKNESS}px` : `height:${THICKNESS}px`,
   ].join(";");
-  el.appendChild(thumb);
+  parent.appendChild(thumb);
 
   let hovered = false;
   let hideTimer: ReturnType<typeof setTimeout> | null = null;
@@ -64,12 +75,33 @@ export function attachOverlayScrollbar(
     const maxScroll = total - view;
     const scroll = vertical ? el.scrollTop : el.scrollLeft;
     const pos = maxScroll > 0 ? (scroll / maxScroll) * maxPos : 0;
-    if (vertical) {
-      thumb.style.height = `${size}px`;
+    if (vertical) thumb.style.height = `${size}px`;
+    else thumb.style.width = `${size}px`;
+    if (parentIsHost) {
+      // 挂在宿主机（侧栏根）上：把 el 可视区换算到宿主坐标，并贴右/下边界 1px
+      const elRect = el.getBoundingClientRect();
+      const hostRect = parent.getBoundingClientRect();
+      if (vertical) {
+        const top = Math.min(
+          Math.max(elRect.top - hostRect.top + pos, 0),
+          Math.max(0, parent.clientHeight - size),
+        );
+        thumb.style.top = `${top}px`;
+        thumb.style.right = "1px";
+      } else {
+        const left = Math.min(
+          Math.max(elRect.left - hostRect.left + pos, 0),
+          Math.max(0, parent.clientWidth - size),
+        );
+        thumb.style.left = `${left}px`;
+        thumb.style.bottom = "1px";
+      }
+    } else if (vertical) {
       thumb.style.top = `${pos}px`;
+      thumb.style.right = "1px";
     } else {
-      thumb.style.width = `${size}px`;
       thumb.style.left = `${pos}px`;
+      thumb.style.bottom = "1px";
     }
   };
 
@@ -89,6 +121,7 @@ export function attachOverlayScrollbar(
   };
   const onEnter = () => {
     hovered = true;
+    update(); // 挂宿主时 el 可能因上方内容增删而位移，移入时先校正位置
     show();
   };
   const onLeave = () => {
@@ -99,6 +132,8 @@ export function attachOverlayScrollbar(
   el.addEventListener("scroll", onScroll, { passive: true });
   el.addEventListener("pointerenter", onEnter, { passive: true });
   el.addEventListener("pointerleave", onLeave, { passive: true });
+  // 宿主内部任意滚动（含外层容器滚动导致 el 位移）→ 校正 thumb 位置
+  if (parentIsHost) parent.addEventListener("scroll", update, true);
   // 容器尺寸变化（窗口缩放、侧栏拖宽）→ 重算
   const sizeObserver = new ResizeObserver(update);
   sizeObserver.observe(el);
@@ -112,11 +147,12 @@ export function attachOverlayScrollbar(
     el.removeEventListener("scroll", onScroll);
     el.removeEventListener("pointerenter", onEnter);
     el.removeEventListener("pointerleave", onLeave);
+    if (parentIsHost) parent.removeEventListener("scroll", update, true);
     sizeObserver.disconnect();
     contentObserver.disconnect();
     if (hideTimer) clearTimeout(hideTimer);
     thumb.remove();
-    el.style.position = prevPosition;
+    parent.style.position = prevParentPosition;
     delete el.dataset.osbAttached;
   };
 }
