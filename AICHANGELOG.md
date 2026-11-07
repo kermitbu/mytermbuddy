@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-11-07 config.yaml 生成带详细注释
+
+- 需求：自动生成的 config.yaml 需要注释说明每项功能与可选值，否则不知如何手改。
+- 实现（`src/config.rs`）：新增 `AppConfig::to_commented_yaml()`，用模板逐项输出「注释 + 当前值」；注释涵盖主题/光标样式/默认 shell/快捷键的可选值与数值范围（与 `sanitize()` 实际收敛范围一致）；字符串统一走 `yaml_quoted()` 双引号转义，空串与含 `\` `"` 的值不会破坏 YAML。
+- `write()` 改用该模板，因此首次创建与设置页每次保存都保留完整注释（手改时自行新增的行内注释会在下次保存时被重写）。
+- 测试：新增 `commented_yaml_is_parseable`（注释模板仍可反序列化）与 `quoted_scalar_escapes_special_chars`。
+- 验证：`cargo test` 36 通过、`cargo clippy -D warnings` 零告警。
+
 ## 2026-11-07 设置项改为 YAML（~/.myterm/config.yaml）
 
 - 需求：配置改用 YAML；默认 `~/.myterm/config.yaml`，若可执行程序同级存在配置文件则优先生效；首次启动文件不存在时自动在 `~/.myterm` 下创建（含目录）。

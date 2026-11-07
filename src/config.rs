@@ -129,6 +129,102 @@ impl AppConfig {
             self.cursor_style = "block".into();
         }
     }
+
+    /// 生成带详细注释的 YAML 文本（首次创建与每次保存都用它，保证配置文件始终可自解释）。
+    /// 注释只说明用途/取值范围，数值直接取当前配置。
+    pub fn to_commented_yaml(&self) -> String {
+        format!(
+            r#"# ============================================================
+# MyTerm 配置文件
+# 路径优先级：可执行程序同级 config.yaml > 用户目录 ~/.myterm/config.yaml
+# 设置页的修改会自动写回本文件并保留以下注释；手工修改后重启应用生效。
+# ============================================================
+
+# 配色主题，可选：mocha | macchiato | frappe | dracula | high-contrast
+theme: {theme}
+
+# 界面语言，可选：zh-CN | en-US（当前仅影响状态栏文案）
+language: {language}
+
+# 界面字号（px），侧栏/标签栏等 UI 文本，范围 10-24
+uiFontSize: {ui_font_size}
+
+# 终端字号（px），范围 8-40；运行时可 Ctrl+滚轮 / Ctrl+± 临时缩放
+terminalFontSize: {terminal_font_size}
+
+# 光标样式，可选：block（方块）| bar（竖线）| underline（下划线）；非法值回落 block
+cursorStyle: {cursor_style}
+
+# 光标是否闪烁（仅当前活动终端显示光标）
+cursorBlink: {cursor_blink}
+
+# 每个终端 tab 的回滚缓冲区行数，范围 1000-100000（超出后最早的输出被淘汰）
+scrollbackLines: {scrollback_lines}
+
+# SSH 连接超时（秒），范围 1-300
+connectTimeoutSecs: {connect_timeout_secs}
+
+# SSH 保活间隔（秒），0 = 禁用，范围 0-600
+keepaliveSecs: {keepalive_secs}
+
+# 「新建终端」默认 shell，可选："" (跟随系统) | powershell | pwsh | cmd | gitbash | wsl-<发行版名>
+defaultShell: {default_shell}
+
+# 终端左侧显示绝对行号（vim/top 等全屏程序自动隐藏）
+showLineNumbers: {show_line_numbers}
+
+# 终端左侧显示每行输出时间（HH:MM:SS，全屏程序自动隐藏）
+showTimestamps: {show_timestamps}
+
+# 复制终端选区时去掉每行行尾空白
+copyTrimTrailing: {copy_trim_trailing}
+
+# 关闭仍有前台进程的 tab 时二次确认
+confirmCloseRunning: {confirm_close_running}
+
+# 快捷键：格式为「修饰键+键」，修饰键 Ctrl/Shift/Alt，键名可为字母、F1-F12 等；
+# 空字符串 "" 表示禁用该快捷键（终端内 Ctrl+C 是中断信号，故复制默认 Ctrl+Shift+C）
+shortcuts:
+  # 打开命令面板
+  commandPalette: {sc_command_palette}
+  # 聚焦侧栏搜索面板
+  search: {sc_search}
+  # 新建本地终端 tab
+  newTerminal: {sc_new_terminal}
+  # 复制终端选区
+  copy: {sc_copy}
+  # 粘贴到终端
+  paste: {sc_paste}
+  # 清屏（向 shell 发送 Ctrl+L）
+  clearScreen: {sc_clear_screen}
+"#,
+            theme = yaml_quoted(&self.theme),
+            language = yaml_quoted(&self.language),
+            ui_font_size = self.ui_font_size,
+            terminal_font_size = self.terminal_font_size,
+            cursor_style = yaml_quoted(&self.cursor_style),
+            cursor_blink = self.cursor_blink,
+            scrollback_lines = self.scrollback_lines,
+            connect_timeout_secs = self.connect_timeout_secs,
+            keepalive_secs = self.keepalive_secs,
+            default_shell = yaml_quoted(&self.default_shell),
+            show_line_numbers = self.show_line_numbers,
+            show_timestamps = self.show_timestamps,
+            copy_trim_trailing = self.copy_trim_trailing,
+            confirm_close_running = self.confirm_close_running,
+            sc_command_palette = yaml_quoted(&self.shortcuts.command_palette),
+            sc_search = yaml_quoted(&self.shortcuts.search),
+            sc_new_terminal = yaml_quoted(&self.shortcuts.new_terminal),
+            sc_copy = yaml_quoted(&self.shortcuts.copy),
+            sc_paste = yaml_quoted(&self.shortcuts.paste),
+            sc_clear_screen = yaml_quoted(&self.shortcuts.clear_screen),
+        )
+    }
+}
+
+/// 字符串统一输出为 YAML 双引号标量：空串与含特殊字符的值都不会产生解析歧义
+fn yaml_quoted(value: &str) -> String {
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 /// 配置状态：文件路径 + 内存中的当前配置
@@ -198,8 +294,7 @@ impl ConfigState {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("创建配置目录失败: {e}"))?;
         }
-        let text = serde_yaml::to_string(config)
-            .map_err(|e| format!("序列化配置失败: {e}"))?;
+        let text = config.to_commented_yaml();
         let tmp = self.path.with_extension("yaml.tmp");
         std::fs::write(&tmp, text).map_err(|e| format!("写入配置失败: {e}"))?;
         std::fs::rename(&tmp, &self.path).map_err(|e| format!("替换配置失败: {e}"))?;
@@ -270,14 +365,27 @@ mod tests {
     }
 
     #[test]
-    fn yaml_roundtrip_keeps_fields() {
-        // 默认配置 → YAML → 反序列化，字段应完全一致（camelCase 命名与嵌套 shortcuts 均覆盖）
+    fn commented_yaml_is_parseable() {
+        // 生成的带注释模板必须仍能被反序列化（注释不破坏 YAML 结构），且值取自当前配置
         let cfg = AppConfig::default();
-        let text = serde_yaml::to_string(&cfg).unwrap();
+        let text = cfg.to_commented_yaml();
+        assert!(text.contains("# 配色主题"));
+        assert!(text.contains("terminalFontSize: 14"));
+        assert!(text.contains("  paste: \"Ctrl+Shift+V\""));
         let back: AppConfig = serde_yaml::from_str(&text).unwrap();
         assert_eq!(back.theme, cfg.theme);
         assert_eq!(back.terminal_font_size, cfg.terminal_font_size);
         assert_eq!(back.shortcuts.paste, cfg.shortcuts.paste);
-        assert!(text.contains("terminalFontSize"), "YAML 键应为 camelCase");
+    }
+
+    #[test]
+    fn quoted_scalar_escapes_special_chars() {
+        // 空串与含引号/反斜杠的路径不应破坏 YAML
+        let cfg = AppConfig {
+            default_shell: "C:\\Program Files\\x\"y".into(),
+            ..AppConfig::default()
+        };
+        let back: AppConfig = serde_yaml::from_str(&cfg.to_commented_yaml()).unwrap();
+        assert_eq!(back.default_shell, cfg.default_shell);
     }
 }
