@@ -242,11 +242,14 @@ const onGlobalKeyDown = (e: KeyboardEvent) => {
 window.addEventListener("pointerdown", onGlobalPointerDown, true); // 捕获阶段：先于 tab 点击关闭
 window.addEventListener("keydown", onGlobalKeyDown);
 
-// tab 栏横向滚动条：原生伪元素无法渐变，挂覆盖式自绘条（渐变显隐，见 overlayScrollbar.ts）
+// tab 栏横向滚动条：原生伪元素无法渐变，挂覆盖式自绘条（渐变显隐，见 overlayScrollbar.ts）。
+// 自绘层挂在 tabbar 的父级（不滚动的 .pane-leaf）：若挂在 tabbar 自身，thumb 会随横向滚动一起位移
 let tabbarScrollbarCleanup: (() => void) | null = null;
 watch(tabbarEl, (el) => {
   tabbarScrollbarCleanup?.();
-  tabbarScrollbarCleanup = el ? attachOverlayScrollbar(el, "horizontal") : null;
+  tabbarScrollbarCleanup = el
+    ? attachOverlayScrollbar(el, "horizontal", el.parentElement)
+    : null;
 });
 
 onUnmounted(() => {
@@ -436,7 +439,8 @@ onUnmounted(() => {
   display: flex;
   align-items: stretch;
   gap: 1px;
-  padding: 4px 6px 0;
+  /* 底部留 2px：让 tab 与下方横向滚动条之间有一点呼吸空间，滚动条仍贴 tab 栏底边 */
+  padding: 4px 6px 2px;
   background: var(--bg-elevated);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;

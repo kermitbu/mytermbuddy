@@ -93,8 +93,11 @@ export function attachOverlayScrollbar(
           Math.max(elRect.left - hostRect.left + pos, 0),
           Math.max(0, parent.clientWidth - size),
         );
+        // 横向条贴在 el 底边的滚动条轨道内（再让 1px 给底部边框，避免压住分隔线）
+        const top = Math.max(0, elRect.bottom - hostRect.top - THICKNESS - 1);
         thumb.style.left = `${left}px`;
-        thumb.style.bottom = "1px";
+        thumb.style.top = `${top}px`;
+        thumb.style.bottom = "";
       }
     } else if (vertical) {
       thumb.style.top = `${pos}px`;
