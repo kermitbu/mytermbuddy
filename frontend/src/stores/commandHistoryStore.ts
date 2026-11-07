@@ -39,28 +39,38 @@ const FREQUENT_LIMIT = 5000;
 /** 去重键：同一条命令在「不同 shell」中是两条独立记录，各自累计次数 */
 const entryKey = (command: string, shell: string): string => `${shell}\u0000${command}`;
 
-/** 归一 shell 标识（后端同样按小写存储，避免 PowerShell / powershell 分裂成两种） */
+/** 归一 shell 标识（统一小写，避免 PowerShell / powershell 分裂成两种） */
 const normalizeShell = (shell?: string): string => (shell ?? "").trim().toLowerCase();
+
+/**
+ * shell 标识 → 5 类之一：cmd / powershell / gitbash / wsl / ssh（与后端 `shell_class` 一致）。
+ * WSL 各发行版（wsl-ubuntu-24.04…）统一算 wsl；本地 bash 视为 Git Bash；未知来源返回空串。
+ * 补全时只展示「与当前会话同一类」的命令，避免在 CMD 里提示 Git Bash 的历史。
+ */
+export const shellClass = (shell?: string): string => {
+  const s = normalizeShell(shell);
+  if (!s) return "";
+  if (s.startsWith("wsl")) return "wsl";
+  if (s.startsWith("ssh")) return "ssh";
+  if (s === "cmd") return "cmd";
+  if (s.includes("powershell") || s === "pwsh") return "powershell";
+  if (s.includes("gitbash") || s.includes("git_bash") || s === "bash") return "gitbash";
+  return "";
+};
 
 /**
  * shell 类型 → 界面短标签（弹窗徽标 / 历史面板用）。
  * 空串表示旧数据未记录来源，返回空串让调用方隐藏徽标。
  */
 export const shellLabel = (shell?: string): string => {
-  const s = normalizeShell(shell);
-  if (!s) return "";
-  if (s.startsWith("wsl-")) return "WSL";
-  if (s.startsWith("ssh")) return "SSH";
   const known: Record<string, string> = {
     cmd: "CMD",
     powershell: "PS",
-    pwsh: "PS",
     gitbash: "Bash",
-    bash: "Bash",
-    zsh: "Zsh",
-    fish: "Fish",
+    wsl: "WSL",
+    ssh: "SSH",
   };
-  return known[s] ?? s.toUpperCase();
+  return known[shellClass(shell)] ?? "";
 };
 
 export const useCommandHistoryStore = defineStore("commandHistory", () => {
@@ -97,11 +107,11 @@ export const useCommandHistoryStore = defineStore("commandHistory", () => {
     buildTrie(frequent.status === "fulfilled" ? frequent.value : entries.value);
   };
 
-  /** 新增一条：本地先乐观累加次数并置顶，后端落库后用真实条目回填（按「命令 + shell」去重） */
+  /** 新增一条：本地先乐观累加次数并置顶，后端落库后用真实条目回填（按「命令 + shell 类」去重） */
   const add = (command: string, sessionId?: string, shell?: string) => {
     const cmd = command.trim();
     if (!cmd) return;
-    const sh = normalizeShell(shell);
+    const sh = shellClass(shell);
     const key = entryKey(cmd, sh);
     const prev = entries.value.find((e) => entryKey(e.command, e.shell) === key);
     // 负数占位 id：首次新建时临时唯一，落库后替换为数据库 id
@@ -141,14 +151,16 @@ export const useCommandHistoryStore = defineStore("commandHistory", () => {
 
   /**
    * 前缀补全：返回使用次数最高的若干条候选（前缀树查询，O(前缀长度)）。
-   * 传入当前 shell 时同源候选优先；同一条命令在不同 shell 都有记录时只展示最匹配的那条，
-   * 避免弹窗里出现两行完全相同的命令。
+   * 严格按 shell 类隔离：只展示与当前会话同一类（cmd/powershell/gitbash/wsl/ssh）的命令，
+   * 未记录来源的旧数据（空串）不参与提示；同一条命令在多个 shell 都有记录时只展示一条。
    */
   const suggest = (prefix: string, limit = 8, shell?: string): HistoryEntry[] => {
-    // 多取一倍候选：按 shell 重排后仍能凑满 limit（重复命令会在此合并）
-    const hits = trie?.suggest(prefix, limit * 2, normalizeShell(shell)) ?? [];
+    const cls = shellClass(shell);
+    // 多取一倍候选：跨 shell 重复命令会被过滤/合并，仍能凑满 limit
+    const hits = trie?.suggest(prefix, limit * 2) ?? [];
     const out: HistoryEntry[] = [];
     for (const hit of hits) {
+      if (cls && hit.shell !== cls) continue; // 只提示当前 shell 类别的命令
       if (out.some((x) => x.command === hit.command)) continue;
       out.push(hit);
       if (out.length >= limit) break;

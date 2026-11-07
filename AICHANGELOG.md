@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-07 命令历史提示按 5 类 shell 严格隔离（修复跨 shell 串提示）
+
+- 现象：在 Git Bash 里输入的命令，切到 CMD 后仍出现在历史补全弹窗里（上一版只是把异源候选「弱化显示」，没有真正隔离）。
+- 归类规则（前后端一致，见 `shell_class`）：`cmd` → CMD、`powershell`/`pwsh` → PS、`gitbash`/`bash` → Bash、所有 `wsl-*` 发行版 → WSL、SSH 会话 → SSH；无法识别记为空串（未知）。
+- 写入端归一：`history_add` 落库前把 shell 标识收敛到 5 类，同一命令只在同类内累加次数（WSL 不同发行版合并计数）。
+- 读取端兼容：`history_list` / `history_frequent` 返回前再次归一，上一版按原始标识（如 `wsl-ubuntu-24.04`）落库的记录自动收敛。
+- 前端补全严格过滤：`suggest` 只返回与当前会话同类别的候选，未记录来源的旧数据不再参与提示；弹窗底部标注当前提示属于哪类历史（`CMD 历史` / `Bash 历史` …）。
+- 历史面板保留每条来源徽标，便于跨类翻查。
+- 验证：`cargo test` 44 通过（新增 5 类归类与旧数据归一用例）、`cargo clippy --all-targets -D warnings` 零告警、`npm run build` 通过。
+
 ## 2026-11-07 命令历史按 shell 类型分类（提示区分来源）
 
 - 需求：同一条命令可能在不同 shell（CMD / Git Bash / PowerShell / SSH）里执行，历史与提示应区分来源类型。

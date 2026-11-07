@@ -14,7 +14,7 @@
 import type { HistoryEntry } from "./stores/commandHistoryStore";
 
 /** 每个节点保留的候选上限：够一个下拉框展示即可，控制内存占用
- * （同一条命令在不同 shell 各占一条，故比展示条数留出余量，便于按 shell 重排后仍有候选） */
+ * （同一条命令在多个 shell 类各占一条，故比展示条数留出余量） */
 const SUGGEST_CAP = 16;
 
 interface TrieNode {
@@ -50,10 +50,9 @@ export class HistoryTrie {
   /**
    * 按前缀取建议：只返回比输入更长的命令（完全相同的命令没有可补全内容）。
    * `prefix` 已由调用方 trim，这里只做小写归一。
-   * `shell` 非空时同源（同一 shell）候选优先，其次按使用次数降序 —— 节点内原本按
-   * 使用次数排好，这里只在候选集合内做一次小规模重排（≤ SUGGEST_CAP 条）。
+   * 节点内本就按使用次数排好序，这里只按前缀截取；shell 分类过滤由 store 负责。
    */
-  suggest(prefix: string, limit: number, shell = ""): HistoryEntry[] {
+  suggest(prefix: string, limit: number): HistoryEntry[] {
     const key = prefix.trim().toLowerCase();
     if (!key) return [];
     let cur = this.root;
@@ -62,13 +61,9 @@ export class HistoryTrie {
       if (!next) return [];
       cur = next;
     }
-    const hits = cur.hits.filter((e) => e.command.toLowerCase().length > key.length);
-    if (shell) {
-      // rank 0 = 与当前 shell 同源；同源优先，再按次数/时间排序（sort 稳定，不破坏原顺序语义）
-      const rank = (e: HistoryEntry) => (e.shell === shell ? 0 : 1);
-      hits.sort((a, b) => rank(a) - rank(b) || b.useCount - a.useCount || b.time - a.time);
-    }
-    return hits.slice(0, limit);
+    return cur.hits
+      .filter((e) => e.command.toLowerCase().length > key.length)
+      .slice(0, limit);
   }
 }
 

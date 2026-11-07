@@ -18,7 +18,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { registerSnapshot, dropSnapshot, getSnapshot } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
-import { useCommandHistoryStore, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
+import { useCommandHistoryStore, shellClass, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
 import { getTheme } from "../theme";
 import { comboMatches } from "../shortcuts";
 
@@ -640,9 +640,10 @@ const loop = () => {
 /** 当前命令行缓冲：Enter 时提交到命令历史（跨 pane 统一存储） */
 let lineBuf = "";
 const history = useCommandHistoryStore();
-/** 当前会话的 shell 类型：SSH 会话统一记为 ssh，本地取主机 shell 标识（cmd/gitbash/powershell/wsl-*）
- *  历史按此维度独立计数，补全时同源候选优先 */
-const currentShell = computed(() => (props.ssh ? "ssh" : (props.shell ?? "")));
+/** 当前会话的 shell 类别（cmd / powershell / gitbash / wsl / ssh）：
+ *  SSH 会话统一记为 ssh，本地按主机 shell 标识归类（WSL 各发行版归为 wsl）。
+ *  历史按此类别独立计数，补全只展示同类命令，避免在 CMD 里提示 Git Bash 的历史 */
+const currentShell = computed(() => shellClass(props.ssh ? "ssh" : props.shell));
 
 // ----- 用终端画面校正命令原文（覆盖 shell 侧 Tab 补全 / 预测补全） -----
 // 按键缓冲 lineBuf 只记录经过 keydown 的字符，shell 自己插入的补全内容（例如
@@ -1470,16 +1471,15 @@ defineExpose({ focus });
         :title="s.command"
         @mousedown.prevent="acceptSuggest(i)"
       >
-        <span
-          v-if="shellLabel(s.shell)"
-          class="sug-shell"
-          :class="{ other: s.shell !== currentShell }"
-          :title="`来源 shell：${shellLabel(s.shell)}${s.shell === currentShell ? '（当前会话）' : ''}`"
-        >{{ shellLabel(s.shell) }}</span>
         <span class="sug-cmd">{{ s.command }}</span>
         <span class="sug-count" :class="{ hot: s.useCount >= 5 }">×{{ s.useCount }}</span>
       </button>
-      <div class="sug-hint">→ 采用 · ↑↓ 选择 · Esc 关闭</div>
+      <div class="sug-hint">
+        <span v-if="shellLabel(currentShell)" class="sug-hint-shell">
+          {{ shellLabel(currentShell) }} 历史
+        </span>
+        <span>→ 采用 · ↑↓ 选择 · Esc 关闭</span>
+      </div>
     </div>
     <!-- 右键菜单：复制 / 粘贴 / 清屏（fixed 定位在鼠标处，点击外部关闭） -->
     <div
@@ -1585,22 +1585,6 @@ defineExpose({ focus });
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* shell 来源徽标：当前会话同源用强调色，其它 shell 用弱化色（提示「这条来自别的 shell」） */
-.sug-shell {
-  flex-shrink: 0;
-  padding: 0 4px;
-  border-radius: 3px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: calc(var(--ui-font-size) - 3px);
-  line-height: 15px;
-  font-weight: 600;
-}
-.sug-shell.other {
-  background: var(--bg-base);
-  color: var(--fg-dim);
-  font-weight: 400;
-}
 .sug-count {
   flex-shrink: 0;
   padding: 0 4px;
@@ -1615,6 +1599,10 @@ defineExpose({ focus });
   font-weight: 600;
 }
 .sug-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   height: 20px;
   line-height: 20px;
   padding: 0 8px;
@@ -1622,6 +1610,12 @@ defineExpose({ focus });
   border-top: 1px solid var(--border);
   background: var(--bg-base);
   font-size: calc(var(--ui-font-size) - 3px);
+}
+/* 提示来源 shell 类别（候选已按该类严格过滤，这里标注当前提示属于哪一类历史） */
+.sug-hint-shell {
+  flex-shrink: 0;
+  color: var(--accent);
+  font-weight: 600;
 }
 /* 启动/连接提示遮罩：覆盖在画布上，纯展示、不拦截输入（pointer-events:none） */
 .term-starting {

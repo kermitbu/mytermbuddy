@@ -91,6 +91,31 @@ impl HistoryState {
     }
 }
 
+/// shell 标识 → 5 类之一（cmd / powershell / gitbash / wsl / ssh）；
+/// 无法识别返回空串（旧数据 / 未知来源）。
+/// 归类在写入与读取两端都做：WSL 各发行版（wsl-ubuntu-24.04…）统一算作 wsl，
+/// 同名命令只在「同一类」内累加次数与参与提示，避免跨 shell 串提示。
+fn shell_class(raw: &str) -> &'static str {
+    let s = raw.trim().to_lowercase();
+    if s.starts_with("wsl") {
+        return "wsl";
+    }
+    if s.starts_with("ssh") {
+        return "ssh";
+    }
+    if s == "cmd" {
+        return "cmd";
+    }
+    if s.contains("powershell") || s == "pwsh" {
+        return "powershell";
+    }
+    // Windows 下的本地 bash 即 Git Bash；兼容 git_bash 等历史写法
+    if s.contains("gitbash") || s.contains("git_bash") || s == "bash" {
+        return "gitbash";
+    }
+    ""
+}
+
 /// 建表 + 兼容旧库：早期版本的表缺少 `use_count` / `shell` 列，
 /// 启动时按需补列（use_count 默认 1、shell 默认空串，已有历史不丢）
 fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
@@ -228,11 +253,13 @@ fn query_entries(
 ) -> rusqlite::Result<Vec<HistoryEntry>> {
     let mut stmt = conn.prepare(sql)?;
     let rows = stmt.query_map(params![limit], |row| {
+        // 读取时也做归类：上一版曾按原始标识（如 wsl-ubuntu-24.04）落库，统一收敛到 5 类
+        let raw_shell: String = row.get(3)?;
         Ok(HistoryEntry {
             id: row.get(0)?,
             command: row.get(1)?,
             session_id: row.get(2)?,
-            shell: row.get(3)?,
+            shell: shell_class(&raw_shell).to_string(),
             time: row.get(4)?,
             use_count: row.get(5)?,
         })
@@ -281,10 +308,10 @@ pub fn history_add(
     if cmd.is_empty() {
         return Err("命令为空，忽略写入".to_string());
     }
-    // 归一来源 shell：去空白、统一小写，避免 "PowerShell"/"powershell" 被当成两种
-    let shell = shell.unwrap_or_default().trim().to_lowercase();
+    // 归一到 5 类（cmd/powershell/gitbash/wsl/ssh）：同一条命令只在同一类内计数
+    let shell = shell_class(&shell.unwrap_or_default());
     let mut conn = lock(&state)?;
-    insert(&mut conn, cmd, session_id, &shell).map_err(|e| format!("写入命令历史失败: {e}"))
+    insert(&mut conn, cmd, session_id, shell).map_err(|e| format!("写入命令历史失败: {e}"))
 }
 
 /// 清空历史
@@ -331,6 +358,34 @@ mod tests {
             .expect("读取迁移结果");
         assert_eq!(count, 1, "旧记录迁移后默认计数为 1");
         assert_eq!(shell, "", "旧记录迁移后来源 shell 为空串（未知）");
+    }
+
+    #[test]
+    fn shell_class_groups_into_five_kinds() {
+        // 5 类：cmd / powershell / gitbash / wsl / ssh；WSL 各发行版与 pwsh 均收敛到对应类
+        assert_eq!(shell_class("cmd"), "cmd");
+        assert_eq!(shell_class("PowerShell"), "powershell");
+        assert_eq!(shell_class("pwsh"), "powershell");
+        assert_eq!(shell_class("gitbash"), "gitbash");
+        assert_eq!(shell_class("bash"), "gitbash");
+        assert_eq!(shell_class("wsl-ubuntu-24.04"), "wsl");
+        assert_eq!(shell_class("wsl"), "wsl");
+        assert_eq!(shell_class("ssh"), "ssh");
+        assert_eq!(shell_class(""), "", "未知来源保持为空串");
+    }
+
+    #[test]
+    fn query_normalizes_legacy_raw_shell() {
+        // 上一版可能按原始标识落库（如 wsl-ubuntu-24.04），读取时应归一到 5 类
+        let conn = mem();
+        conn.execute(
+            "INSERT INTO command_history (command, session_id, shell, time, use_count) \
+             VALUES ('ls', NULL, 'wsl-ubuntu-24.04', 1, 1)",
+            [],
+        )
+        .expect("插入原始标识");
+        let all = list(&conn, LIST_LIMIT).expect("读取");
+        assert_eq!(all[0].shell, "wsl", "原始 WSL 发行版标识应归一为 wsl");
     }
 
     #[test]
