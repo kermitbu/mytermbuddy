@@ -9,7 +9,8 @@
  * 不拦截容器内任何鼠标操作；容器若不是定位上下文会自动临时设为 relative。
  */
 
-const THICKNESS = 6; // thumb 视觉粗细（原生条宽 8px，右侧留 1px 边）
+const THICKNESS = 6; // 竖向 thumb 视觉粗细（原生条宽 8px，右侧留 1px 边）
+const H_THICKNESS = 4; // 横向 thumb 更细，压缩 tab 栏底部的滚动条占用高度
 const MIN_THUMB = 24; // 最短 thumb，避免超长内容时滑块过小
 const FADE_IN_MS = 350; // 淡入时长：快速响应，避免显得迟钝
 const FADE_OUT_MS = 900; // 淡出时长更舒缓，避免滚动条「啪」地一下消失
@@ -54,7 +55,7 @@ export function attachOverlayScrollbar(
     "opacity:0",
     "display:none",
     "z-index:3",
-    vertical ? `width:${THICKNESS}px` : `height:${THICKNESS}px`,
+    vertical ? `width:${THICKNESS}px` : `height:${H_THICKNESS}px`,
   ].join(";");
   parent.appendChild(thumb);
 
@@ -95,7 +96,7 @@ export function attachOverlayScrollbar(
           Math.max(0, parent.clientWidth - size),
         );
         // 横向条贴在 el 底边的滚动条轨道内（再让 1px 给底部边框，避免压住分隔线）
-        const top = Math.max(0, elRect.bottom - hostRect.top - THICKNESS - 1);
+        const top = Math.max(0, elRect.bottom - hostRect.top - H_THICKNESS - 1);
         thumb.style.left = `${left}px`;
         thumb.style.top = `${top}px`;
         thumb.style.bottom = "";

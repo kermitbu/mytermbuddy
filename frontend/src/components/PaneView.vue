@@ -439,8 +439,8 @@ onUnmounted(() => {
   display: flex;
   align-items: stretch;
   gap: 1px;
-  /* 底部留 2px：让 tab 与下方横向滚动条之间有一点呼吸空间，滚动条仍贴 tab 栏底边 */
-  padding: 4px 6px 2px;
+  /* 底部不留额外内边距：滚动条紧贴 tab 下沿，避免标签与滚动条之间出现一条空隙带 */
+  padding: 4px 6px 0;
   background: var(--bg-elevated);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
@@ -451,9 +451,9 @@ onUnmounted(() => {
   /* 原生条常透明（仅占位/可拖拽），渐变显隐由自绘层 attachOverlayScrollbar 负责 */
   scrollbar-color: transparent transparent;
 }
-/* Chromium/WebView2 自定义滚动条：6px 高、无按钮、圆角 thumb（兼顾低调与可拖拽） */
+/* Chromium/WebView2 自定义滚动条：4px 高、无按钮、圆角 thumb（压低 tab 栏底部占用） */
 .pane-tabbar::-webkit-scrollbar {
-  height: 6px;
+  height: 4px;
 }
 .pane-tabbar::-webkit-scrollbar-track {
   background: transparent;
