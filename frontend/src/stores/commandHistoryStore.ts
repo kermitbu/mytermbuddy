@@ -1,12 +1,14 @@
 /**
  * commandHistoryStore —— 命令历史（Phase 9「会话历史：跨 pane 搜索 + 一键重执行」）
  *
- * 采集方式：TerminalCanvas 在按键发送时维护当前命令行缓冲，Enter 时提交一条记录；
+ * 采集方式：TerminalCanvas 在按键发送时维护当前命令行缓冲，Enter 时以终端画面上的
+ * 实际输入行为准（可覆盖 shell 侧 Tab 补全/预测补全这类不经过 keydown 的字符），
  * 因此天然覆盖所有 pane / 所有会话（跨 pane 统一存储）。
  *
  * 存储：后端 SQLite（history.db，与 config.yaml 同目录、同一「便携优先」策略）。
- * 说明：这是「输入回显」级别的近似记录，shell 里用方向键调历史、行内编辑时光标位置
- * 可能与缓冲不一致；作为快速重执行列表足够，精确语义应由 shell 自己的 history 提供。
+ * 说明：这是「输入回显」级别的近似记录；行内编辑（把光标移到中间再改）与多行命令
+ * 无法从画面可靠还原，此时回退按键缓冲。作为快速重执行列表足够，精确语义应由
+ * shell 自己的 history 提供。
  */
 import { defineStore } from "pinia";
 import { ref } from "vue";

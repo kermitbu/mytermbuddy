@@ -640,6 +640,48 @@ const loop = () => {
 /** 当前命令行缓冲：Enter 时提交到命令历史（跨 pane 统一存储） */
 let lineBuf = "";
 const history = useCommandHistoryStore();
+
+// ----- 用终端画面校正命令原文（覆盖 shell 侧 Tab 补全 / 预测补全） -----
+// 按键缓冲 lineBuf 只记录经过 keydown 的字符，shell 自己插入的补全内容（例如
+// 「cat packa.j + Tab → cat package.json」）不会进入缓冲，直接入库会导致历史残缺，
+// 进而在前缀补全里提示错误命令。Enter 时以终端画面上的真实输入行为准：
+// 记录输入起点（首字符落下时的光标位置），提交时取「起点 → 光标」之间的文本。
+/** 输入起点所在行（snapshot 屏上行；-1=尚未开始跟踪） */
+let inputStartRow = -1;
+/** 输入起点列（内容区列，不含行号/时间 gutter） */
+let inputStartCol = 0;
+
+/** 首个输入字符落下时记录起点（此刻光标正停在待输入位置） */
+const beginInput = () => {
+  if (inputStartRow >= 0) return;
+  const snap = snapshot;
+  if (!snap || snap.display_offset > 0) return;
+  inputStartRow = snap.cursor_y;
+  inputStartCol = snap.cursor_x;
+};
+
+/** 提交/放弃当前行后复位跟踪 */
+const resetInputTracking = () => {
+  inputStartRow = -1;
+  inputStartCol = 0;
+};
+
+/**
+ * 从终端画面还原实际命令行；不可靠（未跟踪、已换行、回看历史、光标未到末尾）时返回 null。
+ * 只有能确认「画面文本是在按键缓冲基础上继续补全」才采用，避免把提示符当成命令。
+ */
+const readInputLine = (): string | null => {
+  const snap = snapshot;
+  if (!snap || snap.display_offset > 0 || inputStartRow < 0) return null;
+  if (snap.cursor_y !== inputStartRow) return null; // 多行/换行命令不做推断
+  const line = snap.lines.find((l) => l.row === inputStartRow);
+  if (!line) return null;
+  // 光标右侧仍有可见文本（行内编辑 / PSReadLine 预测文本）：画面无法确定最终命令，回退按键缓冲
+  if (rowSubText(line.runs, snap.cursor_x, snap.cols).trim()) return null;
+  const text = rowSubText(line.runs, inputStartCol, snap.cursor_x).trim();
+  return text && text.startsWith(lineBuf) ? text : null;
+};
+
 /** 下拉最多展示条数（越多越占屏，继续输入可自然收窄） */
 const SUGGEST_MAX = 8;
 /** 候选行近似高度（px）：只用于估算弹窗高度、决定向上还是向下展开 */
@@ -821,7 +863,7 @@ const onKeydown = (e: KeyboardEvent) => {
   // 回车（Enter）：先记录到命令历史、滚回光标/提示符处，再发送回车，
   // 保证回车作用于实时底部而非历史
   if (e.key === "Enter") {
-    rememberHistoryLine();
+    commitHistoryLine();
     scrollToPrompt();
   } else if (e.key === "Backspace") {
     lineBuf = lineBuf.slice(0, -1);
@@ -829,8 +871,10 @@ const onKeydown = (e: KeyboardEvent) => {
   } else if (e.key === "Escape" || (e.ctrlKey && e.key.toLowerCase() === "c")) {
     // Esc / Ctrl+C：放弃当前行，清空采集缓冲（近似处理，shell 行编辑可能已改动缓冲）
     lineBuf = "";
+    resetInputTracking();
     refreshSuggest();
   } else if (!e.ctrlKey && !e.altKey && !e.metaKey && e.key.length === 1) {
+    beginInput();
     lineBuf += e.key;
     refreshSuggest();
   }
@@ -858,6 +902,8 @@ const onCompositionEnd = (e: CompositionEvent) => {
   const text = e.data ?? ta.value;
   ta.value = "";
   if (!text || !props.sessionId) return;
+  // IME 上屏的文本同样属于命令行输入，记录起点以便 Enter 时从画面还原完整命令
+  beginInput();
   rememberTypedText(text);
   invoke("write_session", { sessionId: props.sessionId, text }).catch(() => {});
 };
@@ -878,6 +924,7 @@ const onImeInput = (e: Event) => {
   if (!text) return;
   ta.value = "";
   if (!props.sessionId) return;
+  beginInput();
   rememberTypedText(text);
   invoke("write_session", { sessionId: props.sessionId, text }).catch(() => {});
 };
@@ -1011,6 +1058,14 @@ const rememberTypedText = (text: string) => {
   refreshSuggest();
 };
 
+/** Enter 提交当前行：优先用终端画面还原的命令（纠正 shell 侧补全导致的残缺），否则回退按键缓冲 */
+const commitHistoryLine = () => {
+  const actual = readInputLine();
+  if (actual) lineBuf = actual;
+  rememberHistoryLine();
+  resetInputTracking();
+};
+
 /** 提交当前命令行（空命令不入库，避免只按回车产生噪声记录） */
 const rememberHistoryLine = () => {
   const cmd = lineBuf;
@@ -1049,6 +1104,7 @@ const onImePaste = (e: ClipboardEvent) => {
 const clearScreen = () => {
   if (!props.sessionId) return;
   lineBuf = "";
+  resetInputTracking();
   hideSuggest();
   invoke("clear_session", { sessionId: props.sessionId }).catch(() => {});
 };
@@ -1377,6 +1433,7 @@ defineExpose({ focus });
         :key="s.id"
         class="sug-item"
         :class="{ active: i === sugIndex }"
+        :title="s.command"
         @mousedown.prevent="acceptSuggest(i)"
       >
         <span class="sug-cmd">{{ s.command }}</span>
