@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-07 终端粘贴/复制改走系统原生剪贴板（去掉网页权限弹窗）
+
+- 现象：在终端里粘贴时弹出「http://localhost:5173 想要查看复制到剪贴板的文本和图像」的允许/阻止提示，像网页一样。
+- 根因：粘贴走 `navigator.clipboard.readText()`，这是 WebView 的网页剪贴板 API，Chromium 会按站点权限弹窗确认。
+- 修复：
+  1. `Cargo.toml` 引入 `tauri-plugin-clipboard-manager = "2"`，`src/main.rs` 新增 `mod clipboard` 并注册插件。
+  2. 新增 `src/clipboard.rs`：`read_clipboard_text` / `write_clipboard_text` 两个 command，由 Rust 侧通过 `ClipboardExt` 直接读写 Windows 系统剪贴板。
+  3. `TerminalCanvas.vue`：右键「粘贴」与配置快捷键 `Ctrl+Shift+V` 改为 `invoke("read_clipboard_text")`；「复制选区」改为 `invoke("write_clipboard_text")`；保留 textarea 原生 `paste` 事件路径（该路径本就不会弹权限框）。
+- 结果：粘贴/复制不再出现任何网页式权限提示；换行归一化（`\r`）与命令历史采集逻辑不变。
+
 ## 2026-11-07 修复右键打开菜单时选区高亮消失
 
 - 现象：选中一片文本后点右键准备复制，高亮选区立即消失。

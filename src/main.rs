@@ -9,6 +9,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod channel;
+mod clipboard;
 mod config;
 mod key_manager;
 mod monitor;
@@ -49,6 +50,8 @@ fn main() {
             }
         }))
         .manage(runtime)
+        // 剪贴板插件：终端粘贴/复制走系统原生剪贴板（无 WebView 网页权限弹窗）
+        .plugin(tauri_plugin_clipboard_manager::init())
         .manage(session::SessionRegistry::new())
         .manage(session::SessionManager::new())
         .manage(shell_integration::PendingOpenDirectory::new(
@@ -125,6 +128,8 @@ fn main() {
             config::get_config,
             config::set_config,
             config::reset_config,
+            clipboard::read_clipboard_text,
+            clipboard::write_clipboard_text,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

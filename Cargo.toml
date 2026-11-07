@@ -24,6 +24,8 @@ ring = "0.17"
 russh-sftp = "3.0.1"
 # 资源管理器右键「用 MyTerm 打开」：第二次启动把目录参数转交给已运行实例
 tauri-plugin-single-instance = "2"
+# 终端粘贴：由 Rust 侧直接读系统剪贴板，避免 WebView 的网页式剪贴板权限弹窗
+tauri-plugin-clipboard-manager = "2"
 
 [build-dependencies]
 tauri-build = { version = "=2.7.1", features = [] }

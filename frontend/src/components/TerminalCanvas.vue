@@ -896,7 +896,8 @@ const copySelection = () => {
     parts.push(cfg.config.copyTrimTrailing ? raw.replace(/[ \t]+$/, "") : raw);
   }
   const text = parts.join("\n");
-  if (text) navigator.clipboard?.writeText(text).catch(() => {});
+  // 写剪贴板同样走 Rust 原生实现，避免 WebView 的网页 clipboard 权限策略
+  if (text) invoke("write_clipboard_text", { text }).catch(() => {});
 };
 
 /** 当前命令行缓冲：Enter 时提交到命令历史（跨 pane 统一存储） */
@@ -929,10 +930,10 @@ const writePastedText = (text: string) => {
   invoke("write_session", { sessionId: props.sessionId, text: normalized }).catch(() => {});
 };
 
-/** 粘贴：从系统剪贴板读取（浏览器可能因权限拒绝，失败时给出 console 警告） */
+/** 粘贴：由 Rust 侧读取系统剪贴板（navigator.clipboard 会触发 WebView 的网页式权限弹窗） */
 const pasteFromClipboard = async () => {
   try {
-    const text = await navigator.clipboard.readText();
+    const text = await invoke<string>("read_clipboard_text");
     writePastedText(text);
   } catch (err) {
     console.warn("读取剪贴板失败：", err);
