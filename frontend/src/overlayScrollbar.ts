@@ -11,8 +11,9 @@
 
 const THICKNESS = 6; // thumb 视觉粗细（原生条宽 8px，右侧留 1px 边）
 const MIN_THUMB = 24; // 最短 thumb，避免超长内容时滑块过小
-const FADE_MS = 350; // 淡入淡出时长，贴近 VSCode 的柔和过渡
-const IDLE_HIDE_MS = 700; // 滚动停止后无悬停则延时淡出
+const FADE_IN_MS = 350; // 淡入时长：快速响应，避免显得迟钝
+const FADE_OUT_MS = 900; // 淡出时长更舒缓，避免滚动条「啪」地一下消失
+const IDLE_HIDE_MS = 1000; // 滚动停止后无悬停则延时淡出
 
 export type ScrollOrientation = "vertical" | "horizontal";
 
@@ -49,7 +50,7 @@ export function attachOverlayScrollbar(
     "pointer-events:none",
     `border-radius:${THICKNESS / 2}px`,
     "background:var(--border-strong)",
-    `transition:opacity ${FADE_MS}ms ease`,
+    `transition:opacity ${FADE_IN_MS}ms ease`,
     "opacity:0",
     "display:none",
     "z-index:3",
@@ -109,10 +110,14 @@ export function attachOverlayScrollbar(
   };
 
   const show = () => {
+    // 出现快、消失慢：每次切换前重设过渡时长（inline transition 立即作用于本次变化）
+    thumb.style.transition = `opacity ${FADE_IN_MS}ms ease`;
     thumb.style.opacity = "1";
   };
   const hide = () => {
-    if (!hovered) thumb.style.opacity = "0";
+    if (hovered) return;
+    thumb.style.transition = `opacity ${FADE_OUT_MS}ms ease`;
+    thumb.style.opacity = "0";
   };
 
   /** 滚动过程中保持可见，停止滚动一段时间且无悬停再淡出 */
