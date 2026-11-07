@@ -1508,7 +1508,7 @@ defineExpose({ focus });
         <span v-if="shellLabel(currentShell)" class="sug-hint-shell">
           {{ shellLabel(currentShell) }} 历史
         </span>
-        <span>→ 采用 · ↑↓ 选择 · Esc 关闭</span>
+        <span class="sug-hint-keys">→ 采用 · ↑↓ 选择 · Del 删除 · Esc 关闭</span>
       </div>
     </div>
     <!-- 右键菜单：复制 / 粘贴 / 清屏（fixed 定位在鼠标处，点击外部关闭） -->
@@ -1661,9 +1661,19 @@ defineExpose({ focus });
 }
 /* 提示来源 shell 类别（候选已按该类严格过滤，这里标注当前提示属于哪一类历史） */
 .sug-hint-shell {
-  flex-shrink: 0;
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--accent);
   font-weight: 600;
+}
+/* 快捷键说明不换行、不压缩；窄 pane 下让左侧类别标签先省略 */
+.sug-hint-keys {
+  flex-shrink: 0;
+  white-space: nowrap;
+  margin-left: auto;
 }
 /* 启动/连接提示遮罩：覆盖在画布上，纯展示、不拦截输入（pointer-events:none） */
 .term-starting {
