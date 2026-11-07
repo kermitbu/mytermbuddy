@@ -191,15 +191,13 @@ export const usePaneStore = defineStore("pane", () => {
   };
 
   /**
-   * 让左侧「已连接主机 / 会话」选中态跟随当前活动 pane 的激活 tab。
+   * 让左侧「已连接主机 / 会话」选中态跟随指定 pane（缺省为当前活动 pane）的激活 tab。
    * 关闭激活 tab 后必须调用：leaf 已回退到另一个 tab，若不同步选中，
    * 侧栏高亮会消失，但键盘输入实际已落到回退的 tab 上（状态与所见不一致）。
    * 树已空（没有任何 tab）时清空选中焦点。
    */
-  const syncActiveSelection = () => {
-    const leaf = activePaneId.value
-      ? findLeaf(root.value, activePaneId.value)
-      : firstLeaf(root.value);
+  const syncActiveSelection = (paneId: string | null = activePaneId.value) => {
+    const leaf = paneId ? findLeaf(root.value, paneId) : firstLeaf(root.value);
     const tab = leaf?.tabs.find((t) => t.id === leaf.activeTabId) ?? leaf?.tabs[0];
     if (!leaf || !tab) {
       const session = useSessionStore();
@@ -236,9 +234,14 @@ export const usePaneStore = defineStore("pane", () => {
 
   // --- actions ---
 
-  /** 点击 pane 任意区域 → 设为活动 pane（新 tab 落位目标） */
+  /**
+   * 点击 pane 任意区域 → 设为活动 pane（新 tab 落位目标），
+   * 同时让侧栏选中跟随该 pane 的激活 tab。
+   * 全局同一时刻只有一个活动 pane，否则会出现「终端 A 有光标、侧栏却选中 B」的分裂状态。
+   */
   const activatePane = (paneId: string) => {
     activePaneId.value = paneId;
+    syncActiveSelection(paneId);
   };
 
   /**

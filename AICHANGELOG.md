@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-07 修复分屏时多个 pane 同时「激活」
+
+- 现象：分屏后两个终端都显示实心光标；点击另一个 pane 后侧栏选中高亮不跟随，出现「A 有光标、侧栏却选中 B」的分裂状态。
+- 根因：
+  1. `TerminalCanvas` 绘制光标只看光标格是否在视口内，没有用 `props.active` 门控，导致非活动 pane 也画光标；
+  2. `paneStore.activatePane` 只更新 `activePaneId`，不同步侧栏选中（同步逻辑只存在于 `activateTab`）。
+- 修复：
+  - `TerminalCanvas.vue`：光标绘制条件加 `props.active`，非活动终端不显示光标；`watch(props.active)` 在失去激活时也标脏重绘，否则会残留旧光标块。
+  - `paneStore.ts`：`activatePane` 调用 `syncActiveSelection(paneId)`（该函数参数化并支持指定 pane），让侧栏选中跟随被点击 pane 的激活 tab；全局保持唯一活动 pane。
+
 ## 2026-11-07 滚动条改为覆盖式自绘，显隐带渐变
 
 - 现象：上一版滚动条在悬停时瞬间出现/消失，太生硬；希望像 VSCode 一样渐变。

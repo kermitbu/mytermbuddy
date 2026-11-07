@@ -527,8 +527,10 @@ const draw = () => {
   const cx = snapshot.cursor_x;
   const cy = snapshot.cursor_y - snapshot.display_offset;
   if (cx >= 0 && cx < snapshot.cols && cy >= 0 && cy < snapshot.rows && snapshot.display_offset === 0) {
-    // 光标形状跟随配置（block / bar / underline）；闪烁关闭时 blinkOn 恒为 true
-    if (blinkOn) {
+    // 光标形状跟随配置（block / bar / underline）；闪烁关闭时 blinkOn 恒为 true。
+    // 仅活动 pane 绘制光标：分屏时全局只有一个活动 pane，非活动终端不显示光标，
+    // 避免多个分屏同时出现「像被激活」的实心光标块
+    if (blinkOn && props.active) {
       const gx = gw + cx * cellW;
       const gy = cy * cellH;
       ctx.fillStyle = CURSOR_COLOR;
@@ -1213,12 +1215,13 @@ onUnmounted(() => {
   // 会话关闭由 PaneView 的显式「× 关闭 tab」处理器负责。
 });
 
-// 激活切换：聚焦 IME 承载层（接管键盘）+ 标脏（display:none 期间快照已更新，需补绘）
+// 激活切换：聚焦 IME 承载层（接管键盘）+ 标脏（display:none 期间快照已更新，需补绘）。
+// 失去激活同样要标脏，否则非活动 pane 上残留的光标块不会被擦除。
 watch(
   () => props.active,
   (now) => {
-    if (!now) return;
     dirty = true;
+    if (!now) return;
     nextTick(() => imeEl.value?.focus({ preventScroll: true }));
   },
   { immediate: true },
