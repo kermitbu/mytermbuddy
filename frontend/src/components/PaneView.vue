@@ -186,6 +186,13 @@ const closeTabAndSession = (tab: TermTab) => {
   store.closeTab(props.node.id, tab.id);
 };
 
+/** 菜单项点击：关闭当前 tab（复用 × 按钮路径，终端 tab 同步关闭后端会话） */
+const closeFromMenu = () => {
+  if (!menu.value) return;
+  closeTabAndSession(menu.value.tab);
+  closeTabMenu();
+};
+
 // ========== 激活 tab 自动滚入可视区（VSCode 行为） ==========
 // tab 开多后标签会横向溢出：新开/切换的 tab 若在视口外，需要自动滚动，避免用户手动拖滚动条
 const tabbarEl = ref<HTMLElement | null>(null);
@@ -348,6 +355,7 @@ onUnmounted(() => {
           title="以相同的 shell / 目录 / SSH 参数再开一个会话"
           @click="duplicateFromMenu"
         >复制标签页</button>
+        <button class="ctx-item" @click="closeFromMenu">关闭标签页</button>
         <div class="ctx-sep" />
         <button class="ctx-item" @click="splitFromMenu('horizontal')">向右拆分</button>
         <button class="ctx-item" @click="splitFromMenu('vertical')">向下拆分</button>
