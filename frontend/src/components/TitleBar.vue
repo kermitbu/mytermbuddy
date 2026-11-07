@@ -185,19 +185,7 @@ const onDragStart = (e: MouseEvent) => {
       </nav>
     </div>
 
-    <!-- 标题栏搜索框：点击/聚焦打开搜索面板（搜索主窗体终端文本，与 dock 搜索入口一致），VSCode 风格。
-         .tb-center 不再拦截 dblclick，空白区可双击最大化；仅搜索框自身 @dblclick.stop 避免双击输入框触发最大化 -->
-    <div class="tb-center">
-      <input
-        class="tb-search"
-        type="text"
-        readonly
-        placeholder="搜索主窗体终端文本…"
-        @focus="store.selectPanel('search')"
-        @click="store.selectPanel('search')"
-        @dblclick.stop
-      />
-    </div>
+    <!-- 标题栏不再放搜索框：搜索入口保留在活动栏 / 侧栏面板与 Ctrl+Shift+F -->
 
     <div class="tb-right">
       <button class="tb-layout-btn" title="切换活动栏" @mousedown.stop @click="store.showActivityBar = !store.showActivityBar" @dblclick.stop>≡</button>
@@ -263,32 +251,6 @@ const onDragStart = (e: MouseEvent) => {
   align-items: center;
   position: relative;
   margin-left: 4px;
-}
-
-/* 标题栏居中搜索框：胶囊样式，聚焦/点击打开命令面板 */
-.tb-center {
-  flex: 1;
-  display: flex;
-  justify-content: center;
-  padding: 0 16px;
-}
-
-.tb-search {
-  width: 360px;
-  max-width: 50vw;
-  height: 28px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--bg-panel);
-  color: var(--fg-muted);
-  font-size: 12px;
-  padding: 0 14px;
-  outline: none;
-  cursor: text;
-}
-
-.tb-search:focus {
-  border-color: var(--accent);
 }
 
 .tb-menu-btn {
