@@ -364,16 +364,16 @@ onUnmounted(() => {
   scrollbar-width: thin;
   scrollbar-color: #45475a transparent;
 }
-/* Chromium/WebView2 自定义滚动条：4px 高、无按钮、圆角 thumb */
+/* Chromium/WebView2 自定义滚动条：6px 高、无按钮、圆角 thumb（兼顾低调与可拖拽） */
 .pane-tabbar::-webkit-scrollbar {
-  height: 4px;
+  height: 6px;
 }
 .pane-tabbar::-webkit-scrollbar-track {
   background: transparent;
 }
 .pane-tabbar::-webkit-scrollbar-thumb {
   background: #45475a;
-  border-radius: 2px;
+  border-radius: 3px;
 }
 .pane-tabbar::-webkit-scrollbar-thumb:hover {
   background: #585b70;

@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-11-07 TabBar 横向滚动条改为 VSCode 风格细暗条
+
+- 背景/动机：tab 开多后 `.pane-tabbar`（`overflow-x: auto`）露出 WebView2 默认滚动条——浅色、带两端三角箭头按钮、高 17px，与深色主题完全违和（用户截图确认）。
+- 关键改动点（仅 `PaneView.vue` 的 `.pane-tabbar` 样式）：加 `scrollbar-width: thin` + `scrollbar-color: #45475a transparent`（Firefox/标准属性兜底）；`::-webkit-scrollbar` 高度 6px、track 透明、thumb `#45475a` 圆角 3px、hover 提亮为 `#585b70`（Mocha surface1→surface2）；`::-webkit-scrollbar-button` 置 `display: none` 去掉箭头按钮。6px 而非更细的 4px，兼顾低调与可拖拽。
+- 约束与权衡：只改滚动条视觉，不动 tab 宽度/收缩策略与横向滚动交互；滚动条出现时 tabbar 自然增高 6px（Chromium 自定义滚动条仍占位），pane 内容区随之少 6px，终端已有 resize 逻辑可自适应，未做 overlay 悬浮（需 JS 实现，超出本次需求）。
+- 验证：`npm run build` 通过。实机开 8+ 个 tab 确认：滚动条为深灰细条、无箭头按钮、悬停变亮。
+
 ## 2026-11-07 主机分组树移除常驻选中高亮（仅保留 hover）
 
 - 背景/动机：上一轮把「连接」段主机父节点改为仅折叠时高亮后，用户指出「连接」段**上面**的「主机分组」树里仍有常驻选中态（即 `GroupTree` 主机项按 `selectedHostId` 常亮）。按同一规则，分组树不应一直显示选中块，只有鼠标移入/点击时才有视觉反馈。
