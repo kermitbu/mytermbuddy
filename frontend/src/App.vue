@@ -125,6 +125,24 @@ const onGlobalShortcut = (e: KeyboardEvent) => {
 onMounted(() => window.addEventListener("keydown", onGlobalShortcut, true));
 onUnmounted(() => window.removeEventListener("keydown", onGlobalShortcut, true));
 
+/**
+ * 全局屏蔽 WebView 默认右键菜单（即「刷新 / 另存为 / 检查元素」等网页菜单）。
+ * 例外：
+ * - 终端画布自带自绘菜单：其 contextmenu 处理已 preventDefault，这里不再干预；
+ * - 输入框 / 文本域 / 可编辑区保留原生编辑菜单（剪切、复制、粘贴），贴合桌面应用习惯。
+ */
+const onGlobalContextMenu = (e: MouseEvent) => {
+  if (e.defaultPrevented) return;
+  const target = e.target as HTMLElement | null;
+  // 终端透明的 IME 承载层本质属于终端，不保留浏览器菜单
+  const editable = target?.closest("input, textarea, [contenteditable='true']");
+  if (editable && !editable.closest(".term-ime")) return;
+  e.preventDefault();
+};
+
+onMounted(() => window.addEventListener("contextmenu", onGlobalContextMenu));
+onUnmounted(() => window.removeEventListener("contextmenu", onGlobalContextMenu));
+
 // ========== 分割条拖拽 ==========
 
 type SplitterSide = "left" | "right";
