@@ -1,7 +1,7 @@
 //! 系统剪贴板（桌面原生实现）
 //!
 //! 终端粘贴不走 WebView 的 `navigator.clipboard`：那会触发 Chromium 的
-//! 「http://localhost:5173 想要查看复制到剪贴板的文本和图像」网页式权限弹窗。
+//! 「http://localhost:52173 想要查看复制到剪贴板的文本和图像」网页式权限弹窗。
 //! 这里用 tauri-plugin-clipboard-manager 在 Rust 侧直接读写系统剪贴板，
 //! 前端只通过 invoke 取文本，不再有任何网页权限确认。
 

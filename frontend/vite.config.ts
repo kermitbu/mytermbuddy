@@ -4,9 +4,9 @@ import vue from "@vitejs/plugin-vue";
 // Vite 配置 —— 遵循 CODING_STANDARD 9.9 节构建硬约束
 export default defineConfig({
   plugins: [vue()],
-  // 开发服务器：Tauri 在 1420 端口启动 WebView，Vite dev server 在 5173
+  // 开发服务器：Tauri 在 1420 端口启动 WebView，Vite dev server 在 52173
   server: {
-    port: 5173,
+    port: 52173,
     strictPort: true,
   },
   build: {

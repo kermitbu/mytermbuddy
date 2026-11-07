@@ -2,6 +2,6 @@
 # 本项目为非标准布局（无 src-tauri/，Rust crate 与 tauri.conf.json 都在根目录），
 # dev watcher 会回退递归监视项目根；若不忽略 frontend/，则编辑 .vue/.ts 或 Vite 改写
 # frontend/node_modules/.vite 缓存都会被当成 Rust 项目变动，触发 cargo 重编、整个应用重启。
-# dev 模式通过 devUrl(http://localhost:5173) 由 Vite 提供 HMR，Tauri 无需监视前端任何文件；
+# dev 模式通过 devUrl(http://localhost:52173) 由 Vite 提供 HMR，Tauri 无需监视前端任何文件；
 # build 模式直接读取 frontendDist 路径打包，不依赖 watcher 递归。
 frontend/

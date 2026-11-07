@@ -153,7 +153,7 @@
 
 ## 2026-11-07 终端粘贴/复制改走系统原生剪贴板（去掉网页权限弹窗）
 
-- 现象：在终端里粘贴时弹出「http://localhost:5173 想要查看复制到剪贴板的文本和图像」的允许/阻止提示，像网页一样。
+- 现象：在终端里粘贴时弹出「http://localhost:52173 想要查看复制到剪贴板的文本和图像」的允许/阻止提示，像网页一样。
 - 根因：粘贴走 `navigator.clipboard.readText()`，这是 WebView 的网页剪贴板 API，Chromium 会按站点权限弹窗确认。
 - 修复：
   1. `Cargo.toml` 引入 `tauri-plugin-clipboard-manager = "2"`，`src/main.rs` 新增 `mod clipboard` 并注册插件。
@@ -1964,7 +1964,7 @@ npm run dev:all
 ```
 
 **约束与权衡**：
-- `concurrently` 并行拉起 Vite 与 `cargo run`；因 `target/` 已缓存，Rust 端增量启动约秒级，窗口打开时 Vite（默认 5173）通常已就绪。
+- `concurrently` 并行拉起 Vite 与 `cargo run`；因 `target/` 已缓存，Rust 端增量启动约秒级，窗口打开时 Vite（默认 52173）通常已就绪。
 - 官方 `tauri dev` 会先等待 `beforeDevCommand`（前端）完成再启动 Rust，体验更稳；实现该体验需把工程迁移到标准 `src-tauri/` 结构（移动 Cargo.toml/build.rs/src/capabilities/icons/tauri.conf.json 到 `src-tauri/`，届时 conf 中既有的 `../frontend` 路径即正确）。属较大改动，按需另做。
 
 ## 2026-10-06 验证 `cargo build` 并修复两处工程级阻断
