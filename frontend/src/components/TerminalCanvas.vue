@@ -1055,6 +1055,9 @@ const scrollToTrackY = (clientY: number) => {
 
 const onMouseDown = (e: MouseEvent) => {
   if (!props.sessionId) return;
+  // 仅左键参与选择/滚动条拖拽；右键用于上下文菜单，
+  // 若也走选择逻辑会把点击处重置成零宽选区，导致已选中的高亮消失
+  if (e.button !== 0) return;
   const canvas = canvasEl.value;
   if (!canvas || !snapshot) return;
   // preventDefault 会连带取消浏览器「点击聚焦」默认行为：终端必须点一下就能打字，
