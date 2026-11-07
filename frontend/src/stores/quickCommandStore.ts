@@ -1,7 +1,7 @@
 /**
  * quickCommandStore —— 快速命令面板数据
  *
- * 单级分组（Phase 1 内存态，Phase 4+ 随 config.json 持久化）：
+ * 单级分组（Phase 1 内存态，Phase 4+ 随 config.yaml 持久化）：
  * - 分组可折叠；命令可归属某分组或留在未分组（根级）
  * - 新建命令时分组可填可选：填已有分组名则归入，填新名则自动建组
  * - ▶ 发送为 Phase 4 占位（将来写入当前活动终端 PTY）

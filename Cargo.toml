@@ -9,6 +9,8 @@ authors = ["MyTerm Team"]
 tauri = { version = "=2.12.1", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# 应用设置改用 YAML（~/.myterm/config.yaml），保留 serde_json 供其它结构化数据使用
+serde_yaml = "0.9"
 log = "0.4"
 env_logger = "0.11"
 # Phase 2：多线程 runtime（Arc<Runtime> 注入 Tauri State，Phase 3 起 spawn PTY/SSH 任务用）

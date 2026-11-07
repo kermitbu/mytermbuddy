@@ -2,7 +2,7 @@
 /**
  * SettingsPage —— 主区设置页面（VSCode 风格独立 Tab 页）
  *
- * Phase 7：所有设置项直连 configStore（config.json），改动即生效并防抖落盘：
+ * Phase 7：所有设置项直连 configStore（~/.myterm/config.yaml），改动即生效并防抖落盘：
  * - 外观：主题 / 界面语言 / 界面字号 / 终端字号 / 光标样式 / 光标闪烁 / 行号 / 时间戳
  * - 终端：回滚行数 / 复制去尾随空白 / 关闭运行中会话二次确认 / 默认 shell
  * - 连接：SSH 超时 / 保活间隔
@@ -20,7 +20,7 @@ import { THEMES } from "../theme";
 const panel = usePanelStore();
 const cfg = useConfigStore();
 
-/** 资源管理器右键菜单是否已注册（真实状态来自注册表，不在 config.json 里） */
+/** 资源管理器右键菜单是否已注册（真实状态来自注册表，不在 config.yaml 里） */
 const shellIntegration = ref(false);
 /** 写入注册表期间的忙碌标志，避免连点重复写 */
 const shellBusy = ref(false);
@@ -367,7 +367,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
       <div class="sp-footer">
         <button class="reset-btn" :disabled="resetting" @click="resetAll">恢复默认设置</button>
         <span v-if="cfg.saveError" class="save-error">保存失败：{{ cfg.saveError }}</span>
-        <span v-else class="save-hint">配置自动保存到 config.json</span>
+        <span v-else class="save-hint">配置自动保存到 ~/.myterm/config.yaml</span>
       </div>
     </div>
   </div>

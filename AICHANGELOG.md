@@ -1,5 +1,17 @@
 # AI 变更记录
 
+## 2026-11-07 设置项改为 YAML（~/.myterm/config.yaml）
+
+- 需求：配置改用 YAML；默认 `~/.myterm/config.yaml`，若可执行程序同级存在配置文件则优先生效；首次启动文件不存在时自动在 `~/.myterm` 下创建（含目录）。
+- 实现（`src/config.rs`）：
+  - 新增 `serde_yaml 0.9`，文件常量改为 `config.yaml`；
+  - 新增 `resolve_config_path()`：① 可执行文件同级 `config.yaml` 存在即用（便携/绿色版）；② 否则 `home_dir()/.myterm/config.yaml`（home 获取失败回退当前目录）；
+  - `load()` 仅在文件缺失或 YAML 解析失败时补写默认配置（解析成功不再每次覆盖用户手改内容），写入前 `create_dir_all` 自动建 `~/.myterm`；
+  - 原子写临时文件扩展名改为 `yaml.tmp`；
+  - 测试：`partial_yaml_fills_defaults` + 新增 `yaml_roundtrip_keeps_fields`（校验 camelCase 键与嵌套 shortcuts）。
+- 兼容性：旧 `config.json` 不再读取（首次启动会按默认值生成 config.yaml），设置页文案与注释同步更新。
+- 验证：`cargo test` 35 通过、`cargo clippy -D warnings` 零告警、`npm run build` 通过。
+
 ## 2026-11-07 连接行悬停显示关闭小叉
 
 - 需求：鼠标移到侧栏具体连接上时出现关闭小叉，点击即可关闭该连接。

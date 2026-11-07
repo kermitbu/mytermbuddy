@@ -86,7 +86,7 @@ export const usePanelStore = defineStore("panel", () => {
   const showLeftSidebar = ref(true);
   const showRightSidebar = ref(true);
 
-  // 终端显示增强：行号 / 每行时间戳（Phase 7 起统一由 config.json 管理，面板 store 只做只读转发）
+  // 终端显示增强：行号 / 每行时间戳（Phase 7 起统一由 config.yaml 管理，面板 store 只做只读转发）
   const cfg = useConfigStore();
   const showLineNumbers = computed({
     get: () => cfg.config.showLineNumbers,

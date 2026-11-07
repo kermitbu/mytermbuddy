@@ -3,7 +3,7 @@
  * ThemePage —— 主区独立页面：主题选择（Phase 7「Dock 主题入口」）
  *
  * 每个主题以一张预览卡片呈现（背景/面板/强调色 + 终端 ANSI 色条），点击即生效；
- * 选中状态写回 configStore.config.theme，由 deep watch 自动落盘到 config.json。
+ * 选中状态写回 configStore.config.theme，由 deep watch 自动落盘到 config.yaml。
  */
 import { onMounted, onUnmounted } from "vue";
 import { usePanelStore } from "../stores/panelStore";
@@ -40,7 +40,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
     <div class="theme-body">
       <p class="tp-note">
-        选择配色风格，立即应用到界面与终端；主题保存在 config.json 中，重启后保持。
+        选择配色风格，立即应用到界面与终端；主题保存在 config.yaml 中，重启后保持。
       </p>
       <div class="theme-grid">
         <button

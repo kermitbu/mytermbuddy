@@ -49,7 +49,7 @@ const cfg = useConfigStore();
 // 并订阅后端「会话结束」事件（本地 shell 退出 / SSH 断连 / 连接失败）：按 sessionId
 // 关闭对应 tab——后端此时已清理注册表，前端保留 tab 只会得到无法输入、无法滚动的死视图。
 onMounted(async () => {
-  // Phase 7：先加载 config.json（主题/字号/默认 shell/快捷键），再做其它初始化
+  // Phase 7：先加载 config.yaml（主题/字号/默认 shell/快捷键），再做其它初始化
   await cfg.load();
   useSessionStore().initSessionSync();
   try {

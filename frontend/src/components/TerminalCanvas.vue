@@ -88,7 +88,7 @@ interface TermSnapshot {
 // 随应用分发，换机器无需安装额外字体即可看到图标字形与一致字形。
 // 逐级回退到其它常见 Nerd Font / 系统等宽字体，保证任意环境都能等宽渲染。
 const FONT_FAMILY = '"AdwaitaMono Nerd Font", "JetBrainsMono Nerd Font", "FiraCode Nerd Font", "Cascadia Code", "Cascadia Mono", Consolas, "Courier New", monospace';
-/** 终端字号（css px）：初始值取自 config.json，运行时可被 Ctrl+滚轮 / Ctrl+± 临时缩放 */
+/** 终端字号（css px）：初始值取自 config.yaml，运行时可被 Ctrl+滚轮 / Ctrl+± 临时缩放 */
 const cfg = useConfigStore();
 let fontPx = Math.max(8, Math.min(40, cfg.config.terminalFontSize)) || 14;
 const FONT_MIN = 8;

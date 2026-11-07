@@ -1,22 +1,28 @@
-//! config —— 应用配置（config.json）读写（Phase 7）
+//! config —— 应用配置（config.yaml）读写（Phase 7）
 //!
 //! 职责：
-//! - 启动时从 `%APPDATA%\<bundle-id>\config.json` 加载配置；文件缺失/损坏则用默认值并重建；
+//! - 启动时加载 YAML 配置，缺失/损坏则用默认值并补写一份可编辑模板；
 //! - 提供 `get_config` / `set_config` / `reset_config` 三个 command，设置页据此读写；
-//! - 对数值项做范围收敛（sanitize），避免手改 config.json 写出极端值拖垮终端。
+//! - 对数值项做范围收敛（sanitize），避免手改 config.yaml 写出极端值拖垮终端。
+//!
+//! 路径优先级：
+//! 1. 可执行程序同级 `config.yaml`（便携/绿色版，随包分发配置）；
+//! 2. 用户目录 `~/.myterm/config.yaml`（默认；首次启动自动创建目录与文件）。
 //!
 //! 设计取舍：
-//! - JSON 字段统一 camelCase，与前端 TS 命名一致，IPC 无需字段名转换；
+//! - YAML 字段沿用 camelCase，与前端 TS 命名一致，IPC 无需字段名转换；
 //! - 所有字段带 `#[serde(default)]`，用户只写关心的字段即可，升级后新增字段自动补默认值；
-//! - 保存采用「写临时文件 + rename」，避免进程中断留下半截 JSON。
+//! - 保存采用「写临时文件 + rename」，避免进程中断留下半截文件。
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
 
-/// 配置文件文件名（放在 Tauri 的应用配置目录下）
-const CONFIG_FILE: &str = "config.json";
+/// 配置文件文件名（YAML）
+const CONFIG_FILE: &str = "config.yaml";
+/// 默认用户配置目录（`~/.myterm`）
+const APP_DIR: &str = ".myterm";
 
 /// 回滚行数默认值（与 terminal 模块的历史常量保持一致）
 pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
@@ -52,7 +58,7 @@ impl Default for ShortcutConfig {
     }
 }
 
-/// 应用配置（config.json 的完整结构）
+/// 应用配置（config.yaml 的完整结构）
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppConfig {
@@ -111,7 +117,7 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
-    /// 收敛数值范围，保证手改 config.json 也不会产生不可用配置
+    /// 收敛数值范围，保证手改 config.yaml 也不会产生不可用配置
     pub fn sanitize(&mut self) {
         self.ui_font_size = self.ui_font_size.clamp(10, 24);
         self.terminal_font_size = self.terminal_font_size.clamp(8, 40);
@@ -131,27 +137,49 @@ pub struct ConfigState {
     config: Mutex<AppConfig>,
 }
 
+/// 解析配置文件路径：
+/// 1. 便携模式：可执行程序同级存在 `config.yaml` 时优先（绿色版可随包分发配置）；
+/// 2. 默认：用户目录下 `~/.myterm/config.yaml`。
+fn resolve_config_path(app: &AppHandle) -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let portable = dir.join(CONFIG_FILE);
+            if portable.is_file() {
+                return portable;
+            }
+        }
+    }
+    app.path()
+        .home_dir()
+        .map(|home| home.join(APP_DIR).join(CONFIG_FILE))
+        // home_dir 极端失败时退回当前工作目录，至少保证程序可运行
+        .unwrap_or_else(|_| PathBuf::from(CONFIG_FILE))
+}
+
 impl ConfigState {
-    /// 从应用配置目录加载配置；文件缺失/解析失败时使用默认值并立即落盘一份
+    /// 加载配置：文件缺失（首次启动）或解析失败 → 用默认值，并补写一份可编辑模板
     pub fn load(app: &AppHandle) -> Self {
-        let dir = app
-            .path()
-            .app_config_dir()
-            .unwrap_or_else(|_| PathBuf::from("."));
-        let path = dir.join(CONFIG_FILE);
-        let mut config = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|text| serde_json::from_str::<AppConfig>(&text).ok())
-            .unwrap_or_default();
+        let path = resolve_config_path(app);
+        let (mut config, need_write) = match std::fs::read_to_string(&path) {
+            Ok(text) => match serde_yaml::from_str::<AppConfig>(&text) {
+                Ok(c) => (c, false),
+                Err(e) => {
+                    log::warn!("config: 解析 {} 失败，回退默认配置: {e}", path.display());
+                    (AppConfig::default(), true)
+                }
+            },
+            Err(_) => (AppConfig::default(), true),
+        };
         config.sanitize();
         let state = Self {
             path,
-            config: Mutex::new(config),
+            config: Mutex::new(config.clone()),
         };
-        // 首次启动/损坏恢复时生成一份可编辑的 config.json（失败不阻断启动）
-        let current = state.config.lock().map(|c| c.clone()).unwrap_or_default();
-        if let Err(e) = state.write(&current) {
-            log::warn!("config: 初始写入失败（不影响本次运行）: {e}");
+        // 首次启动 / 损坏恢复：自动创建目录并写出 config.yaml（失败不阻断启动）
+        if need_write {
+            if let Err(e) = state.write(&config) {
+                log::warn!("config: 初始写入失败（不影响本次运行）: {e}");
+            }
         }
         state
     }
@@ -164,15 +192,15 @@ impl ConfigState {
             .unwrap_or(DEFAULT_SCROLLBACK_LINES)
     }
 
-    /// 原子写：先写临时文件再 rename，避免留下半截 JSON
+    /// 原子写：先写临时文件再 rename，避免留下半截 YAML
     fn write(&self, config: &AppConfig) -> Result<(), String> {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("创建配置目录失败: {e}"))?;
         }
-        let text = serde_json::to_string_pretty(config)
+        let text = serde_yaml::to_string(config)
             .map_err(|e| format!("序列化配置失败: {e}"))?;
-        let tmp = self.path.with_extension("json.tmp");
+        let tmp = self.path.with_extension("yaml.tmp");
         std::fs::write(&tmp, text).map_err(|e| format!("写入配置失败: {e}"))?;
         std::fs::rename(&tmp, &self.path).map_err(|e| format!("替换配置失败: {e}"))?;
         Ok(())
@@ -233,11 +261,23 @@ mod tests {
     }
 
     #[test]
-    fn partial_json_fills_defaults() {
+    fn partial_yaml_fills_defaults() {
         // 只写主题字段：其余字段应自动补默认值（serde default）
-        let cfg: AppConfig = serde_json::from_str(r#"{"theme":"latte"}"#).unwrap();
+        let cfg: AppConfig = serde_yaml::from_str("theme: latte\n").unwrap();
         assert_eq!(cfg.theme, "latte");
         assert_eq!(cfg.terminal_font_size, 14);
         assert_eq!(cfg.shortcuts.command_palette, "Ctrl+Shift+P");
+    }
+
+    #[test]
+    fn yaml_roundtrip_keeps_fields() {
+        // 默认配置 → YAML → 反序列化，字段应完全一致（camelCase 命名与嵌套 shortcuts 均覆盖）
+        let cfg = AppConfig::default();
+        let text = serde_yaml::to_string(&cfg).unwrap();
+        let back: AppConfig = serde_yaml::from_str(&text).unwrap();
+        assert_eq!(back.theme, cfg.theme);
+        assert_eq!(back.terminal_font_size, cfg.terminal_font_size);
+        assert_eq!(back.shortcuts.paste, cfg.shortcuts.paste);
+        assert!(text.contains("terminalFontSize"), "YAML 键应为 camelCase");
     }
 }

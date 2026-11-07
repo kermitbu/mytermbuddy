@@ -61,8 +61,8 @@ fn main() {
             // setup 阶段注入 AppHandle 并种子本地 shell 主机：此时 Tauri 已就绪，
             // 可安全克隆 handle 供后续事件推送；本地 shell 检测为同步调用，无阻塞风险。
             let handle = app.handle().clone();
-            // Phase 7：加载 config.json（主题/字号/回滚/快捷键等），供设置页与各 command 读取。
-            // 放在 setup 内注册 State，是因为配置路径依赖 AppHandle（应用配置目录）。
+            // Phase 7：加载 config.yaml（主题/字号/回滚/快捷键等），供设置页与各 command 读取。
+            // 放在 setup 内注册 State，是因为配置路径解析依赖 AppHandle（获取用户主目录）。
             app.manage(config::ConfigState::load(app.handle()));
             let manager = app.state::<session::SessionManager>();
             manager.set_app(handle);

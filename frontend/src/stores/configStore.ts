@@ -1,7 +1,7 @@
 /**
  * configStore —— 应用配置的前端镜像（Phase 7）
  *
- * 数据流：启动 `load()` 从后端 config.json 读 → 组件直接 `v-model` 改字段 →
+ * 数据流：启动 `load()` 从后端 config.yaml 读 → 组件直接 `v-model` 改字段 →
  * deep watch 统一 `apply()`（主题/字号）+ 防抖 `set_config` 落盘。
  * 因此设置页无需为每个控件写 setter，新增配置项只要在 `AppConfig` 里加字段。
  */
@@ -65,7 +65,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   },
 };
 
-/** 后端返回可能缺字段（旧版本 config.json），补齐默认值 */
+/** 后端返回可能缺字段（旧版本 config.yaml），补齐默认值 */
 const normalize = (raw: Partial<AppConfig>): AppConfig => ({
   ...DEFAULT_CONFIG,
   ...raw,
