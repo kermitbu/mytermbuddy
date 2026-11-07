@@ -12,9 +12,10 @@
  * Phase 1 内容：会话面板显示双层占位（主机列表 + 会话详情），
  * 其他面板显示标题 + 说明文字 + 占位矩形。
  */
-import { computed, ref } from "vue";
+import { computed, ref, watch, onBeforeUnmount } from "vue";
 import { usePanelStore, type DockSide } from "../stores/panelStore";
 import { usePaneStore } from "../stores/paneStore";
+import { attachOverlayScrollbar } from "../overlayScrollbar";
 import SessionPanel from "./SessionPanel.vue";
 import QuickCommandsPanel from "./QuickCommandsPanel.vue";
 import SearchPanel from "./SearchPanel.vue";
@@ -89,12 +90,59 @@ const onHeaderPointerUp = (e: PointerEvent) => {
   if (didDrag.value && panel.value) store.dockPanelByX(panel.value.id, e.clientX);
   window.dispatchEvent(new CustomEvent("dock-drag-end"));
 };
+
+// ===== 覆盖式渐变滚动条 =====
+// WebView2 原生滚动条无法过渡动画，悬停显隐是瞬间跳变；这里扫描侧栏内所有
+// 滚动容器，为每个容器叠加自绘 thumb（细节见 overlayScrollbar.ts）。
+const panelEl = ref<HTMLElement | null>(null);
+const scrollbarCleanups: Array<() => void> = [];
+let attachedEls = new WeakSet<HTMLElement>();
+let panelObserver: MutationObserver | null = null;
+
+/** 扫描侧栏内所有可滚动容器并挂载自绘滚动条（已挂载的跳过，attach 内部亦幂等） */
+const attachScrollbars = () => {
+  const root = panelEl.value;
+  if (!root) return;
+  for (const el of root.querySelectorAll<HTMLElement>("*")) {
+    if (attachedEls.has(el)) continue;
+    const st = getComputedStyle(el);
+    const scrollY = st.overflowY === "auto" || st.overflowY === "scroll";
+    const scrollX = st.overflowX === "auto" || st.overflowX === "scroll";
+    if (!scrollY && !scrollX) continue;
+    attachedEls.add(el);
+    scrollbarCleanups.push(attachOverlayScrollbar(el, scrollY ? "vertical" : "horizontal"));
+  }
+};
+
+/**
+ * 侧栏根节点出现/销毁时重建观察器：首次挂载、侧栏收起后再打开都会触发。
+ * 面板开关（根节点不变）由 MutationObserver 捕获并增量补挂新容器。
+ */
+const onPanelRootChanged = () => {
+  panelObserver?.disconnect();
+  panelObserver = null;
+  // 旧容器已随根节点销毁，先卸掉自绘层与监听，避免残留
+  scrollbarCleanups.splice(0).forEach((fn) => fn());
+  attachedEls = new WeakSet();
+  const root = panelEl.value;
+  if (!root) return;
+  attachScrollbars();
+  panelObserver = new MutationObserver(attachScrollbars);
+  panelObserver.observe(root, { childList: true, subtree: true });
+};
+
+watch(panelEl, onPanelRootChanged);
+onBeforeUnmount(() => {
+  panelObserver?.disconnect();
+  scrollbarCleanups.splice(0).forEach((fn) => fn());
+});
 </script>
 
 <template>
   <!-- 没有 active 面板时不渲染整个 SidePanel（宽度 0） -->
   <div
     v-if="panel"
+    ref="panelEl"
     class="side-panel"
     :class="[`side-${dockSide}`, { 'dock-hint': highlight }]"
     :style="{ width: `${dockSide === 'left' ? store.leftWidth : store.rightWidth}px` }"
@@ -292,16 +340,11 @@ const onHeaderPointerUp = (e: PointerEvent) => {
      WebView2 默认是浅色原生滚动条，与深色主题格格不入；这里按主题变量半透明暗色绘制。 -->
 <style>
 .side-panel {
-  /* 联动所有后代容器（这两个属性可继承），Firefox/新版 Chromium 走此路径。
-     默认 thumb 透明，鼠标悬停侧栏后才显现，避免常驻滚动条干扰视觉 */
+  /* 原生滚动条一律常透明：渐变显隐由 overlayScrollbar 自绘层负责（原生伪元素无法 transition） */
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
 }
-.side-panel:hover {
-  scrollbar-color: var(--border-strong) transparent;
-}
-/* Chromium/WebView2：8px 竖/横滚动条、无箭头按钮、圆角 thumb。
-   默认透明（仍占位，避免显示/隐藏时内容抖动），鼠标悬停该滚动容器时才淡出显示 */
+/* Chromium/WebView2：8px 滚动条仅作占位与拖拽区域，视觉完全透明 */
 .side-panel *::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -312,13 +355,6 @@ const onHeaderPointerUp = (e: PointerEvent) => {
 .side-panel *::-webkit-scrollbar-thumb {
   background: transparent;
   border-radius: 4px;
-}
-.side-panel *:hover::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
-}
-/* 鼠标直接落在滑块上时再提亮，提示可拖拽 */
-.side-panel *::-webkit-scrollbar-thumb:hover {
-  background: var(--fg-subtle);
 }
 .side-panel *::-webkit-scrollbar-button {
   display: none;

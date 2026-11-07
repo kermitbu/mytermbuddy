@@ -14,6 +14,7 @@
  */
 import { nextTick, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import { attachOverlayScrollbar } from "../overlayScrollbar";
 import { usePaneStore, type PaneNode, type TermTab } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
 import TerminalCanvas from "./TerminalCanvas.vue";
@@ -240,9 +241,18 @@ const onGlobalKeyDown = (e: KeyboardEvent) => {
 };
 window.addEventListener("pointerdown", onGlobalPointerDown, true); // 捕获阶段：先于 tab 点击关闭
 window.addEventListener("keydown", onGlobalKeyDown);
+
+// tab 栏横向滚动条：原生伪元素无法渐变，挂覆盖式自绘条（渐变显隐，见 overlayScrollbar.ts）
+let tabbarScrollbarCleanup: (() => void) | null = null;
+watch(tabbarEl, (el) => {
+  tabbarScrollbarCleanup?.();
+  tabbarScrollbarCleanup = el ? attachOverlayScrollbar(el, "horizontal") : null;
+});
+
 onUnmounted(() => {
   window.removeEventListener("pointerdown", onGlobalPointerDown, true);
   window.removeEventListener("keydown", onGlobalKeyDown);
+  tabbarScrollbarCleanup?.();
 });
 </script>
 
@@ -431,14 +441,11 @@ onUnmounted(() => {
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
   overflow-x: auto;
-  /* 横向滚动条：VSCode 风格细条（无箭头按钮、半透明暗色、悬停变亮），
+  /* 横向滚动条：VSCode 风格细条（无箭头按钮、透明轨道），
      替代 WebView2 默认的浅色原生滚动条，避免与深色主题格格不入 */
   scrollbar-width: thin;
-  /* 默认透明，悬停 tab 栏时才显现拇指（VSCode 风格） */
+  /* 原生条常透明（仅占位/可拖拽），渐变显隐由自绘层 attachOverlayScrollbar 负责 */
   scrollbar-color: transparent transparent;
-}
-.pane-tabbar:hover {
-  scrollbar-color: var(--border-strong) transparent;
 }
 /* Chromium/WebView2 自定义滚动条：6px 高、无按钮、圆角 thumb（兼顾低调与可拖拽） */
 .pane-tabbar::-webkit-scrollbar {
@@ -448,15 +455,8 @@ onUnmounted(() => {
   background: transparent;
 }
 .pane-tabbar::-webkit-scrollbar-thumb {
-  /* 默认透明（仍占位防抖动），鼠标移入 tab 栏后才显现 */
   background: transparent;
   border-radius: 3px;
-}
-.pane-tabbar:hover::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
-}
-.pane-tabbar::-webkit-scrollbar-thumb:hover {
-  background: var(--fg-subtle);
 }
 /* 隐藏滚动条两端的三角形箭头按钮（原生样式的主要违和来源） */
 .pane-tabbar::-webkit-scrollbar-button {
