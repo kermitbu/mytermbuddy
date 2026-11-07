@@ -316,7 +316,7 @@ const onPush = async (keyId: string) => {
   gap: 6px;
   height: 28px;
   padding: 0 8px;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg);
   cursor: default;
   user-select: none;
@@ -333,7 +333,7 @@ const onPush = async (keyId: string) => {
 .key-badge {
   flex-shrink: 0;
   font-family: var(--nerd-font);
-  font-size: 10px;
+  font-size: calc(var(--ui-font-size) - 3px);
   color: var(--accent);
   background: var(--bg-base);
   border: 1px solid var(--fg-subtle);
@@ -358,13 +358,13 @@ const onPush = async (keyId: string) => {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--nerd-font);
-  font-size: 10px;
+  font-size: calc(var(--ui-font-size) - 3px);
   color: var(--fg-dim);
 }
 
 .key-bind {
   flex-shrink: 0;
-  font-size: 10px;
+  font-size: calc(var(--ui-font-size) - 3px);
   color: var(--warning);
 }
 
@@ -379,7 +379,7 @@ const onPush = async (keyId: string) => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   color: var(--fg-dim);
 }
 
@@ -392,7 +392,7 @@ const onPush = async (keyId: string) => {
 
 .sk-error {
   padding: 0 12px 8px;
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   color: var(--danger);
   white-space: pre-wrap;
   word-break: break-all;
@@ -400,7 +400,7 @@ const onPush = async (keyId: string) => {
 
 .sk-tip {
   padding: 0 12px 8px;
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   color: var(--success);
 }
 </style>

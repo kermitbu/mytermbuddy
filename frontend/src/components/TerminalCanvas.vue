@@ -1351,12 +1351,12 @@ defineExpose({ focus });
 }
 .start-title {
   color: var(--fg);
-  font-size: 13px;
+  font-size: var(--ui-font-size);
   font-family: var(--ui-font, system-ui, sans-serif);
 }
 .start-sub {
   color: var(--fg-dim);
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   font-family: var(--ui-font, system-ui, sans-serif);
 }
 /* ===== 终端右键菜单 ===== */
@@ -1375,7 +1375,7 @@ defineExpose({ focus });
   width: 100%;
   padding: 5px 10px;
   text-align: left;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg);
   background: transparent;
   border: none;

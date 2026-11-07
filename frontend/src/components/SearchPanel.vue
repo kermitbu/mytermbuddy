@@ -271,7 +271,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   height: 100%;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
 }
 .search-bar {
   padding: 8px 12px;
@@ -293,7 +293,7 @@ onBeforeUnmount(() => {
   border: none;
   background: transparent;
   color: var(--fg-muted);
-  font-size: 14px;
+  font-size: calc(var(--ui-font-size) + 1px);
   line-height: 1;
   cursor: default;
   display: flex;
@@ -319,7 +319,7 @@ onBeforeUnmount(() => {
   border-radius: 6px;
   background: var(--bg-panel);
   color: var(--fg);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   /* 右侧预留图标区宽度，避免输入文字被按钮遮挡 */
   padding: 0 84px 0 10px;
   outline: none;
@@ -345,7 +345,7 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: transparent;
   color: var(--fg-dim);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   font-family: var(--nerd-font);
   cursor: default;
   display: flex;
@@ -389,7 +389,7 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: transparent;
   color: var(--fg-dim);
-  font-size: 14px;
+  font-size: calc(var(--ui-font-size) + 1px);
   line-height: 1;
   cursor: default;
 }
@@ -425,7 +425,7 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: var(--bg-elevated);
   color: var(--fg);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   padding: 0 6px;
   outline: none;
 }
@@ -439,7 +439,7 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: var(--bg-elevated);
   color: var(--fg-muted);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   cursor: default;
 }
 .rescan:hover {

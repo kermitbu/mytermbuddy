@@ -20,6 +20,12 @@ import { THEMES } from "../theme";
 const panel = usePanelStore();
 const cfg = useConfigStore();
 
+/** 界面字号输入框允许临时输入任意数字，失焦后收敛到 10-24（与后端 clamp 一致，避免显示值与实际生效值不符） */
+const clampUiFont = () => {
+  const v = Math.round(Number(cfg.config.uiFontSize)) || 13;
+  cfg.config.uiFontSize = Math.min(24, Math.max(10, v));
+};
+
 /** 资源管理器右键菜单是否已注册（真实状态来自注册表，不在 config.yaml 里） */
 const shellIntegration = ref(false);
 /** 写入注册表期间的忙碌标志，避免连点重复写 */
@@ -121,10 +127,10 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
         <div class="setting-row">
           <div class="setting-info">
             <div class="setting-name">界面字号（px）</div>
-            <div class="setting-desc">侧栏、标签页等界面文字大小；终端字号在下一项单独设置。</div>
+            <div class="setting-desc">侧栏、标签页等界面文字大小，范围 10-24；终端字号在下一项单独设置。</div>
           </div>
           <div class="setting-control">
-            <input v-model.number="cfg.config.uiFontSize" type="number" min="10" max="24" />
+            <input v-model.number="cfg.config.uiFontSize" type="number" min="10" max="24" @change="clampUiFont" />
           </div>
         </div>
 
@@ -394,7 +400,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
 .page-title {
   margin: 0;
-  font-size: 15px;
+  font-size: calc(var(--ui-font-size) + 2px);
   font-weight: 600;
   color: var(--fg);
 }
@@ -439,7 +445,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
 .group-title {
   margin: 16px 0 4px;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   font-weight: 600;
   color: var(--accent);
   border-bottom: 1px solid var(--border);
@@ -448,7 +454,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
 .group-note {
   margin: 6px 0 0;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg-dim);
 }
 .group-note code {
@@ -473,13 +479,13 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 }
 
 .setting-name {
-  font-size: 13px;
+  font-size: var(--ui-font-size);
   color: var(--fg);
 }
 
 .setting-desc {
   margin-top: 3px;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   line-height: 1.5;
   color: var(--fg-dim);
 }
@@ -507,7 +513,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
   border: 1px solid var(--border-strong);
   color: var(--fg);
   border-radius: 4px;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   padding: 5px 8px;
   outline: none;
 }
@@ -529,7 +535,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
   border: 1px solid var(--border-strong);
   background: var(--bg-elevated);
   color: var(--fg-muted);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   cursor: pointer;
 }
 .mini-btn:hover {
@@ -612,7 +618,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
   border: 1px solid var(--border-strong);
   background: var(--bg-elevated);
   color: var(--fg-muted);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   cursor: pointer;
 }
 .reset-btn:hover:not(:disabled) {
@@ -624,12 +630,12 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
   cursor: default;
 }
 .save-hint {
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg-dim);
   font-style: italic;
 }
 .save-error {
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--danger);
 }
 </style>

@@ -81,7 +81,7 @@ onUnmounted(() => window.clearTimeout(tipTimer));
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   color: var(--fg-muted);
 }
 
@@ -108,7 +108,7 @@ onUnmounted(() => window.clearTimeout(tipTimer));
   border: 1px solid var(--border-strong);
   color: var(--fg);
   border-radius: 4px;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   font-family: inherit;
   line-height: 1.5;
   padding: 5px 8px;
@@ -128,7 +128,7 @@ onUnmounted(() => window.clearTimeout(tipTimer));
   border-radius: 4px;
   background: var(--accent);
   color: var(--bg-base);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   padding: 0 12px;
   cursor: default;
   transition: background 0.12s ease;
@@ -139,7 +139,7 @@ onUnmounted(() => window.clearTimeout(tipTimer));
 }
 
 .bb-tip {
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   color: var(--success);
 }
 </style>

@@ -382,7 +382,7 @@ const onLeaveRoot = () => {
   align-items: center;
   justify-content: center;
   border-radius: 3px;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   line-height: 1;
   color: var(--fg-dim);
   opacity: 0;
@@ -417,7 +417,7 @@ const onLeaveRoot = () => {
   border-radius: 4px;
   background: transparent;
   color: var(--fg-muted);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   text-align: left;
   cursor: default;
 }
@@ -499,7 +499,7 @@ const onLeaveRoot = () => {
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   color: var(--fg-muted);
   padding: 3px 12px;
   cursor: default;
@@ -550,7 +550,7 @@ const onLeaveRoot = () => {
   border: 1px solid var(--accent);
   border-radius: 4px;
   color: var(--fg);
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   padding: 1px 4px;
   outline: none;
 }
@@ -559,7 +559,7 @@ const onLeaveRoot = () => {
 .sp-ico {
   flex-shrink: 0;
   font-family: var(--nerd-font);
-  font-size: 13px;
+  font-size: var(--ui-font-size);
   color: var(--accent);
   line-height: 1;
 }

@@ -245,7 +245,7 @@ onUnmounted(() => window.removeEventListener("keydown", onGlobalKeydown, true));
 .cp-input {
   width: 100%;
   padding: 11px 14px;
-  font-size: 13px;
+  font-size: var(--ui-font-size);
   color: var(--fg);
   background: var(--bg-base);
   border: none;
@@ -297,19 +297,19 @@ onUnmounted(() => window.removeEventListener("keydown", onGlobalKeydown, true));
   border-radius: 3px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   color: var(--fg-muted);
   font-family: Consolas, "Cascadia Mono", monospace;
 }
 .cp-group {
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   color: var(--fg-dim);
 }
 
 .cp-empty {
   padding: 18px;
   text-align: center;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg-dim);
 }
 </style>

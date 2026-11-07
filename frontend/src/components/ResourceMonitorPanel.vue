@@ -169,7 +169,7 @@ onUnmounted(stopPoll);
   color: var(--fg);
   border: 1px solid var(--border-strong);
   border-radius: 4px;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
 }
 .monitor-body {
   display: flex;
@@ -182,7 +182,7 @@ onUnmounted(stopPoll);
   gap: 3px;
 }
 .gauge-label {
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   color: var(--fg-muted);
 }
 .bar {
@@ -197,11 +197,11 @@ onUnmounted(stopPoll);
   transition: width 0.4s ease;
 }
 .gauge-val {
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg);
 }
 .kv {
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg);
 }
 .kv.muted {
@@ -209,13 +209,13 @@ onUnmounted(stopPoll);
 }
 .monitor-error {
   color: var(--danger);
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   word-break: break-all;
 }
 .monitor-empty,
 .monitor-hint {
   color: var(--fg-dim);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   padding: 8px 0;
 }
 </style>

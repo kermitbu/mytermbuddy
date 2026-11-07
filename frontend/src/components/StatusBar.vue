@@ -61,13 +61,13 @@ const inBroadcast = computed(() => pane.activeTabIsBroadcast);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 24px;
+  min-height: 24px;
   flex-shrink: 0;
   padding: 0 12px;
   background: var(--bg-panel);
   border-top: 1px solid var(--border);
   color: var(--fg-muted);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   user-select: none;
 }
 

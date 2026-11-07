@@ -348,7 +348,7 @@ const confirmCreateGroup = () => {
   align-items: center;
   gap: 4px;
   height: 24px;
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   color: var(--fg-muted);
   padding: 0 8px 0 4px;
   cursor: default;
@@ -368,7 +368,7 @@ const confirmCreateGroup = () => {
 }
 
 .qc-count {
-  font-size: 10px;
+  font-size: calc(var(--ui-font-size) - 3px);
   color: var(--fg-dim);
 }
 
@@ -384,7 +384,7 @@ const confirmCreateGroup = () => {
   color: var(--fg-dim);
   border-radius: 4px;
   cursor: default;
-  font-size: 13px;
+  font-size: var(--ui-font-size);
   line-height: 1;
 }
 .qc-group-title:hover .qc-del {
@@ -411,7 +411,7 @@ const confirmCreateGroup = () => {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--nerd-font);
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   color: var(--fg-dim);
 }
 
@@ -429,7 +429,7 @@ const confirmCreateGroup = () => {
 .qc-key {
   flex-shrink: 0;
   font-family: var(--nerd-font);
-  font-size: 10px;
+  font-size: calc(var(--ui-font-size) - 3px);
   color: var(--accent);
   background: var(--bg-base);
   border: 1px solid var(--fg-subtle);
@@ -453,7 +453,7 @@ const confirmCreateGroup = () => {
   border: 1px solid var(--border-strong);
   color: var(--accent);
   border-radius: 4px;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   padding: 5px 8px;
   outline: none;
   font-family: var(--nerd-font);
@@ -472,7 +472,7 @@ const confirmCreateGroup = () => {
   color: var(--fg);
   border-radius: 4px;
   cursor: default;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
 }
 
 .shortcut-clear:hover {
@@ -481,7 +481,7 @@ const confirmCreateGroup = () => {
 
 .qc-tip {
   padding: 0 12px 8px;
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   color: var(--success);
 }
 </style>

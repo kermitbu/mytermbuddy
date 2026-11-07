@@ -217,7 +217,7 @@ const onDragStart = (e: MouseEvent) => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 40px;
+  min-height: 40px;
   flex-shrink: 0;
   /* 标题栏的 backdrop-filter 会形成独立层叠上下文，下拉菜单的 z-index 被困在里面；
      必须整体提升标题栏层级，否则 DOM 靠后的侧栏（同样有 backdrop-filter）会盖住下拉菜单 */
@@ -228,7 +228,7 @@ const onDragStart = (e: MouseEvent) => {
   -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
   color: var(--fg);
-  font-size: 13px;
+  font-size: var(--ui-font-size);
   user-select: none;
 }
 
@@ -263,7 +263,7 @@ const onDragStart = (e: MouseEvent) => {
   border-radius: 6px;
   padding: 0 10px;
   cursor: default;
-  font-size: 14px;
+  font-size: calc(var(--ui-font-size) + 1px);
 }
 
 .tb-menu-btn:hover,
@@ -315,7 +315,7 @@ const onDragStart = (e: MouseEvent) => {
   margin-left: auto;
   padding-left: 32px;
   color: var(--fg-dim);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
 }
 
 .tb-right {
@@ -335,7 +335,7 @@ const onDragStart = (e: MouseEvent) => {
   margin: 0 2px;
   border-radius: 6px;
   cursor: default;
-  font-size: 18px;
+  font-size: calc(var(--ui-font-size) + 5px);
 }
 
 /* 窗口控制：保持 Windows 惯例的通高热区；图标用 codicon 风格 SVG（与 VS Code 一致） */
@@ -349,7 +349,7 @@ const onDragStart = (e: MouseEvent) => {
   align-items: center;
   justify-content: center;
   cursor: default;
-  font-size: 16px;
+  font-size: calc(var(--ui-font-size) + 3px);
 }
 
 .tb-win-ico {

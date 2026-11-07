@@ -288,7 +288,7 @@ const cancelHost = () => {
   background: var(--bg-base);
   color: var(--fg);
   font-family: var(--nerd-font);
-  font-size: 15px;
+  font-size: calc(var(--ui-font-size) + 2px);
   line-height: 1;
   cursor: default;
   padding: 0;
@@ -350,7 +350,7 @@ const cancelHost = () => {
 .swatch.clear {
   background: var(--bg-base);
   color: var(--fg-muted);
-  font-size: 13px;
+  font-size: var(--ui-font-size);
   line-height: 1;
   display: flex;
   align-items: center;
@@ -368,7 +368,7 @@ const cancelHost = () => {
   border-radius: 4px;
   background: var(--bg-base);
   color: var(--fg);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   cursor: default;
 }
 .auth-seg button.sel {
@@ -384,7 +384,7 @@ const cancelHost = () => {
   border-radius: 4px;
   background: var(--bg-base);
   color: var(--fg);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
 }
 .auth-key-area {
   flex: 1;
@@ -394,7 +394,7 @@ const cancelHost = () => {
   background: var(--bg-base);
   color: var(--fg);
   font-family: var(--nerd-font);
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   line-height: 1.4;
   resize: vertical;
 }

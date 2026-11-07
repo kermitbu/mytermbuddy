@@ -273,7 +273,7 @@ onBeforeUnmount(() => {
 }
 
 .panel-title {
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   font-weight: 600;
   color: var(--fg);
 }
@@ -291,7 +291,7 @@ onBeforeUnmount(() => {
 
 .sessions-section h4 {
   margin: 8px 0;
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--fg-dim);
@@ -303,7 +303,7 @@ onBeforeUnmount(() => {
 
 .generic-section h4 {
   margin: 0 0 8px 0;
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--fg-dim);
@@ -311,7 +311,7 @@ onBeforeUnmount(() => {
 
 .placeholder {
   margin: 0;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg-dim);
   font-style: italic;
   line-height: 1.6;
@@ -324,7 +324,7 @@ onBeforeUnmount(() => {
   border-radius: 6px;
   background: var(--bg-panel);
   color: var(--fg);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   padding: 0 10px;
   outline: none;
   margin-bottom: 8px;

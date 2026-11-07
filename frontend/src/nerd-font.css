@@ -11,4 +11,6 @@
 :root {
   --nerd-font: "AdwaitaMono Nerd Font", "JetBrainsMono Nerd Font",
     "FiraCode Nerd Font", "Cascadia Code", monospace;
+  /* 界面字号初值：配置加载前（首帧）也有确定值，避免 calc(var(...)) 失效 */
+  --ui-font-size: 13px;
 }

@@ -98,7 +98,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
 .page-title {
   margin: 0;
-  font-size: 15px;
+  font-size: calc(var(--ui-font-size) + 2px);
   font-weight: 600;
   color: var(--fg);
 }
@@ -138,7 +138,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 .tp-note {
   max-width: 900px;
   margin: 0 auto 16px;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg-dim);
 }
 
@@ -193,12 +193,12 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 }
 .preview-fg {
   margin-left: 4px;
-  font-size: 13px;
+  font-size: var(--ui-font-size);
   font-weight: 600;
 }
 .preview-muted {
   margin-left: auto;
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
 }
 
 .ansi-strip {
@@ -226,7 +226,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
   color: var(--fg);
 }
 .card-check {
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--accent);
 }
 .card-desc {

@@ -77,7 +77,7 @@ const gridStyle = computed(() => {
   padding: 5px 10px;
   background: var(--bg-elevated);
   border-bottom: 1px solid var(--border);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg);
   flex-shrink: 0;
 }
@@ -99,7 +99,7 @@ const gridStyle = computed(() => {
 .bpane-badge {
   margin-left: auto;
   flex-shrink: 0;
-  font-size: 10px;
+  font-size: calc(var(--ui-font-size) - 3px);
   color: var(--accent);
   border: 1px solid var(--accent);
   border-radius: 3px;

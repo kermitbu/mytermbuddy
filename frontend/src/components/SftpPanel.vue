@@ -266,7 +266,7 @@ function formatPerm(p?: number): string {
   color: var(--fg);
   border: 1px solid var(--border-strong);
   border-radius: 4px;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
 }
 .sftp-toolbar button {
   height: 26px;
@@ -278,7 +278,7 @@ function formatPerm(p?: number): string {
   cursor: default;
 }
 .sftp-path {
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   color: var(--fg-muted);
   word-break: break-all;
 }
@@ -294,7 +294,7 @@ function formatPerm(p?: number): string {
   align-items: center;
   gap: 6px;
   padding: 3px 6px;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   cursor: default;
 }
 .sftp-row.sel {
@@ -322,22 +322,22 @@ function formatPerm(p?: number): string {
 .sftp-mtime {
   width: 120px;
   color: var(--fg-muted);
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
 }
 .sftp-perm {
   width: 44px;
   color: var(--fg-muted);
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
 }
 .sftp-empty {
   padding: 12px;
   color: var(--fg-dim);
   text-align: center;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
 }
 .sftp-error {
   color: var(--danger);
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   word-break: break-all;
 }
 .sftp-actions {
@@ -351,12 +351,12 @@ function formatPerm(p?: number): string {
   border-radius: 4px;
   background: var(--bg-base);
   color: var(--fg);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   cursor: default;
 }
 .sftp-hint {
   color: var(--fg-dim);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   padding: 8px;
 }
 </style>

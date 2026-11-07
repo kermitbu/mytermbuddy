@@ -319,7 +319,7 @@ html, body, #app, #root {
   background: var(--bg-base);
   color: var(--fg);
   font-family: "AdwaitaMono Nerd Font", "JetBrainsMono Nerd Font", "FiraCode Nerd Font", "Cascadia Code", "Cascadia Mono", Consolas, "Courier New", monospace;
-  font-size: 13px;
+  font-size: var(--ui-font-size);
   -webkit-font-smoothing: antialiased;
 }
 </style>
@@ -372,7 +372,7 @@ html, body, #app, #root {
   border: 1px solid var(--accent);
   border-radius: 8px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg);
   transform: translate(14px, 14px);
   will-change: left, top;

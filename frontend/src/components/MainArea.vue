@@ -87,12 +87,12 @@ watch(
 
 .placeholder-text h2 {
   margin: 0 0 12px 0;
-  font-size: 18px;
+  font-size: calc(var(--ui-font-size) + 5px);
   color: var(--fg);
 }
 
 .placeholder-text p {
   margin: 4px 0;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
 }
 </style>

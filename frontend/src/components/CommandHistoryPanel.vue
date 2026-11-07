@@ -126,7 +126,7 @@ const clearAll = () => {
   flex: 1;
   min-width: 0;
   padding: 5px 8px;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg);
   background: var(--bg-base);
   border: 1px solid var(--border-strong);
@@ -140,7 +140,7 @@ const clearAll = () => {
 .ch-clear {
   flex-shrink: 0;
   padding: 4px 9px;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg-muted);
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
@@ -157,7 +157,7 @@ const clearAll = () => {
   align-items: center;
   justify-content: space-between;
   padding: 4px 10px;
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   color: var(--fg-dim);
 }
 .ch-hint {
@@ -192,7 +192,7 @@ const clearAll = () => {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: Consolas, "Cascadia Mono", monospace;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg);
 }
 
@@ -201,7 +201,7 @@ const clearAll = () => {
   align-items: center;
   gap: 8px;
   margin-top: 2px;
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   color: var(--fg-dim);
 }
 .ch-tab {
@@ -222,7 +222,7 @@ const clearAll = () => {
 
 .ch-empty {
   padding: 20px 12px;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   line-height: 1.6;
   color: var(--fg-dim);
   text-align: center;

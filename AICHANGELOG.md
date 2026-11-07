@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-07 修复界面字号设置不生效
+
+- 问题：设置「界面字号」后界面无变化。根因是 `applyUiFontSize` 只把 `--ui-font-size` 写入 `:root`，但全项目组件都写死 `font-size: 12px` 等固定值，没有任何地方消费该变量；且后端把范围 clamp 到 10-24，输入 40 会被收敛且输入框仍显示 40。
+- 实现：
+  - 22 个组件/样式中 120 处固定 `font-size: Npx` 改为 `calc(var(--ui-font-size) + (N-13)px)`（N=13 用 `var()`），默认 13 时视觉与改造前完全一致；终端网格字体不受影响（仍由 terminalFontSize 控制）。
+  - `nerd-font.css` 的 `:root` 增加 `--ui-font-size: 13px` 初值，避免配置加载前首帧 `calc(var(...))` 失效回落。
+  - `.sp-item`、StatusBar、TitleBar 固定 `height` 改 `min-height`，大字号时容器随文字撑开。
+  - 设置页字号输入框 `@change` 时收敛到 10-24，并在说明中标注范围，解决「输入 40 但显示与生效不一致」。
+- 验证：`npm run build` 通过（vue-tsc 0 错误）。
+
 ## 2026-11-07 config.yaml 生成带详细注释
 
 - 需求：自动生成的 config.yaml 需要注释说明每项功能与可选值，否则不知如何手改。

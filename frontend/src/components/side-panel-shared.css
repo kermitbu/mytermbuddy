@@ -51,7 +51,7 @@
 }
 
 .sp-head-title {
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--fg-muted);
@@ -67,10 +67,10 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 26px;
+  min-height: 26px;
   padding: 0 12px;
   cursor: default;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg);
   /* 列表条目非文本内容：禁止双击/拖拽选中文字（内联改名输入框另行放开） */
   user-select: none;
@@ -111,7 +111,7 @@
 /* 已开会话数 badge：推到条目右侧，提示该主机当前活跃终端数（段1 分组树不再显示，避免冗余） */
 .sp-badge {
   margin-left: auto;
-  font-size: 10px;
+  font-size: calc(var(--ui-font-size) - 3px);
   line-height: 1;
   min-width: 16px;
   height: 16px;
@@ -133,7 +133,7 @@
   border: 1px solid var(--accent);
   border-radius: 4px;
   color: var(--fg);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   padding: 1px 4px;
   outline: none;
   /* 覆盖父级 .sp-item 的 user-select: none，保证改名时可正常选中文字 */
@@ -142,7 +142,7 @@
 
 .sp-empty {
   padding: 4px 12px;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg-dim);
   font-style: italic;
 }
@@ -203,7 +203,7 @@
   border-radius: 8px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
   color: var(--fg);
-  font-size: 13px;
+  font-size: var(--ui-font-size);
 }
 
 .modal-title {
@@ -221,7 +221,7 @@
 
 .modal-desc {
   margin: 0 0 2px;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   line-height: 1.5;
   color: var(--fg-muted);
 }
@@ -232,7 +232,7 @@
   border: 1px solid var(--border-strong);
   border-radius: 3px;
   color: var(--fg);
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
 }
 
 .modal-row {
@@ -245,7 +245,7 @@
   width: 44px;
   flex-shrink: 0;
   color: var(--fg-muted);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
 }
 
 .modal-row input,
@@ -256,7 +256,7 @@
   border: 1px solid var(--border-strong);
   color: var(--fg);
   border-radius: 4px;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   padding: 5px 8px;
   outline: none;
 }
@@ -293,7 +293,7 @@
   color: var(--fg);
   border-radius: 4px;
   cursor: default;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
 }
 
 .modal-actions .btn:hover {
@@ -355,7 +355,7 @@
 
 .group-pop div {
   padding: 5px 8px;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg);
   border-radius: 3px;
   cursor: default;

@@ -592,7 +592,7 @@ onUnmounted(() => {
   gap: 6px;
   padding: 5px 8px 5px 10px;
   max-width: 180px;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg-muted);
   background: transparent;
   border: 1px solid transparent;
@@ -624,7 +624,7 @@ onUnmounted(() => {
 .t-ico {
   flex-shrink: 0;
   font-family: var(--nerd-font);
-  font-size: 13px;
+  font-size: var(--ui-font-size);
   color: var(--accent);
   line-height: 1;
 }
@@ -636,7 +636,7 @@ onUnmounted(() => {
   border: 1px solid var(--accent);
   border-radius: 4px;
   color: var(--fg);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   padding: 1px 4px;
   outline: none;
 }
@@ -647,7 +647,7 @@ onUnmounted(() => {
   width: 16px;
   height: 16px;
   border-radius: 4px;
-  font-size: 14px;
+  font-size: calc(var(--ui-font-size) + 1px);
   line-height: 1;
   color: var(--fg-dim);
   flex-shrink: 0;
@@ -674,7 +674,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg-subtle);
   pointer-events: none;
 }
@@ -737,7 +737,7 @@ onUnmounted(() => {
   border-radius: 5px;
   background: transparent;
   color: var(--fg);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   text-align: left;
   cursor: default;
 }

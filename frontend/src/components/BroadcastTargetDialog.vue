@@ -136,7 +136,7 @@ const cancel = () => emit("close");
   margin-top: 10px;
 }
 .bc-group-title {
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg-muted);
   margin-bottom: 4px;
 }
@@ -152,7 +152,7 @@ const cancel = () => emit("close");
   gap: 8px;
   padding: 6px 8px;
   cursor: default;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg);
 }
 .bc-item:hover {
@@ -180,7 +180,7 @@ const cancel = () => emit("close");
   stroke-width: 2;
 }
 .bc-tag {
-  font-size: 10px;
+  font-size: calc(var(--ui-font-size) - 3px);
   padding: 0 5px;
   border-radius: 3px;
   line-height: 15px;
@@ -200,12 +200,12 @@ const cancel = () => emit("close");
   white-space: nowrap;
 }
 .bc-empty {
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg-dim);
   padding: 6px 8px;
 }
 .bc-count {
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg-muted);
   margin-right: auto;
 }

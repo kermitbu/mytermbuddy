@@ -247,7 +247,7 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font-size: calc(var(--ui-font-size) - 2px);
   color: var(--fg-muted);
   padding: 3px 12px;
   cursor: default;
@@ -322,7 +322,7 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
   height: 26px;
   padding: 0 12px;
   cursor: default;
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg);
   /* 主机条目非文本内容：禁止双击/拖拽选中文字 */
   user-select: none;
@@ -342,7 +342,7 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
 .sp-ico {
   flex-shrink: 0;
   font-family: var(--nerd-font);
-  font-size: 13px;
+  font-size: var(--ui-font-size);
   color: var(--accent);
   line-height: 1;
 }
@@ -362,7 +362,7 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
   padding: 4px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
   color: var(--fg);
-  font-size: 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
 }
 .ctx-item {
   padding: 6px 10px;
