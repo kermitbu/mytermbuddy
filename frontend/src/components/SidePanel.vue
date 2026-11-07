@@ -21,6 +21,7 @@ import SearchPanel from "./SearchPanel.vue";
 import SshKeysPanel from "./SshKeysPanel.vue";
 import SftpPanel from "./SftpPanel.vue";
 import ResourceMonitorPanel from "./ResourceMonitorPanel.vue";
+import CommandHistoryPanel from "./CommandHistoryPanel.vue";
 import { getPanelIconSvg } from "./icons";
 
 const props = defineProps<{ dockSide: DockSide; highlight?: boolean }>();
@@ -142,15 +143,16 @@ const onHeaderPointerUp = (e: PointerEvent) => {
         <SshKeysPanel />
       </template>
 
-      <!-- 其他面板（命令历史 / 设置 / SSH 密钥） -->
+      <!-- 命令历史（Phase 9）：跨 pane 搜索 + 一键重执行 -->
+      <template v-else-if="panel.id === 'command-history'">
+        <CommandHistoryPanel />
+      </template>
+
+      <!-- 其他面板兜底：当前已无未实现面板，保留占位以防未来新增 -->
       <template v-else>
         <section class="generic-section">
           <h4>{{ panel.title }}</h4>
-          <p class="placeholder">（Phase {{
-            panel.id === 'command-history' ? 9 :
-            panel.id === 'settings' ? 7 :
-            '?'
-          }} 实现）</p>
+          <p class="placeholder">该面板尚未实现</p>
         </section>
       </template>
     </div>

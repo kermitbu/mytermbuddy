@@ -18,6 +18,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { registerSnapshot, dropSnapshot, getSnapshot } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
+import { useCommandHistoryStore } from "../stores/commandHistoryStore";
 import { getTheme } from "../theme";
 import { comboMatches } from "../shortcuts";
 
@@ -720,8 +721,19 @@ const onKeydown = (e: KeyboardEvent) => {
   // 终端聚焦时接管所有按键：阻止浏览器默认行为（空格滚动、' 查找等）
   e.preventDefault();
   e.stopPropagation();
-  // 回车（Enter）：先滚回光标/提示符处，再发送回车，保证回车作用于实时底部而非历史
-  if (e.key === "Enter") scrollToPrompt();
+  // 回车（Enter）：先记录到命令历史、滚回光标/提示符处，再发送回车，
+  // 保证回车作用于实时底部而非历史
+  if (e.key === "Enter") {
+    rememberHistoryLine();
+    scrollToPrompt();
+  } else if (e.key === "Backspace") {
+    lineBuf = lineBuf.slice(0, -1);
+  } else if (e.key === "Escape" || (e.ctrlKey && e.key.toLowerCase() === "c")) {
+    // Esc / Ctrl+C：放弃当前行，清空采集缓冲（近似处理，shell 行编辑可能已改动缓冲）
+    lineBuf = "";
+  } else if (!e.ctrlKey && !e.altKey && !e.metaKey && e.key.length === 1) {
+    lineBuf += e.key;
+  }
   invoke("handle_input", {
     sessionId: props.sessionId,
     key: e.key,
@@ -746,6 +758,7 @@ const onCompositionEnd = (e: CompositionEvent) => {
   const text = e.data ?? ta.value;
   ta.value = "";
   if (!text || !props.sessionId) return;
+  rememberTypedText(text);
   invoke("write_session", { sessionId: props.sessionId, text }).catch(() => {});
 };
 
@@ -765,6 +778,7 @@ const onImeInput = (e: Event) => {
   if (!text) return;
   ta.value = "";
   if (!props.sessionId) return;
+  rememberTypedText(text);
   invoke("write_session", { sessionId: props.sessionId, text }).catch(() => {});
 };
 
@@ -885,10 +899,33 @@ const copySelection = () => {
   if (text) navigator.clipboard?.writeText(text).catch(() => {});
 };
 
+/** 当前命令行缓冲：Enter 时提交到命令历史（跨 pane 统一存储） */
+let lineBuf = "";
+const history = useCommandHistoryStore();
+
+/** 把输入文本按换行切分：完整行立即入库，最后一段留在缓冲区继续累积 */
+const rememberTypedText = (text: string) => {
+  const parts = text.split(/\r\n|\n|\r/);
+  for (let i = 0; i < parts.length - 1; i++) {
+    lineBuf += parts[i];
+    rememberHistoryLine();
+  }
+  lineBuf += parts[parts.length - 1];
+};
+
+/** 提交当前命令行（空命令不入库，避免只按回车产生噪声记录） */
+const rememberHistoryLine = () => {
+  const cmd = lineBuf;
+  lineBuf = "";
+  if (!cmd.trim()) return;
+  history.add(cmd, props.sessionId);
+};
+
 /** 把粘贴文本写入会话：换行统一为 \r（PTY 只有收到回车才会执行，\n 不会） */
 const writePastedText = (text: string) => {
   if (!props.sessionId || !text) return;
   const normalized = text.replace(/\r\n/g, "\n").replace(/\n/g, "\r");
+  rememberTypedText(normalized);
   invoke("write_session", { sessionId: props.sessionId, text: normalized }).catch(() => {});
 };
 
@@ -911,6 +948,7 @@ const onImePaste = (e: ClipboardEvent) => {
 /** 清屏：向 shell 发送 Ctrl+L（与终端内 Ctrl+L 等价，不依赖 shell 命令名） */
 const clearScreen = () => {
   if (!props.sessionId) return;
+  lineBuf = "";
   invoke("write_session", { sessionId: props.sessionId, text: "\x0c" }).catch(() => {});
 };
 
