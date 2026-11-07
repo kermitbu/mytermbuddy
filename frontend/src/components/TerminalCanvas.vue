@@ -19,6 +19,7 @@ import { registerSnapshot, dropSnapshot, getSnapshot } from "../stores/termRegis
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { getTheme } from "../theme";
+import { comboMatches } from "../shortcuts";
 
 const props = defineProps<{
   /** 关联的后端会话 id（= TermTab.sessionId）；群发视图 tab 不渲染本组件，故允许缺省 */
@@ -669,6 +670,29 @@ const onKeydown = (e: KeyboardEvent) => {
     e.preventDefault();
     return;
   }
+  // ===== 配置化快捷键（优先级高于终端字节透传）=====
+  // 复制：Ctrl+C 在终端里是 SIGINT，故默认用 Ctrl+Shift+C，可从设置页改
+  const sc = cfg.config.shortcuts;
+  if (comboMatches(e, sc.copy)) {
+    e.preventDefault();
+    e.stopPropagation();
+    copySelection();
+    return;
+  }
+  // 粘贴：把剪贴板文本按 \r 分行写入 PTY（多行会逐行执行）
+  if (comboMatches(e, sc.paste)) {
+    e.preventDefault();
+    e.stopPropagation();
+    void pasteFromClipboard();
+    return;
+  }
+  // 清屏：发送 Ctrl+L
+  if (comboMatches(e, sc.clearScreen)) {
+    e.preventDefault();
+    e.stopPropagation();
+    clearScreen();
+    return;
+  }
   if (RESERVED(e) || !props.sessionId) return;
   // 不再以 props.active 门控键盘：keydown 能派发到画布即说明画布持有 DOM 焦点
   // （事件目标必为焦点元素），此时门控只会丢真实输入——群发分块 active 恒 false
@@ -853,11 +877,90 @@ const copySelection = () => {
       cs = 0;
       ce = snapshot.cols;
     }
-    // 去行尾空白（不影响行内），贴近常见终端复制习惯
-    parts.push(rowSubText(line.runs, cs, ce).replace(/[ \t]+$/, ""));
+    // 去行尾空白（可在设置中关闭），贴近常见终端复制习惯
+    const raw = rowSubText(line.runs, cs, ce);
+    parts.push(cfg.config.copyTrimTrailing ? raw.replace(/[ \t]+$/, "") : raw);
   }
   const text = parts.join("\n");
   if (text) navigator.clipboard?.writeText(text).catch(() => {});
+};
+
+/** 把粘贴文本写入会话：换行统一为 \r（PTY 只有收到回车才会执行，\n 不会） */
+const writePastedText = (text: string) => {
+  if (!props.sessionId || !text) return;
+  const normalized = text.replace(/\r\n/g, "\n").replace(/\n/g, "\r");
+  invoke("write_session", { sessionId: props.sessionId, text: normalized }).catch(() => {});
+};
+
+/** 粘贴：从系统剪贴板读取（浏览器可能因权限拒绝，失败时给出 console 警告） */
+const pasteFromClipboard = async () => {
+  try {
+    const text = await navigator.clipboard.readText();
+    writePastedText(text);
+  } catch (err) {
+    console.warn("读取剪贴板失败：", err);
+  }
+};
+
+/** IME 承载层的原生 paste 事件（Ctrl+V 或系统粘贴菜单）：拦截默认插入，改写 PTY */
+const onImePaste = (e: ClipboardEvent) => {
+  e.preventDefault();
+  writePastedText(e.clipboardData?.getData("text") ?? "");
+};
+
+/** 清屏：向 shell 发送 Ctrl+L（与终端内 Ctrl+L 等价，不依赖 shell 命令名） */
+const clearScreen = () => {
+  if (!props.sessionId) return;
+  invoke("write_session", { sessionId: props.sessionId, text: "\x0c" }).catch(() => {});
+};
+
+// ===== 右键菜单（复制 / 粘贴 / 清屏） =====
+
+const ctxMenu = ref<{ x: number; y: number } | null>(null);
+const ctxMenuEl = ref<HTMLElement | null>(null);
+
+/** 右键：阻止浏览器默认菜单，在鼠标处弹出终端菜单；无选区时「复制」置灰 */
+const onContextMenu = (e: MouseEvent) => {
+  if (!props.sessionId) return;
+  e.preventDefault();
+  ctxMenu.value = { x: e.clientX, y: e.clientY };
+  imeEl.value?.focus({ preventScroll: true });
+};
+
+/** 菜单外任意按下 / Esc / 窗口失焦都关闭菜单，避免悬浮残留 */
+const closeCtxMenu = () => (ctxMenu.value = null);
+const onGlobalPointerDown = (e: PointerEvent) => {
+  if (!ctxMenu.value) return;
+  const el = ctxMenuEl.value;
+  if (el && e.target instanceof Node && el.contains(e.target)) return;
+  closeCtxMenu();
+};
+const onGlobalKeydown = (e: KeyboardEvent) => {
+  if (e.key === "Escape") closeCtxMenu();
+};
+onMounted(() => {
+  window.addEventListener("pointerdown", onGlobalPointerDown, true);
+  window.addEventListener("keydown", onGlobalKeydown, true);
+  window.addEventListener("blur", closeCtxMenu);
+});
+onUnmounted(() => {
+  window.removeEventListener("pointerdown", onGlobalPointerDown, true);
+  window.removeEventListener("keydown", onGlobalKeydown, true);
+  window.removeEventListener("blur", closeCtxMenu);
+});
+
+/** 菜单动作：复制选区 / 粘贴 / 清屏 */
+const ctxCopy = () => {
+  copySelection();
+  closeCtxMenu();
+};
+const ctxPaste = () => {
+  void pasteFromClipboard();
+  closeCtxMenu();
+};
+const ctxClear = () => {
+  clearScreen();
+  closeCtxMenu();
 };
 
 // ===== 滚动交互（滚轮 + 滚动条拖拽） =====
@@ -1090,6 +1193,7 @@ defineExpose({ focus });
       ref="canvasEl"
       class="term-canvas"
       :class="{ 'is-focused': focused }"
+      @contextmenu="onContextMenu"
     />
     <!-- IME 承载层：Canvas 不可编辑，输入法无法在画布上组字。
         用透明 textarea 持有键盘焦点；位置在 draw 中跟随光标格，使候选窗贴近光标 -->
@@ -1105,9 +1209,22 @@ defineExpose({ focus });
       @compositionstart="onCompositionStart"
       @compositionend="onCompositionEnd"
       @input="onImeInput"
+      @paste="onImePaste"
+      @contextmenu="onContextMenu"
       @focus="focused = true"
       @blur="focused = false"
     />
+    <!-- 右键菜单：复制 / 粘贴 / 清屏（fixed 定位在鼠标处，点击外部关闭） -->
+    <div
+      v-if="ctxMenu"
+      ref="ctxMenuEl"
+      class="term-ctx"
+      :style="{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px` }"
+    >
+      <button class="ctx-item" @click="ctxCopy">复制选区</button>
+      <button class="ctx-item" @click="ctxPaste">粘贴</button>
+      <button class="ctx-item" @click="ctxClear">清屏</button>
+    </div>
     <!-- 启动/连接提示：WSL 冷启动 / SSH 连接数秒无输出时覆盖显示，收到首个真实输出后由监听器隐藏 -->
     <div v-if="showStarting" class="term-starting">
       <div class="spin-ring" />
@@ -1196,5 +1313,31 @@ defineExpose({ focus });
   color: var(--fg-dim);
   font-size: 11px;
   font-family: var(--ui-font, system-ui, sans-serif);
+}
+/* ===== 终端右键菜单 ===== */
+.term-ctx {
+  position: fixed;
+  z-index: 100;
+  min-width: 128px;
+  padding: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.ctx-item {
+  display: block;
+  width: 100%;
+  padding: 5px 10px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--fg);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: default;
+}
+.ctx-item:hover {
+  background: var(--accent-soft);
 }
 </style>
