@@ -355,6 +355,41 @@ export const usePaneStore = defineStore("pane", () => {
     });
   };
 
+  /** 终端 tab 基础名（去掉标题里的「序号. 」前缀），复制时据此拼新序号 */
+  const tabBaseName = (t: TermTab): string => t.title.replace(/^\d+\.\s*/, "") || "终端";
+
+  /**
+   * 复制 tab：以相同的 shell / 起始目录 / SSH 连接参数新开一个后端会话，
+   * 新 tab 紧挨原 tab 右侧插入并激活（与「新建终端」使用的独立 sessionId 语义一致）。
+   * 群发视图 tab 无对应单会话，不支持复制，返回 null。
+   *
+   * 说明：起始目录沿用 tab 创建时记录的 cwd，而非原终端当前所在目录
+   * （后端未跟踪运行中 shell 的 cwd，暂不支持「复制当前工作目录」）。
+   */
+  const duplicateTab = (paneId: string, tabId: string): string | null => {
+    const leaf = findLeaf(root.value, paneId);
+    const tab = leaf?.tabs.find((t) => t.id === tabId);
+    if (!leaf || !tab || tab.kind === "broadcast" || !tab.hostId) return null;
+    const sessionId = `term-${seq++}`;
+    const n = (hostSeq.get(tab.hostId) ?? 1) + 1;
+    hostSeq.set(tab.hostId, n);
+    const title = `${n}. ${tabBaseName(tab)}`;
+    const copy: TermTab = {
+      id: sessionId,
+      title,
+      sessionId,
+      hostId: tab.hostId,
+      shell: tab.shell,
+      cwd: tab.cwd,
+      // SSH 会话需深拷贝并刷新展示名（密码/密钥参数原样沿用，仅本次连接使用）
+      ssh: tab.ssh ? { ...tab.ssh, displayName: title } : undefined,
+    };
+    leaf.tabs.splice(leaf.tabs.indexOf(tab) + 1, 0, copy);
+    // 复用 activateTab：同时联动左侧主机的选中高亮与会话选中态
+    activateTab(paneId, copy.id);
+    return sessionId;
+  };
+
   /** 打开/激活「命令群发」视图 tab：在活动 leaf 新建一个 broadcast 类型 tab 并激活，
    * 已有则直接激活。原有终端 tab 不受影响——群发不再覆盖整个主区，用户仍可随时切回先前打开的 tab。 */
   const openBroadcastTab = () => {
@@ -710,6 +745,7 @@ export const usePaneStore = defineStore("pane", () => {
     openTerminalForHost,
     openDirectoryTab,
     openDefaultTerminal,
+    duplicateTab,
     openBroadcastTab,
     closeBroadcastTab,
     closeTab,

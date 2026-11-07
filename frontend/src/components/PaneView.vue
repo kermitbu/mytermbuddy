@@ -170,6 +170,13 @@ const renameFromMenu = () => {
   closeTabMenu();
 };
 
+/** 菜单项点击：复制当前 tab（相同 shell/目录/SSH 参数新开一个，插在原 tab 右侧） */
+const duplicateFromMenu = () => {
+  if (!menu.value || props.node.kind !== "leaf") return;
+  store.duplicateTab(props.node.id, menu.value.tab.id);
+  closeTabMenu();
+};
+
 /** 显式关闭 tab（× 按钮）：终端 tab 同步关掉后端 PTY 会话；群发视图 tab 无对应会话，仅关 tab */
 const closeTabAndSession = (tab: TermTab) => {
   if (props.node.kind !== "leaf") return;
@@ -335,6 +342,12 @@ onUnmounted(() => {
         @pointerdown.stop
       >
         <button class="ctx-item" @click="renameFromMenu">重命名</button>
+        <button
+          class="ctx-item"
+          :disabled="menu.tab.kind === 'broadcast'"
+          title="以相同的 shell / 目录 / SSH 参数再开一个会话"
+          @click="duplicateFromMenu"
+        >复制标签页</button>
         <div class="ctx-sep" />
         <button class="ctx-item" @click="splitFromMenu('horizontal')">向右拆分</button>
         <button class="ctx-item" @click="splitFromMenu('vertical')">向下拆分</button>
@@ -592,6 +605,14 @@ onUnmounted(() => {
 }
 .ctx-item:hover {
   background: var(--border-strong);
+}
+/* 群发视图 tab 无单会话，复制项禁用（置灰且不响应 hover） */
+.ctx-item:disabled {
+  color: var(--fg-dim);
+  cursor: default;
+}
+.ctx-item:disabled:hover {
+  background: transparent;
 }
 /* 菜单分组分隔线：重命名与拆分操作视觉分区 */
 .ctx-sep {
