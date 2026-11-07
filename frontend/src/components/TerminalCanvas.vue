@@ -667,19 +667,47 @@ const resetInputTracking = () => {
 };
 
 /**
- * 从终端画面还原实际命令行；不可靠（未跟踪、已换行、回看历史、光标未到末尾）时返回 null。
- * 只有能确认「画面文本是在按键缓冲基础上继续补全」才采用，避免把提示符当成命令。
+ * 从终端画面还原实际命令行（Enter 提交时调用）；无法可靠推断时返回 null，调用方回退按键缓冲。
+ * 主策略用输入起点（首字符落下时的光标列），起始点失效（滚动/重绘/未跟踪）时退回锚点查找。
  */
 const readInputLine = (): string | null => {
   const snap = snapshot;
-  if (!snap || snap.display_offset > 0 || inputStartRow < 0) return null;
-  if (snap.cursor_y !== inputStartRow) return null; // 多行/换行命令不做推断
-  const line = snap.lines.find((l) => l.row === inputStartRow);
+  if (!snap) return null;
+  // 屏上行 = 光标绝对行 - 滚动偏移（滚动时 cursor_y 与 lines.row 不同坐标系）
+  const viewRow = snap.cursor_y - snap.display_offset;
+  const line = snap.lines.find((l) => l.row === viewRow);
   if (!line) return null;
-  // 光标右侧仍有可见文本（行内编辑 / PSReadLine 预测文本）：画面无法确定最终命令，回退按键缓冲
-  if (rowSubText(line.runs, snap.cursor_x, snap.cols).trim()) return null;
+  // 只看光标左侧：右侧可能是 PSReadLine 预测「幽灵文本」或行内编辑残留，不属于已输入命令
+  const before = rowSubText(line.runs, 0, snap.cursor_x).trimEnd();
+  if (!before) return null;
+  // ① 输入起点最精确：取「起点 → 光标」之间的文本（可带出 Tab 补全的剩余部分）
+  if (inputStartRow >= 0) {
+    const text = rowSubText(line.runs, inputStartCol, snap.cursor_x).trim();
+    if (text && text.startsWith(lineBuf)) return text;
+  }
+  // ② 起点失效时用按键缓冲做锚点：取可见行中最后一次出现的位置（补全内容追加在锚点之后）
+  const anchor = lineBuf.trimEnd();
+  if (!anchor) return null;
+  const at = before.lastIndexOf(anchor);
+  if (at < 0) return null;
+  return before.slice(at).trim() || null;
+};
+
+/**
+ * 画面比按键缓冲更完整（shell 侧 Tab/预测补全已回显）时，把补全结果并回缓冲。
+ * 只做「追加」同步（画面文本必须以现有缓冲为前缀），不覆盖用户真实输入；
+ * 这样补全后候选也能立刻按完整命令刷新，Enter 提交自然拿到完整命令。
+ */
+const syncLineBufFromGrid = (snap: TermSnapshot) => {
+  if (inputStartRow < 0) return;
+  const viewRow = snap.cursor_y - snap.display_offset;
+  const line = snap.lines.find((l) => l.row === viewRow);
+  if (!line) return;
   const text = rowSubText(line.runs, inputStartCol, snap.cursor_x).trim();
-  return text && text.startsWith(lineBuf) ? text : null;
+  if (text.length > lineBuf.length && text.startsWith(lineBuf)) {
+    lineBuf = text;
+    refreshSuggest();
+  }
 };
 
 /** 下拉最多展示条数（越多越占屏，继续输入可自然收窄） */
@@ -743,7 +771,7 @@ const moveSuggest = (delta: number) => {
   sugIndex.value = (sugIndex.value + delta + n) % n;
 };
 
-/** Tab 补全：只把光标后缺失的后半段写入 PTY，避免重复发送已输入的字符 */
+/** 采用候选：只把光标后缺失的后半段写入 PTY，避免重复发送已输入的字符 */
 const acceptSuggest = (idx = sugIndex.value) => {
   if (!props.sessionId) return;
   const item = suggestions.value[idx];
@@ -818,9 +846,10 @@ const onKeydown = (e: KeyboardEvent) => {
     clearScreen();
     return;
   }
-  // 补全弹窗打开时优先接管 Tab / ↑↓：Tab 补全、方向键切换候选（Esc 关闭后照常发给 shell）
+  // 补全弹窗打开时：↑↓ 切换候选、→ 采用候选；Tab 仍交给 shell 做原生（文件/命令）补全，
+  // 避免两套补全互相抢占——用户按 Tab 期望的是 shell 补全，不该被历史建议截走
   if (suggestions.value.length) {
-    if (e.key === "Tab") {
+    if (e.key === "ArrowRight" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault();
       e.stopPropagation();
       acceptSuggest();
@@ -1331,6 +1360,8 @@ onMounted(async () => {
       if (props.sessionId) registerSnapshot(props.sessionId, snapshot);
       // 收到首个含真实文本的输出（shell 提示符等）即收起「正在启动」遮罩
       if (snapshotHasContent(e.payload)) hideStarting();
+      // shell 侧补全回显后同步命令行缓冲（只追加），保证建议与提交都用完整命令
+      syncLineBufFromGrid(e.payload);
       // 补全弹窗跟随光标与滚动状态：进入全屏程序/回看历史时收起，否则重新定位
       if (suggestions.value.length) {
         if (snapshot.is_alt || snapshot.display_offset > 0) hideSuggest();
@@ -1422,7 +1453,7 @@ defineExpose({ focus });
       @focus="focused = true"
       @blur="focused = false"
     />
-    <!-- 命令历史前缀补全：跟随光标弹出（Tab 补全 / ↑↓ 选择 / Esc 关闭 / 点击采用） -->
+    <!-- 命令历史前缀补全：跟随光标弹出（→ 采用 / ↑↓ 选择 / Esc 关闭 / 点击采用） -->
     <div
       v-if="suggestions.length"
       class="term-suggest"
@@ -1439,7 +1470,7 @@ defineExpose({ focus });
         <span class="sug-cmd">{{ s.command }}</span>
         <span class="sug-count" :class="{ hot: s.useCount >= 5 }">×{{ s.useCount }}</span>
       </button>
-      <div class="sug-hint">Tab 补全 · ↑↓ 选择 · Esc 关闭</div>
+      <div class="sug-hint">→ 采用 · ↑↓ 选择 · Esc 关闭</div>
     </div>
     <!-- 右键菜单：复制 / 粘贴 / 清屏（fixed 定位在鼠标处，点击外部关闭） -->
     <div
