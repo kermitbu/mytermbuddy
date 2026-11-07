@@ -434,6 +434,10 @@ onUnmounted(() => {
   /* 横向滚动条：VSCode 风格细条（无箭头按钮、半透明暗色、悬停变亮），
      替代 WebView2 默认的浅色原生滚动条，避免与深色主题格格不入 */
   scrollbar-width: thin;
+  /* 默认透明，悬停 tab 栏时才显现拇指（VSCode 风格） */
+  scrollbar-color: transparent transparent;
+}
+.pane-tabbar:hover {
   scrollbar-color: var(--border-strong) transparent;
 }
 /* Chromium/WebView2 自定义滚动条：6px 高、无按钮、圆角 thumb（兼顾低调与可拖拽） */
@@ -444,8 +448,12 @@ onUnmounted(() => {
   background: transparent;
 }
 .pane-tabbar::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
+  /* 默认透明（仍占位防抖动），鼠标移入 tab 栏后才显现 */
+  background: transparent;
   border-radius: 3px;
+}
+.pane-tabbar:hover::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
 }
 .pane-tabbar::-webkit-scrollbar-thumb:hover {
   background: var(--fg-subtle);

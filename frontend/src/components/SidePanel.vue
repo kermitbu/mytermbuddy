@@ -292,11 +292,16 @@ const onHeaderPointerUp = (e: PointerEvent) => {
      WebView2 默认是浅色原生滚动条，与深色主题格格不入；这里按主题变量半透明暗色绘制。 -->
 <style>
 .side-panel {
-  /* 联动所有后代容器（这两个属性可继承），Firefox/新版 Chromium 走此路径 */
+  /* 联动所有后代容器（这两个属性可继承），Firefox/新版 Chromium 走此路径。
+     默认 thumb 透明，鼠标悬停侧栏后才显现，避免常驻滚动条干扰视觉 */
   scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.side-panel:hover {
   scrollbar-color: var(--border-strong) transparent;
 }
-/* Chromium/WebView2：8px 竖/横滚动条、无箭头按钮、圆角 thumb，悬停提亮 */
+/* Chromium/WebView2：8px 竖/横滚动条、无箭头按钮、圆角 thumb。
+   默认透明（仍占位，避免显示/隐藏时内容抖动），鼠标悬停该滚动容器时才淡出显示 */
 .side-panel *::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -305,9 +310,13 @@ const onHeaderPointerUp = (e: PointerEvent) => {
   background: transparent;
 }
 .side-panel *::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
+  background: transparent;
   border-radius: 4px;
 }
+.side-panel *:hover::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+}
+/* 鼠标直接落在滑块上时再提亮，提示可拖拽 */
 .side-panel *::-webkit-scrollbar-thumb:hover {
   background: var(--fg-subtle);
 }
