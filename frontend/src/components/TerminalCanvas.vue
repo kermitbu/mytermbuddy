@@ -789,6 +789,23 @@ const acceptSuggest = (idx = sugIndex.value) => {
   imeEl.value?.focus({ preventScroll: true });
 };
 
+/**
+ * 从历史中删除某条候选：store 会同步移除内存条目与前缀树节点（后端异步删库），
+ * 因此本次及后续输入都不会再提示它；同时把它从当前弹窗列表拿掉并修正选中下标。
+ */
+const removeSuggest = (idx: number) => {
+  const item = suggestions.value[idx];
+  if (!item) return;
+  history.remove(item);
+  const rest = suggestions.value.filter((_, i) => i !== idx);
+  suggestions.value = rest;
+  // 选中项跟随列表变化：删掉选中项之前的项时前移一位，删到越界则回落到新末尾
+  if (idx < sugIndex.value) sugIndex.value -= 1;
+  else if (sugIndex.value >= rest.length) sugIndex.value = rest.length - 1;
+  if (!rest.length) hideSuggest();
+  imeEl.value?.focus({ preventScroll: true });
+};
+
 // ===== 键盘 / IME 输入 =====
 
 /** 浏览器保留组合放行（调试工具 / 刷新），其余全部拦截转发后端 */
@@ -1473,6 +1490,12 @@ defineExpose({ focus });
       >
         <span class="sug-cmd">{{ s.command }}</span>
         <span class="sug-count" :class="{ hot: s.useCount >= 5 }">×{{ s.useCount }}</span>
+        <!-- 单条删除：只清理这条历史（比如之前执行失败的误提示），不会采用它 -->
+        <span
+          class="sug-del"
+          title="从历史中删除这条提示"
+          @mousedown.prevent.stop="removeSuggest(i)"
+        >×</span>
       </button>
       <div class="sug-hint">
         <span v-if="shellLabel(currentShell)" class="sug-hint-shell">
@@ -1578,12 +1601,28 @@ defineExpose({ focus });
 .sug-item.active .sug-cmd {
   color: var(--accent);
 }
+/* 命令文本占满剩余宽度，过长省略（删除按钮固定在最右侧） */
 .sug-cmd {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* 单条删除按钮：默认隐藏，悬停该条时显现；点击只删这条历史，不采用、不打断输入 */
+.sug-del {
+  flex-shrink: 0;
+  width: 16px;
+  text-align: center;
+  color: var(--fg-dim);
+  opacity: 0;
+  transition: opacity 0.12s, color 0.12s;
+}
+.sug-item:hover .sug-del {
+  opacity: 1;
+}
+.sug-del:hover {
+  color: var(--danger);
 }
 .sug-count {
   flex-shrink: 0;
