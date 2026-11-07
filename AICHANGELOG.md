@@ -1,5 +1,26 @@
 # AI 变更记录
 
+## 2026-11-07 修复中文输入被打断（组字期间 input 被误发送）
+
+- 背景/动机：上一版 IME 承载层上线后，用户反馈「候选框闪一下就消失、有的汉字能输入有的不能、输入内容乱」。根因是组字期间浏览器持续派发 `input` 事件（内容为未上屏的拼音字母），`onImeInput` 未区分组合态，把这些拼音当文本写进 PTY 并**清空承载层**——直接摧毁输入法内部组字状态，导致候选窗闪退与上屏丢字。
+- 关键改动点（`TerminalCanvas.vue`）：
+  1. 新增模块内 `composing` 标志，`compositionstart` 置 true（同时清空承载层）、`compositionend` 置 false；`onKeydown` 首行判断改为 `composing || e.isComposing || keyCode===229`，补上部分输入法不提供 `isComposing` 的缺口。
+  2. `onImeInput` 首行 `if (InputEvent.isComposing) return;`——组字中的 input 一律丢弃，彻底不再打断输入法。
+  3. 新增 `imeEndedAt` 时间戳：抑制「候选窗回车选词」紧跟的 Enter keydown（60ms），避免选词确认被当成命令提交；`onImeInput` 在组字结束后 30ms 内丢弃补发的 input，避免同一段中文重复写入（部分输入法 compositionend 后会再发一次带最终文本的 input）。
+- 约束与权衡：60ms/30ms 时间窗为经验值，覆盖「选词回车」「补发 input」两类常见时序；若用户在上屏后 60ms 内立刻按回车执行命令，该次回车会被吞掉（可再按一次），概率极低。未引入 xterm.js 的屏外 textarea 方案，保持候选窗跟随光标。
+- 验证：`npm run build` 通过。实机需验：中文输入法连续上屏多个词组不闪退、不丢字、不重复；用回车选词后不会误执行命令；英文与快捷键行为不变。
+
+## 2026-11-07 终端支持中文输入（IME 承载层）
+
+- 背景/动机：用户反馈终端内无法输入中文。根因是键盘事件直接挂在 `<canvas>` 上——Canvas 不可编辑，Windows/WebView2 的输入法不会在非可编辑元素上启动组字，`compositionend` 几乎不会触发；且 `onKeydown` 对所有按键无条件 `preventDefault`，即使有组字事件也会被打断。
+- 关键改动点（`TerminalCanvas.vue`）：
+  1. 新增透明 `<textarea class="term-ime">` 作为 IME 承载层，持有键盘焦点（`canvas` 的 `tabindex/keydown/focus/blur` 全部迁移到它）；`position:absolute; width:1px; height:1em; opacity:0`，在 draw 中跟随光标格定位（CSS px，位置未变不写 style），让候选窗贴近输入处。
+  2. `onKeydown` 首行加 `if (e.isComposing || e.keyCode === 229) return;`——组字期间不 `preventDefault`、不 `stopPropagation`，交还 IME 处理。
+  3. `onCompositionEnd` 取 `e.data`（兜底 `ta.value`）后**立即清空承载层**再 `write_session`；新增 `onImeInput` 兜底粘贴/语音等非组合上屏路径（读到空值不重复发送）。
+  4. 所有焦点入口（激活切换、画布点击、窗口 resize 夺焦、`defineExpose.focus`）由 `canvasEl.focus()` 改为 `imeEl.focus()`；`onWindowResize` 的「避免抢焦点」判断排除本终端 IME 层，避免把自身误判为别处输入框。
+- 约束与权衡：`write_session` 后端用 `text.into_bytes()`（UTF-8）直写 PTY，ConPTY 与 MSYS 均按 UTF-8 接收，无需改动后端；不引入 xterm.js 式屏外 textarea（屏外会导致候选窗偏离），采用 1px 光标跟随方案；IME 组字期间按键会冒泡到全局快捷键监听（组字键多为字母，影响可忽略）。
+- 验证：`npm run build` 通过。实机需验：切换中文输入法 → 输入拼音候选 → 回车/空格上屏，PowerShell/Git Bash 中显示并执行（如 `echo 中文`）；英文按键、`Ctrl+C`、方向键、页滚动、粘贴均保持原行为。
+
 ## 2026-11-07 Tab 右键菜单新增「重命名」
 
 - 背景/动机：tab 改名目前只能靠两次有间隔的单击（Windows 资源管理器式）触发，发现性差、不好用；用户要求右键菜单也提供改名入口。

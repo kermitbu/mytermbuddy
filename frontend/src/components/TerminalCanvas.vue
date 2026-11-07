@@ -157,6 +157,9 @@ const isWide = (code: number): boolean =>
 // ===== 组件状态（快照/度量均为普通变量，禁入 Vue 响应式） =====
 const panel = usePanelStore();
 const canvasEl = ref<HTMLCanvasElement | null>(null);
+/** IME 承载层：Canvas 不可编辑，输入法（中文/日文）无法在画布上启动组字，
+ *  用一个透明 textarea 持有键盘焦点并接收 composition 事件 */
+const imeEl = ref<HTMLTextAreaElement | null>(null);
 /** 行号最小宽度（默认 2 字符，右对齐；≥100 行自动加宽到 3，≥1000 到 4…） */
 const LINE_NO_MIN = 2;
 /** 当前行号显示宽度（随最大行号位数单调只增：1000+→4，10000+→5…），避免滚动时 gutter 抖动 */
@@ -498,6 +501,15 @@ const draw = () => {
   if (cx >= 0 && cx < snapshot.cols && cy >= 0 && cy < snapshot.rows && snapshot.display_offset === 0) {
     ctx.fillStyle = CURSOR_COLOR;
     ctx.fillRect(gw + cx * cellW, cy * cellH, cellW, cellH);
+    // IME 承载层跟随光标格（CSS 像素，相对 .term-body），让输入法候选窗贴近实际输入位置；
+    // 仅在位置变化时写 style，避免每帧无谓的样式计算
+    const ime = imeEl.value;
+    if (ime) {
+      const left = `${gw + cx * cellW}px`;
+      const top = `${cy * cellH}px`;
+      if (ime.style.left !== left) ime.style.left = left;
+      if (ime.style.top !== top) ime.style.top = top;
+    }
   }
 
   // 滚动条：右缘 4px 半透明 thumb（有 scrollback 历史时）
@@ -593,7 +605,22 @@ const scrollToPrompt = () => {
   }
 };
 
+/** 组字状态：compositionstart → true / compositionend → false。
+ *  keydown 与 input 都据此放行给输入法，避免拦截或提前发送拼音字母打断组字 */
+let composing = false;
+/** 组字结束时刻：用于抑制「选词用的回车」紧跟的 keydown，防止误当命令提交 */
+let imeEndedAt = 0;
+
 const onKeydown = (e: KeyboardEvent) => {
+  // IME 组字中（拼音/仮名尚未上屏）：不能 preventDefault，否则输入法候选窗与上屏被打断，
+  // 表现为「无法输入中文」。keyCode 229 是部分浏览器组字期间 keydown 的标记
+  if (composing || e.isComposing || e.keyCode === 229) return;
+  // 用回车从候选窗选词：compositionend 紧跟一个 Enter keydown，必须吞掉，
+  // 否则候选确认会连带把不完整的命令提交给 shell
+  if (e.key === "Enter" && Date.now() - imeEndedAt < 60) {
+    e.preventDefault();
+    return;
+  }
   if (RESERVED(e) || !props.sessionId) return;
   // 不再以 props.active 门控键盘：keydown 能派发到画布即说明画布持有 DOM 焦点
   // （事件目标必为焦点元素），此时门控只会丢真实输入——群发分块 active 恒 false
@@ -631,10 +658,41 @@ const onKeydown = (e: KeyboardEvent) => {
   }).catch(() => {});
 };
 
+/** 组字开始：清空承载层，保证从上屏文本的干净起点开始 */
+const onCompositionStart = () => {
+  composing = true;
+  if (imeEl.value) imeEl.value.value = "";
+};
+
 /** IME 组合输入完成 → 直写字节流（中文/日文等 keydown 拿不到最终文本） */
 const onCompositionEnd = (e: CompositionEvent) => {
-  if (!e.data || !props.sessionId) return;
-  invoke("write_session", { sessionId: props.sessionId, text: e.data }).catch(() => {});
+  composing = false;
+  imeEndedAt = Date.now();
+  const ta = e.target as HTMLTextAreaElement;
+  // 取文本后立即清空 IME 承载层；随后的 input 事件读到空值，不会重复提交
+  const text = e.data ?? ta.value;
+  ta.value = "";
+  if (!text || !props.sessionId) return;
+  invoke("write_session", { sessionId: props.sessionId, text }).catch(() => {});
+};
+
+/** 非组合路径的文本输入兜底（如粘贴、手写/语音输入直接上屏）：
+ *  组字期间浏览器也会持续派发 input（内容是未上屏的拼音），必须原样忽略，
+ *  否则拼音字母会被当文本发进 PTY 并清空承载层，直接打断输入法组字 */
+const onImeInput = (e: Event) => {
+  if ((e as InputEvent).isComposing) return;
+  const ta = e.target as HTMLTextAreaElement;
+  // 组字刚结束：部分输入法会在 compositionend 后补发一个带最终文本的 input，
+  // 该文本已由 compositionend 发送，这里清空丢弃，避免同一段中文重复写入
+  if (Date.now() - imeEndedAt < 30) {
+    ta.value = "";
+    return;
+  }
+  const text = ta.value;
+  if (!text) return;
+  ta.value = "";
+  if (!props.sessionId) return;
+  invoke("write_session", { sessionId: props.sessionId, text }).catch(() => {});
 };
 
 // ===== 文本选择（流式选择：起点→终点按行顺序，行尾不连下一行行首；复用 rAF 绘制，零额外重绘） =====
@@ -778,13 +836,15 @@ const onWheel = (e: WheelEvent) => {
  * 避让正在输入中的弹窗（输入框/文本域/可编辑区），避免抢走其光标。 */
 const onWindowResize = () => {
   if (bodyEl.value) fitCanvas(bodyEl.value.getBoundingClientRect());
-  if (!props.active && document.activeElement !== canvasEl.value) return;
+  if (!props.active && document.activeElement !== imeEl.value) return;
   const ae = document.activeElement as HTMLElement | null;
+  // 正在别处输入（弹窗输入框/可编辑区）时让出焦点；本终端的 IME 层不算「别处」
   const typing =
-    ae instanceof HTMLInputElement ||
-    ae instanceof HTMLTextAreaElement ||
-    !!ae?.isContentEditable;
-  if (!typing) canvasEl.value?.focus({ preventScroll: true });
+    (ae instanceof HTMLInputElement ||
+      ae instanceof HTMLTextAreaElement ||
+      !!ae?.isContentEditable) &&
+    ae !== imeEl.value;
+  if (!typing) imeEl.value?.focus({ preventScroll: true });
 };
 
 /** 把轨道点击/拖拽 y 换算成目标 offset 并跳转（点击处视为 thumb 中心） */
@@ -808,10 +868,10 @@ const onMouseDown = (e: MouseEvent) => {
   const canvas = canvasEl.value;
   if (!canvas || !snapshot) return;
   // preventDefault 会连带取消浏览器「点击聚焦」默认行为：终端必须点一下就能打字，
-  // 否则从侧栏/搜索框/别的 pane 点回终端后画布没有 DOM 焦点，keydown 不再派发到画布
+  // 否则从侧栏/搜索框/别的 pane 点回终端后 IME 承载层没有 DOM 焦点，keydown 不再派发
   // （表现为「无法输入」，且 Shift+PgUp/PgDn 翻页滚动一并失效）。这里显式补回聚焦，
   // 滚动条拖拽路径同样受益（拖完即可直接键入）。
-  canvas.focus({ preventScroll: true });
+  imeEl.value?.focus({ preventScroll: true });
   const rect = canvas.getBoundingClientRect();
   // 命中右缘滚动条区（12px 命中带）有历史即进入拖拽（与 scrollbarThumb 的 history===0 判据一致）
   if (snapshot.history_rows > 0 && e.clientX - rect.left > rect.width - 12) {
@@ -959,19 +1019,19 @@ onUnmounted(() => {
   // 会话关闭由 PaneView 的显式「× 关闭 tab」处理器负责。
 });
 
-// 激活切换：聚焦 canvas（接管键盘）+ 标脏（display:none 期间快照已更新，需补绘）
+// 激活切换：聚焦 IME 承载层（接管键盘）+ 标脏（display:none 期间快照已更新，需补绘）
 watch(
   () => props.active,
   (now) => {
     if (!now) return;
     dirty = true;
-    nextTick(() => canvasEl.value?.focus({ preventScroll: true }));
+    nextTick(() => imeEl.value?.focus({ preventScroll: true }));
   },
   { immediate: true },
 );
 
 /** 供父组件（TabBar 点击）主动聚焦 */
-const focus = () => canvasEl.value?.focus({ preventScroll: true });
+const focus = () => imeEl.value?.focus({ preventScroll: true });
 defineExpose({ focus });
 </script>
 
@@ -981,9 +1041,21 @@ defineExpose({ focus });
       ref="canvasEl"
       class="term-canvas"
       :class="{ 'is-focused': focused }"
-      tabindex="0"
+    />
+    <!-- IME 承载层：Canvas 不可编辑，输入法无法在画布上组字。
+        用透明 textarea 持有键盘焦点；位置在 draw 中跟随光标格，使候选窗贴近光标 -->
+    <textarea
+      ref="imeEl"
+      class="term-ime"
+      rows="1"
+      autocomplete="off"
+      autocapitalize="off"
+      autocorrect="off"
+      spellcheck="false"
       @keydown="onKeydown"
+      @compositionstart="onCompositionStart"
       @compositionend="onCompositionEnd"
+      @input="onImeInput"
       @focus="focused = true"
       @blur="focused = false"
     />
@@ -1020,6 +1092,25 @@ defineExpose({ focus });
 }
 .term-canvas.is-focused {
   box-shadow: inset 0 0 0 1px #45475a;
+}
+/* IME 承载层：1px 透明 textarea，绝对定位到光标格。
+ * 只承接键盘与输入法组字（Canvas 不可编辑，IME 只能在可编辑元素上启动），不参与视觉呈现 */
+.term-ime {
+  position: absolute;
+  z-index: 3;
+  width: 1px;
+  height: 1em;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  opacity: 0;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  white-space: pre;
 }
 /* 启动/连接提示遮罩：覆盖在画布上，纯展示、不拦截输入（pointer-events:none） */
 .term-starting {
