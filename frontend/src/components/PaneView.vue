@@ -246,6 +246,8 @@ window.addEventListener("keydown", onGlobalKeyDown);
 /** 箭头显隐：仅在对应方向还有未露出的 tab 时显示 */
 const canScrollLeft = ref(false);
 const canScrollRight = ref(false);
+/** 是否存在横向溢出：决定两侧箭头是否出现（无溢出时完全不渲染） */
+const hasTabOverflow = ref(false);
 /** 单次点击的滚动步长（约 3 个标签宽度） */
 const TAB_SCROLL_STEP = 180;
 
@@ -253,6 +255,7 @@ const updateTabScrollHints = () => {
   const bar = tabbarEl.value;
   if (!bar) return;
   const max = bar.scrollWidth - bar.clientWidth;
+  hasTabOverflow.value = max > 1;
   canScrollLeft.value = bar.scrollLeft > 1;
   canScrollRight.value = max > 1 && bar.scrollLeft < max - 1;
 };
@@ -326,12 +329,19 @@ onUnmounted(() => {
     <!-- Tab Bar：tab 点击激活 / × 关闭 / 可拖拽 / 右键拆分菜单
       tab 溢出时左右两端出现滚动箭头（仅溢出方向显示），点击按固定步长平滑滚动 -->
     <div class="tabbar-wrap">
-      <button
-        v-if="canScrollLeft"
-        class="tab-arrow is-left"
-        title="向左滚动"
-        @click="scrollTabs(-1)"
-      >‹</button>
+      <!-- 仅在 tab 溢出时出现；到边界不隐藏而是禁用，避免连点时误触最右 tab 的关闭按钮 -->
+      <template v-if="hasTabOverflow">
+        <button
+          class="tab-arrow is-left"
+          :disabled="!canScrollLeft"
+          title="向左滚动"
+          @click="scrollTabs(-1)"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M10 3 L5 8 L10 13" />
+          </svg>
+        </button>
+      </template>
       <div ref="tabbarEl" class="pane-tabbar" @scroll="updateTabScrollHints">
         <div
           v-for="t in node.tabs"
@@ -365,12 +375,18 @@ onUnmounted(() => {
           <span class="t-close" title="关闭" @click.stop="closeTabAndSession(t)">×</span>
         </div>
       </div>
-      <button
-        v-if="canScrollRight"
-        class="tab-arrow is-right"
-        title="向右滚动"
-        @click="scrollTabs(1)"
-      >›</button>
+      <template v-if="hasTabOverflow">
+        <button
+          class="tab-arrow is-right"
+          :disabled="!canScrollRight"
+          title="向右滚动"
+          @click="scrollTabs(1)"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M6 3 L11 8 L6 13" />
+          </svg>
+        </button>
+      </template>
     </div>
 
     <!-- 终端显示区：每个 tab 一个 TerminalCanvas（v-show 保持后台会话持续渲染/输出），+ 拖放落点判定 -->
@@ -499,7 +515,7 @@ onUnmounted(() => {
   flex: 1 1 auto;
   min-width: 0;
 }
-/* 左右滚动箭头：与 tab 栏同高同底色，hover 提亮（仅在对应方向还有溢出时渲染） */
+/* 左右滚动箭头：与 tab 栏同高同底色，hover 提亮（仅在 tab 溢出时渲染） */
 .tab-arrow {
   flex-shrink: 0;
   width: 20px;
@@ -508,7 +524,6 @@ onUnmounted(() => {
   border-bottom: 1px solid var(--border);
   background: var(--bg-elevated);
   color: var(--fg-muted);
-  font-size: 15px;
   line-height: 1;
   display: flex;
   align-items: center;
@@ -516,9 +531,29 @@ onUnmounted(() => {
   cursor: default;
   user-select: none;
 }
+.tab-arrow svg {
+  width: 12px;
+  height: 12px;
+}
+/* SVG chevron：线条箭头，比字符更规整、不同字体下也不会走形 */
+.tab-arrow svg path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .tab-arrow:hover {
   background: var(--bg-panel);
   color: var(--fg);
+}
+/* 滚到边界：按钮保留占位但禁用，避免箭头消失后连点误触最右 tab 的 × 关闭 */
+.tab-arrow:disabled {
+  color: var(--fg-subtle);
+}
+.tab-arrow:disabled:hover {
+  background: var(--bg-elevated);
+  color: var(--fg-subtle);
 }
 .pane-tabbar {
   display: flex;
