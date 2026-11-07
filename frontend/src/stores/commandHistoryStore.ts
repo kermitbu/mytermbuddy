@@ -175,8 +175,22 @@ export const useCommandHistoryStore = defineStore("commandHistory", () => {
     invoke("history_clear").catch((e) => console.warn("清空命令历史失败：", e));
   };
 
+  /**
+   * 删除单条历史（按 id）：用于清理误入某类 shell 的错误记录。
+   * 内存与前缀树同步移除，提示立即失效；随后异步删库。
+   */
+  const remove = (entry: HistoryEntry) => {
+    entries.value = entries.value.filter((e) => e.id !== entry.id);
+    trie?.remove(entry);
+    // 尚未落库的乐观占位项（负 id）无需调后端
+    if (entry.id <= 0) return;
+    invoke("history_remove", { id: entry.id }).catch((e) =>
+      console.warn("删除命令历史失败：", e),
+    );
+  };
+
   /** 是否为空（面板空状态） */
   const isEmpty = () => entries.value.length === 0;
 
-  return { entries, ensureLoaded, isEmpty, add, search, suggest, clear };
+  return { entries, ensureLoaded, isEmpty, add, search, suggest, remove, clear };
 });

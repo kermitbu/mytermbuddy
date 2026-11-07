@@ -323,6 +323,15 @@ pub fn history_clear(state: State<'_, HistoryState>) -> Result<(), String> {
     Ok(())
 }
 
+/// 删除单条历史（按 id）：用于清理误入某一 shell 类的错误记录（如旧版跨壳提示带入的命令）
+#[tauri::command]
+pub fn history_remove(state: State<'_, HistoryState>, id: i64) -> Result<(), String> {
+    let conn = lock(&state)?;
+    conn.execute("DELETE FROM command_history WHERE id = ?1", params![id])
+        .map_err(|e| format!("删除命令历史失败: {e}"))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

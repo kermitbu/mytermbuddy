@@ -140,6 +140,7 @@ fn main() {
             history::history_frequent,
             history::history_add,
             history::history_clear,
+            history::history_remove,
             clipboard::read_clipboard_text,
             clipboard::write_clipboard_text,
         ])

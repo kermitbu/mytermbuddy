@@ -9,7 +9,7 @@
  */
 import { computed, onMounted, onBeforeUnmount, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import { useCommandHistoryStore, shellLabel } from "../stores/commandHistoryStore";
+import { useCommandHistoryStore, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
 import { usePaneStore } from "../stores/paneStore";
 
 const history = useCommandHistoryStore();
@@ -62,6 +62,12 @@ const clearAll = () => {
   history.clear();
   hint.value = "已清空命令历史";
 };
+
+/** 删除单条：用于清理误入某一 shell 类的错误记录（避免它继续出现在补全提示里） */
+const removeEntry = (entry: HistoryEntry) => {
+  history.remove(entry);
+  hint.value = "已移除该条历史";
+};
 </script>
 
 <template>
@@ -111,6 +117,12 @@ const clearAll = () => {
             {{ tabTitle(entry.sessionId) }}
           </span>
           <span class="ch-run">执行 ↵</span>
+          <!-- 单条删除：只删这一条，用于清理误入当前 shell 类的错误记录 -->
+          <span
+            class="ch-del"
+            title="从历史中移除这一条"
+            @click.stop="removeEntry(entry)"
+          >×</span>
         </div>
       </button>
       <div v-if="!items.length" class="ch-empty">
@@ -254,6 +266,20 @@ const clearAll = () => {
 }
 .ch-item:hover .ch-run {
   opacity: 1;
+}
+/* 单条删除按钮：默认隐藏，悬停该条时显现，避免干扰正常扫读 */
+.ch-del {
+  flex-shrink: 0;
+  padding: 0 4px;
+  color: var(--fg-dim);
+  opacity: 0;
+  transition: opacity 0.12s, color 0.12s;
+}
+.ch-item:hover .ch-del {
+  opacity: 1;
+}
+.ch-del:hover {
+  color: var(--danger);
 }
 
 .ch-empty {

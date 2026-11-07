@@ -27,6 +27,23 @@ const node = (): TrieNode => ({ child: new Map(), hits: [] });
 export class HistoryTrie {
   private root = node();
 
+  /**
+   * 删除一条候选（按「命令 + shell」匹配）：沿途各节点的 hits 都移除，
+   * 用于清理误入某类 shell 的错误记录，删除后提示立即失效。
+   */
+  remove(entry: HistoryEntry) {
+    let cur = this.root;
+    for (const ch of entry.command.toLowerCase()) {
+      const next = cur.child.get(ch);
+      if (!next) return;
+      cur = next;
+      const idx = cur.hits.findIndex(
+        (e) => e.command === entry.command && e.shell === entry.shell,
+      );
+      if (idx >= 0) cur.hits.splice(idx, 1);
+    }
+  }
+
   /** 全量重建（启动加载 / 清空历史时用）；传入顺序无关，节点内会按次数归位 */
   build(entries: HistoryEntry[]) {
     this.root = node();
