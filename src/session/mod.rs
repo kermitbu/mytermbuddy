@@ -184,6 +184,17 @@ impl SessionRegistry {
         })
     }
 
+    /// 清屏：清可见区与回滚历史（与 shell clear 的屏幕效果一致，不写入 PTY）
+    pub fn clear_screen(&self, session_id: &str) -> Result<(), String> {
+        self.with_handle(session_id, |h| {
+            h.term
+                .lock()
+                .expect("term state poisoned")
+                .clear_screen();
+        })
+        .ok_or_else(|| format!("session not found: {session_id}"))
+    }
+
     /// 关闭并移除会话：先移出注册表（拿到所有权）再 kill 子进程，
     /// PTY 断开后 read task 读到 EOF → Term task 自然退出
     pub fn kill_then_remove(&self, session_id: &str) -> bool {
@@ -996,6 +1007,15 @@ pub fn resize_session(
     let cols = cols.clamp(2, 500);
     let rows = rows.clamp(2, 200);
     registry.resize(&session_id, cols, rows)
+}
+
+/// 清屏：清可见区与回滚历史（与 shell clear 的屏幕效果一致）。
+///
+/// 不向 PTY 写 Ctrl+L/clear 命令，避免 shell 侧再插入空行或命令回显；
+/// 直接修改本地 grid 后由 term_task 推新快照重绘。
+#[tauri::command]
+pub fn clear_session(registry: State<'_, SessionRegistry>, session_id: String) -> Result<(), String> {
+    registry.clear_screen(&session_id)
 }
 
 /// 关闭会话：kill 子进程并从注册表移除，同时从 SessionManager 注销（会话数 -1，推送列表）

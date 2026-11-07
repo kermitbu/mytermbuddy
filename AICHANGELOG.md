@@ -1,5 +1,11 @@
 # AI 变更记录
 
+## 2026-11-07 修复清屏（Ctrl+Shift+L）与 clear 不一致、顶部多空行
+
+- 问题：清屏原实现向 shell 发送 Ctrl+L（`\x0c`），由 PSReadLine 自行滚屏清屏，会在顶部留一行空行，且不清回滚历史，与执行 `clear` 的屏幕结果不同。
+- 实现：新增后端 `clear_session` 命令，向本地 VT 解析器喂入 `ED2 + ED3 + CUP`（清可见区、清 scrollback、光标回左上），并同步重置行时间戳与最大行号；前端快捷键与右键「清屏」改调该命令，不再写入 PTY，本地/SSH、PowerShell/CMD/Git Bash/WSL 行为统一。
+- 验证：`cargo test` 37 通过（含新增 clear_screen 单测）、`cargo clippy -D warnings` 零告警、`npm run build` 通过。
+
 ## 2026-11-07 修复界面字号设置不生效
 
 - 问题：设置「界面字号」后界面无变化。根因是 `applyUiFontSize` 只把 `--ui-font-size` 写入 `:root`，但全项目组件都写死 `font-size: 12px` 等固定值，没有任何地方消费该变量；且后端把范围 clamp 到 10-24，输入 40 会被收敛且输入框仍显示 40。

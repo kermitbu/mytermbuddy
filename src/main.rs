@@ -91,6 +91,7 @@ fn main() {
             session::write_session,
             session::resize_session,
             session::close_session,
+            session::clear_session,
             session::list_sessions,
             session::set_host_group,
             session::add_host,

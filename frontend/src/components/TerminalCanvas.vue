@@ -948,11 +948,12 @@ const onImePaste = (e: ClipboardEvent) => {
   writePastedText(e.clipboardData?.getData("text") ?? "");
 };
 
-/** 清屏：向 shell 发送 Ctrl+L（与终端内 Ctrl+L 等价，不依赖 shell 命令名） */
+/** 清屏：后端直接清可见区+回滚历史（等价 shell clear 的屏幕结果）。
+ *  不走发送 Ctrl+L：那会让 PSReadLine 自己在顶部补一行空行，且不清回滚历史。 */
 const clearScreen = () => {
   if (!props.sessionId) return;
   lineBuf = "";
-  invoke("write_session", { sessionId: props.sessionId, text: "\x0c" }).catch(() => {});
+  invoke("clear_session", { sessionId: props.sessionId }).catch(() => {});
 };
 
 // ===== 右键菜单（复制 / 粘贴 / 清屏） =====

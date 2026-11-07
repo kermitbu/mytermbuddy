@@ -331,6 +331,24 @@ impl TermState {
         self.scroll(offset as i32 - cur as i32);
     }
 
+    /// 清屏：与 shell `clear` 的屏幕效果一致——清可见区、清回滚历史、光标回左上。
+    ///
+    /// 做法是把 `clear` 命令固有的 VT 序列直接喂给本地解析器（ED2 清屏、ED3 清
+    /// scrollback、CUP 归位），不写入 PTY。好处：不产生命令回显、也不依赖 shell
+    /// 是否提供 clear/cls 命令，本地/SSH、PowerShell/CMD/Git Bash/WSL 行为统一。
+    /// 注意 ED2 本身会把整屏内容滚入历史（而非丢弃），必须配合 ED3 才真正清空。
+    pub fn clear_screen(&mut self) {
+        let seq = b"\x1b[2J\x1b[3J\x1b[H";
+        for byte in seq {
+            self.parser.advance(&mut self.term, *byte);
+        }
+        // 历史与屏幕同时清空：行时间戳与最大行号回到初始态，
+        // 否则后续输出会落在旧行号区间而不被打时间戳
+        self.line_times.clear();
+        self.prev_max_line_no = 0;
+        self.dirty = true;
+    }
+
     /// 取走 dirty 标志（读后即清，term_task 每 tick 一次）
     pub fn take_dirty(&mut self) -> bool {
         std::mem::take(&mut self.dirty)
@@ -764,6 +782,23 @@ mod probe {
         let snap = st.snapshot("p");
         assert_eq!(line_text(&snap.lines[0]), "");
         assert!(line_text(&snap.lines[1]).contains("kermit@DESKTOP"));
+    }
+
+    #[test]
+    fn clear_screen_drops_history_and_resets_cursor() {
+        let mut st = TermState::new(20, 6);
+        // 输出超过一屏的内容，确保产生回滚历史
+        st.feed_bytes(b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\nseven\r\n");
+        let before = st.snapshot("p");
+        assert!(before.history_rows > 0, "前置条件：应先产生回滚历史");
+        st.clear_screen();
+        let snap = st.snapshot("p");
+        assert_eq!(snap.history_rows, 0, "清屏后回滚历史应为空");
+        assert_eq!((snap.cursor_x, snap.cursor_y), (0, 0), "光标应回到左上角");
+        for line in &snap.lines {
+            assert_eq!(line_text(line), "", "可见区应全部为空白");
+        }
+        assert!(st.take_dirty(), "清屏后应置脏以触发重绘");
     }
 
     #[test]
