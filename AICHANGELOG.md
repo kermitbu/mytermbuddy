@@ -1,5 +1,29 @@
 # AI 变更记录
 
+## 2026-11-07 Phase 7/8/9 实现（配置系统 / 剪贴板 / 命令面板与命令历史）
+
+### Phase 7：config.json 配置系统 + 主题体系（commit 961a79a）
+- 后端新增 `src/config.rs`：config.json 存于 Tauri 应用配置目录，camelCase 字段 + `#[serde(default)]` 缺字段补默认 + 数值收敛（字号/回滚/超时等）+ 临时文件 rename 原子写入；提供 `get_config` / `set_config` / `reset_config`。
+- 回滚行数接入真实会话：`TermState::new_with_history` 按配置创建历史环形区（默认 10000，范围 1000~100000），本地 PTY 与 SSH 均生效；已打开会话需新建后才使用新值。
+- 前端新增 `stores/configStore.ts`：启动加载 → 组件直接 v-model 改字段 → deep watch 统一应用主题/字号 + 250ms 防抖落盘；后端不可用时回退默认值。
+- 新增 `theme.ts` 5 套主题（Mocha / Macchiato / Frappé / Dracula / 高对比度），每套含界面语义色 + 终端 16 色板；`applyTheme` 写 `:root` CSS 变量，组件样式统一引用变量（19 个组件 318 处硬编码色迁移为变量），终端 Canvas 按主题色板重绘。
+- 设置页改为真实配置：外观（主题/语言/界面字号/终端字号/光标样式/闪烁/行号/时间戳）、终端（回滚/复制裁剪/关闭确认/默认 Shell）、连接（超时/保活）、快捷键（6 项可编辑）、系统集成（右键菜单）共 20+ 项；新增「恢复默认」与保存状态提示。
+- 新增主区「主题页」（`ThemePage.vue` + ActivityBar 第 9 个入口）：5 张主题预览卡（含 ANSI 色条）点击即生效；设置页「主题」项提供「预览」跳转。
+- 终端字号/光标样式/闪烁/主题均实时生效：字号变化重测 grid 并通知 PTY resize，光标支持 block/bar/underline 与 530ms 闪烁。
+- 初版说明（待后续微调）：`connectTimeoutSecs`/`keepaliveSecs` 已持久化但尚未接入 russh 连接参数；`confirmCloseRunning` 已持久化但关闭确认尚未接入；`language` 仅记录，仅少量文案可跟随；部分弹窗/面板内部配色仍为默认深色。
+
+### Phase 8：剪贴板 + 终端右键菜单（commit f01e4df）
+- 终端右键菜单：复制选区 / 粘贴 / 清屏；点击外部、Esc、窗口失焦均关闭；菜单用 fixed 定位在鼠标处。
+- 配置化快捷键：复制 `Ctrl+Shift+C`、粘贴 `Ctrl+Shift+V`、清屏 `Ctrl+Shift+K`（设置页可改；终端内 Ctrl+C 仍是 SIGINT）。
+- 粘贴统一换行为 `\r`（PTY 需回车才执行），多行粘贴逐行执行；IME 承载层拦截原生 paste，避免“浏览器插入 + 我们写 PTY”重复。
+- 复制去行尾空白改为读取 `config.copyTrimTrailing`；新增 `shortcuts.ts` 组合键归一化（大小写/顺序无关），供终端与全局快捷键共用。
+
+### Phase 9：命令面板 + 命令历史（commit 0a11654、ab53eb7）
+- 命令面板（`CommandPalette.vue`）：`Ctrl+Shift+P` 呼出，模糊过滤、↑/↓/Enter/Esc、鼠标点击；内置 15+ 命令（新建终端/关闭标签/清屏/搜索/命令历史/设置/主题页/5 套主题切换/行号/时间戳/恢复默认），命令列表随 store 状态动态生成。
+- 全局快捷键（App.vue 捕获阶段）：`Ctrl+Shift+F` 打开搜索面板并聚焦输入框；`Ctrl+Shift+T` 新建终端；输入框内不触发，终端 IME 承载层例外（终端聚焦时快捷键仍可用）。
+- 命令历史（`commandHistoryStore.ts` + `CommandHistoryPanel.vue`）：TerminalCanvas 采集输入行（含 IME 上屏、多行粘贴；Enter 提交，Esc/Ctrl+C 丢弃），跨 pane 汇总、localStorage 持久化、上限 500 条、同命令去重保留最新；面板支持跨 pane 关键字搜索、来源 tab 与时间展示、点击即写入活动会话并回车重执行，可一键清空。
+- 说明：历史为「输入回显」级近似记录，shell 内方向键调历史/复杂行编辑可能与缓冲不一致；精确语义以 shell 自身 history 为准。
+
 ## 2026-11-07 设置页新增「资源管理器右键菜单」集成
 
 - 背景/动机：用户要求在设置里增加配置项，把 MyTerm 集成到资源管理器右键菜单——在某个文件夹（或其空白处）右键可选「用 MyTerm 打开」，即自动新建一个 tab 并把目录切到该文件夹。

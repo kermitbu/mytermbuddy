@@ -5,6 +5,7 @@
  * 每个主题以一张预览卡片呈现（背景/面板/强调色 + 终端 ANSI 色条），点击即生效；
  * 选中状态写回 configStore.config.theme，由 deep watch 自动落盘到 config.json。
  */
+import { onMounted, onUnmounted } from "vue";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { THEMES } from "../theme";
@@ -19,6 +20,13 @@ const close = () => panel.selectPanel("theme");
 const choose = (id: string) => {
   if (cfg.config.theme !== id) cfg.config.theme = id;
 };
+
+// Esc 关闭页面（与设置页保持一致的操作习惯）
+const onKeydown = (e: KeyboardEvent) => {
+  if (e.key === "Escape") close();
+};
+onMounted(() => window.addEventListener("keydown", onKeydown));
+onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 </script>
 
 <template>
