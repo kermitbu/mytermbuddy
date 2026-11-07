@@ -23,6 +23,8 @@ export interface HistoryEntry {
   command: string;
   /** 来源会话 id（可能为空：群发/已关闭会话） */
   sessionId?: string;
+  /** 来源 shell 类型（cmd / gitbash / powershell / ssh …；空串=旧数据未知） */
+  shell: string;
   /** 执行时间（毫秒） */
   time: number;
   /** 该命令累计执行次数（1=首次；面板据此标记高频命令） */
@@ -33,6 +35,33 @@ export interface HistoryEntry {
 const MAX_ENTRIES = 500;
 /** 命令补全集上限（与后端 FREQUENT_LIMIT 保持一致） */
 const FREQUENT_LIMIT = 5000;
+
+/** 去重键：同一条命令在「不同 shell」中是两条独立记录，各自累计次数 */
+const entryKey = (command: string, shell: string): string => `${shell}\u0000${command}`;
+
+/** 归一 shell 标识（后端同样按小写存储，避免 PowerShell / powershell 分裂成两种） */
+const normalizeShell = (shell?: string): string => (shell ?? "").trim().toLowerCase();
+
+/**
+ * shell 类型 → 界面短标签（弹窗徽标 / 历史面板用）。
+ * 空串表示旧数据未记录来源，返回空串让调用方隐藏徽标。
+ */
+export const shellLabel = (shell?: string): string => {
+  const s = normalizeShell(shell);
+  if (!s) return "";
+  if (s.startsWith("wsl-")) return "WSL";
+  if (s.startsWith("ssh")) return "SSH";
+  const known: Record<string, string> = {
+    cmd: "CMD",
+    powershell: "PS",
+    pwsh: "PS",
+    gitbash: "Bash",
+    bash: "Bash",
+    zsh: "Zsh",
+    fish: "Fish",
+  };
+  return known[s] ?? s.toUpperCase();
+};
 
 export const useCommandHistoryStore = defineStore("commandHistory", () => {
   /** 最新在前（面板用，最多 500 条） */
@@ -68,28 +97,36 @@ export const useCommandHistoryStore = defineStore("commandHistory", () => {
     buildTrie(frequent.status === "fulfilled" ? frequent.value : entries.value);
   };
 
-  /** 新增一条：本地先乐观累加次数并置顶，后端落库后用真实条目回填 */
-  const add = (command: string, sessionId?: string) => {
+  /** 新增一条：本地先乐观累加次数并置顶，后端落库后用真实条目回填（按「命令 + shell」去重） */
+  const add = (command: string, sessionId?: string, shell?: string) => {
     const cmd = command.trim();
     if (!cmd) return;
-    const prev = entries.value.find((e) => e.command === cmd);
+    const sh = normalizeShell(shell);
+    const key = entryKey(cmd, sh);
+    const prev = entries.value.find((e) => entryKey(e.command, e.shell) === key);
     // 负数占位 id：首次新建时临时唯一，落库后替换为数据库 id
     const optimistic: HistoryEntry = {
       id: prev?.id ?? -Date.now(),
       command: cmd,
       sessionId,
+      shell: sh,
       time: Date.now(),
       useCount: (prev?.useCount ?? 0) + 1,
     };
     entries.value = [
       optimistic,
-      ...entries.value.filter((e) => e.command !== cmd),
+      ...entries.value.filter((e) => entryKey(e.command, e.shell) !== key),
     ].slice(0, MAX_ENTRIES);
     // 同步更新前缀树：新命令立即可被补全，重复命令则按新次数重新归位
     trie?.insert(optimistic);
-    invoke<HistoryEntry>("history_add", { command: cmd, sessionId: sessionId ?? null })
+    invoke<HistoryEntry>("history_add", {
+      command: cmd,
+      sessionId: sessionId ?? null,
+      shell: sh || null,
+    })
       .then((saved) => {
-        const idx = entries.value.findIndex((e) => e.command === cmd);
+        const savedKey = entryKey(saved.command, saved.shell);
+        const idx = entries.value.findIndex((e) => entryKey(e.command, e.shell) === savedKey);
         if (idx >= 0) entries.value[idx] = saved;
       })
       .catch((e) => console.warn("保存命令历史失败：", e));
@@ -102,9 +139,22 @@ export const useCommandHistoryStore = defineStore("commandHistory", () => {
     return entries.value.filter((e) => e.command.toLowerCase().includes(q));
   };
 
-  /** 前缀补全：返回使用次数最高的若干条候选（前缀树查询，O(前缀长度)） */
-  const suggest = (prefix: string, limit = 8): HistoryEntry[] =>
-    trie?.suggest(prefix, limit) ?? [];
+  /**
+   * 前缀补全：返回使用次数最高的若干条候选（前缀树查询，O(前缀长度)）。
+   * 传入当前 shell 时同源候选优先；同一条命令在不同 shell 都有记录时只展示最匹配的那条，
+   * 避免弹窗里出现两行完全相同的命令。
+   */
+  const suggest = (prefix: string, limit = 8, shell?: string): HistoryEntry[] => {
+    // 多取一倍候选：按 shell 重排后仍能凑满 limit（重复命令会在此合并）
+    const hits = trie?.suggest(prefix, limit * 2, normalizeShell(shell)) ?? [];
+    const out: HistoryEntry[] = [];
+    for (const hit of hits) {
+      if (out.some((x) => x.command === hit.command)) continue;
+      out.push(hit);
+      if (out.length >= limit) break;
+    }
+    return out;
+  };
 
   /** 清空历史：先清内存（界面立即反馈），再异步删库 */
   const clear = () => {

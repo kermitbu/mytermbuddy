@@ -9,7 +9,7 @@
  */
 import { computed, onMounted, onBeforeUnmount, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import { useCommandHistoryStore } from "../stores/commandHistoryStore";
+import { useCommandHistoryStore, shellLabel } from "../stores/commandHistoryStore";
 import { usePaneStore } from "../stores/paneStore";
 
 const history = useCommandHistoryStore();
@@ -94,6 +94,12 @@ const clearAll = () => {
         <code class="ch-cmd">{{ entry.command }}</code>
         <div class="ch-sub">
           <span class="ch-time">{{ formatTime(entry.time) }}</span>
+          <!-- 来源 shell 徽标：区分命令来自 cmd / Git Bash / PowerShell / SSH（旧数据无来源则不显示） -->
+          <span
+            v-if="shellLabel(entry.shell)"
+            class="ch-shell"
+            :title="`来源 shell：${shellLabel(entry.shell)}`"
+          >{{ shellLabel(entry.shell) }}</span>
           <!-- 使用次数标记：≥5 次视为高频，用强调色提示；仅 1 次不显示避免噪音 -->
           <span
             v-if="entry.useCount > 1"
@@ -210,6 +216,15 @@ const clearAll = () => {
   margin-top: 2px;
   font-size: calc(var(--ui-font-size) - 2px);
   color: var(--fg-dim);
+}
+/* 来源 shell 徽标：弱化底色 + 短标签，避免与时间/次数争夺视觉注意力 */
+.ch-shell {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--bg-elevated);
+  color: var(--fg-muted);
+  font-weight: 600;
 }
 .ch-count {
   flex-shrink: 0;

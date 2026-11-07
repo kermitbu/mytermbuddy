@@ -18,7 +18,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { registerSnapshot, dropSnapshot, getSnapshot } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
-import { useCommandHistoryStore, type HistoryEntry } from "../stores/commandHistoryStore";
+import { useCommandHistoryStore, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
 import { getTheme } from "../theme";
 import { comboMatches } from "../shortcuts";
 
@@ -640,6 +640,9 @@ const loop = () => {
 /** 当前命令行缓冲：Enter 时提交到命令历史（跨 pane 统一存储） */
 let lineBuf = "";
 const history = useCommandHistoryStore();
+/** 当前会话的 shell 类型：SSH 会话统一记为 ssh，本地取主机 shell 标识（cmd/gitbash/powershell/wsl-*）
+ *  历史按此维度独立计数，补全时同源候选优先 */
+const currentShell = computed(() => (props.ssh ? "ssh" : (props.shell ?? "")));
 
 // ----- 用终端画面校正命令原文（覆盖 shell 侧 Tab 补全 / 预测补全） -----
 // 按键缓冲 lineBuf 只记录经过 keydown 的字符，shell 自己插入的补全内容（例如
@@ -758,7 +761,7 @@ const refreshSuggest = () => {
     hideSuggest();
     return;
   }
-  const hits = history.suggest(prefix, SUGGEST_MAX);
+  const hits = history.suggest(prefix, SUGGEST_MAX, currentShell.value);
   suggestions.value = hits;
   sugIndex.value = hits.length ? 0 : -1;
   if (hits.length) updateSuggestPos();
@@ -1101,7 +1104,7 @@ const rememberHistoryLine = () => {
   lineBuf = "";
   hideSuggest();
   if (!cmd.trim()) return;
-  history.add(cmd, props.sessionId);
+  history.add(cmd, props.sessionId, currentShell.value);
 };
 
 /** 把粘贴文本写入会话：换行统一为 \r（PTY 只有收到回车才会执行，\n 不会） */
@@ -1467,6 +1470,12 @@ defineExpose({ focus });
         :title="s.command"
         @mousedown.prevent="acceptSuggest(i)"
       >
+        <span
+          v-if="shellLabel(s.shell)"
+          class="sug-shell"
+          :class="{ other: s.shell !== currentShell }"
+          :title="`来源 shell：${shellLabel(s.shell)}${s.shell === currentShell ? '（当前会话）' : ''}`"
+        >{{ shellLabel(s.shell) }}</span>
         <span class="sug-cmd">{{ s.command }}</span>
         <span class="sug-count" :class="{ hot: s.useCount >= 5 }">×{{ s.useCount }}</span>
       </button>
@@ -1575,6 +1584,22 @@ defineExpose({ focus });
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* shell 来源徽标：当前会话同源用强调色，其它 shell 用弱化色（提示「这条来自别的 shell」） */
+.sug-shell {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: calc(var(--ui-font-size) - 3px);
+  line-height: 15px;
+  font-weight: 600;
+}
+.sug-shell.other {
+  background: var(--bg-base);
+  color: var(--fg-dim);
+  font-weight: 400;
 }
 .sug-count {
   flex-shrink: 0;

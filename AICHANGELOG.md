@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-07 命令历史按 shell 类型分类（提示区分来源）
+
+- 需求：同一条命令可能在不同 shell（CMD / Git Bash / PowerShell / SSH）里执行，历史与提示应区分来源类型。
+- 表 `command_history` 新增 `shell TEXT NOT NULL DEFAULT ''`：`(command, shell)` 组合才去重累加，`dir` 在 cmd 与 Git Bash 中各算各的次数；旧库启动时由 `PRAGMA table_info` 检测自动补列，旧记录标记为空串（来源未知）。
+- 新增/修改命令：`history_add` 增加可选 `shell` 参数（去空白、统一小写后入库）；`history_list` / `history_frequent` 返回值增加 `shell`。
+- 前端 `HistoryEntry` 增加 `shell`：`commandHistoryStore.add()` 按「命令 + shell」乐观更新与回填；前缀树按同一维度去重（`SUGGEST_CAP` 12→16 留出跨 shell 余量）。
+- 补全排序：`suggest(prefix, limit, shell)` 同源（当前 shell）候选优先，其余按使用次数降序；同一条命令在多个 shell 都有记录时只展示最匹配的那条，避免重复行。
+- 界面区分：`TerminalCanvas` 按会话推导当前 shell（SSH 记 `ssh`，本地取主机 shell 标识），候选弹窗每条显示 shell 徽标（同源强调色、异源弱化色）；`CommandHistoryPanel` 每条也显示来源徽标。
+- 验证：`cargo test` 42 通过（新增「不同 shell 同名命令独立计数」与旧库 shell 迁移断言）、`cargo clippy --all-targets -D warnings` 零告警、`npm run build` 通过。
+
 ## 2026-11-07 修复命令历史被 shell 侧补全截断（补全提示内容残缺）
 
 - 现象：输入 `cat packa` 后按 Tab 由 shell 补全为 `cat package.json` 再回车，历史里只存了按键缓冲 `cat packa`，前缀补全因此提示残缺命令。

@@ -6,10 +6,14 @@
 //!
 //! 表 `command_history`：
 //! - `id` 自增主键（前端列表 key，不参与业务）；
-//! - `command` 命令原文（同一命令只保留一行，重复执行累加 `use_count`）；
+//! - `command` 命令原文（同一条命令在同一 shell 内只保留一行，重复执行累加 `use_count`）；
 //! - `session_id` 来源会话（可能为空：群发或已关闭会话）；
+//! - `shell` 来源 shell 类型（cmd / gitbash / powershell / ssh …，空串=旧数据未知）；
 //! - `time` 最近一次执行时间（Unix 毫秒，面板按时间展示）；
 //! - `use_count` 累计执行次数（高频标记 + 命令补全排序依据）。
+//!
+//! shell 维度：同一条命令在 cmd 和 Git Bash 里各算各的次数，避免跨 shell 混用；
+//! 补全时优先当前 shell 的候选，其余 shell 的候选降权展示（前端做排序与标记）。
 
 use std::fs;
 use std::sync::Mutex;
@@ -29,12 +33,14 @@ const LIST_LIMIT: i64 = 500;
 const FREQUENT_LIMIT: i64 = 5000;
 
 /// 建表语句（IF NOT EXISTS 保证重复启动幂等）
-/// `use_count` 记录同一命令被执行的累计次数（高频识别用）
+/// `use_count` 记录同一命令被执行的累计次数（高频识别用）；
+/// `shell` 记录来源 shell 类型，`(command, shell)` 组合唯一决定一次计数
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS command_history (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         command TEXT NOT NULL,
         session_id TEXT,
+        shell TEXT NOT NULL DEFAULT '',
         time INTEGER NOT NULL,
         use_count INTEGER NOT NULL DEFAULT 1
     );
@@ -48,6 +54,8 @@ pub struct HistoryEntry {
     pub id: i64,
     pub command: String,
     pub session_id: Option<String>,
+    /// 来源 shell 类型（cmd / gitbash / powershell / ssh …；空串=旧数据未知）
+    pub shell: String,
     pub time: i64,
     /// 该命令累计执行次数（1=首次；高频命令据此标记）
     pub use_count: i64,
@@ -83,18 +91,21 @@ impl HistoryState {
     }
 }
 
-/// 建表 + 兼容旧库：早期版本的表没有 `use_count` 列，启动时按需补列（默认 1，不丢数据）
+/// 建表 + 兼容旧库：早期版本的表缺少 `use_count` / `shell` 列，
+/// 启动时按需补列（use_count 默认 1、shell 默认空串，已有历史不丢）
 fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(SCHEMA)?;
     let mut stmt = conn.prepare("PRAGMA table_info(command_history)")?;
     let mut rows = stmt.query([])?;
     let mut has_use_count = false;
+    let mut has_shell = false;
     while let Some(row) = rows.next()? {
         // table_info 第 2 列（索引 1）是列名
         let name: String = row.get(1)?;
-        if name == "use_count" {
-            has_use_count = true;
-            break;
+        match name.as_str() {
+            "use_count" => has_use_count = true,
+            "shell" => has_shell = true,
+            _ => {}
         }
     }
     drop(rows);
@@ -104,17 +115,24 @@ fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
             [],
         )?;
     }
+    if !has_shell {
+        conn.execute(
+            "ALTER TABLE command_history ADD COLUMN shell TEXT NOT NULL DEFAULT ''",
+            [],
+        )?;
+    }
     Ok(())
 }
 
-/// 写入一条：同命令累加使用次数并刷新最近时间（保留原 id，列表 key 稳定），
+/// 写入一条：同命令同 shell 累加使用次数并刷新最近时间（保留原 id，列表 key 稳定），
 /// 随后按最近使用时间倒序截断到上限。
 fn insert(
     conn: &mut Connection,
     command: &str,
     session_id: Option<String>,
+    shell: &str,
 ) -> rusqlite::Result<HistoryEntry> {
-    insert_limited(conn, command, session_id, MAX_ENTRIES)
+    insert_limited(conn, command, session_id, shell, MAX_ENTRIES)
 }
 
 /// 带截断上限的写入实现：`limit` 抽成参数，测试可用小规模数据验证淘汰逻辑
@@ -122,6 +140,7 @@ fn insert_limited(
     conn: &mut Connection,
     command: &str,
     session_id: Option<String>,
+    shell: &str,
     limit: i64,
 ) -> rusqlite::Result<HistoryEntry> {
     let now = SystemTime::now()
@@ -129,11 +148,12 @@ fn insert_limited(
         .unwrap_or_default()
         .as_millis() as i64;
     let tx = conn.transaction()?;
-    // 先查同命令是否已存在：存在 → 计数 +1；不存在 → 新插入计数 1
+    // 先查「同命令 + 同 shell」是否已存在：存在 → 计数 +1；不存在 → 新插入计数 1
+    // 按 shell 划分维度：cmd 里的 `ls` 与 Git Bash 里的 `ls` 互不累加
     let existing: Option<(i64, i64)> = tx
         .query_row(
-            "SELECT id, use_count FROM command_history WHERE command = ?1",
-            params![command],
+            "SELECT id, use_count FROM command_history WHERE command = ?1 AND shell = ?2",
+            params![command, shell],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
@@ -149,20 +169,22 @@ fn insert_limited(
                 id,
                 command: command.to_string(),
                 session_id,
+                shell: shell.to_string(),
                 time: now,
                 use_count: count,
             }
         }
         None => {
             tx.execute(
-                "INSERT INTO command_history (command, session_id, time, use_count) \
-                 VALUES (?1, ?2, ?3, 1)",
-                params![command, session_id, now],
+                "INSERT INTO command_history (command, session_id, shell, time, use_count) \
+                 VALUES (?1, ?2, ?3, ?4, 1)",
+                params![command, session_id, shell, now],
             )?;
             HistoryEntry {
                 id: tx.last_insert_rowid(),
                 command: command.to_string(),
                 session_id,
+                shell: shell.to_string(),
                 time: now,
                 use_count: 1,
             }
@@ -182,7 +204,7 @@ fn insert_limited(
 fn list(conn: &Connection, limit: i64) -> rusqlite::Result<Vec<HistoryEntry>> {
     query_entries(
         conn,
-        "SELECT id, command, session_id, time, use_count FROM command_history \
+        "SELECT id, command, session_id, shell, time, use_count FROM command_history \
          ORDER BY time DESC, id DESC LIMIT ?1",
         limit,
     )
@@ -192,7 +214,7 @@ fn list(conn: &Connection, limit: i64) -> rusqlite::Result<Vec<HistoryEntry>> {
 fn frequency(conn: &Connection, limit: i64) -> rusqlite::Result<Vec<HistoryEntry>> {
     query_entries(
         conn,
-        "SELECT id, command, session_id, time, use_count FROM command_history \
+        "SELECT id, command, session_id, shell, time, use_count FROM command_history \
          ORDER BY use_count DESC, time DESC, id DESC LIMIT ?1",
         limit,
     )
@@ -210,8 +232,9 @@ fn query_entries(
             id: row.get(0)?,
             command: row.get(1)?,
             session_id: row.get(2)?,
-            time: row.get(3)?,
-            use_count: row.get(4)?,
+            shell: row.get(3)?,
+            time: row.get(4)?,
+            use_count: row.get(5)?,
         })
     })?;
     rows.collect()
@@ -245,19 +268,23 @@ pub fn history_frequent(
     frequency(&conn, limit).map_err(|e| format!("读取高频命令失败: {e}"))
 }
 
-/// 新增一条命令历史；返回落库后的完整条目（含真实 id），供前端替换乐观占位项
+/// 新增一条命令历史；返回落库后的完整条目（含真实 id），供前端替换乐观占位项。
+/// `shell` 为来源 shell 类型（前端按会话推导，缺省/空串记为「未知」）。
 #[tauri::command]
 pub fn history_add(
     state: State<'_, HistoryState>,
     command: String,
     session_id: Option<String>,
+    shell: Option<String>,
 ) -> Result<HistoryEntry, String> {
     let cmd = command.trim();
     if cmd.is_empty() {
         return Err("命令为空，忽略写入".to_string());
     }
+    // 归一来源 shell：去空白、统一小写，避免 "PowerShell"/"powershell" 被当成两种
+    let shell = shell.unwrap_or_default().trim().to_lowercase();
     let mut conn = lock(&state)?;
-    insert(&mut conn, cmd, session_id).map_err(|e| format!("写入命令历史失败: {e}"))
+    insert(&mut conn, cmd, session_id, &shell).map_err(|e| format!("写入命令历史失败: {e}"))
 }
 
 /// 清空历史
@@ -282,7 +309,7 @@ mod tests {
 
     #[test]
     fn ensure_schema_migrates_legacy_table() {
-        // 模拟早期版本表结构（无 use_count 列）并写入一条旧记录
+        // 模拟早期版本表结构（无 use_count / shell 列）并写入一条旧记录
         let conn = Connection::open_in_memory().expect("内存库");
         conn.execute_batch(
             "CREATE TABLE command_history (
@@ -295,27 +322,44 @@ mod tests {
         )
         .expect("旧表");
         ensure_schema(&conn).expect("迁移");
-        let count: i64 = conn
+        let (count, shell): (i64, String) = conn
             .query_row(
-                "SELECT use_count FROM command_history WHERE command = 'old'",
+                "SELECT use_count, shell FROM command_history WHERE command = 'old'",
                 [],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
-            .expect("读取计数");
+            .expect("读取迁移结果");
         assert_eq!(count, 1, "旧记录迁移后默认计数为 1");
+        assert_eq!(shell, "", "旧记录迁移后来源 shell 为空串（未知）");
     }
 
     #[test]
     fn insert_dedups_and_counts_usage() {
         let mut conn = mem();
-        let first = insert(&mut conn, "ls", Some("s1".into())).expect("插入");
-        let second = insert(&mut conn, "ls", Some("s2".into())).expect("插入");
+        let first = insert(&mut conn, "ls", Some("s1".into()), "powershell").expect("插入");
+        let second = insert(&mut conn, "ls", Some("s2".into()), "powershell").expect("插入");
         let all = list(&conn, LIST_LIMIT).expect("读取");
-        assert_eq!(all.len(), 1, "同命令应只保留一条");
+        assert_eq!(all.len(), 1, "同命令同 shell 应只保留一条");
         assert_eq!(all[0].id, first.id, "重复执行应保留原 id（列表 key 稳定）");
         assert_eq!(second.id, first.id);
         assert_eq!(all[0].use_count, 2, "重复执行应累加使用次数");
         assert_eq!(all[0].session_id.as_deref(), Some("s2"), "来源应刷新为最近一次");
+        assert_eq!(all[0].shell, "powershell", "应记录来源 shell 类型");
+    }
+
+    #[test]
+    fn same_command_in_different_shells_is_isolated() {
+        // 同一条命令在 cmd 与 Git Bash 中独立计数，互不干扰
+        let mut conn = mem();
+        insert(&mut conn, "dir", None, "cmd").expect("cmd 插入");
+        insert(&mut conn, "dir", None, "cmd").expect("cmd 再插入");
+        insert(&mut conn, "dir", None, "gitbash").expect("gitbash 插入");
+        let all = list(&conn, LIST_LIMIT).expect("读取");
+        assert_eq!(all.len(), 2, "不同 shell 的同名命令应各保留一条");
+        let cmd = all.iter().find(|e| e.shell == "cmd").expect("cmd 记录");
+        let bash = all.iter().find(|e| e.shell == "gitbash").expect("bash 记录");
+        assert_eq!(cmd.use_count, 2, "cmd 中的次数只统计 cmd 内的执行");
+        assert_eq!(bash.use_count, 1, "gitbash 中的次数独立统计");
     }
 
     #[test]
@@ -323,12 +367,12 @@ mod tests {
         let mut conn = mem();
         // ls 用 3 次、git status 用 2 次、pwd 用 1 次：高频集合应按次数倒序
         for _ in 0..3 {
-            insert(&mut conn, "ls", None).expect("插入");
+            insert(&mut conn, "ls", None, "powershell").expect("插入");
         }
         for _ in 0..2 {
-            insert(&mut conn, "git status", None).expect("插入");
+            insert(&mut conn, "git status", None, "gitbash").expect("插入");
         }
-        insert(&mut conn, "pwd", None).expect("插入");
+        insert(&mut conn, "pwd", None, "powershell").expect("插入");
         let top = frequency(&conn, 10).expect("读取高频");
         let cmds: Vec<&str> = top.iter().map(|e| e.command.as_str()).collect();
         assert_eq!(cmds, vec!["ls", "git status", "pwd"]);
@@ -341,7 +385,7 @@ mod tests {
         // 用小上限（50）验证淘汰逻辑，避免测试里插入数千条拖慢用例
         let limit = 50;
         for i in 0..(limit + 5) {
-            insert_limited(&mut conn, &format!("cmd-{i}"), None, limit).expect("插入");
+            insert_limited(&mut conn, &format!("cmd-{i}"), None, "cmd", limit).expect("插入");
         }
         let all = list(&conn, limit).expect("读取");
         assert_eq!(all.len() as i64, limit, "应截断到上限");
