@@ -11,9 +11,9 @@
 mod channel;
 mod key_manager;
 mod monitor;
-mod sftp;
 mod secrets;
 mod session;
+mod sftp;
 mod terminal;
 
 use std::sync::Arc;

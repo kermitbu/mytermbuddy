@@ -148,11 +148,13 @@ fn load_or_create_master(dir: &Path) -> Result<[u8; 32], String> {
 
 /// AES-256-GCM 加密：返回 `nonce(12) || ciphertext+tag`。
 fn encrypt(plaintext: &[u8], master: &[u8; 32]) -> Result<Vec<u8>, String> {
-    let ubk = UnboundKey::new(&AES_256_GCM, master).map_err(|_| "aead key init failed".to_string())?;
+    let ubk =
+        UnboundKey::new(&AES_256_GCM, master).map_err(|_| "aead key init failed".to_string())?;
     let key = LessSafeKey::new(ubk);
     let rng = SystemRandom::new();
     let mut nonce_bytes = [0u8; NONCE_LEN];
-    rng.fill(&mut nonce_bytes).map_err(|_| "rng failed".to_string())?;
+    rng.fill(&mut nonce_bytes)
+        .map_err(|_| "rng failed".to_string())?;
     let nonce = Nonce::assume_unique_for_key(nonce_bytes);
     let mut in_out = plaintext.to_vec();
     key.seal_in_place_append_tag(nonce, Aad::empty(), &mut in_out)
@@ -169,7 +171,8 @@ fn decrypt(blob: &[u8], master: &[u8; 32]) -> Result<Vec<u8>, String> {
         return Err("ciphertext too short".into());
     }
     let (n, ct) = blob.split_at(NONCE_LEN);
-    let ubk = UnboundKey::new(&AES_256_GCM, master).map_err(|_| "aead key init failed".to_string())?;
+    let ubk =
+        UnboundKey::new(&AES_256_GCM, master).map_err(|_| "aead key init failed".to_string())?;
     let key = LessSafeKey::new(ubk);
     let nonce = Nonce::try_assume_unique_for_key(n).map_err(|_| "bad nonce".to_string())?;
     let mut buf = ct.to_vec();
@@ -231,8 +234,16 @@ pub fn credential_list(app: AppHandle) -> Result<Vec<CredentialMeta>, String> {
     for id in store.list("credentials") {
         if let Some(v) = store.get("credentials", &id) {
             out.push(CredentialMeta {
-                id: v.get("id").and_then(|x| x.as_str()).unwrap_or(&id).to_string(),
-                username: v.get("username").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                id: v
+                    .get("id")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or(&id)
+                    .to_string(),
+                username: v
+                    .get("username")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string(),
                 has_password: v
                     .get("password")
                     .and_then(|x| x.as_str())
@@ -287,5 +298,7 @@ pub fn credential_delete(app: AppHandle, id: String) -> Result<(), String> {
 /// 取凭据对详情（含明文密码；仅连接时由 Rust 内存使用，前端不应常驻）。
 #[tauri::command]
 pub fn credential_get(app: AppHandle, id: String) -> Result<Value, String> {
-    open(&app)?.get("credentials", &id).ok_or_else(|| format!("凭据 {id} 不存在"))
+    open(&app)?
+        .get("credentials", &id)
+        .ok_or_else(|| format!("凭据 {id} 不存在"))
 }

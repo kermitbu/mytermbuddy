@@ -174,6 +174,8 @@ let dpr = 1;
 /** cell 度量（css 像素） */
 let cellW = 8;
 let cellH = 16;
+/** 每个字符需补的字距（css px）：让 fillText 的真实推进对齐整数 cellW 网格；不支持时为 0 */
+let glyphSpacing = 0;
 /** 当前行列数（决定 PTY 尺寸） */
 let cols = 0;
 let rows = 0;
@@ -316,13 +318,31 @@ const fitCanvas = (rect: DOMRect) => {
   }
 };
 
-/** 按当前 fontPx 重算字体度量（cell 宽高）；FONT 同步更新供绘制使用 */
+/**
+ * 按当前 fontPx 重算字体度量（cell 宽高）；FONT 同步更新供绘制使用。
+ *
+ * 文字由 `ctx.fillText(run.text, x, ...)` 整串绘制，浏览器按字体**真实浮点
+ * advance width** 推进；而光标 / gutter / 选区按 `x + col * cellW` 整数网格定位。
+ * 若 cellW 直接取 `ceil(真实字宽)`，两套基准每列相差 `cellW - 真实字宽`，
+ * 误差随列号累积——实测打包的 AdwaitaMono Nerd Font 在 14px 下字宽 8.400px、
+ * ceil 后 9px，每列漂移 0.6px：Git Bash 输入行仅 col 2（0.14 格、看不出），
+ * CMD 提示符 col 17（1.21 格）、PowerShell col 21（1.50 格）就成了「光标偏右」。
+ *
+ * 修法：保留整数 cellW（cols 不变、不触发 PTY resize、像素仍对齐），
+ * 用 Canvas `letterSpacing` 给每个字符补齐 `cellW - 真实字宽`，
+ * 让整串 fillText 的第 n 个字符恰好落在 `x + n * cellW`，与光标网格严格一致。
+ * 浏览器不支持 letterSpacing 时退化为直接取真实浮点字宽（仍自洽，仅少整数对齐）。
+ */
 const updateMetrics = () => {
   if (!ctx) return;
   FONT = `${fontPx}px ${FONT_FAMILY}`;
   ctx.font = FONT;
-  const m = ctx.measureText("W");
-  cellW = Math.max(4, Math.ceil(m.width));
+  const canSpacing = "letterSpacing" in ctx;
+  // letterSpacing 会污染度量：先清零，量到的才是字体自身 advance width
+  if (canSpacing) ctx.letterSpacing = "0px";
+  const realW = Math.max(4, ctx.measureText("W").width);
+  cellW = canSpacing ? Math.ceil(realW) : realW;
+  glyphSpacing = canSpacing ? cellW - realW : 0;
   cellH = Math.max(8, Math.round(fontPx * 1.25));
 };
 /** 缩放主屏幕显示：仅改前端字号度量并重测终端 cols/rows（后端 PTY 尺寸随之 resize） */
@@ -413,9 +433,12 @@ const draw = () => {
   const viewH = canvas.height / dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.imageSmoothingEnabled = false; // 9.7.5 终端像素禁抗锯齿
+  // 每帧重设：canvas.width/height 变化会清空 context 状态，且 drawRun 重设 font 后需保持
+  if ("letterSpacing" in ctx) ctx.letterSpacing = `${glyphSpacing}px`;
   ctx.fillStyle = DEFAULT_BG;
   ctx.fillRect(0, 0, viewW, viewH);
   ctx.textBaseline = "alphabetic";
+  ctx.textAlign = "left";
 
   // 行号宽度按当前最大行号位数自适应（下限 3，单调只增，避免滚动抖动）；跨千位时整体加宽并触发一次 resize
   let maxLn = 0;
@@ -860,6 +883,22 @@ onMounted(async () => {
 
   // 字体度量：以 'W' 为基准 cell，行高 1.25 倍（随缩放重算）
   updateMetrics();
+
+  // 打包字体用 font-display: swap，首帧 measureText 可能量到 fallback 字体；
+  // 真字体就绪后必须重算 cellW/glyphSpacing 并重测行列，否则文字与光标仍会错开。
+  // canvas 设置 font 不会自动触发 webfont 加载，故显式 load。
+  void document.fonts
+    .load(FONT, "W")
+    .then(() => {
+      if (disposed || !ctx) return;
+      updateMetrics();
+      const c = canvasEl.value;
+      if (c) fitCanvas(c.getBoundingClientRect());
+      dirty = true;
+    })
+    .catch(() => {
+      // 字体加载失败时沿用当前度量（系统 fallback 等宽字体仍可用）
+    });
 
   // 初始 fit + 观察容器尺寸变化（含 pane 分割拖拽 / 窗口缩放）
   if (bodyEl.value) fitCanvas(bodyEl.value.getBoundingClientRect());

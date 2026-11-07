@@ -62,6 +62,22 @@ impl ShellKind {
             ShellKind::UnixShell
         }
     }
+
+    /// 该 shell 会话**实际生效**的字节编码（供状态栏显示真实值，替代前端硬编码 UTF-8）。
+    ///
+    /// 中文 Windows 下 CMD 默认 OEM 代码页 CP936，输出中文为 GBK 字节，而
+    /// `TermState::feed_bytes` 交给 vte 按 UTF-8 解析会乱码；故 CMD / 管理员 CMD
+    /// 启动时执行 `chcp 65001` 把输出统一为 UTF-8。其余 shell（PowerShell 经 ConPTY、
+    /// Git Bash / WSL / 类 Unix PTY）本来就输出 UTF-8。
+    ///
+    /// # 返回
+    /// `(编码名, 代码页)`；非 Windows 控制台会话代码页记 0。
+    pub fn encoding(self) -> (&'static str, u32) {
+        match self {
+            ShellKind::Cmd | ShellKind::AdminCmd => ("UTF-8", 65001),
+            _ => ("UTF-8", 0),
+        }
+    }
 }
 
 /// 单个 shell 检测结果（Tauri event/command payload）
@@ -362,7 +378,23 @@ fn shell_command(shell: ShellKind) -> CommandBuilder {
             cmd.arg("-NoLogo");
             cmd
         }
-        ShellKind::Cmd => CommandBuilder::new("cmd.exe"),
+        ShellKind::Cmd => {
+            // 中文 Windows 的 cmd.exe 默认 OEM 代码页 CP936：中文输出为 GBK 字节，
+            // 而 TermState::feed_bytes 交给 vte 按 UTF-8 解析 → 中文乱码。
+            // 启动即切到 CP65001（UTF-8），令输出与输入字节统一为 UTF-8，vte 零改动即正常。
+            // /D 跳过 AutoRun 注册表脚本（避免额外输出/干扰）；/K 执行后保持交互会话；
+            // >nul 抑制 "Active code page: 65001." 提示行，不污染首屏。
+            //
+            // `prompt $P$G$S` 给提示符补一个尾随空格（$S）：cmd 原生 PROMPT 是 $P$G，
+            // 提示符与输入紧贴；Git Bash 的 `$ ` / PowerShell 的 `> ` 都带这一格。
+            // 真实 ConPTY 探针实测：设 $S 后光标定位由 `\e[2;17H` 变为 `\e[2;18H`，
+            // 输入回显仍是纯字符、由 ConPTY 自行算列号，故退格/Tab 补全不受影响，
+            // 且 `\e[3J` + 逐行刷屏的 cls 重绘特征不变（上一轮清屏修复仍生效）。
+            // 用 /K 命令串而非环境变量：gsudo 提权时环境变量未必透传给子 cmd.exe。
+            let mut cmd = CommandBuilder::new("cmd.exe");
+            cmd.args(["/D", "/K", "chcp 65001 >nul & prompt $P$G$S"]);
+            cmd
+        }
         ShellKind::GitBash => {
             // Git 安装路径（优先 64 位），以 login shell 启动，避免缺少 HOME/环境变量
             let git = if path_exists("C:\\Program Files\\Git\\bin\\bash.exe") {
@@ -450,8 +482,13 @@ pub fn spawn_local_session(
     let (resize_tx, resize_rx) = tokio::sync::mpsc::channel::<(u16, u16)>(16);
     let pty_out = std::sync::Arc::new(DropOldQueue::new(PTY_QUEUE_CAP));
 
-    // Term 状态共享句柄：term_task 独占锁做攒包/快照；滚动 command 短锁改 display_offset
-    let term_state = std::sync::Arc::new(std::sync::Mutex::new(TermState::new(cols, rows)));
+    // Term 状态共享句柄：term_task 独占锁做攒包/快照；滚动 command 短锁改 display_offset。
+    // 仅本地 PTY 启用启动期前导换行归一化：ConPTY / login profile 会注入前导 CRLF，
+    // 使 CMD / Git Bash 可见区顶部凭空多一空白行（PowerShell 无此现象）。
+    // SSH 远端字节流不启用（远端 MOTD / rc 首行属于真实内容，本迭代不碰远程 SSH 处理）。
+    let mut term_state_inner = TermState::new(cols, rows);
+    term_state_inner.enable_startup_crlf_strip();
+    let term_state = std::sync::Arc::new(std::sync::Mutex::new(term_state_inner));
 
     // PTY 死亡通知（read task → term task，容量 1 一次性信号）：shell 退出/读错误时
     // term_task 立即收尾，避免 16ms tick 空转 + 注册表残留僵尸会话

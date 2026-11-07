@@ -65,6 +65,7 @@ pub struct PublicKeyRef {
 /// - 首次见到某 `host:port`：接受并记录其公钥（trust on first use）。
 /// - 已记录且公钥一致：接受。
 /// - 已记录但公钥**变更**：拒绝（防范中间人；比旧版“总是接受”更安全）。
+///
 /// known_hosts 经 `secrets` 加密存储（namespace `known_hosts` / key `hosts`）。
 pub struct SshHandler {
     host: String,
@@ -150,8 +151,7 @@ async fn authenticate(
 fn resolve_private_key(app: &AppHandle, pk: &PublicKeyRef) -> Result<String, String> {
     match (&pk.key_id, &pk.key_data) {
         (Some(id), _) => {
-            let store =
-                crate::secrets::open(app).map_err(|e| format!("加密存储打开失败: {e}"))?;
+            let store = crate::secrets::open(app).map_err(|e| format!("加密存储打开失败: {e}"))?;
             let val = store
                 .get("keys", id)
                 .ok_or_else(|| format!("未找到密钥 {id}"))?;

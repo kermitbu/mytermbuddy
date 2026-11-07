@@ -1,5 +1,88 @@
 # AI 变更记录
 
+## 2026-11-07 光标偏右：Canvas 文字绘制与网格用了两套宽度基准（全局修复）
+- 背景/动机：用户截图反馈 CMD **和** PowerShell 的光标都偏右两格、Git Bash 不偏。关键判据：PowerShell 本次完全未改动（上一轮 PROMPT 只动了 CMD），却同样偏右 → 与 PROMPT / 后端光标列 / ConPTY 定位序列都无关，是前端渲染的共性问题；Git Bash 输入行只有 `$ x`（col 2）看不出，CMD/PowerShell 提示符 16~21 列才明显，说明偏差**随列号累积**。
+- 定量诊断（两个临时实证，跑完即删）：
+  1. 解析打包的 `AdwaitaMonoNerdFont-Regular.ttf`（`hmtx`/`cmap`）：unitsPerEm=1000，所有 ASCII glyph advance=600 → 14px 下真实字宽 **8.400px**；而 `updateMetrics()` 用 `cellW = Math.ceil(measureText("W").width) = 9`。
+  2. 根因：文字由 `ctx.fillText(run.text, x, ...)` **整串一次绘制**，浏览器按真实浮点字宽 8.4px/字符推进；而光标 `gw + cx*cellW`、gutter `gutterChars()*cellW`、选区换算全部按 **9px 整数网格**。两套基准每列相差 0.6px，累积偏差：Git Bash col 2 = 0.14 格（看不出），CMD col 17 = **1.21 格**，PowerShell col 21 = **1.50 格**——与用户观察一致。
+  3. headless Chromium 实测（`spacing_probe.html`）：设 `letterSpacing = cellW - realW = 0.599px` 后，整串文字 n=1/8/16/17/18/21 的 measured 与 `n*cellW` 偏差全部 **0.000px**；不补齐时 n=21 偏差 **-12.571px ≈ 1.4 格**。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：
+  1. `updateMetrics()`：先清 `letterSpacing="0px"` 量出字体真实 advance width `realW`；保留整数 `cellW = Math.ceil(realW)`（保证 `cols` 不变、不触发 PTY resize、像素仍对齐），把差值存入新增的 `glyphSpacing = cellW - realW`。浏览器不支持 `letterSpacing` 时回退为 `cellW = realW`（浮点但仍自洽）。
+  2. `draw()` 每帧设置 `ctx.letterSpacing = \`${glyphSpacing}px\``：canvas 位图重设会清空 context 状态、`drawRun` 重设 font 后也需保持，故每帧应用；同时显式归位 `ctx.textAlign = "left"`（gutter 行号绘制会临时改成 right）。整串 fillText 由此严格按 `col*cellW` 网格推进，与光标/gutter/选区统一基准。
+  3. `onMounted()`：打包字体用 `font-display: swap`，首帧 `measureText` 可能量到 fallback 字体；显式 `document.fonts.load(FONT, "W")` 后重算度量 + `fitCanvas` + 置脏重绘（失败则沿用当前度量）。
+- 约束与权衡：不改后端、不动 `cols/rows`、不新增依赖；`letterSpacing` 依赖 WebView2/Chromium（TS 5.7 的 `lib.dom.d.ts` 已含该属性，headless Edge 实测 `supported: true`），不支持时浮点回退仍消除漂移。宽字符分支仍逐字符按 `cellW*2` 推进，不受字距影响。临时脚本/实证页已删除。
+- 验证：`npm run build`（`vue-tsc` 类型检查 + vite，103 模块）通过；`cargo fmt --all --check` / `cargo check` / `cargo clippy --all-targets --all-features -- -D warnings` / `cargo clippy --release -- -D warnings` / `cargo test` 均通过（后端未改动，确认无回归）。实机需 `npm run tauri dev` 开 CMD/PowerShell 输入字符，确认光标紧贴输入内容、gutter 与选区不再错位。
+
+## 2026-11-07 CMD 提示符与输入间统一留一格空格（PROMPT 加 $S）
+- 背景/动机：用户反馈 Git Bash 的 `$ `、PowerShell 的 `> ` 都让「提示引导箭头」与输入内容隔一格，输入内容落在光标位置；CMD 原生 `PROMPT=$P$G` 让输入紧贴 `>`，而光标看起来隔了一格，视觉不一致。用户选择「统一留一格空格」，要求由 CMD 启动设带尾随空格的 PROMPT、让 ConPTY 自行算列号，不破坏退格/Tab 补全。
+- 诊断（第三次临时探针 `examples/prompt_probe.rs`，跑完即删）：把真实字节流喂进 `TermState` dump 光标列与行文本，确认后端**没有列偏移**——三种 shell 输入字符都精确落在「输入前光标所在列」；差异来自 ConPTY 定位序列：Git Bash / PowerShell 提示符后发 `\e[1C`（右移一格），CMD 用 `\e[2;17H` 绝对定位到提示符紧后。前端 `drawRun` 与光标块同用 `gw + col*cellW`，坐标一致。故这不是渲染错位，而是 CMD 提示符本身缺那一格。
+- 探针实测四种设 `PROMPT` 的方式（基线 / `cmd.env("PROMPT", "$P$G$S")` / `/K ... & prompt $P$G$S` / 两者都设）：`$S` 均生效，启动帧 CUP 由 `\e[2;17H` 变为 `\e[2;18H`，输入回显仍是纯 `x`（无额外定位序列），vte 写在 col 17 → 显示 `C:\Users\kermit> x`。另抓「设 PROMPT 后执行 `cls`」的字节流：`\e[3J` + 24 组 `\e[K\r\n` 刷屏、CUP 行号 2 等上一轮清屏修复依赖的特征**全部不变**，仅 `\e[2;1H` 后的提示符多输出一个空格（`3e 20`），故 clear/cls 修复不被破坏。
+- 关键改动点：
+  1. `src/session/local.rs`：`ShellKind::Cmd` 的 `/K` 命令串由 `chcp 65001 >nul` 改为 `chcp 65001 >nul & prompt $P$G$S`。选 `/K` 命令串而非 `CommandBuilder::env("PROMPT", ...)`：管理员 CMD 走 gsudo 的 `exec_override`，环境变量未必透传给提权的子 `cmd.exe`，命令串则一定生效。
+  2. `src/session/mod.rs`：管理员 CMD 的 gsudo `exec_override` 同步带上 `& prompt $P$G$S`，保持普通/提权 CMD 视觉一致。
+  3. `src/terminal/mod.rs` 单测：按探针真实字节流更新 fixture（`real_cmd_f3()` 的 CUP `\e[2;17H` → `\e[2;18H`、`real_cmd_cls_frame()` 的提示符补尾随空格）；`input_lands_on_prompt_cursor_column` 的 CMD 期望光标列 16 → 17；新增 `cmd_prompt_and_input_are_separated_by_one_space`，同时断言启动帧路径与 `cls` 重绘帧路径都产出 `> x` 且不出现 `>x`。
+- 约束与权衡：不改终端渲染层、不碰 CUP 归一化（列号由 ConPTY 自行计算，退格/Tab 补全不受影响），SSH 侧零改动；`/K` 命令串多执行一条 `prompt`（无输出、不污染首屏）；用户在 CMD 内手动执行 `prompt` 可覆盖该设置，属预期行为；`chcp 65001` 编码切换保持不变。探针产物与日志已删除，`examples/` 空目录已清理。
+- 验证：`cargo test` 26/26 通过（含新增验收用例）、`cargo fmt --all --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo clippy --release -- -D warnings`、`npm run build` 均通过。实机效果需 `npm run tauri dev` 开 CMD 输入一个字符确认 `> x`、退格与 Tab 补全正常。
+
+## 2026-11-07 清屏后首行空白：clear/cls 触发第二次 ConPTY 重绘，需重激活归一化窗口
+- 背景/动机：启动首行空白已修复，但执行 `clear` / `cls` 后空行复现。用临时探针（`examples/clear_probe.rs`，跑完即删）启动真实 shell、等启动帧收敛后写入 `clear`/`cls`，抓取清屏后分帧字节流，确认这是**另一次 ConPTY 屏幕重绘**，会重新发送「第 2 行」定位，而启动窗口早已收敛，归一化未覆盖。
+- 探针实测结论（第二次，Windows 11 / portable-pty 0.8）：
+  - CMD `cls`：`\e[?25l\e[?25l\e[H` + 24 组 `\e[K\r\n` + `\e[3;1H` + OSC 标题 + `\e[3J` + **`\e[2;1H`** + 提示符。仍是 CUP 定位到第 2 行。
+  - Git Bash `clear`：命令回显帧、`\e[?25l\e[H\e[?25h` 帧、重绘帧（`\e[2J\e[3J` + 24 组 `\e[K\r\n` + `\e[K\e[H\e[?25h`）、提示符帧（`\e[?2004h\e[32m` **前导 `\r\n`** + 提示符首行 + `\r\n$`）。
+  - PowerShell `cls`：同样带 `\e[3J` + 24 组刷屏，但提示符用 `\e[H` 归位，无第 2 行定位，故一直无空行。
+  - 共同特征：重绘帧含 `ESC[3J`（ED 3）且同包含 24 组 `ESC[K\r\n` 逐行刷屏；三种 shell 的启动帧都不含 `ESC[3J`。防冻结 resize 与此无关。
+- 关键改动点（`src/terminal/mod.rs`）：
+  1. `StartupStrip` 增加 `enabled`（仅本地 PTY 为 true，SSH 会话永不参与重绘重激活）。新增 `is_conpty_redraw`：**双条件**检测（含 `ESC[3J` 且同包 ≥8 组 `ESC[K\r\n`），零分配整包扫描，避免把用户程序单独发出的 ED 3 误判为清屏重绘。
+  2. `feed_bytes` 检测到重绘帧时重新激活归一化窗口（`active=true`、预算归零）。**重绘帧内只做 CUP 归一化、不吞 `\n`**——24 行 `\e[K\r\n` 是 ConPTY 逐行刷屏，吞掉会破坏屏幕重绘；清屏后的提示符帧才恢复正常吞换行与收敛。重绘帧末尾第 0 行通常仍空白（`\e[H` 归位），窗口因此保持到提示符帧，正好覆盖 Git Bash `clear` 的前导 CRLF。
+  3. 未采用「重激活轮数上限」：那会让用户第 N 次 `clear` 又复现空行，属于功能缺陷；改用精确双条件检测替代。
+  4. 单测新增 6 个真实字节流用例：Git Bash `clear` / CMD `cls` 后无空行、重绘帧刷屏保留且窗口保持到提示符帧、PowerShell `cls` 行为不变、仅含 `ESC[3J` 不误触发、SSH 会话忽略重绘。
+- 约束与权衡：双条件依赖 ConPTY 的 `\e[3J` + 逐行刷屏形态，若未来 ConPTY 改变重绘序列需按实测更新；`\e[K\r\n` 计数阈值 8 是保守值（实测 24）。SSH 侧零改动（窗口默认 `enabled=false`），未改任何 shell 启动命令，banner 完整保留。临时探针与日志已删除，`examples/` 空目录已清理。
+- 验证：`cargo test` 24/24 通过；`cargo fmt --all --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo clippy --release -- -D warnings`、`npm run build` 均通过。
+
+## 2026-11-07 本地终端首行空白（定案）：真实 ConPTY 探针定位为 CUP 绝对定位，归一化行号 2→1
+- 背景/动机：前两版连续实机失败（CMD 空行消失但光标错位、Git Bash 仍有空行）。停止猜测，用项目已有的 `portable-pty` 写**临时探针**（`examples/pty_probe.rs`，跑完即删）在本机启动真实 CMD / Git Bash / PowerShell，抓取启动分帧字节流并对照「带/不带 ConPTY 防冻结 resize」。此前所有假设（前导 CRLF、PS1 带 `\n`、`ESC[2J` 幻影历史行）均被证伪。
+- 探针实测结论（Windows 11 / portable-pty 0.8）：
+  - Git Bash 第 2 帧：`\e[?25l\e[?2004h\e[2J\e[m\e[32m` **`\e[2;1H`** `kermit@… MINGW64 ~\e[m\r\n$\e[1C…`——ConPTY 用 CUP 把提示符绝对定位到**第 2 行**，第 1 行因此留空。这就是首行空白的真正成因，与 `\n`/CRLF 无关，故「吞前导换行」对 Git Bash 永不生效。
+  - CMD 第 3 帧：`\e[K\r\nC:\Users\kermit>` + 20 组 `\e[K\r\n` + **`\e[2;17H`** + OSC 标题。既有前导 CRLF（吞掉可消空行），又有尾部 CUP 把光标定位回第 2 行——这正好解释「空行消除但光标错位」。
+  - PowerShell 第 2 帧：`\e[?25l\e[2J\e[m\e[H` + 提示符，用 `\e[H` 归位到 1;1，无第 2 行定位 → 一直没有空行。
+  - resize 对照：两种 shell 的启动字节流在带/不带 resize 时完全一致，防冻结 resize 不是成因。
+- 关键改动点（`src/terminal/mod.rs`）：
+  1. 新增 `startup_cup_row_positions`：在整包上定位 `ESC[2;<列>H/f` 中行号 `2` 的下标（定长 `[usize; 8]`、零分配；要求第四字节为 `;`、后接数字与 `H`/`f`，因此不会误伤 `\e[2J`、`\e[?25l` 或行号非 2 的 CUP）。`feed_bytes` 逐字节喂入时把这些位置的 `2` 换成 `1`——**等长替换**，提示符与光标一起上移一行。
+  2. 保留「吞掉光标在第 0 行且第 0 行全空白时的 `\n`」，用于处理 CMD 的前导 CRLF；两者各司其职。
+  3. 窗口收敛回到「第 0 行一出现真实内容即关闭」：探针证明 CUP 与提示符在同一包内，整包预扫描已覆盖，无需延长窗口；延长反而可能误改用户随后运行程序里的 `\e[2;1H`。删除上一版的临时 `[startup-hex]` 诊断与 `settle` 缓冲。
+  4. 单测改用**探针抓到的真实字节流**作 fixture：`REAL_F1` / `REAL_GITBASH_F2` / `REAL_CMD_F2` / `real_cmd_f3()` / `REAL_PS_F2`，新增 4 个用例断言首行是提示符、Git Bash 第 2 行是 `$`、**CMD 光标 `cursor_y == 0` 不再错位**、PowerShell 行为不变、未启用窗口（SSH 语义）仍保留原始字节流。旧的模拟字节流用例保留并标注「非真实，仅测通用分帧/预算」。
+- 约束与权衡：CUP 归一化只在启动窗口内生效（4096 字节预算护栏 + 第 0 行出现内容即收敛），仅匹配行号恰为 2 的 CUP/HVP；若某 shell 启动帧用 `ESC[3;1H` 等其它行号，需按实测扩展。仍未改动任何 shell 启动命令，banner 完整保留，SSH 侧零改动（窗口默认关闭）。临时探针与日志已删除，`examples/` 空目录已清理。
+- 验证：`cargo test` 18/18 通过（含 4 个真实字节流用例）；`cargo fmt --all --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo clippy --release -- -D warnings`、`npm run build` 均通过。实机效果仍建议 `npm run tauri dev` 双击三种 shell 各确认一次。
+
+## 2026-11-07 本地终端首行空白（修正）：判据改为 grid 状态 + 分帧单测 + 临时 hex 诊断
+- 背景/动机：上一版「启动期前导换行归一化」实机验证**未修复**——双击 Git Bash 后仍逐帧出现第一行、第二行 `kermit@... MINGW64 ~`、第三行提示符。根因是上一版把「窗口关闭」判据建立在**字节流前缀**上（首个可打印字节即关闭窗口），默认启动输出在单个包内、且前导 CRLF 位于最前面；真实 ConPTY 输出分帧到达、帧间夹任意控制序列 / 裸 C0 控制字节，窗口被这些字节提前关闭，后续帧的前导换行便未被吞掉。上一版 4 个单测**全部是单包喂入**，恰好漏掉这个场景。
+- 关键改动点：
+  1. `src/terminal/mod.rs`：删除脆弱的 `StartupVt` 极简 VT 状态机与 `startup_vt_advance`；判据改为 **grid 状态**——`feed_bytes` 在窗口内只吞「光标仍在第 0 行、且可见区第 0 行尚无任何可见字符」时到来的 `\n`；`\r` 只归列不换行，始终原样透传。窗口在**每包末尾**检查第 0 行是否已有内容（不是逐字节），有则收敛关闭，避免热路径每行扫 grid。绝对光标定位（如 `ESC[4;1H`）使光标离开第 0 行后不再吞，CMD banner 不受影响。`startup_line0_has_content` 只判断字符、忽略空格 cell 的 SGR 颜色属性，避免 ConPTY 启动设色导致误判收敛。保留 4096 字节预算护栏。
+  2. 单测新增 `startup_strip_handles_split_packets`：模拟真实分帧（初始化 ESC 序列 / 裸 C0 控制字节 / OSC 标题含大量可打印字节 / 前导 CRLF 单独成帧 / 提示符分两帧）。旧实现在此场景必然失败，新实现通过。
+  3. 临时诊断：`log_startup_bytes`（仅 debug 构建打印 `[startup-hex]` 前 6 包、每包前 96 字节 hex，每会话独立计数，查表转 hex 零 format!），用于在实机仍异常时一次定位真实启动字节流；**确认修复后删除**。
+- 约束与权衡：仍未改动任何 shell 启动命令，banner 完整保留，SSH 侧零改动（窗口默认关闭）。grid 状态判据不依赖字节流形态，对分帧/控制序列不敏感，但**仍未基于真实 ConPTY 字节流验证**：若实机首行空白仍在，需凭 `[startup-hex]` 判断空行是否来自 `ESC[n;1H` 绝对定位或 `ESC[2J` 幻影历史行——那属于另一种成因，需另作处理。
+- 验证：`cargo test` 14/14 通过（含分帧新增用例）、`cargo fmt --all --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo clippy --release -- -D warnings`、`npm run build` 均通过。
+
+## 2026-11-07 本地终端首行空白：启动期前导换行归一化
+- 背景/动机：双击打开 Git Bash / CMD 会话，可见区第一行是空白，提示符整体下移一行；PowerShell 无此现象；且一直存在（非本轮编码改动引入）。用户明确要求不丢 banner、不改 shell 启动命令，判定为渲染侧问题。诊断依据：截图里行号 1/2/3 连续、三行时间戳相同，说明是启动同一 tick 的可见区内容（不是滚动后露出的 scrollback 行）；`printf '%q\n' "$PS1"` 显示 PS1 的 `\n` 在末尾（提示符第二行换行）、开头没有前导换行，且命令输出结束后的新提示符前无空行——故空行来自启动字节流的前导 CRLF（ConPTY / login profile 注入），而非 shell 提示符格式。
+- 关键改动点：
+  1. `src/terminal/mod.rs`：`TermState` 新增「启动期前导换行归一化窗口」（`StartupStrip`），默认关闭；新增 `enable_startup_crlf_strip()`。`feed_bytes` 在窗口内吞掉前导 `\r`/`\n`，遇到首个真正要显示的内容字节立即关闭窗口，此后所有字节原样透传。为不误吞 ESC 控制序列内的可打印字节，配套极简 VT 状态机（`StartupVt`：Ground/Esc/Csi/Osc/OscEsc，只覆盖启动序列常见形态，不承担完整 VT 解析）；控制序列字节原样喂给 vte。加 `STARTUP_STRIP_BUDGET = 4096` 字节预算护栏，异常 PTY 长期不输出内容时窗口强制关闭，避免后续换行被持续吞掉。窗口跨 `feed_bytes` 分包保持状态；未启用时热路径只有一个 `bool` 判断。
+  2. `src/session/local.rs`：仅本地 PTY 创建 `TermState` 后调用 `enable_startup_crlf_strip()`。`src/session/ssh.rs` 零改动——SSH 远端 MOTD / shell rc 的首行空行属于真实内容，且远程 SSH 处理按开发节奏后置。
+  3. 单测（`src/terminal/mod.rs` 的 `probe` 模块）新增 4 个：吞前导 CRLF 后首行直接是提示符且 PS1 自身换行保留、CMD banner 与提示符间空行保留、窗口未启用时行为不变（SSH 场景）、超预算强制关闭后换行恢复生效。
+- 约束与权衡：不动任何 shell 启动命令（CMD 的 `/D /K chcp 65001`、Git Bash 的 `--login -i` 均保持），banner 完整保留；只处理「会话启动第一帧」的可见区空白，`discard_startup_blank_history()` 仍独立负责 `ESC[2J` 产生的 scrollback 幻影行，两者不互相替代。窗口关闭条件偏保守（任何非控制序列、非 CRLF 字节都关闭），宁可不修也不误吞真实内容；UTF-8 多字节首字节（>=0x80）同样触发关闭，中文 banner 不受影响。极简 VT 状态机不覆盖 DCS/SOS 的完整终止语义，仅按 ST 近似处理，启动序列中未出现该形态。
+- 验证：`cargo test startup_strip` 4/4 通过；`cargo fmt --all --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`npm run build` 均通过。实机效果需 `npm run tauri dev` 双击 Git Bash / CMD 确认首行不再空白、banner 仍在。
+
+## 2026-11-07 本地 CMD 编码与中文（第一刀）：启动切 UTF-8 + 状态栏显示真实编码
+- 背景/动机：按开发节奏先着重本地 cmd、远程 SSH 后置。中文 Windows 下 `cmd.exe` 默认 OEM 代码页 CP936，中文输出为 GBK 字节，而 `TermState::feed_bytes` 交给 vte 按 UTF-8 解析 → 中文乱码；同时 `StatusBar.vue` 把编码写死为 `UTF-8`，无论当前会话实际编码。本次只解决「编码与中文」这一件事。
+- 关键改动点：
+  1. `src/session/local.rs`：`ShellKind::Cmd` 启动命令由裸 `cmd.exe` 改为 `cmd.exe /D /K "chcp 65001 >nul"`——`/D` 跳过 AutoRun 注册表脚本、`/K` 执行后保持交互会话、`>nul` 抑制 "Active code page" 提示行。让 cmd 输出/输入字节统一为 UTF-8，vte 零改动即正常显示中文，IME 中文输入（`write_session` 发 UTF-8）也被正确接收。新增 `ShellKind::encoding()` 返回 `(编码名, 代码页)`，CMD/AdminCmd 为 `("UTF-8", 65001)`，其余为 `("UTF-8", 0)`。
+  2. `src/session/mod.rs`：`SessionInfo` 增加 `encoding` / `code_page` 两个序列化字段；`SessionManager` 新增 `register_session_with_encoding`，原 3 参数 `register_session` 保留为默认 UTF-8/0 包装（SSH 侧 `ssh.rs` 零改动，符合「远程后置」）；`create_session` 按 `shell_kind.encoding()` 登记，编码随既有 `session-list` 事件下发，不新增 command / event / IPC。管理员 CMD 的 gsudo `exec_override` 同步带上 `/D /K "chcp 65001 >nul"`，避免提权 CMD 仍输出 GBK。`snapshot()` 的 clone 是冷路径，未引入热路径分配。
+  3. `frontend/src/stores/sessionStore.ts`：`RustSession` / `Session` 加编码字段，`applySessionList` 映射时透传。
+  4. `frontend/src/components/StatusBar.vue`：新增 `activeEncoding` computed，按 `pane.activeSessionId` 查会话元数据；CMD 显示 `UTF-8 · CP65001`，其余会话显示 `UTF-8`，群发会话 / 无会话 / 未收到列表时显示 `—`。同步更正「编码为硬编码默认值」的过期注释。
+- 约束与权衡：选「源头统一编码」而非「运行时 GBK→UTF-8 转码」——后者需新增 `encoding_rs` 之类依赖（规范 2.4 要求先确认），且转码落在 `pty_read_loop` 热路径，还要处理 GBK 双字节被 4096 缓冲切断的状态机，违反 9.6 热路径红线。代价是用户在 CMD 内手动执行 `chcp 936` 后输出重新变为 GBK，本迭代不感知（状态栏仍报启动编码）；运行时 chcp 感知/切换、其它代码页会话、SSH 远端 locale 编码均留待后续迭代。`/K` 启动会让 CMD 首屏不显示版本横幅，属可接受的行为差异。
+- 附带（交付门槛修复，与编码功能无关）：`cargo clippy -- -D warnings` 暴露 3 处既有债务，均为零行为变更的机械修正——`src/key_manager.rs:49-50` 两个 unit variant 去掉多余的 `{ .. }`（`unneeded_struct_pattern`）、`src/session/ssh.rs:68` 文档注释独立段落补空行（`doc_lazy_continuation`）。此前的迭代只跑 `cargo check`，未跑 clippy，故一直遗留。
+- 验证：`cargo fmt --all`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`npm run build`（vue-tsc + vite）均通过。中文显示需 `npm run tauri dev` 实机确认（如 `dir` 中文目录名、IME 输入中文）。
+
 ## 2026-10-24 Phase6 开工：M0 安全加密存储 + M1(部分) known_hosts 主机密钥钉固
 - 背景/动机：开始实现 Phase 6（拆解见 `PHASE6-PLAN.md`）。采用默认决策：加密用 `ring`（russh 已在用，尽量零新增下载）、主机密钥 TOFU 钉固、SFTP/监控后续复用当前活动具体会话连接。
 - 关键改动点：

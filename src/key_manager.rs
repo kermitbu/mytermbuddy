@@ -46,8 +46,8 @@ fn alg_name(alg: &Algorithm) -> String {
         Algorithm::Rsa { .. } => "rsa".to_string(),
         Algorithm::Ecdsa { curve } => format!("ecdsa-{curve:?}"),
         Algorithm::Dsa => "dsa".to_string(),
-        Algorithm::SkEd25519 { .. } => "sk-ed25519".to_string(),
-        Algorithm::SkEcdsaSha2NistP256 { .. } => "sk-ecdsa".to_string(),
+        Algorithm::SkEd25519 => "sk-ed25519".to_string(),
+        Algorithm::SkEcdsaSha2NistP256 => "sk-ecdsa".to_string(),
         _ => format!("{alg:?}"),
     }
 }
@@ -83,10 +83,26 @@ fn bindings_of(v: &Value) -> Vec<String> {
 
 fn meta_of(v: &Value, fallback_id: &str) -> KeyMeta {
     KeyMeta {
-        id: v.get("id").and_then(|x| x.as_str()).unwrap_or(fallback_id).to_string(),
-        algorithm: v.get("algorithm").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-        fingerprint: v.get("fingerprint").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-        comment: v.get("comment").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        id: v
+            .get("id")
+            .and_then(|x| x.as_str())
+            .unwrap_or(fallback_id)
+            .to_string(),
+        algorithm: v
+            .get("algorithm")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        fingerprint: v
+            .get("fingerprint")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        comment: v
+            .get("comment")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
         bindings: bindings_of(v),
         created_at: v.get("created_at").and_then(|x| x.as_u64()).unwrap_or(0),
     }
@@ -192,12 +208,36 @@ pub fn key_get(app: AppHandle, id: String) -> Result<KeyDetail, String> {
         .get("keys", &id)
         .ok_or_else(|| format!("密钥 {id} 不存在"))?;
     Ok(KeyDetail {
-        id: v.get("id").and_then(|x| x.as_str()).unwrap_or(&id).to_string(),
-        algorithm: v.get("algorithm").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-        fingerprint: v.get("fingerprint").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-        comment: v.get("comment").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-        public_key: v.get("public_key").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-        private_key: v.get("private_key").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        id: v
+            .get("id")
+            .and_then(|x| x.as_str())
+            .unwrap_or(&id)
+            .to_string(),
+        algorithm: v
+            .get("algorithm")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        fingerprint: v
+            .get("fingerprint")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        comment: v
+            .get("comment")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        public_key: v
+            .get("public_key")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        private_key: v
+            .get("private_key")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
         bindings: bindings_of(&v),
         created_at: v.get("created_at").and_then(|x| x.as_u64()).unwrap_or(0),
     })

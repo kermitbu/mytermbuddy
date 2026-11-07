@@ -3,7 +3,8 @@
  * StatusBar —— 窗体底部状态栏（VSCode 风格）
  *
  * 显示辅助信息：字符编码、界面语言、当前活动会话、已连接主机数、群发状态等。
- * 纯前端展示（编码/语言为当前硬编码默认值，后续 Phase 7 config 可覆盖）。
+ * 字符编码取自 Rust `session-list` 推送的会话元数据（后端按 shell 启动参数确定），
+ * 不是前端写死的默认值；界面语言为当前固定显示值。
  */
 import { computed } from "vue";
 import { usePaneStore } from "../stores/paneStore";
@@ -19,6 +20,19 @@ const activeSessionName = computed(() => {
   return session.sessions.find((s) => s.id === id)?.name ?? id;
 });
 
+/**
+ * 当前活动会话的真实字节流编码。
+ * CMD 会话启动时后端执行 chcp 65001，显示「UTF-8 · CP65001」；其余会话显示编码名；
+ * 群发会话 / 无会话 / 尚未收到 session-list 时显示「—」，避免把默认值误报成真实值。
+ */
+const activeEncoding = computed(() => {
+  const id = pane.activeSessionId;
+  if (!id || pane.activeTabIsBroadcast) return "—";
+  const s = session.sessions.find((x) => x.id === id);
+  if (!s?.encoding) return "—";
+  return s.codePage ? `${s.encoding} · CP${s.codePage}` : s.encoding;
+});
+
 /** 是否处于群发会话（活动会话名标注「群发」语境） */
 const inBroadcast = computed(() => pane.activeTabIsBroadcast);
 </script>
@@ -26,7 +40,7 @@ const inBroadcast = computed(() => pane.activeTabIsBroadcast);
 <template>
   <footer class="status-bar">
     <div class="sb-left">
-      <span class="sb-item">编码 <b>UTF-8</b></span>
+      <span class="sb-item">编码 <b>{{ activeEncoding }}</b></span>
       <span class="sb-sep" />
       <span class="sb-item">语言 <b>简体中文</b></span>
       <span class="sb-sep" />

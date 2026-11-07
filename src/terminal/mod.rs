@@ -26,6 +26,95 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// 回看历史上限（行）：10k 行足够日常排障翻页，单会话内存约几 MB
 const SCROLLBACK_LINES: usize = 10_000;
 
+/// 帧归一化的字节预算（护栏）：窗口内最多检查这么多字节，
+/// 之后无条件关闭，避免异常 PTY 长期不输出内容导致会话中途被干预。
+const STARTUP_STRIP_BUDGET: usize = 4096;
+
+/// ConPTY 清屏重绘信号 `ESC[3J`（ED 3，清 scrollback）。
+///
+/// 真实探针实测：CMD `cls`、Git Bash `clear`、PowerShell `cls` 的重绘帧都带它，
+/// 而三种 shell 的启动帧都不带；用户程序里也极少主动发 ED 3。因此用它作为
+/// 「重新激活归一化窗口」的可靠触发点，不与启动阶段混淆。
+const CONPTY_REDRAW_SIGNAL: &[u8] = b"\x1b[3J";
+
+/// 本包是否为 ConPTY 清屏重绘帧（零分配迭代，不复制字节）。
+///
+/// 双条件：含 `ESC[3J`，且同包含至少 8 组 `ESC[K\r\n` 逐行刷屏。
+/// 探针实测 CMD `cls` / Git Bash `clear` / PowerShell `cls` 的重绘帧都满足，
+/// 而启动帧、普通命令输出都不满足——用双条件避免误伤用户程序里的 ED 3。
+fn is_conpty_redraw(bytes: &[u8]) -> bool {
+    let has_ed3 = bytes
+        .windows(CONPTY_REDRAW_SIGNAL.len())
+        .any(|w| w == CONPTY_REDRAW_SIGNAL);
+    if !has_ed3 {
+        return false;
+    }
+    const WIPE_LINE: &[u8] = b"\x1b[K\r\n";
+    let mut count = 0usize;
+    for w in bytes.windows(WIPE_LINE.len()) {
+        if w == WIPE_LINE {
+            count += 1;
+            if count >= 8 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 启动帧归一化窗口（仅本地 PTY 会话启用，SSH 会话不启用）。
+///
+/// 真实 ConPTY 探针（Windows 11 / portable-pty 0.8）实测启动字节流：
+/// - Git Bash：`\e[?25l\e[?2004h\e[2J\e[m\e[32m\e[2;1H` + 提示符首行 + `\r\n$` …
+/// - CMD：`…\e[K\r\nC:\Users\...>` + 若干 `\e[K\r\n` + `\e[2;17H` …
+/// - PowerShell：`\e[?25l\e[2J\e[m\e[H` + 提示符（用 `\e[H` 归位，无第 2 行偏移）
+///
+/// 即 ConPTY 用 **CUP 绝对定位 `ESC[2;nH`** 把提示符/光标放在第 2 行，第 1 行因此留空；
+/// CMD 还额外带一串前导 `\r\n`。本窗口做两件事：
+/// 1. 把 `ESC[2;nH` / `ESC[2;nf` 的行号 2 归一化为 1（不改变字节长度，零分配）；
+/// 2. 吞掉「光标仍在第 0 行、且第 0 行全空白」时的 `\n`（CMD 的前导 CRLF）。
+///
+/// 第 0 行一出现真实内容（banner / 提示符），窗口收敛，之后字节流零干预。
+///
+/// 清屏（`cls` / `clear`）会触发 ConPTY **第二次**屏幕重绘并再次发送「第 2 行」
+/// 定位或前导 CRLF；故窗口在检测到重绘帧时重新激活（见 `is_conpty_redraw`）。
+/// 重绘帧本身只做 CUP 归一化、**不吞 `\n`**（24 行刷屏必须原样保留），
+/// 清屏后的提示符帧才恢复正常吞换行与收敛。
+struct StartupStrip {
+    /// 窗口是否仍生效
+    active: bool,
+    /// 窗口内已检查的字节数，超过 `STARTUP_STRIP_BUDGET` 强制关闭
+    budget: usize,
+    /// 是否启用了归一化（SSH 会话始终为 false，不参与重绘重激活）
+    enabled: bool,
+}
+
+/// 找出启动帧中需要把 CUP 行号 `2` 归一化为 `1` 的字节下标（定长数组，零分配）。
+///
+/// 只匹配 `ESC [ 2 ; <列数字> H/f`（行号恰为 2 的 CUP/HVP），不会误伤 `ESC[2J`、
+/// `ESC[?25l` 或行号非 2 的定位；最多记录 8 处，启动帧实测各 shell 仅 1 处。
+fn startup_cup_row_positions(bytes: &[u8], out: &mut [usize; 8]) -> usize {
+    let mut n = 0;
+    let mut i = 0;
+    while i + 3 < bytes.len() && n < out.len() {
+        if bytes[i] == 0x1b && bytes[i + 1] == b'[' && bytes[i + 2] == b'2' && bytes[i + 3] == b';'
+        {
+            let mut j = i + 4;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                j += 1;
+            }
+            if j < bytes.len() && (bytes[j] == b'H' || bytes[j] == b'f') {
+                out[n] = i + 2;
+                n += 1;
+                i = j + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    n
+}
+
 /// grid 尺寸：实现 alacritty Dimensions trait（total=screen；scrollback 由 Term 内部
 /// 的 grid 历史区承担，不进入 Dimensions）
 #[derive(Clone, Copy)]
@@ -60,6 +149,8 @@ pub struct TermState {
     line_times: Vec<i64>,
     /// 已见过的最大绝对行号（line_no）；用于判断哪些行是「本次新输出」需打时间戳
     prev_max_line_no: u32,
+    /// 启动帧归一化窗口；默认关闭，仅本地 PTY 会话经 `enable_startup_crlf_strip` 启用
+    startup: StartupStrip,
 }
 
 impl TermState {
@@ -82,7 +173,22 @@ impl TermState {
             dirty: true, // 首帧强制推送
             line_times: Vec::new(),
             prev_max_line_no: 0,
+            startup: StartupStrip {
+                active: false,
+                budget: 0,
+                enabled: false,
+            },
         }
+    }
+
+    /// 启用 ConPTY 帧归一化（仅本地 PTY 会话调用）。
+    ///
+    /// SSH 远端字节流不做此归一化：远端 MOTD / shell rc 的首行空行属于真实内容，
+    /// 且远端 locale/编码协商尚未纳入本迭代范围（远程 SSH 处理后置）。
+    pub fn enable_startup_crlf_strip(&mut self) {
+        self.startup.active = true;
+        self.startup.budget = 0;
+        self.startup.enabled = true;
     }
 
     /// 调整 grid 尺寸（alacritty 内部自动重排并保留 scrollback）
@@ -94,13 +200,83 @@ impl TermState {
         self.dirty = true;
     }
 
-    /// 喂入 PTY 输出字节（vte 0.13 的 advance 逐字节处理，终端 VT 解析的标准路径）
+    /// 喂入 PTY 输出字节（vte 0.13 的 advance 逐字节处理，终端 VT 解析的标准路径）。
+    ///
+    /// 启动窗口内做两件归一化（依据本机真实 ConPTY 探针，见 `StartupStrip` 注释）：
+    /// 1. 把 `ESC[2;nH` / `ESC[2;nf` 的行号 2 改成 1——ConPTY 把提示符/光标
+    ///    绝对定位到第 2 行，第 1 行因此留空；归一后提示符与光标一起上移一行。
+    /// 2. 吞掉「光标仍在第 0 行、且第 0 行全空白」时的 `\n`（CMD 的前导 CRLF）。
+    ///
+    /// 归一化在**整包**上先定位下标再逐字节替换（定长数组、零分配），因此 CMD
+    /// 尾部 `\e[2;17H` 与提示符同包时能被一并处理；`\r` 只归列不换行，始终透传。
+    /// 第 0 行一出现真实内容（banner / 提示符），包末即收敛，之后字节流零干预。
     pub fn feed_bytes(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.parser.advance(&mut self.term, *byte);
+        // clear/cls 会触发 ConPTY 再次整屏重绘，重新发送「第 2 行」定位或前导 CRLF。
+        // 检测到重绘帧时重新激活窗口；本帧只做 CUP 归一化、不吞 `\n`，
+        // 因为 `\e[K\r\n` × 24 是 ConPTY 逐行刷屏，吞掉会破坏屏幕重绘。
+        let redraw = self.startup.enabled && is_conpty_redraw(bytes);
+        if redraw && !self.startup.active {
+            self.startup.active = true;
+            self.startup.budget = 0;
+        }
+
+        let mut cup_pos = [0usize; 8];
+        let cup_n = if self.startup.active {
+            startup_cup_row_positions(bytes, &mut cup_pos)
+        } else {
+            0
+        };
+        let strip_lf = self.startup.active && !redraw;
+        let mut cup_i = 0usize;
+        for (idx, byte) in bytes.iter().enumerate() {
+            let mut b = *byte;
+            if cup_i < cup_n && cup_pos[cup_i] == idx {
+                b = b'1';
+                cup_i += 1;
+            }
+            if strip_lf && self.startup_should_skip(b) {
+                continue;
+            }
+            self.parser.advance(&mut self.term, b);
+        }
+        // 收敛：第 0 行已有真实内容即关闭窗口（CUP 已在整包预扫描中处理完）。
+        // 重绘帧末尾第 0 行通常仍空白（刷屏后 `\e[H` 归位），窗口保持到提示符帧，
+        // 才能吞掉 Git Bash clear 之后提示符帧的前导 CRLF。
+        if self.startup.active && self.startup_line0_has_content() {
+            self.startup.active = false;
         }
         self.discard_startup_blank_history();
         self.dirty = true;
+    }
+
+    /// 启动窗口内判断当前字节是否应被吞掉，并维护字节预算护栏。
+    ///
+    /// 只吞 LF，条件为「光标仍在第 0 行且第 0 行全空白」。绝对光标定位
+    /// 会让光标离开第 0 行，此时不再吞，CMD banner / 提示符自带换行不受影响。
+    /// 未启用窗口时本方法不会被调用（热路径零额外开销）。
+    fn startup_should_skip(&mut self, b: u8) -> bool {
+        self.startup.budget = self.startup.budget.saturating_add(1);
+        if self.startup.budget > STARTUP_STRIP_BUDGET {
+            self.startup.active = false;
+            return false;
+        }
+        if b != b'\n' {
+            return false;
+        }
+        if self.term.grid().cursor.point.line != Line(0) {
+            return false;
+        }
+        !self.startup_line0_has_content()
+    }
+
+    /// 可见区第 0 行是否已有任何可见内容。
+    ///
+    /// 只判断字符：空白 cell 即使带 SGR 颜色属性（ConPTY 启动常设色）仍是空白行，
+    /// 若把属性也算作内容会误判「启动阶段已结束」，导致窗口提前收敛。
+    fn startup_line0_has_content(&self) -> bool {
+        let grid = self.term.grid();
+        (0..grid.columns())
+            .any(|c| grid[Line(0)][Column(c)].c != ' ' && grid[Line(0)][Column(c)].c != '\0')
     }
 
     /// 丢弃会话启动时 alacritty 多推入 scrollback 的那 1 行空白。
@@ -510,5 +686,418 @@ mod probe {
         dump("c3-55", &st3);
         st3.scroll(20);
         dump("c4-scroll20", &st3);
+    }
+
+    /// 取快照某一行的可见文本（去尾部空格填充）
+    fn line_text(line: &crate::terminal::LineSnapshot) -> String {
+        line.runs
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    }
+
+    /// 简化模型（非真实字节流，仅用于测通用分帧/预算行为）
+    const STARTUP: &[u8] =
+        b"\x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[H\r\nuser@host MINGW64 ~\r\n$ ";
+
+    // ===== 真实 ConPTY 探针字节流（Windows 11 / portable-pty 0.8，2026-11-07 实测） =====
+    // 关键差异：ConPTY 用 CUP 绝对定位 `\e[2;1H` / `\e[2;17H` 把提示符/光标放在第 2 行，
+    // 这才是首行空白与 CMD 光标错位的成因；PowerShell 用 `\e[H` 归位，故无此现象。
+
+    /// Git Bash 第 1 帧（两种 shell 相同的模式设置）
+    const REAL_F1: &[u8] = b"\x1b[?9001h\x1b[?1004h";
+
+    /// Git Bash 第 2 帧（探针实测 118 字节）
+    const REAL_GITBASH_F2: &[u8] = b"\x1b[?25l\x1b[?2004h\x1b[2J\x1b[m\x1b[32m\x1b[2;1Hkermit@DESKTOP-EBBN5S4 \x1b[35mMINGW64 \x1b[33m~\x1b[m\r\n$\x1b[1C\x1b]0;MINGW64:/c/Users/kermit\x07\x1b[?25h";
+
+    /// CMD 第 2 帧（探针实测 69 字节）
+    const REAL_CMD_F2: &[u8] = b"\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\\WINDOWS\\system32\\cmd.exe - chcp  65001 \x07\x1b[?25h";
+
+    /// CMD 第 3 帧（`prompt $P$G$S` 生效后，第三次探针实测）：`\e[K\r\n` 逐行刷屏 +
+    /// 提示符 + 尾部 `\e[2;18H` 光标定位（列号比原生 `$P$G` 多 1，留出提示符空格）
+    fn real_cmd_f3() -> Vec<u8> {
+        let mut v = Vec::new();
+        v.extend_from_slice(b"\x1b[?25l\x1b[K\r\n");
+        v.extend_from_slice(b"C:\\Users\\kermit>\x1b[K\r\n");
+        for _ in 0..20 {
+            v.extend_from_slice(b"\x1b[K\r\n");
+        }
+        v.extend_from_slice(b"\x1b[K\x1b[2;18H\x1b]0;C:\\WINDOWS\\system32\\cmd.exe\x07\x1b[?25h");
+        v
+    }
+
+    /// PowerShell 第 2 帧（探针实测 107 字节）：用 `\e[H` 归位，无第 2 行绝对定位
+    const REAL_PS_F2: &[u8] = b"\x1b[?25l\x1b[2J\x1b[m\x1b[HPS C:\\Users\\kermit>\x1b[1C\x1b]0;C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\x07\x1b[?25h";
+
+    #[test]
+    fn real_gitbash_no_blank_line_and_cursor_ok() {
+        let mut st = TermState::new(80, 24);
+        st.enable_startup_crlf_strip();
+        st.feed_bytes(REAL_F1);
+        st.feed_bytes(REAL_GITBASH_F2);
+        let snap = st.snapshot("p");
+        assert!(
+            line_text(&snap.lines[0]).contains("kermit@DESKTOP"),
+            "首行应是提示符而非空白，实际={:?}",
+            line_text(&snap.lines[0])
+        );
+        assert_eq!(line_text(&snap.lines[1]), "$", "第 2 行应是 $ 提示符");
+        assert_eq!(snap.cursor_y, 1, "光标应停在 $ 所在第 2 行");
+    }
+
+    #[test]
+    fn real_gitbash_without_normalize_shows_blank_line() {
+        // 未启用窗口（SSH 语义）：字节流零干预，\e[2;1H 仍把提示符放第 2 行
+        let mut st = TermState::new(80, 24);
+        st.feed_bytes(REAL_F1);
+        st.feed_bytes(REAL_GITBASH_F2);
+        let snap = st.snapshot("p");
+        assert_eq!(line_text(&snap.lines[0]), "");
+        assert!(line_text(&snap.lines[1]).contains("kermit@DESKTOP"));
+    }
+
+    #[test]
+    fn real_cmd_no_blank_line_and_cursor_ok() {
+        let mut st = TermState::new(80, 24);
+        st.enable_startup_crlf_strip();
+        st.feed_bytes(REAL_F1);
+        st.feed_bytes(REAL_CMD_F2);
+        st.feed_bytes(&real_cmd_f3());
+        let snap = st.snapshot("p");
+        assert!(
+            line_text(&snap.lines[0]).contains("C:\\Users\\kermit>"),
+            "首行应是提示符而非空白，实际={:?}",
+            line_text(&snap.lines[0])
+        );
+        // 尾部 \e[2;17H 归一化为 \e[1;17H：光标回到提示符同一行（row 0），而非错位到 row 1
+        assert_eq!(snap.cursor_y, 0, "光标应与提示符同行，不能错位到下一行");
+    }
+
+    #[test]
+    fn real_powershell_unchanged() {
+        let mut st = TermState::new(80, 24);
+        st.enable_startup_crlf_strip();
+        st.feed_bytes(REAL_F1);
+        st.feed_bytes(REAL_PS_F2);
+        let snap = st.snapshot("p");
+        assert!(line_text(&snap.lines[0]).contains("PS C:\\Users\\kermit>"));
+        assert_eq!(snap.cursor_y, 0);
+    }
+
+    // ===== clear / cls 重绘帧（第二次 ConPTY 探针实测，2026-11-07） =====
+    // 执行清屏后 ConPTY 会再发一轮「第 2 行」定位 / 前导 CRLF，启动窗口早已收敛，
+    // 故需检测重绘帧重新激活归一化。
+
+    /// CMD `cls` 重绘帧（`prompt $P$G$S` 生效后探针实测）：`\e[H` + 24 组 `\e[K\r\n` +
+    /// `\e[3J` + `\e[2;1H` + 带尾随空格的提示符（探针 hex `3e 20`，`>` 后一个空格）
+    fn real_cmd_cls_frame() -> Vec<u8> {
+        let mut v = Vec::new();
+        v.extend_from_slice(b"\x1b[?25l\x1b[?25l\x1b[H");
+        for _ in 0..24 {
+            v.extend_from_slice(b"\x1b[K\r\n");
+        }
+        v.extend_from_slice(b"\x1b[K\x1b[3;1H\x1b]0;C:\\WINDOWS\\system32\\cmd.exe - cls\x07\x1b[?25h\x1b[3J\x1b[2;1HC:\\Users\\kermit> ");
+        v
+    }
+
+    /// Git Bash `clear` 重绘帧：`\e[2J\e[3J` + 24 组 `\e[K\r\n` + `\e[K\e[H\e[?25h`
+    fn real_gitbash_clear_redraw() -> Vec<u8> {
+        let mut v = Vec::new();
+        v.extend_from_slice(b"\x1b[?25l\x1b[2J\x1b[3J");
+        for _ in 0..24 {
+            v.extend_from_slice(b"\x1b[K\r\n");
+        }
+        v.extend_from_slice(b"\x1b[K\x1b[H\x1b[?25h");
+        v
+    }
+
+    /// Git Bash `clear` 之后的提示符帧（带前导 CRLF）
+    const REAL_GITBASH_CLEAR_PROMPT: &[u8] =
+        b"\x1b[?2004h\x1b[32m\r\nkermit@DESKTOP-EBBN5S4 \x1b[35mMINGW64 \x1b[33m~\x1b[m\r\n$ ";
+
+    /// 完整模拟一个已启动并完成收敛的 Git Bash 会话
+    fn started_gitbash() -> TermState {
+        let mut st = TermState::new(80, 24);
+        st.enable_startup_crlf_strip();
+        st.feed_bytes(REAL_F1);
+        st.feed_bytes(REAL_GITBASH_F2);
+        assert!(!st.startup.active, "启动帧结束后窗口应已收敛");
+        st
+    }
+
+    #[test]
+    fn real_gitbash_clear_no_blank_line() {
+        let mut st = started_gitbash();
+        st.feed_bytes(b"\x1b[?2004lclear\r\n"); // 命令回显
+        st.feed_bytes(b"\x1b[?25l\x1b[H\x1b[?25h");
+        st.feed_bytes(&real_gitbash_clear_redraw()); // 重绘帧
+        st.feed_bytes(REAL_GITBASH_CLEAR_PROMPT); // 提示符帧
+        let snap = st.snapshot("p");
+        assert!(
+            line_text(&snap.lines[0]).contains("kermit@DESKTOP"),
+            "clear 后首行应是提示符而非空白，实际={:?}",
+            line_text(&snap.lines[0])
+        );
+        assert_eq!(line_text(&snap.lines[1]), "$", "clear 后第 2 行应是 $");
+    }
+
+    #[test]
+    fn real_cmd_cls_no_blank_line() {
+        let mut st = TermState::new(80, 24);
+        st.enable_startup_crlf_strip();
+        st.feed_bytes(REAL_F1);
+        st.feed_bytes(REAL_CMD_F2);
+        st.feed_bytes(&real_cmd_f3());
+        assert!(!st.startup.active, "启动帧结束后窗口应已收敛");
+        st.feed_bytes(&real_cmd_cls_frame());
+        let snap = st.snapshot("p");
+        assert!(
+            line_text(&snap.lines[0]).contains("C:\\Users\\kermit>"),
+            "cls 后首行应是提示符而非空白，实际={:?}",
+            line_text(&snap.lines[0])
+        );
+    }
+
+    #[test]
+    fn redraw_frame_keeps_wipe_lines() {
+        // 重绘帧内的 24 行 `\e[K\r\n` 必须原样保留，不能被吞掉（否则屏幕重绘被破坏）。
+        // 判据：重绘帧自身末尾 `\e[H` 归位后第 0 行仍空白，窗口不收敛，
+        // 直到后续提示符帧写入第 0 行才收敛——说明刷屏换行未被吞、窗口被正确重激活。
+        let mut st = started_gitbash();
+        st.feed_bytes(&real_gitbash_clear_redraw());
+        let snap = st.snapshot("p");
+        assert_eq!(
+            line_text(&snap.lines[0]),
+            "",
+            "重绘帧本身不应在第 0 行写内容"
+        );
+        assert!(
+            st.startup.active,
+            "重绘帧末尾第 0 行仍空白，窗口应保持到提示符帧"
+        );
+        st.feed_bytes(REAL_GITBASH_CLEAR_PROMPT);
+        assert!(!st.startup.active, "提示符帧后窗口应收敛");
+    }
+
+    #[test]
+    fn ssh_session_ignores_redraw() {
+        // SSH 会话未启用归一化：clear 重绘帧不应触发任何窗口重激活
+        let mut st = TermState::new(80, 24);
+        st.feed_bytes(&real_gitbash_clear_redraw());
+        assert!(!st.startup.enabled);
+        assert!(!st.startup.active, "SSH 会话不应响应 ConPTY 重绘");
+        st.feed_bytes(REAL_GITBASH_CLEAR_PROMPT);
+        let snap = st.snapshot("p");
+        assert_eq!(line_text(&snap.lines[0]), "", "SSH 语义保留原始字节流");
+    }
+
+    #[test]
+    fn plain_ed3_does_not_trigger_redraw() {
+        // 双条件护栏：用户程序单独发 `\e[3J`（无逐行刷屏）不应重激活窗口
+        let mut st = started_gitbash();
+        st.feed_bytes(b"\x1b[3J\x1b[2;1Htext");
+        assert!(!st.startup.active, "仅含 ED 3 的输出不应误判为 ConPTY 重绘");
+        let snap = st.snapshot("p");
+        assert!(
+            line_text(&snap.lines[1]).contains("text"),
+            "未被误判时 \\e[2;1H 应原样生效，实际首行={:?} 次行={:?}",
+            line_text(&snap.lines[0]),
+            line_text(&snap.lines[1])
+        );
+    }
+
+    /// 不变量：三种 shell 的输入回显都是纯字符，vte 在光标列写入，
+    /// 因此输入字符必须落在「输入前光标所在列」，光标随后右移一格。
+    /// 用真实探针字节流锁住这一点，防止后续归一化改动引入列偏移。
+    #[test]
+    fn input_lands_on_prompt_cursor_column() {
+        let check = |frames: &[&[u8]], input: &[u8], col: usize, row: usize| {
+            let mut st = TermState::new(80, 24);
+            st.enable_startup_crlf_strip();
+            for f in frames {
+                st.feed_bytes(f);
+            }
+            let before = st.snapshot("p");
+            assert_eq!(before.cursor_x, col, "输入前光标列");
+            assert_eq!(before.cursor_y as usize, row, "输入前光标行");
+            st.feed_bytes(input);
+            let after = st.snapshot("p");
+            assert_eq!(after.cursor_x, col + 1, "输入后光标应右移一格");
+            let text = line_text(&after.lines[row]);
+            assert_eq!(
+                text.chars().nth(col),
+                Some('x'),
+                "输入字符应写在输入前光标列，实际行={text:?}"
+            );
+        };
+        // CMD（设 prompt $P$G$S 后）：\e[2;18H 定位到 col 17，
+        // 提示符长 16 + $S 留出的一格空格 → 输入写在 col 17
+        let cmd3 = real_cmd_f3();
+        check(&[REAL_F1, REAL_CMD_F2, &cmd3], b"x", 17, 0);
+        // Git Bash：提示符首行在第 0 行，`$` 在第 1 行 col 0，\e[1C 后光标在 col 2
+        check(&[REAL_F1, REAL_GITBASH_F2], b"x", 2, 1);
+        // PowerShell：`PS C:\Users\kermit>` 长 19，\e[1C 后光标在 col 20
+        check(&[REAL_F1, REAL_PS_F2], b"\x1b[93mx\x1b[m", 20, 0);
+    }
+
+    /// 本次验收点：CMD 的 `>` 与输入内容之间有一格空格，与 Git Bash / PowerShell 视觉一致。
+    /// 启动帧由 CUP `\e[2;18H` 留空格，cls 帧由 PROMPT 的 `$S` 直接输出空格，两条路径都要成立。
+    #[test]
+    fn cmd_prompt_and_input_are_separated_by_one_space() {
+        let assert_spaced = |label: &str, after_input: &str| {
+            assert!(
+                after_input.contains("> x"),
+                "{label} 应为 `> x`（> 与输入间隔一格），实际={after_input:?}"
+            );
+            assert!(
+                !after_input.contains(">x"),
+                "{label} 不应让输入紧贴 >，实际={after_input:?}"
+            );
+        };
+
+        // 启动帧路径
+        let mut st = TermState::new(80, 24);
+        st.enable_startup_crlf_strip();
+        st.feed_bytes(REAL_F1);
+        st.feed_bytes(REAL_CMD_F2);
+        st.feed_bytes(&real_cmd_f3());
+        st.feed_bytes(b"x");
+        assert_spaced("启动", &line_text(&st.snapshot("p").lines[0]));
+
+        // cls 重绘帧路径
+        let mut st2 = TermState::new(80, 24);
+        st2.enable_startup_crlf_strip();
+        st2.feed_bytes(REAL_F1);
+        st2.feed_bytes(REAL_CMD_F2);
+        st2.feed_bytes(&real_cmd_f3());
+        st2.feed_bytes(&real_cmd_cls_frame());
+        st2.feed_bytes(b"x");
+        assert_spaced("cls 后", &line_text(&st2.snapshot("p").lines[0]));
+    }
+
+    #[test]
+    fn real_powershell_cls_unchanged() {
+        // PowerShell `cls` 也带 \e[3J + 刷屏，会重激活窗口，但提示符用 \e[H 归位，
+        // 没有行号 2 的 CUP，归一化不应改变其显示。
+        let mut st = TermState::new(80, 24);
+        st.enable_startup_crlf_strip();
+        st.feed_bytes(REAL_F1);
+        st.feed_bytes(REAL_PS_F2);
+        assert!(!st.startup.active);
+        let mut cls = Vec::new();
+        cls.extend_from_slice(b"\x1b[?25l\x1b[?25l\x1b[m");
+        for _ in 0..24 {
+            cls.extend_from_slice(b"\x1b[K\r\n");
+        }
+        cls.extend_from_slice(b"\x1b[K\x1b[H\x1b[?25h\x1b[3JPS C:\\Users\\kermit>\x1b[1C");
+        st.feed_bytes(&cls);
+        let snap = st.snapshot("p");
+        assert!(
+            line_text(&snap.lines[0]).contains("PS C:\\Users\\kermit>"),
+            "PowerShell cls 后首行应仍是提示符，实际={:?}",
+            line_text(&snap.lines[0])
+        );
+        assert_eq!(snap.cursor_y, 0);
+    }
+
+    /// 启动输出分多帧到达（真实 ConPTY 行为）：帧间夹任意控制序列/裸控制字节，
+    /// 前导 CRLF 单独成帧、提示符分帧输出。按字节流前缀判断会被这些字节提前关闭窗口，
+    /// 按 grid 状态判断则不受影响。
+    fn feed_startup_in_frames(st: &mut TermState) {
+        st.feed_bytes(b"\x1b[?9001h\x1b[?1004h\x1b[?25l");
+        st.feed_bytes(b"\x00\x07"); // 帧间夹裸 C0 控制字节
+        st.feed_bytes(b"\x1b[2J\x1b[m\x1b[H");
+        st.feed_bytes(b"\x1b]0;MINGW64:/~\x07"); // OSC 标题（含大量可打印字节）
+        st.feed_bytes(b"\r\n"); // 前导 CRLF 单独成帧
+        st.feed_bytes(b"user@host MINGW64 ~"); // 提示符首行
+        st.feed_bytes(b"\r\n$ "); // 提示符第二行
+    }
+
+    #[test]
+    fn startup_strip_handles_split_packets() {
+        let mut st = TermState::new(80, 8);
+        st.enable_startup_crlf_strip();
+        feed_startup_in_frames(&mut st);
+        let snap = st.snapshot("p");
+        assert!(
+            line_text(&snap.lines[0]).contains("user@host"),
+            "分帧时首行应是提示符，实际={:?}",
+            line_text(&snap.lines[0])
+        );
+        assert!(
+            line_text(&snap.lines[1]).contains('$'),
+            "分帧时第 2 行应保留提示符换行，实际={:?}",
+            line_text(&snap.lines[1])
+        );
+    }
+
+    #[test]
+    fn startup_strip_removes_leading_blank_line() {
+        let mut st = TermState::new(80, 8);
+        st.enable_startup_crlf_strip();
+        st.feed_bytes(STARTUP);
+        let snap = st.snapshot("p");
+        // 前导 CRLF 被吞掉：第 1 行直接是提示符首行，而非空白行
+        assert!(
+            line_text(&snap.lines[0]).contains("user@host"),
+            "首行应是提示符，实际={:?}",
+            line_text(&snap.lines[0])
+        );
+        // 窗口关闭后 PS1 自身的换行必须保留：第 2 行是 `$`
+        assert!(
+            line_text(&snap.lines[1]).contains('$'),
+            "第 2 行应保留提示符换行，实际={:?}",
+            line_text(&snap.lines[1])
+        );
+    }
+
+    #[test]
+    fn startup_strip_keeps_banner_and_later_newlines() {
+        let mut st = TermState::new(80, 8);
+        st.enable_startup_crlf_strip();
+        // 首个真实内容到达后窗口立即关闭：banner 内多个换行、提示符换行均原样生效
+        st.feed_bytes(b"\r\nMicrosoft Windows [Version]\r\n(c) Microsoft\r\n\r\nC:\\> ");
+        let snap = st.snapshot("p");
+        let texts: Vec<String> = snap.lines.iter().take(5).map(line_text).collect();
+        assert_eq!(texts[0], "Microsoft Windows [Version]");
+        assert_eq!(texts[1], "(c) Microsoft");
+        assert_eq!(texts[2], "");
+        assert!(texts[3].contains("C:\\>"), "实际={texts:?}");
+    }
+
+    #[test]
+    fn startup_strip_off_keeps_original_behavior() {
+        // SSH 会话不启用窗口：字节流零干预，前导 CRLF 仍产生首行空白
+        let mut st = TermState::new(80, 8);
+        st.feed_bytes(STARTUP);
+        let snap = st.snapshot("p");
+        assert_eq!(line_text(&snap.lines[0]), "");
+        assert!(line_text(&snap.lines[1]).contains("user@host"));
+    }
+
+    #[test]
+    fn startup_strip_budget_closes_window() {
+        let mut st = TermState::new(80, 8);
+        st.enable_startup_crlf_strip();
+        // 只有 ESC 序列、始终无真实内容的异常流：超过字节预算后窗口强制关闭，
+        // 之后的换行不再被吞（避免异常 PTY 后续输出被持续吃掉）
+        // 用完整合法的 CSI 序列（SGR reset）消耗预算：窗口视其为控制序列不关闭，
+        // vte 状态也保持干净（不能用裸 0x1b，那会让 vte 一直等待序列终结符）。
+        let mut noise = Vec::with_capacity(STARTUP_STRIP_BUDGET + 4);
+        for _ in 0..(STARTUP_STRIP_BUDGET / 4 + 1) {
+            noise.extend_from_slice(b"\x1b[0m");
+        }
+        st.feed_bytes(&noise);
+        assert!(!st.startup.active, "超预算后窗口应关闭");
+        st.feed_bytes(b"\r\nX");
+        let snap = st.snapshot("p");
+        assert_eq!(line_text(&snap.lines[0]), "");
+        assert!(
+            line_text(&snap.lines[1]).contains('X'),
+            "窗口关闭后换行应正常生效，实际第 2 行={:?}",
+            line_text(&snap.lines[1])
+        );
     }
 }

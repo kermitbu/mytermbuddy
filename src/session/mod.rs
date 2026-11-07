@@ -57,7 +57,8 @@ pub struct SessionRegistry {
     sessions: Mutex<HashMap<String, SessionHandle>>,
     /// Phase 6 M1b：SSH 会话底层 russh Handle（供 SFTP / 资源监控复用同一连接开额外 channel）。
     /// 用 Arc 共享（russh Handle 自身不可 Clone）：注册表与后台 task 各持一份，refcount 归零时连接关闭。
-    ssh_handles: Mutex<HashMap<String, Arc<russh::client::Handle<crate::session::ssh::SshHandler>>>>,
+    ssh_handles:
+        Mutex<HashMap<String, Arc<russh::client::Handle<crate::session::ssh::SshHandler>>>>,
 }
 
 impl SessionRegistry {
@@ -254,6 +255,10 @@ pub struct SessionInfo {
     pub is_active: bool,
     /// 创建时间戳（毫秒）
     pub created_at: u64,
+    /// 会话字节流实际编码（如 `UTF-8`）；由后端按 shell 种类/启动参数确定，供状态栏显示真实值
+    pub encoding: String,
+    /// Windows 代码页编号（CMD 显式 chcp 65001 后为 65001；非 Windows 控制台会话为 0）
+    pub code_page: u32,
 }
 
 /// 群发成员：一个已连接主机 + 其目标 PTY 会话。
@@ -397,13 +402,35 @@ impl SessionManager {
             .and_then(|h| h.exec_path.clone())
     }
 
-    /// 注册一个会话：确保归属主机存在，会话数 +1，追加会话条目，随后推送列表。
+    /// 注册一个会话（默认 UTF-8 / 无代码页）：SSH 等非 Windows 控制台会话使用。
     ///
     /// # 参数
     /// - `host_id`：会话归属主机（本地 shell 为 `local-<shellId>`；未知 id 则补建占位主机）
     /// - `session_id`：PTY 会话标识（= create_session 的入参）
     /// - `display_name`：会话展示名（如 `1. PowerShell`）
     pub fn register_session(&self, host_id: &str, session_id: &str, display_name: &str) {
+        self.register_session_with_encoding(host_id, session_id, display_name, "UTF-8", 0);
+    }
+
+    /// 注册一个会话并登记其字节流编码：确保归属主机存在，会话数 +1，追加会话条目后推送列表。
+    ///
+    /// 本地 CMD 启动时显式 `chcp 65001`，编码元数据据此写入，供状态栏显示真实值；
+    /// 其余会话走 `register_session` 的默认值。
+    ///
+    /// # 参数
+    /// - `host_id`：会话归属主机（本地 shell 为 `local-<shellId>`；未知 id 则补建占位主机）
+    /// - `session_id`：PTY 会话标识（= create_session 的入参）
+    /// - `display_name`：会话展示名（如 `1. PowerShell`）
+    /// - `encoding`：会话字节流实际编码名（如 `UTF-8`）
+    /// - `code_page`：Windows 代码页编号；非 Windows 控制台会话传 0
+    pub fn register_session_with_encoding(
+        &self,
+        host_id: &str,
+        session_id: &str,
+        display_name: &str,
+        encoding: &str,
+        code_page: u32,
+    ) {
         {
             let mut inner = self.inner.lock().expect("session manager poisoned");
             let host = inner
@@ -432,6 +459,8 @@ impl SessionManager {
                     status: "active".into(),
                     is_active: true,
                     created_at: now_ms(),
+                    encoding: encoding.to_string(),
+                    code_page,
                 },
             );
         }
@@ -671,7 +700,15 @@ pub fn create_session(
     // gsudo 缺失则友好提示，避免静默失败。
     if shell_kind == ShellKind::AdminCmd {
         match crate::session::local::find_gsudo(&app) {
-            Some(g) => exec_override = Some(format!("\"{}\" cmd.exe", g)),
+            // 提权 CMD 同样是 cmd.exe，需一并切 CP65001 才能让中文输出为 UTF-8；
+            // 并同步设带尾随空格的 PROMPT（$S），保持与普通 CMD 的输入视觉一致。
+            // 命令整体作为 /K 的单个参数（引号内空格由 split_cmd 保留）。
+            Some(g) => {
+                exec_override = Some(format!(
+                    "\"{}\" cmd.exe /D /K \"chcp 65001 >nul & prompt $P$G$S\"",
+                    g
+                ))
+            }
             None => {
                 return Err(
                     "未找到 gsudo，无法以管理员身份启动 CMD。请将 gsudo.exe 放入应用目录/PATH，或以管理员身份运行 MyTerm。"
@@ -694,9 +731,17 @@ pub fn create_session(
     registry.insert(session_id.clone(), handle);
     // 登记到 SessionManager：归属主机会话数 +1，并推送 session-list 更新面板。
     // 群发专用会话（bc_ 前缀）是分块的执行容器而非用户资产：不注册、不推送，
-    // 否则 session-list 同步会在「已连接主机」里凭空长出 bc_ 主机
+    // 否则 session-list 同步会在「已连接主机」里凭空长出 bc_ 主机。
+    // 编码元数据随列表一同下发，状态栏据此显示该会话的真实编码（替代前端硬编码 UTF-8）。
     if !session_id.starts_with("bc_") {
-        manager.register_session(&host_id, &session_id, &display_name);
+        let (encoding, code_page) = shell_kind.encoding();
+        manager.register_session_with_encoding(
+            &host_id,
+            &session_id,
+            &display_name,
+            encoding,
+            code_page,
+        );
     }
     Ok(())
 }

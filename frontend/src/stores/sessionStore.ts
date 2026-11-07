@@ -69,6 +69,10 @@ export interface RustSession {
   status: string;
   is_active: boolean;
   created_at: number;
+  /** 会话字节流实际编码（如 UTF-8），由后端按 shell 种类/启动参数确定 */
+  encoding: string;
+  /** Windows 代码页编号；非 Windows 控制台会话为 0 */
+  code_page: number;
 }
 
 /** `session-list` 事件 / `list_sessions` 命令完整载荷 */
@@ -105,6 +109,10 @@ export interface Session {
   id: string;
   hostId: string;
   name: string;
+  /** 字节流编码（来自 Rust session-list）；状态栏据此显示真实值 */
+  encoding?: string;
+  /** Windows 代码页编号（0 表示无代码页概念） */
+  codePage?: number;
 }
 
 /** 拖拽放置位置：into=嵌套进目标分组；before/after=作为目标节点的同级前/后插入 */
@@ -784,6 +792,8 @@ export const useSessionStore = defineStore("session", () => {
       id: s.session_id,
       hostId: s.host_id,
       name: s.display_name,
+      encoding: s.encoding,
+      codePage: s.code_page,
     }));
   };
 
