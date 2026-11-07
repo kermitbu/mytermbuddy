@@ -11,12 +11,25 @@
  * 范围说明：搜索「完整缓冲区」（历史 scrollback + 可见区，由后端 term_search_buffer 导出），
  *   不再受限于事件流推送的可见快照；超长输出也能全量查找，命中后跳转回终端对应行。
  */
-import { ref, watch, onBeforeUnmount } from "vue";
+import { ref, watch, onMounted, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore } from "../stores/paneStore";
 import { getSnapshot } from "../stores/termRegistry";
 
 const pane = usePaneStore();
+
+/** 搜索输入框：供全局快捷键 Ctrl+Shift+F 打开面板后自动聚焦 */
+const searchInputEl = ref<HTMLInputElement | null>(null);
+onMounted(() => {
+  window.addEventListener("myterm:focus-search", focusSearchInput);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("myterm:focus-search", focusSearchInput);
+});
+/** 面板可能尚未挂载完成，延迟一帧再聚焦 */
+function focusSearchInput() {
+  requestAnimationFrame(() => searchInputEl.value?.focus());
+}
 
 const query = ref("");
 const caseSensitive = ref(false);
@@ -178,6 +191,7 @@ onBeforeUnmount(() => {
         >›</button>
         <div class="input-wrap">
           <input
+            ref="searchInputEl"
             v-model="query"
             class="q"
             type="text"

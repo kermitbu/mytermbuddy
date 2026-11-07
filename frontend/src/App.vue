@@ -20,7 +20,7 @@
  * - 所有响应式状态变更都是同步 set，没有深层 watch
  * - v-show 而不是 v-if 控制左/右栏显示（避免 DOM 销毁重建开销）
  */
-import { ref, computed, onMounted } from "vue";
+import { ref, computed, onMounted, onUnmounted } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { usePanelStore, type DockSide } from "./stores/panelStore";
@@ -35,6 +35,7 @@ import BroadcastBar from "./components/BroadcastBar.vue";
 import BroadcastTargetDialog from "./components/BroadcastTargetDialog.vue";
 import NewHostDialog from "./components/NewHostDialog.vue";
 import StatusBar from "./components/StatusBar.vue";
+import CommandPalette from "./components/CommandPalette.vue";
 import { getPanelIconSvg } from "./components/icons";
 import { useQuickCommandStore } from "./stores/quickCommandStore";
 import { useConfigStore } from "./stores/configStore";
@@ -77,6 +78,52 @@ onMounted(async () => {
 
 // 快速命令全局快捷键触发（store 内匹配 → 命中即占位发送 + 广播事件给面板提示；Phase 9 收编统一快捷键管理）
 useQuickCommandStore().bindShortcutTrigger();
+
+// ===== Phase 9 全局快捷键（搜索 / 新建终端）=====
+import { comboMatches } from "./shortcuts";
+
+/** 输入类元素上不触发全局快捷键；终端 IME 承载层（.term-ime）例外：
+ *  终端聚焦时快捷键仍需可用（该 textarea 只是隐藏的键盘入口，不是用户输入框） */
+const isTypingTarget = (target: EventTarget | null): boolean => {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  if (el.classList?.contains("term-ime")) return false;
+  return (
+    el.tagName === "INPUT" ||
+    el.tagName === "SELECT" ||
+    el.tagName === "TEXTAREA" ||
+    el.isContentEditable === true
+  );
+};
+
+/** 确保搜索面板打开（selectPanel 是 toggle，已打开时调用会把它关掉） */
+const openSearchPanel = () => {
+  const p = store.getPanel("search");
+  const sideVisible =
+    p?.dockSide === "left" ? store.showLeftSidebar : store.showRightSidebar;
+  if (!p?.active || !sideVisible) store.selectPanel("search");
+  // 面板挂载后由 SearchPanel 监听事件把焦点放到搜索框
+  window.dispatchEvent(new CustomEvent("myterm:focus-search"));
+};
+
+/** 全局快捷键：捕获阶段先于终端 keydown，命中即阻止事件继续下传 */
+const onGlobalShortcut = (e: KeyboardEvent) => {
+  if (isTypingTarget(e.target)) return;
+  if (comboMatches(e, cfg.config.shortcuts.search)) {
+    e.preventDefault();
+    e.stopPropagation();
+    openSearchPanel();
+    return;
+  }
+  if (comboMatches(e, cfg.config.shortcuts.newTerminal)) {
+    e.preventDefault();
+    e.stopPropagation();
+    pane.openDefaultTerminal();
+  }
+};
+
+onMounted(() => window.addEventListener("keydown", onGlobalShortcut, true));
+onUnmounted(() => window.removeEventListener("keydown", onGlobalShortcut, true));
 
 // ========== 分割条拖拽 ==========
 
@@ -235,6 +282,8 @@ if (typeof window !== "undefined") {
   <BroadcastTargetDialog v-if="session.showBroadcastDialog" @close="session.showBroadcastDialog = false" />
   <!-- 新建/编辑连接弹窗（全局挂载，独立于侧栏显隐；标题栏与侧栏按钮共用） -->
   <NewHostDialog />
+  <!-- 命令面板（Ctrl+Shift+P，全局捕获监听，终端聚焦时也可呼出） -->
+  <CommandPalette />
 </template>
 
 <style>
