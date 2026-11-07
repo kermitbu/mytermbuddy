@@ -882,6 +882,13 @@ const onKeydown = (e: KeyboardEvent) => {
       moveSuggest(e.key === "ArrowDown" ? 1 : -1);
       return;
     }
+    // Delete：删除当前选中的候选历史（只删该条提示，不影响已输入内容）
+    if (e.key === "Delete" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      removeSuggest(sugIndex.value);
+      return;
+    }
   }
   if (RESERVED(e) || !props.sessionId) return;
   // 不再以 props.active 门控键盘：keydown 能派发到画布即说明画布持有 DOM 焦点
