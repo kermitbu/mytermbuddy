@@ -271,10 +271,12 @@ const onDragStart = (e: MouseEvent) => {
   background: var(--border);
 }
 
+/* 宽度按最长一行内容自适应，不因固定宽度把短标签挤到换行；至少 200px 保持观感 */
 .tb-dropdown {
   position: absolute;
   top: 40px;
   left: 0;
+  width: max-content;
   min-width: 200px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
@@ -290,6 +292,8 @@ const onDragStart = (e: MouseEvent) => {
   gap: 8px;
   padding: 6px 12px;
   cursor: default;
+  /* 标签与快捷键都不折行，所需宽度由菜单的 max-content 撑开 */
+  white-space: nowrap;
 }
 
 .tb-item:hover {
