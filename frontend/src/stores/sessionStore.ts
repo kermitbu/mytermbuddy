@@ -134,6 +134,9 @@ export interface Session {
 /** 拖拽放置位置：into=嵌套进目标分组；before/after=作为目标节点的同级前/后插入 */
 export type DropPosition = "into" | "before" | "after";
 
+/** 无分组主机的承载容器 id：name 为空、不渲染分组标题，仅作为根级主机列表 */
+export const ROOT_GROUP_ID = "__root__";
+
 export const useSessionStore = defineStore("session", () => {
   // --- state ---
   // 主区 pane 树（引入以按主机汇总已开终端；paneStore 不反向依赖本 store，无循环引用）
@@ -335,6 +338,15 @@ export const useSessionStore = defineStore("session", () => {
     saveHost(host);
   };
 
+  /** 无分组容器：不参与分组下拉与折叠状态，只承载根级主机；始终排在最前 */
+  const ensureRootGroup = (): HostGroup => {
+    const found = hostGroups.value.find((g) => g.id === ROOT_GROUP_ID);
+    if (found) return found;
+    const root: HostGroup = { id: ROOT_GROUP_ID, name: "", hosts: [] };
+    hostGroups.value.unshift(root);
+    return root;
+  };
+
   /** 按「/」分隔的路径定位或新建分组（如 环境/区域/集群），逐级缺失则创建，返回最深一层分组 */
   let groupSeq = 0;
   const ensureGroupPath = (path: string): HostGroup => {
@@ -370,6 +382,7 @@ export const useSessionStore = defineStore("session", () => {
   const collapseAllGroups = () => {
     const mark = (groups: HostGroup[]) => {
       for (const g of groups) {
+        if (g.id === ROOT_GROUP_ID) continue;
         collapsedGroups[g.id] = true;
         if (g.children) mark(g.children);
       }
@@ -380,6 +393,7 @@ export const useSessionStore = defineStore("session", () => {
   const expandAllGroups = () => {
     const mark = (groups: HostGroup[]) => {
       for (const g of groups) {
+        if (g.id === ROOT_GROUP_ID) continue;
         collapsedGroups[g.id] = false;
         if (g.children) mark(g.children);
       }
@@ -388,11 +402,13 @@ export const useSessionStore = defineStore("session", () => {
   };
   /** 树内所有分组是否都已折叠（含递归子分组），用于「折叠/展开所有」按钮状态 */
   const areAllGroupsCollapsed = (): boolean => {
+    const real = (groups: HostGroup[]): HostGroup[] =>
+      groups.filter((g) => g.id !== ROOT_GROUP_ID);
     const all = (groups: HostGroup[]): boolean =>
-      groups.every(
+      real(groups).every(
         (g) => collapsedGroups[g.id] && (!g.children || all(g.children)),
       );
-    return hostGroups.value.length > 0 && all(hostGroups.value);
+    return real(hostGroups.value).length > 0 && all(hostGroups.value);
   };
 
   /** 新建主机（占位：Phase 1 仅前端生成，默认视为已连接并自动产生一个默认会话；Phase 4 接入 Rust 真实 SSH 连接）。分组可填可选：填已有分组名归入、填新名新建分组 */
@@ -435,9 +451,9 @@ export const useSessionStore = defineStore("session", () => {
       keyData: payload.keyData,
       keyPassphrase: payload.keyPassphrase,
     };
-    const groupName = payload.groupName.trim() || (isSsh ? "SSH" : "默认分组");
-    // 分组支持「a/b/c」路径：逐级定位或新建，主机归入最深一层
-    const group = ensureGroupPath(groupName);
+    const groupName = payload.groupName.trim();
+    // 分组留空 = 不建任何分组，主机直接放到根级；填了路径才逐级定位或新建
+    const group = groupName ? ensureGroupPath(groupName) : ensureRootGroup();
     host.group = groupName;
     group.hosts.push(host);
     // 主机配置落库：重启后由 host_list 恢复，前端不再临时注入任何预设连接
@@ -532,7 +548,7 @@ export const useSessionStore = defineStore("session", () => {
           .split("/")
           .map((s) => s.trim())
           .filter(Boolean);
-        const group = ensureGroupPath(path.length ? path.join("/") : "未分组");
+        const group = path.length ? ensureGroupPath(path.join("/")) : ensureRootGroup();
         group.hosts.push(fromRecord(r));
       }
     } catch (e) {
@@ -740,7 +756,7 @@ export const useSessionStore = defineStore("session", () => {
     list.splice(idx, 0, moved);
   };
 
-  /** 拖到树空白区（根级）：分组提到根级末尾；主机提到其顶层祖先分组的 hosts 末尾。
+  /** 拖到树空白区（根级）：分组提到根级末尾；主机变成无分组的根级主机。
    *  已处于该目标位置时还原原位（no-op），避免拖一下就被重排到末尾。 */
   const moveNodeToRoot = (dragId: string, dragType: "host" | "group") => {
     if (!dragId) return;
@@ -757,21 +773,14 @@ export const useSessionStore = defineStore("session", () => {
       hostGroups.value.push(moved as HostGroup);
       return;
     }
-    // host 沿父分组链上溯到顶层根分组；已在顶层分组 = no-op，插回原位
-    let top = loc.parentGroup;
-    if (top) {
-      let up = parentGroupOf(top.id);
-      while (up) {
-        top = up;
-        up = parentGroupOf(top.id);
-      }
-      if (loc.parentGroup === top) {
-        loc.list.splice(loc.index, 0, moved);
-        return;
-      }
+    const root = ensureRootGroup();
+    if (loc.parentGroup?.id === ROOT_GROUP_ID) {
+      loc.list.splice(loc.index, 0, moved);
+      return;
     }
-    if (top) top.hosts.push(moved as Host);
-    else if (hostGroups.value.length) hostGroups.value[0].hosts.push(moved as Host);
+    root.hosts.push(moved as Host);
+    (moved as Host).group = "";
+    setHostGroup((moved as Host).id, "");
   };
 
   /** 本地环境分组名（Rust 种子本地 shell 时的默认分组路径） */
@@ -813,7 +822,8 @@ export const useSessionStore = defineStore("session", () => {
     const cur: { host: Host; path: string[] }[] = [];
     const walk = (groups: HostGroup[], path: string[]) => {
       for (const g of groups) {
-        const p = [...path, g.name];
+        // 无分组容器名为空，不参与路径拼接，根级主机的路径就是空数组
+        const p = g.name ? [...path, g.name] : path;
         for (const h of g.hosts) cur.push({ host: h, path: p });
         if (g.children) walk(g.children, p);
       }
@@ -855,7 +865,7 @@ export const useSessionStore = defineStore("session", () => {
         group: rh.group,
       };
       const path = rh.group ? rh.group.split("/").map((s) => s.trim()).filter(Boolean) : [];
-      const g = ensureGroupPath(path.join("/"));
+      const g = path.length ? ensureGroupPath(path.join("/")) : ensureRootGroup();
       g.hosts.push(host);
     }
     // 会话列表覆盖（非 shell 主机段3 使用；shell 主机段3 由主区 tab 动态汇总）
@@ -868,12 +878,12 @@ export const useSessionStore = defineStore("session", () => {
     }));
   };
 
-  /** 计算主机当前所在分组的完整路径（组名数组，从根到父） */
+  /** 计算主机当前所在分组的完整路径（组名数组，从根到父）；无分组容器名为空，不计入路径 */
   const hostCurrentPath = (id: string): string[] => {
     const chain: string[] = [];
     let p = parentGroupOf(id);
     while (p) {
-      chain.unshift(p.name);
+      if (p.name) chain.unshift(p.name);
       const gp = parentGroupOf(p.id);
       if (!gp) break;
       p = gp;
@@ -881,16 +891,13 @@ export const useSessionStore = defineStore("session", () => {
     return chain;
   };
 
-  /** 把主机移动到目标分组路径（路径为空时归入首个根分组或新建「未分组」） */
+  /** 把主机移动到目标分组路径；路径为空 = 无分组，放入根级容器 */
   const moveHostToPath = (host: Host, path: string[]) => {
     const loc = findLocation(hostGroups.value, host.id);
     if (!loc) return;
     loc.list.splice(loc.index, 1); // 先从原父分组移除
-    const g = path.length
-      ? ensureGroupPath(path.join("/"))
-      : hostGroups.value[0] ?? null;
-    if (g) g.hosts.push(host);
-    else hostGroups.value.push({ id: `g_${Date.now()}_${Math.random().toString(36).slice(2)}`, name: "未分组", hosts: [host] });
+    const g = path.length ? ensureGroupPath(path.join("/")) : ensureRootGroup();
+    g.hosts.push(host);
   };
 
   /** 分组变化（拖拽归类 / 编辑弹窗改分组）：同步 Rust 运行期状态与数据库分组路径 */

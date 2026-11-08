@@ -10,13 +10,18 @@
  * 折叠状态来自 sessionStore.collapsedGroups（按 id 记录）。
  */
 import { ref } from "vue";
-import { useSessionStore } from "../stores/sessionStore";
+import { useSessionStore, ROOT_GROUP_ID } from "../stores/sessionStore";
 import type { Host, HostGroup, DropPosition } from "../stores/sessionStore";
 import { hostGlyph, hostGlyphColor, nf } from "../nerdIcons";
 
 defineOptions({ name: "GroupTree" });
 defineProps<{ groups: HostGroup[]; depth: number }>();
 const session = useSessionStore();
+
+/** 根级主机（无分组）的左内边距：比分组内主机更靠左，表示不属于任何分组 */
+const ROOT_HOST_INDENT = 12;
+/** 无分组容器只承载主机，不渲染折叠箭头与分组标题 */
+const isRootGroup = (g: HostGroup): boolean => g.id === ROOT_GROUP_ID;
 
 /** 顶层具体分组缩进：比分区头（6px）多 8px，恰好能看出上下级 */
 const GROUP_INDENT = 14;
@@ -115,11 +120,13 @@ const computeGroupPosition = (e: DragEvent, targetId: string): DropPosition => {
   return "into";
 };
 
-// 分组区块（标题/项目之外）= 嵌套进该分组（或边缘/提取重排，见 computeGroupPosition）
+// 分组区块（标题/项目之外）= 嵌套进该分组（或边缘/提取重排，见 computeGroupPosition）；
+// 无分组容器没有标题与边缘语义，一律按 into 处理，拖进去即变成无分组主机
 const onDragOverGroup = (e: DragEvent, id: string) => {
   e.preventDefault();
   if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-  session.setDragOver({ id, position: computeGroupPosition(e, id) });
+  const position: DropPosition = id === ROOT_GROUP_ID ? "into" : computeGroupPosition(e, id);
+  session.setDragOver({ id, position });
 };
 
 // 分组标题 / 主机项 = 同级前/后插入（上下重排）；.stop 阻止冒泡到父分组，避免父也高亮
@@ -154,6 +161,12 @@ const onDropGroup = (e: DragEvent, id: string) => {
   session.setDragOver(null);
   session.setDragging(null, null);
   if (nid && ntype) {
+    // 拖到无分组容器 = 回到根级：分组提到根级末尾，主机变成无分组主机；
+    // 统一走 moveNodeToRoot，避免分组被嵌进这个不渲染标题的容器里
+    if (id === ROOT_GROUP_ID) {
+      session.moveNodeToRoot(nid, ntype);
+      return;
+    }
     session.moveNode(nid, ntype, id, "group", pos);
     // 主机拖拽归类后持久化分组路径（提取/嵌套/同级同理），后端事件回推后前端按新路径重排
     if (ntype === "host") session.setHostGroup(nid, session.hostCurrentPath(nid).join("/"));
@@ -193,8 +206,10 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
     @drop.prevent.stop="onDropGroup($event, g.id)"
   >
     <!-- 分区头「主机分组」是第 0 级，具体分组按 depth 递进；
-         子项引导线的水平位置由父级 .sp-group 按 depth 统一下发 -->
+         子项引导线的水平位置由父级 .sp-group 按 depth 统一下发。
+         无分组容器没有标题/箭头，主机直接以根级缩进显示 -->
     <div
+      v-if="!isRootGroup(g)"
       class="sp-group-title"
       :style="{ paddingLeft: GROUP_INDENT + depth * INDENT_STEP + 'px' }"
       draggable="true"
@@ -207,7 +222,11 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
       </span>
       <span class="sp-group-name">{{ g.name }}</span>
     </div>
-    <div v-show="!session.collapsedGroups[g.id]" class="sp-group-hosts">
+    <div
+      v-show="isRootGroup(g) || !session.collapsedGroups[g.id]"
+      class="sp-group-hosts"
+      :class="{ 'is-root': isRootGroup(g) }"
+    >
       <div
         v-for="h in g.hosts"
         :key="h.id"
@@ -216,7 +235,7 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
           'drop-before': session.dragOver?.id === h.id && session.dragOver.position === 'before',
           'drop-after': session.dragOver?.id === h.id && session.dragOver.position === 'after',
         }"
-        :style="{ paddingLeft: HOST_INDENT + depth * INDENT_STEP + 'px' }"
+        :style="{ paddingLeft: (isRootGroup(g) ? ROOT_HOST_INDENT : HOST_INDENT + depth * INDENT_STEP) + 'px' }"
         :draggable="!h.shell"
         @click="onHostClick"
         @dblclick="openHost(h)"
@@ -286,6 +305,10 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
   width: 1px;
   background: var(--border-strong);
   pointer-events: none;
+}
+/* 无分组容器没有父级箭头，根级主机不需要引导线 */
+.sp-group-hosts.is-root::before {
+  display: none;
 }
 
 .sp-group-title:hover {

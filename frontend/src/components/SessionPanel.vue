@@ -241,7 +241,7 @@ const onLeaveRoot = () => {
           </button>
         </div>
       </div>
-      <!-- 树空白区也允许放置：拖到根级空白 = 提到最外层（分组→根级末尾；主机→顶层祖先分组） -->
+      <!-- 树空白区也允许放置：拖到根级空白 = 提到最外层（分组→根级末尾；主机→无分组根级列表） -->
       <div
         v-show="!collapsed.groups"
         class="sp-list"

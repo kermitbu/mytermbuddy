@@ -1,5 +1,23 @@
 # AI 变更记录
 
+## 2026-11-08 消除连接管理标题栏与「主机分组」分区头之间的空隙
+
+- 背景/动机：用户截图指出侧栏「连接管理」标题栏与下面「主机分组」小标题之间有一道空隙，希望两者贴合。
+- 关键改动点：`SidePanel.vue` 给会话面板的 `.panel-content` 加 `panel-content--flush` 修饰类，只把 `padding-top` 由 8px 收为 0，分区头紧贴面板标题栏。
+- 约束与权衡：只改会话面板，搜索 / 文件管理 / SSH 密钥等其它面板保留原有顶部留白；分区头自带弱背景与折叠箭头，贴合后仍有标题栏的 1px 分隔线区分层次。
+- 验证：`npm run build` 通过（vue-tsc 0 错误、vite 119 模块），改动文件 IDE 诊断 0 条；本轮未改动 Rust。
+
+## 2026-11-08 新建主机可选分组，无分组主机放到根级
+
+- 背景/动机：用户希望新建连接时不选分组也可以，主机默认放在最外层，且默认状态不产生任何分组。
+- 关键改动点：
+  1. `NewHostDialog.vue`：去掉分组必填校验与确认时的空分组拦截，输入框提示改为「可选，留空放在最外层」，分组下拉过滤掉无分组容器；`canConfirm` 只保留 IP / 用户 / 认证方式校验。
+  2. `sessionStore.ts`：导出 `ROOT_GROUP_ID`，新增 `ensureRootGroup()` 作为无分组主机的承载容器（name 为空、始终排最前）；`createHost` 不再回退 `SSH` / `默认分组`，空分组直接放入该容器，`host.group` 为空；`loadHostsFromDb` 对空 `groupPath` 同样放根级，不再建「未分组」。
+  3. `GroupTree.vue`：无分组容器不渲染标题/折叠箭头、不画引导线，主机用更小的根级缩进（`ROOT_HOST_INDENT = 12`）；拖到该容器按根级处理（`moveNodeToRoot`：分组提到根级末尾、主机变无分组），避免分组被嵌进不渲染标题的容器。
+  4. 路径与拖拽：`hostCurrentPath` / `applySessionList` 的路径收集忽略空组名，`moveHostToPath([])` 与 `moveNodeToRoot` 都把主机归入无分组容器并回写空 `group_path`；折叠/展开所有与「全折叠」状态统计跳过无分组容器。
+- 约束与权衡：复用现有 `HostGroup[]` 结构，用不渲染标题的容器承载根级主机，避免改动 `findHostById` / `findLocation` / `allHosts` 等查找与拖拽逻辑；数据库 `group_path` 空串即表示无分组，无需新增字段或迁移；本地 shell 主机仍按「本地环境」分组动态生成。
+- 验证：`npm run build` 通过（vue-tsc 0 错误、vite 119 模块），改动文件 IDE 诊断 0 条；本轮未改动 Rust。
+
 ## 2026-11-08 数据文件改用通用名 myterm.db
 
 - 背景/动机：全应用已收敛为一个 SQLite 文件多张表，`history.db` 以单个业务模块命名不再合适；用户希望文件名通用一些。

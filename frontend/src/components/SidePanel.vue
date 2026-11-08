@@ -168,7 +168,7 @@ onBeforeUnmount(() => {
     </header>
 
     <!-- 面板内容（Phase 1 占位，Phase 4+ 接真实数据） -->
-    <div class="panel-content">
+    <div class="panel-content" :class="{ 'panel-content--flush': panel.id === 'sessions' }">
       <!-- 会话面板：两段式（主机分组 / 连接树：主机为父、会话为子） -->
       <template v-if="panel.id === 'sessions'">
         <SessionPanel />
@@ -286,6 +286,12 @@ onBeforeUnmount(() => {
   flex: 1;
   overflow: auto;
   padding: 8px 0;
+}
+
+/* 会话面板首行就是「主机分组」分区头，本身已是标题条：
+   去掉顶部留白，让它紧贴上面的「连接管理」面板标题栏 */
+.panel-content--flush {
+  padding-top: 0;
 }
 
 .sessions-section {

@@ -84,11 +84,13 @@ watch(
   },
 );
 
-/** 必要信息齐全才可确认：IP、用户、分组必填；按认证方式校验对应凭证 */
+/** 分组下拉只列真实分组，排除无分组容器（空名） */
+const groupOptions = computed(() => session.hostGroups.filter((g) => !!g.name));
+
+/** 必要信息齐全才可确认：IP、用户必填；分组可选（留空放在最外层）；按认证方式校验对应凭证 */
 const canConfirm = computed(() => {
   const addr = hostAddress.value.trim();
   const user = hostUser.value.trim();
-  const group = hostGroupName.value.trim();
   const authOk =
     authMethod.value === "key"
       ? !!selectedKeyId.value
@@ -97,12 +99,11 @@ const canConfirm = computed(() => {
         : session.editingHostId
           ? true
           : hostPassword.value.length > 0;
-  return !!addr && !!user && !!group && authOk;
+  return !!addr && !!user && authOk;
 });
 
 const confirmHost = () => {
   if (!canConfirm.value) return;
-  if (!hostGroupName.value.trim()) return;
   const payload = {
     name: hostName.value.trim(),
     groupName: hostGroupName.value.trim(),
@@ -226,14 +227,14 @@ const cancelHost = () => {
             <div class="group-combo">
               <input
                 v-model="hostGroupName"
-                placeholder="分组（必填，可 / 多级，如 环境/区域）"
+                placeholder="分组（可选，留空放在最外层；可 / 多级，如 环境/区域）"
                 @focus="groupOpen = true"
                 @blur="groupOpen = false"
                 @keyup.enter="confirmHost"
               />
               <div v-show="groupOpen" class="group-pop">
                 <div
-                  v-for="g in session.hostGroups"
+                  v-for="g in groupOptions"
                   :key="g.id"
                   @mousedown.prevent="hostGroupName = g.name; groupOpen = false"
                 >
