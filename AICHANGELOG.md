@@ -1,5 +1,17 @@
 # AI 变更记录
 
+## 2026-11-08 全应用字体统一为 AdwaitaMono Nerd Font
+
+- 背景/动机：用户反馈设置画面、主机列表的命令提示符与菜单栏字体观感不一致，希望全部使用随包分发的 AdwaitaMono Nerd Font。排查发现两类原因：表单控件（button / input / select / textarea）的 UA 样式默认使用系统字体、不继承全局；另有若干组件显式指定 `Consolas, "Cascadia Mono", monospace` 或 `var(--ui-font, system-ui, sans-serif)`（该变量从未定义，实际回退系统无衬线字体）。
+- 关键改动点：
+  1. `nerd-font.css`：`--nerd-font` 扩展为完整回退链（AdwaitaMono → JetBrainsMono / FiraCode Nerd → Cascadia → Consolas → monospace），作为全应用唯一字体族来源；`App.vue` 全局 `font-family` 改为引用该变量。
+  2. `App.vue` 全局样式新增 `button, input, select, textarea, optgroup, option { font-family: inherit; }`，让设置页下拉框 / 输入框、菜单栏按钮、弹窗控件继承同一字体。
+  3. `SettingsPage.vue` / `CommandPalette.vue` / `CommandHistoryPanel.vue` / `TerminalCanvas.vue` 里 4 处 `Consolas, "Cascadia Mono", monospace` 改为 `var(--nerd-font)`；终端启动遮罩标题 / 副标题 2 处 `var(--ui-font, system-ui, sans-serif)` 改为 `var(--nerd-font)`。
+  4. Canvas 终端绘制的 `FONT_FAMILY` 原本已以 AdwaitaMono Nerd Font 开头，与 `--nerd-font` 链保持一致，未改动。
+- 约束与权衡：只统一字体族，不改各处的字号、字重、颜色与布局；`--nerd-font` 仍保留等宽回退链，字体文件加载失败时观感不塌陷；图标类（`.sp-ico` 等）本就用 `var(--nerd-font)`，本次一并纳入单一来源；中文仍按浏览器回退到系统中文字形（字体文件不含中文）。
+- 验证：`npm run build` 通过（vue-tsc 0 错误、vite 119 模块），改动文件 IDE 诊断 0 条；本轮未改动 Rust。
+
+
 ## 2026-11-08 文件管理工具栏精简：去掉来源标签，路径与按钮同行
 
 - 背景/动机：用户反馈文件管理顶部的「本地 · cmd / SSH · user@host」来源标签不必显示，路径与右侧导航按钮各占一行浪费空间，希望合并到同一行。

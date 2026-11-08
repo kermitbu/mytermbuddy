@@ -9,8 +9,11 @@
 }
 
 :root {
+  /* 全应用统一字体：首选随包分发的 AdwaitaMono Nerd Font，后续为同族 / 系统等宽回退。
+     全局样式与各组件都引用本变量，避免各处写不同的字体链。 */
   --nerd-font: "AdwaitaMono Nerd Font", "JetBrainsMono Nerd Font",
-    "FiraCode Nerd Font", "Cascadia Code", monospace;
+    "FiraCode Nerd Font", "Cascadia Code", "Cascadia Mono", Consolas,
+    "Courier New", monospace;
   /* 界面字号初值：配置加载前（首帧）也有确定值，避免 calc(var(...)) 失效 */
   --ui-font-size: 13px;
 }

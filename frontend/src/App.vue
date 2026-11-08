@@ -321,9 +321,15 @@ html, body, #app, #root {
   overflow: hidden;
   background: var(--bg-base);
   color: var(--fg);
-  font-family: "AdwaitaMono Nerd Font", "JetBrainsMono Nerd Font", "FiraCode Nerd Font", "Cascadia Code", "Cascadia Mono", Consolas, "Courier New", monospace;
+  font-family: var(--nerd-font);
   font-size: var(--ui-font-size);
   -webkit-font-smoothing: antialiased;
+}
+
+/* 表单控件的 UA 样式默认使用系统字体、不继承父级：显式继承，保证设置页输入框 / 下拉框、
+   菜单栏按钮、弹窗控件等与全局一样使用 AdwaitaMono Nerd Font */
+button, input, select, textarea, optgroup, option {
+  font-family: inherit;
 }
 </style>
 

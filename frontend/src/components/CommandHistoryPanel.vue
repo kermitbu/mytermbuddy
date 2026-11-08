@@ -216,7 +216,7 @@ const removeEntry = (entry: HistoryEntry) => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: Consolas, "Cascadia Mono", monospace;
+  font-family: var(--nerd-font);
   font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg);
 }

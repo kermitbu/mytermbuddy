@@ -1658,7 +1658,7 @@ defineExpose({ focus });
   border-radius: 6px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   overflow: hidden;
-  font-family: Consolas, "Cascadia Mono", monospace;
+  font-family: var(--nerd-font);
   font-size: calc(var(--ui-font-size) - 1px);
 }
 .sug-item {
@@ -1777,12 +1777,12 @@ defineExpose({ focus });
 .start-title {
   color: var(--fg);
   font-size: var(--ui-font-size);
-  font-family: var(--ui-font, system-ui, sans-serif);
+  font-family: var(--nerd-font);
 }
 .start-sub {
   color: var(--fg-dim);
   font-size: calc(var(--ui-font-size) - 2px);
-  font-family: var(--ui-font, system-ui, sans-serif);
+  font-family: var(--nerd-font);
 }
 /* ===== 终端右键菜单 ===== */
 .term-ctx {

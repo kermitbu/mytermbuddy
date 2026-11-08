@@ -299,7 +299,7 @@ onUnmounted(() => window.removeEventListener("keydown", onGlobalKeydown, true));
   border: 1px solid var(--border);
   font-size: calc(var(--ui-font-size) - 2px);
   color: var(--fg-muted);
-  font-family: Consolas, "Cascadia Mono", monospace;
+  font-family: var(--nerd-font);
 }
 .cp-group {
   font-size: calc(var(--ui-font-size) - 2px);

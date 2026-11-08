@@ -536,9 +536,9 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
   border-color: var(--accent);
 }
 
-/* 快捷键输入框用等宽字体，便于核对组合键 */
+/* 快捷键输入框用统一等宽字体，便于核对组合键 */
 .key-input {
-  font-family: Consolas, "Cascadia Mono", monospace;
+  font-family: var(--nerd-font);
 }
 
 .mini-btn {
