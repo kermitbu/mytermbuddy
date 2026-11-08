@@ -223,7 +223,7 @@ const onLeaveRoot = () => {
         <span class="sp-caret" :class="{ 'is-collapsed': collapsed.groups }">
           <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
         </span>
-        <span class="sp-head-title">主机分组</span>
+        <span class="sp-head-title">主机列表</span>
         <div class="sp-tools">
           <button class="sp-tool" title="新建连接" @click.stop="session.requestCreateHost()">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
@@ -261,7 +261,7 @@ const onLeaveRoot = () => {
         <span class="sp-caret" :class="{ 'is-collapsed': collapsed.connections }">
           <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
         </span>
-        <span class="sp-head-title">连接</span>
+        <span class="sp-head-title">连接列表</span>
       </div>
       <div v-show="!collapsed.connections" class="sp-list">
         <template v-for="node in connectionTree" :key="node.host.id">

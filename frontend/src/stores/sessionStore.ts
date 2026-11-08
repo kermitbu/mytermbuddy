@@ -257,7 +257,7 @@ export const useSessionStore = defineStore("session", () => {
     invoke("host_remove", { hostId: id }).catch((e) => console.warn("host_remove failed:", e));
   };
   /**
-   * 「新建连接」弹窗显隐（store 级布尔，标题栏菜单与侧栏「连接管理」按钮共用同一全局弹窗）。
+   * 「新建连接」弹窗显隐（store 级布尔，标题栏菜单与侧栏「会话管理」按钮共用同一全局弹窗）。
    * 弹窗 DOM 已提升为 App 级 NewHostDialog 组件（Teleport 到 body），故与侧栏是否可见无关；
    * requestCreateHost 仅置此布尔 + 清编辑态，调用方无需（也不应）联动侧栏显隐。
    */
