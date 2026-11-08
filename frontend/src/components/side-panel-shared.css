@@ -30,12 +30,13 @@
   transition: color 0.12s ease;
 }
 
+/* 折叠箭头线宽 2px：比常规细线更醒目，便于快速定位展开/折叠入口 */
 .sp-caret .chev {
   width: 14px;
   height: 14px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.4;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
   transition: transform 0.12s ease;

@@ -237,14 +237,17 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 0 2px var(--accent);
 }
 
+/* 面板标题栏：不再铺一整块亮灰底（var(--border) 在深底上偏亮、与内容区割裂），
+   改为与侧栏同底 + 一条弱分隔线；文字/图标降为次级前景，只做标识不做视觉焦点 */
 .panel-header {
   display: flex;
   align-items: center;
   gap: 8px;
   height: 36px;
   padding: 0 12px;
-  background: var(--border);
-  border-bottom: 1px solid var(--border-strong);
+  background: transparent;
+  border-bottom: 1px solid var(--border);
+  color: var(--fg-muted);
   cursor: default;
   user-select: none;
   flex-shrink: 0;
@@ -256,15 +259,16 @@ onBeforeUnmount(() => {
   cursor: default;
 }
 
-/* 拖拽中：源标题区半透明，提示已被"拿起" */
+/* 拖拽中：源标题区半透明 + 弱强调底色，提示已被"拿起"（不再用亮灰块） */
 .panel-header.dragging {
   opacity: 0.5;
-  background: var(--border-strong);
+  background: var(--accent-soft);
 }
 
 .panel-icon {
   display: flex;
   align-items: center;
+  color: var(--fg-dim);
 }
 .panel-icon :deep(.codicon) {
   width: 16px;
@@ -275,7 +279,7 @@ onBeforeUnmount(() => {
 .panel-title {
   font-size: calc(var(--ui-font-size) - 1px);
   font-weight: 600;
-  color: var(--fg);
+  color: var(--fg-muted);
 }
 
 .panel-content {

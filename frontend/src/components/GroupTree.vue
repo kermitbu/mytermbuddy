@@ -2,8 +2,12 @@
 /**
  * GroupTree —— 递归渲染主机分组树（类 VSCode 文件夹，支持多层嵌套）
  *
- * 每个分组标题可点击折叠/展开，主机相对所在分组缩进，子分组再缩进，
- * 形成清晰的层次关系。折叠状态来自 sessionStore.collapsedGroups（按 id 记录）。
+ * 层级基准：面板分区头「主机分组」是第 0 级，顶层具体分组（本地环境/测试…）
+ * 只比分区头多缩进 8px，能看出上下级即可；分组下的主机再退 16px，
+ * 给子项引导线与主机图标之间留出间距。
+ * 每个分组展开后，子项区域左侧有一条与该分组折叠箭头中心对齐的贯穿竖线，
+ * 折叠时随子项一起隐藏；多层分组各自成线，形成树形层级引导。
+ * 折叠状态来自 sessionStore.collapsedGroups（按 id 记录）。
  */
 import { ref } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
@@ -13,6 +17,15 @@ import { hostGlyph, hostGlyphColor, nf } from "../nerdIcons";
 defineOptions({ name: "GroupTree" });
 defineProps<{ groups: HostGroup[]; depth: number }>();
 const session = useSessionStore();
+
+/** 顶层具体分组缩进：比分区头（6px）多 8px，恰好能看出上下级 */
+const GROUP_INDENT = 14;
+/** 分组下主机缩进：比分组多 16px，让引导线与主机图标分开不重叠 */
+const HOST_INDENT = 30;
+/** 每多嵌一层分组的递进量 */
+const INDENT_STEP = 10;
+/** 折叠箭头宽 16px，中心距其左边缘 8px；引导线据此对齐箭头中心 */
+const CARET_CENTER = 8;
 
 /**
  * 第一段「主机分组」单击主机：不做任何选中/联动切换——会话切换只由第二段
@@ -173,14 +186,17 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
       'drop-before': session.dragOver?.id === g.id && session.dragOver.position === 'before',
       'drop-after': session.dragOver?.id === g.id && session.dragOver.position === 'after',
     }"
+    :style="{ '--guide-left': GROUP_INDENT + depth * INDENT_STEP + CARET_CENTER + 'px' }"
     @dragenter.prevent.stop="onDragOverGroup($event, g.id)"
     @dragover.prevent.stop="onDragOverGroup($event, g.id)"
     @dragleave="onGroupLeave($event, g.id)"
     @drop.prevent.stop="onDropGroup($event, g.id)"
   >
+    <!-- 分区头「主机分组」是第 0 级，具体分组按 depth 递进；
+         子项引导线的水平位置由父级 .sp-group 按 depth 统一下发 -->
     <div
       class="sp-group-title"
-      :style="{ paddingLeft: 12 + depth * 14 + 'px' }"
+      :style="{ paddingLeft: GROUP_INDENT + depth * INDENT_STEP + 'px' }"
       draggable="true"
       @click="session.toggleGroup(g.id)"
       @dragstart="onDragStart($event, g.id, 'group')"
@@ -200,7 +216,7 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
           'drop-before': session.dragOver?.id === h.id && session.dragOver.position === 'before',
           'drop-after': session.dragOver?.id === h.id && session.dragOver.position === 'after',
         }"
-        :style="{ paddingLeft: 12 + (depth + 1) * 14 + 'px' }"
+        :style="{ paddingLeft: HOST_INDENT + depth * INDENT_STEP + 'px' }"
         :draggable="!h.shell"
         @click="onHostClick"
         @dblclick="openHost(h)"
@@ -254,9 +270,37 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
   user-select: none;
 }
 
+/* 分组展开后的子项引导线：对齐该分组折叠箭头中心（--guide-left 由 .sp-group 按 depth 下发），
+   只贯穿本分组的主机与嵌套子分组，分组折叠时随 .sp-group-hosts 一起隐藏。
+   线在主机图标左侧约 8px，作为分组内容的左边界，让整组主机一眼可辨且不压住图标；
+   pointer-events: none 保证主机点击与拖拽放置判定不受影响 */
+.sp-group-hosts {
+  position: relative;
+}
+.sp-group-hosts::before {
+  content: "";
+  position: absolute;
+  left: var(--guide-left);
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border-strong);
+  pointer-events: none;
+}
+
 .sp-group-title:hover {
   color: var(--fg);
 }
+
+/* 缩进后分组名可用宽度变小：允许 flex 子项收缩并以省略号收尾，
+   避免自定义长分组名把整行撑出横向滚动条 */
+.sp-group-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 拖拽放置目标高亮（整个分组区块 = 嵌套进该分组） */
 .sp-group.drag-over {
   background: var(--border);
@@ -299,12 +343,13 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
   flex-shrink: 0;
 }
 
+/* 分组树折叠箭头同样用 2px 线宽，与侧栏其它分区头一致 */
 .sp-caret .chev {
   width: 14px;
   height: 14px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.4;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
   transition: transform 0.12s ease;
