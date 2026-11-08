@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-11-08 布局按钮选中态改为 dock 图标风格（左侧强调竖条）
+
+- 背景/动机：用户明确标题栏右侧三个布局按钮（≡ / ◧ / ◨）的选中效果要参考 CodeBuddy / VS Code 活动栏 dock 图标——即激活时仅「左侧强调竖条 + 图标高亮」，不要整块背景、也不要底部细条。上一轮的「底部 2px 细条」不是 dock 风格，本轮纠正。
+- 关键改动点：`TitleBar.vue` 的 `.tb-layout-btn.is-on` 把 `box-shadow: inset 0 -2px 0 var(--accent)`（底部条）换成 `border-left-color: var(--accent)`（左侧竖条）；普通态加 `border-left: 2px solid transparent` 占位，保证开关切换时按钮宽度不跳；`transition` 同步由 `box-shadow` 改为 `border-color`。打开态仍只改文字色 + 左竖条，**无背景填充**；hover 由通用规则给淡灰背景（临时交互态，dock 图标也有）。
+- 约束与权衡：仍是同一组按钮、同一套开关逻辑（showActivityBar / showLeftSidebar / showRightSidebar），`aria-pressed`、动态 tooltip、快捷键、菜单项均不变；竖条贴最左边缘、高度贯穿按钮，更贴近 VS Code 活动栏观感；圆角下竖条两端有极轻微弧度，可接受。
+- 验证：`npm run build` 通过（vue-tsc 0 错误、vite 119 模块），改动文件 IDE 诊断 0 条；本轮未改动 Rust。
+
+
 ## 2026-11-08 布局按钮打开态改为克制高亮（去掉整块背景填充）
 
 - 背景/动机：用户反馈侧栏打开时右侧布局按钮整块背景变色（上一轮加的 `background: var(--accent-soft)`），观感过重，希望贴近 CodeBuddy / VS Code 的克制效果（仅高亮、不涂满背景）。

@@ -385,10 +385,11 @@ const onDragStart = (e: MouseEvent) => {
   padding-right: 8px;
 }
 
-/* 布局开关：与窗口按钮同高热区、更宽松的间距 */
+/* 布局开关：与窗口按钮同高热区、更宽松的间距；左侧透明占位边保持开关等宽 */
 .tb-layout-btn {
   background: none;
   border: none;
+  border-left: 2px solid transparent;
   color: var(--fg-dim);
   height: 40px;
   min-width: 44px;
@@ -396,14 +397,14 @@ const onDragStart = (e: MouseEvent) => {
   cursor: default;
   font-size: calc(var(--ui-font-size) + 6px);
   line-height: 1;
-  transition: background 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
 }
 
-/* 打开态：克制高亮（贴近 VS Code 活动栏 / CodeBuddy）——仅文字强调色 + 底部 2px 细条，
-   不再整块背景填充；关闭态是灰字无底。hover 时由下方通用规则给淡灰背景。 */
+/* 打开态：参考 VS Code 活动栏 / CodeBuddy dock 图标——仅左侧强调竖条 + 图标高亮，
+   不填充背景；关闭态是灰字无底（左侧透明占位保持等宽）。hover 由通用规则给淡灰背景。 */
 .tb-layout-btn.is-on {
   color: var(--accent);
-  box-shadow: inset 0 -2px 0 var(--accent);
+  border-left-color: var(--accent);
 }
 .tb-layout-btn.is-on:hover {
   color: var(--accent);
