@@ -1,12 +1,11 @@
 <template>
   <section class="sftp-panel">
     <div class="sftp-toolbar">
-      <span class="sftp-source" :title="sourceTitle">{{ sourceLabel }}</span>
+      <span class="sftp-path" :title="currentPath">{{ activeTab ? currentPath || "…" : "" }}</span>
       <button @click="goUp" :disabled="!canGoUp || loading || !activeTab" title="上级目录">↑</button>
       <button @click="goHome" :disabled="!activeTab || loading" title="起始目录">⌂</button>
       <button @click="refresh" :disabled="!activeTab || loading" title="刷新">⟳</button>
     </div>
-    <div class="sftp-path" v-if="activeTab">{{ currentPath || "…" }}</div>
     <div class="sftp-list" v-if="activeTab">
       <div
         v-for="e in entries"
@@ -83,14 +82,6 @@ const activeTab = computed<TermTab | null>(() => {
 });
 const isRemote = computed(() => !!activeTab.value?.ssh);
 const sessionId = computed(() => activeTab.value?.sessionId ?? "");
-const sourceLabel = computed(() => {
-  const t = activeTab.value;
-  if (!t) return "未连接终端";
-  return isRemote.value
-    ? `SSH · ${t.ssh?.user ?? ""}@${t.ssh?.host ?? ""}`
-    : `本地 · ${t.shell ?? "终端"}`;
-});
-const sourceTitle = computed(() => activeTab.value?.title ?? "");
 const canGoUp = computed(() => {
   const p = currentPath.value.replace(/\/+$/, "");
   if (!p || p === "/") return false;
@@ -372,21 +363,24 @@ function formatSize(s?: number): string {
 }
 .sftp-toolbar {
   display: flex;
+  align-items: center;
   gap: 4px;
 }
-.sftp-source {
+/* 当前路径与导航按钮同一行：占满剩余宽度，过长用省略号收尾（title 可看完整路径） */
+.sftp-path {
   flex: 1;
   min-width: 0;
   height: 26px;
   line-height: 26px;
   padding: 0 6px;
-  color: var(--fg-muted);
   font-size: calc(var(--ui-font-size) - 2px);
+  color: var(--fg-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .sftp-toolbar button {
+  flex-shrink: 0;
   height: 26px;
   min-width: 26px;
   border: 1px solid var(--border-strong);
@@ -394,11 +388,6 @@ function formatSize(s?: number): string {
   background: var(--bg-base);
   color: var(--fg);
   cursor: default;
-}
-.sftp-path {
-  font-size: calc(var(--ui-font-size) - 2px);
-  color: var(--fg-muted);
-  word-break: break-all;
 }
 .sftp-list {
   flex: 1;
