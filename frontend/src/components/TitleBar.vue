@@ -220,9 +220,33 @@ const onDragStart = (e: MouseEvent) => {
     <!-- 标题栏不再放搜索框：搜索入口保留在活动栏 / 侧栏面板与 Ctrl+Shift+F -->
 
     <div class="tb-right">
-      <button class="tb-layout-btn" title="切换活动栏" @mousedown.stop @click="store.showActivityBar = !store.showActivityBar" @dblclick.stop>≡</button>
-      <button class="tb-layout-btn" title="切换主侧栏" @mousedown.stop @click="store.showLeftSidebar = !store.showLeftSidebar" @dblclick.stop>◧</button>
-      <button class="tb-layout-btn" title="切换辅助侧栏" @mousedown.stop @click="store.showRightSidebar = !store.showRightSidebar" @dblclick.stop>◨</button>
+      <button
+        class="tb-layout-btn"
+        :class="{ 'is-on': store.showActivityBar }"
+        :aria-pressed="store.showActivityBar"
+        :title="store.showActivityBar ? '隐藏活动栏' : '显示活动栏'"
+        @mousedown.stop
+        @click="store.showActivityBar = !store.showActivityBar"
+        @dblclick.stop
+      >≡</button>
+      <button
+        class="tb-layout-btn"
+        :class="{ 'is-on': store.showLeftSidebar }"
+        :aria-pressed="store.showLeftSidebar"
+        :title="store.showLeftSidebar ? '隐藏主侧栏' : '显示主侧栏'"
+        @mousedown.stop
+        @click="store.showLeftSidebar = !store.showLeftSidebar"
+        @dblclick.stop
+      >◧</button>
+      <button
+        class="tb-layout-btn"
+        :class="{ 'is-on': store.showRightSidebar }"
+        :aria-pressed="store.showRightSidebar"
+        :title="store.showRightSidebar ? '隐藏辅助侧栏' : '显示辅助侧栏'"
+        @mousedown.stop
+        @click="store.showRightSidebar = !store.showRightSidebar"
+        @dblclick.stop
+      >◨</button>
       <span class="tb-sep" />
       <button class="tb-win-btn" title="最小化" @mousedown.stop @click="minimize" @dblclick.stop>
         <svg class="tb-win-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12v1H2z" /></svg>
@@ -357,21 +381,33 @@ const onDragStart = (e: MouseEvent) => {
 .tb-right {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding-right: 4px;
+  gap: 4px;
+  padding-right: 8px;
 }
 
-/* 布局开关：胶囊样式（同左侧菜单），图标更大 */
+/* 布局开关：与窗口按钮同高热区、更宽松的间距 */
 .tb-layout-btn {
   background: none;
   border: none;
-  color: var(--fg);
-  height: 32px;
-  min-width: 42px;
-  margin: 0 2px;
+  color: var(--fg-dim);
+  height: 40px;
+  min-width: 44px;
   border-radius: 6px;
   cursor: default;
-  font-size: calc(var(--ui-font-size) + 5px);
+  font-size: calc(var(--ui-font-size) + 6px);
+  line-height: 1;
+  transition: background 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+}
+
+/* 打开态：强调色图标 + 弱底 + 底部强调条；关闭态是灰字无底 */
+.tb-layout-btn.is-on {
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.tb-layout-btn.is-on:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 /* 窗口控制：保持 Windows 惯例的通高热区；图标用 codicon 风格 SVG（与 VS Code 一致） */
@@ -380,7 +416,8 @@ const onDragStart = (e: MouseEvent) => {
   border: none;
   color: var(--fg);
   height: 40px;
-  min-width: 46px;
+  min-width: 48px;
+  border-radius: 6px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -389,14 +426,15 @@ const onDragStart = (e: MouseEvent) => {
 }
 
 .tb-win-ico {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   fill: currentColor;
 }
 
 .tb-layout-btn:hover,
 .tb-win-btn:hover {
   background: var(--border);
+  color: var(--fg);
 }
 
 .tb-close:hover {
@@ -406,8 +444,8 @@ const onDragStart = (e: MouseEvent) => {
 
 .tb-sep {
   width: 1px;
-  height: 20px;
-  background: var(--border);
-  margin: 0 6px;
+  height: 22px;
+  background: var(--border-strong);
+  margin: 0 8px;
 }
 </style>
