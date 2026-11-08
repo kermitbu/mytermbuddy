@@ -1,8 +1,10 @@
 //! history —— 命令历史持久化（SQLite）
 //!
-//! 数据库文件与 `config.yaml` 采用同一路径策略（见 `config::resolve_data_dir`）：
+//! 全应用共用同一个数据库文件 `myterm.db`（见 `config::DB_FILE`），按模块分表保存
+//! （本模块 `command_history`、`hosts` 模块的 `hosts` 等）；文件与 `config.yaml` 同目录
+//! （见 `config::resolve_data_dir`）：
 //! 1. 可执行程序同级存在 `config.yaml`（便携模式）→ 用可执行文件所在目录；
-//! 2. 否则 → 用户目录下 `~/.myterm/history.db`。
+//! 2. 否则 → 用户目录下 `~/.myterm/myterm.db`。
 //!
 //! 表 `command_history`：
 //! - `id` 自增主键（前端列表 key，不参与业务）；
@@ -23,8 +25,6 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use tauri::{AppHandle, State};
 
-/// 数据库文件名（与 config.yaml 同目录）
-const DB_FILE: &str = "history.db";
 /// 数据库保留条数上限（同时是「高频补全集」的来源容量）
 pub const MAX_ENTRIES: i64 = 5000;
 /// 历史面板单次返回条数（最近 N 条足够翻查，避免前端一次渲染过多节点）
@@ -72,9 +72,12 @@ impl HistoryState {
         let dir = crate::config::resolve_data_dir(app);
         fs::create_dir_all(&dir)
             .map_err(|e| format!("创建数据目录 {} 失败: {e}", dir.display()))?;
-        let path = dir.join(DB_FILE);
+        let path = dir.join(crate::config::DB_FILE);
         let conn = Connection::open(&path)
             .map_err(|e| format!("打开数据库 {} 失败: {e}", path.display()))?;
+        // 主机模块持有同一文件的另一条连接：并发写时等待锁，避免 SQLITE_BUSY 直接失败
+        conn.busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(|e| format!("设置数据库忙等待失败: {e}"))?;
         ensure_schema(&conn).map_err(|e| format!("初始化命令历史表失败: {e}"))?;
         Ok(Self {
             conn: Mutex::new(conn),

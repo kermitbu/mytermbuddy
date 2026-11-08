@@ -41,10 +41,28 @@ export interface Host {
   authMethod?: "password" | "key" | "key_inline";
   /** 密钥库中的密钥 id（authMethod=key 时使用） */
   keyId?: string;
-  /** 内联私钥内容（authMethod=key_inline 时使用，明文仅前端内存，不落盘） */
+  /** 内联私钥内容（authMethod=key_inline 时使用；经后端 secrets 加密落盘，前端仅编辑/连接时持有） */
   keyData?: string;
   /** 私钥/加密私钥的口令（可选） */
   keyPassphrase?: string;
+}
+
+/** 数据库 hosts 表中的一条持久化配置；密码/私钥由 Rust 加密 KV 保存，host_list 时才合并进返回值 */
+export interface HostRecord {
+  hostId: string;
+  name: string;
+  groupPath: string;
+  hostType: string;
+  address: string;
+  port: number;
+  username: string;
+  authMethod: string;
+  keyId: string;
+  icon: number | null;
+  iconColor: string;
+  password: string;
+  keyData: string;
+  keyPassphrase: string;
 }
 
 /** Rust SessionManager 推送的主机条目（字段名与 serde 序列化对齐） */
@@ -232,6 +250,8 @@ export const useSessionStore = defineStore("session", () => {
     sessions.value = sessions.value.filter((s) => s.hostId !== id);
     // 同步后端注册表（失败仅告警，不阻断前端删除）
     invoke("remove_host", { hostId: id }).catch((e) => console.warn("remove_host failed:", e));
+    // 同步删除数据库记录与加密凭据，避免重启后主机又出现
+    invoke("host_remove", { hostId: id }).catch((e) => console.warn("host_remove failed:", e));
   };
   /**
    * 「新建连接」弹窗显隐（store 级布尔，标题栏菜单与侧栏「连接管理」按钮共用同一全局弹窗）。
@@ -310,6 +330,9 @@ export const useSessionStore = defineStore("session", () => {
       keyData: host.keyData,
       keyPassphrase: host.keyPassphrase,
     });
+    // 以树中真实路径为准同步 Host.group，保证下次打开连接传给后端的 group 与数据库一致
+    host.group = hostCurrentPath(id).join("/");
+    saveHost(host);
   };
 
   /** 按「/」分隔的路径定位或新建分组（如 环境/区域/集群），逐级缺失则创建，返回最深一层分组 */
@@ -415,7 +438,10 @@ export const useSessionStore = defineStore("session", () => {
     const groupName = payload.groupName.trim() || (isSsh ? "SSH" : "默认分组");
     // 分组支持「a/b/c」路径：逐级定位或新建，主机归入最深一层
     const group = ensureGroupPath(groupName);
+    host.group = groupName;
     group.hosts.push(host);
+    // 主机配置落库：重启后由 host_list 恢复，前端不再临时注入任何预设连接
+    saveHost(host);
     selectedHostId.value = id;
     if (isSsh) {
       // SSH：开终端 tab，TerminalCanvas 挂载时调 create_ssh_session 建立真实连接（幂等）；
@@ -446,38 +472,72 @@ export const useSessionStore = defineStore("session", () => {
     }
   };
 
-  /**
-   * 预置测试连接：每次启动确保存在 192.168.100.137 的 SSH 主机（用户要求免手动重复添加）。
-   * 仅向分组树加一条 Host，不自动开 tab、不调后端（SSH 连接参数本就不落盘）；
-   * 同地址已存在（含后端 session-list 推送）则跳过，避免重复。打开前需先「编辑」填用户名/密码（端口默认 22）。
-   */
-  const seedTestHost = () => {
-    const addr = "192.168.100.137";
-    const exists = (() => {
-      let found = false;
-      const walk = (gs: HostGroup[]) => {
-        for (const g of gs) {
-          if (g.hosts.some((h) => h.address === addr)) found = true;
-          if (g.children) walk(g.children);
-        }
-      };
-      walk(hostGroups.value);
-      return found;
-    })();
-    if (exists) return;
-    const group = ensureGroupPath("测试");
-    group.hosts.push({
-      id: "h_seed_test_137",
-      name: "测试机 137",
-      connected: false,
-      hostType: "ssh",
-      group: "测试",
-      address: addr,
-      user: "kermit",
-      password: "Dfitc@123456",
-      port: 22,
-      status: "disconnected",
-    });
+  /** Host（运行时状态）→ HostRecord（数据库记录），只带可持久化字段 */
+  const toRecord = (h: Host, groupPath: string): HostRecord => ({
+    hostId: h.id,
+    name: h.name,
+    groupPath,
+    // 以「是否有地址」为准判定 SSH：session-list 推来的 host_type 可能是 unknown，
+    // 存错会让重启后 openHostNewTab 回退到本地 shell
+    hostType: h.address ? "ssh" : h.hostType === "preset" ? "preset" : "local",
+    address: h.address || "",
+    port: h.port || 22,
+    username: h.user || "",
+    authMethod: h.authMethod || "password",
+    keyId: h.keyId || "",
+    icon: h.icon ?? null,
+    iconColor: h.iconColor || "",
+    password: h.password || "",
+    keyData: h.keyData || "",
+    keyPassphrase: h.keyPassphrase || "",
+  });
+
+  /** HostRecord（数据库记录）→ Host（运行时状态）；连接状态随后由 session-list 事件补齐 */
+  const fromRecord = (r: HostRecord): Host => ({
+    id: r.hostId,
+    name: r.name,
+    connected: false,
+    hostType: r.hostType || "ssh",
+    address: r.address || undefined,
+    user: r.username || undefined,
+    password: r.password || undefined,
+    port: r.port || 22,
+    icon: r.icon ?? undefined,
+    iconColor: r.iconColor || undefined,
+    authMethod: (r.authMethod as Host["authMethod"]) || "password",
+    keyId: r.keyId || undefined,
+    keyData: r.keyData || undefined,
+    keyPassphrase: r.keyPassphrase || undefined,
+    group: r.groupPath,
+    status: "disconnected",
+  });
+
+  /** 把一条主机配置写入数据库（新建 / 编辑后调用）；失败只告警，不撤销前端内存态 */
+  const saveHost = (h: Host) => {
+    const path = hostCurrentPath(h.id);
+    const groupPath = path.length ? path.join("/") : h.group || "";
+    invoke("host_save", { host: toRecord(h, groupPath) }).catch((e) =>
+      console.warn("host_save failed:", e),
+    );
+  };
+
+  /** 启动时从数据库加载主机清单：数据库是主机配置的唯一来源，
+   *  session-list 只负责补连接状态，避免事件先到时把主机构造成缺凭据的占位条目 */
+  const loadHostsFromDb = async () => {
+    try {
+      const records = await invoke<HostRecord[]>("host_list");
+      for (const r of records) {
+        if (findHostById(r.hostId)) continue;
+        const path = (r.groupPath || "")
+          .split("/")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const group = ensureGroupPath(path.length ? path.join("/") : "未分组");
+        group.hosts.push(fromRecord(r));
+      }
+    } catch (e) {
+      console.warn("host_list failed:", e);
+    }
   };
 
   // 每个分组独立折叠（按 id 记录），供递归树组件使用
@@ -718,12 +778,13 @@ export const useSessionStore = defineStore("session", () => {
   const LOCAL_ENV_GROUP = "本地环境";
 
   /**
-   * 启动会话数据同步：拉取一次全量列表，并订阅 `session-list` 事件持续更新。
-   * 真实数据优先：主机/会话状态以 Rust SessionManager 为准，前端分组树仅在
-   * 客户端手动新建分组/拖拽归类时变更，事件到达时按 id 合并（更新状态、按 group 移动、补新增）。
-   * Tauri 未就绪 / 调用失败时静默跳过，不阻塞面板渲染。
+   * 启动会话数据同步：先从主机库加载配置，再订阅 `session-list` 事件持续更新连接状态。
+   * 主机配置以数据库为准；Rust SessionManager 只推送会话/状态，事件到达时按 id 合并
+   * （更新状态、按 group 移动、补新增本地 shell 主机）。Tauri 未就绪时静默跳过，不阻塞面板渲染。
    */
   const initSessionSync = async () => {
+    // 数据库主机先入树，后续事件只覆盖状态字段，不会把带凭据的配置降级成占位条目
+    await loadHostsFromDb();
     try {
       // 先订阅再拉快照：后端在启动期可能有「后台深度检测」（Git Bash 非标路径 / WSL 发行版枚举）
       // 通过 session-list 事件补推，先建立监听可避免事件早于订阅而漏更新的竞态。
@@ -737,8 +798,6 @@ export const useSessionStore = defineStore("session", () => {
     } catch (e) {
       console.warn("session-list sync failed:", e);
     }
-    // 始终确保测试连接存在（即便后端不可用，前端也有条目可编辑/打开）
-    seedTestHost();
   };
 
   /**
@@ -779,8 +838,10 @@ export const useSessionStore = defineStore("session", () => {
       if (!same) moveHostToPath(c.host, target);
       remaining.delete(c.host.id);
     }
-    // 新增 Rust 中存在、树中缺失的主机
+    // 只补本地 shell 主机（由系统检测动态生成、不入库）；SSH 等受管主机一律从 SQLite 加载，
+    // session-list 不再凭空创建缺凭据的条目
     for (const rh of remaining.values()) {
+      if (rh.host_type !== "local") continue;
       const host: Host = {
         id: rh.host_id,
         name: rh.display_name,
@@ -832,9 +893,12 @@ export const useSessionStore = defineStore("session", () => {
     else hostGroups.value.push({ id: `g_${Date.now()}_${Math.random().toString(36).slice(2)}`, name: "未分组", hosts: [host] });
   };
 
-  /** 拖拽归类后持久化分组到 Rust（后端记录 group，事件回推后前端按新路径重排） */
+  /** 分组变化（拖拽归类 / 编辑弹窗改分组）：同步 Rust 运行期状态与数据库分组路径 */
   const setHostGroup = (hostId: string, group: string) => {
+    const host = findHostById(hostId);
+    if (host) host.group = group;
     invoke("set_host_group", { hostId, group }).catch((e) => console.warn("set_host_group failed:", e));
+    invoke("host_set_group", { hostId, group }).catch((e) => console.warn("host_set_group failed:", e));
   };
 
   // --- 命令群发（Phase 4 接 Rust broadcast_command 真实写入多 PTY） ---

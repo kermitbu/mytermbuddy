@@ -1,0 +1,434 @@
+//! hosts —— 用户管理的主机连接配置持久化（SQLite）
+//!
+//! 定位：会话面板的主机清单（新建 / 编辑 / 删除 / 分组）以数据库中的 `hosts` 表为准。
+//! 与命令历史共用同一个 `myterm.db` 文件（见 `config::DB_FILE`），按模块分表；
+//! Rust `SessionManager` 只维护运行期的会话与连接状态，不持有主机配置。
+//!
+//! 表结构：`hosts` 存主机 id、展示名、分组路径、类型、地址 / 端口 / 用户名、认证方式、
+//! 图标等非敏感字段；表初始为空，主机由用户在连接管理里手动添加。
+//!
+//! 安全约束：密码 / 内联私钥 / 私钥口令不写入 SQLite，改由 `secrets` 模块的
+//! AES-256-GCM 加密 KV（命名空间 `host_credentials`，按 host_id 索引）保存；
+//! `host_list` 时才在 Rust 内存里解密并合并进返回值，供前端打开连接使用。
+//! 所有 SQL 均参数化，写入前做长度 / 枚举校验，避免异常载荷与注入风险。
+
+use std::fs;
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
+
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tauri::{AppHandle, State};
+
+/// 加密 KV 中存放主机凭据的命名空间
+const SECRET_NS: &str = "host_credentials";
+
+/// 建表语句（IF NOT EXISTS 保证重复启动幂等；与 command_history 同库不同表）
+const SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS hosts (
+        host_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        group_path TEXT NOT NULL DEFAULT '',
+        host_type TEXT NOT NULL DEFAULT 'ssh',
+        address TEXT NOT NULL DEFAULT '',
+        port INTEGER NOT NULL DEFAULT 22,
+        username TEXT NOT NULL DEFAULT '',
+        auth_method TEXT NOT NULL DEFAULT 'password',
+        key_id TEXT NOT NULL DEFAULT '',
+        icon INTEGER,
+        icon_color TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_hosts_group ON hosts(group_path);
+";
+
+/// 一条持久化的主机配置。
+///
+/// 字段用 camelCase 与前端 TS 接口对齐（Tauri 会做序列化校验）。
+/// `password` / `keyData` / `keyPassphrase` 仅出现在 IPC 载荷与前端内存，
+/// 由 `host_save` 拆出写入加密 KV，`host_list` 时再合并回来，不进入 `hosts` 表。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostRecord {
+    pub host_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub group_path: String,
+    #[serde(default)]
+    pub host_type: String,
+    #[serde(default)]
+    pub address: String,
+    #[serde(default)]
+    pub port: u16,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub auth_method: String,
+    #[serde(default)]
+    pub key_id: String,
+    #[serde(default)]
+    pub icon: Option<i64>,
+    #[serde(default)]
+    pub icon_color: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
+    pub key_data: String,
+    #[serde(default)]
+    pub key_passphrase: String,
+}
+
+/// 主机数据库状态：单连接 + Mutex（rusqlite `Connection` 非 Sync，不能直接放 State）
+pub struct HostState {
+    conn: Mutex<Connection>,
+}
+
+impl HostState {
+    /// 打开（必要时创建目录）、在共用数据库文件里建 `hosts` 表。
+    ///
+    /// # 参数
+    /// - `app`：Tauri 句柄，用于解析数据目录（与命令历史共用 `config::DB_FILE`）。
+    ///
+    /// # 返回
+    /// 成功返回可注入 State 的句柄；目录 / 数据库不可用时返回错误，由调用方降级内存库。
+    pub fn load(app: &AppHandle) -> Result<Self, String> {
+        let dir = crate::config::resolve_data_dir(app);
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("创建数据目录 {} 失败: {e}", dir.display()))?;
+        let path = dir.join(crate::config::DB_FILE);
+        let conn = open_connection(&path)?;
+        ensure_schema(&conn).map_err(|e| format!("初始化主机表失败: {e}"))?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    /// 内存库降级（磁盘不可用 / 单测）：只建表，保证本次会话内主机功能可用
+    pub fn in_memory() -> Result<Self, String> {
+        let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
+        ensure_schema(&conn).map_err(|e| e.to_string())?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+}
+
+/// 打开共用数据库文件；与历史模块各持一条连接，设置忙等待避免并发写锁冲突
+fn open_connection(path: &Path) -> Result<Connection, String> {
+    let conn =
+        Connection::open(path).map_err(|e| format!("打开数据库 {} 失败: {e}", path.display()))?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))
+        .map_err(|e| format!("设置数据库忙等待失败: {e}"))?;
+    Ok(conn)
+}
+
+/// 建表（含索引），重复调用幂等
+fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(SCHEMA)
+}
+
+/// 取数据库锁（中毒时返回可读错误，不让 panic 穿透到 UI）
+fn lock(state: &HostState) -> Result<MutexGuard<'_, Connection>, String> {
+    state
+        .conn
+        .lock()
+        .map_err(|_| "主机数据库锁失败".to_string())
+}
+
+/// 当前 Unix 毫秒时间戳（仅写入时调用，冷路径）
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(0))
+        .unwrap_or(0)
+}
+
+/// 写入前校验：限制字段长度与枚举值，避免异常载荷撑大数据库 / 加密文件；
+/// SQL 一律使用参数绑定，字段内容不参与语句拼接。
+fn validate(h: &HostRecord) -> Result<(), String> {
+    if h.host_id.trim().is_empty() || h.host_id.len() > 128 {
+        return Err("主机 id 非法".into());
+    }
+    if h.name.is_empty() || h.name.len() > 256 {
+        return Err("主机名称为空或过长".into());
+    }
+    if h.group_path.len() > 512
+        || h.address.len() > 256
+        || h.username.len() > 256
+        || h.key_id.len() > 256
+        || h.icon_color.len() > 64
+    {
+        return Err("主机字段过长".into());
+    }
+    if h.password.len() > 1024 || h.key_data.len() > 16_384 || h.key_passphrase.len() > 1024 {
+        return Err("凭据字段过长".into());
+    }
+    if !matches!(h.host_type.as_str(), "local" | "ssh" | "preset") {
+        return Err("未知主机类型".into());
+    }
+    if !matches!(h.auth_method.as_str(), "password" | "key" | "key_inline") {
+        return Err("未知认证方式".into());
+    }
+    Ok(())
+}
+
+/// 读取全部主机（不含敏感字段），按分组路径与名称排序，前端据此构建分组树
+fn list_records(conn: &Connection) -> rusqlite::Result<Vec<HostRecord>> {
+    let mut stmt = conn.prepare(
+        "SELECT host_id, name, group_path, host_type, address, port, username,
+                auth_method, key_id, icon, icon_color
+         FROM hosts ORDER BY group_path, name",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        let port: i64 = row.get(5)?;
+        Ok(HostRecord {
+            host_id: row.get(0)?,
+            name: row.get(1)?,
+            group_path: row.get(2)?,
+            host_type: row.get(3)?,
+            address: row.get(4)?,
+            // 端口写入时已由 u16 约束；旧数据异常时回落到 22
+            port: u16::try_from(port).unwrap_or(22),
+            username: row.get(6)?,
+            auth_method: row.get(7)?,
+            key_id: row.get(8)?,
+            icon: row.get(9)?,
+            icon_color: row.get(10)?,
+            password: String::new(),
+            key_data: String::new(),
+            key_passphrase: String::new(),
+        })
+    })?;
+    rows.collect()
+}
+
+/// 新增或更新一条主机（按 host_id 冲突更新，保留 created_at）
+fn upsert_record(conn: &Connection, r: &HostRecord) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO hosts
+            (host_id, name, group_path, host_type, address, port, username,
+             auth_method, key_id, icon, icon_color, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+         ON CONFLICT(host_id) DO UPDATE SET
+             name = excluded.name,
+             group_path = excluded.group_path,
+             host_type = excluded.host_type,
+             address = excluded.address,
+             port = excluded.port,
+             username = excluded.username,
+             auth_method = excluded.auth_method,
+             key_id = excluded.key_id,
+             icon = excluded.icon,
+             icon_color = excluded.icon_color",
+        params![
+            r.host_id,
+            r.name,
+            r.group_path,
+            r.host_type,
+            r.address,
+            i64::from(r.port),
+            r.username,
+            r.auth_method,
+            r.key_id,
+            r.icon,
+            r.icon_color,
+            now_ms()
+        ],
+    )?;
+    Ok(())
+}
+
+/// 列出全部主机配置（含解密后的凭据）。
+///
+/// 凭据读取按主机逐条进行：主机数量通常为几十台、且仅在启动时调用，属冷路径；
+/// 换来的好处是 SQLite 与前端源码都不保存明文密码 / 私钥。
+#[tauri::command]
+pub fn host_list(app: AppHandle, state: State<'_, HostState>) -> Result<Vec<HostRecord>, String> {
+    let conn = lock(&state)?;
+    let mut records = list_records(&conn).map_err(|e| format!("读取主机列表失败: {e}"))?;
+    drop(conn);
+    let store = crate::secrets::open(&app).ok();
+    for r in &mut records {
+        if let Some(v) = store.as_ref().and_then(|s| s.get(SECRET_NS, &r.host_id)) {
+            r.password = v
+                .get("password")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            r.key_data = v
+                .get("keyData")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            r.key_passphrase = v
+                .get("keyPassphrase")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+        }
+    }
+    Ok(records)
+}
+
+/// 新增或更新一条主机：非敏感字段写 SQLite，敏感字段写加密 KV。
+///
+/// 前端在「新建 / 编辑连接」确认后调用；写入失败会返回错误，由前端告警但不撤销内存态。
+#[tauri::command]
+pub fn host_save(
+    app: AppHandle,
+    state: State<'_, HostState>,
+    host: HostRecord,
+) -> Result<(), String> {
+    validate(&host)?;
+    {
+        let conn = lock(&state)?;
+        upsert_record(&conn, &host).map_err(|e| format!("保存主机失败: {e}"))?;
+    }
+    let id = host.host_id.clone();
+    let val = json!({
+        "password": host.password,
+        "keyData": host.key_data,
+        "keyPassphrase": host.key_passphrase,
+    });
+    crate::secrets::open(&app)?
+        .set(SECRET_NS, &id, val)
+        .map_err(|e| format!("保存主机凭据失败: {e}"))
+}
+
+/// 删除一条主机：同时清 SQLite 行与加密 KV 记录，避免残留孤立凭据。
+#[tauri::command]
+pub fn host_remove(
+    app: AppHandle,
+    state: State<'_, HostState>,
+    host_id: String,
+) -> Result<(), String> {
+    {
+        let conn = lock(&state)?;
+        conn.execute("DELETE FROM hosts WHERE host_id = ?1", params![host_id])
+            .map_err(|e| format!("删除主机失败: {e}"))?;
+    }
+    if let Ok(store) = crate::secrets::open(&app) {
+        if let Err(e) = store.remove(SECRET_NS, &host_id) {
+            log::warn!("hosts: 清理主机凭据失败: {e}");
+        }
+    }
+    Ok(())
+}
+
+/// 只更新分组路径（抽成纯函数，便于单测直接验证，无需构造 Tauri State）
+fn set_group(conn: &Connection, host_id: &str, group: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE hosts SET group_path = ?2 WHERE host_id = ?1",
+        params![host_id, group],
+    )?;
+    Ok(())
+}
+
+/// 只更新分组路径（拖拽归类 / 编辑弹窗改分组时调用），不触碰其它字段。
+#[tauri::command]
+pub fn host_set_group(
+    state: State<'_, HostState>,
+    host_id: String,
+    group: String,
+) -> Result<(), String> {
+    if group.len() > 512 {
+        return Err("分组路径过长".into());
+    }
+    let conn = lock(&state)?;
+    set_group(&conn, &host_id, &group).map_err(|e| format!("更新主机分组失败: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 内存库 + 建表（与 history.rs 单测一致，避免产生临时数据库文件）
+    fn mem() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        ensure_schema(&conn).unwrap();
+        conn
+    }
+
+    fn sample() -> HostRecord {
+        HostRecord {
+            host_id: "h_1".into(),
+            name: "测试机".into(),
+            group_path: "测试/华东".into(),
+            host_type: "ssh".into(),
+            address: "10.0.0.1".into(),
+            port: 2222,
+            username: "tester".into(),
+            auth_method: "password".into(),
+            key_id: String::new(),
+            icon: Some(0xf17c),
+            icon_color: "#89b4fa".into(),
+            password: "secret".into(),
+            key_data: String::new(),
+            key_passphrase: String::new(),
+        }
+    }
+
+    #[test]
+    fn empty_db_has_no_hosts_and_schema_is_idempotent() {
+        let conn = mem();
+        // 主机由用户手动添加，空库不应自带任何条目
+        assert!(list_records(&conn).unwrap().is_empty());
+        // 与命令历史模块共用同一文件、各自建表：重复执行不应报错或产生初始数据
+        ensure_schema(&conn).unwrap();
+        assert!(list_records(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn save_list_remove_roundtrip_keeps_columns() {
+        let conn = mem();
+        let rec = sample();
+        upsert_record(&conn, &rec).unwrap();
+        let rows = list_records(&conn).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "测试机");
+        assert_eq!(rows[0].group_path, "测试/华东");
+        assert_eq!(rows[0].port, 2222);
+        assert_eq!(rows[0].icon, Some(0xf17c));
+        // 敏感字段不进 SQLite，列表读出来为空
+        assert_eq!(rows[0].password, "");
+        // 同 id 再写 = 更新而非新增
+        let mut changed = rec.clone();
+        changed.name = "改名后".into();
+        changed.port = 22;
+        upsert_record(&conn, &changed).unwrap();
+        let rows = list_records(&conn).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "改名后");
+        assert_eq!(rows[0].port, 22);
+        conn.execute("DELETE FROM hosts WHERE host_id = ?1", params!["h_1"])
+            .unwrap();
+        assert!(list_records(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn set_group_updates_only_path() {
+        let conn = mem();
+        let rec = sample();
+        upsert_record(&conn, &rec).unwrap();
+        set_group(&conn, "h_1", "生产/华北").unwrap();
+        let rows = list_records(&conn).unwrap();
+        assert_eq!(rows[0].group_path, "生产/华北");
+        assert_eq!(rows[0].name, "测试机");
+    }
+
+    #[test]
+    fn validation_rejects_invalid_payloads() {
+        let mut rec = sample();
+        rec.host_id.clear();
+        assert!(validate(&rec).is_err());
+        let mut rec = sample();
+        rec.host_type = "unknown".into();
+        assert!(validate(&rec).is_err());
+        let mut rec = sample();
+        rec.password = "x".repeat(1025);
+        assert!(validate(&rec).is_err());
+        let rec = sample();
+        assert!(validate(&rec).is_ok());
+    }
+}

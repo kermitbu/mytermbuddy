@@ -1,5 +1,39 @@
 # AI 变更记录
 
+## 2026-11-08 数据文件改用通用名 myterm.db
+
+- 背景/动机：全应用已收敛为一个 SQLite 文件多张表，`history.db` 以单个业务模块命名不再合适；用户希望文件名通用一些。
+- 关键改动点：
+  1. `src/config.rs`：新增 `pub const DB_FILE = "myterm.db"`（与 `config.yaml` 同目录），文件名定义集中到配置/路径模块；`history.rs` / `hosts.rs` 都引用它，删除 `history::DB_FILE`。
+  2. `src/config.rs`：新增 `migrate_database_file(app)` 与纯函数 `migrate_db_file(dir)`，在 setup 打开任何数据库连接前把已有的 `history.db` 整体改名为 `myterm.db`；同目录 rename 是原子操作，`command_history` / `hosts` 等所有表与数据完整保留；新文件已存在时不覆盖。
+  3. `src/main.rs`：setup 在 `ConfigState` 之后、两个数据库 State 之前调用迁移；三个模块的注释同步为 `myterm.db`。
+  4. 单测：新增「旧文件改名保留内容 + 新文件存在时不覆盖」用例。
+- 约束与权衡：选产品名 `myterm.db`，不绑定任何单表；启动时只做一次文件改名，不复制、不重写表结构；便携模式（exe 同目录）与默认 `~/.myterm/` 都走同一套路径解析与迁移逻辑。`config.rs` / `history.rs` 既有 rustfmt 差异不在本次范围内，未做全文件格式化。
+- 验证：`cargo test` 49 通过、`cargo check`、`cargo clippy --all-targets -- -D warnings` 零告警、`npm run build` 通过。
+
+## 2026-11-08 主机表并入共用数据库、取消默认测试机
+
+- 背景/动机：用户明确「一个 db 文件、多张表」即可，不需要为主机单独建 `hosts.db`；测试机不应默认注入，由用户手动添加；SSH 机器都从 SQLite 加载。
+- 关键改动点：
+  1. `src/history.rs`：`DB_FILE` 公开为全应用共用文件名，模块注释写明「一个文件 / 多张表」；`load` 设置 `busy_timeout(5s)`。
+  2. `src/hosts.rs`：改用 `history::DB_FILE` 打开同一个数据库文件，只建 `hosts` 表与索引；删除 `meta` 表、全部初始迁移常量 / `seed_initial` 及默认测试机数据；打开连接同样设置 `busy_timeout(5s)`，与历史模块各持一条连接但按表隔离。
+  3. `src/main.rs`：setup 注释改为「与命令历史共用 history.db」。
+  4. `frontend/src/stores/sessionStore.ts`：`applySessionList` 新增主机分支只接受 `host_type === 'local'` 的本地 shell，SSH 主机不会由事件凭空创建；主机清单仍由 `host_list` 从数据库加载，新建 / 编辑 / 删除 / 分组照常落库。
+  5. 单测：把「初始迁移幂等」用例改为「空库无主机 + 重复建表幂等」。
+- 约束与权衡：保留 `history.db` 文件名，既有命令历史数据不受影响；两个模块各持一条连接，靠 `busy_timeout` 规避并发写锁冲突，后续若要统一连接可抽出共享 `AppDb`；此前若已生成过独立的 `hosts.db`，该文件不再被读取，其中主机需重新添加（用户明确表示手动添加）。
+- 验证：`cargo test` 48 通过、`cargo check`、`cargo clippy --all-targets -- -D warnings` 零告警、`rustfmt --check src/hosts.rs`、`npm run build` 通过；`history.rs` 既有 rustfmt 差异不在本次范围内，未做全文件格式化。
+
+## 2026-11-08 主机配置改由 SQLite 管理，移除前端临时测试种子
+
+- 背景/动机：侧栏「测试」分组与「测试机 137」是前端 `seedTestHost()` 每次启动临时注入的占位数据。项目已用 SQLite 持久化命令历史，用户要求主机也交给数据库管理，并把这条测试机数据迁入数据库，之后按普通连接直接使用，前端不再硬编码注入。
+- 关键改动点：
+  1. 新增 `src/hosts.rs`：`hosts.db`（与 `config.yaml` / `history.db` 同目录）建 `hosts` 表存主机非敏感字段、`meta` 表记录一次性迁移标记；密码 / 内联私钥 / 私钥口令走 `secrets` 的 AES-256-GCM 加密 KV（命名空间 `host_credentials`），`host_list` 时解密合并，SQLite 不存明文；SQL 全参数化，写入前做长度与枚举校验。
+  2. 首次启动执行一次性迁移：把 `h_seed_test_137`（测试机 137 / 192.168.100.137:22 / kermit，分组「测试」）写成普通数据库记录，凭据写入加密 KV；`meta` 标记后不再重复写入，用户编辑或删除该主机都不会被重新注入。
+  3. `src/main.rs`：setup 加载 `HostState`（磁盘不可用降级内存库），注册 `host_list` / `host_save` / `host_remove` / `host_set_group` 四个命令。
+  4. `frontend/src/stores/sessionStore.ts`：删除 `seedTestHost` 及其调用；`initSessionSync` 先 `host_list` 载入主机再订阅 `session-list`，数据库主机不会被事件降级成缺凭据的占位条目；新建 / 编辑 / 删除 / 拖拽分组分别同步落库；`createHost` / `updateHost` / `setHostGroup` 同步 `Host.group`，保证连接时传给后端的分组与数据库一致。
+- 约束与权衡：主机库独立于 `history.db`，避免历史清空与上限截断影响主机；Rust `SessionManager` 仍只维护运行期会话与连接状态，不重复存主机配置；本地 shell 主机继续由系统检测动态生成、不入库；编辑已打开连接时运行期显示仍以 `session-list` 为准，重启后以数据库为准。`hosts.rs` 新增 4 个内存库单测（初始迁移幂等、CRUD 往返、分组更新、载荷校验）。
+- 验证：`cargo test` 48 通过、`cargo check` 与 `cargo clippy --all-targets -- -D warnings` 零告警、`npm run build` 通过（vue-tsc 0 错误）。
+
 ## 2026-11-08 侧栏微调：分组缩进收窄、引导线让开图标、折叠箭头加粗
 
 - 背景/动机：用户确认分组子项引导线的方向符合预期，但顶层具体分组（本地环境/测试）相对「主机分组」缩进偏多，只需能看出上下级；竖线与主机图标贴得太近甚至重叠，而线的本意是让一组主机看起来同属一个分组；折叠展开箭头偏细。

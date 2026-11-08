@@ -9,18 +9,25 @@
 //! 1. 可执行程序同级 `config.yaml`（便携/绿色版，随包分发配置）；
 //! 2. 用户目录 `~/.myterm/config.yaml`（默认；首次启动自动创建目录与文件）。
 //!
+//! 数据文件：全应用共用的 SQLite 文件名也定义在这里（与配置文件同目录），
+//! 并负责把旧文件名整体改名，保证升级后所有表与数据完整保留。
+//!
 //! 设计取舍：
 //! - YAML 字段沿用 camelCase，与前端 TS 命名一致，IPC 无需字段名转换；
 //! - 所有字段带 `#[serde(default)]`，用户只写关心的字段即可，升级后新增字段自动补默认值；
 //! - 保存采用「写临时文件 + rename」，避免进程中断留下半截文件。
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
 
 /// 配置文件文件名（YAML）
 const CONFIG_FILE: &str = "config.yaml";
+/// 全应用共用的 SQLite 数据文件名（多张表按模块隔离，不与任何单表耦合）
+pub const DB_FILE: &str = "myterm.db";
+/// 旧版数据文件名（首次升级时整体改名，保留其中所有表与数据）
+const LEGACY_DB_FILE: &str = "history.db";
 /// 默认用户配置目录（`~/.myterm`）
 const APP_DIR: &str = ".myterm";
 
@@ -257,6 +264,34 @@ fn resolve_config_path(app: &AppHandle) -> PathBuf {
     resolve_data_dir(app).join(CONFIG_FILE)
 }
 
+/// 旧数据文件整体改名（纯函数，便于单测）：新文件已存在时不动，避免覆盖较新的数据。
+/// 返回是否执行了改名。
+fn migrate_db_file(dir: &Path) -> Result<bool, String> {
+    let legacy = dir.join(LEGACY_DB_FILE);
+    let current = dir.join(DB_FILE);
+    if current.exists() || !legacy.exists() {
+        return Ok(false);
+    }
+    std::fs::rename(&legacy, &current).map_err(|e| {
+        format!(
+            "把 {} 改名为 {} 失败: {e}",
+            legacy.display(),
+            current.display()
+        )
+    })?;
+    Ok(true)
+}
+
+/// 启动时把旧版数据文件改成通用名；必须在打开任何数据库连接之前调用。
+/// 同一目录内 rename 是原子操作，`command_history` / `hosts` 等表与数据完整保留。
+pub fn migrate_database_file(app: &AppHandle) {
+    match migrate_db_file(&resolve_data_dir(app)) {
+        Ok(true) => log::info!("数据文件已改名为 {DB_FILE}"),
+        Ok(false) => {}
+        Err(e) => log::warn!("数据文件改名失败: {e}"),
+    }
+}
+
 impl ConfigState {
     /// 加载配置：文件缺失（首次启动）或解析失败 → 用默认值，并补写一份可编辑模板
     pub fn load(app: &AppHandle) -> Self {
@@ -392,5 +427,30 @@ mod tests {
         };
         let back: AppConfig = serde_yaml::from_str(&cfg.to_commented_yaml()).unwrap();
         assert_eq!(back.default_shell, cfg.default_shell);
+    }
+
+    #[test]
+    fn migrate_db_file_renames_legacy_and_keeps_content() {
+        // 进程内唯一临时目录，避免与其它用例相互干扰
+        let dir = std::env::temp_dir().join(format!("myterm-db-migrate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let legacy = dir.join(LEGACY_DB_FILE);
+        let current = dir.join(DB_FILE);
+        let _ = std::fs::remove_file(&current);
+        std::fs::write(&legacy, b"sqlite-data").unwrap();
+
+        assert!(migrate_db_file(&dir).unwrap());
+        assert!(!legacy.exists());
+        assert_eq!(std::fs::read(&current).unwrap(), b"sqlite-data".to_vec());
+
+        // 新文件已存在时不改名，也不覆盖较新的数据
+        std::fs::write(&current, b"new-data").unwrap();
+        std::fs::write(&legacy, b"old-data").unwrap();
+        assert!(!migrate_db_file(&dir).unwrap());
+        assert_eq!(std::fs::read(&current).unwrap(), b"new-data".to_vec());
+
+        let _ = std::fs::remove_file(&legacy);
+        let _ = std::fs::remove_file(&current);
+        let _ = std::fs::remove_dir(&dir);
     }
 }

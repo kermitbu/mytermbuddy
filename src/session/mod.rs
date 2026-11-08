@@ -356,7 +356,7 @@ mod tests {
             local_shell_order("local-wsl-Ubuntu-22.04")
         );
         // 非本地主机 / 未知 id 排末尾
-        assert_eq!(local_shell_order("h_seed_test_137"), u8::MAX);
+        assert_eq!(local_shell_order("h_ssh_01"), u8::MAX);
         assert_eq!(local_shell_order("local-unknown"), u8::MAX);
         assert_eq!(LOCAL_ENV_GROUP, "本地环境");
     }
