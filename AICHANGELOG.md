@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-08 中文统一回退到系统 UI 字体，补齐随包字体许可文件
+
+- 背景/动机：上一轮统一字体后，菜单等处的中文由 `--nerd-font` 链尾 `monospace` 回退，观感不再是用户喜欢的「原来标题栏菜单」的系统 UI 中文字体；同时项目随包分发 `AdwaitaMonoNerdFont-Regular.ttf` 却没有附许可证文件，存在合规缺口。用户确认按建议修改。
+- 关键改动点：
+  1. `nerd-font.css`：`--nerd-font` 链尾 `monospace` 之前加 `"Microsoft YaHei UI", "Microsoft YaHei"`，汉字按逐字符回退落到系统 UI 中文字体（与原来标题栏按钮一致）；只引用字体名、不打包任何微软字体文件，西文与 Nerd 图标仍用 AdwaitaMono。`TerminalCanvas.vue` 的 `FONT_FAMILY` 常量同步加同样回退，避免终端与界面中文不一致。
+  2. 读取字体 name table 确认许可：`SIL Open Font License 1.1`（ID 13）、版权 `Copyright 2015-2026, Renzhi Li (aka. Belleve Invis)`（ID 0）、许可链接 `https://openfontlicense.org/`（ID 14）、Nerd Fonts 3.5.1（ID 5）。据此在 `frontend/src/assets/fonts/` 新增 `OFL.txt`（官方许可全文，直接从 openfontlicense.org 下载，未经复述）与 `FONT_NOTICE.txt`（字体名/版本/版权/许可/上游来源说明，并声明系统字体仅按名引用）。`nerd-font.css` 注释指向这两个文件。
+- 约束与权衡：不改字体文件本身、不改字号/字重/布局；中文回退只在 Windows 生效，其它平台仍按系统字体回退，观感可能不同；字体 name table 的描述（ID 10）指向 Iosevka 项目，与文件名中的 AdwaitaMono 不一致，NOTICE 按字体内部声明如实记录，不臆测上游归属；微软雅黑相关名称只是 CSS/Canvas 字体名，不含字体文件再分发。
+- 验证：`npm run build` 通过（vue-tsc 0 错误、vite 119 模块），改动文件 IDE 诊断 0 条；本轮未改动 Rust。
+
+
 ## 2026-11-08 全应用字体统一为 AdwaitaMono Nerd Font
 
 - 背景/动机：用户反馈设置画面、主机列表的命令提示符与菜单栏字体观感不一致，希望全部使用随包分发的 AdwaitaMono Nerd Font。排查发现两类原因：表单控件（button / input / select / textarea）的 UA 样式默认使用系统字体、不继承全局；另有若干组件显式指定 `Consolas, "Cascadia Mono", monospace` 或 `var(--ui-font, system-ui, sans-serif)`（该变量从未定义，实际回退系统无衬线字体）。
