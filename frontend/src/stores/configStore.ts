@@ -36,6 +36,7 @@ export interface AppConfig {
   showTimestamps: boolean;
   copyTrimTrailing: boolean;
   confirmCloseRunning: boolean;
+  followTerminalCwd: boolean;
   shortcuts: ShortcutConfig;
 }
 
@@ -55,6 +56,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   showTimestamps: false,
   copyTrimTrailing: true,
   confirmCloseRunning: true,
+  followTerminalCwd: true,
   shortcuts: {
     commandPalette: "Ctrl+Shift+P",
     search: "Ctrl+Shift+F",

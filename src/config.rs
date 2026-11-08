@@ -97,6 +97,8 @@ pub struct AppConfig {
     pub copy_trim_trailing: bool,
     /// 关闭仍在运行的会话 tab 时二次确认
     pub confirm_close_running: bool,
+    /// 终端执行 cd 类命令后，文件管理面板自动切到新目录（校验目录可访问才切换）
+    pub follow_terminal_cwd: bool,
     /// 快捷键配置
     pub shortcuts: ShortcutConfig,
 }
@@ -118,6 +120,7 @@ impl Default for AppConfig {
             show_timestamps: false,
             copy_trim_trailing: true,
             confirm_close_running: true,
+            follow_terminal_cwd: true,
             shortcuts: ShortcutConfig::default(),
         }
     }
@@ -189,6 +192,9 @@ copyTrimTrailing: {copy_trim_trailing}
 # 关闭仍有前台进程的 tab 时二次确认
 confirmCloseRunning: {confirm_close_running}
 
+# 终端执行 cd / Set-Location 后，文件管理面板自动切到新目录（目录可访问才切换）
+followTerminalCwd: {follow_terminal_cwd}
+
 # 快捷键：格式为「修饰键+键」，修饰键 Ctrl/Shift/Alt，键名可为字母、F1-F12 等；
 # 空字符串 "" 表示禁用该快捷键（终端内 Ctrl+C 是中断信号，故复制默认 Ctrl+Shift+C）
 shortcuts:
@@ -219,6 +225,7 @@ shortcuts:
             show_timestamps = self.show_timestamps,
             copy_trim_trailing = self.copy_trim_trailing,
             confirm_close_running = self.confirm_close_running,
+            follow_terminal_cwd = self.follow_terminal_cwd,
             sc_command_palette = yaml_quoted(&self.shortcuts.command_palette),
             sc_search = yaml_quoted(&self.shortcuts.search),
             sc_new_terminal = yaml_quoted(&self.shortcuts.new_terminal),

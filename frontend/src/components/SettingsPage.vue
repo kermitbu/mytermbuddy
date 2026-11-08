@@ -214,6 +214,19 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
+            <div class="setting-name">文件管理跟随终端目录</div>
+            <div class="setting-desc">终端执行 cd / Set-Location 后，文件管理自动切到新目录（目录可访问才切换）。仅识别单条目录命令，不跟随脚本内部切换；WSL 的 /mnt 路径暂不支持。</div>
+          </div>
+          <div class="setting-control">
+            <label class="sp-switch">
+              <input type="checkbox" v-model="cfg.config.followTerminalCwd" />
+              <span class="sp-switch-track" />
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
             <div class="setting-name">复制时去掉行尾空白</div>
             <div class="setting-desc">复制选中文本时裁剪每行行尾空格，避免粘贴后带出多余空白。</div>
           </div>

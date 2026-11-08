@@ -44,12 +44,18 @@
  * - 切换主区活动 tab / 关闭会话时自动重算起始目录并刷新，不再提供手动选择会话的下拉框；
  * - 同名操作按来源分派到 local_* / sftp_* 命令，条目结构一致，列表与按钮无需分支隐藏。
  *
- * 说明：交互 shell 内 `cd` 的实时目录未上报（无 OSC 7 集成），面板以会话起始目录为准，
- * 之后可在面板内用 ↑ / 双击目录继续导航。
+ * 说明：终端提交的 cd 类命令会在「文件管理跟随终端目录」开关开启时同步本面板目录
+ * （先校验目录可访问）；脚本内部切换 / OSC 7 未覆盖，仍可用 ↑ / 双击目录手动导航。
  */
-import { ref, computed, watch, onMounted } from "vue";
+import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore, type TermTab } from "../stores/paneStore";
+import { useConfigStore } from "../stores/configStore";
+import {
+  setSessionCwd,
+  getSessionCwd,
+  SESSION_CWD_EVENT,
+} from "../stores/termRegistry";
 
 interface FileEntry {
   name: string;
@@ -59,6 +65,7 @@ interface FileEntry {
 }
 
 const pane = usePaneStore();
+const cfg = useConfigStore();
 const currentPath = ref("");
 /** 当前终端对应的起始目录（⌂ 按钮回到这里） */
 const homePath = ref("");
@@ -116,6 +123,62 @@ async function refresh() {
   }
 }
 
+/** Windows 反斜杠统一成 `/`（Rust Path 也接受），供路径拼接与展示 */
+const normPath = (p: string): string => p.replace(/\\/g, "/");
+
+/**
+ * 把 cd 目标参数解析成可供 local_list / sftp_list 使用的绝对路径（统一 `/`）。
+ * base = 面板当前目录、home = 会话起始目录；结果不含 `..`（后端 checked_path 会拒绝）。
+ * 覆盖 Windows 绝对路径 / CMD `cd /d` / POSIX 绝对路径 / `~` / 相对与 `..`；
+ * 本地额外把 Git Bash `/c/...` 映射为 `C:/...`，WSL 的 `/mnt/...` 跳过。
+ */
+function resolveCdPath(base: string, target: string, remote: boolean, home: string): string | null {
+  let arg = target.trim();
+  if (!arg || arg === "~") return home || null;
+  if (arg.startsWith("~/")) arg = `${home.replace(/\/+$/, "")}/${arg.slice(2)}`;
+  if (!remote) {
+    if (/^\/mnt\/[a-zA-Z]\//.test(arg)) return null;
+    arg = arg.replace(/^\/([a-zA-Z])\//, (_, d: string) => `${d.toUpperCase()}:/`);
+  }
+  const absolute = /^[A-Za-z]:[\\/]/.test(arg) || arg.startsWith("/");
+  const combined = absolute
+    ? normPath(arg)
+    : `${base.replace(/\/+$/, "")}/${normPath(arg)}`;
+  const root = /^([A-Za-z]:\/|\/)/.exec(combined)?.[1] ?? "";
+  const stack: string[] = [];
+  for (const s of combined.slice(root.length).split("/")) {
+    if (!s || s === ".") continue;
+    if (s === "..") {
+      if (stack.length) stack.pop();
+    } else {
+      stack.push(s);
+    }
+  }
+  const joined = root + stack.join("/");
+  return joined || null;
+}
+
+/** 收到终端提交的 cd：只跟随当前活动会话，列目录成功才切换（cd 失败静默保持原目录） */
+async function onSessionCwd(e: Event) {
+  if (!cfg.config.followTerminalCwd) return;
+  const d = (e as CustomEvent<{ sessionId: string; target: string }>).detail;
+  const sid = sessionId.value;
+  if (!d || !sid || d.sessionId !== sid) return;
+  const path = resolveCdPath(currentPath.value, d.target, isRemote.value, homePath.value);
+  if (!path) return;
+  try {
+    const list = await call<FileEntry[]>("list", { path });
+    if (sessionId.value !== sid) return; // 校验期间切了 tab / 又 cd 了一次
+    setSessionCwd(sid, path);
+    currentPath.value = path;
+    entries.value = list;
+    selected.value = "";
+    error.value = "";
+  } catch {
+    // 目录不存在 / 无权限 / SSH 断连：cd 多半也没成功，不误跳、不在面板报错
+  }
+}
+
 /** 活动终端变化（含首次挂载）时重置起始目录与列表；序号防止快速切 tab 的异步竞态 */
 let syncSeq = 0;
 async function syncWithActiveTab() {
@@ -131,11 +194,16 @@ async function syncWithActiveTab() {
   loading.value = true;
   error.value = "";
   try {
-    // 本地优先用创建终端时记录的工作目录；SSH 用 SFTP 会话的初始目录
-    const base = tab.cwd || (await call<string>("cwd"));
+    // 会话起始目录：本地优先用创建终端时记录的 cwd，SSH 用 SFTP 会话初始目录
+    const start = normPath(tab.cwd || (await call<string>("cwd")));
     if (seq !== syncSeq) return;
-    homePath.value = base.replace(/\\/g, "/");
-    currentPath.value = homePath.value;
+    // 开关开启时恢复该会话最近一次生效的 cd 目录；⌂ 仍回起始目录
+    const remembered =
+      cfg.config.followTerminalCwd && sessionId.value
+        ? getSessionCwd(sessionId.value)
+        : null;
+    homePath.value = start;
+    currentPath.value = remembered || start;
     await refresh();
   } catch (e) {
     if (seq !== syncSeq) return;
@@ -151,6 +219,10 @@ watch(() => pane.activeSessionId, () => {
 });
 onMounted(() => {
   void syncWithActiveTab();
+  window.addEventListener(SESSION_CWD_EVENT, onSessionCwd);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener(SESSION_CWD_EVENT, onSessionCwd);
 });
 
 /** 路径统一为 `/` 风格（后端 local_cwd 已归一化，Rust Path 在 Windows 也接受 `/`） */

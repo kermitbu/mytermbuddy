@@ -102,9 +102,25 @@ export const clearSearchHighlights = (sessionId?: string): void => {
 export const getSearchHighlights = (sessionId: string): SearchHighlights | null =>
   searchHighlights.get(sessionId) ?? null;
 
+/** 终端提交 cd 类命令时通知文件面板（detail: { sessionId, target }） */
+export const SESSION_CWD_EVENT = "myterm:session-cwd";
+
+/** 每个会话最近一次生效的 cd 目录（切 tab 时恢复；非响应式，由事件显式通知） */
+const sessionCwd = new Map<string, string>();
+
+/** 记录会话当前目录（仅目录校验通过后写入） */
+export const setSessionCwd = (sessionId: string, path: string): void => {
+  if (sessionId) sessionCwd.set(sessionId, path);
+};
+
+/** 读取会话当前目录（无 cd 记录返回 null） */
+export const getSessionCwd = (sessionId: string): string | null =>
+  sessionCwd.get(sessionId) ?? null;
+
 /** tab 卸载时清理（避免残留；搜索只遍历现有 tab，残留本身无害，仅求干净） */
 export const dropSnapshot = (sessionId: string): void => {
   if (!sessionId) return;
   registry.delete(sessionId);
   searchHighlights.delete(sessionId);
+  sessionCwd.delete(sessionId);
 };

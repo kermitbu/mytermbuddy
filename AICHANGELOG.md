@@ -1,5 +1,17 @@
 # AI 变更记录
 
+## 2026-11-08 文件管理跟随终端 cd 目录（可在设置中开关）
+
+- 背景/动机：用户要求文件管理显示内容与终端当前 `cd` 进去的目录同步，并参考 WindTerm 提供开关控制是否根据 cd 调整目录显示；此前面板只按会话起始目录显示，终端里 cd 后不同步（无 OSC 7 / shell cwd 上报）。
+- 关键改动点：
+  1. 配置开关 `followTerminalCwd`：新增于 `src/config.rs`（字段 / 默认值 / 带注释 YAML 模板 / format 参数）、`frontend/src/stores/configStore.ts`（接口 + 默认值）、`SettingsPage.vue`「终端」分组开关；默认开启，老 config.yaml 由 `serde(default)` 与前端 `normalize()` 自动补值。
+  2. `TerminalCanvas.vue`：在 `rememberHistoryLine()`（Enter 提交、已由 `readInputLine()` 校正命令文本）里识别单条 `cd` / `chdir` / `pushd` / `Set-Location` / `sl` 命令，剥 CMD `/d` 与引号，派发 `myterm:session-cwd` 事件（带 sessionId 与目标参数）；复合命令、管道、重定向不跟随，开关关闭时不派发。
+  3. `SftpPanel.vue`：监听该事件，只处理当前活动会话；以面板当前目录为基准解析 `~` / 绝对 / 相对 / `..`（逐段折叠，避免后端 `checked_path` 拒绝 `..`），本地兼容 Windows 盘符与 Git Bash `/c/...` 映射、跳过 WSL `/mnt/...`；用 `local_list` / `sftp_list` 列目录成功才切换，cd 失败静默保持原目录；成功后把目录写入 `termRegistry` 的会话 Map。
+  4. `termRegistry.ts`：新增 `SESSION_CWD_EVENT` 与按会话的 `sessionCwd` Map（`setSessionCwd` / `getSessionCwd`），`dropSnapshot` 随 tab 卸载清理；`SftpPanel.syncWithActiveTab()` 在开关开启时优先恢复该会话最近一次 cd 的目录，`homePath` 仍保留会话起始目录（⌂ 回起点）。
+- 约束与权衡：不解析终端提示符、不做 OSC 7 注入（需改 shell rc 与后端 VT 字节流，成本高且脆弱）；只覆盖 Enter 提交的整条命令，粘贴/IME 路径与脚本内部 cd、别名/函数、pushd/popd 栈不跟随；Enter 时命令尚未执行，因此以「目录可列出」为落地条件，权限不足/断连也按失败处理；后台 tab 的 cd 不同步，切回时按该会话已记录的目录恢复；SSH 侧按 POSIX 路径处理，远端 Windows OpenSSH 暂不覆盖。
+- 验证：`cargo test` 54 通过（config 模板序列化单测覆盖新字段）、`cargo check`、`cargo clippy --all-targets -- -D warnings` 零告警、`npm run build` 通过（vue-tsc 0 错误、vite 119 模块）；`src/config.rs` 既有 rustfmt 差异不在本次范围，未做全文件格式化。
+
+
 ## 2026-11-08 文件管理列表精简：去掉时间戳/权限，文件名优先完整显示
 
 - 背景/动机：用户反馈文件管理里时间戳和权限不必展示，文件名才是关键，应该直接完整显示；此前四列布局把文件名挤到很窄的空间，超长名称以省略号截断。

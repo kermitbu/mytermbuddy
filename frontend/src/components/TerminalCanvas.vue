@@ -15,7 +15,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { registerSnapshot, dropSnapshot, getSnapshot, getSearchHighlights, SEARCH_HIGHLIGHT_EVENT } from "../stores/termRegistry";
+import { registerSnapshot, dropSnapshot, getSnapshot, getSearchHighlights, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { useCommandHistoryStore, shellClass, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
@@ -1159,6 +1159,21 @@ const rememberTypedText = (text: string) => {
   refreshSuggest();
 };
 
+/**
+ * 从 Enter 提交的整条命令里识别目录切换，返回目标参数（空串 = cd 回起始目录）。
+ * 只认单条 cd 类命令：复合命令 / 管道 / 重定向不跟随；真正是否切换由文件面板
+ * 调用 local_list / sftp_list 校验目录可访问后再落地（Enter 时命令尚未执行）。
+ */
+const extractCdTarget = (cmd: string): string | null => {
+  const text = cmd.trim();
+  if (!text || /[;&|<>]`/.test(text)) return null;
+  const m = /^(?:cd|chdir|pushd|set-location|sl)\b(.*)$/i.exec(text);
+  if (!m) return null;
+  let arg = m[1].trim();
+  if (/^\/d\b/i.test(arg)) arg = arg.replace(/^\/d\s*/i, ""); // CMD 的 cd /d
+  return arg.replace(/^["'](.*)["']$/, "$1").trim();
+};
+
 /** Enter 提交当前行：优先用终端画面还原的命令（纠正 shell 侧补全导致的残缺），否则回退按键缓冲 */
 const commitHistoryLine = () => {
   const actual = readInputLine();
@@ -1174,6 +1189,14 @@ const rememberHistoryLine = () => {
   hideSuggest();
   if (!cmd.trim()) return;
   history.add(cmd, props.sessionId, currentShell.value);
+  if (!cfg.config.followTerminalCwd || !props.sessionId) return;
+  const target = extractCdTarget(cmd);
+  if (target === null) return;
+  window.dispatchEvent(
+    new CustomEvent(SESSION_CWD_EVENT, {
+      detail: { sessionId: props.sessionId, target },
+    }),
+  );
 };
 
 /** 把粘贴文本写入会话：换行统一为 \r（PTY 只有收到回车才会执行，\n 不会） */
