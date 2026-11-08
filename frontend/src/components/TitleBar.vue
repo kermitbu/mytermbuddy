@@ -61,8 +61,32 @@ const menus: MenuGroup[] = [
 ];
 
 const openMenu = ref<string | null>(null);
-const toggleMenu = (name: string) => {
-  openMenu.value = openMenu.value === name ? null : name;
+/** 菜单栏容器：键盘访问键打开菜单时按名称定位按钮 */
+const menuNavEl = ref<HTMLElement | null>(null);
+/** 下拉左偏移，与被点击的菜单按钮左边缘对齐（相对 .tb-menu 定位） */
+const dropdownLeft = ref(0);
+
+/** 访问键（Alt+C）没有点击目标时，按 data-menu-name 找到对应按钮 */
+const findMenuButton = (name: string): HTMLElement | null => {
+  const buttons = menuNavEl.value?.querySelectorAll<HTMLButtonElement>("button[data-menu-name]");
+  if (!buttons) return null;
+  return Array.from(buttons).find((b) => b.dataset.menuName === name) ?? null;
+};
+const alignDropdown = (name: string, btn?: HTMLElement) => {
+  // .tb-menu 是 position: relative，按钮 offsetLeft 与下拉的 containing block 同基准
+  dropdownLeft.value = (btn ?? findMenuButton(name))?.offsetLeft ?? 0;
+};
+/** 点击 / 访问键打开菜单：先按目标按钮对齐再切换，点同一项则关闭 */
+const toggleMenu = (name: string, btn?: HTMLElement) => {
+  if (openMenu.value === name) {
+    openMenu.value = null;
+    return;
+  }
+  alignDropdown(name, btn);
+  openMenu.value = name;
+};
+const onMenuClick = (name: string, e: MouseEvent) => {
+  toggleMenu(name, e.currentTarget as HTMLElement);
 };
 const closeMenu = () => {
   openMenu.value = null;
@@ -158,17 +182,25 @@ const onDragStart = (e: MouseEvent) => {
   <div class="titlebar" @mousedown="onDragStart" @dblclick="toggleMax">
     <div class="tb-left">
       <img class="tb-logo" src="/app-icon.png" alt="MyTerm" />
-      <nav class="tb-menu">
+      <nav class="tb-menu" ref="menuNavEl">
         <button
           v-for="m in menus"
           :key="m.name"
           class="tb-menu-btn"
           :class="{ active: openMenu === m.name }"
+          :data-menu-name="m.name"
           @mousedown.stop
-          @click.stop="toggleMenu(m.name)"
+          @click.stop="onMenuClick(m.name, $event)"
           @dblclick.stop
         >{{ m.name }}</button>
-        <div v-if="openMenu" class="tb-dropdown" @mousedown.stop @click.stop @dblclick.stop>
+        <div
+          v-if="openMenu"
+          class="tb-dropdown"
+          :style="{ left: dropdownLeft + 'px' }"
+          @mousedown.stop
+          @click.stop
+          @dblclick.stop
+        >
           <div
             v-for="(it, i) in (menus.find((m) => m.name === openMenu)?.items ?? [])"
             :key="i"

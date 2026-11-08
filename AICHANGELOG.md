@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-08 下拉菜单与被点击的菜单按钮左对齐
+
+- 背景/动机：菜单栏只用一个 `.tb-dropdown`，固定 `left: 0`（相对整个 nav），点「视图 / 帮助」时下拉仍从第一个菜单下方弹出，体验不自然；应跟随点击的按钮左对齐。
+- 关键改动点：
+  1. `TitleBar.vue`：新增 `menuNavEl` / `dropdownLeft`，`alignDropdown(name, btn?)` 取被点击按钮的 `offsetLeft`（键盘 Alt+C 打开时按 `data-menu-name` 查找对应按钮）；`toggleMenu` 在打开 / 切换前先对齐，点同一项仍关闭；`onMenuClick` 从 `currentTarget` 取按钮元素。
+  2. 模板给按钮加 `:data-menu-name`，下拉加 `:style="{ left: dropdownLeft + 'px' }"`；CSS 的 `left: 0` 保留作为兜底。`.tb-menu` 本就是 `position: relative`，按钮 `offsetLeft` 与下拉的 containing block 同一基准，无需额外换算。
+- 约束与权衡：仍是单个下拉容器（不改成每个按钮各挂一份），菜单数据、快捷键、勾选态、点击外部关闭等逻辑不变；菜单按钮都在标题栏左侧，未额外做右边界钳制（窗口宽度远大于菜单区 + 200px 最小宽度），若以后菜单项变多或出现右侧菜单再按窗口宽度限制 left。
+- 验证：`npm run build` 通过（vue-tsc 0 错误、vite 119 模块），改动文件 IDE 诊断 0 条；本轮未改动 Rust。
+
+
 ## 2026-11-08 中文统一回退到系统 UI 字体，补齐随包字体许可文件
 
 - 背景/动机：上一轮统一字体后，菜单等处的中文由 `--nerd-font` 链尾 `monospace` 回退，观感不再是用户喜欢的「原来标题栏菜单」的系统 UI 中文字体；同时项目随包分发 `AdwaitaMonoNerdFont-Regular.ttf` 却没有附许可证文件，存在合规缺口。用户确认按建议修改。
