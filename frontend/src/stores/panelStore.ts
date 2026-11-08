@@ -16,7 +16,7 @@
  * - 所有状态变更都是同步 set，不涉及深层 watch
  */
 import { defineStore } from "pinia";
-import { ref, computed } from "vue";
+import { ref, computed, watch } from "vue";
 import { useConfigStore } from "./configStore";
 import { usePaneStore } from "./paneStore";
 
@@ -164,6 +164,21 @@ export const usePanelStore = defineStore("panel", () => {
     if (id === "resource-monitor") return activeSshSessionId.value !== null;
     return hasTerminalContent.value;
   };
+
+  /** 所有终端会话关闭时，依附主窗体的 sidebar 面板随之关闭（dock 图标此时也已禁用）：
+   *  active 置空后 activeLeft/RightPanel 变 null，SidePanel 与分隔条一起消失。
+   *  只看活动会话 id：设置/主题页仅替换主区显示，终端仍在，不因此关闭侧栏。 */
+  watch(
+    () => pane.activeSessionId,
+    (sid) => {
+      if (sid) return;
+      for (const p of panels.value) {
+        if (p.openIn === "sidebar" && p.id !== "sessions" && !isPanelEnabled(p.id)) {
+          p.active = false;
+        }
+      }
+    },
+  );
 
   // --- actions ---
 

@@ -11,8 +11,11 @@
  * 数据流向：
  * - TerminalCanvas（session-output 回调）→ registerSnapshot(sessionId, snap)
  * - SearchPanel（点击搜索）→ 遍历 paneStore.collectTabs() → 对每个 tab 的 sessionId 调 getSnapshot
+ * - SearchPanel（搜索结果 / 点击结果）→ setSearchHighlights / setActiveSearchMatch
+ *   → 派发 SEARCH_HIGHLIGHT_EVENT 通知画布标脏 → TerminalCanvas 读取 getSearchHighlights 叠加高亮
  *
  * 注意：仅登记「当前屏幕可见」内容（前端不持有完整滚动历史）；完整 scrollback 搜索需后端配合。
+ * 本模块刻意保持非响应式，状态变化必须由事件显式通知重绘，不能依赖 Vue 自动更新。
  */
 export interface SnapLine {
   /** grid 绝对屏上行（0=屏顶） */
@@ -38,7 +41,28 @@ export interface TermSnap {
   lines: SnapLine[];
 }
 
+/** 搜索结果变化时通知所有终端画布重绘（画布自行按 sessionId 过滤） */
+export const SEARCH_HIGHLIGHT_EVENT = "myterm:search-highlight";
+
+/** 一条搜索命中：列索引基于后端缓冲行文本的 JS 字符串（与画布游程文本同源） */
+export interface SearchMatch {
+  /** 1-based 绝对内容行号，滚动时稳定 */
+  lineNo: number;
+  /** 命中起点（字符索引） */
+  start: number;
+  /** 命中终点（字符索引，不含） */
+  end: number;
+}
+
+export interface SearchHighlights {
+  /** 按绝对行号分组，画布只查当前视口出现的行 */
+  byLine: Map<number, SearchMatch[]>;
+  /** 当前点击跳转的命中，用更醒目的颜色绘制 */
+  active: SearchMatch | null;
+}
+
 const registry = new Map<string, TermSnap>();
+const searchHighlights = new Map<string, SearchHighlights>();
 
 /** TerminalCanvas 收到 session-output 时登记最新快照（sessionId 为空则忽略） */
 export const registerSnapshot = (sessionId: string, snap: TermSnap): void => {
@@ -50,7 +74,37 @@ export const registerSnapshot = (sessionId: string, snap: TermSnap): void => {
 export const getSnapshot = (sessionId: string): TermSnap | null =>
   registry.get(sessionId) ?? null;
 
+/** 写入某会话的搜索命中（整批覆盖上一次搜索的结果） */
+export const setSearchHighlights = (sessionId: string, matches: SearchMatch[]): void => {
+  if (!sessionId) return;
+  const byLine = new Map<number, SearchMatch[]>();
+  for (const m of matches) {
+    const list = byLine.get(m.lineNo) ?? [];
+    list.push(m);
+    byLine.set(m.lineNo, list);
+  }
+  searchHighlights.set(sessionId, { byLine, active: null });
+};
+
+/** 点击结果跳转时标记当前命中（必须已 setSearchHighlights） */
+export const setActiveSearchMatch = (sessionId: string, m: SearchMatch): void => {
+  const h = searchHighlights.get(sessionId);
+  if (h) h.active = m;
+};
+
+/** 清空搜索高亮：不传 sessionId 清全部（重搜 / 搜索面板卸载），传则只清该会话 */
+export const clearSearchHighlights = (sessionId?: string): void => {
+  if (sessionId) searchHighlights.delete(sessionId);
+  else searchHighlights.clear();
+};
+
+/** 画布按会话读取命中（无搜索时返回 null） */
+export const getSearchHighlights = (sessionId: string): SearchHighlights | null =>
+  searchHighlights.get(sessionId) ?? null;
+
 /** tab 卸载时清理（避免残留；搜索只遍历现有 tab，残留本身无害，仅求干净） */
 export const dropSnapshot = (sessionId: string): void => {
-  if (sessionId) registry.delete(sessionId);
+  if (!sessionId) return;
+  registry.delete(sessionId);
+  searchHighlights.delete(sessionId);
 };

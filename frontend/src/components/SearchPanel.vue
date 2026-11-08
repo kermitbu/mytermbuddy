@@ -11,14 +11,28 @@
  * 范围说明：搜索「完整缓冲区」（历史 scrollback + 可见区，由后端 term_search_buffer 导出），
  *   不再受限于事件流推送的可见快照；超长输出也能全量查找，命中后跳转回终端对应行。
  */
-import { ref, watch, onMounted, onBeforeUnmount } from "vue";
+import { ref, watch, onMounted, onBeforeUnmount, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore } from "../stores/paneStore";
 import { usePanelStore } from "../stores/panelStore";
-import { getSnapshot } from "../stores/termRegistry";
+import {
+  getSnapshot,
+  setSearchHighlights,
+  setActiveSearchMatch,
+  clearSearchHighlights,
+  SEARCH_HIGHLIGHT_EVENT,
+} from "../stores/termRegistry";
 
 const pane = usePaneStore();
 const panel = usePanelStore();
+
+/** 通知所有终端画布重绘高亮（termRegistry 是非响应式普通 Map，必须显式标脏） */
+const notifySearchHighlight = () =>
+  window.dispatchEvent(new CustomEvent(SEARCH_HIGHLIGHT_EVENT));
+/** 结果列表中当前跳转项（与主界面高亮联动） */
+const activeKey = ref("");
+const resultKey = (r: MatchResult): string =>
+  `${r.sessionId}:${r.lineNo}:${r.start}:${r.end}`;
 
 /** 搜索输入框：供全局快捷键 Ctrl+Shift+F 打开面板后自动聚焦 */
 const searchInputEl = ref<HTMLInputElement | null>(null);
@@ -45,6 +59,107 @@ const showOpts = ref(false);
 const scope = ref<"all" | "active">("active");
 /** 结果上限，防止海量输出卡顿 */
 const limit = ref(500);
+
+/**
+ * 搜索侧栏依附主窗体活动终端：每个会话保存自己的查询与结果，
+ * 切 tab 时保存当前状态、恢复目标会话状态（没搜过则是初始态），不自动重搜。
+ */
+interface TabSearchState {
+  query: string;
+  caseSensitive: boolean;
+  wholeWord: boolean;
+  useRegex: boolean;
+  scope: "all" | "active";
+  limit: number;
+  results: MatchResult[];
+  error: string;
+  activeKey: string;
+  showOpts: boolean;
+}
+const tabStates = new Map<string, TabSearchState>();
+let currentSid = "";
+/** 恢复状态时抑制防抖重搜（query 等 ref 被批量赋值会触发 watch） */
+let restoring = false;
+const emptySearchState = (): TabSearchState => ({
+  query: "",
+  caseSensitive: false,
+  wholeWord: false,
+  useRegex: false,
+  scope: "active",
+  limit: 500,
+  results: [],
+  error: "",
+  activeKey: "",
+  showOpts: false,
+});
+
+const saveTabState = (sid: string): void => {
+  if (!sid) return;
+  tabStates.set(sid, {
+    query: query.value,
+    caseSensitive: caseSensitive.value,
+    wholeWord: wholeWord.value,
+    useRegex: useRegex.value,
+    scope: scope.value,
+    limit: limit.value,
+    results: results.value,
+    error: error.value,
+    activeKey: activeKey.value,
+    showOpts: showOpts.value,
+  });
+};
+
+/** 只把当前活动会话的命中画到画布：切 tab 后旧会话的高亮不再残留 */
+const syncCanvasHighlights = (): void => {
+  clearSearchHighlights();
+  if (currentSid) {
+    const matches = results.value
+      .filter((r) => r.sessionId === currentSid)
+      .map((r) => ({ lineNo: r.lineNo, start: r.start, end: r.end }));
+    if (matches.length) {
+      setSearchHighlights(currentSid, matches);
+      const active = results.value.find((r) => resultKey(r) === activeKey.value);
+      if (active) {
+        setActiveSearchMatch(currentSid, {
+          lineNo: active.lineNo,
+          start: active.start,
+          end: active.end,
+        });
+      }
+    }
+  }
+  notifySearchHighlight();
+};
+
+const applyTabState = (sid: string): void => {
+  const s = sid ? (tabStates.get(sid) ?? emptySearchState()) : emptySearchState();
+  restoring = true;
+  query.value = s.query;
+  caseSensitive.value = s.caseSensitive;
+  wholeWord.value = s.wholeWord;
+  useRegex.value = s.useRegex;
+  scope.value = s.scope;
+  limit.value = s.limit;
+  results.value = s.results;
+  error.value = s.error;
+  activeKey.value = s.activeKey;
+  showOpts.value = s.showOpts;
+  void nextTick(() => {
+    restoring = false;
+  });
+  syncCanvasHighlights();
+};
+
+watch(
+  () => pane.activeSessionId,
+  (sid) => {
+    if (sid === currentSid) return;
+    saveTabState(currentSid);
+    currentSid = sid ?? "";
+    applyTabState(currentSid);
+  },
+  { immediate: true },
+);
 
 interface MatchResult {
   sessionId: string;
@@ -95,6 +210,9 @@ const buildRegex = (): RegExp | null => {
 const runSearch = async () => {
   error.value = "";
   results.value = [];
+  activeKey.value = "";
+  // 查询/选项变化后先撤掉旧高亮；只下发当前活动会话的命中由 syncCanvasHighlights 统一处理
+  syncCanvasHighlights();
   // 设置/主题整页或没有终端会话时不发起搜索（图标已禁用，快捷键/自动重搜也走这里）
   if (!panel.hasTerminalContent) {
     error.value = "请先打开终端会话并回到主区";
@@ -146,10 +264,14 @@ const runSearch = async () => {
     }
   }
   results.value = out;
+  syncCanvasHighlights();
 };
 
-/** 点击结果：激活 tab + 滚动匹配行到视口居中 */
+/** 点击结果：标记当前命中并通知画布重绘，再激活 tab + 滚动匹配行到视口居中 */
 const jump = (r: MatchResult) => {
+  activeKey.value = resultKey(r);
+  setActiveSearchMatch(r.sessionId, { lineNo: r.lineNo, start: r.start, end: r.end });
+  notifySearchHighlight();
   pane.activateTab(r.paneId, r.tabId);
   const snap = getSnapshot(r.sessionId);
   const rows = snap?.rows ?? 0;
@@ -171,11 +293,12 @@ const highlightHtml = (text: string, start: number, end: number): string =>
   "</mark>" +
   escapeHtml(text.slice(end));
 
-// 输入/选项变化即实时搜索（防抖 150ms）
+// 输入/选项变化即实时搜索（防抖 150ms）；切 tab 恢复状态时批量赋值不触发重搜
 let timer: ReturnType<typeof setTimeout> | null = null;
 watch(
   [query, caseSensitive, wholeWord, useRegex, scope, limit],
   () => {
+    if (restoring) return;
     if (timer) clearTimeout(timer);
     timer = setTimeout(runSearch, 150);
   },
@@ -183,6 +306,9 @@ watch(
 );
 onBeforeUnmount(() => {
   if (timer) clearTimeout(timer);
+  // 搜索面板关闭后不再保留画布上的高亮
+  clearSearchHighlights();
+  notifySearchHighlight();
 });
 </script>
 
@@ -258,6 +384,7 @@ onBeforeUnmount(() => {
         v-for="(r, i) in results"
         :key="i"
         class="res"
+        :class="{ active: activeKey === resultKey(r) }"
         @click="jump(r)"
       >
         <div class="res-head">
@@ -466,6 +593,11 @@ onBeforeUnmount(() => {
 }
 .res:hover {
   background: #31324466;
+}
+/* 当前跳转到主界面的结果：警示色左条 + 弱底，与画布上的醒目高亮对应 */
+.res.active {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--warning);
 }
 .res-head {
   display: flex;

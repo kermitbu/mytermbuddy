@@ -608,7 +608,13 @@ pub fn build_full_buffer(term: &Term<VoidListener>, session_id: &str) -> TermBuf
         let line = Line(l);
         let mut text = String::with_capacity(cols);
         for c in 0..cols {
-            text.push(grid[line][Column(c)].c);
+            let cell = &grid[line][Column(c)];
+            // 双宽字符的第二格是占位 spacer：与 snapshot() 一样跳过，
+            // 否则搜索缓冲区的字符索引与画布游程文本错位（CJK 行的命中高亮会偏移）
+            if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                continue;
+            }
+            text.push(cell.c);
         }
         lines.push(BufferLine {
             line_no: (hist as i32 + l + 1) as u32,
@@ -638,6 +644,21 @@ mod probe {
             s.push('\n');
         }
         s
+    }
+
+    #[test]
+    fn full_buffer_skips_wide_char_spacers() {
+        let mut st = TermState::new(20, 4);
+        st.feed_bytes("中文AB".as_bytes());
+        let buf = build_full_buffer(st.term(), "p");
+        let hit = buf
+            .lines
+            .iter()
+            .find(|l| l.text.contains('中'))
+            .expect("宽字符行应出现在完整缓冲区");
+        // snapshot() 会跳过 WIDE_CHAR_SPACER；搜索缓冲区必须同源，
+        // 否则 CJK 行的字符索引会与画布游程文本错位
+        assert_eq!(hit.text.trim_end(), "中文AB");
     }
 
     fn dump(tag: &str, st: &TermState) {

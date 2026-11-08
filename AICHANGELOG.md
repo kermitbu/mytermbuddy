@@ -1,5 +1,28 @@
 # AI 变更记录
 
+## 2026-11-08 搜索侧栏依附主窗体：按会话隔离状态、无终端时自动关闭
+
+- 背景/动机：用户反馈在 tab1 搜索后切到 tab2，搜索侧栏仍显示 tab1 的查询与结果；期望搜索状态按活动终端隔离（tab2 没搜过就显示初始态），所有终端关闭时搜索侧栏随 dock 图标禁用一起关闭。
+- 关键改动点：
+  1. `SearchPanel.vue`：新增按 sessionId 缓存的 `TabSearchState`（查询、大小写/全词/正则/范围/上限、结果、错误、当前命中、选项展开）；watch `pane.activeSessionId` 切换时保存旧会话状态、恢复新会话状态（无记录则初始态），用 `restoring` 标志抑制恢复时的防抖重搜；immediate 初始化。
+  2. `SearchPanel.vue`：抽出 `syncCanvasHighlights()`，只把当前活动会话的命中下发到画布（重搜、切换 tab、恢复状态统一走它），`jump` 的当前命中仍单独标记；避免 tab1 的高亮在 tab2 界面残留。
+  3. `panelStore.ts`：watch `pane.activeSessionId`，所有终端会话关闭时把依赖主窗体且当前禁用的 sidebar 面板 `active` 置 false，`activeLeft/RightPanel` 变空 → SidePanel 与分隔条一起收起；设置/主题页只替换主区显示，活动会话仍在，不触发关闭。
+- 约束与权衡：状态缓存放在搜索面板实例内，切换其它侧栏面板导致组件重建时回到初始态（用户未要求跨关闭保留）；结果列表按会话隔离但 `scope=all` 的跨会话结果仍归属发起搜索的那个 tab；只清理 sidebar 面板，会话管理入口与 page 型面板不受影响；后端与搜索命令协议不变。
+- 验证：`npm run build` 通过（vue-tsc 0 错误、vite 119 模块），改动文件 IDE 诊断 0 条；本轮未改动 Rust。
+
+
+## 2026-11-08 搜索结果点击后主界面匹配项高亮
+
+- 背景/动机：用户反馈搜索结果点击后主界面能跳转到对应位置，但画布上的匹配文本没有高亮；此前只有结果列表里的 `<mark>` 是黄色，终端画布没有任何搜索高亮链路。
+- 关键改动点：
+  1. `frontend/src/stores/termRegistry.ts`：新增按会话的搜索高亮状态（`SearchMatch` / `SearchHighlights`、按绝对行号分组的 `byLine`、当前命中 `active`）与 `setSearchHighlights` / `setActiveSearchMatch` / `clearSearchHighlights` / `getSearchHighlights`，并导出 `SEARCH_HIGHLIGHT_EVENT`；`dropSnapshot` 同步清理。继续保持非响应式，由显式事件通知画布标脏。
+  2. `SearchPanel.vue`：每次重搜前清空旧高亮并通知重绘，结果产出后按会话批量下发全部命中；点击结果时写入当前命中、记录列表选中项，再照旧 `activateTab + term_scroll_to`；面板卸载时清空高亮。
+  3. `TerminalCanvas.vue`：由主题 `warning` 色生成两档半透明高亮色（随主题刷新）；在 `draw()` 的选区叠加之前，按 `line.line_no` 给视口内所有命中画淡色矩形、当前点击项画醒目矩形；字符索引经 `isWide` 换算成显示列（CJK 宽字符占 2 列）；通过 `myterm:search-highlight` 事件置 `dirty = true`，复用 rAF 与跳转时已有的重绘。
+  4. `src/terminal/mod.rs`：`build_full_buffer` 跳过 `WIDE_CHAR_SPACER`，与 `snapshot()` 一致，保证后端缓冲行文本与画布游程文本同源，避免 CJK 行索引错位；新增单测覆盖。
+- 约束与权衡：高亮按 1-based 绝对行号定位，滚动时跟随内容；只在搜索面板打开 / 有结果期间存在，重搜、切换查询、面板卸载即清除，切 tab 由 sessionId 隔离，tab 卸载时 `dropSnapshot` 清理；后端只改缓冲文本生成，不动 `term_search_buffer` / `term_scroll_to` 的协议与跳转行为；终端内 `cd` 的实时目录同步仍属另一议题。
+- 验证：`cargo test` 54 通过、`cargo check`、`cargo clippy --all-targets -- -D warnings` 零告警、`npm run build` 通过（vue-tsc 0 错误、vite 119 模块）。
+
+
 ## 2026-11-08 修正本地文件面板起始目录与终端不一致
 
 - 背景/动机：用户截图显示本地 CMD 提示符在 `C:\Users\kermit>`，文件管理却列出 `D:/RustWork/myterm`；原因是 `local_cwd()` 取的是应用进程当前目录（开发/便携模式下是 exe 所在目录），而 PTY 未显式指定 cwd 时 shell 默认落在用户目录，两者不是同一个值。

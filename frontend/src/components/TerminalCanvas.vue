@@ -15,7 +15,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { registerSnapshot, dropSnapshot, getSnapshot } from "../stores/termRegistry";
+import { registerSnapshot, dropSnapshot, getSnapshot, getSearchHighlights, SEARCH_HIGHLIGHT_EVENT } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { useCommandHistoryStore, shellClass, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
@@ -156,6 +156,28 @@ const isWide = (code: number): boolean =>
   (code >= 0xff00 && code <= 0xff60) ||
   (code >= 0xffe0 && code <= 0xffe6) ||
   (code >= 0x20000 && code <= 0x3fffd);
+
+/** #rrggbb → rgba()，用于把主题 warning 色转成画布可叠加的半透明色 */
+const hexToRgba = (hex: string, alpha: number): string => {
+  const n = Number.parseInt(hex.replace("#", ""), 16);
+  if (!Number.isFinite(n)) return `rgba(249, 226, 175, ${alpha})`;
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+};
+/** 搜索命中色：淡色画全部匹配、更亮画当前跳转项；随主题刷新（Canvas 读不到 CSS 变量） */
+let SEARCH_MATCH_COLOR = hexToRgba(getTheme(cfg.config.theme).ui.warning, 0.32);
+let SEARCH_ACTIVE_COLOR = hexToRgba(getTheme(cfg.config.theme).ui.warning, 0.72);
+
+/** 字符索引 → 显示列：宽字符占 2 列，与 drawRun 的 advance 规则一致 */
+const charIndexToCol = (text: string, index: number): number => {
+  let col = 0;
+  let i = 0;
+  for (const ch of text) {
+    if (i >= index) break;
+    i += ch.length; // JS 字符串索引按 UTF-16 单元计，代理对占 2
+    col += isWide(ch.codePointAt(0) ?? 0) ? 2 : 1;
+  }
+  return col;
+};
 
 // ===== 组件状态（快照/度量均为普通变量，禁入 Vue 响应式） =====
 const panel = usePanelStore();
@@ -375,6 +397,8 @@ const applyTermPalette = () => {
   GUTTER_LN_COLOR = t.ui.fgSubtle;
   GUTTER_TS_COLOR = t.ui.fgMuted;
   ANSI16 = t.term.ansi16;
+  SEARCH_MATCH_COLOR = hexToRgba(t.ui.warning, 0.32);
+  SEARCH_ACTIVE_COLOR = hexToRgba(t.ui.warning, 0.72);
   dirty = true;
 };
 watch(() => cfg.config.theme, applyTermPalette);
@@ -558,6 +582,26 @@ const draw = () => {
   if (thumb) {
     ctx.fillStyle = "rgba(88, 91, 112, 0.55)";
     ctx.fillRect(viewW - 6, thumb.y, 4, thumb.h);
+  }
+
+  // 搜索命中高亮：按 1-based 绝对行号粘附内容（滚动时跟随）；全部命中淡色、当前跳转项更醒目。
+  // 后端 build_full_buffer 已跳过宽字符 spacer，行文本与这里的游程文本同源；
+  // 字符索引按 isWide 换算为显示列，避免 CJK 行错位。
+  const sh = getSearchHighlights(props.sessionId ?? "");
+  if (sh) {
+    for (const line of snapshot.lines) {
+      const ranges = sh.byLine.get(line.line_no);
+      if (!ranges) continue;
+      const text = line.runs.map((r) => r.text).join("");
+      for (const m of ranges) {
+        const cs = charIndexToCol(text, m.start);
+        const ce = charIndexToCol(text, m.end);
+        if (ce <= cs) continue;
+        const active = sh.active?.lineNo === line.line_no && sh.active.start === m.start;
+        ctx.fillStyle = active ? SEARCH_ACTIVE_COLOR : SEARCH_MATCH_COLOR;
+        ctx.fillRect(gw + cs * cellW, line.row * cellH, (ce - cs) * cellW, cellH);
+      }
+    }
   }
 
   // 文本选区高亮：叠加半透明矩形（复用本帧绘制，零额外重绘开销）；按归一化 (行,列) 范围逐行画
@@ -1190,15 +1234,21 @@ const onGlobalPointerDown = (e: PointerEvent) => {
 const onGlobalKeydown = (e: KeyboardEvent) => {
   if (e.key === "Escape") closeCtxMenu();
 };
+/** 搜索面板下发命中 / 清空高亮：termRegistry 非响应式，靠事件把本帧标记为脏 */
+const onSearchHighlight = () => {
+  dirty = true;
+};
 onMounted(() => {
   window.addEventListener("pointerdown", onGlobalPointerDown, true);
   window.addEventListener("keydown", onGlobalKeydown, true);
   window.addEventListener("blur", closeCtxMenu);
+  window.addEventListener(SEARCH_HIGHLIGHT_EVENT, onSearchHighlight);
 });
 onUnmounted(() => {
   window.removeEventListener("pointerdown", onGlobalPointerDown, true);
   window.removeEventListener("keydown", onGlobalKeydown, true);
   window.removeEventListener("blur", closeCtxMenu);
+  window.removeEventListener(SEARCH_HIGHLIGHT_EVENT, onSearchHighlight);
 });
 
 /** 菜单动作：复制选区 / 粘贴 / 清屏 */
