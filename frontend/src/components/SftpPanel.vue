@@ -19,8 +19,6 @@
         <span class="sftp-icon">{{ e.is_dir ? '📁' : (e.is_symlink ? '🔗' : '📄') }}</span>
         <span class="sftp-name">{{ e.name }}</span>
         <span class="sftp-size">{{ e.is_dir ? '' : formatSize(e.size) }}</span>
-        <span class="sftp-mtime">{{ formatMtime(e.mtime) }}</span>
-        <span class="sftp-perm">{{ formatPerm(e.permissions) }}</span>
       </div>
       <div v-if="!loading && entries.length === 0" class="sftp-empty">空目录</div>
       <div v-if="loading" class="sftp-empty">加载中…</div>
@@ -58,8 +56,6 @@ interface FileEntry {
   is_dir: boolean;
   is_symlink: boolean;
   size?: number;
-  mtime?: number;
-  permissions?: number;
 }
 
 const pane = usePaneStore();
@@ -291,15 +287,6 @@ function formatSize(s?: number): string {
   return `${(s / 1024 / 1024).toFixed(1)} MB`;
 }
 
-function formatMtime(m?: number): string {
-  if (m === undefined || m === null) return "";
-  return new Date(m * 1000).toLocaleString();
-}
-
-function formatPerm(p?: number): string {
-  if (p === undefined || p === null) return "";
-  return (p & 0o7777).toString(8).padStart(4, "0");
-}
 </script>
 
 <style scoped>
@@ -366,25 +353,16 @@ function formatPerm(p?: number): string {
   width: 16px;
   text-align: center;
 }
+/* 文件名是主信息：占满剩余宽度，正常名称单行完整显示，超长名称自动换行也不截断 */
 .sftp-name {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .sftp-size {
+  flex-shrink: 0;
   width: 64px;
   text-align: right;
-  color: var(--fg-muted);
-}
-.sftp-mtime {
-  width: 120px;
-  color: var(--fg-muted);
-  font-size: calc(var(--ui-font-size) - 2px);
-}
-.sftp-perm {
-  width: 44px;
   color: var(--fg-muted);
   font-size: calc(var(--ui-font-size) - 2px);
 }
