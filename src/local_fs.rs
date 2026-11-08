@@ -2,6 +2,7 @@
 //!
 //! 与 `sftp.rs` 的远程分支对称：文件管理面板跟随主区活动终端，
 //! 本地终端用本模块读写本机目录，SSH 终端仍走 SFTP。
+//! 本地 shell 的默认起始目录也由本模块统一提供（spawn 与文件面板共用），保证两者一致。
 //!
 //! 安全约束（CODING_STANDARD）：所有路径经 `checked_path` 校验，拒绝 NUL 与 `..` 组件，
 //! 避免 IPC 传入越界路径；单文件读写沿用 SFTP 的 25MB 上限，防止大字节经 IPC 撑爆内存。
@@ -25,11 +26,27 @@ pub struct LocalEntry {
     pub permissions: Option<u32>,
 }
 
-/// 路径护栏：空路径回落到进程当前目录；拒绝 NUL 与 `..` 组件（防路径越权）。
+/// 本地 shell 的默认起始工作目录：Windows 取 `%USERPROFILE%`，其它平台取 `$HOME`，
+/// 都取不到（或不是有效目录）时才回退应用进程当前目录。
+///
+/// `session::local::spawn_local_session` 与 `local_cwd` 共用它：终端实际启动目录与
+/// 文件管理面板的默认目录必须一致。便携模式下进程目录可能是 exe 所在目录，
+/// 若面板取进程目录、shell 取用户目录，就会出现「终端在 user 目录、面板却列别的盘」。
+pub fn default_shell_cwd() -> PathBuf {
+    #[cfg(windows)]
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
+    #[cfg(not(windows))]
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    home.filter(|p| p.is_dir())
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// 路径护栏：空路径回落到默认 shell 起始目录；拒绝 NUL 与 `..` 组件（防路径越权）。
 /// Windows 路径里的 `\` 由 `Path` 自行处理，两端的分隔符由前端统一成 `/`。
 fn checked_path(raw: &str) -> Result<PathBuf, String> {
     if raw.trim().is_empty() {
-        return std::env::current_dir().map_err(|e| format!("获取当前目录失败: {e}"));
+        return Ok(default_shell_cwd());
     }
     if raw.contains('\0') {
         return Err("路径含非法字符".into());
@@ -93,7 +110,7 @@ fn list_dir(dir: &Path) -> Result<Vec<LocalEntry>, String> {
     Ok(out)
 }
 
-/// 当前进程工作目录：本地终端未显式指定 cwd 时，shell 继承的就是这个目录。
+/// 本地终端默认起始目录：与 `spawn_local_session` 实际设置给 shell 的目录严格一致。
 #[tauri::command]
 pub fn local_cwd() -> Result<String, String> {
     Ok(display_path(&checked_path("")?))
@@ -191,5 +208,17 @@ mod tests {
         assert_eq!(entries[0].name, "sub");
 
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn default_shell_cwd_is_shared_by_empty_path() {
+        let dir = default_shell_cwd();
+        assert!(dir.is_dir());
+        #[cfg(windows)]
+        if let Some(profile) = std::env::var_os("USERPROFILE") {
+            assert_eq!(dir, PathBuf::from(profile));
+        }
+        // 文件面板传空路径、local_cwd 的空路径回退都落到同一个默认目录
+        assert_eq!(checked_path("").unwrap(), dir);
     }
 }

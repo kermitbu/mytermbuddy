@@ -489,14 +489,16 @@ pub fn spawn_local_session(
         })
         .map_err(|e| format!("openpty failed: {e}"))?;
 
-    // 启动命令：shell 种类 / exec 覆盖 + 可选起始目录（右键打开目录场景）
+    // 启动命令：shell 种类 / exec 覆盖 + 起始目录。
+    // 与文件管理面板共用 local_fs::default_shell_cwd()：显式传入且有效时用它，
+    // 否则用统一默认目录（用户目录），避免便携模式下「终端在 user 目录、面板却在 exe 目录」。
     let mut command = resolve_command(shell, &exec_override);
-    if let Some(dir) = cwd.as_deref() {
-        // 目录不存在时不设置，交给 shell 用默认目录，避免 spawn 直接失败
-        if std::path::Path::new(dir).is_dir() {
-            command.cwd(dir);
-        }
-    }
+    let start_dir = cwd
+        .as_deref()
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(crate::local_fs::default_shell_cwd);
+    command.cwd(start_dir.as_os_str());
     let child = pair
         .slave
         .spawn_command(command)

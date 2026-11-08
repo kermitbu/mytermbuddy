@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-08 修正本地文件面板起始目录与终端不一致
+
+- 背景/动机：用户截图显示本地 CMD 提示符在 `C:\Users\kermit>`，文件管理却列出 `D:/RustWork/myterm`；原因是 `local_cwd()` 取的是应用进程当前目录（开发/便携模式下是 exe 所在目录），而 PTY 未显式指定 cwd 时 shell 默认落在用户目录，两者不是同一个值。
+- 关键改动点：
+  1. `src/local_fs.rs`：新增 `pub fn default_shell_cwd()`，Windows 取 `%USERPROFILE%`、其它平台取 `$HOME`，都不可用才回退进程目录；`local_cwd()`（及 `checked_path("")` 的空路径回退）改用它，路径统一成 `/` 风格的逻辑不变；新增单测校验默认值与空路径回退一致。
+  2. `src/session/local.rs`：`spawn_local_session` 在 `cwd` 为空或路径无效时显式 `command.cwd(default_shell_cwd())`，不再依赖 portable-pty 的隐式默认目录；右键打开目录传入有效 cwd 时仍优先使用。
+  3. `SftpPanel.vue`：注释同步为「默认目录与 shell 启动目录一致」，取目录逻辑不变（`tab.cwd` 优先，否则 `local_cwd`）。
+- 约束与权衡：终端实际启动目录与文件面板默认目录由同一个函数决定，避免便携模式 / 不同平台再次漂移；SSH 分支仍用 `sftp_cwd`；终端内 `cd` 的实时同步仍待 shell 集成（OSC 7），本次只修起始目录一致性。
+- 验证：`cargo test` 53 通过、`cargo check`、`cargo clippy --all-targets -- -D warnings` 零告警、`rustfmt --check src/local_fs.rs`、`npm run build` 通过。
+
 ## 2026-11-08 资源监控跟随主窗体 SSH 会话
 
 - 背景/动机：资源监控原先要在下拉里选 SSH 会话，且本地终端活动时仍可打开 / 残留旧主机数据；用户要求跟随主窗体当前终端：SSH 显示该主机监控、本地不显示且图标禁用、会话关闭停止监控、多个 SSH 会话之间切换自动跟随而不必关闭重开。
