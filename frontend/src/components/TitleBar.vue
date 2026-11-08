@@ -399,14 +399,13 @@ const onDragStart = (e: MouseEvent) => {
   transition: background 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
 }
 
-/* 打开态：强调色图标 + 弱底 + 底部强调条；关闭态是灰字无底 */
+/* 打开态：克制高亮（贴近 VS Code 活动栏 / CodeBuddy）——仅文字强调色 + 底部 2px 细条，
+   不再整块背景填充；关闭态是灰字无底。hover 时由下方通用规则给淡灰背景。 */
 .tb-layout-btn.is-on {
   color: var(--accent);
-  background: var(--accent-soft);
   box-shadow: inset 0 -2px 0 var(--accent);
 }
 .tb-layout-btn.is-on:hover {
-  background: var(--accent-soft);
   color: var(--accent);
 }
 
