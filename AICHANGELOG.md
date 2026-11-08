@@ -1,5 +1,25 @@
 # AI 变更记录
 
+## 2026-11-08 资源监控跟随主窗体 SSH 会话
+
+- 背景/动机：资源监控原先要在下拉里选 SSH 会话，且本地终端活动时仍可打开 / 残留旧主机数据；用户要求跟随主窗体当前终端：SSH 显示该主机监控、本地不显示且图标禁用、会话关闭停止监控、多个 SSH 会话之间切换自动跟随而不必关闭重开。
+- 关键改动点：
+  1. `panelStore.ts`：新增 `activeSshSessionId`（活动 tab 带 `ssh` 字段且主区未被设置/主题整页替换）；`isPanelEnabled('resource-monitor')` 改为依赖它，本地终端 / 无终端 / 设置主题页一律禁用图标。
+  2. `ActivityBar.vue`：资源监控禁用时的 tooltip 单独说明「仅对 SSH 会话可用」。
+  3. `ResourceMonitorPanel.vue`：移除会话下拉与「默认选首个会话」逻辑，改为监听 `panel.activeSshSessionId`：变化时立即采集新会话并重建 2s 轮询；变为空时停止轮询、清空快照与错误、显示提示；异步响应按 sessionId 校验，避免切换后旧主机数据覆盖新主机；工具栏改为显示当前跟随的 SSH 来源。
+- 约束与权衡：面板在无可用 SSH 会话时保留打开状态但停止采集（不自动收起侧栏），这样从本地切回 SSH 时无需重新打开；`monitor.rs` 的 CPU 增量状态按 session_id 隔离，切换主机不会串算；后端采集命令与参数不变。
+- 验证：`npm run build` 通过（vue-tsc 0 错误、vite 119 模块），改动文件 IDE 诊断 0 条；本轮未改动 Rust。
+
+## 2026-11-08 文件管理跟随主窗体终端并支持本地目录
+
+- 背景/动机：文件管理原先只列 SSH/SFTP 远端目录，还要手动在下拉里选 SSH 会话；用户要求去掉会话选择，文件系统跟随主窗体活动终端——本地显示本机当前目录、SSH 显示远端当前目录，内容与主窗体同步。
+- 关键改动点：
+  1. 新增 `src/local_fs.rs`：`local_cwd` / `local_list` / `local_read` / `local_write` / `local_mkdir` / `local_remove` / `local_rename` 七个命令，与 `sftp_*` 对称；路径经 `checked_path` 校验（拒绝 NUL 与 `..` 组件防越权），条目字段与 `SftpEntry` 对齐，单文件读写沿用 25MB 上限；新增 3 个单测（路径护栏、分隔符归一、目录枚举排序）。
+  2. `src/sftp.rs`：新增 `sftp_cwd`，用 `SftpSession::canonicalize(".")` 取远端会话初始目录；`src/main.rs` 注册全部新命令。
+  3. `SftpPanel.vue`：移除 SSH 会话下拉与「选第一个会话」逻辑，改为 computed 跟随 `pane.activeSessionId`（切换 tab / 会话结束自动重算）；按 `tab.ssh` 分流 `sftp_*` / `local_*`；本地起始目录取 `tab.cwd`（右键打开目录时记录）或后端 `local_cwd()`，SSH 取 `sftp_cwd`；路径统一 `/` 风格，↑ / ⌂ 导航适配 Windows 盘符；工具栏显示当前来源（本地 shell 或 SSH 用户@主机）。
+- 约束与权衡：条目结构与操作按钮在两种来源下完全一致，前端不按来源隐藏功能；本地 Windows 权限无 POSIX mode，用只读位近似 0o444 / 0o644；终端内 `cd` 的实时目录暂无上报（无 OSC 7 集成），面板以会话起始目录为准并支持面板内继续导航，实时同步需后续补 shell 集成；远端起始目录是 SFTP channel 的初始目录（通常 home），不等同于交互 shell 已 `cd` 到的目录。
+- 验证：`cargo test` 52 通过、`cargo clippy --all-targets -- -D warnings` 零告警、`npm run build` 通过（vue-tsc 0 错误、vite 119 模块）。
+
 ## 2026-11-08 侧栏图标按主区内容启用，搜索/快速命令同步禁用输入
 
 - 背景/动机：软件刚打开时除会话管理、主题、设置外的图标没有可关联的主区内容，不应可点；搜索/快速命令需要主窗体显示终端内容才有意义，打开设置/主题整页时也应禁用；SSH 密钥先禁用待后续完善。

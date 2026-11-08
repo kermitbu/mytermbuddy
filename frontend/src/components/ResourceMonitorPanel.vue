@@ -1,13 +1,11 @@
 <template>
   <section class="monitor-panel">
     <div class="monitor-toolbar">
-      <select v-model="selectedSession" class="monitor-session" :disabled="loading">
-        <option value="">选择 SSH 会话…</option>
-        <option v-for="s in sessions" :key="s.sessionId" :value="s.sessionId">{{ s.title }}</option>
-      </select>
+      <span class="monitor-source" :title="sourceTitle">{{ sourceLabel }}</span>
+      <button @click="startPoll" :disabled="!panel.activeSshSessionId" title="立即刷新">⟳</button>
     </div>
     <div v-if="error" class="monitor-error">{{ error }}</div>
-    <div v-if="snap" class="monitor-body">
+    <div v-if="snap && panel.activeSshSessionId" class="monitor-body">
       <div class="gauge">
         <div class="gauge-label">CPU</div>
         <div class="bar"><div class="fill" :style="{ width: clampPct(snap.cpu_percent) }"></div></div>
@@ -27,15 +25,24 @@
       <div class="kv">开机时长：{{ fmtUptime(snap.uptime_secs) }}</div>
       <div class="kv muted">每 2s 刷新 · {{ lastUpdate }}</div>
     </div>
-    <div v-if="!snap && !error" class="monitor-empty">等待数据…</div>
-    <div v-if="!selectedSession" class="monitor-hint">请选择右侧终端中已连接的 SSH 会话进行监控。</div>
+    <div v-if="!snap && !error && panel.activeSshSessionId" class="monitor-empty">等待数据…</div>
+    <div v-if="!panel.activeSshSessionId" class="monitor-hint">资源监控跟随主窗体当前 SSH 终端；本地终端或没有 SSH 会话时不显示监控数据。</div>
   </section>
 </template>
 
 <script setup lang="ts">
+/**
+ * ResourceMonitorPanel —— 资源监控（跟随主窗体活动 SSH 终端）
+ *
+ * - 会话来源由 panelStore.activeSshSessionId 决定：活动 tab 带 ssh 字段才视为可监控会话；
+ * - 切换活动 SSH tab 时立即采集新会话并重建 2s 轮询，无需关闭再打开面板；
+ * - 活动会话关闭 / 切到本地终端 / 打开设置主题页时停止轮询并清空快照，不残留旧主机数据；
+ * - 异步响应按 sessionId 校验，丢弃切换前发出的迟到结果（防止 A 主机数据覆盖 B 主机）。
+ */
 import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore } from "../stores/paneStore";
+import { usePanelStore } from "../stores/panelStore";
 
 interface ResourceSnapshot {
   cpu_percent: number;
@@ -51,19 +58,22 @@ interface ResourceSnapshot {
 }
 
 const pane = usePaneStore();
-const selectedSession = ref("");
+const panel = usePanelStore();
 const snap = ref<ResourceSnapshot | null>(null);
 const error = ref("");
-const loading = ref(false);
 const lastUpdate = ref("");
 
-// 列出所有 SSH 会话（含 ssh 字段的 tab）供选择；默认选中当前活动会话
-const sessions = computed(() => {
-  return pane
-    .collectTabs()
-    .filter((t) => t.tab.ssh)
-    .map((t) => ({ sessionId: t.tab.sessionId ?? "", title: t.tab.title }));
+/** 工具栏来源标签：显示当前跟随的 SSH 连接（不再提供会话下拉） */
+const activeTab = computed(() => {
+  const sid = panel.activeSshSessionId;
+  if (!sid) return null;
+  return pane.collectTabs().find((t) => t.tab.sessionId === sid)?.tab ?? null;
 });
+const sourceLabel = computed(() => {
+  const ssh = activeTab.value?.ssh;
+  return ssh ? `SSH · ${ssh.user}@${ssh.host}` : "未连接 SSH 会话";
+});
+const sourceTitle = computed(() => activeTab.value?.title ?? "");
 
 const memPct = computed(() => {
   const s = snap.value;
@@ -106,31 +116,20 @@ function fmtUptime(secs: number): string {
 let timer: number | null = null;
 
 async function fetchOnce() {
-  if (!selectedSession.value) return;
-  loading.value = true;
+  const sid = panel.activeSshSessionId;
+  if (!sid) return;
   error.value = "";
   try {
-    const s = await invoke<ResourceSnapshot>("monitor_snapshot", {
-      sessionId: selectedSession.value,
-    });
+    const s = await invoke<ResourceSnapshot>("monitor_snapshot", { sessionId: sid });
+    // 会话已切换 / 关闭：旧请求的结果作废，避免显示上一台主机的数据
+    if (panel.activeSshSessionId !== sid) return;
     snap.value = s;
     lastUpdate.value = new Date().toLocaleTimeString();
   } catch (e) {
+    if (panel.activeSshSessionId !== sid) return;
     error.value = String(e);
     snap.value = null;
-  } finally {
-    loading.value = false;
   }
-}
-
-function startPoll() {
-  if (timer !== null) clearInterval(timer);
-  if (!selectedSession.value) {
-    snap.value = null;
-    return;
-  }
-  fetchOnce();
-  timer = window.setInterval(fetchOnce, 2000);
 }
 
 function stopPoll() {
@@ -140,16 +139,22 @@ function stopPoll() {
   }
 }
 
-watch(selectedSession, startPoll);
+function startPoll() {
+  stopPoll();
+  const sid = panel.activeSshSessionId;
+  if (!sid) {
+    // 主窗体不再显示 SSH 会话：停止采集、清空数据，面板保持打开以便切回时无需重开
+    snap.value = null;
+    error.value = "";
+    lastUpdate.value = "";
+    return;
+  }
+  void fetchOnce();
+  timer = window.setInterval(() => void fetchOnce(), 2000);
+}
 
-onMounted(() => {
-  // 默认选中当前活动 SSH 会话，否则首个可用会话
-  const active = sessions.value.find((s) => s.sessionId === pane.activeSessionId);
-  if (active) selectedSession.value = active.sessionId;
-  else if (sessions.value.length) selectedSession.value = sessions.value[0].sessionId;
-  startPoll();
-});
-
+watch(() => panel.activeSshSessionId, startPoll);
+onMounted(startPoll);
 onUnmounted(stopPoll);
 </script>
 
@@ -162,14 +167,28 @@ onUnmounted(stopPoll);
   height: 100%;
   box-sizing: border-box;
 }
-.monitor-session {
-  width: 100%;
+.monitor-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.monitor-source {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-muted);
+  font-size: calc(var(--ui-font-size) - 2px);
+}
+.monitor-toolbar button {
   height: 26px;
-  background: var(--bg-base);
-  color: var(--fg);
+  min-width: 26px;
   border: 1px solid var(--border-strong);
   border-radius: 4px;
-  font-size: calc(var(--ui-font-size) - 1px);
+  background: var(--bg-base);
+  color: var(--fg);
+  cursor: default;
 }
 .monitor-body {
   display: flex;

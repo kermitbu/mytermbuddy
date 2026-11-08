@@ -189,3 +189,22 @@ pub async fn sftp_rename(
     let _ = sftp.close().await;
     Ok(())
 }
+
+/// 取远端会话的初始工作目录（SFTP channel 的当前目录，通常是用户 home）。
+///
+/// 文件管理面板跟随 SSH 终端时用它作为起始路径；交互 shell 内 `cd` 后的目录
+/// 需要 shell 集成（OSC 7）才能同步，当前版本以会话起始目录为准、可在面板内继续导航。
+#[tauri::command]
+pub async fn sftp_cwd(
+    registry: State<'_, SessionRegistry>,
+    session_id: String,
+) -> Result<String, String> {
+    let handle = ssh_handle(&registry, &session_id)?;
+    let sftp = open_sftp(&handle).await?;
+    let path = sftp
+        .canonicalize(".")
+        .await
+        .map_err(|e| format!("读取远端当前目录失败: {e}"));
+    let _ = sftp.close().await;
+    path
+}

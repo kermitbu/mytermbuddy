@@ -89,6 +89,7 @@ export const usePanelStore = defineStore("panel", () => {
 
   // 终端显示增强：行号 / 每行时间戳（Phase 7 起统一由 config.yaml 管理，面板 store 只做只读转发）
   const cfg = useConfigStore();
+  const pane = usePaneStore();
   const showLineNumbers = computed({
     get: () => cfg.config.showLineNumbers,
     set: (v: boolean) => (cfg.config.showLineNumbers = v),
@@ -138,21 +139,29 @@ export const usePanelStore = defineStore("panel", () => {
 
   /**
    * 主区当前是否有可交互的终端内容：存在具体会话（activeSessionId），
-   * 且主区未被设置/主题整页替换（mainPage）。搜索、快速命令、资源监控等以此为前提。
-   * 每次求值只做一次 store 查找（面板数量固定、非热路径）。
+   * 且主区未被设置/主题整页替换（mainPage）。搜索、快速命令等以此为前提。
    */
-  const hasTerminalContent = computed(() => {
-    const pane = usePaneStore();
-    return !!pane.activeSessionId && mainPage.value === null;
+  const hasTerminalContent = computed(
+    () => !!pane.activeSessionId && mainPage.value === null,
+  );
+
+  /** 当前活动终端是 SSH 会话时返回其 sessionId，否则 null（本地终端 / 无终端 / 设置主题页）。
+   *  资源监控通过 SSH exec 采集远端 /proc 数据，本地会话没有可监控的远端资源。 */
+  const activeSshSessionId = computed<string | null>(() => {
+    const sid = pane.activeSessionId;
+    if (!sid || mainPage.value !== null) return null;
+    const tab = pane.collectTabs().find((t) => t.tab.sessionId === sid)?.tab;
+    return tab?.ssh ? sid : null;
   });
 
   /** 面板启用规则：会话管理是打开终端的入口，主题/设置是主区页面，三者始终可用；
-   *  SSH 密钥暂不开放；其余面板需要主区有终端内容。 */
+   *  SSH 密钥暂不开放；资源监控仅跟随活动 SSH 会话；其余面板需要主区有终端内容。 */
   const ALWAYS_AVAILABLE: PanelId[] = ["sessions", "theme", "settings"];
   const ALWAYS_DISABLED: PanelId[] = ["ssh-keys"];
   const isPanelEnabled = (id: PanelId): boolean => {
     if (ALWAYS_DISABLED.includes(id)) return false;
     if (ALWAYS_AVAILABLE.includes(id)) return true;
+    if (id === "resource-monitor") return activeSshSessionId.value !== null;
     return hasTerminalContent.value;
   };
 
@@ -324,6 +333,7 @@ export const usePanelStore = defineStore("panel", () => {
     activeRightPanel,
     getPanel,
     hasTerminalContent,
+    activeSshSessionId,
     isPanelEnabled,
     // actions
     selectPanel,

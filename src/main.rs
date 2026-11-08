@@ -14,6 +14,7 @@ mod config;
 mod history;
 mod hosts;
 mod key_manager;
+mod local_fs;
 mod monitor;
 mod secrets;
 mod session;
@@ -138,6 +139,14 @@ fn main() {
             sftp::sftp_mkdir,
             sftp::sftp_remove,
             sftp::sftp_rename,
+            sftp::sftp_cwd,
+            local_fs::local_cwd,
+            local_fs::local_list,
+            local_fs::local_read,
+            local_fs::local_write,
+            local_fs::local_mkdir,
+            local_fs::local_remove,
+            local_fs::local_rename,
             monitor::monitor_snapshot,
             shell_integration::shell_integration_status,
             shell_integration::set_shell_integration,

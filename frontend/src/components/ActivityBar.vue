@@ -21,10 +21,13 @@ const store = usePanelStore();
 /** 图标是否禁用：与 panelStore.isPanelEnabled 同一规则（store 内也会拦截 selectPanel） */
 const isPanelDisabled = (id: PanelId): boolean => !store.isPanelEnabled(id);
 
-/** 禁用原因（tooltip）：SSH 密钥暂不开放；其余按主区是否显示终端内容提示 */
+/** 禁用原因（tooltip）：SSH 密钥暂不开放；资源监控只对 SSH 会话可用；其余按主区内容提示 */
 const panelDisabledReason = (id: PanelId): string | null => {
   if (id === "ssh-keys") return "SSH 密钥管理暂未开放";
   if (!isPanelDisabled(id)) return null;
+  if (id === "resource-monitor") {
+    return "资源监控仅对 SSH 会话可用（请打开或切换到 SSH 终端）";
+  }
   return store.mainPage
     ? "当前显示设置/主题页面，请先回到终端"
     : "请先打开一个终端会话";
