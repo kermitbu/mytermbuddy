@@ -18,6 +18,7 @@
 import { defineStore } from "pinia";
 import { ref, computed } from "vue";
 import { useConfigStore } from "./configStore";
+import { usePaneStore } from "./paneStore";
 
 export type DockSide = "left" | "right";
 
@@ -135,6 +136,26 @@ export const usePanelStore = defineStore("panel", () => {
   const getPanel = (id: PanelId): Panel | undefined =>
     panels.value.find((p) => p.id === id);
 
+  /**
+   * 主区当前是否有可交互的终端内容：存在具体会话（activeSessionId），
+   * 且主区未被设置/主题整页替换（mainPage）。搜索、快速命令、资源监控等以此为前提。
+   * 每次求值只做一次 store 查找（面板数量固定、非热路径）。
+   */
+  const hasTerminalContent = computed(() => {
+    const pane = usePaneStore();
+    return !!pane.activeSessionId && mainPage.value === null;
+  });
+
+  /** 面板启用规则：会话管理是打开终端的入口，主题/设置是主区页面，三者始终可用；
+   *  SSH 密钥暂不开放；其余面板需要主区有终端内容。 */
+  const ALWAYS_AVAILABLE: PanelId[] = ["sessions", "theme", "settings"];
+  const ALWAYS_DISABLED: PanelId[] = ["ssh-keys"];
+  const isPanelEnabled = (id: PanelId): boolean => {
+    if (ALWAYS_DISABLED.includes(id)) return false;
+    if (ALWAYS_AVAILABLE.includes(id)) return true;
+    return hasTerminalContent.value;
+  };
+
   // --- actions ---
 
   /**
@@ -155,6 +176,8 @@ export const usePanelStore = defineStore("panel", () => {
   const selectPanel = (id: PanelId) => {
     const target = getPanel(id);
     if (!target) return;
+    // 统一拦截：图标点击、快捷键、命令面板都走这里，避免绕过禁用规则打开面板
+    if (!isPanelEnabled(id)) return;
 
     // 主区页面型面板（如设置）：切换 mainPage 开合，同步图标高亮
     if (target.openIn === "page") {
@@ -300,6 +323,8 @@ export const usePanelStore = defineStore("panel", () => {
     activeLeftPanel,
     activeRightPanel,
     getPanel,
+    hasTerminalContent,
+    isPanelEnabled,
     // actions
     selectPanel,
     dockPanel,

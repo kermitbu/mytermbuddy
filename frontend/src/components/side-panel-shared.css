@@ -176,6 +176,15 @@
   color: var(--fg);
 }
 
+/* 禁用态工具按钮（如无主区终端内容时的快速命令发送）：不可点击且不响应 hover */
+.sp-tool:disabled {
+  opacity: 0.4;
+}
+.sp-tool:disabled:hover {
+  background: transparent;
+  color: var(--fg-muted);
+}
+
 .sp-tool svg {
   width: 14px;
   height: 14px;

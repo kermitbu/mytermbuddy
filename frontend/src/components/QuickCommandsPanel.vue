@@ -20,8 +20,10 @@ import {
   type QuickCommand,
   type QuickCommandGroup,
 } from "../stores/quickCommandStore";
+import { usePanelStore } from "../stores/panelStore";
 
 const qc = useQuickCommandStore();
+const panel = usePanelStore();
 
 /** 分区折叠（false=展开） */
 const collapsed = reactive({ list: false });
@@ -76,6 +78,11 @@ const showTip = (msg: string) => {
   tipTimer = window.setTimeout(() => (sendTip.value = ""), 2500);
 };
 const onSend = (command: QuickCommand) => {
+  // 主区没有终端内容时不允许把命令输入到终端（图标已禁用，这里兜底）
+  if (!panel.hasTerminalContent) {
+    showTip("请先打开终端会话并回到主区");
+    return;
+  }
   void qc.sendCommand(command.id).then((res) => {
     if (!res.ok && !res.target) {
       showTip("请先打开一个终端，再发送快速命令");
@@ -218,7 +225,8 @@ const confirmCreateGroup = () => {
             <span class="qc-actions" @click.stop>
               <button
                 class="sp-tool"
-                title="发送到当前终端"
+                :disabled="!panel.hasTerminalContent"
+                :title="panel.hasTerminalContent ? '发送到当前终端' : '请先打开终端会话并回到主区'"
                 @click.stop="onSend(row.command)"
               >
                 <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 3.5l8 4.5-8 4.5z" /></svg>

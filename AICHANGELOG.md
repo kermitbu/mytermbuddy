@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-11-08 侧栏图标按主区内容启用，搜索/快速命令同步禁用输入
+
+- 背景/动机：软件刚打开时除会话管理、主题、设置外的图标没有可关联的主区内容，不应可点；搜索/快速命令需要主窗体显示终端内容才有意义，打开设置/主题整页时也应禁用；SSH 密钥先禁用待后续完善。
+- 关键改动点：
+  1. `panelStore.ts`：新增 `hasTerminalContent`（`pane.activeSessionId` 非空且 `mainPage === null`）与 `isPanelEnabled`；白名单 `sessions` / `theme` / `settings` 始终可用，`ssh-keys` 始终禁用，其余面板需要主区终端内容；`selectPanel` 统一拦截，图标点击 / 快捷键 / 命令面板都无法绕过。
+  2. `ActivityBar.vue`：图标按 `isPanelEnabled` 灰显（`pointer-events: none` 连拖拽一起拦截），tooltip 区分「SSH 密钥暂未开放」「请先打开终端会话」「当前显示设置/主题页面」；点击处理同步兜底。
+  3. `SearchPanel.vue`：无终端内容时禁用搜索输入框与「重新搜索」按钮，`runSearch` 也加守卫，覆盖自动重搜与快捷键。
+  4. `QuickCommandsPanel.vue`：无终端内容时禁用「发送到当前终端」按钮并阻止 `onSend`；`side-panel-shared.css` 补 `.sp-tool:disabled` 灰显样式。
+- 约束与权衡：启用规则放在 panelStore 单点维护，避免图标、快捷键、命令面板各自判断不一致；沿用「主区页面打开时收起两侧栏」的既有行为，不额外改动布局；资源监控原有的「需具体会话」判定并入统一规则；全局快捷键触发的快速命令仍由 quickCommandStore 按 `activeSessionId` 兜底。
+- 验证：`npm run build` 通过（vue-tsc 0 错误、vite 119 模块），改动文件 IDE 诊断 0 条；本轮未改动 Rust。
+
 ## 2026-11-08 侧栏文案改名：会话管理 / 主机列表 / 连接列表
 
 - 背景/动机：用户要求把侧栏三处标题改成更贴切的名称。

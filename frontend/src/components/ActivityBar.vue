@@ -14,14 +14,21 @@
  */
 import { ref } from "vue";
 import { usePanelStore, type Panel, type PanelId } from "../stores/panelStore";
-import { usePaneStore } from "../stores/paneStore";
 import { getPanelIconSvg } from "./icons";
 
 const store = usePanelStore();
-const pane = usePaneStore();
 
-/** 资源监控仅对"具体会话"可用：未开任何具体会话、或当前激活的是群发会话时禁用图标 */
-const isResourceDisabled = (id: PanelId) => id === "resource-monitor" && !pane.activeSessionId;
+/** 图标是否禁用：与 panelStore.isPanelEnabled 同一规则（store 内也会拦截 selectPanel） */
+const isPanelDisabled = (id: PanelId): boolean => !store.isPanelEnabled(id);
+
+/** 禁用原因（tooltip）：SSH 密钥暂不开放；其余按主区是否显示终端内容提示 */
+const panelDisabledReason = (id: PanelId): string | null => {
+  if (id === "ssh-keys") return "SSH 密钥管理暂未开放";
+  if (!isPanelDisabled(id)) return null;
+  return store.mainPage
+    ? "当前显示设置/主题页面，请先回到终端"
+    : "请先打开一个终端会话";
+};
 
 /** 拖拽状态：dragging 表示正在拖，didDrag 表示拖拽中发生过移动（用于区分点击） */
 const dragging = ref(false);
@@ -83,8 +90,8 @@ const onIconClick = (panel: Panel) => {
     didDrag.value = false;
     return;
   }
-  // 资源监控按钮：无具体会话时禁用（避免群发会话下误开）
-  if (isResourceDisabled(panel.id)) return;
+  // 无对应主区内容 / 暂未开放的面板点击无效（图标已灰显，这里再兜底一次）
+  if (isPanelDisabled(panel.id)) return;
   store.selectPanel(panel.id);
   // 点击脉冲反馈（不依赖持久选中态）：短暂给该 icon 加 pulsing 类，动画结束后清除
   pulseId.value = panel.id;
@@ -107,9 +114,9 @@ const pulseId = ref<string | null>(null);
         hidden: store.hiddenIds.has(panel.id),
         dragging: dragging && dragPanelId === panel.id,
         pulsing: pulseId === panel.id,
-        disabled: isResourceDisabled(panel.id),
+        disabled: isPanelDisabled(panel.id),
       }"
-      :title="isResourceDisabled(panel.id) ? '资源监控仅对具体会话可用（请先打开一个终端会话）' : panel.title"
+      :title="panelDisabledReason(panel.id) ?? panel.title"
       @pointerdown="onIconPointerDown($event, panel)"
       @pointermove="onIconPointerMove"
       @pointerup="onIconPointerUp($event, panel)"
@@ -149,7 +156,7 @@ const pulseId = ref<string | null>(null);
   opacity: 0.4;
 }
 
-/* 资源监控等按钮在无具体会话时禁用：降低不透明度 + 禁止指针 */
+/* 不可用面板（无主区终端内容 / 暂未开放）：降低不透明度 + 禁止指针，拖拽也一并被拦截 */
 .activity-icon.disabled {
   opacity: 0.35;
   pointer-events: none;

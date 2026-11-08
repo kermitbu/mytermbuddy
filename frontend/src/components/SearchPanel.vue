@@ -14,9 +14,11 @@
 import { ref, watch, onMounted, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore } from "../stores/paneStore";
+import { usePanelStore } from "../stores/panelStore";
 import { getSnapshot } from "../stores/termRegistry";
 
 const pane = usePaneStore();
+const panel = usePanelStore();
 
 /** 搜索输入框：供全局快捷键 Ctrl+Shift+F 打开面板后自动聚焦 */
 const searchInputEl = ref<HTMLInputElement | null>(null);
@@ -93,6 +95,11 @@ const buildRegex = (): RegExp | null => {
 const runSearch = async () => {
   error.value = "";
   results.value = [];
+  // 设置/主题整页或没有终端会话时不发起搜索（图标已禁用，快捷键/自动重搜也走这里）
+  if (!panel.hasTerminalContent) {
+    error.value = "请先打开终端会话并回到主区";
+    return;
+  }
   const re = buildRegex();
   if (!re) return;
   const tabs = pane.collectTabs();
@@ -195,7 +202,8 @@ onBeforeUnmount(() => {
             v-model="query"
             class="q"
             type="text"
-            placeholder="搜索"
+            :disabled="!panel.hasTerminalContent"
+            :placeholder="panel.hasTerminalContent ? '搜索' : '请先打开终端会话'"
             @keyup.enter="runSearch"
           />
           <div class="toggles">
@@ -241,7 +249,7 @@ onBeforeUnmount(() => {
           <span class="opt-label">上限</span>
           <input v-model.number="limit" class="num" type="number" min="1" step="100" />
         </label>
-        <button class="rescan" @click="runSearch">↻ 重新搜索</button>
+        <button class="rescan" :disabled="!panel.hasTerminalContent" @click="runSearch">↻ 重新搜索</button>
       </div>
     </div>
 
