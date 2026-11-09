@@ -44,15 +44,20 @@
  * - 同名操作按来源分派到 local_* / sftp_* 命令，条目结构一致，列表与按钮无需分支隐藏。
  *
  * 说明：终端提交的 cd 类命令会在「文件管理跟随终端目录」开关开启时同步本面板目录
- * （先校验目录可访问）；脚本内部切换 / OSC 7 未覆盖，仍可用 ↑ / 双击目录手动导航。
+ * （先校验目录可访问），面板关闭期间的目标会在打开时补上；CMD / PowerShell 打开面板时
+ * 还会现查 shell 进程真实目录（`session_cwd`，脚本内 cd 也能跟上）。
+ * Git Bash 属 MSYS2，chdir 不同步到 Win32 进程 cwd，只走命令跟踪链路。
  */
 import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore, type TermTab } from "../stores/paneStore";
 import { useConfigStore } from "../stores/configStore";
+import { shellClass } from "../stores/commandHistoryStore";
 import {
   setSessionCwd,
   getSessionCwd,
+  takePendingCwdTarget,
+  clearPendingCwdTarget,
   SESSION_CWD_EVENT,
 } from "../stores/termRegistry";
 
@@ -120,17 +125,24 @@ const normPath = (p: string): string => p.replace(/\\/g, "/");
 /**
  * 把 cd 目标参数解析成可供 local_list / sftp_list 使用的绝对路径（统一 `/`）。
  * base = 面板当前目录、home = 会话起始目录；结果不含 `..`（后端 checked_path 会拒绝）。
- * 覆盖 Windows 绝对路径 / CMD `cd /d` / POSIX 绝对路径 / `~` / 相对与 `..`；
- * 本地额外把 Git Bash `/c/...` 映射为 `C:/...`，WSL 的 `/mnt/...` 跳过。
+ * 覆盖 Windows 绝对路径 / POSIX 绝对路径 / `~` / 相对与 `..`；
+ * 本地额外把 Git Bash `/c`、`/c/...` 映射为 `C:/`、`C:/...`，WSL 的 `/mnt/...` 跳过。
  */
 function resolveCdPath(base: string, target: string, remote: boolean, home: string): string | null {
   let arg = target.trim();
   if (!arg || arg === "~") return home || null;
   if (arg.startsWith("~/")) arg = `${home.replace(/\/+$/, "")}/${arg.slice(2)}`;
   if (!remote) {
-    if (/^\/mnt\/[a-zA-Z]\//.test(arg)) return null;
-    arg = arg.replace(/^\/([a-zA-Z])\//, (_, d: string) => `${d.toUpperCase()}:/`);
+    if (/^\/mnt\/[a-zA-Z](\/|$)/.test(arg)) return null;
+    // Git Bash 盘符：/d → D:/、/d/xxx → D:/xxx；裸盘符必须补 `/`，
+    // 否则 `D:` 会被当成「D 盘当前目录」的相对路径拼到面板当前目录后面
+    arg = arg.replace(
+      /^\/([a-zA-Z])(\/.*)?$/,
+      (_m: string, d: string, rest?: string) => `${d.toUpperCase()}:${rest ?? "/"}`,
+    );
   }
+  // 裸盘符（CMD 的 `cd d:` 只切盘不换目录）：补 `/` 指向该盘根目录
+  if (/^[a-zA-Z]:$/.test(arg)) arg += "/";
   const absolute = /^[A-Za-z]:[\\/]/.test(arg) || arg.startsWith("/");
   const combined = absolute
     ? normPath(arg)
@@ -149,6 +161,22 @@ function resolveCdPath(base: string, target: string, remote: boolean, home: stri
   return joined || null;
 }
 
+/** 列出 path 并切换到该目录；列目录失败（不存在 / 无权限 / 断连）返回 false 且不动界面 */
+async function applyPath(path: string, sid: string): Promise<boolean> {
+  try {
+    const list = await call<FileEntry[]>("list", { path });
+    if (sessionId.value !== sid) return false; // 期间切了 tab
+    setSessionCwd(sid, path);
+    currentPath.value = path;
+    entries.value = list;
+    selected.value = "";
+    error.value = "";
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** 收到终端提交的 cd：只跟随当前活动会话，列目录成功才切换（cd 失败静默保持原目录） */
 async function onSessionCwd(e: Event) {
   if (!cfg.config.followTerminalCwd) return;
@@ -157,17 +185,7 @@ async function onSessionCwd(e: Event) {
   if (!d || !sid || d.sessionId !== sid) return;
   const path = resolveCdPath(currentPath.value, d.target, isRemote.value, homePath.value);
   if (!path) return;
-  try {
-    const list = await call<FileEntry[]>("list", { path });
-    if (sessionId.value !== sid) return; // 校验期间切了 tab / 又 cd 了一次
-    setSessionCwd(sid, path);
-    currentPath.value = path;
-    entries.value = list;
-    selected.value = "";
-    error.value = "";
-  } catch {
-    // 目录不存在 / 无权限 / SSH 断连：cd 多半也没成功，不误跳、不在面板报错
-  }
+  if (await applyPath(path, sid)) clearPendingCwdTarget(sid, d.target);
 }
 
 /** 活动终端变化（含首次挂载）时重置起始目录与列表；序号防止快速切 tab 的异步竞态 */
@@ -196,6 +214,26 @@ async function syncWithActiveTab() {
     homePath.value = start;
     currentPath.value = remembered || start;
     await refresh();
+    if (seq !== syncSeq || !cfg.config.followTerminalCwd) return;
+    // 1) 面板关闭期间发生的 cd 没人接收：打开时补上最近一次目标（列目录成功才切）
+    const sid = sessionId.value;
+    const pending = sid ? takePendingCwdTarget(sid) : null;
+    if (pending !== null) {
+      const path = resolveCdPath(currentPath.value, pending, isRemote.value, start);
+      if (path && path !== currentPath.value) await applyPath(path, sid);
+      if (seq !== syncSeq) return;
+    }
+    // 2) CMD / PowerShell 的 chdir 会同步到 Win32 进程 cwd，可直接现查（脚本内 cd 也能跟上）；
+    //    Git Bash(MSYS2) / WSL 进程 cwd 不随 cd 变化，只走上面的命令跟踪链路
+    const cls = shellClass(tab.shell);
+    if (!tab.sessionId || tab.ssh || (cls !== "cmd" && cls !== "powershell")) return;
+    const live = await invoke<string | null>("session_cwd", {
+      sessionId: tab.sessionId,
+    }).catch(() => null);
+    if (live && seq === syncSeq) {
+      const path = normPath(live);
+      if (path !== currentPath.value) await applyPath(path, tab.sessionId);
+    }
   } catch (e) {
     if (seq !== syncSeq) return;
     error.value = String(e);

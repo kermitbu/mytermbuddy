@@ -81,6 +81,26 @@ impl SessionRegistry {
             .contains_key(session_id)
     }
 
+    /// 本地会话 shell 进程的当前工作目录（文件管理面板打开时现查）。
+    /// SSH 会话无本地进程、读取失败（如提权 shell）均返回 None，由前端回退到起始目录。
+    pub fn process_cwd(&self, session_id: &str) -> Result<Option<String>, String> {
+        let sessions = self
+            .sessions
+            .lock()
+            .map_err(|_| "session registry poisoned".to_string())?;
+        let Some(handle) = sessions.get(session_id) else {
+            return Err(format!("session not found: {session_id}"));
+        };
+        let Some(child) = handle.child.as_ref() else {
+            return Ok(None);
+        };
+        let child = child.lock().map_err(|_| "child lock poisoned".to_string())?;
+        let Some(pid) = child.process_id() else {
+            return Ok(None);
+        };
+        Ok(crate::session::local::process_cwd(pid))
+    }
+
     /// Phase 6 M1b：登记 SSH 会话底层 russh Handle，供 SFTP / 资源监控在同一连接开额外 channel。
     pub fn attach_ssh_handle(
         &self,
@@ -1037,6 +1057,17 @@ pub fn close_session(
 #[tauri::command]
 pub fn list_sessions(manager: State<'_, SessionManager>) -> SessionList {
     manager.snapshot()
+}
+
+/// 查询本地会话 shell 进程的当前工作目录（文件管理面板打开时「现进入」当前目录）。
+///
+/// 返回 `Ok(None)` 表示 SSH 会话无本地进程或读取失败，前端回退到会话起始目录。
+#[tauri::command]
+pub fn session_cwd(
+    registry: State<'_, SessionRegistry>,
+    session_id: String,
+) -> Result<Option<String>, String> {
+    registry.process_cwd(&session_id)
 }
 
 /// 修改主机所属分组（前端拖拽归类后调用）。分组路径支持「环境/区域」多级（`/` 分隔）。

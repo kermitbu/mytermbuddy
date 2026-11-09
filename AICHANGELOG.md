@@ -1,5 +1,50 @@
 # AI 变更记录
 
+## 2026-11-09 修正 cwd 现查方案：MSYS2 不同步 Win32 cwd，Git Bash 仍走命令跟踪
+
+- 背景/动机：上一条把「现查进程 cwd」用在了所有本地 shell，实测 Git Bash 里 `cd /e/Workspace` 后打开文件管理仍显示 `C:/Users/buxiangkun`。
+- 根因（实测结论）：用真实子进程验证——`bash --noprofile --norc -c "cd /e/Workspace && sleep 3"` 运行中读其 PEB `CurrentDirectory`，得到的仍是**启动时的目录**。MSYS2/Cygwin 的 `chdir` 只更新自身的 POSIX cwd，不同步到 Win32 进程 cwd，所以 PEB 方案对 Git Bash 结构性无效（CMD/PowerShell 则正常，见 `process_cwd_reads_child_working_directory`）。
+- 关键改动点：
+  1. 恢复「待处理 cd 目标」注册表（`termRegistry.ts`：`set/take/clearPendingCwdTarget`，`dropSnapshot` 一并清理），`TerminalCanvas` 回车提交 cd 时登记，面板打开时消费一次。
+  2. `SftpPanel.syncWithActiveTab()` 改为两段：先补上关闭期间最后一条 cd 目标（所有 shell 通用）；再仅对 `cmd` / `powershell` 调 `session_cwd` 现查进程 cwd（脚本内 cd 也能跟上），`gitbash` / `wsl` 跳过以免用启动目录覆盖正确结果。
+  3. 保留 `session_cwd` 命令与 PEB 实现（对原生 Windows shell 仍有价值），移除临时探针测试。
+- 约束与权衡：Git Bash 只能感知「用户回车提交的 cd」（脚本/别名内部切换、`pushd` 复合命令不跟随），这是不修改 shell 启动脚本前提下的上限；面板实时跟随时成功即清除待处理记录，避免重复跳转。
+- 验证：`npm run build` 通过；`cargo test` 中 `process_cwd_reads_child_working_directory` 通过；探针测试确认 Git Bash 的 Win32 cwd 不随 cd 变化（据此定案）。
+
+## 2026-11-09 文件管理打开时「现查」终端真实所在目录（替换事件补记方案）
+
+- 背景/动机：上一条用「面板关闭期间补记 cd 目标」兜底，仍依赖命令解析与事件链路；改为打开文件管理时直接问 shell 进程当前在哪个目录，最简单也最准确。
+- 关键改动点：
+  1. `local.rs` 新增 `process_cwd(pid)`：Windows x64 按 PEB 读取（OpenProcess → NtQueryInformationProcess(ProcessBasicInformation) → PEB+0x20 ProcessParameters → +0x38 CURDIR.DosPath，UNICODE_STRING），封装在私有 `win_cwd` 模块；类 Unix 走 `/proc/<pid>/cwd`；其它目标返回 None。
+  2. `session/mod.rs` 新增 `SessionRegistry::process_cwd()` 与 Tauri 命令 `session_cwd(session_id)`（SSH 无本地子进程 → Ok(None)），并在 `main.rs` 注册。
+  3. `SftpPanel.vue`：`syncWithActiveTab()` 在恢复起始目录并刷新后，受 `followTerminalCwd` 开关约束调用 `session_cwd`，命中且与当前不同则 `applyPath()`（列目录成功才切换）。
+  4. 移除上一条新增的「待处理 cd 目标」注册表（`termRegistry.ts` 的 `set/take/clearPendingCwdTarget`、`TerminalCanvas` 的记录调用、面板消费逻辑）——已被现查方案取代，避免两套机制并存。
+- 约束与权衡：提权会话（gsudo）与 WSL 会话读到的仍是外层进程目录，失败时回退到起始目录 / 上次跟随记录；实时 cd 跟随事件保留，面板打开时可见即时切换；PEB 偏移仅对 x64 成立，32 位构建返回 None。
+- 验证：新增 `process_cwd_reads_child_working_directory`（起一个 `cmd.exe` 在 `C:\Windows`，断言读回该目录）通过；`cargo build --no-default-features` 与 `npm run build` 均通过。
+
+## 2026-11-09 修复「先 cd 再打开文件管理」时侧栏不显示当前目录
+
+- 背景/动机：在终端里 `cd` 到目标目录后再打开文件管理侧栏，侧栏仍显示会话起始目录（E 盘项目目录），必须再执行一次 cd 才会跟随。
+- 根因：文件面板由 `SidePanel` 用 `v-else-if` 挂载，切到其他面板即卸载；`cd` 跟随依赖面板自己监听 `SESSION_CWD_EVENT` 并在校验成功后写 `sessionCwd`。面板关闭期间的 cd 没有任何监听者，事件被直接丢弃，重新打开时只能读到起始目录或更早的记录。
+- 关键改动点：
+  1. `termRegistry.ts` 新增「待处理 cd 目标」注册表：`setPendingCwdTarget` / `takePendingCwdTarget` / `clearPendingCwdTarget`（覆盖式只留最近一次），并在 `dropSnapshot` 里一并清理。
+  2. `TerminalCanvas.vue`：Enter 提交时除派发实时事件外，同时把 cd 目标写入注册表——组件常驻，面板关着也不会丢。
+  3. `SftpPanel.vue`：抽出 `applyPath()`（列目录→校验→落盘 `sessionCwd`）供两处复用；`onSessionCwd` 跟随后清除待处理目标，避免下次打开被旧目标再跳一次；`syncWithActiveTab()` 在恢复起始目录 / 上次记录并刷新后，再消费一次待处理目标（解析 + 列目录成功才切换），且受 `followTerminalCwd` 开关约束。
+- 约束与权衡：仍保持「列目录成功才切换、失败保持原目录且不报错」；只保留最近一次 cd 目标（相对路径按面板当时的目录解析），不做长链回放；开关关闭时不消费、不记录。
+- 验证：`npm run build` 通过（120 模块）。
+
+## 2026-11-09 修复 Git Bash `cd` 到 D/E 盘时文件管理不跟随（停在原盘目录）
+
+- 背景/动机：Git Bash 里 `cd /d`、`cd /d/xxx` 后文件管理面板始终停留在 E 盘内容，`cd /e` 同样无效；CMD / PowerShell 正常。
+- 根因：
+  1. `extractCdTarget()` 无条件把目标开头的 `/d` 当成 CMD 的 `cd /d` 开关剥掉——Git Bash 的 `/d` 本身就是 D 盘根，`cd /d` 于是被识别成「`cd` 回家目录」（跳到 E 盘起始目录），`cd /d/foo` 被削成 `/foo` 而落到 E 盘不存在的路径，校验失败后面板静默保持原目录。
+  2. `resolveCdPath()` 只匹配 `/c/...` 这种带尾斜杠的形式，裸盘符 `/d`、`/e` 不映射，Windows 上会按「当前盘根 + d」解析到 `E:\d`，同样列目录失败。
+- 关键改动点：
+  1. `TerminalCanvas.vue`：`extractCdTarget(cmd, shell)` 只在 `shell === "cmd"` 时剥离 `/d`；调用处传入 `currentShell.value`。
+  2. `SftpPanel.vue`：盘符映射正则改为 `/^\/([a-zA-Z])(\/.*)?$/`，`/d` → `D:/`、`/d/foo` → `D:/foo`（裸盘符补尾斜杠，避免变成「D 盘当前目录」的相对路径）；WSL 的 `/mnt/d` 与 `/mnt/d/...` 一并跳过；另补 CMD 裸盘符 `cd d:` → `D:/`。
+- 约束与权衡：未改变「列目录成功才切换、失败保持原目录」的既有语义；`/usr/bin` 这类多字母根目录不会被误判成盘符；SSH 会话路径不经该映射。
+- 验证：映射用例逐条核对（`/d`→`D:/`、`/d/foo/bar`→`D:/foo/bar`、`/e`→`E:/`、`/mnt/d`→跳过、`D:`→`D:/`、`/c/Users/bx`→`C:/Users/bx`）；`npm run build` 通过（120 模块）。
+
 ## 2026-11-09 标题栏「向下还原」按钮改用 Windows 通用还原图标
 
 - 背景/动机：最大化后按钮显示的是两个等大方框互相压线的自绘图形，与 Chrome / Edge / Windows 标题栏通用的「还原」图标不一致，观感上像两个叠错的方框。

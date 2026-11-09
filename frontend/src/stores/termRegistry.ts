@@ -117,10 +117,37 @@ export const setSessionCwd = (sessionId: string, path: string): void => {
 export const getSessionCwd = (sessionId: string): string | null =>
   sessionCwd.get(sessionId) ?? null;
 
+/**
+ * 每个会话最近一次「尚未被文件面板消费」的 cd 目标（原样保存）。
+ * 文件面板是 v-if 挂载的：关闭期间的 cd 事件没人接，先记下目标字符串，
+ * 面板再次打开时再按当时的基准目录解析 + 校验。
+ * Git Bash（MSYS2）不把 chdir 同步到 Win32 进程 cwd，只能走这条命令跟踪链路。
+ */
+const pendingCwdTarget = new Map<string, string>();
+
+/** 登记一次 cd 目标（覆盖式，只保留最近一次） */
+export const setPendingCwdTarget = (sessionId: string, target: string): void => {
+  if (sessionId) pendingCwdTarget.set(sessionId, target);
+};
+
+/** 取走并清除待处理的 cd 目标（面板打开时消费一次） */
+export const takePendingCwdTarget = (sessionId: string): string | null => {
+  const t = pendingCwdTarget.get(sessionId);
+  if (t === undefined) return null;
+  pendingCwdTarget.delete(sessionId);
+  return t;
+};
+
+/** 面板已实时跟随过该目标时清除待处理记录（避免下次打开被旧目标再跳一次） */
+export const clearPendingCwdTarget = (sessionId: string, target: string): void => {
+  if (pendingCwdTarget.get(sessionId) === target) pendingCwdTarget.delete(sessionId);
+};
+
 /** tab 卸载时清理（避免残留；搜索只遍历现有 tab，残留本身无害，仅求干净） */
 export const dropSnapshot = (sessionId: string): void => {
   if (!sessionId) return;
   registry.delete(sessionId);
   searchHighlights.delete(sessionId);
   sessionCwd.delete(sessionId);
+  pendingCwdTarget.delete(sessionId);
 };

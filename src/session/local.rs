@@ -818,6 +818,155 @@ async fn term_task(
     log::info!("local session ended: {session_id}");
 }
 
+/// 读取指定进程的当前工作目录（文件管理面板打开时现查 shell 真实目录，
+/// 不依赖「面板常驻监听 cd 事件」，面板关闭期间的 cd 也能跟上）。
+///
+/// Windows 没有公开 API 可取别的进程 cwd，故按 PEB 读取（仅 x64）：
+/// OpenProcess → NtQueryInformationProcess(ProcessBasicInformation) 取 PEB
+/// → PEB.ProcessParameters → RTL_USER_PROCESS_PARAMETERS.CurrentDirectory.DosPath
+/// （UNICODE_STRING）。任一步失败返回 None，调用方回退到会话起始目录。
+/// 提权会话（管理员 CMD 经 gsudo 起的是另一个进程）拿不到句柄，同样回退。
+#[cfg(all(windows, target_pointer_width = "64"))]
+pub fn process_cwd(pid: u32) -> Option<String> {
+    win_cwd::process_cwd(pid)
+}
+
+/// Windows x64 PEB 读取实现（私有模块：常量/结构体/FFI 不外泄）
+#[cfg(all(windows, target_pointer_width = "64"))]
+mod win_cwd {
+    use std::ffi::c_void;
+
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const PROCESS_VM_READ: u32 = 0x0010;
+    /// PEB.ProcessParameters 偏移（x64）
+    const PEB_PROCESS_PARAMETERS: usize = 0x20;
+    /// RTL_USER_PROCESS_PARAMETERS.CurrentDirectory（CURDIR）偏移（x64）
+    const PROCESS_PARAMS_CURDIR: usize = 0x38;
+
+    #[repr(C)]
+    struct ProcessBasicInformation {
+        reserved1: *mut c_void,
+        peb_base_address: *mut c_void,
+        reserved2: [*mut c_void; 2],
+        unique_process_id: usize,
+        reserved3: *mut c_void,
+    }
+
+    /// CURDIR 开头的 UNICODE_STRING（Length/MaximumLength/Buffer），x64 下按 8 字节对齐
+    #[repr(C)]
+    struct UnicodeStringHeader {
+        length: u16,
+        maximum_length: u16,
+        _pad: u32,
+        buffer: *mut u16,
+    }
+
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtQueryInformationProcess(
+            handle: *mut c_void,
+            class: u32,
+            info: *mut c_void,
+            len: u32,
+            ret_len: *mut u32,
+        ) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn ReadProcessMemory(
+            handle: *mut c_void,
+            base: *const c_void,
+            buf: *mut c_void,
+            size: usize,
+            read: *mut usize,
+        ) -> i32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+
+    /// 读目标进程内存；读满 `size` 字节才算成功
+    unsafe fn read_mem(
+        handle: *mut c_void,
+        addr: *const c_void,
+        buf: *mut c_void,
+        size: usize,
+    ) -> Option<()> {
+        let mut read = 0usize;
+        if ReadProcessMemory(handle, addr, buf, size, &mut read) == 0 || read != size {
+            return None;
+        }
+        Some(())
+    }
+
+    /// 句柄有效后的 PEB → 参数块 → DosPath 读取链
+    unsafe fn read_cwd(handle: *mut c_void) -> Option<String> {
+        let mut pbi: ProcessBasicInformation = std::mem::zeroed();
+        let mut ret_len = 0u32;
+        let status = NtQueryInformationProcess(
+            handle,
+            0, // ProcessBasicInformation
+            &mut pbi as *mut ProcessBasicInformation as *mut c_void,
+            std::mem::size_of::<ProcessBasicInformation>() as u32,
+            &mut ret_len,
+        );
+        if status < 0 || pbi.peb_base_address.is_null() {
+            return None;
+        }
+        let mut params: *mut c_void = std::ptr::null_mut();
+        read_mem(
+            handle,
+            (pbi.peb_base_address as usize + PEB_PROCESS_PARAMETERS) as *const c_void,
+            &mut params as *mut *mut c_void as *mut c_void,
+            std::mem::size_of::<*mut c_void>(),
+        )?;
+        if params.is_null() {
+            return None;
+        }
+        let mut us: UnicodeStringHeader = std::mem::zeroed();
+        read_mem(
+            handle,
+            (params as usize + PROCESS_PARAMS_CURDIR) as *const c_void,
+            &mut us as *mut UnicodeStringHeader as *mut c_void,
+            std::mem::size_of::<UnicodeStringHeader>(),
+        )?;
+        if us.length == 0 || us.buffer.is_null() {
+            return None;
+        }
+        let mut buf = vec![0u16; (us.length as usize + 1) / 2];
+        read_mem(
+            handle,
+            us.buffer as *const c_void,
+            buf.as_mut_ptr() as *mut c_void,
+            us.length as usize,
+        )?;
+        Some(String::from_utf16_lossy(&buf))
+    }
+
+    pub fn process_cwd(pid: u32) -> Option<String> {
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, 0, pid);
+            if handle.is_null() {
+                return None;
+            }
+            let cwd = read_cwd(handle);
+            CloseHandle(handle);
+            cwd
+        }
+    }
+}
+
+#[cfg(all(windows, not(target_pointer_width = "64")))]
+pub fn process_cwd(_pid: u32) -> Option<String> {
+    None
+}
+
+#[cfg(unix)]
+pub fn process_cwd(pid: u32) -> Option<String> {
+    std::fs::read_link(format!("/proc/{pid}/cwd"))
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{is_docker_internal_distro, parse_wsl_distro_list};
@@ -859,5 +1008,24 @@ mod tests {
             vec!["Ubuntu".to_string(), "Debian".to_string()]
         );
         assert!(parse_wsl_distro_list("docker-desktop").is_empty());
+    }
+
+    /// 验证 PEB 读取链（OpenProcess → ProcessParameters → CURDIR.DosPath）的偏移正确
+    #[test]
+    #[cfg(all(windows, target_pointer_width = "64"))]
+    fn process_cwd_reads_child_working_directory() {
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/c", "ping -n 10 127.0.0.1 > NUL"])
+            .current_dir("C:\\Windows")
+            .spawn()
+            .expect("spawn cmd.exe");
+        let cwd = crate::session::local::process_cwd(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        let cwd = cwd.expect("应能读到子进程 cwd");
+        assert!(
+            cwd.eq_ignore_ascii_case("C:\\Windows") || cwd.eq_ignore_ascii_case("C:\\Windows\\"),
+            "读到的 cwd 应为 C:\\Windows，实际 {cwd}"
+        );
     }
 }

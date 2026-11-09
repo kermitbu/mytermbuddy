@@ -110,6 +110,7 @@ fn main() {
             session::close_session,
             session::clear_session,
             session::list_sessions,
+            session::session_cwd,
             session::set_host_group,
             session::add_host,
             session::remove_host,

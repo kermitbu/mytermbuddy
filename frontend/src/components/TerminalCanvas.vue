@@ -15,7 +15,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { registerSnapshot, dropSnapshot, getSnapshot, getSearchHighlights, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT } from "../stores/termRegistry";
+import { registerSnapshot, dropSnapshot, getSnapshot, getSearchHighlights, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { useCommandHistoryStore, shellClass, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
@@ -749,8 +749,8 @@ const syncLineBufFromGrid = (snap: TermSnapshot) => {
   }
 };
 
-/** 下拉最多展示条数（越多越占屏，继续输入可自然收窄） */
-const SUGGEST_MAX = 8;
+/** 下拉最多展示条数：只留最匹配的 5 条，避免弹窗过高遮挡上方输出 */
+const SUGGEST_MAX = 5;
 /** 候选行近似高度（px）：只用于估算弹窗高度、决定向上还是向下展开 */
 const SUGGEST_ROW_H = 24;
 const suggestions = ref<HistoryEntry[]>([]);
@@ -1204,14 +1204,16 @@ const rememberTypedText = (text: string) => {
  * 从 Enter 提交的整条命令里识别目录切换，返回目标参数（空串 = cd 回起始目录）。
  * 只认单条 cd 类命令：复合命令 / 管道 / 重定向不跟随；真正是否切换由文件面板
  * 调用 local_list / sftp_list 校验目录可访问后再落地（Enter 时命令尚未执行）。
+ * `shell` 用于区分 CMD 的 `cd /d X`（`/d` 是开关）与 Git Bash 的 `cd /d`
+ * （`/d` 本身就是 D 盘根，剥掉会变成「cd 回家目录」）。
  */
-const extractCdTarget = (cmd: string): string | null => {
+const extractCdTarget = (cmd: string, shell: string): string | null => {
   const text = cmd.trim();
   if (!text || /[;&|<>]`/.test(text)) return null;
   const m = /^(?:cd|chdir|pushd|set-location|sl)\b(.*)$/i.exec(text);
   if (!m) return null;
   let arg = m[1].trim();
-  if (/^\/d\b/i.test(arg)) arg = arg.replace(/^\/d\s*/i, ""); // CMD 的 cd /d
+  if (shell === "cmd" && /^\/d\b/i.test(arg)) arg = arg.replace(/^\/d\s*/i, ""); // CMD 的 cd /d
   return arg.replace(/^["'](.*)["']$/, "$1").trim();
 };
 
@@ -1231,8 +1233,10 @@ const rememberHistoryLine = () => {
   if (!cmd.trim()) return;
   history.add(cmd, props.sessionId, currentShell.value);
   if (!cfg.config.followTerminalCwd || !props.sessionId) return;
-  const target = extractCdTarget(cmd);
+  const target = extractCdTarget(cmd, currentShell.value);
   if (target === null) return;
+  // 文件面板是 v-if 挂载的：目标先记进注册表，面板关闭期间的 cd 也不会丢
+  setPendingCwdTarget(props.sessionId, target);
   window.dispatchEvent(
     new CustomEvent(SESSION_CWD_EVENT, {
       detail: { sessionId: props.sessionId, target },
@@ -1694,7 +1698,9 @@ defineExpose({ focus });
   position: absolute;
   z-index: 6;
   padding: 3px 0;
-  background: var(--bg-elevated);
+  /* 半透明 + 轻微毛玻璃：弹窗存在感保留，同时能看到下方输出，减少遮挡 */
+  background: color-mix(in srgb, var(--bg-elevated) 78%, transparent);
+  backdrop-filter: blur(2px);
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
