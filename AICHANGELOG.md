@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-09 命令补全弹窗限高 5 条并改半透明
+
+- 背景/动机：历史命令多时补全弹窗一次列 8 条，高度过高把上方输出整块遮住，影响边看输出边操作。
+- 关键改动点（`TerminalCanvas.vue`）：
+  1. `SUGGEST_MAX` 8 → 5（前缀树已按匹配度与使用次数排序，取前 5 条即最匹配的）；
+  2. `.term-suggest` 背景改 `color-mix(in srgb, var(--bg-elevated) 78%, transparent)`（纯半透明，不加毛玻璃——模糊会让下方输出不可辨认）；
+  3. `.sug-hint` 与 `.sug-count` 的底色同步改半透明（72%），避免弹窗内出现不透明色块。
+- 约束与权衡：弹窗高度估算（`n * SUGGEST_ROW_H + 24`）随条数自动变矮，上下翻转逻辑不变；继续输入收窄候选的行为不变。
+- 验证：`npm run build` 通过。
+
 ## 2026-11-09 修正 cwd 现查方案：MSYS2 不同步 Win32 cwd，Git Bash 仍走命令跟踪
 
 - 背景/动机：上一条把「现查进程 cwd」用在了所有本地 shell，实测 Git Bash 里 `cd /e/Workspace` 后打开文件管理仍显示 `C:/Users/buxiangkun`。

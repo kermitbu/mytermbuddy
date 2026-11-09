@@ -1698,9 +1698,8 @@ defineExpose({ focus });
   position: absolute;
   z-index: 6;
   padding: 3px 0;
-  /* 半透明 + 轻微毛玻璃：弹窗存在感保留，同时能看到下方输出，减少遮挡 */
+  /* 半透明（不模糊）：能看到下方输出，方便边看结果边操作 */
   background: color-mix(in srgb, var(--bg-elevated) 78%, transparent);
-  backdrop-filter: blur(2px);
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
@@ -1757,7 +1756,7 @@ defineExpose({ focus });
   flex-shrink: 0;
   padding: 0 4px;
   border-radius: 3px;
-  background: var(--bg-base);
+  background: color-mix(in srgb, var(--bg-base) 72%, transparent);
   color: var(--fg-dim);
   font-variant-numeric: tabular-nums;
 }
@@ -1776,7 +1775,7 @@ defineExpose({ focus });
   padding: 0 8px;
   color: var(--fg-dim);
   border-top: 1px solid var(--border);
-  background: var(--bg-base);
+  background: color-mix(in srgb, var(--bg-base) 72%, transparent);
   font-size: calc(var(--ui-font-size) - 3px);
 }
 /* 提示来源 shell 类别（候选已按该类严格过滤，这里标注当前提示属于哪一类历史） */
