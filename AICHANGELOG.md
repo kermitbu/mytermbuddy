@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-11-09 修复 Git Bash 光标比提示符低一行（启动帧换行吞掉后未补偿绝对定位）
+
+- 背景/动机：Git Bash 会话（保留 `--login -i`，需要 `/etc/profile` 提供的 PATH / 别名 / `user@host MSYSTEM ~` 提示符）在提示符打印完后，光标稳定比 `$ ` 低一行；略过启动脚本虽能让光标归位，但提示符退化成 `bash-5.3$`，不可接受。需要用真实 ConPTY 探针定位根因，而不是继续盲调。
+- 关键改动点：
+  1. 用临时探针（`portable-pty` 真实起 `bash --login -i`，117×42，喂给 `TermState`）拿到实测字节流：`\e[2J…\e[H` + 41×CRLF + `\e[H`，随后若干整屏重绘帧，提示符帧为 `\e[32m\r\n` + `user@host UCRT64 ~` + `\r\n$ ` + `\e[33X\e[33C\e[3;3H`。即 ConPTY 先用真实前导 CRLF 分行，末尾再用**绝对定位** `ESC[3;3H` 摆光标。
+  2. 根因：`terminal/mod.rs` 的启动归一化为了让顶部不留空行，吞掉了第 0 行的那句前导 `\n`，但 ConPTY 的 `ESC[3;3H` 仍按「没吞」的布局算行号 → 内容整体上移一行、光标却停在原第 3 行，正好低一行。
+  3. `StartupStrip` 新增 `shift: u16` 记录「自最近一次绝对定位以来被吞掉的 `\n` 数」；`feed_bytes` 改为按顺序处理包内所有绝对定位（`ESC[H` 无参归位、`ESC[<行>;<列>H/f`），把行号减去 `shift` 并夹紧到 1，合成后送解析器，随后 `shift = 0` 重新对齐。新增 `startup_abs_positions` / `parse_cup` / `write_dec`，仍是定长数组 + 栈缓冲，零堆分配。
+  4. 旧版 ConPTY 用 `ESC[2;nH` 代替前导换行（历史实测常量）时，在「首屏空白且未吞过换行」条件下仍把行 2 归一到行 1，保持既有行为与测试不变；CMD 尾部 `ESC[2;22H` 走同一条「减 shift」路径，结果与原来的 2→1 一致，行为无变化。
+- 约束与权衡：仍保留 `--login -i`，不做跳过启动脚本的规避；窗口收敛后若仍有未消费的 `shift`，继续修正后续绝对定位（提示符与 CUP 可能分帧到达），直到下一次归位清零；SSH 会话不启用该窗口，字节流零干预。
+- 验证：真实 PTY 探针复测——Git Bash `cursor=(2,1)`（提示符在第 0/1 行，光标停在 `$ ` 末尾）、CMD `cursor=(21,0)` 与修复前一致；新增回归测试 `real_gitbash_login_keeps_cursor_on_prompt_line`（按今日实测字节流构造，含尾部 `ESC[3;3H`），`cargo test --no-default-features terminal::` 29 个测试全部通过；临时诊断日志（`pty_read_loop` 前 40 包、`term_task` 前 10 帧 cursor）与探针代码已删除；`cargo build --no-default-features` 通过。
+
 ## 2026-11-08 布局按钮选中态改为 dock 图标风格（左侧强调竖条）
 
 - 背景/动机：用户明确标题栏右侧三个布局按钮（≡ / ◧ / ◨）的选中效果要参考 CodeBuddy / VS Code 活动栏 dock 图标——即激活时仅「左侧强调竖条 + 图标高亮」，不要整块背景、也不要底部细条。上一轮的「底部 2px 细条」不是 dock 风格，本轮纠正。
