@@ -323,7 +323,7 @@ const onPush = async (keyId: string) => {
 }
 .key-item:hover,
 .cred-item:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--hover);
 }
 .key-item:hover .key-actions,
 .cred-item:hover .key-actions {

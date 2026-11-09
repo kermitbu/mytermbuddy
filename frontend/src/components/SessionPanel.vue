@@ -448,7 +448,7 @@ const onLeaveRoot = () => {
 .session-panel .sp-section > .sp-head {
   flex-shrink: 0;
   padding-left: 6px;
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--hover);
 }
 
 /* 主机分组区：高度贴合内容，最多占左栏 50%。

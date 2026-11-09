@@ -1,5 +1,27 @@
 # AI 变更记录
 
+## 2026-11-09 浅色主题配套修复：标题栏/根底色/悬停底色去硬编码
+
+- 背景/动机：切到 Latte 后标题栏仍是暗色。
+- 根因：`TitleBar.vue` 标题栏底色硬编码 `rgba(30, 30, 46, 0.85)`；更关键的是 `index.html` 里 `html,body` 写死 `background:#1e1e1e`，而标题栏是半透明的——透出的始终是这层固定深色，只改标题栏本身不够。
+- 关键改动点：
+  1. `index.html`：根底色改 `var(--bg-base, #1e1e1e)`（首帧未应用主题时仍回退深色）；
+  2. `TitleBar.vue`：标题栏底色改 `color-mix(in srgb, var(--bg-panel) 85%, transparent)`，保持原有 85% 不透明度但跟随主题；
+  3. `PaneView.vue` 标签 hover / 拖拽目标、`SearchPanel.vue` 结果行 hover 的硬编码 `#31324466` 统一改 `var(--hover)`。
+- 验证：`npm run build` 通过。
+
+## 2026-11-09 新增浅色主题 Catppuccin Latte
+
+- 背景/动机：此前全部主题均为深色，白天/强光环境下阅读吃力。
+- 关键改动点：
+  1. `theme.ts`：`ThemePreset` 增加 `mode: "dark" | "light"` 与 `ui.hover`（列表行 hover 底色），5 个深色主题补 `mode`/`hover`；
+  2. 新增 `latte` 主题（Catppuccin Latte）：Base `#eff1f5`、Text `#4c4f69`、强调 `#1e66f5`，含 16 色 ANSI 色板（与官方终端移植一致）；
+  3. `applyTheme()` 写入 `--hover` 并设置 `document.documentElement.style.colorScheme = t.mode`，让原生滚动条/输入控件跟随明暗（浅色下不再残留深色滚动条）；
+  4. 三处硬编码 `rgba(255,255,255,0.04~0.05)` 的 hover 底色（`SessionPanel` 分组头、`SftpPanel` 行、`SshKeysPanel` 行）改用 `var(--hover)`，否则浅色主题下 hover 不可见；
+  5. `config.rs` 配置模板注释补充 `latte` 选项。
+- 约束与权衡：主题页卡片预览直接用各主题自身色板绘制，新主题自动出现在主题页，无需改 UI；终端 Canvas 仍按 `term` 色板逐 cell 绘制，浅色背景与 ANSI 配色同步更换。
+- 验证：`npm run build`（vue-tsc 0 错误）通过。
+
 ## 2026-11-09 命令补全弹窗限高 5 条并改半透明
 
 - 背景/动机：历史命令多时补全弹窗一次列 8 条，高度过高把上方输出整块遮住，影响边看输出边操作。

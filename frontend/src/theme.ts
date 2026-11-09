@@ -6,7 +6,8 @@
  * - 组件样式统一引用 CSS 变量（`var(--fg)` 等），切换主题只改 `:root` 变量值，零重渲染；
  * - 终端 Canvas 不能读 CSS 变量做逐 cell 绘制，故同时导出结构化色板供 TerminalCanvas 使用。
  *
- * 当前主题均以深色为基底（浅色主题会让大量既有面板配色失配，列为后续微调项）。
+ * 当前主题以深色为主，另有 Catppuccin Latte 浅色主题（`mode: "light"`，
+ * 同时写入 `color-scheme` 让原生滚动条/表单控件跟随变浅）。
  */
 
 /** 终端色板（Canvas 绘制专用） */
@@ -25,6 +26,8 @@ export interface ThemePreset {
   label: string;
   /** 预览卡片用的一句描述 */
   desc: string;
+  /** 明暗模式：写入 `color-scheme`，影响原生滚动条与内置控件 */
+  mode: "dark" | "light";
   /** 界面语义色 */
   ui: {
     base: string;
@@ -44,6 +47,8 @@ export interface ThemePreset {
     warning: string;
     success: string;
     selection: string;
+    /** 列表行 hover 底色（深色主题用白色叠加，浅色主题用黑色叠加） */
+    hover: string;
   };
   term: TermTheme;
 }
@@ -83,18 +88,26 @@ const HC_ANSI = [
   "#4fc3f7", "#ff79c6", "#89ddff", "#ffffff",
 ];
 
+const LATTE_ANSI = [
+  "#5c5f77", "#d20f39", "#40a02b", "#df8e1d",
+  "#1e66f5", "#ea76cb", "#179299", "#acb0be",
+  "#6c6f85", "#d20f39", "#40a02b", "#df8e1d",
+  "#1e66f5", "#ea76cb", "#179299", "#bcc0cc",
+];
+
 export const THEMES: ThemePreset[] = [
   {
     id: "mocha",
     label: "Catppuccin Mocha",
     desc: "经典深色，低饱和柔和",
+    mode: "dark",
     ui: {
       base: "#11111b", panel: "#181825", panelTranslucent: "rgba(30, 30, 46, 0.72)",
       elevated: "#1e1e2e", border: "#313244", borderStrong: "#45475a",
       fg: "#cdd6f4", fgMuted: "#a6adc8", fgDim: "#6c7086", fgSubtle: "#585b70",
       accent: "#89b4fa", accentSoft: "rgba(137, 180, 250, 0.18)",
       danger: "#f38ba8", warning: "#f9e2af", success: "#a6e3a1",
-      selection: "rgba(137, 180, 250, 0.35)",
+      selection: "rgba(137, 180, 250, 0.35)", hover: "rgba(255, 255, 255, 0.05)",
     },
     term: {
       fg: "#cdd6f4", bg: "#11111b", cursor: "#89b4fa",
@@ -105,13 +118,14 @@ export const THEMES: ThemePreset[] = [
     id: "macchiato",
     label: "Catppuccin Macchiato",
     desc: "偏冷的深色，蓝色更清透",
+    mode: "dark",
     ui: {
       base: "#181926", panel: "#1e2030", panelTranslucent: "rgba(30, 32, 48, 0.72)",
       elevated: "#24273a", border: "#363a4f", borderStrong: "#494d64",
       fg: "#cad3f5", fgMuted: "#a5adcb", fgDim: "#8087a2", fgSubtle: "#6e738d",
       accent: "#8aadf4", accentSoft: "rgba(138, 173, 244, 0.18)",
       danger: "#ed8796", warning: "#eed49f", success: "#a6da95",
-      selection: "rgba(138, 173, 244, 0.35)",
+      selection: "rgba(138, 173, 244, 0.35)", hover: "rgba(255, 255, 255, 0.05)",
     },
     term: {
       fg: "#cad3f5", bg: "#181926", cursor: "#8aadf4",
@@ -122,13 +136,14 @@ export const THEMES: ThemePreset[] = [
     id: "frappe",
     label: "Catppuccin Frappé",
     desc: "灰调深色，长时间阅读更省眼",
+    mode: "dark",
     ui: {
       base: "#232634", panel: "#292c3c", panelTranslucent: "rgba(41, 44, 60, 0.72)",
       elevated: "#303446", border: "#414559", borderStrong: "#51576d",
       fg: "#c6d0f5", fgMuted: "#b5bfe2", fgDim: "#838ba7", fgSubtle: "#737994",
       accent: "#8caaee", accentSoft: "rgba(140, 170, 238, 0.18)",
       danger: "#e78284", warning: "#e5c890", success: "#a6d189",
-      selection: "rgba(140, 170, 238, 0.35)",
+      selection: "rgba(140, 170, 238, 0.35)", hover: "rgba(255, 255, 255, 0.05)",
     },
     term: {
       fg: "#c6d0f5", bg: "#232634", cursor: "#8caaee",
@@ -139,13 +154,14 @@ export const THEMES: ThemePreset[] = [
     id: "dracula",
     label: "Dracula",
     desc: "高饱和紫调，对比鲜明",
+    mode: "dark",
     ui: {
       base: "#282a36", panel: "#44475a", panelTranslucent: "rgba(68, 71, 90, 0.72)",
       elevated: "#343746", border: "#44475a", borderStrong: "#6272a4",
       fg: "#f8f8f2", fgMuted: "#d8d8d2", fgDim: "#9aa0c0", fgSubtle: "#6272a4",
       accent: "#bd93f9", accentSoft: "rgba(189, 147, 249, 0.18)",
       danger: "#ff5555", warning: "#f1fa8c", success: "#50fa7b",
-      selection: "rgba(189, 147, 249, 0.35)",
+      selection: "rgba(189, 147, 249, 0.35)", hover: "rgba(255, 255, 255, 0.05)",
     },
     term: {
       fg: "#f8f8f2", bg: "#282a36", cursor: "#bd93f9",
@@ -156,17 +172,36 @@ export const THEMES: ThemePreset[] = [
     id: "high-contrast",
     label: "高对比度",
     desc: "纯黑背景，弱视/强光环境友好",
+    mode: "dark",
     ui: {
       base: "#000000", panel: "#0d0d0d", panelTranslucent: "rgba(13, 13, 13, 0.88)",
       elevated: "#141414", border: "#3a3a3a", borderStrong: "#5a5a5a",
       fg: "#ffffff", fgMuted: "#d0d0d0", fgDim: "#999999", fgSubtle: "#7a7a7a",
       accent: "#4fc3f7", accentSoft: "rgba(79, 195, 247, 0.2)",
       danger: "#ff5370", warning: "#ffcb6b", success: "#7bd88f",
-      selection: "rgba(79, 195, 247, 0.4)",
+      selection: "rgba(79, 195, 247, 0.4)", hover: "rgba(255, 255, 255, 0.06)",
     },
     term: {
       fg: "#ffffff", bg: "#000000", cursor: "#4fc3f7",
       selection: "rgba(79, 195, 247, 0.4)", ansi16: HC_ANSI,
+    },
+  },
+  {
+    id: "latte",
+    label: "Catppuccin Latte",
+    desc: "浅色柔和，白天/强光环境阅读舒适",
+    mode: "light",
+    ui: {
+      base: "#eff1f5", panel: "#e6e9ef", panelTranslucent: "rgba(230, 233, 239, 0.72)",
+      elevated: "#ffffff", border: "#ccd0da", borderStrong: "#bcc0cc",
+      fg: "#4c4f69", fgMuted: "#5c5f77", fgDim: "#8c8fa1", fgSubtle: "#9ca0b0",
+      accent: "#1e66f5", accentSoft: "rgba(30, 102, 245, 0.14)",
+      danger: "#d20f39", warning: "#df8e1d", success: "#40a02b",
+      selection: "rgba(30, 102, 245, 0.22)", hover: "rgba(76, 79, 105, 0.06)",
+    },
+    term: {
+      fg: "#4c4f69", bg: "#eff1f5", cursor: "#1e66f5",
+      selection: "rgba(30, 102, 245, 0.22)", ansi16: LATTE_ANSI,
     },
   },
 ];
@@ -196,9 +231,12 @@ export const applyTheme = (themeId: string): ThemePreset => {
     "--warning": t.ui.warning,
     "--success": t.ui.success,
     "--selection": t.ui.selection,
+    "--hover": t.ui.hover,
   };
   for (const [k, v] of Object.entries(vars)) style.setProperty(k, v);
   document.documentElement.dataset.theme = t.id;
+  // 原生滚动条 / 输入框等内置控件跟随明暗（浅色主题下不改会残留深色滚动条）
+  style.colorScheme = t.mode;
   return t;
 };
 

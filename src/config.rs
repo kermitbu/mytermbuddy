@@ -165,7 +165,7 @@ impl AppConfig {
 # 设置页的修改会自动写回本文件并保留以下注释；手工修改后重启应用生效。
 # ============================================================
 
-# 配色主题，可选：mocha | macchiato | frappe | dracula | high-contrast
+# 配色主题，可选：mocha | macchiato | frappe | dracula | high-contrast | latte（浅色）
 theme: {theme}
 
 # 界面语言，可选：zh-CN | en-US（当前仅影响状态栏文案）

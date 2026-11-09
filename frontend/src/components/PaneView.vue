@@ -603,7 +603,7 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 .t-tab:hover {
-  background: #31324466;
+  background: var(--hover);
 }
 .t-tab.is-active {
   color: var(--fg);
@@ -614,7 +614,7 @@ onUnmounted(() => {
 .t-tab.is-drop-target {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
-  background: #31324466;
+  background: var(--hover);
 }
 .t-title {
   overflow: hidden;

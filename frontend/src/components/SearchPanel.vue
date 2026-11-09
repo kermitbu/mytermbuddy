@@ -592,7 +592,7 @@ onBeforeUnmount(() => {
   cursor: default;
 }
 .res:hover {
-  background: #31324466;
+  background: var(--hover);
 }
 /* 当前跳转到主界面的结果：警示色左条 + 弱底，与画布上的醒目高亮对应 */
 .res.active {

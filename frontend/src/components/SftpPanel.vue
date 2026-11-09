@@ -446,7 +446,7 @@ function formatSize(s?: number): string {
   background: var(--accent-soft);
 }
 .sftp-row:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--hover);
 }
 .sftp-icon {
   width: 16px;

@@ -281,7 +281,8 @@ const onDragStart = (e: MouseEvent) => {
      必须整体提升标题栏层级，否则 DOM 靠后的侧栏（同样有 backdrop-filter）会盖住下拉菜单 */
   position: relative;
   z-index: 100;
-  background: rgba(30, 30, 46, 0.85);
+  /* 跟随主题（浅色主题下不能沿用深色固定值） */
+  background: color-mix(in srgb, var(--bg-panel) 85%, transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);

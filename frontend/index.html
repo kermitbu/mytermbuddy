@@ -4,7 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>MyTerm</title>
-    <style>html,body{margin:0;padding:0;background:#1e1e1e;overflow:hidden;}</style>
+    <!-- 根底色跟随主题变量（首帧主题未落地时回退深色），否则半透明标题栏/侧栏会透出固定深色 -->
+    <style>html,body{margin:0;padding:0;background:var(--bg-base, #1e1e1e);overflow:hidden;}</style>
   </head>
   <body>
     <div id="app"></div>
