@@ -247,22 +247,20 @@ const onDragStart = (e: MouseEvent) => {
         @click="store.showRightSidebar = !store.showRightSidebar"
         @dblclick.stop
       >◨</button>
-      <span class="tb-sep" />
       <button class="tb-win-btn" title="最小化" @mousedown.stop @click="minimize" @dblclick.stop>
-        <svg class="tb-win-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12v1H2z" /></svg>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12v1H2z" /></svg>
       </button>
-      <!-- 最大化按钮不拦截 dblclick：双击它也会触发标题栏最大化/还原（与单击切换一致） -->
       <button
         class="tb-win-btn"
         :title="isMaximized ? '向下还原' : '最大化'"
         @mousedown.stop
         @click="toggleMax"
       >
-        <svg v-if="!isMaximized" class="tb-win-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h12v12H2V2zm1 1v10h10V3H3z" /></svg>
-        <svg v-else class="tb-win-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3h8v8h-1V4H6V3zm-2 2h8v8H3V5zm1 1v6h6V6H4z" /></svg>
+        <svg v-if="!isMaximized" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h12v12H2V2zm1 1v10h10V3H3z" /></svg>
+        <svg v-else viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="2" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="2" y="5" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
       </button>
       <button class="tb-win-btn tb-close" title="关闭" @mousedown.stop @click="close" @dblclick.stop>
-        <svg class="tb-win-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 6.6L4.4 3l-1.4 1.4L6.6 8 3 11.6 4.4 13 8 9.4l3.6 3.6 1.4-1.4L9.4 8 13 4.4 11.6 3z" /></svg>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 6.6L4.4 3l-1.4 1.4L6.6 8 3 11.6 4.4 13 8 9.4l3.6 3.6 1.4-1.4L9.4 8 13 4.4 11.6 3z" /></svg>
       </button>
     </div>
   </div>
@@ -381,71 +379,57 @@ const onDragStart = (e: MouseEvent) => {
 .tb-right {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding-right: 8px;
+  gap: 0;
+  padding-right: 0;
 }
 
-/* 布局开关：与窗口按钮同高热区、更宽松的间距；左侧透明占位边保持开关等宽 */
+/* 布局图标按钮：简洁无背景 */
 .tb-layout-btn {
   background: none;
   border: none;
-  border-left: 2px solid transparent;
   color: var(--fg-dim);
   height: 40px;
-  min-width: 44px;
-  border-radius: 6px;
+  width: 36px;
+  border-radius: 0;
   cursor: default;
-  font-size: calc(var(--ui-font-size) + 6px);
+  font-size: 20px;
   line-height: 1;
-  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+  transition: color 0.1s;
 }
-
-/* 打开态：参考 VS Code 活动栏 / CodeBuddy dock 图标——仅左侧强调竖条 + 图标高亮，
-   不填充背景；关闭态是灰字无底（左侧透明占位保持等宽）。hover 由通用规则给淡灰背景。 */
+.tb-layout-btn:hover {
+  color: var(--fg);
+}
 .tb-layout-btn.is-on {
   color: var(--accent);
-  border-left-color: var(--accent);
-}
-.tb-layout-btn.is-on:hover {
-  color: var(--accent);
 }
 
-/* 窗口控制：保持 Windows 惯例的通高热区；图标用 codicon 风格 SVG（与 VS Code 一致） */
+/* 窗口控制：与 Trae / VS Code 一致 —— 直角矩形 */
 .tb-win-btn {
   background: none;
   border: none;
   color: var(--fg);
   height: 40px;
-  min-width: 48px;
-  border-radius: 6px;
+  width: 46px;
+  border-radius: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: default;
-  font-size: calc(var(--ui-font-size) + 3px);
+  transition: background 0.1s, color 0.1s;
 }
-
-.tb-win-ico {
-  width: 14px;
-  height: 14px;
+.tb-win-btn svg {
+  width: 15px;
+  height: 15px;
   fill: currentColor;
 }
 
-.tb-layout-btn:hover,
 .tb-win-btn:hover {
-  background: var(--border);
+  background: rgba(120, 120, 120, 0.25);
   color: var(--fg);
 }
 
 .tb-close:hover {
-  background: var(--danger);
-  color: var(--bg-base);
-}
-
-.tb-sep {
-  width: 1px;
-  height: 22px;
-  background: var(--border-strong);
-  margin: 0 8px;
+  background: #e81123;
+  color: #fff;
 }
 </style>
