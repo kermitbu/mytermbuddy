@@ -825,6 +825,39 @@ const acceptSuggest = (idx = sugIndex.value) => {
 };
 
 /**
+ * Alt+Enter：采用当前候选并立即回车执行（等价于「→ 补全」后再按回车）。
+ * 先 await 补齐后缀再发回车：两个 invoke 并发时回车可能先到，会把补全前的
+ * 半截命令提交给 shell。历史入库直接用候选本身——此刻终端回显尚未刷新，
+ * `readInputLine()` 会读到补全前的旧行，导致历史里留下残缺命令。
+ */
+const acceptAndSubmitSuggest = async () => {
+  if (!props.sessionId) return;
+  const item = suggestions.value[sugIndex.value];
+  if (!item) return;
+  const suffix = item.command.slice(lineBuf.length);
+  lineBuf = item.command;
+  hideSuggest();
+  if (suffix) {
+    try {
+      await invoke("write_session", { sessionId: props.sessionId, text: suffix });
+    } catch {
+      // 写失败说明 PTY 已断，回车同样没有意义
+      return;
+    }
+  }
+  rememberHistoryLine();
+  resetInputTracking();
+  scrollToPrompt();
+  invoke("handle_input", {
+    sessionId: props.sessionId,
+    key: "Enter",
+    ctrl: false,
+    alt: false,
+    shift: false,
+  }).catch(() => {});
+};
+
+/**
  * 从历史中删除某条候选：store 会同步移除内存条目与前缀树节点（后端异步删库），
  * 因此本次及后续输入都不会再提示它；同时把它从当前弹窗列表拿掉并修正选中下标。
  */
@@ -907,11 +940,17 @@ const onKeydown = (e: KeyboardEvent) => {
     e.preventDefault();
     e.stopPropagation();
     selection = { sr: 0, sc: 0, er: rows - 1, ec: cols - 1 };
-    rerender();
+    dirty = true; // 标脏后由 rAF 循环统一重绘（无 rerender 这类同步重绘入口）
     return;
   }
-  // 补全弹窗打开时：↑↓/Alt+J/K 切换候选、→/Alt+L 采用候选
+  // 补全弹窗打开时：Alt+Enter 采用并执行、↑↓/Alt+J/K 切换候选、→/Alt+L 采用候选
   if (suggestions.value.length) {
+    if (e.key === "Enter" && e.altKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      void acceptAndSubmitSuggest();
+      return;
+    }
     if ((e.key === "ArrowRight" && !e.altKey) || (e.altKey && e.key.toLowerCase() === "l")) {
       e.preventDefault();
       e.stopPropagation();
@@ -1583,7 +1622,7 @@ defineExpose({ focus });
         <span v-if="shellLabel(currentShell)" class="sug-hint-shell">
           {{ shellLabel(currentShell) }} 历史
         </span>
-        <span class="sug-hint-keys">→ 采用 · ↑↓ 选择 · Del 删除 · Esc 关闭</span>
+        <span class="sug-hint-keys">→ 采用 · Alt+Enter 执行 · ↑↓ 选择 · Del 删除 · Esc 关闭</span>
       </div>
     </div>
     <!-- 右键菜单：复制 / 粘贴 / 清屏（fixed 定位在鼠标处，点击外部关闭） -->

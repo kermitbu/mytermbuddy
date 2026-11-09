@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-09 补全弹窗新增 Alt+Enter：采用当前候选并直接执行
+
+- 背景/动机：用户希望候选提示弹窗打开时可以用一个组合键「一步到位」——等价于先按 → 采用候选、再输入回车执行，省去两次操作。
+- 关键改动点：
+  1. `TerminalCanvas.vue` 新增 `acceptAndSubmitSuggest()`：取当前高亮候选，写入缺失后缀后 `rememberHistoryLine()` + `resetInputTracking()` + `scrollToPrompt()`，再走 `handle_input` 发送 `Enter`（Rust 侧映射为 `\r`）。
+  2. `onKeydown` 的候选弹窗分支最前面拦截 `Enter + Alt`（`preventDefault` / `stopPropagation` 后直接返回），弹窗未打开时不拦截，不影响原有 Alt+Enter 透传语义。
+  3. 弹窗底部提示行补上「Alt+Enter 执行」，与既有的「→ 采用 · ↑↓ 选择 · Del 删除 · Esc 关闭」并列。
+- 约束与权衡：先 `await write_session` 再发回车，避免两个 IPC 并发时回车先到、把补全前的半截命令提交给 shell；历史入库直接用候选文本而不用 `readInputLine()`（此刻终端回显尚未刷新，会读到旧行导致历史留残缺命令）；候选弹窗关闭、无候选时该组合键行为不变。
+- 验证：`npm run build` 通过（vue-tsc 0 错误、vite 120 模块）。顺带修复同一快捷键分支里既有的 `rerender()` 未定义（全选后无重绘、且 vue-tsc 直接报 TS2304），改为标脏 `dirty = true` 由 rAF 循环统一重绘；本轮未改动 Rust。
+
 ## 2026-11-09 修复 Git Bash 光标比提示符低一行（启动帧换行吞掉后未补偿绝对定位）
 
 - 背景/动机：Git Bash 会话（保留 `--login -i`，需要 `/etc/profile` 提供的 PATH / 别名 / `user@host MSYSTEM ~` 提示符）在提示符打印完后，光标稳定比 `$ ` 低一行；略过启动脚本虽能让光标归位，但提示符退化成 `bash-5.3$`，不可接受。需要用真实 ConPTY 探针定位根因，而不是继续盲调。
