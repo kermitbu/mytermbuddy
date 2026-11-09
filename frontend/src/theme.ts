@@ -97,7 +97,7 @@ export const THEMES: ThemePreset[] = [
       selection: "rgba(137, 180, 250, 0.35)",
     },
     term: {
-      fg: "#cdd6f4", bg: "#11111b", cursor: "rgba(137, 180, 250, 0.55)",
+      fg: "#cdd6f4", bg: "#11111b", cursor: "#89b4fa",
       selection: "rgba(137, 180, 250, 0.35)", ansi16: MOCHA_ANSI,
     },
   },
@@ -114,7 +114,7 @@ export const THEMES: ThemePreset[] = [
       selection: "rgba(138, 173, 244, 0.35)",
     },
     term: {
-      fg: "#cad3f5", bg: "#181926", cursor: "rgba(138, 173, 244, 0.55)",
+      fg: "#cad3f5", bg: "#181926", cursor: "#8aadf4",
       selection: "rgba(138, 173, 244, 0.35)", ansi16: MACCHIATO_ANSI,
     },
   },
@@ -131,7 +131,7 @@ export const THEMES: ThemePreset[] = [
       selection: "rgba(140, 170, 238, 0.35)",
     },
     term: {
-      fg: "#c6d0f5", bg: "#232634", cursor: "rgba(140, 170, 238, 0.55)",
+      fg: "#c6d0f5", bg: "#232634", cursor: "#8caaee",
       selection: "rgba(140, 170, 238, 0.35)", ansi16: FRAPPE_ANSI,
     },
   },
@@ -148,7 +148,7 @@ export const THEMES: ThemePreset[] = [
       selection: "rgba(189, 147, 249, 0.35)",
     },
     term: {
-      fg: "#f8f8f2", bg: "#282a36", cursor: "rgba(189, 147, 249, 0.6)",
+      fg: "#f8f8f2", bg: "#282a36", cursor: "#bd93f9",
       selection: "rgba(189, 147, 249, 0.35)", ansi16: DRACULA_ANSI,
     },
   },
@@ -165,7 +165,7 @@ export const THEMES: ThemePreset[] = [
       selection: "rgba(79, 195, 247, 0.4)",
     },
     term: {
-      fg: "#ffffff", bg: "#000000", cursor: "rgba(79, 195, 247, 0.7)",
+      fg: "#ffffff", bg: "#000000", cursor: "#4fc3f7",
       selection: "rgba(79, 195, 247, 0.4)", ansi16: HC_ANSI,
     },
   },

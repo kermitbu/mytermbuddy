@@ -148,21 +148,21 @@ const move = (delta: number) => {
   });
 };
 
-/** 面板内键盘：↑/↓ 选择、Enter 执行、Esc 关闭（阻止冒泡避免触发终端/全局快捷键） */
+/** 面板内键盘：↑/↓/Alt+J/K 选择、Enter/Alt+L 执行、Esc 关闭 */
 const onKeydown = (e: KeyboardEvent) => {
-  if (e.key === "Escape") {
+  if (e.key === "Escape" || (e.altKey && e.key.toLowerCase() === "h")) {
     e.preventDefault();
     e.stopPropagation();
     close();
-  } else if (e.key === "ArrowDown") {
+  } else if (e.key === "ArrowDown" || (e.altKey && e.key.toLowerCase() === "j")) {
     e.preventDefault();
     e.stopPropagation();
     move(1);
-  } else if (e.key === "ArrowUp") {
+  } else if (e.key === "ArrowUp" || (e.altKey && e.key.toLowerCase() === "k")) {
     e.preventDefault();
     e.stopPropagation();
     move(-1);
-  } else if (e.key === "Enter") {
+  } else if (e.key === "Enter" || (e.altKey && e.key.toLowerCase() === "l")) {
     e.preventDefault();
     e.stopPropagation();
     runActive();

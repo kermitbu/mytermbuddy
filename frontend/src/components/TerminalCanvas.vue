@@ -545,35 +545,28 @@ const draw = () => {
     }
   }
 
-  // 光标：grid 绝对行换算到当前滚动视图的屏上行。回看历史（display_offset>0）时
-  // 提示符在视口外/历史区，隐藏光标，避免实心光标块粘着历史内容上移造成「光标上跳」；
-  // 仅在实时底部（display_offset=0）绘制光标，使其始终停在提示符处。
-  const cx = snapshot.cursor_x;
-  const cy = snapshot.cursor_y - snapshot.display_offset;
-  if (cx >= 0 && cx < snapshot.cols && cy >= 0 && cy < snapshot.rows && snapshot.display_offset === 0) {
-    // 光标形状跟随配置（block / bar / underline）；闪烁关闭时 blinkOn 恒为 true。
-    // 仅活动 pane 绘制光标：分屏时全局只有一个活动 pane，非活动终端不显示光标，
-    // 避免多个分屏同时出现「像被激活」的实心光标块
-    if (blinkOn && props.active) {
-      const gx = gw + cx * cellW;
-      const gy = cy * cellH;
-      ctx.fillStyle = CURSOR_COLOR;
-      if (cfg.config.cursorStyle === "bar") {
-        ctx.fillRect(gx, gy, Math.max(1, Math.round(cellW * 0.14)), cellH);
-      } else if (cfg.config.cursorStyle === "underline") {
-        ctx.fillRect(gx, gy + cellH - 2, cellW, 2);
+  // 选区：文本之后、光标之前画，保证光标始终盖在选区之上
+  const n = normSelection();
+  if (n) {
+    ctx.fillStyle = SELECTION_COLOR;
+    for (const line of snapshot.lines) {
+      const lid = line.row - snapshot.display_offset;
+      if (lid < n.r0 || lid > n.r1) continue;
+      let cs: number, ce: number;
+      if (n.r0 === n.r1) {
+        cs = n.c0;
+        ce = n.c1;
+      } else if (lid === n.r0) {
+        cs = n.c0;
+        ce = snapshot.cols;
+      } else if (lid === n.r1) {
+        cs = 0;
+        ce = n.c1;
       } else {
-        ctx.fillRect(gx, gy, cellW, cellH);
+        cs = 0;
+        ce = snapshot.cols;
       }
-    }
-    // IME 承载层跟随光标格（CSS 像素，相对 .term-body），让输入法候选窗贴近实际输入位置；
-    // 仅在位置变化时写 style，避免每帧无谓的样式计算
-    const ime = imeEl.value;
-    if (ime) {
-      const left = `${gw + cx * cellW}px`;
-      const top = `${cy * cellH}px`;
-      if (ime.style.left !== left) ime.style.left = left;
-      if (ime.style.top !== top) ime.style.top = top;
+      if (ce > cs) ctx.fillRect(gw + cs * cellW, line.row * cellH, (ce - cs) * cellW, cellH);
     }
   }
 
@@ -585,8 +578,6 @@ const draw = () => {
   }
 
   // 搜索命中高亮：按 1-based 绝对行号粘附内容（滚动时跟随）；全部命中淡色、当前跳转项更醒目。
-  // 后端 build_full_buffer 已跳过宽字符 spacer，行文本与这里的游程文本同源；
-  // 字符索引按 isWide 换算为显示列，避免 CJK 行错位。
   const sh = getSearchHighlights(props.sessionId ?? "");
   if (sh) {
     for (const line of snapshot.lines) {
@@ -604,28 +595,28 @@ const draw = () => {
     }
   }
 
-  // 文本选区高亮：叠加半透明矩形（复用本帧绘制，零额外重绘开销）；按归一化 (行,列) 范围逐行画
-  const n = normSelection();
-  if (n) {
-    ctx.fillStyle = SELECTION_COLOR;
-    for (const line of snapshot.lines) {
-      const lid = line.row - snapshot.display_offset; // 内容行（随滚动稳定，高亮粘内容）
-      if (lid < n.r0 || lid > n.r1) continue;
-      let cs: number, ce: number;
-      if (n.r0 === n.r1) {
-        cs = n.c0;
-        ce = n.c1;
-      } else if (lid === n.r0) {
-        cs = n.c0;
-        ce = snapshot.cols;
-      } else if (lid === n.r1) {
-        cs = 0;
-        ce = n.c1;
+  // 光标：永远最后绘制，保证盖在选区/搜索高亮之上
+  const cx = snapshot.cursor_x;
+  const cy = snapshot.cursor_y - snapshot.display_offset;
+  if (cx >= 0 && cx < snapshot.cols && cy >= 0 && cy < snapshot.rows && snapshot.display_offset === 0) {
+    if (blinkOn && props.active) {
+      const gx = gw + cx * cellW;
+      const gy = cy * cellH;
+      ctx.fillStyle = CURSOR_COLOR;
+      if (cfg.config.cursorStyle === "bar") {
+        ctx.fillRect(gx, gy, Math.max(1, Math.round(cellW * 0.14)), cellH);
+      } else if (cfg.config.cursorStyle === "underline") {
+        ctx.fillRect(gx, gy + cellH - 2, cellW, 2);
       } else {
-        cs = 0;
-        ce = snapshot.cols;
+        ctx.fillRect(gx, gy, cellW, cellH);
       }
-      if (ce > cs) ctx.fillRect(gw + cs * cellW, line.row * cellH, (ce - cs) * cellW, cellH);
+    }
+    const ime = imeEl.value;
+    if (ime) {
+      const left = `${gw + cx * cellW}px`;
+      const top = `${cy * cellH}px`;
+      if (ime.style.left !== left) ime.style.left = left;
+      if (ime.style.top !== top) ime.style.top = top;
     }
   }
 };
@@ -919,22 +910,25 @@ const onKeydown = (e: KeyboardEvent) => {
     rerender();
     return;
   }
-  // 补全弹窗打开时：↑↓ 切换候选、→ 采用候选；Tab 仍交给 shell 做原生（文件/命令）补全，
-  // 避免两套补全互相抢占——用户按 Tab 期望的是 shell 补全，不该被历史建议截走
+  // 补全弹窗打开时：↑↓/Alt+J/K 切换候选、→/Alt+L 采用候选
   if (suggestions.value.length) {
-    if (e.key === "ArrowRight" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    if ((e.key === "ArrowRight" && !e.altKey) || (e.altKey && e.key.toLowerCase() === "l")) {
       e.preventDefault();
       e.stopPropagation();
       acceptSuggest();
       return;
     }
-    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+    const isAltJK = e.altKey && (e.key.toLowerCase() === "j" || e.key.toLowerCase() === "k");
+    if (isAltJK || e.key === "ArrowUp" || e.key === "ArrowDown") {
       e.preventDefault();
       e.stopPropagation();
-      moveSuggest(e.key === "ArrowDown" ? 1 : -1);
+      const dir = isAltJK
+        ? (e.key.toLowerCase() === "j" ? 1 : -1)
+        : (e.key === "ArrowDown" ? 1 : -1);
+      moveSuggest(dir);
       return;
     }
-    // Delete：删除当前选中的候选历史（只删该条提示，不影响已输入内容）
+    // Delete：删除当前选中的候选历史
     if (e.key === "Delete" && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault();
       e.stopPropagation();

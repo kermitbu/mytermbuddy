@@ -65,11 +65,11 @@ export const DEFAULT_CONFIG: AppConfig = {
   shortcuts: {
     commandPalette: "Ctrl+Shift+P",
     search: "Ctrl+Shift+F",
-    newTerminal: "Ctrl+Shift+T,Ctrl+N",
+    newTerminal: "Ctrl+Shift+T,Alt+N",
     copy: "Ctrl+Shift+C,Ctrl+Insert,Alt+C",
     paste: "Ctrl+Shift+V,Shift+Insert,Alt+V",
     clearScreen: "Ctrl+Shift+K,Ctrl+L",
-    closeTab: "Ctrl+W,Ctrl+F4",
+    closeTab: "Ctrl+W,Alt+Q",
     nextTab: "Ctrl+Tab,Ctrl+PgDn",
     prevTab: "Ctrl+Shift+Tab,Ctrl+PgUp",
     selectAll: "Ctrl+Shift+A",

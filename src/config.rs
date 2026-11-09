@@ -67,11 +67,11 @@ impl Default for ShortcutConfig {
         Self {
             command_palette: "Ctrl+Shift+P".into(),
             search: "Ctrl+Shift+F".into(),
-            new_terminal: "Ctrl+Shift+T,Ctrl+N".into(),
+            new_terminal: "Ctrl+Shift+T,Alt+N".into(),
             copy: "Ctrl+Shift+C,Ctrl+Insert,Alt+C".into(),
             paste: "Ctrl+Shift+V,Shift+Insert,Alt+V".into(),
             clear_screen: "Ctrl+Shift+K,Ctrl+L".into(),
-            close_tab: "Ctrl+W,Ctrl+F4".into(),
+            close_tab: "Ctrl+W,Alt+Q".into(),
             next_tab: "Ctrl+Tab,Ctrl+PgDn".into(),
             prev_tab: "Ctrl+Shift+Tab,Ctrl+PgUp".into(),
             select_all: "Ctrl+Shift+A".into(),

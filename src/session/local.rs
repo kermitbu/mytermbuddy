@@ -575,6 +575,7 @@ fn shell_command(shell: ShellKind) -> CommandBuilder {
             // 优先用统一检测定位的绝对路径，回退 PATH 中的 bash.exe
             let git = find_git_bash_path().unwrap_or_else(|| "bash.exe".to_string());
             let mut cmd = CommandBuilder::new(&git);
+            // 注意：bash 要求长选项排在短选项之前，否则报 "--: invalid option"
             cmd.args(["--login", "-i"]);
             cmd
         }
@@ -651,21 +652,22 @@ pub fn spawn_local_session(
     // 父进程侧不再需要 slave（shell 已持有），立即释放句柄
     drop(pair.slave);
 
-    // 防御：ConPTY 偶发输出泵冻结（子进程存活但输出停在初始序列，resize 后才恢复）。
-    // 创建后立即做一次真实尺寸变化再复原，强制 conhost 刷新输出泵，消除首屏黑屏。
-    let shrink = PtySize {
-        rows: rows.saturating_sub(1).max(2),
-        cols,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
-    let _ = pair.master.resize(shrink);
-    let _ = pair.master.resize(PtySize {
-        rows,
-        cols,
-        pixel_width: 0,
-        pixel_height: 0,
-    });
+    // NOTE: 暂停 resize 抖动调试 Git Bash 光标下一行问题
+    // resize 抖动会向 shell 发送两次 SIGWINCH，可能导致 bash 在初始化期间
+    // 重新排版并产生一个额外换行/光标偏移。
+    // let shrink = PtySize {
+    //     rows: rows.saturating_sub(1).max(2),
+    //     cols,
+    //     pixel_width: 0,
+    //     pixel_height: 0,
+    // };
+    // let _ = pair.master.resize(shrink);
+    // let _ = pair.master.resize(PtySize {
+    //     rows,
+    //     cols,
+    //     pixel_width: 0,
+    //     pixel_height: 0,
+    // });
 
     let reader = pair
         .master
@@ -728,8 +730,6 @@ fn pty_read_loop(
 ) {
     // 栈上固定缓冲（9.6.2/9.6.4：热路径禁 Box、缓冲预分配）
     let mut buf = [0u8; 4096];
-    let mut first = true;
-    let mut early_count = 0u32; // 诊断：前 3 个数据包打点（正常时 PowerShell 提示符在首包后 0.2s 内到达）
     loop {
         match reader.read(&mut buf) {
             Ok(0) => {
@@ -737,18 +737,6 @@ fn pty_read_loop(
                 break;
             }
             Ok(n) => {
-                // 诊断日志：首个数据包证明 ConPTY 输出管道已通
-                if first {
-                    first = false;
-                    log::info!("pty_read_loop: first {} bytes received", n);
-                } else if early_count < 2 {
-                    early_count += 1;
-                    log::info!(
-                        "pty_read_loop: packet +{} bytes (early {})",
-                        n,
-                        early_count + 1
-                    );
-                }
                 out.push(Vec::from(&buf[..n]));
             }
             Err(e) => {
@@ -776,7 +764,6 @@ async fn term_task(
     mut dead_rx: Receiver<()>,
 ) {
     let mut ticker = tokio::time::interval(Duration::from_millis(FLUSH_INTERVAL_MS));
-    let mut first_emit = true; // 诊断：证明快照推送链路已通
     loop {
         tokio::select! {
             _ = ticker.tick() => {
@@ -799,11 +786,6 @@ async fn term_task(
                     }
                 };
                 if let Some(snapshot) = snapshot {
-                    // 诊断日志：仅首帧打点，避免 60fps 刷屏
-                    if first_emit {
-                        first_emit = false;
-                        log::info!("term_task: first snapshot emitted for {session_id}");
-                    }
                     // 无订阅者/窗口关闭时 emit 失败，静默即可
                     // 事件名不能含 `.`（Tauri v2 仅允许字母数字与 - / : _）
                     let _ = app.emit("session-output", snapshot);

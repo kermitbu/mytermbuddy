@@ -67,20 +67,25 @@ fn is_conpty_redraw(bytes: &[u8]) -> bool {
 /// 启动帧归一化窗口（仅本地 PTY 会话启用，SSH 会话不启用）。
 ///
 /// 真实 ConPTY 探针（Windows 11 / portable-pty 0.8）实测启动字节流：
-/// - Git Bash：`\e[?25l\e[?2004h\e[2J\e[m\e[32m\e[2;1H` + 提示符首行 + `\r\n$` …
-/// - CMD：`…\e[K\r\nC:\Users\...>` + 若干 `\e[K\r\n` + `\e[2;17H` …
+/// - Git Bash：`\e[?25l\e[?2004h\e[2J\e[m\e[32m` + `\r\n` + 提示符首行 + `\r\n$ ` +
+///   `\e[3;3H`（末位用 CUP 绝对定位光标）…
+/// - CMD：`…\e[K\r\nC:\Users\...>` + 若干 `\e[K\r\n` + `\e[2;22H` …
 /// - PowerShell：`\e[?25l\e[2J\e[m\e[H` + 提示符（用 `\e[H` 归位，无第 2 行偏移）
 ///
-/// 即 ConPTY 用 **CUP 绝对定位 `ESC[2;nH`** 把提示符/光标放在第 2 行，第 1 行因此留空；
-/// CMD 还额外带一串前导 `\r\n`。本窗口做两件事：
-/// 1. 把 `ESC[2;nH` / `ESC[2;nf` 的行号 2 归一化为 1（不改变字节长度，零分配）；
-/// 2. 吞掉「光标仍在第 0 行、且第 0 行全空白」时的 `\n`（CMD 的前导 CRLF）。
+/// 即 ConPTY 把提示符/光标放在第 2 行（真实前导 `\r\n`，或直接 `ESC[2;nH` 绝对定位），
+/// 第 1 行因此留空。本窗口做两件事：
+/// 1. 吞掉「光标仍在第 0 行、且第 0 行全空白」时的 `\n`（ConPTY 的前导换行）；
+/// 2. 把后续 `ESC[<行>;<列>H/f` 的行号减去已吞掉的换行数（夹紧到 1），
+///    保证光标与屏幕上实际内容仍对齐——ConPTY 的绝对定位坐标是按「没吞」算的。
 ///
-/// 第 0 行一出现真实内容（banner / 提示符），窗口收敛，之后字节流零干预。
+/// 后者是光标错位的根因：只吞换行、不修正后续 CUP，光标就会比提示符低一行。
 ///
-/// 清屏（`cls` / `clear`）会触发 ConPTY **第二次**屏幕重绘并再次发送「第 2 行」
-/// 定位或前导 CRLF；故窗口在检测到重绘帧时重新激活（见 `is_conpty_redraw`）。
-/// 重绘帧本身只做 CUP 归一化、**不吞 `\n`**（24 行刷屏必须原样保留），
+/// 第 0 行一出现真实内容（banner / 提示符），窗口收敛；但行偏移计数会保留到
+/// 下一次绝对定位（CUP / `ESC[H`）为止，避免提示符与 CUP 分帧到达时漏修正。
+///
+/// 清屏（`cls` / `clear`）会触发 ConPTY **第二次**屏幕重绘并再次发送前导换行；
+/// 故窗口在检测到重绘帧时重新激活（见 `is_conpty_redraw`）。
+/// 重绘帧本身只做偏移修正、**不吞 `\n`**（逐行刷屏必须原样保留），
 /// 清屏后的提示符帧才恢复正常吞换行与收敛。
 struct StartupStrip {
     /// 窗口是否仍生效
@@ -89,30 +94,81 @@ struct StartupStrip {
     budget: usize,
     /// 是否启用了归一化（SSH 会话始终为 false，不参与重绘重激活）
     enabled: bool,
+    /// 自最近一次绝对定位以来被吞掉的 `\n` 数：后续 CUP 行号需同步上移这么多行
+    shift: u16,
 }
 
-/// 找出启动帧中需要把 CUP 行号 `2` 归一化为 `1` 的字节下标（定长数组，零分配）。
+/// 找出本包中所有「绝对光标定位」CSI 的起始下标（定长数组，零分配）。
 ///
-/// 只匹配 `ESC [ 2 ; <列数字> H/f`（行号恰为 2 的 CUP/HVP），不会误伤 `ESC[2J`、
-/// `ESC[?25l` 或行号非 2 的定位；最多记录 8 处，启动帧实测各 shell 仅 1 处。
-fn startup_cup_row_positions(bytes: &[u8], out: &mut [usize; 8]) -> usize {
+/// 匹配无参归位 `ESC[H`，以及 `ESC[<行>;<列>H` / `ESC[<行>;<列>f`。
+/// 必须逐个处理而不能一次性替换：同一包内被吞掉的 `\n` 可能出现在 CUP 之前，
+/// 行偏移量在处理到该 CUP 时才确定。实测启动帧单包最多 3 处，16 足够。
+fn startup_abs_positions(bytes: &[u8], out: &mut [usize; 16]) -> usize {
     let mut n = 0;
     let mut i = 0;
-    while i + 3 < bytes.len() && n < out.len() {
-        if bytes[i] == 0x1b && bytes[i + 1] == b'[' && bytes[i + 2] == b'2' && bytes[i + 3] == b';'
-        {
-            let mut j = i + 4;
+    while i + 2 < bytes.len() && n < out.len() {
+        if bytes[i] == 0x1b && bytes[i + 1] == b'[' {
+            if bytes[i + 2] == b'H' {
+                out[n] = i;
+                n += 1;
+                i += 3;
+                continue;
+            }
+            // `ESC[<行>;<列>H|f`：行、列都必须显式给出数字（省略参数的不是本窗口目标）
+            let mut j = i + 2;
             while j < bytes.len() && bytes[j].is_ascii_digit() {
                 j += 1;
             }
-            if j < bytes.len() && (bytes[j] == b'H' || bytes[j] == b'f') {
-                out[n] = i + 2;
-                n += 1;
-                i = j + 1;
-                continue;
+            if j < bytes.len() && bytes[j] == b';' {
+                let mut k = j + 1;
+                while k < bytes.len() && bytes[k].is_ascii_digit() {
+                    k += 1;
+                }
+                if k < bytes.len() && (bytes[k] == b'H' || bytes[k] == b'f') {
+                    out[n] = i;
+                    n += 1;
+                    i = k + 1;
+                    continue;
+                }
             }
         }
         i += 1;
+    }
+    n
+}
+
+/// 解析 `ESC[<行>;<列>H|f`，返回 `(行, 列, 序列结束后下标)`。调用方已按形态确认。
+fn parse_cup(bytes: &[u8], at: usize) -> (usize, usize, usize) {
+    let mut i = at + 2;
+    let mut row = 0usize;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        row = row * 10 + (bytes[i] - b'0') as usize;
+        i += 1;
+    }
+    i += 1; // 跳过 ';'
+    let mut col = 0usize;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        col = col * 10 + (bytes[i] - b'0') as usize;
+        i += 1;
+    }
+    (row.max(1), col.max(1), i + 1) // +1 跳过 H/f
+}
+
+/// 把十进制数写入栈缓冲（用于合成归一化后的 CUP），返回写入长度；零堆分配。
+fn write_dec(buf: &mut [u8], mut v: usize) -> usize {
+    let mut tmp = [0u8; 20];
+    let mut n = 0;
+    if v == 0 {
+        tmp[n] = b'0';
+        n += 1;
+    }
+    while v > 0 {
+        tmp[n] = b'0' + (v % 10) as u8;
+        v /= 10;
+        n += 1;
+    }
+    for (i, slot) in buf.iter_mut().enumerate().take(n) {
+        *slot = tmp[n - 1 - i];
     }
     n
 }
@@ -185,6 +241,7 @@ impl TermState {
                 active: false,
                 budget: 0,
                 enabled: false,
+                shift: 0,
             },
         }
     }
@@ -197,6 +254,7 @@ impl TermState {
         self.startup.active = true;
         self.startup.budget = 0;
         self.startup.enabled = true;
+        self.startup.shift = 0;
     }
 
     /// 调整 grid 尺寸（alacritty 内部自动重排并保留 scrollback）
@@ -211,16 +269,18 @@ impl TermState {
     /// 喂入 PTY 输出字节（vte 0.13 的 advance 逐字节处理，终端 VT 解析的标准路径）。
     ///
     /// 启动窗口内做两件归一化（依据本机真实 ConPTY 探针，见 `StartupStrip` 注释）：
-    /// 1. 把 `ESC[2;nH` / `ESC[2;nf` 的行号 2 改成 1——ConPTY 把提示符/光标
-    ///    绝对定位到第 2 行，第 1 行因此留空；归一后提示符与光标一起上移一行。
-    /// 2. 吞掉「光标仍在第 0 行、且第 0 行全空白」时的 `\n`（CMD 的前导 CRLF）。
+    /// 1. 吞掉「光标仍在第 0 行、且第 0 行全空白」时的 `\n`（ConPTY 前导换行）；
+    /// 2. 把 `ESC[<行>;<列>H/f` 的行号减去已吞掉的换行数（夹紧到 1），
+    ///    让 ConPTY 的绝对定位与屏幕上被上移的内容重新对齐。
     ///
-    /// 归一化在**整包**上先定位下标再逐字节替换（定长数组、零分配），因此 CMD
-    /// 尾部 `\e[2;17H` 与提示符同包时能被一并处理；`\r` 只归列不换行，始终透传。
-    /// 第 0 行一出现真实内容（banner / 提示符），包末即收敛，之后字节流零干预。
+    /// 归一化在**整包**上先定位绝对定位序列的下标，再逐字节替换/合成
+    /// （定长数组 + 栈缓冲，零堆分配），因此 CMD 尾部 `\e[2;22H` 与提示符同包时
+    /// 能被一并处理；`\r` 只归列不换行，始终透传。
+    /// 第 0 行一出现真实内容（banner / 提示符），包末即收敛，之后字节流零干预
+    /// （仅保留未消费的行偏移，等下一次绝对定位对齐后清零）。
     pub fn feed_bytes(&mut self, bytes: &[u8]) {
-        // clear/cls 会触发 ConPTY 再次整屏重绘，重新发送「第 2 行」定位或前导 CRLF。
-        // 检测到重绘帧时重新激活窗口；本帧只做 CUP 归一化、不吞 `\n`，
+        // clear/cls 会触发 ConPTY 再次整屏重绘，重新发送前导 CRLF/第 2 行定位。
+        // 检测到重绘帧时重新激活窗口；本帧只做行偏移修正、不吞 `\n`，
         // 因为 `\e[K\r\n` × 24 是 ConPTY 逐行刷屏，吞掉会破坏屏幕重绘。
         let redraw = self.startup.enabled && is_conpty_redraw(bytes);
         if redraw && !self.startup.active {
@@ -228,24 +288,76 @@ impl TermState {
             self.startup.budget = 0;
         }
 
-        let mut cup_pos = [0usize; 8];
-        let cup_n = if self.startup.active {
-            startup_cup_row_positions(bytes, &mut cup_pos)
+        // 窗口已收敛但仍有未消费的行偏移时，继续修正本包内的绝对定位
+        // （提示符文本与末尾 `ESC[3;3H` 可能分帧到达）
+        let adjust = self.startup.active || self.startup.shift > 0;
+        let mut abs_pos = [0usize; 16];
+        let abs_n = if adjust {
+            startup_abs_positions(bytes, &mut abs_pos)
         } else {
             0
         };
         let strip_lf = self.startup.active && !redraw;
-        let mut cup_i = 0usize;
-        for (idx, byte) in bytes.iter().enumerate() {
-            let mut b = *byte;
-            if cup_i < cup_n && cup_pos[cup_i] == idx {
-                b = b'1';
-                cup_i += 1;
+        let mut abs_i = 0usize;
+        let mut idx = 0usize;
+        while idx < bytes.len() {
+            if abs_i < abs_n && abs_pos[abs_i] == idx {
+                let legacy_row2 = if bytes[idx + 2] == b'H' {
+                    // 无参归位：ConPTY 与 grid 重新对齐，清空行偏移累计
+                    for &b in b"\x1b[H" {
+                        self.parser.advance(&mut self.term, b);
+                    }
+                    self.startup.shift = 0;
+                    abs_i += 1;
+                    idx += 3;
+                    None
+                } else {
+                    let (row, col, end) = parse_cup(bytes, idx);
+                    // 旧版 ConPTY 用 `ESC[2;nH` 代替提示符的前导换行：首屏仍空白且未吞过
+                    // 换行时把行 2 上移到行 1（消除顶部空行），语义与吞换行等价。
+                    let legacy = self.startup.shift == 0
+                        && row == 2
+                        && self.startup.active
+                        && !self.startup_line0_has_content();
+                    Some((legacy, row, col, end))
+                };
+                if let Some((legacy, row, col, end)) = legacy_row2 {
+                    let row = if legacy {
+                        1
+                    } else {
+                        row.saturating_sub(self.startup.shift as usize).max(1)
+                    };
+                    let mut buf = [0u8; 24];
+                    let mut n = 0;
+                    buf[n] = 0x1b;
+                    n += 1;
+                    buf[n] = b'[';
+                    n += 1;
+                    n += write_dec(&mut buf[n..], row);
+                    buf[n] = b';';
+                    n += 1;
+                    n += write_dec(&mut buf[n..], col);
+                    buf[n] = b'H';
+                    n += 1;
+                    for &b in &buf[..n] {
+                        self.parser.advance(&mut self.term, b);
+                    }
+                    self.startup.shift = 0;
+                    abs_i += 1;
+                    idx = end;
+                }
+                continue;
             }
+            let b = bytes[idx];
             if strip_lf && self.startup_should_skip(b) {
+                if b == b'\n' {
+                    self.startup.shift = self.startup.shift.saturating_add(1);
+                }
+                idx += 1;
                 continue;
             }
             self.parser.advance(&mut self.term, b);
+            idx += 1;
         }
         // 收敛：第 0 行已有真实内容即关闭窗口（CUP 已在整包预扫描中处理完）。
         // 重绘帧末尾第 0 行通常仍空白（刷屏后 `\e[H` 归位），窗口保持到提示符帧，
@@ -792,6 +904,31 @@ mod probe {
         );
         assert_eq!(line_text(&snap.lines[1]), "$", "第 2 行应是 $ 提示符");
         assert_eq!(snap.cursor_y, 1, "光标应停在 $ 所在第 2 行");
+    }
+
+    /// 今日探针实测（Windows 11 / ConPTY）：提示符用真实 `\r\n` 分行，
+    /// 末尾用 `ESC[3;3H` 绝对定位光标。只吞前导换行、不修正 CUP 时，
+    /// 光标会比 `$` 低一行——本测试锁住该场景。
+    #[test]
+    fn real_gitbash_login_keeps_cursor_on_prompt_line() {
+        let mut st = TermState::new(117, 42);
+        st.enable_startup_crlf_strip();
+        st.feed_bytes(b"\x1b[2J\x1b[?25l\x1b[m\x1b[H\r\n\r\n\x1b[H\x1b]0;bash.exe\x07\x1b[?25h");
+        st.feed_bytes(
+            b"\x1b[?2004h\x1b[?25l\x1b]0;UCRT64:/c/Users/me\x07\x1b[?25h\x1b[?25l\x1b[32m\r\nme@HOST \x1b[35mUCRT64 \x1b[33m~\x1b[m\r\n$ \x1b[33X\x1b[33C\x1b[3;3H\x1b[?25h",
+        );
+        let snap = st.snapshot("p");
+        assert!(
+            line_text(&snap.lines[0]).contains("me@HOST"),
+            "首行应是提示符而非空白，实际={:?}",
+            line_text(&snap.lines[0])
+        );
+        assert!(line_text(&snap.lines[1]).contains('$'), "第 2 行应是 $");
+        assert_eq!(
+            (snap.cursor_x, snap.cursor_y),
+            (2, 1),
+            "光标应停在 $ 所在行末尾"
+        );
     }
 
     #[test]
