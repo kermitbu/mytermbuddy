@@ -11,6 +11,12 @@
 use std::io::{Read, Write};
 use std::time::Duration;
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+#[cfg(windows)]
+/// Windows：spawn console 进程时不创建可见控制台窗口（Tauri 本身是 GUI 应用）
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
 use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::runtime::Runtime;
@@ -275,6 +281,7 @@ fn find_git_bash_path() -> Option<String> {
 fn git_root_from_where_git() -> Option<String> {
     let Ok(out) = std::process::Command::new("where.exe")
         .arg("git")
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
     else {
         return None;
@@ -301,6 +308,7 @@ fn git_root_from_where_git() -> Option<String> {
 fn query_reg_install_path(reg_key: &str) -> Option<String> {
     let Ok(out) = std::process::Command::new("reg")
         .args(["query", reg_key, "/v", "InstallPath"])
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
     else {
         return None;
@@ -338,6 +346,7 @@ fn all_drive_roots() -> Result<Vec<String>, String> {
             "-Command",
             "Get-PSDrive -PSProvider FileSystem | ForEach-Object { $_.Root }",
         ])
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
     else {
         return Err("powershell spawn failed".into());
@@ -397,6 +406,7 @@ fn enumerate_wsl_distros() -> Vec<String> {
     let Ok(out) = std::process::Command::new("wsl.exe")
         .env("WSL_UTF8", "1")
         .args(["-l", "-q"])
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
     else {
         return Vec::new();

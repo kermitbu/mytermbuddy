@@ -9,6 +9,11 @@
 use std::process::Command;
 use tauri::State;
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
 /// 文件夹本体右键的注册表键（参数 %1 为该文件夹路径）
 #[cfg(windows)]
 const KEY_DIRECTORY: &str = r"HKCU\Software\Classes\Directory\shell\MyTerm";
@@ -41,6 +46,7 @@ pub fn directory_arg(args: &[String]) -> Option<String> {
 fn run_reg(args: &[&str]) -> Result<(), String> {
     let out = Command::new("reg")
         .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("无法执行 reg: {e}"))?;
     if out.status.success() {
@@ -57,6 +63,7 @@ pub fn shell_integration_status() -> Result<bool, String> {
         // reg query 成功即键存在；失败一般代表未注册（含键不存在/权限异常）
         let ok = Command::new("reg")
             .args(["query", KEY_DIRECTORY])
+            .creation_flags(CREATE_NO_WINDOW)
             .output()
             .map(|o| o.status.success())
             .unwrap_or(false);

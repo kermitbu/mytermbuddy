@@ -24,6 +24,7 @@
         "transparent": false,
         "center": true,
         "dragDropEnabled": false,
+        "backgroundColor": "#1e1e1e",
         "additionalBrowserArgs": "--force-gpu-rasterization --disable-background-networking --disable-default-apps --disable-smooth-scrolling"
       }
     ],
@@ -32,7 +33,7 @@
     }
   },
   "bundle": {
-    "active": false,
+    "active": true,
     "targets": "all",
     "icon": [
       "icons/icon.png",
