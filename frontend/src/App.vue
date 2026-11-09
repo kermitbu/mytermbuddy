@@ -111,7 +111,30 @@ const openSearchPanel = () => {
 
 /** 全局快捷键：捕获阶段先于终端 keydown，命中即阻止事件继续下传 */
 const onGlobalShortcut = (e: KeyboardEvent) => {
-  if (isTypingTarget(e.target)) return;
+  if (comboMatches(e, cfg.config.shortcuts.closeTab)) {
+    e.preventDefault();
+    e.stopPropagation();
+    pane.closeActiveTab();
+    return;
+  }
+  if (comboMatches(e, cfg.config.shortcuts.nextTab)) {
+    e.preventDefault();
+    e.stopPropagation();
+    pane.nextTab();
+    return;
+  }
+  if (comboMatches(e, cfg.config.shortcuts.prevTab)) {
+    e.preventDefault();
+    e.stopPropagation();
+    pane.prevTab();
+    return;
+  }
+  if (comboMatches(e, cfg.config.shortcuts.openSettings)) {
+    e.preventDefault();
+    e.stopPropagation();
+    store.selectPanel("settings");
+    return;
+  }
   if (comboMatches(e, cfg.config.shortcuts.search)) {
     e.preventDefault();
     e.stopPropagation();

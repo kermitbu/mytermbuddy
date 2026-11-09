@@ -911,6 +911,14 @@ const onKeydown = (e: KeyboardEvent) => {
     clearScreen();
     return;
   }
+  // 全选终端内容
+  if (comboMatches(e, sc.selectAll)) {
+    e.preventDefault();
+    e.stopPropagation();
+    selection = { sr: 0, sc: 0, er: rows - 1, ec: cols - 1 };
+    rerender();
+    return;
+  }
   // 补全弹窗打开时：↑↓ 切换候选、→ 采用候选；Tab 仍交给 shell 做原生（文件/命令）补全，
   // 避免两套补全互相抢占——用户按 Tab 期望的是 shell 补全，不该被历史建议截走
   if (suggestions.value.length) {

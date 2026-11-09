@@ -50,6 +50,16 @@ pub struct ShortcutConfig {
     pub paste: String,
     /// 清屏（发送 Ctrl+L）
     pub clear_screen: String,
+    /// 关闭当前标签
+    pub close_tab: String,
+    /// 下一个标签
+    pub next_tab: String,
+    /// 上一个标签
+    pub prev_tab: String,
+    /// 全选终端内容
+    pub select_all: String,
+    /// 打开设置
+    pub open_settings: String,
 }
 
 impl Default for ShortcutConfig {
@@ -57,10 +67,15 @@ impl Default for ShortcutConfig {
         Self {
             command_palette: "Ctrl+Shift+P".into(),
             search: "Ctrl+Shift+F".into(),
-            new_terminal: "Ctrl+Shift+T".into(),
-            copy: "Ctrl+Shift+C".into(),
-            paste: "Ctrl+Shift+V".into(),
-            clear_screen: "Ctrl+Shift+K".into(),
+            new_terminal: "Ctrl+Shift+T,Ctrl+N".into(),
+            copy: "Ctrl+Shift+C,Ctrl+Insert,Alt+C".into(),
+            paste: "Ctrl+Shift+V,Shift+Insert,Alt+V".into(),
+            clear_screen: "Ctrl+Shift+K,Ctrl+L".into(),
+            close_tab: "Ctrl+W,Ctrl+F4".into(),
+            next_tab: "Ctrl+Tab,Ctrl+PgDn".into(),
+            prev_tab: "Ctrl+Shift+Tab,Ctrl+PgUp".into(),
+            select_all: "Ctrl+Shift+A".into(),
+            open_settings: "Ctrl+,".into(),
         }
     }
 }
@@ -210,6 +225,16 @@ shortcuts:
   paste: {sc_paste}
   # 清屏（向 shell 发送 Ctrl+L）
   clearScreen: {sc_clear_screen}
+  # 关闭当前终端标签
+  closeTab: {sc_close_tab}
+  # 切换到下一个标签
+  nextTab: {sc_next_tab}
+  # 切换到上一个标签
+  prevTab: {sc_prev_tab}
+  # 全选终端内容
+  selectAll: {sc_select_all}
+  # 打开设置面板
+  openSettings: {sc_open_settings}
 "#,
             theme = yaml_quoted(&self.theme),
             language = yaml_quoted(&self.language),
@@ -232,6 +257,11 @@ shortcuts:
             sc_copy = yaml_quoted(&self.shortcuts.copy),
             sc_paste = yaml_quoted(&self.shortcuts.paste),
             sc_clear_screen = yaml_quoted(&self.shortcuts.clear_screen),
+            sc_close_tab = yaml_quoted(&self.shortcuts.close_tab),
+            sc_next_tab = yaml_quoted(&self.shortcuts.next_tab),
+            sc_prev_tab = yaml_quoted(&self.shortcuts.prev_tab),
+            sc_select_all = yaml_quoted(&self.shortcuts.select_all),
+            sc_open_settings = yaml_quoted(&self.shortcuts.open_settings),
         )
     }
 }

@@ -495,13 +495,10 @@ export const usePaneStore = defineStore("pane", () => {
     const idx = leaf.tabs.findIndex((t) => t.id === tabId);
     if (idx === -1) return;
     const tab = leaf.tabs[idx];
-    // 关闭的是「活动 pane 的激活 tab」：关闭后 leaf 会回退到相邻 tab，
-    // 需同步侧栏选中焦点，否则高亮消失但输入已落到回退的 tab（状态与所见不一致）
     const wasActiveTabInActivePane = leaf.activeTabId === tabId && activePaneId.value === paneId;
     leaf.tabs.splice(idx, 1);
     fixActiveTab(leaf, tabId);
     if (tab?.kind === "broadcast") {
-      // 关掉群发视图 → 取消所有群发勾选（清空目标集合并关闭视图 tab，后者已在进行中故幂等）
       useSessionStore().clearBroadcastTargets();
     }
     if (!leaf.tabs.length) {
@@ -509,6 +506,31 @@ export const usePaneStore = defineStore("pane", () => {
       if (activePaneId.value === paneId) activePaneId.value = firstLeaf(root.value)?.id ?? null;
     }
     if (wasActiveTabInActivePane) syncActiveSelection();
+  };
+
+  /** 活动 pane 内切换到下一个 tab（末尾→循环到第一个） */
+  const nextTab = () => {
+    const leaf = activePaneId.value ? findLeaf(root.value, activePaneId.value) : null;
+    if (!leaf || leaf.tabs.length <= 1) return;
+    const idx = leaf.tabs.findIndex((t) => t.id === leaf.activeTabId);
+    const next = (idx + 1) % leaf.tabs.length;
+    activateTab(leaf.id, leaf.tabs[next].id);
+  };
+
+  /** 活动 pane 内切换到上一个 tab（开头→循环到最后一个） */
+  const prevTab = () => {
+    const leaf = activePaneId.value ? findLeaf(root.value, activePaneId.value) : null;
+    if (!leaf || leaf.tabs.length <= 1) return;
+    const idx = leaf.tabs.findIndex((t) => t.id === leaf.activeTabId);
+    const prev = (idx - 1 + leaf.tabs.length) % leaf.tabs.length;
+    activateTab(leaf.id, leaf.tabs[prev].id);
+  };
+
+  /** 关闭活动 pane 的活动 tab */
+  const closeActiveTab = () => {
+    const leaf = activePaneId.value ? findLeaf(root.value, activePaneId.value) : null;
+    if (!leaf || !leaf.activeTabId) return;
+    closeTab(leaf.id, leaf.activeTabId);
   };
 
   /**
@@ -807,6 +829,9 @@ export const usePaneStore = defineStore("pane", () => {
     openBroadcastTab,
     closeBroadcastTab,
     closeTab,
+    closeActiveTab,
+    nextTab,
+    prevTab,
     closeSessionById,
     renameTab,
     updateHostConnection,

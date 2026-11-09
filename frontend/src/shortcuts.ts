@@ -57,8 +57,13 @@ export const eventCombo = (e: KeyboardEvent): string => {
   return [...mods, key].join("+");
 };
 
-/** 判断事件是否命中配置中的组合键（配置为空表示禁用） */
+/** 判断事件是否命中配置中的组合键（支持逗号分隔多个，任一命中即返回 true；配置为空表示禁用） */
 export const comboMatches = (e: KeyboardEvent, combo: string): boolean => {
-  const want = normalizeCombo(combo);
-  return want !== "" && eventCombo(e) === want;
+  if (!combo) return false;
+  const want = eventCombo(e);
+  if (!want) return false;
+  return combo
+    .split(",")
+    .map((s) => normalizeCombo(s.trim()))
+    .some((c) => c !== "" && c === want);
 };

@@ -10,7 +10,7 @@ import { ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { applyTheme, applyUiFontSize } from "../theme";
 
-/** 快捷键（字符串格式如 `Ctrl+Shift+P`，空串=禁用） */
+/** 快捷键（字符串格式如 `Ctrl+Shift+P`，支持逗号分隔多组合键；空串=禁用） */
 export interface ShortcutConfig {
   commandPalette: string;
   search: string;
@@ -18,6 +18,11 @@ export interface ShortcutConfig {
   copy: string;
   paste: string;
   clearScreen: string;
+  closeTab: string;
+  nextTab: string;
+  prevTab: string;
+  selectAll: string;
+  openSettings: string;
 }
 
 /** 与 Rust `config::AppConfig` 字段一一对应（camelCase） */
@@ -60,18 +65,45 @@ export const DEFAULT_CONFIG: AppConfig = {
   shortcuts: {
     commandPalette: "Ctrl+Shift+P",
     search: "Ctrl+Shift+F",
-    newTerminal: "Ctrl+Shift+T",
-    copy: "Ctrl+Shift+C",
-    paste: "Ctrl+Shift+V",
-    clearScreen: "Ctrl+Shift+K",
+    newTerminal: "Ctrl+Shift+T,Ctrl+N",
+    copy: "Ctrl+Shift+C,Ctrl+Insert,Alt+C",
+    paste: "Ctrl+Shift+V,Shift+Insert,Alt+V",
+    clearScreen: "Ctrl+Shift+K,Ctrl+L",
+    closeTab: "Ctrl+W,Ctrl+F4",
+    nextTab: "Ctrl+Tab,Ctrl+PgDn",
+    prevTab: "Ctrl+Shift+Tab,Ctrl+PgUp",
+    selectAll: "Ctrl+Shift+A",
+    openSettings: "Ctrl+,",
   },
 };
+
+/** 合并快捷键：用户已配置的保留，同时补齐新版默认组合键（用逗号追加，不覆盖用户自定义） */
+function mergeShortcuts(
+  raw: Partial<ShortcutConfig> | undefined,
+): ShortcutConfig {
+  const merged: ShortcutConfig = { ...DEFAULT_CONFIG.shortcuts, ...(raw ?? {}) } as ShortcutConfig;
+  for (const key of Object.keys(DEFAULT_CONFIG.shortcuts) as (keyof ShortcutConfig)[]) {
+    const def = DEFAULT_CONFIG.shortcuts[key];
+    const user = (raw?.[key] ?? def) as string;
+    if (!def || user === def) continue; // 未覆盖或完全等于默认，保持原样
+    // 把默认里的组合键逐个追加到用户配置（用户没有的才加）
+    const userSet = new Set(user.split(",").map((s) => s.trim().toLowerCase()));
+    const extras = def
+      .split(",")
+      .map((s) => s.trim())
+      .filter((d) => !userSet.has(d.toLowerCase()));
+    if (extras.length) {
+      merged[key] = user + "," + extras.join(",");
+    }
+  }
+  return merged;
+}
 
 /** 后端返回可能缺字段（旧版本 config.yaml），补齐默认值 */
 const normalize = (raw: Partial<AppConfig>): AppConfig => ({
   ...DEFAULT_CONFIG,
   ...raw,
-  shortcuts: { ...DEFAULT_CONFIG.shortcuts, ...(raw.shortcuts ?? {}) },
+  shortcuts: mergeShortcuts(raw.shortcuts),
 });
 
 export const useConfigStore = defineStore("config", () => {

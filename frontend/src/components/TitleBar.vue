@@ -400,7 +400,7 @@ const onDragStart = (e: MouseEvent) => {
   color: var(--fg);
 }
 .tb-layout-btn.is-on {
-  color: var(--accent);
+  color: var(--fg);
 }
 
 /* 窗口控制：与 Trae / VS Code 一致 —— 直角矩形 */
