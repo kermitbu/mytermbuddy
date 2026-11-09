@@ -257,7 +257,11 @@ const onDragStart = (e: MouseEvent) => {
         @click="toggleMax"
       >
         <svg v-if="!isMaximized" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h12v12H2V2zm1 1v10h10V3H3z" /></svg>
-        <svg v-else viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="2" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="2" y="5" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+        <!-- 还原：前置方框完整、后置方框只画未被遮挡的边，与 Chrome / Edge 的 Windows 标题栏一致 -->
+        <svg v-else viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M5.5 2.5h8v8h-3M5.5 2.5v3" fill="none" stroke="currentColor" stroke-width="1" />
+          <rect x="2.5" y="5.5" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1" />
+        </svg>
       </button>
       <button class="tb-win-btn tb-close" title="关闭" @mousedown.stop @click="close" @dblclick.stop>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 6.6L4.4 3l-1.4 1.4L6.6 8 3 11.6 4.4 13 8 9.4l3.6 3.6 1.4-1.4L9.4 8 13 4.4 11.6 3z" /></svg>
