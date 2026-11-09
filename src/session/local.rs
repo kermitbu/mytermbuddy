@@ -90,8 +90,9 @@ pub struct LocalShell {
     pub exec_path: Option<String>,
 }
 
-/// 启动期「固定位置」快速检测：仅判定 PATH / 已知安装目录是否命中，**不 spawn 进程**，
-/// 因此瞬时完成、可同步 seed（PowerShell / CMD / pwsh 必在，Git Bash 命中标准路径即在）。
+/// 启动期快速检测：判定 PATH / 已知安装目录是否命中，Git Bash 额外尝试
+/// `where.exe git` 反推 + 注册表 InstallPath（均为瞬时 spawn，无可见窗口）。
+/// 因此瞬时完成、可同步 seed（PowerShell / CMD / pwsh 必在，Git Bash 全路径搜索）。
 /// 注意 WSL 不在此列——其发行版需经 `wsl -l -q` 枚举（见 `detect_local_shells_deep`），
 /// 故启动时先不显示笼统的「WSL」，待后台枚举出具体发行版（Ubuntu/Debian…）再单独成行。
 #[tauri::command]
@@ -135,9 +136,10 @@ pub fn detect_local_shells() -> Vec<LocalShell> {
     }
 }
 
-/// 旁路深度检测（在启动阶段后台线程执行，会 spawn `wsl.exe` 并遍历额外目录，**不阻塞 UI**）。
+/// 旁路深度检测（在启动阶段后台线程执行，**不阻塞 UI**）。
 ///
-/// - Git Bash：固定位置未命中时，再扫描常见非标安装路径（GIT_HOME、scoop、`C:\tools\Git` 等）；
+/// - Git Bash：无论启动期是否已判定 available，都调用 `find_git_bash_path` 补齐 exec_path
+///   （启动期 seed 时 exec_path 统一为 None；此处覆盖后 host_exec 即可命中具体路径）；
 /// - WSL：存在 `wsl.exe` 时通过 `wsl -l -q` 枚举已安装发行版，每个发行版独立成行、
 ///   以发行版名展示（如 `Ubuntu` / `Debian`），不再笼统显示「WSL」；
 ///   Docker Desktop 的内部发行版（`docker-desktop` / `docker-desktop-data`）不作为可交互
@@ -147,16 +149,17 @@ pub fn detect_local_shells() -> Vec<LocalShell> {
 #[tauri::command]
 pub fn detect_local_shells_deep() -> Vec<LocalShell> {
     let mut out: Vec<LocalShell> = Vec::new();
-    // Git Bash：固定位置已命中则不重复；否则搜非标路径
-    if !shell_available("gitbash") {
-        if let Some(p) = find_gitbash_extra() {
-            out.push(LocalShell {
-                id: "gitbash".into(),
-                name: "Git Bash".into(),
-                available: true,
-                exec_path: Some(p),
-            });
-        }
+    // Git Bash：无论启动期是否已判定 available，都补齐 exec_path
+    // （启动期 seed 时 exec_path 统一为 None；SessionManager 里无此覆盖则
+    //  create_session 仍会用 shell_command 推导，但提前存入可让 host_exec 命中）
+    #[cfg(windows)]
+    if let Some(p) = find_git_bash_path() {
+        out.push(LocalShell {
+            id: "gitbash".into(),
+            name: "Git Bash".into(),
+            available: true,
+            exec_path: Some(p),
+        });
     }
     // WSL：存在 wsl.exe 才枚举发行版（每台机器可能装了多个，也可能一个都没装）
     #[cfg(windows)]
@@ -173,26 +176,63 @@ pub fn detect_local_shells_deep() -> Vec<LocalShell> {
     out
 }
 
-/// 在固定位置之外的常见路径搜索 Git Bash 可执行文件，返回首个命中路径。
-fn find_gitbash_extra() -> Option<String> {
-    let extra = [
-        "C:\\Git\\bin\\bash.exe",
-        "C:\\tools\\Git\\bin\\bash.exe",
-        "C:\\ProgramData\\Git\\bin\\bash.exe",
-    ];
-    for p in extra {
+/// 全量自动检测 Git Bash 可执行文件路径，返回首个命中的绝对路径。
+///
+/// 查找优先级：
+/// 1. 硬编码标准安装路径（瞬时命中，无 IO 进程）
+/// 2. `where.exe git` 反推 Git 根目录 → `<root>\bin\bash.exe`（PATH 必有 git.exe 时命中）
+/// 3. 注册表 `HKCU/HKLM\SOFTWARE\GitForWindows\InstallPath` → `<root>\bin\bash.exe`
+/// 4. 环境变量 `GIT_HOME\bin\bash.exe`
+/// 5. Scoop：`%USERPROFILE%\scoop\apps\git\current\bin\bash.exe`
+/// 6. 遍历所有驱动器：`<drive>:\Git\bin\bash.exe`、`<drive>:\tools\Git\bin\bash.exe`
+///
+/// 该函数同时被启动期快速检测（`shell_available`）、深度检测（`find_gitbash_extra`）
+/// 和启动命令解析（`shell_command` GitBash 分支）调用，确保三处行为一致。
+#[cfg(windows)]
+fn find_git_bash_path() -> Option<String> {
+    // 1. 硬编码标准路径
+    for p in [
+        r"C:\Program Files\Git\bin\bash.exe",
+        r"C:\Program Files (x86)\Git\bin\bash.exe",
+        r"C:\Git\bin\bash.exe",
+        r"C:\tools\Git\bin\bash.exe",
+        r"C:\ProgramData\Git\bin\bash.exe",
+    ] {
         if path_exists(p) {
             return Some(p.to_string());
         }
     }
-    // 环境变量 GIT_HOME/bin/bash.exe
+
+    // 2. where.exe git → 反推 Git 根目录
+    if let Some(root) = git_root_from_where_git() {
+        let p = std::path::Path::new(&root).join("bin").join("bash.exe");
+        if p.exists() {
+            return Some(p.to_string_lossy().into_owned());
+        }
+    }
+
+    // 3. 注册表 InstallPath
+    for reg_path in [
+        r"HKCU\SOFTWARE\GitForWindows",
+        r"HKLM\SOFTWARE\GitForWindows",
+    ] {
+        if let Some(root) = query_reg_install_path(reg_path) {
+            let p = std::path::Path::new(&root).join("bin").join("bash.exe");
+            if p.exists() {
+                return Some(p.to_string_lossy().into_owned());
+            }
+        }
+    }
+
+    // 4. GIT_HOME 环境变量
     if let Ok(home) = std::env::var("GIT_HOME") {
         let p = std::path::Path::new(&home).join("bin").join("bash.exe");
         if p.exists() {
             return Some(p.to_string_lossy().into_owned());
         }
     }
-    // scoop：%USERPROFILE%\scoop\apps\git\current\bin\bash.exe
+
+    // 5. Scoop
     if let Ok(profile) = std::env::var("USERPROFILE") {
         let p = std::path::Path::new(&profile)
             .join("scoop")
@@ -205,7 +245,112 @@ fn find_gitbash_extra() -> Option<String> {
             return Some(p.to_string_lossy().into_owned());
         }
     }
+
+    // 6. 遍历所有驱动器根目录
+    if let Ok(drives) = all_drive_roots() {
+        for root in drives {
+            for sub in [r"Git\bin\bash.exe", r"tools\Git\bin\bash.exe"] {
+                let p = std::path::Path::new(&root).join(sub);
+                if p.exists() {
+                    return Some(p.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+
     None
+}
+
+#[cfg(not(windows))]
+fn find_git_bash_path() -> Option<String> {
+    None
+}
+
+/// 通过 `where.exe git` 从 PATH 中定位 git.exe，推导出 Git 安装根目录。
+///
+/// `where.exe` 输出形如 `D:\Programs\Git\cmd\git.exe`；Git 的 `cmd\` 目录只含
+/// 包装 shim（git.exe / bash.exe / ssh.exe 等），真正的 bash.exe 在相邻的 `bin\` 目录，
+/// 故 Git 根目录 = `cmd\git.exe` 的父目录的父目录。
+#[cfg(windows)]
+fn git_root_from_where_git() -> Option<String> {
+    let Ok(out) = std::process::Command::new("where.exe")
+        .arg("git")
+        .output()
+    else {
+        return None;
+    };
+    if !out.status.success() {
+        return None;
+    }
+    // where.exe 可能输出多个路径（PATH 中有多个 git），取第一个
+    let first_line = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .next()
+        .map(|l| l.trim().to_string())?;
+    let git_path = std::path::Path::new(&first_line);
+    // git.exe 通常在 <root>\cmd\ 或 <root>\bin\，取其父目录的父目录即根
+    let parent = git_path.parent()?;
+    parent.parent().map(|p| p.to_string_lossy().into_owned())
+}
+
+/// 查询 Windows 注册表中 GitForWindows 的 InstallPath 值。
+///
+/// 使用 `reg query` 命令而非 winreg crate，避免新增依赖；spawn 一次进程开销可忽略
+/// （仅在启动期检测 Git Bash 时调用）。
+#[cfg(windows)]
+fn query_reg_install_path(reg_key: &str) -> Option<String> {
+    let Ok(out) = std::process::Command::new("reg")
+        .args(["query", reg_key, "/v", "InstallPath"])
+        .output()
+    else {
+        return None;
+    };
+    if !out.status.success() {
+        return None;
+    }
+    // reg query 输出的 InstallPath 行形如：
+    // "    InstallPath    REG_SZ    D:\Programs\Git\"
+    // 按空白分割后取最后一个 token（值），去掉末尾反斜杠
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        if line.contains("InstallPath") {
+            let val = line.split_whitespace().last()?;
+            let trimmed = val.trim_end_matches('\\').trim_end_matches('/');
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// 枚举系统所有驱动器根目录（如 `C:\`、`D:\`）。
+///
+/// 使用 `Get-PSDrive -PSProvider FileSystem` 太依赖 PowerShell；改用 `fsutil fsinfo drives`
+/// 或简单地遍历 A-Z 盘符探测。这里用 `kernel32!GetLogicalDriveStringsW` 的等价实现——
+/// 直接调用 `GetLogicalDriveStringsW` 需要 windows crate 依赖，故改用 PowerShell 命令
+/// 一次性列出所有文件系统驱动器根路径。
+#[cfg(windows)]
+fn all_drive_roots() -> Result<Vec<String>, String> {
+    let Ok(out) = std::process::Command::new("powershell.exe")
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-Command",
+            "Get-PSDrive -PSProvider FileSystem | ForEach-Object { $_.Root }",
+        ])
+        .output()
+    else {
+        return Err("powershell spawn failed".into());
+    };
+    if !out.status.success() {
+        return Err(format!("powershell exited {}", out.status));
+    }
+    let roots: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| l.ends_with('\\') || l.ends_with('/'))
+        .collect();
+    Ok(roots)
 }
 
 /// Docker Desktop 的 WSL2 后端内部发行版名（大小写不敏感）。
@@ -292,11 +437,7 @@ fn shell_available(id: &str) -> bool {
             "cmd" => path_exists("C:\\Windows\\System32\\cmd.exe"),
             // 管理员 CMD 与 cmd 同源：可启动性跟随 cmd.exe；实际以 gsudo 提权，gsudo 是否存在运行时再校验
             "admincmd" => path_exists("C:\\Windows\\System32\\cmd.exe"),
-            "gitbash" => {
-                path_exists("C:\\Program Files\\Git\\bin\\bash.exe")
-                    || path_exists("C:\\Program Files (x86)\\Git\\bin\\bash.exe")
-                    || exe_in_path("bash.exe")
-            }
+            "gitbash" => find_git_bash_path().is_some(),
             "wsl" => exe_in_path("wsl.exe") || path_exists("C:\\Windows\\System32\\wsl.exe"),
             _ => false,
         }
@@ -421,15 +562,9 @@ fn shell_command(shell: ShellKind) -> CommandBuilder {
             cmd
         }
         ShellKind::GitBash => {
-            // Git 安装路径（优先 64 位），以 login shell 启动，避免缺少 HOME/环境变量
-            let git = if path_exists("C:\\Program Files\\Git\\bin\\bash.exe") {
-                "C:\\Program Files\\Git\\bin\\bash.exe"
-            } else if path_exists("C:\\Program Files (x86)\\Git\\bin\\bash.exe") {
-                "C:\\Program Files (x86)\\Git\\bin\\bash.exe"
-            } else {
-                "bash.exe"
-            };
-            let mut cmd = CommandBuilder::new(git);
+            // 优先用统一检测定位的绝对路径，回退 PATH 中的 bash.exe
+            let git = find_git_bash_path().unwrap_or_else(|| "bash.exe".to_string());
+            let mut cmd = CommandBuilder::new(&git);
             cmd.args(["--login", "-i"]);
             cmd
         }

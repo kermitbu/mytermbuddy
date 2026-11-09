@@ -49,6 +49,10 @@ npm run dev
 
 ```bash
 npm run tauri build
+
+# static build
+cargo clean
+RUSTFLAGS="-C target-feature=+crt-static" cargo build --release
 ```
 
 该命令先执行 `beforeBuildCommand`（构建前端到 `./frontend/dist`），再把前端资源编入二进制并编译 Rust，最终产物是**自包含的可执行程序**：
