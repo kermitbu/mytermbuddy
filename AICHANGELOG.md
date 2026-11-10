@@ -1,5 +1,17 @@
 # AI 变更记录
 
+## 2026-11-10 底部状态栏新增定期轮换的快捷键弱提示
+
+- 背景/动机：用户希望在底部状态栏弱提示常用命令/快捷键（Bash/Readline 光标移动、删除剪切粘贴、历史搜索与复用、历史扩展、进程控制、补全，以及 MyTerm 自身快捷键），类似跑马灯或停留一会儿再变换，几分钟换一次且间隔不必固定，体验友好。
+- 方案选择：不用持续滚动的跑马灯——状态栏只有 24px 高，滚动文字更抢注意力且长文本难读。改为「一条静置 + 短促淡入淡出切换」：停留 2.5~4.5 分钟随机（避免整点变化的机械感），切换时淡出/淡入 240ms；提示池洗牌后逐条播放，一轮内每条恰好出现一次，播完重新洗牌，避免连续重复或长期漏看。
+- 关键改动点：
+  1. 新增 `frontend/src/statusTips.ts`：按用户清单整理 34 条 Bash/Readline 提示（精简文案用于单行显示，场景与完整注意事项放 title），并从 `configStore.config.shortcuts` 动态生成 11 条 MyTerm 提示（多组合只显示首个、其余放 title；空串禁用跳过），用户改键后提示立即跟着变。
+  2. 准确性过滤：`occupiedCombos()` 收集应用已占用的组合键，动态过滤掉会被 MyTerm 拦截的 readline 提示——默认隐藏 `Ctrl+W 删光标前一词`（closeTab）与 `Ctrl+L 清屏（保留当前输入行）`（clearScreen 会清空回滚历史），用户把这两个组合从应用快捷键里移除后提示自动恢复。按活动会话 `hostId` 判断 bash 类（Git Bash / WSL / SSH），CMD、PowerShell 与无会话时只显示 MyTerm 提示，避免把 readline 提示用在非 bash 环境。
+  3. `frontend/src/components/StatusBar.vue`：在左右确定信息之间插入 `flex:1` 的提示区（来源标签 `Bash` / `MyTerm` + 键帽 + 说明，长文本省略号）；左右块加 `flex:none` 保证不被挤压；窄窗口（≤640px）隐藏提示，`prefers-reduced-motion` 去掉过渡与淡入淡出。
+  4. 交互与生命周期：悬停暂停轮换并恢复可见（方便读完）、点击手动换一条、页面隐藏时暂停计时；配置从后端 hydrate 完成或切换会话 shell 后重建提示池，失效的当前条立即替换；`onUnmounted` 清理定时器与事件监听。
+- 约束与权衡：提示默认常驻、暂无设置开关（如需可在设置页加开关，需同步改 `AppConfig` / `src/config.rs`）；一行显示的是精简文案，完整注意事项（`stty -ixon`、Zsh 差异、历史扩展说明等）在 hover 的 title 里；一轮 43 条约 1.8~3.2 小时走完，符合「几分钟换一次」的弱提示节奏。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 124 模块、主包 `185.95 kB` / CSS `32.44 kB`）；IDE 诊断 0 条；本轮未改 Rust，`cargo test` / `cargo clippy` 结果不受影响。
+
 ## 2026-11-10 修复前端 `vite build` 内联 CSS 代理报错
 
 - 背景/动机：接上一条验证中提到的构建失败——`npm --prefix ./frontend run build` 里 `vue-tsc` 通过后，`vite build` 报 `[vite:html-inline-proxy] Could not load .../index.html?html-proxy&inline-css&index=0.css ... No matching HTML proxy module found`，无法产出 `dist`。
