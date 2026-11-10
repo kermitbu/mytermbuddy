@@ -20,8 +20,10 @@ import { useCommandHistoryStore } from "../stores/commandHistoryStore";
 import { useCommandItems } from "../commands";
 import {
   buildStatusTips,
+  normalizeShell,
   shuffleTips,
   tipTextCandidates,
+  type ShellKind,
   type StatusTip,
 } from "../statusTips";
 
@@ -34,23 +36,25 @@ const history = useCommandHistoryStore();
 const commandItems = useCommandItems();
 
 // ===== 静置态：轮换提示 =====
-/** CMD / PowerShell / 尚未打开终端时只显示 MyTerm 快捷键，避免 readline 提示用错环境 */
-const bashFriendly = computed(() => {
+/** 当前会话的 shell 种类：本地 host 读 host.shell（或 hostId 的 local- 后缀），远端 SSH 未识别默认按 bash */
+const shellKind = computed<ShellKind>(() => {
   const id = pane.activeSessionId;
-  if (!id) return false;
-  const hostId = session.sessions.find((s) => s.id === id)?.hostId ?? "";
-  if (hostId.startsWith("local-")) return /(gitbash|bash|wsl)/i.test(hostId);
-  return true; // SSH 等远端默认按 bash/readline 处理
+  if (!id) return "none";
+  const s = session.sessions.find((x) => x.id === id);
+  if (!s) return "none";
+  const host = session.allHosts.find((h) => h.id === s.hostId);
+  const raw = host?.shell ?? (s.hostId.startsWith("local-") ? s.hostId.slice(6) : "");
+  return normalizeShell(raw);
 });
 
-const pool = computed(() => buildStatusTips(cfg.config.shortcuts, bashFriendly.value));
+const pool = computed(() => buildStatusTips(cfg.config.shortcuts, shellKind.value));
 
 const tip = ref<StatusTip | null>(null);
 const tipVisible = ref(true);
 const tipTitle = computed(() => {
   const t = tip.value;
   if (!t) return "";
-  return `${t.source} · ${t.scene}｜${t.detail ?? t.long ?? t.text}｜悬停暂停轮换；点击可搜索命令 / 主机 / 会话 / 历史`;
+  return `${t.provider} · ${t.scene}｜${t.detail ?? t.long ?? t.text}｜悬停暂停轮换；点击可搜索命令 / 主机 / 会话 / 历史`;
 });
 
 const tipTextEl = ref<HTMLElement | null>(null);
@@ -165,7 +169,7 @@ watch(pool, (next) => {
   queueIndex = 0;
   if (
     !current ||
-    !next.some((t) => t.keys === current.keys && t.source === current.source)
+    !next.some((t) => t.keys === current.keys && t.provider === current.provider)
   ) {
     tip.value = nextTip();
   }
@@ -399,6 +403,7 @@ onUnmounted(() => {
         class="cc-tip"
         :class="{ 'is-faded': !tipVisible }"
       >
+        <span v-if="tip.provider !== 'MyTerm'" class="cc-provider">{{ tip.provider }}</span>
         <kbd class="cc-key">{{ tip.keys }}</kbd>
         <span ref="tipTextEl" class="cc-text">{{ shownText }}</span>
       </div>
@@ -512,6 +517,15 @@ onUnmounted(() => {
 }
 .cc-tip.is-faded {
   opacity: 0;
+}
+.cc-provider {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg-panel);
+  color: var(--fg-muted);
+  font-size: calc(var(--ui-font-size) - 3px);
 }
 .cc-key {
   flex: none;

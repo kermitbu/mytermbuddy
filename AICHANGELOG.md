@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-10 提示加「提供方」前导词，按当前 shell 显示专用键位
+
+- 背景/动机：用户觉得去掉前缀后分不清快捷键由谁提供，希望恢复一个前导词：标明这是 shell 给的还是工具给的——工具（MyTerm）提供不写前缀，shell 提供则写明具体 shell（Bash / Zsh / PowerShell / CMD 等）。
+- 关键改动点：
+  1. `frontend/src/statusTips.ts`：把 `StatusTip.source`（`"Bash" | "MyTerm"`）升级为 `provider: string`，语义变为「胶囊前导词」；新增 `ShellKind` 类型与 `normalizeShell()`（把 host 的 `shell` 字段 / `local-` 后缀归一化为 bash / zsh / powershell / cmd / fish / none）。`buildStatusTips()` 改为按 `shellKind` 过滤：只保留 `provider` 与当前会话 shell 匹配的那组提示（bash 会话只看 Bash 提示、PowerShell 会话只看 PowerShell 提示……），无会话时仅 MyTerm。
+  2. 新增 17 条专用提示：`ZSH_TIPS`（4 条，标 `Zsh`，侧重与 bash 行为不同者如 `Ctrl+U` 删整行、`Alt+Q` 暂存当前行）、`POWERSHELL_TIPS`（6 条，标 `PowerShell`，PSReadLine / 控制台键如 `F2/F3/F7/F8/Alt+F7`）、`CMD_TIPS`（7 条，标 `CMD`，DOSKEY 键如 `F1/F2/F3/F7/F8/Esc/Alt+F7`）；与原有 34 条 `Bash` 提示合并进 `ALL_SHELL_TIPS`。`MyTerm` 提示保持 `provider: "MyTerm"`，始终显示。
+  3. `frontend/src/components/CommandCenter.vue`：`bashFriendly` 的布尔判定改为 `shellKind`（`session.allHosts` 读 `host.shell`，回退到 `hostId` 的 `local-` 后缀；远端 SSH 无 shell 字段默认按 bash）；模板在键帽前插入 `<span class="cc-provider" v-if="tip.provider !== 'MyTerm'">{{ tip.provider }}</span>`，即工具提供不显示前缀、shell 提供显名；补 `.cc-provider` 样式（小标签，与键帽区分）；`tipTitle` 与池变更比对改用 `provider`。
+- 约束与权衡：前导词只在 shell 提示出现，MyTerm 提示（如 `Ctrl+Shift+P` 呼出命令面板）胶囊内不加前缀，但 tooltip 仍写 `MyTerm · …`；同一物理键在不同 shell 行为不同（如 `Ctrl+U`：Bash 删到行首、Zsh 删整行）靠 `shellKind` 过滤各自只在本 shell 会话出现，不会混淆；远端 SSH 前端无法获知真实 shell，统一按 bash 显示（如需更准，需后端在 session-list 回传 shell 字段）；`fish` 暂未补专用数据，`normalizeShell` 归到 `fish` 时 `providerOf` 返回空，仅显示 MyTerm 提示。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块、主包 `200.15 kB` / CSS `34.45 kB`）；IDE 诊断 0 条；本轮未改 Rust，`cargo test` / `cargo clippy` 结果不受影响。
+
 ## 2026-11-10 提示改为 30 秒切换、长文案自适应填满输入框
 
 - 背景/动机：用户要求提示切换间隔改成 30 秒，文案多说几个字、尽量占满输入框又不要超出，并去掉前面固定的 `MyTerm` / `Bash` 来源词。

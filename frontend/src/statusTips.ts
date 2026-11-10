@@ -14,6 +14,20 @@
 import { normalizeCombo } from "./shortcuts";
 import type { ShortcutConfig } from "./stores/configStore";
 
+/** 当前会话的 shell 种类；"none" = 无会话（只显示 MyTerm 提示） */
+export type ShellKind = "bash" | "zsh" | "powershell" | "cmd" | "fish" | "none";
+
+/** 把 host 的 shell 字段 / hostId 后缀归一化为 ShellKind；未识别（如远端 SSH）按 bash 处理 */
+export const normalizeShell = (raw: string): ShellKind => {
+  const r = (raw || "").toLowerCase();
+  if (/pwsh|powershell/.test(r)) return "powershell";
+  if (r === "cmd") return "cmd";
+  if (/gitbash|bash|wsl/.test(r)) return "bash";
+  if (r === "zsh") return "zsh";
+  if (r === "fish") return "fish";
+  return "bash";
+};
+
 export interface StatusTip {
   /** 键帽文本，如 `Ctrl+A` / `Ctrl+B / Ctrl+F` / `!!` */
   keys: string;
@@ -21,8 +35,12 @@ export interface StatusTip {
   text: string;
   /** 展开后的完整说明：优先展示，按输入框宽度自适应 */
   long?: string;
-  /** 来源（内部用于分组与池变更比对；不再显示在胶囊里） */
-  source: "Bash" | "MyTerm";
+  /**
+   * 提供方：作为胶囊前导词显示，标明该键由谁提供。
+   * - "MyTerm"：工具自身快捷键，胶囊内不显示前导词；
+   * - 其余为具体 shell 名（Bash / Zsh / PowerShell / CMD），说明这是该 shell 的键位。
+   */
+  provider: string;
   /** 细分场景，放进 title 供悬停查看 */
   scene: string;
   /** 完整说明 / 注意事项，放进 title */
@@ -48,7 +66,7 @@ const occupiedCombos = (shortcuts: ShortcutConfig): Set<string> => {
 };
 
 /** Bash / Readline 提示（按用户整理的清单分组；long 尽量占满胶囊，text 为窄窗口降级） */
-const BASH_SEEDS: Array<Omit<StatusTip, "source">> = [
+const BASH_SEEDS: Array<Omit<StatusTip, "provider">> = [
   // 光标移动
   { keys: "Ctrl+A", text: "移到行首", long: "移到行首，已输入的命令不会丢，方便改开头", scene: "光标移动" },
   { keys: "Ctrl+E", text: "移到行尾", long: "移到行尾，接着往后补参数或重定向最顺手", scene: "光标移动" },
@@ -91,7 +109,44 @@ const BASH_SEEDS: Array<Omit<StatusTip, "source">> = [
   { keys: "Ctrl+X Ctrl+E", text: "用 $EDITOR 编辑当前命令", long: "用 $EDITOR 打开编辑器写命令，长命令很好用", scene: "补全与杂项" },
 ];
 
-const BASH_TIPS: StatusTip[] = BASH_SEEDS.map((t) => ({ ...t, source: "Bash" as const }));
+const BASH_TIPS: StatusTip[] = BASH_SEEDS.map((t) => ({ ...t, provider: "Bash" as const }));
+
+/** Zsh（zsh line editor，zle）专属键位：zsh 默认 emacs 模式与 bash 兼容，这里只列行为不同的项 */
+const ZSH_TIPS: StatusTip[] = [
+  { keys: "Ctrl+U", text: "删整行（zsh 默认）", long: "zsh 里 Ctrl+U 删整行，而 bash 只删到行首，两个 shell 行为不同", provider: "Zsh", scene: "删除与粘贴", detail: "bash 中 Ctrl+U 只删到行首；zsh 默认删整行" },
+  { keys: "Alt+Q", text: "暂存当前行", long: "把正在输入的行压栈，先去跑别的命令，结束再弹回来继续写", provider: "Zsh", scene: "编辑", detail: "zsh 特有，bash 无此绑定" },
+  { keys: "Ctrl+X Ctrl+E", text: "用编辑器写命令", long: "zsh 用 fc 调出 $EDITOR 写长命令，比一行敲省事", provider: "Zsh", scene: "补全与杂项", detail: "bash 同概念但直接走 $EDITOR" },
+  { keys: "Esc", text: "进入 vi 命令模式", long: "若开了 vi keymap，Esc 后可用 h/j/k/l 移动与修改", provider: "Zsh", scene: "编辑", detail: "需 bindkey -v 开启 vi 模式" },
+];
+
+/** PowerShell（PSReadLine）专属键位：仅在 PowerShell 会话下出现，前导词标 PowerShell */
+const POWERSHELL_TIPS: StatusTip[] = [
+  { keys: "Tab / Ctrl+Space", text: "补全菜单", long: "补全弹出候选菜单，PSReadLine 默认窗口式，连按展开更多", provider: "PowerShell", scene: "补全" },
+  { keys: "F2", text: "复制上条命令到光标", long: "把上一条命令复制到当前光标处，方便改几个字再跑", provider: "PowerShell", scene: "历史" },
+  { keys: "F3", text: "重跑上一条命令", long: "直接再执行一次上一条命令，不用翻历史", provider: "PowerShell", scene: "历史" },
+  { keys: "F7", text: "打开命令历史列表", long: "弹出可视化历史列表，方向键选一条回车就执行", provider: "PowerShell", scene: "历史" },
+  { keys: "F8", text: "历史循环补全", long: "按已输入的前缀在历史里循环找匹配命令", provider: "PowerShell", scene: "历史" },
+  { keys: "Alt+F7", text: "清空命令历史", long: "清掉当前会话的命令历史（只清内存，不影响磁盘）", provider: "PowerShell", scene: "历史" },
+];
+
+/** CMD（DOSKEY / Windows 控制台）专属键位：仅在 CMD 会话下出现，前导词标 CMD */
+const CMD_TIPS: StatusTip[] = [
+  { keys: "F7", text: "命令历史弹窗", long: "弹出历史列表，上下键选一条回车执行，由 DOSKEY 提供", provider: "CMD", scene: "历史" },
+  { keys: "F8", text: "前缀历史补全", long: "按已输入的内容在历史里循环找匹配命令", provider: "CMD", scene: "历史" },
+  { keys: "F3", text: "重跑上一条命令", long: "把上一条命令原样再执行一次", provider: "CMD", scene: "历史" },
+  { keys: "F2", text: "复制到指定字符", long: "把上一条命令复制到输入某个字符为止，再接着改", provider: "CMD", scene: "历史" },
+  { keys: "F1", text: "逐字符回放上条", long: "一个字符一个字符地回放上一条命令，方便局部修改", provider: "CMD", scene: "历史" },
+  { keys: "Esc", text: "清空当前行", long: "丢弃当前还没执行的这一行输入", provider: "CMD", scene: "编辑" },
+  { keys: "Alt+F7", text: "清空命令历史", long: "清空 DOSKEY 历史记录", provider: "CMD", scene: "历史" },
+];
+
+/** 所有 shell 提示集合，按 provider 与当前会话 shell 匹配后进入提示池 */
+const ALL_SHELL_TIPS: StatusTip[] = [
+  ...BASH_TIPS,
+  ...ZSH_TIPS,
+  ...POWERSHELL_TIPS,
+  ...CMD_TIPS,
+];
 
 /** MyTerm 快捷键：键名 / 精简说明 / 展开说明 */
 export const APP_TIP_LABELS: ReadonlyArray<[keyof ShortcutConfig, string, string]> = [
@@ -124,7 +179,7 @@ const buildAppTips = (shortcuts: ShortcutConfig): StatusTip[] => {
       keys: first,
       text: label,
       long,
-      source: "MyTerm",
+      provider: "MyTerm",
       scene: "MyTerm 快捷键",
       detail: others.length ? `也可用：${others.join(" / ")}` : undefined,
     });
@@ -132,21 +187,37 @@ const buildAppTips = (shortcuts: ShortcutConfig): StatusTip[] => {
   return tips;
 };
 
+/** ShellKind → 胶囊前导词（空串表示不显示 shell 提示，仅 MyTerm） */
+const providerOf = (kind: ShellKind): string => {
+  switch (kind) {
+    case "powershell": return "PowerShell";
+    case "cmd": return "CMD";
+    case "zsh": return "Zsh";
+    case "bash": return "Bash";
+    default: return "";
+  }
+};
+
 /**
- * 生成当前提示池。`bashFriendly=false`（CMD / PowerShell / 尚未打开终端）时
- * 只显示 MyTerm 快捷键，避免把 readline 提示用在非 bash 会话上。
+ * 生成当前提示池：始终含 MyTerm 快捷键；shell 提示按当前会话的 shell 种类
+ * 只保留对应 provider 的条目（bash 会话只看 Bash 提示、PowerShell 会话只看
+ * PowerShell 提示……），避免把某 shell 的键位用在错误的环境上；无会话时只显示 MyTerm。
+ * 与应用快捷键冲突的组合（被 MyTerm 拦截、送不到 shell）会被动态过滤。
  */
 export const buildStatusTips = (
   shortcuts: ShortcutConfig,
-  bashFriendly: boolean,
+  shellKind: ShellKind,
 ): StatusTip[] => {
   const appTips = buildAppTips(shortcuts);
-  if (!bashFriendly) return appTips;
+  const want = providerOf(shellKind);
+  if (!want) return appTips;
   const occupied = occupiedCombos(shortcuts);
-  const bashTips = BASH_TIPS.filter((t) =>
-    tipCombos(t.keys).every((combo) => !occupied.has(combo)),
+  const shellTips = ALL_SHELL_TIPS.filter(
+    (t) =>
+      t.provider === want &&
+      tipCombos(t.keys).every((combo) => !occupied.has(combo)),
   );
-  return [...bashTips, ...appTips];
+  return [...shellTips, ...appTips];
 };
 
 /** 文案候选按长度降序：命令中心挑「能完整放下的最长一条」，最短的 text 兜底 */
