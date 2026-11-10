@@ -43,12 +43,13 @@ const ensurePanel = (id: PanelId) => {
   if (!p?.active || !sideVisible) panel.selectPanel(id);
 };
 
-/** 向活动会话写字节（清屏用） */
-const sendToActive = (text: string) => {
+/** 清屏：与终端快捷键/右键一致，走 clear_session 清可见区 + 回滚历史。
+ *  不再发送 Ctrl+L：PSReadLine 会补一行空白，且滚动历史会被原样保留。 */
+const clearActiveScreen = () => {
   const sid = pane.activeSessionId;
   if (!sid) return;
-  invoke("write_session", { sessionId: sid, text }).catch((err) =>
-    console.warn("write_session failed:", err),
+  invoke("clear_session", { sessionId: sid }).catch((err) =>
+    console.warn("clear_session failed:", err),
   );
 };
 
@@ -76,7 +77,7 @@ const openHistory = () => {
 const commands = computed<CommandItem[]>(() => [
   { id: "new-terminal", label: "新建终端", group: "终端", hint: cfg.config.shortcuts.newTerminal, run: () => pane.openDefaultTerminal() },
   { id: "close-tab", label: "关闭当前标签", group: "终端", run: closeActiveTab },
-  { id: "clear-screen", label: "清屏（发送 Ctrl+L）", group: "终端", hint: cfg.config.shortcuts.clearScreen, run: () => sendToActive("\x0c") },
+  { id: "clear-screen", label: "清屏（清空回滚历史）", group: "终端", hint: cfg.config.shortcuts.clearScreen, run: clearActiveScreen },
   { id: "search", label: "搜索终端内容", group: "导航", hint: cfg.config.shortcuts.search, run: openSearch },
   { id: "history", label: "打开命令历史", group: "导航", run: openHistory },
   { id: "settings", label: "打开设置", group: "导航", run: () => panel.selectPanel("settings") },

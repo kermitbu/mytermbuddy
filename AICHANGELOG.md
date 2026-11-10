@@ -1,5 +1,21 @@
 # AI 变更记录
 
+## 2026-11-10 修复 clear 后回滚历史未清理（视口首行仍显示上限+1 行号）
+
+- 背景/动机：用户配置 `scrollbackLines=10000`，输出超过上限后执行 `clear`，10000 行以前的显示没被清掉，只是当前窗口重绘、光标回到视口顶端，且视口顶端行号仍从 10001 开始。
+- 根因（用 `new_with_history(80,24,20)` 分步实证）：
+  1. `src/terminal/mod.rs` 的字节流唯一入口 `feed_bytes` 把清 scrollback 完全交给 VT 字节里的 `CSI 3 J`；`alacritty_terminal` 的 `ED 2` 只把可见区滚进历史而不清历史，因此不发 ED3 的 `clear` 变体（`clear -x` / `tput clear` / 部分 TERM、远端）会原样保留 10000 行旧内容。
+  2. 即使带 ED3，ConPTY 重绘帧是「`\e[2J\e[3J` + 24 组 `\e[K\r\n` + 归位」在**同一包**里：ED3 先把历史清到 0，随后光标位于屏底的 24 次 `\r\n` 又滚出一屏空白历史；`discard_startup_blank_history()` 只处理 `hist==1`，一整包产生的多行空白清不掉，`history_rows` 又回到上限。
+  3. 历史没清 → `snapshot()` 的 `line_no = window_top + row + history_size + 1` 仍算出 `10000+1`，行号 gutter 显示 10001；`display_offset` 也没归零。
+  4. 附带路径分叉：命令面板「清屏（发送 Ctrl+L）」直接 `write_session("\x0c")`，与终端快捷键/右键的 `clear_session` 不一致，也不清历史。
+- 关键改动点：
+  1. `src/terminal/mod.rs` 新增 `is_clear_redraw()`：识别「ED2/ED3 + ≥8 组 `\e[K\r\n` 逐行刷屏」的清屏重绘帧，不要求 ED3；条件特异，单独 ED2 不命中，标准 ED2 语义（内容滚进历史）不变。
+  2. `feed_bytes` 包末识别到该帧时调用新增的 `reset_after_clear()`：`grid.clear_history()`（清掉 ED2 滚入的旧内容 + 刷屏产生的空白历史）、`line_times.clear()`、`prev_max_line_no=0`、置脏；`clear_screen()` 改为复用同一方法，UI 入口与字节流入口行为统一。
+  3. `frontend/src/components/CommandPalette.vue`：清屏命令由 `sendToActive("\x0c")` 改为 `invoke("clear_session")`，文案改为「清屏（清空回滚历史）」，与 `TerminalCanvas.vue` 的快捷键/右键一致。
+  4. 新增 4 个回归测试（输出超过小上限 20 行 + Git Bash/CMD/PowerShell 三种真实 ConPTY 帧 + 无 ED3 变体 + 单独 ED2 护栏），断言 `history_rows==0`、`display_offset==0`、首行 `line_no==1`。
+- 约束与权衡：只兜底带「逐行刷屏」的清屏帧；纯 `\e[H\e[2J` 且无刷屏的远端 clear 仍按标准终端语义保留历史（护栏测试明确这一点）。`line_no` 仍是相对当前保留窗口的编号（最老历史恒为 1），不是会话累计行号 —— 用户看到「超过 10000 行还能滚到第一行」是编号错觉，scrollback 上限本身生效，本次未改。`clear_session` 路径不复刻 `TerminalCanvas.clearScreen()` 的 `lineBuf` 清理（命令面板打开时通常无未完成输入）。
+- 验证：`cargo test` 59 passed / 1 failed（唯一失败为既有断言过期 `config::tests::commented_yaml_is_parseable`，`paste` 默认值已改为多组合键，与本次无关）；`cargo clippy --all-targets -- -D warnings` 通过；`npm --prefix ./frontend run build` 通过；IDE 诊断 0 条。未做实机 ConPTY 复测，需用 release 包在 10000 行配置下分别执行 `clear` / `cls` 与命令面板清屏复测。
+
 ## 2026-11-10 启动底色跟随主题：消除启动期黑/白闪屏
 
 - 背景/动机：启动过程有 4 次互不一致的着色 —— 原生窗口/WebView 静态 `#1e1e1e`（`tauri.conf.json`）→ HTML 首帧回退 `#1e1e1e`（`index.html`）→ Vue 挂载时 `configStore` 同步 `apply()` 默认 mocha `#11111b` → `cfg.load()` 读完 `config.yaml` 才切到用户主题。选浅色 Latte 时会出现明显的黑→白闪，高对比度主题是 → 纯黑。

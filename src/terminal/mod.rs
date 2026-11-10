@@ -64,6 +64,33 @@ fn is_conpty_redraw(bytes: &[u8]) -> bool {
     false
 }
 
+/// 是否为「清屏重绘帧」（用于主动清 scrollback 的兜底，不参与启动窗口归一化）。
+///
+/// 与 `is_conpty_redraw` 的区别：这里不要求 `ESC[3J`。部分 TERM / `clear` 变体
+/// （`clear -x`、`tput clear`、不带 E3 能力的远端）只发 `ESC[2J` + 逐行刷屏，
+/// alacritty 的 ED2 只把可见区滚进历史，旧内容会原样保留；而即使带 ED3，
+/// 同包内 24 组 `\e[K\r\n` 又会在历史清空后重新滚出一屏空白历史。
+/// 因此识别到「ED2/ED3 + ≥8 组逐行刷屏」的帧后，在包末统一清一次历史。
+/// 条件足够特异（普通输出与单独 ED2 都不会命中），不改变标准 ED2 语义。
+fn is_clear_redraw(bytes: &[u8]) -> bool {
+    const WIPE_LINE: &[u8] = b"\x1b[K\r\n";
+    let mut wipes = 0usize;
+    for w in bytes.windows(WIPE_LINE.len()) {
+        if w == WIPE_LINE {
+            wipes += 1;
+            if wipes >= 8 {
+                break;
+            }
+        }
+    }
+    if wipes < 8 {
+        return false;
+    }
+    bytes
+        .windows(4)
+        .any(|w| w == b"\x1b[2J" || w == b"\x1b[3J")
+}
+
 /// 启动帧归一化窗口（仅本地 PTY 会话启用，SSH 会话不启用）。
 ///
 /// 真实 ConPTY 探针（Windows 11 / portable-pty 0.8）实测启动字节流：
@@ -366,6 +393,12 @@ impl TermState {
             self.startup.active = false;
         }
         self.discard_startup_blank_history();
+        // 清屏重绘帧兜底：ED2 只把可见区滚进历史（不清），ED3 虽会清但又被同包的
+        // 逐行刷屏重新滚出一屏空白历史。两者都会让 clear 之后仍可回看旧内容/空白行，
+        // 视口首行行号仍停在上限+1。识别到该帧就在包末统一清一次，与 clear_screen() 等价。
+        if is_clear_redraw(bytes) {
+            self.reset_after_clear();
+        }
         self.dirty = true;
     }
 
@@ -454,6 +487,14 @@ impl TermState {
         for byte in seq {
             self.parser.advance(&mut self.term, *byte);
         }
+        self.reset_after_clear();
+    }
+
+    /// 清屏后的状态复位：清回滚历史 + 行时间戳/最大行号归零，并标脏。
+    /// 供 UI 入口 `clear_screen()` 与字节流里识别到的 ConPTY 清屏重绘帧共用，
+    /// 保证两条路径的历史、行号、滚动位置完全一致。
+    fn reset_after_clear(&mut self) {
+        self.term.grid_mut().clear_history();
         // 历史与屏幕同时清空：行时间戳与最大行号回到初始态，
         // 否则后续输出会落在旧行号区间而不被打时间戳
         self.line_times.clear();
@@ -957,6 +998,89 @@ mod probe {
             assert_eq!(line_text(line), "", "可见区应全部为空白");
         }
         assert!(st.take_dirty(), "清屏后应置脏以触发重绘");
+    }
+
+    /// 用户反馈：输出超过 scrollback 上限后执行 `clear`，回滚里的旧内容仍在，
+    /// 视口首行行号仍从「上限+1」（10000 行配置时即 10001）开始。
+    /// 这里用小上限复现同一场景。
+    #[test]
+    fn clear_redraw_drops_full_scrollback() {
+        let mut st = TermState::new_with_history(80, 24, 20);
+        st.enable_startup_crlf_strip();
+        st.feed_bytes(lines(100, "L").as_bytes());
+        let before = st.snapshot("p");
+        assert_eq!(before.history_rows, 20, "前置条件：回滚被钳在配置上限");
+        assert_eq!(before.lines[0].line_no, 21, "实时底视口首行 = 上限+1");
+
+        st.feed_bytes(&real_gitbash_clear_redraw());
+        let after = st.snapshot("p");
+        assert_eq!(after.history_rows, 0, "带 ED3 的重绘帧应清空回滚历史");
+        assert_eq!(after.display_offset, 0, "清屏后应回到实时底部");
+        assert_eq!(after.lines[0].line_no, 1, "行号应从 1 重新开始");
+    }
+
+    /// 部分 TERM / `clear` 变体只发 ED2 + 逐行刷屏、不带 ED3；alacritty 的 ED2
+    /// 只把可见区滚进历史，历史不会被清空。
+    #[test]
+    fn clear_redraw_without_ed3_drops_full_scrollback() {
+        let mut st = TermState::new_with_history(80, 24, 20);
+        st.enable_startup_crlf_strip();
+        st.feed_bytes(lines(100, "L").as_bytes());
+        assert_eq!(st.snapshot("p").history_rows, 20);
+
+        let mut frame = Vec::new();
+        frame.extend_from_slice(b"\x1b[?25l\x1b[2J");
+        for _ in 0..24 {
+            frame.extend_from_slice(b"\x1b[K\r\n");
+        }
+        frame.extend_from_slice(b"\x1b[K\x1b[H\x1b[?25h");
+        st.feed_bytes(&frame);
+        let after = st.snapshot("p");
+        assert_eq!(after.history_rows, 0, "无 ED3 的清屏重绘帧也应清空回滚历史");
+        assert_eq!(after.display_offset, 0);
+        assert_eq!(after.lines[0].line_no, 1);
+    }
+
+    /// 护栏：单独的 ED2 保持标准语义（内容滚入历史、不清历史），
+    /// 避免把「清屏重绘帧」兜底扩大成对所有 ED2 的拦截。
+    #[test]
+    fn plain_ed2_keeps_scrollback() {
+        let mut st = TermState::new_with_history(80, 24, 20);
+        st.feed_bytes(lines(100, "L").as_bytes());
+        st.feed_bytes(b"\x1b[2J\x1b[H");
+        assert_eq!(
+            st.snapshot("p").history_rows,
+            20,
+            "单独 ED2 不应清空回滚历史"
+        );
+    }
+
+    /// 三种真实 ConPTY 清屏帧（CMD `cls` / Git Bash `clear` / PowerShell `cls`）
+    /// 在回滚已满时都必须清空历史，不能只重绘视口。
+    #[test]
+    fn real_clear_frames_all_drop_full_scrollback() {
+        let mut ps_cls = Vec::new();
+        ps_cls.extend_from_slice(b"\x1b[?25l\x1b[?25l\x1b[m");
+        for _ in 0..24 {
+            ps_cls.extend_from_slice(b"\x1b[K\r\n");
+        }
+        ps_cls.extend_from_slice(b"\x1b[K\x1b[H\x1b[?25h\x1b[3JPS C:\\Users\\kermit>\x1b[1C");
+
+        for frame in [
+            real_cmd_cls_frame(),
+            real_gitbash_clear_redraw(),
+            ps_cls,
+        ] {
+            let mut st = TermState::new_with_history(80, 24, 20);
+            st.enable_startup_crlf_strip();
+            st.feed_bytes(lines(100, "L").as_bytes());
+            assert_eq!(st.snapshot("p").history_rows, 20, "前置条件：回滚已满");
+            st.feed_bytes(&frame);
+            let snap = st.snapshot("p");
+            assert_eq!(snap.history_rows, 0, "清屏帧应清空回滚历史");
+            assert_eq!(snap.display_offset, 0, "清屏后应回到实时底部");
+            assert_eq!(snap.lines[0].line_no, 1, "行号应从 1 重新开始");
+        }
     }
 
     #[test]
