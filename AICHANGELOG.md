@@ -1,5 +1,32 @@
 # AI 变更记录
 
+## 2026-11-10 提示改为 30 秒切换、长文案自适应填满输入框
+
+- 背景/动机：用户要求提示切换间隔改成 30 秒，文案多说几个字、尽量占满输入框又不要超出，并去掉前面固定的 `MyTerm` / `Bash` 来源词。
+- 关键改动点：
+  1. `frontend/src/components/CommandCenter.vue`：轮换间隔由「2.5~4.5 分钟随机」改为固定 `TIP_HOLD_MS = 30_000`，淡入淡出仍 240ms；移除 `.cc-source` 来源标签及样式，胶囊里只留放大镜 + 键帽 + 说明。
+  2. `frontend/src/statusTips.ts`：每条提示新增 `long` 展开文案（34 条 Bash/Readline + 11 条 MyTerm 全部补齐，约 20 字），保留 `text` 作为窄窗口降级、`detail` 用于 tooltip；新增 `tipTextCandidates()` 输出按长度降序的候选（long → text+detail → text）。
+  3. 宽度自适应：`CommandCenter.vue` 用 `canvas.measureText` 配合文案区 `getComputedStyle` 的字体，按 `.cc-text` 实际可用宽度挑「能完整放下的最长一条」，尽量占满且不溢出；`.cc-text` 改为 `flex:1`，`text-overflow: ellipsis` 只作极端窄宽度兜底。窗口/侧栏变化（`ResizeObserver`）、字体加载完成（`document.fonts.ready`）、提示切换（`watch(tip)`）时重算；首帧先填完整文案，下一帧再按宽度精调，避免空白闪烁。
+  4. tooltip 仍保留 `source · scene | 完整说明`，去掉的只是胶囊内固定前缀；`StatusTip.source` 字段继续用于提示池分组与池变更比对。
+- 约束与权衡：30 秒为固定间隔（不再随机抖动），一轮 43 条约 21.5 分钟；文案是静态三级候选，不是按像素逐字填充，键帽特别长的条目在窄窗口会降级到精简文案（不截断、不溢出）；`canvas.measureText` 依赖 WebView 字体度量，字体加载完成后会重算一次。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块、主包 `196.94 kB` / CSS `34.26 kB`）；IDE 诊断 0 条；本轮未改 Rust，`cargo test` / `cargo clippy` 结果不受影响。
+
+## 2026-11-10 快捷键弱提示从底部状态栏移到标题栏命令中心（可当搜索框）
+
+- 背景/动机：用户反馈提示放在底部状态栏观感不好，希望移到标题栏，做成类似 VS Code Command Center 的控件：平时轮换显示提示内容，点击后还能原地当搜索框使用。
+- 关键改动点：
+  1. 新增 `frontend/src/components/CommandCenter.vue`，挂在 `TitleBar.vue` 中间原本的空位（此前只有一句「标题栏不再放搜索框」注释）：
+     - 静置态：纯 CSS 放大镜 + 来源标签 `Bash`/`MyTerm` + 键帽 + 说明，沿用 `statusTips.ts` 的洗牌轮换、2.5~4.5 分钟随机间隔、240ms 淡入淡出、悬停暂停、配置 hydrate 后同步、`prefers-reduced-motion` 降级；输入态暂停轮换。
+     - 输入态：点击后原地变输入框，placeholder「搜索命令、主机、会话或历史…」；结果下拉 `<Teleport to="body">` + fixed 定位（避开 `.titlebar` 的 `backdrop-filter` 层叠上下文与 `.app-layout` 的 `contain` 裁剪），↑↓ 选择、Enter 执行、Esc / 点击外部收起。
+     - 结果来源：命令（共享 `commands.ts` 的 `useCommandItems()`）、主机（`session.allHosts`，已有 tab 则激活、否则开新终端）、会话（`pane.openSessionTab`）、历史命令（有查询且有活动终端才出现，`write_session` 重执行）；首次打开按需 `history.ensureLoaded()`，启动期不读历史。
+     - 焦点：mousedown 阶段记录打开前焦点（点击非可聚焦控件会先 blur，等到 click 只剩 body），Esc / 点击外部关闭时还给终端；执行结果后若命令未接管焦点再兜底恢复。
+  2. 新增 `frontend/src/commands.ts`：把 `CommandPalette.vue` 内部 20 余条命令与 `run()` 抽成 `useCommandItems()`，命令面板与命令中心共用一份定义；`CommandPalette.vue` 删除本地定义、改用共享模块。
+  3. `frontend/src/shortcuts.ts` 导出 `isTypingTarget()`（原在 App.vue 内定义却从未调用）；`App.vue` 的捕获阶段全局快捷键与 `CommandPalette.vue` 的 `Ctrl+Shift+P` 监听加输入元素短路，避免命令中心输入框里按 `Ctrl+B` / `Ctrl+Shift+F` / `Ctrl+Shift+P` 被抢走。命令面板自身输入框仍可用 `Ctrl+Shift+P` 关闭；终端 `.term-ime` 例外，快捷键照常生效。
+  4. `TitleBar.vue`：中间插入 `<CommandCenter @activated="closeMenu" />`，左右块加 `flex:none` 保证不被挤压；`CommandCenter` 根节点 `@mousedown.stop` / `@dblclick.stop` 阻止 `startDragging()` 与双击最大化，输入框覆写 `user-select:text`。
+  5. `StatusBar.vue` 还原为纯状态信息（编码 / 语言 / 活动会话 / 群发 / 主机数），移除上一版加在中间的提示区与轮换逻辑；`statusTips.ts` 数据源保留并改为标题栏使用。
+- 约束与权衡：胶囊占标题栏中间，左右菜单与窗口按钮仍可拖动；窄窗口（≤600px）隐藏胶囊；搜索为纯 `includes` 匹配（与命令面板一致，未引入模糊搜索）；历史命令点击直接重执行（与命令历史面板一致），仅在有活动终端时出现。原命令面板保留 `Ctrl+Shift+P` 入口，两个入口共用命令定义但浮层独立。副作用：其它输入框（设置页 / 搜索面板等）里现在也不会触发全局快捷键，这是启用既有 `isTypingTarget` 判定后的预期行为。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块、主包 `193.57 kB` / CSS `34.31 kB`）；IDE 诊断 0 条；本轮未改 Rust，`cargo test` / `cargo clippy` 结果不受影响。
+
 ## 2026-11-10 底部状态栏新增定期轮换的快捷键弱提示
 
 - 背景/动机：用户希望在底部状态栏弱提示常用命令/快捷键（Bash/Readline 光标移动、删除剪切粘贴、历史搜索与复用、历史扩展、进程控制、补全，以及 MyTerm 自身快捷键），类似跑马灯或停留一会儿再变换，几分钟换一次且间隔不必固定，体验友好。

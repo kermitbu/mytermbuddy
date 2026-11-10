@@ -89,21 +89,7 @@ onMounted(async () => {
 useQuickCommandStore().bindShortcutTrigger();
 
 // ===== Phase 9 全局快捷键（搜索 / 新建终端）=====
-import { comboMatches } from "./shortcuts";
-
-/** 输入类元素上不触发全局快捷键；终端 IME 承载层（.term-ime）例外：
- *  终端聚焦时快捷键仍需可用（该 textarea 只是隐藏的键盘入口，不是用户输入框） */
-const isTypingTarget = (target: EventTarget | null): boolean => {
-  const el = target as HTMLElement | null;
-  if (!el) return false;
-  if (el.classList?.contains("term-ime")) return false;
-  return (
-    el.tagName === "INPUT" ||
-    el.tagName === "SELECT" ||
-    el.tagName === "TEXTAREA" ||
-    el.isContentEditable === true
-  );
-};
+import { comboMatches, isTypingTarget } from "./shortcuts";
 
 /** 确保搜索面板打开（selectPanel 是 toggle，已打开时调用会把它关掉） */
 const openSearchPanel = () => {
@@ -118,6 +104,8 @@ const openSearchPanel = () => {
 
 /** 全局快捷键：捕获阶段先于终端 keydown，命中即阻止事件继续下传 */
 const onGlobalShortcut = (e: KeyboardEvent) => {
+  // 输入框（含标题栏命令中心）里不抢全局快捷键；终端 IME 例外见 isTypingTarget
+  if (isTypingTarget(e.target)) return;
   if (comboMatches(e, cfg.config.shortcuts.closeTab)) {
     e.preventDefault();
     e.stopPropagation();

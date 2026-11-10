@@ -5,20 +5,15 @@
  * 触发：配置项 shortcuts.commandPalette（默认 Ctrl+Shift+P），全局捕获阶段监听，
  * 因此终端持有焦点时也能呼出（终端自身的 keydown 不会吞掉这个组合键）。
  *
- * 交互：输入模糊过滤 → ↑/↓ 选择 → Enter 执行 → Esc 关闭；点击条目也可执行。
- * 命令集合在 computed 中按当前 store 状态即时生成，新增命令只需往列表里加一项。
+ * 交互：输入过滤 → ↑/↓ 选择 → Enter 执行 → Esc 关闭；点击条目也可执行。
+ * 命令集合来自 commands.ts 的 useCommandItems()，与标题栏命令中心共用；
+ * 新增命令只需往那份列表里加一项。
  */
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
-import { invoke } from "@tauri-apps/api/core";
-import { usePanelStore, type PanelId } from "../stores/panelStore";
-import { usePaneStore } from "../stores/paneStore";
 import { useConfigStore } from "../stores/configStore";
-import { comboMatches } from "../shortcuts";
-import { THEMES } from "../theme";
-import { requestPanelFocus } from "../panelFocus";
+import { comboMatches, isTypingTarget } from "../shortcuts";
+import { useCommandItems } from "../commands";
 
-const panel = usePanelStore();
-const pane = usePaneStore();
 const cfg = useConfigStore();
 
 const visible = ref(false);
@@ -26,88 +21,8 @@ const query = ref("");
 const activeIndex = ref(0);
 const inputEl = ref<HTMLInputElement | null>(null);
 
-interface CommandItem {
-  id: string;
-  label: string;
-  group: string;
-  /** 可选提示（如快捷键） */
-  hint?: string;
-  run: () => void;
-}
-
-/** 确保侧栏面板处于「打开」状态（selectPanel 是 toggle，已打开时不能重复调用） */
-const ensurePanel = (id: PanelId) => {
-  const p = panel.getPanel(id);
-  const sideVisible =
-    p?.dockSide === "left" ? panel.showLeftSidebar : panel.showRightSidebar;
-  if (!p?.active || !sideVisible) panel.selectPanel(id);
-};
-
-/** 清屏：与终端快捷键/右键一致，走 clear_session 清可见区 + 回滚历史。
- *  不再发送 Ctrl+L：PSReadLine 会补一行空白，且滚动历史会被原样保留。 */
-const clearActiveScreen = () => {
-  const sid = pane.activeSessionId;
-  if (!sid) return;
-  invoke("clear_session", { sessionId: sid }).catch((err) =>
-    console.warn("clear_session failed:", err),
-  );
-};
-
-/** 关闭活动 tab：从 sessionId 反查 pane + tab，复用既有 closeTab 生命周期 */
-const closeActiveTab = () => {
-  const sid = pane.activeSessionId;
-  if (!sid) return;
-  const hit = pane.collectTabs().find((x) => x.tab.sessionId === sid);
-  if (hit) pane.closeTab(hit.paneId, hit.tab.id);
-};
-
-/** 打开搜索面板并聚焦输入框（面板可能是异步挂载，聚焦请求带缓冲） */
-const openSearch = () => {
-  ensurePanel("search");
-  requestPanelFocus("search");
-};
-
-/** 打开命令历史面板并聚焦搜索框 */
-const openHistory = () => {
-  ensurePanel("command-history");
-  requestPanelFocus("command-history");
-};
-
-/** 命令集合（随主题列表与配置动态生成） */
-const commands = computed<CommandItem[]>(() => [
-  { id: "new-terminal", label: "新建终端", group: "终端", hint: cfg.config.shortcuts.newTerminal, run: () => pane.openDefaultTerminal() },
-  { id: "close-tab", label: "关闭当前标签", group: "终端", run: closeActiveTab },
-  { id: "clear-screen", label: "清屏（清空回滚历史）", group: "终端", hint: cfg.config.shortcuts.clearScreen, run: clearActiveScreen },
-  { id: "search", label: "搜索终端内容", group: "导航", hint: cfg.config.shortcuts.search, run: openSearch },
-  { id: "history", label: "打开命令历史", group: "导航", run: openHistory },
-  { id: "settings", label: "打开设置", group: "导航", run: () => panel.selectPanel("settings") },
-  { id: "theme-page", label: "打开主题页", group: "导航", run: () => panel.selectPanel("theme") },
-  ...THEMES.map<CommandItem>((t) => ({
-    id: `theme-${t.id}`,
-    label: `切换主题：${t.label}`,
-    group: "主题",
-    run: () => {
-      cfg.config.theme = t.id;
-    },
-  })),
-  {
-    id: "toggle-line-numbers",
-    label: `${cfg.config.showLineNumbers ? "隐藏" : "显示"}行号`,
-    group: "视图",
-    run: () => {
-      cfg.config.showLineNumbers = !cfg.config.showLineNumbers;
-    },
-  },
-  {
-    id: "toggle-timestamps",
-    label: `${cfg.config.showTimestamps ? "隐藏" : "显示"}时间戳`,
-    group: "视图",
-    run: () => {
-      cfg.config.showTimestamps = !cfg.config.showTimestamps;
-    },
-  },
-  { id: "reset-config", label: "恢复默认设置", group: "设置", run: () => void cfg.reset() },
-]);
+/** 命令集合：与标题栏命令中心共用同一份定义（见 commands.ts） */
+const commands = useCommandItems();
 
 /** 过滤：按 label / group 不区分大小写包含匹配，空查询显示全部 */
 const filtered = computed(() => {
@@ -173,6 +88,8 @@ const onKeydown = (e: KeyboardEvent) => {
 
 /** 全局快捷键：捕获阶段优先于终端/输入框的 keydown */
 const onGlobalKeydown = (e: KeyboardEvent) => {
+  // 其它输入框（含标题栏命令中心）聚焦时不抢 Ctrl+Shift+P；本面板自己的输入框仍可再按一次关闭
+  if (isTypingTarget(e.target) && e.target !== inputEl.value) return;
   if (comboMatches(e, cfg.config.shortcuts.commandPalette)) {
     e.preventDefault();
     e.stopPropagation();

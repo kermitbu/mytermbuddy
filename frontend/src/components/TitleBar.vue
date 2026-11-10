@@ -14,6 +14,7 @@ import { ref, onMounted, onUnmounted } from "vue";
 import { usePanelStore } from "../stores/panelStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import CommandCenter from "./CommandCenter.vue";
 
 const store = usePanelStore();
 const session = useSessionStore();
@@ -217,7 +218,8 @@ const onDragStart = (e: MouseEvent) => {
       </nav>
     </div>
 
-    <!-- 标题栏不再放搜索框：搜索入口保留在活动栏 / 侧栏面板与 Ctrl+Shift+F -->
+    <!-- 标题栏命令中心：平时轮换快捷键弱提示，点击后原地变搜索框 -->
+    <CommandCenter @activated="closeMenu" />
 
     <div class="tb-right">
       <button
@@ -289,6 +291,12 @@ const onDragStart = (e: MouseEvent) => {
   color: var(--fg);
   font-size: var(--ui-font-size);
   user-select: none;
+}
+
+/* 中间命令中心占剩余空间，左右菜单 / 窗口按钮保持固定宽度不被挤压 */
+.titlebar > .tb-left,
+.titlebar > .tb-right {
+  flex: none;
 }
 
 .tb-left {
