@@ -10,6 +10,8 @@
  * 同时写入 `color-scheme` 让原生滚动条/表单控件跟随变浅）。
  */
 
+import { writeBootTheme } from "./bootTheme";
+
 /** 终端色板（Canvas 绘制专用） */
 export interface TermTheme {
   fg: string;
@@ -237,6 +239,8 @@ export const applyTheme = (themeId: string): ThemePreset => {
   document.documentElement.dataset.theme = t.id;
   // 原生滚动条 / 输入框等内置控件跟随明暗（浅色主题下不改会残留深色滚动条）
   style.colorScheme = t.mode;
+  // 记录本次主题，供下次启动首帧同步着色（index.html 的内联脚本读取）
+  writeBootTheme({ id: t.id, bg: t.ui.base, mode: t.mode });
   return t;
 };
 

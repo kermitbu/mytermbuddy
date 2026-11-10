@@ -1,5 +1,17 @@
 # AI 变更记录
 
+## 2026-11-10 启动底色跟随主题：消除启动期黑/白闪屏
+
+- 背景/动机：启动过程有 4 次互不一致的着色 —— 原生窗口/WebView 静态 `#1e1e1e`（`tauri.conf.json`）→ HTML 首帧回退 `#1e1e1e`（`index.html`）→ Vue 挂载时 `configStore` 同步 `apply()` 默认 mocha `#11111b` → `cfg.load()` 读完 `config.yaml` 才切到用户主题。选浅色 Latte 时会出现明显的黑→白闪，高对比度主题是 → 纯黑。
+- 关键改动点：
+  1. 新增 `frontend/src/bootTheme.ts`：`applyTheme()` 每次把「主题 id + `ui.base` + mode」写入 WebView localStorage（带 hex 校验，存储不可用时静默降级）；缓存只是首帧加速，权威来源仍是 `config.yaml`，`cfg.load()` 会回写校正。
+  2. `frontend/index.html`：head 里加同步内联脚本（位于 Vite 注入的 module script / CSS link 之前），渲染前读取缓存并写 `--bg-base` 与 `color-scheme`；内联 style 回退色统一为默认主题 mocha 的 `#11111b`。
+  3. `frontend/src/stores/configStore.ts`：store 初始 theme 从同一缓存读取，避免 Vue 挂载时的同步 `apply()` 把刚着好的底色覆盖回 mocha。
+  4. `tauri.conf.json`：静态 `backgroundColor` 从 `#1e1e1e` 改为 `#11111b`，首次启动（无缓存）三层一致。
+  5. `src/config.rs` 新增 `ConfigState::theme_id()` 与 `boot_background_color(theme_id)`（6 套主题 id → `ui.base` 映射，注释标明须与 `theme.ts` 同步）；`src/main.rs` 在 setup 读完 `config.yaml` 后用 `WebviewWindow::set_background_color(Some(Color))` 同步 window + webview 两层底色（Tauri 2.12 运行时 API，`Color` 支持 hex `FromStr`），失败只告警不阻断启动。
+- 约束与权衡：Rust 侧 6 个色值是 `theme.ts` 的镜像，新增/改主题时需同步（只影响启动那一瞬，运行期仍以 `theme.ts` 为准）；缓存仅覆盖 WebView localStorage，若清空 WebView 数据或手改 `config.yaml`，首帧会先显示缓存色再被 `cfg.load()` 校正一次；运行时切换主题不同步原生窗口底色（页面不透明、不可见），下次启动生效。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 错误 + vite build）通过、`cargo clippy --all-targets -- -D warnings` 通过、IDE 诊断 0 条；`dist/index.html` 确认内联脚本位于 module script / CSS link 之前；`cargo test` 55 passed / 1 failed，唯一失败是既有断言过期 `config::tests::commented_yaml_is_parseable`（`paste` 默认值已改为多组合键，与本次改动无关）。未做实机启动观感验证，需用 release 包分别以 latte / high-contrast 主题重启复测。
+
 ## 2026-11-10 命令历史改延迟加载：启动只读主机/会话数据
 
 - 背景/动机：用户明确「启动时先把主机列表读出来就行，不可能一打开就要补全提示」。此前 `App.vue` 的 onMounted 并行触发 `ensureLoaded()`，即使上一轮已把 5000 条高频集挪到 idle，启动仍会立刻发 `history_list`（500 条）并在随后空闲时段拉 `history_frequent`（5000 条）+ 同步建前缀树；而补全只可能是「用户开了终端并输入」之后的需求，历史面板也要用户主动点开。

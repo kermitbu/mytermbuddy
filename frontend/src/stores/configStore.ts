@@ -9,6 +9,7 @@ import { defineStore } from "pinia";
 import { nextTick, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { applyTheme, applyUiFontSize } from "../theme";
+import { readBootTheme } from "../bootTheme";
 
 /** 快捷键（字符串格式如 `Ctrl+Shift+P`，支持逗号分隔多组合键；空串=禁用） */
 export interface ShortcutConfig {
@@ -107,7 +108,11 @@ const normalize = (raw: Partial<AppConfig>): AppConfig => ({
 });
 
 export const useConfigStore = defineStore("config", () => {
-  const config = ref<AppConfig>(normalize({}));
+  // 首帧先采用上次主题（与 index.html 内联脚本同源），避免 store 创建时同步 apply()
+  // 把刚着好的启动底色覆盖回默认 mocha；cfg.load() 随后用 config.yaml 校正并回写缓存。
+  const config = ref<AppConfig>(
+    normalize({ theme: readBootTheme()?.id ?? DEFAULT_CONFIG.theme }),
+  );
   /** 配置是否已从后端加载（加载前的修改也会落盘，但可能被覆盖，UI 可据此禁用） */
   const loaded = ref(false);
   /** 最近一次落盘失败信息（设置页可展示提示） */

@@ -365,6 +365,14 @@ impl ConfigState {
             .unwrap_or(DEFAULT_SCROLLBACK_LINES)
     }
 
+    /// 当前主题 id（启动时同步原生窗口底色用）
+    pub fn theme_id(&self) -> String {
+        self.config
+            .lock()
+            .map(|c| c.theme.clone())
+            .unwrap_or_else(|_| "mocha".into())
+    }
+
     /// 原子写：先写临时文件再 rename，避免留下半截 YAML
     fn write(&self, config: &AppConfig) -> Result<(), String> {
         if let Some(parent) = self.path.parent() {
@@ -376,6 +384,22 @@ impl ConfigState {
         std::fs::write(&tmp, text).map_err(|e| format!("写入配置失败: {e}"))?;
         std::fs::rename(&tmp, &self.path).map_err(|e| format!("替换配置失败: {e}"))?;
         Ok(())
+    }
+}
+
+/// 启动底色：主题 id → 该主题的界面底色（`frontend/src/theme.ts` 的 `THEMES[].ui.base`）。
+///
+/// 窗口由 `tauri.conf.json` 静态创建、底色在编译期固化，拿不到运行时主题；setup 读完
+/// `config.yaml` 后用它同步一次 `set_background_color`，避免浅色 / 高对比度主题启动时
+/// 先闪一段默认深色。新增主题或修改 `ui.base` 时必须同步这里（运行期仍以 theme.ts 为准）。
+pub fn boot_background_color(theme_id: &str) -> &'static str {
+    match theme_id {
+        "macchiato" => "#181926",
+        "frappe" => "#232634",
+        "dracula" => "#282a36",
+        "high-contrast" => "#000000",
+        "latte" => "#eff1f5",
+        _ => "#11111b", // mocha / 未知 id（与前端 getTheme 的回退一致）
     }
 }
 

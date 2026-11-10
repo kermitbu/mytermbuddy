@@ -4,8 +4,20 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>MyTerm</title>
-    <!-- 根底色跟随主题变量（首帧主题未落地时回退深色），否则半透明标题栏/侧栏会透出固定深色 -->
-    <style>html,body{margin:0;padding:0;background:var(--bg-base, #1e1e1e);overflow:hidden;}</style>
+    <!-- 启动底色：首帧前从 localStorage 同步取回上次主题（key 与 src/bootTheme.ts 一致），
+         写入 --bg-base，让内联 style 与组件样式立即都是用户主题色，消除黑/白闪屏；
+         Rust setup 同时把原生窗口/WebView 底色同步到同一主题。 -->
+    <script>
+      try {
+        var t = JSON.parse(localStorage.getItem("myterm:boot-theme") || "null");
+        if (t && typeof t.bg === "string" && /^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?(?:[0-9a-fA-F]{2})?$/.test(t.bg)) {
+          var s = document.documentElement.style;
+          s.setProperty("--bg-base", t.bg);
+          if (t.mode === "light" || t.mode === "dark") s.colorScheme = t.mode;
+        }
+      } catch (e) {}
+    </script>
+    <style>html,body{margin:0;padding:0;background:var(--bg-base, #11111b);overflow:hidden;}</style>
   </head>
   <body>
     <div id="app"></div>

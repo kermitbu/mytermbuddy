@@ -75,7 +75,21 @@ fn main() {
             let handle = app.handle().clone();
             // Phase 7：加载 config.yaml（主题/字号/回滚/快捷键等），供设置页与各 command 读取。
             // 放在 setup 内注册 State，是因为配置路径解析依赖 AppHandle（获取用户主目录）。
-            app.manage(config::ConfigState::load(app.handle()));
+            let config_state = config::ConfigState::load(app.handle());
+            // 窗口底色由 tauri.conf.json 静态固化，这里按 config.yaml 的主题同步一次：
+            // WebviewWindow 会同时改 window 层与 webview 层，浅色主题启动不再先闪默认深色。
+            let boot_hex = config::boot_background_color(&config_state.theme_id());
+            if let Some(window) = app.get_webview_window("main") {
+                match boot_hex.parse::<tauri::utils::config::Color>() {
+                    Ok(color) => {
+                        if let Err(e) = window.set_background_color(Some(color)) {
+                            log::warn!("设置启动底色失败（不影响运行）: {e}");
+                        }
+                    }
+                    Err(e) => log::warn!("启动底色解析失败（不影响运行）: {e}"),
+                }
+            }
+            app.manage(config_state);
             // 数据文件统一为 myterm.db：打开任何连接前把已有的 history.db 整体改名，
             // command_history / hosts 等表与数据完整保留
             config::migrate_database_file(app.handle());
