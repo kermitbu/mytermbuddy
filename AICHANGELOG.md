@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-11-10 修复 `Ctrl+,` 打开设置页不生效、提示里逗号被吞
+
+- 背景/动机：用户发现提示里 `Ctrl+,` 打开设置页的逗号被吃掉（显示成 `Ctrl+`），且真按 `Ctrl+,` 也打不开设置页。
+- 根因：配置 `shortcuts.openSettings` 默认是 `"Ctrl+,"`，而项目把逗号同时用作「多组合分隔符」与「按键本身」——默认配置里 `newTerminal: "Ctrl+Shift+T,Alt+N"` 等多组合也用逗号分隔。`shortcuts.ts` 的 `comboMatches` 与 `statusTips.ts` 的 `buildAppTips` 都直接 `raw.split(",")`，于是 `"Ctrl+,"` 被拆成 `["Ctrl+", ""]`：匹配时只剩 `"Ctrl+"`（与真实按键 `"Ctrl+,"` 永不等），提示渲染则丢失逗号。
+- 关键改动点：
+  1. `frontend/src/shortcuts.ts`：`KEY_NAMES` 增加 `",": "Comma"`，让 `eventCombo` 把物理逗号键归一为 `"Comma"`，与组合分隔逗号区分；新增 `export const splitCombos()`，先 `combo.replace(/\+,/g, "+Comma")` 把「组合内的键逗号」改写占位，再按逗号切分，避免误把 `"Ctrl+,"` 当多组合分隔；`comboMatches` 改用它。
+  2. `frontend/src/statusTips.ts`：`buildAppTips` 改用 `splitCombos` 拆分多组合；新增本地 `displayCombo()`，归一化后再把 `"Comma"` 还原成 `","`，使提示仍显示用户熟悉的 `Ctrl+,`。
+  3. 不动默认值 `openSettings: "Ctrl+,"`：因 `mergeShortcuts` 也用逗号分隔多组合，改默认值为 `"Ctrl+Comma"` 会让旧配置合并时被拼成 `"Ctrl+,,Ctrl+Comma"`；保持原值 + 解析层保护即可兼容新旧配置。
+- 约束与权衡：仅「组合内键逗号」被处理，多组合分隔符仍是逗号（与 `mergeShortcuts`、既有配置一致，无回归）；`Ctrl+,` 现在能正常打开设置页，命令中心/命令面板的快捷键提示也能正确显示逗号；其它含逗号的快捷键（如 `newTerminal` 的 `Alt+N`）解析不受影响。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块、主包 `200.20 kB` / CSS `34.45 kB`）；IDE 诊断 0 条；本轮未改 Rust，`cargo test` / `cargo clippy` 结果不受影响。
+
 ## 2026-11-10 提示加「提供方」前导词，按当前 shell 显示专用键位
 
 - 背景/动机：用户觉得去掉前缀后分不清快捷键由谁提供，希望恢复一个前导词：标明这是 shell 给的还是工具给的——工具（MyTerm）提供不写前缀，shell 提供则写明具体 shell（Bash / Zsh / PowerShell / CMD 等）。

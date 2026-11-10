@@ -15,6 +15,7 @@ const KEY_NAMES: Record<string, string> = {
   ArrowRight: "Right",
   PageUp: "PageUp",
   PageDown: "PageDown",
+  ",": "Comma",
 };
 
 /** 单个键名归一化（用于主键） */
@@ -57,13 +58,17 @@ export const eventCombo = (e: KeyboardEvent): string => {
   return [...mods, key].join("+");
 };
 
+/** 拆成单个组合数组；先把「组合内的键逗号」（如 "Ctrl+,"）临时改写为 "+Comma"，
+ *  避免被当成多组合之间的分隔逗号（如 "Ctrl+Shift+T,Alt+N"）误切。 */
+export const splitCombos = (combo: string): string[] =>
+  combo.replace(/\+,/g, "+Comma").split(",");
+
 /** 判断事件是否命中配置中的组合键（支持逗号分隔多个，任一命中即返回 true；配置为空表示禁用） */
 export const comboMatches = (e: KeyboardEvent, combo: string): boolean => {
   if (!combo) return false;
   const want = eventCombo(e);
   if (!want) return false;
-  return combo
-    .split(",")
+  return splitCombos(combo)
     .map((s) => normalizeCombo(s.trim()))
     .some((c) => c !== "" && c === want);
 };

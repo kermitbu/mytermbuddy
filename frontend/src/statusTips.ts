@@ -11,7 +11,7 @@
  * 每条提示带三级文案（long / text，detail 用于 tooltip）；命令中心按输入框实际
  * 可用宽度挑「能完整放下的最长一条」，让文字尽量占满又不溢出/被截断。
  */
-import { normalizeCombo } from "./shortcuts";
+import { normalizeCombo, splitCombos } from "./shortcuts";
 import type { ShortcutConfig } from "./stores/configStore";
 
 /** 当前会话的 shell 种类；"none" = 无会话（只显示 MyTerm 提示） */
@@ -163,18 +163,19 @@ export const APP_TIP_LABELS: ReadonlyArray<[keyof ShortcutConfig, string, string
   ["openSettings", "打开设置", "打开设置页，可改主题、快捷键与终端选项"],
 ];
 
+/** 单个组合归一化并美化显示：组合内的键逗号 "Comma" 还原为 ","，与用户直觉一致 */
+const displayCombo = (c: string): string =>
+  normalizeCombo(c).replace(/\bComma\b/g, ",");
+
 /** 从配置生成 MyTerm 提示：多组合只展示首个，其余放 detail；禁用（空串）跳过 */
 const buildAppTips = (shortcuts: ShortcutConfig): StatusTip[] => {
   const tips: StatusTip[] = [];
   for (const [key, label, long] of APP_TIP_LABELS) {
     const raw = shortcuts[key] ?? "";
-    const first = normalizeCombo((raw.split(",")[0] ?? "").trim());
+    const parts = splitCombos(raw);
+    const first = displayCombo(parts[0] ?? "");
     if (!first) continue;
-    const others = raw
-      .split(",")
-      .slice(1)
-      .map((s) => normalizeCombo(s.trim()))
-      .filter(Boolean);
+    const others = parts.slice(1).map(displayCombo).filter(Boolean);
     tips.push({
       keys: first,
       text: label,
