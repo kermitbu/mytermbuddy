@@ -6,7 +6,7 @@
  * 因此设置页无需为每个控件写 setter，新增配置项只要在 `AppConfig` 里加字段。
  */
 import { defineStore } from "pinia";
-import { ref, watch } from "vue";
+import { nextTick, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { applyTheme, applyUiFontSize } from "../theme";
 
@@ -118,6 +118,9 @@ export const useConfigStore = defineStore("config", () => {
     applyUiFontSize(config.value.uiFontSize);
   };
 
+  /** 启动 hydrate 期间为 true：读回配置触发的 watch 只应用主题，不做「读后立即写回」 */
+  let hydrating = false;
+
   let saveTimer: number | undefined;
   /** 防抖落盘：连续拖动/输入时只写最后一次 */
   const persist = () => {
@@ -135,6 +138,7 @@ export const useConfigStore = defineStore("config", () => {
 
   /** 启动时加载：失败则保持默认值（不阻断界面） */
   const load = async () => {
+    hydrating = true;
     try {
       const raw = await invoke<Partial<AppConfig>>("get_config");
       config.value = normalize(raw ?? {});
@@ -143,6 +147,10 @@ export const useConfigStore = defineStore("config", () => {
     } finally {
       apply();
       loaded.value = true;
+      // 等 pre-flush 的 watch 回调跑完再解除标志：既跳过「读后立即写回」，
+      // 又不影响用户随后的真实修改落盘
+      await nextTick();
+      hydrating = false;
     }
   };
 
@@ -163,7 +171,8 @@ export const useConfigStore = defineStore("config", () => {
     config,
     () => {
       apply();
-      persist();
+      // 启动 hydrate 只是把磁盘上已有的配置读进内存，无需再整份写回磁盘
+      if (!hydrating) persist();
     },
     { deep: true },
   );

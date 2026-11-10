@@ -14,6 +14,8 @@ use std::time::Duration;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 #[cfg(windows)]
+use std::sync::OnceLock;
+#[cfg(windows)]
 /// Windows：spawn console 进程时不创建可见控制台窗口（Tauri 本身是 GUI 应用）
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
@@ -96,15 +98,19 @@ pub struct LocalShell {
     pub exec_path: Option<String>,
 }
 
-/// 启动期快速检测：判定 PATH / 已知安装目录是否命中，Git Bash 额外尝试
-/// `where.exe git` 反推 + 注册表 InstallPath（均为瞬时 spawn，无可见窗口）。
-/// 因此瞬时完成、可同步 seed（PowerShell / CMD / pwsh 必在，Git Bash 全路径搜索）。
-/// 注意 WSL 不在此列——其发行版需经 `wsl -l -q` 枚举（见 `detect_local_shells_deep`），
-/// 故启动时先不显示笼统的「WSL」，待后台枚举出具体发行版（Ubuntu/Debian…）再单独成行。
+/// 启动期快速检测：只做纯文件系统 stat，**不 spawn 任何进程**，可在 setup 主线程同步完成。
+///
+/// 旧实现里 Git Bash 走 `find_git_bash_path()`，最坏情况会同步 spawn `where.exe`、
+/// `reg`（两次）、`powershell.exe Get-PSDrive` 并遍历所有盘符，冷启动 PowerShell 常达数百
+/// 毫秒甚至秒级，且 setup 返回前窗口无法显示。现在快速版只查标准安装路径，命中时把绝对路径
+/// 一并写入 exec_path；非标路径与 WSL 发行版由后台 `detect_local_shells_deep` 补齐并
+/// 经 `session-list` 补推，首屏无需等待。
 #[tauri::command]
 pub fn detect_local_shells() -> Vec<LocalShell> {
     #[cfg(windows)]
     {
+        // 只探测一次 Git Bash：available 判定与 exec_path 共用结果
+        let git_bash = find_git_bash_path_fast();
         let candidates = [
             ("powershell", "PowerShell"),
             ("pwsh", "PowerShell 7"),
@@ -114,11 +120,18 @@ pub fn detect_local_shells() -> Vec<LocalShell> {
         ];
         candidates
             .iter()
-            .map(|(id, name)| LocalShell {
-                id: id.to_string(),
-                name: name.to_string(),
-                available: shell_available(id),
-                exec_path: None,
+            .map(|(id, name)| {
+                let (available, exec_path) = if *id == "gitbash" {
+                    (git_bash.is_some(), git_bash.clone())
+                } else {
+                    (shell_available(id), None)
+                };
+                LocalShell {
+                    id: id.to_string(),
+                    name: name.to_string(),
+                    available,
+                    exec_path,
+                }
             })
             .collect()
     }
@@ -144,8 +157,8 @@ pub fn detect_local_shells() -> Vec<LocalShell> {
 
 /// 旁路深度检测（在启动阶段后台线程执行，**不阻塞 UI**）。
 ///
-/// - Git Bash：无论启动期是否已判定 available，都调用 `find_git_bash_path` 补齐 exec_path
-///   （启动期 seed 时 exec_path 统一为 None；此处覆盖后 host_exec 即可命中具体路径）；
+/// - Git Bash：调用带缓存的 `find_git_bash_path()` 做全量探测（where/reg/盘符），补齐
+///   非标安装的 exec_path；`SessionManager::seed_local_shells` 会覆盖已有条目的空 exec_path；
 /// - WSL：存在 `wsl.exe` 时通过 `wsl -l -q` 枚举已安装发行版，每个发行版独立成行、
 ///   以发行版名展示（如 `Ubuntu` / `Debian`），不再笼统显示「WSL」；
 ///   Docker Desktop 的内部发行版（`docker-desktop` / `docker-desktop-data`）不作为可交互
@@ -155,9 +168,8 @@ pub fn detect_local_shells() -> Vec<LocalShell> {
 #[tauri::command]
 pub fn detect_local_shells_deep() -> Vec<LocalShell> {
     let mut out: Vec<LocalShell> = Vec::new();
-    // Git Bash：无论启动期是否已判定 available，都补齐 exec_path
-    // （启动期 seed 时 exec_path 统一为 None；SessionManager 里无此覆盖则
-    //  create_session 仍会用 shell_command 推导，但提前存入可让 host_exec 命中）
+    // Git Bash：启动期快速 seed 只覆盖标准安装路径，这里补齐非标路径（结果进程内缓存）；
+    // 提前存入可让 create_session 的 host_exec 直接命中，无需每次新建终端重新探测
     #[cfg(windows)]
     if let Some(p) = find_git_bash_path() {
         out.push(LocalShell {
@@ -182,21 +194,12 @@ pub fn detect_local_shells_deep() -> Vec<LocalShell> {
     out
 }
 
-/// 全量自动检测 Git Bash 可执行文件路径，返回首个命中的绝对路径。
+/// 启动期快速探测 Git Bash：只查标准安装路径（纯 stat，不 spawn 进程、不遍历盘符）。
 ///
-/// 查找优先级：
-/// 1. 硬编码标准安装路径（瞬时命中，无 IO 进程）
-/// 2. `where.exe git` 反推 Git 根目录 → `<root>\bin\bash.exe`（PATH 必有 git.exe 时命中）
-/// 3. 注册表 `HKCU/HKLM\SOFTWARE\GitForWindows\InstallPath` → `<root>\bin\bash.exe`
-/// 4. 环境变量 `GIT_HOME\bin\bash.exe`
-/// 5. Scoop：`%USERPROFILE%\scoop\apps\git\current\bin\bash.exe`
-/// 6. 遍历所有驱动器：`<drive>:\Git\bin\bash.exe`、`<drive>:\tools\Git\bin\bash.exe`
-///
-/// 该函数同时被启动期快速检测（`shell_available`）、深度检测（`find_gitbash_extra`）
-/// 和启动命令解析（`shell_command` GitBash 分支）调用，确保三处行为一致。
+/// setup 主线程同步调用它，必须瞬时返回；非标安装由后台 `detect_local_shells_deep`
+/// 走全量探测补齐。命中时把绝对路径写进 seed 的 exec_path，新建终端无需再探测。
 #[cfg(windows)]
-fn find_git_bash_path() -> Option<String> {
-    // 1. 硬编码标准路径
+fn find_git_bash_path_fast() -> Option<String> {
     for p in [
         r"C:\Program Files\Git\bin\bash.exe",
         r"C:\Program Files (x86)\Git\bin\bash.exe",
@@ -207,6 +210,41 @@ fn find_git_bash_path() -> Option<String> {
         if path_exists(p) {
             return Some(p.to_string());
         }
+    }
+    None
+}
+
+/// 全量探测结果缓存：后台深度检测与 `shell_command` 都取该路径，进程内只探测一次，
+/// 避免每次新建 Git Bash 终端都重复 spawn `where.exe` / `reg` 等外部进程。
+#[cfg(windows)]
+static GIT_BASH_PATH: OnceLock<Option<String>> = OnceLock::new();
+
+/// 全量自动检测 Git Bash 可执行文件路径，返回首个命中的绝对路径。
+///
+/// 查找顺序见 `detect_git_bash_path_slow`；结果由 `OnceLock` 缓存（含 None，
+/// 进程内安装 Git 后需重启才重新探测，属可接受的冷启动语义）。
+/// 调用方：后台深度检测（补 exec_path）与启动命令解析（`shell_command` GitBash 分支）。
+#[cfg(windows)]
+fn find_git_bash_path() -> Option<String> {
+    // 冷路径（新建终端时）clone 一次路径字符串，换取零重复进程探测
+    GIT_BASH_PATH
+        .get_or_init(detect_git_bash_path_slow)
+        .as_ref()
+        .cloned()
+}
+
+#[cfg(not(windows))]
+fn find_git_bash_path() -> Option<String> {
+    None
+}
+
+/// 查找优先级：1 标准安装路径 → 2 `where.exe git` 反推 → 3 注册表 InstallPath →
+/// 4 `GIT_HOME` → 5 Scoop → 6 所有盘符。仅由 `find_git_bash_path` 经 OnceLock 调用一次。
+#[cfg(windows)]
+fn detect_git_bash_path_slow() -> Option<String> {
+    // 1. 标准安装路径（与启动期快速探测共用，命中则完全无需 spawn）
+    if let Some(p) = find_git_bash_path_fast() {
+        return Some(p);
     }
 
     // 2. where.exe git → 反推 Git 根目录
@@ -264,11 +302,6 @@ fn find_git_bash_path() -> Option<String> {
         }
     }
 
-    None
-}
-
-#[cfg(not(windows))]
-fn find_git_bash_path() -> Option<String> {
     None
 }
 
@@ -333,32 +366,18 @@ fn query_reg_install_path(reg_key: &str) -> Option<String> {
 
 /// 枚举系统所有驱动器根目录（如 `C:\`、`D:\`）。
 ///
-/// 使用 `Get-PSDrive -PSProvider FileSystem` 太依赖 PowerShell；改用 `fsutil fsinfo drives`
-/// 或简单地遍历 A-Z 盘符探测。这里用 `kernel32!GetLogicalDriveStringsW` 的等价实现——
-/// 直接调用 `GetLogicalDriveStringsW` 需要 windows crate 依赖，故改用 PowerShell 命令
-/// 一次性列出所有文件系统驱动器根路径。
+/// 早期用 `powershell.exe Get-PSDrive` 列出盘符，但 PowerShell 冷启动常达数百毫秒，
+/// 且在后台深度检测里与窗口首帧抢 CPU/磁盘。改为直接对 A-Z 盘符做 `Path::exists()`：
+/// 纯文件系统调用、零进程创建，网络映射盘与本地盘同样以盘符形式出现在结果里。
 #[cfg(windows)]
 fn all_drive_roots() -> Result<Vec<String>, String> {
-    let Ok(out) = std::process::Command::new("powershell.exe")
-        .args([
-            "-NoLogo",
-            "-NoProfile",
-            "-Command",
-            "Get-PSDrive -PSProvider FileSystem | ForEach-Object { $_.Root }",
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-    else {
-        return Err("powershell spawn failed".into());
-    };
-    if !out.status.success() {
-        return Err(format!("powershell exited {}", out.status));
+    let mut roots = Vec::new();
+    for letter in b'A'..=b'Z' {
+        let root = format!("{}:\\", letter as char);
+        if std::path::Path::new(&root).exists() {
+            roots.push(root);
+        }
     }
-    let roots: Vec<String> = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(|l| l.trim().to_string())
-        .filter(|l| l.ends_with('\\') || l.ends_with('/'))
-        .collect();
     Ok(roots)
 }
 
@@ -423,7 +442,9 @@ fn decode_wsl_output(raw: &[u8]) -> String {
     let looks_utf16 = raw.len().is_multiple_of(2) && raw.iter().skip(1).step_by(2).any(|&b| b == 0);
     if looks_utf16 {
         let units: Vec<u16> = raw
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
         String::from_utf16_lossy(&units)
@@ -447,7 +468,8 @@ fn shell_available(id: &str) -> bool {
             "cmd" => path_exists("C:\\Windows\\System32\\cmd.exe"),
             // 管理员 CMD 与 cmd 同源：可启动性跟随 cmd.exe；实际以 gsudo 提权，gsudo 是否存在运行时再校验
             "admincmd" => path_exists("C:\\Windows\\System32\\cmd.exe"),
-            "gitbash" => find_git_bash_path().is_some(),
+            // 启动期只走快速版（零 spawn）；全量探测由后台深度检测完成
+            "gitbash" => find_git_bash_path_fast().is_some(),
             "wsl" => exe_in_path("wsl.exe") || path_exists("C:\\Windows\\System32\\wsl.exe"),
             _ => false,
         }
@@ -932,7 +954,7 @@ mod win_cwd {
         if us.length == 0 || us.buffer.is_null() {
             return None;
         }
-        let mut buf = vec![0u16; (us.length as usize + 1) / 2];
+        let mut buf = vec![0u16; (us.length as usize).div_ceil(2)];
         read_mem(
             handle,
             us.buffer as *const c_void,

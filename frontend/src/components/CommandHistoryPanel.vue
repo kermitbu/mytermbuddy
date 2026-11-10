@@ -11,8 +11,11 @@ import { computed, onMounted, onBeforeUnmount, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { useCommandHistoryStore, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
 import { usePaneStore } from "../stores/paneStore";
+import { takePanelFocus } from "../panelFocus";
 
 const history = useCommandHistoryStore();
+// 历史数据按需加载：面板打开才读库（启动期不读）；entries 是 ref，加载完成自动刷新列表
+void history.ensureLoaded();
 const pane = usePaneStore();
 
 const query = ref("");
@@ -54,7 +57,11 @@ const rerun = (command: string) => {
 
 /** 聚焦搜索框（命令面板跳转过来时触发） */
 const focusInput = () => requestAnimationFrame(() => inputEl.value?.focus());
-onMounted(() => window.addEventListener("myterm:focus-history", focusInput));
+onMounted(() => {
+  window.addEventListener("myterm:focus-history", focusInput);
+  // 异步 chunk 挂载可能晚于 requestPanelFocus 的 dispatch，这里补消费一次聚焦请求
+  if (takePanelFocus("command-history")) focusInput();
+});
 onBeforeUnmount(() => window.removeEventListener("myterm:focus-history", focusInput));
 
 /** 清空历史（一次性操作，无二次确认：历史可重建且不涉及文件） */

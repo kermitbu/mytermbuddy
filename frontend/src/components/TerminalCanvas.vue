@@ -1461,6 +1461,12 @@ const onMouseUp = () => {
 // ===== 生命周期 =====
 
 onMounted(async () => {
+  // 命令历史按需加载：首个终端出现时才读库，与 PTY/字体初始化并行。
+  // 加载完成后重算一次候选，避免「用户先输入、历史后到」时补全弹窗一直不出现。
+  void history.ensureLoaded().then(() => {
+    if (!disposed) refreshSuggest();
+  });
+
   const canvas = canvasEl.value;
   if (!canvas) return;
   ctx = canvas.getContext("2d");

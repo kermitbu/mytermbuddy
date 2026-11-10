@@ -1,5 +1,45 @@
 # AI 变更记录
 
+## 2026-11-10 命令历史改延迟加载：启动只读主机/会话数据
+
+- 背景/动机：用户明确「启动时先把主机列表读出来就行，不可能一打开就要补全提示」。此前 `App.vue` 的 onMounted 并行触发 `ensureLoaded()`，即使上一轮已把 5000 条高频集挪到 idle，启动仍会立刻发 `history_list`（500 条）并在随后空闲时段拉 `history_frequent`（5000 条）+ 同步建前缀树；而补全只可能是「用户开了终端并输入」之后的需求，历史面板也要用户主动点开。
+- 关键改动点：
+  1. `frontend/src/App.vue`：移除 `useCommandHistoryStore().ensureLoaded()` 及其 import。启动期保留 `cfg.load()`（主题/默认 shell 必需）、`initSessionSync()`（`host_list` + `list_sessions` + 事件订阅）、`take_open_directory`。
+  2. `frontend/src/stores/commandHistoryStore.ts`：`ensureLoaded()` 改为幂等、返回 Promise、带 in-flight 去重（`loading`）、失败可重试（`loaded` 仅在成功后置位）；`history_list` 结果不再覆盖式赋值，按 `command+shell` 合并保留加载期间 `add` 写入的负 id 乐观条目；失败也用内存已有条目建树，保证补全可用。
+  3. 触发点：`TerminalCanvas.vue` 的 `onMounted`（首个终端出现，与 PTY/字体初始化并行）→ 加载完成后 `refreshSuggest()` 重算候选，避免「用户先输入、历史后到」导致补全弹窗一直不出现；`CommandHistoryPanel.vue` setup（用户主动打开历史面板）；`add` / `suggest` 内部兜底 `void ensureLoaded()`。用户既不打开终端也不打开历史面板时，本进程完全不读历史库。
+  4. `clear` / `remove` 串行化到 `ensureLoaded().then(...)`：延迟加载会放大「清空/删除后，迟到的 `history_list` 把界面回填」的竞态，排在加载之后执行可消除；`history_clear` / `history_remove` 的 IPC 一并排到其后。
+  5. `history_frequent`（5000 条）仍只在首次成功加载后的空闲时段补建，触发点随 `ensureLoaded` 整体后移。
+- 约束与权衡：首个终端刚出现、历史尚未返回时，用户极快输入并触发补全可能得到空候选（加载完成后会自动重算一次）；`clear` / `remove` 从同步执行改为微任务内执行，反馈有极小延迟；历史库读取失败时 `suggest` 每次按键都会重试（异常路径，未做退避）。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 错误 + vite build）通过，IDE 诊断 0 条；启动链路已无 `ensureLoaded()` 调用（仅 store 内部、`TerminalCanvas`、`CommandHistoryPanel` 保留）；Vite 把 `commandHistoryStore` 拆成 3.39 KB 独立 chunk，主 JS `182.59 → 179.55 KB`（gzip `65.50 → 64.24 KB`），启动期不再加载历史 store 代码。未做实机启动计时与交互回归，需用 release 包复测「首次补全 / 历史面板 / 清空删除」。
+
+## 2026-11-09 首屏不可见组件改按需加载（缩小启动期主包）
+
+- 背景/动机：进一步压缩首屏时间。此前 24 个 `.vue` 组件全部静态 import，生产产物是单个 264.36 KB JS + 83.34 KB CSS（CSS 为 render-blocking），启动时无论组件是否可见都要解析执行；而 `panelStore` 默认只有 `sessions` 面板 active、`mainPage=null`、`pane.root=null`，主区终端树、设置/主题页、6 个侧栏面板、群发栏/弹窗首屏根本不会挂载。
+- 关键改动点：
+  1. `frontend/src/components/SidePanel.vue`：`SessionPanel` 保持同步（唯一首屏面板），其余 6 个面板（QuickCommands / Search / SshKeys / Sftp / ResourceMonitor / CommandHistory）改 `defineAsyncComponent(() => import(...))`，模板不动。
+  2. `frontend/src/components/MainArea.vue`：`SettingsPage`、`ThemePage`、`PaneView` 改异步；`PaneView` 的 chunk 连带包含 `TerminalCanvas.vue` / `BroadcastView.vue`（最重的一块终端绘制代码）与其 scoped CSS，首屏完全不加载。
+  3. `frontend/src/App.vue`：`BroadcastBar`、`BroadcastTargetDialog` 改异步（原本就在 `v-if` 分支）。`CommandPalette`（Ctrl+Shift+P 全局 keydown 在自身 `onMounted` 注册）与 `NewHostDialog`（无条件挂载 + watch 预填表单）**保持同步**，避免异步化后快捷键失效 / 首次打开表单不回填；二者体积较小，重构收益不抵风险。
+  4. 首屏 `v-show` 组件（TitleBar / ActivityBar / SidePanel / SplitBar / StatusBar / MainArea）保持同步：`v-show` 不阻止 mount，异步化仍会在首屏触发 loader，且会延迟 dock 拖拽广播与自绘滚动条初始化。
+  5. 新增 `frontend/src/panelFocus.ts`：`selectPanel()` 只改 store，异步组件要等 chunk 解析 + Vue 挂载才存在，原先「打开面板后同步 dispatch `myterm:focus-search` / `myterm:focus-history`」必然早于监听注册而丢焦点。改为 `requestPanelFocus()` 同时 dispatch（已挂载路径）+ 留一条 2s TTL 的 pending 请求，`SearchPanel` / `CommandHistoryPanel` 的 `onMounted` 用 `takePanelFocus()` 补消费；`App.vue` 的 Ctrl+Shift+F 与 `CommandPalette` 的「搜索 / 历史」跳转统一走它。
+  6. Vite 自动分 chunk，未改 `vite.config.ts`（默认 `base:'/'` 与 Tauri `frontendDist` 兼容，无需 manualChunks / CSP 调整）。
+- 约束与权衡：首次切到某面板 / 首次打开终端会有一次本地 chunk 加载（本地协议，通常几十毫秒），未加 loading 占位与空闲预取（避免把解析开销搬回启动期）；`quick-command-triggered` 的 toast 在面板未挂载时仍会丢（现状即如此，命令发送由始终绑定的 `quickCommandStore` 完成，无功能回归）；`myterm:session-cwd` 已有 `setPendingCwdTarget/takePendingCwdTarget` 补偿，`SftpPanel` 首次打开需回归「面板关闭期间 cd」场景。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 错误 + vite build）通过，IDE 诊断 0 条。产物：主 JS `264.36 → 182.59 KB`（gzip `91.02 → 65.50 KB`）、阻塞渲染的主 CSS `83.34 → 31.55 KB`（gzip `10.89 → 5.01 KB`），拆出 12 个 JS chunk + 11 个 CSS chunk；`dist/index.html` 仍只引用入口 JS/CSS，无全量 modulepreload。未做实机启动计时，需用 release 包复测。
+
+## 2026-11-09 启动速度优化：消除 setup 期外部进程探测与前端 IPC 瀑布
+
+- 背景/动机：反馈启动偏慢。定位到两类主耗时：① `main.rs` 的 setup 主线程同步执行 `detect_local_shells()`，其中 Git Bash 判定走 `find_git_bash_path()` 全量探测，最坏会 spawn `where.exe`、2 次 `reg`、`powershell.exe Get-PSDrive` 并遍历盘符，PowerShell 冷启动常达数百毫秒～秒级，而 setup 返回前窗口无法显示；② 前端 `onMounted` 把 5+ 次 IPC 串成瀑布，启动期还全量拉 5000 条高频历史并在主线程同步建前缀树，`configStore` 读回配置后又整份写回磁盘。
+- 关键改动点：
+  1. `src/session/local.rs`：拆出 `find_git_bash_path_fast()`（仅 5 个标准安装路径 stat），启动期 `detect_local_shells()` 与 `shell_available("gitbash")` 只走快速版，零 spawn；命中即把绝对路径写入 seed 的 `exec_path`。全量探测改为 `detect_git_bash_path_slow()`，由后台 `detect_local_shells_deep` 触发并用 `OnceLock` 缓存结果，避免 `shell_command` 每次新建 Git Bash 终端都重复探测；`all_drive_roots()` 改为 A-Z 盘符 `Path::exists()`，去掉 PowerShell spawn。
+  2. `src/session/mod.rs`：`seed_local_shells` 由 `or_insert_with` 改为允许后到的深度检测补齐已有条目中为空的 `exec_path`（原先不会覆盖）。
+  3. `src/secrets.rs` 新增 `namespace()`（一次读盘 + AES 解密取出整个命名空间）；`hosts.rs::host_list`、`key_manager.rs::key_list`、`secrets.rs::credential_list` 由「每条记录重新读盘解密」改为一次解密后内存查表；`host_list` 空表直接返回，跳过 secrets 目录与主密钥初始化。
+  4. `src/main.rs`：tokio runtime worker 固定 4（原按 CPU 核数创建十几个 OS 线程）；setup 注释明确「启动期禁止 spawn 外部进程」。
+  5. `frontend/src/App.vue`：配置加载、命令历史加载、主机/会话同步、两个事件订阅并行发出；仅保留「配置就绪 + 订阅完成 → `take_open_directory`」这一必要依赖（默认 shell 影响新建终端），事件订阅不再排在多个 await 之后，同时消除漏事件窗口。
+  6. `frontend/src/stores/configStore.ts`：hydrate 期间跳过 deep watch 触发的多余 `set_config` 写回，用 `await nextTick()` 精确解除标志，用户后续修改仍照常防抖落盘。
+  7. `frontend/src/stores/commandHistoryStore.ts`：先用 `history_list` 500 条建一棵可用的小前缀树，5000 条高频集移到 `requestIdleCallback`（无则 `setTimeout`）补建，并与期间新增命令按 `shell+command` 去重合并，避免启动期大 JSON + 同步建树阻塞输入。
+  8. 顺带按 `cargo clippy --all-targets -- -D warnings` 收敛 4 处 lint（含 `decode_wsl_output` 的 `as_chunks::<2>()`、PEB 读取的 `div_ceil`）。
+- 约束与权衡：非标路径 Git Bash / WSL 发行版仍由后台任务经 `session-list` 补推，`initSessionSync` 保持「先 listen 再拉快照」的竞态保护；`OnceLock` 缓存 `None` 意味着同一进程内新装 Git 需重启才生效；高频补全集在空闲时段补齐前只有最近 500 条候选，最终集合不变；A-Z 盘符枚举不再区分 PSDrive Provider，但本地盘与网络映射盘同样覆盖。
+- 验证：`cargo check`、`cargo clippy --all-targets -- -D warnings`、`npm --prefix ./frontend run build`（vue-tsc + vite build）均通过；未做实机冷启动计时，需在目标机用重新构建的 release 包复测。
+
 ## 2026-11-09 浅色主题配套修复：标题栏/根底色/悬停底色去硬编码
 
 - 背景/动机：切到 Latte 后标题栏仍是暗色。

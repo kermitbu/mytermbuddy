@@ -15,6 +15,7 @@ import { usePaneStore } from "../stores/paneStore";
 import { useConfigStore } from "../stores/configStore";
 import { comboMatches } from "../shortcuts";
 import { THEMES } from "../theme";
+import { requestPanelFocus } from "../panelFocus";
 
 const panel = usePanelStore();
 const pane = usePaneStore();
@@ -59,16 +60,16 @@ const closeActiveTab = () => {
   if (hit) pane.closeTab(hit.paneId, hit.tab.id);
 };
 
-/** 打开搜索面板并聚焦输入框（SearchPanel 监听同名事件） */
+/** 打开搜索面板并聚焦输入框（面板可能是异步挂载，聚焦请求带缓冲） */
 const openSearch = () => {
   ensurePanel("search");
-  window.dispatchEvent(new CustomEvent("myterm:focus-search"));
+  requestPanelFocus("search");
 };
 
 /** 打开命令历史面板并聚焦搜索框 */
 const openHistory = () => {
   ensurePanel("command-history");
-  window.dispatchEvent(new CustomEvent("myterm:focus-history"));
+  requestPanelFocus("command-history");
 };
 
 /** 命令集合（随主题列表与配置动态生成） */

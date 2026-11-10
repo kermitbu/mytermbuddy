@@ -490,10 +490,17 @@ impl SessionManager {
                 continue;
             }
             let host_id = format!("local-{}", s.id);
-            inner
-                .hosts
-                .entry(host_id.clone())
-                .or_insert_with(|| HostEntry {
+            if let Some(existing) = inner.hosts.get_mut(&host_id) {
+                // 后台深度检测后到：启动期快速 seed 没拿到 exec_path 时补齐具体启动命令，
+                // 避免每次新建该终端都重新走一遍完整路径探测（含 spawn 外部进程）。
+                if existing.exec_path.is_none() && s.exec_path.is_some() {
+                    existing.exec_path = s.exec_path.clone();
+                }
+                continue;
+            }
+            inner.hosts.insert(
+                host_id.clone(),
+                HostEntry {
                     host_id,
                     host_type: "local".into(),
                     display_name: s.name.clone(),
@@ -503,7 +510,8 @@ impl SessionManager {
                     last_connected_at: None,
                     exec_path: s.exec_path.clone(),
                     group: LOCAL_ENV_GROUP.into(),
-                });
+                },
+            );
         }
     }
 

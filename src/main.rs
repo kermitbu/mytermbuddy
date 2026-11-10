@@ -37,8 +37,16 @@ fn main() {
         .filter_level(log::LevelFilter::Warn)
         .init();
 
-    // 全局唯一多线程 tokio runtime（Phase 2 引入），PTY/Term 后台任务共享
-    let runtime = Arc::new(Runtime::new().expect("failed to create tokio runtime"));
+    // 全局唯一多线程 tokio runtime（Phase 2 引入），PTY/Term 后台任务共享。
+    // 启动优化：`Runtime::new()` 默认按 CPU 核数创建十几个 OS 线程，属冷启动固定开销；
+    // 本项目重活（PTY 读、shell 深度探测）都在 spawn_blocking 池，异步 worker 固定 4 个足够。
+    let runtime = Arc::new(
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()
+            .expect("failed to create tokio runtime"),
+    );
 
     tauri::Builder::default()
         // 单实例必须最先注册：资源管理器右键再次唤起时，把目录参数转交已运行实例，
@@ -62,7 +70,8 @@ fn main() {
         ))
         .setup(|app| {
             // setup 阶段注入 AppHandle 并种子本地 shell 主机：此时 Tauri 已就绪，
-            // 可安全克隆 handle 供后续事件推送；本地 shell 检测为同步调用，无阻塞风险。
+            // 可安全克隆 handle 供后续事件推送。setup 在主线程同步执行、返回前窗口不显示，
+            // 故这里只允许纯内存 / 少量文件读取，外部进程探测一律放到后台任务。
             let handle = app.handle().clone();
             // Phase 7：加载 config.yaml（主题/字号/回滚/快捷键等），供设置页与各 command 读取。
             // 放在 setup 内注册 State，是因为配置路径解析依赖 AppHandle（获取用户主目录）。
@@ -83,11 +92,11 @@ fn main() {
             app.manage(host_state);
             let manager = app.state::<session::SessionManager>();
             manager.set_app(handle);
-            // 固定位置快速 seed（PowerShell / CMD / pwsh / 标准路径 Git Bash），同步、瞬时、不阻塞 UI
+            // 快速 seed（PowerShell / CMD / pwsh / 标准路径 Git Bash）：纯 stat，零 spawn
             manager.seed_local_shells(&session::local::detect_local_shells());
             // 旁路深度检测：搜索 Git Bash 非标路径 + 枚举 WSL 发行版，完成后再 seed 并推送 session-list。
-            // 该检测需同步 spawn 进程（wsl.exe）属阻塞操作，走项目 tokio runtime 的 spawn_blocking 阻塞池
-            // （第 6.2 节约束：禁止 std::thread::spawn 混着 tokio 任务），不占用 tokio worker 也不阻塞启动。
+            // 该检测会同步 spawn 进程（where/reg/wsl），必须走 tokio runtime 的 spawn_blocking 阻塞池
+            // （第 6.2 节约束：禁止 std::thread::spawn 混着 tokio 任务），不占用 worker、不阻塞窗口显示。
             let rt = app.state::<Arc<Runtime>>().inner().clone();
             let deep_app = app.handle().clone();
             rt.spawn_blocking(move || {

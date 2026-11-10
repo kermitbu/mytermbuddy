@@ -241,31 +241,37 @@ fn upsert_record(conn: &Connection, r: &HostRecord) -> rusqlite::Result<()> {
 
 /// 列出全部主机配置（含解密后的凭据）。
 ///
-/// 凭据读取按主机逐条进行：主机数量通常为几十台、且仅在启动时调用，属冷路径；
-/// 换来的好处是 SQLite 与前端源码都不保存明文密码 / 私钥。
+/// 凭据一次性从加密 KV 取出（一次读盘 + 解密），再在内存里按 host_id 查表合并；
+/// 旧实现每台主机都重新读盘解密整个 `secrets.bin`，主机多时启动拉取会明显变慢。
+/// SQLite 与前端源码都不保存明文密码 / 私钥的约束不变。
 #[tauri::command]
 pub fn host_list(app: AppHandle, state: State<'_, HostState>) -> Result<Vec<HostRecord>, String> {
     let conn = lock(&state)?;
     let mut records = list_records(&conn).map_err(|e| format!("读取主机列表失败: {e}"))?;
     drop(conn);
-    let store = crate::secrets::open(&app).ok();
-    for r in &mut records {
-        if let Some(v) = store.as_ref().and_then(|s| s.get(SECRET_NS, &r.host_id)) {
-            r.password = v
-                .get("password")
-                .and_then(|x| x.as_str())
-                .unwrap_or("")
-                .to_string();
-            r.key_data = v
-                .get("keyData")
-                .and_then(|x| x.as_str())
-                .unwrap_or("")
-                .to_string();
-            r.key_passphrase = v
-                .get("keyPassphrase")
-                .and_then(|x| x.as_str())
-                .unwrap_or("")
-                .to_string();
+    if records.is_empty() {
+        return Ok(records);
+    }
+    if let Ok(store) = crate::secrets::open(&app) {
+        let secrets = store.namespace(SECRET_NS);
+        for r in &mut records {
+            if let Some(v) = secrets.get(&r.host_id) {
+                r.password = v
+                    .get("password")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                r.key_data = v
+                    .get("keyData")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                r.key_passphrase = v
+                    .get("keyPassphrase")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+            }
         }
     }
     Ok(records)

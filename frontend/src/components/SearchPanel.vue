@@ -22,6 +22,7 @@ import {
   clearSearchHighlights,
   SEARCH_HIGHLIGHT_EVENT,
 } from "../stores/termRegistry";
+import { takePanelFocus } from "../panelFocus";
 
 const pane = usePaneStore();
 const panel = usePanelStore();
@@ -38,6 +39,8 @@ const resultKey = (r: MatchResult): string =>
 const searchInputEl = ref<HTMLInputElement | null>(null);
 onMounted(() => {
   window.addEventListener("myterm:focus-search", focusSearchInput);
+  // 异步 chunk 挂载可能晚于 requestPanelFocus 的 dispatch，这里补消费一次聚焦请求
+  if (takePanelFocus("search")) focusSearchInput();
 });
 onBeforeUnmount(() => {
   window.removeEventListener("myterm:focus-search", focusSearchInput);

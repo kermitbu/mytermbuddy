@@ -88,29 +88,85 @@ export const useCommandHistoryStore = defineStore("commandHistory", () => {
   };
 
   /**
-   * 启动时加载：最近历史（面板）+ 高频历史（补全前缀树，最多 5000 条）。
-   * 两者并行请求；任一失败都降级为内存已有数据，不影响终端使用。
+   * 空闲时段补全高频命令集（最多 5000 条）。
+   *
+   * 全量高频集跨 IPC 传输大 JSON + 主线程同步建前缀树，放到空闲时段；
+   * 先只用最近 500 条建一棵可用的小树，这里再补齐全量候选。
    */
-  const ensureLoaded = async () => {
-    if (loaded) return;
-    loaded = true;
-    const [recent, frequent] = await Promise.allSettled([
-      invoke<HistoryEntry[]>("history_list"),
-      invoke<HistoryEntry[]>("history_frequent", { limit: FREQUENT_LIMIT }),
-    ]);
-    if (recent.status === "fulfilled") {
-      entries.value = recent.value;
+  const loadFrequentInIdle = () => {
+    const run = async () => {
+      try {
+        const frequent = await invoke<HistoryEntry[]>("history_frequent", {
+          limit: FREQUENT_LIMIT,
+        });
+        // 加载期间用户可能已执行新命令，合并后再建树，避免丢掉这批候选
+        const merged = new Map<string, HistoryEntry>();
+        for (const e of frequent) merged.set(entryKey(e.command, e.shell), e);
+        for (const e of entries.value) {
+          const key = entryKey(e.command, e.shell);
+          if (!merged.has(key)) merged.set(key, e);
+        }
+        buildTrie([...merged.values()]);
+      } catch (err) {
+        console.warn("加载高频命令失败：", err);
+      }
+    };
+    const idle = (
+      window as unknown as {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      }
+    ).requestIdleCallback;
+    if (typeof idle === "function") {
+      idle.call(window, () => void run(), { timeout: 2000 });
     } else {
-      console.warn("加载命令历史失败：", recent.reason);
+      window.setTimeout(() => void run(), 0);
     }
-    // 高频集加载失败时退化为最近历史：至少还有可用的补全候选
-    buildTrie(frequent.status === "fulfilled" ? frequent.value : entries.value);
+  };
+
+  /** 加载中的 Promise：并发触发时复用，避免重复 IPC */
+  let loading: Promise<void> | null = null;
+
+  /**
+   * 按需加载历史（启动期不调用）：首个终端挂载 / 历史面板打开 / 首次补全或写入时触发。
+   * - 先拉最近 500 条建小前缀树并填充面板，全量高频集留到空闲时段；
+   * - 并发触发复用同一个 Promise，失败可重试；
+   * - 加载期间用户可能已提交命令，覆盖式赋值会丢掉 `add` 的乐观条目，故按 key 合并保留。
+   */
+  const ensureLoaded = (): Promise<void> => {
+    if (loaded) return Promise.resolve();
+    if (loading) return loading;
+    loading = (async () => {
+      try {
+        const list = await invoke<HistoryEntry[]>("history_list");
+        const pending = entries.value.filter((e) => e.id < 0);
+        if (pending.length) {
+          const keys = new Set(pending.map((e) => entryKey(e.command, e.shell)));
+          entries.value = [
+            ...pending,
+            ...list.filter((e) => !keys.has(entryKey(e.command, e.shell))),
+          ].slice(0, MAX_ENTRIES);
+        } else {
+          entries.value = list;
+        }
+        loaded = true;
+      } catch (err) {
+        console.warn("加载命令历史失败：", err);
+      }
+      // 失败时也用内存已有条目建树（至少让补全可用），并允许下次重试
+      buildTrie(entries.value);
+      if (loaded) loadFrequentInIdle();
+    })().finally(() => {
+      loading = null;
+    });
+    return loading;
   };
 
   /** 新增一条：本地先乐观累加次数并置顶，后端落库后用真实条目回填（按「命令 + shell 类」去重） */
   const add = (command: string, sessionId?: string, shell?: string) => {
     const cmd = command.trim();
     if (!cmd) return;
+    // 历史按需加载：未加载时兜底触发；这里的乐观条目会被 ensureLoaded 的合并逻辑保留
+    void ensureLoaded();
     const sh = shellClass(shell);
     const key = entryKey(cmd, sh);
     const prev = entries.value.find((e) => entryKey(e.command, e.shell) === key);
@@ -155,6 +211,8 @@ export const useCommandHistoryStore = defineStore("commandHistory", () => {
    * 未记录来源的旧数据（空串）不参与提示；同一条命令在多个 shell 都有记录时只展示一条。
    */
   const suggest = (prefix: string, limit = 8, shell?: string): HistoryEntry[] => {
+    // 首次补全时兜底触发加载；本次可能返回空，加载完成后 TerminalCanvas 会重算候选
+    void ensureLoaded();
     const cls = shellClass(shell);
     // 多取一倍候选：跨 shell 重复命令会被过滤/合并，仍能凑满 limit
     const hits = trie?.suggest(prefix, limit * 2) ?? [];
@@ -168,25 +226,28 @@ export const useCommandHistoryStore = defineStore("commandHistory", () => {
     return out;
   };
 
-  /** 清空历史：先清内存（界面立即反馈），再异步删库 */
+  /** 清空历史：排在按需加载完成之后执行，避免迟到的 history_list 把刚清空的界面回填 */
   const clear = () => {
-    entries.value = [];
-    buildTrie([]);
-    invoke("history_clear").catch((e) => console.warn("清空命令历史失败：", e));
+    void ensureLoaded().then(() => {
+      entries.value = [];
+      buildTrie([]);
+      invoke("history_clear").catch((e) => console.warn("清空命令历史失败：", e));
+    });
   };
 
   /**
-   * 删除单条历史（按 id）：用于清理误入某类 shell 的错误记录。
-   * 内存与前缀树同步移除，提示立即失效；随后异步删库。
+   * 删除单条历史（按 id）：同样排在加载之后，避免删除结果被迟到的 history_list 复活。
+   * 尚未落库的乐观占位项（负 id）无需调后端。
    */
   const remove = (entry: HistoryEntry) => {
-    entries.value = entries.value.filter((e) => e.id !== entry.id);
-    trie?.remove(entry);
-    // 尚未落库的乐观占位项（负 id）无需调后端
-    if (entry.id <= 0) return;
-    invoke("history_remove", { id: entry.id }).catch((e) =>
-      console.warn("删除命令历史失败：", e),
-    );
+    void ensureLoaded().then(() => {
+      entries.value = entries.value.filter((e) => e.id !== entry.id);
+      trie?.remove(entry);
+      if (entry.id <= 0) return;
+      invoke("history_remove", { id: entry.id }).catch((e) =>
+        console.warn("删除命令历史失败：", e),
+      );
+    });
   };
 
   /** 是否为空（面板空状态） */

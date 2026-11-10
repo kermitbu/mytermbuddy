@@ -20,7 +20,7 @@
  * - 所有响应式状态变更都是同步 set，没有深层 watch
  * - v-show 而不是 v-if 控制左/右栏显示（避免 DOM 销毁重建开销）
  */
-import { ref, computed, onMounted, onUnmounted } from "vue";
+import { ref, computed, onMounted, onUnmounted, defineAsyncComponent } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { usePanelStore, type DockSide } from "./stores/panelStore";
@@ -31,15 +31,21 @@ import SidePanel from "./components/SidePanel.vue";
 import SplitBar from "./components/SplitBar.vue";
 import MainArea from "./components/MainArea.vue";
 import TitleBar from "./components/TitleBar.vue";
-import BroadcastBar from "./components/BroadcastBar.vue";
-import BroadcastTargetDialog from "./components/BroadcastTargetDialog.vue";
 import NewHostDialog from "./components/NewHostDialog.vue";
 import StatusBar from "./components/StatusBar.vue";
 import CommandPalette from "./components/CommandPalette.vue";
 import { getPanelIconSvg } from "./components/icons";
 import { useQuickCommandStore } from "./stores/quickCommandStore";
 import { useConfigStore } from "./stores/configStore";
-import { useCommandHistoryStore } from "./stores/commandHistoryStore";
+import { requestPanelFocus } from "./panelFocus";
+
+// 群发栏 / 群发目标弹窗只在 v-if 为真时渲染，首屏不加载。
+// 命令面板与新建连接弹窗保持同步：前者在自身 onMounted 注册 Ctrl+Shift+P 全局快捷键，
+// 后者无条件挂载且靠 watch 预填表单，异步化会破坏启动期语义（收益也有限）。
+const BroadcastBar = defineAsyncComponent(() => import("./components/BroadcastBar.vue"));
+const BroadcastTargetDialog = defineAsyncComponent(() =>
+  import("./components/BroadcastTargetDialog.vue"),
+);
 
 const store = usePanelStore();
 const pane = usePaneStore();
@@ -50,30 +56,30 @@ const cfg = useConfigStore();
 // 并订阅后端「会话结束」事件（本地 shell 退出 / SSH 断连 / 连接失败）：按 sessionId
 // 关闭对应 tab——后端此时已清理注册表，前端保留 tab 只会得到无法输入、无法滚动的死视图。
 onMounted(async () => {
-  // Phase 7：先加载 config.yaml（主题/字号/默认 shell/快捷键），再做其它初始化
-  await cfg.load();
-  // 命令历史从 SQLite 读取一次（先加载可避免与后续新增记录竞争）
-  await useCommandHistoryStore().ensureLoaded();
-  useSessionStore().initSessionSync();
-  try {
-    await listen<string>("session-ended", (e) => {
-      const hit = pane.collectTabs().find((x) => x.tab.sessionId === e.payload);
-      // 找不到 = 用户已手动关过该 tab（幂等）；bc_ 群发会话无 tab，同样安全跳过
-      if (hit) pane.closeTab(hit.paneId, hit.tab.id);
-    });
-  } catch (err) {
-    console.error("session-ended listen failed:", err);
-  }
-  // 资源管理器右键「用 MyTerm 打开」：运行中实例由单实例插件转发 open-directory 事件；
-  // 首次启动则从后端取走初始化目录参数（取一次即清空，避免重复开 tab）
+  // 启动优化：这些初始化互不依赖，全部并行发出，避免一串 IPC 串行累加成启动瀑布。
+  // 事件订阅也立刻登记（原先排在多个 await 之后，早到的事件会漏收）。
   const openDir = (dir: string) => {
     if (dir) pane.openDirectoryTab(dir);
   };
-  try {
-    await listen<string>("open-directory", (e) => openDir(e.payload));
-  } catch (err) {
-    console.error("open-directory listen failed:", err);
-  }
+  const listeners = Promise.all([
+    listen<string>("session-ended", (e) => {
+      const hit = pane.collectTabs().find((x) => x.tab.sessionId === e.payload);
+      // 找不到 = 用户已手动关过该 tab（幂等）；bc_ 群发会话无 tab，同样安全跳过
+      if (hit) pane.closeTab(hit.paneId, hit.tab.id);
+    }).catch((err) => console.error("session-ended listen failed:", err)),
+    listen<string>("open-directory", (e) => openDir(e.payload)).catch((err) =>
+      console.error("open-directory listen failed:", err),
+    ),
+  ]);
+
+  // 启动只读主机/会话数据（host_list + list_sessions）；命令历史按需加载，
+  // 由首个终端 / 历史面板 / 首次补全触发，启动期不再拉 500 条历史 + 5000 条高频集。
+  void useSessionStore().initSessionSync();
+
+  // config 含默认 shell：资源管理器「用 MyTerm 打开」据此建 tab，故仍需等它就绪。
+  // 只等这一项 + 事件订阅，其余初始化不再拖慢首个终端的打开时机。
+  await cfg.load();
+  await listeners;
   invoke<string | null>("take_open_directory")
     .then((dir) => openDir(dir ?? ""))
     .catch((err) => console.warn("take_open_directory failed:", err));
@@ -105,8 +111,9 @@ const openSearchPanel = () => {
   const sideVisible =
     p?.dockSide === "left" ? store.showLeftSidebar : store.showRightSidebar;
   if (!p?.active || !sideVisible) store.selectPanel("search");
-  // 面板挂载后由 SearchPanel 监听事件把焦点放到搜索框
-  window.dispatchEvent(new CustomEvent("myterm:focus-search"));
+  // 搜索面板是异步组件：selectPanel 只改 store，组件要等 chunk 挂载后才存在。
+  // requestPanelFocus 同时留一条 pending 请求供 onMounted 消费，避免焦点丢失。
+  requestPanelFocus("search");
 };
 
 /** 全局快捷键：捕获阶段先于终端 keydown，命中即阻止事件继续下传 */

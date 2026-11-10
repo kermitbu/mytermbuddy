@@ -105,6 +105,19 @@ impl SecretsStore {
             .map(|o| o.keys().cloned().collect())
             .unwrap_or_default()
     }
+
+    /// 一次读盘 + 解密，取出整个命名空间的键值快照。
+    ///
+    /// 批量列举（`host_list` / `key_list` / `credential_list`）必须走这里：旧实现在循环里
+    /// 逐条调用 `get`，每条都重新 `read(secrets.bin)` + AES 解密 + JSON 解析，
+    /// N 条记录即 N 倍磁盘/CPU 开销，启动期拉取主机列表时尤为明显。
+    pub fn namespace(&self, ns: &str) -> Map<String, Value> {
+        self.load_map()
+            .get(ns)
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default()
+    }
 }
 
 /// 解析存储目录：优先 app_config_dir，失败回退临时目录。
@@ -231,28 +244,27 @@ fn bindings_of(v: &Value) -> Vec<String> {
 pub fn credential_list(app: AppHandle) -> Result<Vec<CredentialMeta>, String> {
     let store = open(&app)?;
     let mut out = Vec::new();
-    for id in store.list("credentials") {
-        if let Some(v) = store.get("credentials", &id) {
-            out.push(CredentialMeta {
-                id: v
-                    .get("id")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or(&id)
-                    .to_string(),
-                username: v
-                    .get("username")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("")
-                    .to_string(),
-                has_password: v
-                    .get("password")
-                    .and_then(|x| x.as_str())
-                    .map(|s| !s.is_empty())
-                    .unwrap_or(false),
-                bindings: bindings_of(&v),
-                created_at: v.get("created_at").and_then(|x| x.as_u64()).unwrap_or(0),
-            });
-        }
+    // 一次读盘解密整个命名空间：循环里逐条 get 会重复 N 次文件读取 + AES 解密
+    for (id, v) in store.namespace("credentials") {
+        out.push(CredentialMeta {
+            id: v
+                .get("id")
+                .and_then(|x| x.as_str())
+                .unwrap_or(&id)
+                .to_string(),
+            username: v
+                .get("username")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string(),
+            has_password: v
+                .get("password")
+                .and_then(|x| x.as_str())
+                .map(|s| !s.is_empty())
+                .unwrap_or(false),
+            bindings: bindings_of(&v),
+            created_at: v.get("created_at").and_then(|x| x.as_u64()).unwrap_or(0),
+        });
     }
     Ok(out)
 }

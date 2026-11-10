@@ -12,18 +12,22 @@
  * Phase 1 内容：会话面板显示双层占位（主机列表 + 会话详情），
  * 其他面板显示标题 + 说明文字 + 占位矩形。
  */
-import { computed, ref, watch, onBeforeUnmount } from "vue";
+import { computed, ref, watch, onBeforeUnmount, defineAsyncComponent } from "vue";
 import { usePanelStore, type DockSide } from "../stores/panelStore";
 import { usePaneStore } from "../stores/paneStore";
 import { attachOverlayScrollbar } from "../overlayScrollbar";
+// 会话面板是首屏默认显示的唯一面板，保持同步加载。
 import SessionPanel from "./SessionPanel.vue";
-import QuickCommandsPanel from "./QuickCommandsPanel.vue";
-import SearchPanel from "./SearchPanel.vue";
-import SshKeysPanel from "./SshKeysPanel.vue";
-import SftpPanel from "./SftpPanel.vue";
-import ResourceMonitorPanel from "./ResourceMonitorPanel.vue";
-import CommandHistoryPanel from "./CommandHistoryPanel.vue";
 import { getPanelIconSvg } from "./icons";
+// 其余面板都在 v-if / v-else-if 分支里（首屏不渲染），改为按需加载：
+// 代码与 scoped CSS 拆到独立 chunk，启动期不再解析执行，首次切到该面板时才加载。
+// 常量名与原静态 import 一致，模板无需改动。
+const QuickCommandsPanel = defineAsyncComponent(() => import("./QuickCommandsPanel.vue"));
+const SearchPanel = defineAsyncComponent(() => import("./SearchPanel.vue"));
+const SshKeysPanel = defineAsyncComponent(() => import("./SshKeysPanel.vue"));
+const SftpPanel = defineAsyncComponent(() => import("./SftpPanel.vue"));
+const ResourceMonitorPanel = defineAsyncComponent(() => import("./ResourceMonitorPanel.vue"));
+const CommandHistoryPanel = defineAsyncComponent(() => import("./CommandHistoryPanel.vue"));
 
 const props = defineProps<{ dockSide: DockSide; highlight?: boolean }>();
 

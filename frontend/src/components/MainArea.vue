@@ -9,14 +9,16 @@
  *
  * Phase 3 才接 Rust 后端 PTY + Term + Canvas 真实绘制。
  */
-import { watch } from "vue";
+import { watch, defineAsyncComponent } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
 import { usePanelStore } from "../stores/panelStore";
 import { usePaneStore } from "../stores/paneStore";
 import { getPanelIconSvg } from "./icons";
-import SettingsPage from "./SettingsPage.vue";
-import ThemePage from "./ThemePage.vue";
-import PaneView from "./PaneView.vue";
+// 设置页 / 主题页 / pane 树（含最重的 TerminalCanvas）首屏都不渲染：
+// mainPage 默认 null、pane.root 默认 null，改为按需加载可显著缩小启动期主 bundle。
+const SettingsPage = defineAsyncComponent(() => import("./SettingsPage.vue"));
+const ThemePage = defineAsyncComponent(() => import("./ThemePage.vue"));
+const PaneView = defineAsyncComponent(() => import("./PaneView.vue"));
 const session = useSessionStore();
 const panel = usePanelStore();
 const pane = usePaneStore();

@@ -193,10 +193,9 @@ pub fn key_import(
 pub fn key_list(app: AppHandle) -> Result<Vec<KeyMeta>, String> {
     let store = secrets::open(&app)?;
     let mut out = Vec::new();
-    for id in store.list("keys") {
-        if let Some(v) = store.get("keys", &id) {
-            out.push(meta_of(&v, &id));
-        }
+    // 一次读盘解密整个命名空间：循环里逐条 get 会重复 N 次文件读取 + AES 解密
+    for (id, v) in store.namespace("keys") {
+        out.push(meta_of(&v, &id));
     }
     Ok(out)
 }
