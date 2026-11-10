@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-11-10 修复前端 `vite build` 内联 CSS 代理报错
+
+- 背景/动机：接上一条验证中提到的构建失败——`npm --prefix ./frontend run build` 里 `vue-tsc` 通过后，`vite build` 报 `[vite:html-inline-proxy] Could not load .../index.html?html-proxy&inline-css&index=0.css ... No matching HTML proxy module found`，无法产出 `dist`。
+- 根因：`frontend/index.html` 为「启动底色跟随主题」在 head 里放了一段内联 `<style>`。Vite 7.3.7（`frontend/package-lock.json` 锁定版本，配合原生 Rollup 4.64.0）会把内联 `<style>` 转成 `?html-proxy&inline-css&index=N.css` 代理模块，再在 load 阶段从 `htmlProxyMap` 取回；本环境取不到该模块，构建在 HTML 处理阶段中断。查 Vite 源码确认 `vite-ignore` 只对 `<script>`（`getScriptInfo`）生效，`<style>` 节点无条件走内联 CSS 代理，无法用属性跳过；lock 与实际安装版本一致，不是依赖漂移。
+- 关键改动点（`frontend/index.html`）：去掉静态 `<style>` 标签，把同一段 `html,body{margin:0;padding:0;background:var(--bg-base, #11111b);overflow:hidden;}` 改为由原有内联启动脚本**同步注入**（`document.createElement("style")` + `textContent` + `document.head.appendChild`）。
+  1. 注入放在 IIFE 末尾、`try/catch` 之外，即使 localStorage 读取失败也必定注入首帧样式；`--bg-base`、`colorScheme` 的设置逻辑与默认回退色 `#11111b` 完全不变。
+  2. 样式仍在 head 内同步生效，首帧底色、原生窗口/WebView 底色与 `configStore` 主题 hydrate 的三层一致性不受影响；`tauri.conf.json` 的 `csp: null`，动态注入 `<style>` 不受 CSP 限制。
+  3. 不再产生任何 Vite 内联 CSS 代理模块；未改 `vite.config.ts`、未升降级依赖，构建链路改动最小。
+- 约束与权衡：首帧样式规则现在位于 JS 字符串里（可读性略降），改样式需同步改这段字符串；该写法针对 Vite 7.3.x + 原生 Rollup 的代理问题，后续若升级 Vite 修复可评估改回静态 `<style>`。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 123 模块、主包 `179.99 kB` / CSS `31.55 kB`、`✓ built in 3.59s`）；检查 `frontend/dist/index.html` 确认内联启动脚本、`--bg-base`、`#11111b` 回退与动态样式注入均原样保留。本轮未改 Rust，上一条的 `cargo test` / `cargo clippy` 结果不受影响。
+
 ## 2026-11-10 修复 Git Bash 首次打开后按回车整体下移一行
 
 - 背景/动机：用户截图反馈「启动后打开 gitbash，输入回车，整体往下串了 1 行」：顶部第 1 行空白、第一个提示符落在第 2/3 行、第 4 行又空白、第二个提示符落在第 5/6 行，光标停在 `(2,5)`，行号 1~6。

@@ -5,19 +5,27 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>MyTerm</title>
     <!-- 启动底色：首帧前从 localStorage 同步取回上次主题（key 与 src/bootTheme.ts 一致），
-         写入 --bg-base，让内联 style 与组件样式立即都是用户主题色，消除黑/白闪屏；
+         写入 --bg-base 并同步注入首帧样式，让页面与组件样式立即都是用户主题色，消除黑/白闪屏；
          Rust setup 同时把原生窗口/WebView 底色同步到同一主题。 -->
     <script>
-      try {
-        var t = JSON.parse(localStorage.getItem("myterm:boot-theme") || "null");
-        if (t && typeof t.bg === "string" && /^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?(?:[0-9a-fA-F]{2})?$/.test(t.bg)) {
-          var s = document.documentElement.style;
-          s.setProperty("--bg-base", t.bg);
-          if (t.mode === "light" || t.mode === "dark") s.colorScheme = t.mode;
-        }
-      } catch (e) {}
+      (function () {
+        try {
+          var t = JSON.parse(localStorage.getItem("myterm:boot-theme") || "null");
+          if (t && typeof t.bg === "string" && /^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?(?:[0-9a-fA-F]{2})?$/.test(t.bg)) {
+            var s = document.documentElement.style;
+            s.setProperty("--bg-base", t.bg);
+            if (t.mode === "light" || t.mode === "dark") s.colorScheme = t.mode;
+          }
+        } catch (e) {}
+        // 首帧样式由脚本同步注入，而非写成 <style> 标签：Vite 7.3.x 的 html-inline-proxy
+        // 在本项目（原生 Rollup）下无法解析内联 CSS 代理模块，会让 vite build 报
+        // "No matching HTML proxy module found"。vite-ignore 只对 <script> 生效，故用此写法。
+        var bootStyle = document.createElement("style");
+        bootStyle.textContent =
+          "html,body{margin:0;padding:0;background:var(--bg-base, #11111b);overflow:hidden;}";
+        document.head.appendChild(bootStyle);
+      })();
     </script>
-    <style>html,body{margin:0;padding:0;background:var(--bg-base, #11111b);overflow:hidden;}</style>
   </head>
   <body>
     <div id="app"></div>
