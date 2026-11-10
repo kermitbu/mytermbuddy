@@ -91,6 +91,65 @@ fn is_clear_redraw(bytes: &[u8]) -> bool {
         .any(|w| w == b"\x1b[2J" || w == b"\x1b[3J")
 }
 
+/// 找出本包中所有「Git Bash 提示符前导换行」`ESC[<SGR>m\r\n` 里 `\n` 的下标（定长数组，零分配）。
+///
+/// 真实探针（`bash --login -i`，117×42）：启动提示符帧、空回车后的整屏重绘帧、新提示符帧
+/// 都以 `ESC[32m\r\n` 开头；整屏重绘帧会为屏上**每个**历史提示符各发一次该前导换行。
+/// 即 ConPTY 给每个提示符上方都留 1 行空白，这才是「回车后整体往下串一行」的来源。
+/// SGR 必须带参数（`ESC[m\r\n` 是 PS1 自身的分行，不能吞）；CMD/PowerShell/清屏帧、
+/// 普通彩色输出都不含此形态。
+fn prompt_leading_lf_positions(bytes: &[u8], out: &mut [usize; 16]) -> usize {
+    let mut n = 0;
+    let mut i = 0;
+    while i + 4 < bytes.len() && n < out.len() {
+        if bytes[i] == 0x1b && bytes[i + 1] == b'[' {
+            let mut j = i + 2;
+            while j < bytes.len() && (bytes[j].is_ascii_digit() || bytes[j] == b';') {
+                j += 1;
+            }
+            if j > i + 2
+                && j < bytes.len()
+                && bytes[j] == b'm'
+                && j + 2 < bytes.len()
+                && bytes[j + 1] == b'\r'
+                && bytes[j + 2] == b'\n'
+            {
+                out[n] = j + 2;
+                n += 1;
+                i = j + 3;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    n
+}
+
+/// 帧内是否有带行列参数的绝对定位 `ESC[<行>;<列>H/f`（区别于无参归位 `ESC[H`）。
+/// 作为「ConPTY 提示符/重绘帧」的护栏：普通彩色日志不会同时带绝对定位。
+fn has_param_cup(bytes: &[u8]) -> bool {
+    let mut i = 0;
+    while i + 4 < bytes.len() {
+        if bytes[i] == 0x1b && bytes[i + 1] == b'[' {
+            let mut j = i + 2;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                j += 1;
+            }
+            if j > i + 2 && j < bytes.len() && bytes[j] == b';' {
+                let mut k = j + 1;
+                while k < bytes.len() && bytes[k].is_ascii_digit() {
+                    k += 1;
+                }
+                if k < bytes.len() && (bytes[k] == b'H' || bytes[k] == b'f') {
+                    return true;
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 /// 启动帧归一化窗口（仅本地 PTY 会话启用，SSH 会话不启用）。
 ///
 /// 真实 ConPTY 探针（Windows 11 / portable-pty 0.8）实测启动字节流：
@@ -107,12 +166,15 @@ fn is_clear_redraw(bytes: &[u8]) -> bool {
 ///
 /// 后者是光标错位的根因：只吞换行、不修正后续 CUP，光标就会比提示符低一行。
 ///
-/// 第 0 行一出现真实内容（banner / 提示符），窗口收敛；但行偏移计数会保留到
-/// 下一次绝对定位（CUP / `ESC[H`）为止，避免提示符与 CUP 分帧到达时漏修正。
+/// 第 0 行一出现真实内容（banner / 提示符），窗口收敛；但行偏移 `shift` 继续保留，
+/// 直到下一次无参归位 `ESC[H` 让 ConPTY 与 grid 重新对齐才清零。带参 CUP **不清零**：
+/// ConPTY 每次重绘/新提示符都按「没吞换行」的累计布局发送 CUP，必须一直减去自上次
+/// 归位以来累计吞掉的换行数，否则每按一次回车屏幕就多一行空白。
 ///
-/// 清屏（`cls` / `clear`）会触发 ConPTY **第二次**屏幕重绘并再次发送前导换行；
-/// 故窗口在检测到重绘帧时重新激活（见 `is_conpty_redraw`）。
-/// 重绘帧本身只做偏移修正、**不吞 `\n`**（逐行刷屏必须原样保留），
+/// 清屏（`cls` / `clear`）与 Git Bash 空回车后的整屏重绘都会再次发送前导换行，
+/// 而启动窗口早已收敛：`is_conpty_redraw` 重新激活窗口处理清屏；提示符重绘帧则由
+/// `prompt_leading_lf_positions` 逐帧识别并临时重激活（见 `feed_bytes`）。
+/// 清屏重绘帧本身只做偏移修正、**不吞 `\n`**（逐行刷屏必须原样保留），
 /// 清屏后的提示符帧才恢复正常吞换行与收敛。
 struct StartupStrip {
     /// 窗口是否仍生效
@@ -121,7 +183,8 @@ struct StartupStrip {
     budget: usize,
     /// 是否启用了归一化（SSH 会话始终为 false，不参与重绘重激活）
     enabled: bool,
-    /// 自最近一次绝对定位以来被吞掉的 `\n` 数：后续 CUP 行号需同步上移这么多行
+    /// 自最近一次 `ESC[H` 归位以来被吞掉的 `\n` 数：带参 CUP 行号需同步上移这么多行；
+    /// 带参 CUP 本身不清零，只有无参归位重新对齐时清零
     shift: u16,
 }
 
@@ -295,22 +358,42 @@ impl TermState {
 
     /// 喂入 PTY 输出字节（vte 0.13 的 advance 逐字节处理，终端 VT 解析的标准路径）。
     ///
-    /// 启动窗口内做两件归一化（依据本机真实 ConPTY 探针，见 `StartupStrip` 注释）：
-    /// 1. 吞掉「光标仍在第 0 行、且第 0 行全空白」时的 `\n`（ConPTY 前导换行）；
-    /// 2. 把 `ESC[<行>;<列>H/f` 的行号减去已吞掉的换行数（夹紧到 1），
-    ///    让 ConPTY 的绝对定位与屏幕上被上移的内容重新对齐。
+    /// 归一化依据本机真实 ConPTY 探针（见 `StartupStrip` 注释），分两条路径：
+    /// 1. 启动窗口：吞掉「光标仍在第 0 行且第 0 行全空白」时的 `\n`；
+    /// 2. 提示符/整屏重绘帧：按 `ESC[<SGR>m\r\n` 的位置精确吞掉每个提示符前的换行，
+    ///    即使窗口早已收敛、光标也不在第 0 行，仍逐帧临时重激活。
     ///
-    /// 归一化在**整包**上先定位绝对定位序列的下标，再逐字节替换/合成
+    /// 两者都把 `ESC[<行>;<列>H/f` 的行号减去累计吞掉的换行数（夹紧到 1），
+    /// 让 ConPTY 的绝对定位与屏幕上被上移的内容重新对齐；`shift` 只在 `ESC[H` 归位时清零。
+    ///
+    /// 归一化在**整包**上先定位目标序列的下标，再逐字节替换/合成
     /// （定长数组 + 栈缓冲，零堆分配），因此 CMD 尾部 `\e[2;22H` 与提示符同包时
     /// 能被一并处理；`\r` 只归列不换行，始终透传。
-    /// 第 0 行一出现真实内容（banner / 提示符），包末即收敛，之后字节流零干预
-    /// （仅保留未消费的行偏移，等下一次绝对定位对齐后清零）。
+    /// 每帧包末即收敛，帧外字节流零干预（仅保留未消费的行偏移）。
     pub fn feed_bytes(&mut self, bytes: &[u8]) {
         // clear/cls 会触发 ConPTY 再次整屏重绘，重新发送前导 CRLF/第 2 行定位。
         // 检测到重绘帧时重新激活窗口；本帧只做行偏移修正、不吞 `\n`，
         // 因为 `\e[K\r\n` × 24 是 ConPTY 逐行刷屏，吞掉会破坏屏幕重绘。
         let redraw = self.startup.enabled && is_conpty_redraw(bytes);
-        if redraw && !self.startup.active {
+
+        // Git Bash 空回车（以及每次整屏重绘）会重发「SGR + 前导 CRLF + 提示符 + 绝对定位
+        // CUP」帧，启动窗口此时早已收敛。若不重新归一化，每个新提示符都会多出一行空白
+        // （用户反馈：首次打开后按回车，整体往下串 1 行）。
+        // 护栏：帧内含带参 CUP 且不是清屏帧；普通彩色输出、CMD/PowerShell 提示符不命中。
+        let candidate = self.startup.enabled
+            && has_param_cup(bytes)
+            && !bytes
+                .windows(4)
+                .any(|w| w == b"\x1b[2J" || w == b"\x1b[3J");
+        let mut prompt_lf = [0usize; 16];
+        let prompt_n = if candidate {
+            prompt_leading_lf_positions(bytes, &mut prompt_lf)
+        } else {
+            0
+        };
+        // 只有真正命中提示符/重绘帧的帧才重激活并吞行，普通彩色输出不参与
+        let prompt_frame = prompt_n > 0;
+        if (redraw || prompt_frame) && !self.startup.active {
             self.startup.active = true;
             self.startup.budget = 0;
         }
@@ -324,8 +407,11 @@ impl TermState {
         } else {
             0
         };
-        let strip_lf = self.startup.active && !redraw;
+        // 提示符帧按位置精确吞行，不再走启动窗口的严格条件（其首行可能已有内容、
+        // 光标也可能不在第 0 行）；清屏重绘帧仍完全不吞。
+        let strip_lf = self.startup.active && !redraw && !prompt_frame;
         let mut abs_i = 0usize;
+        let mut prompt_i = 0usize;
         let mut idx = 0usize;
         while idx < bytes.len() {
             if abs_i < abs_n && abs_pos[abs_i] == idx {
@@ -369,10 +455,18 @@ impl TermState {
                     for &b in &buf[..n] {
                         self.parser.advance(&mut self.term, b);
                     }
-                    self.startup.shift = 0;
+                    // 带参 CUP 不清零 shift：ConPTY 后续帧仍按「没吞换行」的累计布局
+                    // 发行号（[3;3H] → [6;3H] → [9;3H]），必须继续减掉累计偏移，
+                    // 否则每次回车都会多出一行空白。只有无参归位 ESC[H 才清零。
                     abs_i += 1;
                     idx = end;
                 }
+                continue;
+            }
+            if prompt_i < prompt_n && prompt_lf[prompt_i] == idx {
+                self.startup.shift = self.startup.shift.saturating_add(1);
+                prompt_i += 1;
+                idx += 1;
                 continue;
             }
             let b = bytes[idx];
@@ -387,8 +481,9 @@ impl TermState {
             idx += 1;
         }
         // 收敛：第 0 行已有真实内容即关闭窗口（CUP 已在整包预扫描中处理完）。
-        // 重绘帧末尾第 0 行通常仍空白（刷屏后 `\e[H` 归位），窗口保持到提示符帧，
-        // 才能吞掉 Git Bash clear 之后提示符帧的前导 CRLF。
+        // 清屏重绘帧末尾第 0 行通常仍空白（刷屏后 `\e[H` 归位），窗口保持到提示符帧，
+        // 才能吞掉 Git Bash clear 之后提示符帧的前导 CRLF；提示符重绘帧则在下一帧
+        // 被重新识别并重激活，无需跨帧保持窗口。
         if self.startup.active && self.startup_line0_has_content() {
             self.startup.active = false;
         }
@@ -1150,6 +1245,141 @@ mod probe {
         st.feed_bytes(REAL_GITBASH_F2);
         assert!(!st.startup.active, "启动帧结束后窗口应已收敛");
         st
+    }
+
+    // ===== Git Bash `bash --login -i` 空回车帧（真实 ConPTY 探针，UCRT64） =====
+    // 探针实测：每个提示符前都有 `ESC[32m\r\n`（ConPTY 给提示符上方留 1 行空白），
+    // 帧尾用带参 CUP 绝对定位；空回车后的整屏重绘帧会重画屏上所有历史提示符。
+    // CUP 行号按「没吞换行」的累计布局递增：[3;3H] → [4;1H]/[6;3H] → [7;1H]/[9;3H]。
+
+    /// 已启动并收敛的 login Git Bash（真实前导 CRLF + 尾部 `ESC[3;3H`）
+    fn started_gitbash_login() -> TermState {
+        let mut st = TermState::new(80, 24);
+        st.enable_startup_crlf_strip();
+        st.feed_bytes(
+            b"\x1b[2J\x1b[?25l\x1b[m\x1b[H\r\n\r\n\x1b[H\x1b]0;bash.exe\x07\x1b[?25h",
+        );
+        st.feed_bytes(
+            b"\x1b[?2004h\x1b[?25l\x1b]0;UCRT64:/c/Users/me\x07\x1b[?25h\x1b[?25l\x1b[32m\r\nme@HOST \x1b[35mUCRT64 \x1b[33m~\x1b[m\r\n$ \x1b[33X\x1b[33C\x1b[3;3H\x1b[?25h",
+        );
+        assert!(!st.startup.active, "启动帧结束后窗口应已收敛");
+        st
+    }
+
+    /// 新提示符帧：前导 `ESC[32m\r\n` + 两行 PS1 + 尾部绝对定位 CUP
+    fn gitbash_prompt_frame(cup_row: usize) -> Vec<u8> {
+        let mut v = Vec::from(
+            &b"\x1b[?25l\x1b[32m\r\nme@HOST \x1b[35mUCRT64 \x1b[33m~\x1b[m\r\n$ \x1b[33X\x1b[33C"[..],
+        );
+        v.extend_from_slice(format!("\x1b[{cup_row};3H\x1b[?25h").as_bytes());
+        v
+    }
+
+    /// 空回车后的整屏重绘帧：重画 `prompts` 个历史提示符，末尾 CUP 指向下一个提示符
+    fn gitbash_redraw_frame(prompts: usize, cup_row: usize) -> Vec<u8> {
+        let mut v = Vec::from(&b"\x1b[?25l\x1b[H\x1b[80X\x1b[80C"[..]);
+        for _ in 0..prompts {
+            v.extend_from_slice(
+                b"\x1b[32m\r\nme@HOST \x1b[35mUCRT64 \x1b[33m~\x1b[m\x1b[82X\x1b[82C\r\n$ \x1b[115X\x1b[115C\r\n\x1b[80X\x1b[80C",
+            );
+        }
+        for _ in 0..6 {
+            v.extend_from_slice(b"\x1b[80X\x1b[80C\r\n");
+        }
+        v.extend_from_slice(format!("\x1b[{cup_row};1H\x1b[?25h").as_bytes());
+        v
+    }
+
+    /// 一次空回车的完整分帧：回显换行、两帧整屏重绘、新提示符帧
+    fn feed_gitbash_enter(
+        st: &mut TermState,
+        prompts: usize,
+        redraw_cup: usize,
+        prompt_cup: usize,
+    ) {
+        st.feed_bytes(b"\x1b[?25l\r\n\x1b[?25h");
+        st.feed_bytes(b"\x1b[?2004l\x1b[?25l\x1b[?25h");
+        let redraw = gitbash_redraw_frame(prompts, redraw_cup);
+        st.feed_bytes(&redraw);
+        st.feed_bytes(&redraw);
+        st.feed_bytes(b"\x1b[?2004h");
+        st.feed_bytes(&gitbash_prompt_frame(prompt_cup));
+    }
+
+    /// 断言 `groups` 组提示符连续排列（行 0/1、2/3、4/5…），组间无空白行
+    fn assert_prompt_rows(snap: &TermSnapshot, groups: usize, cursor_y: i32) {
+        let rows: Vec<String> = snap
+            .lines
+            .iter()
+            .take(groups * 2 + 1)
+            .map(line_text)
+            .collect();
+        for g in 0..groups {
+            assert!(
+                rows[g * 2].contains("me@HOST"),
+                "第 {} 组提示符应在第 {} 行，实际={rows:?}",
+                g + 1,
+                g * 2
+            );
+            assert_eq!(
+                rows[g * 2 + 1],
+                "$",
+                "第 {} 组 $ 应紧随提示符，实际={rows:?}",
+                g + 1
+            );
+        }
+        assert_eq!(snap.cursor_y, cursor_y, "光标应停在新提示符的 $ 行");
+    }
+
+    /// 用户反馈：首次打开 Git Bash 按回车，整体往下串 1 行（顶部多空白行、提示符从第 2 行起）。
+    /// 用探针实测帧复现启动 + 连续两次空回车，锁定「每个提示符都不多空行」。
+    #[test]
+    fn gitbash_empty_enter_keeps_prompts_contiguous() {
+        let mut st = started_gitbash_login();
+        assert_prompt_rows(&st.snapshot("p"), 1, 1);
+
+        feed_gitbash_enter(&mut st, 1, 4, 6);
+        assert_prompt_rows(&st.snapshot("p"), 2, 3);
+
+        feed_gitbash_enter(&mut st, 2, 7, 9);
+        let snap = st.snapshot("p");
+        assert_prompt_rows(&snap, 3, 5);
+        assert_eq!(snap.history_rows, 0, "不应产生幻影空白历史");
+        assert_eq!(snap.display_offset, 0, "视口应停在实时底部");
+        assert_eq!(snap.lines[0].line_no, 1, "行号应从 1 连续开始");
+    }
+
+    /// 护栏：提示符前导换行识别不能误伤普通彩色输出、PS1 内部分行与清屏刷屏。
+    #[test]
+    fn prompt_frame_detector_guards() {
+        let mut out = [0usize; 16];
+        assert_eq!(prompt_leading_lf_positions(b"\x1b[32m\r\n", &mut out), 1);
+        assert_eq!(
+            prompt_leading_lf_positions(b"\x1b[38;5;42m\r\n", &mut out),
+            1
+        );
+        assert_eq!(
+            prompt_leading_lf_positions(b"\x1b[m\r\n", &mut out),
+            0,
+            "无参 SGR 是 PS1 内部换行"
+        );
+        assert_eq!(
+            prompt_leading_lf_positions(b"\x1b[2J\x1b[K\r\n", &mut out),
+            0,
+            "清屏刷屏不是前导换行"
+        );
+        assert!(!has_param_cup(b"\x1b[H"), "无参归位不算带参 CUP");
+        assert!(has_param_cup(b"\x1b[6;3H"));
+
+        // 普通彩色输出虽含 SGR+CRLF，但没有带参 CUP，前导换行必须保留
+        let mut st = started_gitbash_login();
+        st.feed_bytes(b"\x1b[32m\r\nhello\r\n");
+        let snap = st.snapshot("p");
+        assert_eq!(
+            line_text(&snap.lines[2]),
+            "hello",
+            "普通输出的换行不应被吞"
+        );
     }
 
     #[test]

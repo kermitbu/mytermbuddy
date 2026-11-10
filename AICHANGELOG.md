@@ -1,5 +1,20 @@
 # AI 变更记录
 
+## 2026-11-10 修复 Git Bash 首次打开后按回车整体下移一行
+
+- 背景/动机：用户截图反馈「启动后打开 gitbash，输入回车，整体往下串了 1 行」：顶部第 1 行空白、第一个提示符落在第 2/3 行、第 4 行又空白、第二个提示符落在第 5/6 行，光标停在 `(2,5)`，行号 1~6。
+- 根因（临时真实 PTY 探针：`portable-pty` 起本机 `D:\Programs\Git\bin\bash.exe --login -i`，117×42，逐帧 dump 字节流 + 连续两轮空回车；探针跑完已删）：
+  1. ConPTY 给**每个**提示符前都注入一个前导 `ESC[32m\r\n`，即每个提示符上方留 1 行空白；帧尾用带参 CUP 绝对定位光标，行号按「没吞换行」的累计布局递增：`ESC[3;3H` → `ESC[4;1H` / `ESC[6;3H` → `ESC[7;1H` / `ESC[9;3H`。空回车后的整屏重绘帧还会把屏上所有历史提示符各重画一遍（各自再带一个前导换行）。
+  2. 启动归一化窗口在第一个提示符写入第 0 行后就收敛（`active=false`）；这些后续帧不带 `ESC[3J`，`is_conpty_redraw()` 不会重激活窗口，于是每次回车都重新带回 1 行空白。
+  3. 原 CUP 处理末尾无条件 `shift = 0`，即使同帧修正了行号，累计偏移也被丢弃；后续帧的 CUP 无法减掉前面累计吞掉的换行数，内容/光标再次错开。
+- 关键改动点（`src/terminal/mod.rs`）：
+  1. 新增 `prompt_leading_lf_positions()`：收集帧内所有「带参 SGR + `\r\n`」中的 `\n` 下标（定长数组、零堆分配），排除 PS1 内部的无参 `ESC[m\r\n`；新增 `has_param_cup()` 识别带行列参数的绝对定位（区别于 `ESC[H` 无参归位）。
+  2. `feed_bytes` 识别「含前导换行 + 带参 CUP + 非 ED2/ED3 清屏帧」的提示符/整屏重绘帧，逐帧临时重激活窗口并按位置精确吞掉每个 `\n`（不再要求光标在第 0 行、首行空白）；普通彩色输出、CMD/PowerShell 提示符、清屏帧都不命中护栏。
+  3. 带参 CUP 处理后**不再清零** `shift`，只在无参归位 `ESC[H` 时清零；`shift` 语义改为「自最近一次归位以来累计吞掉的换行数」，与 ConPTY 逐帧递增的 CUP 行号对齐。
+  4. 新增 2 个回归测试：`gitbash_empty_enter_keeps_prompts_contiguous`（按探针实测帧构造启动 + 连续两次空回车，断言三组提示符连续排在 0/1、2/3、4/5 行、光标 `(2,5)`、无幻影历史、行号从 1 起）与 `prompt_frame_detector_guards`（无参 SGR、清屏刷屏、普通彩色输出不被误吞）。
+- 约束与权衡：识别依赖实测形态「带参 SGR 后紧跟 CRLF + 同帧带参 CUP」；自定义 PS1 若改成无参 SGR 起头或去掉绝对定位将不命中，此时退回原生 ConPTY 布局（顶部留空行，但内容不丢失）。SSH 会话 `enabled=false` 完全不参与；`shift` 持续累计到下一次 `ESC[H` 归位，清屏重绘帧的归位会清零，与既有 clear/cls 归一化一致。
+- 验证：真实 PTY 探针复测两轮空回车，`cursor=(2,1)` → `(2,3)` → `(2,5)`、画面 1~6 行为提示符/`$`×3 组、`history_rows=0`、`display_offset=0`；`cargo test --no-default-features` 61 passed / 1 failed（唯一失败为既有断言过期 `config::tests::commented_yaml_is_parseable`，`paste` 默认值已改为多组合键，与本轮无关）；终端模块 35 个单测全通过；`cargo clippy --all-targets -- -D warnings` 通过。前端 `npm --prefix ./frontend run build` 报 Vite 7.3.7 `[vite:html-inline-proxy] No matching HTML proxy module found`（`index.html` 内联 CSS），本轮未修改任何前端文件（`git status` 仅 `src/terminal/mod.rs`），属既有构建环境问题，需单独处理。临时探针代码与输出文件已删除。
+
 ## 2026-11-10 修复 clear 后回滚历史未清理（视口首行仍显示上限+1 行号）
 
 - 背景/动机：用户配置 `scrollbackLines=10000`，输出超过上限后执行 `clear`，10000 行以前的显示没被清掉，只是当前窗口重绘、光标回到视口顶端，且视口顶端行号仍从 10001 开始。
