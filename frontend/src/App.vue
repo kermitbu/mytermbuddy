@@ -140,6 +140,22 @@ const onGlobalShortcut = (e: KeyboardEvent) => {
     e.preventDefault();
     e.stopPropagation();
     pane.openDefaultTerminal();
+    return;
+  }
+  // Alt+L 切换行号、Alt+T 切换时间戳（仅 Alt 修饰，避开 Alt+Shift/Ctrl 组合）
+  if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey) {
+    if (e.code === "KeyL") {
+      e.preventDefault();
+      e.stopPropagation();
+      cfg.config.showLineNumbers = !cfg.config.showLineNumbers;
+      return;
+    }
+    if (e.code === "KeyT") {
+      e.preventDefault();
+      e.stopPropagation();
+      cfg.config.showTimestamps = !cfg.config.showTimestamps;
+      return;
+    }
   }
 };
 

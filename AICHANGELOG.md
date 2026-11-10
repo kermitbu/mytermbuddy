@@ -1,5 +1,33 @@
 # AI 变更记录
 
+## 2026-11-10 新增 `Alt+L` 切换行号、`Alt+T` 切换时间戳全局快捷键
+
+- 背景/动机：用户要求用 `Alt+L` 开关左侧行号、`Alt+T` 开关时间戳显示（这两个是 `AppConfig` 已有的 `showLineNumbers` / `showTimestamps` 字段，设置页 / 标题栏菜单 / 命令面板都能改，但缺专属快捷键）。
+- 关键改动点（`frontend/src/App.vue` 的 `onGlobalShortcut`）：在 `newTerminal` 分支后新增一块——仅当 `e.altKey && !ctrl && !shift && !meta` 时，按 `e.code` 判断：`KeyL` 切换 `cfg.config.showLineNumbers`、`KeyT` 切换 `cfg.config.showTimestamps`，均 `preventDefault + stopPropagation` 并 `return`。
+- 约束与权衡：用 `e.code`（`KeyL`/`KeyT`）而非 `e.key`，兼容不同键盘布局 / 输入法；限定「仅 Alt」修饰，避免与 `Ctrl+Shift+T`（新建终端）等冲突；放在 typing-target 短路之后，故终端聚焦时生效、命令中心输入框聚焦时不抢键。改动直接写 `cfg.config.xxx`，由 `configStore` 的 `watch(config, {deep:true})` 自动防抖落盘（`set_config`），终端 `TerminalCanvas.vue` 已 watch 这两个字段即时重绘，无需额外接线。这两个快捷键是硬编码、未进 `ShortcutConfig`，因此不可在设置页改键、也不会出现在命令中心轮换提示里——如后续需要可配置，再纳入 `ShortcutConfig` 体系。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块、主包 `200.81 kB` / CSS `34.68 kB`）；IDE 诊断 0 条；本轮未改 Rust，`cargo test` / `cargo clippy` 结果不受影响。
+
+## 2026-11-10 修正：搜索结果仅给「无自身快捷键」的项加 `Alt+N`，命令项不再叠加
+
+- 背景/动机：上一条给搜索框前 9 项无差别加了 `Alt+1..9`，用户指出太粗暴——像 `Alt+N` 新建这种命令项本身已有全局快捷键，不该再叠加 `Alt+1` 之类的序号键（既重复又可能与全局键冲突）。
+- 关键改动点（均 `frontend/src/components/CommandCenter.vue`）：
+  1. `ResultItem` 新增 `isCommand?: boolean`；push 命令项时置 `isCommand: true`。
+  2. 热键分配改为只遍历「非命令项」按顺序给 `Alt+1..9`：命令项（`isCommand`）跳过，继续保留其原有 `hint`（真实全局快捷键）；主机 / 会话 / 历史这些没有自身快捷键的项才拿到 `Alt+N` 徽章与触发能力。
+  3. `onKeydown` 的 `Alt+Digit` 分支改为按「实际分配了 hotkey 的项」取对应项（`results.value.filter(it => it.hotkey)[idx]`），保证按下的 `Alt+N` 与界面上显示的 `Alt+N` 徽章指向同一项，不会错位到未显示徽章的命令项。
+- 约束与权衡：命令项的 `hint`（如 `Alt+N` 新建、`Ctrl+Shift+P` 命令面板）原样显示，不再额外显示列表序号键；无快捷键项（主机/会话/历史）按它们在结果中的出现次序依次获得 `Alt+1..9`，最多 9 个；仍用 `Alt` 修饰避免与查询输入冲突、用 `e.code` 兼容不同键盘布局。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块、主包 `200.52 kB` / CSS `34.68 kB`）；IDE 诊断 0 条；本轮未改 Rust。
+
+## 2026-11-10 命令中心搜索结果每一项加 `Alt+1..9` 快速触发键
+
+- 背景/动机：用户希望搜索框（命令中心）列出来的所有选项都「给加一个快捷键」，而不是只能用 ↑↓ 选中再回车。命令项本就有全局快捷键 hint（如 `Ctrl+Shift+P`），但主机 / 会话 / 历史项没有可触发它们的快捷键。
+- 关键改动点（均在 `frontend/src/components/CommandCenter.vue`）：
+  1. `ResultItem` 接口新增 `hotkey?: string` 字段。
+  2. `results` 计算属性在返回前给前 9 项统一分配 `Alt+1`…`Alt+9`（`list.forEach((it,i)=>{ if(i<9) it.hotkey = \`Alt+${i+1}\` })`），命令项的原有 `hint`（真实全局快捷键）仍保留。
+  3. `onKeydown` 新增分支：`e.altKey && /^Digit[1-9]$/.test(e.code)` 时 `preventDefault` 并直接 `runItem(results.value[idx])`（用 `e.code` 而非 `e.key` 以兼容不同键盘布局 / 输入法）。数字键不裸用，避免与查询输入（如搜 `192.168`）冲突。
+  4. 模板在每项右侧渲染 `<span class="cc-item-hotkey" v-if="it.hotkey">{{ it.hotkey }}</span>`，样式 `.cc-item-hotkey` 复用键帽观感（小号 nerd 字体、描边、面板底色）。
+- 约束与权衡：热键用 `Alt` 修饰（不干扰输入框），故搜索时仍可正常输入含数字的关键字；前 9 项才有 `Alt+N`（与下拉可见区匹配），第 9 项之后仍只能 ↑↓+Enter；`Alt+数字` 在个别桌面环境可能被系统占用（如切换工作区），若冲突可后续改 `Ctrl+` 或 `Alt+Shift+`，但 `Ctrl+数字` 在 WebView 外可能被浏览器/系统强占，当前取 `Alt` 折中；命令项同时显示其真实 hint 与 `Alt+N`，视觉上略多但语义清晰（全局快捷键 + 列表内快速键）。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块、主包 `200.47 kB` / CSS `34.68 kB`）；IDE 诊断 0 条；本轮未改 Rust，`cargo test` / `cargo clippy` 结果不受影响。
+
 ## 2026-11-10 修复 `Ctrl+,` 打开设置页不生效、提示里逗号被吞
 
 - 背景/动机：用户发现提示里 `Ctrl+,` 打开设置页的逗号被吃掉（显示成 `Ctrl+`），且真按 `Ctrl+,` 也打不开设置页。
