@@ -116,6 +116,8 @@ pub struct AppConfig {
     pub follow_terminal_cwd: bool,
     /// 终端 Shell 增强（ble.sh）：新建 Git Bash 会话时自动 source ble.sh，提供语法高亮 / 补全增强
     pub shell_enhancement: bool,
+    /// 前端诊断日志（光标跟踪黑匣子 ct()）：默认关闭，排查光标/渲染问题时开启
+    pub enable_diagnostics: bool,
     /// 快捷键配置
     pub shortcuts: ShortcutConfig,
 }
@@ -139,6 +141,7 @@ impl Default for AppConfig {
             confirm_close_running: true,
             follow_terminal_cwd: true,
             shell_enhancement: false,
+            enable_diagnostics: false,
             shortcuts: ShortcutConfig::default(),
         }
     }
@@ -217,6 +220,10 @@ followTerminalCwd: {follow_terminal_cwd}
 # 需将 blesh 放到内置资源 resources/blesh，或 ~/.local/share/blesh、~/blesh 等常见路径。
 shellEnhancement: {shell_enhancement}
 
+# 前端诊断日志（光标跟踪黑匣子）：false=关闭（默认，零开销）；true=记录光标/缩放/快照等事件，
+# 用于排查光标错位等渲染问题。开启后于终端右键菜单「导出光标诊断日志」获取文件。
+enableDiagnostics: {enable_diagnostics}
+
 # 快捷键：格式为「修饰键+键」，修饰键 Ctrl/Shift/Alt，键名可为字母、F1-F12 等；
 # 空字符串 "" 表示禁用该快捷键（终端内 Ctrl+C 是中断信号，故复制默认 Ctrl+Shift+C）
 shortcuts:
@@ -259,6 +266,7 @@ shortcuts:
             confirm_close_running = self.confirm_close_running,
             follow_terminal_cwd = self.follow_terminal_cwd,
             shell_enhancement = self.shell_enhancement,
+            enable_diagnostics = self.enable_diagnostics,
             sc_command_palette = yaml_quoted(&self.shortcuts.command_palette),
             sc_search = yaml_quoted(&self.shortcuts.search),
             sc_new_terminal = yaml_quoted(&self.shortcuts.new_terminal),

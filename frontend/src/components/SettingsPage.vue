@@ -240,6 +240,19 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
+            <div class="setting-name">诊断日志（光标跟踪黑匣子）</div>
+            <div class="setting-desc">开启后前端会把光标/缩放/快照等事件写入诊断日志，便于排查光标错位等渲染问题；平时保持关闭以零开销。开启后请在终端右键菜单「导出光标诊断日志」获取文件。</div>
+          </div>
+          <div class="setting-control">
+            <label class="sp-switch">
+              <input type="checkbox" v-model="cfg.config.enableDiagnostics" />
+              <span class="sp-switch-track" />
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
             <div class="setting-name">复制时去掉行尾空白</div>
             <div class="setting-desc">复制选中文本时裁剪每行行尾空格，避免粘贴后带出多余空白。</div>
           </div>

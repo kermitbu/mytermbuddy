@@ -10,6 +10,7 @@ import { nextTick, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { applyTheme, applyUiFontSize } from "../theme";
 import { readBootTheme } from "../bootTheme";
+import { setTraceEnabled } from "../cursorTrace";
 
 /** 快捷键（字符串格式如 `Ctrl+Shift+P`，支持逗号分隔多组合键；空串=禁用） */
 export interface ShortcutConfig {
@@ -45,6 +46,8 @@ export interface AppConfig {
   followTerminalCwd: boolean;
   /** 终端 Shell 增强（ble.sh）：新建 Git Bash 会话自动 source ble.sh（语法高亮 / 补全增强） */
   shellEnhancement: boolean;
+  /** 前端诊断日志（光标跟踪黑匣子 ct()）：默认关闭；排查光标/渲染问题时在设置页开启 */
+  enableDiagnostics: boolean;
   shortcuts: ShortcutConfig;
 }
 
@@ -66,6 +69,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   confirmCloseRunning: true,
   followTerminalCwd: true,
   shellEnhancement: false,
+  enableDiagnostics: false,
   shortcuts: {
     commandPalette: "Ctrl+Shift+P",
     search: "Ctrl+Shift+F",
@@ -150,6 +154,8 @@ export const useConfigStore = defineStore("config", () => {
     try {
       const raw = await invoke<Partial<AppConfig>>("get_config");
       config.value = normalize(raw ?? {});
+      // 同步诊断日志开关：加载的配置里无此项时 normalize 已补默认 false
+      setTraceEnabled(config.value.enableDiagnostics);
     } catch (err) {
       console.warn("get_config failed, use defaults:", err);
     } finally {
@@ -183,6 +189,12 @@ export const useConfigStore = defineStore("config", () => {
       if (!hydrating) persist();
     },
     { deep: true },
+  );
+
+  // 诊断日志开关：用户改动即同步给 cursorTrace（开启才记录、关闭时零开销）
+  watch(
+    () => config.value.enableDiagnostics,
+    (v) => setTraceEnabled(v),
   );
 
   // 首帧即应用默认变量，避免组件样式引用 var() 时短暂失效

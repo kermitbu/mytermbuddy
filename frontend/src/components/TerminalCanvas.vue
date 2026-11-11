@@ -18,7 +18,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { registerSnapshot, dropSnapshot, getSearchHighlights, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
-import { useCommandHistoryStore, shellClass, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
+import { useCommandHistoryStore, shellClass, type HistoryEntry } from "../stores/commandHistoryStore";
 import { getTheme } from "../theme";
 import { comboMatches } from "../shortcuts";
 import { ct, setTraceSession, markCursorIssue, dumpCursorTrace } from "../cursorTrace";
@@ -92,6 +92,10 @@ const FONT_FAMILY = '"AdwaitaMono Nerd Font", "JetBrainsMono Nerd Font", "FiraCo
 /** 终端字号（css px）：初始值取自 config.yaml，运行时可被 Ctrl+滚轮 / Ctrl+± 临时缩放 */
 const cfg = useConfigStore();
 let fontPx = Math.max(8, Math.min(40, cfg.config.terminalFontSize)) || 14;
+/** 终端字号的响应式镜像：cellW/cellH/fontPx 本身是 let，不触发 Vue 重渲；
+ *  幽灵提示的 DOM 样式（字号/字距）需随缩放实时更新，故用 ref 镜像。 */
+const termFontPx = ref(fontPx);
+const termGlyphSpacing = ref(0);
 const FONT_MIN = 8;
 const FONT_MAX = 40;
 const ZOOM_STEP = 1; // Ctrl+± 单步缩放像素
@@ -410,6 +414,8 @@ const updateMetrics = () => {
   cellW = canSpacing ? Math.ceil(realW) : realW;
   glyphSpacing = canSpacing ? cellW - realW : 0;
   cellH = Math.max(8, Math.round(fontPx * 1.25));
+  termFontPx.value = fontPx;
+  termGlyphSpacing.value = glyphSpacing;
 };
 /** 缩放主屏幕显示：仅改前端字号度量并重测终端 cols/rows（后端 PTY 尺寸随之 resize） */
 const applyZoom = (px: number) => {
@@ -787,41 +793,36 @@ const syncLineBufFromGrid = (snap: TermSnapshot) => {
   }
 };
 
-/** 下拉最多展示条数：只留最匹配的 5 条，避免弹窗过高遮挡上方输出 */
+/** 候选最多保留条数：供 Alt+J/K 在幽灵提示里循环切换（不再弹列表，故无需更多） */
 const SUGGEST_MAX = 5;
-/** 候选行近似高度（px）：只用于估算弹窗高度、决定向上还是向下展开 */
-const SUGGEST_ROW_H = 24;
 const suggestions = ref<HistoryEntry[]>([]);
 const sugIndex = ref(-1);
-/** 弹窗相对 .term-body 的左上角与宽度（CSS px） */
-const sugPos = ref({ left: 0, top: 0, width: 320 });
+/** 幽灵文字相对 .term-body 的左上角（CSS px），叠在光标格右侧 */
+const ghostPos = ref({ left: 0, top: 0 });
 
-/** 关闭候选弹窗 */
+/** 关闭候选提示（Alt+H / Esc 等触发） */
 const hideSuggest = () => {
   if (suggestions.value.length) suggestions.value = [];
   sugIndex.value = -1;
 };
 
-/** 按光标位置定位弹窗：默认展开在光标下一行，底部空间不足时翻到光标上方 */
-const updateSuggestPos = () => {
+/** 按光标位置定位幽灵文字：直接叠在光标格右侧，不画框、不占空间、绝不遮挡其它输出 */
+const updateGhostPos = () => {
   const canvas = canvasEl.value;
   if (!canvas || !snapshot) return;
-  const rect = canvas.getBoundingClientRect();
   const gw = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) * cellW;
-  // 宽度自适应 pane（240~560px）；左边界跟随光标格，但保证右侧不超出 pane
-  const width = Math.min(560, Math.max(240, rect.width - 8));
-  const left = Math.min(gw + snapshot.cursor_x * cellW, Math.max(0, rect.width - width - 4));
-  const cursorY = (snapshot.cursor_y - snapshot.display_offset) * cellH;
-  const boxH = suggestions.value.length * SUGGEST_ROW_H + 24; // 24 ≈ 内边距 + 底部提示行
-  const top =
-    cursorY + cellH + 4 + boxH > rect.height
-      ? Math.max(0, cursorY - boxH - 2)
-      : cursorY + cellH + 4;
-  const cur = sugPos.value;
-  if (cur.left !== left || cur.top !== top || cur.width !== width) {
-    sugPos.value = { left, top, width };
-  }
+  const left = gw + snapshot.cursor_x * cellW;
+  const top = (snapshot.cursor_y - snapshot.display_offset) * cellH;
+  const cur = ghostPos.value;
+  if (cur.left !== left || cur.top !== top) ghostPos.value = { left, top };
 };
+
+/** 当前选中候选「尚未输入的后半段」，以半透明幽灵文字叠在光标后提示 */
+const ghostText = computed(() => {
+  const item = suggestions.value[sugIndex.value];
+  if (!item) return "";
+  return item.command.slice(lineBuf.length);
+});
 
 /** 依据当前命令行缓冲刷新候选：全屏程序（vim/top 等 alt-screen）或回看历史时不打扰 */
 const refreshSuggest = () => {
@@ -838,7 +839,7 @@ const refreshSuggest = () => {
   const hits = history.suggest(prefix, SUGGEST_MAX, currentShell.value);
   suggestions.value = hits;
   sugIndex.value = hits.length ? 0 : -1;
-  if (hits.length) updateSuggestPos();
+  if (hits.length) updateGhostPos();
 };
 
 /** ↑/↓ 在候选间循环切换 */
@@ -985,7 +986,8 @@ const onKeydown = (e: KeyboardEvent) => {
     dirty = true; // 标脏后由 rAF 循环统一重绘（无 rerender 这类同步重绘入口）
     return;
   }
-  // 补全弹窗打开时：Alt+Enter 采用并执行、↑↓/Alt+J/K 切换候选、→/Alt+L 采用候选
+  // 历史提示（幽灵文字）激活时：Alt+Enter 采用并执行、Alt+J/K（↑↓）切换候选、
+  // Alt+L（→）补全、Alt+H 取消提示、Delete 从历史删除
   if (suggestions.value.length) {
     if (e.key === "Enter" && e.altKey) {
       e.preventDefault();
@@ -997,6 +999,13 @@ const onKeydown = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
       acceptSuggest();
+      return;
+    }
+    // Alt+H：取消当前提示（不关闭输入，继续打字会重新提示）
+    if (e.altKey && e.key.toLowerCase() === "h") {
+      e.preventDefault();
+      e.stopPropagation();
+      hideSuggest();
       return;
     }
     const isAltJK = e.altKey && (e.key.toLowerCase() === "j" || e.key.toLowerCase() === "k");
@@ -1624,10 +1633,10 @@ onMounted(async () => {
       if (snapshotHasContent(e.payload)) hideStarting();
       // shell 侧补全回显后同步命令行缓冲（只追加），保证建议与提交都用完整命令
       syncLineBufFromGrid(e.payload);
-      // 补全弹窗跟随光标与滚动状态：进入全屏程序/回看历史时收起，否则重新定位
+      // 幽灵提示跟随光标与滚动状态：进入全屏程序/回看历史时收起，否则重新定位
       if (suggestions.value.length) {
         if (snapshot.is_alt || snapshot.display_offset > 0) hideSuggest();
-        else updateSuggestPos();
+        else updateGhostPos();
       }
       dirty = true;
     });
@@ -1716,35 +1725,21 @@ defineExpose({ focus });
       @focus="focused = true"
       @blur="focused = false"
     />
-    <!-- 命令历史前缀补全：跟随光标弹出（→ 采用 / ↑↓ 选择 / Esc 关闭 / 点击采用） -->
+    <!-- 命令历史提示（fish 风格幽灵文字：半透明叠在光标后，不弹窗、不遮挡） -->
     <div
-      v-if="suggestions.length"
-      class="term-suggest"
-      :style="{ left: `${sugPos.left}px`, top: `${sugPos.top}px`, width: `${sugPos.width}px` }"
+      v-if="suggestions.length && ghostText"
+      class="term-ghost"
+      :style="{
+        left: `${ghostPos.left}px`,
+        top: `${ghostPos.top}px`,
+        height: `${cellH}px`,
+        lineHeight: `${cellH}px`,
+        fontSize: `${termFontPx}px`,
+        letterSpacing: `${termGlyphSpacing}px`,
+      }"
     >
-      <button
-        v-for="(s, i) in suggestions"
-        :key="s.id"
-        class="sug-item"
-        :class="{ active: i === sugIndex }"
-        :title="s.command"
-        @mousedown.prevent="acceptSuggest(i)"
-      >
-        <span class="sug-cmd">{{ s.command }}</span>
-        <span class="sug-count" :class="{ hot: s.useCount >= 5 }">×{{ s.useCount }}</span>
-        <!-- 单条删除：只清理这条历史（比如之前执行失败的误提示），不会采用它 -->
-        <span
-          class="sug-del"
-          title="从历史中删除这条提示"
-          @mousedown.prevent.stop="removeSuggest(i)"
-        >×</span>
-      </button>
-      <div class="sug-hint">
-        <span v-if="shellLabel(currentShell)" class="sug-hint-shell">
-          {{ shellLabel(currentShell) }} 历史
-        </span>
-        <span class="sug-hint-keys">→ 采用 · Alt+Enter 执行 · ↑↓ 选择 · Del 删除 · Esc 关闭</span>
-      </div>
+      <span class="term-ghost-text">{{ ghostText }}</span>
+      <span v-if="suggestions.length > 1" class="term-ghost-count">{{ sugIndex + 1 }}/{{ suggestions.length }}</span>
     </div>
     <!-- 右键菜单：复制 / 粘贴 / 清屏（fixed 定位在鼠标处，点击外部关闭） -->
     <div
@@ -1818,106 +1813,34 @@ defineExpose({ focus });
   caret-color: transparent;
   white-space: pre;
 }
-/* ===== 命令历史补全弹窗（跟随光标，覆盖在画布上） ===== */
-.term-suggest {
+/* ===== 命令历史提示（fish 风格幽灵文字：半透明叠在光标后，不弹窗、不遮挡） ===== */
+.term-ghost {
   position: absolute;
-  z-index: 6;
-  padding: 3px 0;
-  /* 半透明（不模糊）：能看到下方输出，方便边看结果边操作 */
-  background: color-mix(in srgb, var(--bg-elevated) 78%, transparent);
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  /* 不拦截输入/选择，纯提示层 */
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
   overflow: hidden;
+  /* 半透明：只作提示，不盖住下方输出（光标在底部也不会遮挡） */
   font-family: var(--nerd-font);
-  font-size: calc(var(--ui-font-size) - 1px);
+  font-variant-ligatures: none;
 }
-.sug-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  height: 24px; /* 与脚本 SUGGEST_ROW_H 一致，保证弹窗高度估算准确 */
-  padding: 0 8px;
-  color: var(--fg);
-  background: transparent;
-  border: none;
-  font: inherit;
-  text-align: left;
-  cursor: default;
+.term-ghost-text {
+  /* 续写部分以弱化半透明呈现，已输入部分由终端画布本身渲染 */
+  color: color-mix(in srgb, var(--fg) 45%, transparent);
 }
-.sug-item.active {
-  background: var(--accent-soft);
-}
-.sug-item.active .sug-cmd {
-  color: var(--accent);
-}
-/* 命令文本占满剩余宽度，过长省略（删除按钮固定在最右侧） */
-.sug-cmd {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* 单条删除按钮：默认隐藏，悬停该条时显现；点击只删这条历史，不采用、不打断输入 */
-.sug-del {
-  flex-shrink: 0;
-  width: 16px;
-  text-align: center;
-  color: var(--fg-dim);
-  opacity: 0;
-  transition: opacity 0.12s, color 0.12s;
-}
-/* 鼠标悬停或键盘 ↑↓ 选中时都显示删除按钮，避免必须移动鼠标才能删 */
-.sug-item:hover .sug-del,
-.sug-item.active .sug-del {
-  opacity: 1;
-}
-.sug-del:hover {
-  color: var(--danger);
-}
-.sug-count {
-  flex-shrink: 0;
-  padding: 0 4px;
+.term-ghost-count {
+  flex: none;
+  padding: 0 5px;
   border-radius: 3px;
-  background: color-mix(in srgb, var(--bg-base) 72%, transparent);
-  color: var(--fg-dim);
-  font-variant-numeric: tabular-nums;
-}
-.sug-count.hot {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
-}
-.sug-hint {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  height: 20px;
-  line-height: 20px;
-  padding: 0 8px;
-  color: var(--fg-dim);
-  border-top: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg-base) 72%, transparent);
+  background: color-mix(in srgb, var(--bg-base) 70%, transparent);
+  color: color-mix(in srgb, var(--fg-dim) 80%, transparent);
   font-size: calc(var(--ui-font-size) - 3px);
-}
-/* 提示来源 shell 类别（候选已按该类严格过滤，这里标注当前提示属于哪一类历史） */
-.sug-hint-shell {
-  flex-shrink: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--accent);
-  font-weight: 600;
-}
-/* 快捷键说明不换行、不压缩；窄 pane 下让左侧类别标签先省略 */
-.sug-hint-keys {
-  flex-shrink: 0;
-  white-space: nowrap;
-  margin-left: auto;
+  font-variant-numeric: tabular-nums;
 }
 /* 启动/连接提示遮罩：覆盖在画布上，纯展示、不拦截输入（pointer-events:none） */
 .term-starting {

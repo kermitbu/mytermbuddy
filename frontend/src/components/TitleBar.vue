@@ -172,6 +172,11 @@ let dragging = false;
 let dragStartMouse = { x: 0, y: 0 };
 let dragStartWin = { x: 0, y: 0 };
 let scaleFactor = 1;
+/** 标题栏 DOM 引用：拖拽时切换 .dragging 类，关闭 backdrop-filter 消除闪烁 */
+const titlebarEl = ref<HTMLElement | null>(null);
+// 用 rAF 合并一帧内的多次 mousemove，每帧只发一次 setPosition，避免 IPC 堆积导致窗口抖动/闪烁
+let rafPending = false;
+let lastMove: MouseEvent | null = null;
 const onDragStart = async (e: MouseEvent) => {
   const now = Date.now();
   const isDouble =
@@ -185,6 +190,10 @@ const onDragStart = async (e: MouseEvent) => {
   if (!isTauri) return;
   dragging = true;
   dragStartMouse = { x: e.clientX, y: e.clientY };
+  // 阻止原生选区/拖拽 ghost，避免拖拽时出现闪烁或误选文本
+  e.preventDefault();
+  // 关闭 backdrop-filter 等移动时会被反复重采样的特效，消除拖拽闪烁
+  titlebarEl.value?.classList.add("dragging");
   // 记录窗口当前物理位置作为拖拽基准；await 完成后才挂监听，避免基准未就绪时跳变
   const p = await getCurrentWindow().outerPosition();
   dragStartWin = { x: p.x, y: p.y };
@@ -193,20 +202,28 @@ const onDragStart = async (e: MouseEvent) => {
 };
 const onDragMove = (e: MouseEvent) => {
   if (!dragging) return;
-  const dx = (e.clientX - dragStartMouse.x) * scaleFactor;
-  const dy = (e.clientY - dragStartMouse.y) * scaleFactor;
-  // 不 await：避免每帧 IPC 串行阻塞，窗口跟随更跟手
-  void getCurrentWindow().setPosition(new PhysicalPosition(dragStartWin.x + dx, dragStartWin.y + dy));
+  lastMove = e;
+  if (rafPending) return;
+  rafPending = true;
+  requestAnimationFrame(() => {
+    rafPending = false;
+    if (!dragging || !lastMove) return;
+    const dx = (lastMove.clientX - dragStartMouse.x) * scaleFactor;
+    const dy = (lastMove.clientY - dragStartMouse.y) * scaleFactor;
+    // 不 await：避免每帧 IPC 串行阻塞，窗口跟随更跟手
+    void getCurrentWindow().setPosition(new PhysicalPosition(dragStartWin.x + dx, dragStartWin.y + dy));
+  });
 };
 const onDragEnd = () => {
   dragging = false;
+  titlebarEl.value?.classList.remove("dragging");
   document.removeEventListener("mousemove", onDragMove);
   document.removeEventListener("mouseup", onDragEnd);
 };
 </script>
 
 <template>
-  <div class="titlebar" @mousedown="onDragStart" @dblclick="toggleMax">
+  <div ref="titlebarEl" class="titlebar" @mousedown="onDragStart" @dblclick="toggleMax">
     <div class="tb-left">
       <img class="tb-logo" src="/app-icon.png" alt="MyTerm" />
       <nav class="tb-menu" ref="menuNavEl">
@@ -317,6 +334,13 @@ const onDragEnd = () => {
   color: var(--fg);
   font-size: var(--ui-font-size);
   user-select: none;
+}
+/* 拖拽中：关闭 backdrop-filter（移动非原生窗口时 Chromium 每帧重采样模糊会闪烁），
+   背景改为不透明白色实底，彻底消除闪烁；松手即恢复毛玻璃 */
+.titlebar.dragging {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: var(--bg-panel);
 }
 
 /* 中间命令中心占剩余空间，左右菜单 / 窗口按钮保持固定宽度不被挤压 */

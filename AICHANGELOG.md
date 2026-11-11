@@ -1,5 +1,40 @@
 # AI 变更记录
 
+## 2026-11-11 标题栏拖拽闪动修复：拖拽时关闭 backdrop-filter + rAF 节流
+
+- 背景/动机：标题栏改用 mouse 事件 + setPosition 自管拖拽（Tauri 原生 startDragging 在本环境失效）后，拖拽时窗口「闪动」。
+- 根因：`.titlebar` 的 `backdrop-filter: blur(12px)` + 半透明背景；窗口经 setPosition 移动（非系统原生拖拽）时，Chromium 每帧重采样模糊背后的终端内容，叠加每帧发起多次 setPosition（IPC 堆积）导致抖动/闪烁；且 mousedown 未 preventDefault，可能触发原生选区/拖拽 ghost。
+- 改动（`frontend/src/components/TitleBar.vue`）：
+  1. 拖拽期间给 `.titlebar` 加 `.dragging` 类：`backdrop-filter` 置 none、背景改 `var(--bg-panel)` 不透明实底，松手恢复毛玻璃——消除重采样闪烁。
+  2. `onDragMove` 用 `requestAnimationFrame` 合并一帧内多次 mousemove，每帧只发一次 setPosition，减少 IPC 堆积与抖动。
+  3. `onDragStart` 中 `e.preventDefault()`，阻止原生选区/拖拽 ghost。
+  4. 坐标逻辑（物理像素 + scaleFactor）本身正确，保留；新增 `titlebarEl` ref 用于切换类。
+- 验证：`vue-tsc --noEmit` 通过（exit=0）。
+
+## 2026-11-11 诊断日志改为配置项门控（enableDiagnostics，默认关闭）
+
+- 背景/动机：前端 `ct()`（cursorTrace 黑匣子）此前**无条件常开**，每秒 `trace_batch` 推后端，即使不调试也持续产生开销与日志；用户要求诊断日志应由配置项控制——需要时才开、不需要时关闭。
+- 改动：
+  - `frontend/src/cursorTrace.ts`：新增模块级 `enabled` 开关与 `setTraceEnabled(v)`；`ct()` 在 `!enabled` 时直接 return（不入队、不 IPC、零开销）。
+  - `frontend/src/stores/configStore.ts`：`AppConfig` 增加 `enableDiagnostics: boolean`（默认 false）；引入 `setTraceEnabled`，在 `load()` 加载配置时同步，并加独立 watch 让开关改动实时生效。
+  - `frontend/src/components/SettingsPage.vue`：终端设置区新增「诊断日志（光标跟踪黑匣子）」开关，附用途说明与导出提示。
+  - `src/config.rs`：`AppConfig` 增加 `enable_diagnostics: bool`（Default=false）；`to_commented_yaml()` 增加带注释的 `enableDiagnostics` 项，保证配置文件里带该项说明。
+- 约束：开启后行为同前（光标/缩放/快照等事件入队、每秒落盘、终端右键「导出光标诊断日志」可用）；关闭时为纯 no-op。Rust 侧 `#[serde(default)]` 缺字段自动补 false，旧 config.yaml 升级无碍。
+- 验证：`vue-tsc --noEmit` 通过（exit=0）；`cargo check` 通过（exit=0）。
+
+## 2026-11-11 历史提示改 fish 风格半透明幽灵文字（去掉遮挡的浮动弹窗）
+
+- 背景/动机：用户反馈命令历史前缀补全的浮动弹窗（`.term-suggest`）在光标位于底部时会遮挡上方输出，且「弹窗」形态不够像 ctrl+r 的轻量搜索。需求：半透明提示、不弹窗、光标在底部也不遮挡；`Alt+Enter` 直接执行、`Alt+H/J/K/L` 选择、只是不再弹窗。
+- 根因/旧实现：`.term-suggest` 是跟随光标浮在画布上的绝对定位列表（最多 5 条），`updateSuggestPos` 计算框高并翻转到光标上方，但仍在画布坐标系内覆盖输出。
+- 改动（`frontend/src/components/TerminalCanvas.vue`）：
+  1. 删除浮动弹窗与 `updateSuggestPos`/`sugPos`/`SUGGEST_ROW_H`，改为光标后「幽灵文字」：`ghostText` 计算当前候选 `command.slice(lineBuf.length)`（尚未输入的后半段），以半透明叠在光标格右侧（`.term-ghost`，`pointer-events:none`、`color-mix(fg 45%)`），不画框、不占空间、绝不遮挡其它输出。
+  2. 触发条件不变：输入 ≥2 字符即按前缀过滤（`refreshSuggest`），候选保留 5 条供循环切换。
+  3. 键盘：`Alt+J`/`Alt+K`（及 `↑↓`）在候选间循环切换、`Alt+L`/`→` 补全采用、`Alt+Enter` 采用并执行、`Alt+H` 取消当前提示（保留已输入内容）、`Delete` 从历史删除；`Esc`/`Ctrl+C` 原有清空行逻辑仍收起提示。
+  4. 位置随光标/滚动实时更新（`updateGhostPos` 在 `session-output` 快照变化时调用）；alt-screen 或回看历史（`display_offset>0`）时收起。
+  5. 字号/字距响应式镜像 `termFontPx`/`termGlyphSpacing`（cellW/cellH/fontPx 为 let，不触发 Vue 重渲），缩放时幽灵文字与终端对齐；多余 `shellLabel` 引入移除。
+- 约束：仍是「输入即提示」而非显式 Ctrl+R 模式（按用户选择）；半透明续写文字与已输入部分由终端画布自身渲染拼接，宽字符/换行等边界与旧弹窗一致。
+- 验证：`vue-tsc --noEmit` 通过（exit=0）。实机请确认：底部输入时幽灵文字不遮挡、Alt+JK 切换、Alt+L/→ 补全、Alt+Enter 执行、Alt+H 取消。
+
 ## 2026-11-11 标题栏空白区无法拖拽：CommandCenter 根容器误拦 mousedown
 
 - 背景/动机：标题栏改为 mouse 事件 + `setPosition` 自管拖拽后，用户反馈命令中心两侧的空白区（红框区域）按住拖不动。

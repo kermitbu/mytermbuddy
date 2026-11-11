@@ -13,6 +13,13 @@ const lines: string[] = [];
 let flushed = 0;
 let lastFlush = 0;
 let flushing = false;
+/** 诊断记录总开关：由设置页 / 配置文件 enableDiagnostics 控制，关闭时 ct() 直接 no-op */
+let enabled = false;
+
+/** 按配置开关诊断记录：开启才入队并推后端，关闭时零开销（不入队、不 IPC） */
+export function setTraceEnabled(v: boolean): void {
+  enabled = v;
+}
 
 /** 把新增的前端事件批量推给后端（每秒最多一次 IPC，零常态开销）。 */
 function maybeFlush(force = false): void {
@@ -30,8 +37,9 @@ function maybeFlush(force = false): void {
     });
 }
 
-/** 记录一条前端事件（本地数组 + 每秒批量同步到后端实时文件）。 */
+/** 记录一条前端事件（本地数组 + 每秒批量同步到后端实时文件）。关闭诊断时直接跳过。 */
 export function ct(event: string): void {
+  if (!enabled) return;
   lines.push(`${Date.now()} fe [${sessionTag}] ${event}`);
   if (lines.length > MAX) {
     lines.shift();
