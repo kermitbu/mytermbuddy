@@ -35,6 +35,9 @@
   "bundle": {
     "active": false,
     "targets": "all",
+    "resources": [
+      "resources/blesh"
+    ],
     "icon": [
       "icons/icon.png",
       "icons/icon.ico"

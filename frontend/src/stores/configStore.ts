@@ -43,6 +43,8 @@ export interface AppConfig {
   copyTrimTrailing: boolean;
   confirmCloseRunning: boolean;
   followTerminalCwd: boolean;
+  /** 终端 Shell 增强（ble.sh）：新建 Git Bash 会话自动 source ble.sh（语法高亮 / 补全增强） */
+  shellEnhancement: boolean;
   shortcuts: ShortcutConfig;
 }
 
@@ -63,6 +65,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   copyTrimTrailing: true,
   confirmCloseRunning: true,
   followTerminalCwd: true,
+  shellEnhancement: false,
   shortcuts: {
     commandPalette: "Ctrl+Shift+P",
     search: "Ctrl+Shift+F",

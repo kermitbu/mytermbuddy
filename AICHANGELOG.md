@@ -1,5 +1,19 @@
 # AI 变更记录
 
+## 2026-11-10 修复独立设置页切主题重挂载后光标错位（重挂载首帧发了毁灭性 resize）
+
+- 背景/动机：用户报告 gitbash 满屏输出 + 2 次回车，在独立设置页切主题、返回后光标「跑到倒数第二个提示符」。关键区分：**通过搜索框（命令面板）快速改主题没问题，只有走独立设置页（卸载+重挂载终端组件）才复现**——直接把根因锁定在前端组件生命周期，而非主题/resize 本身（搜索框切主题同样走 palette 但组件不卸载就正常）。
+- 真实根因：独立设置页使终端组件卸载再重挂载。`onMounted` 首帧 `fitCanvas(bodyEl.getBoundingClientRect())` 在设置页刚关闭、布局未稳时可能测到**异常/偏小尺寸**，`changed=true`；而 `createRequested` 是**模块级变量**（会话已存在仍为 `true`），于是走 `scheduleResize()` 发出 `resize_session`，把后端 grid **临时缩到极小**。alacritty 在缩小时把内容挤入 scrollback（`history` 3→6）、把光标 `clamp` 上移；随后 `ResizeObserver` 用稳定尺寸再 resize 回来，但光标未完全复位。诊断日志证实返回后 `cy=39 off=0 history=6 atBottom=false`（正常应为 `cy=41 off=0`），且 `fRows=bRows=42`——**排除了「前后端行数差 1 行」假设**，确属 resize 扰动后端光标位置。`display_offset` 始终为 0（光标可见只是位置偏上），故搜索框切主题（不发 resize）一切正常。
+- 关键改动点（`frontend/src/components/TerminalCanvas.vue`）：
+  1. `fitCanvas` 增加 `sendResize` 参数（默认 `true`）。`onMounted` **首帧**与**字体加载回调**改传 `sendResize=false`：会话尺寸本就一致，先只建立 canvas 尺寸/行列、重绘，不向后端发 `resize_session`，避免瞬态尺寸触发毁灭性 resize；真正的尺寸变化仍由布局稳定后的 `ResizeObserver` / 窗口缩放判定。首次创建会话不受影响（`changed` 时若 `!createRequested` 仍 `requestCreate()`）。
+  2. 此前已加、保留的辅助修复（仍有益、不与本修复冲突）：
+     - `fitCanvas` 行数 `nr` 优先采用后端真实 `snapshot.rows`，几何估算仅作无快照回退；canvas 位图高度精确为 `rows*cellH*dpr`（消除底部空白）。
+     - `listen("session-output")` 同步 `rows = snapshot.rows`；`display_offset` 被错置为非 0 且重挂载前在底部时自动 `term_scroll_to(0)` 滚回。
+     - `draw()` 光标段 `display_offset===0` 且 `cy` 越界时 clamp 到末行并滚底。
+  3. 临时诊断日志（**确认回归修复后移除**）：`draw()` 每秒打印 `[term-diag]`（`fRows/bRows/cy/off/history/atBottom` 等）；`fitCanvas` 在几何行数与 `snapshot.rows` 差 1 时打印 `[TerminalCanvas] 行数差异`（本次复现未触发，佐证非行数差）。
+- 约束与权衡：仅重挂载首帧与字体回调不发 resize，其它路径（ResizeObserver、窗口缩放、行号宽度变化）仍正常发 resize；`createRequested`/`snapshot`/`cols`/`rows` 等模块级状态在重挂载时保留，保证对齐。本修复从根上避免「重挂载→resize→光标偏移」链路，不再依赖后端 resize 时序或光标兜底。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块、主包 `200.81 kB`）；IDE 诊断 0 条；本轮未改 Rust，`cargo test` / `cargo clippy` 不受影响。
+
 ## 2026-11-10 新增 `Alt+L` 切换行号、`Alt+T` 切换时间戳全局快捷键
 
 - 背景/动机：用户要求用 `Alt+L` 开关左侧行号、`Alt+T` 开关时间戳显示（这两个是 `AppConfig` 已有的 `showLineNumbers` / `showTimestamps` 字段，设置页 / 标题栏菜单 / 命令面板都能改，但缺专属快捷键）。

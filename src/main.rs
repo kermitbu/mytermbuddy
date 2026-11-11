@@ -127,6 +127,7 @@ fn main() {
             session::create_ssh_session,
             session::local::detect_local_shells,
             session::local::detect_local_shells_deep,
+            session::local::enable_shell_enhancement,
             session::handle_input,
             session::write_session,
             session::resize_session,

@@ -869,6 +869,7 @@ pub fn create_session(
             rows,
             cwd,
             scrollback: config.scrollback_lines(),
+            shell_enhancement: config.shell_enhancement(),
         },
     )
     .inspect_err(|e| log::error!("create_session: spawn failed for {session_id}: {e}"))?;

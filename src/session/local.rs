@@ -20,11 +20,12 @@ use std::sync::OnceLock;
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::Receiver;
 
 use crate::channel::{DropOldQueue, CHANNEL_CAP};
+use crate::session::SessionRegistry;
 use crate::terminal::TermState;
 
 /// tick 间隔：终端输出批量攒包周期（16ms ≈ 一帧）
@@ -618,6 +619,51 @@ fn shell_command(shell: ShellKind) -> CommandBuilder {
     }
 }
 
+/// 解析 ble.sh 入口脚本路径：优先内置资源，回退到常见用户路径。
+///
+/// Tauri 打包后 `bundle.resources = ["resources/blesh"]` 可能落在
+/// `<resource_dir>/blesh/` 或 `<resource_dir>/resources/blesh/`，两种都探测；
+/// 开发态（`tauri dev` 不复制资源）直接用编译期工程目录兜底。
+fn resolve_blesh_path(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(dir) = app.path().resource_dir() {
+        candidates.push(dir.join("resources/blesh/ble.sh"));
+        candidates.push(dir.join("blesh/ble.sh"));
+    }
+    if let Ok(home) = app.path().home_dir() {
+        candidates.push(home.join(".local/share/blesh/ble.sh"));
+        candidates.push(home.join("blesh/ble.sh"));
+    }
+    // 开发态兜底：源码工程内的 resources/blesh（打包后此路径不存在，会自动跳过）
+    candidates.push(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/blesh/ble.sh"));
+    candidates.push(std::path::PathBuf::from("/usr/local/share/blesh/ble.sh"));
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// 生成 `source <ble.sh>` 的 PTY 输入字节（gitbash 走 POSIX 路径：反斜杠换成斜杠）。
+/// ble.sh 官方支持在运行中的交互 shell 里 source 后 attach，因此无需改启动参数或污染 ~/.bashrc。
+fn ble_source_command(ble: &std::path::Path) -> Vec<u8> {
+    let ble_posix = ble.display().to_string().replace('\\', "/");
+    format!("source \"{}\"\n", ble_posix).into_bytes()
+}
+
+/// 已开启的 Git Bash 会话即时启用 Shell 增强：向后端输入通道发送 `source ble.sh`，
+/// 让正在运行的 shell 立即挂载 ble.sh（无需重开终端）。前端仅在当前会话为 Git Bash 时调用。
+#[tauri::command]
+pub fn enable_shell_enhancement(
+    registry: State<'_, SessionRegistry>,
+    app: AppHandle,
+    session_id: String,
+) -> Result<(), String> {
+    let ble = resolve_blesh_path(&app).ok_or_else(|| {
+        "未找到 ble.sh：请将其放到 resources/blesh 或 ~/.local/share/blesh".to_string()
+    })?;
+    registry
+        .send_input(&session_id, ble_source_command(&ble))
+        .then_some(())
+        .ok_or_else(|| format!("会话不存在或输入队列已满: {session_id}"))
+}
+
 /// 本地会话启动参数（参数对象，避免 spawn 函数参数列表过长）
 pub struct LocalSessionSpec {
     pub session_id: String,
@@ -630,6 +676,8 @@ pub struct LocalSessionSpec {
     pub cwd: Option<String>,
     /// 回滚历史行数上限（来自 config.scrollbackLines）
     pub scrollback: usize,
+    /// Shell 增强（ble.sh）：新建 Git Bash 会话时自动 source ble.sh
+    pub shell_enhancement: bool,
 }
 
 /// 创建本地 PTY 会话：spawn shell + 启动读/Term 双任务，返回 command 侧句柄
@@ -646,6 +694,7 @@ pub fn spawn_local_session(
         rows,
         cwd,
         scrollback,
+        shell_enhancement,
     } = spec;
     let pty_system = NativePtySystem::default();
     let pair = pty_system
@@ -660,7 +709,30 @@ pub fn spawn_local_session(
     // 启动命令：shell 种类 / exec 覆盖 + 起始目录。
     // 与文件管理面板共用 local_fs::default_shell_cwd()：显式传入且有效时用它，
     // 否则用统一默认目录（用户目录），避免便携模式下「终端在 user 目录、面板却在 exe 目录」。
+    // Shell 增强（ble.sh）：Git Bash 会话按配置开关自动 source ble.sh（语法高亮 / 补全增强）。
+    // Shell 增强（ble.sh）：保持 Git Bash 原有 `--login -i` 启动参数不变
+    // （实测 `--login --rcfile` 下登录 shell 只读 profile、会忽略 rcfile），
+    // 改为在 PTY 首帧输出后由 term_task 写入一次 `source ble.sh`（官方支持的运行中 attach），
+    // 既不改启动语义、也不污染用户 ~/.bashrc。其它 shell 完全不受影响。
     let mut command = resolve_command(shell, &exec_override);
+    let startup_inject: Option<Vec<u8>> =
+        if shell == ShellKind::GitBash && shell_enhancement {
+            match resolve_blesh_path(&app) {
+                Some(ble) => {
+                    // ble.sh 需要 256 色以上终端能力声明
+                    command.env("TERM", "xterm-256color");
+                    Some(ble_source_command(&ble))
+                }
+                None => {
+                    log::warn!(
+                        "Shell 增强已开启但未找到 ble.sh：请将其放到 resources/blesh 或 ~/.local/share/blesh"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
     let start_dir = cwd
         .as_deref()
         .map(std::path::PathBuf::from)
@@ -732,6 +804,7 @@ pub fn spawn_local_session(
         input_rx,
         resize_rx,
         dead_rx,
+        startup_inject,
     ));
 
     Ok(super::SessionHandle {
@@ -784,17 +857,20 @@ async fn term_task(
     mut input_rx: Receiver<Vec<u8>>,
     mut resize_rx: Receiver<(u16, u16)>,
     mut dead_rx: Receiver<()>,
+    mut startup_inject: Option<Vec<u8>>,
 ) {
     let mut ticker = tokio::time::interval(Duration::from_millis(FLUSH_INTERVAL_MS));
     loop {
         tokio::select! {
             _ = ticker.tick() => {
                 // 锁段：排空 PTY 字节 + resize + 快照生成（dirty 由 TermState 内部标记）
-                let snapshot = {
+                let (snapshot, had_output) = {
                     let mut st = state.lock().expect("term state poisoned");
                     // 排空 PTY 字节（move 语义零 clone）；只要有新输出 feed_bytes 内部就置脏，
                     // 否则快照永不重推、前端停在首帧，终端表现为「卡死不响应」
+                    let mut had_output = false;
                     for bytes in pty_out.drain() {
+                        had_output = true;
                         st.feed_bytes(&bytes);
                     }
                     // resize 请求在 tick 内排空（Term grid 重排后需重推快照）
@@ -802,11 +878,21 @@ async fn term_task(
                         st.resize(cols, rows);
                     }
                     if st.take_dirty() {
-                        Some(st.snapshot(&session_id))
+                        (Some(st.snapshot(&session_id)), had_output)
                     } else {
-                        None
+                        (None, had_output)
                     }
                 };
+                // Shell 增强：等 PTY 首帧输出（shell 已完成初始化、进入交互态）后写入一次
+                // `source ble.sh`，避免命令在 shell 尚未就绪时被启动帧吞掉。
+                // 与键盘输入共用同一 writer（term_task 独占），写失败视为 PTY 已死。
+                if had_output {
+                    if let Some(inject) = startup_inject.take() {
+                        if writer.write_all(&inject).and_then(|_| writer.flush()).is_err() {
+                            break;
+                        }
+                    }
+                }
                 if let Some(snapshot) = snapshot {
                     // 无订阅者/窗口关闭时 emit 失败，静默即可
                     // 事件名不能含 `.`（Tauri v2 仅允许字母数字与 - / : _）

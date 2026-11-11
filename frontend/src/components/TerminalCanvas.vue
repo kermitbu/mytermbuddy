@@ -15,7 +15,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { registerSnapshot, dropSnapshot, getSnapshot, getSearchHighlights, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget } from "../stores/termRegistry";
+import { registerSnapshot, dropSnapshot, getSearchHighlights, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { useCommandHistoryStore, shellClass, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
@@ -205,6 +205,10 @@ let dpr = 1;
 /** cell 度量（css 像素） */
 let cellW = 8;
 let cellH = 16;
+/** 仅记录一次前端几何行数与后端快照行数的差异，便于排查「光标在倒数第二行」类错位 */
+let diagLogged = false;
+/** 诊断日志节流时间戳：draw 内每秒打印一次关键值，复现「光标在倒数第二行」时据此定位 */
+let lastDiagTs = 0;
 /** 每个字符需补的字距（css px）：让 fillText 的真实推进对齐整数 cellW 网格；不支持时为 0 */
 let glyphSpacing = 0;
 /** 当前行列数（决定 PTY 尺寸） */
@@ -216,6 +220,10 @@ let pendingScroll = 0;
 let draggingScrollbar = false;
 /** 会话创建请求是否已发出（首帧拿到有效尺寸才 create） */
 let createRequested = false;
+/** 最近一次 onMounted 的时间戳：重挂载后短时间内抑制 resize_session，避免瞬态尺寸抖动
+ * （ResizeObserver 首回调后的二次回调、字体/布局未稳）给 gitbash 发 SIGWINCH 导致其光标错位
+ * （见 src/session/local.rs 注释）。真实拖拽 / 窗口缩放发生在该窗口之后，正常发。 */
+let mountedAt = 0;
 
 // ===== 启动/连接提示遮罩（WSL 冷启动 / SSH 连接可能数秒无输出，避免黑屏误判「不好用」） =====
 const showStarting = ref(false);
@@ -321,32 +329,63 @@ const scheduleResize = () => {
   }, 80);
 };
 
-/** 重设 canvas 物理尺寸（DPR 适配）+ 重算行列；位图仅在尺寸真正变化时重设，避免每帧清空画布 */
-const fitCanvas = (rect: DOMRect) => {
+/** 重设 canvas 物理尺寸（DPR 适配）+ 重算行列；位图仅在尺寸真正变化时重设，避免每帧清空画布。
+ * `sendResize`：是否允许把尺寸变化同步给后端（resize_session）。组件重挂载首帧（布局未稳，
+ * 可能测到异常尺寸）与字体加载回调里传 false——会话尺寸本就一致，避免发出「毁灭性 resize」
+ * 把后端 grid 临时缩到极小、光标被 clamp 偏移（独立设置页卸载重挂载时的光标错位根因）；
+ * 真正的尺寸变化交给布局稳定后的 ResizeObserver 去判定。首次创建会话不受影响（始终 requestCreate）。 */
+const fitCanvas = (rect: DOMRect, sendResize = true) => {
   const canvas = canvasEl.value;
   if (!canvas || !ctx) return;
   dpr = window.devicePixelRatio || 1;
   const w = Math.floor(rect.width);
   const h = Math.floor(rect.height);
   if (w < 20 || h < 20) return; // display:none（后台 tab）跳过
-  const newW = w * dpr;
-  const newH = h * dpr;
-  // 仅当位图尺寸变化才重设（重设 canvas.width/height 会清空画布），减少最大化/拖拽时的闪烁
-  if (canvas.width !== newW || canvas.height !== newH) {
-    canvas.width = newW;
-    canvas.height = newH;
-  }
   // gutter（行号/时间）预留空间：开启增强时终端内容右移，cols 相应缩小，保证终端逻辑宽度稳定
   const gw = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) * cellW;
   const nc = Math.max(2, Math.floor((w - gw) / cellW));
-  const nr = Math.max(2, Math.floor(h / cellH));
+  // 可见行数优先采用后端快照的真实值：前端用 h/cellH 估算可能与后端实际可渲染行数差 1 行
+  // （表现为满屏后光标落到倒数第二行、底部多出一行空白）。以后端 snapshot.rows 为准保持
+  // 前后端视口严格一致，光标才能精确落在末行。首次无快照时回退到几何估算。
+  const nr = snapshot ? snapshot.rows : Math.max(2, Math.floor(h / cellH));
+  // 诊断：前端几何估算行数与后端真实行数差 1 时记录一次，确认「底部多 1 行空白导致光标看似倒数第二」假设
+  if (!diagLogged && snapshot && h > 20) {
+    const geomRows = Math.floor(h / cellH);
+    if (geomRows !== snapshot.rows) {
+      console.warn(
+        `[TerminalCanvas] 行数差异: 几何估算=${geomRows} 后端=${snapshot.rows} (cellH=${cellH} h=${h})`,
+      );
+      diagLogged = true;
+    }
+  }
   const changed = nc !== cols || nr !== rows;
   cols = nc;
   rows = nr;
   dirty = true; // 物理尺寸变了必须重绘
+  // 位图尺寸：宽度跟随容器（含 gutter 区）；高度按「真实字符行数」精确计算 rows*cellH，
+  // 再交给 CSS height:100% 拉伸填满容器。这样可消除「前端行数估算与后端差 1 行」造成的
+  // 底部空白——否则光标虽已在末行，下方那行空白仍让它看起来像「停在倒数第二个提示符」。
+  // 仅当位图尺寸真正变化时重设 canvas.width/height（重设会清空画布），减少拖拽/最大化闪烁。
+  const newW = w * dpr;
+  const newH = Math.round(rows * cellH * dpr);
+  if (canvas.width !== newW || canvas.height !== newH) {
+    canvas.width = newW;
+    canvas.height = newH;
+  }
   if (changed) {
-    requestCreate();
-    scheduleResize();
+    // 首次创建会话（createRequested=false）必须发 create_session；已存在会话时，
+    // 仅在允许（sendResize=true，如 ResizeObserver/窗口缩放）才发 resize_session。
+    console.info(`[term-fit] resize cols ${cols}->${nc} rows ${rows}->${nr} createReq=${createRequested} send=${sendResize}`);
+    if (!createRequested) requestCreate();
+    else if (sendResize) {
+      // 重挂载后短时间内（布局/字体未稳）完全抑制 resize_session：此时测到的尺寸往往是
+      // 瞬态（ResizeObserver 首回调后的二次回调、bodyEl 宽度 ±1px 抖动），向后端发 SIGWINCH
+      // 会让 gitbash 重排光标并错位（见 src/session/local.rs 注释）。真实拖拽 / 窗口变化发生在
+      // 该时间窗之后，正常发。
+      const sinceMount = performance.now() - mountedAt;
+      if (sinceMount > 300) scheduleResize();
+      else console.info(`[term-fit] suppressed resize (${sinceMount.toFixed(0)}ms < 300ms after mount)`);
+    }
   }
 };
 
@@ -484,6 +523,17 @@ const scrollbarThumb = (viewH: number, history: number, offset: number, rows: nu
 const draw = () => {
   const canvas = canvasEl.value;
   if (!canvas || !ctx || !snapshot) return;
+  // 临时诊断（定位「光标在倒数第二行」）：每秒打印一次关键值，复现后请贴出控制台 [term-diag] 行
+  {
+    const now = performance.now();
+    if (now - lastDiagTs > 1000) {
+      lastDiagTs = now;
+      const atBottom = snapshot.display_offset === 0 && snapshot.cursor_y === snapshot.rows - 1;
+      console.info(
+        `[term-diag] fRows=${rows} bRows=${snapshot.rows} cy=${snapshot.cursor_y} off=${snapshot.display_offset} history=${snapshot.history_rows} cellH=${cellH.toFixed(1)} canvasH=${canvas.height} clientH=${canvas.clientHeight} atBottom=${atBottom}`,
+      );
+    }
+  }
   const viewW = canvas.width / dpr;
   const viewH = canvas.height / dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -597,7 +647,17 @@ const draw = () => {
 
   // 光标：永远最后绘制，保证盖在选区/搜索高亮之上
   const cx = snapshot.cursor_x;
-  const cy = snapshot.cursor_y - snapshot.display_offset;
+  let cy = snapshot.cursor_y - snapshot.display_offset;
+  // 实时底部（display_offset===0）时光标必须可见：满屏追加新行可能让 cursor_y 短暂
+  // 越界到 rows（屏外），这里 clamp 到末行先绘制，并请求后端把视口拉到最新，
+  // 否则光标不绘制、看起来像停在上一行的提示符（见 scrollToPrompt 的兜底说明）
+  if (snapshot.display_offset === 0) {
+    if (cy < 0) cy = 0;
+    if (cy >= snapshot.rows) {
+      cy = snapshot.rows - 1;
+      scrollToPrompt();
+    }
+  }
   if (cx >= 0 && cx < snapshot.cols && cy >= 0 && cy < snapshot.rows && snapshot.display_offset === 0) {
     if (blinkOn && props.active) {
       const gx = gw + cx * cellW;
@@ -885,11 +945,15 @@ const RESERVED = (e: KeyboardEvent): boolean =>
  * （display_offset>0，即内容超过一屏且停在历史上方）停在历史上，回车前先把
  * 视口滚回实时底部（光标/提示符处）：否则回车被 shell 在提示符处理、后端
  * auto-scroll 让历史高亮块错位下移一行。仅在视口不在底部时发滚动命令，
- * 已到底部（display_offset=0）不重复发，无副作用。 */
+ * 已到底部（display_offset=0）不重复发，无副作用。
+ * 额外兜底：满屏后继续输出新行时，后端可能把 cursor_y 推到屏外（== rows）而
+ * display_offset 仍为 0，此时光标不绘制，表现为「停在上一行提示符」。这种
+ * 「已在底部但光标越界」的情况同样滚到底，避免光标错位/消失。 */
 const scrollToPrompt = () => {
   if (!props.sessionId) return;
-  const snap = getSnapshot(props.sessionId);
-  if (snap && snap.display_offset > 0) {
+  // 用模块级 snapshot（完整 TermSnapshot，含 cursor_y）；registry 的 TermSnap 精简版无 cursor 信息
+  const snap = snapshot;
+  if (snap && (snap.display_offset > 0 || snap.cursor_y >= snap.rows)) {
     invoke("term_scroll_to", { sessionId: props.sessionId, offset: 0 }).catch((err) =>
       console.warn(`term_scroll_to(0) failed for ${props.sessionId}:`, err),
     );
@@ -1332,6 +1396,16 @@ const ctxClear = () => {
   clearScreen();
   closeCtxMenu();
 };
+/** 右键菜单切换 Shell 增强（ble.sh）：v-model 已更新配置，watch 自动防抖落盘；
+ * 若当前会话是本地 Git Bash，立即向后端发 source 命令让其即时生效（无需重开终端） */
+const ctxOnEnhance = () => {
+  if (cfg.config.shellEnhancement && props.sessionId && props.sessionId.includes("gitbash")) {
+    invoke("enable_shell_enhancement", { sessionId: props.sessionId }).catch((err) =>
+      console.warn("启用 Shell 增强失败:", err),
+    );
+  }
+  closeCtxMenu();
+};
 
 // ===== 滚动交互（滚轮 + 滚动条拖拽） =====
 
@@ -1461,6 +1535,8 @@ const onMouseUp = () => {
 // ===== 生命周期 =====
 
 onMounted(async () => {
+  mountedAt = performance.now();
+  console.info(`[term-lifecycle] mounted sessionId=${props.sessionId} createReq=${createRequested} rows=${rows} cols=${cols} hasSnap=${!!snapshot}`);
   // 命令历史按需加载：首个终端出现时才读库，与 PTY/字体初始化并行。
   // 加载完成后重算一次候选，避免「用户先输入、历史后到」时补全弹窗一直不出现。
   void history.ensureLoaded().then(() => {
@@ -1484,7 +1560,7 @@ onMounted(async () => {
       if (disposed || !ctx) return;
       updateMetrics();
       const c = canvasEl.value;
-      if (c) fitCanvas(c.getBoundingClientRect());
+      if (c) fitCanvas(c.getBoundingClientRect(), false);
       dirty = true;
     })
     .catch(() => {
@@ -1492,10 +1568,18 @@ onMounted(async () => {
     });
 
   // 初始 fit + 观察容器尺寸变化（含 pane 分割拖拽 / 窗口缩放）
-  if (bodyEl.value) fitCanvas(bodyEl.value.getBoundingClientRect());
+  // 首帧不发 resize：设置页关闭、布局未稳时测到的尺寸可能异常，会话尺寸本就一致，
+  // 先只建立 canvas 尺寸与行列；稳定后的 ResizeObserver 回调会用真实尺寸兜底。
+  if (bodyEl.value) fitCanvas(bodyEl.value.getBoundingClientRect(), false);
+  // 重挂载时 ResizeObserver 首个回调往往拿到瞬态尺寸（与上一实例/布局未稳有 ±1 列行偏差），
+  // 直接发 resize 会给 gitbash 发 SIGWINCH，使其重排光标错位（见 src/session/local.rs 注释）。
+  // 跳过首回调的 resize，只建立 canvas；真实尺寸变化由后续回调（用户拖拽/缩放）正常处理。
+  let roFirst = true;
   resizeObserver = new ResizeObserver((entries) => {
     const rect = entries[0]?.contentRect;
-    if (rect) fitCanvas(rect);
+    if (!rect) return;
+    fitCanvas(rect, !roFirst); // 首回调 sendResize=false，避免重挂载瞬态尺寸触发 gitbash 错位
+    roFirst = false;
   });
   if (bodyEl.value) resizeObserver.observe(bodyEl.value);
   // 兜底：Tauri 窗口最大化/还原时子元素 ResizeObserver 可能不触发或拿到动画中间尺寸，
@@ -1507,7 +1591,22 @@ onMounted(async () => {
   try {
     unlisten = await listen<TermSnapshot>("session-output", (e) => {
       if (e.payload.session_id !== props.sessionId) return;
+      const prev = snapshot;
       snapshot = e.payload;
+      // 1) 前后端视口行数对齐：后端真实可见行数以快照为准，避免前端几何估算差 1 行
+      //    导致光标错位到倒数第二行 / 底部多余空白（切主题重挂载时尤为明显）
+      if (e.payload.rows !== rows) {
+        rows = e.payload.rows;
+        dirty = true;
+      }
+      // 2) 重挂载/resize 后若视口被意外推离底部（display_offset 被错置为非 0），
+      //    而重挂载前本就在底部（prev.display_offset===0），则滚回实时底部，
+      //    修复「光标错位/停在上一行」。仅在前一帧在底部时介入，不破坏回看历史。
+      if (prev && prev.display_offset === 0 && e.payload.display_offset > 0 && props.sessionId) {
+        invoke("term_scroll_to", { sessionId: props.sessionId, offset: 0 }).catch((err) =>
+          console.warn(`term_scroll_to(0) failed for ${props.sessionId}:`, err),
+        );
+      }
       // 登记到全局快照表：供搜索面板遍历主窗体各终端的可见文本（非响应式，避免重渲）
       if (props.sessionId) registerSnapshot(props.sessionId, snapshot);
       // 收到首个含真实文本的输出（shell 提示符等）即收起「正在启动」遮罩
@@ -1538,6 +1637,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   disposed = true;
+  console.info(`[term-lifecycle] unmounted sessionId=${props.sessionId} createReq=${createRequested} rows=${rows} cols=${cols}`);
   if (startHideTimer) clearTimeout(startHideTimer);
   unlisten?.();
   unlisten = null;
@@ -1645,6 +1745,11 @@ defineExpose({ focus });
       <button class="ctx-item" @click="ctxCopy">复制选区</button>
       <button class="ctx-item" @click="ctxPaste">粘贴</button>
       <button class="ctx-item" @click="ctxClear">清屏</button>
+      <div class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
+      <label class="ctx-check" style="display:flex;align-items:center;gap:6px;padding:6px 12px;font-size:12px;cursor:pointer;user-select:none">
+        <input type="checkbox" v-model="cfg.config.shellEnhancement" @change="ctxOnEnhance" />
+        启用 Shell 增强 (ble.sh)
+      </label>
     </div>
     <!-- 启动/连接提示：WSL 冷启动 / SSH 连接数秒无输出时覆盖显示，收到首个真实输出后由监听器隐藏 -->
     <div v-if="showStarting" class="term-starting">

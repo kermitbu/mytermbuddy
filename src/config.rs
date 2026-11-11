@@ -114,6 +114,8 @@ pub struct AppConfig {
     pub confirm_close_running: bool,
     /// 终端执行 cd 类命令后，文件管理面板自动切到新目录（校验目录可访问才切换）
     pub follow_terminal_cwd: bool,
+    /// 终端 Shell 增强（ble.sh）：新建 Git Bash 会话时自动 source ble.sh，提供语法高亮 / 补全增强
+    pub shell_enhancement: bool,
     /// 快捷键配置
     pub shortcuts: ShortcutConfig,
 }
@@ -136,6 +138,7 @@ impl Default for AppConfig {
             copy_trim_trailing: true,
             confirm_close_running: true,
             follow_terminal_cwd: true,
+            shell_enhancement: false,
             shortcuts: ShortcutConfig::default(),
         }
     }
@@ -210,6 +213,10 @@ confirmCloseRunning: {confirm_close_running}
 # 终端执行 cd / Set-Location 后，文件管理面板自动切到新目录（目录可访问才切换）
 followTerminalCwd: {follow_terminal_cwd}
 
+# 终端 Shell 增强（ble.sh）：新建 Git Bash 会话自动 source ble.sh（语法高亮 / 补全增强）。
+# 需将 blesh 放到内置资源 resources/blesh，或 ~/.local/share/blesh、~/blesh 等常见路径。
+shellEnhancement: {shell_enhancement}
+
 # 快捷键：格式为「修饰键+键」，修饰键 Ctrl/Shift/Alt，键名可为字母、F1-F12 等；
 # 空字符串 "" 表示禁用该快捷键（终端内 Ctrl+C 是中断信号，故复制默认 Ctrl+Shift+C）
 shortcuts:
@@ -251,6 +258,7 @@ shortcuts:
             copy_trim_trailing = self.copy_trim_trailing,
             confirm_close_running = self.confirm_close_running,
             follow_terminal_cwd = self.follow_terminal_cwd,
+            shell_enhancement = self.shell_enhancement,
             sc_command_palette = yaml_quoted(&self.shortcuts.command_palette),
             sc_search = yaml_quoted(&self.shortcuts.search),
             sc_new_terminal = yaml_quoted(&self.shortcuts.new_terminal),
@@ -363,6 +371,14 @@ impl ConfigState {
             .lock()
             .map(|c| c.scrollback_lines)
             .unwrap_or(DEFAULT_SCROLLBACK_LINES)
+    }
+
+    /// 当前是否启用 Shell 增强（ble.sh）：新建 Git Bash 会话据此自动 source ble.sh
+    pub fn shell_enhancement(&self) -> bool {
+        self.config
+            .lock()
+            .map(|c| c.shell_enhancement)
+            .unwrap_or(false)
     }
 
     /// 当前主题 id（启动时同步原生窗口底色用）

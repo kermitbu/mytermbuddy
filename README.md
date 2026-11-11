@@ -77,3 +77,12 @@ npm run build
 ```
 libcairo2-dev pkg-config libglib2.0-dev libatk1.0-dev libpango1.0-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libwebkit2gtk-4.1-dev
 ```
+
+ble
+starship
+eza
+bat 代替cat
+delta   => git diff
+zdiff3
+
+
