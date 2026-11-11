@@ -6,14 +6,14 @@
  * - 左侧：应用 logo + 标题 + 菜单栏（文件/编辑/视图/帮助）
  * - 右侧：布局开关按钮（活动栏 / 主侧栏 / 辅助侧栏）+ 窗口控制（最小/最大/关闭）
  * - 菜单栏"视图"含布局开关项，点击切换对应栏显隐（store.show*）
- * - 标题栏 @mousedown 调 startDragging 移动窗口（data-tauri-drag-region 在本环境未触发）；按钮 @mousedown.stop 阻止拖拽冒泡
+ * - 标题栏 @mousedown 用 mouse 事件 + setPosition 自管拖拽（Tauri 的 startDragging / data-tauri-drag-region 在本环境不稳定）；按钮 @mousedown.stop 阻止拖拽冒泡
  *
  * 注意：窗口控制仅在 Tauri 运行时生效（浏览器 vite 预览忽略，避免报错）。
  */
 import { ref, onMounted, onUnmounted } from "vue";
 import { usePanelStore } from "../stores/panelStore";
 import { useSessionStore } from "../stores/sessionStore";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWindow, PhysicalPosition } from "@tauri-apps/api/window";
 import CommandCenter from "./CommandCenter.vue";
 
 const store = usePanelStore();
@@ -154,18 +154,25 @@ onMounted(async () => {
   if (!isTauri) return;
   const w = getCurrentWindow();
   isMaximized.value = await w.isMaximized();
+  scaleFactor = await w.scaleFactor();
   unlistenResize = await w.onResized(async () => {
     isMaximized.value = await w.isMaximized();
+    scaleFactor = await w.scaleFactor();
   });
 });
 onUnmounted(() => unlistenResize?.());
-// 标题栏拖拽移动窗口（data-tauri-drag-region 在本环境未触发，故主动调用 startDragging）。
-// 但 startDragging 必须在 mousedown 同步调用，会启动 OS 拖拽会话并吞掉 dblclick —— 故检测双击序列，
-// 第二次快速 mousedown 跳过 startDragging，让 @dblclick 正常触发最大化/还原。
+// 标题栏拖拽移动窗口：Tauri 的 startDragging() / data-tauri-drag-region 在本机环境均不稳定，
+// 故改用原生 mouse 事件 + setPosition 自管，保证「点击住拖拽」可靠可用。
+// 按下即跟随、松手结束；DPR 缩放用 scaleFactor 把 CSS 像素差换算成物理像素。
+// 双击序列（两次 mousedown 间隔 <300ms、位移 <8px）跳过拖拽，交给 @dblclick 最大化/还原。
 let lastDownTime = 0;
 let lastDownX = 0;
 let lastDownY = 0;
-const onDragStart = (e: MouseEvent) => {
+let dragging = false;
+let dragStartMouse = { x: 0, y: 0 };
+let dragStartWin = { x: 0, y: 0 };
+let scaleFactor = 1;
+const onDragStart = async (e: MouseEvent) => {
   const now = Date.now();
   const isDouble =
     now - lastDownTime < 300 &&
@@ -175,7 +182,26 @@ const onDragStart = (e: MouseEvent) => {
   lastDownX = e.clientX;
   lastDownY = e.clientY;
   if (isDouble) return; // 双击序列：跳过拖拽，交给 @dblclick 最大化
-  if (isTauri) getCurrentWindow().startDragging();
+  if (!isTauri) return;
+  dragging = true;
+  dragStartMouse = { x: e.clientX, y: e.clientY };
+  // 记录窗口当前物理位置作为拖拽基准；await 完成后才挂监听，避免基准未就绪时跳变
+  const p = await getCurrentWindow().outerPosition();
+  dragStartWin = { x: p.x, y: p.y };
+  document.addEventListener("mousemove", onDragMove);
+  document.addEventListener("mouseup", onDragEnd);
+};
+const onDragMove = (e: MouseEvent) => {
+  if (!dragging) return;
+  const dx = (e.clientX - dragStartMouse.x) * scaleFactor;
+  const dy = (e.clientY - dragStartMouse.y) * scaleFactor;
+  // 不 await：避免每帧 IPC 串行阻塞，窗口跟随更跟手
+  void getCurrentWindow().setPosition(new PhysicalPosition(dragStartWin.x + dx, dragStartWin.y + dy));
+};
+const onDragEnd = () => {
+  dragging = false;
+  document.removeEventListener("mousemove", onDragMove);
+  document.removeEventListener("mouseup", onDragEnd);
 };
 </script>
 

@@ -1,5 +1,71 @@
 # AI 变更记录
 
+## 2026-11-11 标题栏空白区无法拖拽：CommandCenter 根容器误拦 mousedown
+
+- 背景/动机：标题栏改为 mouse 事件 + `setPosition` 自管拖拽后，用户反馈命令中心两侧的空白区（红框区域）按住拖不动。
+- 根因：两处空白都落在 `.tb-center`（`flex:1` 占满标题栏中段）内部，其根节点原有 `@mousedown.stop`（当初为防止点搜索框触发拖拽而加），把冒泡到 `.titlebar` 的 mousedown 全部拦掉。
+- 改动（`frontend/src/components/CommandCenter.vue`）：`@mousedown.stop` 从根容器收窄到搜索框 `.cc-box` 本身；根节点只保留 `@dblclick.stop`。搜索框仍不触发拖拽、可正常聚焦，两侧空白放行冒泡 → 拖拽生效。
+- 验证：`vue-tsc --noEmit` 通过。
+
+## 2026-11-11 光标乱跳（日志二次定位）：中间光标小帧提前清掉 just_resized 致重绘漏抑制
+
+- 背景/动机：第一轮按 `just_resized` 标记抑制 resize 重绘后，用户复测仍错乱并又给了 `cursor-trace.log`。日志第二次 resize（1384x892，行 264 `RESIZE_GRID` 设 `just_resized=true`）序列：`265` 先到一帧纯光标切换 `\e[?25l\e[?25h`（非重绘、prompt_n=0），`268` 才到 ls 整屏重绘 `\e[H Downloads...`。旧逻辑「遇到首个非重绘帧即清 `just_resized`」，被 `265` 那帧纯光标小帧过早清掉标记，导致 `268` 重绘帧未受抑制 → `NORM prompt_n=5` → `CUP_REWRITE 43;3H -> 38;3H shift=5`，光标被顶到倒数第 6 行（cy=37）。第一次/第三次 resize 因重绘帧紧跟 `RESIZE_GRID` 到达、无中间帧，所以没触发——这也解释了「时好时坏、偏移量随 resize 次数漂移」。
+- 根因：`just_resized` 的清除条件太宽泛（任意非重绘帧都清），而 resize 与重绘帧之间常夹着光标显示/隐藏（`\e[?25h`）、DSR 应答等无关小帧。
+- 关键改动（`src/terminal/mod.rs` `feed_bytes`）：
+  1. `suppress = self.startup.just_resized && is_repaint;` —— 抑制**只针对整屏重绘帧**，真实新提示符帧（`is_repaint=false`）不被抑制，仍照常归一化（避免「空回车后下移一行」回归）。
+  2. `prompt_n` 不再被 `suppress` 清零（仅 `adjust`/`strip_lf`/`reopen` 受 `suppress` 门控），以便用真实 `prompt_n` 判定。
+  3. 清除 `just_resized` 的条件收紧为「真实新提示符帧」：`if just_resized && prompt_frame && !is_repaint`。纯光标帧、整屏重绘帧都不解除标记，重绘序列结束、首个真实提示符出现才恢复归一化。
+- 验证：`cargo test --no-default-features` **73 passed / 0 failed**。新增回归 `resize_repaint_suppressed_through_intervening_cursor_frame`：先喂纯光标帧（断言标记仍在），再喂 ls 重绘帧，断言 `active` 不激活、CUP 原样渲染（带 shift=5 时仍落在第 10 行而非被减到第 5 行）。原有 `gitbash_empty_enter_keeps_prompts_contiguous` 等仍过，证明真实提示符归一化未回归。`cargo check` 通过。**实机 ConPTY 多次最大化/恢复切换仍建议用户再复测一次**。
+
+## 2026-11-11 光标乱跳（日志定位）：resize 后 ls 重绘被误判为提示符帧、用累计 shift 改写 CUP
+
+- 背景/动机：用户按上一轮方案加了 `cursor-trace.log` 黑匣子并提供了实机日志。日志直接抓到了 bug：切换最大化/恢复（`WINDOW_RESIZE`→`RESIZE_CMD`→`RESIZE_GRID`）后，ConPTY 按新宽度整屏重绘 `ls` 目录列表（`\e[H` 开头 + 绝对 CUP），该帧被 `prompt_leading_lf_positions` 误判为提示符帧（`prompt_n=1`），重新激活归一化窗口，于是 `CUP_REWRITE 38;3H -> 37;3H shift=1` 把列表与光标的绝对行号整体上移。而 `shift` 在多次提示符帧里跨帧累加（日志里 1→2），所以光标会被顶到「倒数第二行、倒数第 4~5 行」，且偏移量不固定——与用户描述完全吻合。前端 `SNAP` 与后端 `AFTER` 每帧一致，证明问题纯在后端 grid 光标被改写，非前后端不同步。
+- 根因：归一化窗口仅靠 `prompt_n>0`（含 `ESC[<SGR>m\r\n` 的程序输出）或 `redraw` 重激活，缺少上下文判别。resize 后 ConPTY 的整屏重绘帧（以 `\e[H` 开头、无 ED、含 SGR+CRLF 前导 + 绝对 CUP）与真实新提示符（空回车后，不以 `\e[H` 开头）形态相似，被同样归一化；但其 CUP 已是 ConPTY 为新布局算好的正确坐标，套用陈旧/累计 shift 必然错位。此前的 `done` 闩锁方案会过度抑制（连 `clear`/空回车重绘也禁掉，5 个既有测试失败），故改用 resize 上下文判别。
+- 关键改动点（`src/terminal/mod.rs`）：
+  1. `StartupStrip` 新增 `just_resized: bool`（默认 false）。`resize()` 里在清零 `shift/active/budget` 的同时置 `just_resized=true`。
+  2. `feed_bytes` 新增 `suppress = self.startup.just_resized`：suppress 时 `prompt_n` 强制为 0、`adjust`/`strip_lf` 强制为 false，**整帧不归一化**，ConPTY 的整屏重绘原样渲染。
+  3. 帧末清理标记：仅当本帧**不是**「以 `\e[H` 开头且无 ED」的整屏重绘帧（`is_repaint`）时才把 `just_resized` 清回 false；即连续多帧重绘都被抑制，直到首个真实提示符/普通输出帧出现再恢复正常归一化。
+  4. 诊断日志 `NORM` 行新增 `repaint`、`AFTER` 行新增 `suppress`，便于后续定位。
+- 约束与权衡：真实新提示符（空回车后）不以 `\e[H` 开头、且未经历 resize（`just_resized=false`），仍照常归一化，故「按回车后往下串 1 行」的旧问题不回归；`clear`/`cls` 重绘（带 ED，走 `redraw` 分支）也不受影响。仅抑制「resize 后紧跟的 `\e[H` 整屏重绘」，正是用户复现路径。
+- 验证：`cargo test --no-default-features` **72 passed / 0 failed**（新增 2 个回归测试：`ls_redraw_after_resize_is_not_normalized` 设 `just_resized` 后断言 CUP 原样渲染不偏移；`resize_repaint_keeps_just_resized_flag_until_normal_frame` 验证多帧重绘抑制与标记清除时机）。`cargo check` 通过。**实机 ConPTY 复测待用户确认**（日志已证明路径，但真机最大化/恢复多次仍建议复测一次）。
+
+## 2026-11-11 诊断日志改为「启动即落盘」（用户反馈 .myterm 下找不到文件）
+
+- 背景/动机：用户反馈 `C:\Users\buxiangkun\.myterm` 下没有 `cursor-trace.log`。排查发现两个叠加原因：① 运行中的 `myterm` 进程启动于 17:35，早于 Rust 诊断代码编译，旧二进制没有 `dump_cursor_trace` 命令与新右键菜单；② 上一版设计**必须手动点「导出光标诊断」才写文件**，用户只发现光标错了、不会额外去点按钮，且应用未重启时连按钮都不存在。
+- 关键改动点：
+  1. `src/cursor_trace.rs`：`State` 从「纯内存缓冲」升级为「内存环形缓冲 + 实时文件句柄」；新增 `init(app)` 在 `main.rs` 的 `setup` 最前面调用，**应用启动即在数据目录创建/清空 `cursor-trace.log` 并写入表头**；`push_raw` 每条事件 `writeln! + flush` 实时追加（write-through）。新增 `cursor_trace_path()` 命令返回绝对路径。
+  2. `frontend/src/cursorTrace.ts`：前端事件除攒本地数组外，每秒最多一次 `trace_batch` 批量同步到后端实时文件；`markCursorIssue()` 改为**自动导出**（不再要求再点一次按钮），并在控制台打印文件路径；导出只推增量避免重复行与并发竞态。
+  3. 移除 `markCursorIssue` 里重复的即时事件与并发 flush；导出/标记都走单一路径。
+- 约束与权衡：实时追加会有极少量文件 IO（只在关键事件，纯文本包不记，正常每秒几十行以内），定位后可随诊断模块一起删除；`dump_cursor_trace` 仍保留，作用改为把前后端合并按时间排序后**重写**同一文件（更便于阅读），不再是唯一落盘途径。
+- 验证：`cargo check` 0 warning；`cargo test --no-default-features` 70 passed / 0 failed；`npm run build`（vue-tsc + vite）通过。**必须重启 `npm run tauri dev`**（Rust 改动需重编译）；启动后无需任何操作即可在 `~/.myterm/cursor-trace.log` 看到含 3 行表头文件，这是判断诊断代码是否生效的最快办法。
+
+## 2026-11-11 新增光标诊断黑匣子（上一轮修复后 Git Bash 仍错乱，改为先取真实字节流证据）
+
+- 背景/动机：上一轮的 3 个根因修复（DSR 应答回写、跨帧 shift 收敛、resize 顺序）单测全绿但**实机仍复现**。停止继续静态推理，改为采集可关联的真实时序证据：用户描述「发现时位置已经错了」，说明需要能标记时刻并向前回溯，而不是事后截图。
+- 关键改动点：
+  1. `src/cursor_trace.rs`（新增）：内存环形缓冲 8000 行，前后端事件统一 `<epoch_ms> <来源> <事件>` 时间线；`escape()` 把 PTY 字节转成可读转义（`\e[3;3H\r\n`）。命令 `trace_batch`（前端批量推）、`trace_event`（即时 USER_MARK）、`dump_cursor_trace`（按时间数值排序写入 `~/.myterm/cursor-trace.log` 并返回路径）。零常态 IPC：前端攒本地数组，导出时才推送。
+  2. 后端埋点：`feed_bytes` 记录 `PTY_IN`（原始包 + 包前光标）、`NORM`（归一化判定/shift/active）、`CUP_REWRITE`（原行→改写行 + shift）、`AFTER`（包后光标/视口/历史）；`resize()` 记 `RESIZE_GRID`；`registry.resize` 记 `RESIZE_CMD`；DSR 应答写回记 `REPLY_WRITE`。**只记含 ESC 或换行的包**，纯文本输出不记。`TermState` 加 `trace_id`（本地/SSH 会话创建时设置）区分多 tab。
+  3. 前端 `frontend/src/cursorTrace.ts`（新增）+ `TerminalCanvas.vue` 埋点：`MOUNT/UNMOUNT`、`WINDOW_RESIZE`、`RO_CALLBACK`、`FIT`（含 w/h/cellH/dpr）、`RESIZE_SCHEDULE` / `RESIZE_SUPPRESSED` / `RESIZE_SENT`、`ZOOM`、`SNAP`（仅光标/视口/行数变化时记）。
+  4. 终端右键菜单新增两项：**「标记光标异常（诊断）」**（写 `USER_MARK` 锚点）、**「导出光标诊断日志」**（合并落盘）。同时移除旧的每秒刷屏 `[term-diag]` / `[term-fit]` 控制台日志。
+- 使用流程：`npm run tauri dev` → 打开 Git Bash → 满屏输出 + 几次回车 → 反复最大化/恢复、切主题页再回来 → **一旦发现光标位置错了立刻点右键「标记光标异常」** → 点「导出光标诊断日志」→ 控制台打印文件路径，把 `cursor-trace.log` 发回分析。日志里 `USER_MARK` 之前几百毫秒的 `PTY_IN/CUP_REWRITE/RESIZE_*/SNAP` 就能还原光标是怎么被搬走的。
+- 约束与权衡：诊断模块是**临时工具**，定位后可整体删除；缓冲上限 8000 行、只在关键事件记录，正常操作几乎无开销；日志含 PTY 原始输出片段（可能有命令内容），仅本地落盘不上传。
+- 验证：`cargo test --no-default-features` 70 passed / 0 failed（新增 3 个诊断模块单测）；`cargo check` 0 warning；`npm run build`（vue-tsc + vite）通过。实机日志待用户采集。
+
+## 2026-11-11 定案：Git Bash 光标随机乱跳（DSR 应答丢失 + 跨帧 shift 污染 + resize 顺序反了）
+
+- 背景/动机：用户长期反馈 Git Bash 光标「一会儿倒数第二行、一会儿倒数第 4~5 行」「没找到触发方式、发现时已经错了」，最大化/恢复、切主题重挂载后必现。翻阅 `AICHANGELOG` 发现此前十余次修复（首行空白、CUP 归一化、回车下串行、clear 重绘、重挂载抑制 resize、位图/行数对齐）**全部集中在前端 resize 时序与字节流归一化本身**，反复打补丁未触及两处架构级根因。
+- 真实根因（3 个，均在后端，互相叠加）：
+  1. **终端应答从未写回 PTY（主因）**：`TermState` 用 `Term::new(..., VoidListener)`，`VoidListener::send_event` 是空实现。alacritty 收到 `ESC[6n` 会把 `\x1b[行;列R` 作为 `Event::PtyWrite` 发出，应由宿主写回 PTY；MyTerm 直接丢弃。Git Bash 的 readline 在换行 / 重绘 / resize 后靠 DSR 查询光标位置，拿不到应答只能按猜测重绘提示符 → 光标随机落在倒数几行，且「发现时位置已经错了」（异步、无固定触发动作）。
+  2. **`StartupStrip.shift` 跨帧累积污染任意 CUP（偏移量不固定的成因）**：`feed_bytes` 旧条件 `adjust = active || shift > 0`，只要 shift 非零，**任意包**（普通彩色输出、用户程序自己的 `ESC[行;列H`、ConPTY 整屏重绘）里的所有 CUP 都被减去这个陈旧偏移；而 shift 只在无参归位 `ESC[H` 时清零，Git Bash 提示符帧用带参 CUP 不清零。整屏重绘会为屏上**每个**历史提示符重发一次前导换行，shift 每次重绘翻倍累积 → 光标被顶到倒数第 2/4/5 行，偏移量随会话时长/重绘次数漂移。`resize()` 也完全没清 shift，窗口尺寸变了旧偏移仍生效。
+  3. **resize 与 PTY 字节解析顺序反了（最大化/恢复必错的确定性成因）**：`registry.resize()` 先 `master.resize()`（shell 收 SIGWINCH 立刻按新尺寸整屏重绘、发出绝对定位 CUP）再投递 `resize_tx`；而 `term_task` 的 tick 里是**先 `feed_bytes` 再 `st.resize()`**，重绘帧按【旧尺寸】grid 解析，光标被 clamp/错位。
+- 关键改动点：
+  1. `src/terminal/mod.rs`：新增 `PtyReplies`（实现 `EventListener`，`Arc<Mutex<Vec<u8>>>` 收集 `Event::PtyWrite`），`TermState` 从 `Term<VoidListener>` 改为 `Term<PtyReplies>` 并暴露 `take_pty_replies()`；`build_full_buffer` 签名同步。
+  2. `src/session/local.rs` / `src/session/ssh.rs`：`term_task` 每 tick 取走应答写回 PTY / SSH channel（DSR、DA 等），本地侧带 `log::debug`；同时把 `st.resize()` 排到 `feed_bytes()` **之前**。
+  3. `src/terminal/mod.rs` 归一化收敛：`resize()` 清零 `shift` / `active` / `budget`；`reset_after_clear()` 清零 `shift`（保留 active，否则 clear 后首行空白回归）；整屏重绘帧（同帧 ≥2 个提示符前导换行）归零 shift；`adjust` 收紧为「仅启动窗口 / 提示符帧 / 清屏重绘帧」，普通帧的 CUP 原样交给 alacritty。
+  4. `frontend/src/components/TerminalCanvas.vue`：移除三处掩盖症状的兜底——`draw()` 里光标越界 clamp 到末行并自动 `scrollToPrompt()`、收到快照时「display_offset 由 0 变正就 `term_scroll_to(0)`」、以及每秒刷屏的 `[term-diag]` / 行数差异诊断日志。这些会在 resize/重绘瞬态主动搬动视口，是二次扰动源。
+- 约束与权衡：shift 仍跨帧累计（ConPTY 的 CUP 行号按「未吞换行」的累计布局递增，不能改成纯帧内），但只在布局重置事件（resize / clear / 整屏重绘）失效，且不再套用到非归一化帧。前端只保留低频 `[term-fit] resize` / `[term-lifecycle]` 日志。DSR 应答写回是标准终端行为，对 CMD/PowerShell/SSH 同样有益（无副作用）。
+- 验证：`cargo test --no-default-features` **67 passed / 0 failed**（新增 5 个回归测试：DSR 光标位置应答、DA 应答、resize 清零 shift、普通 CUP 帧不被陈旧 shift 改写、整屏重绘归零 shift）；顺手修复历史遗留的过期断言 `config::tests::commented_yaml_is_parseable`（paste 默认值改为多组合键后写死单组合）。`cargo check` 与 `npm run build`（vue-tsc 0 错误）通过。`cargo clippy` 因用户正运行 `tauri dev` 占用 `libresource.a` 未能完成（非代码问题）。**实机 ConPTY 复测待用户确认**。
+
 ## 2026-11-10 修复独立设置页切主题重挂载后光标错位（重挂载首帧发了毁灭性 resize）
 
 - 背景/动机：用户报告 gitbash 满屏输出 + 2 次回车，在独立设置页切主题、返回后光标「跑到倒数第二个提示符」。关键区分：**通过搜索框（命令面板）快速改主题没问题，只有走独立设置页（卸载+重挂载终端组件）才复现**——直接把根因锁定在前端组件生命周期，而非主题/resize 本身（搜索框切主题同样走 palette 但组件不卸载就正常）。

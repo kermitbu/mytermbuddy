@@ -152,6 +152,10 @@ impl SessionRegistry {
     /// 投递顺序保证：本地 Term 侧一定收到 resize 消息（先发 channel，PTY 失败仅作为
     /// 错误返回，不阻断）——否则 PTY resize 失败时本地 grid 也不重排，前端停留在旧尺寸。
     pub fn resize(&self, session_id: &str, cols: u16, rows: u16) -> Result<(), String> {
+        crate::cursor_trace::log(
+            "rust",
+            format!("[{}] RESIZE_CMD cols={} rows={}", session_id, cols, rows),
+        );
         self.with_handle(session_id, |h| {
             // SSH 会话无 PTY master，尺寸调整只走 resize_tx（后台 task 调 window_change）；
             // 本地 PTY 同时调 master.resize 与 resize_tx（两者幂等，低频丢新无影响）

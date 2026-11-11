@@ -11,6 +11,7 @@
 mod channel;
 mod clipboard;
 mod config;
+mod cursor_trace;
 mod history;
 mod hosts;
 mod key_manager;
@@ -69,6 +70,9 @@ fn main() {
             shell_integration::directory_arg(&std::env::args().collect::<Vec<_>>()),
         ))
         .setup(|app| {
+            // 诊断日志：启动时即创建/清空 cursor-trace.log 并实时追加，
+            // 用户随时能在数据目录找到文件，不依赖任何导出动作。
+            cursor_trace::init(app.handle());
             // setup 阶段注入 AppHandle 并种子本地 shell 主机：此时 Tauri 已就绪，
             // 可安全克隆 handle 供后续事件推送。setup 在主线程同步执行、返回前窗口不显示，
             // 故这里只允许纯内存 / 少量文件读取，外部进程探测一律放到后台任务。
@@ -128,6 +132,10 @@ fn main() {
             session::local::detect_local_shells,
             session::local::detect_local_shells_deep,
             session::local::enable_shell_enhancement,
+            cursor_trace::trace_batch,
+            cursor_trace::trace_event,
+            cursor_trace::dump_cursor_trace,
+            cursor_trace::cursor_trace_path,
             session::handle_input,
             session::write_session,
             session::resize_session,

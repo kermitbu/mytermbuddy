@@ -192,11 +192,9 @@ pub fn spawn_ssh_session(
     let (resize_tx, resize_rx) = tokio::sync::mpsc::channel::<(u16, u16)>(16);
     let (close_tx, close_rx) = tokio::sync::mpsc::channel::<()>(1);
 
-    let term_state = Arc::new(std::sync::Mutex::new(TermState::new_with_history(
-        params.cols,
-        params.rows,
-        params.scrollback,
-    )));
+    let mut ts = TermState::new_with_history(params.cols, params.rows, params.scrollback);
+    ts.set_trace_id(&params.host_id);
+    let term_state = Arc::new(std::sync::Mutex::new(ts));
 
     // 占位 SessionHandle：PTY 字段为 None，关闭走 ssh_close_tx；
     // 连接成功前输入进队缓冲（连接失败随 handle 移除丢弃），不影响主流程。
@@ -371,21 +369,27 @@ async fn ssh_session_task(
             }
             // 16ms tick：排空远端输出 → Term → 攒包推快照
             _ = ticker.tick() => {
-                let snapshot = {
+                let (snapshot, replies) = {
                     let mut st = term_state.lock().expect("term state poisoned");
-                    for bytes in pty_out.drain() {
-                        st.feed_bytes(&bytes);
-                    }
-                    // 兜底：排空 select 两次轮询之间到达的 resize（TermState::resize 幂等，重复应用无副作用）
+                    // 与本地会话一致：先 resize 再解析字节，避免远端按新尺寸重绘的帧
+                    // 被按旧尺寸 grid 解析导致光标错位。
                     while let Ok((cols, rows)) = resize_rx.try_recv() {
                         st.resize(cols, rows);
                     }
+                    for bytes in pty_out.drain() {
+                        st.feed_bytes(&bytes);
+                    }
+                    // 终端应答（DSR 光标位置报告等）写回远端，否则远端 readline 定位不到光标
+                    let replies = st.take_pty_replies();
                     if st.take_dirty() {
-                        Some(st.snapshot(&session_id))
+                        (Some(st.snapshot(&session_id)), replies)
                     } else {
-                        None
+                        (None, replies)
                     }
                 };
+                if !replies.is_empty() {
+                    let _ = write_half.data(std::io::Cursor::new(replies)).await;
+                }
                 if let Some(snapshot) = snapshot {
                     let _ = app.emit("session-output", snapshot);
                 }

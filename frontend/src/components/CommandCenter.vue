@@ -7,8 +7,9 @@
  * ↑↓ 选择、Enter 执行、Esc 收起、点击外部关闭。
  *
  * 标题栏两个陷阱：
- * - 整条 .titlebar 绑了 @mousedown → startDragging()，本组件根必须 @mousedown.stop / @dblclick.stop，
- *   否则无法聚焦输入框；.titlebar 是 user-select:none，输入框需覆写 user-select:text。
+ * - 整条 .titlebar 绑了 @mousedown → 拖拽移动窗口；本组件只有搜索框 .cc-box 需要 @mousedown.stop
+ *   （否则点搜索框会触发拖拽、无法聚焦输入框），根节点 .tb-center 的空白区域应放行冒泡以支持拖拽。
+ *   .titlebar 是 user-select:none，输入框需覆写 user-select:text。
  * - 下拉必须 Teleport 到 body：.titlebar 的 backdrop-filter 与 .app-layout 的 contain 会裁剪浮层。
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
@@ -404,12 +405,13 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="tb-center" @mousedown.stop="onCenterMouseDown" @dblclick.stop>
+  <div class="tb-center" @dblclick.stop>
     <div
       ref="boxEl"
       class="cc-box"
       :class="{ 'is-open': opened }"
       :title="opened ? '' : tipTitle"
+      @mousedown.stop="onCenterMouseDown"
       @click="open"
       @mouseenter="setHover(true)"
       @mouseleave="setHover(false)"

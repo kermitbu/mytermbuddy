@@ -782,6 +782,7 @@ pub fn spawn_local_session(
     // 使 CMD / Git Bash 可见区顶部凭空多一空白行（PowerShell 无此现象）。
     // SSH 远端字节流不启用（远端 MOTD / rc 首行属于真实内容，本迭代不碰远程 SSH 处理）。
     let mut term_state_inner = TermState::new_with_history(cols, rows, scrollback);
+    term_state_inner.set_trace_id(&session_id);
     term_state_inner.enable_startup_crlf_strip();
     let term_state = std::sync::Arc::new(std::sync::Mutex::new(term_state_inner));
 
@@ -864,8 +865,16 @@ async fn term_task(
         tokio::select! {
             _ = ticker.tick() => {
                 // 锁段：排空 PTY 字节 + resize + 快照生成（dirty 由 TermState 内部标记）
-                let (snapshot, had_output) = {
+                let (snapshot, had_output, replies) = {
                     let mut st = state.lock().expect("term state poisoned");
+                    // 顺序铁律：先应用 resize，再解析 PTY 字节。
+                    // `registry.resize` 先调 master.resize（shell 收到 SIGWINCH 立刻按新尺寸
+                    // 整屏重绘、发出 `ESC[行;列H` 绝对定位），随后才把尺寸投递到 resize_tx。
+                    // 若先 feed_bytes 再 resize，重绘帧会按【旧尺寸】的 grid 解析，光标被
+                    // clamp/错位——这是「最大化/恢复后光标错乱」的确定性成因。
+                    while let Ok((cols, rows)) = resize_rx.try_recv() {
+                        st.resize(cols, rows);
+                    }
                     // 排空 PTY 字节（move 语义零 clone）；只要有新输出 feed_bytes 内部就置脏，
                     // 否则快照永不重推、前端停在首帧，终端表现为「卡死不响应」
                     let mut had_output = false;
@@ -873,16 +882,29 @@ async fn term_task(
                         had_output = true;
                         st.feed_bytes(&bytes);
                     }
-                    // resize 请求在 tick 内排空（Term grid 重排后需重推快照）
-                    while let Ok((cols, rows)) = resize_rx.try_recv() {
-                        st.resize(cols, rows);
-                    }
+                    // alacritty 在解析 `ESC[6n` 等查询时产生的应答（DSR 光标位置报告等），
+                    // 必须写回 PTY 才能让 shell/readline 获知真实光标位置。
+                    let replies = st.take_pty_replies();
                     if st.take_dirty() {
-                        (Some(st.snapshot(&session_id)), had_output)
+                        (Some(st.snapshot(&session_id)), had_output, replies)
                     } else {
-                        (None, had_output)
+                        (None, had_output, replies)
                     }
                 };
+                if !replies.is_empty() {
+                    log::debug!("term_task: 写回终端应答 {} 字节", replies.len());
+                    crate::cursor_trace::log(
+                        "rust",
+                        format!(
+                            "[{}] REPLY_WRITE data={}",
+                            session_id,
+                            crate::cursor_trace::escape(&replies, 64),
+                        ),
+                    );
+                    if writer.write_all(&replies).and_then(|_| writer.flush()).is_err() {
+                        break;
+                    }
+                }
                 // Shell 增强：等 PTY 首帧输出（shell 已完成初始化、进入交互态）后写入一次
                 // `source ble.sh`，避免命令在 shell 尚未就绪时被启动帧吞掉。
                 // 与键盘输入共用同一 writer（term_task 独占），写失败视为 PTY 已死。

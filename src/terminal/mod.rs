@@ -14,7 +14,7 @@
 
 pub mod keys;
 
-use alacritty_terminal::event::VoidListener;
+use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::Flags;
@@ -27,6 +27,34 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// 见 `TermState::new_with_history`
 #[cfg(test)]
 const SCROLLBACK_LINES: usize = 10_000;
+
+/// 收集 alacritty 需要**写回 PTY** 的应答字节（DSR 光标位置报告 `ESC[行;列R`、
+/// 主/次设备属性等）。
+///
+/// `VoidListener` 的 `send_event` 是空实现，这些应答会被静默丢弃：Git Bash 的
+/// readline 在换行 / 重绘 / 窗口尺寸变化后会发 `ESC[6n` 查询光标位置，等不到
+/// `\x1b[行;列R` 就只能按猜测重绘提示符——这是「光标随机落在倒数第 2/4/5 行」
+/// 的根因之一。这里把应答攒进共享队列，`term_task` 每 tick 取走并写入 PTY。
+#[derive(Clone, Default)]
+pub struct PtyReplies(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl EventListener for PtyReplies {
+    fn send_event(&self, event: Event) {
+        if let Event::PtyWrite(text) = event {
+            self.0
+                .lock()
+                .expect("pty replies poisoned")
+                .extend_from_slice(text.as_bytes());
+        }
+    }
+}
+
+impl PtyReplies {
+    /// 取走并清空本 tick 累积的应答字节（零拷贝移交）。
+    pub fn take(&self) -> Vec<u8> {
+        std::mem::take(&mut *self.0.lock().expect("pty replies poisoned"))
+    }
+}
 
 /// 帧归一化的字节预算（护栏）：窗口内最多检查这么多字节，
 /// 之后无条件关闭，避免异常 PTY 长期不输出内容导致会话中途被干预。
@@ -179,6 +207,10 @@ fn has_param_cup(bytes: &[u8]) -> bool {
 struct StartupStrip {
     /// 窗口是否仍生效
     active: bool,
+    /// 刚发生过 resize：下一个 `\e[H` 整屏重绘（如 resize 后 ConPTY 按新布局重绘 ls 列表）
+    /// 由 ConPTY 自行正确重排，绝不可再套用累计 shift 改写其 CUP，否则光标被顶到倒数几行。
+    /// 该帧处理完后若仍是以 `\e[H` 开头的重绘帧则保持，直到首个非重绘帧才清除。
+    just_resized: bool,
     /// 窗口内已检查的字节数，超过 `STARTUP_STRIP_BUDGET` 强制关闭
     budget: usize,
     /// 是否启用了归一化（SSH 会话始终为 false，不参与重绘重激活）
@@ -288,7 +320,9 @@ impl Dimensions for GridSize {
 /// 共享约定：TermState 装在 `Arc<Mutex<>>` 里（SessionHandle.term 供滚动 command
 /// 短锁访问，term_task 持锁攒包/快照），所以 dirty 标志收进结构体而非 task 局部变量。
 pub struct TermState {
-    term: Term<VoidListener>,
+    term: Term<PtyReplies>,
+    /// alacritty 应答队列（与 term 内 event_proxy 共享）；term_task 每 tick 取走写回 PTY
+    pty_replies: PtyReplies,
     parser: alacritty_terminal::vte::ansi::Processor,
     /// 内容/滚动/尺寸变化标记：term_task 每 tick 检查并重置，决定是否重推快照
     dirty: bool,
@@ -299,6 +333,8 @@ pub struct TermState {
     prev_max_line_no: u32,
     /// 启动帧归一化窗口；默认关闭，仅本地 PTY 会话经 `enable_startup_crlf_strip` 启用
     startup: StartupStrip,
+    /// 诊断用会话标识（多 tab 时区分日志来源）；空串表示未设置
+    trace_id: String,
 }
 
 impl TermState {
@@ -314,6 +350,7 @@ impl TermState {
             scrolling_history: history,
             ..Config::default()
         };
+        let pty_replies = PtyReplies::default();
         Self {
             term: Term::new(
                 config,
@@ -321,19 +358,35 @@ impl TermState {
                     cols: cols as usize,
                     rows: rows as usize,
                 },
-                VoidListener,
+                pty_replies.clone(),
             ),
+            pty_replies,
             parser: alacritty_terminal::vte::ansi::Processor::new(),
             dirty: true, // 首帧强制推送
             line_times: Vec::new(),
             prev_max_line_no: 0,
             startup: StartupStrip {
                 active: false,
+                just_resized: false,
                 budget: 0,
                 enabled: false,
                 shift: 0,
             },
+            trace_id: String::new(),
         }
+    }
+
+    /// 设置诊断会话标识（创建会话时调用，仅影响日志）
+    pub fn set_trace_id(&mut self, id: &str) {
+        self.trace_id = id.to_string();
+    }
+
+    /// 诊断日志：带会话标识的 Rust 侧事件
+    fn trace(&self, event: impl AsRef<str>) {
+        crate::cursor_trace::log(
+            "rust",
+            format!("[{}] {}", self.trace_id, event.as_ref()),
+        );
     }
 
     /// 启用 ConPTY 帧归一化（仅本地 PTY 会话调用）。
@@ -345,14 +398,29 @@ impl TermState {
         self.startup.budget = 0;
         self.startup.enabled = true;
         self.startup.shift = 0;
+        self.startup.just_resized = false;
     }
 
     /// 调整 grid 尺寸（alacritty 内部自动重排并保留 scrollback）
     pub fn resize(&mut self, cols: u16, rows: u16) {
+        let old = (self.term.grid().screen_lines(), self.term.columns());
+        self.trace(format!(
+            "RESIZE_GRID old={}x{} new={}x{} old_shift={} old_active={}",
+            old.1, old.0, cols, rows, self.startup.shift, self.startup.active,
+        ));
         self.term.resize(GridSize {
             cols: cols as usize,
             rows: rows as usize,
         });
+        // 尺寸变化后 ConPTY 会按新布局整屏重绘：旧的累计行偏移与「新屏幕的绝对行号」
+        // 不再对应，必须解绑，否则 resize 后第一帧的所有 CUP 都被减去陈旧 shift，
+        // 光标直接落到倒数几行（用户反馈「切换最大化/恢复时光标错乱」）。
+        self.startup.shift = 0;
+        self.startup.active = false;
+        self.startup.budget = 0;
+        // 标记刚 resize：随后的 `\e[H` 整屏重绘（如 ls 列表重排）由 ConPTY 自行正确重排，
+        // 本帧（连同后续重绘帧）不再套用归一化，直到首个非重绘帧才解除。
+        self.startup.just_resized = true;
         self.dirty = true;
     }
 
@@ -371,6 +439,18 @@ impl TermState {
     /// 能被一并处理；`\r` 只归列不换行，始终透传。
     /// 每帧包末即收敛，帧外字节流零干预（仅保留未消费的行偏移）。
     pub fn feed_bytes(&mut self, bytes: &[u8]) {
+        // 诊断：只记录含 ESC/换行的「有趣」包，纯文本输出不记（避免刷屏）。
+        let interesting = crate::cursor_trace::interesting(bytes);
+        let before = self.term.grid().cursor.point;
+        if interesting {
+            self.trace(format!(
+                "PTY_IN len={} cy={} cx={} data={}",
+                bytes.len(),
+                before.line.0,
+                before.column.0,
+                crate::cursor_trace::escape(bytes, 160),
+            ));
+        }
         // clear/cls 会触发 ConPTY 再次整屏重绘，重新发送前导 CRLF/第 2 行定位。
         // 检测到重绘帧时重新激活窗口；本帧只做行偏移修正、不吞 `\n`，
         // 因为 `\e[K\r\n` × 24 是 ConPTY 逐行刷屏，吞掉会破坏屏幕重绘。
@@ -385,6 +465,21 @@ impl TermState {
             && !bytes
                 .windows(4)
                 .any(|w| w == b"\x1b[2J" || w == b"\x1b[3J");
+        // 整屏重绘帧（以 `\e[H` 开头且无 ED）：resize 后 ConPTY 按新布局重绘 ls 列表、
+        // 空回车后重绘历史提示符都属此类。用于判定是否抑制归一化、以及何时解除抑制标记。
+        let is_repaint = bytes
+            .windows(3)
+            .any(|w| w == b"\x1b[H")
+            && !bytes
+                .windows(4)
+                .any(|w| w == b"\x1b[2J" || w == b"\x1b[3J");
+        // 抑制归一化：仅在「刚 resize 且本帧是整屏重绘」时成立。这样：
+        //  · resize 后 ConPTY 自行正确重排的整屏重绘（ls 列表……）完全跳过归一化，
+        //    不会被累计 shift 改写绝对定位 CUP（见 cursor-trace.log 的 CUP_REWRITE 行）；
+        //  · 中间的纯光标帧（`\e[?25h` 等，非重绘）不会误清标记；
+        //  · 真实新提示符帧（`\e[H` 开头，prompt_n>0）不被抑制，仍正常归一化
+        //    （否则空回车后提示符整体下移一行）。
+        let suppress = self.startup.just_resized && is_repaint;
         let mut prompt_lf = [0usize; 16];
         let prompt_n = if candidate {
             prompt_leading_lf_positions(bytes, &mut prompt_lf)
@@ -393,23 +488,48 @@ impl TermState {
         };
         // 只有真正命中提示符/重绘帧的帧才重激活并吞行，普通彩色输出不参与
         let prompt_frame = prompt_n > 0;
-        if (redraw || prompt_frame) && !self.startup.active {
+        if (redraw || prompt_frame) && !self.startup.active && !suppress {
             self.startup.active = true;
             self.startup.budget = 0;
         }
 
-        // 窗口已收敛但仍有未消费的行偏移时，继续修正本包内的绝对定位
-        // （提示符文本与末尾 `ESC[3;3H` 可能分帧到达）
-        let adjust = self.startup.active || self.startup.shift > 0;
+        // 整屏重绘帧（同帧含 ≥2 个提示符前导换行）会把屏上所有历史提示符重发一遍，
+        // CUP 绝对行号从「当前新布局」重新起算。跨帧累计的 shift 必须归零，否则每重绘
+        // 一次就翻倍叠加，光标被顶到倒数第 2 / 4 / 5 行（偏移量随重绘次数漂移）。
+        if prompt_n > 1 {
+            self.startup.shift = 0;
+        }
+
+        // 关键：只对**归一化目标帧**改写 CUP。
+        // 旧实现 `adjust = active || shift > 0` 会在 shift 非零时改写任意后续包，
+        // 包括普通彩色输出、用户程序自己发的 `ESC[行;列H`、resize 后的整屏重绘。
+        // 这些字节的绝对坐标与「我们吞过几个 \n」无关，套用 shift 必然错位。
+        // shift 本身仍需跨帧累计（ConPTY 的 CUP 行号按未吞换行的累计布局递增），
+        // 但只在下面的布局重置事件（resize / clear / 整屏重绘）上失效。
+        let adjust = (self.startup.active || redraw || prompt_frame) && !suppress;
         let mut abs_pos = [0usize; 16];
         let abs_n = if adjust {
             startup_abs_positions(bytes, &mut abs_pos)
         } else {
             0
         };
+        if interesting {
+            self.trace(format!(
+                "NORM enabled={} active={} repaint={} redraw={} prompt_n={} adjust={} shift={} abs_n={} strip_lf={}",
+                self.startup.enabled,
+                self.startup.active,
+                is_repaint,
+                redraw,
+                prompt_n,
+                adjust,
+                self.startup.shift,
+                abs_n,
+                self.startup.active && !redraw && !prompt_frame,
+            ));
+        }
         // 提示符帧按位置精确吞行，不再走启动窗口的严格条件（其首行可能已有内容、
-        // 光标也可能不在第 0 行）；清屏重绘帧仍完全不吞。
-        let strip_lf = self.startup.active && !redraw && !prompt_frame;
+        // 光标也可能不在第 0 行）；清屏重绘帧仍完全不吞。resize 重绘帧完全跳过。
+        let strip_lf = self.startup.active && !redraw && !prompt_frame && !suppress;
         let mut abs_i = 0usize;
         let mut prompt_i = 0usize;
         let mut idx = 0usize;
@@ -435,11 +555,18 @@ impl TermState {
                     Some((legacy, row, col, end))
                 };
                 if let Some((legacy, row, col, end)) = legacy_row2 {
+                    let orig_row = row;
                     let row = if legacy {
                         1
                     } else {
                         row.saturating_sub(self.startup.shift as usize).max(1)
                     };
+                    if interesting {
+                        self.trace(format!(
+                            "CUP_REWRITE {orig_row};{col}H -> {row};{col}H legacy={legacy} shift={}",
+                            self.startup.shift,
+                        ));
+                    }
                     let mut buf = [0u8; 24];
                     let mut n = 0;
                     buf[n] = 0x1b;
@@ -493,6 +620,26 @@ impl TermState {
         // 视口首行行号仍停在上限+1。识别到该帧就在包末统一清一次，与 clear_screen() 等价。
         if is_clear_redraw(bytes) {
             self.reset_after_clear();
+        }
+        if interesting {
+            let grid = self.term.grid();
+            self.trace(format!(
+                "AFTER cy={} cx={} off={} hist={} rows={} shift={} active={} suppress={}",
+                grid.cursor.point.line.0,
+                grid.cursor.point.column.0,
+                grid.display_offset(),
+                grid.history_size(),
+                grid.screen_lines(),
+                self.startup.shift,
+                self.startup.active,
+                suppress,
+            ));
+        }
+        // 清除 resize 抑制标记：仅当「真实新提示符帧」（非整屏重绘且 prompt_n>0）出现时才解除，
+        // 恢复正常归一化。纯光标帧（`\e[?25h` 等）、整屏重绘帧都不解除，避免标记被提前清掉
+        // 导致后续重绘帧漏抑制（见 cursor-trace.log 第二次 resize 的 CUP_REWRITE 错位）。
+        if self.startup.just_resized && prompt_frame && !is_repaint {
+            self.startup.just_resized = false;
         }
         self.dirty = true;
     }
@@ -594,6 +741,10 @@ impl TermState {
         // 否则后续输出会落在旧行号区间而不被打时间戳
         self.line_times.clear();
         self.prev_max_line_no = 0;
+        // 清屏后 ConPTY 从新布局重绘，累计行偏移必须归零。
+        // 注意不可在此关闭 `active`：清屏重绘帧在包首已把它重新激活，需要一直保持到
+        // 随后的提示符帧才能吞掉前导 CRLF（否则 clear 后首行又出现空白）。
+        self.startup.shift = 0;
         self.dirty = true;
     }
 
@@ -602,8 +753,14 @@ impl TermState {
         std::mem::take(&mut self.dirty)
     }
 
-    pub fn term(&self) -> &Term<VoidListener> {
+    pub fn term(&self) -> &Term<PtyReplies> {
         &self.term
+    }
+
+    /// 取走自上次调用以来 alacritty 产生的 PTY 应答（DSR 光标位置报告等）。
+    /// `term_task` 在排空 PTY 输出后调用，把应答写回 PTY，shell 才能正确定位光标。
+    pub fn take_pty_replies(&self) -> Vec<u8> {
+        self.pty_replies.take()
     }
 
     /// 生成快照（含绝对行号、逐行时间戳、alt-screen 标记）。
@@ -846,7 +1003,7 @@ pub struct TermBuffer {
 /// 导出会话完整缓冲区（历史区 + 可见区），用于「搜索整个会话内容（含已滚上去的历史）」。
 /// 遍历从最早历史（Line(-history_size)）到实时底行（Line(rows-1)）；
 /// abs_line = -L（与 build_snapshot 的 scrollCoord 约定一致，便于命中后 term_scroll_to 跳转居中）。
-pub fn build_full_buffer(term: &Term<VoidListener>, session_id: &str) -> TermBuffer {
+pub fn build_full_buffer(term: &Term<PtyReplies>, session_id: &str) -> TermBuffer {
     let grid = term.grid();
     let cols = grid.columns();
     let rows = grid.screen_lines();
@@ -1653,6 +1810,155 @@ mod probe {
             line_text(&snap.lines[1]).contains('X'),
             "窗口关闭后换行应正常生效，实际第 2 行={:?}",
             line_text(&snap.lines[1])
+        );
+    }
+
+    // ===== 光标乱跳根因回归：DSR 应答 + 跨帧 shift 污染 =====
+
+    #[test]
+    fn ls_redraw_after_resize_is_not_normalized() {
+        // 复现 cursor-trace.log：resize 后 ConPTY 以 `\e[H` 开头的整屏重绘 ls 列表
+        // （含 `ESC[<SGR>m\r\n` 前导 + 带参 CUP），是 ConPTY 自己已正确重排的内容，
+        // 必须完全跳过归一化，否则累计 shift 改写 CUP 会把光标顶到倒数第 2/4/5 行。
+        let mut st = TermState::new(80, 24);
+        st.enable_startup_crlf_strip();
+        st.feed_bytes(b"\x1b[2J\x1b[m\x1b[H\x1b[32mABC"); // 首提示符收敛
+        assert!(!st.startup.active);
+        // 模拟此前累计的行偏移 + 刚发生 resize（设置 just_resized 标记）
+        st.startup.shift = 3;
+        st.startup.just_resized = true;
+        let frame = b"\x1b[H\x1b[32m\r\nfile1\x1b[33X\x1b[33C\x1b[3;3H";
+        st.feed_bytes(frame);
+        // resize 重绘帧不得重新激活归一化窗口
+        assert!(!st.startup.active, "resize 重绘帧不得重新激活归一化");
+        // CUP 必须原样生效（行号 3 → 0-based 2），不可被陈旧 shift 改写到行首
+        let snap = st.snapshot("p");
+        assert_eq!(
+            snap.cursor_y, 2,
+            "resize 后 ls 重绘的 CUP 应原样渲染，光标应在第 3 行（0-based 2），而非被 shift 顶到行首"
+        );
+    }
+
+    #[test]
+    fn resize_repaint_keeps_just_resized_flag_until_normal_frame() {
+        // 验证 just_resized 标记在首个真实提示符帧（非整屏重绘、prompt_n>0）前保持，
+        // 避免 resize 后 ConPTY 连发多帧重绘时只有首帧被抑制。
+        let mut st = TermState::new(80, 24);
+        st.enable_startup_crlf_strip();
+        st.startup.just_resized = true;
+        // 第一帧：整屏重绘（\e[H 开头）
+        st.feed_bytes(b"\x1b[H\x1b[32m\r\nfile1\x1b[3;3H");
+        assert!(st.startup.just_resized, "重绘帧后标记应保留");
+        // 第二帧：真实提示符（无 \e[H 开头、含 SGR 前导换行）
+        st.feed_bytes(b"\x1b[?25l\x1b[32m\r\nuser@host\x1b[3;3H");
+        assert!(!st.startup.just_resized, "真实提示符帧后标记应清除");
+    }
+
+    #[test]
+    fn resize_repaint_suppressed_through_intervening_cursor_frame() {
+        // 精确锁定 cursor-trace.log 第二次 resize 的 bug：RESIZE_GRID 设 just_resized 后，
+        // 先到一帧纯光标切换（\e[?25h，非重绘、prompt_n=0），再到达 ls 整屏重绘。
+        // 该光标帧不得提前清掉标记，否则重绘帧漏抑制、CUP 被 shift 改写（光标顶到倒数第 6 行）。
+        let mut st = TermState::new(80, 24);
+        st.enable_startup_crlf_strip();
+        // 累积一个非零 shift：若重绘帧漏抑制，CUP 会被减成 (10-5)=5 行；被抑制则原样第 10 行。
+        st.startup.shift = 5;
+        st.startup.just_resized = true;
+        // 中间纯光标帧（非重绘、prompt_n=0）
+        st.feed_bytes(b"\x1b[?25l\x1b[?25h");
+        assert!(st.startup.just_resized, "纯光标帧不得清除 just_resized");
+        // 紧随其后的 ls 整屏重绘帧（\e[H 开头）——必须被抑制
+        let frame = b"\x1b[H\x1b[32m\r\nfile1\x1b[33X\x1b[33C\x1b[10;3H";
+        let mut lf = [0usize; 16];
+        let pn = super::prompt_leading_lf_positions(frame, &mut lf);
+        st.feed_bytes(frame);
+        // 重绘帧被抑制：归一化窗口不应重新激活
+        assert!(!st.startup.active, "resize 重绘帧必须被抑制、不激活归一化");
+        let snap = st.snapshot("p");
+        // 帧内 CUP 10;3H 原样渲染 → 0-based 行 9；若被陈旧 shift 改写则变成行 4
+        assert_eq!(
+            snap.cursor_y, 9,
+            "resize 重绘 CUP 应原样渲染（行 9），不可被陈旧 shift 顶到上方（行 4）"
+        );
+        assert!(pn >= 1, "重绘帧本应含提示符前导换行（验证场景构造正确）");
+    }
+
+    #[test]
+    fn dsr_cursor_position_query_produces_pty_reply() {
+        // shell/readline 发 `ESC[6n` 查询光标位置时，终端必须把 `\x1b[行;列R`
+        // 写回 PTY。旧实现用 VoidListener 直接丢弃这些应答，readline 只能靠猜测
+        // 重绘提示符 → 光标随机落在倒数第几行。
+        let mut st = TermState::new(80, 24);
+        st.feed_bytes(b"hello");
+        st.feed_bytes(b"\x1b[6n");
+        let reply = String::from_utf8(st.take_pty_replies()).expect("应答应为 ASCII");
+        assert_eq!(reply, "\x1b[1;6R", "光标在第 0 行第 5 列 → 1-based 报告");
+        assert!(st.take_pty_replies().is_empty(), "take 后队列应清空");
+    }
+
+    #[test]
+    fn device_attributes_query_produces_pty_reply() {
+        let mut st = TermState::new(80, 24);
+        st.feed_bytes(b"\x1b[c");
+        assert_eq!(st.take_pty_replies(), b"\x1b[?6c".to_vec());
+    }
+
+    #[test]
+    fn resize_resets_stale_shift_and_normalization_window() {
+        // 尺寸变化后 ConPTY 按新布局整屏重绘，旧的累计行偏移必须归零，
+        // 否则重绘帧里所有 CUP 都被减去陈旧 shift，光标被顶到倒数几行。
+        let mut st = TermState::new(80, 24);
+        st.enable_startup_crlf_strip();
+        st.startup.shift = 5;
+        st.startup.active = true;
+        st.startup.budget = 123;
+        st.resize(120, 40);
+        assert_eq!(st.startup.shift, 0);
+        assert!(!st.startup.active);
+        assert_eq!(st.startup.budget, 0);
+        let snap = st.snapshot("p");
+        assert_eq!(snap.cols, 120);
+        assert_eq!(snap.rows, 40);
+    }
+
+    #[test]
+    fn ordinary_cup_frame_is_not_rewritten_when_shift_is_stale() {
+        // 关键回归：shift 非零时，普通程序输出的绝对定位 `ESC[行;列H`
+        // 不应被减去 shift（旧实现 `adjust = active || shift > 0` 会改写任意包）。
+        let mut st = TermState::new(80, 24);
+        st.enable_startup_crlf_strip();
+        st.startup.active = false; // 启动窗口已收敛，只剩残留的跨帧 shift
+        st.startup.shift = 4;
+        // 不含前导换行 / 清屏刷屏，纯程序自己的定位
+        st.feed_bytes(b"\x1b[10;1HPROGRAM");
+        let snap = st.snapshot("p");
+        assert_eq!(
+            snap.cursor_y, 9,
+            "CUP 行号 10 应原样生效（0-based 9），不能被 shift 改写"
+        );
+        assert!(
+            line_text(&snap.lines[9]).contains("PROGRAM"),
+            "文本应写在第 9 行，实际={:?}",
+            line_text(&snap.lines[9])
+        );
+    }
+
+    #[test]
+    fn full_redraw_frame_resets_accumulated_shift() {
+        // 整屏重绘帧会为屏上每个历史提示符各发一次前导换行；若不归零 shift，
+        // 每重绘一次偏移就翻倍叠加（用户看到「倒数第 2 / 4 / 5 行」漂移）。
+        let mut st = TermState::new(80, 24);
+        st.enable_startup_crlf_strip();
+        st.startup.shift = 9;
+        // 同帧含 2 个「带参 SGR + CRLF」提示符 + 带参 CUP，构成整屏重绘帧
+        let mut frame = Vec::new();
+        frame.extend_from_slice(b"\x1b[32m\r\nprompt-a\r\n$ \x1b[3;3H");
+        frame.extend_from_slice(b"\x1b[32m\r\nprompt-b\r\n$ \x1b[6;3H");
+        st.feed_bytes(&frame);
+        assert!(
+            st.startup.shift < 9,
+            "整屏重绘后累计偏移必须归零重算，实际={}",
+            st.startup.shift
         );
     }
 }

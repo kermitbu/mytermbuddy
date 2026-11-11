@@ -488,7 +488,9 @@ mod tests {
         let text = cfg.to_commented_yaml();
         assert!(text.contains("# 配色主题"));
         assert!(text.contains("terminalFontSize: 14"));
-        assert!(text.contains("  paste: \"Ctrl+Shift+V\""));
+        // paste 默认值是多组合键，断言完整值（不要写死单组合，否则默认改动即误报）
+        assert!(text.contains(&format!("  paste: \"{}\"", cfg.shortcuts.paste)));
+        assert!(text.contains("shellEnhancement: false"));
         let back: AppConfig = serde_yaml::from_str(&text).unwrap();
         assert_eq!(back.theme, cfg.theme);
         assert_eq!(back.terminal_font_size, cfg.terminal_font_size);
