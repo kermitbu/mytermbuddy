@@ -1,5 +1,31 @@
 # AI 变更记录
 
+## 2026-11-11 标题栏拖拽「拖得越远晃动越剧烈」根治：物理像素 + 浏览器真实 DPR
+
+- 背景/动机：上一轮去掉 mousedown 内 await 后，「拖不动 / 起点闪动」消失，但出现新现象——拖得越远晃动越剧烈。
+- 根因：上一轮用 `w.scaleFactor()` 把 `outerPosition()`（物理）除成逻辑坐标，再用 `setPosition(LogicalPosition)`；而 `setPosition` 内部 DPI 换算因子未必等于 `w.scaleFactor()`（多屏/不同 DPI 时尤其），导致每帧移动量都偏小，误差随拖拽距离**线性累积** → 越远越晃。
+- 改动（`frontend/src/components/TitleBar.vue`）：
+  1. 全程改用**物理像素**：`winPos` 直接存 `outerPosition()` 的物理值，`onMoved` 也存物理值，`dragStartWin` 取物理基准。
+  2. 鼠标位移用**浏览器真实 DPR**（`window.devicePixelRatio`，与 `outerPosition` 同坐标系）换算物理像素，彻底不再使用 `w.scaleFactor()`。
+  3. `setPosition` 改回 `PhysicalPosition`。移除 `scaleFactor` 变量及其在 onMounted/onResized 的赋值。
+- 效果：窗口位移 = 起点物理位置 + 鼠标物理位移，与光标 1:1 跟手，**无累积误差**，远近都平稳。
+- 验证：`vue-tsc --noEmit` 通过（exit=0）。实机请确认：长距离拖拽不再晃动，多屏不同 DPI 下仍跟手。
+
+## 2026-11-11 标题栏拖拽「拖不动 / 起点闪动」根治：移除 mousedown 内 await + 改用 LogicalPosition
+
+- 背景/动机：上一轮用 mouse 事件 + setPosition 自管拖拽后，用户反馈「要么拖拽不动，要么闪动」，体验极差。
+- 根因（同一处）：`onDragStart` 是 async 且在 mousedown 里 `await getCurrentWindow().outerPosition()`——
+  - 该 await 偶发抛错/变慢 → 后续 `addEventListener` 不执行 → 监听器加不上（表现为「拖不动」）；
+  - 即使成功，await 延迟让窗口起点跳变（表现为「闪动」）。
+  - 另：`* scaleFactor` 手动把 CSS 差换算物理像素，易产生亚像素取整抖动。
+- 改动（`frontend/src/components/TitleBar.vue`）：
+  1. 用 `getCurrentWindow().onMoved(...)` 持续缓存窗口逻辑坐标 `winPos`（物理 / scaleFactor），`onUnmounted` 反注册监听。
+  2. `onDragStart` 改为同步：直接取 `winPos` 作基准、同步 `addEventListener`，**彻底去掉 mousedown 内的 await**。
+  3. 全程改用 `LogicalPosition`：CSS px 差直接累加，`setPosition` 由 Tauri 统一做 DPI 取整，消除亚像素抖动。
+  4. 保留 rAF 节流（每帧一次 setPosition）与拖拽时关闭 backdrop-filter（`.titlebar.dragging`）等已有消闪措施。
+- 约束：Tauri 的 `startDragging()` / `data-tauri-drag-region` 在本机环境仍不生效，故维持手动 setPosition 方案；`onMoved` 在拖拽中也会触发，但基准用按下瞬间缓存的 `dragStartWin`，不读 winPos，故无反馈回路。
+- 验证：`vue-tsc --noEmit` 通过（exit=0）。实机请确认：标题栏任意空白处（含命令中心两侧）按下即拖、起点不跳、拖动平滑。
+
 ## 2026-11-11 标题栏拖拽闪动修复：拖拽时关闭 backdrop-filter + rAF 节流
 
 - 背景/动机：标题栏改用 mouse 事件 + setPosition 自管拖拽（Tauri 原生 startDragging 在本环境失效）后，拖拽时窗口「闪动」。

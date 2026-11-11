@@ -15,6 +15,7 @@ import { usePanelStore } from "../stores/panelStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { getCurrentWindow, PhysicalPosition } from "@tauri-apps/api/window";
 import CommandCenter from "./CommandCenter.vue";
+import { ct } from "../cursorTrace";
 
 const store = usePanelStore();
 const session = useSessionStore();
@@ -150,34 +151,53 @@ const close = () => {
 // 最大化状态：标题栏「最大化」按钮的图标/提示随状态变化（最大化显示「向下还原」）
 const isMaximized = ref(false);
 let unlistenResize: (() => void) | null = null;
-onMounted(async () => {
-  if (!isTauri) return;
-  const w = getCurrentWindow();
-  isMaximized.value = await w.isMaximized();
-  scaleFactor = await w.scaleFactor();
-  unlistenResize = await w.onResized(async () => {
-    isMaximized.value = await w.isMaximized();
-    scaleFactor = await w.scaleFactor();
-  });
-});
-onUnmounted(() => unlistenResize?.());
-// 标题栏拖拽移动窗口：Tauri 的 startDragging() / data-tauri-drag-region 在本机环境均不稳定，
-// 故改用原生 mouse 事件 + setPosition 自管，保证「点击住拖拽」可靠可用。
-// 按下即跟随、松手结束；DPR 缩放用 scaleFactor 把 CSS 像素差换算成物理像素。
-// 双击序列（两次 mousedown 间隔 <300ms、位移 <8px）跳过拖拽，交给 @dblclick 最大化/还原。
+let unlistenMove: (() => void) | null = null;
+/** 窗口当前物理位置（device px）缓存：由 onMoved 实时更新，拖拽时直接作基准，
+ *  避免在 mousedown 内 await outerPosition()——该 await 偶发抛错会让整段中断、监听器加不上
+ *  （表现为「拖不动」），或成功后延迟导致起点跳变（表现为「闪动」）。 */
+let winPos = { x: 0, y: 0 };
 let lastDownTime = 0;
 let lastDownX = 0;
 let lastDownY = 0;
 let dragging = false;
 let dragStartMouse = { x: 0, y: 0 };
 let dragStartWin = { x: 0, y: 0 };
-let scaleFactor = 1;
 /** 标题栏 DOM 引用：拖拽时切换 .dragging 类，关闭 backdrop-filter 消除闪烁 */
 const titlebarEl = ref<HTMLElement | null>(null);
 // 用 rAF 合并一帧内的多次 mousemove，每帧只发一次 setPosition，避免 IPC 堆积导致窗口抖动/闪烁
 let rafPending = false;
 let lastMove: MouseEvent | null = null;
-const onDragStart = async (e: MouseEvent) => {
+// setPosition 串行化守卫：避免 void 并发发出、IPC 乱序回执导致窗口在前后帧位置间来回「跳动」
+let busy = false;
+onMounted(async () => {
+  if (!isTauri) return;
+  const w = getCurrentWindow();
+  isMaximized.value = await w.isMaximized();
+  // 缓存初始物理位置（拖拽基准，同步读取、不再 await）
+  const p0 = await w.outerPosition();
+  winPos = { x: p0.x, y: p0.y };
+  unlistenResize = await w.onResized(async () => {
+    isMaximized.value = await w.isMaximized();
+  });
+  unlistenMove = await w.onMoved(({ payload }) => {
+    winPos = { x: payload.x, y: payload.y };
+    ct(`WIN_MOVED win=${payload.x},${payload.y}`);
+  });
+});
+onUnmounted(() => {
+  unlistenResize?.();
+  unlistenMove?.();
+});
+// 标题栏拖拽移动窗口：Tauri 的 startDragging() / data-tauri-drag-region 在本机环境均不生效，
+// 故改用原生 mouse 事件 + setPosition 自管。关键修正：
+//  1) 拖拽基准位置用 onMoved 缓存的 winPos（同步读取、不在 mousedown 里 await outerPosition），
+//     监听器同步挂载 —— 彻底消除「拖不动」与「起点闪动」；
+//  2) 基准用 outerPosition() 的物理像素，鼠标位移用浏览器真实 DPR（window.devicePixelRatio）
+//     换算成物理像素（不再用 w.scaleFactor()），消除「拖得越远偏移/晃动越大」的缩放因子错配；
+//  3) setPosition 串行化（busy 守卫），避免并发 IPC 乱序回执造成窗口在帧间来回跳。
+// 拖拽坐标打点进诊断黑匣子（需开启「诊断日志」），便于定位仍存在的跳动。
+// 双击序列（两次 mousedown 间隔 <300ms、位移 <8px）跳过拖拽，交给 @dblclick 最大化/还原。
+const onDragStart = (e: MouseEvent) => {
   const now = Date.now();
   const isDouble =
     now - lastDownTime < 300 &&
@@ -190,13 +210,15 @@ const onDragStart = async (e: MouseEvent) => {
   if (!isTauri) return;
   dragging = true;
   dragStartMouse = { x: e.clientX, y: e.clientY };
+  // 同步取缓存窗口位置作基准，绝不 await —— 这是「拖不动 / 起点闪动」的根因
+  dragStartWin = { x: winPos.x, y: winPos.y };
+  const dpr = window.devicePixelRatio || 1;
+  ct(`DRAG_START mouse=${e.clientX},${e.clientY} win=${winPos.x},${winPos.y} dpr=${dpr}`);
   // 阻止原生选区/拖拽 ghost，避免拖拽时出现闪烁或误选文本
   e.preventDefault();
   // 关闭 backdrop-filter 等移动时会被反复重采样的特效，消除拖拽闪烁
   titlebarEl.value?.classList.add("dragging");
-  // 记录窗口当前物理位置作为拖拽基准；await 完成后才挂监听，避免基准未就绪时跳变
-  const p = await getCurrentWindow().outerPosition();
-  dragStartWin = { x: p.x, y: p.y };
+  // 同步挂载监听（无 await），按下即进入拖拽
   document.addEventListener("mousemove", onDragMove);
   document.addEventListener("mouseup", onDragEnd);
 };
@@ -207,11 +229,19 @@ const onDragMove = (e: MouseEvent) => {
   rafPending = true;
   requestAnimationFrame(() => {
     rafPending = false;
-    if (!dragging || !lastMove) return;
-    const dx = (lastMove.clientX - dragStartMouse.x) * scaleFactor;
-    const dy = (lastMove.clientY - dragStartMouse.y) * scaleFactor;
-    // 不 await：避免每帧 IPC 串行阻塞，窗口跟随更跟手
-    void getCurrentWindow().setPosition(new PhysicalPosition(dragStartWin.x + dx, dragStartWin.y + dy));
+    if (!dragging || !lastMove || busy) return;
+    // 鼠标位移是 CSS px，乘浏览器真实 DPR 得物理 px（与 outerPosition 同一坐标系，不累积误差）
+    const dpr = window.devicePixelRatio || 1;
+    const dx = (lastMove.clientX - dragStartMouse.x) * dpr;
+    const dy = (lastMove.clientY - dragStartMouse.y) * dpr;
+    const tx = dragStartWin.x + dx;
+    const ty = dragStartWin.y + dy;
+    ct(`DRAG_MOVE mouse=${lastMove.clientX},${lastMove.clientY} delta=${dx.toFixed(0)},${dy.toFixed(0)} target=${tx.toFixed(0)},${ty.toFixed(0)}`);
+    // 串行化：上一帧 setPosition 未回执前不再发新请求，避免乱序回执导致帧间跳动
+    busy = true;
+    getCurrentWindow().setPosition(new PhysicalPosition(tx, ty))
+      .then(() => { busy = false; })
+      .catch(() => { busy = false; });
   });
 };
 const onDragEnd = () => {
