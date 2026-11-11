@@ -344,16 +344,15 @@ const fitCanvas = (rect: DOMRect, sendResize = true) => {
   // gutter（行号/时间）预留空间：开启增强时终端内容右移，cols 相应缩小，保证终端逻辑宽度稳定
   const gw = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) * cellW;
   const nc = Math.max(2, Math.floor((w - gw) / cellW));
-  // 可见行数优先采用后端快照的真实值：前端用 h/cellH 估算可能与后端实际可渲染行数差 1 行
-  // （表现为满屏后光标落到倒数第二行、底部多出一行空白）。以后端 snapshot.rows 为准保持
-  // 前后端视口严格一致，光标才能精确落在末行。首次无快照时回退到几何估算。
-  const nr = snapshot ? snapshot.rows : Math.max(2, Math.floor(h / cellH));
-  // 诊断：前端几何估算行数与后端真实行数差 1 时记录一次，确认「底部多 1 行空白导致光标看似倒数第二」假设
+  // 可见行数按几何估算：Ctrl+滚轮缩放改变 cellH，行数必须随之变化并经 resize_session
+  // 同步给后端（若取后端快照的旧 rows，缩放后行数永远不变、底部内容被裁或留白）。
+  // 位图与 CSS 严格 1:1（见下），几何估算的亚行误差只表现为底部 <1 行留白，不会拉伸失真。
+  const nr = Math.max(2, Math.floor(h / cellH));
+  // 诊断：几何行数与后端快照行数不一致时记录一次（缩放后 resize 同步前会短暂出现，属正常）
   if (!diagLogged && snapshot && h > 20) {
-    const geomRows = Math.floor(h / cellH);
-    if (geomRows !== snapshot.rows) {
+    if (nr !== snapshot.rows) {
       console.warn(
-        `[TerminalCanvas] 行数差异: 几何估算=${geomRows} 后端=${snapshot.rows} (cellH=${cellH} h=${h})`,
+        `[TerminalCanvas] 行数差异: 几何估算=${nr} 后端=${snapshot.rows} (cellH=${cellH} h=${h})`,
       );
       diagLogged = true;
     }
@@ -362,12 +361,12 @@ const fitCanvas = (rect: DOMRect, sendResize = true) => {
   cols = nc;
   rows = nr;
   dirty = true; // 物理尺寸变了必须重绘
-  // 位图尺寸：宽度跟随容器（含 gutter 区）；高度按「真实字符行数」精确计算 rows*cellH，
-  // 再交给 CSS height:100% 拉伸填满容器。这样可消除「前端行数估算与后端差 1 行」造成的
-  // 底部空白——否则光标虽已在末行，下方那行空白仍让它看起来像「停在倒数第二个提示符」。
+  // 位图尺寸 = 容器 CSS 尺寸 × dpr，与 CSS width/height:100% 严格 1:1，不发生任何拉伸。
+  // 不能按 rows*cellH 设高度：缩放后 cellH 变化而后端 rows 尚未同步时，两者差距会被
+  // CSS 非等比拉伸/压缩 → 文字长宽比例失调 + 位图重采样虚化。底部不足 1 行的余量留白即可。
   // 仅当位图尺寸真正变化时重设 canvas.width/height（重设会清空画布），减少拖拽/最大化闪烁。
-  const newW = w * dpr;
-  const newH = Math.round(rows * cellH * dpr);
+  const newW = Math.round(w * dpr);
+  const newH = Math.round(h * dpr);
   if (canvas.width !== newW || canvas.height !== newH) {
     canvas.width = newW;
     canvas.height = newH;
@@ -1593,9 +1592,11 @@ onMounted(async () => {
       if (e.payload.session_id !== props.sessionId) return;
       const prev = snapshot;
       snapshot = e.payload;
-      // 1) 前后端视口行数对齐：后端真实可见行数以快照为准，避免前端几何估算差 1 行
-      //    导致光标错位到倒数第二行 / 底部多余空白（切主题重挂载时尤为明显）
-      if (e.payload.rows !== rows) {
+      // 1) 前后端视口行数对齐：后端真实可见行数以快照为准。
+      //    但缩放防抖期间（resizeTimer 非空）不能用旧快照的行数覆盖前端几何行数，
+      //    否则 80ms 后的 resize_session 会把旧行数发回后端，导致缩放后行数不同步、
+      //    底部内容被裁或留白。待 resize 生效、新快照到达时再对齐。
+      if (!resizeTimer && e.payload.rows !== rows) {
         rows = e.payload.rows;
         dirty = true;
       }
