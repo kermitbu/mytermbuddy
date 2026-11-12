@@ -35,7 +35,7 @@ const activeKey = ref("");
 const resultKey = (r: MatchResult): string =>
   `${r.sessionId}:${r.lineNo}:${r.start}:${r.end}`;
 
-/** 搜索输入框：供全局快捷键 Ctrl+Shift+F 打开面板后自动聚焦 */
+/** 搜索输入框：供全局快捷键 Ctrl+Shift+F / Alt+F 打开面板后自动聚焦 */
 const searchInputEl = ref<HTMLInputElement | null>(null);
 onMounted(() => {
   window.addEventListener("myterm:focus-search", focusSearchInput);

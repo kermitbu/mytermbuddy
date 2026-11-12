@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-12 「搜索终端内容」快捷键追加 Alt+F
+
+- 背景/动机：用户希望用 `Alt+F` 快速打开搜索面板，与现有 `Ctrl+Shift+F` 并存。
+- 关键改动点：
+  1. `frontend/src/stores/configStore.ts` 的 `DEFAULT_CONFIG.shortcuts.search` 与 `src/config.rs` 的 `ShortcutConfig::default().search` 同步改为 `"Ctrl+Shift+F,Alt+F"`（后端默认值用于生成 `config.yaml`，必须与前端一致）。
+  2. 匹配逻辑无需改动：`App.vue` 的 `comboMatches(e, cfg.config.shortcuts.search)` 对逗号分隔的多组合任一命中即触发，命中后 `openSearchPanel()` 打开并聚焦搜索输入框。`configStore.mergeShortcuts` 会把新增的默认组合自动追加到用户已有配置（用户 `config.yaml` 里仍写 `Ctrl+Shift+F`，运行时自动补 `Alt+F`），设置页、命令面板 hint、空态欢迎页的悬停提示随之同步。
+  3. `KEYMAP.md` 更新默认键位表并注明与 shell `Alt+F` 的冲突；`SearchPanel.vue` 注释同步。
+- 约束与权衡：`Alt+F` 在 Bash/Zsh 中是「右移一个单词」（`statusTips.ts` 的 shell 提示也列出该键），窗口捕获阶段会优先打开搜索面板，终端里该 shell 编辑键不再可用；需要它可在设置里把 `search` 改成不含 `Alt+F` 的组合。未改快捷键匹配 / 搜索面板逻辑，未新增依赖。欢迎页仍以 `Ctrl+Shift+F` 为主键帽，悬停提示列出两组组合。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；`src/config.rs` 经 rustfmt 语法解析通过、IDE 诊断 0 条。`cargo check --no-default-features` 因用户正在运行 `cargo run`（`target/debug/libresource.a` 被占用，os error 32）未能完成；本轮 Rust 仅改一行字符串字面量，无类型 / API 变化，关闭占用进程或应用重启后可复跑确认。
+
 ## 2026-11-12 主区无会话时显示欢迎页与快捷键速查
 
 - 背景/动机：用户反馈刚启动、未连接任何会话时主窗体只有一句「主区（终端区域）」灰占位，希望像 CodeBuddy 空态页一样展示快捷键用法（如 `Alt+N` 新建默认会话、`Ctrl+,` 打开设置）。

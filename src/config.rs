@@ -66,7 +66,7 @@ impl Default for ShortcutConfig {
     fn default() -> Self {
         Self {
             command_palette: "Ctrl+Shift+P".into(),
-            search: "Ctrl+Shift+F".into(),
+            search: "Ctrl+Shift+F,Alt+F".into(),
             new_terminal: "Ctrl+Shift+T,Alt+N".into(),
             copy: "Ctrl+Shift+C,Ctrl+Insert,Alt+C".into(),
             paste: "Ctrl+Shift+V,Shift+Insert,Alt+V".into(),

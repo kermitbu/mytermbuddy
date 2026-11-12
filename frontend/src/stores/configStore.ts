@@ -75,7 +75,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   historyHintMode: "list",
   shortcuts: {
     commandPalette: "Ctrl+Shift+P",
-    search: "Ctrl+Shift+F",
+    search: "Ctrl+Shift+F,Alt+F",
     newTerminal: "Ctrl+Shift+T,Alt+N",
     copy: "Ctrl+Shift+C,Ctrl+Insert,Alt+C",
     paste: "Ctrl+Shift+V,Shift+Insert,Alt+V",
