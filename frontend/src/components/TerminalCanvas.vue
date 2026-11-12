@@ -1110,7 +1110,7 @@ const onKeydown = (e: KeyboardEvent) => {
   }
   // 历史提示（列表 / 幽灵文字均可）激活时：Alt+Enter 采用并执行、Alt+J/K（↑↓）切换候选、
   // Alt+L（→）补全、Alt+H 取消提示、Delete 从历史删除；
-  // 列表弹窗额外让 Tab 采用选中项；普通 Enter 不拦截，按终端语义直接提交当前输入
+  // 列表弹窗额外让 Tab 采用选中项、Alt+1..5 直选对应条目；普通 Enter 不拦截，按终端语义直接提交当前输入
   if (suggestions.value.length) {
     if (e.key === "Enter" && e.altKey) {
       e.preventDefault();
@@ -1127,6 +1127,22 @@ const onKeydown = (e: KeyboardEvent) => {
         e.preventDefault();
         e.stopPropagation();
         acceptSuggest();
+        return;
+      }
+    }
+    // Alt+1..9：直接采用第 N 条候选（不执行，随后按 Enter 提交），与命令中心的 Alt+N 徽章语义一致。
+    // 用物理键位 e.code 判定，避免 Alt+数字在不同键盘布局下 e.key 变形；
+    // 只对实际存在的候选拦截，超出列表长度的 Alt+N 仍交给终端（shell 的数字参数键）。
+    if (
+      hintMode.value === "list" &&
+      e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey &&
+      /^Digit[1-9]$/.test(e.code)
+    ) {
+      const idx = Number(e.code.slice(5)) - 1;
+      if (idx < suggestions.value.length) {
+        e.preventDefault();
+        e.stopPropagation();
+        acceptSuggest(idx);
         return;
       }
     }
@@ -1943,6 +1959,8 @@ defineExpose({ focus });
         @mousedown.prevent="acceptSuggest(i)"
       >
         <span class="sug-cmd">{{ s.command }}</span>
+        <!-- 直选徽章：与终端内 Alt+1..5 一一对应，采用该候选但不执行 -->
+        <span class="sug-hotkey" title="按对应的 Alt+数字键直接采用这条候选">Alt+{{ i + 1 }}</span>
         <span class="sug-count" :class="{ hot: s.useCount >= 5 }" title="执行次数（列表按此从高到低排序）">×{{ s.useCount }}</span>
         <!-- 单条删除：只清理这条历史（比如之前执行失败的误提示），不会采用它 -->
         <span
@@ -1955,7 +1973,7 @@ defineExpose({ focus });
         <span v-if="shellLabel(currentShell)" class="sug-hint-shell">
           {{ shellLabel(currentShell) }} 历史
         </span>
-        <span class="sug-hint-keys" title="Tab/→ 采用当前候选；Enter 直接提交已输入内容（不执行候选）；Alt+Enter 采用并立即执行选中候选；按 Alt+H 或 Esc 关闭列表后，Tab 交给 shell 原生补全">Tab/→ 采用 · Enter 提交 · ↑↓ 选择 · Alt+H / Esc 关闭 · Del 删除</span>
+        <span class="sug-hint-keys" title="Tab/→ 采用当前候选；Alt+1..5 直接采用对应编号的候选；Enter 直接提交已输入内容（不执行候选）；Alt+Enter 采用并立即执行选中候选；按 Alt+H 或 Esc 关闭列表后，Tab 交给 shell 原生补全">Tab/→ 采用 · Enter 提交 · ↑↓ 选择 · Alt+H / Esc 关闭 · Del 删除</span>
       </div>
     </div>
     <div
@@ -2110,6 +2128,19 @@ defineExpose({ focus });
 }
 .sug-del:hover {
   color: var(--danger);
+}
+/* 直选徽章：与 Alt+1..5 对应，弱化色不抢命令文本；选中项跟随强调色 */
+.sug-hotkey {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--bg-base) 72%, transparent);
+  color: var(--fg-dim);
+  font-size: calc(var(--ui-font-size) - 3px);
+  font-variant-numeric: tabular-nums;
+}
+.sug-item.active .sug-hotkey {
+  color: var(--accent);
 }
 .sug-count {
   flex-shrink: 0;
