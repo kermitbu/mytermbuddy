@@ -1810,7 +1810,6 @@ defineExpose({ focus });
       }"
     >
       <span class="term-ghost-text">{{ ghostText }}</span>
-      <span v-if="suggestions.length > 1" class="term-ghost-count">{{ sugIndex + 1 }}/{{ suggestions.length }}</span>
     </div>
     <!-- 右键菜单：复制 / 粘贴 / 清屏（fixed 定位在鼠标处，点击外部关闭） -->
     <div
@@ -1985,13 +1984,15 @@ defineExpose({ focus });
   white-space: nowrap;
   margin-left: auto;
 }
-/* ===== 命令历史提示：幽灵文字（半透明叠在光标后，不弹窗、不遮挡） ===== */
+/* ===== 命令历史提示：幽灵文字（从光标右侧一格起，不弹窗、不遮挡） ===== */
 .term-ghost {
   position: absolute;
   z-index: 5;
   display: flex;
   align-items: center;
-  gap: 6px;
+  /* DOM 行盒按 line-height 居中的基线与 Canvas alphabetic 基线有 1~2px 差，
+     按字号比例下移补偿；用 em 让偏移量随 Ctrl+滚轮缩放同步变化 */
+  transform: translateY(0.14em);
   /* 不拦截输入/选择，纯提示层 */
   pointer-events: none;
   user-select: none;
@@ -2004,15 +2005,6 @@ defineExpose({ focus });
   /* 已输入内容由终端画布按主题前景色渲染；续写部分改用主题强调色（掺入背景降饱和），
      色相与前景色明显不同，不再只是把同一个前景色调淡 */
   color: color-mix(in srgb, var(--accent) 75%, var(--bg-base));
-}
-.term-ghost-count {
-  flex: none;
-  padding: 0 5px;
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--bg-base) 70%, transparent);
-  color: color-mix(in srgb, var(--fg-dim) 80%, transparent);
-  font-size: calc(var(--ui-font-size) - 3px);
-  font-variant-numeric: tabular-nums;
 }
 /* 启动/连接提示遮罩：覆盖在画布上，纯展示、不拦截输入（pointer-events:none） */
 .term-starting {
