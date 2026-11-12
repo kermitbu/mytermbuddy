@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-11-12 双击最大化后「缩一下」：toggleMaximize 改为按真实状态显式 maximize/unmaximize
+
+- 现象：双击标题栏最大化时，视觉上「先放到最大、又缩一点、再全屏」。
+- 分析：`toggleMaximize()` 依赖后端当前状态决定方向；状态滞后（如刚结束原生拖拽、贴边吸附后）时会先执行还原再执行最大化，表现为放大后回缩一次。
+- 改动（`frontend/src/components/TitleBar.vue`）：
+  1. `toggleMax()` 改为先 `isMaximized()` 取真实状态，再显式 `maximize()` / `unmaximize()`，避免来回切换；
+  2. 诊断补强：新增 `MAX_TOGGLE from=` / `MAX_DONE isMax=`，`onResized` 记录 `WIN_RESIZED w/h/max`——若日志里出现「先变大再变小」两组尺寸，即为窗口真的被二次改变；若只有一组单调变化，则属于 Windows 11 对无边框窗口的最大化动画本身。
+- 验证：`vue-tsc --noEmit` 通过，`npm run build` 通过（4.08s）。
+
 ## 2026-11-12 标题栏拖拽改回系统原生 startDragging（手动 setPosition 降级为兜底）
 
 - 背景/动机：手动 `setPosition` 逐帧驱动窗口「拖不跳但发涩」，用户质疑为何不用通用方案。
@@ -7,8 +16,9 @@
 - 改动（`frontend/src/components/TitleBar.vue`）：
   1. `onDragStart` 改为调用 `getCurrentWindow().startDragging()`：Windows 下即 `ReleaseCapture + WM_NCLBUTTONDOWN(HTCAPTION)`，窗口移动、贴边吸附、最大化拖拽还原由系统处理，**零逐帧 IPC**，抖动/卡顿/自激震荡问题一并消失；
   2. 原手动实现收拢为 `beginManualDrag()`，仅在 `startDragging()` reject 时兜底（保留屏幕绝对坐标 + 不等待回执的修正）；
-  3. 移除手动路径作为主路径后 `DRAG_START` 标记 `native`，新增 `DRAG_NATIVE_ERR`（兜底触发时才出现）。
-- 验证：`vue-tsc --noEmit` 通过，`npm run build` 通过（3.78s）。实机：dev 下直接拖动标题栏即可，滚轮/双击最大化行为不变。
+  3. 移除手动路径作为主路径后 `DRAG_START` 标记 `native`，新增 `DRAG_NATIVE_ERR`（兜底触发时才出现）；
+  4. 双击标题栏最大化/还原改为在 `onDragStart` 内自行判定（两次 mousedown <300ms、位移 <8px）并直接调 `toggleMax()`，并移除根节点的 `@dblclick`——`startDragging()` 的原生移动循环会抢走鼠标捕获，`dblclick` 不保证送达；保留根 `@dblclick` 会与自判重复触发导致「翻了两次等于没翻」。
+- 验证：`vue-tsc --noEmit` 通过，`npm run build` 通过（3.78s / 4.14s）。实机：dev 下直接拖动标题栏即可，双击最大化、滚轮缩放、菜单与窗口按钮的 `@mousedown.stop` 均不受影响。
 
 ## 2026-11-12 标题栏拖拽跳动根治：位移改用屏幕绝对坐标（消除自激震荡）
 

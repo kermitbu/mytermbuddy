@@ -50,6 +50,40 @@ fn main() {
     );
 
     tauri::Builder::default()
+        // 临时诊断：记录主窗口的尺寸/缩放变化，用于定位「双击最大化先超出屏幕再回缩」。
+        // 写入诊断黑匣子（cursor-trace.log），与前端日志同一时间线。
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                tauri::WindowEvent::Resized(size) => {
+                    let scale = window.scale_factor().unwrap_or(1.0);
+                    let maxed = window.is_maximized().unwrap_or(false);
+                    cursor_trace::log(
+                        "rust",
+                        format!(
+                            "WIN_RESIZED w={} h={} scale={scale:.2} max={maxed}",
+                            size.width, size.height
+                        ),
+                    );
+                }
+                tauri::WindowEvent::ScaleFactorChanged {
+                    scale_factor,
+                    new_inner_size,
+                    ..
+                } => {
+                    cursor_trace::log(
+                        "rust",
+                        format!(
+                            "WIN_SCALE factor={scale_factor:.2} inner={}x{}",
+                            new_inner_size.width, new_inner_size.height
+                        ),
+                    );
+                }
+                _ => {}
+            }
+        })
         // 单实例必须最先注册：资源管理器右键再次唤起时，把目录参数转交已运行实例，
         // 避免弹出第二个窗口（首次启动的目录参数走下面的 PendingOpenDirectory）
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -73,6 +107,22 @@ fn main() {
             // 诊断日志：启动时即创建/清空 cursor-trace.log 并实时追加，
             // 用户随时能在数据目录找到文件，不依赖任何导出动作。
             cursor_trace::init(app.handle());
+            // 窗口尺寸收敛：无边框窗口若比屏幕工作区还高，最大化时高度反而会变小，
+            // 观感就是「先超出屏幕、再缩回一点」。按当前显示器工作区夹取（留 60px 余量），
+            // 保证还原态完整可见，且最大化时宽高都单调变大。此时窗口尚未显示，无闪烁。
+            if let Some(window) = app.get_webview_window("main") {
+                if let (Ok(Some(monitor)), Ok(size)) = (window.current_monitor(), window.inner_size()) {
+                    let work = monitor.work_area().size;
+                    let (max_w, max_h) = (work.width.saturating_sub(60), work.height.saturating_sub(60));
+                    if size.width > max_w || size.height > max_h {
+                        let w = size.width.min(max_w);
+                        let h = size.height.min(max_h);
+                        let _ = window.set_size(tauri::PhysicalSize::new(w, h));
+                        let _ = window.center();
+                        cursor_trace::log("rust", format!("WIN_CLAMP {w}x{h} work={}x{}", work.width, work.height));
+                    }
+                }
+            }
             // setup 阶段注入 AppHandle 并种子本地 shell 主机：此时 Tauri 已就绪，
             // 可安全克隆 handle 供后续事件推送。setup 在主线程同步执行、返回前窗口不显示，
             // 故这里只允许纯内存 / 少量文件读取，外部进程探测一律放到后台任务。

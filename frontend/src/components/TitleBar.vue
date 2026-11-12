@@ -141,8 +141,17 @@ const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window
 const minimize = () => {
   if (isTauri) getCurrentWindow().minimize();
 };
-const toggleMax = () => {
-  if (isTauri) getCurrentWindow().toggleMaximize();
+const toggleMax = async () => {
+  if (!isTauri) return;
+  const w = getCurrentWindow();
+  // 不用 toggleMaximize：它依赖后端状态，状态滞后时会「先还原再最大化」，
+  // 视觉上就是「放到最大后又缩一下」。这里按真实状态显式决定方向。
+  const wasMax = await w.isMaximized();
+  ct(`MAX_TOGGLE from=${wasMax}`);
+  if (wasMax) await w.unmaximize();
+  else await w.maximize();
+  isMaximized.value = await w.isMaximized();
+  ct(`MAX_DONE isMax=${isMaximized.value}`);
 };
 const close = () => {
   if (isTauri) getCurrentWindow().close();
@@ -174,8 +183,10 @@ onMounted(async () => {
   // 缓存初始物理位置（拖拽基准，同步读取、不再 await）
   const p0 = await w.outerPosition();
   winPos = { x: p0.x, y: p0.y };
-  unlistenResize = await w.onResized(async () => {
+  unlistenResize = await w.onResized(async ({ payload }) => {
     isMaximized.value = await w.isMaximized();
+    // 连续两次 resize（先变大再变小）即为「放大后缩一下」的物理证据
+    ct(`WIN_RESIZED w=${payload.width} h=${payload.height} max=${isMaximized.value}`);
   });
   unlistenMove = await w.onMoved(({ payload }) => {
     winPos = { x: payload.x, y: payload.y };
@@ -201,7 +212,8 @@ const beginManualDrag = (e: MouseEvent) => {
   document.addEventListener("mousemove", onDragMove);
   document.addEventListener("mouseup", onDragEnd);
 };
-// 双击序列（两次 mousedown 间隔 <300ms、位移 <8px）跳过拖拽，交给 @dblclick 最大化/还原。
+// 双击序列（两次 mousedown 间隔 <300ms、位移 <8px）：直接切换最大化/还原，
+// 不依赖 @dblclick —— startDragging() 的原生移动循环会抢走鼠标捕获，dblclick 不保证送达。
 const onDragStart = (e: MouseEvent) => {
   const now = Date.now();
   const isDouble =
@@ -211,7 +223,11 @@ const onDragStart = (e: MouseEvent) => {
   lastDownTime = now;
   lastDownX = e.clientX;
   lastDownY = e.clientY;
-  if (isDouble) return; // 双击序列：跳过拖拽，交给 @dblclick 最大化
+  if (isDouble) {
+    lastDownTime = 0; // 三击不再复用本次双击判定
+    toggleMax();
+    return;
+  }
   if (!isTauri) return;
   const dpr = window.devicePixelRatio || 1;
   ct(`DRAG_START native screen=${e.screenX},${e.screenY} win=${winPos.x},${winPos.y} dpr=${dpr} max=${isMaximized.value}`);
@@ -262,7 +278,7 @@ const onDragEnd = () => {
 </script>
 
 <template>
-  <div ref="titlebarEl" class="titlebar" @mousedown="onDragStart" @dblclick="toggleMax">
+  <div ref="titlebarEl" class="titlebar" @mousedown="onDragStart">
     <div class="tb-left">
       <img class="tb-logo" src="/app-icon.png" alt="MyTerm" />
       <nav class="tb-menu" ref="menuNavEl">
