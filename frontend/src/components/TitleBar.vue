@@ -3,7 +3,7 @@
  * TitleBar —— 顶部自定义标题栏（VSCode 风格，需 tauri.conf.json decorations=false）
  *
  * 职责：
- * - 左侧：应用 logo + 标题 + 菜单栏（文件/编辑/视图/帮助）
+ * - 左侧：应用 logo + 标题 + 菜单栏（连接/编辑/视图/帮助），四个菜单各有 Alt+字母访问键（标签里的 (X)）
  * - 右侧：布局开关按钮（活动栏 / 主侧栏 / 辅助侧栏）+ 窗口控制（最小/最大/关闭）
  * - 菜单栏"视图"含布局开关项，点击切换对应栏显隐（store.show*）
  * - 菜单栏"帮助"含"关于 MyTerm"，打开全局挂载的关于弹窗（store.showAboutDialog）
@@ -44,14 +44,14 @@ const menus: MenuGroup[] = [
     ],
   },
   {
-    name: "编辑",
+    name: "编辑(E)",
     items: [
       // 首选项：打开主区设置页面（设置已从 Phase 7 占位落地为独立页面）
       { label: "首选项", shortcut: "Ctrl+,", action: () => store.selectPanel("settings") },
     ],
   },
   {
-    name: "视图",
+    name: "视图(V)",
     items: [
       { label: "切换活动栏", shortcut: "Ctrl+Shift+B", action: () => (store.showActivityBar = !store.showActivityBar), checked: () => store.showActivityBar },
       { label: "切换主侧栏", shortcut: "Ctrl+B", action: () => (store.showLeftSidebar = !store.showLeftSidebar), checked: () => store.showLeftSidebar },
@@ -61,8 +61,28 @@ const menus: MenuGroup[] = [
     ],
   },
   // 关于弹窗在 App.vue 全局挂载，这里只改 store 布尔，不依赖侧栏或主区当前状态
-  { name: "帮助", items: [{ label: "关于 MyTerm", action: () => (store.showAboutDialog = true) }] },
+  { name: "帮助(H)", items: [{ label: "关于 MyTerm", action: () => (store.showAboutDialog = true) }] },
 ];
+
+/**
+ * 菜单访问键：键为 Alt 后的字母，值为菜单名（与按钮标签里的 (X) 标注一一对应）。
+ * Alt+C 连接 / Alt+E 编辑 / Alt+V 视图 / Alt+H 帮助；集中成表避免每个键写一段分支。
+ */
+const MNEMONIC_MENUS: Record<string, string> = {
+  c: "连接(C)",
+  e: "编辑(E)",
+  v: "视图(V)",
+  h: "帮助(H)",
+};
+/** 从菜单名末尾的 (X) 取访问键，供按钮 tooltip 与 aria-keyshortcuts 使用 */
+const menuShortcut = (name: string): string | undefined => {
+  const m = /\(([A-Za-z])\)$/.exec(name);
+  return m ? `Alt+${m[1].toUpperCase()}` : undefined;
+};
+const menuTitle = (name: string): string => {
+  const sc = menuShortcut(name);
+  return sc ? `${name}（${sc}）` : name;
+};
 
 const openMenu = ref<string | null>(null);
 /** 菜单栏容器：键盘访问键打开菜单时按名称定位按钮 */
@@ -70,7 +90,7 @@ const menuNavEl = ref<HTMLElement | null>(null);
 /** 下拉左偏移，与被点击的菜单按钮左边缘对齐（相对 .tb-menu 定位） */
 const dropdownLeft = ref(0);
 
-/** 访问键（Alt+C）没有点击目标时，按 data-menu-name 找到对应按钮 */
+/** 访问键（Alt+C/E/V/H）没有点击目标时，按 data-menu-name 找到对应按钮 */
 const findMenuButton = (name: string): HTMLElement | null => {
   const buttons = menuNavEl.value?.querySelectorAll<HTMLButtonElement>("button[data-menu-name]");
   if (!buttons) return null;
@@ -110,14 +130,19 @@ onMounted(() => document.addEventListener("click", onDocClick));
 onUnmounted(() => document.removeEventListener("click", onDocClick));
 
 // 菜单快捷键（全局，Phase 9 快捷键体系落地前的最小实现）：
-// Ctrl+B 主侧栏 / Ctrl+Alt+B 辅助侧栏 / Ctrl+Shift+B 活动栏 / Ctrl+, 首选项（设置页）
+// Alt+C/E/V/H 菜单访问键；Ctrl+B 主侧栏 / Ctrl+Alt+B 辅助侧栏 / Ctrl+Shift+B 活动栏 / Ctrl+, 首选项
 // 注意：先匹配修饰键多的组合（Alt/Shift），否则 Ctrl+B 会截胡 Ctrl+Alt+B / Ctrl+Shift+B
 const onMenuKeydown = (e: KeyboardEvent) => {
-  // Alt+C：连接菜单访问键（菜单名标注的 (C)）
-  if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "c") {
-    e.preventDefault();
-    toggleMenu("连接(C)");
-    return;
+  // 菜单访问键：仅单个 Alt（不带 Ctrl/Meta/Shift），按映射表打开对应菜单。
+  // 监听留在 window 冒泡阶段：终端 / 命令面板会在自身 keydown 里 stopPropagation，
+  // 因此 Alt+V 粘贴、Alt+H 关闭候选提示等既有键位在输入区仍由原组件优先处理。
+  if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+    const menuName = MNEMONIC_MENUS[e.key.toLowerCase()];
+    if (menuName) {
+      e.preventDefault();
+      toggleMenu(menuName);
+      return;
+    }
   }
   if (!(e.ctrlKey || e.metaKey)) return;
   const key = e.key.toLowerCase();
@@ -290,6 +315,8 @@ const onDragEnd = () => {
           class="tb-menu-btn"
           :class="{ active: openMenu === m.name }"
           :data-menu-name="m.name"
+          :title="menuTitle(m.name)"
+          :aria-keyshortcuts="menuShortcut(m.name)"
           @mousedown.stop
           @click.stop="onMenuClick(m.name, $event)"
           @dblclick.stop

@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-12 菜单栏补齐 Alt+E / Alt+V / Alt+H 访问键
+
+- 背景/动机：用户要求给「编辑 / 视图 / 帮助」菜单加快捷键 Alt+E / Alt+V / Alt+H，与已有的「连接(C)」Alt+C 组成一套完整的菜单访问键。
+- 关键改动点（仅 `frontend/src/components/TitleBar.vue`）：
+  1. 三个菜单名改为 `编辑(E)` / `视图(V)` / `帮助(H)`，与 `连接(C)` 的标注风格一致；`data-menu-name` 随之变化，访问键打开菜单时 `findMenuButton` 仍按名称定位按钮、对齐下拉左边缘。
+  2. 新增 `MNEMONIC_MENUS` 映射表（c/e/v/h → 菜单名），`onMenuKeydown` 里原来只判 Alt+C 的分支改为按映射表统一处理；只接受「单个 Alt」（排除 Ctrl/Meta/Shift），避免截胡 Ctrl+Alt+B 等组合快捷键。
+  3. 新增 `menuShortcut()` / `menuTitle()`：按钮 tooltip 显示「编辑(E)（Alt+E）」，`aria-keyshortcuts` 标注 `Alt+E` 等，便于发现与无障碍访问；组件头注释与快捷键注释同步更新。
+- 约束与权衡：`Alt+V` 是默认「粘贴」备用键（另有 Ctrl+Shift+V / Shift+Insert），`Alt+H` 是终端「关闭候选提示」及命令面板关闭键，`Alt+C` 同时是连接访问键与默认「复制」备用键。本轮与现有 Alt+C 行为保持一致：监听留在 window 冒泡阶段，终端 / 命令面板在自身 keydown 中 `stopPropagation` 时仍优先执行原键位，因此菜单访问键在标题栏、侧栏等非输入区生效，终端输入焦点下不抢这些组合。若后续要求终端内也能直接打开菜单，需改为捕获阶段并同步迁移粘贴 / 候选关闭键位。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条；本轮未改 Rust。实机请确认：Alt+E / Alt+V / Alt+H 打开对应菜单、Alt+C 仍打开连接菜单、重复按同一访问键关闭菜单、Ctrl+Alt+B 等组合不受影响。
+
 ## 2026-11-12 再修「关闭候选后第一次回车不响应」（补全所有吞键路径）
 
 - 背景/动机：用户复测反馈上一轮的 `suggestDismissed` / `pendingAcceptWrite` 修复后问题仍在。复查 `TerminalCanvas.vue` 发现，上一轮只处理了「历史提示列表被回显重弹」这一条路径，而「第一次 Enter」还有多条互不相关的吞键入口，尤其是 IME 选词回车抑制——它位于 `onKeydown` 最前面，与历史提示状态完全无关。
