@@ -797,6 +797,14 @@ const syncLineBufFromGrid = (snap: TermSnapshot) => {
 const SUGGEST_MAX = 5;
 /** 候选行近似高度（px）：只用于估算弹窗高度、决定向上还是向下展开 */
 const SUGGEST_ROW_H = 24;
+/**
+ * 用户主动关闭（Alt+H / Esc）或采用候选后置位：禁止 `session-output` 的回显同步
+ * 又把列表弹开。用户继续输入真实字符时清除，提示才会重新出现。
+ * 只被键盘/输入逻辑读取，用普通变量即可，不进响应式。
+ */
+let suggestDismissed = false;
+/** Tab / → 采用候选时后缀异步写入 PTY 的 Promise；紧接着的 Enter 必须排在它之后 */
+let pendingAcceptWrite: Promise<void> | null = null;
 const suggestions = ref<HistoryEntry[]>([]);
 const sugIndex = ref(-1);
 /** 命令历史提示方式：list=候选列表弹窗；ghost=光标后半透明续写文字 */
@@ -858,6 +866,12 @@ watch(hintMode, () => {
 
 /** 依据当前命令行缓冲刷新候选：全屏程序（vim/top 等 alt-screen）或回看历史时不打扰 */
 const refreshSuggest = () => {
+  // 用户刚关闭/采用过候选：快照回显触发的同步刷新不得把列表重新弹开，
+  // 否则紧接着的 Enter 又会被候选分支拦下（表现为第一次回车不响应）。
+  if (suggestDismissed) {
+    hideSuggest();
+    return;
+  }
   if (!snapshot || snapshot.is_alt || snapshot.display_offset > 0) {
     hideSuggest();
     return;
@@ -894,9 +908,17 @@ const acceptSuggest = (idx = sugIndex.value) => {
   if (!item) return;
   const suffix = item.command.slice(lineBuf.length);
   lineBuf = item.command;
+  suggestDismissed = true;
   hideSuggest();
   if (suffix) {
-    invoke("write_session", { sessionId: props.sessionId, text: suffix }).catch(() => {});
+    // 保存写入 Promise：用户紧接着按 Enter 时回车必须排在后缀之后，
+    // 否则两个 IPC 并发会让 shell 先提交补全前的半截命令
+    pendingAcceptWrite = invoke("write_session", {
+      sessionId: props.sessionId,
+      text: suffix,
+    })
+      .then(() => {})
+      .catch(() => {});
   }
   imeEl.value?.focus({ preventScroll: true });
 };
@@ -913,6 +935,7 @@ const acceptAndSubmitSuggest = async () => {
   if (!item) return;
   const suffix = item.command.slice(lineBuf.length);
   lineBuf = item.command;
+  suggestDismissed = true;
   hideSuggest();
   if (suffix) {
     try {
@@ -1057,10 +1080,11 @@ const onKeydown = (e: KeyboardEvent) => {
       acceptSuggest();
       return;
     }
-    // Alt+H：取消当前提示（不关闭输入，继续打字会重新提示）
+    // Alt+H：取消当前提示（保留已输入内容；继续打字后才会重新提示）
     if (e.altKey && e.key.toLowerCase() === "h") {
       e.preventDefault();
       e.stopPropagation();
+      suggestDismissed = true;
       hideSuggest();
       return;
     }
@@ -1111,29 +1135,47 @@ const onKeydown = (e: KeyboardEvent) => {
   e.stopPropagation();
   // 回车（Enter）：先记录到命令历史、滚回光标/提示符处，再发送回车，
   // 保证回车作用于实时底部而非历史
+  let afterWrite: Promise<void> | null = null;
   if (e.key === "Enter") {
-    commitHistoryLine();
+    // Tab / → 采用候选后，后缀写入 PTY 尚未完成：回车必须排在其后，
+    // 且此刻画面回显可能还没到，历史入库直接用缓冲里的完整命令
+    afterWrite = pendingAcceptWrite;
+    pendingAcceptWrite = null;
+    if (afterWrite) {
+      rememberHistoryLine();
+      resetInputTracking();
+    } else {
+      commitHistoryLine();
+    }
     scrollToPrompt();
+    suggestDismissed = false;
   } else if (e.key === "Backspace") {
+    suggestDismissed = false;
     lineBuf = lineBuf.slice(0, -1);
     refreshSuggest();
   } else if (e.key === "Escape" || (e.ctrlKey && e.key.toLowerCase() === "c")) {
     // Esc / Ctrl+C：放弃当前行，清空采集缓冲（近似处理，shell 行编辑可能已改动缓冲）
     lineBuf = "";
     resetInputTracking();
+    suggestDismissed = true;
     refreshSuggest();
   } else if (!e.ctrlKey && !e.altKey && !e.metaKey && e.key.length === 1) {
+    suggestDismissed = false;
     beginInput();
     lineBuf += e.key;
     refreshSuggest();
   }
-  invoke("handle_input", {
-    sessionId: props.sessionId,
-    key: e.key,
-    ctrl: e.ctrlKey,
-    alt: e.altKey,
-    shift: e.shiftKey,
-  }).catch(() => {});
+  const sendKey = () => {
+    invoke("handle_input", {
+      sessionId: props.sessionId,
+      key: e.key,
+      ctrl: e.ctrlKey,
+      alt: e.altKey,
+      shift: e.shiftKey,
+    }).catch(() => {});
+  };
+  if (afterWrite) void afterWrite.then(sendKey);
+  else sendKey();
 };
 
 /** 组字开始：清空承载层，保证从上屏文本的干净起点开始 */
@@ -1298,6 +1340,8 @@ const copySelection = () => {
 
 /** 把输入文本按换行切分：完整行立即入库，最后一段留在缓冲区继续累积 */
 const rememberTypedText = (text: string) => {
+  // IME 上屏 / 粘贴都是用户真实输入：解除关闭态，让候选可以重新计算
+  suggestDismissed = false;
   const parts = text.split(/\r\n|\n|\r/);
   for (let i = 0; i < parts.length - 1; i++) {
     lineBuf += parts[i];

@@ -1,5 +1,18 @@
 # AI 变更记录
 
+## 2026-11-12 修复列表提示关闭后第一次回车不响应（第二次才触发）
+
+- 背景/动机：用户反馈关闭候选列表后按 Enter，第一次没有反应、第二次才触发；列表关闭后回车应立即按终端语义提交当前输入。
+- 根因（两条）：
+  1. `hideSuggest()` 只清候选，`session-output` 到达时 `syncLineBufFromGrid()` 会再调 `refreshSuggest()`，把列表重新弹开；下一次 Enter 又被候选分支拦进 `acceptAndSubmitSuggest()`（内部需 `await write_session` 才发回车），第一次回车因此被延迟/吞掉，用户再按第二次才走通用路径立即发送。
+  2. `acceptSuggest()`（Tab / → / 点击采用）把补全后缀异步 `write_session` 后不等回执，用户紧接着按 Enter 时两个 IPC 并发，`commitHistoryLine()` 还会用尚未回显的画面把 `lineBuf` 覆盖成半截命令。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：
+  1. 新增普通变量 `suggestDismissed`：Alt+H / Esc / Ctrl+C / 采用候选 / Enter 采用并执行时置位；`refreshSuggest()` 在置位期间只收起列表、不再重算候选；用户继续输入真实字符（keydown 单字符、Backspace、IME 上屏 / 粘贴）时清除，提示才会重新出现。
+  2. 新增 `pendingAcceptWrite`：`acceptSuggest()` 保存后缀写入的 Promise；通用 Enter 分支若有待完成写入，则用缓冲里的完整命令 `rememberHistoryLine()`（跳过画面校正）并把 `handle_input(Enter)` 串到写入完成之后，避免半截命令先提交。
+  3. 通用 Enter 提交后清除 `suggestDismissed`，下一行输入恢复正常提示；抽出 `sendKey()`，按是否有 pending 决定立即发送或串行发送。
+- 约束与权衡：`suggestDismissed` 只在「用户主动关闭/采用」时置位，`refreshSuggest()` 因 alt-screen / 前缀不足自动收起候选时不置位，不影响正常的输入即提示；串行只作用于「刚采用过候选」的那一次 Enter，其余按键仍同步发送。幽灵文字模式共用同一套状态，行为一致。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块）；本轮未改 Rust。实机请确认：Alt+H 关闭列表后第一次 Enter 立即提交、Tab 采用候选后按 Enter 执行完整命令、继续打字后候选重新出现。
+
 ## 2026-11-12 修复输出超过 scrollback 上限后历史被自动清空、行号从 1 重来
 
 - 背景/动机：用户配置 `scrollbackLines=10000`，输出超过上限后没有执行 clear，回滚历史却被整段清空、行号从 1 重新开始。诊断日志 `~/.myterm/cursor-trace.log` 抓到 `PTY_IN len=535 data=\e[3J\e[?25l\e[117X\e[117C\r\n...` 之后 `AFTER hist=177 → 0`。
