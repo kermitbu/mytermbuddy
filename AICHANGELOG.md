@@ -1,5 +1,34 @@
 # AI 变更记录
 
+## 2026-11-12 幽灵提示右移一格并改用强调色：与正在输入的内容区分开
+
+- 背景/动机：用户反馈幽灵文字与已输入内容之间夹着光标，间隔观感不对；且续写文字只是把前景色调淡，和输入文字的色差不足。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：
+  1. `updateHintPos()` 里幽灵文字起点由 `cursorX` 改为 `cursorX + cellW`：光标本身占一格，续写文字从它右侧一格开始，三者（输入内容 / 光标 / 续写）不再挤在同一格；列表弹窗仍按 `cursorX` 定位，不受影响。
+  2. `.term-ghost-text` 颜色由 `color-mix(--fg 45%, transparent)` 改为 `color-mix(--accent 75%, --bg-base)`：用主题强调色掺入背景降低饱和度，深色 / 浅色主题下都与画布前景色有明显色相差，也不会抢过光标与选中项。
+- 约束与权衡：只改幽灵模式的定位与配色，候选来源、按频度降序取 5 条、键位与列表模式均不变；右移一格后光标贴近 pane 右边界时续写文字会被裁切，由 `.term-ghost` 的 `overflow: hidden` 兜住，不额外做换行（会破坏与终端网格的对齐）。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块）；本轮未改 Rust，`cargo test` 不受影响。实机请确认：切到幽灵文字后，续写部分紧接光标右侧一格、颜色明显区别于已输入命令。
+
+## 2026-11-12 命令历史提示方式改为可配置：列表弹窗 / 幽灵文字二选一
+
+- 背景/动机：两种提示形态各有取舍（列表能看到多条候选及频度但会覆盖少量输出；幽灵文字不遮挡但一次只显示一条），用户要求在设置里自行选择用哪种，而不是由代码定死。
+- 关键改动点：
+  1. `src/config.rs`：`AppConfig` 新增 `history_hint_mode`（`list` / `ghost`，默认 `list`）；`sanitize()` 把未知值收敛为 `list`；`to_commented_yaml()` 增加带注释的 `historyHintMode` 项，旧 config.yaml 缺字段由 `#[serde(default)]` 补默认值。
+  2. `frontend/src/stores/configStore.ts`：`AppConfig` / `DEFAULT_CONFIG` 同步该字段（`"list" | "ghost"`），沿用既有 deep watch 防抖落盘；`frontend/src/components/SettingsPage.vue` 终端分组新增「命令历史提示方式」下拉（候选列表 / 幽灵文字）。
+  3. `frontend/src/components/TerminalCanvas.vue`：恢复幽灵文字渲染（`.term-ghost*` 样式、字号/字距响应式镜像），与列表弹窗并存；`hintMode` 由配置计算，模板 `v-if` / `v-else-if` 二选一渲染。`updateHintPos()` 一次算好两套位置（列表按空间翻转、幽灵贴光标格），`watch(hintMode)` 让已打开的候选在切换设置时立即按新方式落位；候选查询、按频度降序取 5 条及全部键位由两种模式共用。
+- 约束与权衡：默认 `list`，与上一轮选定的列表样式一致；切换设置即时生效，无需重启或新建会话。两种模式共用同一份 `suggestions` / `sugIndex`，切换时选中项与输入缓冲都不丢。配置只影响展示形态，不改变候选来源、shell 隔离与排序规则。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块 / 5.17s）；`cargo test --no-default-features` 47 passed、1 ignored（含 `config::tests` 的默认值 / 非法值 / 模板反序列化断言）；IDE 诊断 0 条。实机请确认：设置页切换后，输入 ≥2 字符立刻呈现对应形态，键位操作一致。
+
+## 2026-11-12 命令历史提示恢复列表弹窗：按使用频度降序固定展示 5 条
+
+- 背景/动机：用户反馈 fish 风格幽灵文字（只在光标后叠半透明续写文本）观感仍不理想——看不到可选候选，也看不出哪条更常用；要求回到「最初的列表提示」形态，并按使用频度从高到低列 5 项。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：
+  1. 删除幽灵文字实现（`ghostText` / `ghostPos` / `updateGhostPos()` 及 `.term-ghost*` 样式），以及仅为它引入的 `termFontPx` / `termGlyphSpacing` 响应式镜像；恢复 `SUGGEST_ROW_H` / `sugPos` / `updateSuggestPos()`：弹窗跟随光标、宽度按 pane 自适应（240~560px）、底部空间不足时翻到光标上方，快照变化时重新定位。
+  2. 模板恢复 `.term-suggest` 列表：每条显示命令原文、`×执行次数` 徽标（≥5 次高亮，hover 说明「列表按此从高到低排序」）、单条删除按钮；底部显示 shell 类别与键位说明（补上现有的 `Alt+H` 取消）。
+  3. `refreshSuggest()` 在 `history.suggest()` 结果上再显式按 `useCount` 降序排序（次数相同则最近执行的在前）并 `slice(0, 5)`，保证列表自上而下即「最常用 → 最少用」且固定 5 条；键盘交互沿用现有能力（`Alt+J/K` 或 `↑↓` 选择、`Alt+L` 或 `→` 采用、`Alt+Enter` 执行、`Alt+H` 取消、`Delete` 删除），未回退功能。
+- 约束与权衡：列表弹窗会重新覆盖少量终端输出，这是为「一次看到 5 条候选及其频度」主动接受的取舍；沿用 78% 半透明背景（不加模糊）与向上翻转，尽量少遮挡。候选仍按当前 shell 类别严格过滤、同命令去重，频度排序只作用于已匹配候选，不改变前缀匹配语义。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块 / 3.60s、主包 203.52 kB / CSS 34.79 kB）；IDE 诊断 0 条。本轮未改 Rust，`cargo test` 不受影响。实机请确认：输入 ≥2 字符弹出最多 5 条、次数自上而下递减、光标在底部时弹窗翻到上方。
+
 ## 2026-11-12 缩放/最大化后 `ls -l` 结果消失：把 alacritty 变高时的「历史回拉」推回去
 
 - 现象：执行 `ls -l` → 连按回车 → 滚轮缩放 → 最大化/还原，终端里 `ls -l` 的输出消失（光标偶尔错乱但会自行恢复）。

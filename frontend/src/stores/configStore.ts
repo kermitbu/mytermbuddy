@@ -48,6 +48,8 @@ export interface AppConfig {
   shellEnhancement: boolean;
   /** 前端诊断日志（光标跟踪黑匣子 ct()）：默认关闭；排查光标/渲染问题时在设置页开启 */
   enableDiagnostics: boolean;
+  /** 命令历史提示方式：list=候选列表弹窗（按频度列 5 条）；ghost=光标后半透明幽灵文字 */
+  historyHintMode: "list" | "ghost";
   shortcuts: ShortcutConfig;
 }
 
@@ -70,6 +72,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   followTerminalCwd: true,
   shellEnhancement: false,
   enableDiagnostics: false,
+  historyHintMode: "list",
   shortcuts: {
     commandPalette: "Ctrl+Shift+P",
     search: "Ctrl+Shift+F",

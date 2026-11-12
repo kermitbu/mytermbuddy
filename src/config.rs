@@ -118,6 +118,8 @@ pub struct AppConfig {
     pub shell_enhancement: bool,
     /// 前端诊断日志（光标跟踪黑匣子 ct()）：默认关闭，排查光标/渲染问题时开启
     pub enable_diagnostics: bool,
+    /// 命令历史提示方式：list（候选列表弹窗）/ ghost（光标后半透明续写文字）
+    pub history_hint_mode: String,
     /// 快捷键配置
     pub shortcuts: ShortcutConfig,
 }
@@ -142,6 +144,7 @@ impl Default for AppConfig {
             follow_terminal_cwd: true,
             shell_enhancement: false,
             enable_diagnostics: false,
+            history_hint_mode: "list".into(),
             shortcuts: ShortcutConfig::default(),
         }
     }
@@ -158,6 +161,10 @@ impl AppConfig {
         self.keepalive_secs = self.keepalive_secs.min(600);
         if !matches!(self.cursor_style.as_str(), "block" | "bar" | "underline") {
             self.cursor_style = "block".into();
+        }
+        // 手改 config.yaml 写出未知提示方式时回落到列表，避免前端两种渲染都不命中
+        if !matches!(self.history_hint_mode.as_str(), "list" | "ghost") {
+            self.history_hint_mode = "list".into();
         }
     }
 
@@ -224,6 +231,10 @@ shellEnhancement: {shell_enhancement}
 # 用于排查光标错位等渲染问题。开启后于终端右键菜单「导出光标诊断日志」获取文件。
 enableDiagnostics: {enable_diagnostics}
 
+# 命令历史提示方式：list（默认）= 跟随光标的候选列表，按使用频度从高到低列 5 条；
+# ghost = 光标后叠半透明续写文字，不弹窗、不遮挡输出。两种方式的键位操作一致。
+historyHintMode: {history_hint_mode}
+
 # 快捷键：格式为「修饰键+键」，修饰键 Ctrl/Shift/Alt，键名可为字母、F1-F12 等；
 # 空字符串 "" 表示禁用该快捷键（终端内 Ctrl+C 是中断信号，故复制默认 Ctrl+Shift+C）
 shortcuts:
@@ -267,6 +278,7 @@ shortcuts:
             follow_terminal_cwd = self.follow_terminal_cwd,
             shell_enhancement = self.shell_enhancement,
             enable_diagnostics = self.enable_diagnostics,
+            history_hint_mode = yaml_quoted(&self.history_hint_mode),
             sc_command_palette = yaml_quoted(&self.shortcuts.command_palette),
             sc_search = yaml_quoted(&self.shortcuts.search),
             sc_new_terminal = yaml_quoted(&self.shortcuts.new_terminal),
@@ -469,6 +481,7 @@ mod tests {
             scrollback_lines: 10,
             connect_timeout_secs: 0,
             cursor_style: "bogus".into(),
+            history_hint_mode: "bogus".into(),
             ..Default::default()
         };
         c.sanitize();
@@ -478,6 +491,7 @@ mod tests {
         // 超时至少 1 秒，避免 0 导致立即失败
         assert_eq!(c.connect_timeout_secs, 1);
         assert_eq!(c.cursor_style, "block");
+        assert_eq!(c.history_hint_mode, "list");
     }
 
     #[test]
@@ -487,6 +501,7 @@ mod tests {
         assert_eq!(cfg.theme, "latte");
         assert_eq!(cfg.terminal_font_size, 14);
         assert_eq!(cfg.shortcuts.command_palette, "Ctrl+Shift+P");
+        assert_eq!(cfg.history_hint_mode, "list");
     }
 
     #[test]
@@ -499,9 +514,11 @@ mod tests {
         // paste 默认值是多组合键，断言完整值（不要写死单组合，否则默认改动即误报）
         assert!(text.contains(&format!("  paste: \"{}\"", cfg.shortcuts.paste)));
         assert!(text.contains("shellEnhancement: false"));
+        assert!(text.contains("historyHintMode: \"list\""));
         let back: AppConfig = serde_yaml::from_str(&text).unwrap();
         assert_eq!(back.theme, cfg.theme);
         assert_eq!(back.terminal_font_size, cfg.terminal_font_size);
+        assert_eq!(back.history_hint_mode, cfg.history_hint_mode);
         assert_eq!(back.shortcuts.paste, cfg.shortcuts.paste);
     }
 
