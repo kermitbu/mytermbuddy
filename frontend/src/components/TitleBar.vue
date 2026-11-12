@@ -6,6 +6,7 @@
  * - 左侧：应用 logo + 标题 + 菜单栏（文件/编辑/视图/帮助）
  * - 右侧：布局开关按钮（活动栏 / 主侧栏 / 辅助侧栏）+ 窗口控制（最小/最大/关闭）
  * - 菜单栏"视图"含布局开关项，点击切换对应栏显隐（store.show*）
+ * - 菜单栏"帮助"含"关于 MyTerm"，打开全局挂载的关于弹窗（store.showAboutDialog）
  * - 标题栏 @mousedown 用 mouse 事件 + setPosition 自管拖拽（Tauri 的 startDragging / data-tauri-drag-region 在本环境不稳定）；按钮 @mousedown.stop 阻止拖拽冒泡
  *
  * 注意：窗口控制仅在 Tauri 运行时生效（浏览器 vite 预览忽略，避免报错）。
@@ -59,7 +60,8 @@ const menus: MenuGroup[] = [
       { label: "显示时间", action: () => (store.showTimestamps = !store.showTimestamps), checked: () => store.showTimestamps },
     ],
   },
-  { name: "帮助", items: [{ label: "关于 MyTerm（Phase 8 实现）", disabled: true }] },
+  // 关于弹窗在 App.vue 全局挂载，这里只改 store 布尔，不依赖侧栏或主区当前状态
+  { name: "帮助", items: [{ label: "关于 MyTerm", action: () => (store.showAboutDialog = true) }] },
 ];
 
 const openMenu = ref<string | null>(null);

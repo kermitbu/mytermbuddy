@@ -32,6 +32,7 @@ import SplitBar from "./components/SplitBar.vue";
 import MainArea from "./components/MainArea.vue";
 import TitleBar from "./components/TitleBar.vue";
 import NewHostDialog from "./components/NewHostDialog.vue";
+import AboutDialog from "./components/AboutDialog.vue";
 import StatusBar from "./components/StatusBar.vue";
 import CommandPalette from "./components/CommandPalette.vue";
 import { getPanelIconSvg } from "./components/icons";
@@ -339,6 +340,8 @@ if (typeof window !== "undefined") {
   <NewHostDialog />
   <!-- 命令面板（Ctrl+Shift+P，全局捕获监听，终端聚焦时也可呼出） -->
   <CommandPalette />
+  <!-- 关于弹窗（帮助菜单触发，全局挂载一次，显隐由 store.showAboutDialog 控制） -->
+  <AboutDialog />
 </template>
 
 <style>

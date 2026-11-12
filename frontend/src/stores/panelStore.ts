@@ -87,6 +87,9 @@ export const usePanelStore = defineStore("panel", () => {
   const showLeftSidebar = ref(true);
   const showRightSidebar = ref(true);
 
+  /** 「帮助 → 关于 MyTerm」弹窗显隐：由标题栏菜单打开，弹窗在 App.vue 全局挂载一次 */
+  const showAboutDialog = ref(false);
+
   // 终端显示增强：行号 / 每行时间戳（Phase 7 起统一由 config.yaml 管理，面板 store 只做只读转发）
   const cfg = useConfigStore();
   const pane = usePaneStore();
@@ -340,6 +343,7 @@ export const usePanelStore = defineStore("panel", () => {
     showActivityBar,
     showLeftSidebar,
     showRightSidebar,
+    showAboutDialog,
     showLineNumbers,
     showTimestamps,
     mainPage,

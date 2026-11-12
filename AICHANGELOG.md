@@ -1,5 +1,17 @@
 # AI 变更记录
 
+## 2026-11-12 实现帮助菜单「关于 MyTerm」弹窗
+
+- 背景/动机：`TitleBar.vue` 的「帮助 → 关于 MyTerm」仍是 `disabled` 占位项（Phase 8 待实现），点击无反应；需要一个真正可用的关于对话框，展示版本与运行环境，并在反馈问题时能一键复制诊断信息。
+- 关键改动点：
+  1. 新增 `frontend/src/components/AboutDialog.vue`：Teleport 到 body 的模态弹窗，复用 `side-panel-shared.css` 的 `.modal*` 样式；展示应用图标/名称/版本、Tauri 版本、运行平台、Chromium 内核、技术栈与版权行；提供「复制版本信息」（额外包含完整 User-Agent）。
+  2. 版本信息来自 `@tauri-apps/api/app` 的 `getName/getVersion/getTauriVersion`（`capabilities/default.json` 的 `core:default` 已含 app 只读权限），用 `Promise.allSettled` 逐项取值；浏览器 vite 预览不调 IPC，版本退回 `frontend/package.json` 的 `version` 并标注「浏览器预览」。
+  3. 复制在 Tauri 下走已有 Rust command `write_clipboard_text`（避开 WebView 剪贴板权限弹窗），预览环境退回 `navigator.clipboard`；按钮旁显示成功/失败反馈，1.8s 复位并在卸载时清理定时器。
+  4. `panelStore` 新增 `showAboutDialog`（与其余全局 UI 显隐状态同处）；`TitleBar.vue` 帮助菜单项去掉 `disabled` 并改为置位该布尔；`App.vue` 全局挂载一次 `<AboutDialog />`，与侧栏显隐、主区状态解耦。
+  5. 关闭方式：遮罩点击 / Esc / 「关闭」按钮；Esc 在 window 捕获阶段拦截并 `stopPropagation`，避免 ESC 字节透传到终端 PTY；打开时把焦点移到「关闭」按钮。
+- 约束与权衡：不新增 Rust command、不引入依赖、不动终端渲染热路径；只读 app IPC 在弹窗组件挂载时发一次，单项失败只让其字段显示「—」，弹窗仍可用。本轮只做「关于」信息展示，未做检查更新等需要网络/后端支持的能力。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条；本轮未改 Rust。实机请确认：帮助菜单可打开关于弹窗、Esc/遮罩/按钮均可关闭、复制按钮能粘贴出版本信息。
+
 ## 2026-11-12 修复列表提示关闭后第一次回车不响应（第二次才触发）
 
 - 背景/动机：用户反馈关闭候选列表后按 Enter，第一次没有反应、第二次才触发；列表关闭后回车应立即按终端语义提交当前输入。
