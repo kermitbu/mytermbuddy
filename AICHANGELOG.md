@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-12 终端右键菜单增加「显示行号 / 显示时间」开关
+
+- 背景/动机：用户希望在主屏右键菜单里直接切换行号与每行时间戳，不必进「视图」菜单或记 `Alt+L` / `Alt+T`。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：
+  1. 右键菜单在「清屏」与「启用 Shell 增强」之间新增两个 `ctx-item ctx-toggle` 按钮，左侧固定宽度的 ✓ 显示当前状态（与标题栏「视图」菜单勾选态一致）；新增 `.ctx-toggle` / `.ctx-tick` 样式，未开启时留空占位保证文字对齐。
+  2. 新增 `ctxToggleGutter(kind)`：改写 `panel.showLineNumbers` / `panel.showTimestamps`（panelStore 的 computed setter 落到 `config.yaml`，与视图菜单、全局快捷键共用同一状态），关闭菜单并在 `nextTick` 把焦点还给 IME 承载层，切换完可直接继续输入。
+  3. 不额外发 IPC、不手动标脏：组件已有的 `[showLineNumbers, showTimestamps]` watch 会调 `fitCanvas()`（标脏 + 重算 gutter 宽度 + `resize_session`），配置落盘由 configStore 的 deep watch 负责。
+- 约束与权衡：两个开关与「复制 / 粘贴 / 清屏」一致，点击即关闭菜单；Shell 增强保持原有 checkbox 形态，未改动。切换会改变终端逻辑 `cols` 并同步后端尺寸，行为与 `Alt+L` / `Alt+T`、视图菜单完全一致；勾选态跟随配置实时刷新，无需重新打开菜单。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条；本轮未改 Rust。实机请确认：右键两个开关的 ✓ 与画面 gutter 同步、切换后终端可继续输入、视图菜单 / Alt+L / Alt+T 的状态保持一致。
+
 ## 2026-11-12 菜单栏补齐 Alt+E / Alt+V / Alt+H 访问键
 
 - 背景/动机：用户要求给「编辑 / 视图 / 帮助」菜单加快捷键 Alt+E / Alt+V / Alt+H，与已有的「连接(C)」Alt+C 组成一套完整的菜单访问键。

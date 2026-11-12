@@ -1578,6 +1578,19 @@ const ctxClear = () => {
   clearScreen();
   closeCtxMenu();
 };
+/**
+ * 右键菜单开关：切换行号 / 时间 gutter。
+ * panelStore 的 computed setter 写入 config.yaml（与「视图」菜单、Alt+L / Alt+T 共用同一状态），
+ * 组件里监听这两个值的 watch 会重算 gutter 宽度并 fitCanvas（内部标脏 + resize_session），
+ * 所以这里只需改配置并收起菜单，无需手动重绘或发 IPC。
+ */
+const ctxToggleGutter = (kind: "lineNumbers" | "timestamps") => {
+  if (kind === "lineNumbers") panel.showLineNumbers = !panel.showLineNumbers;
+  else panel.showTimestamps = !panel.showTimestamps;
+  closeCtxMenu();
+  // 菜单按钮随 v-if 移除后焦点会回落到 body，主动还给终端承载层，切换完即可继续输入
+  void nextTick(() => imeEl.value?.focus({ preventScroll: true }));
+};
 /** 诊断：用户发现光标错乱时点一下，留锚点并自动导出 */
 const ctxMarkCursor = () => {
   void markCursorIssue()
@@ -1968,7 +1981,7 @@ defineExpose({ focus });
     >
       <span class="term-ghost-text">{{ ghostText }}</span>
     </div>
-    <!-- 右键菜单：复制 / 粘贴 / 清屏（fixed 定位在鼠标处，点击外部关闭） -->
+    <!-- 右键菜单：复制 / 粘贴 / 清屏 + 显示开关 + Shell 增强 + 诊断（fixed 定位在鼠标处，点击外部关闭） -->
     <div
       v-if="ctxMenu"
       ref="ctxMenuEl"
@@ -1979,6 +1992,12 @@ defineExpose({ focus });
       <button class="ctx-item" @click="ctxPaste">粘贴</button>
       <button class="ctx-item" @click="ctxClear">清屏</button>
       <div class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
+      <button class="ctx-item ctx-toggle" @click="ctxToggleGutter('lineNumbers')">
+        <span class="ctx-tick">{{ panel.showLineNumbers ? "✓" : "" }}</span>显示行号
+      </button>
+      <button class="ctx-item ctx-toggle" @click="ctxToggleGutter('timestamps')">
+        <span class="ctx-tick">{{ panel.showTimestamps ? "✓" : "" }}</span>显示时间
+      </button>
       <label class="ctx-check" style="display:flex;align-items:center;gap:6px;padding:6px 12px;font-size:12px;cursor:pointer;user-select:none">
         <input type="checkbox" v-model="cfg.config.shellEnhancement" @change="ctxOnEnhance" />
         启用 Shell 增强 (ble.sh)
@@ -2224,5 +2243,17 @@ defineExpose({ focus });
 }
 .ctx-item:hover {
   background: var(--accent-soft);
+}
+/* 显示开关：左侧 ✓ 与标题栏「视图」菜单的勾选态一致；未开启时固定宽度占位，保证文字对齐 */
+.ctx-item.ctx-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.ctx-tick {
+  width: 12px;
+  flex-shrink: 0;
+  color: var(--accent);
 }
 </style>
