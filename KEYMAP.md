@@ -56,7 +56,6 @@
 | `↑` / `↓` | 移动选中项 |
 | `Enter` | 执行选中项 |
 | `Esc` | 关闭命令中心 |
-| `Alt+1` … `Alt+9` | 直接执行对应项。**仅「无自身快捷键的项」有徽章**：主机 / 会话 / 历史会显示 `Alt+N` 徽章；命令项已有全局快捷键（如 `Alt+N` 新建）不再叠加此徽章；按显示徽章的编号触发 |
 
 ---
 
@@ -76,7 +75,25 @@
 
 ---
 
-## 五、Shell 快捷键（仅提示，应用不拦截、不可配置）
+## 五、终端内命令历史候选列表（弹出补全）内快捷键
+
+来源：`frontend/src/components/TerminalCanvas.vue`（终端 IME 承载层，只在候选列表弹出时生效；命令中心 / 命令面板输入框聚焦时不触发）。
+
+| 键 | 作用 |
+|----|------|
+| `↑` / `Alt+K` | 上移选中 |
+| `↓` / `Alt+J` | 下移选中 |
+| `→` / `Tab` / `Alt+L` | 采用当前候选（补到输入行，**不**执行） |
+| `Enter` | 直接提交已输入内容（**不**执行候选） |
+| `Alt+Enter` | 采用并立即执行选中候选 |
+| `Esc` / `Alt+H` | 关闭候选列表 |
+| `Del` | 从命令历史中删除这一条 |
+
+> 说明：`Alt+H/J/K/L` 与「左 / 下 / 上 / 右」方向键（vim 风格）等效，列表收起后这些键交还终端。与命令面板不同，本列表的 `Enter` 不执行候选、只提交当前输入；要执行需先 `→`/`Tab`/`Alt+L` 采用，或 `Alt+Enter` 一步执行。候选按出现顺序排列，可用数字键直选对应条目（界面不显示编号）。
+
+---
+
+## 六、Shell 快捷键（仅提示，应用不拦截、不可配置）
 
 来源：`frontend/src/statusTips.ts`。MyTerm 只在标题栏命令中心轮换提示里，按**当前会话 shell** 展示这些键（Bash 会话只看 Bash 提示，PowerShell 会话只看 PowerShell 提示……）。显示时会**动态剔除与 MyTerm 应用快捷键冲突**的组合（例如 `Ctrl+W` 因被关标签占用，Bash 提示会注明）。
 
@@ -118,5 +135,5 @@
 - 全局监听：`frontend/src/App.vue`（`onGlobalShortcut`：closeTab/nextTab/prevTab/openSettings/search/newTerminal + 硬编 Alt+L/Alt+T）
 - 终端内绑定：`frontend/src/components/TerminalCanvas.vue`（copy/paste/clearScreen/selectAll）
 - 命令面板：`frontend/src/components/CommandPalette.vue`
-- 命令中心：`frontend/src/components/CommandCenter.vue`（Alt+1..9 快速触发）
+- 命令中心：`frontend/src/components/CommandCenter.vue`
 - Shell 提示数据：`frontend/src/statusTips.ts`（`BASH_SEEDS`/`ZSH_TIPS`/`POWERSHELL_TIPS`/`CMD_TIPS`）

@@ -1959,8 +1959,6 @@ defineExpose({ focus });
         @mousedown.prevent="acceptSuggest(i)"
       >
         <span class="sug-cmd">{{ s.command }}</span>
-        <!-- 直选徽章：与终端内 Alt+1..5 一一对应，采用该候选但不执行 -->
-        <span class="sug-hotkey" title="按对应的 Alt+数字键直接采用这条候选">Alt+{{ i + 1 }}</span>
         <span class="sug-count" :class="{ hot: s.useCount >= 5 }" title="执行次数（列表按此从高到低排序）">×{{ s.useCount }}</span>
         <!-- 单条删除：只清理这条历史（比如之前执行失败的误提示），不会采用它 -->
         <span
@@ -1973,7 +1971,7 @@ defineExpose({ focus });
         <span v-if="shellLabel(currentShell)" class="sug-hint-shell">
           {{ shellLabel(currentShell) }} 历史
         </span>
-        <span class="sug-hint-keys" title="Tab/→ 采用当前候选；Alt+1..5 直接采用对应编号的候选；Enter 直接提交已输入内容（不执行候选）；Alt+Enter 采用并立即执行选中候选；按 Alt+H 或 Esc 关闭列表后，Tab 交给 shell 原生补全">Tab/→ 采用 · Enter 提交 · ↑↓ 选择 · Alt+H / Esc 关闭 · Del 删除</span>
+        <span class="sug-hint-keys" title="Tab 或 →/Alt+L 采用当前候选（补到输入行，不执行）；↑↓ 或 Alt+K（上）/Alt+J（下）移动选中；Enter 直接提交已输入内容（不执行候选）；Alt+Enter 采用并立即执行；Alt+H 或 Esc 关闭列表后，Tab 交给 shell 原生补全；Del 从历史上删除这条">Tab/→/Alt+L 采用 · Enter 提交 · ↑↓/Alt+K·J 选择 · Alt+H/Esc 关闭 · Del 删除</span>
       </div>
     </div>
     <div
@@ -2128,19 +2126,6 @@ defineExpose({ focus });
 }
 .sug-del:hover {
   color: var(--danger);
-}
-/* 直选徽章：与 Alt+1..5 对应，弱化色不抢命令文本；选中项跟随强调色 */
-.sug-hotkey {
-  flex-shrink: 0;
-  padding: 0 4px;
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--bg-base) 72%, transparent);
-  color: var(--fg-dim);
-  font-size: calc(var(--ui-font-size) - 3px);
-  font-variant-numeric: tabular-nums;
-}
-.sug-item.active .sug-hotkey {
-  color: var(--accent);
 }
 .sug-count {
   flex-shrink: 0;

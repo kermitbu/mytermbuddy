@@ -183,10 +183,6 @@ interface ResultItem {
   label: string;
   group: string;
   hint?: string;
-  /** 是否为命令项：命令本身已有全局快捷键（hint 即真实组合），不再叠加列表内序号键 */
-  isCommand?: boolean;
-  /** 列表内快速触发键（仅分配给没有自身快捷键的项，Alt+1..9） */
-  hotkey?: string;
   run: () => void;
 }
 
@@ -225,7 +221,7 @@ const results = computed<ResultItem[]>(() => {
   const out: ResultItem[] = [];
   for (const c of commandItems.value) {
     if (hit(c.label) || hit(c.group)) {
-      out.push({ id: `cmd-${c.id}`, label: c.label, group: c.group, hint: c.hint, isCommand: true, run: c.run });
+      out.push({ id: `cmd-${c.id}`, label: c.label, group: c.group, hint: c.hint, run: c.run });
     }
   }
   for (const h of session.allHosts) {
@@ -261,14 +257,7 @@ const results = computed<ResultItem[]>(() => {
       });
     }
   }
-  const list = out.slice(0, 40);
-  // 只给「没有自身快捷键」的项（主机 / 会话 / 历史）按顺序分配 Alt+1..9；
-  // 命令项已有全局快捷键（hint 即真实组合，如 Alt+N 新建），不再叠加，避免重复键位
-  let n = 0;
-  for (const it of list) {
-    if (!it.isCommand && n < 9) it.hotkey = `Alt+${++n}`;
-  }
-  return list;
+  return out.slice(0, 40);
 });
 
 watch(query, () => {
@@ -357,12 +346,6 @@ function onKeydown(e: KeyboardEvent) {
         (activeIndex.value - 1 + results.value.length) % results.value.length;
       scrollActive();
     }
-  } else if (e.altKey && /^Digit[1-9]$/.test(e.code)) {
-    e.preventDefault();
-    const idx = Number(e.code.slice(5)) - 1;
-    // 按「实际分配了热键的项」取对应项，与界面上显示的 Alt+N 徽章一致
-    const item = results.value.filter((it) => it.hotkey)[idx];
-    if (item) runItem(item);
   } else if (e.key === "Enter") {
     e.preventDefault();
     const item = results.value[activeIndex.value];
@@ -459,7 +442,6 @@ onUnmounted(() => {
           <span class="cc-item-group">{{ it.group }}</span>
           <span class="cc-item-label">{{ it.label }}</span>
           <span v-if="it.hint" class="cc-item-hint">{{ it.hint }}</span>
-          <span v-if="it.hotkey" class="cc-item-hotkey">{{ it.hotkey }}</span>
         </div>
         <div v-if="!results.length" class="cc-empty">
           没有匹配的命令、主机、会话或历史
@@ -620,16 +602,6 @@ onUnmounted(() => {
   flex: none;
   color: var(--fg-dim);
   font-size: calc(var(--ui-font-size) - 2px);
-}
-.cc-item-hotkey {
-  flex: none;
-  padding: 0 4px;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  background: var(--bg-panel);
-  color: var(--fg-muted);
-  font-family: var(--nerd-font);
-  font-size: calc(var(--ui-font-size) - 3px);
 }
 .cc-empty {
   padding: 12px;

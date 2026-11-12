@@ -1,5 +1,34 @@
 # AI 变更记录
 
+## 2026-11-12 说明 Alt+H/J/K/L 与方向键等效（候选列表提示 + KEYMAP）
+
+- 背景/动机：用户指出应在合适位置说明终端内命令历史候选列表的 `Alt+H/J/K/L` 与方向键（及 `→`/`Esc`）等效。`KEYMAP.md` 此前只在「命令面板」段落写了这组键，终端候选列表（TerminalCanvas.vue）缺专门键位说明，且其底部提示只写了 `↑↓ 选择`，未提 `Alt+J/K`、未说 `Alt+L` = `→` 采用、`Alt+H` = `Esc`/左 关闭。
+- 关键改动点：
+  1. `TerminalCanvas.vue` 候选列表底部提示（`.sug-hint-keys`）：文本改为 `Tab/→/Alt+L 采用 · Enter 提交 · ↑↓/Alt+K·J 选择 · Alt+H/Esc 关闭 · Del 删除`；hover title 写明 `↑↓` 或 `Alt+K`（上）/`Alt+J`（下）移动、`→`/`Tab`/`Alt+L` 采用、`Alt+H` 或 `Esc` 关闭，与方向键 / `→` 等效。
+  2. `KEYMAP.md` 新增「五、终端内命令历史候选列表（弹出补全）内快捷键」段落（来源 TerminalCanvas.vue），列出 `↑/Alt+K`、`↓/Alt+J`、`→/Tab/Alt+L`、`Enter`、`Alt+Enter`、`Esc/Alt+H`、`Del`，并注明 `Alt+H/J/K/L` 即 vim 风格方向键、与命令面板 `Enter` 执行语义不同；原「五、Shell」顺延为「六、Shell」。
+- 约束与权衡：`Alt+H/J/K/L` 映射来自既有 `onKeydown` 逻辑（Alt+J/K 上下、Alt+L 采用、Alt+H 取消），本次只补文档/提示，未改按键行为；候选列表的 `Alt+1..5` 直选仍在代码中生效、界面不显示编号，故文档仅以「可用数字键直选（界面不显示编号）」一笔带过，呼应上一轮「不在选项上写数字」的要求。未改 Rust。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条。实机请确认候选列表底部提示能看到 `Alt+K·J`/`Alt+L`/`Alt+H` 与方向键的对应，且 `Alt+H/J/K/L` 实际操作与方向键一致。
+
+## 2026-11-12 候选列表不显示 Alt+N 数字徽章（保留按键直选与排序）
+
+- 背景/动机：上一轮给命令历史候选列表的每条加了 `Alt+N` 徽章，用户希望界面上不要写出具体数字——只保留「按数字直选 + 按序排列」的功能，不在候选项上显示 `Alt+1` 等字样。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：
+  1. 删除每条候选右侧的 `Alt+N` 徽章（模板 `span.sug-hotkey` 与对应 `.sug-hotkey` CSS），候选项现在只显示命令文本与执行次数。
+  2. 底部提示 hover title 去掉「`Alt+1..5` 直接采用对应编号的候选」一句，操作说明不再写出具体数字键；`Tab/→` 采用、`Enter` 提交、`↑↓` 选择、`Alt+Enter` 一步执行、`Alt+H/Esc` 关闭、`Del` 删除的说明保留。
+- 约束与权衡：`onKeydown` 里的 `Alt+1..9` 直选逻辑（`acceptSuggest(idx)`，只对有效条数生效）和列表排序（按 `useCount` 降序、自然对应 `Alt+1` 选第一条）**保持不变**，只是不在 UI 暴露数字；幽灵文字模式本就不显示徽章。未改 Rust、未新增依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条。实机请确认：候选项上不再出现数字徽章、`Alt+1`/`Alt+2` 仍能采用对应候选、列表顺序与直选键位一致。
+
+## 2026-11-12 移除命令中心（搜索框）内的 Alt+1..9 快速触发键
+
+- 背景/动机：用户希望去掉命令中心搜索框里的 `Alt+1..9` 直接执行对应项的快捷键。
+- 关键改动点（仅 `frontend/src/components/CommandCenter.vue`，配套更新 `KEYMAP.md`）：
+  1. 删除 `ResultItem` 上的 `hotkey` / `isCommand` 字段，以及 `results` computed 里「给无自身快捷键的项顺序分配 `Alt+1..9`」的循环（命令项原本靠 `isCommand` 跳过分配，该字段一并移除）。
+  2. 删除 `onKeydown` 里 `e.altKey && /^Digit[1-9]$/` 分支（不再按编号直达执行）。
+  3. 删除下拉项右侧的 `Alt+N` 徽章（模板 `v-if="it.hotkey"` + `.cc-item-hotkey` 样式）。
+  4. `KEYMAP.md`「三、命令中心内快捷键」表中移除 `Alt+1..9` 行，附录源码位置说明取消该标注。
+- 约束与权衡：命令中心列表项仍可通过鼠标点击、`↑↓` 移动 + `Enter`、输入过滤后回车来选中执行；移除的是「按编号一步直达」的快捷方式。终端内命令历史候选列表的 `Alt+1..5` 直选（上一轮新增，位于 `TerminalCanvas.vue`）不属搜索框，本轮保留。未改 Rust、未新增依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条。实机请确认：命令中心里 `Alt+1..9` 不再触发任何项、徽章消失、鼠标与 `↑↓`+`Enter` 仍可正常执行。
+
 ## 2026-11-12 命令历史候选列表支持 Alt+1..5 直选
 
 - 背景/动机：用户希望弹出的候选列表能用 `Alt+1` 选第一个、`Alt+2` 选第二个，免去多次 `↑↓`。
