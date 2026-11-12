@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-12 列表提示交互优化：Tab / Enter 优先作用于选中候选
+
+- 背景/动机：用户希望候选列表弹出时 Tab 不再直接透传给 shell 做原生补全，而是优先采用当前选中项；Enter 也不该把补全前的半截命令提交，应默认使用弹窗的当前选中项。真要用 shell 原生 Tab 补全，可先关闭列表再按 Tab。此版先按该方案实现，体验后再调整。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：
+  1. `onKeydown` 的候选分支新增「仅列表模式（`hintMode === "list"`）」拦截：无修饰键的 `Tab` → `acceptSuggest()`（只把缺失后缀写入 PTY、不执行）；无修饰键的 `Enter` → `acceptAndSubmitSuggest()`（先 await 补齐后缀再发回车，历史入库用候选全文，避免留下残缺命令）。带 Ctrl/Alt/Meta/Shift 的组合与 `Alt+Enter` 分支不变；幽灵文字模式不拦截，两个键仍交还 shell。
+  2. IME 组字放行与「选词回车」抑制位于该分支之前，中文输入法不受影响。
+  3. 列表底部提示改为 `Tab/→ 采用 · Enter 执行 · ↑↓ 选择 · Alt+H 关闭 · Del 删除`，hover title 写明「先按 Alt+H 关闭列表，即可把 Tab 交给 shell 原生补全、Enter 直接提交已输入内容」。
+- 约束与权衡：`Alt+H` 关闭列表后继续打字会重新提示，但 Tab 本身不触发 `refreshSuggest()`，故关闭后按 Tab 一定由 shell 收到；采用候选后 `hideSuggest()` 自动收起列表，紧接着再按 Tab 也交还 shell。Enter 采用并执行是「优先使用选中项」的最直接语义，体验后可再决定是否改成只采用不执行。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块）；本轮未改 Rust。实机请确认：列表弹出时 Tab 补全到选中命令、Enter 直接执行该命令、Alt+H 后再按 Tab 走 shell 补全。
+
 ## 2026-11-12 幽灵提示微调：补偿垂直基线差、去掉续写文字后的序号
 
 - 背景/动机：用户反馈幽灵文字相对终端字符略微偏上，且续写文字后面的 `1/5` 序号徽标多余。

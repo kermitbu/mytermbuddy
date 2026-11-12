@@ -1025,13 +1025,31 @@ const onKeydown = (e: KeyboardEvent) => {
     return;
   }
   // 历史提示（列表 / 幽灵文字均可）激活时：Alt+Enter 采用并执行、Alt+J/K（↑↓）切换候选、
-  // Alt+L（→）补全、Alt+H 取消提示、Delete 从历史删除
+  // Alt+L（→）补全、Alt+H 取消提示、Delete 从历史删除；
+  // 列表弹窗额外让 Tab / Enter 优先作用于当前选中项（见下方分支）
   if (suggestions.value.length) {
     if (e.key === "Enter" && e.altKey) {
       e.preventDefault();
       e.stopPropagation();
       void acceptAndSubmitSuggest();
       return;
+    }
+    // 列表打开时 Tab / Enter 先服务候选：Tab 只采用（不执行），Enter 采用并立即执行。
+    // 想让 Tab 做 shell 原生补全时，先按 Alt+H 关掉列表再按 Tab；幽灵文字模式不拦截。
+    if (hintMode.value === "list") {
+      const plain = !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
+      if (plain && e.key === "Tab") {
+        e.preventDefault();
+        e.stopPropagation();
+        acceptSuggest();
+        return;
+      }
+      if (plain && e.key === "Enter") {
+        e.preventDefault();
+        e.stopPropagation();
+        void acceptAndSubmitSuggest();
+        return;
+      }
     }
     if ((e.key === "ArrowRight" && !e.altKey) || (e.altKey && e.key.toLowerCase() === "l")) {
       e.preventDefault();
@@ -1794,7 +1812,7 @@ defineExpose({ focus });
         <span v-if="shellLabel(currentShell)" class="sug-hint-shell">
           {{ shellLabel(currentShell) }} 历史
         </span>
-        <span class="sug-hint-keys">→ 采用 · Alt+Enter 执行 · ↑↓ 选择 · Alt+H 取消 · Del 删除</span>
+        <span class="sug-hint-keys" title="Tab / Enter 默认作用于当前选中候选；先按 Alt+H 关闭列表，即可把 Tab 交给 shell 原生补全、Enter 直接提交已输入内容">Tab/→ 采用 · Enter 执行 · ↑↓ 选择 · Alt+H 关闭 · Del 删除</span>
       </div>
     </div>
     <div
