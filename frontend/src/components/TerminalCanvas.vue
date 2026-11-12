@@ -1579,16 +1579,12 @@ const ctxClear = () => {
   closeCtxMenu();
 };
 /**
- * 右键菜单开关：切换行号 / 时间 gutter。
- * panelStore 的 computed setter 写入 config.yaml（与「视图」菜单、Alt+L / Alt+T 共用同一状态），
- * 组件里监听这两个值的 watch 会重算 gutter 宽度并 fitCanvas（内部标脏 + resize_session），
- * 所以这里只需改配置并收起菜单，无需手动重绘或发 IPC。
+ * 右键菜单三个开关的统一收尾：v-model 已写入配置（行号/时间经 panelStore 的 computed setter
+ * 落到 config.yaml，组件 watch 自动重算 gutter 宽度并 fitCanvas；Shell 增强由 configStore 落盘），
+ * 这里只关闭菜单并把焦点还给终端承载层——菜单 DOM 随 v-if 移除后焦点会回落到 body。
  */
-const ctxToggleGutter = (kind: "lineNumbers" | "timestamps") => {
-  if (kind === "lineNumbers") panel.showLineNumbers = !panel.showLineNumbers;
-  else panel.showTimestamps = !panel.showTimestamps;
+const ctxFinishToggle = () => {
   closeCtxMenu();
-  // 菜单按钮随 v-if 移除后焦点会回落到 body，主动还给终端承载层，切换完即可继续输入
   void nextTick(() => imeEl.value?.focus({ preventScroll: true }));
 };
 /** 诊断：用户发现光标错乱时点一下，留锚点并自动导出 */
@@ -1616,7 +1612,7 @@ const ctxOnEnhance = () => {
       console.warn("启用 Shell 增强失败:", err),
     );
   }
-  closeCtxMenu();
+  ctxFinishToggle();
 };
 
 // ===== 滚动交互（滚轮 + 滚动条拖拽） =====
@@ -1981,7 +1977,7 @@ defineExpose({ focus });
     >
       <span class="term-ghost-text">{{ ghostText }}</span>
     </div>
-    <!-- 右键菜单：复制 / 粘贴 / 清屏 + 显示开关 + Shell 增强 + 诊断（fixed 定位在鼠标处，点击外部关闭） -->
+    <!-- 右键菜单：复制 / 粘贴 / 清屏 + 三个 checkbox 开关 + 诊断（fixed 定位在鼠标处，点击外部关闭） -->
     <div
       v-if="ctxMenu"
       ref="ctxMenuEl"
@@ -1992,13 +1988,15 @@ defineExpose({ focus });
       <button class="ctx-item" @click="ctxPaste">粘贴</button>
       <button class="ctx-item" @click="ctxClear">清屏</button>
       <div class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
-      <button class="ctx-item ctx-toggle" @click="ctxToggleGutter('lineNumbers')">
-        <span class="ctx-tick">{{ panel.showLineNumbers ? "✓" : "" }}</span>显示行号
-      </button>
-      <button class="ctx-item ctx-toggle" @click="ctxToggleGutter('timestamps')">
-        <span class="ctx-tick">{{ panel.showTimestamps ? "✓" : "" }}</span>显示时间
-      </button>
-      <label class="ctx-check" style="display:flex;align-items:center;gap:6px;padding:6px 12px;font-size:12px;cursor:pointer;user-select:none">
+      <label class="ctx-check">
+        <input type="checkbox" v-model="panel.showLineNumbers" @change="ctxFinishToggle" />
+        显示行号
+      </label>
+      <label class="ctx-check">
+        <input type="checkbox" v-model="panel.showTimestamps" @change="ctxFinishToggle" />
+        显示时间
+      </label>
+      <label class="ctx-check">
         <input type="checkbox" v-model="cfg.config.shellEnhancement" @change="ctxOnEnhance" />
         启用 Shell 增强 (ble.sh)
       </label>
@@ -2228,13 +2226,16 @@ defineExpose({ focus });
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  /* 菜单文字统一字号：按钮项 / checkbox 标签都继承这一处，随设置里的界面字号同步变化 */
+  font-size: calc(var(--ui-font-size) - 1px);
 }
 .ctx-item {
   display: block;
   width: 100%;
   padding: 5px 10px;
   text-align: left;
-  font-size: calc(var(--ui-font-size) - 1px);
+  /* button 的 UA 样式不会继承字号，显式继承 .term-ctx 的统一值 */
+  font-size: inherit;
   color: var(--fg);
   background: transparent;
   border: none;
@@ -2244,16 +2245,25 @@ defineExpose({ focus });
 .ctx-item:hover {
   background: var(--accent-soft);
 }
-/* 显示开关：左侧 ✓ 与标题栏「视图」菜单的勾选态一致；未开启时固定宽度占位，保证文字对齐 */
-.ctx-item.ctx-toggle {
+/* 三个开关项统一用原生 checkbox 方框：样式由原先「启用 Shell 增强」的内联写法抽成共用类 */
+.ctx-check {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  padding: 6px 12px;
+  /* 与按钮项共用 .term-ctx 的字号，不再写死 12px */
+  font-size: inherit;
+  color: var(--fg);
+  border-radius: 4px;
+  cursor: pointer;
+  user-select: none;
   white-space: nowrap;
 }
-.ctx-tick {
-  width: 12px;
-  flex-shrink: 0;
-  color: var(--accent);
+.ctx-check:hover {
+  background: var(--accent-soft);
+}
+.ctx-check input {
+  margin: 0;
+  cursor: pointer;
 }
 </style>

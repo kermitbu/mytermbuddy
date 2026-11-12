@@ -1,5 +1,22 @@
 # AI 变更记录
 
+## 2026-11-12 统一终端右键菜单文字字号
+
+- 背景/动机：用户反馈菜单里的文字大小不统一。根因是 `.ctx-item`（复制/粘贴/清屏/诊断）用 `calc(var(--ui-font-size) - 1px)`，而三个 checkbox 标签 `.ctx-check` 写死 `12px`；默认字号 13px 时两者恰好相同，用户配置为 `uiFontSize: 16` 时变成 15px vs 12px，差异明显。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：`.term-ctx` 统一声明 `font-size: calc(var(--ui-font-size) - 1px)`；`.ctx-item` 与 `.ctx-check` 改为 `font-size: inherit`（`button` 的 UA 样式默认不继承字号，必须显式覆盖）。菜单文字从此只有一处字号来源，随设置里的界面字号同步变化。
+- 约束与权衡：只收敛字号来源，不改字号数值（右键菜单仍比全局界面字号小 1px，保持与其它菜单的层级差）；标题栏菜单项仍继承全局 `var(--ui-font-size)`、快捷键提示仍为 -1px，属刻意层级差异，本轮未动。原生 checkbox 方框尺寸由 WebView 决定，不随文字字号缩放。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条；本轮未改 Rust。实机请确认：右键菜单所有项文字同大小、改设置里的界面字号后仍一致。
+
+## 2026-11-12 右键菜单显示开关统一为 checkbox 方框
+
+- 背景/动机：用户反馈上一轮新增的「显示行号 / 显示时间」用 ✓ 文字标记，与菜单里「启用 Shell 增强 (ble.sh)」的原生 checkbox 方框风格不一致，要求统一。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：
+  1. 两个 `ctx-item ctx-toggle` 按钮改为 `label.ctx-check` + `<input type="checkbox" v-model="panel.showLineNumbers / showTimestamps">`，勾选态交给原生方框；v-model 仍复用 panelStore 的 computed setter，与视图菜单、全局快捷键共用同一配置。
+  2. 把「启用 Shell 增强」原先的 label 内联样式抽成 scoped `.ctx-check` 类（含 hover、`border-radius`、checkbox `margin`），三个开关共用一份样式；删除不再使用的 `.ctx-toggle` / `.ctx-tick` 样式与 `ctxToggleGutter()`。
+  3. 新增 `ctxFinishToggle()` 作为三个开关的统一收尾（关闭菜单 + `nextTick` 把焦点还给终端 IME 层），`ctxOnEnhance` 末尾也改用它，交互一致。
+- 约束与权衡：本轮只统一右键菜单的形态、样式与收尾行为；配置来源、`[showLineNumbers, showTimestamps]` watch → `fitCanvas()`（标脏 + 重算 gutter + `resize_session`）、configStore 防抖落盘链路均未改。原生 checkbox 由 WebView 跟随 `color-scheme` 适配深浅主题，未额外定制配色；点击任一项仍即关闭菜单。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条；本轮未改 Rust。实机请确认：三个开关都有方框且勾选与配置同步、点击后仍可直接输入。
+
 ## 2026-11-12 终端右键菜单增加「显示行号 / 显示时间」开关
 
 - 背景/动机：用户希望在主屏右键菜单里直接切换行号与每行时间戳，不必进「视图」菜单或记 `Alt+L` / `Alt+T`。
