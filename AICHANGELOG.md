@@ -1,5 +1,25 @@
 # AI 变更记录
 
+## 2026-11-12 标题栏拖拽改回系统原生 startDragging（手动 setPosition 降级为兜底）
+
+- 背景/动机：手动 `setPosition` 逐帧驱动窗口「拖不跳但发涩」，用户质疑为何不用通用方案。
+- 关键发现：`startDragging()` 当初「不生效」的真实原因是项目缺 Tauri 2 capabilities（IPC 被静默拒绝，见「Tauri 图标不显示」条目），该文件后来已补齐（`capabilities/default.json` 含 `core:window:allow-start-dragging`），原生方案其实早已可用。
+- 改动（`frontend/src/components/TitleBar.vue`）：
+  1. `onDragStart` 改为调用 `getCurrentWindow().startDragging()`：Windows 下即 `ReleaseCapture + WM_NCLBUTTONDOWN(HTCAPTION)`，窗口移动、贴边吸附、最大化拖拽还原由系统处理，**零逐帧 IPC**，抖动/卡顿/自激震荡问题一并消失；
+  2. 原手动实现收拢为 `beginManualDrag()`，仅在 `startDragging()` reject 时兜底（保留屏幕绝对坐标 + 不等待回执的修正）；
+  3. 移除手动路径作为主路径后 `DRAG_START` 标记 `native`，新增 `DRAG_NATIVE_ERR`（兜底触发时才出现）。
+- 验证：`vue-tsc --noEmit` 通过，`npm run build` 通过（3.78s）。实机：dev 下直接拖动标题栏即可，滚轮/双击最大化行为不变。
+
+## 2026-11-12 标题栏拖拽跳动根治：位移改用屏幕绝对坐标（消除自激震荡）
+
+- 背景/动机：上一版改用物理像素 + 真实 DPR 后仍有拖拽跳动。
+- 根因：位移基准用的是 `e.clientX/clientY`（**相对视口**）。窗口由我们自己 `setPosition` 移动，光标相对窗口的位置会反向变化：窗口落后一帧 → client 变大 → 下一帧按放大量回拉 → 窗口追上 → client 变小 …… 与 rAF/IPC 延迟叠加形成自激震荡，即肉眼看到的跳动。距离拉长后震荡幅度更明显，与此前「拖越远晃越大」的现象同源。
+- 改动（`frontend/src/components/TitleBar.vue`）：
+  1. 新增 `dragStartScreen`，位移改取 `MouseEvent.screenX/screenY`（屏幕绝对坐标，**不随窗口自身移动变化**）之差 × `devicePixelRatio`，目标位置 = 按下时窗口物理位置 + 该位移；
+  2. 删除已无用的 `dragStartMouse`；
+  3. 诊断补强（仍由「诊断日志」开关门控，默认关闭，零常态开销）：`DRAG_START` 增加 `screen=`/`max=`；`DRAG_MOVE` 记录 `screen/target/win/lag`；新增 `DRAG_ACK`（setPosition 回执后的目标与实际位置差）、`DRAG_ERR`、`DRAG_END`。此前 `DRAG_START/DRAG_MOVE/WIN_MOVED` 已存在，但缺少「目标 vs 实际」的滞后量，无法区分是坐标算错还是 IPC 滞后。
+- 验证：`vue-tsc --noEmit` 通过（exit=0），`npm run build` 通过。实机复测方式：设置页开启「诊断日志」→ 重启应用 → 拖拽标题栏 → 查看 `%APPDATA%\com.myterm.app\cursor-trace.log`，`DRAG_MOVE` 的 `target` 应随 mouse 单调平移、`lag` 稳定在个位数~几十像素且不来回变号。
+
 ## 2026-11-11 标题栏拖拽「拖得越远晃动越剧烈」根治：物理像素 + 浏览器真实 DPR
 
 - 背景/动机：上一轮去掉 mousedown 内 await 后，「拖不动 / 起点闪动」消失，但出现新现象——拖得越远晃动越剧烈。

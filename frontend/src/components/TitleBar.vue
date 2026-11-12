@@ -160,15 +160,13 @@ let lastDownTime = 0;
 let lastDownX = 0;
 let lastDownY = 0;
 let dragging = false;
-let dragStartMouse = { x: 0, y: 0 };
+let dragStartScreen = { x: 0, y: 0 };
 let dragStartWin = { x: 0, y: 0 };
 /** 标题栏 DOM 引用：拖拽时切换 .dragging 类，关闭 backdrop-filter 消除闪烁 */
 const titlebarEl = ref<HTMLElement | null>(null);
 // 用 rAF 合并一帧内的多次 mousemove，每帧只发一次 setPosition，避免 IPC 堆积导致窗口抖动/闪烁
 let rafPending = false;
 let lastMove: MouseEvent | null = null;
-// setPosition 串行化守卫：避免 void 并发发出、IPC 乱序回执导致窗口在前后帧位置间来回「跳动」
-let busy = false;
 onMounted(async () => {
   if (!isTauri) return;
   const w = getCurrentWindow();
@@ -188,14 +186,21 @@ onUnmounted(() => {
   unlistenResize?.();
   unlistenMove?.();
 });
-// 标题栏拖拽移动窗口：Tauri 的 startDragging() / data-tauri-drag-region 在本机环境均不生效，
-// 故改用原生 mouse 事件 + setPosition 自管。关键修正：
-//  1) 拖拽基准位置用 onMoved 缓存的 winPos（同步读取、不在 mousedown 里 await outerPosition），
-//     监听器同步挂载 —— 彻底消除「拖不动」与「起点闪动」；
-//  2) 基准用 outerPosition() 的物理像素，鼠标位移用浏览器真实 DPR（window.devicePixelRatio）
-//     换算成物理像素（不再用 w.scaleFactor()），消除「拖得越远偏移/晃动越大」的缩放因子错配；
-//  3) setPosition 串行化（busy 守卫），避免并发 IPC 乱序回执造成窗口在帧间来回跳。
-// 拖拽坐标打点进诊断黑匣子（需开启「诊断日志」），便于定位仍存在的跳动。
+// 标题栏拖拽：首选系统原生拖拽 startDragging()（Windows 下即 ReleaseCapture + WM_NCLBUTTONDOWN(HTCAPTION)），
+// 窗口移动/贴边吸附/最大化拖拽还原全部由系统处理，无逐帧 IPC，因此不会有抖动或卡顿。
+// 此前它「不生效」的真实原因是项目缺 Tauri 2 capabilities（IPC 被静默拒绝），该文件后来已补齐。
+//
+// 下面的 beginManualDrag / onDragMove 仅作兜底（原生调用 reject 时）：位移用屏幕绝对坐标差 × 真实 DPR，
+// 且每帧直接下发不等待回执（client 坐标会随窗口移动反向变化 → 自激震荡；串行等回执 → 丢帧卡顿）。
+const beginManualDrag = (e: MouseEvent) => {
+  dragging = true;
+  dragStartScreen = { x: e.screenX, y: e.screenY };
+  dragStartWin = { x: winPos.x, y: winPos.y };
+  // 关闭 backdrop-filter 等移动时被反复重采样的特效，消除拖拽闪烁
+  titlebarEl.value?.classList.add("dragging");
+  document.addEventListener("mousemove", onDragMove);
+  document.addEventListener("mouseup", onDragEnd);
+};
 // 双击序列（两次 mousedown 间隔 <300ms、位移 <8px）跳过拖拽，交给 @dblclick 最大化/还原。
 const onDragStart = (e: MouseEvent) => {
   const now = Date.now();
@@ -208,19 +213,17 @@ const onDragStart = (e: MouseEvent) => {
   lastDownY = e.clientY;
   if (isDouble) return; // 双击序列：跳过拖拽，交给 @dblclick 最大化
   if (!isTauri) return;
-  dragging = true;
-  dragStartMouse = { x: e.clientX, y: e.clientY };
-  // 同步取缓存窗口位置作基准，绝不 await —— 这是「拖不动 / 起点闪动」的根因
-  dragStartWin = { x: winPos.x, y: winPos.y };
   const dpr = window.devicePixelRatio || 1;
-  ct(`DRAG_START mouse=${e.clientX},${e.clientY} win=${winPos.x},${winPos.y} dpr=${dpr}`);
+  ct(`DRAG_START native screen=${e.screenX},${e.screenY} win=${winPos.x},${winPos.y} dpr=${dpr} max=${isMaximized.value}`);
   // 阻止原生选区/拖拽 ghost，避免拖拽时出现闪烁或误选文本
   e.preventDefault();
-  // 关闭 backdrop-filter 等移动时会被反复重采样的特效，消除拖拽闪烁
-  titlebarEl.value?.classList.add("dragging");
-  // 同步挂载监听（无 await），按下即进入拖拽
-  document.addEventListener("mousemove", onDragMove);
-  document.addEventListener("mouseup", onDragEnd);
+  // 交给系统：窗口移动、贴边吸附、最大化拖拽还原都由 Windows 处理
+  getCurrentWindow()
+    .startDragging()
+    .catch((err) => {
+      ct(`DRAG_NATIVE_ERR ${String(err)}`);
+      beginManualDrag(e);
+    });
 };
 const onDragMove = (e: MouseEvent) => {
   if (!dragging) return;
@@ -229,22 +232,28 @@ const onDragMove = (e: MouseEvent) => {
   rafPending = true;
   requestAnimationFrame(() => {
     rafPending = false;
-    if (!dragging || !lastMove || busy) return;
-    // 鼠标位移是 CSS px，乘浏览器真实 DPR 得物理 px（与 outerPosition 同一坐标系，不累积误差）
+    if (!dragging || !lastMove) return;
+    // 位移用「屏幕绝对坐标」差 × 浏览器真实 DPR 得物理像素：
+    // 屏幕坐标不受我们移动窗口影响，避免 client 坐标随窗口自身位移变化导致的自激震荡
     const dpr = window.devicePixelRatio || 1;
-    const dx = (lastMove.clientX - dragStartMouse.x) * dpr;
-    const dy = (lastMove.clientY - dragStartMouse.y) * dpr;
+    const dx = (lastMove.screenX - dragStartScreen.x) * dpr;
+    const dy = (lastMove.screenY - dragStartScreen.y) * dpr;
     const tx = dragStartWin.x + dx;
     const ty = dragStartWin.y + dy;
-    ct(`DRAG_MOVE mouse=${lastMove.clientX},${lastMove.clientY} delta=${dx.toFixed(0)},${dy.toFixed(0)} target=${tx.toFixed(0)},${ty.toFixed(0)}`);
-    // 串行化：上一帧 setPosition 未回执前不再发新请求，避免乱序回执导致帧间跳动
-    busy = true;
+    ct(`DRAG_MOVE screen=${lastMove.screenX},${lastMove.screenY} target=${tx.toFixed(0)},${ty.toFixed(0)} win=${winPos.x},${winPos.y} lag=${(tx - winPos.x).toFixed(0)},${(ty - winPos.y).toFixed(0)}`);
+    // 不再串行等待回执：目标是绝对坐标、IPC 保序，重复/滞后只表现为轻微落后而不会震荡；
+    // 而串行化会在回执慢时按帧丢弃更新（60Hz 里掉几帧），正是拖拽「一顿一顿」的来源
     getCurrentWindow().setPosition(new PhysicalPosition(tx, ty))
-      .then(() => { busy = false; })
-      .catch(() => { busy = false; });
+      .then(() => {
+        ct(`DRAG_ACK target=${tx.toFixed(0)},${ty.toFixed(0)} win=${winPos.x},${winPos.y} lag=${(tx - winPos.x).toFixed(0)},${(ty - winPos.y).toFixed(0)}`);
+      })
+      .catch((err) => {
+        ct(`DRAG_ERR ${String(err)}`);
+      });
   });
 };
 const onDragEnd = () => {
+  if (dragging) ct(`DRAG_END win=${winPos.x},${winPos.y}`);
   dragging = false;
   titlebarEl.value?.classList.remove("dragging");
   document.removeEventListener("mousemove", onDragMove);
