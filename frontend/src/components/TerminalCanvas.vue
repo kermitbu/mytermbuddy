@@ -954,7 +954,7 @@ const acceptSuggest = (idx = sugIndex.value) => {
 };
 
 /**
- * Enter / Alt+Enter：采用当前候选并立即执行。
+ * Alt+Enter：采用当前候选并立即执行（普通 Enter 已回到「直接提交当前输入」的终端语义）。
  * 后缀与回车合并为一次 write_session 写入，字节顺序天然正确：
  * 既不会两次 IPC 并发让 shell 先提交半截命令，也不需要 await 回执才发回车。
  * 旧实现在候选失效或写入失败时直接 return，会把这一次回车静默吞掉。
@@ -1110,7 +1110,7 @@ const onKeydown = (e: KeyboardEvent) => {
   }
   // 历史提示（列表 / 幽灵文字均可）激活时：Alt+Enter 采用并执行、Alt+J/K（↑↓）切换候选、
   // Alt+L（→）补全、Alt+H 取消提示、Delete 从历史删除；
-  // 列表弹窗额外让 Tab / Enter 优先作用于当前选中项（见下方分支）
+  // 列表弹窗额外让 Tab 采用选中项；普通 Enter 不拦截，按终端语义直接提交当前输入
   if (suggestions.value.length) {
     if (e.key === "Enter" && e.altKey) {
       e.preventDefault();
@@ -1118,20 +1118,15 @@ const onKeydown = (e: KeyboardEvent) => {
       acceptAndSubmitSuggest();
       return;
     }
-    // 列表打开时 Tab / Enter 先服务候选：Tab 只采用（不执行），Enter 采用并立即执行。
-    // 想让 Tab 做 shell 原生补全时，先按 Alt+H 关掉列表再按 Tab；幽灵文字模式不拦截。
+    // 列表打开时 Tab 只采用候选（不执行）。要执行候选：先 Tab / → 采用，再按 Enter；
+    // 或直接用 Alt+Enter 一步采用并执行。普通 Enter 落到下面的通用分支提交已输入内容。
+    // 想让 Tab 做 shell 原生补全时，先按 Alt+H / Esc 关掉列表；幽灵文字模式不拦截 Tab。
     if (hintMode.value === "list") {
       const plain = !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
       if (plain && e.key === "Tab") {
         e.preventDefault();
         e.stopPropagation();
         acceptSuggest();
-        return;
-      }
-      if (plain && e.key === "Enter") {
-        e.preventDefault();
-        e.stopPropagation();
-        acceptAndSubmitSuggest();
         return;
       }
     }
@@ -1960,7 +1955,7 @@ defineExpose({ focus });
         <span v-if="shellLabel(currentShell)" class="sug-hint-shell">
           {{ shellLabel(currentShell) }} 历史
         </span>
-        <span class="sug-hint-keys" title="Tab / Enter 默认作用于当前选中候选；按 Alt+H 或 Esc 关闭列表后，Tab 交给 shell 原生补全、Enter 直接提交已输入内容">Tab/→ 采用 · Enter 执行 · ↑↓ 选择 · Alt+H / Esc 关闭 · Del 删除</span>
+        <span class="sug-hint-keys" title="Tab/→ 采用当前候选；Enter 直接提交已输入内容（不执行候选）；Alt+Enter 采用并立即执行选中候选；按 Alt+H 或 Esc 关闭列表后，Tab 交给 shell 原生补全">Tab/→ 采用 · Enter 提交 · ↑↓ 选择 · Alt+H / Esc 关闭 · Del 删除</span>
       </div>
     </div>
     <div

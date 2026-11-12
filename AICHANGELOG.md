@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-12 列表提示：普通回车恢复为直接提交，候选需先 Tab 采用
+
+- 背景/动机：用户反馈列表提示弹出时按 `Enter` 会直接采用并执行选中候选，希望回到「先 `Tab` / `→` 采用，再按 `Enter` 执行」的方式；`Enter` 应保持终端语义，只提交当前已输入内容。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：
+  1. 移除 `onKeydown` 候选分支里 `hintMode === "list"` 下 plain `Enter` → `acceptAndSubmitSuggest()` 的拦截；普通 `Enter` 落到通用分支，走 `commitHistoryLine()` + 发送回车，列表由 `rememberHistoryLine()` 同步收起。
+  2. `Tab`（及 `→` / `Alt+L`）仍只采用候选（写入后缀、关闭列表），随后 `Enter` 由 `pendingAcceptWrite` 串行（80ms 超时 + 幂等）保证完整命令先到 shell；`Alt+Enter` 仍可一步采用并执行。
+  3. 候选列表底部提示改为 `Tab/→ 采用 · Enter 提交 · ↑↓ 选择 · Alt+H / Esc 关闭 · Del 删除`，hover title 写明 `Enter` 不执行候选、`Alt+Enter` 可一步执行；`acceptAndSubmitSuggest` 与候选分支注释同步。
+- 约束与权衡：回退的是上一轮「Enter 优先作用于选中候选」的交互，不改候选数据、Tab 采用逻辑，也不动 `suggestDismissed` / `pendingAcceptWrite` 等吞键修复；幽灵文字模式行为不变（本来就不拦 Enter）。普通 Enter 会提交补全前的半截输入，这是用户明确要的终端语义。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条；本轮未改 Rust。实机请确认：列表弹出时 Enter 只提交当前输入、Tab 采用后 Enter 执行完整命令、Alt+Enter 仍可用、关闭候选后第一次 Enter 立即生效。
+
 ## 2026-11-12 「搜索终端内容」快捷键追加 Alt+F
 
 - 背景/动机：用户希望用 `Alt+F` 快速打开搜索面板，与现有 `Ctrl+Shift+F` 并存。
