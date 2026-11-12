@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-11-12 主区无会话时显示欢迎页与快捷键速查
+
+- 背景/动机：用户反馈刚启动、未连接任何会话时主窗体只有一句「主区（终端区域）」灰占位，希望像 CodeBuddy 空态页一样展示快捷键用法（如 `Alt+N` 新建默认会话、`Ctrl+,` 打开设置）。
+- 关键改动点（仅 `frontend/src/components/MainArea.vue`）：
+  1. `pane.root === null`（启动未连会话或关掉最后一个 tab）时，把占位换成欢迎页：应用图标 + 「MyTerm / 等待连接…」+ 引导语 + 5 条快捷键键帽 + 「快捷键可在设置中修改」。
+  2. 键位取自 `configStore.shortcuts`（新建默认会话 / 显示所有命令 / 搜索终端内容 / 打开设置），`computed` 随用户改键实时刷新；一个动作有多组组合键时优先展示首选组合（`newTerminal` 优先 `Alt+N`），其余放进 hover title；第五项 `Ctrl+B` 是标题栏菜单固定的主侧栏开关键。
+  3. 组合键拆分复用 `shortcuts.ts` 的 `splitCombos` / `normalizeCombo`，避免把 `Ctrl+,` 里的逗号误当成多组合分隔符；归一化后的 `Comma` 在界面还原成 `,` 键帽。
+  4. 样式全部用主题 CSS 变量与 `--ui-font-size`，深浅主题与界面字号设置自动适配；移除不再使用的 `getPanelIconSvg` import 与旧占位样式。
+- 约束与权衡：欢迎页是纯展示（键帽不可点击），不新增动作 / IPC；settings/theme 主区页面仍优先于欢迎页显示（沿用原有渲染优先级），pane 树非空时完全不渲染欢迎页，不影响终端性能。「搜索终端内容」等需要终端内容的键位在无会话时仅作速查展示。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条；本轮未改 Rust。实机请确认：启动空态显示欢迎页、`Ctrl+,` 与 `Alt+N` 键帽正确、改设置里的快捷键后欢迎页同步更新、打开任一会话后欢迎页消失。
+
 ## 2026-11-12 统一终端右键菜单文字字号
 
 - 背景/动机：用户反馈菜单里的文字大小不统一。根因是 `.ctx-item`（复制/粘贴/清屏/诊断）用 `calc(var(--ui-font-size) - 1px)`，而三个 checkbox 标签 `.ctx-check` 写死 `12px`；默认字号 13px 时两者恰好相同，用户配置为 `uiFontSize: 16` 时变成 15px vs 12px，差异明显。
