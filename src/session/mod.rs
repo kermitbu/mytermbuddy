@@ -19,7 +19,7 @@ pub mod ssh;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use portable_pty::{Child, MasterPty, PtySize};
+use portable_pty::Child;
 use tauri::{AppHandle, Emitter, State};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::Sender;
@@ -31,8 +31,9 @@ use crate::terminal::{build_full_buffer, TermBuffer};
 
 /// 一个活会话的句柄：command 侧通过它投递输入 / 调整尺寸 / 滚动 / 终止进程。
 ///
-/// 本地 PTY 与 SSH 复用同一结构：PTY 用 `master`/`child` 持有进程句柄；
-/// SSH 无本地进程，对应字段为 `None`，关闭改走 `ssh_close_tx` 信号（后台 task 收到后关闭 channel）。
+/// 本地 PTY 与 SSH 复用同一结构：PTY 用 `child` 持有进程句柄，master 由 term_task
+/// 独占（见下方 resize 说明）；SSH 无本地进程，对应字段为 `None`，关闭改走
+/// `ssh_close_tx` 信号（后台 task 收到后关闭 channel）。
 pub struct SessionHandle {
     /// ui_to_backend 发送端（容量 256，丢新——用户输入保持有序，满了丢最新）
     pub input_tx: Sender<Vec<u8>>,
@@ -41,9 +42,6 @@ pub struct SessionHandle {
     /// Term 状态共享句柄（term_task 持锁攒包/快照；滚动 command 短锁访问，
     /// std Mutex 锁段内无 await，不阻塞 tick 排空）
     pub term: Arc<Mutex<crate::terminal::TermState>>,
-    /// PTY master（portable-pty 返回类型即 Box<dyn MasterPty + Send>）；
-    /// 只在 command 同步持注册表锁期间访问，无需 Sync。SSH 会话为 None。
-    pub master: Option<Box<dyn MasterPty + Send>>,
     /// PTY 子进程（kill 需要 &mut，Mutex 包裹）。SSH 会话为 None。
     pub child: Option<Mutex<Box<dyn Child + Send + Sync>>>,
     /// SSH 会话关闭信号：存在时 kill_then_remove 发送该信号，由 SSH 后台 task 关闭 channel 并退出。
@@ -147,38 +145,23 @@ impl SessionRegistry {
             .unwrap_or(false)
     }
 
-    /// 终端尺寸调整：Term grid（走 channel）+ PTY master（直接调）同步改。
+    /// 终端尺寸调整：只投递到 resize_tx，由 term_task 在字节流边界上统一应用。
     ///
-    /// 投递顺序保证：本地 Term 侧一定收到 resize 消息（先发 channel，PTY 失败仅作为
-    /// 错误返回，不阻断）——否则 PTY resize 失败时本地 grid 也不重排，前端停留在旧尺寸。
+    /// 不在 command 线程直接调 `master.resize`：那会让 ConPTY 立刻按新尺寸重绘，
+    /// 而 Term grid 要等到下一个 tick 才改尺寸，重绘帧就可能按【旧尺寸】解析，
+    /// 光标被错放到中间尺寸的行列上——readline 随后按错误位置补画提示符，
+    /// 表现为「最大化/恢复几次后多出 `$` 行」。统一由 term_task 处理可保证
+    /// 「先解析已缓冲字节（旧尺寸）→ 再改 PTY 与 grid」的顺序确定。
     pub fn resize(&self, session_id: &str, cols: u16, rows: u16) -> Result<(), String> {
         crate::cursor_trace::log(
             "rust",
             format!("[{}] RESIZE_CMD cols={} rows={}", session_id, cols, rows),
         );
         self.with_handle(session_id, |h| {
-            // SSH 会话无 PTY master，尺寸调整只走 resize_tx（后台 task 调 window_change）；
-            // 本地 PTY 同时调 master.resize 与 resize_tx（两者幂等，低频丢新无影响）
-            let pty_err = match &h.master {
-                Some(master) => master
-                    .resize(PtySize {
-                        rows,
-                        cols,
-                        pixel_width: 0,
-                        pixel_height: 0,
-                    })
-                    .err()
-                    .map(|e| e.to_string()),
-                None => None,
-            };
             // 满则丢新：resize 低频，窗口拖动中丢中间帧无影响
             let _ = h.resize_tx.try_send((cols, rows));
-            match pty_err {
-                Some(e) => Err(e),
-                None => Ok(()),
-            }
         })
-        .unwrap_or_else(|| Err(format!("session not found: {session_id}")))
+        .ok_or_else(|| format!("session not found: {session_id}"))
     }
 
     /// 终端滚动（相对）：正 delta 回看历史，负 delta 向实时区；置脏由 term_task 快照重推

@@ -1615,13 +1615,16 @@ onMounted(async () => {
             `rows=${e.payload.rows} hist=${e.payload.history_rows} alt=${e.payload.is_alt} fRows=${rows}`,
         );
       }
-      // 1) 前后端视口行数对齐：后端真实可见行数以快照为准。
-      //    但缩放防抖期间（resizeTimer 非空）不能用旧快照的行数覆盖前端几何行数，
-      //    否则 80ms 后的 resize_session 会把旧行数发回后端，导致缩放后行数不同步、
-      //    底部内容被裁或留白。待 resize 生效、新快照到达时再对齐。
-      if (!resizeTimer && e.payload.rows !== rows) {
-        rows = e.payload.rows;
-        dirty = true;
+      // 1) 尺寸对齐方向：几何（容器实际像素算出的 cols/rows）才是真相，后端必须跟上。
+      //    旧实现把前端 rows 改回后端值：一旦某次 resize_session 没送达（如窗口被临时缩到
+      //    极小导致测量被跳过、或缩放防抖期间被丢弃），后端 grid 会一直停在小尺寸，画布却
+      //    按新尺寸渲染——内容只占上半屏、光标停在半空，看起来就是「光标位置乱掉」。
+      //    改为重新下发 resize_session（防抖 80ms、幂等），让后端追上窗口。
+      if (!resizeTimer && (e.payload.rows !== rows || e.payload.cols !== cols)) {
+        ct(
+          `SNAP_SIZE_MISMATCH be=${e.payload.cols}x${e.payload.rows} fe=${cols}x${rows}`,
+        );
+        scheduleResize();
       }
       // 注：此处曾有「display_offset 由 0 变正就自动 term_scroll_to(0) 滚回底部」的兜底，
       // 它会在 resize/整屏重绘的瞬态帧上主动搬动视口，与后端的滚动状态互相打架，

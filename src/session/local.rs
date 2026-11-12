@@ -778,12 +778,8 @@ pub fn spawn_local_session(
     let pty_out = std::sync::Arc::new(DropOldQueue::new(PTY_QUEUE_CAP));
 
     // Term 状态共享句柄：term_task 独占锁做攒包/快照；滚动 command 短锁改 display_offset。
-    // 仅本地 PTY 启用启动期前导换行归一化：ConPTY / login profile 会注入前导 CRLF，
-    // 使 CMD / Git Bash 可见区顶部凭空多一空白行（PowerShell 无此现象）。
-    // SSH 远端字节流不启用（远端 MOTD / rc 首行属于真实内容，本迭代不碰远程 SSH 处理）。
     let mut term_state_inner = TermState::new_with_history(cols, rows, scrollback);
     term_state_inner.set_trace_id(&session_id);
-    term_state_inner.enable_startup_crlf_strip();
     let term_state = std::sync::Arc::new(std::sync::Mutex::new(term_state_inner));
 
     // PTY 死亡通知（read task → term task，容量 1 一次性信号）：shell 退出/读错误时
@@ -795,12 +791,16 @@ pub fn spawn_local_session(
     let out_for_reader = std::sync::Arc::clone(&pty_out);
     runtime.spawn_blocking(move || pty_read_loop(reader, &out_for_reader, dead_tx));
 
-    // Term task：Term + writer 独占，tick 攒包推送
+    // Term task：Term + writer + PTY master 独占，tick 攒包推送。
+    // master 交给 term_task 而不是留在 SessionHandle：resize 必须在「解析字节」的同一线程、
+    // 同一 tick 内完成，才能保证 ConPTY 为新尺寸生成的重绘帧一定按新尺寸解析
+    // （见 term_task 内 resize 顺序说明）。
     runtime.spawn(term_task(
         session_id.clone(),
         app,
         std::sync::Arc::clone(&term_state),
         writer,
+        pair.master,
         pty_out,
         input_rx,
         resize_rx,
@@ -812,7 +812,6 @@ pub fn spawn_local_session(
         input_tx,
         resize_tx,
         term: term_state,
-        master: Some(pair.master),
         child: Some(std::sync::Mutex::new(child)),
         ssh_close_tx: None,
     })
@@ -845,8 +844,9 @@ fn pty_read_loop(
     let _ = dead_tx.try_send(());
 }
 
-/// Term 主循环：16ms tick 攒包推快照 + select 即时处理输入/resize/PTY 死亡。
+/// Term 主循环：16ms tick 攒包推快照 + select 即时处理输入/PTY 死亡。
 /// state 由滚动 command 共享（Arc<Mutex>）：锁段内纯同步操作，不跨 await。
+/// resize 请求只在 tick 内应用（合并为最终尺寸），与字节解析同序，见 tick 内注释。
 // 参数较多但拆 builder 反而更糟（CODING_STANDARD §17 明确允许 too_many_arguments）
 #[allow(clippy::too_many_arguments)]
 async fn term_task(
@@ -854,6 +854,7 @@ async fn term_task(
     app: AppHandle,
     state: std::sync::Arc<std::sync::Mutex<TermState>>,
     mut writer: Box<dyn Write + Send>,
+    master: Box<dyn portable_pty::MasterPty + Send>,
     pty_out: std::sync::Arc<DropOldQueue>,
     mut input_rx: Receiver<Vec<u8>>,
     mut resize_rx: Receiver<(u16, u16)>,
@@ -861,26 +862,57 @@ async fn term_task(
     mut startup_inject: Option<Vec<u8>>,
 ) {
     let mut ticker = tokio::time::interval(Duration::from_millis(FLUSH_INTERVAL_MS));
+    // 临时诊断：resize 后的屏幕内容是否在 ConPTY 重绘后仍残留脏字符
+    let mut digest_pending = false;
     loop {
         tokio::select! {
             _ = ticker.tick() => {
                 // 锁段：排空 PTY 字节 + resize + 快照生成（dirty 由 TermState 内部标记）
                 let (snapshot, had_output, replies) = {
                     let mut st = state.lock().expect("term state poisoned");
-                    // 顺序铁律：先应用 resize，再解析 PTY 字节。
-                    // `registry.resize` 先调 master.resize（shell 收到 SIGWINCH 立刻按新尺寸
-                    // 整屏重绘、发出 `ESC[行;列H` 绝对定位），随后才把尺寸投递到 resize_tx。
-                    // 若先 feed_bytes 再 resize，重绘帧会按【旧尺寸】的 grid 解析，光标被
-                    // clamp/错位——这是「最大化/恢复后光标错乱」的确定性成因。
-                    while let Ok((cols, rows)) = resize_rx.try_recv() {
-                        st.resize(cols, rows);
-                    }
-                    // 排空 PTY 字节（move 语义零 clone）；只要有新输出 feed_bytes 内部就置脏，
-                    // 否则快照永不重推、前端停在首帧，终端表现为「卡死不响应」
+                    // 顺序铁律：先解析【已缓冲】字节，再应用 resize。
+                    // ConPTY 的重绘帧只由我们调 master.resize 触发，因此此刻队列里的字节
+                    // 一定是在旧尺寸下产生的，必须按旧尺寸解析；应用新尺寸后再到达的字节
+                    // 才会按新尺寸解析。反过来（先 resize 再 feed）会把旧尺寸的重绘帧按新
+                    // 尺寸解析，光标被错放到别的行列，readline 随后在那里补画提示符——
+                    // 这正是「最大化/恢复几次后多出 `$` 行」的成因。
                     let mut had_output = false;
                     for bytes in pty_out.drain() {
                         had_output = true;
                         st.feed_bytes(&bytes);
+                    }
+                    // 合并本轮所有 resize 请求，只应用最后一个：中间尺寸不再下发给 ConPTY，
+                    // 避免一次窗口动画引发多次 SIGWINCH 整屏重绘。
+                    let mut target = None;
+                    while let Ok(size) = resize_rx.try_recv() {
+                        target = Some(size);
+                    }
+                    if let Some((cols, rows)) = target {
+                        if let Err(e) = master.resize(portable_pty::PtySize {
+                            rows,
+                            cols,
+                            pixel_width: 0,
+                            pixel_height: 0,
+                        }) {
+                            log::warn!("term_task: PTY resize 失败: {e}");
+                        }
+                        st.resize(cols, rows);
+                        // 临时诊断：resize 后（ConPTY 重绘前）grid 里已有的内容，并标记
+                        // 下一批输出处理后再 dump 一次，用于定位残留脏字符。
+                        crate::cursor_trace::log(
+                            "rust",
+                            format!(
+                                "[{session_id}] SCREEN_AFTER_RESIZE {cols}x{rows} {}",
+                                st.screen_digest()
+                            ),
+                        );
+                        digest_pending = true;
+                    } else if digest_pending && had_output {
+                        crate::cursor_trace::log(
+                            "rust",
+                            format!("[{session_id}] SCREEN_AFTER_REPAINT {}", st.screen_digest()),
+                        );
+                        digest_pending = false;
                     }
                     // alacritty 在解析 `ESC[6n` 等查询时产生的应答（DSR 光标位置报告等），
                     // 必须写回 PTY 才能让 shell/readline 获知真实光标位置。
@@ -926,10 +958,6 @@ async fn term_task(
                 if writer.write_all(&bytes).and_then(|_| writer.flush()).is_err() {
                     break;
                 }
-            }
-            Some((cols, rows)) = resize_rx.recv() => {
-                // 立即路径的 resize：置脏即可，快照由下一 tick 统一推送
-                state.lock().expect("term state poisoned").resize(cols, rows);
             }
             // PTY 死亡（shell 退出 / 读错误）：会话已终结，跳出主循环收尾
             _ = dead_rx.recv() => break,

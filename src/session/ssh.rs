@@ -202,7 +202,6 @@ pub fn spawn_ssh_session(
         input_tx: input_tx.clone(),
         resize_tx: resize_tx.clone(),
         term: Arc::clone(&term_state),
-        master: None,
         child: None,
         ssh_close_tx: Some(close_tx),
     };

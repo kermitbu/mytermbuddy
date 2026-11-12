@@ -1,5 +1,67 @@
 # AI 变更记录
 
+## 2026-11-12 缩放/最大化后 `ls -l` 结果消失：把 alacritty 变高时的「历史回拉」推回去
+
+- 现象：执行 `ls -l` → 连按回车 → 滚轮缩放 → 最大化/还原，终端里 `ls -l` 的输出消失（光标偶尔错乱但会自行恢复）。
+- 取证（`SCREEN_AFTER_RESIZE` / `SCREEN_AFTER_REPAINT` 埋点）：变高时 `SCREEN_AFTER_RESIZE` 里仍有 `total 3553` 与整段 `ls` 输出，紧接着的 `SCREEN_AFTER_REPAINT` 只剩提示符块——内容是**被 ConPTY 的整屏重绘抹掉的**。
+- 根因：alacritty `Grid::grow_lines` 在行数变多时会把 `min(历史行数, 新增行数)` 行从 scrollback **回拉**进可见区并下移光标；ConPTY 没有这个语义（它的缓冲区在缩小时已丢掉这些行，变高后只重绘自己剩下的内容）。于是回拉出来的历史先显示、~16ms 后被重绘覆盖，观感就是「命令结果没了」；回拉还让光标先下移再被 CUP 拉回，造成偶发错乱。
+- 改动（`src/terminal/mod.rs`）：`TermState::resize` 在变高前按 `grow_lines` 的规则算出回拉量 `min(新增行数, 历史行数)`，resize 后用 SU（`CSI n S`，主屏会真正滚进 scrollback）把同等行数推回历史，再补一个 CUP 让光标跟随内容上移。可见区因此保持 ConPTY 的**顶对齐**语义：内容停在原位、空白补在底部，历史仍可滚动查看。
+- 验证：新增 `resize_grow_keeps_screen_top_anchored`（3 行屏 → 6 行，断言历史行数不变、光标位置不变、原有行内容原位、新增行为空白）；`cargo test` 47 passed。真实 ConPTY 探针按缩放序列重放：变高前后光标行保持一致（`132×41 → 239×71` 都是 `cursor_y=36`），`stray_rows=0`。
+
+## 2026-11-12 缩放后光标错乱续查：加屏幕内容摘要埋点，定位脏字符产生环节
+
+- 现有结论（按新日志复核）：
+  - 最新一轮（仅最大化/还原，2 次 `MAX_TOGGLE`、3 次 `RESIZE_CMD`）后端状态干净：`RESIZE_GRID` 后 ConPTY 整屏重绘（帧长与 `rows×~70B` 吻合，说明每行都被重画），`AFTER` 光标与 ConPTY 的 CUP 一致，`SNAP_SIZE_MISMATCH` 未触发。
+  - 缩放那轮（11:19）留下的证据：缩到 `50×15` 后 ConPTY 先发一帧**旧尺寸**定位 `\e[18;11H`（0-based 行 17、列 10），我们的 grid 只有 15 行 → 被 clamp 到 `(14,10)`；随后整屏重绘才把光标放回 `(14,2)`。说明「旧尺寸帧晚于新尺寸 grid」这一形态会真实发生，且会短暂污染光标坐标（DSR 应答随之失真）。
+  - 真实 ConPTY 探针按日志尺寸序列（`132×41 → 239×71 → 49×14 → 199×55 …`，含 `ls -la` 长行、250ms 节奏、DSR 应答写回）重放，`stray_rows=0`，无法复现脏字符——说明缺的是实机才有的交互时序，需实机日志定位。
+- 改动（临时埋点，定位后删除）：
+  1. `src/terminal/mod.rs`：新增 `TermState::screen_digest()`，输出非空行的 `行号|文本`（`>` 标光标行，单行截断 60 字）。
+  2. `src/session/local.rs`：应用 resize 后记 `SCREEN_AFTER_RESIZE`，并在随后第一桶输出处理完再记 `SCREEN_AFTER_REPAINT`，用于判断脏字符是「我们 reflow 残留」还是「ConPTY 重绘自带」。
+- 验证：`cargo check` 0 warning；`cargo test` 47 passed。
+
+## 2026-11-12 滚轮缩放后再切窗口大小光标错位：尺寸对齐方向反转（几何为准，后端跟随）
+
+- 现象：Ctrl+滚轮缩放字号后，再最大化/还原窗口，光标位置乱掉（提示符只占上半屏、光标停在半空）。
+- 取证：
+  - `cursor-trace.log`：`WIN_RESIZED w=181 h=25`（窗口被临时缩到极小）之后恢复到 `1920×1030`，但**没有对应的 `RESIZE_CMD`**——后端 grid 一直停在 `74×21`，画布却按新窗口渲染。
+  - 真实 ConPTY 探针按日志中的缩放尺寸序列（`132×41 → 239×71 → 49×14 → 199×55 …`）跑完整轮次，Rust 侧 `cursor` 始终落在 `$` 行，term 模型自洽——问题不在字节解析。
+- 根因：前端 `session-output` 处理器把「前端行数」改回后端快照的旧行数（`rows = payload.rows`），方向反了：一旦某次 `resize_session` 没送达（窗口瞬态过小导致测量被跳过、或落在 80ms 防抖窗口内被丢弃），后端永远不会被告知新尺寸，前端也被拉回旧尺寸 → 内容只占上半屏、光标停在半空。
+- 改动（`frontend/src/components/TerminalCanvas.vue`）：快照到达时若后端 `cols/rows` 与前端几何算出的值不一致，改为调用 `scheduleResize()` 重新下发 `resize_session`（80ms 防抖、幂等），并记 `SNAP_SIZE_MISMATCH` 诊断。
+- 验证：`npx vue-tsc --noEmit` 通过。实机复测请在设置页打开「诊断记录」开关，复现后 `cursor-trace.log` 里应能看到 `SNAP_SIZE_MISMATCH` 与随后的 `RESIZE_CMD`。
+
+## 2026-11-12 切换最大化/还原后多出 `$` 行：resize 与字节解析统一到 term_task 同序执行
+
+- 现象：Git Bash 连按回车后，来回切换最大化/还原几次，屏底会多出 2 个 `$` 提示符行。
+- 取证（`C:\Users\buxiangkun\.myterm\cursor-trace.log`）：每次 resize 后 ConPTY 立即整屏重绘，其中一帧末尾停在 `cy=32 cx=118`——行列恰好是**中间尺寸**（不是最终 132×39）的右下角。说明该帧被按另一套尺寸解析了，之后 readline 的 SIGWINCH 重绘从这个错误位置补画提示符。
+- 根因：resize 被拆到两个线程、两个时刻——`SessionRegistry::resize`（command 线程）先调 `master.resize`，ConPTY 随即按新尺寸重绘并吐出帧；Term grid 的 `resize` 却要等 term_task 下一个 16ms tick 才执行。两者之间到达的重绘帧因此可能按旧/新尺寸错配解析，光标被放到错误行；`try_recv` 一次应用多个中间尺寸时更明显（窗口动画 → 多次 SIGWINCH）。
+- 改动：
+  1. `src/session/local.rs`：PTY `master` 从 `SessionHandle` 移入 term_task（唯一持有者）；tick 内顺序改为「先 drain + 解析已缓冲字节（必为旧尺寸下产生）→ 再合并 resize 请求只取最后一个 → `master.resize` 后 `st.resize`」。删除 select 分支里的「立即 resize」，避免绕过字节序解析。
+  2. `src/session/mod.rs`：`SessionHandle` 去掉 `master` 字段；`resize()` 只投递 `resize_tx`（错误上报随之移除，PTY 失败仅记 warn）。
+  3. `src/session/ssh.rs`：占位句柄同步去掉 `master: None`。
+- 效果：ConPTY 的重绘帧只可能由我们的 `master.resize` 触发，而 grid 尺寸在同一 tick 紧随其后更新，因此「帧的尺寸」与「解析时的 grid 尺寸」必然一致；中间尺寸不再下发给 ConPTY，重绘次数也减少。
+- 验证：`cargo check --no-default-features` 0 warning；`cargo test --no-default-features` 47 passed；真实 ConPTY 探针（`probe_gitbash_enter_and_resize`，已补上 DSR 应答写回以对齐生产路径）3 轮 37↔39 行切换后屏幕仍是稳定的 `空行 + 提示符 + $` 结构，无多余 `$`。待实机确认。
+
+## 2026-11-12 Git Bash 光标乱跳定案：删除 ConPTY 字节流归一化，输出原样交给 alacritty
+
+- 现象：Git Bash 连按回车后，切换窗口最大化/还原，光标会乱跳；提示符之间的空行「时有时无」。
+- 取证（真实 ConPTY 探针，`terminal::probe_gitbash_enter_and_resize`，`#[ignore]`）：
+  - 归一化开启：启动与连续回车时光标正确，但**最大化/恢复后光标落在最后一个 `$` 下方 N 行**（N=屏上提示符个数），恢复后不回正；
+  - 归一化关闭：起始终态、连续回车、最大化、恢复四阶段光标**始终落在最后一个 `$` 行**，内容与位置完全自洽。
+- 根因：提示符前的空行是 Git Bash 默认 PS1 自带的真实输出（`D:\Programs\Git\etc\profile.d\git-prompt.sh` 第 13/35 行 `PS1="$PS1"'\n'`），ConPTY 的坐标（CUP）也是按「有空行」的模型给出的。此前在字节层删换行、再按累计 `shift` 改写 CUP，使「我们的网格布局」与「ConPTY 坐标系」永久错位；只要某类帧没被识别（无带参 CUP、`\n` 前是 `\e[?25l`、resize 后被 `just_resized` 抑制），偏移就随提示符数量累积 → 光标乱跳、空行忽有忽无。
+- 改动：
+  1. `src/terminal/mod.rs`：删除 `StartupStrip` 及其全部启发式（`is_conpty_redraw`、`prompt_leading_lf_positions`、`has_param_cup`、CUP 行号改写、跳换行、shift/budget/just_resized），`feed_bytes` 只剩「诊断日志 → `parser.advance` → 清屏兜底」；标配 `resize()` 不再碰归一化状态；文件 1964 → 954 行，相关单测一并删除。
+  2. `src/session/local.rs`：删除本地会话的 `enable_startup_crlf_strip()` 调用。
+- 取舍：提示符之间会出现 Git Bash 自身自带的空行（与在真实 Git Bash 窗口中一致）。若希望去掉，需要改用户 `PS1`（删除其中两处 `'\n'`），而不是在终端层改写字节流。
+- 验证：`cargo check --no-default-features` 0 error 0 warning；`cargo test --no-default-features` 47 passed；探针四阶段光标均为 `(2,2)/(2,11)/(2,11)/(2,11)`。
+
+## 2026-11-12 双击最大化「先超出屏幕再缩回」定案：启动窗口按显示器工作区夹取
+
+- 现象：双击标题栏最大化后，像先放大超出屏幕、再缩回一点。
+- 取证（`cursor-trace.log` 的 Rust 侧 `WIN_RESIZED`）：最大化终态 1920×1030（= 工作区），还原态 1750×1093——**比屏幕高 1080 还高 13px**，每个动作只有一个终态尺寸，无二次改尺寸；Win32 采样 928ms 也无过渡帧。
+- 根因：初始窗口（`1400×900` 逻辑，125% → 1750×1125，系统已裁到 1093）本就在屏幕之外，最大化时宽度增大、高度反而缩短 → 视觉上的「放大后缩一下」。
+- 改动：`src/main.rs` setup 内按当前显示器 `work_area()` 夹取窗口尺寸（留 60px 余量）并居中，命中时写 `WIN_CLAMP` 日志；`tauri.conf.json` 初始高度 900 → 820。
+- 验证：`cargo check` 通过；待实机双击最大化确认高度不再回缩。
+
 ## 2026-11-12 双击最大化后「缩一下」：toggleMaximize 改为按真实状态显式 maximize/unmaximize
 
 - 现象：双击标题栏最大化时，视觉上「先放到最大、又缩一点、再全屏」。
