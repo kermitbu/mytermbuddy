@@ -803,8 +803,24 @@ const SUGGEST_ROW_H = 24;
  * 只被键盘/输入逻辑读取，用普通变量即可，不进响应式。
  */
 let suggestDismissed = false;
-/** Tab / → 采用候选时后缀异步写入 PTY 的 Promise；紧接着的 Enter 必须排在它之后 */
+/** Tab / → 采用候选时后缀异步写入 PTY 的 Promise；紧接着的 Enter 最多等它一个短超时 */
 let pendingAcceptWrite: Promise<void> | null = null;
+/** IME 上屏后「选词回车」的墙钟窗口（ms）：只在确实有文本上屏时启用，且只吞一次 */
+const IME_ENTER_GUARD_MS = 60;
+/** 「同一手势」判据：IME 自动补发的选词回车与 compositionend 的 DOM 时间戳几乎相同；
+ *  用户随后主动按下的回车与它相隔一次真实按键（远大于 30ms），不能被当选词回车吞掉 */
+const IME_SAME_GESTURE_MS = 30;
+/** 采用候选后回车等待后缀写入的上限：超时立即发回车，避免 IPC 挂起吞掉第一次回车 */
+const ENTER_WRITE_TIMEOUT_MS = 80;
+/** 组字状态：compositionstart → true / compositionend → false。
+ *  keydown 与 input 都据此放行给输入法，避免拦截或提前发送拼音字母打断组字 */
+let composing = false;
+/** 最近一次「有文本上屏」的时刻：用于抑制紧跟的选词回车；用户主动关闭候选时清零 */
+let imeEndedAt = 0;
+/** 该次 compositionend 的 DOM 事件时间戳：区分 IME 自动补发回车与用户真实回车 */
+let imeEndedStamp = 0;
+/** compositionend 后 30ms 内丢弃补发的 input，避免同一段文本重复写入 PTY */
+let imeInputGuardUntil = 0;
 const suggestions = ref<HistoryEntry[]>([]);
 const sugIndex = ref(-1);
 /** 命令历史提示方式：list=候选列表弹窗；ghost=光标后半透明续写文字 */
@@ -818,6 +834,22 @@ const ghostPos = ref({ left: 0, top: 0 });
 const hideSuggest = () => {
   if (suggestions.value.length) suggestions.value = [];
   sugIndex.value = -1;
+};
+
+/**
+ * 统一的「用户主动关闭候选」入口：置关闭态、收起列表、解除 IME 选词回车抑制、
+ * 把焦点还给 IME 承载层。不向 PTY 发送任何字节、也不清空已输入的命令，
+ * 因此关闭后的第一次 Enter 一定能按终端语义提交原命令。
+ */
+const dismissSuggest = (reason: string) => {
+  suggestDismissed = true;
+  hideSuggest();
+  // 用户刚主动关闭候选，紧随的 Enter 是真实提交，不该被「选词回车」抑制窗口吞掉
+  imeEndedAt = 0;
+  imeEndedStamp = 0;
+  // 列表 DOM 被 v-if 移除时焦点可能回落到 body，第一次 keydown 会收不到
+  if (document.activeElement !== imeEl.value) imeEl.value?.focus({ preventScroll: true });
+  ct(`SUGGEST_DISMISS ${reason}`);
 };
 
 /** 当前选中候选「尚未输入的后半段」，以半透明幽灵文字叠在光标后提示 */
@@ -908,11 +940,10 @@ const acceptSuggest = (idx = sugIndex.value) => {
   if (!item) return;
   const suffix = item.command.slice(lineBuf.length);
   lineBuf = item.command;
-  suggestDismissed = true;
-  hideSuggest();
+  dismissSuggest("accept");
   if (suffix) {
-    // 保存写入 Promise：用户紧接着按 Enter 时回车必须排在后缀之后，
-    // 否则两个 IPC 并发会让 shell 先提交补全前的半截命令
+    // 保存写入 Promise：紧接着的 Enter 排在其后才不会提交半截命令，
+    // 但等待有上限（见 ENTER_WRITE_TIMEOUT_MS），IPC 挂起也不吞掉第一次回车
     pendingAcceptWrite = invoke("write_session", {
       sessionId: props.sessionId,
       text: suffix,
@@ -920,41 +951,52 @@ const acceptSuggest = (idx = sugIndex.value) => {
       .then(() => {})
       .catch(() => {});
   }
-  imeEl.value?.focus({ preventScroll: true });
 };
 
 /**
- * Alt+Enter：采用当前候选并立即回车执行（等价于「→ 补全」后再按回车）。
- * 先 await 补齐后缀再发回车：两个 invoke 并发时回车可能先到，会把补全前的
- * 半截命令提交给 shell。历史入库直接用候选本身——此刻终端回显尚未刷新，
- * `readInputLine()` 会读到补全前的旧行，导致历史里留下残缺命令。
+ * Enter / Alt+Enter：采用当前候选并立即执行。
+ * 后缀与回车合并为一次 write_session 写入，字节顺序天然正确：
+ * 既不会两次 IPC 并发让 shell 先提交半截命令，也不需要 await 回执才发回车。
+ * 旧实现在候选失效或写入失败时直接 return，会把这一次回车静默吞掉。
+ * 历史入库用候选全文——此刻终端回显尚未刷新，readInputLine() 会读到补全前的旧行。
  */
-const acceptAndSubmitSuggest = async () => {
+const acceptAndSubmitSuggest = () => {
   if (!props.sessionId) return;
   const item = suggestions.value[sugIndex.value];
-  if (!item) return;
+  if (!item) {
+    // 候选恰好在本次 keydown 前失效：按普通回车提交当前输入，绝不静默吞键
+    ct("ENTER_SUGGEST_FALLBACK");
+    commitHistoryLine();
+    scrollToPrompt();
+    suggestDismissed = false;
+    invoke("handle_input", {
+      sessionId: props.sessionId,
+      key: "Enter",
+      ctrl: false,
+      alt: false,
+      shift: false,
+    }).catch(() => {});
+    return;
+  }
   const suffix = item.command.slice(lineBuf.length);
   lineBuf = item.command;
-  suggestDismissed = true;
-  hideSuggest();
-  if (suffix) {
-    try {
-      await invoke("write_session", { sessionId: props.sessionId, text: suffix });
-    } catch {
-      // 写失败说明 PTY 已断，回车同样没有意义
-      return;
-    }
-  }
+  dismissSuggest("submit-suggest");
   rememberHistoryLine();
   resetInputTracking();
   scrollToPrompt();
-  invoke("handle_input", {
-    sessionId: props.sessionId,
-    key: "Enter",
-    ctrl: false,
-    alt: false,
-    shift: false,
-  }).catch(() => {});
+  suggestDismissed = false;
+  ct(`ENTER_SUGGEST suffix=${suffix.length}`);
+  if (suffix) {
+    invoke("write_session", { sessionId: props.sessionId, text: suffix + "\r" }).catch(() => {});
+  } else {
+    invoke("handle_input", {
+      sessionId: props.sessionId,
+      key: "Enter",
+      ctrl: false,
+      alt: false,
+      shift: false,
+    }).catch(() => {});
+  }
 };
 
 /**
@@ -1000,19 +1042,38 @@ const scrollToPrompt = () => {
   }
 };
 
-/** 组字状态：compositionstart → true / compositionend → false。
- *  keydown 与 input 都据此放行给输入法，避免拦截或提前发送拼音字母打断组字 */
-let composing = false;
-/** 组字结束时刻：用于抑制「选词用的回车」紧跟的 keydown，防止误当命令提交 */
-let imeEndedAt = 0;
-
 const onKeydown = (e: KeyboardEvent) => {
+  // 组字中按 Esc / Alt+H 关闭候选窗：部分输入法不会补发 compositionend，
+  // 若不在此时复位组字状态，后续所有按键都会被下面的 composing 分支吞掉。
+  // 不 preventDefault，把 Esc 交还输入法完成取消组字。
+  const isDismissKey = e.key === "Escape" || (e.altKey && e.key.toLowerCase() === "h");
+  if (composing && isDismissKey) {
+    composing = false;
+    imeEndedAt = 0;
+    imeEndedStamp = 0;
+    imeInputGuardUntil = Date.now() + 30;
+    if (imeEl.value) imeEl.value.value = "";
+    ct("IME_DISMISS composing_reset");
+    return;
+  }
   // IME 组字中（拼音/仮名尚未上屏）：不能 preventDefault，否则输入法候选窗与上屏被打断，
   // 表现为「无法输入中文」。keyCode 229 是部分浏览器组字期间 keydown 的标记
   if (composing || e.isComposing || e.keyCode === 229) return;
-  // 用回车从候选窗选词：compositionend 紧跟一个 Enter keydown，必须吞掉，
-  // 否则候选确认会连带把不完整的命令提交给 shell
-  if (e.key === "Enter" && Date.now() - imeEndedAt < 60) {
+  // 用回车从输入法候选窗选词：compositionend 会紧跟一个 Enter keydown，必须吞掉。
+  // 只在「刚有文本上屏」+「与 compositionend 属于同一手势」时吞一次：
+  // 选词上屏（空格/数字）后用户紧接着按下的真实回车是独立手势，不能被误吞；
+  // 用户主动关闭候选时 dismissSuggest 会清零时间戳，第一次 Enter 一定是真实提交。
+  const sameImeGesture =
+    imeEndedStamp > 0 && Math.abs(e.timeStamp - imeEndedStamp) < IME_SAME_GESTURE_MS;
+  if (
+    e.key === "Enter" &&
+    imeEndedAt > 0 &&
+    Date.now() - imeEndedAt < IME_ENTER_GUARD_MS &&
+    sameImeGesture
+  ) {
+    imeEndedAt = 0;
+    imeEndedStamp = 0;
+    ct("ENTER_IME_GUARD");
     e.preventDefault();
     return;
   }
@@ -1054,7 +1115,7 @@ const onKeydown = (e: KeyboardEvent) => {
     if (e.key === "Enter" && e.altKey) {
       e.preventDefault();
       e.stopPropagation();
-      void acceptAndSubmitSuggest();
+      acceptAndSubmitSuggest();
       return;
     }
     // 列表打开时 Tab / Enter 先服务候选：Tab 只采用（不执行），Enter 采用并立即执行。
@@ -1070,7 +1131,7 @@ const onKeydown = (e: KeyboardEvent) => {
       if (plain && e.key === "Enter") {
         e.preventDefault();
         e.stopPropagation();
-        void acceptAndSubmitSuggest();
+        acceptAndSubmitSuggest();
         return;
       }
     }
@@ -1080,12 +1141,15 @@ const onKeydown = (e: KeyboardEvent) => {
       acceptSuggest();
       return;
     }
-    // Alt+H：取消当前提示（保留已输入内容；继续打字后才会重新提示）
-    if (e.altKey && e.key.toLowerCase() === "h") {
+    // Alt+H / Esc：只关闭提示，保留已输入内容。Esc 不再把 ESC 发给 shell：
+    // PowerShell/CMD 会清空输入行，关闭候选后的第一次回车就只剩空命令（表现为无响应）。
+    if (
+      (e.altKey && e.key.toLowerCase() === "h") ||
+      (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.metaKey)
+    ) {
       e.preventDefault();
       e.stopPropagation();
-      suggestDismissed = true;
-      hideSuggest();
+      dismissSuggest(e.key === "Escape" ? "esc-list" : "alt-h");
       return;
     }
     const isAltJK = e.altKey && (e.key.toLowerCase() === "j" || e.key.toLowerCase() === "k");
@@ -1105,6 +1169,15 @@ const onKeydown = (e: KeyboardEvent) => {
       removeSuggest(sugIndex.value);
       return;
     }
+  }
+  // Alt+H 是关闭提示的专用键：列表已被输出回显自动收起时也要进入关闭态，
+  // 否则下一次 session-output 的 refreshSuggest 可能把列表弹开，把紧随的 Enter
+  // 拦进候选执行分支（第一次回车不响应）；同时不把 Alt+H 字节发给 shell。
+  if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "h") {
+    e.preventDefault();
+    e.stopPropagation();
+    dismissSuggest("alt-h-empty");
+    return;
   }
   if (RESERVED(e) || !props.sessionId) return;
   // 不再以 props.active 门控键盘：keydown 能派发到画布即说明画布持有 DOM 焦点
@@ -1137,10 +1210,11 @@ const onKeydown = (e: KeyboardEvent) => {
   // 保证回车作用于实时底部而非历史
   let afterWrite: Promise<void> | null = null;
   if (e.key === "Enter") {
-    // Tab / → 采用候选后，后缀写入 PTY 尚未完成：回车必须排在其后，
+    // Tab / → 采用候选后，后缀写入 PTY 尚未完成：回车排在其后（有超时上限），
     // 且此刻画面回显可能还没到，历史入库直接用缓冲里的完整命令
     afterWrite = pendingAcceptWrite;
     pendingAcceptWrite = null;
+    ct(`ENTER_GENERIC pending=${!!afterWrite} dismissed=${suggestDismissed}`);
     if (afterWrite) {
       rememberHistoryLine();
       resetInputTracking();
@@ -1154,11 +1228,15 @@ const onKeydown = (e: KeyboardEvent) => {
     lineBuf = lineBuf.slice(0, -1);
     refreshSuggest();
   } else if (e.key === "Escape" || (e.ctrlKey && e.key.toLowerCase() === "c")) {
-    // Esc / Ctrl+C：放弃当前行，清空采集缓冲（近似处理，shell 行编辑可能已改动缓冲）
+    // Esc / Ctrl+C：放弃当前行，清空采集缓冲（近似处理，shell 行编辑可能已改动缓冲）。
+    // 列表可见时的 Esc 已在上面被「只关闭候选」分支拦下，这里只处理列表不可见的情况。
     lineBuf = "";
     resetInputTracking();
-    suggestDismissed = true;
-    refreshSuggest();
+    if (e.key === "Escape") dismissSuggest("esc-line");
+    else {
+      suggestDismissed = true;
+      refreshSuggest();
+    }
   } else if (!e.ctrlKey && !e.altKey && !e.metaKey && e.key.length === 1) {
     suggestDismissed = false;
     beginInput();
@@ -1174,8 +1252,20 @@ const onKeydown = (e: KeyboardEvent) => {
       shift: e.shiftKey,
     }).catch(() => {});
   };
-  if (afterWrite) void afterWrite.then(sendKey);
-  else sendKey();
+  if (e.key === "Enter" && afterWrite) {
+    // 后缀先到 shell 的串行保证不能变成「无限等待」：IPC 挂起时超时也发回车，
+    // 幂等标志保证只发一次。这是「第一次回车无响应、第二次才触发」的关键兜底。
+    let sent = false;
+    const fire = () => {
+      if (sent) return;
+      sent = true;
+      sendKey();
+    };
+    void afterWrite.then(fire);
+    setTimeout(fire, ENTER_WRITE_TIMEOUT_MS);
+  } else {
+    sendKey();
+  }
 };
 
 /** 组字开始：清空承载层，保证从上屏文本的干净起点开始 */
@@ -1187,12 +1277,16 @@ const onCompositionStart = () => {
 /** IME 组合输入完成 → 直写字节流（中文/日文等 keydown 拿不到最终文本） */
 const onCompositionEnd = (e: CompositionEvent) => {
   composing = false;
-  imeEndedAt = Date.now();
   const ta = e.target as HTMLTextAreaElement;
   // 取文本后立即清空 IME 承载层；随后的 input 事件读到空值，不会重复提交
   const text = e.data ?? ta.value;
   ta.value = "";
+  imeInputGuardUntil = Date.now() + 30;
   if (!text || !props.sessionId) return;
+  // 只有「确实有文本上屏」才可能是选词确认回车。按 Esc 取消组字（text 为空）时
+  // 不设抑制窗口，紧随的第一次 Enter 应正常提交命令，而不是被当作选词回车吞掉。
+  imeEndedAt = Date.now();
+  imeEndedStamp = e.timeStamp;
   // IME 上屏的文本同样属于命令行输入，记录起点以便 Enter 时从画面还原完整命令
   beginInput();
   rememberTypedText(text);
@@ -1206,8 +1300,9 @@ const onImeInput = (e: Event) => {
   if ((e as InputEvent).isComposing) return;
   const ta = e.target as HTMLTextAreaElement;
   // 组字刚结束：部分输入法会在 compositionend 后补发一个带最终文本的 input，
-  // 该文本已由 compositionend 发送，这里清空丢弃，避免同一段中文重复写入
-  if (Date.now() - imeEndedAt < 30) {
+  // 该文本已由 compositionend 发送，这里清空丢弃，避免同一段中文重复写入。
+  // 用独立的截止时间，不与「选词回车抑制」共用 imeEndedAt（后者可被关闭候选清零）。
+  if (Date.now() < imeInputGuardUntil) {
     ta.value = "";
     return;
   }
@@ -1856,7 +1951,7 @@ defineExpose({ focus });
         <span v-if="shellLabel(currentShell)" class="sug-hint-shell">
           {{ shellLabel(currentShell) }} 历史
         </span>
-        <span class="sug-hint-keys" title="Tab / Enter 默认作用于当前选中候选；先按 Alt+H 关闭列表，即可把 Tab 交给 shell 原生补全、Enter 直接提交已输入内容">Tab/→ 采用 · Enter 执行 · ↑↓ 选择 · Alt+H 关闭 · Del 删除</span>
+        <span class="sug-hint-keys" title="Tab / Enter 默认作用于当前选中候选；按 Alt+H 或 Esc 关闭列表后，Tab 交给 shell 原生补全、Enter 直接提交已输入内容">Tab/→ 采用 · Enter 执行 · ↑↓ 选择 · Alt+H / Esc 关闭 · Del 删除</span>
       </div>
     </div>
     <div

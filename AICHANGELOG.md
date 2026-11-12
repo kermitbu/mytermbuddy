@@ -1,5 +1,25 @@
 # AI 变更记录
 
+## 2026-11-12 再修「关闭候选后第一次回车不响应」（补全所有吞键路径）
+
+- 背景/动机：用户复测反馈上一轮的 `suggestDismissed` / `pendingAcceptWrite` 修复后问题仍在。复查 `TerminalCanvas.vue` 发现，上一轮只处理了「历史提示列表被回显重弹」这一条路径，而「第一次 Enter」还有多条互不相关的吞键入口，尤其是 IME 选词回车抑制——它位于 `onKeydown` 最前面，与历史提示状态完全无关。
+- 根因（六条，均能把第一次 Enter 吞掉或变成空命令）：
+  1. `onKeydown` 开头 `e.key === "Enter" && Date.now() - imeEndedAt < 60` 无条件吞掉 compositionend 后 60ms 内的任何 Enter。中文输入法里「Esc 取消候选 / 空格或数字选词上屏」都会触发 compositionend，紧随的真实提交回车被当成选词回车吞掉，第二次按（已过窗口）才生效——这正是「第一次无响应、第二次才触发」。
+  2. 组字中按 Esc 关闭输入法候选时，部分输入法不补发 `compositionend`，`composing` 残留 `true`，后续 keydown 被 `if (composing ...) return` 整体放行/吞掉。
+  3. 历史候选列表可见时按 Esc 仍走「放弃当前行」分支：清 `lineBuf` 且把 ESC 字节发给 shell；PowerShell / CMD 会清空输入行，第一次回车只剩空命令，看起来就是没反应。
+  4. `acceptAndSubmitSuggest()` 在 `!item` 或 `write_session` 失败时直接 `return`，回车彻底不发；`pendingAcceptWrite` 把回车无限期挂在 IPC Promise 上（上一轮引入），后端繁忙时第一次回车被推迟到第二次之后。
+  5. `hideSuggest()` 用 `v-if` 移除列表 DOM 后没有把焦点还给 IME 承载层，焦点回落 body 时第一次 keydown 根本不派发到 `onKeydown`。
+  6. Alt+H 只在列表可见时置关闭态；列表被输出回显自动收起后按 Alt+H 会落到通用分支发字节给 shell，随后 `refreshSuggest()` 又可能把列表弹开，把紧随的 Enter 拦进候选执行分支。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：
+  1. 选词回车抑制收紧为「有文本上屏 + 与 compositionend 属于同一手势（DOM `timeStamp` 差 <30ms）+ 墙钟 <60ms」，且只吞一次；`onCompositionEnd` 只在 `text` 非空时记录时间戳，按 Esc 取消组字不设窗口。另拆出独立的 `imeInputGuardUntil` 保留「compositionend 后补发 input 去重」语义，避免两个语义共用一个时间戳。
+  2. 组字中按 Esc / Alt+H 时复位 `composing`、清抑制时间戳并把 Esc 交还输入法（不 preventDefault），防止后续按键被整体吞掉。
+  3. 新增统一入口 `dismissSuggest(reason)`：置 `suggestDismissed`、收起列表、清 IME 抑制时间戳、把焦点还给 IME 层；不向 PTY 发字节、不清空已输入命令。列表可见时 Esc 与 Alt+H 走它（Esc 只关提示，放弃行需再按一次 Esc）；列表不可见时 Alt+H 也走它，不再发给 shell；采用候选同样走它。
+  4. `acceptAndSubmitSuggest()` 改为同步：把「补全后缀 + `\r`」合并成一次 `write_session`，字节顺序天然正确、无需 `await` 回执，也不再有「候选失效 / 写入失败就静默吞回车」的分支（`!item` 回退成普通回车提交）。
+  5. 通用 Enter 分支遇到 `pendingAcceptWrite` 时改为「Promise 完成或 80ms 超时先到者发送」+ 幂等标志，保证只发一次且不会无限期挂起；其余按键仍同步发送。
+  6. 关键分支加 `ct()` 诊断锚点（`ENTER_GENERIC` / `ENTER_SUGGEST` / `ENTER_IME_GUARD` / `SUGGEST_DISMISS` / `IME_DISMISS`），仅在配置开启诊断时生效；列表底部提示补上 Esc 关闭。
+- 约束与权衡：`IME_SAME_GESTURE_MS=30` 用于区分 IME 自动补发回车与用户真实回车；若个别输入法补发回车的时间戳差超过 30ms，会漏吞（表现为选词后立即提交），实机需重点验证中文输入法。列表可见时 Esc 改为「只关提示、保留输入」，放弃当前行需再按一次 Esc（Ctrl+C 不变）。`write_session` 的 4KB 上限对短补全后缀无影响，`\r` 与 `handle_input(Enter)` 的映射完全一致。本轮未改 Rust、未加依赖、未动终端渲染热路径。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条。实机请确认：中文输入法选词/取消候选后第一次 Enter 立即提交、Esc 或 Alt+H 关闭历史列表后第一次 Enter 执行原命令、Tab 采用候选后 Enter 执行完整命令。若仍复现，开启 `enableDiagnostics` 后导出 `cursor-trace.log`，按上述 `ct` 锚点看第一次 Enter 走到了哪个分支。
+
 ## 2026-11-12 实现帮助菜单「关于 MyTerm」弹窗
 
 - 背景/动机：`TitleBar.vue` 的「帮助 → 关于 MyTerm」仍是 `disabled` 占位项（Phase 8 待实现），点击无反应；需要一个真正可用的关于对话框，展示版本与运行环境，并在反馈问题时能一键复制诊断信息。
