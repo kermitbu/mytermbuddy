@@ -1,5 +1,18 @@
 # AI 变更记录
 
+## 2026-11-12 修复输出超过 scrollback 上限后历史被自动清空、行号从 1 重来
+
+- 背景/动机：用户配置 `scrollbackLines=10000`，输出超过上限后没有执行 clear，回滚历史却被整段清空、行号从 1 重新开始。诊断日志 `~/.myterm/cursor-trace.log` 抓到 `PTY_IN len=535 data=\e[3J\e[?25l\e[117X\e[117C\r\n...` 之后 `AFTER hist=177 → 0`。
+- 根因（两条叠加）：
+  1. ConPTY 在大量输出 / 整屏重绘时也会发 `ESC[3J`（ED3）；alacritty 0.24 的 `Term::clear_screen(ClearMode::Saved)` 直接 `grid.clear_history()`，按标准语义清空整个 scrollback，与用户是否执行 clear 无关。
+  2. `is_clear_redraw()` 只在整包内找「任意位置的 ED2/ED3 + ≥8 组 `\e[K\r\n`」，带实际内容的整屏重绘帧或输出高峰的拼接包会被误判为清屏帧，再调一次 `reset_after_clear()`，把历史与行号一起归零。
+- 关键改动点（仅 `src/terminal/mod.rs`）：
+  1. 新增 `visible_text_len()`，`is_clear_redraw()` 加两道护栏：包长 ≤2048 且非控制序列的可见文本 ≤200。真清屏帧是「几百字节、几乎全是控制序列 + 末尾提示符」的短包；带目录/输出内容的整屏重绘帧文本量远超阈值，不再被当成清屏。
+  2. 新增 `downgrade_saved_clear()`：`feed_bytes` 对**非清屏帧**里的 `ESC[3J` 等长替换为 `ESC[0K`（EL0），阻止 alacritty 清 scrollback；等长替换不改变字节流长度与后续 CUP 绝对坐标的偏移，EL0 在光标位于行首时几乎无副作用，逐行刷屏帧本身会完成可见区清空。无 ED3 时返回 None，热路径零额外分配。
+  3. 真清屏帧（`is_clear_redraw` 命中）保留 ED3 并继续走 `reset_after_clear()`；UI 主动清屏 `clear_screen()` 直接喂 parser，不经过降级，行为不变。
+- 约束与权衡：ED3 的标准语义只在「明确识别为清屏帧」时生效，程序自行发 `\e[3J`（非 ConPTY 清屏帧）不再清 scrollback，需要清屏请用 UI 清屏 / `clear` / `cls`（这些帧仍带 `\e[K\r\n` 刷屏，识别不受影响）。阈值按实测清屏帧（CMD `cls` ≈205B、Git Bash `clear` ≈145B、可见文本 ≤60B）留足余量。`line_no` 仍是相对当前保留窗口的编号（最老历史恒为 1），本轮只修「被意外归零」，未改成会话累计行号。
+- 验证：`cargo test --no-default-features` 49 passed / 1 ignored（新增 `auto_ed3_frame_keeps_scrollback`、`content_redraw_frame_keeps_scrollback`，原有 4 个 clear 回归测试与 `plain_ed2_keeps_scrollback` 全通过）；IDE 诊断 0 条。本轮未改前端。实机请用 10000 行配置刷屏复测。
+
 ## 2026-11-12 列表提示交互优化：Tab / Enter 优先作用于选中候选
 
 - 背景/动机：用户希望候选列表弹出时 Tab 不再直接透传给 shell 做原生补全，而是优先采用当前选中项；Enter 也不该把补全前的半截命令提交，应默认使用弹窗的当前选中项。真要用 shell 原生 Tab 补全，可先关闭列表再按 Tab。此版先按该方案实现，体验后再调整。

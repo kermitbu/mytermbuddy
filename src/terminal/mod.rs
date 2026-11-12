@@ -56,6 +56,42 @@ impl PtyReplies {
     }
 }
 
+/// 统计字节流里「非控制序列的可打印文本」量，用于区分清屏帧与整屏重绘帧。
+///
+/// 真清屏帧几乎只有 CSI/OSC 控制序列 + 末尾一行提示符；ConPTY 在 resize 或
+/// 输出高峰时的整屏重绘会把目录名、命令输出等实际内容一起重画，文本量明显更大。
+/// CSI 形态（`ESC[` + 参数/中间字节 + 0x40..=0x7E 终字节）整段跳过；
+/// 其它 ESC 形态只跳过 ESC 与其后一个字节（OSC 标题正文会被计入，量很小）；
+/// CR/LF/TAB 等控制字符不算内容，其余字节按可打印文本计数。
+fn visible_text_len(bytes: &[u8]) -> usize {
+    let mut i = 0;
+    let mut n = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == 0x1b {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'[' {
+                i += 2;
+                while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
+                    i += 1;
+                }
+                if i < bytes.len() {
+                    i += 1;
+                }
+            } else if i + 1 < bytes.len() {
+                i += 2;
+            } else {
+                i += 1;
+            }
+        } else if b < 0x20 || b == 0x7f {
+            i += 1;
+        } else {
+            n += 1;
+            i += 1;
+        }
+    }
+    n
+}
+
 /// 是否为「清屏重绘帧」（用于主动清 scrollback 的兜底）。
 ///
 /// 不要求 `ESC[3J`：部分 TERM / `clear` 变体
@@ -63,8 +99,14 @@ impl PtyReplies {
 /// alacritty 的 ED2 只把可见区滚进历史，旧内容会原样保留；而即使带 ED3，
 /// 同包内 24 组 `\e[K\r\n` 又会在历史清空后重新滚出一屏空白历史。
 /// 因此识别到「ED2/ED3 + ≥8 组逐行刷屏」的帧后，在包末统一清一次历史。
-/// 条件足够特异（普通输出与单独 ED2 都不会命中），不改变标准 ED2 语义。
+///
+/// 附加两道护栏：真清屏帧是几百字节、几乎全是控制序列的短包。大量输出或
+/// 带实际内容的整屏重绘帧会在长度/可见文本量上远超阈值，不能被当成清屏 ——
+/// 否则用户输出超过 scrollback 上限时，历史会被整段清空、行号从 1 重新开始。
 fn is_clear_redraw(bytes: &[u8]) -> bool {
+    if bytes.len() > 2048 || visible_text_len(bytes) > 200 {
+        return false;
+    }
     const WIPE_LINE: &[u8] = b"\x1b[K\r\n";
     let mut wipes = 0usize;
     for w in bytes.windows(WIPE_LINE.len()) {
@@ -81,6 +123,35 @@ fn is_clear_redraw(bytes: &[u8]) -> bool {
     bytes
         .windows(4)
         .any(|w| w == b"\x1b[2J" || w == b"\x1b[3J")
+}
+
+/// 把未被识别为清屏帧的 `ESC[3J`（ED3：清可见区 + 清 scrollback）等长替换为
+/// `ESC[0K`（EL0：只清当前行光标右侧）。
+///
+/// 动机：ConPTY 在大量输出 / 整屏重绘时也会发 ED3，alacritty 按标准语义会直接
+/// `grid.clear_history()`，用户没执行 clear 也会丢掉全部回滚历史、行号从 1 重来。
+/// 等长替换不改变字节流长度与后续 CUP 绝对坐标的偏移；EL0 在光标位于行首时几乎
+/// 无副作用，逐行刷屏帧本身会完成可见区清空。
+///
+/// 真清屏帧（`is_clear_redraw` 命中）不做替换，ED3 仍按标准语义清空 scrollback；
+/// UI 主动清屏走 `clear_screen()`，字节直接进 parser，也不经过本函数。
+/// 返回 None 表示没有 ED3，调用方直接用原切片，避免热路径额外分配。
+fn downgrade_saved_clear(bytes: &[u8]) -> Option<Vec<u8>> {
+    if !bytes.windows(4).any(|w| w == b"\x1b[3J") {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"\x1b[3J") {
+            out.extend_from_slice(b"\x1b[0K");
+            i += 4;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    Some(out)
 }
 
 /// grid 尺寸：实现 alacritty Dimensions trait（total=screen；scrollback 由 Term 内部
@@ -222,14 +293,24 @@ impl TermState {
                 crate::cursor_trace::escape(bytes, 160),
             ));
         }
-        for byte in bytes {
+        let clear_frame = is_clear_redraw(bytes);
+        // 非清屏帧里的 ED3 降级为 EL0：ConPTY 在大量输出 / 整屏重绘时也会发 ED3，
+        // 原样交给 alacritty 会按标准语义清空整个 scrollback（用户没执行 clear 也丢历史）。
+        // 真清屏帧保留 ED3，由下面的 reset_after_clear() 统一复位历史与行号。
+        let guarded = if clear_frame {
+            None
+        } else {
+            downgrade_saved_clear(bytes)
+        };
+        let stream: &[u8] = guarded.as_deref().unwrap_or(bytes);
+        for byte in stream {
             self.parser.advance(&mut self.term, *byte);
         }
         self.discard_startup_blank_history();
         // 清屏重绘帧兜底：ED2 只把可见区滚进历史（不清），ED3 虽会清但又被同包的
         // 逐行刷屏重新滚出一屏空白历史。两者都会让 clear 之后仍可回看旧内容/空白行，
         // 视口首行行号仍停在上限+1。识别到该帧就在包末统一清一次，与 clear_screen() 等价。
-        if is_clear_redraw(bytes) {
+        if clear_frame {
             self.reset_after_clear();
         }
         if interesting {
@@ -811,6 +892,52 @@ mod probe {
             20,
             "单独 ED2 不应清空回滚历史"
         );
+    }
+
+    /// 用户反馈：输出超过 scrollback 上限后（没执行 clear），历史被整段清空、行号从 1 重来。
+    /// 诊断日志抓到 ConPTY 自动发的 `\e[3J` + 逐行 ECH/CUF 刷屏帧（不是 `\e[K\r\n` 清屏帧），
+    /// alacritty 收到 ED3 会直接 `clear_history()`。非清屏帧的 ED3 必须降级，历史与行号都要保住。
+    #[test]
+    fn auto_ed3_frame_keeps_scrollback() {
+        let mut st = TermState::new_with_history(80, 24, 20);
+        st.feed_bytes(lines(100, "L").as_bytes());
+        let before = st.snapshot("p");
+        assert_eq!(before.history_rows, 20, "前置条件：回滚被钳在配置上限");
+        assert_eq!(before.lines[0].line_no, 21, "前置条件：实时底视口首行 = 上限+1");
+
+        let mut frame = Vec::new();
+        frame.extend_from_slice(b"\x1b[3J\x1b[H\x1b[?25l");
+        for _ in 0..16 {
+            frame.extend_from_slice(b"\x1b[117X\x1b[117C\r\n");
+        }
+        frame.extend_from_slice(b"\x1b[?25h");
+        st.feed_bytes(&frame);
+
+        let after = st.snapshot("p");
+        assert_eq!(after.history_rows, 20, "自动 ED3 帧不应清空回滚历史");
+        assert_eq!(after.lines[0].line_no, 21, "行号不应从 1 重新开始");
+    }
+
+    /// 护栏：带实际内容的整屏重绘帧（ED2 + 逐行刷屏）不能被当成清屏帧。
+    /// 旧判定只在整包内找 ED2/ED3 + ≥8 组刷屏，输出高峰时会误清掉上万行历史。
+    #[test]
+    fn content_redraw_frame_keeps_scrollback() {
+        let mut st = TermState::new_with_history(80, 24, 20);
+        st.feed_bytes(lines(100, "L").as_bytes());
+        assert_eq!(st.snapshot("p").history_rows, 20, "前置条件：回滚已满");
+
+        let mut frame = Vec::new();
+        frame.extend_from_slice(b"\x1b[2J\x1b[H");
+        for i in 0..24 {
+            frame.extend_from_slice(
+                format!("\x1b[Kdirectory-entry-{i:03} with a long visible name\r\n").as_bytes(),
+            );
+        }
+        st.feed_bytes(&frame);
+
+        let after = st.snapshot("p");
+        assert_eq!(after.history_rows, 20, "带内容的重绘帧不应清空回滚历史");
+        assert_eq!(after.lines[0].line_no, 21, "行号不应从 1 重新开始");
     }
 
     /// 三种真实 ConPTY 清屏帧（CMD `cls` / Git Bash `clear` / PowerShell `cls`）
