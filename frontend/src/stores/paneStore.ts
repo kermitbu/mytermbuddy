@@ -51,6 +51,8 @@ export interface TermTab {
   };
   /** tab 类型：terminal=普通终端；broadcast=命令群发分块视图（无对应单会话，不调 close_session） */
   kind?: "terminal" | "broadcast";
+  /** 用户为这个标签单独设置的强调色（hex）；不设置时图标/色条沿用主机品牌色与主题 accent */
+  tagColor?: string;
 }
 
 /** 叶子节点：一个 Pane 容器（TabBar + Canvas 显示区） */
@@ -406,6 +408,8 @@ export const usePaneStore = defineStore("pane", () => {
       cwd: tab.cwd,
       // SSH 会话需深拷贝并刷新展示名（密码/密钥参数原样沿用，仅本次连接使用）
       ssh: tab.ssh ? { ...tab.ssh, displayName: title } : undefined,
+      // 标签色属于用户给这个标签做的标记，复制标签页时一并沿用
+      tagColor: tab.tagColor,
     };
     leaf.tabs.splice(leaf.tabs.indexOf(tab) + 1, 0, copy);
     // 复用 activateTab：同时联动左侧主机的选中高亮与会话选中态
@@ -544,6 +548,28 @@ export const usePaneStore = defineStore("pane", () => {
         const t = node.tabs.find((x) => x.id === tabId);
         if (t) {
           t.title = name;
+          return true;
+        }
+        return false;
+      }
+      return walk(node.children[0]) || walk(node.children[1]);
+    };
+    walk(root.value);
+  };
+
+  /**
+   * 设置/清除单个 tab 的标签颜色（hex；null = 恢复默认）。与 renameTab 一样遍历整棵树
+   * 就地 mutate，分屏/拖动复用同一个 tab 对象，颜色因此天然跟着 tab 走。
+   * 颜色只存在于内存中的 pane 树：tab 本身不持久化，重启后标签会重新创建，无需落盘。
+   */
+  const setTabColor = (tabId: string, color: string | null) => {
+    const walk = (node: PaneNode | null): boolean => {
+      if (!node) return false;
+      if (node.kind === "leaf") {
+        const t = node.tabs.find((x) => x.id === tabId);
+        if (t) {
+          if (color) t.tagColor = color;
+          else delete t.tagColor;
           return true;
         }
         return false;
@@ -834,6 +860,7 @@ export const usePaneStore = defineStore("pane", () => {
     prevTab,
     closeSessionById,
     renameTab,
+    setTabColor,
     updateHostConnection,
     closeHostTabs,
     splitTab,

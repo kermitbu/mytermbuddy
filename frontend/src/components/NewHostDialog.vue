@@ -11,12 +11,11 @@ import { ref, watch, computed } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
 import { useSshKeysStore } from "../stores/sshKeysStore";
 import { LINUX_ICONS, nf } from "../nerdIcons";
+import { ACCENT_HEXES } from "../theme";
 
-/** 图标颜色快捷预设（Catppuccin 调色板），点击即填到 hostColor；新建连接时从中随机选取一个作默认色 */
-const COLOR_SWATCHES = [
-  "#cdd6f4", "#89b4fa", "#a6e3a1", "#f38ba8", "#fab387",
-  "#f9e2af", "#cba6f7", "#94e2d5", "#f5c2e7",
-];
+/** 图标颜色快捷预设：与终端 tab 标签色共用 theme.ts 的强调色板，点击即填到 hostColor；
+ *  新建连接时从中随机选取一个作默认色 */
+const COLOR_SWATCHES = ACCENT_HEXES;
 
 /** 从预设色板随机取一个颜色，作为新建连接的默认图标色（每次打开对话框重新随机） */
 const randomColor = (): string =>

@@ -55,6 +55,25 @@ export interface ThemePreset {
   term: TermTheme;
 }
 
+/**
+ * 界面强调色板（Catppuccin）：连接图标色与终端 tab 标签色共用同一组值，
+ * 避免两处各写一份 hex；label 供色板 tooltip / 无障碍名称使用，hex 直接写进 CSS。
+ */
+export const ACCENT_SWATCHES = [
+  { hex: "#cdd6f4", label: "白色" },
+  { hex: "#89b4fa", label: "蓝色" },
+  { hex: "#a6e3a1", label: "绿色" },
+  { hex: "#f38ba8", label: "红色" },
+  { hex: "#fab387", label: "橙色" },
+  { hex: "#f9e2af", label: "黄色" },
+  { hex: "#cba6f7", label: "紫色" },
+  { hex: "#94e2d5", label: "青色" },
+  { hex: "#f5c2e7", label: "粉色" },
+] as const;
+
+/** 「新建连接」对话框只需 hex 列表（随机默认图标色 + 色块渲染） */
+export const ACCENT_HEXES: readonly string[] = ACCENT_SWATCHES.map((c) => c.hex);
+
 const MOCHA_ANSI = [
   "#45475a", "#f38ba8", "#a6e3a1", "#f9e2af",
   "#89b4fa", "#f5c2e7", "#94e2d5", "#bac2de",

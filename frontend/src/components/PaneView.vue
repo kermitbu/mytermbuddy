@@ -4,8 +4,10 @@
  *
  * 组件职责：
  * - split 节点：按方向（horizontal 左右 / vertical 上下）渲染两个子 PaneView + 可拖拽分割条（调 ratio）
- * - leaf 节点：渲染 TabBar（tab 点击激活 / × 关闭 / 右键拆分菜单 / HTML5 拖拽）+ TerminalCanvas 终端显示
+ * - leaf 节点：渲染 TabBar（tab 点击激活 / × 关闭 / 右键菜单：改名、复制、拆分、标签颜色 / HTML5 拖拽）+ TerminalCanvas 终端显示
  * - tab 拖到 pane 边缘 25% 区域 → 该边缘分屏；拖到中心 → 移动到该 pane（指示遮罩由 paneStore.dropHint 驱动）
+ * - 每个 tab 可单独设置标签颜色：右键菜单内直接平铺色板（不做二级菜单，少一次悬停与点击），
+ *   hover 色块即在目标 tab 上预览，点击写入 store；色条 / 选中态顶条 / 图标三处同步体现
  *
  * props：
  * - node：当前子树的根节点（PaneLeaf | PaneSplit）
@@ -17,18 +19,31 @@ import { invoke } from "@tauri-apps/api/core";
 import { attachOverlayScrollbar } from "../overlayScrollbar";
 import { usePaneStore, type PaneNode, type TermTab } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
+import { ACCENT_SWATCHES } from "../theme";
 import TerminalCanvas from "./TerminalCanvas.vue";
 import BroadcastView from "./BroadcastView.vue";
 import { glyphColor, hostGlyph, hostGlyphColor, NERD, nf } from "../nerdIcons";
 
+/** 色板 hover 预览：只作用于右键菜单当前指向的 tab，离开色块即恢复，不写入 store */
+const preview = ref<{ tabId: string; color: string } | null>(null);
+/** tab 当前应显示的标签色：预览色优先，其次才是已保存的颜色；都没有则返回 null */
+const tabTagColor = (t: TermTab): string | null =>
+  (preview.value?.tabId === t.id ? preview.value.color : null) ?? t.tagColor ?? null;
+/** 只在该 tab 有颜色时绑定 CSS 变量，未设色让样式里的 var() 回退到主题 accent */
+const tabStyle = (t: TermTab) => {
+  const c = tabTagColor(t);
+  return c ? { "--tab-tag-color": c } : null;
+};
+
 /** tab 前的 Nerd Fonts 图标：群发视图→喇叭；其余按主机（优先用户自定义图标/颜色，反查 session 主机） */
 const tabGlyph = (t: TermTab): number =>
   t.kind === "broadcast" ? NERD.bullhorn : hostGlyph(t.hostId ? (session.findHostById(t.hostId) ?? t) : t);
-/** tab 图标颜色：按主机品牌色（用户显式色优先），群发用喇叭色 */
+/** tab 图标颜色：用户给该标签单独设的颜色最优先，其次按主机品牌色，群发用喇叭色 */
 const tabColor = (t: TermTab): string =>
-  t.kind === "broadcast"
+  tabTagColor(t) ??
+  (t.kind === "broadcast"
     ? glyphColor(NERD.bullhorn)
-    : hostGlyphColor(t.hostId ? (session.findHostById(t.hostId) ?? t) : t);
+    : hostGlyphColor(t.hostId ? (session.findHostById(t.hostId) ?? t) : t));
 
 defineOptions({ name: "PaneView" });
 
@@ -146,15 +161,24 @@ const onDividerUp = () => {
 /** 菜单状态：记录菜单针对的 tab 与屏幕坐标（null = 关闭） */
 const menu = ref<{ tab: TermTab; x: number; y: number } | null>(null);
 
-/** 打开右键菜单（顺带激活该 tab） */
+/** 打开右键菜单（顺带激活该 tab）。
+ *  色板让菜单明显变高，等 DOM 渲染后按视口边界回收坐标，避免靠近屏幕右下角时菜单被裁掉。 */
 const openTabMenu = (e: MouseEvent, tab: TermTab) => {
   menu.value = { tab, x: e.clientX, y: e.clientY };
   if (props.node.kind === "leaf") store.activateTab(props.node.id, tab.id);
+  void nextTick(() => {
+    const el = menuEl.value;
+    if (!el || !menu.value) return;
+    const rect = el.getBoundingClientRect();
+    menu.value.x = Math.max(8, Math.min(menu.value.x, window.innerWidth - rect.width - 8));
+    menu.value.y = Math.max(8, Math.min(menu.value.y, window.innerHeight - rect.height - 8));
+  });
 };
 
-/** 关闭菜单 */
+/** 关闭菜单（同时清掉 hover 预览，避免菜单收起后 tab 还留着未确认的颜色） */
 const closeTabMenu = () => {
   menu.value = null;
+  preview.value = null;
 };
 
 /** 菜单项点击：执行拆分后关闭菜单 */
@@ -191,6 +215,22 @@ const closeTabAndSession = (tab: TermTab) => {
 const closeFromMenu = () => {
   if (!menu.value) return;
   closeTabAndSession(menu.value.tab);
+  closeTabMenu();
+};
+
+// ========== tab 标签颜色（色板直接平铺在右键菜单里） ==========
+/** hover / 键盘聚焦色块：把颜色临时预览到菜单所指的 tab 上，先看效果再决定要不要点 */
+const previewSwatch = (hex: string) => {
+  if (menu.value) preview.value = { tabId: menu.value.tab.id, color: hex };
+};
+/** 离开色块：恢复成该 tab 已保存的颜色 */
+const clearSwatchPreview = () => {
+  preview.value = null;
+};
+/** 点击色块 / 清除颜色：写入 store 后立即收起菜单；传 null 表示恢复默认 */
+const applyTabColor = (hex: string | null) => {
+  if (!menu.value) return;
+  store.setTabColor(menu.value.tab.id, hex);
   closeTabMenu();
 };
 
@@ -348,6 +388,7 @@ onUnmounted(() => {
           :key="t.id"
           class="t-tab"
           :class="{ 'is-active': t.id === node.activeTabId, 'is-drop-target': dropTargetTabId === t.id }"
+          :style="tabStyle(t)"
           :draggable="editingTabId !== t.id"
           @click="onTabClick(node.id, t)"
           @dragstart="store.beginTabDrag(node.id, t.id, $event)"
@@ -422,7 +463,7 @@ onUnmounted(() => {
       />
     </div>
 
-    <!-- tab 右键拆分菜单（Teleport 到 body，避免被 overflow 裁剪） -->
+    <!-- tab 右键菜单（Teleport 到 body，避免被 overflow 裁剪） -->
     <Teleport to="body">
       <div
         v-if="menu"
@@ -432,6 +473,32 @@ onUnmounted(() => {
         @pointerdown.stop
       >
         <button class="ctx-item" @click="renameFromMenu">重命名</button>
+        <div class="ctx-sep" />
+        <!-- 标签颜色：色板直接平铺在一级菜单里，hover 即预览、点击即应用，比二级子菜单少一层交互 -->
+        <div class="ctx-label">标签颜色</div>
+        <div class="tag-swatches">
+          <button
+            v-for="c in ACCENT_SWATCHES"
+            :key="c.hex"
+            type="button"
+            class="tag-swatch"
+            :class="{ sel: menu.tab.tagColor === c.hex }"
+            :style="{ background: c.hex }"
+            :title="c.label"
+            :aria-label="`标签颜色：${c.label}`"
+            @mouseenter="previewSwatch(c.hex)"
+            @mouseleave="clearSwatchPreview"
+            @focus="previewSwatch(c.hex)"
+            @blur="clearSwatchPreview"
+            @click="applyTabColor(c.hex)"
+          ></button>
+        </div>
+        <button
+          class="ctx-item tag-clear"
+          :disabled="!menu.tab.tagColor"
+          @click="applyTabColor(null)"
+        >清除颜色</button>
+        <div class="ctx-sep" />
         <button
           class="ctx-item"
           :disabled="menu.tab.kind === 'broadcast'"
@@ -587,6 +654,7 @@ onUnmounted(() => {
   height: 0;
 }
 .t-tab {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -602,6 +670,18 @@ onUnmounted(() => {
   user-select: none;
   white-space: nowrap;
 }
+/* 标签色：左侧竖条用伪元素画，避免与 is-active 顶部的 box-shadow 互相覆盖。
+   未设色时不绑定 --tab-tag-color，回退透明，选中与未选中态都不被干扰 */
+.t-tab::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 3px;
+  bottom: 3px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--tab-tag-color, transparent);
+}
 .t-tab:hover {
   background: var(--hover);
 }
@@ -609,7 +689,7 @@ onUnmounted(() => {
   color: var(--fg);
   background: var(--bg-panel);
   border-color: var(--border);
-  box-shadow: inset 0 2px 0 var(--accent);
+  box-shadow: inset 0 2px 0 var(--tab-tag-color, var(--accent));
 }
 .t-tab.is-drop-target {
   outline: 2px solid var(--accent);
@@ -752,10 +832,37 @@ onUnmounted(() => {
 .ctx-item:disabled:hover {
   background: transparent;
 }
-/* 菜单分组分隔线：重命名与拆分操作视觉分区 */
+/* 菜单分组分隔线：重命名 / 标签颜色 / 复制关闭 / 拆分各成一组 */
 .ctx-sep {
   height: 1px;
   margin: 4px 6px;
   background: var(--border);
+}
+/* 标签色板：5 列两行铺满 9 色，选中态用外圈而不是叠色，浅色块同样看得清 */
+.ctx-label {
+  padding: 2px 12px 5px;
+  color: var(--fg-dim);
+  font-size: calc(var(--ui-font-size) - 2px);
+}
+.tag-swatches {
+  display: grid;
+  grid-template-columns: repeat(5, 20px);
+  gap: 6px;
+  padding: 2px 12px 8px;
+}
+.tag-swatch {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid rgba(127, 127, 127, 0.45);
+  border-radius: 5px;
+  cursor: default;
+}
+.tag-swatch:hover {
+  transform: scale(1.12);
+}
+.tag-swatch.sel {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
 }
 </style>

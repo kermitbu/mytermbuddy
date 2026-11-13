@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-13 tab 标签支持独立颜色（右键色板 + hover 预览）
+
+- 背景/动机：用户希望在 tab 标签上右键能给单个标签设置独立颜色，允许二级菜单，也接受更好的交互方式。现有 tab 只有按主机品牌色着色的图标，无法按标签区分；项目里没有通用二级菜单组件。
+- 关键改动点：
+  1. `frontend/src/theme.ts`：抽出 `ACCENT_SWATCHES`（9 色 Catppuccin 强调色 + 中文名）与 `ACCENT_HEXES`，作为连接图标色与 tab 标签色的单一数据源；`frontend/src/components/NewHostDialog.vue` 改为引用该常量、删除本地重复的 hex 数组，默认随机色行为不变。
+  2. `frontend/src/stores/paneStore.ts`：`TermTab` 增 `tagColor?: string`（hex），新增 `setTabColor(tabId, hex|null)` 遍历整棵树就地 mutate（null 时 delete 恢复默认）；`duplicateTab` 显式带上 `tagColor`，复制标签页不丢色。
+  3. `frontend/src/components/PaneView.vue`：右键菜单内**直接平铺**色板（不做二级子菜单，少一次悬停与点击）+「清除颜色」，当前色用外圈标记；hover / 键盘聚焦色块即在目标 tab 上实时预览，离开或关闭菜单自动还原，点击才写入 store。颜色经 `--tab-tag-color` 同时体现在 tab 左侧竖条（伪元素，不与选中态顶部 box-shadow 冲突）、选中态顶部 2px 条与图标色；未设色时回退到主题 accent / 主机品牌色。色块用原生 `<button>` 并带 `title` 与 `aria-label`。菜单变高后新增渲染后按视口边界回收坐标，避免靠近屏幕右下角被裁掉。
+- 约束与权衡：选一级平铺而非二级子菜单——项目没有子菜单范例，新写 hover 延时、左右翻转与 contains 判定会明显放大范围，而「菜单内直接放控件」已有 TerminalCanvas 右键菜单先例。颜色只存内存 pane 树：tab 本身不持久化、重启后重新创建，落盘需要重建整棵 tab 树，超出本次范围；分屏 / 拖动复用同一 tab 对象，颜色天然跟随。仅提供 9 个预设色，未引入原生取色器（与 Teleport 菜单的失焦 / pointerdown 捕获交互不稳定）。未新增依赖、未改 Rust、未改快捷键与设置项。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error、vite 构建成功）；IDE 诊断 0 条；未触碰 Rust 文件，无需 cargo 验证。实机需用户确认：右键 tab 后色板出现、hover 时目标 tab 实时变色、点击后色条 / 顶条 / 图标三者同步、清除后恢复默认、分屏与拖动后颜色保留、复制标签页沿用颜色、靠近屏幕右下角时菜单不被裁掉、Esc 与点击外部关闭菜单后预览不残留。
+
 ## 2026-11-13 cd 增加可选的 ble 风格模糊跳转（默认关闭）
 
 - 背景/动机：用户希望 `cd` 支持模糊匹配：当前目录存在 `dev_action` 时输入 `cd action` 回车即可进入，匹配规则对齐项目内置 ble.sh 的 ambiguous 补全；功能要能在设置里开关且默认关闭，关闭时保持终端原生 cd 语义。
