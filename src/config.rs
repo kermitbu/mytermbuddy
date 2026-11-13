@@ -118,7 +118,7 @@ pub struct AppConfig {
     pub shell_enhancement: bool,
     /// 前端诊断日志（光标跟踪黑匣子 ct()）：默认关闭，排查光标/渲染问题时开启
     pub enable_diagnostics: bool,
-    /// 命令历史提示方式：list（候选列表弹窗）/ ghost（光标后半透明续写文字）
+    /// 命令历史提示方式：list（候选列表弹窗）/ ghost（光标后半透明续写文字）/ off（完全关闭候选提示）
     pub history_hint_mode: String,
     /// 快捷键配置
     pub shortcuts: ShortcutConfig,
@@ -163,7 +163,7 @@ impl AppConfig {
             self.cursor_style = "block".into();
         }
         // 手改 config.yaml 写出未知提示方式时回落到列表，避免前端两种渲染都不命中
-        if !matches!(self.history_hint_mode.as_str(), "list" | "ghost") {
+        if !matches!(self.history_hint_mode.as_str(), "list" | "ghost" | "off") {
             self.history_hint_mode = "list".into();
         }
     }
@@ -232,7 +232,8 @@ shellEnhancement: {shell_enhancement}
 enableDiagnostics: {enable_diagnostics}
 
 # 命令历史提示方式：list（默认）= 跟随光标的候选列表，按使用频度从高到低列 5 条；
-# ghost = 光标后叠半透明续写文字，不弹窗、不遮挡输出。两种方式的键位操作一致。
+# ghost = 光标后叠半透明续写文字，不弹窗、不遮挡输出；
+# off = 完全关闭候选提示。有提示的两种方式键位操作一致。
 historyHintMode: {history_hint_mode}
 
 # 快捷键：格式为「修饰键+键」，修饰键 Ctrl/Shift/Alt，键名可为字母、F1-F12 等；

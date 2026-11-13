@@ -205,12 +205,13 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
         <div class="setting-row">
           <div class="setting-info">
             <div class="setting-name">命令历史提示方式</div>
-            <div class="setting-desc">输入命令时如何展示历史候选：列表弹窗一次列出最多 5 条并按使用频度从高到低排序；幽灵文字只在光标后叠半透明续写文本，不遮挡输出。两种方式共用同一套选择 / 采用 / 删除键位。</div>
+            <div class="setting-desc">输入命令时如何展示历史候选：列表弹窗一次列出最多 5 条并按使用频度从高到低排序；幽灵文字只在光标后叠半透明续写文本，不遮挡输出；也可选择「无提示」完全关闭候选。有提示的两种方式共用同一套选择 / 采用 / 删除键位。</div>
           </div>
           <div class="setting-control">
             <select v-model="cfg.config.historyHintMode">
               <option value="list">候选列表（按频度列 5 条）</option>
               <option value="ghost">幽灵文字（不遮挡）</option>
+              <option value="off">无提示（关闭候选）</option>
             </select>
           </div>
         </div>

@@ -1,14 +1,15 @@
 # AI 变更记录
 
-## 2026-11-13 候选列表提示条增加可点击「关闭」按钮
+## 2026-11-13 设置页「命令历史提示方式」增加「无提示」选项（撤回 UI 关闭按钮）
 
-- 背景/动机：用户希望在终端内命令历史候选列表的底部提示条上增加一个可点击的「关闭」选项，让鼠标用户也能直接收起列表，而不只靠键盘 `Alt+H` / `Esc`。
-- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`，文案同步 `KEYMAP.md`）：
-  1. 在 `.sug-hint` 提示条右侧新增 `.sug-hint-close`（文字「关闭」），`@mousedown.prevent="dismissSuggest('click-close')"`，与 `Alt+H` / `Esc` 走同一套关闭态（清零时间戳，避免收起后第一次回车被误吞）。
-  2. 调整 `.sug-hint` 布局：去掉 `justify-content: space-between`，由 `.sug-hint-keys` 的 `margin-left: auto` 把快捷键说明推到右侧、「关闭」按钮紧邻其右（`flex-shrink: 0`，hover 跟随强调色），shell 类别标签在左侧、窄 pane 下优先省略；提示条高度 20px 不变。
-  3. `KEYMAP.md`「五、终端内命令历史候选列表」说明补一句「底部提示条右侧有可点击的关闭」。
-- 约束与权衡：关闭按钮不引入新关闭语义，仅复用既有 `dismissSuggest`；候选项上的 `Del` 删除与提示条关闭互不影响。未改 Rust、未新增依赖。
-- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条。实机请确认：候选列表弹出时底部「关闭」可点击收起列表，且之后第一次回车立即提交当前输入（与 `Alt+H` 一致）。
+- 背景/动机：用户澄清不想要候选列表上的可点击「关闭」按钮，而是希望在设置里提供「无提示」选项，由用户自行决定关闭命令历史候选提示。上一轮已提交的「关闭按钮」方案撤回（代码与样式还原）。
+- 关键改动点：
+  1. `configStore.ts`：`AppConfig.historyHintMode` 类型由 `"list" | "ghost"` 扩展为 `"list" | "ghost" | "off"`（默认值仍为 `"list"`）；`DEFAULT_CONFIG` 不变。
+  2. `src/config.rs`：`history_hint_mode` 注释补充 `off`；`apply()` 的有效值匹配由 `"list" | "ghost"` 放开为 `"list" | "ghost" | "off"`（手改未知值仍回落 `list`），使 `off` 作为合法持久化值被后端接受（该字段为自由字符串，无需新增字段）；`config.yaml` 模板注释同步。
+  3. `SettingsPage.vue`：「命令历史提示方式」下拉新增 `<option value="off">无提示（关闭候选）</option>`，描述补充「也可选择无提示完全关闭候选」。
+  4. `TerminalCanvas.vue`：`refreshSuggest()` 开头增加 `historyHintMode === "off"` 守卫（清空候选并退出）；`watch(hintMode)` 在切到 `off` 时立即 `hideSuggest()`，使切换即时生效；模板 `v-if` 仅命中 `list`/`ghost`，`off` 天然不渲染。
+- 约束与权衡：复用既有 `historyHintMode` 设置而非新增独立开关，语义更聚拢（提示方式=列表/幽灵/无）；候选列表的键盘交互（Tab 采用、Alt+数字、Alt+H/J/K/L 等）与「无提示」开关互不冲突——关闭后这些键均不生效。未改快捷键体系、未新增依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；`cargo check` 因开发机 `cargo run` 占用 `target` 未能复跑（Rust 仅改注释与一处 `matches!` 枚举量，无类型/API 变化）；IDE 诊断 0 条。实机请确认：设置选「无提示」后终端输入不再弹出任何候选（列表与幽灵文字都关闭）、切回列表/幽灵可立即恢复。
 
 ## 2026-11-12 说明 Alt+H/J/K/L 与方向键等效（候选列表提示 + KEYMAP）
 
