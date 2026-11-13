@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-11-13 从本地环境列表移除「管理员 CMD」预设
+
+- 背景/动机：用户反馈侧栏「本地环境」分组里的「命令提示符（管理员CMD）」不太好用、无法正常启动，希望先从列表中移除，后续再考虑是否重新添加。
+- 关键改动点（仅 `src/session/local.rs`）：`detect_local_shells()` 的 candidates 数组移除 `("admincmd", "命令提示符（管理员CMD）")` 一项；`detect_local_shells_deep()` 本就不生成 admincmd，故侧栏列表不再出现该项。`ShellKind::AdminCmd` 枚举、`parse`/`encoding` 映射、`shell_available` 的 admincmd 分支、gsudo 提权启动逻辑（`create_session` 的 exec_override）全部保留，作为「后续重新启用」的能力储备，未删除。
+- 约束与权衡：仅移除列表项的生成（启动 / 解析能力保留），符合用户「先移除、后续再考虑」的意图；前端 `LOCAL_SHELL_NAMES` 与默认 shell 选项本就无 admincmd，侧栏列表完全来自后端 session-list，故前端无需改动。`mod.rs` 的 `local_shell_order`（admincmd 归 CMD 类）与既有单测（直接 seed admincmd 验证排序）保留，不影响；内存 seed 是启动期纯内存数据，需重启应用后重新推送 `session-list` 才生效。未新增依赖。
+- 验证：`cargo check --no-default-features` 通过（仅删一行候选，编译安全；AdminCmd 仍被 parse/encoding/启动分支等多处使用，无 dead_code）。实机请确认：重启 `tauri dev` 后侧栏「本地环境」分组不再有「命令提示符（管理员CMD）」，其余 CMD/PowerShell/Git Bash/WSL 正常；历史已打开的管理员 CMD 会话不受影响（启动逻辑保留）。
+
 ## 2026-11-13 规约文档归位：总纲留 .agent，其余移入 docs/
 
 - 背景/动机：用户认为规约类文档统一放到 `docs/` 比散在根目录或 `.agent/` 更标准；经确认采用折中方案——AI 协作工作流总纲 `.agent/conventions.md` 因与 agent 强相关留在 `.agent/`，其余项目级规约 / 参考文档（CODING_STANDARD、TS_CODING_STANDARD、KEYMAP、PROMPT_TEMPLATE、AICHANGELOG）移入 `docs/`。

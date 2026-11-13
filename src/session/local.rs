@@ -116,7 +116,6 @@ pub fn detect_local_shells() -> Vec<LocalShell> {
             ("powershell", "PowerShell"),
             ("pwsh", "PowerShell 7"),
             ("cmd", "命令提示符 (CMD)"),
-            ("admincmd", "命令提示符（管理员CMD）"),
             ("gitbash", "Git Bash"),
         ];
         candidates
