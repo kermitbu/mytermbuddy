@@ -19,6 +19,7 @@ import { usePaneStore } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { useCommandHistoryStore } from "../stores/commandHistoryStore";
 import { useCommandItems } from "../commands";
+import { comboMatches, isTypingTarget } from "../shortcuts";
 import {
   buildStatusTips,
   normalizeShell,
@@ -330,24 +331,28 @@ function scrollActive() {
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === "Escape") {
+  if (e.key === "Escape" || (e.altKey && e.key.toLowerCase() === "h")) {
     e.preventDefault();
+    e.stopPropagation();
     close();
-  } else if (e.key === "ArrowDown") {
+  } else if (e.key === "ArrowDown" || (e.altKey && e.key.toLowerCase() === "j")) {
     e.preventDefault();
+    e.stopPropagation();
     if (results.value.length) {
       activeIndex.value = (activeIndex.value + 1) % results.value.length;
       scrollActive();
     }
-  } else if (e.key === "ArrowUp") {
+  } else if (e.key === "ArrowUp" || (e.altKey && e.key.toLowerCase() === "k")) {
     e.preventDefault();
+    e.stopPropagation();
     if (results.value.length) {
       activeIndex.value =
         (activeIndex.value - 1 + results.value.length) % results.value.length;
       scrollActive();
     }
-  } else if (e.key === "Enter") {
+  } else if (e.key === "Enter" || (e.altKey && e.key.toLowerCase() === "l")) {
     e.preventDefault();
+    e.stopPropagation();
     const item = results.value[activeIndex.value];
     if (item) runItem(item);
   }
@@ -361,10 +366,23 @@ function onDocPointerDown(e: PointerEvent) {
   close();
 }
 
+/** 全局快捷键：捕获阶段优先于终端/输入框的 keydown，使终端聚焦时也能呼出命令中心。
+ * 与命令面板合并后，Ctrl+Shift+P 即展开本命令中心（标题栏搜索框），再次按下则收起。 */
+const onGlobalKeydown = (e: KeyboardEvent) => {
+  // 其它输入框（如搜索面板）聚焦时不抢 Ctrl+Shift+P；命令中心自身输入框可再按一次关闭
+  if (isTypingTarget(e.target) && e.target !== inputEl.value) return;
+  if (comboMatches(e, cfg.config.shortcuts.commandPalette)) {
+    e.preventDefault();
+    e.stopPropagation();
+    opened.value ? close() : open();
+  }
+};
+
 onMounted(() => {
   tip.value = nextTip();
   document.addEventListener("visibilitychange", onVisibilityChange);
   window.addEventListener("pointerdown", onDocPointerDown, true);
+  window.addEventListener("keydown", onGlobalKeydown, true);
   window.addEventListener("resize", updatePop);
   // 胶囊宽度随窗口 / 侧栏变化，重新挑一次能完整放下的最长文案
   if (boxEl.value && typeof ResizeObserver !== "undefined") {
@@ -383,6 +401,7 @@ onUnmounted(() => {
   resizeObserver?.disconnect();
   document.removeEventListener("visibilitychange", onVisibilityChange);
   window.removeEventListener("pointerdown", onDocPointerDown, true);
+  window.removeEventListener("keydown", onGlobalKeydown, true);
   window.removeEventListener("resize", updatePop);
 });
 </script>

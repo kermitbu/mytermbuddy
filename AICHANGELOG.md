@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-13 合并命令面板与命令中心为统一入口（保留命令中心）
+
+- 背景/动机：用户指出 `Ctrl+Shift+P` 弹出的「命令面板」与标题栏「命令中心」搜索框是两个重复的菜单，希望合并成一个。经确认，以功能更全的命令中心（命令 + 主机 + 会话 + 历史命令）为统一入口，`Ctrl+Shift+P` 也展开它，删除独立的居中命令面板浮层。
+- 关键改动点：
+  1. `CommandCenter.vue`：新增窗口捕获阶段 `keydown` 监听（沿用命令面板原逻辑），匹配 `shortcuts.commandPalette`（默认 `Ctrl+Shift+P`）时 toggle 展开/收起；`isTypingTarget` 仍放行终端 IME 承载层，使终端聚焦时也能呼出，其它输入框（如搜索面板）聚焦时不抢键。命令中心内部键盘导航补足 `Alt+H`（关闭）/ `Alt+J`（下）/ `Alt+K`（上）/ `Alt+L`（采用），与终端候选列表、原命令面板的 vim 风格一致。
+  2. 删除 `CommandPalette.vue`，并在 `App.vue` 移除其 `import` 与 `<CommandPalette />` 挂载（命令中心随 `TitleBar` 常驻）。
+  3. 文案/注释同步：设置页「命令面板」→「命令中心」并改写描述；`MainArea` 欢迎项「显示所有命令」→「命令中心」；`commands.ts` / `statusTips.ts` / `shortcuts.ts` / `panelStore.ts` / `TitleBar.vue` / `CommandHistoryPanel.vue` 的「命令面板」措辞改「命令中心」；`KEYMAP.md` 第四节标题、来源、表格与说明统一为命令中心。
+- 约束与权衡：复用既有 `shortcuts.commandPalette` 快捷键配置键名（避免改 Rust config 结构与旧 `config.yaml` 兼容），仅 UI 显示名改为「命令中心」；快捷键默认值 `Ctrl+Shift+P` 不变。命令中心原有「静置态轮换提示」保留，点击或快捷键均展开同一下拉（命令 + 主机 + 会话 + 历史）。未新增依赖、未改 Rust。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 模块）；IDE 诊断 0 条。实机请确认：`Ctrl+Shift+P` 与标题栏搜索框点击打开的是同一个命令中心下拉（含命令/主机/会话/历史），且 `Alt+H/J/K/L` 可导航/关闭。
+
 ## 2026-11-13 优化资源管理器右键菜单文字为「在此目录打开 MyTerm」
 
 - 背景/动机：用户觉得集成到右键菜单的项描述不够直观，应为「在此目录打开 MyTerm」（即在该目录启动 MyTerm 终端），而非「用 MyTerm 打开（此目录）」。

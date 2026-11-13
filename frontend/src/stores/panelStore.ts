@@ -203,7 +203,7 @@ export const usePanelStore = defineStore("panel", () => {
   const selectPanel = (id: PanelId) => {
     const target = getPanel(id);
     if (!target) return;
-    // 统一拦截：图标点击、快捷键、命令面板都走这里，避免绕过禁用规则打开面板
+    // 统一拦截：图标点击、快捷键、命令中心都走这里，避免绕过禁用规则打开面板
     if (!isPanelEnabled(id)) return;
 
     // 主区页面型面板（如设置）：切换 mainPage 开合，同步图标高亮

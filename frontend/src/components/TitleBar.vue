@@ -134,7 +134,7 @@ onUnmounted(() => document.removeEventListener("click", onDocClick));
 // 注意：先匹配修饰键多的组合（Alt/Shift），否则 Ctrl+B 会截胡 Ctrl+Alt+B / Ctrl+Shift+B
 const onMenuKeydown = (e: KeyboardEvent) => {
   // 菜单访问键：仅单个 Alt（不带 Ctrl/Meta/Shift），按映射表打开对应菜单。
-  // 监听留在 window 冒泡阶段：终端 / 命令面板会在自身 keydown 里 stopPropagation，
+  // 监听留在 window 冒泡阶段：终端 / 命令中心会在自身 keydown 里 stopPropagation，
   // 因此 Alt+V 粘贴、Alt+H 关闭候选提示等既有键位在输入区仍由原组件优先处理。
   if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
     const menuName = MNEMONIC_MENUS[e.key.toLowerCase()];

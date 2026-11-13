@@ -76,7 +76,7 @@ export const comboMatches = (e: KeyboardEvent, combo: string): boolean => {
 /**
  * 输入类元素上不触发全局快捷键；终端 IME 承载层（.term-ime）例外：
  * 终端聚焦时快捷键仍需可用（该 textarea 只是隐藏的键盘入口，不是用户输入框）。
- * 捕获阶段监听（App.vue / CommandPalette.vue）必须调用它，否则标题栏命令中心的
+ * 捕获阶段监听（App.vue / CommandCenter.vue）必须调用它，否则标题栏命令中心的
  * 输入框里按 Ctrl+B / Ctrl+Shift+F 会被全局快捷键抢走。
  */
 export const isTypingTarget = (target: EventTarget | null): boolean => {

@@ -150,7 +150,7 @@ const ALL_SHELL_TIPS: StatusTip[] = [
 
 /** MyTerm 快捷键：键名 / 精简说明 / 展开说明 */
 export const APP_TIP_LABELS: ReadonlyArray<[keyof ShortcutConfig, string, string]> = [
-  ["commandPalette", "呼出命令面板", "呼出命令面板，快捷键可以在设置里改"],
+  ["commandPalette", "呼出命令中心", "呼出命令中心（搜索命令 / 主机 / 会话 / 历史），快捷键可在设置里改"],
   ["search", "搜索终端内容", "打开搜索面板，查找终端里的输出内容"],
   ["newTerminal", "新建终端", "新建一个终端标签，按默认 shell 启动"],
   ["copy", "复制终端选区", "复制终端里选中的文本，不改剪贴板格式"],

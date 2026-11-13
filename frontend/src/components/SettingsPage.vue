@@ -339,8 +339,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">命令面板</div>
-            <div class="setting-desc">呼出命令面板（输入命令名执行）。</div>
+            <div class="setting-name">命令中心</div>
+            <div class="setting-desc">呼出命令中心（搜索命令 / 主机 / 会话 / 历史命令；Ctrl+Shift+P 或点击标题栏搜索框）。</div>
           </div>
           <div class="setting-control">
             <input v-model="cfg.config.shortcuts.commandPalette" class="key-input" type="text" />

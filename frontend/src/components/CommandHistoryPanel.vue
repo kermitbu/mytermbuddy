@@ -55,7 +55,7 @@ const rerun = (command: string) => {
   });
 };
 
-/** 聚焦搜索框（命令面板跳转过来时触发） */
+/** 聚焦搜索框（命令中心跳转过来时触发） */
 const focusInput = () => requestAnimationFrame(() => inputEl.value?.focus());
 onMounted(() => {
   window.addEventListener("myterm:focus-history", focusInput);

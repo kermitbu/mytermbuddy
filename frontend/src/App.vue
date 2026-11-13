@@ -34,14 +34,13 @@ import TitleBar from "./components/TitleBar.vue";
 import NewHostDialog from "./components/NewHostDialog.vue";
 import AboutDialog from "./components/AboutDialog.vue";
 import StatusBar from "./components/StatusBar.vue";
-import CommandPalette from "./components/CommandPalette.vue";
 import { getPanelIconSvg } from "./components/icons";
 import { useQuickCommandStore } from "./stores/quickCommandStore";
 import { useConfigStore } from "./stores/configStore";
 import { requestPanelFocus } from "./panelFocus";
 
 // 群发栏 / 群发目标弹窗只在 v-if 为真时渲染，首屏不加载。
-// 命令面板与新建连接弹窗保持同步：前者在自身 onMounted 注册 Ctrl+Shift+P 全局快捷键，
+// 命令中心（标题栏搜索框）与新建连接弹窗保持同步：前者在自身 onMounted 注册 Ctrl+Shift+P 全局快捷键，
 // 后者无条件挂载且靠 watch 预填表单，异步化会破坏启动期语义（收益也有限）。
 const BroadcastBar = defineAsyncComponent(() => import("./components/BroadcastBar.vue"));
 const BroadcastTargetDialog = defineAsyncComponent(() =>
@@ -338,8 +337,7 @@ if (typeof window !== "undefined") {
   <BroadcastTargetDialog v-if="session.showBroadcastDialog" @close="session.showBroadcastDialog = false" />
   <!-- 新建/编辑连接弹窗（全局挂载，独立于侧栏显隐；标题栏与侧栏按钮共用） -->
   <NewHostDialog />
-  <!-- 命令面板（Ctrl+Shift+P，全局捕获监听，终端聚焦时也可呼出） -->
-  <CommandPalette />
+  <!-- 命令中心（标题栏搜索框，Ctrl+Shift+P 亦可呼出，终端聚焦时也能展开）随 TitleBar 常驻挂载 -->
   <!-- 关于弹窗（帮助菜单触发，全局挂载一次，显隐由 store.showAboutDialog 控制） -->
   <AboutDialog />
 </template>

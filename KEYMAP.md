@@ -16,7 +16,7 @@
 |------|----------|----------------------------------------------|----------|------------|
 | 打开设置 | `openSettings` | `Ctrl+,` | `App.vue` 窗口捕获 | 终端聚焦时 |
 | 搜索终端内容 | `search` | `Ctrl+Shift+F`, `Alt+F` | `App.vue` 窗口捕获 | 终端聚焦时 |
-| 呼出命令面板 | `commandPalette` | `Ctrl+Shift+P` | `CommandPalette.vue` 窗口捕获 | 全局（面板内再按一次关闭） |
+| 呼出命令中心 | `commandPalette` | `Ctrl+Shift+P` | `CommandCenter.vue` 窗口捕获 | 全局（菜单内再按一次关闭；标题栏搜索框点击亦可展开） |
 | 新建终端 | `newTerminal` | `Ctrl+Shift+T`, `Alt+N` | `App.vue` 窗口捕获 | 终端聚焦时 |
 | 关闭当前标签 | `closeTab` | `Ctrl+W`, `Alt+Q` | `App.vue` 窗口捕获 | 终端聚焦时 |
 | 下一个标签 | `nextTab` | `Ctrl+Tab`, `Ctrl+PgDn` | `App.vue` 窗口捕获 | 终端聚焦时 |
@@ -29,7 +29,7 @@
 说明：
 - 配置值为空串表示**禁用**该快捷键。
 - 复制/粘贴/清屏/全选的键位与上面共用同一套配置键名，但由终端组件在终端内捕获处理（不是窗口级）。
-- 输入框聚焦（含命令中心、命令面板输入框）时不触发全局快捷键；**终端 IME 承载层例外**，终端聚焦时快捷键照常生效。
+- 输入框聚焦（含命令中心输入框）时不触发全局快捷键；**终端 IME 承载层例外**，终端聚焦时快捷键照常生效。
 - `Alt+F` 是应用级搜索快捷键，会覆盖 Bash/Zsh 中「右移一个单词」的 shell 键位；需要该编辑键时可在设置里把 `search` 改成不含 `Alt+F` 的组合。
 
 ---
@@ -59,9 +59,9 @@
 
 ---
 
-## 四、命令面板（Ctrl+Shift+P）内快捷键
+## 四、命令中心（Ctrl+Shift+P / 搜索框点击）内快捷键
 
-来源：`frontend/src/components/CommandPalette.vue`。
+来源：`frontend/src/components/CommandCenter.vue`。
 
 | 键 | 作用 |
 |----|------|
@@ -77,7 +77,7 @@
 
 ## 五、终端内命令历史候选列表（弹出补全）内快捷键
 
-来源：`frontend/src/components/TerminalCanvas.vue`（终端 IME 承载层，只在候选列表弹出时生效；命令中心 / 命令面板输入框聚焦时不触发）。
+来源：`frontend/src/components/TerminalCanvas.vue`（终端 IME 承载层，只在候选列表弹出时生效；命令中心输入框聚焦时不触发）。
 
 | 键 | 作用 |
 |----|------|
@@ -134,6 +134,6 @@
 - 组合键解析/匹配：`frontend/src/shortcuts.ts`（`normalizeCombo`、`comboMatches`、`splitCombos`、`isTypingTarget`）
 - 全局监听：`frontend/src/App.vue`（`onGlobalShortcut`：closeTab/nextTab/prevTab/openSettings/search/newTerminal + 硬编 Alt+L/Alt+T）
 - 终端内绑定：`frontend/src/components/TerminalCanvas.vue`（copy/paste/clearScreen/selectAll）
-- 命令面板：`frontend/src/components/CommandPalette.vue`
+- 命令中心：`frontend/src/components/CommandCenter.vue`（Ctrl+Shift+P 与标题栏搜索框点击共用，已合并原命令面板）
 - 命令中心：`frontend/src/components/CommandCenter.vue`
 - Shell 提示数据：`frontend/src/statusTips.ts`（`BASH_SEEDS`/`ZSH_TIPS`/`POWERSHELL_TIPS`/`CMD_TIPS`）

@@ -66,7 +66,7 @@ const welcomeItems = computed<WelcomeItem[]>(() => {
   });
   return [
     fromConfig("新建默认会话", sc.newTerminal, "Alt+N"),
-    fromConfig("显示所有命令", sc.commandPalette),
+    fromConfig("命令中心", sc.commandPalette),
     fromConfig("搜索终端内容", sc.search),
     fromConfig("打开设置", sc.openSettings),
     { label: "切换主侧栏", keys: ["Ctrl", "B"], title: "Ctrl+B：显示 / 隐藏主侧栏" },
