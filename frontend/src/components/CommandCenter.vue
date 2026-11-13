@@ -476,12 +476,16 @@ onUnmounted(() => {
   min-width: 0;
   display: flex;
   justify-content: center;
-  padding: 0 12px;
+  /* 与左右两侧控件各留余量：窄窗口至少 12px，宽窗口随屏幕比例放宽 */
+  padding: 0 clamp(12px, 1.2vw, 28px);
 }
 
 .cc-box {
   width: 100%;
-  max-width: 420px;
+  /* 约 1/3 ~ 2/5 屏宽，跟随窗口等比缩放，不再钉死在固定像素；
+     窄窗口时由 width:100% 收敛到 .tb-center 的可用宽度，
+     左右菜单 / 窗口按钮保持自己原本的尺寸，不会被挤压 */
+  max-width: 38vw;
   min-width: 0;
   height: 26px;
   display: flex;

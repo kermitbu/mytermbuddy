@@ -2252,14 +2252,25 @@ defineExpose({ focus });
   position: absolute;
   z-index: 6;
   padding: 3px 0;
-  /* 半透明（不模糊）：能看到下方输出，方便边看结果边操作 */
-  background: color-mix(in srgb, var(--bg-elevated) 78%, transparent);
+  /* 兜底：环境不支持 backdrop-filter 时用实底，保证候选项始终可读 */
+  background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   overflow: hidden;
   font-family: var(--nerd-font);
   font-size: calc(var(--ui-font-size) - 1px);
+}
+/* 支持毛玻璃时改为「较透底色 + 强模糊」：
+   backdrop-filter 只过滤元素背后的内容，元素自身背景盖在模糊结果之上，
+   底色太实（90%+）会把模糊几乎完全遮掉；70% 才看得出玻璃质感。
+   18px 模糊已把下方等宽字符糊成均匀色块，不会抢候选项文字的可读性 */
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .term-suggest {
+    background: color-mix(in srgb, var(--bg-elevated) 70%, transparent);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+  }
 }
 .sug-item {
   display: flex;

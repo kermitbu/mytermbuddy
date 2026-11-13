@@ -1,5 +1,26 @@
 # AI 变更记录
 
+## 2026-11-13 修正命令历史候选列表毛玻璃不可见（底色遮住模糊结果）
+
+- 背景/动机：用户反馈上一轮加的毛玻璃「看不出来模糊效果」。根因是 `backdrop-filter` 只过滤元素**背后**的内容，元素自身的 `background` 绘制在模糊结果之上；初版用了 90% 不透明底色，只剩约 10% 的模糊结果能透出，肉眼几乎分辨不出。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue` 的 `.term-suggest`）：把毛玻璃声明拆到 `@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))` 分支——支持时底色降为 `color-mix(in srgb, var(--bg-elevated) 70%, transparent)`、模糊半径由 `blur(12px)` 加大到 `blur(18px)`（同时写 `-webkit-` 前缀）；基础规则保留 `92%` 较实底色，作为环境不支持 `backdrop-filter` 时的兜底，保证候选项仍可读。
+- 约束与权衡：底色太实会盖住模糊、太透又会让下方终端字符干扰选项；`70% + blur(18px)` 把 13px 等宽字符糊成均匀色块，兼顾玻璃质感与 `var(--fg)` 文字对比度。`@supports` 只判属性是否支持，不判运行时是否真的能采样 canvas 合成层；若 WebView2 对 canvas 不采样，表现会偏透，届时需换成不依赖 `backdrop-filter` 的实底 + 渐变高光方案。终端该区域正好是纯色背景时，模糊纯色本来就难辨认。未改主题变量、未改候选计算与键位、未新增依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 error、vite 构建成功），构建产物 CSS 中确认 `@supports` 分支生成了 `70%` 底色与 `blur(18px)`；IDE 诊断 0 条；未触碰 Rust，无需 cargo 验证。需用户实机确认：在有终端输出文字的位置弹出候选列表能看到背景被模糊、候选项文字清晰不被干扰；若是 `tauri build` 打包出的 exe，必须重新打包才会加载新 CSS，`tauri dev` 则热更新直接生效。
+
+## 2026-11-13 命令历史候选列表改为毛玻璃并提升可读性
+
+- 背景/动机：用户反馈候选列表「透过的颜色太透了，看不太出选项了」，要求增加毛玻璃效果。原 `.term-suggest` 是 `color-mix(in srgb, var(--bg-elevated) 78%, transparent)`，注释明确写着「半透明（不模糊）」，下方终端输出字符清晰透出并与候选项文字叠加；项目里其它下拉（命令中心 `.cc-pop`、标题栏 `.tb-dropdown`）用的是不透明 `--bg-elevated`，不存在该问题，故不动。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：`.term-suggest` 底色由 78% 提到 90%，新增 `backdrop-filter: blur(12px)` 与 `-webkit-backdrop-filter: blur(12px)`，注释改为解释「下方输出先被模糊、再叠较实底色」的意图；模板、候选计算、键位逻辑均未改。
+- 约束与权衡：`blur(12px)` 与侧栏 / 活动栏 / 标题栏已有的毛玻璃规格保持一致；继续引用 `var(--bg-elevated)`，深浅主题自动跟随。初版的 90% 底色随后被置顶条目修正（遮住了模糊结果），本条作为该迭代的意图记录保留。未改 Rust、未新增依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 error），构建产物中确认 `color-mix(... 90%, transparent)` 与 `backdrop-filter:blur(12px)`；IDE 诊断 0 条。需用户实机确认：候选项不再被下方终端字符干扰（该目标由后续迭代最终达成）。
+
+## 2026-11-13 标题栏命令中心搜索框宽度改为按屏宽百分比
+
+- 背景/动机：用户反馈顶部搜索框的固定 `max-width: 420px` 在高分辨率显示器上显得过窄、不好看，希望按百分比取约 1/3 ~ 2/5 屏宽，并以「不挤占两侧控件、各留一定余量」为标准。
+- 关键改动点（仅 `frontend/src/components/CommandCenter.vue`）：`.cc-box` 的 `max-width: 420px` 改为 `38vw`，保留 `width: 100%`，使实际宽度为 `min(38vw, .tb-center 可用宽度)`；`.tb-center` 的 `padding: 0 12px` 改为 `clamp(12px, 1.2vw, 28px)`，两侧余量随窗口宽度平滑放大。`TitleBar.vue` 中 `.tb-left` / `.tb-right` 仍为 `flex: none`，窄窗口下中间区域自动收缩；`@media (max-width: 600px)` 隐藏搜索框的规则未动。
+- 约束与权衡：选 `vw` 而非 `%`，让宽度以视口（屏幕）为基准，而不是以扣除两侧控件后的剩余空间为基准；高 DPI / 系统缩放下 `vw` 基于 CSS 逻辑视口，可随缩放等比放大。未设固定像素上限，超宽屏下搜索框会持续变宽；下拉 `.cc-pop` 宽度由 `updatePop()` 跟随胶囊实际宽度，未额外限制。静置提示文案的 `fitTipText()` 与 `ResizeObserver` 本就按实际宽度重算，无需改动。未改 Rust、未改快捷键、未新增依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 error），构建产物中确认 `max-width:38vw` 且旧 `420px` 已消失；IDE 诊断 0 条。需用户实机确认：1400 默认窗口与高分辨率 / 最大化下搜索框约为屏宽 38%、左右菜单与窗口按钮位置不受影响；最小窗口 800px 下搜索框自动收窄且不与两侧重叠；点击后下拉宽度与位置跟随正确。
+
 ## 2026-11-13 tab 标签支持独立颜色（右键色板 + hover 预览）
 
 - 背景/动机：用户希望在 tab 标签上右键能给单个标签设置独立颜色，允许二级菜单，也接受更好的交互方式。现有 tab 只有按主机品牌色着色的图标，无法按标签区分；项目里没有通用二级菜单组件。
