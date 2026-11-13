@@ -88,7 +88,6 @@ const welcomeItems = computed<WelcomeItem[]>(() => {
           <img class="welcome-logo" src="/app-icon.png" alt="MyTerm" />
           <div class="welcome-intro">
             <h1>MyTerm</h1>
-            <p>等待连接…</p>
             <p class="welcome-desc">从左侧「会话管理」打开会话，或用快捷键开始</p>
           </div>
         </div>
