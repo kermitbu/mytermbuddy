@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-13 候选列表提示条增加可点击「关闭」按钮
+
+- 背景/动机：用户希望在终端内命令历史候选列表的底部提示条上增加一个可点击的「关闭」选项，让鼠标用户也能直接收起列表，而不只靠键盘 `Alt+H` / `Esc`。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`，文案同步 `KEYMAP.md`）：
+  1. 在 `.sug-hint` 提示条右侧新增 `.sug-hint-close`（文字「关闭」），`@mousedown.prevent="dismissSuggest('click-close')"`，与 `Alt+H` / `Esc` 走同一套关闭态（清零时间戳，避免收起后第一次回车被误吞）。
+  2. 调整 `.sug-hint` 布局：去掉 `justify-content: space-between`，由 `.sug-hint-keys` 的 `margin-left: auto` 把快捷键说明推到右侧、「关闭」按钮紧邻其右（`flex-shrink: 0`，hover 跟随强调色），shell 类别标签在左侧、窄 pane 下优先省略；提示条高度 20px 不变。
+  3. `KEYMAP.md`「五、终端内命令历史候选列表」说明补一句「底部提示条右侧有可点击的关闭」。
+- 约束与权衡：关闭按钮不引入新关闭语义，仅复用既有 `dismissSuggest`；候选项上的 `Del` 删除与提示条关闭互不影响。未改 Rust、未新增依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条。实机请确认：候选列表弹出时底部「关闭」可点击收起列表，且之后第一次回车立即提交当前输入（与 `Alt+H` 一致）。
+
 ## 2026-11-12 说明 Alt+H/J/K/L 与方向键等效（候选列表提示 + KEYMAP）
 
 - 背景/动机：用户指出应在合适位置说明终端内命令历史候选列表的 `Alt+H/J/K/L` 与方向键（及 `→`/`Esc`）等效。`KEYMAP.md` 此前只在「命令面板」段落写了这组键，终端候选列表（TerminalCanvas.vue）缺专门键位说明，且其底部提示只写了 `↑↓ 选择`，未提 `Alt+J/K`、未说 `Alt+L` = `→` 采用、`Alt+H` = `Esc`/左 关闭。

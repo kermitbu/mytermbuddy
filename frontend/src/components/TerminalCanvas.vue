@@ -1972,6 +1972,7 @@ defineExpose({ focus });
           {{ shellLabel(currentShell) }} 历史
         </span>
         <span class="sug-hint-keys" title="Tab 或 →/Alt+L 采用当前候选（补到输入行，不执行）；↑↓ 或 Alt+K（上）/Alt+J（下）移动选中；Enter 直接提交已输入内容（不执行候选）；Alt+Enter 采用并立即执行；Alt+H 或 Esc 关闭列表后，Tab 交给 shell 原生补全；Del 从历史上删除这条">Tab/→/Alt+L 采用 · Enter 提交 · ↑↓/Alt+K·J 选择 · Alt+H/Esc 关闭 · Del 删除</span>
+        <span class="sug-hint-close" title="关闭候选列表（也可按 Alt+H 或 Esc）" @mousedown.prevent="dismissSuggest('click-close')">关闭</span>
       </div>
     </div>
     <div
@@ -2143,7 +2144,6 @@ defineExpose({ focus });
 .sug-hint {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   height: 20px;
   line-height: 20px;
@@ -2168,6 +2168,21 @@ defineExpose({ focus });
   flex-shrink: 0;
   white-space: nowrap;
   margin-left: auto;
+}
+/* 提示条右侧可点击「关闭」：鼠标用户也能收起列表，复用 dismissSuggest 关闭态 */
+.sug-hint-close {
+  flex-shrink: 0;
+  margin-left: 4px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--fg-muted);
+  cursor: pointer;
+  user-select: none;
+}
+.sug-hint-close:hover {
+  color: var(--accent);
+  border-color: var(--accent);
 }
 /* ===== 命令历史提示：幽灵文字（从光标右侧一格起，不弹窗、不遮挡） ===== */
 .term-ghost {
