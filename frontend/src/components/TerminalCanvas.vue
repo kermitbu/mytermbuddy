@@ -893,8 +893,9 @@ const updateHintPos = () => {
 
 /** 设置页切换提示方式时立即按新方式重新定位，已打开的候选不必等下一次快照 */
 watch(hintMode, () => {
-  if (cfg.config.historyHintMode === "off") hideSuggest();
-  else if (suggestions.value.length) updateHintPos();
+  // 切到「无提示」由 refreshSuggest 内部守卫收起；切到 ghost 时若当前还在命令名阶段
+  // （无空格）也应立即隐藏，而非沿用 list 已展开的候选，故统一重算而非只重定位。
+  refreshSuggest();
 });
 
 /** 依据当前命令行缓冲刷新候选：全屏程序（vim/top 等 alt-screen）或回看历史时不打扰 */
@@ -917,6 +918,12 @@ const refreshSuggest = () => {
   // 至少 2 个字符才提示：单字符候选过多且噪音大
   const prefix = lineBuf.trimStart();
   if (prefix.length < 2) {
+    hideSuggest();
+    return;
+  }
+  // 幽灵文字只在「第一个空格之后」（命令名已输入完）才提示，避免在命令名阶段
+  // 用历史把整条命令名续写出来干扰输入；列表模式仍可在命令名阶段补全命令名。
+  if (hintMode.value === "ghost" && !prefix.includes(" ")) {
     hideSuggest();
     return;
   }
