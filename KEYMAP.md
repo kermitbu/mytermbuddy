@@ -25,6 +25,7 @@
 | 粘贴到终端 | `paste` | `Ctrl+Shift+V`, `Shift+Insert`, `Alt+V` | `TerminalCanvas.vue` 终端内 | 终端聚焦时 |
 | 清屏（清空回滚） | `clearScreen` | `Ctrl+Shift+K`, `Ctrl+L` | `TerminalCanvas.vue` 终端内 | 终端聚焦时 |
 | 全选终端内容 | `selectAll` | `Ctrl+Shift+A` | `TerminalCanvas.vue` 终端内 | 终端聚焦时 |
+| 缩放终端字号 | —（硬编，不可配置） | `Ctrl+=`/`Ctrl++`（放大）· `Ctrl+-`（缩小）· `Ctrl+0`（恢复设置值） | `TerminalCanvas.vue` 窗口捕获 | 全局（焦点不在终端也生效，与 Ctrl+滚轮一致） |
 
 说明：
 - 配置值为空串表示**禁用**该快捷键。

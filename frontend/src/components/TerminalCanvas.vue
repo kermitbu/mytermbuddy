@@ -1218,16 +1218,9 @@ const onKeydown = (e: KeyboardEvent) => {
     );
     return;
   }
-  // Ctrl/Cmd + +/-/0：缩放主屏幕显示（前端度量，不发送后端、不触发浏览器整页缩放）
-  if ((e.ctrlKey || e.metaKey) && (e.key === "+" || e.key === "=" || e.key === "-" || e.key === "0")) {
-    e.preventDefault();
-    e.stopPropagation();
-    // Ctrl+0：恢复为设置项里的终端字号
-    if (e.key === "0") applyZoom(cfg.config.terminalFontSize);
-    else applyZoom(fontPx + (e.key === "-" ? -ZOOM_STEP : ZOOM_STEP));
-    return;
-  }
-  // 终端聚焦时接管所有按键：阻止浏览器默认行为（空格滚动、' 查找等）
+  // 终端聚焦时接管所有按键：阻止浏览器默认行为（空格滚动、' 查找等）。
+  // 注：Ctrl/Cmd +/-/0 缩放已上提到 onGlobalKeydown（捕获阶段），
+  // 使焦点不在终端时也能缩放，与 Ctrl+滚轮效果一致。
   e.preventDefault();
   e.stopPropagation();
   // 回车（Enter）：先记录到命令历史、滚回光标/提示符处，再发送回车，
@@ -1570,6 +1563,16 @@ const onGlobalPointerDown = (e: PointerEvent) => {
   closeCtxMenu();
 };
 const onGlobalKeydown = (e: KeyboardEvent) => {
+  // Ctrl/Cmd + +/-/0：全局缩放主屏幕显示（与 Ctrl+滚轮一致，无需终端聚焦）；
+  // 放在捕获阶段，使焦点在侧栏 / 设置页 / 命令中心等非终端区域时也能缩放。
+  if ((e.ctrlKey || e.metaKey) && (e.key === "+" || e.key === "=" || e.key === "-" || e.key === "0")) {
+    e.preventDefault();
+    e.stopPropagation();
+    // Ctrl+0：恢复为设置项里的终端字号
+    if (e.key === "0") applyZoom(cfg.config.terminalFontSize);
+    else applyZoom(fontPx + (e.key === "-" ? -ZOOM_STEP : ZOOM_STEP));
+    return;
+  }
   if (e.key === "Escape") closeCtxMenu();
 };
 /** 搜索面板下发命中 / 清空高亮：termRegistry 非响应式，靠事件把本帧标记为脏 */
