@@ -90,10 +90,10 @@ pub fn set_shell_integration(enabled: bool) -> Result<(), String> {
             .map_err(|e| format!("获取程序路径失败: {e}"))?
             .display()
             .to_string();
-        // 目录项与背景项分别用 %1 / %V 作为目标路径；菜单文字区分场景
+        // 目录项与背景项分别用 %1 / %V 作为目标路径；菜单文字统一为「在此目录打开 MyTerm」
         for (key, arg, label) in [
-            (KEY_DIRECTORY, "%1", "用 MyTerm 打开"),
-            (KEY_BACKGROUND, "%V", "用 MyTerm 打开此目录"),
+            (KEY_DIRECTORY, "%1", "在此目录打开 MyTerm"),
+            (KEY_BACKGROUND, "%V", "在此目录打开 MyTerm"),
         ] {
             let command_value = format!("\"{exe}\" \"{arg}\"");
             run_reg(&["add", key, "/ve", "/d", label, "/f"])?;

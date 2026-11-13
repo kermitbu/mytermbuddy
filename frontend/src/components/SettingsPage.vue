@@ -405,7 +405,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
           <div class="setting-info">
             <div class="setting-name">资源管理器右键菜单</div>
             <div class="setting-desc">
-              在文件夹或其空白处右键显示「用 MyTerm 打开」；点击后在当前窗口新建终端 tab，
+              在文件夹或其空白处右键显示「在此目录打开 MyTerm」；点击后在当前窗口新建终端 tab，
               并直接以该目录为起始工作目录。
             </div>
           </div>
