@@ -172,6 +172,130 @@ pub fn local_rename(old_path: String, new_path: String) -> Result<(), String> {
         .map_err(|e| format!("重命名失败: {e}"))
 }
 
+// ===== cd 模糊跳转的目录名匹配 =====
+//
+// 规则对齐项目内置 ble.sh 的 ambiguous 补全（lib/core-complete.sh L4399-4411 的逐级 fallback）：
+// 精确前缀 → 子串(:m:) → 首字符锚定子序列(:a:) → 纯子序列(:A:)，某一级有候选就不再放宽。
+// 匹配只针对「目录名数组」，不关心目录来自本机 local_list 还是远端 sftp_list；
+// 结果会被前端写回 PTY 当作 cd 参数，故这里同时负责把不安全名字挡在候选之外。
+
+/// 打分元组各分量都越小越好；不同级别主指标含义不同，因此只在同级内比较。
+type FuzzyScore = (usize, usize, usize, usize);
+
+/// 允许参与匹配的目录名：字母数字（含中文）、`_`、`-`、`.`，且不是隐藏目录。
+/// 匹配结果会原样拼进 `cd <name>` 写回 shell：含空格、引号、`$`、`;`、`&` 等字符
+/// 需要按 shell 分别转义，直接写回存在命令注入风险，索性一律跳过。
+/// 隐藏目录（`.` 开头）跳过，与 shell 默认补全不主动列出隐藏项的行为一致。
+fn safe_fuzzy_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+/// 子序列贪心匹配：从左到右依次落在 name 上，返回匹配位置；
+/// 打分优先「首尾跨度小」（字符更集中），其次「连续段少」「起点靠前」「名字短」。
+fn fuzzy_subseq(query: &[char], name: &[char], head_fixed: bool) -> Option<FuzzyScore> {
+    if head_fixed && (name.is_empty() || name[0] != query[0]) {
+        return None;
+    }
+    let mut positions = Vec::with_capacity(query.len());
+    let mut ni = 0;
+    for &qc in query {
+        let mut found = None;
+        while ni < name.len() {
+            let i = ni;
+            ni += 1;
+            if name[i] == qc {
+                found = Some(i);
+                break;
+            }
+        }
+        positions.push(found?);
+    }
+    let first = positions[0];
+    let last = positions[positions.len() - 1];
+    let span = last - first + 1;
+    let mut segments = 1;
+    for w in positions.windows(2) {
+        if w[1] != w[0] + 1 {
+            segments += 1;
+        }
+    }
+    Some((span, segments, first, name.len()))
+}
+
+/// ble.sh 某一级规则下的打分；不匹配返回 None。
+/// stage: 0=前缀、1=子串、2=首字符锚定子序列、3=纯子序列。
+fn fuzzy_stage_score(query: &[char], name: &[char], stage: u8) -> Option<FuzzyScore> {
+    if query.is_empty() || name.len() < query.len() {
+        return None;
+    }
+    let len = name.len();
+    match stage {
+        0 if name.starts_with(query) => Some((len - query.len(), 0, 0, len)),
+        1 => name
+            .windows(query.len())
+            .position(|w| w == query)
+            .map(|start| (start, len - query.len(), 0, len)),
+        2 => fuzzy_subseq(query, name, true),
+        3 => fuzzy_subseq(query, name, false),
+        _ => None,
+    }
+}
+
+/// 从候选目录名里挑出唯一最佳匹配；无需改写（同名目录已存在 / 无匹配 / 并列）时返回 None。
+/// 大小写不敏感，与 Windows 文件系统语义一致；返回的是原始名字，保留真实大小写。
+pub fn pick_fuzzy_dir(query: &str, names: &[String]) -> Option<String> {
+    let lowered_query = query.to_lowercase();
+    let q: Vec<char> = lowered_query.chars().collect();
+    if q.is_empty()
+        || !q
+            .iter()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    {
+        return None;
+    }
+    // 同名子目录真实存在时 shell 自己就能进入，再改写会破坏用户明确的意图。
+    // 这里按原样比较而非忽略大小写：远端 Linux 区分大小写，`cd action` 遇到 `Action`
+    // 仍应能靠模糊匹配纠正大小写；Windows 上真有 `action` 时同样会被这条挡住。
+    if names.iter().any(|n| n == query) {
+        return None;
+    }
+    let candidates: Vec<(String, Vec<char>)> = names
+        .iter()
+        .filter(|n| safe_fuzzy_name(n))
+        .map(|n| (n.clone(), n.to_lowercase().chars().collect()))
+        .collect();
+
+    for stage in 0..4u8 {
+        let mut hits: Vec<(&str, FuzzyScore)> = Vec::new();
+        for (original, lowered) in &candidates {
+            if let Some(score) = fuzzy_stage_score(&q, lowered, stage) {
+                hits.push((original.as_str(), score));
+            }
+        }
+        if hits.is_empty() {
+            continue;
+        }
+        hits.sort_by_key(|hit| hit.1);
+        // 两个同等匹配的候选无法分辨用户意图时不猜，让原命令按 shell 语义执行
+        if hits.len() > 1 && hits[0].1 == hits[1].1 {
+            return None;
+        }
+        return Some(hits[0].0.to_string());
+    }
+    None
+}
+
+/// IPC：终端 Enter 提交 cd 命令时，前端把当前目录的子目录名交给本命令做 ble 风格匹配。
+/// 纯字符串逻辑，不触碰文件系统，本地与 SSH 会话共用同一套规则。
+#[tauri::command]
+pub fn fuzzy_cd_pick(query: String, names: Vec<String>) -> Option<String> {
+    pick_fuzzy_dir(&query, &names)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,5 +344,61 @@ mod tests {
         }
         // 文件面板传空路径、local_cwd 的空路径回退都落到同一个默认目录
         assert_eq!(checked_path("").unwrap(), dir);
+    }
+
+    #[test]
+    fn fuzzy_cd_matches_substring_like_blesh_ambiguous() {
+        let names = vec!["src".into(), "README.md".into(), "dev_action".into()];
+        // `action` 是 dev_action 的子串（ble.sh 的 :m: 级）
+        assert_eq!(
+            pick_fuzzy_dir("action", &names).as_deref(),
+            Some("dev_action")
+        );
+        // 大小写不敏感，但返回的名字保留真实大小写
+        assert_eq!(
+            pick_fuzzy_dir("ACTION", &names).as_deref(),
+            Some("dev_action")
+        );
+        assert_eq!(pick_fuzzy_dir("zzz", &names), None);
+    }
+
+    #[test]
+    fn fuzzy_cd_falls_back_to_subsequence_stages() {
+        let names = vec!["dev_action".into(), "other".into()];
+        assert_eq!(pick_fuzzy_dir("dev", &names).as_deref(), Some("dev_action")); // 前缀级
+        assert_eq!(pick_fuzzy_dir("da", &names).as_deref(), Some("dev_action")); // 首字符锚定子序列
+        assert_eq!(pick_fuzzy_dir("ea", &names).as_deref(), Some("dev_action")); // 纯子序列
+    }
+
+    #[test]
+    fn fuzzy_cd_prefers_stricter_stage_and_earlier_position() {
+        let names = vec!["dev_action".into(), "action_old".into(), "src".into()];
+        // `act` 在 action_old 里是前缀，级别更严格，优先于 dev_action 里的子串
+        assert_eq!(pick_fuzzy_dir("act", &names).as_deref(), Some("action_old"));
+        let names = vec!["dev_action".into(), "ci_action".into()];
+        // 同为子串级时取命中位置更靠前的
+        assert_eq!(
+            pick_fuzzy_dir("action", &names).as_deref(),
+            Some("ci_action")
+        );
+    }
+
+    #[test]
+    fn fuzzy_cd_skips_exact_ties_and_unsafe_names() {
+        // 同名目录真实存在：交给 shell 处理，不改写命令
+        let names = vec!["action".into(), "dev_action".into()];
+        assert_eq!(pick_fuzzy_dir("action", &names), None);
+        // 两个同等匹配无法分辨意图：不猜
+        let names = vec!["x_act".into(), "y_act".into()];
+        assert_eq!(pick_fuzzy_dir("act", &names), None);
+        // shell 元字符、隐藏目录、含路径分隔符的查询一律不参与匹配
+        let names = vec![
+            "dev_action;rm".into(),
+            ".secret_action".into(),
+            "ok_dir".into(),
+        ];
+        assert_eq!(pick_fuzzy_dir("action", &names), None);
+        assert_eq!(pick_fuzzy_dir("", &names), None);
+        assert_eq!(pick_fuzzy_dir("../etc", &names), None);
     }
 }

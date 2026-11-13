@@ -241,6 +241,19 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
+            <div class="setting-name">cd 模糊跳转</div>
+            <div class="setting-desc">开启后输入 `cd action` 回车，若当前目录没有名为 action 的子目录，会按 ble.sh 模糊补全规则（前缀 → 子串 → 首字符锚定子序列 → 子序列）匹配并进入，例如 dev_action。只处理单条 cd / Set-Location 的单段相对目录名，多个候选同等匹配时不改写；关闭时终端保持原生 cd 语义。</div>
+          </div>
+          <div class="setting-control">
+            <label class="sp-switch">
+              <input type="checkbox" v-model="cfg.config.cdFuzzyMatch" />
+              <span class="sp-switch-track" />
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
             <div class="setting-name">Shell 增强 (ble.sh)</div>
             <div class="setting-desc">为新建的 Git Bash 会话自动 source ble.sh，提供语法高亮、补全增强等体验。需将 blesh 放到内置资源 resources/blesh 或 ~/.local/share/blesh 等常见路径。</div>
           </div>

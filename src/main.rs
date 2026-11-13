@@ -230,6 +230,7 @@ fn main() {
             local_fs::local_mkdir,
             local_fs::local_remove,
             local_fs::local_rename,
+            local_fs::fuzzy_cd_pick,
             monitor::monitor_snapshot,
             shell_integration::shell_integration_status,
             shell_integration::set_shell_integration,

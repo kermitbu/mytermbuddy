@@ -114,6 +114,8 @@ pub struct AppConfig {
     pub confirm_close_running: bool,
     /// 终端执行 cd 类命令后，文件管理面板自动切到新目录（校验目录可访问才切换）
     pub follow_terminal_cwd: bool,
+    /// cd 模糊跳转：Enter 提交时把单段相对目录名按 ble.sh 风格规则匹配到当前目录的子目录
+    pub cd_fuzzy_match: bool,
     /// 终端 Shell 增强（ble.sh）：新建 Git Bash 会话时自动 source ble.sh，提供语法高亮 / 补全增强
     pub shell_enhancement: bool,
     /// 前端诊断日志（光标跟踪黑匣子 ct()）：默认关闭，排查光标/渲染问题时开启
@@ -142,6 +144,7 @@ impl Default for AppConfig {
             copy_trim_trailing: true,
             confirm_close_running: true,
             follow_terminal_cwd: true,
+            cd_fuzzy_match: false,
             shell_enhancement: false,
             enable_diagnostics: false,
             history_hint_mode: "list".into(),
@@ -223,6 +226,12 @@ confirmCloseRunning: {confirm_close_running}
 # 终端执行 cd / Set-Location 后，文件管理面板自动切到新目录（目录可访问才切换）
 followTerminalCwd: {follow_terminal_cwd}
 
+# cd 模糊跳转：false=关闭（默认，终端保持原生 cd 语义）；true=提交单条 cd / Set-Location 时，
+# 若目标不是当前目录下真实存在的子目录，按 ble.sh 模糊补全规则（前缀 → 子串 → 首字符锚定
+# 子序列 → 纯子序列）匹配子目录并改写命令进入，如 `cd action` 命中 `dev_action`。
+# 只处理不含路径分隔符的单段目录名；多个候选同等匹配时不改写，避免猜错目录。
+cdFuzzyMatch: {cd_fuzzy_match}
+
 # 终端 Shell 增强（ble.sh）：新建 Git Bash 会话自动 source ble.sh（语法高亮 / 补全增强）。
 # 需将 blesh 放到内置资源 resources/blesh，或 ~/.local/share/blesh、~/blesh 等常见路径。
 shellEnhancement: {shell_enhancement}
@@ -277,6 +286,7 @@ shortcuts:
             copy_trim_trailing = self.copy_trim_trailing,
             confirm_close_running = self.confirm_close_running,
             follow_terminal_cwd = self.follow_terminal_cwd,
+            cd_fuzzy_match = self.cd_fuzzy_match,
             shell_enhancement = self.shell_enhancement,
             enable_diagnostics = self.enable_diagnostics,
             history_hint_mode = yaml_quoted(&self.history_hint_mode),
@@ -515,6 +525,7 @@ mod tests {
         // paste 默认值是多组合键，断言完整值（不要写死单组合，否则默认改动即误报）
         assert!(text.contains(&format!("  paste: \"{}\"", cfg.shortcuts.paste)));
         assert!(text.contains("shellEnhancement: false"));
+        assert!(text.contains("cdFuzzyMatch: false"));
         assert!(text.contains("historyHintMode: \"list\""));
         let back: AppConfig = serde_yaml::from_str(&text).unwrap();
         assert_eq!(back.theme, cfg.theme);

@@ -44,6 +44,8 @@ export interface AppConfig {
   copyTrimTrailing: boolean;
   confirmCloseRunning: boolean;
   followTerminalCwd: boolean;
+  /** cd 模糊跳转：按 ble.sh 模糊补全规则把单段目录名匹配到当前目录的子目录，默认关闭 */
+  cdFuzzyMatch: boolean;
   /** 终端 Shell 增强（ble.sh）：新建 Git Bash 会话自动 source ble.sh（语法高亮 / 补全增强） */
   shellEnhancement: boolean;
   /** 前端诊断日志（光标跟踪黑匣子 ct()）：默认关闭；排查光标/渲染问题时在设置页开启 */
@@ -70,6 +72,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   copyTrimTrailing: true,
   confirmCloseRunning: true,
   followTerminalCwd: true,
+  cdFuzzyMatch: false,
   shellEnhancement: false,
   enableDiagnostics: false,
   historyHintMode: "list",

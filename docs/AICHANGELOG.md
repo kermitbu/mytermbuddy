@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-13 cd 增加可选的 ble 风格模糊跳转（默认关闭）
+
+- 背景/动机：用户希望 `cd` 支持模糊匹配：当前目录存在 `dev_action` 时输入 `cd action` 回车即可进入，匹配规则对齐项目内置 ble.sh 的 ambiguous 补全；功能要能在设置里开关且默认关闭，关闭时保持终端原生 cd 语义。
+- 关键改动点：
+  1. 新增配置 `cdFuzzyMatch`（默认 false）：`src/config.rs` 的 `AppConfig` / `Default` / `to_commented_yaml()`（注释 + 占位符 + 模板单测断言）、`frontend/src/stores/configStore.ts` 的类型与默认值、`frontend/src/components/SettingsPage.vue` 的开关行与说明。
+  2. `src/local_fs.rs` 新增纯函数 `pick_fuzzy_dir` 与 IPC `fuzzy_cd_pick`：按 ble.sh `lib/core-complete.sh` L4399-4411 的逐级 fallback（前缀 → 子串 `:m:` → 首字符锚定子序列 `:a:` → 纯子序列 `:A:`）打分，同级取命中位置更靠前、字符更集中者，两个同等匹配不猜；过滤含 shell 元字符与隐藏目录，避免写回 PTY 时被解释成命令。`src/main.rs` 注册命令，新增 4 个单测覆盖各级规则、大小写、并列与安全过滤。
+  3. `frontend/src/components/TerminalCanvas.vue`：Enter 提交时，只在「画面命令与按键缓冲完全一致、非 alt-screen、视口在底部」时解析单条 cd / chdir / Set-Location / sl 命令的单段相对目录名，按当前会话目录列子目录（本地 `local_list`、SSH `sftp_list`）交给 Rust 匹配；命中后一次 `write_session` 写入「0x7f 退格 × 参数长度 + 真实目录名 + \r」，并补发真实目录的 `SESSION_CWD_EVENT` 让文件面板跟随。解析失败或超时（300ms）按原样发回车，绝不吞键。基准目录由 `session_cwd`（CMD/PowerShell 进程真实 cwd）、`getSessionCwd`（文件面板跟随）与本组件按提交过的 cd 命令推算三级兜底。
+- 约束与权衡：终端跑的是真实 shell，应用层没有内置 cd；改写只发生在回车提交时，写回的是目录名（由 shell 在它自己的当前目录解析），基准目录偶尔失准最坏是 cd 失败，不会误进入别的目录。不处理绝对路径 / 上级目录 / 复合命令 / `cd -` / 含空格需按 shell 转义的名字 / 多个同等匹配；默认关闭时零 IPC、零行为变化。命令历史仍记用户原始输入。未新增依赖、未改快捷键、未改动 ble.sh 资源。
+- 验证：`cargo check --no-default-features`、`cargo clippy -- -D warnings`（0 warning）、`cargo test --no-default-features`（53 passed / 1 ignored，含 4 个新用例）、`npm --prefix ./frontend run build`（vue-tsc 0 error）均通过；IDE 诊断 0 条。实机需用户确认：设置页开启「cd 模糊跳转」后，在含 `dev_action` 的目录输入 `cd action` 回车能进入、屏幕显示被改写成 `cd dev_action`、文件面板跟随到新目录；关闭开关后 `cd action` 保持 shell 原生报错；CMD / PowerShell / Git Bash / SSH 下退格改写均正常、连按回车不丢键。
+
 ## 2026-11-13 从本地环境列表移除「管理员 CMD」预设
 
 - 背景/动机：用户反馈侧栏「本地环境」分组里的「命令提示符（管理员CMD）」不太好用、无法正常启动，希望先从列表中移除，后续再考虑是否重新添加。

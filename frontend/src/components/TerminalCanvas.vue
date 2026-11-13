@@ -15,7 +15,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { registerSnapshot, dropSnapshot, getSearchHighlights, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget } from "../stores/termRegistry";
+import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { useCommandHistoryStore, shellClass, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
@@ -1226,12 +1226,27 @@ const onKeydown = (e: KeyboardEvent) => {
   // 回车（Enter）：先记录到命令历史、滚回光标/提示符处，再发送回车，
   // 保证回车作用于实时底部而非历史
   let afterWrite: Promise<void> | null = null;
+  /** 本次 Enter 的 cd 模糊解析结果；null = 未启用 / 不适用，按原生语义发回车 */
+  let fuzzyPlan: Promise<FuzzyCdPlan | null> | null = null;
+  let fuzzyOriginalTarget: string | null = null;
   if (e.key === "Enter") {
     // Tab / → 采用候选后，后缀写入 PTY 尚未完成：回车排在其后（有超时上限），
     // 且此刻画面回显可能还没到，历史入库直接用缓冲里的完整命令
     afterWrite = pendingAcceptWrite;
     pendingAcceptWrite = null;
     ct(`ENTER_GENERIC pending=${!!afterWrite} dismissed=${suggestDismissed}`);
+    // cd 模糊跳转：只有画面命令与按键缓冲完全一致（光标在行尾、shell 未做过补全、
+    // 视口停在实时底部）时才允许按字符数退格改写，否则删错内容风险高于收益。
+    const gridLine = readInputLine();
+    const canRewrite =
+      cfg.config.cdFuzzyMatch && !afterWrite && !!props.sessionId &&
+      gridLine !== null && gridLine === lineBuf &&
+      !!snapshot && !snapshot.is_alt && snapshot.display_offset === 0;
+    const parsed = canRewrite ? parseFuzzyCdArg(gridLine!) : null;
+    if (parsed) {
+      fuzzyPlan = planFuzzyCd(parsed).catch(() => null);
+      fuzzyOriginalTarget = extractCdTarget(gridLine!, currentShell.value);
+    }
     if (afterWrite) {
       rememberHistoryLine();
       resetInputTracking();
@@ -1269,7 +1284,28 @@ const onKeydown = (e: KeyboardEvent) => {
       shift: e.shiftKey,
     }).catch(() => {});
   };
-  if (e.key === "Enter" && afterWrite) {
+  const fallbackTarget = fuzzyOriginalTarget;
+  if (e.key === "Enter" && fuzzyPlan) {
+    // 与「候选后缀写入」同样的兜底：解析失败或超时都按原样发回车，绝不吞掉这次提交。
+    // 命中时一次 write_session 写入「退格 + 真实目录名 + 回车」，字节顺序天然正确。
+    let sent = false;
+    const fire = (plan: FuzzyCdPlan | null) => {
+      if (sent) return;
+      sent = true;
+      if (plan && props.sessionId) {
+        ct(`ENTER_FUZZY_CD target=${plan.target}`);
+        invoke("write_session", { sessionId: props.sessionId, text: plan.text }).catch(() => {});
+        advanceCdBase(plan.target);
+        dispatchFuzzyCwd(plan.target);
+      } else {
+        // 未改写：按用户输入的原目标推算基准目录（失准时最多匹配不到，不会误进目录）
+        advanceCdBase(fallbackTarget);
+        sendKey();
+      }
+    };
+    void fuzzyPlan.then(fire).catch(() => fire(null));
+    setTimeout(() => fire(null), FUZZY_CD_TIMEOUT_MS);
+  } else if (e.key === "Enter" && afterWrite) {
     // 后缀先到 shell 的串行保证不能变成「无限等待」：IPC 挂起时超时也发回车，
     // 幂等标志保证只发一次。这是「第一次回车无响应、第二次才触发」的关键兜底。
     let sent = false;
@@ -1499,6 +1535,133 @@ const rememberHistoryLine = () => {
   const target = extractCdTarget(cmd, currentShell.value);
   if (target === null) return;
   // 文件面板是 v-if 挂载的：目标先记进注册表，面板关闭期间的 cd 也不会丢
+  setPendingCwdTarget(props.sessionId, target);
+  window.dispatchEvent(
+    new CustomEvent(SESSION_CWD_EVENT, {
+      detail: { sessionId: props.sessionId, target },
+    }),
+  );
+};
+
+// ===== cd 模糊跳转（设置项 cdFuzzyMatch，默认关闭）=====
+// 终端跑的是真实 shell，cd 由 shell 执行；应用层只在 Enter 提交时把「单段相对目录名」
+// 改写成匹配到的真实目录名再发回车。改写用 Backspace(0x7f) + 名字 + \r，
+// 与用户手按退格的字节完全一致，CMD / PowerShell / Bash 都无需各自的 shell 集成。
+
+/** 模糊匹配的基准目录：只用于决定「列哪个目录的子目录」。
+ *  写回 PTY 的始终是目录名（由 shell 在自己的当前目录解析），基准偶尔失准
+ *  最坏是 cd 失败，不会误进入别的同名目录。 */
+let cdBaseDir = "";
+/** 会话起始目录：`cd` / `cd ~` 回到这里 */
+let cdHomeDir = "";
+/** 模糊解析等待上限（ms）：正常解析在 IPC 返回时立即发键，这里只兜底防止 IPC 挂起吞掉回车 */
+const FUZZY_CD_TIMEOUT_MS = 300;
+interface FuzzyDirEntry { name: string; is_dir: boolean; }
+interface FuzzyCdParsed { query: string; rawArg: string; }
+interface FuzzyCdPlan { text: string; target: string; }
+
+const normCdPath = (p: string): string => p.replace(/\\/g, "/");
+const joinCdPath = (base: string, name: string): string =>
+  (base.endsWith("/") ? base : base + "/") + name;
+
+/** 把一次 cd 目标折算成新的基准目录（路径换算规则与 SftpPanel 一致） */
+const advanceCdBase = (target: string | null) => {
+  if (target === null) return;
+  let arg = target.trim();
+  if (!arg || arg === "~" || arg === "-") {
+    cdBaseDir = cdHomeDir;
+    return;
+  }
+  if (arg.startsWith("~/")) arg = joinCdPath(cdHomeDir, arg.slice(2));
+  if (!props.ssh) {
+    // WSL 的 /mnt/x 无法映射为 Win32 路径，置空后下次重新取起始目录
+    if (/^\/mnt\/[a-zA-Z](\/|$)/.test(arg)) {
+      cdBaseDir = "";
+      return;
+    }
+    arg = arg.replace(
+      /^\/([a-zA-Z])(\/.*)?$/,
+      (_m, d: string, rest?: string) => `${d.toUpperCase()}:${rest ?? "/"}`,
+    );
+  }
+  if (/^[a-zA-Z]:$/.test(arg)) arg += "/";
+  const absolute = /^[A-Za-z]:[\\/]/.test(arg) || arg.startsWith("/");
+  const combined = absolute ? normCdPath(arg) : joinCdPath(cdBaseDir, normCdPath(arg));
+  const root = /^([A-Za-z]:\/|\/)/.exec(combined)?.[1] ?? "";
+  const stack: string[] = [];
+  for (const s of combined.slice(root.length).split("/")) {
+    if (!s || s === ".") continue;
+    if (s === "..") stack.pop();
+    else stack.push(s);
+  }
+  cdBaseDir = root + stack.join("/");
+};
+
+/** 首次需要模糊匹配时才取起始目录：设置默认关闭时零 IPC */
+const ensureCdHome = async () => {
+  if (cdHomeDir) return;
+  const fallback = props.ssh
+    ? await invoke<string>("sftp_cwd", { sessionId: props.sessionId }).catch(() => "")
+    : await invoke<string>("local_cwd").catch(() => "");
+  cdHomeDir = normCdPath(props.cwd || fallback);
+  cdBaseDir = cdHomeDir;
+};
+
+/** 解析基准目录：CMD / PowerShell 可直接查进程 cwd（脚本内 cd 也能覆盖）；
+ *  Git Bash / WSL / SSH 的进程 cwd 不随 chdir 变化，回退到文件面板跟随记录
+ *  或本组件按提交过的 cd 命令推算的目录。 */
+const resolveCdBase = async (): Promise<string> => {
+  await ensureCdHome();
+  const cls = shellClass(props.shell ?? "");
+  if (!props.ssh && (cls === "cmd" || cls === "powershell") && props.sessionId) {
+    const live = await invoke<string | null>("session_cwd", { sessionId: props.sessionId }).catch(() => null);
+    if (live) {
+      cdBaseDir = normCdPath(live);
+      return cdBaseDir;
+    }
+  }
+  const tracked = props.sessionId ? getSessionCwd(props.sessionId) : null;
+  if (tracked) cdBaseDir = normCdPath(tracked);
+  return cdBaseDir;
+};
+
+/** 抽出可参与模糊匹配的 cd 参数。
+ *  复合命令 / 绝对路径 / 选项 / 含路径分隔符或 shell 元字符的参数一律不改写：
+ *  这些命令要么不该被猜，要么写回时需要按 shell 分别转义，风险高于收益。 */
+const parseFuzzyCdArg = (cmdLine: string): FuzzyCdParsed | null => {
+  if (/[;&|<>()`$\t]/.test(cmdLine)) return null;
+  const m = /^\s*(?:cd|chdir|set-location|sl)\b(.*)$/i.exec(cmdLine);
+  if (!m) return null;
+  const rawArg = m[1];
+  // 参数必须以普通空格起头：Tab 在 shell 行编辑里是补全键而非字符，按字符数退格会删错
+  if (!rawArg.startsWith(" ")) return null;
+  const query = rawArg.trim().replace(/^["'](.*)["']$/, "$1").trim();
+  if (!query || query.startsWith(".") || query.startsWith("-")) return null;
+  // 单段目录名，且只含字母数字（含中文）/ _ / - / .，写回时无需任何 shell 转义
+  if (!/^[\p{L}\p{N}_.-]+$/u.test(query)) return null;
+  return { query, rawArg };
+};
+
+/** 列当前目录的子目录 → 交给 Rust 做 ble 风格匹配 → 生成改写字节 */
+const planFuzzyCd = async (parsed: FuzzyCdParsed): Promise<FuzzyCdPlan | null> => {
+  const base = await resolveCdBase();
+  if (!base) return null;
+  const entries = props.ssh
+    ? await invoke<FuzzyDirEntry[]>("sftp_list", { sessionId: props.sessionId, path: base })
+    : await invoke<FuzzyDirEntry[]>("local_list", { path: base });
+  const names = entries.filter((e) => e.is_dir).map((e) => e.name);
+  const hit = await invoke<string | null>("fuzzy_cd_pick", { query: parsed.query, names });
+  if (!hit) return null;
+  // 逐字退格删掉原参数（0x7f 与 handle_input 的 Backspace 一致），再写回真实目录名并回车。
+  // 一次 write_session 保证字节顺序；按 Unicode 码点数退格，中文目录名同样正确。
+  const deleteCount = Array.from(parsed.rawArg).length;
+  return { text: "\x7f".repeat(deleteCount) + " " + hit + "\r", target: hit };
+};
+
+/** 改写后补发真实目录的 cwd 事件：文件面板要跟随实际进入的目录，
+ *  而不是用户输入的片段（rememberHistoryLine 已按原命令派发过一次，那次目录校验会失败） */
+const dispatchFuzzyCwd = (target: string) => {
+  if (!cfg.config.followTerminalCwd || !props.sessionId) return;
   setPendingCwdTarget(props.sessionId, target);
   window.dispatchEvent(
     new CustomEvent(SESSION_CWD_EVENT, {
