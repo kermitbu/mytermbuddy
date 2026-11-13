@@ -142,14 +142,10 @@ const onGlobalShortcut = (e: KeyboardEvent) => {
     pane.openDefaultTerminal();
     return;
   }
-  // Alt+L 切换行号、Alt+T 切换时间戳（仅 Alt 修饰，避开 Alt+Shift/Ctrl 组合）
+  // Alt+T 切换时间戳（仅 Alt 修饰，避开 Alt+Shift/Ctrl 组合）。
+  // 注：Alt+L 已不再在此占用——改为终端 / 命令中心的「采用候选 / 执行选中项」快捷键，
+  // 让历史提示的 Alt+L 选择语义不再被行号切换抢走（见 KEYMAP「四、命令中心内快捷键」）。
   if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey) {
-    if (e.code === "KeyL") {
-      e.preventDefault();
-      e.stopPropagation();
-      cfg.config.showLineNumbers = !cfg.config.showLineNumbers;
-      return;
-    }
     if (e.code === "KeyT") {
       e.preventDefault();
       e.stopPropagation();

@@ -41,10 +41,9 @@
 
 | 功能 | 键位 | 修饰限制 | 备注 |
 |------|------|----------|------|
-| 切换左侧行号 | `Alt+L` | 仅 `Alt`（不响应 `Ctrl/Shift/Meta+Alt+L`） | 终端聚焦时生效；输入框聚焦时不触发 |
-| 切换时间戳显示 | `Alt+T` | 同上 | 同上 |
+| 切换时间戳显示 | `Alt+T` | 仅 `Alt`（不响应 `Ctrl/Shift/Meta+Alt+T`） | 终端聚焦时生效；输入框聚焦时不触发 |
 
-> 这两个目前**不在** `ShortcutConfig` 里，设置页看不到、改不了。若要纳入可配置体系，需把它们加入 `ShortcutConfig` 接口与默认值（见文末「可调点」）。
+> 此快捷键目前**不在** `ShortcutConfig` 里，设置页看不到、改不了。若要纳入可配置体系，需把它加入 `ShortcutConfig` 接口与默认值（见文末「可调点」）。
 
 ---
 
@@ -72,7 +71,7 @@
 | `Esc` / `Alt+H` | 关闭面板 |
 | `Ctrl+Shift+P` | 面板已开时再按一次关闭 |
 
-> ⚠️ **`Alt+L` 语义冲突**：面板内 `Alt+L` = 执行选中项；而全局 `Alt+L` = 切换行号。因面板输入框聚焦时全局监听被跳过，两者作用域不重叠，但容易让人困惑，规划时建议统一语义。
+> **`Alt+L` 已统一为「提示选择」**：命令中心内 `Alt+L` = 执行选中项；终端历史提示内 `Alt+L` = 采用当前候选（与 `→`/`Tab` 等效，补到输入行不执行）。原全局 `Alt+L`（切换行号）已撤销，不再抢占该键——行号仍可在标题栏菜单或设置页开关。
 
 ---
 
@@ -120,11 +119,11 @@
 
 ## 六、已知冲突与可调点（规划参考）
 
-1. **`Alt+T` 全局语义抢了 Bash 的 `Alt+T`**：终端聚焦时按 `Alt+T`，全局 `onGlobalShortcut` 在捕获阶段拦截，切换时间戳；因此 Bash 提示里写的「`Alt+T` 交换两个单词」在 MyTerm 终端内实际送不到 shell。要么接受这个覆盖，要么把 `Alt+T` 改成别的修饰键，要么把行号/时间戳快捷键改成可配置让用户自己避开。
-2. **`Alt+L` 双语义**：见第四节注。建议规划时统一（例如面板内改用别的执行键，或全局 `Alt+L` 改键）。
+1. **`Alt+T` 全局语义抢了 Bash 的 `Alt+T`**：终端聚焦时按 `Alt+T`，全局 `onGlobalShortcut` 在捕获阶段拦截，切换时间戳；因此 Bash 提示里写的「`Alt+T` 交换两个单词」在 MyTerm 终端内实际送不到 shell。要么接受这个覆盖，要么把 `Alt+T` 改成别的修饰键，要么把时间戳快捷键改成可配置让用户自己避开。
+2. ~~**`Alt+L` 双语义**~~：已修复——`Alt+L` 不再全局切换行号，统一为终端「采用候选」/命令中心「执行选中项」的提示选择键（见第四节注与第五节）。
 3. **`Ctrl+L` 与 `Ctrl+W` 被应用占用**：MyTerm 已把 `Ctrl+L`（清屏）、`Ctrl+W`（关标签）纳入应用快捷键，Bash 提示里这两条会动态注明/过滤，不会误导用户去用送不到的键。
 4. **`openSettings: "Ctrl+,"` 解析已修复**：逗号同时是「多组合分隔符」和「按键本身」，解析层已特判（`splitCombos` 把组合内 `+` 后的逗号改写为 `+Comma`）。改值时仍建议用 `Ctrl+,` 写法，不要写成 `Ctrl+Comma`（会与 `mergeShortcuts` 的逗号追加逻辑冲突）。
-5. **硬编项建议纳入可配置**：若后续想让用户统一改键，把 `Alt+L`/`Alt+T` 加进 `ShortcutConfig`（`configStore.ts` 的接口 + `DEFAULT_CONFIG.shortcuts`），并在 `App.vue` 改用 `comboMatches` 匹配即可，与现有 11 项走同一套持久化。
+5. **硬编项建议纳入可配置**：`Alt+T`（切换时间戳）仍硬编码在 `App.vue`，若后续想让用户改键，把它加进 `ShortcutConfig`（`configStore.ts` 的接口 + `DEFAULT_CONFIG.shortcuts`），并在 `App.vue` 改用 `comboMatches` 匹配即可，与现有 11 项走同一套持久化。
 6. **远端 SSH 的 shell 识别**：远端会话前端拿不到真实 shell，统一按 `Bash` 展示提示。若要精准，需要后端在 `session-list` 回传 shell 字段（`normalizeShell` 已支持 `pwsh/powershell/cmd/zsh/fish`）。
 
 ---
@@ -133,7 +132,7 @@
 
 - 配置默认值与合并：`frontend/src/stores/configStore.ts`（`DEFAULT_CONFIG.shortcuts`、`mergeShortcuts`）
 - 组合键解析/匹配：`frontend/src/shortcuts.ts`（`normalizeCombo`、`comboMatches`、`splitCombos`、`isTypingTarget`）
-- 全局监听：`frontend/src/App.vue`（`onGlobalShortcut`：closeTab/nextTab/prevTab/openSettings/search/newTerminal + 硬编 Alt+L/Alt+T）
+- 全局监听：`frontend/src/App.vue`（`onGlobalShortcut`：closeTab/nextTab/prevTab/openSettings/search/newTerminal + 硬编 Alt+T 切换时间戳）
 - 终端内绑定：`frontend/src/components/TerminalCanvas.vue`（copy/paste/clearScreen/selectAll）
 - 命令中心：`frontend/src/components/CommandCenter.vue`（Ctrl+Shift+P 与标题栏搜索框点击共用，已合并原命令面板）
 - 命令中心：`frontend/src/components/CommandCenter.vue`
