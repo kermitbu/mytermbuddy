@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-13 规约文档归位：总纲留 .agent，其余移入 docs/
+
+- 背景/动机：用户认为规约类文档统一放到 `docs/` 比散在根目录或 `.agent/` 更标准；经确认采用折中方案——AI 协作工作流总纲 `.agent/conventions.md` 因与 agent 强相关留在 `.agent/`，其余项目级规约 / 参考文档（CODING_STANDARD、TS_CODING_STANDARD、KEYMAP、PROMPT_TEMPLATE、AICHANGELOG）移入 `docs/`。
+- 关键改动点（纯文档结构调整，无代码改动）：
+  1. `git mv` 将根目录 5 个文件移入 `docs/`（保留 git 历史）：`CODING_STANDARD.md`、`TS_CODING_STANDARD.md`、`KEYMAP.md`、`PROMPT_TEMPLATE.md`、`AICHANGELOG.md`。
+  2. `.agent/conventions.md` 索引表与正文各处路径更新为 `../docs/...` 前缀（§1 索引、§3/§4/§5/§6 中对 KEYMAP/AICHANGELOG/CODING_STANDARD 的引用）。
+  3. `docs/CODING_STANDARD.md` 总则 §0 第 14 条对 `.agent/conventions.md` 的引用改为 `../.agent/conventions.md`（跨目录相对路径）。
+- 约束与权衡：未移动代码、未改功能、未新增依赖；快捷键权威仍为 `docs/KEYMAP.md`、变更记录仍在 `docs/AICHANGELOG.md`（后续追加请写到该路径）；`docs/` 内同目录文件互引保持原名（如 `KEYMAP.md`），无需前缀；`docs/AICHANGELOG.md` 中历史条目（"整理开发协作规约到 .agent/conventions.md"）描述当时"不移动"的意图已被本次调整覆盖，作为历史保留不改动。
+- 验证：纯文档移动与引用修正，`git status` 确认 5 个文件为 renamed、总纲与各 md 内路径自洽；无编译产物变化。
+
 ## 2026-11-13 整理开发协作规约到 .agent/conventions.md
 
 - 背景/动机：项目规约此前散落在 `CODING_STANDARD.md`、`TS_CODING_STANDARD.md`、`KEYMAP.md`、`PROMPT_TEMPLATE.md` 及多次对话形成的实践里，缺少一份面向 AI 协作的「总纲」；且此前改快捷键（如 `Alt+L` 占用、`Ctrl+加/减/0` 全局化）存在与现有键位冲突的隐患，用户要求建立「改快捷键与现有冲突需二次确认」的硬规则。
