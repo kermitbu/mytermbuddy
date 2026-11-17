@@ -147,11 +147,18 @@ fn normalize_shell_path(raw: &str) -> String {
 /// 换算成物理像素后经 `ClientToScreen` 转成屏幕坐标。
 ///
 /// 执行流程（全程同步阻塞，直到用户选中菜单项或点空白关闭）：
-/// 1. `SHParseDisplayName` 把路径解析成 shell 的绝对 PIDL；
-/// 2. `SHGetDesktopFolder` + `GetUIObjectOf` 取该对象的 `IContextMenu`（含系统已装的 shell 扩展）；
+/// 1. `SHCreateItemFromParsingName` 把路径解析成 `IShellItem`；
+/// 2. `IShellItem::BindToHandler(BHID_SFUIObject)` 取该对象的 `IContextMenu`；
 /// 3. `CreatePopupMenu` + `QueryContextMenu` 让 shell 填充菜单项；
 /// 4. `TrackPopupMenu(TPM_RETURNCMD)` 弹出并等待选择，返回被选命令 id（0 = 取消）；
 /// 5. 用 `InvokeCommand` 执行该命令，`lpVerb` 按 shell 约定传 MAKEINTRESOURCEA(id - idcmdFirst)。
+///
+/// 为什么用 `BindToHandler` 而非 `SHGetDesktopFolder + GetUIObjectOf`：后者只返回文件系统
+/// 的基础谓词（打开 / 剪切 / 删除等），会漏掉 `HKCU\Software\Classes\*\shell` 下注册的
+/// 第三方静态谓词（如「用 VSCode 打开」「添加到压缩文件」「发送到」）；`IShellItem` 绑定
+/// 走的是与资源管理器一致的命令提供链，实测能拿到完整菜单。
+/// `QueryContextMenu` 传 `CMF_EXPLORE | CMF_CANRENAME`：前者带出「固定到快速访问 / 包含到库」
+/// 等目录项，后者带出「重命名」。
 ///
 /// 线程与 COM：`CoInitializeEx(APARTMENTTHREADED)` 在 Tauri 命令线程初始化 STA 单元，
 /// Shell 的 COM 接口要求 STA；用 RAII guard 保证任何路径（含 `?` 提前返回）都配对
@@ -169,11 +176,10 @@ pub fn show_system_context_menu(
     {
         use windows::Win32::Foundation::POINT;
         use windows::Win32::Graphics::Gdi::ClientToScreen;
-        use windows::Win32::System::Com::{
-            CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED,
-        };
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
         use windows::Win32::UI::Shell::{
-            SHGetDesktopFolder, SHParseDisplayName, CMF_EXPLORE, CMINVOKECOMMANDINFO,
+            SHCreateItemFromParsingName, BHID_SFUIObject, CMF_CANRENAME, CMF_EXPLORE,
+            CMINVOKECOMMANDINFO, IShellItem,
         };
         use windows::Win32::UI::WindowsAndMessaging::{
             CreatePopupMenu, DestroyMenu, TrackPopupMenu, SW_SHOWNORMAL, TPM_RETURNCMD,
@@ -196,20 +202,16 @@ pub fn show_system_context_menu(
             }
         }
 
-        /// 菜单与 PIDL 守卫：确保错误路径也销毁弹出的菜单、释放 shell 分配的内存。
+        /// 菜单守卫：确保错误路径也销毁弹出的菜单，避免菜单资源与句柄泄漏。
+        /// IShellItem / IContextMenu 是 COM 引用计数对象，由 windows crate 的 RAII 自动释放，
+        /// 无需手动 CoTaskMemFree（PIDL 已随 IShellItem 一起交给 shell 管理）。
         struct MenuGuard {
             hmenu: Option<windows::Win32::UI::WindowsAndMessaging::HMENU>,
-            pidl: Option<*mut windows::Win32::UI::Shell::Common::ITEMIDLIST>,
         }
         impl Drop for MenuGuard {
             fn drop(&mut self) {
-                unsafe {
-                    if let Some(h) = self.hmenu.take() {
-                        let _ = DestroyMenu(h);
-                    }
-                    if let Some(p) = self.pidl.take() {
-                        CoTaskMemFree(Some(p as *const std::ffi::c_void));
-                    }
+                if let Some(h) = self.hmenu.take() {
+                    unsafe { let _ = DestroyMenu(h); }
                 }
             }
         }
@@ -233,29 +235,21 @@ pub fn show_system_context_menu(
             let _ = ClientToScreen(hwnd, &mut pt);
 
             let wide: Vec<u16> = shell_path.encode_utf16().chain(std::iter::once(0)).collect();
-            let mut pidl: *mut windows::Win32::UI::Shell::Common::ITEMIDLIST =
-                std::ptr::null_mut();
-            SHParseDisplayName(
+            let item: IShellItem = SHCreateItemFromParsingName(
                 windows::core::PCWSTR(wide.as_ptr()),
-                None,
-                &mut pidl,
-                0,
                 None,
             )
             .map_err(|e| format!("解析路径失败：{shell_path}（原始 {path}）: {e}"))?;
-            let mut guard = MenuGuard {
-                hmenu: None,
-                pidl: Some(pidl),
-            };
+            let mut guard = MenuGuard { hmenu: None };
 
-            let desktop = SHGetDesktopFolder().map_err(|e| format!("获取 Shell 桌面失败: {e}"))?;
-            let ctx: windows::Win32::UI::Shell::IContextMenu = desktop
-                .GetUIObjectOf(hwnd, &[pidl as *const _], None)
+            // 走 IShellItem 的绑定链取 IContextMenu：与资源管理器一致，包含第三方静态谓词。
+            let ctx: windows::Win32::UI::Shell::IContextMenu = item
+                .BindToHandler(None, &BHID_SFUIObject)
                 .map_err(|e| format!("获取系统菜单接口失败: {e}"))?;
 
             let hmenu = CreatePopupMenu().map_err(|e| format!("创建菜单失败: {e}"))?;
             guard.hmenu = Some(hmenu);
-            ctx.QueryContextMenu(hmenu, 0, 1, 0x7FFF, CMF_EXPLORE)
+            ctx.QueryContextMenu(hmenu, 0, 1, 0x7FFF, CMF_EXPLORE | CMF_CANRENAME)
                 .ok()
                 .map_err(|e| format!("填充系统菜单失败: {e}"))?;
 

@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-11-17 系统右键菜单改为完整菜单（补回第三方 shell 扩展项）
+
+- 背景/动机：用户反馈弹菜单里没有资源管理器里常见的「通过 CodeBuddy CN 打开」「添加到压缩文件」「发送到」「打开方式」等第三方项，要求「与在文件上右键完全一样」。
+- 根因：写最小程序 dump 两种 COM 获取路径的菜单项对比确认——旧的 `SHGetDesktopFolder + GetUIObjectOf` 只返回文件系统基础谓词（打开 / 剪切 / 复制 / 删除 / 属性等），完全不含 `HKCU\Software\Classes\*\shell` 下注册的第三方静态谓词（CodeBuddy / TRAE / Notepad Next / 7-Zip 等）；而 `SHCreateItemFromParsingName + IShellItem::BindToHandler(BHID_SFUIObject)` 能拿到与资源管理器一致的完整菜单（实测含「通过 CodeBuddy CN 打开」「添加到压缩文件」「其他压缩命令」「共享」「打开方式」「还原以前的版本」「发送到」等全部项）。
+- 关键改动点（`src/shell_integration.rs`）：`show_system_context_menu` 用 `SHCreateItemFromParsingName` 解析路径成 `IShellItem`，再 `BindToHandler(BHID_SFUIObject)` 取 `IContextMenu`，替换原来的 `SHParseDisplayName` + `SHGetDesktopFolder` + `GetUIObjectOf`；`QueryContextMenu` flags 由 `CMF_EXPLORE` 改为 `CMF_EXPLORE | CMF_CANRENAME` 补回「重命名」；`MenuGuard` 不再管 PIDL（`IShellItem` 是 COM RAII 对象自动释放），移除 `CoTaskMemFree` / `SHParseDisplayName` / `SHGetDesktopFolder` 相关 import。路径规范化（`normalize_shell_path`）保留在前。
+- 约束与权衡：`IShellItem::BindToHandler` 仍属传统 `IContextMenu` 体系，拿到的是资源管理器「显示更多选项」那套完整传统菜单；Win11 新式简洁菜单是 Explorer 内部实现、无公开 API 从外部弹出，本次不涉及。仍是同步阻塞调用与 STA 线程要求，未变。未改前端、未改依赖、未改快捷键。
+- 验证：`cargo check --no-default-features` 0 警告；`cargo test --no-default-features` 54 passed / 1 ignored；独立 target 下 `cargo clippy -- -D warnings` 0 error / 0 warning；最小程序实测两种 API 的菜单项（方式 A 无第三方项、方式 B 全都有）坐实根因与修复。需用户实机确认：文件 / 目录的系统右键菜单现在包含「通过 CodeBuddy CN 打开」「添加到压缩文件」「发送到」「重命名」等项，且与资源管理器里该项右键的菜单一致、点击能正常执行。
+
 ## 2026-11-17 修复系统右键菜单坐标浮点导致 Tauri 参数校验失败
 
 - 背景/动机：用户实机反馈点「系统右键菜单」报 `invalid args 'x' ... invalid type: floating point 406.2, expected i32`。改动子菜单样式后弹出坐标取自 `getBoundingClientRect().right/top`，这两个值是浮点数，而 Rust 命令 `show_system_context_menu(path, x: i32, y: i32)` 要求整数，Tauri 严格反序列化时直接拒绝。
