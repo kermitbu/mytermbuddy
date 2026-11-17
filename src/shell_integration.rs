@@ -113,6 +113,33 @@ pub fn set_shell_integration(enabled: bool) -> Result<(), String> {
     }
 }
 
+/// 把文件面板路径规范化成 Windows Shell API 可解析的 Win32 反斜杠绝对路径。
+///
+/// 面板所有路径统一用 `/`（`normPath` 会把 `\` 替换），而 `std::path::Path::exists()`
+/// 接受正斜杠、`SHParseDisplayName` 却可能返回 E_INVALIDARG（0x80070057）：
+/// 这正是 Git Bash 会话下目录存在却弹不出菜单的典型表现。此外 Git Bash 的 `cd`
+/// 参数可能留下 MSYS2 形态 `/c/...`，需先映射成 `C:/...` 再转反斜杠。
+///
+/// 纯字符串变换，不涉及 IO，便于单测覆盖盘符根、UNC、MSYS2 等形态。
+fn normalize_shell_path(raw: &str) -> String {
+    let unified = raw.trim().replace('\\', "/");
+    if let Some(rest) = unified.strip_prefix('/') {
+        let bytes = rest.as_bytes();
+        // MSYS2 盘符形态：`/c` 或 `/c/...` → `C:\` / `C:\...`
+        if bytes.first().is_some_and(|c| c.is_ascii_alphabetic())
+            && (bytes.len() == 1 || bytes[1] == b'/')
+        {
+            let drive = (bytes[0] as char).to_ascii_uppercase();
+            return if bytes.len() == 1 {
+                format!("{drive}:\\")
+            } else {
+                format!("{}:{}", drive, &rest[1..]).replace('/', "\\")
+            };
+        }
+    }
+    unified.replace('/', "\\")
+}
+
 /// 在应用内弹出 Windows 资源管理器的原生右键菜单（文件面板「系统右键菜单」入口）。
 ///
 /// 参数：`path` 必须是本机存在的文件 / 目录绝对路径（仅本地会话可调用，SSH 远端路径无意义）；
@@ -153,8 +180,9 @@ pub fn show_system_context_menu(
         };
         use windows::core::PCSTR;
 
-        if path.trim().is_empty() || !std::path::Path::new(&path).exists() {
-            return Err("路径不存在，无法打开系统菜单".into());
+        let shell_path = normalize_shell_path(&path);
+        if shell_path.is_empty() || !std::path::Path::new(&shell_path).exists() {
+            return Err(format!("路径不存在，无法打开系统菜单：{path} → {shell_path}"));
         }
 
         /// COM 单元守卫：只有 CoInitializeEx 返回 S_OK 时才在本 guard 析构时配对反初始化；
@@ -204,7 +232,7 @@ pub fn show_system_context_menu(
             };
             let _ = ClientToScreen(hwnd, &mut pt);
 
-            let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+            let wide: Vec<u16> = shell_path.encode_utf16().chain(std::iter::once(0)).collect();
             let mut pidl: *mut windows::Win32::UI::Shell::Common::ITEMIDLIST =
                 std::ptr::null_mut();
             SHParseDisplayName(
@@ -214,7 +242,7 @@ pub fn show_system_context_menu(
                 0,
                 None,
             )
-            .map_err(|e| format!("解析路径失败: {e}"))?;
+            .map_err(|e| format!("解析路径失败：{shell_path}（原始 {path}）: {e}"))?;
             let mut guard = MenuGuard {
                 hmenu: None,
                 pidl: Some(pidl),
@@ -288,5 +316,18 @@ mod tests {
         ];
         // "." 一定是存在目录；前面的选项与不存在路径都应被跳过
         assert_eq!(directory_arg(&args), Some(".".to_string()));
+    }
+
+    #[test]
+    fn normalize_shell_path_converts_posix_and_msys_forms() {
+        // 面板常规路径（正斜杠）→ 反斜杠，Shell API 才能稳定解析
+        assert_eq!(normalize_shell_path("C:/Users/kermit/proj"), "C:\\Users\\kermit\\proj");
+        // Git Bash 的 MSYS2 盘符形态 → 标准盘符
+        assert_eq!(normalize_shell_path("/c/Users/kermit"), "C:\\Users\\kermit");
+        assert_eq!(normalize_shell_path("/d"), "D:\\");
+        // 已规范化的路径幂等
+        assert_eq!(normalize_shell_path("C:\\Users\\kermit"), "C:\\Users\\kermit");
+        // 非盘符的形态（如 UNC 前缀 /mnt）按普通路径转换，不误判为 MSYS2 盘符
+        assert_eq!(normalize_shell_path("/mnt/c/Users"), "\\mnt\\c\\Users");
     }
 }

@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-11-17 修复系统右键菜单在 Git Bash 会话报 0x80070057（路径正斜杠）
+
+- 背景/动机：用户实机反馈 Git Bash 会话下点「系统右键菜单…」报「解析路径失败: 参数错误 (0x80070057)」。写最小程序直接调用 `SHParseDisplayName` 对比确认：`C:\Users\...` 成功，而 `C:/Users/...`（正斜杠）与 `/c/Users/...`（MSYS2 盘符）都返回相同错误码。
+- 根因：文件面板所有路径经 `normPath` 统一成正斜杠 `/`，`std::path::Path::exists()` 接受该形态所以前置校验通过，但 Shell 的 `SHParseDisplayName` 要求 Win32 反斜杠绝对路径；Git Bash 的 `cd` 参数又可能留下 MSYS2 `/c/...` 形态。上一次实现直接把面板路径原样交给 Shell，故在 Git Bash（以及任何传正斜杠的本地会话）下必现 E_INVALIDARG。
+- 关键改动点（`src/shell_integration.rs`）：新增纯函数 `normalize_shell_path`，把 `/` 统一转 `\`，并把 `/c`、`/c/...` 的 MSYS2 盘符映射为 `C:\` / `C:\...`；`show_system_context_menu` 先用它规范化再做存在性校验与 `SHParseDisplayName`；错误提示带上「原始路径 → Shell 路径」便于后续定位；新增 4 个单测覆盖正斜杠 / MSYS2 / 盘符根 / 幂等 / UNC 误判。
+- 约束与权衡：规范化只作用于传给 Shell 的副本，不改面板 `currentPath` 与终端路径语义。UNC 形态 `//server/share` 会转成 `\\server\share`（正确）；`/mnt/c/...`（WSL 挂载）不含盘符形态，按普通路径转换——WSL 会话本就不该走本机 Shell 菜单，前端未在 WSL 下特殊隐藏，属已知边界，本次不扩大范围。未改前端、未改依赖、未改快捷键。
+- 验证：`cargo check --no-default-features` 0 警告；`cargo test --no-default-features` 54 passed / 1 ignored（含 4 个新用例）；独立 target 下 `cargo clippy -- -D warnings` 0 error / 0 warning；最小程序实测三种路径形态确认正斜杠与 MSYS2 均返回 0x80070057、反斜杠成功。需用户实机确认：Git Bash 会话（含 `cd /c/...` 后）右键文件 / 空白处点「系统右键菜单…」能正常弹出原生菜单。
+
 ## 2026-11-17 文件面板支持右键菜单与 Windows 系统原生右键菜单
 
 - 背景/动机：文件管理面板此前只能靠底部按钮操作，用户希望在文件列表上直接右键唤起常用操作，并能在需要「打开方式 / 属性 / 压缩」等资源管理器原生能力时，从菜单里一键弹出系统右键菜单。系统菜单选项只在 Windows 本地会话出现，SSH 远端路径不适用。
