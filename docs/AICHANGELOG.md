@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-11-17 修复候选列表向上弹出时删条目后底角漂移
+
+- 背景/动机：用户反馈命令历史候选列表在光标**下方**弹出时正常，在光标**上方**（底部空间不足翻转上来）弹出时按 Del 删除一条后，弹窗右上角位置不变、底边随高度变矮而上移，观感错误——上方弹出应锚定底边（左下/右下角不动），让顶边随高度移动。此前记在 `PROMPT_TEMPLATE.md` 遗留缺陷里。
+- 根因：`updateHintPos()` 无论向上/向下都只算 `top` 一种锚点（向上时 `top = max(0, cursorY - boxH - 2)`），且 `removeSuggest()` 删除后不重定位；于是向上弹出时 `top` 停在旧值、DOM 高度变矮后底边上移。
+- 关键改动点（`frontend/src/components/TerminalCanvas.vue`）：`sugPos` 增加 `bottom` / `above` 字段；`updateHintPos()` 判断 `above` 后——向上弹出改用 `bottom = rect.height - cursorY + 2` 锚定底边（与条数无关），向下弹出仍用 `top` 锚定顶边；新增 `sugStyle` computed 按 `above` 只绑定 `bottom` 或 `top` 其一（并给另一边设 `auto`，避免 CSS top+bottom 同时存在把 auto 高度拉伸满容器）；模板 `:style` 改用 `sugStyle`。这样删除条目后无需 JS 重定位，CSS 自然保持底角不动、顶边随条数移动。
+- 约束与权衡：`.term-body` 是 `position: relative` 且 canvas 铺满，故 `bottom` 用容器高度反推光标位置成立；仅上方弹出改用底锚，下方弹出行为不变。`boxH` 估算（行高×条数+24）仍只用于判断向上/向下的触发方向，不再参与定位值；未改候选计算 / 删除逻辑 / 键位 / Rust、未新增依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：底部空间不足使候选弹到光标上方时，按 Del 删除条目后弹窗底边不动、顶边下移；光标下方弹出时删除仍锚定顶边不变；向上弹出时候选增多会顶边上移但不越过容器顶部。
+
 ## 2026-11-17 修复 Ctrl+Tab / Ctrl+Shift+Tab 分屏下无法跨 pane 切换
 
 - 背景/动机：用户反馈分屏时 `Ctrl+Shift+Tab`（及 `Ctrl+Tab`）只在当前 pane 的 tab 里回绕，到头就停，无法切到相邻 pane 的 tab（此前记在 `PROMPT_TEMPLATE.md` 遗留缺陷里）。

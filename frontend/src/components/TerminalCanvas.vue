@@ -825,10 +825,28 @@ const suggestions = ref<HistoryEntry[]>([]);
 const sugIndex = ref(-1);
 /** 命令历史提示方式：list=候选列表弹窗；ghost=光标后半透明续写文字；off=完全关闭候选 */
 const hintMode = computed(() => cfg.config.historyHintMode);
-/** 列表弹窗相对 .term-body 的左上角与宽度（CSS px） */
-const sugPos = ref({ left: 0, top: 0, width: 320 });
+/**
+ * 列表弹窗相对 .term-body 的定位（CSS px）。
+ * - below（默认，光标下方空间够）：用 top 锚定顶边，高度变化时底边下移；
+ * - above（光标下方空间不足，翻到光标上方）：用 bottom 锚定底边，高度变化时底边不动、
+ *   顶边随条数增减移动——这是上方弹出时唯一正确的手感（底角始终贴着光标上方）。
+ * 两者只启用其中一个属性，避免 top + bottom 同时存在把元素高度拉伸。
+ */
+const sugPos = ref({ left: 0, top: 0, bottom: 0, width: 320, above: false });
 /** 幽灵文字相对 .term-body 的左上角（CSS px），起点为光标右侧一格 */
 const ghostPos = ref({ left: 0, top: 0 });
+
+/**
+ * 候选列表的行内样式：向上弹出用 bottom 锚底边、向下弹出用 top 锚顶边，
+ * 二者只取其一（CSS 同时给 top + bottom 且高度 auto 会把元素拉伸满容器）。
+ */
+const sugStyle = computed(() => ({
+  left: `${sugPos.value.left}px`,
+  width: `${sugPos.value.width}px`,
+  ...(sugPos.value.above
+    ? { bottom: `${sugPos.value.bottom}px`, top: "auto" }
+    : { top: `${sugPos.value.top}px`, bottom: "auto" }),
+}));
 
 /** 关闭候选提示（Alt+H / Esc 等触发） */
 const hideSuggest = () => {
@@ -881,13 +899,23 @@ const updateHintPos = () => {
   const width = Math.min(560, Math.max(240, rect.width - 8));
   const left = Math.min(cursorX, Math.max(0, rect.width - width - 4));
   const boxH = suggestions.value.length * SUGGEST_ROW_H + 24; // 24 ≈ 内边距 + 底部提示行
-  const top =
-    cursorY + cellH + 4 + boxH > rect.height
-      ? Math.max(0, cursorY - boxH - 2)
-      : cursorY + cellH + 4;
+  const above = cursorY + cellH + 4 + boxH > rect.height;
+  // 向上弹出：锚定「底边」到光标上方一格（bottom 固定），高度变化时底角不动；
+  // 向下弹出：锚定「顶边」到光标下方一格（top 固定），高度变化时顶角不动。
+  // bottom 用容器高度反推：term-suggest 相对 .term-body 定位，canvas 铺满 .term-body，
+  // 故容器底到光标上方的距离 = rect.height - (cursorY - 2)。
+  const top = above ? 0 : cursorY + cellH + 4;
+  // 上方弹出时底边贴光标上方；同时夹住顶边不越过容器顶（极端矮窗口 + 满 5 条时可能触顶）。
+  // 夹取只在弹出/输入刷新时算一次并固化到 bottom，删条目后不再重算，底角借此保持稳定。
+  const bottom = above
+    ? Math.max(0, Math.min(rect.height - cursorY + 2, rect.height - boxH - 4))
+    : 0;
   const box = sugPos.value;
-  if (box.left !== left || box.top !== top || box.width !== width) {
-    sugPos.value = { left, top, width };
+  if (
+    box.left !== left || box.top !== top || box.bottom !== bottom ||
+    box.width !== width || box.above !== above
+  ) {
+    sugPos.value = { left, top, bottom, width, above };
   }
 };
 
@@ -2127,7 +2155,7 @@ defineExpose({ focus });
     <div
       v-if="hintMode === 'list' && suggestions.length"
       class="term-suggest"
-      :style="{ left: `${sugPos.left}px`, top: `${sugPos.top}px`, width: `${sugPos.width}px` }"
+      :style="sugStyle"
     >
       <button
         v-for="(s, i) in suggestions"
