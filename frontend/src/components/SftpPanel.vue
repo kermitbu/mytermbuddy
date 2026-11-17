@@ -52,10 +52,15 @@
             <button class="ctx-item" @click="removeFromMenu">删除</button>
             <button
               v-if="isWindowsHost"
-              class="ctx-item"
-              title="弹出 Windows 资源管理器原生菜单（打开方式、属性等）"
-              @click="systemMenuFromMenu"
-            >系统右键菜单…</button>
+              class="ctx-item ctx-submenu"
+              :class="{ open: systemMenuOpen }"
+              title="悬停展开 Windows 资源管理器原生菜单（打开方式、属性等）"
+              @mouseenter="scheduleSystemMenu"
+              @mouseleave="cancelSystemMenu"
+              @focus="scheduleSystemMenu"
+              @blur="cancelSystemMenu"
+              @click="openSystemMenuAtPointer"
+            ><span>系统右键菜单</span><span class="ctx-arrow" aria-hidden="true">›</span></button>
           </template>
         </template>
         <div class="ctx-sep" />
@@ -65,10 +70,15 @@
         <template v-if="isWindowsHost && !ctxMenu.entry">
           <div class="ctx-sep" />
           <button
-            class="ctx-item"
-            title="对当前目录弹出 Windows 资源管理器原生菜单"
-            @click="systemMenuFromMenu"
-          >系统右键菜单…</button>
+            class="ctx-item ctx-submenu"
+            :class="{ open: systemMenuOpen }"
+            title="悬停展开当前目录的 Windows 资源管理器原生菜单"
+            @mouseenter="scheduleSystemMenu"
+            @mouseleave="cancelSystemMenu"
+            @focus="scheduleSystemMenu"
+            @blur="cancelSystemMenu"
+            @click="openSystemMenuAtPointer"
+          ><span>系统右键菜单</span><span class="ctx-arrow" aria-hidden="true">›</span></button>
         </template>
       </div>
     </Teleport>
@@ -301,6 +311,7 @@ onBeforeUnmount(() => {
   window.removeEventListener(SESSION_CWD_EVENT, onSessionCwd);
   window.removeEventListener("pointerdown", onCtxGlobalPointerDown, true);
   window.removeEventListener("keydown", onCtxGlobalKeyDown);
+  cancelSystemMenu();
 });
 
 /** 路径统一为 `/` 风格（后端 local_cwd 已归一化，Rust Path 在 Windows 也接受 `/`） */
@@ -471,6 +482,7 @@ function onContextMenu(e: MouseEvent, entry: FileEntry | null) {
 /** 关闭菜单（所有菜单项处理器末尾都调用，避免菜单残留） */
 function closeCtxMenu() {
   ctxMenu.value = null;
+  cancelSystemMenu(); // hover 延时还没触发时收起菜单，不能让它随后又弹出系统菜单
 }
 
 /** 菜单项：打开条目（目录进入 / 文件下载），直接复用双击逻辑 */
@@ -520,23 +532,64 @@ function refreshFromMenu() {
 }
 
 /**
- * 菜单项：弹出 Windows 资源管理器原生右键菜单。
+ * 「系统右键菜单」子菜单：hover 延时展开，视觉与操作都像系统菜单的二级菜单。
  *
- * 传目标绝对路径与右键时的 CSS 坐标给 Rust；系统菜单由 shell 自己阻塞等待用户选择，
- * 执行完后再刷新列表——原生菜单里的「删除 / 重命名」等操作不经过本面板，
- * 不刷新会出现界面与磁盘不一致。前端先关掉自己的菜单，避免两层菜单重叠。
+ * state：
+ * - systemMenuOpen 防重入——TrackPopupMenu 是系统级模态，IPC 未返回前再次 hover / 点击
+ *   不能重复弹菜单；同时给菜单项加 .open 高亮，表示子菜单已展开。
+ * - systemMenuTimer 存 hover 延时句柄，鼠标快速划过时取消，避免误弹（对齐系统二级菜单手感）。
+ * - 弹出锚点取菜单项 DOM 的 right/top：原生菜单要贴着菜单项右侧展开，而不是原来右键的位置。
  */
-function systemMenuFromMenu() {
+const systemMenuOpen = ref(false);
+let systemMenuTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** 取消尚未触发的 hover 延时；已弹出的菜单由系统自己管理，这里不干预 */
+function cancelSystemMenu() {
+  if (systemMenuTimer !== null) {
+    clearTimeout(systemMenuTimer);
+    systemMenuTimer = null;
+  }
+}
+
+/** 真正弹出系统菜单：x/y 是菜单项右边缘 / 顶部的 CSS 坐标，Rust 内部换算成屏幕坐标 */
+function showSystemMenu(x: number, y: number) {
+  if (systemMenuOpen.value) return;
   const target = ctxMenu.value?.entry
     ? joinPath(currentPath.value, ctxMenu.value.entry.name)
     : currentPath.value;
-  const x = ctxMenu.value?.x ?? 0;
-  const y = ctxMenu.value?.y ?? 0;
-  closeCtxMenu();
   if (!target || isRemote.value || !isWindowsHost) return;
+  systemMenuOpen.value = true;
+  // 保留本层的菜单状态：系统菜单是独立模态窗口，用户点它时不会触发本层的 pointerdown，
+  // 但 Esc / 点空白会在 onCtxGlobal* 里关掉本层，届时由 finally 复位标志。
   void invoke("show_system_context_menu", { path: target, x, y })
-    .then(() => refresh())
-    .catch((err) => { error.value = String(err); });
+    .then(() => refresh()) // 原生菜单里的删除 / 重命名不经过面板，必须刷新避免界面与磁盘不一致
+    .catch((err) => { error.value = String(err); })
+    .finally(() => {
+      systemMenuOpen.value = false;
+      closeCtxMenu(); // 系统菜单关闭后整层收起（与系统二级菜单一致），也避免菜单指向已删除的条目
+    });
+}
+
+/** hover / 键盘 focus：延时展开（对齐 Windows 二级菜单约 200ms 的等待手感） */
+function scheduleSystemMenu(e: Event) {
+  if (systemMenuOpen.value) return;
+  const el = e.currentTarget as HTMLElement;
+  const rect = el.getBoundingClientRect();
+  // 原生菜单左上角对齐菜单项右上角，向右展开形成父子层级
+  const x = rect.right - 2;
+  const y = rect.top - 2;
+  cancelSystemMenu();
+  systemMenuTimer = setTimeout(() => {
+    systemMenuTimer = null;
+    showSystemMenu(x, y);
+  }, 200);
+}
+
+/** 点击菜单项：立即展开（无鼠标时键盘 Enter / Space 也走这里） */
+function openSystemMenuAtPointer(e: Event) {
+  cancelSystemMenu();
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  showSystemMenu(rect.right - 2, rect.top - 2);
 }
 
 /** 全局监听：点菜单外部 / Esc 关闭；捕获阶段监听，但要放行菜单内部点击（否则菜单项 click 落空） */
@@ -683,8 +736,22 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
   text-align: left;
   cursor: default;
 }
-.sftp-ctx .ctx-item:hover {
+.sftp-ctx .ctx-item:hover,
+.sftp-ctx .ctx-item.open {
   background: var(--accent-soft);
+}
+/* 子菜单项：文字左对齐，箭头贴右边缘，暗示点击/悬停会展开下一级 */
+.sftp-ctx .ctx-submenu {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sftp-ctx .ctx-arrow {
+  margin-left: auto;
+  color: var(--fg-muted);
+  font-size: 1.15em;
+  line-height: 1;
 }
 .sftp-ctx .ctx-sep {
   height: 1px;
