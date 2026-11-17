@@ -302,6 +302,8 @@ const requestCreate = () => {
       displayName: s.displayName,
       group: s.group,
       publicKey,
+      // 文件面板「在新标签打开」可指定远端起始目录；普通 SSH tab 无 cwd 时为 null
+      cwd: props.cwd ?? null,
     }).catch((err) => console.error("create_ssh_session failed:", err));
   } else {
     // 本地 PTY 会话。同 session_id 已存在则后端只 resize，天然幂等。

@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-17 文件管理支持「进入路径」与右键目录「在新标签打开」
+
+- 背景/动机：用户要求（此前记在 `PROMPT_TEMPLATE.md` 遗留缺陷）：文件管理支持命令行 cd 进入某个文件夹、支持新 tab cd 进入某个文件夹。确认交互为：右键目录项「进入路径」在**主窗体终端真实执行 cd 到该目录的绝对路径**（不弹窗）；右键目录项「在新标签打开」新开同会话 tab 并以该目录为起始目录。
+- 关键改动点：
+  1. `frontend/src/components/SftpPanel.vue`：右键菜单新增「进入路径」（仅目录项）与「在新标签打开」（仅目录项）。「进入路径」按 shell 语法拼 `cd <绝对路径>`（CMD 用 `cd /d "..."` 且路径转反斜杠，PowerShell / Git Bash / WSL / SSH 用 `cd '...'`），经 `write_session` 一次性写入 `{sessionId, text: cmd+\r}` 让 shell 真实执行；路径含所用引号或换行时拒绝注入防命令注入；注入后 `applyPath` 校验并更新面板（列目录成功才切）。同步改 `create_ssh_session` 注入的 cd 不进命令历史（未经 TerminalCanvas 的 lineBuf），这是真实终端命令的既有语义边界。
+  2. 「在新标签打开」：本地沿用当前 tab 的 shell/hostId，SSH 复用当前 `ssh` 连接配置（host/凭证/密钥），目标目录作为 `cwd` 传给 `pane.openTerminalForHost`，新 tab 落到当前活动 pane 并激活。
+  3. SSH 远端起始目录需后端支持：`create_ssh_session` 新增 `cwd: Option<String>` 参数（含长度护栏），`SshConnectParams` 加 `cwd` 字段；`src/session/ssh.rs` 在 `request_shell` 成功后延时 120ms 发 `cd '<dir>'\r` 到远端 shell（单引号包裹、拒绝含单引号/换行的路径防注入，失败仅告警不影响会话）。`TerminalCanvas.vue` 的 `create_ssh_session` invoke 带上 `cwd: props.cwd ?? null`（普通 SSH tab 为 null，用登录默认目录）。
+- 约束与权衡：本地 `cwd` 用面板的 `/` 风格路径，Win32 Rust 与远端 POSIX shell 均接受；SSH 的 cd 走远端 shell 而非 SFTP，命令会出现在终端回显里（用户期望的「cd 进入」语义），不记入命令历史。SSH 连接是异步的，带 cwd 的新 tab 面板起始目录直接用 tab.cwd，不依赖尚未就绪的 `sftp_cwd`。cd 延时 120ms 是给 shell 初始化的经验值；单引号内含 `'` 的目录放弃 cd（极罕见），最坏落在登录默认目录，不影响连接。未改快捷键（无需 `KEYMAP.md` 更新）、未新增依赖。
+- 验证：`cargo check --no-default-features` 0 警告；`cargo test --no-default-features` 54 passed / 1 ignored；独立 target 下 `cargo clippy -- -D warnings` 0 error / 0 warning；`npm --prefix ./frontend run build` 通过（vue-tsc 0 error）；IDE 诊断 0 条。需用户实机确认：右键目录「进入路径」后主窗体终端真实执行 cd（终端 prompt 切到目标目录、文件面板跟随）、CMD/PowerShell/Git Bash/SSH 各 shell 引号正确；右键目录「在新标签打开」本地新 tab 落在目标目录、SSH 新 tab 复用原连接并在远端 cd 到目标目录（终端可见 cd 回显）；普通 SSH tab 不受影响。
+
 ## 2026-11-17 修复候选列表向上弹出时删条目后底角漂移
 
 - 背景/动机：用户反馈命令历史候选列表在光标**下方**弹出时正常，在光标**上方**（底部空间不足翻转上来）弹出时按 Del 删除一条后，弹窗右上角位置不变、底边随高度变矮而上移，观感错误——上方弹出应锚定底边（左下/右下角不动），让顶边随高度移动。此前记在 `PROMPT_TEMPLATE.md` 遗留缺陷里。

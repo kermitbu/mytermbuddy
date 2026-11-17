@@ -64,6 +64,18 @@
           </template>
         </template>
         <div class="ctx-sep" />
+        <button
+          v-if="ctxMenu.entry?.is_dir"
+          class="ctx-item"
+          title="在主窗体终端执行 cd 进入该目录（绝对路径）"
+          @click="enterDirInTerminalFromMenu"
+        >进入路径</button>
+        <button
+          v-if="ctxMenu.entry?.is_dir"
+          class="ctx-item"
+          title="新开一个同会话的终端标签，并以该目录为起始目录"
+          @click="openDirInNewTabFromMenu"
+        >在新标签打开</button>
         <button class="ctx-item" @click="mkdirFromMenu">新建目录</button>
         <button class="ctx-item" @click="uploadFromMenu">上传文件…</button>
         <button class="ctx-item" @click="refreshFromMenu">刷新</button>
@@ -511,6 +523,68 @@ function renameFromMenu() {
 function removeFromMenu() {
   closeCtxMenu();
   void removeSelected();
+}
+
+/**
+ * 菜单项：进入路径——在主窗体终端里真实执行 `cd <绝对路径>`，让 shell 切换当前目录，
+ * 文件面板随后跟随（走终端 cd 的显示与历史语义，而非只改面板视图）。
+ * 用 write_session 一次性写入整条命令（符合「攒一批一次性发」的性能约束）。
+ */
+async function enterDirInTerminalFromMenu() {
+  const entry = ctxMenu.value?.entry;
+  const sid = sessionId.value;
+  closeCtxMenu();
+  if (!entry || !sid || !entry.is_dir) return;
+  const dir = joinPath(currentPath.value, entry.name);
+  const cls = isRemote.value ? "ssh" : shellClass(activeTab.value?.shell);
+  // CMD 不认单引号且跨盘要 /d；其余 shell 用单引号包裹。路径含所用引号或换行则放弃，
+  // 避免把目录名拼成注入到真实 shell 的额外命令。
+  const quote = cls === "cmd" ? '"' : "'";
+  if (dir.includes(quote) || dir.includes("\n") || dir.includes("\r")) {
+    error.value = "目录名含引号或换行，无法在终端执行 cd";
+    return;
+  }
+  // CMD 内建 cd 对正斜杠兼容性差，转成反斜杠更稳（其余 shell 都用 `/` 即可）
+  const shellDir = cls === "cmd" ? dir.replace(/\//g, "\\") : dir;
+  const cmd = cls === "cmd" ? `cd /d ${quote}${shellDir}${quote}` : `cd ${quote}${shellDir}${quote}`;
+  error.value = "";
+  try {
+    // write_session 一次性写入整条命令（含回车），让 shell 真实执行；不逐字符 invoke
+    await invoke("write_session", { sessionId: sid, text: `${cmd}\r` });
+    loading.value = true;
+    try {
+      const ok = await applyPath(dir, sid);
+      if (!ok) error.value = `已发送 cd 命令，但无法读取目录：${dir}`;
+    } finally {
+      loading.value = false;
+    }
+  } catch (e) {
+    error.value = String(e);
+  }
+}
+
+/**
+ * 菜单项：在目录上右键「在新标签打开」——新开同会话终端 tab，并以该目录为起始目录。
+ * - 本地：沿用当前 tab 的 shell 与 hostId，cwd 设为目标目录；后端 create_session 接受 cwd，
+ *   shell 启动即落在目标目录（系统菜单那种「在此打开终端」语义）。
+ * - SSH：复用当前连接参数（host/user/密码/密钥等原样），cwd 作为远端起始目录传给
+ *   create_ssh_session（后端在 shell 就绪后发一条 cd）；不新开连接之外的认证信息。
+ * 新 tab 由 openTerminalForHost 落到当前活动 pane 并激活，与「新建终端」一致。
+ */
+function openDirInNewTabFromMenu() {
+  const tab = activeTab.value;
+  const dirName = ctxMenu.value?.entry?.name;
+  closeCtxMenu();
+  if (!tab || !dirName || !tab.hostId) return;
+  // joinPath 产出 `/` 风格路径：本地 Win32 路径 Rust 接受；SSH 远端多为 POSIX 路径同样适用
+  const dir = joinPath(currentPath.value, dirName);
+  pane.openTerminalForHost({
+    id: tab.hostId,
+    name: tab.title.replace(/^\d+\.\s*/, ""),
+    shell: tab.shell,
+    ssh: tab.ssh,
+    cwd: dir,
+  });
 }
 
 /** 菜单项：新建目录（复用按钮实现） */

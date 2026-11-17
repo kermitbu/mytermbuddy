@@ -45,6 +45,9 @@ pub struct SshConnectParams {
     pub scrollback: usize,
     /// SSH 公钥认证引用（Phase 6 M1）；为 None 时退回密码登录（保留现有 password 方案）
     pub public_key: Option<PublicKeyRef>,
+    /// 远端起始目录（文件面板「在新标签打开」传入）：shell 就绪后发一条 cd 进入；
+    /// None 用登录默认目录。单引号包裹发送，含单引号的路径直接放弃 cd（防命令注入）。
+    pub cwd: Option<String>,
 }
 
 /// 公钥认证引用（Phase 6 M1）：私钥可来自加密存储（key_id）或直接内联（key_data）。
@@ -294,6 +297,21 @@ async fn connect_and_run(
         .request_shell(true)
         .await
         .map_err(|e| format!("ssh 启动 shell 失败: {e}"))?;
+
+    // 远端起始目录：文件面板「在新标签打开」时带 cwd，shell 就绪后发一条 cd。
+    // 用短延时等 shell 完成初始化再写 stdin，否则部分 shell 会丢弃启动瞬间的输入；
+    // 单引号包裹路径并拒绝含单引号 / 换行的路径，防注入到远端 shell。冷路径一次性 clone 可接受。
+    if let Some(dir) = params.cwd.clone() {
+        if !dir.contains('\'') && !dir.contains('\n') && !dir.contains('\r') {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            let cmd = format!("cd '{}'\r", dir.trim_end_matches('/'));
+            if let Err(e) = channel.data_bytes(cmd.into_bytes()).await {
+                log::warn!("ssh 初始 cd 失败（会话仍可用）: {e}");
+            }
+        } else {
+            log::warn!("ssh 初始目录含非法字符，跳过 cd: {dir}");
+        }
+    }
 
     // 连接成功：登记会话（host status → connected）
     let mgr = app.state::<crate::session::SessionManager>();

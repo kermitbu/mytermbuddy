@@ -905,6 +905,8 @@ pub fn create_ssh_session(
     display_name: String,
     group: String,
     public_key: Option<ssh::PublicKeyRef>,
+    // 远端起始目录（文件面板「在新标签打开」传入）：shell 就绪后发一条 cd 进入；None 用登录默认目录
+    cwd: Option<String>,
 ) -> Result<(), String> {
     // IPC 数据校验（安全第 11 条）：尺寸合理上限 + 关键字段非空/长度护栏，禁止信任前端输入
     let cols = cols.clamp(2, 500);
@@ -938,6 +940,13 @@ pub fn create_ssh_session(
             }
         }
     }
+    // 远端起始目录护栏：仅长度限制；内容由远端 shell 自行解析，非法目录最坏 cd 失败，
+    // 用单引号包裹发送（见 ssh.rs），不允许内嵌单引号，防命令注入到远端 shell。
+    if let Some(d) = &cwd {
+        if d.len() > 4096 {
+            return Err("cwd too long".into());
+        }
+    }
     // 幂等：已存在的会话只调整尺寸（与 create_session 一致），避免重复连接
     if registry.contains(&session_id) {
         return registry.resize(&session_id, cols, rows);
@@ -962,6 +971,7 @@ pub fn create_ssh_session(
         rows,
         scrollback: config.scrollback_lines(),
         public_key: public_key.clone(),
+        cwd,
     };
     let handle = ssh::spawn_ssh_session(&runtime, app, session_id.clone(), params);
     registry.insert(session_id, handle);
