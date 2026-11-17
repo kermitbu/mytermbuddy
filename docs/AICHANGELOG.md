@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-11-17 修复系统右键菜单坐标浮点导致 Tauri 参数校验失败
+
+- 背景/动机：用户实机反馈点「系统右键菜单」报 `invalid args 'x' ... invalid type: floating point 406.2, expected i32`。改动子菜单样式后弹出坐标取自 `getBoundingClientRect().right/top`，这两个值是浮点数，而 Rust 命令 `show_system_context_menu(path, x: i32, y: i32)` 要求整数，Tauri 严格反序列化时直接拒绝。
+- 关键改动点（仅 `frontend/src/components/SftpPanel.vue`）：在 `showSystemMenu` 入口把 rawX/rawY 用 `Math.round` 取整后再 invoke，一处覆盖 hover 延时与点击两个调用点。
+- 约束与权衡：取整误差最多 0.5 CSS 像素，对菜单弹出位置无感知影响。未改 Rust、未改依赖、未改快捷键。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error）。需用户实机确认：悬停 / 点击「系统右键菜单」不再报参数错误，原生菜单正常贴着菜单项右侧弹出。
+
 ## 2026-11-17 系统右键菜单改为子菜单样式（右箭头 + 悬停右侧展开）
 
 - 背景/动机：用户希望文件面板里的「系统右键菜单」项看起来像系统菜单的二级菜单——带右箭头，悬停时在侧边展开原生菜单，而不是点一下就地弹出。

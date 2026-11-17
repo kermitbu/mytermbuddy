@@ -552,12 +552,16 @@ function cancelSystemMenu() {
 }
 
 /** 真正弹出系统菜单：x/y 是菜单项右边缘 / 顶部的 CSS 坐标，Rust 内部换算成屏幕坐标 */
-function showSystemMenu(x: number, y: number) {
+function showSystemMenu(rawX: number, rawY: number) {
   if (systemMenuOpen.value) return;
   const target = ctxMenu.value?.entry
     ? joinPath(currentPath.value, ctxMenu.value.entry.name)
     : currentPath.value;
   if (!target || isRemote.value || !isWindowsHost) return;
+  // getBoundingClientRect 返回浮点数，而 Rust 命令参数是 i32，Tauri 对浮点会拒绝反序列化；
+  // 在入口统一取整，覆盖 hover 与点击两个调用点。
+  const x = Math.round(rawX);
+  const y = Math.round(rawY);
   systemMenuOpen.value = true;
   // 保留本层的菜单状态：系统菜单是独立模态窗口，用户点它时不会触发本层的 pointerdown，
   // 但 Esc / 点空白会在 onCtxGlobal* 里关掉本层，届时由 finally 复位标志。
