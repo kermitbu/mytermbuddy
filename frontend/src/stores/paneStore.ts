@@ -153,6 +153,17 @@ const firstLeaf = (node: PaneNode | null): PaneLeaf | null => {
   return firstLeaf(node.children[0]) ?? firstLeaf(node.children[1]);
 };
 
+/**
+ * 按深度优先顺序收集所有 leaf（children[0] 是左/上、children[1] 是右/下，
+ * 与 PaneView 的渲染顺序一致），供跨 pane 的全局 tab 切换使用。
+ * 导出供单测验证顺序，不参与响应式。
+ */
+export const collectLeaves = (node: PaneNode | null): PaneLeaf[] => {
+  if (!node) return [];
+  if (node.kind === "leaf") return [node];
+  return [...collectLeaves(node.children[0]), ...collectLeaves(node.children[1])];
+};
+
 /** 按会话 id 查找已开的 tab（返回 tab 所在 leaf id，用于激活定位） */
 const findTabBySession = (
   node: PaneNode | null,
@@ -512,23 +523,37 @@ export const usePaneStore = defineStore("pane", () => {
     if (wasActiveTabInActivePane) syncActiveSelection();
   };
 
-  /** 活动 pane 内切换到下一个 tab（末尾→循环到第一个） */
-  const nextTab = () => {
-    const leaf = activePaneId.value ? findLeaf(root.value, activePaneId.value) : null;
-    if (!leaf || leaf.tabs.length <= 1) return;
-    const idx = leaf.tabs.findIndex((t) => t.id === leaf.activeTabId);
-    const next = (idx + 1) % leaf.tabs.length;
-    activateTab(leaf.id, leaf.tabs[next].id);
+  /**
+   * 跨分屏切换 tab：把所有 pane 的 tab 按视觉顺序（DFS，左→右、上→下）展平成全局序列，
+   * 在当前 tab 上前进 / 后退一位，末尾与开头循环相连。
+   *
+   * 为什么不用「只在活动 pane 内循环」：分屏后用户按 Ctrl+Tab 期望能走到相邻 pane 的 tab，
+   * 旧实现只在本 leaf 内回绕，永远到不了别的 pane，看起来像快捷键失效。
+   * 定位当前 tab 用 activePaneId + activeTabId（而非 sessionId，broadcast tab 无 sessionId）；
+   * 找不到锚点（如刚关掉最后一个 tab）时退到序列首项 / 末项，仍可用。
+   */
+  const stepTab = (delta: 1 | -1) => {
+    const leaves = collectLeaves(root.value);
+    const flat: { paneId: string; tabId: string }[] = [];
+    for (const leaf of leaves) {
+      for (const tab of leaf.tabs) flat.push({ paneId: leaf.id, tabId: tab.id });
+    }
+    if (flat.length <= 1) return; // 全局只有一个 tab 时无可切换
+    const activeLeaf = leaves.find((l) => l.id === activePaneId.value);
+    const cur = flat.findIndex(
+      (item) => item.paneId === activePaneId.value && item.tabId === activeLeaf?.activeTabId,
+    );
+    // 找不到锚点（活动 pane 无 tab / 刚关闭）时：next 落到首项、prev 落到末项
+    const base = cur < 0 ? (delta === 1 ? -1 : 0) : cur;
+    const target = flat[(base + delta + flat.length) % flat.length];
+    activateTab(target.paneId, target.tabId);
   };
 
-  /** 活动 pane 内切换到上一个 tab（开头→循环到最后一个） */
-  const prevTab = () => {
-    const leaf = activePaneId.value ? findLeaf(root.value, activePaneId.value) : null;
-    if (!leaf || leaf.tabs.length <= 1) return;
-    const idx = leaf.tabs.findIndex((t) => t.id === leaf.activeTabId);
-    const prev = (idx - 1 + leaf.tabs.length) % leaf.tabs.length;
-    activateTab(leaf.id, leaf.tabs[prev].id);
-  };
+  /** 全局下一个 tab（当前 pane 末尾 → 下一个 pane 首个；全局末尾 → 开头） */
+  const nextTab = () => stepTab(1);
+
+  /** 全局上一个 tab（当前 pane 开头 → 上一个 pane 末个；全局开头 → 末尾） */
+  const prevTab = () => stepTab(-1);
 
   /** 关闭活动 pane 的活动 tab */
   const closeActiveTab = () => {

@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-11-17 修复 Ctrl+Tab / Ctrl+Shift+Tab 分屏下无法跨 pane 切换
+
+- 背景/动机：用户反馈分屏时 `Ctrl+Shift+Tab`（及 `Ctrl+Tab`）只在当前 pane 的 tab 里回绕，到头就停，无法切到相邻 pane 的 tab（此前记在 `PROMPT_TEMPLATE.md` 遗留缺陷里）。
+- 根因：`paneStore.nextTab/prevTab` 只用 `findLeaf(root, activePaneId)` 取当前 leaf，在它自己的 `tabs` 内 `(idx±1) % len` 循环，从不触及其它 leaf；项目也没有任何键盘切 pane 的 action。
+- 关键改动点（`frontend/src/stores/paneStore.ts`）：新增导出纯函数 `collectLeaves(node)` 按 DFS（children[0] 左/上、children[1] 右/下，与 PaneView 渲染一致）收集所有 leaf；`nextTab/prevTab` 统一走新的 `stepTab(delta)`——把所有 pane 的 tab 按视觉顺序展平成全局序列，按 `activePaneId + activeTabId` 定位当前 tab 后前进/后退一位并 `activateTab`（该 action 会把目标 pane 设为活动 pane、同步侧栏高亮），全局末尾/开头循环相连；找不到锚点时 next 落首项、prev 落末项；全局仅一个 tab 时不动作。`docs/KEYMAP.md` 补注「标签切换为全局跨分屏」语义。
+- 约束与权衡：用 tab 展平序列而非「每个 pane 仅当前 tab」的方案，连续按 `Ctrl+Tab` 能依次走到所有 pane 的所有 tab，最贴合「跨分屏切换 tab」直觉；定位用 `activeTabId` 而非 `sessionId`（broadcast tab 无 sessionId），避免漏锚。未改键位组合（无 `KEYMAP.md` 键位表变更，仅补语义说明）、未改 Rust、未新增依赖、未加前端测试框架。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条；临时 Node 脚本模拟两 pane（A1-A3 / B1-B2）验证 DFS 顺序与循环：A3→B1→B2→A1→A2、反向 A2→A1→B2，均正确（脚本已删除）。需用户实机确认：分屏下 Ctrl+Tab / Ctrl+Shift+Tab 可从当前 pane 末尾跨到相邻 pane、全局循环正确、活动 pane 高亮与侧栏选中跟随。
+
 ## 2026-11-17 系统右键菜单改为完整菜单（补回第三方 shell 扩展项）
 
 - 背景/动机：用户反馈弹菜单里没有资源管理器里常见的「通过 CodeBuddy CN 打开」「添加到压缩文件」「发送到」「打开方式」等第三方项，要求「与在文件上右键完全一样」。

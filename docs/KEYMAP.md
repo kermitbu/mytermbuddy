@@ -21,6 +21,8 @@
 | 关闭当前标签 | `closeTab` | `Ctrl+W`, `Alt+Q` | `App.vue` 窗口捕获 | 终端聚焦时 |
 | 下一个标签 | `nextTab` | `Ctrl+Tab`, `Ctrl+PgDn` | `App.vue` 窗口捕获 | 终端聚焦时 |
 | 上一个标签 | `prevTab` | `Ctrl+Shift+Tab`, `Ctrl+PgUp` | `App.vue` 窗口捕获 | 终端聚焦时 |
+
+> 标签切换为**全局跨分屏**：把所有 pane 的 tab 按视觉顺序（左→右、上→下）串成一条序列，到当前 pane 末尾会进入下一个 pane 的标签，全局末尾/开头循环相连（分屏下按 `Ctrl+Tab` 可依次走到所有 pane 的 tab）。
 | 复制终端选区 | `copy` | `Ctrl+Shift+C`, `Ctrl+Insert`, `Alt+C` | `TerminalCanvas.vue` 终端内 | 终端聚焦时 |
 | 粘贴到终端 | `paste` | `Ctrl+Shift+V`, `Shift+Insert`, `Alt+V` | `TerminalCanvas.vue` 终端内 | 终端聚焦时 |
 | 清屏（清空回滚） | `clearScreen` | `Ctrl+Shift+K`, `Ctrl+L` | `TerminalCanvas.vue` 终端内 | 终端聚焦时 |
