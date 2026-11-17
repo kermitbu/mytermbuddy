@@ -1,6 +1,15 @@
 # AI 变更记录
 
-## 2026-11-13 修正命令历史候选列表毛玻璃不可见（底色遮住模糊结果）
+## 2026-11-17 文件面板支持右键菜单与 Windows 系统原生右键菜单
+
+- 背景/动机：文件管理面板此前只能靠底部按钮操作，用户希望在文件列表上直接右键唤起常用操作，并能在需要「打开方式 / 属性 / 压缩」等资源管理器原生能力时，从菜单里一键弹出系统右键菜单。系统菜单选项只在 Windows 本地会话出现，SSH 远端路径不适用。
+- 关键改动点：
+  1. 新增仅 Windows 编译的依赖 `windows = "0.62.2"`（`Cargo.toml` 的 `[target.'cfg(windows)'.dependencies]`，复用 Tauri 已带入的同版本，Cargo.lock 只在根包依赖表加一行，不引入新包版本；`cargo tree --target x86_64-unknown-linux-gnu` 下 0 个 windows 0.62，保证其它平台可编译）。
+  2. `src/shell_integration.rs` 新增 `show_system_context_menu`（`main.rs` 注册）：CSS 坐标按窗口缩放换算为屏幕坐标，`SHParseDisplayName` → `SHGetDesktopFolder` → `GetUIObjectOf::<IContextMenu>` → `CreatePopupMenu` + `QueryContextMenu` → `TrackPopupMenu(TPM_RETURNCMD)` → `InvokeCommand`，用 RAII guard 保证所有返回路径都 `CoUninitialize` / `DestroyMenu` / `CoTaskMemFree`。非 Windows 编译走 `#[cfg(not(windows))]` 分支返回错误。
+  3. `frontend/src/components/SftpPanel.vue`：列表行与空白处分别右键打开 Teleport 到 body 的菜单（边界回收 + 点外部 / Esc / 切 tab 关闭）；文件项含进入 / 下载、复制本地路径、重命名、删除、新建目录、上传、刷新；本地文件项与空白处在 `isWindowsHost`（`navigator.platform` 含 win）时多一项「系统右键菜单…」，调用上面的命令并在执行后刷新列表（原生菜单里的删除 / 重命名不经过面板，不刷新会导致界面与磁盘不一致）。
+- 约束与权衡：系统菜单只服务本地会话——远端路径传 `SHParseDisplayName` 会被当成 shell 项解析，语义错误，故前端对 SSH 会话不渲染该项、后端仍以路径存在性二次校验。弹菜单是同步阻塞调用，Tauri 命令线程会一直等到用户选择，期间前端只关掉自己的菜单、不禁用列表（用户仍可操作，但系统菜单模态会拦截大多数输入）。`navigator.platform` 仅用于隐藏无效入口，真正的平台与路径守卫在 Rust 侧。未改快捷键（无需更新 `KEYMAP.md`）、未改配置项、未新增前端依赖。
+- 验证：`cargo check --no-default-features` 0 警告；`cargo test --no-default-features` 53 passed / 1 ignored；`cargo clippy -- -D warnings`（因 build 脚本写 `libresource.a` 被其它进程占用，改在独立 `CARGO_TARGET_DIR` 下运行）0 error / 0 warning；`cargo tree` 两平台对比确认 windows crate 仅 Windows 编译；`npm --prefix ./frontend run build` 通过（vue-tsc 0 error）；IDE 诊断 0 条。需用户实机确认：Windows 本地会话下右键文件 / 空白处出现菜单，点「系统右键菜单…」弹出资源管理器原生菜单，选「打开」/「属性」等生效且列表随后刷新；SSH 会话下无该入口；切 tab / Esc / 点外部菜单正常收起。
+
 
 - 背景/动机：用户反馈上一轮加的毛玻璃「看不出来模糊效果」。根因是 `backdrop-filter` 只过滤元素**背后**的内容，元素自身的 `background` 绘制在模糊结果之上；初版用了 90% 不透明底色，只剩约 10% 的模糊结果能透出，肉眼几乎分辨不出。
 - 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue` 的 `.term-suggest`）：把毛玻璃声明拆到 `@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))` 分支——支持时底色降为 `color-mix(in srgb, var(--bg-elevated) 70%, transparent)`、模糊半径由 `blur(12px)` 加大到 `blur(18px)`（同时写 `-webkit-` 前缀）；基础规则保留 `92%` 较实底色，作为环境不支持 `backdrop-filter` 时的兜底，保证候选项仍可读。

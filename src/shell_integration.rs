@@ -1,10 +1,13 @@
-//! Windows 资源管理器右键菜单集成。
+//! Windows 资源管理器右键菜单集成，以及应用内弹出系统原生右键菜单。
 //!
-//! 只写当前用户注册表（HKCU），无需管理员权限：
+//! 注册集成只写当前用户注册表（HKCU），无需管理员权限：
 //! - `Directory\shell\MyTerm`：在文件夹本身上右键，参数 `%1` 为目录路径；
 //! - `Directory\Background\shell\MyTerm`：在文件夹空白处右键，参数 `%V` 为当前目录。
 //!
 //! 菜单项执行 `"<exe>" "<目录>"`，应用启动后由前端据此新建 tab 并切到该目录。
+//! 应用内弹菜单由文件面板调用 `show_system_context_menu`：给定本地路径与屏幕坐标，
+//! 借 Shell 的 `IContextMenu` 拿到与资源管理器一致的菜单并同步等待用户选择，
+//! 选中项通过 `InvokeCommand` 执行（打开、复制路径、属性等由系统 / shell 扩展提供）。
 
 use std::process::Command;
 use tauri::State;
@@ -107,6 +110,161 @@ pub fn set_shell_integration(enabled: bool) -> Result<(), String> {
     {
         let _ = enabled;
         Err("资源管理器右键集成仅支持 Windows".into())
+    }
+}
+
+/// 在应用内弹出 Windows 资源管理器的原生右键菜单（文件面板「系统右键菜单」入口）。
+///
+/// 参数：`path` 必须是本机存在的文件 / 目录绝对路径（仅本地会话可调用，SSH 远端路径无意义）；
+/// `x` / `y` 是前端传来的 **CSS 像素** 坐标，相对 WebView 客户区左上角，内部按窗口缩放
+/// 换算成物理像素后经 `ClientToScreen` 转成屏幕坐标。
+///
+/// 执行流程（全程同步阻塞，直到用户选中菜单项或点空白关闭）：
+/// 1. `SHParseDisplayName` 把路径解析成 shell 的绝对 PIDL；
+/// 2. `SHGetDesktopFolder` + `GetUIObjectOf` 取该对象的 `IContextMenu`（含系统已装的 shell 扩展）；
+/// 3. `CreatePopupMenu` + `QueryContextMenu` 让 shell 填充菜单项；
+/// 4. `TrackPopupMenu(TPM_RETURNCMD)` 弹出并等待选择，返回被选命令 id（0 = 取消）；
+/// 5. 用 `InvokeCommand` 执行该命令，`lpVerb` 按 shell 约定传 MAKEINTRESOURCEA(id - idcmdFirst)。
+///
+/// 线程与 COM：`CoInitializeEx(APARTMENTTHREADED)` 在 Tauri 命令线程初始化 STA 单元，
+/// Shell 的 COM 接口要求 STA；用 RAII guard 保证任何路径（含 `?` 提前返回）都配对
+/// `CoUninitialize` / `DestroyMenu` / `CoTaskMemFree`，避免泄漏与菜单残留。
+///
+/// 非 Windows 平台直接返回错误，前端据会话类型与平台决定不渲染该菜单项。
+#[tauri::command]
+pub fn show_system_context_menu(
+    path: String,
+    x: i32,
+    y: i32,
+    window: tauri::Window,
+) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::Graphics::Gdi::ClientToScreen;
+        use windows::Win32::System::Com::{
+            CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED,
+        };
+        use windows::Win32::UI::Shell::{
+            SHGetDesktopFolder, SHParseDisplayName, CMF_EXPLORE, CMINVOKECOMMANDINFO,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreatePopupMenu, DestroyMenu, TrackPopupMenu, SW_SHOWNORMAL, TPM_RETURNCMD,
+        };
+        use windows::core::PCSTR;
+
+        if path.trim().is_empty() || !std::path::Path::new(&path).exists() {
+            return Err("路径不存在，无法打开系统菜单".into());
+        }
+
+        /// COM 单元守卫：只有 CoInitializeEx 返回 S_OK 时才在本 guard 析构时配对反初始化；
+        /// 返回 RPC_E_CHANGED_MODE（调用线程已是其它套间）时不能反初始化别人的单元。
+        struct ComGuard(bool);
+        impl Drop for ComGuard {
+            fn drop(&mut self) {
+                if self.0 {
+                    unsafe { CoUninitialize() };
+                }
+            }
+        }
+
+        /// 菜单与 PIDL 守卫：确保错误路径也销毁弹出的菜单、释放 shell 分配的内存。
+        struct MenuGuard {
+            hmenu: Option<windows::Win32::UI::WindowsAndMessaging::HMENU>,
+            pidl: Option<*mut windows::Win32::UI::Shell::Common::ITEMIDLIST>,
+        }
+        impl Drop for MenuGuard {
+            fn drop(&mut self) {
+                unsafe {
+                    if let Some(h) = self.hmenu.take() {
+                        let _ = DestroyMenu(h);
+                    }
+                    if let Some(p) = self.pidl.take() {
+                        CoTaskMemFree(Some(p as *const std::ffi::c_void));
+                    }
+                }
+            }
+        }
+
+        unsafe {
+            // Tauri 命令在线程池执行，每次调用的线程套间状态未知：显式初始化 STA。
+            // S_FALSE 表示该线程已初始化为 STA，同样记下由本调用负责配对反初始化。
+            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            if hr.is_err() {
+                return Err(format!("初始化 COM 失败: {hr:?}"));
+            }
+            let _com = ComGuard(true);
+
+            let hwnd = window.hwnd().map_err(|e| format!("获取窗口句柄失败: {e}"))?;
+            let scale = window.scale_factor().unwrap_or(1.0);
+            // WebView 客户区 CSS 坐标 → 物理坐标 → 屏幕坐标（TrackPopupMenu 用屏幕坐标）
+            let mut pt = POINT {
+                x: ((x as f64) * scale).round() as i32,
+                y: ((y as f64) * scale).round() as i32,
+            };
+            let _ = ClientToScreen(hwnd, &mut pt);
+
+            let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+            let mut pidl: *mut windows::Win32::UI::Shell::Common::ITEMIDLIST =
+                std::ptr::null_mut();
+            SHParseDisplayName(
+                windows::core::PCWSTR(wide.as_ptr()),
+                None,
+                &mut pidl,
+                0,
+                None,
+            )
+            .map_err(|e| format!("解析路径失败: {e}"))?;
+            let mut guard = MenuGuard {
+                hmenu: None,
+                pidl: Some(pidl),
+            };
+
+            let desktop = SHGetDesktopFolder().map_err(|e| format!("获取 Shell 桌面失败: {e}"))?;
+            let ctx: windows::Win32::UI::Shell::IContextMenu = desktop
+                .GetUIObjectOf(hwnd, &[pidl as *const _], None)
+                .map_err(|e| format!("获取系统菜单接口失败: {e}"))?;
+
+            let hmenu = CreatePopupMenu().map_err(|e| format!("创建菜单失败: {e}"))?;
+            guard.hmenu = Some(hmenu);
+            ctx.QueryContextMenu(hmenu, 0, 1, 0x7FFF, CMF_EXPLORE)
+                .ok()
+                .map_err(|e| format!("填充系统菜单失败: {e}"))?;
+
+            // TPM_RETURNCMD：不自行分发命令，返回用户点击的 id 交由 InvokeCommand 执行。
+            let cmd = TrackPopupMenu(
+                hmenu,
+                TPM_RETURNCMD,
+                pt.x,
+                pt.y,
+                Some(0),
+                hwnd,
+                None,
+            );
+            if cmd.0 <= 0 {
+                return Ok(()); // 用户点了菜单外 / Esc，无操作
+            }
+            let info = CMINVOKECOMMANDINFO {
+                cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
+                fMask: 0,
+                hwnd,
+                // MAKEINTRESOURCEA：id 低 16 位按指针传递（verb = id - idcmdFirst）
+                lpVerb: PCSTR::from_raw((cmd.0 - 1) as *const u8),
+                lpParameters: PCSTR::null(),
+                lpDirectory: PCSTR::null(),
+                nShow: SW_SHOWNORMAL.0,
+                dwHotKey: 0,
+                hIcon: std::mem::zeroed(),
+            };
+            ctx.InvokeCommand(&info)
+                .map_err(|e| format!("执行系统菜单命令失败: {e}"))?;
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (path, x, y, window);
+        Err("系统右键菜单仅支持 Windows 本地文件".into())
     }
 }
 

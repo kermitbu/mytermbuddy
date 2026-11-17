@@ -235,6 +235,7 @@ fn main() {
             shell_integration::shell_integration_status,
             shell_integration::set_shell_integration,
             shell_integration::take_open_directory,
+            shell_integration::show_system_context_menu,
             config::get_config,
             config::set_config,
             config::reset_config,

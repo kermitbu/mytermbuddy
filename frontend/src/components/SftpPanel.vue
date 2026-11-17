@@ -6,7 +6,7 @@
       <button @click="goHome" :disabled="!activeTab || loading" title="起始目录">⌂</button>
       <button @click="refresh" :disabled="!activeTab || loading" title="刷新">⟳</button>
     </div>
-    <div class="sftp-list" v-if="activeTab">
+    <div class="sftp-list" v-if="activeTab" @contextmenu="onContextMenu($event, null)">
       <div
         v-for="e in entries"
         :key="e.name"
@@ -14,6 +14,7 @@
         :class="{ sel: selected === e.name }"
         @click="selected = e.name"
         @dblclick="onDblClick(e)"
+        @contextmenu.stop="onContextMenu($event, e)"
       >
         <span class="sftp-icon">{{ e.is_dir ? '📁' : (e.is_symlink ? '🔗' : '📄') }}</span>
         <span class="sftp-name">{{ e.name }}</span>
@@ -31,6 +32,46 @@
       <input ref="fileInput" type="file" style="display:none" @change="onFilePicked" />
     </div>
     <div v-if="!activeTab" class="sftp-hint">请先在会话管理打开一个终端会话，文件列表会跟随主窗体当前终端。</div>
+
+    <!-- 文件列表右键菜单（Teleport 到 body，避免被侧栏 overflow 裁剪） -->
+    <Teleport to="body">
+      <div
+        v-if="ctxMenu"
+        ref="ctxMenuEl"
+        class="sftp-ctx"
+        :style="{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px` }"
+        @pointerdown.stop
+      >
+        <template v-if="ctxMenu.entry">
+          <button class="ctx-item" @click="openFromMenu">
+            {{ ctxMenu.entry.is_dir ? "进入目录" : "下载此文件" }}
+          </button>
+          <template v-if="!isRemote">
+            <button class="ctx-item" @click="copyPathFromMenu">复制本地路径</button>
+            <button class="ctx-item" @click="renameFromMenu">重命名</button>
+            <button class="ctx-item" @click="removeFromMenu">删除</button>
+            <button
+              v-if="isWindowsHost"
+              class="ctx-item"
+              title="弹出 Windows 资源管理器原生菜单（打开方式、属性等）"
+              @click="systemMenuFromMenu"
+            >系统右键菜单…</button>
+          </template>
+        </template>
+        <div class="ctx-sep" />
+        <button class="ctx-item" @click="mkdirFromMenu">新建目录</button>
+        <button class="ctx-item" @click="uploadFromMenu">上传文件…</button>
+        <button class="ctx-item" @click="refreshFromMenu">刷新</button>
+        <template v-if="isWindowsHost && !ctxMenu.entry">
+          <div class="ctx-sep" />
+          <button
+            class="ctx-item"
+            title="对当前目录弹出 Windows 资源管理器原生菜单"
+            @click="systemMenuFromMenu"
+          >系统右键菜单…</button>
+        </template>
+      </div>
+    </Teleport>
   </section>
 </template>
 
@@ -41,14 +82,17 @@
  * - 本地终端：列本机目录，起始目录取 tab.cwd（右键打开目录时记录），否则取与 shell 启动目录一致的默认目录（local_cwd）；
  * - SSH 终端：列远端目录，起始目录取 SFTP 会话的初始绝对目录（通常为远端 home）；
  * - 切换主区活动 tab / 关闭会话时自动重算起始目录并刷新，不再提供手动选择会话的下拉框；
- * - 同名操作按来源分派到 local_* / sftp_* 命令，条目结构一致，列表与按钮无需分支隐藏。
+ * - 同名操作按来源分派到 local_* / sftp_* 命令，条目结构一致，列表与按钮无需分支隐藏；
+ * - 列表行 / 空白处右键弹出自定义菜单（Teleport 到 body）：目录进入、文件下载、新建、上传、
+ *   重命名、删除、复制本地路径、刷新；Windows 本地会话额外提供「系统右键菜单」入口，
+ *   调用 Rust 的 show_system_context_menu 弹出资源管理器原生菜单（远端会话不渲染该项）。
  *
  * 说明：终端提交的 cd 类命令会在「文件管理跟随终端目录」开关开启时同步本面板目录
  * （先校验目录可访问），面板关闭期间的目标会在打开时补上；CMD / PowerShell 打开面板时
  * 还会现查 shell 进程真实目录（`session_cwd`，脚本内 cd 也能跟上）。
  * Git Bash 属 MSYS2，chdir 不同步到 Win32 进程 cwd，只走命令跟踪链路。
  */
-import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore, type TermTab } from "../stores/paneStore";
 import { useConfigStore } from "../stores/configStore";
@@ -193,6 +237,7 @@ let syncSeq = 0;
 async function syncWithActiveTab() {
   const seq = ++syncSeq;
   const tab = activeTab.value;
+  closeCtxMenu(); // 切换活动会话时收起右键菜单，避免菜单项作用于旧会话
   if (!tab) {
     entries.value = [];
     currentPath.value = "";
@@ -249,9 +294,13 @@ watch(() => pane.activeSessionId, () => {
 onMounted(() => {
   void syncWithActiveTab();
   window.addEventListener(SESSION_CWD_EVENT, onSessionCwd);
+  window.addEventListener("pointerdown", onCtxGlobalPointerDown, true);
+  window.addEventListener("keydown", onCtxGlobalKeyDown);
 });
 onBeforeUnmount(() => {
   window.removeEventListener(SESSION_CWD_EVENT, onSessionCwd);
+  window.removeEventListener("pointerdown", onCtxGlobalPointerDown, true);
+  window.removeEventListener("keydown", onCtxGlobalKeyDown);
 });
 
 /** 路径统一为 `/` 风格（后端 local_cwd 已归一化，Rust Path 在 Windows 也接受 `/`） */
@@ -388,6 +437,117 @@ function formatSize(s?: number): string {
   return `${(s / 1024 / 1024).toFixed(1)} MB`;
 }
 
+// ========== 文件列表右键菜单 ==========
+
+/**
+ * 菜单状态：entry 为 null 表示在列表空白处右键（操作当前目录），非 null 表示右键某条目。
+ * 坐标用 clientX/Y（相对视口），与 Teleport 到 body 的 fixed 菜单一致。
+ */
+const ctxMenu = ref<{ entry: FileEntry | null; x: number; y: number } | null>(null);
+const ctxMenuEl = ref<HTMLElement | null>(null);
+
+/**
+ * 运行平台是否 Windows：只用它决定「系统右键菜单」入口是否渲染。
+ * navigator.platform 在 WebView2 上是 "Win32"，与项目 AboutDialog 的取法一致；
+ * 真正的平台守卫在 Rust 命令里（cfg(windows)），前端判断只为避免非 Windows 上出现无效入口。
+ */
+const isWindowsHost = /win/i.test(navigator.platform);
+
+/** 打开菜单：顺带选中被右键的条目（复用现有按钮的状态），并等 DOM 渲染后按视口边界回收坐标 */
+function onContextMenu(e: MouseEvent, entry: FileEntry | null) {
+  if (!activeTab.value) return;
+  e.preventDefault();
+  if (entry) selected.value = entry.name;
+  ctxMenu.value = { entry, x: e.clientX, y: e.clientY };
+  void nextTick(() => {
+    const el = ctxMenuEl.value;
+    if (!el || !ctxMenu.value) return;
+    const rect = el.getBoundingClientRect();
+    ctxMenu.value.x = Math.max(8, Math.min(ctxMenu.value.x, window.innerWidth - rect.width - 8));
+    ctxMenu.value.y = Math.max(8, Math.min(ctxMenu.value.y, window.innerHeight - rect.height - 8));
+  });
+}
+
+/** 关闭菜单（所有菜单项处理器末尾都调用，避免菜单残留） */
+function closeCtxMenu() {
+  ctxMenu.value = null;
+}
+
+/** 菜单项：打开条目（目录进入 / 文件下载），直接复用双击逻辑 */
+function openFromMenu() {
+  const entry = ctxMenu.value?.entry;
+  closeCtxMenu();
+  if (entry) void onDblClick(entry);
+}
+
+/** 菜单项：复制本地路径到系统剪贴板（复用终端复制用的 write_clipboard_text，绕开网页剪贴板权限） */
+function copyPathFromMenu() {
+  const entry = ctxMenu.value?.entry;
+  closeCtxMenu();
+  if (!entry || isRemote.value) return;
+  invoke("write_clipboard_text", { text: joinPath(currentPath.value, entry.name) })
+    .catch((err) => { error.value = String(err); });
+}
+
+/** 菜单项：重命名（复用按钮实现，菜单已把该条目置为 selected） */
+function renameFromMenu() {
+  closeCtxMenu();
+  void renameSelected();
+}
+
+/** 菜单项：删除（复用按钮实现，带确认框） */
+function removeFromMenu() {
+  closeCtxMenu();
+  void removeSelected();
+}
+
+/** 菜单项：新建目录（复用按钮实现） */
+function mkdirFromMenu() {
+  closeCtxMenu();
+  void mkdir();
+}
+
+/** 菜单项：上传文件（复用按钮实现，打开文件选择框） */
+function uploadFromMenu() {
+  closeCtxMenu();
+  upload();
+}
+
+/** 菜单项：刷新列表 */
+function refreshFromMenu() {
+  closeCtxMenu();
+  void refresh();
+}
+
+/**
+ * 菜单项：弹出 Windows 资源管理器原生右键菜单。
+ *
+ * 传目标绝对路径与右键时的 CSS 坐标给 Rust；系统菜单由 shell 自己阻塞等待用户选择，
+ * 执行完后再刷新列表——原生菜单里的「删除 / 重命名」等操作不经过本面板，
+ * 不刷新会出现界面与磁盘不一致。前端先关掉自己的菜单，避免两层菜单重叠。
+ */
+function systemMenuFromMenu() {
+  const target = ctxMenu.value?.entry
+    ? joinPath(currentPath.value, ctxMenu.value.entry.name)
+    : currentPath.value;
+  const x = ctxMenu.value?.x ?? 0;
+  const y = ctxMenu.value?.y ?? 0;
+  closeCtxMenu();
+  if (!target || isRemote.value || !isWindowsHost) return;
+  void invoke("show_system_context_menu", { path: target, x, y })
+    .then(() => refresh())
+    .catch((err) => { error.value = String(err); });
+}
+
+/** 全局监听：点菜单外部 / Esc 关闭；捕获阶段监听，但要放行菜单内部点击（否则菜单项 click 落空） */
+function onCtxGlobalPointerDown(e: PointerEvent) {
+  if (ctxMenuEl.value && e.target instanceof Node && ctxMenuEl.value.contains(e.target)) return;
+  closeCtxMenu();
+}
+function onCtxGlobalKeyDown(e: KeyboardEvent) {
+  if (e.key === "Escape") closeCtxMenu();
+}
+
 </script>
 
 <style scoped>
@@ -494,5 +654,41 @@ function formatSize(s?: number): string {
   color: var(--fg-dim);
   font-size: calc(var(--ui-font-size) - 1px);
   padding: 8px;
+}
+</style>
+
+<!-- Teleport 到 body 的菜单不在本组件 DOM 树内，样式必须非 scoped（与 PaneView 的 tab 菜单一致） -->
+<style>
+.sftp-ctx {
+  position: fixed;
+  z-index: 9999;
+  min-width: 148px;
+  padding: 4px 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  font-size: calc(var(--ui-font-size) - 1px);
+}
+.sftp-ctx .ctx-item {
+  display: block;
+  width: 100%;
+  padding: 5px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+.sftp-ctx .ctx-item:hover {
+  background: var(--accent-soft);
+}
+.sftp-ctx .ctx-sep {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--border);
 }
 </style>
