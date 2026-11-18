@@ -404,7 +404,7 @@ const onDragEnd = () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 40px;
+  min-height: 32px;
   flex-shrink: 0;
   /* 标题栏的 backdrop-filter 会形成独立层叠上下文，下拉菜单的 z-index 被困在里面；
      必须整体提升标题栏层级，否则 DOM 靠后的侧栏（同样有 backdrop-filter）会盖住下拉菜单 */
@@ -441,10 +441,10 @@ const onDragEnd = () => {
 }
 
 .tb-logo {
-  width: 22px;
-  height: 22px;
+  width: 18px;
+  height: 18px;
   object-fit: contain;
-  border-radius: 5px;
+  border-radius: 4px;
 }
 
 .tb-menu {
@@ -458,8 +458,8 @@ const onDragEnd = () => {
   background: none;
   border: none;
   color: var(--fg);
-  /* 胶囊样式：不上下贴边，圆角括住文字 */
-  height: 30px;
+  /* 胶囊样式：不上下贴边，圆角括住文字；高度随标题栏收窄到 24px（32 - 上下各 4） */
+  height: 24px;
   margin: 0 2px;
   border-radius: 6px;
   padding: 0 10px;
@@ -475,7 +475,7 @@ const onDragEnd = () => {
 /* 宽度按最长一行内容自适应，不因固定宽度把短标签挤到换行；至少 200px 保持观感 */
 .tb-dropdown {
   position: absolute;
-  top: 40px;
+  top: 32px;
   left: 0;
   width: max-content;
   min-width: 200px;
@@ -535,8 +535,8 @@ const onDragEnd = () => {
   background: none;
   border: none;
   color: var(--fg-dim);
-  height: 40px;
-  width: 36px;
+  height: 32px;
+  width: 30px;
   border-radius: 0;
   cursor: default;
   font-size: 20px;
@@ -555,8 +555,8 @@ const onDragEnd = () => {
   background: none;
   border: none;
   color: var(--fg);
-  height: 40px;
-  width: 46px;
+  height: 32px;
+  width: 40px;
   border-radius: 0;
   display: flex;
   align-items: center;

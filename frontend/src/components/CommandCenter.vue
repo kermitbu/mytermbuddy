@@ -487,7 +487,8 @@ onUnmounted(() => {
      左右菜单 / 窗口按钮保持自己原本的尺寸，不会被挤压 */
   max-width: 38vw;
   min-width: 0;
-  height: 26px;
+  /* 随标题栏收窄（40→32px）从 26px 缩到 22px，保留上下各 5px 余量 */
+  height: 22px;
   display: flex;
   align-items: center;
   gap: 8px;

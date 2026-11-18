@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-11-18 标题栏高度收窄到约 4/5（40px → 32px）
+
+- 背景/动机：用户要求（此前记在 `PROMPT_TEMPLATE.md` 遗留缺陷）：标题栏太宽，收窄到现有高度的 4/5 左右。
+- 关键改动点：
+  - `frontend/src/components/TitleBar.vue`：`.titlebar min-height` 40→32px；`.tb-menu-btn height` 30→24px；`.tb-dropdown top` 40→32px（下拉紧贴新标题栏底）；`.tb-layout-btn height/width` 40×36→32×30px；`.tb-win-btn height/width` 40×46→32×40px；`.tb-logo` 22→18px。
+  - `frontend/src/components/CommandCenter.vue`：`.cc-box height` 26→22px（随标题栏等比收窄，保留上下各约 5px 余量）。
+- 约束与权衡：`.titlebar` 高度由 min-height 与子元素最大高度共同决定，故把左右按钮高度一起改小，否则会被 40px 按钮撑回原高；命令中心下拉用 `getBoundingClientRect().bottom + 6` 动态定位、不依赖写死高度，无需改；窗口按钮 svg 15px、菜单按钮字号未动，保证可读性。纯 CSS 调整，未改逻辑 / 快捷键（无需 `KEYMAP.md` 更新）/ 依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：标题栏明显变窄，菜单胶囊 / 窗口按钮 / 搜索框比例协调不裁切，下拉菜单仍紧贴标题栏底部、命令中心展开位置正确，拖拽区域正常。
+
 ## 2026-11-18 文件列表文件名不换行、超长横向滚动
 
 - 背景/动机：用户要求（此前记在 `PROMPT_TEMPLATE.md` 遗留缺陷）：文件管理文件名不要换行，改为横向滚动查看。此前长文件名会折成多行，行高被撑大、列表显乱。
