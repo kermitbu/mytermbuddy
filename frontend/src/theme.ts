@@ -102,6 +102,14 @@ const DRACULA_ANSI = [
   "#d6acff", "#ff92df", "#a4ffff", "#ffffff",
 ];
 
+/** LazyVim 默认 Tokyo Night (night 变体) 终端 16 色 */
+const TOKYO_NIGHT_ANSI = [
+  "#15161e", "#f7768e", "#9ece6a", "#e0af68",
+  "#7aa2f7", "#bb9af7", "#7dcfff", "#a9b1d6",
+  "#414868", "#f7768e", "#9ece6a", "#e0af68",
+  "#7aa2f7", "#bb9af7", "#7dcfff", "#c0caf5",
+];
+
 const HC_ANSI = [
   "#222222", "#ff5370", "#7bd88f", "#ffcb6b",
   "#4fc3f7", "#ff79c6", "#89ddff", "#ffffff",
@@ -187,6 +195,24 @@ export const THEMES: ThemePreset[] = [
     term: {
       fg: "#f8f8f2", bg: "#282a36", cursor: "#bd93f9",
       selection: "rgba(189, 147, 249, 0.35)", ansi16: DRACULA_ANSI,
+    },
+  },
+  {
+    id: "lazyvim",
+    label: "LazyVim (Tokyo Night)",
+    desc: "深蓝霓虹风，LazyVim 默认主题",
+    mode: "dark",
+    ui: {
+      base: "#1a1b26", panel: "#1f2335", panelTranslucent: "rgba(31, 35, 53, 0.72)",
+      elevated: "#24283b", border: "#2f334d", borderStrong: "#3b4261",
+      fg: "#c0caf5", fgMuted: "#a9b1d6", fgDim: "#565f89", fgSubtle: "#3b4261",
+      accent: "#7aa2f7", accentSoft: "rgba(122, 162, 247, 0.18)",
+      danger: "#f7768e", warning: "#e0af68", success: "#9ece6a",
+      selection: "rgba(122, 162, 247, 0.35)", hover: "rgba(255, 255, 255, 0.05)",
+    },
+    term: {
+      fg: "#c0caf5", bg: "#1a1b26", cursor: "#c0caf5",
+      selection: "rgba(122, 162, 247, 0.35)", ansi16: TOKYO_NIGHT_ANSI,
     },
   },
   {
