@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-11-18 文件列表文件名不换行、超长横向滚动
+
+- 背景/动机：用户要求（此前记在 `PROMPT_TEMPLATE.md` 遗留缺陷）：文件管理文件名不要换行，改为横向滚动查看。此前长文件名会折成多行，行高被撑大、列表显乱。
+- 根因：`.sftp-name` 用了 `overflow-wrap: anywhere` 允许折行，且 `.sftp-row` 是 block 级 flex 容器、宽度锁在列表可视宽内，`.sftp-list` 的 `overflow:auto` 没有横向内容可滚。
+- 关键改动点（仅 `frontend/src/components/SftpPanel.vue` 的 scoped 样式）：`.sftp-name` 去掉 `overflow-wrap: anywhere` 与 `min-width: 0`，改 `white-space: nowrap`（flex item 不再被压缩到比内容窄）；`.sftp-row` 加 `width: max-content; min-width: 100%; box-sizing: border-box`——行宽取内容宽与容器宽的较大者，超长文件名把行撑宽从而让 `.sftp-list` 的横向滚动生效，短名字仍铺满行使选中/悬停高亮正常；`.sftp-list` 注释补充双向滚动意图。
+- 约束与权衡：`box-sizing: border-box` 保证 `min-width:100%` 含 padding，避免短名字也误出横向滚动条；`.sftp-size` 维持 `flex-shrink:0; width:64px`，横向滚动时大小列跟随行右端。未改任何逻辑 / 依赖 / 快捷键；纯 CSS 行为调整。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：长文件名单行显示不折行，鼠标横向滚动可看全名，短文件名时无横向滚动条且选中/悬停高亮铺满整行。
+
 ## 2026-11-17 文件管理支持「进入路径」与右键目录「在新标签打开」
 
 - 背景/动机：用户要求（此前记在 `PROMPT_TEMPLATE.md` 遗留缺陷）：文件管理支持命令行 cd 进入某个文件夹、支持新 tab cd 进入某个文件夹。确认交互为：右键目录项「进入路径」在**主窗体终端真实执行 cd 到该目录的绝对路径**（不弹窗）；右键目录项「在新标签打开」新开同会话 tab 并以该目录为起始目录。

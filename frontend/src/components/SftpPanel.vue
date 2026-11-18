@@ -720,6 +720,7 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
 }
 .sftp-list {
   flex: 1;
+  /* 双向滚动：纵向遍历文件，横向查看超长文件名（行用 width:max-content 撑宽，见 .sftp-row） */
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -730,6 +731,12 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
   align-items: center;
   gap: 6px;
   padding: 3px 6px;
+  /* 行宽取「内容宽」与「容器宽」的较大者：文件名不换行、超长时撑宽行，
+     由 .sftp-list 的横向滚动查看完整名称；短名字仍铺满行，选中/悬停高亮不走样。
+     border-box 让 min-width:100% 含 padding，避免短名字也误出横向滚动条。 */
+  width: max-content;
+  min-width: 100%;
+  box-sizing: border-box;
   font-size: calc(var(--ui-font-size) - 1px);
   cursor: default;
 }
@@ -743,11 +750,10 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
   width: 16px;
   text-align: center;
 }
-/* 文件名是主信息：占满剩余宽度，正常名称单行完整显示，超长名称自动换行也不截断 */
+/* 文件名是主信息：始终单行完整显示（不换行、不省略），超长部分由列表横向滚动查看 */
 .sftp-name {
   flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 .sftp-size {
   flex-shrink: 0;
