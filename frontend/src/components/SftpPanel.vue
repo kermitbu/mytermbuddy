@@ -906,26 +906,34 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
   padding: 4px 8px 4px 10px;
   border-bottom: 1px solid var(--border);
 }
-/* 路径输入框：与 .modal-row input 同款深色底，聚焦描 accent 边 */
+/* 路径输入框：底横线风格（Material 风），无方正外框；聚焦时横线变 accent 色并加粗 */
 .sftp-path-input {
   flex: 1;
   min-width: 0;
-  height: 24px;
-  padding: 0 8px;
-  background: var(--bg-base);
-  border: 1px solid var(--border);
-  border-radius: 4px;
+  height: 26px;
+  padding: 2px 2px 3px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
   color: var(--fg);
   font-family: inherit;
   font-size: calc(var(--ui-font-size) - 1px);
   outline: none;
   user-select: text;
+  transition: border-color 0.15s ease, border-width 0.15s ease;
 }
 .sftp-path-input:focus {
-  border-color: var(--accent);
+  border-bottom: 2px solid var(--accent);
+  padding-bottom: 2px; /* 补偿加粗 1px，避免聚焦时文字上跳 */
+}
+.sftp-path-input::placeholder {
+  color: var(--fg-dim);
+  opacity: 0.7;
 }
 .sftp-path-input:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
+  border-bottom-style: dashed;
 }
 /* 右侧图标按钮组：上级 / 刷新 / 更多操作 */
 .sftp-toolbar-tools {
