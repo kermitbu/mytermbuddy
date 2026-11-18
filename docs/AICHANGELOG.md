@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-11-18 标题栏字号收小一级
+
+- 背景/动机：用户在上一条标题栏收窄后反馈字体偏大，希望稍小一些。
+- 关键改动点（仅 `frontend/src/components/TitleBar.vue` 文字类字号，图标字号不动）：`.titlebar` 基础 `var(--ui-font-size)` → `calc(var(--ui-font-size) - 1px)`（下拉菜单项继承该字号一起收小）；`.tb-menu-btn` 由 `calc(var(--ui-font-size) + 1px)` 改为 `inherit`（不再比全局大 1px，跟随标题栏基础）；`.tb-shortcut` 由 `-1px` 改为 `calc(var(--ui-font-size) - 2px)`，保持比菜单文字再小一级的层级差。`.tb-layout-btn` 的 `20px` 是 ≡/◧/◨ 符号图标尺寸，非文字，未改。
+- 约束与权衡：所有字号仍基于 `--ui-font-size` 相对计算，用户在设置里调界面字号时标题栏同比缩放；纯 CSS 调整，未改逻辑 / 快捷键 / 依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：菜单文字、下拉项、快捷键提示字号协调不拥挤，界面字号设置变化时标题栏同步缩放。
+
 ## 2026-11-18 标题栏高度收窄到约 4/5（40px → 32px）
 
 - 背景/动机：用户要求（此前记在 `PROMPT_TEMPLATE.md` 遗留缺陷）：标题栏太宽，收窄到现有高度的 4/5 左右。

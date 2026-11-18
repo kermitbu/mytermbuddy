@@ -416,7 +416,8 @@ const onDragEnd = () => {
   -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
   color: var(--fg);
-  font-size: var(--ui-font-size);
+  /* 标题栏整体字号比全局小一级，收窄后更紧凑；下拉项继承此字号 */
+  font-size: calc(var(--ui-font-size) - 1px);
   user-select: none;
 }
 /* 拖拽中：关闭 backdrop-filter（移动非原生窗口时 Chromium 每帧重采样模糊会闪烁），
@@ -464,7 +465,8 @@ const onDragEnd = () => {
   border-radius: 6px;
   padding: 0 10px;
   cursor: default;
-  font-size: calc(var(--ui-font-size) + 1px);
+  /* 跟随标题栏基础字号（不再比全局大 1px） */
+  font-size: inherit;
 }
 
 .tb-menu-btn:hover,
@@ -515,12 +517,12 @@ const onDragEnd = () => {
   color: var(--accent);
 }
 
-/* 菜单项右侧快捷键提示：右对齐置灰 */
+/* 菜单项右侧快捷键提示：右对齐置灰，比菜单文字再小一级 */
 .tb-shortcut {
   margin-left: auto;
   padding-left: 32px;
   color: var(--fg-dim);
-  font-size: calc(var(--ui-font-size) - 1px);
+  font-size: calc(var(--ui-font-size) - 2px);
 }
 
 .tb-right {
