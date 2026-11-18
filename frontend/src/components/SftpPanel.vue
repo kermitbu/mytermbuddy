@@ -35,6 +35,13 @@
 
     <!-- 文件列表：双击目录进入 / 双击文件下载；行与空白处右键弹出菜单 -->
     <div v-if="activeTab" class="sp-list sftp-list" @contextmenu="onContextMenu($event, null)">
+      <!-- 表头行（sticky 固定顶部，与数据行同步横向滚动） -->
+      <div class="sftp-header">
+        <span class="sftp-h-ico" />
+        <span class="sftp-h-name">名称</span>
+        <span class="sftp-h-size">大小</span>
+        <span class="sftp-h-mtime">修改时间</span>
+      </div>
       <div
         v-for="e in entries"
         :key="e.name"
@@ -948,6 +955,33 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
   min-height: 80px;
   overflow: auto;
 }
+/* 表头行：sticky 固定列表顶部（纵向滚动时不动），横向滚动跟随内容 */
+.sftp-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  min-width: 100%;
+  box-sizing: border-box;
+  height: 22px;
+  padding: 0 12px; /* 与 .sp-item 的 12px padding 对齐 */
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  color: var(--fg-dim);
+  font-size: calc(var(--ui-font-size) - 2px);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  user-select: none;
+}
+.sftp-h-ico { width: 16px; flex-shrink: 0; }
+.sftp-h-name { flex: 1; min-width: 0; text-align: left; }
+.sftp-h-size { flex-shrink: 0; width: 68px; text-align: left; }
+.sftp-h-mtime { flex-shrink: 0; width: 118px; text-align: left; }
+
 /* 行继承 .sp-item 的 26px 高 / 12px padding / hover 与选中高亮；这里只接管多列布局。
    行宽取「内容宽」与「容器宽」较大者：文件名不换行、超长撑宽行由列表横向滚动查看。
    border-box 让 min-width:100% 含 padding，避免短名字误出横向滚动条。 */
@@ -968,19 +1002,20 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
   flex: 1;
   min-width: 0;
   white-space: nowrap;
+  text-align: left;
 }
 .sftp-size {
   flex-shrink: 0;
   width: 68px;
-  text-align: right;
+  text-align: left;
   color: var(--fg-muted);
   font-size: calc(var(--ui-font-size) - 2px);
 }
-/* 最后修改时间：等宽数字、右对齐，固定宽度避免列跳动 */
+/* 最后修改时间：等宽数字、左对齐，固定宽度避免列跳动 */
 .sftp-mtime {
   flex-shrink: 0;
   width: 118px;
-  text-align: right;
+  text-align: left;
   color: var(--fg-dim);
   font-size: calc(var(--ui-font-size) - 2px);
   font-variant-numeric: tabular-nums;
