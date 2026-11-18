@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-11-18 文件管理侧栏整体风格对齐会话管理
+
+- 背景/动机：用户要求文件管理侧栏风格与会话管理（VSCode 树风格）一致，确认为整体对齐：复用共享样式、分区头 + 图标化工具按钮 + sp-item 列表行，保留全部功能。
+- 关键改动点（仅 `frontend/src/components/SftpPanel.vue`）：
+  - 新增 `<style scoped src="./side-panel-shared.css">` 复用会话管理 / 快速命令共用的 `.sp-head` / `.sp-caret` / `.sp-head-title` / `.sp-tools` / `.sp-tool` / `.sp-list` / `.sp-item` / `.sp-ico` / `.sp-empty` 等风格。
+  - 模板：原 `.sftp-toolbar`（路径 + 三个文字按钮）改为可折叠 `.sp-head` 分区头（28px、SVG chevron 折叠箭头、全大写「文件管理」标题、hover 淡入的图标化上级/起始/刷新按钮，新增 `listCollapsed` 状态）；文件行改 `.sp-item sftp-row`（继承 26px 高、hover `--border`、选中蓝底 + 左 2px accent 条），图标类从 `.sftp-icon` 换成 `.sp-ico`；空态/加载态用 `.sp-empty`。
+  - 当前路径改为分区头下一行弱底小字 `.sftp-pathbar`（无对应会话管理元素，风格贴近 `.sp-group-title`）。底部四个文字按钮改成 `.sp-tool` 图标化工具行（新建/上传/下载/重命名/删除），新增 `downloadSelectedFromBar` 复用既有 download；去掉列表的独立边框圆角框。
+  - 样式：删掉旧 `.sftp-toolbar/.sftp-path/.sftp-icon/.sftp-hint/.sftp-empty` 等，`.sftp-panel` 不再 padding（贴齐侧栏），`.sftp-section` 铺满 + 头弱底/左内边距与 SessionPanel 同款，`.sftp-row` 仍 `width:max-content` 保证长名横向滚动；补 `:focus-within .sp-tools` 显形保证键盘可达。
+- 约束与权衡：共享 CSS 用 scoped src 引入，类名不与 SessionPanel 互相泄漏；分区头工具按钮沿用 hover 淡入（与会话管理一致），底部文件操作按钮常驻可见（低频导航 vs 高频文件操作的区别）。未改任何 IPC / store / 右键菜单逻辑、未改快捷键（无需 `KEYMAP.md` 更新）/ 依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条，旧 class 名已全部清除。需用户实机确认：文件面板与会话管理视觉一致（分区头、折叠箭头、行高亮、图标按钮），上级/起始/刷新/新建/上传/下载/重命名/删除按钮仍可用，右键菜单与长文件名横向滚动不受影响。
+
 ## 2026-11-18 文件列表显示修改时间 + Nerd 文件类型图标（不换行横向滚动保留）
 
 - 背景/动机：用户要求（合并 `PROMPT_TEMPLATE.md` 遗留第 5、7 项并扩展）：文件名不换行可横向滚动（已实现，本轮保留）、显示最后修改时间、按类型用 Nerd Font 图标区分（目录 / Python / C++ / 可执行程序等）。

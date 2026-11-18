@@ -1,42 +1,75 @@
 <template>
   <section class="sftp-panel">
-    <div class="sftp-toolbar">
-      <span class="sftp-path" :title="currentPath">{{ activeTab ? currentPath || "…" : "" }}</span>
-      <button @click="goUp" :disabled="!canGoUp || loading || !activeTab" title="上级目录">↑</button>
-      <button @click="goHome" :disabled="!activeTab || loading" title="起始目录">⌂</button>
-      <button @click="refresh" :disabled="!activeTab || loading" title="刷新">⟳</button>
-    </div>
-    <div class="sftp-list" v-if="activeTab" @contextmenu="onContextMenu($event, null)">
-      <div
-        v-for="e in entries"
-        :key="e.name"
-        class="sftp-row"
-        :class="{ sel: selected === e.name }"
-        @click="selected = e.name"
-        @dblclick="onDblClick(e)"
-        @contextmenu.stop="onContextMenu($event, e)"
-      >
-        <span
-          class="sftp-icon"
-          :style="{ color: fileGlyphColor(e.name, e.is_dir, e.is_symlink) }"
-          :title="fileTypeLabel(e)"
-        >{{ fileGlyph(e.name, e.is_dir, e.is_symlink) }}</span>
-        <span class="sftp-name">{{ e.name }}</span>
-        <span class="sftp-size">{{ e.is_dir ? '' : formatSize(e.size) }}</span>
-        <span class="sftp-mtime">{{ formatMtime(e.mtime) }}</span>
+    <!-- 分区头：与会话管理共用 .sp-head / .sp-caret / .sp-tool 风格（VSCode 资源管理器） -->
+    <div class="sp-section sftp-section">
+      <div class="sp-head" @click="listCollapsed = !listCollapsed">
+        <span class="sp-caret" :class="{ 'is-collapsed': listCollapsed }">
+          <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
+        </span>
+        <span class="sp-head-title">文件管理</span>
+        <div class="sp-tools">
+          <button class="sp-tool" :disabled="!canGoUp || loading || !activeTab" title="上级目录" @click.stop="goUp">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12V4M4 8l4-4 4 4" /></svg>
+          </button>
+          <button class="sp-tool" :disabled="!activeTab || loading" title="起始目录" @click.stop="goHome">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 7l6-5 6 5M4 6v7h8V6" /></svg>
+          </button>
+          <button class="sp-tool" :disabled="!activeTab || loading" title="刷新" @click.stop="refresh">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 5V2.5L16 5l-3 2.5V5a5.5 5.5 0 1 0 1.5 7.5" /></svg>
+          </button>
+        </div>
       </div>
-      <div v-if="!loading && entries.length === 0" class="sftp-empty">空目录</div>
-      <div v-if="loading" class="sftp-empty">加载中…</div>
+
+      <div v-show="!listCollapsed" class="sftp-body">
+        <!-- 当前路径：会话管理无对应物，用弱底小字单行展示，风格贴近 .sp-group-title -->
+        <div class="sftp-pathbar" :title="currentPath">{{ activeTab ? currentPath || "…" : "" }}</div>
+
+        <div v-if="activeTab" class="sp-list sftp-list" @contextmenu="onContextMenu($event, null)">
+          <div
+            v-for="e in entries"
+            :key="e.name"
+            class="sp-item sftp-row"
+            :class="{ sel: selected === e.name }"
+            @click="selected = e.name"
+            @dblclick="onDblClick(e)"
+            @contextmenu.stop="onContextMenu($event, e)"
+          >
+            <span
+              class="sp-ico"
+              :style="{ color: fileGlyphColor(e.name, e.is_dir, e.is_symlink) }"
+              :title="fileTypeLabel(e)"
+            >{{ fileGlyph(e.name, e.is_dir, e.is_symlink) }}</span>
+            <span class="sftp-name">{{ e.name }}</span>
+            <span class="sftp-size">{{ e.is_dir ? '' : formatSize(e.size) }}</span>
+            <span class="sftp-mtime">{{ formatMtime(e.mtime) }}</span>
+          </div>
+          <div v-if="!loading && entries.length === 0" class="sp-empty">空目录</div>
+          <div v-if="loading" class="sp-empty">加载中…</div>
+        </div>
+        <div v-if="error" class="sftp-error">{{ error }}</div>
+
+        <!-- 文件操作：图标化工具行，沿用 .sp-tool 视觉，与会话管理标题按钮一致 -->
+        <div class="sftp-actions" v-if="activeTab">
+          <button class="sp-tool" :disabled="loading" title="新建目录" @click="mkdir">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 4h4L7 5.5h7.5V13H1.5z" /><path d="M8 8v3M6.5 9.5h3" /></svg>
+          </button>
+          <button class="sp-tool" :disabled="loading" title="上传文件" @click="upload">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 11V3M5 6l3-3 3 3M3 12v1h10v-1" /></svg>
+          </button>
+          <button class="sp-tool" :disabled="!selected || loading" title="下载选中文件" @click="downloadSelectedFromBar">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v8M5 8l3 3 3-3M3 13v1h10v-1" /></svg>
+          </button>
+          <button class="sp-tool" :disabled="!selected || loading" title="重命名" @click="renameSelected">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12.5l.5-3L10 2l2.5 2.5-7.5 7.5zM9 3l2.5 2.5" /></svg>
+          </button>
+          <button class="sp-tool" :disabled="!selected || loading" title="删除" @click="removeSelected">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M6 4V2.5h4V4M5 6l.5 8h5L11 6" /></svg>
+          </button>
+          <input ref="fileInput" type="file" style="display:none" @change="onFilePicked" />
+        </div>
+        <div v-if="!activeTab" class="sp-empty">请先在会话管理打开一个终端会话，文件列表会跟随主窗体当前终端。</div>
+      </div>
     </div>
-    <div v-if="error" class="sftp-error">{{ error }}</div>
-    <div class="sftp-actions" v-if="activeTab">
-      <button @click="mkdir" :disabled="loading">新建目录</button>
-      <button @click="upload" :disabled="loading">上传</button>
-      <button @click="removeSelected" :disabled="!selected || loading">删除</button>
-      <button @click="renameSelected" :disabled="!selected || loading">重命名</button>
-      <input ref="fileInput" type="file" style="display:none" @change="onFilePicked" />
-    </div>
-    <div v-if="!activeTab" class="sftp-hint">请先在会话管理打开一个终端会话，文件列表会跟随主窗体当前终端。</div>
 
     <!-- 文件列表右键菜单（Teleport 到 body，避免被侧栏 overflow 裁剪） -->
     <Teleport to="body">
@@ -152,6 +185,8 @@ const selected = ref("");
 const loading = ref(false);
 const error = ref("");
 const fileInput = ref<HTMLInputElement | null>(null);
+/** 分区折叠状态（与会话管理 .sp-head 的折叠箭头语义一致） */
+const listCollapsed = ref(false);
 
 /** 主窗体当前活动终端：activeSessionId 随活动 pane / tab 切换与会话结束而变化 */
 const activeTab = computed<TermTab | null>(() => {
@@ -346,6 +381,12 @@ async function onDblClick(e: FileEntry) {
   } else {
     await download(e);
   }
+}
+
+/** 工具栏「下载选中文件」：复用双击文件走的那条 download，目录不下载 */
+function downloadSelectedFromBar() {
+  const entry = entries.value.find((e) => e.name === selected.value);
+  if (entry && !entry.is_dir) void download(entry);
 }
 
 function goUp() {
@@ -712,82 +753,75 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
 
 </script>
 
+<!-- 与会话管理共享 .sp-head / .sp-item / .sp-tool 等 VSCode 树风格（scoped 保证不泄漏） -->
+<style scoped src="./side-panel-shared.css"></style>
+
 <style scoped>
+/* 外层不 padding：让分区头/列表贴齐侧栏边缘，与 SessionPanel 一致 */
 .sftp-panel {
-  padding: 8px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
   height: 100%;
+  overflow: hidden;
   box-sizing: border-box;
 }
-.sftp-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+/* 唯一分区铺满侧栏：头固定、body 占剩余高度 */
+.sftp-section {
+  flex: 1 1 auto;
+  min-height: 0;
+  border-bottom: none;
 }
-/* 当前路径与导航按钮同一行：占满剩余宽度，过长用省略号收尾（title 可看完整路径） */
-.sftp-path {
-  flex: 1;
-  min-width: 0;
-  height: 26px;
-  line-height: 26px;
-  padding: 0 6px;
+/* 分区头弱底、左内边距收到 6px（与 SessionPanel 的 .sp-section > .sp-head 同款） */
+.sftp-section > .sp-head {
+  flex-shrink: 0;
+  padding-left: 6px;
+  background: var(--hover);
+}
+/* 工具按钮默认 hover 淡入（共享 .sp-tools 定义），键盘 Tab 聚焦时也显形，保证可达 */
+.sftp-section > .sp-head:focus-within .sp-tools {
+  opacity: 1;
+}
+.sftp-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+/* 当前路径：弱底小字单行，风格贴近 .sp-group-title；过长省略号，title 看全路径 */
+.sftp-pathbar {
+  flex-shrink: 0;
+  padding: 3px 12px;
   font-size: calc(var(--ui-font-size) - 2px);
   color: var(--fg-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sftp-toolbar button {
-  flex-shrink: 0;
-  height: 26px;
-  min-width: 26px;
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  background: var(--bg-base);
-  color: var(--fg);
-  cursor: default;
-}
+/* 列表占满剩余高度；双向滚动：纵向遍历、横向看超长文件名（行用 width:max-content 撑宽） */
 .sftp-list {
-  flex: 1;
-  /* 双向滚动：纵向遍历文件，横向查看超长文件名（行用 width:max-content 撑宽，见 .sftp-row） */
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 4px;
+  flex: 1 1 auto;
   min-height: 80px;
+  overflow: auto;
 }
+/* 行继承 .sp-item 的 26px 高 / 12px padding / hover 与选中高亮；这里只接管多列布局。
+   行宽取「内容宽」与「容器宽」较大者：文件名不换行、超长撑宽行由列表横向滚动查看。
+   border-box 让 min-width:100% 含 padding，避免短名字误出横向滚动条。 */
 .sftp-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 6px;
-  /* 行宽取「内容宽」与「容器宽」的较大者：文件名不换行、超长时撑宽行，
-     由 .sftp-list 的横向滚动查看完整名称；短名字仍铺满行，选中/悬停高亮不走样。
-     border-box 让 min-width:100% 含 padding，避免短名字也误出横向滚动条。 */
   width: max-content;
   min-width: 100%;
   box-sizing: border-box;
-  font-size: calc(var(--ui-font-size) - 1px);
-  cursor: default;
+  gap: 8px;
 }
-.sftp-row.sel {
-  background: var(--accent-soft);
-}
-.sftp-row:hover {
-  background: var(--hover);
-}
-.sftp-icon {
-  flex-shrink: 0;
-  width: 18px;
+/* 图标：复用 .sp-ico 的 Nerd 字体族；这里只调尺寸与居中，颜色由 fileGlyphColor 内联给出 */
+.sftp-row .sp-ico {
+  width: 16px;
   text-align: center;
-  /* Nerd Font 字形，随打包字体分发（无需本机安装）；颜色由 fileGlyphColor 按类型给出 */
-  font-family: var(--nerd-font);
   font-size: calc(var(--ui-font-size) + 1px);
 }
-/* 文件名是主信息：始终单行完整显示（不换行、不省略），超长部分由列表横向滚动查看 */
+/* 文件名主信息：始终单行完整显示（不换行、不省略），超长部分由列表横向滚动查看 */
 .sftp-name {
   flex: 1;
+  min-width: 0;
   white-space: nowrap;
 }
 .sftp-size {
@@ -807,35 +841,21 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.sftp-empty {
-  padding: 12px;
-  color: var(--fg-dim);
-  text-align: center;
-  font-size: calc(var(--ui-font-size) - 1px);
-}
 .sftp-error {
+  flex-shrink: 0;
+  padding: 2px 12px;
   color: var(--danger);
   font-size: calc(var(--ui-font-size) - 2px);
   word-break: break-all;
 }
+/* 文件操作工具行：沿用 .sp-tool 图标按钮，贴在列表下方 */
 .sftp-actions {
+  flex-shrink: 0;
   display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-.sftp-actions button {
-  height: 26px;
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  background: var(--bg-base);
-  color: var(--fg);
-  font-size: calc(var(--ui-font-size) - 1px);
-  cursor: default;
-}
-.sftp-hint {
-  color: var(--fg-dim);
-  font-size: calc(var(--ui-font-size) - 1px);
-  padding: 8px;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 10px;
+  border-top: 1px solid var(--border);
 }
 </style>
 
