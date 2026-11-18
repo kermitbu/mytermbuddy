@@ -172,6 +172,14 @@ pub fn local_rename(old_path: String, new_path: String) -> Result<(), String> {
         .map_err(|e| format!("重命名失败: {e}"))
 }
 
+/// 检查本地路径是否为存在的目录（cd 候选过滤用，轻量 stat 不遍历）
+#[tauri::command]
+pub fn local_path_exists(path: String) -> bool {
+    let p = Path::new(&path);
+    // 绝对路径直接检查；相对路径不做解析（调用方已在前端解析成绝对路径）
+    p.is_dir()
+}
+
 // ===== cd 模糊跳转的目录名匹配 =====
 //
 // 规则对齐项目内置 ble.sh 的 ambiguous 补全（lib/core-complete.sh L4399-4411 的逐级 fallback）：

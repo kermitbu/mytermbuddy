@@ -974,6 +974,28 @@ const refreshSuggest = () => {
   suggestions.value = hits;
   sugIndex.value = hits.length ? 0 : -1;
   if (hits.length) updateHintPos();
+
+  // cd 命令：异步过滤掉路径已不存在的候选
+  // 只在输入行包含空格（已进入参数阶段）才过滤，避免命令名阶段就误过滤
+  if (isCdPrefix(prefix) && prefix.includes(" ") && hits.length) {
+    void (async () => {
+      // 版本号：快速连续按键时，只让最新一次 refreshSuggest 的结果生效
+      const myVersion = ++filterVersion;
+      const filtered = await filterCdHints(hits);
+      if (myVersion !== filterVersion) return; // 过期结果丢弃
+      // 只有列表真的变了才更新，避免候选弹一下又收回去的闪烁
+      const cur = suggestions.value;
+      const same =
+        cur.length === filtered.length &&
+        cur.every((h, i) => h.id === filtered[i].id);
+      if (!same) {
+        suggestions.value = filtered;
+        sugIndex.value = filtered.length ? 0 : -1;
+        if (filtered.length) updateHintPos();
+        else hideSuggest();
+      }
+    })();
+  }
 };
 
 /** ↑/↓ 在候选间循环切换 */
@@ -1591,6 +1613,18 @@ const rememberHistoryLine = () => {
 let cdBaseDir = "";
 /** 会话起始目录：`cd` / `cd ~` 回到这里 */
 let cdHomeDir = "";
+
+// ===== cd 候选路径存在性过滤 =====
+// 历史里可能记录了当前已经不存在的目录（别的会话创建后已删除、或换了机器），
+// cd 命令提示时需要过滤掉这些幽灵候选。过滤只在提示层面，不删历史数据库条目。
+
+/** 路径存在性检查结果缓存（绝对路径 → 是否存在），TTL 5 秒 */
+const pathExistsCache = new Map<string, { result: boolean; ts: number }>();
+const PATH_EXISTS_CACHE_TTL = 5000;
+/** 正在进行中的路径检查 Promise（同一路径去重并发） */
+const pathInFlight = new Map<string, Promise<boolean>>();
+/** cd 候选过滤的版本号：快速连按时只让最新一次 refreshSuggest 的结果落地 */
+let filterVersion = 0;
 /** 模糊解析等待上限（ms）：正常解析在 IPC 返回时立即发键，这里只兜底防止 IPC 挂起吞掉回车 */
 const FUZZY_CD_TIMEOUT_MS = 300;
 interface FuzzyDirEntry { name: string; is_dir: boolean; }
@@ -1600,6 +1634,159 @@ interface FuzzyCdPlan { text: string; target: string; }
 const normCdPath = (p: string): string => p.replace(/\\/g, "/");
 const joinCdPath = (base: string, name: string): string =>
   (base.endsWith("/") ? base : base + "/") + name;
+
+// ---- cd 候选路径过滤的辅助函数 ----
+
+/** 判断输入前缀是否以 cd 类命令开头（用于决定是否需要做路径存在性过滤） */
+const isCdPrefix = (prefix: string): boolean =>
+  /^(?:cd|chdir|pushd|set-location|sl)\b/i.test(prefix.trim());
+
+/**
+ * 从一条完整的 cd 类命令里提取路径参数（空串=cd 回 home；null=不是 cd 或复合命令）。
+ * 规则与 extractCdTarget 基本一致，但额外处理了 `cd -`、`cd ~`、`cd .`、`cd ..`
+ * 这些特殊目标（它们的存在性不需要检查）——调用方应自行跳过。
+ */
+const extractCdPathArg = (cmd: string, shell: string): string | null => {
+  const text = cmd.trim();
+  if (!text || /[;&|<>]`/.test(text)) return null;
+  const m = /^(?:cd|chdir|pushd|set-location|sl)\b(.*)$/i.exec(text);
+  if (!m) return null;
+  let arg = m[1].trim();
+  if (shell === "cmd" && /^\/d\b/i.test(arg)) arg = arg.replace(/^\/d\s*/i, "");
+  arg = arg.replace(/^["'](.*)["']$/, "$1").trim();
+  return arg;
+};
+
+/** 判断路径字符串是否是绝对路径（本地 Win32 盘符 / 类 Unix 根 / SSH 远端） */
+const isAbsPath = (p: string): boolean => {
+  if (!p) return false;
+  // Windows 盘符：C:\ 或 C:/
+  if (/^[A-Za-z]:[\\/]/.test(p)) return true;
+  // 类 Unix / SSH 远端：以 / 开头（但不是 Git Bash 的 /c/... 形式，那也是绝对）
+  if (p.startsWith("/")) return true;
+  return false;
+};
+
+/** 判断路径是否是 `~` / `~user` 形式（需要展开成 home 才能检查） */
+const isHomePath = (p: string): boolean => !!p && p.startsWith("~");
+
+/**
+ * 把任意 cd 参数解析成绝对路径（纯前端逻辑，不触碰后端）。
+ * 复用 advanceCdBase 的路径换算规则：
+ *  - `~/xxx` → home/xxx
+ *  - Win `C:` → `C:/`
+ *  - 相对路径 → base/name
+ *  - `.` / `..` 做栈运算
+ */
+const resolveCdAbsolutePath = (
+  arg: string,
+  base: string,
+  home: string,
+  isSsh: boolean,
+): string => {
+  if (!arg || arg === "~" || arg === "-") return home || base;
+  if (arg.startsWith("~/")) arg = joinCdPath(home || base, arg.slice(2));
+  if (!isSsh) {
+    if (/^\/mnt\/[a-zA-Z](\/|$)/.test(arg)) {
+      // WSL 的 /mnt/x 保持原样（无法映射 Win32，但也是绝对路径）
+    } else {
+      arg = arg.replace(
+        /^\/([a-zA-Z])(\/.*)?$/,
+        (_m, d: string, rest?: string) => `${d.toUpperCase()}:${rest ?? "/"}`,
+      );
+    }
+  }
+  if (/^[a-zA-Z]:$/.test(arg)) arg += "/";
+  const absolute = isAbsPath(arg);
+  const combined = absolute ? normCdPath(arg) : joinCdPath(base, normCdPath(arg));
+  const root = /^([A-Za-z]:\/|\/)/.exec(combined)?.[1] ?? "";
+  const stack: string[] = [];
+  for (const s of combined.slice(root.length).split("/")) {
+    if (!s || s === ".") continue;
+    if (s === "..") stack.pop();
+    else stack.push(s);
+  }
+  return root + stack.join("/");
+};
+
+/**
+ * 异步检查绝对路径是否为存在的目录，带缓存 + 并发去重。
+ * 缓存 TTL 5 秒（足够覆盖用户一次连续输入周期，又不会让删除后的路径永久残留）。
+ */
+const checkPathExists = async (absPath: string): Promise<boolean> => {
+  // 1. 查缓存
+  const cached = pathExistsCache.get(absPath);
+  const now = Date.now();
+  if (cached && now - cached.ts < PATH_EXISTS_CACHE_TTL) return cached.result;
+
+  // 2. 并发去重：同一路径已有检查在跑就复用
+  const inFlight = pathInFlight.get(absPath);
+  if (inFlight) return inFlight;
+
+  // 3. 发起新检查
+  const promise = (async () => {
+    let result = false;
+    try {
+      if (props.ssh && props.sessionId) {
+        result = await invoke<bool>("sftp_path_exists", {
+          sessionId: props.sessionId,
+          path: absPath,
+        }).catch(() => false);
+      } else {
+        result = await invoke<boolean>("local_path_exists", {
+          path: absPath,
+        }).catch(() => false);
+      }
+    } catch {
+      result = false;
+    }
+    // 写入缓存
+    pathExistsCache.set(absPath, { result, ts: Date.now() });
+    pathInFlight.delete(absPath);
+    return result;
+  })();
+
+  pathInFlight.set(absPath, promise);
+  return promise;
+};
+
+/**
+ * 批量过滤 cd 候选：只保留路径确实存在的历史命令。
+ * 纯 cd 参数（`cd` 无参 / `cd ~` / `cd -` / `cd .` / `cd ..` / 复合命令）不过滤，
+ * 它们的目标要么是 shell 内建语义、要么路径不在前端控制范围内。
+ */
+const filterCdHints = async (hits: HistoryEntry[]): Promise<HistoryEntry[]> => {
+  if (!hits.length) return hits;
+  const shell = currentShell.value;
+  const isSsh = !!props.ssh;
+
+  // 确保 cwd 已就位（复用 cd 模糊跳转的基准目录获取逻辑）
+  await resolveCdBase();
+
+  const results: HistoryEntry[] = [];
+  for (const hit of hits) {
+    const arg = extractCdPathArg(hit.command, shell);
+    if (arg === null) {
+      // 不是 cd 命令或复合命令，保留
+      results.push(hit);
+      continue;
+    }
+    // 空 / ~ / - / . / ..：不做路径检查
+    if (!arg || arg === "~" || arg === "-" || arg === "." || arg === "..") {
+      results.push(hit);
+      continue;
+    }
+    // 含分隔符的复杂路径（如 cd foo/bar）也需要检查
+    const abs = resolveCdAbsolutePath(arg, cdBaseDir, cdHomeDir, isSsh);
+    if (!abs) {
+      results.push(hit); // 无法解析时保留，宁滥勿缺
+      continue;
+    }
+    const exists = await checkPathExists(abs);
+    if (exists) results.push(hit);
+  }
+  return results;
+};
 
 /** 把一次 cd 目标折算成新的基准目录（路径换算规则与 SftpPanel 一致） */
 const advanceCdBase = (target: string | null) => {

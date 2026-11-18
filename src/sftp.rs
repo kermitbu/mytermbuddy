@@ -190,6 +190,24 @@ pub async fn sftp_rename(
     Ok(())
 }
 
+/// 检查远端路径是否为存在的目录（cd 候选过滤用，轻量 metadata 不遍历）。
+#[tauri::command]
+pub async fn sftp_path_exists(
+    registry: State<'_, SessionRegistry>,
+    session_id: String,
+    path: String,
+) -> Result<bool, String> {
+    let handle = ssh_handle(&registry, &session_id)?;
+    let sftp = open_sftp(&handle).await?;
+    let result = sftp
+        .metadata(&path)
+        .await
+        .map(|m| m.file_type().is_dir())
+        .unwrap_or(false);
+    let _ = sftp.close().await;
+    Ok(result)
+}
+
 /// 取远端会话的初始工作目录（SFTP channel 的当前目录，通常是用户 home）。
 ///
 /// 文件管理面板跟随 SSH 终端时用它作为起始路径；交互 shell 内 `cd` 后的目录
