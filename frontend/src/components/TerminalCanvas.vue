@@ -527,6 +527,13 @@ const scrollbarThumb = (viewH: number, history: number, offset: number, rows: nu
 const draw = () => {
   const canvas = canvasEl.value;
   if (!canvas || !ctx || !snapshot) return;
+  // 快照尺寸（后端 grid）与画布几何（按容器像素算出的行列）不一致时，说明后端还没
+  // 追上窗口尺寸：此时画面只占画布左上角一块（看着像「终端缩在一角」）。
+  // 这里主动补发一次 resize 让后端尽快追上来——`resizeTimer` 非空表示已有待发请求，
+  // 不重复触发（否则每帧重置防抖定时器，请求永远发不出去）。
+  if (snapshot.cols !== cols || snapshot.rows !== rows) {
+    if (!resizeTimer) scheduleResize();
+  }
   const viewW = canvas.width / dpr;
   const viewH = canvas.height / dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

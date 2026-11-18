@@ -880,36 +880,6 @@ mod probe {
         assert_eq!(hit.text.trim_end(), "中文AB");
     }
 
-    fn dump(tag: &str, st: &TermState) {
-        let g = st.term.grid();
-        let buf = build_full_buffer(st.term(), "p");
-        let first = buf
-            .lines
-            .first()
-            .map(|l| l.text.trim().to_string())
-            .unwrap_or_default();
-        let last = buf
-            .lines
-            .last()
-            .map(|l| l.text.trim().to_string())
-            .unwrap_or_default();
-        let total = buf.lines.len();
-        let nonblank = buf
-            .lines
-            .iter()
-            .filter(|l| !l.text.trim().is_empty())
-            .count();
-        println!(
-            "[{tag}] hist={} screen={} cols={} offset={} buf_total={} nonblank={} first={first:?} last={last:?}",
-            g.history_size(),
-            g.screen_lines(),
-            g.columns(),
-            g.display_offset(),
-            total,
-            nonblank
-        );
-    }
-
     /// 变高时 alacritty 的 `grow_lines` 会从 scrollback 回拉内容进可见区，而 ConPTY 不做
     /// 这一步（它变高后只重绘自己剩下的内容）。回拉的行必须推回历史，保持顶对齐，
     /// 否则历史内容会先显示、随后被 ConPTY 的重绘抹掉（实机表现为 `ls -l` 结果消失）。
@@ -944,8 +914,7 @@ mod probe {
 
     /// 取快照某一行的可见文本（去尾部空格填充）
     fn line_text(line: &crate::terminal::LineSnapshot) -> String {
-        line.runs
-            .iter()
+        line.runs            .iter()
             .map(|r| r.text.as_str())
             .collect::<String>()
             .trim_end()
@@ -1145,15 +1114,6 @@ mod probe {
     // 真实 ConPTY 起 Git Bash，连续回车 + 模拟最大化/恢复，打印各阶段屏幕内容
     // （`·` 代表空行）与光标。
 
-    /// 探针事件序列：记录 resize 时刻与 ConPTY 回传的原始字节，
-    /// 用于事后重放出「ConPTY 缓冲区的真实布局」（对照用）
-    enum ProbeEv {
-        /// 我们的 grid 尺寸变化（生产路径：PTY 与 grid 同步 resize）
-        Resize(u16, u16),
-        /// ConPTY 回传的原始字节
-        Bytes(Vec<u8>),
-    }
-
     /// 复现用户反馈 #9：输入长行 → 拖窄（内容换行）→ 最大化（内容错乱/重复/排版错）。
     ///
     /// 运行：cargo test --no-default-features -- --ignored --nocapture probe_reflow_dup
@@ -1210,8 +1170,6 @@ mod probe {
             }
         });
         let mut st = TermState::new(cols0, rows0);
-        // 事件序列：用于事后重放出「ConPTY 缓冲区的真实布局」（镜像网格不做 reflow）
-        let mut evs: Vec<ProbeEv> = Vec::new();
         let pump = |st: &mut TermState, w: &mut Box<dyn Write + Send>, ms: u64| {
             let end = Instant::now() + Duration::from_millis(ms);
             while Instant::now() < end {
@@ -1256,8 +1214,6 @@ mod probe {
             mirror.term.grid_mut().resize(false, r as usize, c as usize);
             let raw = pump_capture2(&mut st, &mut mirror, &mut writer, &rx, 150);
             let raw_len = raw.len();
-            evs.push(ProbeEv::Resize(c, r));
-            evs.push(ProbeEv::Bytes(raw));
             let dup = count_marker(&mut st) > 1;
             let dup_m = count_marker(&mut mirror) > 1;
             println!(
@@ -1278,8 +1234,8 @@ mod probe {
             st.resize(c, r);
             mirror.term.grid_mut().resize(false, r as usize, c as usize);
             let raw = pump_capture2(&mut st, &mut mirror, &mut writer, &rx, 400);
-            evs.push(ProbeEv::Resize(c, r));
-            evs.push(ProbeEv::Bytes(raw));
+            let raw_len = raw.len();
+            println!(">>> maximize {c}x{r}: stream_bytes={raw_len}");
             dump_full(&mut st, &format!("after-max-{c}x{r}"));
             dump_full(&mut mirror, &format!("MIRROR-after-max-{c}x{r}"));
         }
@@ -1381,30 +1337,6 @@ mod probe {
             .collect::<Vec<_>>()
             .join("\n");
         all.matches("ABCDEFGHIJKLMNOPQRSTUVWXYZ").count()
-    }
-
-    /// pump 并收集收到的原始字节（用于区分「reflow 造成」还是「ConPTY 重绘帧造成」）
-    fn pump_capture(
-        st: &mut TermState,
-        w: &mut Box<dyn std::io::Write + Send>,
-        rx: &std::sync::mpsc::Receiver<Vec<u8>>,
-        ms: u64,
-    ) -> Vec<u8> {
-        use std::time::{Duration, Instant};
-        let mut raw = Vec::new();
-        let end = Instant::now() + Duration::from_millis(ms);
-        while Instant::now() < end {
-            if let Ok(b) = rx.recv_timeout(Duration::from_millis(20)) {
-                raw.extend_from_slice(&b);
-                st.feed_bytes(&b);
-                let replies = st.take_pty_replies();
-                if !replies.is_empty() {
-                    let _ = w.write_all(&replies);
-                    let _ = w.flush();
-                }
-            }
-        }
-        raw
     }
 
     /// 同 `pump_capture`，但把同一串字节同时喂给两个网格：
