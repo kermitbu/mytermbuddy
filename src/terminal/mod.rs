@@ -21,7 +21,20 @@ use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use serde::Serialize;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// resize 后等待 ConPTY 重绘帧的上限：超时后照常推快照，
+/// 避免 shell 恰好无输出时画面一直冻结在旧帧
+const RESIZE_REPAINT_WAIT: Duration = Duration::from_millis(200);
+
+/// resize 后「重复残行」自愈窗口：ConPTY 的重绘帧与 shell 的重画帧通常在几十毫秒内到达
+const RESIZE_HEAL_WINDOW: Duration = Duration::from_millis(800);
+
+/// 自愈时向上检查的最大行数（残影行数 = 折行数变化量，几行足够）
+const RESIZE_HEAL_MAX_ROWS: usize = 4;
+
+/// 自愈时向上检查的最大「输入行长度」（输入行折行后的行数上限）
+const RESIZE_HEAL_MAX_LINE_ROWS: usize = 8;
 
 /// 回看历史上限（仅测试默认值）：生产环境由 config.scrollbackLines 传入，
 /// 见 `TermState::new_with_history`
@@ -192,6 +205,17 @@ pub struct TermState {
     prev_max_line_no: u32,
     /// 诊断用会话标识（多 tab 时区分日志来源）；空串表示未设置
     trace_id: String,
+    /// resize 后等待 ConPTY 重绘帧的截止时间（None = 无需等待）。
+    ///
+    /// resize 与 ConPTY 回传的整屏重绘帧之间，我们的 grid 只有「本地按新尺寸重排」
+    /// 的中间态，与 ConPTY 缓冲区并不一致；此时推快照会把这份中间态画到屏幕上
+    /// （表现为拖拽/最大化瞬间的排版错乱）。故 resize 后先等 ConPTY 的重绘帧到达。
+    await_repaint_until: Option<Instant>,
+    /// resize 后清理「重复残行」的自愈窗口截止时间（None = 无需自愈）。
+    ///
+    /// ConPTY（conhost）reflow 与 shell（readline）重画语义冲突会在缓冲区里留下
+    /// 一段重复内容，详见 `heal_resize_remnant`。
+    resize_heal_until: Option<Instant>,
 }
 
 impl TermState {
@@ -223,6 +247,8 @@ impl TermState {
             line_times: Vec::new(),
             prev_max_line_no: 0,
             trace_id: String::new(),
+            await_repaint_until: None,
+            resize_heal_until: None,
         }
     }
 
@@ -273,7 +299,93 @@ impl TermState {
             }
             self.trace(format!("RESIZE_UNPULL lines={} cursor_row={}", pulled, row));
         }
+        // resize 与 ConPTY 回传的整屏重绘帧之间，我们的 grid 只有「本地按新尺寸重排」的
+        // 中间态，与 ConPTY 缓冲区不一致；此时推快照会把中间态画到屏幕上（拖拽/最大化
+        // 瞬间的排版错乱）。先等 ConPTY 的重绘帧到达，期间不推快照。
+        self.await_repaint_until = Some(Instant::now() + RESIZE_REPAINT_WAIT);
+        // 打开「重复残行」自愈窗口：ConPTY reflow 与 shell 重画语义冲突会留下重复内容
+        self.resize_heal_until = Some(Instant::now() + RESIZE_HEAL_WINDOW);
         self.dirty = true;
+    }
+
+    /// 清理 resize 后 ConPTY reflow 残留的「重复行」。
+    ///
+    /// 根因（实测 Git Bash + ConPTY，见 `probe_reflow_dup` 探针）：
+    /// conhost 在窗口宽度变化时把折行内容**顶对齐**重排（首行留在原行、其余向下延伸），
+    /// 而 Git Bash 的 readline 收到 SIGWINCH 后按自己的旧模型把整行**重画一遍**，
+    /// 落点比 conhost 的重排结果低 Δ 行（Δ = 折行数变化量）。同一段输入因此在缓冲区里
+    /// 出现两份：上半是 conhost 重排留下的首行残影，下半是 readline 重画的完整内容。
+    ///
+    /// 这里只**清空残影行**、不移动任何内容：清空后我们的坐标系与 ConPTY 仍然一致
+    /// （shell 后续输出继续落在正确行），残影原位置留一行空白，正好补上 readline
+    /// 那 Δ 行的落差。
+    ///
+    /// 判定必须足够严格，否则会误删用户真实内容：
+    /// 1. 只在 resize 之后的一小段窗口内尝试；
+    /// 2. 候选残影行（输入行上方的若干行）的内容必须是「输入行及其下方各行拼接内容」
+    ///    的前缀 —— 只有同一段文本被写了两遍时才成立。
+    fn heal_resize_remnant(&mut self) {
+        let Some(until) = self.resize_heal_until else {
+            return;
+        };
+        if Instant::now() > until {
+            self.resize_heal_until = None;
+            return;
+        }
+        // 取光标行及其上方一个小窗口内的文本（0-based 屏幕行）
+        let (cursor_row, texts) = {
+            let grid = self.term.grid();
+            let cursor_row = grid.cursor.point.line.0;
+            if cursor_row < 0 {
+                // 光标在回滚历史区（用户正在回看历史）：与 resize 无关，不参与判定
+                return;
+            }
+            let cols = grid.columns();
+            let first = (cursor_row as usize).saturating_sub(
+                RESIZE_HEAL_MAX_LINE_ROWS + RESIZE_HEAL_MAX_ROWS,
+            );
+            let texts: Vec<String> = (first..=cursor_row as usize)
+                .map(|r| {
+                    let line = Line(r as i32);
+                    let mut s = String::with_capacity(cols);
+                    for c in 0..cols {
+                        let cell = &grid[line][Column(c)];
+                        if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                            continue;
+                        }
+                        s.push(cell.c);
+                    }
+                    s.trim_end().to_string()
+                })
+                .collect();
+            (cursor_row as usize, texts)
+        };
+        let base = cursor_row + 1 - texts.len(); // texts[0] 对应的屏幕行号
+        // 从光标行往上找「输入行的起始行 s」，并检查 s 上方是否存在内容为前缀的残影行
+        for s in (0..texts.len()).rev() {
+            let line_text: String = texts[s..].concat();
+            if line_text.is_empty() {
+                continue;
+            }
+            let max_k = s.min(RESIZE_HEAL_MAX_ROWS);
+            for k in 1..=max_k {
+                let remnant: String = texts[s - k..s].concat();
+                if remnant.is_empty() {
+                    continue;
+                }
+                if line_text.starts_with(&remnant) {
+                    // 命中：清空这 k 行残影（只清内容，不动行序，坐标系保持不变）
+                    let start = (base + s - k) as i32;
+                    self.term
+                        .grid_mut()
+                        .reset_region::<Color, _>(Line(start)..Line(start + k as i32));
+                    self.resize_heal_until = None;
+                    self.dirty = true;
+                    self.trace(format!("RESIZE_HEAL rows={} start={}", k, start));
+                    return;
+                }
+            }
+        }
     }
 
     /// 喂入 PTY 输出字节（vte 的 advance 整包处理，终端 VT 解析的标准路径）。
@@ -294,6 +406,9 @@ impl TermState {
             ));
         }
         let clear_frame = is_clear_redraw(bytes);
+        // 收到 PTY 输出即认为 ConPTY 的重绘帧已到达：解除「等待重绘」状态，
+        // 快照可以正常推送（此前推的是本地重排的中间态）
+        self.await_repaint_until = None;
         // 非清屏帧里的 ED3 降级为 EL0：ConPTY 在大量输出 / 整屏重绘时也会发 ED3，
         // 原样交给 alacritty 会按标准语义清空整个 scrollback（用户没执行 clear 也丢历史）。
         // 真清屏帧保留 ED3，由下面的 reset_after_clear() 统一复位历史与行号。
@@ -435,7 +550,18 @@ impl TermState {
     }
 
     /// 取走 dirty 标志（读后即清，term_task 每 tick 一次）
+    ///
+    /// resize 后仍在等待 ConPTY 重绘帧时保持置脏并返回 false：这一帧的 grid 只是
+    /// 本地重排的中间态，推给前端会把拖拽/最大化瞬间的错位画面显示出来。
     pub fn take_dirty(&mut self) -> bool {
+        if let Some(until) = self.await_repaint_until {
+            if Instant::now() < until {
+                // 还没等到 ConPTY 的重绘帧：保持置脏，等下一帧再推
+                return false;
+            }
+            // 超时（shell 恰好无输出）：照常推，避免画面冻结
+            self.await_repaint_until = None;
+        }
         std::mem::take(&mut self.dirty)
     }
 
@@ -458,6 +584,8 @@ impl TermState {
     /// 尾部 resize，保证 line_no 索引与当前窗口对齐。
     /// alt-screen：`term.mode()` 含 `ALT_SCREEN`（top/vim/less 等应用模式）时置 true，前端隐藏行号/时间。
     pub fn snapshot(&mut self, session_id: &str) -> TermSnapshot {
+        // 快照前先清理 resize 残留的重复行（ConPTY reflow 顶行残影）
+        self.heal_resize_remnant();
         let grid = self.term.grid();
         let cols = grid.columns();
         let rows = grid.screen_lines();
@@ -1016,6 +1144,329 @@ mod probe {
     // 运行：cargo test --no-default-features -- --ignored --nocapture probe_gitbash
     // 真实 ConPTY 起 Git Bash，连续回车 + 模拟最大化/恢复，打印各阶段屏幕内容
     // （`·` 代表空行）与光标。
+
+    /// 探针事件序列：记录 resize 时刻与 ConPTY 回传的原始字节，
+    /// 用于事后重放出「ConPTY 缓冲区的真实布局」（对照用）
+    enum ProbeEv {
+        /// 我们的 grid 尺寸变化（生产路径：PTY 与 grid 同步 resize）
+        Resize(u16, u16),
+        /// ConPTY 回传的原始字节
+        Bytes(Vec<u8>),
+    }
+
+    /// 复现用户反馈 #9：输入长行 → 拖窄（内容换行）→ 最大化（内容错乱/重复/排版错）。
+    ///
+    /// 运行：cargo test --no-default-features -- --ignored --nocapture probe_reflow_dup
+    #[test]
+    #[ignore]
+    fn probe_reflow_dup() {
+        run_reflow_dup_probe();
+    }
+
+    fn run_reflow_dup_probe() {
+        use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+        use std::io::{Read, Write};
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+
+        let bash = [
+            r"D:\Programs\Git\bin\bash.exe",
+            r"C:\Program Files\Git\bin\bash.exe",
+            r"C:\Program Files (x86)\Git\bin\bash.exe",
+        ]
+        .into_iter()
+        .find(|p| std::path::Path::new(p).is_file())
+        .unwrap_or("bash.exe");
+        let (cols0, rows0) = (117u16, 37u16);
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows: rows0,
+                cols: cols0,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .expect("openpty");
+        let mut cmd = CommandBuilder::new(bash);
+        cmd.args(["--login", "-i"]);
+        if let Ok(home) = std::env::var("USERPROFILE") {
+            cmd.cwd(home);
+        }
+        let mut child = pair.slave.spawn_command(cmd).expect("spawn bash");
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader().expect("reader");
+        let mut writer = pair.master.take_writer().expect("writer");
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 8192];
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if tx.send(buf[..n].to_vec()).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        let mut st = TermState::new(cols0, rows0);
+        // 事件序列：用于事后重放出「ConPTY 缓冲区的真实布局」（镜像网格不做 reflow）
+        let mut evs: Vec<ProbeEv> = Vec::new();
+        let pump = |st: &mut TermState, w: &mut Box<dyn Write + Send>, ms: u64| {
+            let end = Instant::now() + Duration::from_millis(ms);
+            while Instant::now() < end {
+                if let Ok(b) = rx.recv_timeout(Duration::from_millis(20)) {
+                    st.feed_bytes(&b);
+                    let replies = st.take_pty_replies();
+                    if !replies.is_empty() {
+                        println!(
+                            "    [DSR REPLY] {}",
+                            crate::cursor_trace::escape(&replies, 64)
+                        );
+                        let _ = w.write_all(&replies);
+                        let _ = w.flush();
+                    }
+                }
+            }
+        };
+
+        pump(&mut st, &mut writer, 3000);
+        // 输入长行（远超过半行，多个尺寸下都会换行）
+        const MARKER: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        writer.write_all(MARKER.as_bytes()).unwrap();
+        writer.flush().unwrap();
+        pump(&mut st, &mut writer, 800);
+        dump_full(&mut st, "after-type");
+
+        // 镜像网格：喂同样的字节、同样 resize，但【不做 reflow】——
+        // 它代表「ConPTY 缓冲区（conhost）的真实布局」，用来区分
+        // 「重复来自 conhost」还是「重复来自我们的 reflow」。
+        let mut mirror = TermState::new(cols0, rows0);
+
+        // 模拟「拖拽窗口右侧边缘」：只改宽度，行数不变（用户拖右边缘的真实行为）
+        for c in [110u16, 100, 92, 84, 76, 68, 60] {
+            let r = rows0;
+            let _ = pair.master.resize(PtySize {
+                rows: r,
+                cols: c,
+                pixel_width: 0,
+                pixel_height: 0,
+            });
+            st.resize(c, r);
+            mirror.term.grid_mut().resize(false, r as usize, c as usize);
+            let raw = pump_capture2(&mut st, &mut mirror, &mut writer, &rx, 150);
+            let raw_len = raw.len();
+            evs.push(ProbeEv::Resize(c, r));
+            evs.push(ProbeEv::Bytes(raw));
+            let dup = count_marker(&mut st) > 1;
+            let dup_m = count_marker(&mut mirror) > 1;
+            println!(
+                ">>> resize {c}x{r}: dup_in_grid={dup} dup_in_mirror={dup_m} stream_bytes={raw_len}"
+            );
+        }
+        dump_full(&mut st, "after-drag");
+        dump_full(&mut mirror, "MIRROR-after-drag");
+
+        // 最大化
+        for (c, r) in [(200u16, 50u16)] {
+            let _ = pair.master.resize(PtySize {
+                rows: r,
+                cols: c,
+                pixel_width: 0,
+                pixel_height: 0,
+            });
+            st.resize(c, r);
+            mirror.term.grid_mut().resize(false, r as usize, c as usize);
+            let raw = pump_capture2(&mut st, &mut mirror, &mut writer, &rx, 400);
+            evs.push(ProbeEv::Resize(c, r));
+            evs.push(ProbeEv::Bytes(raw));
+            dump_full(&mut st, &format!("after-max-{c}x{r}"));
+            dump_full(&mut mirror, &format!("MIRROR-after-max-{c}x{r}"));
+        }
+        let _ = child.kill();
+    }
+
+    /// 快速连发 resize（不等渲染到达）：模拟真实拖拽/最大化时尺寸快速变化
+    #[test]
+    #[ignore]
+    fn probe_reflow_rapid() {
+        use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+        use std::io::{Read, Write};
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+
+        let bash = [
+            r"D:\Programs\Git\bin\bash.exe",
+            r"C:\Program Files\Git\bin\bash.exe",
+        ]
+        .into_iter()
+        .find(|p| std::path::Path::new(p).is_file())
+        .unwrap_or("bash.exe");
+        let (cols0, rows0) = (117u16, 37u16);
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows: rows0,
+                cols: cols0,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .expect("openpty");
+        let mut cmd = CommandBuilder::new(bash);
+        cmd.args(["--login", "-i"]);
+        if let Ok(home) = std::env::var("USERPROFILE") {
+            cmd.cwd(home);
+        }
+        let mut child = pair.slave.spawn_command(cmd).expect("spawn bash");
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader().expect("reader");
+        let mut writer = pair.master.take_writer().expect("writer");
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 8192];
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if tx.send(buf[..n].to_vec()).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        let mut st = TermState::new(cols0, rows0);
+        let pump = |st: &mut TermState, w: &mut Box<dyn Write + Send>, ms: u64| {
+            let end = Instant::now() + Duration::from_millis(ms);
+            while Instant::now() < end {
+                if let Ok(b) = rx.recv_timeout(Duration::from_millis(20)) {
+                    st.feed_bytes(&b);
+                    let replies = st.take_pty_replies();
+                    if !replies.is_empty() {
+                        let _ = w.write_all(&replies);
+                        let _ = w.flush();
+                    }
+                }
+            }
+        };
+        pump(&mut st, &mut writer, 3000);
+        const MARKER: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        writer.write_all(MARKER.as_bytes()).unwrap();
+        writer.flush().unwrap();
+        pump(&mut st, &mut writer, 800);
+        dump_full(&mut st, "after-type");
+
+        // 快速连发：每个尺寸只等 15ms（小于一帧），渲染会滞后于尺寸变化
+        for (c, r) in [(100u16, 35u16), (84, 31), (68, 27), (60, 26), (110, 36), (200, 50)] {
+            let _ = pair.master.resize(PtySize {
+                rows: r,
+                cols: c,
+                pixel_width: 0,
+                pixel_height: 0,
+            });
+            st.resize(c, r);
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        pump(&mut st, &mut writer, 800);
+        dump_full(&mut st, "after-rapid");
+        let _ = child.kill();
+    }
+
+    /// 统计屏幕上 marker 出现次数（>1 即为重复）
+    fn count_marker(st: &mut TermState) -> usize {
+        let snap = st.snapshot("probe");
+        let all: String = snap
+            .lines
+            .iter()
+            .map(|l| line_text(l))
+            .collect::<Vec<_>>()
+            .join("\n");
+        all.matches("ABCDEFGHIJKLMNOPQRSTUVWXYZ").count()
+    }
+
+    /// pump 并收集收到的原始字节（用于区分「reflow 造成」还是「ConPTY 重绘帧造成」）
+    fn pump_capture(
+        st: &mut TermState,
+        w: &mut Box<dyn std::io::Write + Send>,
+        rx: &std::sync::mpsc::Receiver<Vec<u8>>,
+        ms: u64,
+    ) -> Vec<u8> {
+        use std::time::{Duration, Instant};
+        let mut raw = Vec::new();
+        let end = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < end {
+            if let Ok(b) = rx.recv_timeout(Duration::from_millis(20)) {
+                raw.extend_from_slice(&b);
+                st.feed_bytes(&b);
+                let replies = st.take_pty_replies();
+                if !replies.is_empty() {
+                    let _ = w.write_all(&replies);
+                    let _ = w.flush();
+                }
+            }
+        }
+        raw
+    }
+
+    /// 同 `pump_capture`，但把同一串字节同时喂给两个网格：
+    /// `st` = 生产网格（resize 时会 reflow），`mirror` = 不 reflow 的镜像网格。
+    ///
+    /// DSR 应答只从 `st` 取（两者光标一致），写回同一个 PTY。
+    fn pump_capture2(
+        st: &mut TermState,
+        mirror: &mut TermState,
+        w: &mut Box<dyn std::io::Write + Send>,
+        rx: &std::sync::mpsc::Receiver<Vec<u8>>,
+        ms: u64,
+    ) -> Vec<u8> {
+        use std::time::{Duration, Instant};
+        let mut raw = Vec::new();
+        let end = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < end {
+            if let Ok(b) = rx.recv_timeout(Duration::from_millis(20)) {
+                println!(
+                    "    [chunk {} bytes] {}",
+                    b.len(),
+                    crate::cursor_trace::escape(&b, 4000)
+                );
+                raw.extend_from_slice(&b);
+                st.feed_bytes(&b);
+                mirror.feed_bytes(&b);
+                let replies = st.take_pty_replies();
+                if !replies.is_empty() {
+                    println!(
+                        "    >>> DSR REPLY to shell: {}",
+                        crate::cursor_trace::escape(&replies, 64)
+                    );
+                    let _ = w.write_all(&replies);
+                    let _ = w.flush();
+                }
+            }
+        }
+        raw
+    }
+
+    /// 打印整屏（含空白行）+ marker 出现次数（判断是否重复）
+    fn dump_full(st: &mut TermState, tag: &str) {
+        let snap = st.snapshot("probe");
+        let mut all = String::new();
+        println!("--- {tag}: cursor=({},{}) rows={} hist={}", snap.cursor_x, snap.cursor_y, snap.rows, snap.history_rows);
+        for line in snap.lines.iter() {
+            let text = line_text(line);
+            all.push_str(&text);
+            all.push('\n');
+            if !text.trim().is_empty() {
+                println!(
+                    "{:>2}{}|{}",
+                    line.row,
+                    if line.row as i32 == snap.cursor_y { ">" } else { " " },
+                    text
+                );
+            }
+        }
+        let n = all.matches("ABCDEFGHIJKLMNOPQRSTUVWXYZ").count();
+        let n2 = all.matches("abcdefghijklmnopqrstuvwxyz").count();
+        println!(">>> {tag}: marker_upper={n} marker_lower={n2}");
+    }
 
     #[test]
     #[ignore]
