@@ -172,7 +172,10 @@ onBeforeUnmount(() => {
     </header>
 
     <!-- 面板内容（Phase 1 占位，Phase 4+ 接真实数据） -->
-    <div class="panel-content" :class="{ 'panel-content--flush': panel.id === 'sessions' }">
+    <div
+      class="panel-content"
+      :class="{ 'panel-content--flush': panel.id === 'sessions' || panel.id === 'file-tree' }"
+    >
       <!-- 会话面板：两段式（主机分组 / 连接树：主机为父、会话为子） -->
       <template v-if="panel.id === 'sessions'">
         <SessionPanel />
@@ -293,7 +296,8 @@ onBeforeUnmount(() => {
 }
 
 /* 会话面板首行就是「主机列表」分区头，本身已是标题条：
-   去掉顶部留白，让它紧贴上面的「会话管理」面板标题栏 */
+   去掉顶部留白，让它紧贴上面的「会话管理」面板标题栏。
+   文件管理面板同理：首行已是路径输入框工具条，不再留顶部空隙 */
 .panel-content--flush {
   padding-top: 0;
 }

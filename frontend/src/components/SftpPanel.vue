@@ -1,75 +1,84 @@
 <template>
   <section class="sftp-panel">
-    <!-- 分区头：与会话管理共用 .sp-head / .sp-caret / .sp-tool 风格（VSCode 资源管理器） -->
-    <div class="sp-section sftp-section">
-      <div class="sp-head" @click="listCollapsed = !listCollapsed">
-        <span class="sp-caret" :class="{ 'is-collapsed': listCollapsed }">
-          <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
-        </span>
-        <span class="sp-head-title">文件管理</span>
-        <div class="sp-tools">
-          <button class="sp-tool" :disabled="!canGoUp || loading || !activeTab" title="上级目录" @click.stop="goUp">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12V4M4 8l4-4 4 4" /></svg>
-          </button>
-          <button class="sp-tool" :disabled="!activeTab || loading" title="起始目录" @click.stop="goHome">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 7l6-5 6 5M4 6v7h8V6" /></svg>
-          </button>
-          <button class="sp-tool" :disabled="!activeTab || loading" title="刷新" @click.stop="refresh">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 5V2.5L16 5l-3 2.5V5a5.5 5.5 0 1 0 1.5 7.5" /></svg>
-          </button>
-        </div>
-      </div>
-
-      <div v-show="!listCollapsed" class="sftp-body">
-        <!-- 当前路径：会话管理无对应物，用弱底小字单行展示，风格贴近 .sp-group-title -->
-        <div class="sftp-pathbar" :title="currentPath">{{ activeTab ? currentPath || "…" : "" }}</div>
-
-        <div v-if="activeTab" class="sp-list sftp-list" @contextmenu="onContextMenu($event, null)">
-          <div
-            v-for="e in entries"
-            :key="e.name"
-            class="sp-item sftp-row"
-            :class="{ sel: selected === e.name }"
-            @click="selected = e.name"
-            @dblclick="onDblClick(e)"
-            @contextmenu.stop="onContextMenu($event, e)"
-          >
-            <span
-              class="sp-ico"
-              :style="{ color: fileGlyphColor(e.name, e.is_dir, e.is_symlink) }"
-              :title="fileTypeLabel(e)"
-            >{{ fileGlyph(e.name, e.is_dir, e.is_symlink) }}</span>
-            <span class="sftp-name">{{ e.name }}</span>
-            <span class="sftp-size">{{ e.is_dir ? '' : formatSize(e.size) }}</span>
-            <span class="sftp-mtime">{{ formatMtime(e.mtime) }}</span>
-          </div>
-          <div v-if="!loading && entries.length === 0" class="sp-empty">空目录</div>
-          <div v-if="loading" class="sp-empty">加载中…</div>
-        </div>
-        <div v-if="error" class="sftp-error">{{ error }}</div>
-
-        <!-- 文件操作：图标化工具行，沿用 .sp-tool 视觉，与会话管理标题按钮一致 -->
-        <div class="sftp-actions" v-if="activeTab">
-          <button class="sp-tool" :disabled="loading" title="新建目录" @click="mkdir">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 4h4L7 5.5h7.5V13H1.5z" /><path d="M8 8v3M6.5 9.5h3" /></svg>
-          </button>
-          <button class="sp-tool" :disabled="loading" title="上传文件" @click="upload">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 11V3M5 6l3-3 3 3M3 12v1h10v-1" /></svg>
-          </button>
-          <button class="sp-tool" :disabled="!selected || loading" title="下载选中文件" @click="downloadSelectedFromBar">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v8M5 8l3 3 3-3M3 13v1h10v-1" /></svg>
-          </button>
-          <button class="sp-tool" :disabled="!selected || loading" title="重命名" @click="renameSelected">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12.5l.5-3L10 2l2.5 2.5-7.5 7.5zM9 3l2.5 2.5" /></svg>
-          </button>
-          <button class="sp-tool" :disabled="!selected || loading" title="删除" @click="removeSelected">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M6 4V2.5h4V4M5 6l.5 8h5L11 6" /></svg>
-          </button>
-          <input ref="fileInput" type="file" style="display:none" @change="onFilePicked" />
-        </div>
-        <div v-if="!activeTab" class="sp-empty">请先在会话管理打开一个终端会话，文件列表会跟随主窗体当前终端。</div>
+    <!-- 顶部工具条：路径输入框（可编辑，回车跳转）+ 右侧图标（上级 / 刷新 / 更多操作）。
+         外层侧栏标题栏已显示「文件管理」，此处不再重复分区标题 -->
+    <div class="sftp-toolbar">
+      <input
+        v-model="pathInput"
+        class="sftp-path-input"
+        :disabled="!activeTab"
+        :placeholder="activeTab ? '输入路径后回车跳转' : '未打开终端会话'"
+        :title="activeTab ? currentPath : ''"
+        spellcheck="false"
+        autocomplete="off"
+        @input="pathDirty = true"
+        @blur="onPathBlur"
+        @keydown.enter="commitPathInput"
+        @keydown.esc="resetPathInput"
+      />
+      <div class="sftp-toolbar-tools">
+        <button class="sp-tool" :disabled="!canGoUp || loading || !activeTab" title="上级目录" @click="goUp">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12V4M4 8l4-4 4 4" /></svg>
+        </button>
+        <button class="sp-tool" :disabled="!activeTab || loading" title="刷新" @click="refresh">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 5V2.5L16 5l-3 2.5V5a5.5 5.5 0 1 0 1.5 7.5" /></svg>
+        </button>
+        <button ref="moreBtnEl" class="sp-tool" title="更多操作" @click="toggleMoreMenu">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="3.5" cy="8" r="1.2" style="fill: currentColor; stroke: none" />
+            <circle cx="8" cy="8" r="1.2" style="fill: currentColor; stroke: none" />
+            <circle cx="12.5" cy="8" r="1.2" style="fill: currentColor; stroke: none" />
+          </svg>
+        </button>
       </div>
     </div>
+
+    <!-- 文件列表：双击目录进入 / 双击文件下载；行与空白处右键弹出菜单 -->
+    <div v-if="activeTab" class="sp-list sftp-list" @contextmenu="onContextMenu($event, null)">
+      <div
+        v-for="e in entries"
+        :key="e.name"
+        class="sp-item sftp-row"
+        :class="{ sel: selected === e.name }"
+        @click="selected = e.name"
+        @dblclick="onDblClick(e)"
+        @contextmenu.stop="onContextMenu($event, e)"
+      >
+        <span
+          class="sp-ico"
+          :style="{ color: fileGlyphColor(e.name, e.is_dir, e.is_symlink) }"
+          :title="fileTypeLabel(e)"
+        >{{ fileGlyph(e.name, e.is_dir, e.is_symlink) }}</span>
+        <span class="sftp-name">{{ e.name }}</span>
+        <span class="sftp-size">{{ e.is_dir ? '' : formatSize(e.size) }}</span>
+        <span class="sftp-mtime">{{ formatMtime(e.mtime) }}</span>
+      </div>
+      <div v-if="!loading && entries.length === 0" class="sp-empty">空目录</div>
+      <div v-if="loading" class="sp-empty">加载中…</div>
+    </div>
+    <div v-if="error" class="sftp-error">{{ error }}</div>
+    <div v-if="!activeTab" class="sp-empty">请先在会话管理打开一个终端会话，文件列表会跟随主窗体当前终端。</div>
+
+    <input ref="fileInput" type="file" style="display:none" @change="onFilePicked" />
+
+    <!-- 「更多操作」菜单（三个点）：收纳新建 / 上传 / 下载 / 重命名 / 删除（原底部按钮行） -->
+    <Teleport to="body">
+      <div
+        v-if="moreMenu"
+        ref="moreMenuEl"
+        class="sftp-ctx sftp-more"
+        :style="{ left: `${moreMenu.x}px`, top: `${moreMenu.y}px` }"
+      >
+        <button class="ctx-item" :disabled="!activeTab || loading" @click="moreMkdir">新建目录</button>
+        <button class="ctx-item" :disabled="!activeTab || loading" @click="moreUpload">上传文件…</button>
+        <div class="ctx-sep" />
+        <button class="ctx-item" :disabled="!selected || loading" @click="moreDownload">下载选中文件</button>
+        <button class="ctx-item" :disabled="!selected || loading" @click="moreRename">重命名…</button>
+        <button class="ctx-item" :disabled="!selected || loading" @click="moreRemove">删除</button>
+        <div class="ctx-sep" />
+        <button class="ctx-item" :disabled="!activeTab || loading" @click="moreGoHome">回到起始目录</button>
+      </div>
+    </Teleport>
 
     <!-- 文件列表右键菜单（Teleport 到 body，避免被侧栏 overflow 裁剪） -->
     <Teleport to="body">
@@ -185,8 +194,14 @@ const selected = ref("");
 const loading = ref(false);
 const error = ref("");
 const fileInput = ref<HTMLInputElement | null>(null);
-/** 分区折叠状态（与会话管理 .sp-head 的折叠箭头语义一致） */
-const listCollapsed = ref(false);
+/** 路径输入框内容：默认等于当前路径，用户可编辑后回车跳转 */
+const pathInput = ref("");
+/** 输入框内容是否被用户改动过（改动后不被 currentPath 的同步覆盖） */
+const pathDirty = ref(false);
+/** 「更多操作」菜单（三个点）：收纳新建 / 上传 / 下载 / 重命名 / 删除 */
+const moreMenu = ref<{ x: number; y: number } | null>(null);
+const moreBtnEl = ref<HTMLElement | null>(null);
+const moreMenuEl = ref<HTMLElement | null>(null);
 
 /** 主窗体当前活动终端：activeSessionId 随活动 pane / tab 切换与会话结束而变化 */
 const activeTab = computed<TermTab | null>(() => {
@@ -303,6 +318,7 @@ async function syncWithActiveTab() {
   const seq = ++syncSeq;
   const tab = activeTab.value;
   closeCtxMenu(); // 切换活动会话时收起右键菜单，避免菜单项作用于旧会话
+  closeMoreMenu(); // 同时收起「更多操作」菜单
   if (!tab) {
     entries.value = [];
     currentPath.value = "";
@@ -356,6 +372,10 @@ async function syncWithActiveTab() {
 watch(() => pane.activeSessionId, () => {
   void syncWithActiveTab();
 });
+/** 当前目录变化时同步输入框（用户正在改的内容不覆盖） */
+watch(currentPath, (p) => {
+  if (!pathDirty.value) pathInput.value = p;
+});
 onMounted(() => {
   void syncWithActiveTab();
   window.addEventListener(SESSION_CWD_EVENT, onSessionCwd);
@@ -405,6 +425,108 @@ function goUp() {
 function goHome() {
   currentPath.value = homePath.value || (isRemote.value ? "/" : "");
   void refresh();
+}
+
+// ========== 路径输入框 ==========
+
+/**
+ * 输入框提交：把用户输入解析成可列目录的绝对路径并切换过去。
+ * 解析复用 resolveCdPath（支持 `~`、相对路径、Windows 盘符、Git Bash 的 /c 形式）；
+ * 列目录失败（不存在 / 无权限 / 断连）时保持原目录并回滚输入框内容。
+ * 与双击目录进入保持同一套语义：只切面板视图，不改会话记住的终端 cwd。
+ */
+async function commitPathInput() {
+  const raw = pathInput.value.trim();
+  if (!raw || !activeTab.value) {
+    resetPathInput();
+    return;
+  }
+  const path = resolveCdPath(currentPath.value, raw, isRemote.value, homePath.value);
+  if (!path) {
+    error.value = "路径无效";
+    resetPathInput();
+    return;
+  }
+  loading.value = true;
+  const sid = sessionId.value;
+  try {
+    const list = await call<FileEntry[]>("list", { path });
+    if (sessionId.value !== sid) return; // 期间切了 tab，结果丢弃
+    currentPath.value = path;
+    entries.value = list;
+    selected.value = "";
+    error.value = "";
+    pathDirty.value = false;
+    pathInput.value = path;
+  } catch (e) {
+    error.value = `无法访问目录：${path}`;
+    resetPathInput();
+  } finally {
+    loading.value = false;
+  }
+}
+
+/** 放弃未提交的输入，恢复成当前路径（Esc / 提交失败时调用） */
+function resetPathInput() {
+  pathDirty.value = false;
+  pathInput.value = currentPath.value;
+}
+
+/** 输入框失焦：未提交的内容视为无效，回到当前路径 */
+function onPathBlur() {
+  if (pathDirty.value) resetPathInput();
+}
+
+// ========== 「更多操作」菜单（三个点） ==========
+
+/** 打开 / 关闭更多操作菜单：锚在按钮下沿并右对齐，贴边时把坐标收回视口内 */
+function toggleMoreMenu() {
+  if (moreMenu.value) {
+    closeMoreMenu();
+    return;
+  }
+  const el = moreBtnEl.value;
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  moreMenu.value = { x: rect.right, y: rect.bottom + 4 };
+  void nextTick(() => {
+    const m = moreMenuEl.value;
+    if (!m || !moreMenu.value) return;
+    const r = m.getBoundingClientRect();
+    moreMenu.value.x = Math.max(8, Math.min(moreMenu.value.x - r.width, window.innerWidth - r.width - 8));
+    moreMenu.value.y = Math.max(8, Math.min(moreMenu.value.y, window.innerHeight - r.height - 8));
+  });
+}
+
+/** 关闭更多操作菜单 */
+function closeMoreMenu() {
+  moreMenu.value = null;
+}
+
+/* 菜单项：全部转调既有实现（底部按钮行搬过来的功能，一个不丢） */
+function moreMkdir() {
+  closeMoreMenu();
+  void mkdir();
+}
+function moreUpload() {
+  closeMoreMenu();
+  upload();
+}
+function moreDownload() {
+  closeMoreMenu();
+  downloadSelectedFromBar();
+}
+function moreRename() {
+  closeMoreMenu();
+  void renameSelected();
+}
+function moreRemove() {
+  closeMoreMenu();
+  void removeSelected();
+}
+function moreGoHome() {
+  closeMoreMenu();
+  goHome();
 }
 
 async function download(e: FileEntry) {
@@ -744,11 +866,21 @@ function openSystemMenuAtPointer(e: Event) {
 
 /** 全局监听：点菜单外部 / Esc 关闭；捕获阶段监听，但要放行菜单内部点击（否则菜单项 click 落空） */
 function onCtxGlobalPointerDown(e: PointerEvent) {
-  if (ctxMenuEl.value && e.target instanceof Node && ctxMenuEl.value.contains(e.target)) return;
+  const t = e.target instanceof Node ? e.target : null;
+  if (t && ctxMenuEl.value?.contains(t)) return;
+  if (t && moreMenuEl.value?.contains(t)) return;
+  if (t && moreBtnEl.value?.contains(t)) {
+    // 点三个点按钮：菜单开关交给它的 click 处理，这里只收起右键菜单
+    closeCtxMenu();
+    return;
+  }
   closeCtxMenu();
+  closeMoreMenu();
 }
 function onCtxGlobalKeyDown(e: KeyboardEvent) {
-  if (e.key === "Escape") closeCtxMenu();
+  if (e.key !== "Escape") return;
+  closeCtxMenu();
+  closeMoreMenu();
 }
 
 </script>
@@ -757,7 +889,7 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
 <style scoped src="./side-panel-shared.css"></style>
 
 <style scoped>
-/* 外层不 padding：让分区头/列表贴齐侧栏边缘，与 SessionPanel 一致 */
+/* 外层不 padding：让工具条/列表贴齐侧栏边缘，与 SessionPanel 一致 */
 .sftp-panel {
   display: flex;
   flex-direction: column;
@@ -765,37 +897,42 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
   overflow: hidden;
   box-sizing: border-box;
 }
-/* 唯一分区铺满侧栏：头固定、body 占剩余高度 */
-.sftp-section {
-  flex: 1 1 auto;
-  min-height: 0;
-  border-bottom: none;
-}
-/* 分区头弱底、左内边距收到 6px（与 SessionPanel 的 .sp-section > .sp-head 同款） */
-.sftp-section > .sp-head {
+/* 顶部工具条：左侧路径输入框 + 右侧图标按钮；外层侧栏已有「文件管理」标题，故此处不再重复 */
+.sftp-toolbar {
   flex-shrink: 0;
-  padding-left: 6px;
-  background: var(--hover);
-}
-/* 工具按钮默认 hover 淡入（共享 .sp-tools 定义），键盘 Tab 聚焦时也显形，保证可达 */
-.sftp-section > .sp-head:focus-within .sp-tools {
-  opacity: 1;
-}
-.sftp-body {
   display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px 4px 10px;
+  border-bottom: 1px solid var(--border);
 }
-/* 当前路径：弱底小字单行，风格贴近 .sp-group-title；过长省略号，title 看全路径 */
-.sftp-pathbar {
+/* 路径输入框：与 .modal-row input 同款深色底，聚焦描 accent 边 */
+.sftp-path-input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 8px;
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--fg);
+  font-family: inherit;
+  font-size: calc(var(--ui-font-size) - 1px);
+  outline: none;
+  user-select: text;
+}
+.sftp-path-input:focus {
+  border-color: var(--accent);
+}
+.sftp-path-input:disabled {
+  opacity: 0.5;
+}
+/* 右侧图标按钮组：上级 / 刷新 / 更多操作 */
+.sftp-toolbar-tools {
   flex-shrink: 0;
-  padding: 3px 12px;
-  font-size: calc(var(--ui-font-size) - 2px);
-  color: var(--fg-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
 /* 列表占满剩余高度；双向滚动：纵向遍历、横向看超长文件名（行用 width:max-content 撑宽） */
 .sftp-list {
@@ -848,15 +985,6 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
   font-size: calc(var(--ui-font-size) - 2px);
   word-break: break-all;
 }
-/* 文件操作工具行：沿用 .sp-tool 图标按钮，贴在列表下方 */
-.sftp-actions {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px 10px;
-  border-top: 1px solid var(--border);
-}
 </style>
 
 <!-- Teleport 到 body 的菜单不在本组件 DOM 树内，样式必须非 scoped（与 PaneView 的 tab 菜单一致） -->
@@ -888,6 +1016,13 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
 .sftp-ctx .ctx-item:hover,
 .sftp-ctx .ctx-item.open {
   background: var(--accent-soft);
+}
+/* 禁用项（无选中条目 / 未连接会话）：灰显且不响应 hover */
+.sftp-ctx .ctx-item:disabled {
+  opacity: 0.4;
+}
+.sftp-ctx .ctx-item:disabled:hover {
+  background: transparent;
 }
 /* 子菜单项：文字左对齐，箭头贴右边缘，暗示点击/悬停会展开下一级 */
 .sftp-ctx .ctx-submenu {

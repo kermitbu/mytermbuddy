@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-11-18 文件管理布局调整：去掉重复标题，路径输入框 + 右侧图标 + 三个点菜单
+
+- 背景/动机：用户要求（接上一条「风格对齐会话管理」）：外层侧栏标题栏已显示「文件管理」，面板内不必再重复分区标题；文件管理下直接显示输入框，输入框右侧放返回上一级 / 刷新 / 三个点引导图标，底部按钮全部收进三个点菜单。
+- 关键改动点：
+  1. `frontend/src/components/SftpPanel.vue` 模板：删除 `.sp-head` 分区头（折叠箭头 + 全大写「文件管理」标题 + 工具按钮组）与 `listCollapsed` 状态、`sftp-body` / `sftp-section` 包裹层；顶部换成 `.sftp-toolbar`——左侧 `.sftp-path-input` 路径输入框（`v-model` + 回车提交 + Esc 回滚），右侧三枚 `.sp-tool` 图标按钮：上级目录（↑）、刷新（↻）、更多操作（三点圆点，inline `fill:currentColor` 覆盖共享 CSS 的 `fill:none`）。原 `.sftp-pathbar` 路径文字行删除（路径已由输入框承载）。
+  2. 路径输入框逻辑：新增 `pathInput` / `pathDirty` / `commitPathInput` / `resetPathInput` / `onPathBlur`；提交时复用既有 `resolveCdPath` 解析（支持 `~`、相对路径、`..`、Windows 盘符 `D:`、Git Bash `/c` 形式），列目录失败则保持原目录并回滚输入框内容；与双击进入目录同一语义——只切面板视图，不改会话记住的终端 cwd；期间切 tab 的结果丢弃（sessionId 比对）。`currentPath` 变化时同步回填输入框，用户正在编辑的内容不被覆盖（`pathDirty` 标记）。
+  3. 底部按钮行整体迁入「更多操作」下拉（Teleport 到 body，复用 `.sftp-ctx` / `.ctx-item` 样式，锚在按钮下沿右对齐并按视口回收坐标）：新建目录 / 上传文件… / 下载选中文件 / 重命名… / 删除 / 回到起始目录（原分区头里的 ⌂ 起始目录按钮一并收进菜单，功能不丢）。菜单项按 `selected` / `activeTab` / `loading` 置灰禁用（补 `.ctx-item:disabled` 样式）。全局 pointerdown / Esc 监听同时收起右键菜单与该菜单（点三个点按钮本身时交由 click 开关，避免「点一下关又开」）。
+  4. `frontend/src/components/SidePanel.vue`：`panel-content--flush` 条件由 `panel.id === 'sessions'` 扩展为 `sessions || file-tree`，去掉文件管理面板顶部 8px 留白，让路径输入框紧贴「文件管理」标题栏。
+- 约束与权衡：输入框只认回车提交（Esc / 失焦回滚），避免边输入边跳目录；路径跳转走面板自身的 `local_list` / `sftp_list`，不触发终端 cd，故终端当前目录不受面板手动导航影响；`.sp-item` 行样式、Nerd 类型图标、修改时间列、长名不换行横向滚动、右键菜单逻辑均未改动；未改 Rust / IPC / 快捷键 / 依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：面板顶部不再出现第二个「文件管理」标题，路径输入框紧随标题栏、右侧三枚图标位置对齐；输入绝对路径回车能跳转（相对路径 / `~` / 盘符均可），失败时输入框回滚且有错误提示；三个点菜单能正常展开/关闭，五个文件操作与「回到起始目录」均可用，未选中文件时相关项置灰。
+
 ## 2026-11-18 文件管理侧栏整体风格对齐会话管理
 
 - 背景/动机：用户要求文件管理侧栏风格与会话管理（VSCode 树风格）一致，确认为整体对齐：复用共享样式、分区头 + 图标化工具按钮 + sp-item 列表行，保留全部功能。
