@@ -188,3 +188,184 @@ export const hostGlyphColor = (h: {
   if (c && c.toLowerCase() !== "#89b4fa") return c;
   return glyphColor(hostGlyph(h));
 };
+
+// ============ 文件类型图标（文件面板列表） ============
+//
+// 全部 codepoint 已用 fonttools 思路解析打包字体 cmap 核验存在（Node 解析 cmap format 12），
+// 语义取 Nerd Fonts v3 标准 devicons 段（nf-dev-*）与 Font Awesome 段（nf-fa-*）。
+// 注意：nf-linux-* 那批自定义图标在本字体有偏移（见上文 LINUX_ICONS 注释），
+// 但 devicons / fa 是另一套标准段，不受那批偏移影响。
+
+/** 目录 / 链接 / 默认文件的图标（fa 段，标准稳定） */
+const FILE_BASE = {
+  dir: 0xf07b,        // nf-fa-folder
+  dirOpen: 0xf115,    // nf-fa-folder-open（保留备用）
+  symlink: 0xf0c1,    // nf-fa-link
+  file: 0xf15b,       // nf-fa-file
+} as const;
+
+/**
+ * 扩展名 → Nerd Fonts 图标码位。key 为小写扩展名（不含点）；特殊整文件名（如 Dockerfile）
+ * 走 FILE_NAMES。未命中的文件用通用 FILE_BASE.file。
+ */
+const EXT_ICONS: Record<string, number> = {
+  // 编程语言
+  py: 0xe606,        // nf-dev-python
+  pyc: 0xe606,
+  cpp: 0xe61d,       // nf-dev-cplusplus
+  cc: 0xe61d,
+  cxx: 0xe61d,
+  hpp: 0xe61d,
+  hh: 0xe61d,
+  h: 0xe61e,         // nf-dev-c
+  cs: 0xe61e,        // C# 暂用 C 图标
+  rs: 0xe7a8,        // nf-dev-rust
+  js: 0xe60c,        // nf-dev-javascript
+  mjs: 0xe60c,
+  cjs: 0xe60c,
+  jsx: 0xe60c,
+  ts: 0xe628,        // nf-dev-typescript
+  tsx: 0xe628,
+  java: 0xe738,      // nf-dev-java
+  class: 0xe738,
+  jar: 0xe738,
+  html: 0xe736,      // nf-dev-html5
+  htm: 0xe736,
+  vue: 0xe60c,
+  css: 0xe749,       // nf-dev-css3
+  scss: 0xe749,
+  less: 0xe749,
+  go: 0xe627,        // nf-dev-go
+  rb: 0xe621,        // nf-dev-ruby
+  php: 0xe60d,       // nf-dev-php
+  lua: 0xe620,       // nf-dev-lua
+  sh: 0xe60f,        // nf-dev-terminal (shell)
+  bash: 0xe60f,
+  zsh: 0xe60f,
+  ps1: 0xf0a0a,      // md-powershell（与主机图标一致）
+  bat: 0xebc4,       // cod-terminal_cmd
+  cmd: 0xebc4,
+  sql: 0xe5fa,       // nf-dev-database
+  db: 0xe5fa,
+  sqlite: 0xe5fa,
+  json: 0xe60b,      // nf-dev-json
+  yaml: 0xe615,      // nf-dev-yaml
+  yml: 0xe615,
+  toml: 0xe615,
+  ini: 0xe615,
+  conf: 0xe615,
+  md: 0xe60e,        // nf-dev-markdown
+  markdown: 0xe60e,
+  txt: 0xf15c,       // nf-fa-file-text-o
+  log: 0xf15c,
+  // 文档 / 数据
+  pdf: 0xf1c1,       // nf-fa-file-pdf-o
+  doc: 0xf1c2,
+  docx: 0xf1c2,
+  xls: 0xf1c3,
+  xlsx: 0xf1c3,
+  ppt: 0xf1c4,
+  pptx: 0xf1c4,
+  csv: 0xf1c3,
+  // 图片 / 音视频
+  png: 0xf1c5,       // nf-fa-file-image-o
+  jpg: 0xf1c5,
+  jpeg: 0xf1c5,
+  gif: 0xf1c5,
+  svg: 0xf1c5,
+  webp: 0xf1c5,
+  ico: 0xf1c5,
+  mp3: 0xf1c7,
+  wav: 0xf1c7,
+  mp4: 0xf1c8,
+  avi: 0xf1c8,
+  // 压缩包
+  zip: 0xf1c6,       // nf-fa-file-archive-o
+  rar: 0xf1c6,
+  "7z": 0xf1c6,
+  tar: 0xf1c6,
+  gz: 0xf1c6,
+  bz2: 0xf1c6,
+  xz: 0xf1c6,
+  // 可执行程序（按平台区分）
+  exe: 0xf17a,       // nf-fa-windows：Windows 可执行文件
+  dll: 0xf17a,
+  msi: 0xf17a,
+  app: 0xf179,       // nf-fa-apple：macOS 应用
+  deb: 0xf17c,       // nf-fa-linux：Linux 包
+  rpm: 0xf17c,
+  bin: 0xe600,       // nf-dev-code：通用二进制
+  out: 0xe600,
+  o: 0xe600,
+  obj: 0xe600,
+  so: 0xe600,
+  dylib: 0xe600,
+  wasm: 0xe600,
+};
+
+/** 无扩展名但语义明确的文件名（全小写匹配） */
+const FILE_NAMES: Record<string, number> = {
+  dockerfile: 0xf308,  // nf-fa-docker
+  "docker-compose.yml": 0xf308,
+  makefile: 0xf031,    // nf-fa-wrench
+  "cmakelists.txt": 0xf031,
+  "package.json": 0xe60c,
+  "cargo.toml": 0xe7a8,
+  license: 0xf02d,     // nf-fa-book
+  readme: 0xf02d,
+  "gitignore": 0xe5fb, // nf-dev-git
+  ".gitignore": 0xe5fb,
+  ".env": 0xe615,
+};
+
+/** 取文件条目的 Nerd 图标字符：目录 / 链接优先，再按扩展名与特殊文件名匹配 */
+export const fileGlyph = (name: string, isDir: boolean, isSymlink: boolean): string => {
+  if (isDir) return nf(FILE_BASE.dir);
+  if (isSymlink) return nf(FILE_BASE.symlink);
+  const lower = name.toLowerCase();
+  const named = FILE_NAMES[lower];
+  if (named) return nf(named);
+  const dot = lower.lastIndexOf(".");
+  if (dot > 0) {
+    const ext = lower.slice(dot + 1);
+    return nf(EXT_ICONS[ext] ?? FILE_BASE.file);
+  }
+  return nf(FILE_BASE.file);
+};
+
+/** 文件图标显示色（按类别分组，加深类型辨识度）；未命中回退到普通文字色 */
+const FILE_GLYPH_COLORS: Record<number, string> = {
+  [FILE_BASE.dir]: "#f9e2af",     // 目录：黄
+  [FILE_BASE.symlink]: "#a6adc8", // 链接：灰
+  [0xe606]: "#3572a5",            // Python 蓝
+  [0xe61d]: "#00599c",            // C++ 蓝
+  [0xe61e]: "#a8b9cc",            // C 灰蓝
+  [0xe7a8]: "#dea584",            // Rust 橙
+  [0xe60c]: "#f1e05a",            // JavaScript 黄
+  [0xe628]: "#3178c6",            // TypeScript 蓝
+  [0xe738]: "#b07219",            // Java 棕
+  [0xe736]: "#e34c26",            // HTML 橙红
+  [0xe749]: "#563d7c",            // CSS 紫
+  [0xe60e]: "#083fa1",            // Markdown 深蓝
+  [0xe615]: "#cb171e",            // YAML 红
+  [0xe60b]: "#a6adc8",            // JSON 中性灰（深浅主题均可辨）
+  [0xe60f]: "#89e051",            // Shell 绿
+  [0xe5fa]: "#e38c00",            // SQL / 数据库 橙
+  [0xf17a]: "#0078d4",            // Windows 可执行 蓝
+  [0xf179]: "#999999",            // macOS 应用 灰
+  [0xf17c]: "#fcc624",            // Linux 包 黄
+  [0xe600]: "#cdd6c4",            // 通用二进制 浅灰
+  [0xf1c5]: "#a6adc8",            // 图片 灰
+  [0xf1c6]: "#f9e2af",            // 压缩包 黄
+  [0xf1c1]: "#e38c00",            // PDF 橙
+};
+export const fileGlyphColor = (name: string, isDir: boolean, isSymlink: boolean): string => {
+  if (isDir) return FILE_GLYPH_COLORS[FILE_BASE.dir];
+  if (isSymlink) return FILE_GLYPH_COLORS[FILE_BASE.symlink];
+  const lower = name.toLowerCase();
+  const named = FILE_NAMES[lower];
+  const dot = lower.lastIndexOf(".");
+  const ext = dot > 0 ? lower.slice(dot + 1) : "";
+  const cp = named ?? (ext ? EXT_ICONS[ext] : undefined) ?? FILE_BASE.file;
+  return FILE_GLYPH_COLORS[cp] ?? "var(--fg-muted)";
+};

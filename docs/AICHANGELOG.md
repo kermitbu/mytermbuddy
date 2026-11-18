@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-11-18 文件列表显示修改时间 + Nerd 文件类型图标（不换行横向滚动保留）
+
+- 背景/动机：用户要求（合并 `PROMPT_TEMPLATE.md` 遗留第 5、7 项并扩展）：文件名不换行可横向滚动（已实现，本轮保留）、显示最后修改时间、按类型用 Nerd Font 图标区分（目录 / Python / C++ / 可执行程序等）。
+- 关键改动点：
+  1. `frontend/src/nerdIcons.ts`：新增文件类型图标体系——`fileGlyph(name, isDir, isSymlink)` 按目录 / 链接 / 特殊文件名（Dockerfile、Cargo.toml 等）/ 扩展名返回 Nerd 字形，`fileGlyphColor` 按类型给出辨识色。覆盖常见编程语言（py/cpp/c/rust/js/ts/java/go/php/lua/shell 等）、文档 / 图片 / 音视频 / 压缩包、平台可执行程序（exe→Windows、app→Apple、deb/rpm→Linux、bin/o/so→通用二进制）。所有 codepoint 用 Node 解析打包字体 cmap(format 12) 核验存在；语义取 Nerd Fonts v3 标准 devicons / Font Awesome 段（避开此前 nf-linux-* 的偏移坑）。
+  2. `frontend/src/components/SftpPanel.vue`：`FileEntry` 补 `mtime?: number`（后端 `local_*`/`sftp_*` 早已下发 Unix 秒，无需改 Rust）；列表行图标从 emoji 换成 Nerd 字形 + 类型色，`title` 显示「目录 / 符号链接 / PY 文件」等文字标注；新增固定宽度的修改时间列 `formatMtime`（秒→本地 `YYYY-MM-DD HH:mm`）；图标加 `font-family: var(--nerd-font)`。
+- 约束与权衡：图标颜色为写死的语义色（Python 蓝、C++ 蓝、Rust 橙等），浅色主题下个别深色值靠类型字形本身仍可辨；`.sftp-row` 用 `width:max-content` 保持长文件名横向滚动，新增两列后窄面板下文件名区更依赖横向滚动，属预期。未改后端、未改快捷键 / 依赖；纯前端展示增强。
+- 验证：所有图标码位经 cmap 存在性核验，22 个关键类型码位映射到 22 个互异 glyph（Node 临时脚本解析 cmap format 12，已删除），确认无「多类型共用同一图标」；`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：目录 / Python / C++ / 可执行程序等显示不同且正确的 Nerd 图标与颜色（无豆腐块），修改时间正确按本地时区显示，长文件名仍不换行且可横向滚动看全名。
+
 ## 2026-11-18 标题栏字号收小一级
 
 - 背景/动机：用户在上一条标题栏收窄后反馈字体偏大，希望稍小一些。

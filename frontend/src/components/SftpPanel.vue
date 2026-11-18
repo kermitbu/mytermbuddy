@@ -16,9 +16,14 @@
         @dblclick="onDblClick(e)"
         @contextmenu.stop="onContextMenu($event, e)"
       >
-        <span class="sftp-icon">{{ e.is_dir ? '📁' : (e.is_symlink ? '🔗' : '📄') }}</span>
+        <span
+          class="sftp-icon"
+          :style="{ color: fileGlyphColor(e.name, e.is_dir, e.is_symlink) }"
+          :title="fileTypeLabel(e)"
+        >{{ fileGlyph(e.name, e.is_dir, e.is_symlink) }}</span>
         <span class="sftp-name">{{ e.name }}</span>
         <span class="sftp-size">{{ e.is_dir ? '' : formatSize(e.size) }}</span>
+        <span class="sftp-mtime">{{ formatMtime(e.mtime) }}</span>
       </div>
       <div v-if="!loading && entries.length === 0" class="sftp-empty">空目录</div>
       <div v-if="loading" class="sftp-empty">加载中…</div>
@@ -119,6 +124,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore, type TermTab } from "../stores/paneStore";
 import { useConfigStore } from "../stores/configStore";
 import { shellClass } from "../stores/commandHistoryStore";
+import { fileGlyph, fileGlyphColor } from "../nerdIcons";
 import {
   setSessionCwd,
   getSessionCwd,
@@ -132,6 +138,8 @@ interface FileEntry {
   is_dir: boolean;
   is_symlink: boolean;
   size?: number;
+  /** 最后修改时间（Unix 秒，来自后端 local_* / sftp_* 的 mtime） */
+  mtime?: number;
 }
 
 const pane = usePaneStore();
@@ -460,6 +468,29 @@ function formatSize(s?: number): string {
   return `${(s / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/**
+ * 后端 mtime 是 Unix 秒（u32），这里按本地时区格式化成 `YYYY-MM-DD HH:mm`。
+ * 秒数异常（0 / 缺失 / 超出 Date 可表示范围）时留空，避免显示 1970 或 Invalid Date。
+ */
+function formatMtime(sec?: number): string {
+  if (!sec || sec <= 0) return "";
+  const ms = sec * 1000;
+  if (!Number.isFinite(ms) || Math.abs(ms) > 8.64e15) return "";
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** 悬停图标时显示的类型说明（目录 / 符号链接 / 扩展名），补 Nerd 图标之外的文字标注 */
+function fileTypeLabel(e: FileEntry): string {
+  if (e.is_dir) return "目录";
+  if (e.is_symlink) return "符号链接";
+  const dot = e.name.lastIndexOf(".");
+  const ext = dot > 0 ? e.name.slice(dot + 1).toUpperCase() : "";
+  return ext ? `${ext} 文件` : "文件";
+}
+
 // ========== 文件列表右键菜单 ==========
 
 /**
@@ -747,8 +778,12 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
   background: var(--hover);
 }
 .sftp-icon {
-  width: 16px;
+  flex-shrink: 0;
+  width: 18px;
   text-align: center;
+  /* Nerd Font 字形，随打包字体分发（无需本机安装）；颜色由 fileGlyphColor 按类型给出 */
+  font-family: var(--nerd-font);
+  font-size: calc(var(--ui-font-size) + 1px);
 }
 /* 文件名是主信息：始终单行完整显示（不换行、不省略），超长部分由列表横向滚动查看 */
 .sftp-name {
@@ -757,10 +792,20 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
 }
 .sftp-size {
   flex-shrink: 0;
-  width: 64px;
+  width: 68px;
   text-align: right;
   color: var(--fg-muted);
   font-size: calc(var(--ui-font-size) - 2px);
+}
+/* 最后修改时间：等宽数字、右对齐，固定宽度避免列跳动 */
+.sftp-mtime {
+  flex-shrink: 0;
+  width: 118px;
+  text-align: right;
+  color: var(--fg-dim);
+  font-size: calc(var(--ui-font-size) - 2px);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .sftp-empty {
   padding: 12px;
