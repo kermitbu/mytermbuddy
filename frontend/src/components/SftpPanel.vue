@@ -949,13 +949,14 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
   align-items: center;
   gap: 2px;
 }
-/* 列表占满剩余高度；双向滚动：纵向遍历、横向看超长文件名（行用 width:max-content 撑宽） */
+/* 列表占满剩余高度；纵向滚动即可，行不再撑宽出横向滚动条 */
 .sftp-list {
   flex: 1 1 auto;
   min-height: 80px;
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
-/* 表头行：sticky 固定列表顶部（纵向滚动时不动），横向滚动跟随内容 */
+/* 表头行：sticky 固定列表顶部（纵向滚动时不动），宽度随容器 */
 .sftp-header {
   position: sticky;
   top: 0;
@@ -963,8 +964,7 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: max-content;
-  min-width: 100%;
+  width: 100%;
   box-sizing: border-box;
   height: 22px;
   padding: 0 12px; /* 与 .sp-item 的 12px padding 对齐 */
@@ -978,48 +978,58 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
   user-select: none;
 }
 .sftp-h-ico { width: 16px; flex-shrink: 0; }
-.sftp-h-name { flex: 1; min-width: 0; text-align: left; }
-.sftp-h-size { flex-shrink: 0; width: 68px; text-align: left; }
-.sftp-h-mtime { flex-shrink: 0; width: 118px; text-align: left; }
+.sftp-h-name { flex: 1 1 80px; min-width: 60px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sftp-h-size { flex-shrink: 2; min-width: 0; width: 68px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sftp-h-mtime { flex-shrink: 3; min-width: 0; width: 118px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* 行继承 .sp-item 的 26px 高 / 12px padding / hover 与选中高亮；这里只接管多列布局。
-   行宽取「内容宽」与「容器宽」较大者：文件名不换行、超长撑宽行由列表横向滚动查看。
-   border-box 让 min-width:100% 含 padding，避免短名字误出横向滚动条。 */
+   宽度锁 100% 容器宽，各列用 text-overflow: ellipsis 截断超长内容。
+   压缩优先级（侧栏变窄时）：mtime 先 → size 次 → name 最后（最重要） */
 .sftp-row {
-  width: max-content;
-  min-width: 100%;
+  width: 100%;
   box-sizing: border-box;
   gap: 8px;
 }
-/* 图标：复用 .sp-ico 的 Nerd 字体族；这里只调尺寸与居中，颜色由 fileGlyphColor 内联给出 */
+/* 图标：固定 16px 不压缩 */
 .sftp-row .sp-ico {
   width: 16px;
+  flex-shrink: 0;
   text-align: center;
   font-size: calc(var(--ui-font-size) + 1px);
 }
-/* 文件名主信息：始终单行完整显示（不换行、不省略），超长部分由列表横向滚动查看 */
+/* 文件名主信息：flex-basis 80px + min-width 40px，最后才被挤压，优先保留 */
 .sftp-name {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 80px;
+  min-width: 60px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   text-align: left;
 }
+/* 大小：flex-shrink: 2，比 mtime 晚一点压缩，可挤到 0 宽 */
 .sftp-size {
-  flex-shrink: 0;
+  flex-shrink: 2;
+  min-width: 0;
   width: 68px;
   text-align: left;
   color: var(--fg-muted);
   font-size: calc(var(--ui-font-size) - 2px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-/* 最后修改时间：等宽数字、左对齐，固定宽度避免列跳动 */
+/* 修改时间：flex-shrink: 3，最先被压缩让路，可挤到 0 宽 */
 .sftp-mtime {
-  flex-shrink: 0;
+  flex-shrink: 3;
+  min-width: 0;
   width: 118px;
   text-align: left;
   color: var(--fg-dim);
   font-size: calc(var(--ui-font-size) - 2px);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .sftp-error {
   flex-shrink: 0;
