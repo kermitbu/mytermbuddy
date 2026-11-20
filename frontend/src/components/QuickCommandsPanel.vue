@@ -349,22 +349,29 @@ const confirmCreateGroup = () => {
   height: 100%;
   overflow-y: auto;
 }
+/* 列表上下留白与历史面板 .ch-list 对齐 */
+.quick-panel .sp-list {
+  padding: 0 0 8px;
+}
 
-/* 分组行：比条目略矮，hover 才显示删除按钮 */
+/* 分组行：与历史面板日期分隔条同款 sticky 通栏头，hover 才显示删除按钮 */
 .qc-group-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
-  gap: 4px;
-  height: 24px;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 12px 4px;
   font-size: calc(var(--ui-font-size) - 2px);
   color: var(--fg-muted);
-  padding: 0 8px 0 4px;
-  cursor: default;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
   user-select: none;
 }
-.qc-group-title:hover {
-  color: var(--fg);
-}
+.qc-group-title:hover,
 .qc-group-title:hover .sp-caret {
   color: var(--fg);
 }
@@ -373,16 +380,19 @@ const confirmCreateGroup = () => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: 600;
+  letter-spacing: 0.04em;
 }
 
 .qc-count {
+  margin-left: auto;
   font-size: calc(var(--ui-font-size) - 3px);
-  color: var(--fg-dim);
+  color: var(--fg-muted);
 }
 
 .qc-del {
   display: none;
-  margin-left: auto;
+  margin-left: 6px;
   width: 18px;
   height: 18px;
   align-items: center;
@@ -403,6 +413,28 @@ const confirmCreateGroup = () => {
   color: var(--danger);
 }
 
+/* 命令行：与历史面板 .ch-row 同款斑马纹 / 底分隔线 / 选中态 */
+.quick-panel .sp-item.qc-item {
+  margin: 0 6px;
+  padding: 3px 4px;
+  border-radius: 0;
+  border-bottom: 1px solid var(--border);
+  transition: background 0.1s ease;
+}
+.quick-panel .sp-item.qc-item:nth-child(even) {
+  background: rgba(127, 127, 127, 0.04);
+}
+.quick-panel .sp-item.qc-item:hover {
+  background: var(--border);
+}
+.quick-panel .sp-item.qc-item.sel {
+  background: rgba(137, 180, 250, 0.18);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.quick-panel .sp-item.qc-item.sel:hover {
+  background: rgba(137, 180, 250, 0.24);
+}
+
 /* 命令行：名称固定宽 + 命令预览截断；hover 才显示操作按钮 */
 .qc-name {
   flex-shrink: 0;
@@ -410,6 +442,8 @@ const confirmCreateGroup = () => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--fg);
+  font-size: calc(var(--ui-font-size) - 1px);
 }
 
 .qc-cmd {
@@ -427,10 +461,22 @@ const confirmCreateGroup = () => {
   display: none;
   flex-shrink: 0;
   align-items: center;
-  gap: 2px;
+  gap: 0;
+  margin-left: 4px;
 }
 .qc-item:hover .qc-actions {
   display: inline-flex;
+}
+/* 行内操作按钮与历史面板 .ch-act 对齐：26px 容器 + 16px、2px 描边 SVG */
+.quick-panel .qc-actions .sp-tool {
+  width: 26px;
+  height: 26px;
+  color: var(--fg-muted);
+}
+.quick-panel .qc-actions .sp-tool svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2;
 }
 
 /* 快捷键徽标（行内展示在名称前） */
@@ -491,5 +537,14 @@ const confirmCreateGroup = () => {
   padding: 0 12px 8px;
   font-size: calc(var(--ui-font-size) - 2px);
   color: var(--success);
+}
+
+/* 空状态与历史面板一致 */
+.quick-panel .sp-empty {
+  padding: 20px 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
+  color: var(--fg-dim);
+  text-align: center;
+  font-style: normal;
 }
 </style>
