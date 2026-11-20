@@ -392,7 +392,9 @@ onBeforeUnmount(() => {
           :title="isGroupCollapsed(grp.key) ? '展开该日期分组' : '收拢该日期分组'"
           @click="toggleGroup(grp.key)"
         >
-          <span class="ch-date-caret" :class="{ 'is-collapsed': isGroupCollapsed(grp.key) }">▾</span>
+          <span class="ch-date-caret" :class="{ 'is-collapsed': isGroupCollapsed(grp.key) }">
+            <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
+          </span>
           <span class="ch-date-label">{{ grp.label }}</span>
           <span class="ch-date-count">{{ grp.entries.length }} 条</span>
         </button>
@@ -597,12 +599,29 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .ch-date-sep:hover .ch-date-label { color: var(--fg); }
+.ch-date-sep:hover .ch-date-caret { color: var(--fg); }
+/* 与侧栏 .sp-caret 一致：16px 容器 + 14px、2px 线宽 SVG chevron */
 .ch-date-caret {
-  display: inline-block;
-  color: var(--fg-muted);
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--fg-dim);
+  transition: color 0.12s ease;
+}
+.ch-date-caret .chev {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
   transition: transform 0.12s ease;
 }
-.ch-date-caret.is-collapsed { transform: rotate(-90deg); }
+.ch-date-caret.is-collapsed .chev { transform: rotate(90deg); }
 .ch-date-label {
   font-weight: 600;
   letter-spacing: 0.04em;
