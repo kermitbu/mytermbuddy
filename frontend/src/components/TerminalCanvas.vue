@@ -19,6 +19,7 @@ import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, SEA
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { useCommandHistoryStore, shellClass, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
+import { useQuickCommandStore } from "../stores/quickCommandStore";
 import { getTheme } from "../theme";
 import { comboMatches } from "../shortcuts";
 import { ct, setTraceSession, markCursorIssue, dumpCursorTrace } from "../cursorTrace";
@@ -785,6 +786,16 @@ const loop = () => {
 /** 当前命令行缓冲：Enter 时提交到命令历史（跨 pane 统一存储） */
 let lineBuf = "";
 const history = useCommandHistoryStore();
+const quick = useQuickCommandStore();
+/** 命令 → 快速命令快捷键：只在提示条右侧展示已绑定快捷键的候选，命令完全匹配才显示 */
+const quickShortcuts = computed(() => {
+  const map = new Map<string, string>();
+  for (const cmd of quick.commands) {
+    if (cmd.shortcut && !map.has(cmd.command)) map.set(cmd.command, cmd.shortcut);
+  }
+  return map;
+});
+const suggestShortcut = (command: string) => quickShortcuts.value.get(command) ?? null;
 /** 当前会话的 shell 类别（cmd / powershell / gitbash / wsl / ssh）：
  *  SSH 会话统一记为 ssh，本地按主机 shell 标识归类（WSL 各发行版归为 wsl）。
  *  历史按此类别独立计数，补全只展示同类命令，避免在 CMD 里提示 Git Bash 的历史 */
@@ -2422,7 +2433,7 @@ defineExpose({ focus });
       @focus="focused = true"
       @blur="focused = false"
     />
-    <!-- 命令历史提示：list=候选列表弹窗（按频度列 5 条）；ghost=光标后半透明续写文字。
+    <!-- 命令历史提示：list=候选列表弹窗（按当前 tab/最近/频度排序，最多 8 条）；ghost=光标后半透明续写文字。
          两者共用同一套候选与键位，由设置项 historyHintMode 切换。 -->
     <div
       v-if="hintMode === 'list' && suggestions.length"
@@ -2438,7 +2449,11 @@ defineExpose({ focus });
         @mousedown.prevent="acceptSuggest(i)"
       >
         <span class="sug-cmd">{{ s.command }}</span>
-        <span class="sug-count" :class="{ hot: s.useCount >= 5 }" title="执行次数（列表按此从高到低排序）">×{{ s.useCount }}</span>
+        <span
+          v-if="suggestShortcut(s.command)"
+          class="sug-shortcut"
+          :title="`快速命令快捷键：${suggestShortcut(s.command)}`"
+        >{{ suggestShortcut(s.command) }}</span>
         <!-- 单条删除：只清理这条历史（比如之前执行失败的误提示），不会采用它 -->
         <span
           class="sug-del"
@@ -2617,18 +2632,16 @@ defineExpose({ focus });
 .sug-del:hover {
   color: var(--danger);
 }
-.sug-count {
+/* 快速命令快捷键徽标：只在该命令确实绑定快捷键时出现，替代原先的使用次数 */
+.sug-shortcut {
   flex-shrink: 0;
   padding: 0 4px;
   border-radius: 3px;
-  background: color-mix(in srgb, var(--bg-base) 72%, transparent);
-  color: var(--fg-dim);
-  font-variant-numeric: tabular-nums;
-}
-.sug-count.hot {
   background: var(--accent-soft);
   color: var(--accent);
+  font-size: calc(var(--ui-font-size) - 3px);
   font-weight: 600;
+  white-space: nowrap;
 }
 .sug-hint {
   display: flex;
