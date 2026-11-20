@@ -621,7 +621,8 @@ onBeforeUnmount(() => {
   stroke-linejoin: round;
   transition: transform 0.12s ease;
 }
-.ch-date-caret.is-collapsed .chev { transform: rotate(90deg); }
+/* 展开态朝下，折叠时逆时针 90° 指向右侧 */
+.ch-date-caret.is-collapsed .chev { transform: rotate(-90deg); }
 .ch-date-label {
   font-weight: 600;
   letter-spacing: 0.04em;

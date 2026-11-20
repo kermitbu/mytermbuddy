@@ -1,9 +1,16 @@
 # AI 变更记录
 
+## 2026-11-20 修正折叠 chevron 的旋转方向
+
+- 背景/动机：展开态 chevron 是向下的 `∨`，折叠时用 `rotate(90deg)` 实际指向左侧，与「折叠=向右 `›`」的直觉相反；侧栏、分组树与历史面板三处都存在该问题。
+- 关键改动点：`frontend/src/components/side-panel-shared.css`、`GroupTree.vue`、`CommandHistoryPanel.vue` 的折叠态旋转统一由 `rotate(90deg)` 改为 `rotate(-90deg)`，同步修正注释为「逆时针 90° 指向右侧」。`SearchPanel.vue` 的 `›` 按钮展开时转 90° 变向下，语义正确，未改动。
+- 约束与权衡：只改 CSS transform 方向与注释，折叠状态逻辑、DOM 结构、快捷键和依赖都不变；三处样式仍保持同一套 chevron 尺寸与线宽。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：折叠后箭头指向右侧、展开后指向下方。
+
 ## 2026-11-20 历史面板日期折叠箭头样式与侧栏统一
 
 - 背景/动机：新增的日期折叠箭头用字符 `▾` 绘制，尺寸偏小且随字体渲染变化，与侧栏统一的 SVG chevron 风格不一致。
-- 关键改动点：`frontend/src/components/CommandHistoryPanel.vue` 把日期标题里的字符箭头换成与 `.sp-caret` 相同的 SVG chevron（`viewBox="0 0 16 16"`、`M4 6l4 4 4-4`），样式对齐 16px 容器 / 14px 图形 / 2px 描边 / `var(--fg-dim)` 与 hover 提亮，折叠旋转沿用工程的 `rotate(90deg)`。
+- 关键改动点：`frontend/src/components/CommandHistoryPanel.vue` 把日期标题里的字符箭头换成与 `.sp-caret` 相同的 SVG chevron（`viewBox="0 0 16 16"`、`M4 6l4 4 4-4`），样式对齐 16px 容器 / 14px 图形 / 2px 描边 / `var(--fg-dim)` 与 hover 提亮，折叠旋转沿用工程的 `rotate(-90deg)`（向下→向右）。
 - 约束与权衡：纯样式调整，折叠逻辑、可访问属性与 30 天过滤均不变；不新增依赖、不改快捷键。
 - 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认箭头大小与侧栏一致、折叠/展开方向符合预期。
 
@@ -3251,7 +3258,7 @@
 
 **动机**：用户希望「主机分组」下的多个分组（如生产环境/测试环境）能各自独立折叠，而非只能整体折叠整个「主机分组」段。类 VSCode 每个文件夹单独收起。
 
-**改动**：`SessionPanel.vue` 新增 `collapsedGroups`（按 group id 记录）与 `toggleGroup(id)`；每个 `.sp-group-title` 变为可点击行，左侧带 chevron（复用 `.sp-caret`，折叠 `rotate(90deg)`），点击 `toggleGroup` 切换该组主机列表 `v-show`；`.sp-group-title` 样式改为 flex 可点击行（hover 高亮标题与 caret）。
+**改动**：`SessionPanel.vue` 新增 `collapsedGroups`（按 group id 记录）与 `toggleGroup(id)`；每个 `.sp-group-title` 变为可点击行，左侧带 chevron（复用 `.sp-caret`，折叠 `rotate(-90deg)`），点击 `toggleGroup` 切换该组主机列表 `v-show`；`.sp-group-title` 样式改为 flex 可点击行（hover 高亮标题与 caret）。
 
 **验证**：`npm run build` 通过。
 
@@ -3359,7 +3366,7 @@
 
 **动机**：用户认为展开/折叠指示用 VSCode 的下箭头/右箭头 chevron 比实心三角（▾/▸）更精致。
 
-**改动**：`SessionPanel.vue` 三段 caret 由字符 `▾/▸` 换成内联 SVG chevron（线条 `stroke`）；`.sp-caret` 样式为 16px 方块居中，`.sp-caret .chev` 加 `transform` 过渡，`.sp-caret.is-collapsed .chev` 折叠时 `rotate(90deg)`（朝下→朝右），并加 `.sp-head:hover .sp-caret` 高亮。
+**改动**：`SessionPanel.vue` 三段 caret 由字符 `▾/▸` 换成内联 SVG chevron（线条 `stroke`）；`.sp-caret` 样式为 16px 方块居中，`.sp-caret .chev` 加 `transform` 过渡，`.sp-caret.is-collapsed .chev` 折叠时 `rotate(-90deg)`（朝下→朝右），并加 `.sp-head:hover .sp-caret` 高亮。
 
 **验证**：`npm run build` 通过。
 

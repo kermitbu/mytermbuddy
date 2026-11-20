@@ -378,9 +378,9 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
   transition: transform 0.12s ease;
 }
 
-/* 折叠时箭头朝右（顺时针 90°），类 VSCode 资源管理器分区 */
+/* 展开态箭头朝下，折叠时逆时针 90° 指向右侧，类 VSCode 资源管理器分区 */
 .sp-caret.is-collapsed .chev {
-  transform: rotate(90deg);
+  transform: rotate(-90deg);
 }
 
 .sp-item {
