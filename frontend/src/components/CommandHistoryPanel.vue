@@ -30,6 +30,10 @@ const query = ref("");
 const inputEl = ref<HTMLInputElement | null>(null);
 const hint = ref("");
 
+/** 面板只展示最近 30 天的命令；更早记录仍留在库中，终端候选补全不受影响 */
+const RECENT_DAYS = 30;
+const RECENT_MS = RECENT_DAYS * 24 * 60 * 60 * 1000;
+
 /** 提示统一入口：设文案 + 2.5 秒后自动消失；新提示会重置计时 */
 let hintTimer: ReturnType<typeof setTimeout> | null = null;
 const setHint = (msg: string) => {
@@ -83,7 +87,10 @@ interface DisplayEntry extends HistoryEntry {
 /** 连续合并后的显示条目：只有**相邻 + 同命令 + 同 shell**才合并，
  *  中间被别的命令隔开的相同命令各自独立显示（跟 Chrome 历史一样）。 */
 const items = computed<DisplayEntry[]>(() => {
-  const raw = history.search(query.value);
+  // 先按关键字过滤，再只保留最近 30 天；连续重复合并在过滤后的序列上进行，
+  // 避免把 30 天前和今天的同名命令错误地合并成一行。
+  const cutoff = Date.now() - RECENT_MS;
+  const raw = history.search(query.value).filter((e) => e.time >= cutoff);
   if (!raw.length) return raw.map((e) => ({ ...e, repeat: 1, allIds: [e.id] }));
   const out: DisplayEntry[] = [];
   let cur: DisplayEntry = { ...raw[0], repeat: 1, allIds: [raw[0].id] };
@@ -148,6 +155,16 @@ const grouped = computed(() => {
     .filter((k) => map[k].length > 0)
     .map((k) => ({ key: k, label: DATE_GROUP_LABEL[k], entries: map[k] }));
 });
+
+/** 折叠状态按日期分组 key 保存；默认全部展开，点击日期标题切换 */
+const collapsedGroups = ref<Set<DateGroupKey>>(new Set());
+const isGroupCollapsed = (key: DateGroupKey) => collapsedGroups.value.has(key);
+const toggleGroup = (key: DateGroupKey) => {
+  const next = new Set(collapsedGroups.value);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  collapsedGroups.value = next;
+};
 
 /** 时间展示：同组内只显示 HH:mm，今天 14:30 / 昨天 10:15 / 更早带月日 */
 function formatItemTime(e: HistoryEntry): string {
@@ -334,6 +351,7 @@ onBeforeUnmount(() => {
     <!-- meta 行：无选中时只显示 hint；有选中时显示全选 + 批量删除 + 取消 -->
     <div class="ch-meta">
       <template v-if="!selectedCount">
+        <span class="ch-range-note">仅显示最近 {{ RECENT_DAYS }} 天</span>
         <span v-if="batchMode" class="ch-batch-indicator">批量选择中（右键行菜单可删除）</span>
         <Transition name="ch-hint-fade">
           <span v-if="hint" class="ch-hint">{{ hint }}</span>
@@ -367,11 +385,19 @@ onBeforeUnmount(() => {
     <!-- 列表：按日期分组，组内倒序（items 本身已倒序） -->
     <div class="ch-list">
       <template v-for="grp in grouped" :key="grp.key">
-        <div class="ch-date-sep">
+        <button
+          class="ch-date-sep"
+          type="button"
+          :aria-expanded="!isGroupCollapsed(grp.key)"
+          :title="isGroupCollapsed(grp.key) ? '展开该日期分组' : '收拢该日期分组'"
+          @click="toggleGroup(grp.key)"
+        >
+          <span class="ch-date-caret" :class="{ 'is-collapsed': isGroupCollapsed(grp.key) }">▾</span>
           <span class="ch-date-label">{{ grp.label }}</span>
-        </div>
+          <span class="ch-date-count">{{ grp.entries.length }} 条</span>
+        </button>
         <div
-          v-for="entry in grp.entries"
+          v-for="entry in isGroupCollapsed(grp.key) ? [] : grp.entries"
           :key="entry.allIds.join(',')"
           class="ch-row"
           :class="{ 'is-selected': rowSelectState(entry) !== 'none' }"
@@ -528,6 +554,7 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 .ch-hint { color: var(--warning); }
+.ch-range-note { color: var(--fg-muted); }
 /* hint 淡入淡出 */
 .ch-hint-fade-enter-active,
 .ch-hint-fade-leave-active {
@@ -550,20 +577,40 @@ onBeforeUnmount(() => {
   padding-bottom: 8px; /* 只保留底部留白，让 sticky date-sep 贴顶 */
 }
 
-/* 日期分隔 */
+/* 日期分隔：可点击折叠/展开，sticky 保留贴顶 */
 .ch-date-sep {
   position: sticky;
   top: 0;
   z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
   padding: 8px 12px 4px;
-  background: var(--bg-panel);
-  border-bottom: 1px solid var(--border);
-}
-.ch-date-label {
+  font: inherit;
   font-size: calc(var(--ui-font-size) - 2px);
+  text-align: left;
+  color: var(--fg-muted);
+  background: var(--bg-panel);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+.ch-date-sep:hover .ch-date-label { color: var(--fg); }
+.ch-date-caret {
+  display: inline-block;
+  color: var(--fg-muted);
+  transition: transform 0.12s ease;
+}
+.ch-date-caret.is-collapsed { transform: rotate(-90deg); }
+.ch-date-label {
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+  color: var(--fg-muted);
+}
+.ch-date-count {
+  margin-left: auto;
   color: var(--fg-muted);
 }
 
