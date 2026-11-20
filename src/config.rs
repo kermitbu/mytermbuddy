@@ -122,6 +122,8 @@ pub struct AppConfig {
     pub enable_diagnostics: bool,
     /// 命令历史提示方式：list（候选列表弹窗）/ ghost（光标后半透明续写文字）/ off（完全关闭候选提示）
     pub history_hint_mode: String,
+    /// 双击 tab / 连接树会话节点的行为：none（无动作）/ duplicate（复制开新 tab，默认）/ rename（进入重命名）
+    pub tab_double_click_action: String,
     /// 快捷键配置
     pub shortcuts: ShortcutConfig,
 }
@@ -148,6 +150,7 @@ impl Default for AppConfig {
             shell_enhancement: false,
             enable_diagnostics: false,
             history_hint_mode: "list".into(),
+            tab_double_click_action: "duplicate".into(),
             shortcuts: ShortcutConfig::default(),
         }
     }
@@ -168,6 +171,10 @@ impl AppConfig {
         // 手改 config.yaml 写出未知提示方式时回落到列表，避免前端两种渲染都不命中
         if !matches!(self.history_hint_mode.as_str(), "list" | "ghost" | "off") {
             self.history_hint_mode = "list".into();
+        }
+        // 双击行为：未知值回落到 duplicate（安全默认）
+        if !matches!(self.tab_double_click_action.as_str(), "none" | "duplicate" | "rename") {
+            self.tab_double_click_action = "duplicate".into();
         }
     }
 
@@ -245,6 +252,10 @@ enableDiagnostics: {enable_diagnostics}
 # off = 完全关闭候选提示。有提示的两种方式键位操作一致。
 historyHintMode: {history_hint_mode}
 
+# 双击 tab 标题或连接树会话节点的行为：none=无动作；duplicate=为同一主机开新会话 tab（默认）；
+# rename=进入重命名；改名入口始终保留在右键菜单里，不受此项影响。
+tabDoubleClickAction: {tab_double_click_action}
+
 # 快捷键：格式为「修饰键+键」，修饰键 Ctrl/Shift/Alt，键名可为字母、F1-F12 等；
 # 空字符串 "" 表示禁用该快捷键（终端内 Ctrl+C 是中断信号，故复制默认 Ctrl+Shift+C）
 shortcuts:
@@ -290,6 +301,7 @@ shortcuts:
             shell_enhancement = self.shell_enhancement,
             enable_diagnostics = self.enable_diagnostics,
             history_hint_mode = yaml_quoted(&self.history_hint_mode),
+            tab_double_click_action = yaml_quoted(&self.tab_double_click_action),
             sc_command_palette = yaml_quoted(&self.shortcuts.command_palette),
             sc_search = yaml_quoted(&self.shortcuts.search),
             sc_new_terminal = yaml_quoted(&self.shortcuts.new_terminal),

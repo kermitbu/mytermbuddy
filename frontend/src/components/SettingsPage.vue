@@ -218,6 +218,20 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
+            <div class="setting-name">双击 tab / 会话节点行为</div>
+            <div class="setting-desc">双击主区 tab 标题或连接树里的会话条目时执行什么操作。重命名入口始终保留在右键菜单，不受此项影响。</div>
+          </div>
+          <div class="setting-control">
+            <select v-model="cfg.config.tabDoubleClickAction">
+              <option value="duplicate">复制开新 tab（默认）</option>
+              <option value="rename">进入重命名</option>
+              <option value="none">无动作</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
             <div class="setting-name">回滚行数</div>
             <div class="setting-desc">每个会话保留的历史行数（1000 ~ 100000），超出后丢弃最旧的行。对已打开会话不生效，新会话才使用新值。</div>
           </div>

@@ -9,11 +9,13 @@
 import { computed, reactive, ref, watch, onMounted, onUnmounted } from "vue";
 import { usePaneStore } from "../stores/paneStore";
 import { useSessionStore, type Host, type Session } from "../stores/sessionStore";
+import { useConfigStore } from "../stores/configStore";
 import GroupTree from "./GroupTree.vue";
 import { hostGlyph, hostGlyphColor, nf } from "../nerdIcons";
 
 const session = useSessionStore();
 const pane = usePaneStore();
+const cfg = useConfigStore();
 // 两段折叠状态（false=展开，true=折叠），类 VSCode 资源管理器分区
 const collapsed = reactive({ groups: false, connections: false });
 const toggle = (key: "groups" | "connections") => {
@@ -61,8 +63,18 @@ const onSessionClick = (s: { id: string; name: string }, hostId: string) => {
   session.selectHost(hostId);
   session.selectSession(s.id);
 };
-/** 双击会话节点 = 为该主机再开一个新会话 tab */
-const onSessionDblClick = (host: Host) => {
+/** 双击会话节点：按设置页 tabDoubleClickAction 分发
+ * - duplicate（默认）：为该主机再开一个新会话 tab
+ * - rename：进入内联改名
+ * - none：无动作
+ */
+const onSessionDblClick = (s: Session, host: Host) => {
+  const action = cfg.config.tabDoubleClickAction;
+  if (action === "none") return;
+  if (action === "rename") {
+    startEdit(s);
+    return;
+  }
   session.openHostNewTab(host);
 };
 const commitEdit = (s: { id: string }) => {
@@ -281,7 +293,7 @@ const onLeaveRoot = () => {
               class="sp-item sp-tree-session"
               :class="{ sel: session.selectedSessionId === s.id }"
               @click="onSessionClick(s, node.host.id)"
-              @dblclick="onSessionDblClick(node.host)"
+              @dblclick="onSessionDblClick(s, node.host)"
               @contextmenu.prevent.stop="openMenu($event, { kind: 'session', session: s, host: node.host })"
             >
               <input

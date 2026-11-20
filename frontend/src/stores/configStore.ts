@@ -52,6 +52,8 @@ export interface AppConfig {
   enableDiagnostics: boolean;
   /** 命令历史提示方式：list=候选列表弹窗（按频度列 5 条）；ghost=光标后半透明幽灵文字；off=完全关闭候选提示 */
   historyHintMode: "list" | "ghost" | "off";
+  /** 双击 tab 标题 / 连接树会话节点的行为：none=无动作；duplicate=复制开新 tab（默认）；rename=进入重命名 */
+  tabDoubleClickAction: "none" | "duplicate" | "rename";
   shortcuts: ShortcutConfig;
 }
 
@@ -76,6 +78,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   shellEnhancement: false,
   enableDiagnostics: false,
   historyHintMode: "list",
+  tabDoubleClickAction: "duplicate",
   shortcuts: {
     commandPalette: "Ctrl+Shift+P",
     search: "Ctrl+Shift+F,Alt+F",

@@ -19,6 +19,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { attachOverlayScrollbar } from "../overlayScrollbar";
 import { usePaneStore, type PaneNode, type TermTab } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
+import { useConfigStore } from "../stores/configStore";
 import { ACCENT_SWATCHES } from "../theme";
 import TerminalCanvas from "./TerminalCanvas.vue";
 import BroadcastView from "./BroadcastView.vue";
@@ -99,6 +100,7 @@ defineOptions({ name: "PaneView" });
 const props = defineProps<{ node: PaneNode }>();
 const store = usePaneStore();
 const session = useSessionStore();
+const cfg = useConfigStore();
 
 // ========== tab 内联改名（右键菜单入口，回车/失焦提交，Esc 取消） ==========
 // 改名写入 TermTab.title，段3「会话」列表动态读取它，故两处天然联动
@@ -120,14 +122,22 @@ const commitTabRename = (t: TermTab) => {
 };
 
 /**
- * 双击 tab 标题 = 为「该 tab 所属主机」再开一个新会话（新 tab，沿用 hostSeq 编号与 openTerminalForHost 语义）。
- * 改名入口统一收归右键菜单，click 纯激活。
+ * 双击 tab 标题：按设置页 tabDoubleClickAction 分发
+ * - duplicate（默认）：为该 tab 所属主机再开一个新会话
+ * - rename：进入内联改名
+ * - none：无动作
  */
 const onTabTitleDblClick = (t: TermTab) => {
+  const action = cfg.config.tabDoubleClickAction;
+  if (action === "none") return;
+  if (action === "rename") {
+    startTabRename(t);
+    return;
+  }
+  // duplicate
   if (!t.hostId) return;
   const host = session.allHosts.find((h) => h.id === t.hostId);
   if (!host) return;
-  // 走 store.openHostNewTab：内部显式构造 ssh 对象，避免直接透传 Host 导致回退本地 shell
   const newId = session.openHostNewTab(host);
   if (store.activePaneId) store.activateTab(store.activePaneId, newId);
 };
