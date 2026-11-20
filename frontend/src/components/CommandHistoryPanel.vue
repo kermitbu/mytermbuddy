@@ -30,6 +30,14 @@ const query = ref("");
 const inputEl = ref<HTMLInputElement | null>(null);
 const hint = ref("");
 
+/** 提示统一入口：设文案 + 2.5 秒后自动消失；新提示会重置计时 */
+let hintTimer: ReturnType<typeof setTimeout> | null = null;
+const setHint = (msg: string) => {
+  hint.value = msg;
+  if (hintTimer) clearTimeout(hintTimer);
+  if (msg) hintTimer = setTimeout(() => { hint.value = ""; }, 2500);
+};
+
 /** 批量模式：关闭时左侧显示 shell 图标，开启时换成 checkbox */
 const batchMode = ref(false);
 /** 选中集合（Set 快判重/删改；每次改后 new Set 触发响应式） */
@@ -182,10 +190,9 @@ function rowSelectState(entry: DisplayEntry): "none" | "partial" | "all" {
 /** 一键执行 */
 const rerun = (command: string) => {
   const sid = pane.activeSessionId;
-  if (!sid) { hint.value = "当前没有活动终端，无法执行"; return; }
-  hint.value = "";
+  if (!sid) { setHint("当前没有活动终端，无法执行"); return; }
   invoke("write_session", { sessionId: sid, text: `${command}\r` }).catch((err) => {
-    hint.value = `执行失败：${err}`;
+    setHint(`执行失败：${err}`);
   });
 };
 
@@ -227,7 +234,7 @@ function ctxDelete() {
     ids.forEach((id) => s.delete(id));
     selectedIds.value = s;
   }
-  hint.value = ids.length > 1 ? `已移除 ${ids.length} 条连续历史` : "已移除该条历史";
+  setHint(ids.length > 1 ? `已移除 ${ids.length} 条连续历史` : "已移除该条历史");
   closeCtx();
 }
 /** 子菜单：加入快速命令（默认未分组，name 取命令首词） */
@@ -240,7 +247,7 @@ function ctxAddToQuick() {
     groupName: "",
     shortcut: null,
   });
-  hint.value = "已加入快速命令";
+  setHint("已加入快速命令");
   closeCtx();
 }
 /** 子菜单：进入批量选择模式 */
@@ -270,14 +277,14 @@ function bulkDelete() {
   history.removeMany(ids);
   selectedIds.value = new Set();
   batchMode.value = false;
-  hint.value = `已删除 ${ids.length} 条历史`;
+  setHint(`已删除 ${ids.length} 条历史`);
 }
 
 /** 清空全部历史 */
 const clearAll = () => {
   history.clear();
   selectedIds.value = new Set();
-  hint.value = "已清空命令历史";
+  setHint("已清空命令历史");
 };
 
 /** 聚焦搜索框 */
@@ -292,6 +299,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("myterm:focus-history", focusInput);
   window.removeEventListener("keydown", onKeyDown);
   window.removeEventListener("pointerdown", onCtxGlobalPointerDown, true);
+  if (hintTimer) clearTimeout(hintTimer);
 });
 </script>
 
@@ -327,7 +335,9 @@ onBeforeUnmount(() => {
     <div class="ch-meta">
       <template v-if="!selectedCount">
         <span v-if="batchMode" class="ch-batch-indicator">批量选择中（右键行菜单可删除）</span>
-        <span v-if="hint" class="ch-hint">{{ hint }}</span>
+        <Transition name="ch-hint-fade">
+          <span v-if="hint" class="ch-hint">{{ hint }}</span>
+        </Transition>
       </template>
       <template v-else>
         <label class="ch-select-all" @click.stop>
@@ -518,6 +528,15 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 .ch-hint { color: var(--warning); }
+/* hint 淡入淡出 */
+.ch-hint-fade-enter-active,
+.ch-hint-fade-leave-active {
+  transition: opacity 0.3s ease;
+}
+.ch-hint-fade-enter-from,
+.ch-hint-fade-leave-to {
+  opacity: 0;
+}
 .ch-batch-indicator {
   color: var(--accent);
   font-weight: 500;
