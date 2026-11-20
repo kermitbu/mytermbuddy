@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-11-20 修复滚动条插值重绘的 TS18048 类型错误
+
+- 背景/动机：`npm --prefix ./frontend run build` 在 `TerminalCanvas.vue(771)` 报 `TS18048: 'snapshot.history_rows' is possibly 'undefined'`，前端交付门槛无法通过。根因是滚动条亮度插值重绘条件写成 `snapshot?.history_rows > 0`，而 `snapshot` 类型为 `TermSnapshot | null`，可选链结果变成 `number | undefined`，与 0 比较时 TypeScript 拒绝。
+- 关键改动点：仅改 `frontend/src/components/TerminalCanvas.vue`：把条件改为 `snapshot !== null && snapshot.history_rows > 0`，并补注释说明首帧输出前 snapshot 为 null、必须先判空再取字段。
+- 约束与权衡：只在已有回滚行且滚动条 alpha 未稳定时继续 rAF 重绘，行为与原意一致；不改 snapshot 类型、不改绘制逻辑，不触及 Rust、快捷键或依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error，vite build 成功），IDE 诊断 0 条。需用户实机确认滚动条亮度过渡与自动淡出正常。
+
 ## 2026-11-20 修复 Git Bash 在含空格安装路径下启动为空 tab
 
 - 背景/动机：用户反馈本机打开 Git Bash 只有黑色空 tab、没有提示符，另一台机器正常。本机 Git 装在 `C:\Program Files\Git`，快速/深度检测把未加引号的绝对路径写进 `exec_path`；`resolve_command` 的 `split_cmd` 按空白拆分后把 `C:\Program Files\Git\bin\bash.exe` 拆成 `C:\Program` 与 `Files\Git\bin\bash.exe`，`spawn_command` 失败，前端收不到任何输出。另一台机器装在 `D:\Programs\Git`（无空格）所以未触发。
@@ -12,56 +19,56 @@
 - 背景/动机：命令历史面板改成按日期分组后，日期分隔条需要 sticky 贴顶；侧栏统一的内容区留白与文件管理共享样式的 padding-top 会让分隔条无法真正贴到顶边。
 - 关键改动点：`frontend/src/components/SidePanel.vue` 的 `panel-content--flush` 条件由 `sessions || file-tree` 扩展到 `command-history` 与 `resource-monitor`；`CommandHistoryPanel.vue` 列表 padding 由 `2px 0 8px` 改为只保留 `padding-bottom: 8px`；`SftpPanel.vue` 的 `.sftp-list` 覆盖共享样式的 `padding-top: 2px` 设为 0，并补注释说明覆盖原因。
 - 约束与权衡：纯 CSS/间距调整，不改面板数据逻辑、快捷键或依赖；覆盖共享样式仅在文件列表面板生效，避免影响其它复用 `.sp-list` 的面板。
-- 验证：随今日提交一并验证；当前 `npm --prefix ./frontend run build` 因 `TerminalCanvas.vue(771)` 的 TS18048 未通过（由 63650d8 引入，详见下方滚动条条目），本轮仅补记录未改代码。需用户实机确认：命令历史日期分隔条贴顶、侧栏留白一致、文件列表面板无回归。
+- 验证：随今日提交一并验证；补记时 `npm --prefix ./frontend run build` 因 `TerminalCanvas.vue(771)` 的 TS18048 未通过（由 63650d8 引入，现已修复），本轮仅补记录未改代码。需用户实机确认：命令历史日期分隔条贴顶、侧栏留白一致、文件列表面板无回归。
 
 ## 2026-11-20 双击 tab / 会话节点行为改为可配置
 
 - 背景/动机：改名入口已统一到右键菜单，双击主区 tab 与连接树会话节点默认改为「复制开新 tab」；希望该项可按习惯切换为进入重命名或关闭响应。
 - 关键改动点：`src/config.rs` 的 `AppConfig` 新增 `tab_double_click_action`，默认 `duplicate`，`sanitize` 对未知值回落 `duplicate`，注释化 YAML 模板同步输出该字段；`frontend/src/stores/configStore.ts` 增加对应联合类型与默认值；`frontend/src/components/SettingsPage.vue` 新增「双击 tab / 会话节点行为」下拉（复制开新 tab / 进入重命名 / 无动作）；`PaneView.vue` 与 `SessionPanel.vue` 的双击处理按配置分派。
 - 约束与权衡：未知配置值统一回落 `duplicate`，避免手改 YAML 产生无响应交互；改名入口始终保留在右键菜单，不受该项影响；未改快捷键、未新增依赖。
-- 验证：`cargo check --no-default-features` 与 `cargo test --no-default-features` 通过；当前整体前端构建受 63650d8 引入的 TS18048 阻塞（与本改动无关）。需用户实机确认三种选项均生效，右键改名不受影响。
+- 验证：`cargo check --no-default-features` 与 `cargo test --no-default-features` 通过；补记时前端构建受 63650d8 引入的 TS18048 阻塞（与本改动无关，现已修复）。需用户实机确认三种选项均生效，右键改名不受影响。
 
 ## 2026-11-20 改名入口统一到右键菜单，单击/双击语义收敛
 
 - 背景/动机：此前 tab 与会话节点靠「单击间隔」触发改名，隐式计时容易误触，且与单击选中 / 双击复制的语义混杂。
 - 关键改动点：`frontend/src/components/PaneView.vue` 与 `SessionPanel.vue` 删除 `RENAME_MIN` / `RENAME_MAX` / `lastTabClickId` / `lastClickTs` 等单击计时改名逻辑及相关常量；改名只保留右键菜单入口；单击仅激活 / 选中，双击复制开同主机新会话。
 - 约束与权衡：不改动复制 / 打开会话的既有语义，仅收敛触发方式；右键菜单继续提供改名，避免功能丢失；未改配置、快捷键或依赖。随后提交 ff73d88 将双击行为扩展为可配置项。
-- 验证：随今日提交一并验证；当前整体前端构建受 63650d8 引入的 TS18048 阻塞。需用户实机确认：单击不再误触改名、双击复制开新 tab、右键改名仍可用。
+- 验证：随今日提交一并验证；补记时前端构建受 63650d8 引入的 TS18048 阻塞，现已修复。需用户实机确认：单击不再误触改名、双击复制开新 tab、右键改名仍可用。
 
 ## 2026-11-20 命令历史提示 2.5 秒自动消失并加淡出动画
 
 - 背景/动机：命令历史面板执行、删除、清空等操作后的提示文字常驻不消，视觉上一直占用提示位。
 - 关键改动点：`frontend/src/components/CommandHistoryPanel.vue` 新增统一 `setHint(msg)`，写入提示后 2.5 秒自动清空，连续操作会重置计时；所有原 `hint.value = ...` 调用点改为 `setHint(...)`；模板给提示套 `<Transition name="ch-hint-fade">`，配 0.3s 淡入淡出；`onBeforeUnmount` 清理 `hintTimer` 防止定时器泄漏。
 - 约束与权衡：只改提示 UI 与定时器，不触碰历史数据、IPC 或批量删除逻辑；卸载清理避免组件反复挂载后残留回调；未改快捷键或依赖。
-- 验证：随今日提交一并验证；当前整体前端构建受 63650d8 引入的 TS18048 阻塞。需用户实机确认：提示 2.5 秒后淡出、连续操作重新计时、面板卸载无泄漏。
+- 验证：随今日提交一并验证；补记时前端构建受 63650d8 引入的 TS18048 阻塞，现已修复。需用户实机确认：提示 2.5 秒后淡出、连续操作重新计时、面板卸载无泄漏。
 
 ## 2026-11-20 滚动条与终端面板交互重构
 
 - 背景/动机：侧栏自绘滚动条与终端自绘滚动条宽度、位置、样式不一致；命令历史搜索框只有一个「清空」按钮，容易把「清除搜索关键字」误当成「清空历史」；历史命令整行可点执行容易误触。
 - 关键改动点：`frontend/src/overlayScrollbar.ts` 竖向 / 横向 thumb 粗细 6/4→10，淡入 300ms / 淡出 800ms / 空闲隐藏 800ms，新增贴边偏移常量并设为 0；`TerminalCanvas.vue` 终端自绘滚动条改为 10px 胶囊、主题变量 `--border-strong` 取色，rAF 每帧插值 alpha（拖拽 1.0、刚滚完 1.0→0.75、随后 0.75→0.55、空闲 0.55），滚轮与轨道点击更新 `lastTouch`，位置用 `canvas.clientWidth` 贴右边避免 DPR 取整缝；`SidePanel.vue` / `PaneView.vue` 去掉右内边距适配自绘滚动条；`CommandHistoryPanel.vue` 搜索按钮按是否有输入切换「清除搜索」/「清空历史」，命令主体改纯展示 div，执行入口移到右侧箭头按钮。
 - 约束与权衡：alpha 插值需要对未稳定帧继续重绘，但仅在 `history_rows > 0` 时触发，避免无历史空转；主题切换时同步刷新滚动条色缓存，避免每帧 `getComputedStyle`；未改快捷键、未新增依赖。
-- 验证：`cargo check --no-default-features` 与 `cargo test --no-default-features` 通过；当前 `npm --prefix ./frontend run build` 在本提交引入的 `TerminalCanvas.vue(771)` TS18048（`snapshot.history_rows` 可选）处失败，本轮仅补记录未改代码。需用户实机确认滚动条外观 / 亮度过渡、搜索按钮语义、命令执行入口位置。
+- 验证：`cargo check --no-default-features` 与 `cargo test --no-default-features` 通过；补记时 `npm --prefix ./frontend run build` 在本提交引入的 `TerminalCanvas.vue(771)` TS18048（`snapshot.history_rows` 可选）处失败，现已由后续提交修复，本轮仅补记录未改代码。需用户实机确认滚动条外观 / 亮度过渡、搜索按钮语义、命令执行入口位置。
 
 ## 2026-11-20 命令历史面板重构：完整时间线、批量删除与浏览器风格显示
 
 - 背景/动机：旧历史按 `command + shell` 覆盖计数，只留一条记录，无法回看完整执行时间线，也不支持批量选择与删除；面板交互需要更接近浏览器的历史列表体验。
 - 关键改动点：`src/history.rs` 改为每次执行都 INSERT 新记录（单条 `use_count` 固定 1），`frequency` 改为 `GROUP BY command, shell` + `COUNT` 聚合，新增 `history_remove_many` 批量删除并在 `src/main.rs` 注册 command，配套单测改为验证完整时间线与聚合次数；`frontend/src/stores/commandHistoryStore.ts` 用唯一自增乐观 id 保留加载期间新命令，按 `command + shell` 在前端聚合 `useCount`，接入批量删除；`frontend/src/components/CommandHistoryPanel.vue` 大幅重构为按日期分组、连续重复合并显示、多选 / 批量操作 / 右键菜单的浏览器风格列表；`panelStore.ts` 同步调整。
 - 约束与权衡：保留完整时间线后「使用次数」由前端按 command+shell 聚合得出，后端单条记录不再自增减计数；shell 维度隔离仍然保留；多选与右键菜单只作用于历史面板，不改终端输入语义；未改快捷键、未新增依赖。
-- 验证：`cargo test --no-default-features` 55 passed / 3 ignored；当前整体前端构建受 63650d8 引入的 TS18048 阻塞（与本改动无关）。需用户实机确认批量删除、日期分组、连续重复合并、右键菜单与高频命令排序。
+- 验证：`cargo test --no-default-features` 55 passed / 3 ignored；补记时前端构建受 63650d8 引入的 TS18048 阻塞（与本改动无关，现已修复）。需用户实机确认批量删除、日期分组、连续重复合并、右键菜单与高频命令排序。
 
 ## 2026-11-20 文件面板支持一键定位到终端当前目录
 
 - 背景/动机：文件面板手动导航后可能与终端真实工作目录脱节，缺少一键同步入口；原刷新图标被替换后需要在更多菜单里保留刷新能力。
 - 关键改动点：`frontend/src/components/SftpPanel.vue` 顶部工具按钮由「刷新」改为「定位到终端当前目录」（准星图标），新增 `locateToTerminalCwd`：本地 CMD / PowerShell 调 `session_cwd` 读进程真实 cwd（PEB），Git Bash / WSL / SSH 按 `takePendingCwdTarget` → `getSessionCwd` 的命令跟踪链路取目录，拿到有效路径后走 `applyPath` 切面板；更多菜单新增「刷新列表」保留原刷新能力。
 - 约束与权衡：Git Bash（MSYS2）进程 cwd 不随 `chdir` 变化，必须跳过 `session_cwd` 改走命令跟踪；定位只切文件面板视图，不改终端 cwd；目录不可达时给错误提示并保持原目录。未改 Rust IPC、快捷键或依赖。
-- 验证：随今日提交一并验证；当前整体前端构建受 63650d8 引入的 TS18048 阻塞。需用户实机确认 CMD / PowerShell / Git Bash / WSL / SSH 下定位结果正确，更多菜单刷新仍可用。
+- 验证：随今日提交一并验证；补记时前端构建受 63650d8 引入的 TS18048 阻塞，现已修复。需用户实机确认 CMD / PowerShell / Git Bash / WSL / SSH 下定位结果正确，更多菜单刷新仍可用。
 
 ## 2026-11-20 标签页支持自定义颜色，命令历史提示排序优化
 
 - 背景/动机：标签颜色只有固定预设色板，无法使用自定义色；命令历史提示只按全局频次排序，当前 tab 刚执行过的命令不够靠前。
 - 关键改动点：`frontend/src/components/PaneView.vue` 右键色板新增 `<input type="color">` 自定义颜色按钮，最近使用颜色通过 `localStorage` 持久化（最多 6 个，排在预设前，色板最多 11 预设 + 1 自定义），选中颜色推入最近使用首位；激活 tab 改为整条背景用 `color-mix` 按标签色 40% 染色并保留左侧竖条；color picker 打开期间用 `colorPickerOpen` 屏蔽全局 `pointerdown`，避免原生调色板关闭时误关右键菜单。`TerminalCanvas.vue` 提示候选上限 5→8，`commandHistoryStore.suggest` 增加可选 `sessionId`，排序为「当前 tab 最近执行过」>「最近 24 小时内」> 全局频次 > 时间；`docs/PROMPT_TEMPLATE.md` 同步相关说明。
 - 约束与权衡：最近颜色只存浏览器 `localStorage`，不进 Pinia / SQLite，因此换浏览器或清站点数据会丢失；原生 color picker 是独立窗口，必须屏蔽其间的主菜单关闭逻辑；候选排序只影响展示，不改历史数据与入库次数；未改快捷键、未新增依赖。
-- 验证：随今日提交一并验证；当前整体前端构建受 63650d8 引入的 TS18048 阻塞。需用户实机确认自定义颜色可选可持久化、激活 tab 染色与竖条并存、候选列表按当前 tab 优先排序。
+- 验证：随今日提交一并验证；补记时前端构建受 63650d8 引入的 TS18048 阻塞，现已修复。需用户实机确认自定义颜色可选可持久化、激活 tab 染色与竖条并存、候选列表按当前 tab 优先排序。
 
 ## 2026-11-18 文件管理布局调整：去掉重复标题，路径输入框 + 右侧图标 + 三个点菜单
 

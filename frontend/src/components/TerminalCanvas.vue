@@ -767,8 +767,13 @@ const loop = () => {
     }
     // 指数逼近：每帧拉进 20% 距离，天然平滑（类似 CSS transition）
     scrollbar.alpha += (target - scrollbar.alpha) * 0.2;
-    // 还没稳定就强制重绘（滚动条正在变亮/变暗）
-    if (Math.abs(target - scrollbar.alpha) > 0.005 && snapshot?.history_rows > 0) {
+    // 还没稳定就强制重绘（滚动条正在变亮/变暗）；snapshot 在首帧输出前为 null，
+    // 必须先判空再取 history_rows，否则可选链会让比较右侧变成 number | undefined
+    if (
+      Math.abs(target - scrollbar.alpha) > 0.005 &&
+      snapshot !== null &&
+      snapshot.history_rows > 0
+    ) {
       draw();
     }
   }
