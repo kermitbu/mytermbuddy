@@ -3,7 +3,7 @@
  * TitleBar —— 顶部自定义标题栏（VSCode 风格，需 tauri.conf.json decorations=false）
  *
  * 职责：
- * - 左侧：应用 logo + 标题 + 菜单栏（连接/编辑/视图/帮助），四个菜单各有 Alt+字母访问键（标签里的 (X)）
+ * - 左侧：应用 logo + 标题 + 菜单栏（连接/视图/帮助），三个菜单各有 Alt+字母访问键（标签里的 (X)）
  * - 右侧：布局开关按钮（活动栏 / 主侧栏 / 辅助侧栏）+ 窗口控制（最小/最大/关闭）
  * - 菜单栏"视图"含布局开关项，点击切换对应栏显隐（store.show*）
  * - 菜单栏"帮助"含"关于 MyTerm"，打开全局挂载的关于弹窗（store.showAboutDialog）
@@ -44,13 +44,6 @@ const menus: MenuGroup[] = [
     ],
   },
   {
-    name: "编辑(E)",
-    items: [
-      // 首选项：打开主区设置页面（设置已从 Phase 7 占位落地为独立页面）
-      { label: "首选项", shortcut: "Ctrl+,", action: () => store.selectPanel("settings") },
-    ],
-  },
-  {
     name: "视图(V)",
     items: [
       { label: "切换活动栏", shortcut: "Ctrl+Shift+B", action: () => (store.showActivityBar = !store.showActivityBar), checked: () => store.showActivityBar },
@@ -66,11 +59,10 @@ const menus: MenuGroup[] = [
 
 /**
  * 菜单访问键：键为 Alt 后的字母，值为菜单名（与按钮标签里的 (X) 标注一一对应）。
- * Alt+C 连接 / Alt+E 编辑 / Alt+V 视图 / Alt+H 帮助；集中成表避免每个键写一段分支。
+ * Alt+C 连接 / Alt+V 视图 / Alt+H 帮助；集中成表避免每个键写一段分支。
  */
 const MNEMONIC_MENUS: Record<string, string> = {
   c: "连接(C)",
-  e: "编辑(E)",
   v: "视图(V)",
   h: "帮助(H)",
 };
@@ -130,7 +122,7 @@ onMounted(() => document.addEventListener("click", onDocClick));
 onUnmounted(() => document.removeEventListener("click", onDocClick));
 
 // 菜单快捷键（全局，Phase 9 快捷键体系落地前的最小实现）：
-// Alt+C/E/V/H 菜单访问键；Ctrl+B 主侧栏 / Ctrl+Alt+B 辅助侧栏 / Ctrl+Shift+B 活动栏 / Ctrl+, 首选项
+// Alt+C/V/H 菜单访问键；Ctrl+B 主侧栏 / Ctrl+Alt+B 辅助侧栏 / Ctrl+Shift+B 活动栏 / Ctrl+, 首选项
 // 注意：先匹配修饰键多的组合（Alt/Shift），否则 Ctrl+B 会截胡 Ctrl+Alt+B / Ctrl+Shift+B
 const onMenuKeydown = (e: KeyboardEvent) => {
   // 菜单访问键：仅单个 Alt（不带 Ctrl/Meta/Shift），按映射表打开对应菜单。

@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-11-20 移除标题栏中的首选项菜单入口
+
+- 背景/动机：用户指出 Dock 已有设置入口，`Ctrl+,` 也能打开设置，菜单里的「首选项」重复；且该项挂在「编辑(E)」菜单下语义也不合适。
+- 关键改动点：`frontend/src/components/TitleBar.vue` 删除整个「编辑(E)」菜单组及其「首选项」项，移除 `Alt+E` 访问键映射；菜单栏收敛为「连接 / 视图 / 帮助」，同步组件头注释与快捷键注释；Dock 图标和 `Ctrl+,` 打开设置保持不变。
+- 约束与权衡：设置入口仍保留 Dock 与快捷键两处，可发现性不受影响；菜单访问键 `Alt+E` 释放，未改快捷键 `Ctrl+,`、设置页与 configStore。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：标题栏不再显示「编辑」菜单，`Alt+E` 无响应，`Ctrl+,` 与 Dock 设置图标仍可打开设置页。
+
 ## 2026-11-20 设置页默认 Shell 只列已安装项
 
 - 背景/动机：设置页的下拉框硬编码了 PowerShell 7（pwsh），但本地环境面板只列探测到且可用的 shell；本机未安装 pwsh，导致下拉框有该项、侧栏却没有 `local-pwsh` 主机，且当前 `config.yaml` 里残留 `defaultShell: pwsh` 会让新建终端直接启动失败的 `pwsh.exe`。
