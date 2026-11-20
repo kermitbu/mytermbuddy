@@ -1011,12 +1011,15 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
   align-items: center;
   gap: 2px;
 }
-/* 列表占满剩余高度；纵向滚动即可，行不再撑宽出横向滚动条 */
+/* 列表占满剩余高度；纵向滚动即可，行不再撑宽出横向滚动条。
+   覆盖 .sp-list（side-panel-shared）的 padding-top: 2px —— sticky header 需要真正贴顶，
+   padding 只保留底部留白 */
 .sftp-list {
   flex: 1 1 auto;
   min-height: 80px;
   overflow-y: auto;
   overflow-x: hidden;
+  padding-top: 0;
 }
 /* 表头行：sticky 固定列表顶部（纵向滚动时不动），宽度随容器 */
 .sftp-header {

@@ -547,7 +547,7 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 2px 0 8px;
+  padding-bottom: 8px; /* 只保留底部留白，让 sticky date-sep 贴顶 */
 }
 
 /* 日期分隔 */

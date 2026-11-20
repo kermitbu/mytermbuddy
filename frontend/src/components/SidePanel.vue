@@ -174,7 +174,7 @@ onBeforeUnmount(() => {
     <!-- 面板内容（Phase 1 占位，Phase 4+ 接真实数据） -->
     <div
       class="panel-content"
-      :class="{ 'panel-content--flush': panel.id === 'sessions' || panel.id === 'file-tree' }"
+      :class="{ 'panel-content--flush': panel.id === 'sessions' || panel.id === 'file-tree' || panel.id === 'command-history' || panel.id === 'resource-monitor' }"
     >
       <!-- 会话面板：两段式（主机分组 / 连接树：主机为父、会话为子） -->
       <template v-if="panel.id === 'sessions'">
