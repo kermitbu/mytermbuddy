@@ -246,6 +246,7 @@ fn main() {
             history::history_add,
             history::history_clear,
             history::history_remove,
+            history::history_remove_many,
             hosts::host_list,
             hosts::host_save,
             hosts::host_remove,

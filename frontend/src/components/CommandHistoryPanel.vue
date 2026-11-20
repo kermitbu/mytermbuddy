@@ -1,84 +1,303 @@
 <script setup lang="ts">
 /**
- * CommandHistoryPanel —— 命令历史面板（Phase 9）
+ * CommandHistoryPanel —— 命令历史面板（Phase 9，浏览器历史风格）
  *
  * 数据来自 commandHistoryStore（TerminalCanvas 在 Enter 时提交，跨 pane 汇总）。
- * - 顶部搜索框：跨 pane 关键字过滤（由全局快捷键 Ctrl+Shift+P →「打开命令历史」聚焦）；
- * - 每条记录：命令文本 + 时间 + 来源会话标题；
- * - 点击记录（或「执行」按钮）→ 把命令写入当前活动会话并回车，实现一键重执行。
+ * - 顶部搜索框：跨 pane 关键字过滤；
+ * - 每行左侧常驻 checkbox：多选删除，选中 > 0 时 meta 行显示批量操作；
+ * - 每行右侧：▶ 执行箭头 + ⋯ 三点子菜单（删除 / 加入快速命令）；
+ * - 按日期分组：今天 / 昨天 / 本周内 / 本月内 / 更早，倒序排列。
  */
 import { computed, onMounted, onBeforeUnmount, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import { useCommandHistoryStore, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
+import {
+  useCommandHistoryStore,
+  shellClass,
+  entryKey,
+  type HistoryEntry,
+} from "../stores/commandHistoryStore";
+import { useQuickCommandStore } from "../stores/quickCommandStore";
 import { usePaneStore } from "../stores/paneStore";
+import { nf, hostGlyph, glyphColor, NERD_FONT_FAMILY, NERD } from "../nerdIcons";
 import { takePanelFocus } from "../panelFocus";
 
 const history = useCommandHistoryStore();
-// 历史数据按需加载：面板打开才读库（启动期不读）；entries 是 ref，加载完成自动刷新列表
+const qc = useQuickCommandStore();
 void history.ensureLoaded();
 const pane = usePaneStore();
 
 const query = ref("");
 const inputEl = ref<HTMLInputElement | null>(null);
-/** 重执行失败/无活动会话时的提示文案 */
 const hint = ref("");
 
-/** 过滤后的历史（最新在前） */
-const items = computed(() => history.search(query.value));
+/** 批量模式：关闭时左侧显示 shell 图标，开启时换成 checkbox */
+const batchMode = ref(false);
+/** 选中集合（Set 快判重/删改；每次改后 new Set 触发响应式） */
+const selectedIds = ref<Set<number>>(new Set());
 
-/** sessionId → tab 标题（用于展示来源，找不到（已关闭）时回退省略） */
-const tabTitle = (sessionId?: string): string | null => {
-  if (!sessionId) return null;
-  const hit = pane.collectTabs().find((x) => x.tab.sessionId === sessionId);
-  return hit?.tab.title ?? null;
+/**
+ * HistoryEntry → Nerd Fonts codepoint + 品牌色。
+ * 优先通过 sessionId 追到 paneStore 里的 tab，用 hostGlyph 完全匹配 tab 栏图标；
+ * 找不到 tab 时按 shell 字段粗略映射。颜色取 nerdIcons 里的 GLYPH_COLORS。
+ */
+function entryGlyph(e: HistoryEntry): { cp: number; color: string } {
+  // 优先：sessionId → tab → hostGlyph（跟 tab 栏完全一致）
+  if (e.sessionId) {
+    const tab = pane.collectTabs().find((t) => t.tab.sessionId === e.sessionId)?.tab;
+    if (tab) {
+      const cp = hostGlyph({ shell: tab.shell, ssh: tab.ssh, hostType: tab.ssh ? "ssh" : undefined });
+      return { cp, color: glyphColor(cp) };
+    }
+  }
+  // fallback：按 shell 字段分 5 类
+  const cls = shellClass(e.shell);
+  let cp: number;
+  if (cls === "ssh") cp = NERD.linux;
+  else if (cls === "gitbash") cp = NERD.gitbash;
+  else if (cls === "powershell") cp = NERD.powershell;
+  else if (cls === "cmd") cp = NERD.cmd;
+  else cp = NERD.terminal;
+  return { cp, color: glyphColor(cp) };
+}
+
+/** 三点子菜单：{ x, y, entry } 或 null */
+const ctxMenu = ref<{ x: number; y: number; entry: DisplayEntry } | null>(null);
+const ctxMenuEl = ref<HTMLElement | null>(null);
+
+/** 历史条目 + 连续重复次数（仅面板显示层用，不回写 store） */
+interface DisplayEntry extends HistoryEntry {
+  /** 这一行合并了多少条连续相同命令（1 = 没合并） */
+  repeat: number;
+  /** 组内所有 entry id（删除/选中时需要全部处理） */
+  allIds: number[];
+}
+
+/** 连续合并后的显示条目：只有**相邻 + 同命令 + 同 shell**才合并，
+ *  中间被别的命令隔开的相同命令各自独立显示（跟 Chrome 历史一样）。 */
+const items = computed<DisplayEntry[]>(() => {
+  const raw = history.search(query.value);
+  if (!raw.length) return raw.map((e) => ({ ...e, repeat: 1, allIds: [e.id] }));
+  const out: DisplayEntry[] = [];
+  let cur: DisplayEntry = { ...raw[0], repeat: 1, allIds: [raw[0].id] };
+  for (let i = 1; i < raw.length; i++) {
+    const e = raw[i];
+    if (entryKey(cur.command, cur.shell) === entryKey(e.command, e.shell)) {
+      cur = { ...cur, time: e.time, repeat: cur.repeat + 1, allIds: [...cur.allIds, e.id] };
+    } else {
+      out.push(cur);
+      cur = { ...e, repeat: 1, allIds: [e.id] };
+    }
+  }
+  out.push(cur);
+  return out;
+});
+const selectedCount = computed(() => selectedIds.value.size);
+
+/** 全选框状态：当前过滤结果的每一行（组）是否都全部选中 */
+const allSelectedInFilter = computed(() => {
+  if (!items.value.length) return false;
+  return items.value.every((e) => e.allIds.every((id) => selectedIds.value.has(id)));
+});
+
+/** 日期分组 key → 展示标题（固定 5 组，顺序从上到下） */
+type DateGroupKey = "today" | "yesterday" | "thisWeek" | "thisMonth" | "older";
+const DATE_GROUP_ORDER: DateGroupKey[] = ["today", "yesterday", "thisWeek", "thisMonth", "older"];
+const DATE_GROUP_LABEL: Record<DateGroupKey, string> = {
+  today: "今天",
+  yesterday: "昨天",
+  thisWeek: "本周内",
+  thisMonth: "本月内",
+  older: "更早",
 };
 
-/** 时间展示：月-日 时:分 */
-const formatTime = (t: number): string =>
-  new Date(t).toLocaleString("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+/** 把时间戳分到五个日期组之一（本地时区判断） */
+function dateGroupKey(t: number): DateGroupKey {
+  const d = new Date(t);
+  const now = new Date();
+  // 归零到当天 00:00
+  const dayStart = (dt: Date) => new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
+  const dDay = dayStart(d).getTime();
+  const nDay = dayStart(now).getTime();
+  const diffDays = Math.round((nDay - dDay) / 86400000);
+  if (diffDays === 0) return "today";
+  if (diffDays === 1) return "yesterday";
+  // 本周（ISO 周一为周首；简化：7 天内就算本周）
+  if (diffDays < 7) return "thisWeek";
+  // 本月：同年同月
+  if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()) return "thisMonth";
+  return "older";
+}
 
-/** 一键重执行：写入当前活动会话并回车（无活动会话时提示） */
+/** 日期分组后的历史（组内保持倒序，items 已倒序所以直接顺序消费即可） */
+const grouped = computed(() => {
+  const map: Record<DateGroupKey, DisplayEntry[]> = {
+    today: [], yesterday: [], thisWeek: [], thisMonth: [], older: [],
+  };
+  for (const e of items.value) {
+    map[dateGroupKey(e.time)].push(e);
+  }
+  return DATE_GROUP_ORDER
+    .filter((k) => map[k].length > 0)
+    .map((k) => ({ key: k, label: DATE_GROUP_LABEL[k], entries: map[k] }));
+});
+
+/** 时间展示：同组内只显示 HH:mm，今天 14:30 / 昨天 10:15 / 更早带月日 */
+function formatItemTime(e: HistoryEntry): string {
+  const grp = dateGroupKey(e.time);
+  const d = new Date(e.time);
+  const hh = d.toLocaleString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (grp === "today" || grp === "yesterday") return hh;
+  const md = d.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit" });
+  return `${md} ${hh}`;
+}
+
+/** 选中/取消一整组 DisplayEntry（allIds 全部入/出） */
+const toggleSelect = (entry: DisplayEntry) => {
+  const s = selectedIds.value;
+  const allIn = entry.allIds.every((id) => s.has(id));
+  if (allIn) entry.allIds.forEach((id) => s.delete(id));
+  else entry.allIds.forEach((id) => s.add(id));
+  selectedIds.value = new Set(s);
+};
+const selectAllFiltered = () => {
+  const s = new Set(selectedIds.value);
+  items.value.forEach((e) => e.allIds.forEach((id) => s.add(id)));
+  selectedIds.value = s;
+};
+const selectNone = () => { selectedIds.value = new Set(); };
+
+/** 行选中状态：'none'（全不选）| 'partial'（部分选）| 'all'（全选） */
+function rowSelectState(entry: DisplayEntry): "none" | "partial" | "all" {
+  let hasSome = false;
+  let hasMissing = false;
+  for (const id of entry.allIds) {
+    if (selectedIds.value.has(id)) hasSome = true;
+    else hasMissing = true;
+  }
+  if (!hasSome) return "none";
+  if (hasMissing) return "partial";
+  return "all";
+}
+
+/** 一键执行 */
 const rerun = (command: string) => {
   const sid = pane.activeSessionId;
-  if (!sid) {
-    hint.value = "当前没有活动终端，无法执行";
-    return;
-  }
+  if (!sid) { hint.value = "当前没有活动终端，无法执行"; return; }
   hint.value = "";
   invoke("write_session", { sessionId: sid, text: `${command}\r` }).catch((err) => {
     hint.value = `执行失败：${err}`;
   });
 };
 
-/** 聚焦搜索框（命令中心跳转过来时触发） */
-const focusInput = () => requestAnimationFrame(() => inputEl.value?.focus());
-onMounted(() => {
-  window.addEventListener("myterm:focus-history", focusInput);
-  // 异步 chunk 挂载可能晚于 requestPanelFocus 的 dispatch，这里补消费一次聚焦请求
-  if (takePanelFocus("command-history")) focusInput();
-});
-onBeforeUnmount(() => window.removeEventListener("myterm:focus-history", focusInput));
+/** ========== 三点子菜单（Teleport + 全局关闭监听） ========== */
+function openCtx(e: DisplayEntry, ev: MouseEvent) {
+  ev.preventDefault();
+  ev.stopPropagation();
+  // 定位：鼠标位置，不超出视口右下
+  const maxX = window.innerWidth - 140;
+  const maxY = window.innerHeight - 120;
+  ctxMenu.value = {
+    x: Math.min(ev.clientX, maxX),
+    y: Math.min(ev.clientY + 2, maxY),
+    entry: e,
+  };
+}
+function closeCtx() { ctxMenu.value = null; }
+function onCtxGlobalPointerDown(ev: PointerEvent) {
+  if (!ctxMenu.value) return;
+  if (ctxMenuEl.value && ev.target instanceof Node && ctxMenuEl.value.contains(ev.target)) return;
+  closeCtx();
+}
+function onCtxGlobalKeyDown(ev: KeyboardEvent) {
+  if (ev.key === "Escape" && ctxMenu.value) { closeCtx(); ev.preventDefault(); }
+}
 
-/** 清空历史（一次性操作，无二次确认：历史可重建且不涉及文件） */
+/** 子菜单：删除一整组（allIds 全部删掉） */
+function ctxDelete() {
+  if (!ctxMenu.value) return;
+  const ids = ctxMenu.value.entry.allIds;
+  if (ids.length === 1) {
+    history.remove({ ...ctxMenu.value.entry, id: ids[0] });
+  } else {
+    history.removeMany(ids);
+  }
+  // 同步从 selectedIds 里移除这些 id
+  if (selectedIds.value.size) {
+    const s = new Set(selectedIds.value);
+    ids.forEach((id) => s.delete(id));
+    selectedIds.value = s;
+  }
+  hint.value = ids.length > 1 ? `已移除 ${ids.length} 条连续历史` : "已移除该条历史";
+  closeCtx();
+}
+/** 子菜单：加入快速命令（默认未分组，name 取命令首词） */
+function ctxAddToQuick() {
+  if (!ctxMenu.value) return;
+  const cmd = ctxMenu.value.entry.command;
+  qc.createCommand({
+    name: cmd.trim().split(/\s+/)[0],
+    command: cmd,
+    groupName: "",
+    shortcut: null,
+  });
+  hint.value = "已加入快速命令";
+  closeCtx();
+}
+/** 子菜单：进入批量选择模式 */
+function ctxToggleBatch() {
+  closeCtx();
+  batchMode.value = true;
+}
+/** 子菜单（批量模式下）：批量删除已选中 */
+function ctxBulkDelete() {
+  closeCtx();
+  bulkDelete();
+}
+
+/** Esc：关子菜单 → 批量模式退出 → 清空选中 */
+function onKeyDown(ev: KeyboardEvent) {
+  if (ev.key === "Escape") {
+    if (ctxMenu.value) { closeCtx(); ev.preventDefault(); return; }
+    if (batchMode.value) { batchMode.value = false; selectedIds.value = new Set(); ev.preventDefault(); return; }
+    if (selectedIds.value.size) { selectNone(); ev.preventDefault(); }
+  }
+}
+
+/** 批量删除：按 selectedIds 调 store.removeMany，清空选中 + 退出批量模式 */
+function bulkDelete() {
+  if (!selectedIds.value.size) return;
+  const ids = Array.from(selectedIds.value);
+  history.removeMany(ids);
+  selectedIds.value = new Set();
+  batchMode.value = false;
+  hint.value = `已删除 ${ids.length} 条历史`;
+}
+
+/** 清空全部历史 */
 const clearAll = () => {
   history.clear();
+  selectedIds.value = new Set();
   hint.value = "已清空命令历史";
 };
 
-/** 删除单条：用于清理误入某一 shell 类的错误记录（避免它继续出现在补全提示里） */
-const removeEntry = (entry: HistoryEntry) => {
-  history.remove(entry);
-  hint.value = "已移除该条历史";
-};
+/** 聚焦搜索框 */
+const focusInput = () => requestAnimationFrame(() => inputEl.value?.focus());
+onMounted(() => {
+  window.addEventListener("myterm:focus-history", focusInput);
+  if (takePanelFocus("command-history")) focusInput();
+  window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("pointerdown", onCtxGlobalPointerDown, true);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("myterm:focus-history", focusInput);
+  window.removeEventListener("keydown", onKeyDown);
+  window.removeEventListener("pointerdown", onCtxGlobalPointerDown, true);
+});
 </script>
 
 <template>
   <section class="ch-panel">
+    <!-- 搜索栏 -->
     <div class="ch-search">
       <input
         ref="inputEl"
@@ -88,58 +307,149 @@ const removeEntry = (entry: HistoryEntry) => {
         placeholder="搜索历史命令（跨所有终端）"
         spellcheck="false"
       />
-      <button class="ch-clear" title="清空历史" @click="clearAll">清空</button>
-    </div>
-
-    <div class="ch-meta">
-      <span>{{ items.length }} 条</span>
-      <span v-if="hint" class="ch-hint">{{ hint }}</span>
-    </div>
-
-    <div class="ch-list">
       <button
-        v-for="entry in items"
-        :key="entry.id"
-        class="ch-item"
-        :title="`执行：${entry.command}`"
-        @click="rerun(entry.command)"
-      >
-        <code class="ch-cmd">{{ entry.command }}</code>
-        <div class="ch-sub">
-          <span class="ch-time">{{ formatTime(entry.time) }}</span>
-          <!-- 来源 shell 徽标：区分命令来自 cmd / Git Bash / PowerShell / SSH（旧数据无来源则不显示） -->
-          <span
-            v-if="shellLabel(entry.shell)"
-            class="ch-shell"
-            :title="`来源 shell：${shellLabel(entry.shell)}`"
-          >{{ shellLabel(entry.shell) }}</span>
-          <!-- 使用次数标记：≥5 次视为高频，用强调色提示；仅 1 次不显示避免噪音 -->
-          <span
-            v-if="entry.useCount > 1"
-            class="ch-count"
-            :class="{ frequent: entry.useCount >= 5 }"
-            :title="`该命令已执行 ${entry.useCount} 次`"
-          >×{{ entry.useCount }}</span>
-          <span v-if="tabTitle(entry.sessionId)" class="ch-tab">
-            {{ tabTitle(entry.sessionId) }}
-          </span>
-          <span class="ch-run">执行 ↵</span>
-          <!-- 单条删除：只删这一条，用于清理误入当前 shell 类的错误记录 -->
-          <span
-            class="ch-del"
-            title="从历史中移除这一条"
-            @click.stop="removeEntry(entry)"
-          >×</span>
+        v-if="!selectedCount"
+        class="ch-clear"
+        title="清空全部历史"
+        @click="clearAll"
+      >清空</button>
+    </div>
+
+    <!-- meta 行：无选中时只显示 hint；有选中时显示全选 + 批量删除 + 取消 -->
+    <div class="ch-meta">
+      <template v-if="!selectedCount">
+        <span v-if="batchMode" class="ch-batch-indicator">批量选择中（右键行菜单可删除）</span>
+        <span v-if="hint" class="ch-hint">{{ hint }}</span>
+      </template>
+      <template v-else>
+        <label class="ch-select-all" @click.stop>
+          <input
+            type="checkbox"
+            :checked="allSelectedInFilter"
+            :indeterminate="selectedCount > 0 && !allSelectedInFilter"
+            @change="allSelectedInFilter ? selectNone() : selectAllFiltered()"
+          />
+          <span>选中 {{ selectedCount }} / {{ items.length }}</span>
+        </label>
+        <div class="ch-batch-actions">
+          <button
+            class="ch-batch-del"
+            title="批量删除选中的历史"
+            @click="bulkDelete"
+          >删除选中（{{ selectedCount }}）</button>
+          <button
+            class="ch-batch-cancel"
+            title="退出批量选择（Esc）"
+            @click="batchMode = false; selectNone()"
+          >取消</button>
         </div>
-      </button>
+      </template>
+    </div>
+
+    <!-- 列表：按日期分组，组内倒序（items 本身已倒序） -->
+    <div class="ch-list">
+      <template v-for="grp in grouped" :key="grp.key">
+        <div class="ch-date-sep">
+          <span class="ch-date-label">{{ grp.label }}</span>
+        </div>
+        <div
+          v-for="entry in grp.entries"
+          :key="entry.allIds.join(',')"
+          class="ch-row"
+          :class="{ 'is-selected': rowSelectState(entry) !== 'none' }"
+          @contextmenu.prevent="openCtx(entry, $event)"
+        >
+          <!-- 左侧：批量模式显示 checkbox，正常模式显示 Nerd Font shell/host 图标（跟 tab 栏一致） -->
+          <input
+            v-if="batchMode"
+            type="checkbox"
+            class="ch-checkbox"
+            :checked="rowSelectState(entry) === 'all'"
+            :indeterminate="rowSelectState(entry) === 'partial'"
+            @click.stop
+            @change="toggleSelect(entry)"
+          />
+          <span
+            v-else
+            class="ch-shell-icon"
+            :title="entry.shell"
+            :style="{
+              fontFamily: NERD_FONT_FAMILY,
+              color: entryGlyph(entry).color,
+            }"
+          >{{ nf(entryGlyph(entry).cp) }}</span>
+
+          <!-- 命令主体（点进去执行）：一行两列 —— 左命令省略，右时间 -->
+          <button
+            class="ch-body"
+            :title="`执行：${entry.command}`"
+            @click="rerun(entry.command)"
+          >
+            <code class="ch-cmd">{{ entry.command }}</code>
+            <div class="ch-meta">
+              <span class="ch-time">{{ formatItemTime(entry) }}</span>
+            </div>
+          </button>
+
+          <!-- 右侧：repeat>1 默认显示数字徽章；hover 整行时变成执行箭头 -->
+          <div class="ch-actions">
+            <button
+              class="ch-act ch-count-badge"
+              :class="{ 'has-repeat': entry.repeat > 1 }"
+              :title="entry.repeat > 1 ? `连续执行 ${entry.repeat} 次（点击执行）` : '点击执行'"
+              @click.stop="rerun(entry.command)"
+            >
+              <!-- 默认态：只有 repeat>1 才渲染数字徽章，repeat=1 默认空占位 -->
+              <template v-if="entry.repeat > 1">
+                <span class="badge-num" :class="{ overflow: entry.repeat > 99 }">
+                  {{ entry.repeat > 99 ? '∞' : entry.repeat }}
+                </span>
+              </template>
+              <!-- hover 态箭头：始终渲染，默认 opacity=0 隐藏；hover 整行时浮现 -->
+              <svg class="badge-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8h8M9.5 4.5L13 8l-3.5 3.5"/></svg>
+            </button>
+          </div>
+        </div>
+      </template>
+
       <div v-if="!items.length" class="ch-empty">
         {{ query ? "没有匹配的历史命令" : "还没有命令历史：在终端执行命令后会记录在这里" }}
       </div>
     </div>
+
+    <!-- 右键菜单（Teleport 到 body，避免被列表 overflow 裁剪） -->
+    <Teleport to="body">
+      <div
+        v-if="ctxMenu"
+        ref="ctxMenuEl"
+        class="ch-ctx"
+        :style="{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px` }"
+        @pointerdown.stop
+      >
+        <template v-if="!batchMode">
+          <button class="ctx-item" @click="ctxAddToQuick">加入快速命令</button>
+          <button class="ctx-item" @click="ctxToggleBatch">批量选择…</button>
+          <div class="ctx-sep" />
+          <button
+            class="ctx-item ctx-danger"
+            @click="ctxDelete"
+          >删除这 {{ ctxMenu.entry.repeat > 1 ? ctxMenu.entry.repeat + ' 条连续历史' : '条历史' }}</button>
+        </template>
+        <template v-else>
+          <button
+            class="ctx-item ctx-danger"
+            :disabled="!selectedCount"
+            @click="ctxBulkDelete"
+          >批量删除选中（{{ selectedCount }}）</button>
+          <button class="ctx-item" @click="closeCtx()">批量退出</button>
+        </template>
+      </div>
+    </Teleport>
   </section>
 </template>
 
 <style scoped>
+/* ========== 基础结构 ========== */
 .ch-panel {
   display: flex;
   flex-direction: column;
@@ -150,23 +460,32 @@ const removeEntry = (entry: HistoryEntry) => {
 .ch-search {
   display: flex;
   gap: 6px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
+  padding: 6px 10px 2px;
+  flex-shrink: 0;
 }
-
+/* 搜索框：Material 底横线风格（跟 SftpPanel 路径输入框一致） */
 .ch-input {
   flex: 1;
   min-width: 0;
-  padding: 5px 8px;
-  font-size: calc(var(--ui-font-size) - 1px);
+  height: 26px;
+  padding: 2px 2px 3px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
   color: var(--fg);
-  background: var(--bg-base);
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
+  font-family: inherit;
+  font-size: calc(var(--ui-font-size) - 1px);
   outline: none;
+  transition: border-color 0.15s ease, border-width 0.15s ease;
 }
 .ch-input:focus {
-  border-color: var(--accent);
+  border-bottom: 2px solid var(--accent);
+  padding-bottom: 2px; /* 补偿加粗 1px，避免聚焦时文字上跳 */
+}
+.ch-input::placeholder {
+  color: var(--fg-dim);
+  opacity: 0.7;
 }
 
 .ch-clear {
@@ -178,48 +497,90 @@ const removeEntry = (entry: HistoryEntry) => {
   border: 1px solid var(--border-strong);
   border-radius: 4px;
   cursor: pointer;
+  align-self: center;
 }
-.ch-clear:hover {
-  color: var(--danger);
-  border-color: var(--danger);
-}
+.ch-clear:hover { color: var(--danger); border-color: var(--danger); }
 
+/* meta 行：无选中时几乎隐藏（只留 hint），有选中时贴在搜索框下方，紧凑 */
 .ch-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 4px 10px;
+  padding: 0 10px 2px;
+  min-height: 0;
   font-size: calc(var(--ui-font-size) - 2px);
   color: var(--fg-dim);
+  flex-shrink: 0;
 }
-.ch-hint {
-  color: var(--warning);
+.ch-hint { color: var(--warning); }
+.ch-batch-indicator {
+  color: var(--accent);
+  font-weight: 500;
 }
 
+/* ========== 列表 ========== */
 .ch-list {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 6px 8px;
+  padding: 2px 0 8px;
 }
 
-.ch-item {
-  display: block;
-  width: 100%;
-  padding: 6px 8px;
-  margin-bottom: 2px;
-  text-align: left;
+/* 日期分隔 */
+.ch-date-sep {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 12px 4px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+}
+.ch-date-label {
+  font-size: calc(var(--ui-font-size) - 2px);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+
+/* 行：checkbox | 命令主体(flex:1) | 右侧按钮组 */
+.ch-row {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: 3px 4px;
+  margin: 0 6px;
+  border-radius: 0;
+  border-bottom: 1px solid var(--border);
+  transition: background 0.1s ease;
+}
+/* 斑马纹：偶数行叠一层很淡的底色，让列表感立刻出来 */
+.ch-row:nth-child(even) {
+  background: rgba(127, 127, 127, 0.04);
+}
+.ch-row:hover { background: var(--border); }
+.ch-row.is-selected {
+  background: rgba(137, 180, 250, 0.18);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.ch-row.is-selected:hover { background: rgba(137, 180, 250, 0.24); }
+
+/* 命令主体：一行两列 —— 左命令省略，右时间+repeat（flex:1 整行可点执行） */
+.ch-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   background: transparent;
   border: none;
-  border-radius: 4px;
-  cursor: default;
+  padding: 4px 2px;
+  cursor: pointer;
+  text-align: left;
 }
-.ch-item:hover {
-  background: var(--accent-soft);
-}
-
 .ch-cmd {
-  display: block;
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -227,68 +588,189 @@ const removeEntry = (entry: HistoryEntry) => {
   font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg);
 }
-
-.ch-sub {
+.ch-meta {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 2px;
+  gap: 6px;
   font-size: calc(var(--ui-font-size) - 2px);
-  color: var(--fg-dim);
-}
-/* 来源 shell 徽标：弱化底色 + 短标签，避免与时间/次数争夺视觉注意力 */
-.ch-shell {
-  flex-shrink: 0;
-  padding: 0 4px;
-  border-radius: 3px;
-  background: var(--bg-elevated);
-  color: var(--fg-muted);
-  font-weight: 600;
-}
-.ch-count {
-  flex-shrink: 0;
-  padding: 0 4px;
-  border-radius: 3px;
-  background: var(--bg-elevated);
-  color: var(--fg-muted);
-  font-variant-numeric: tabular-nums;
-}
-/* 高频命令（≥5 次）：强调色底 + 主题前景，便于一眼识别常用命令 */
-.ch-count.frequent {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
-}
-.ch-tab {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 45%;
-}
-.ch-run {
-  margin-left: auto;
-  color: var(--accent);
-  opacity: 0;
-  transition: opacity 0.12s;
-}
-.ch-item:hover .ch-run {
-  opacity: 1;
-}
-/* 单条删除按钮：默认隐藏，悬停该条时显现，避免干扰正常扫读 */
-.ch-del {
-  flex-shrink: 0;
-  padding: 0 4px;
-  color: var(--fg-dim);
-  opacity: 0;
-  transition: opacity 0.12s, color 0.12s;
-}
-.ch-item:hover .ch-del {
-  opacity: 1;
-}
-.ch-del:hover {
-  color: var(--danger);
 }
 
+/* 时间：比命令次要但要清晰可读，用 fg-dim 保证对比度 */
+.ch-time {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-dim);
+}
+
+/* shell 图标徽章（正常模式左侧）：Nerd Font 字符 */
+.ch-shell-icon {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 8px 0 6px;
+  font-size: 16px;
+  line-height: 1;
+  opacity: 0.85;
+}
+.ch-row:hover .ch-shell-icon { opacity: 1; }
+
+/* 批量模式下 checkbox 跟 shell 图标占同一位 */
+.ch-checkbox {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin: 0 8px 0 6px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* 右侧按钮区：始终占一位，hover 整行时内部切换显示 */
+.ch-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin-left: 4px;
+}
+.ch-act {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+  position: relative;
+  transition: color 0.12s, transform 0.12s, opacity 0.12s;
+}
+.ch-act svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ===== count-badge：repeat>1 默认显示数字，hover 变箭头；repeat=1 默认隐藏，hover 才出箭头 ===== */
+.ch-count-badge {
+  /* repeat=1 时默认什么都不显示 —— 只有 badge-arrow 在里面，opacity 交给下面控制 */
+}
+.ch-count-badge .badge-arrow {
+  position: absolute;
+  opacity: 0;           /* 默认隐藏箭头 */
+  transform: scale(0.7);
+  transition: opacity 0.12s, transform 0.12s, color 0.12s;
+}
+/* repeat>1：默认显示数字徽章（胶囊形，有边框保证在任意主题下都清晰可见） */
+.ch-count-badge.has-repeat .badge-num {
+  font-size: calc(var(--ui-font-size) - 3px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-dim);
+  padding: 1px 5px;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  line-height: 1;
+}
+.ch-count-badge.has-repeat .badge-num.overflow {
+  font-size: calc(var(--ui-font-size) - 2px);
+  color: var(--warning);
+  border-color: var(--warning);
+}
+/* ===== hover 切换 ===== */
+/* repeat=1：hover 整行 → 箭头淡入 */
+.ch-row:hover .ch-count-badge .badge-arrow {
+  opacity: 1;
+  transform: scale(1);
+  color: var(--accent);
+}
+/* repeat>1：hover 整行 → 数字淡出，箭头淡入 */
+.ch-row:hover .ch-count-badge.has-repeat .badge-num {
+  opacity: 0;
+  transform: scale(0.7);
+  transition: opacity 0.12s, transform 0.12s;
+}
+.ch-row:hover .ch-count-badge.has-repeat .badge-arrow {
+  opacity: 1;
+  transform: scale(1);
+  color: var(--accent);
+}
+/* 鼠标移到按钮本身：箭头放大 */
+.ch-row:hover .ch-count-badge:hover .badge-arrow {
+  transform: scale(1.2);
+}
+
+/* ========== 批量操作 meta 行 ========== */
+.ch-meta > .ch-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-muted);
+  font-size: calc(var(--ui-font-size) - 2px);
+  cursor: pointer;
+  user-select: none;
+}
+.ch-meta > .ch-select-all input[type="checkbox"] {
+  width: 13px; height: 13px; accent-color: var(--accent);
+}
+.ch-meta > .ch-select-all:hover { color: var(--fg); }
+
+.ch-batch-actions { display: flex; gap: 6px; }
+.ch-batch-del,
+.ch-batch-cancel {
+  padding: 2px 10px;
+  font-size: calc(var(--ui-font-size) - 2px);
+  border-radius: 3px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.ch-batch-del { background: transparent; border: 1px solid var(--danger); color: var(--danger); }
+.ch-batch-del:hover { background: var(--danger); color: #fff; }
+.ch-batch-cancel { background: transparent; border: 1px solid var(--border-strong); color: var(--fg-muted); }
+.ch-batch-cancel:hover { border-color: var(--accent); color: var(--fg); }
+
+/* ========== 三点子菜单（Teleport，跟 side-panel-shared.css 的 ctx 风格对齐） ========== */
+.ch-ctx {
+  position: fixed;
+  z-index: 1000;
+  min-width: 140px;
+  padding: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  font-size: calc(var(--ui-font-size) - 1px);
+}
+.ch-ctx .ctx-item {
+  width: 100%;
+  text-align: left;
+  padding: 5px 10px;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  color: var(--fg);
+  cursor: default;
+}
+.ch-ctx .ctx-item:hover { background: var(--border-strong); }
+.ch-ctx .ctx-item:disabled { opacity: 0.45; cursor: default; background: transparent; }
+.ch-ctx .ctx-item.ctx-danger { color: var(--danger); }
+.ch-ctx .ctx-item.ctx-danger:hover:not(:disabled) { background: var(--danger); color: #fff; }
+.ch-ctx .ctx-sep {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--border);
+}
+
+/* ========== 空状态 ========== */
 .ch-empty {
   padding: 20px 12px;
   font-size: calc(var(--ui-font-size) - 1px);

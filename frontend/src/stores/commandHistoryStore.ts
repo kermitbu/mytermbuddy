@@ -37,7 +37,7 @@ const MAX_ENTRIES = 500;
 const FREQUENT_LIMIT = 5000;
 
 /** 去重键：同一条命令在「不同 shell」中是两条独立记录，各自累计次数 */
-const entryKey = (command: string, shell: string): string => `${shell}\u0000${command}`;
+export const entryKey = (command: string, shell: string): string => `${shell}\u0000${command}`;
 
 /** 归一 shell 标识（统一小写，避免 PowerShell / powershell 分裂成两种） */
 const normalizeShell = (shell?: string): string => (shell ?? "").trim().toLowerCase();
@@ -80,6 +80,8 @@ export const useCommandHistoryStore = defineStore("commandHistory", () => {
   let loaded = false;
   /** 高频命令前缀树（普通变量：只被输入逻辑读取，不需要响应式） */
   let trie: HistoryTrie | null = null;
+  /** 乐观条目 id 序列（每次 add 自增，保证每条乐观占位唯一，不落库时也是唯一的） */
+  let optSeq = 0;
 
   /** 重建前缀树；传入顺序无关，节点内会按使用次数归位 */
   const buildTrie = (list: HistoryEntry[]) => {
@@ -129,8 +131,8 @@ export const useCommandHistoryStore = defineStore("commandHistory", () => {
   /**
    * 按需加载历史（启动期不调用）：首个终端挂载 / 历史面板打开 / 首次补全或写入时触发。
    * - 先拉最近 500 条建小前缀树并填充面板，全量高频集留到空闲时段；
-   * - 并发触发复用同一个 Promise，失败可重试；
-   * - 加载期间用户可能已提交命令，覆盖式赋值会丢掉 `add` 的乐观条目，故按 key 合并保留。
+   * - 后端每次 INSERT 新记录，单条 use_count=1；前端按 command+shell 聚合累计次数；
+   * - 加载期间用户可能已提交命令，乐观条目（负 id）保留在最前，list 追加在后，完整时间线。
    */
   const ensureLoaded = (): Promise<void> => {
     if (loaded) return Promise.resolve();
@@ -138,16 +140,19 @@ export const useCommandHistoryStore = defineStore("commandHistory", () => {
     loading = (async () => {
       try {
         const list = await invoke<HistoryEntry[]>("history_list");
-        const pending = entries.value.filter((e) => e.id < 0);
-        if (pending.length) {
-          const keys = new Set(pending.map((e) => entryKey(e.command, e.shell)));
-          entries.value = [
-            ...pending,
-            ...list.filter((e) => !keys.has(entryKey(e.command, e.shell))),
-          ].slice(0, MAX_ENTRIES);
-        } else {
-          entries.value = list;
+        // 后端每次 INSERT 新记录，单条 use_count=1；前端按 command+shell 聚合累计次数
+        const useCountMap = new Map<string, number>();
+        for (const e of list) {
+          const k = entryKey(e.command, e.shell);
+          useCountMap.set(k, (useCountMap.get(k) ?? 0) + 1);
         }
+        const enriched = list.map((e) => ({
+          ...e,
+          useCount: useCountMap.get(entryKey(e.command, e.shell)) ?? 1,
+        }));
+        // 乐观条目（id<0）保留在最前，list 追加在后——后端不去重，时间线完整保留
+        const pending = entries.value.filter((e) => e.id < 0);
+        entries.value = [...pending, ...enriched].slice(0, MAX_ENTRIES);
         loaded = true;
       } catch (err) {
         console.warn("加载命令历史失败：", err);
@@ -161,29 +166,25 @@ export const useCommandHistoryStore = defineStore("commandHistory", () => {
     return loading;
   };
 
-  /** 新增一条：本地先乐观累加次数并置顶，后端落库后用真实条目回填（按「命令 + shell 类」去重） */
+  /** 新增一条：本地乐观占位（唯一负 id）立即置顶，后端每次 INSERT 新记录返回唯一真实 id，落库后精确替换 */
   const add = (command: string, sessionId?: string, shell?: string) => {
     const cmd = command.trim();
     if (!cmd) return;
-    // 历史按需加载：未加载时兜底触发；这里的乐观条目会被 ensureLoaded 的合并逻辑保留
     void ensureLoaded();
     const sh = shellClass(shell);
     const key = entryKey(cmd, sh);
+    // useCount：同命令累计执行次数（供前缀树补全排序）
     const prev = entries.value.find((e) => entryKey(e.command, e.shell) === key);
-    // 负数占位 id：首次新建时临时唯一，落库后替换为数据库 id
+    const optId = -(++optSeq);
     const optimistic: HistoryEntry = {
-      id: prev?.id ?? -Date.now(),
+      id: optId,
       command: cmd,
       sessionId,
       shell: sh,
       time: Date.now(),
       useCount: (prev?.useCount ?? 0) + 1,
     };
-    entries.value = [
-      optimistic,
-      ...entries.value.filter((e) => entryKey(e.command, e.shell) !== key),
-    ].slice(0, MAX_ENTRIES);
-    // 同步更新前缀树：新命令立即可被补全，重复命令则按新次数重新归位
+    entries.value = [optimistic, ...entries.value].slice(0, MAX_ENTRIES);
     trie?.insert(optimistic);
     invoke<HistoryEntry>("history_add", {
       command: cmd,
@@ -191,9 +192,11 @@ export const useCommandHistoryStore = defineStore("commandHistory", () => {
       shell: sh || null,
     })
       .then((saved) => {
-        const savedKey = entryKey(saved.command, saved.shell);
-        const idx = entries.value.findIndex((e) => entryKey(e.command, e.shell) === savedKey);
-        if (idx >= 0) entries.value[idx] = saved;
+        // 精确替换这一条乐观占位 —— 后端每次 INSERT 新记录，saved.id 唯一，不会冲突。
+        // 后端单条 use_count 固定为 1，保留前端乐观累计的 useCount 给 trie 排序用。
+        entries.value = entries.value.map((e) =>
+          e.id === optId ? { ...saved, useCount: e.useCount } : e,
+        );
       })
       .catch((e) => console.warn("保存命令历史失败：", e));
   };
@@ -252,8 +255,34 @@ export const useCommandHistoryStore = defineStore("commandHistory", () => {
     });
   };
 
+  /**
+   * 批量删除（按 id 列表）：排在加载之后，避免迟到的 history_list 把刚删的条目复活。
+   * ids 为空时不调后端。未落库的负 id 条目直接从前端移除即可。
+   */
+  const removeMany = (ids: number[]) => {
+    const set = new Set(ids);
+    if (!set.size) return;
+    void ensureLoaded().then(() => {
+      const removed: HistoryEntry[] = [];
+      entries.value = entries.value.filter((e) => {
+        if (set.has(e.id)) {
+          removed.push(e);
+          return false;
+        }
+        return true;
+      });
+      removed.forEach((e) => trie?.remove(e));
+      const persistedIds = ids.filter((id) => id > 0);
+      if (persistedIds.length) {
+        invoke("history_remove_many", { ids: persistedIds }).catch((e) =>
+          console.warn("批量删除命令历史失败：", e),
+        );
+      }
+    });
+  };
+
   /** 是否为空（面板空状态） */
   const isEmpty = () => entries.value.length === 0;
 
-  return { entries, ensureLoaded, isEmpty, add, search, suggest, remove, clear };
+  return { entries, ensureLoaded, isEmpty, add, search, suggest, remove, removeMany, clear };
 });

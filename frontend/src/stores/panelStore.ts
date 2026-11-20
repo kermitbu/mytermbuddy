@@ -158,8 +158,9 @@ export const usePanelStore = defineStore("panel", () => {
   });
 
   /** 面板启用规则：会话管理是打开终端的入口，主题/设置是主区页面，三者始终可用；
-   *  SSH 密钥暂不开放；资源监控仅跟随活动 SSH 会话；其余面板需要主区有终端内容。 */
-  const ALWAYS_AVAILABLE: PanelId[] = ["sessions", "theme", "settings"];
+   *  命令历史、快速命令是跨会话的全局资料，也不依赖活动终端；
+   *  SSH 密钥暂不开放；资源监控仅跟随活动 SSH 会话；其余面板（搜索、文件管理）需要主区有终端内容。 */
+  const ALWAYS_AVAILABLE: PanelId[] = ["sessions", "theme", "settings", "command-history", "quick-commands"];
   const ALWAYS_DISABLED: PanelId[] = ["ssh-keys"];
   const isPanelEnabled = (id: PanelId): boolean => {
     if (ALWAYS_DISABLED.includes(id)) return false;
