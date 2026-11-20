@@ -46,7 +46,7 @@ const setAllHostsExpanded = (value: boolean) => {
   for (const h of session.connectedHostList) expandedHosts[h.id] = value;
 };
 
-// --- 连接树会话子节点内联改名：两次有间隔的单击进入编辑，回车/失焦提交，Esc 取消 ---
+// --- 连接树会话子节点：单击选中、双击复制开新 tab；改名收归右键菜单 ---
 const vFocus = { mounted: (el: HTMLInputElement) => { el.focus(); el.select(); } };
 const editingId = ref<string | null>(null);
 const editingName = ref("");
@@ -54,29 +54,16 @@ const startEdit = (s: { id: string; name: string }) => {
   editingId.value = s.id;
   editingName.value = s.name;
 };
-/**
- * Windows 习惯：两次「有间隔的单击」改名——间隔太短（< RENAME_MIN，等同双击）不改名，
- * 间隔太长（> RENAME_MAX，视为两次独立选中）也不改名；只有落在 [MIN, MAX] 区间才进入改名。
- */
-const RENAME_MIN = 500;
-const RENAME_MAX = 1000;
-let lastClickId: string | null = null;
-let lastClickTs = 0;
 const onSessionClick = (s: { id: string; name: string }, hostId: string) => {
   if (editingId.value === s.id) return;
-  const now = Date.now();
-  const gap = now - lastClickTs;
-  if (lastClickId === s.id && gap >= RENAME_MIN && gap <= RENAME_MAX) {
-    lastClickId = null;
-    startEdit(s);
-  } else {
-    lastClickId = s.id;
-    lastClickTs = now;
-    // 树里可同时展开多个主机，点非选中主机的会话时先切 selectedHostId，
-    // 保证 selectedHostSessions / selectedSession 与本节点一致，MainArea 才会切换
-    session.selectHost(hostId);
-    session.selectSession(s.id);
-  }
+  // 树里可同时展开多个主机，点非选中主机的会话时先切 selectedHostId，
+  // 保证 selectedHostSessions / selectedSession 与本节点一致，MainArea 才会切换
+  session.selectHost(hostId);
+  session.selectSession(s.id);
+};
+/** 双击会话节点 = 为该主机再开一个新会话 tab */
+const onSessionDblClick = (host: Host) => {
+  session.openHostNewTab(host);
 };
 const commitEdit = (s: { id: string }) => {
   session.renameSession(s.id, editingName.value);
@@ -294,6 +281,7 @@ const onLeaveRoot = () => {
               class="sp-item sp-tree-session"
               :class="{ sel: session.selectedSessionId === s.id }"
               @click="onSessionClick(s, node.host.id)"
+              @dblclick="onSessionDblClick(node.host)"
               @contextmenu.prevent.stop="openMenu($event, { kind: 'session', session: s, host: node.host })"
             >
               <input

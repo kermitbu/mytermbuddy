@@ -100,7 +100,7 @@ const props = defineProps<{ node: PaneNode }>();
 const store = usePaneStore();
 const session = useSessionStore();
 
-// ========== tab 内联改名（双击标签进入，回车/失焦提交，Esc 取消） ==========
+// ========== tab 内联改名（右键菜单入口，回车/失焦提交，Esc 取消） ==========
 // 改名写入 TermTab.title，段3「会话」列表动态读取它，故两处天然联动
 const vFocus = { mounted: (el: HTMLInputElement) => { el.focus(); el.select(); } };
 const editingTabId = ref<string | null>(null);
@@ -109,26 +109,9 @@ const startTabRename = (t: TermTab) => {
   editingTabId.value = t.id;
   editingName.value = t.title;
 };
-/**
- * Windows 习惯：两次「有间隔的单击」改名——间隔太短（< RENAME_MIN，等同双击）不改名，
- * 间隔太长（> RENAME_MAX，视为两次独立激活）也不改名；只有落在 [MIN, MAX] 区间才进入改名。
- */
-const RENAME_MIN = 500;
-const RENAME_MAX = 1000;
-let lastTabClickId: string | null = null;
-let lastTabClickTs = 0;
 const onTabClick = (paneId: string, t: TermTab) => {
   if (editingTabId.value === t.id) return;
-  const now = Date.now();
-  const gap = now - lastTabClickTs;
-  if (lastTabClickId === t.id && gap >= RENAME_MIN && gap <= RENAME_MAX) {
-    lastTabClickId = null;
-    startTabRename(t);
-  } else {
-    lastTabClickId = t.id;
-    lastTabClickTs = now;
-    store.activateTab(paneId, t.id);
-  }
+  store.activateTab(paneId, t.id);
 };
 const commitTabRename = (t: TermTab) => {
   const name = editingName.value.trim();
@@ -138,8 +121,7 @@ const commitTabRename = (t: TermTab) => {
 
 /**
  * 双击 tab 标题 = 为「该 tab 所属主机」再开一个新会话（新 tab，沿用 hostSeq 编号与 openTerminalForHost 语义）。
- * 改名入口是「两次有间隔单击」，与双击不冲突；新建后自动激活并联动段2/段3 高亮。
- * 无 hostId（理论上不存在）则忽略。
+ * 改名入口统一收归右键菜单，click 纯激活。
  */
 const onTabTitleDblClick = (t: TermTab) => {
   if (!t.hostId) return;
