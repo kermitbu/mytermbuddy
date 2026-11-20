@@ -46,6 +46,14 @@ const setHint = (msg: string) => {
 const batchMode = ref(false);
 /** 选中集合（Set 快判重/删改；每次改后 new Set 触发响应式） */
 const selectedIds = ref<Set<number>>(new Set());
+/** 普通模式单行选中：点击行即高亮并显示左侧竖线，跟快速命令 .sel 观感一致 */
+const selectedHistoryKey = ref<string | null>(null);
+/** 合并连续重复后的一行历史对应唯一 key，同时用于列表渲染与选中判定 */
+const rowKey = (entry: DisplayEntry) => entry.allIds.join(",");
+/** 普通模式下点击行只更新视觉选中态；批量模式仍由 checkbox 控制 selectedIds */
+const selectRow = (entry: DisplayEntry) => {
+  if (!batchMode.value) selectedHistoryKey.value = rowKey(entry);
+};
 
 /**
  * HistoryEntry → Nerd Fonts codepoint + 品牌色。
@@ -400,9 +408,14 @@ onBeforeUnmount(() => {
         </button>
         <div
           v-for="entry in isGroupCollapsed(grp.key) ? [] : grp.entries"
-          :key="entry.allIds.join(',')"
+          :key="rowKey(entry)"
           class="ch-row"
-          :class="{ 'is-selected': rowSelectState(entry) !== 'none' }"
+          :class="{
+            'is-selected':
+              rowSelectState(entry) !== 'none' ||
+              (!batchMode && selectedHistoryKey === rowKey(entry)),
+          }"
+          @click="selectRow(entry)"
           @contextmenu.prevent="openCtx(entry, $event)"
         >
           <!-- 左侧：批量模式显示 checkbox，正常模式显示 Nerd Font shell/host 图标（跟 tab 栏一致） -->

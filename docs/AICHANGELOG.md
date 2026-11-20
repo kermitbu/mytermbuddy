@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-11-20 历史面板增加普通模式单行选中竖线
+
+- 背景/动机：快速命令点击行会出现背景高亮和左侧 2px accent 竖线，历史面板只有批量模式勾选时才有该样式，普通点击行没有视觉反馈。
+- 关键改动点：`frontend/src/components/CommandHistoryPanel.vue` 新增 `selectedHistoryKey` 与 `rowKey` / `selectRow`；普通模式点击历史行设置选中 key，模板把 `is-selected` 条件扩展为「批量已选」或「普通模式 key 匹配」。复用既有 `.ch-row.is-selected` 样式（蓝色弱填充 + 左侧竖线），不新增 CSS。
+- 约束与权衡：普通模式选中仅作视觉反馈，不触发执行或删除；批量模式仍由 checkbox / `selectedIds` 控制，点击行不会干扰多选；选中 key 用合并后的 `allIds` 拼接，重复命令合并行仍能稳定选中。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认点击历史行出现竖线、批量勾选不受影响。
+
 ## 2026-11-20 修复快速命令 hover 时的宽度跳动
 
 - 背景/动机：快速命令分组的删除按钮和命令行的操作按钮原来用 `display: none` 切换，鼠标移入时才占位，导致分组名/计数和命令预览左右跳动；保留背景高亮即可，不需要宽度变化。
