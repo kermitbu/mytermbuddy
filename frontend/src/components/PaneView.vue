@@ -829,13 +829,13 @@ onUnmounted(() => {
   display: flex; /* 让 .term-body 的 flex:1 生效，撑满可用高度（否则高度塌陷溢出被裁剪） */
   flex-direction: column;
   min-height: 0;
-  padding: 4px;
+  padding: 4px 0 4px 4px; /* 右边 0：让终端 canvas + 自绘 scrollbar 贴到窗口右边缘 */
   overflow: hidden;
   background: var(--bg-base);
 }
 .canvas-empty {
   position: absolute;
-  inset: 4px;
+  inset: 4px 0 4px 4px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -854,7 +854,7 @@ onUnmounted(() => {
   z-index: 3;
 }
 .drop-indicator.edge-center {
-  inset: 4px;
+  inset: 4px 0 4px 4px;
 }
 .drop-indicator.edge-left {
   left: 4px;
@@ -863,7 +863,7 @@ onUnmounted(() => {
   width: 50%;
 }
 .drop-indicator.edge-right {
-  right: 4px;
+  right: 0;
   top: 4px;
   bottom: 4px;
   width: 50%;
@@ -871,13 +871,13 @@ onUnmounted(() => {
 .drop-indicator.edge-top {
   top: 4px;
   left: 4px;
-  right: 4px;
+  right: 0;
   height: 50%;
 }
 .drop-indicator.edge-bottom {
   bottom: 4px;
   left: 4px;
-  right: 4px;
+  right: 0;
   height: 50%;
 }
 </style>

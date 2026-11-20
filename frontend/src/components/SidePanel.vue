@@ -367,20 +367,20 @@ onBeforeUnmount(() => {
 <style>
 .side-panel {
   /* 原生滚动条一律常透明：渐变显隐由 overlayScrollbar 自绘层负责（原生伪元素无法 transition） */
-  scrollbar-width: thin;
+  scrollbar-width: auto;
   scrollbar-color: transparent transparent;
 }
-/* Chromium/WebView2：8px 滚动条仅作占位与拖拽区域，视觉完全透明 */
+/* Chromium/WebView2：加宽到 14px（匹配 THICKNESS=10 + 留出拖拽命中区），视觉完全透明 */
 .side-panel *::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 14px;
+  height: 14px;
 }
 .side-panel *::-webkit-scrollbar-track {
   background: transparent;
 }
 .side-panel *::-webkit-scrollbar-thumb {
   background: transparent;
-  border-radius: 4px;
+  border-radius: 6px;
 }
 .side-panel *::-webkit-scrollbar-button {
   display: none;

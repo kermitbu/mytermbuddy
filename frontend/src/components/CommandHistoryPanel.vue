@@ -297,7 +297,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="ch-panel">
-    <!-- 搜索栏 -->
+    <!-- 搜索栏：有输入时按钮变「清除搜索」，无输入时才显示「清空历史」 -->
     <div class="ch-search">
       <input
         ref="inputEl"
@@ -307,12 +307,20 @@ onBeforeUnmount(() => {
         placeholder="搜索历史命令（跨所有终端）"
         spellcheck="false"
       />
-      <button
-        v-if="!selectedCount"
-        class="ch-clear"
-        title="清空全部历史"
-        @click="clearAll"
-      >清空</button>
+      <template v-if="!selectedCount">
+        <button
+          v-if="query"
+          class="ch-clear"
+          title="清除搜索关键字"
+          @click="query = ''"
+        >清除搜索</button>
+        <button
+          v-else
+          class="ch-clear"
+          title="清空全部命令历史（不可恢复）"
+          @click="clearAll"
+        >清空历史</button>
+      </template>
     </div>
 
     <!-- meta 行：无选中时只显示 hint；有选中时显示全选 + 批量删除 + 取消 -->
@@ -379,17 +387,13 @@ onBeforeUnmount(() => {
             }"
           >{{ nf(entryGlyph(entry).cp) }}</span>
 
-          <!-- 命令主体（点进去执行）：一行两列 —— 左命令省略，右时间 -->
-          <button
-            class="ch-body"
-            :title="`执行：${entry.command}`"
-            @click="rerun(entry.command)"
-          >
-            <code class="ch-cmd">{{ entry.command }}</code>
+          <!-- 命令主体（纯展示，执行用右侧箭头按钮）：一行两列 —— 左命令省略，右时间 -->
+          <div class="ch-body">
+            <code class="ch-cmd" :title="entry.command">{{ entry.command }}</code>
             <div class="ch-meta">
               <span class="ch-time">{{ formatItemTime(entry) }}</span>
             </div>
-          </button>
+          </div>
 
           <!-- 右侧：repeat>1 默认显示数字徽章；hover 整行时变成执行箭头 -->
           <div class="ch-actions">
@@ -490,16 +494,17 @@ onBeforeUnmount(() => {
 
 .ch-clear {
   flex-shrink: 0;
-  padding: 4px 9px;
+  padding: 3px 10px;
   font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg-muted);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
+  background: transparent;
+  border: none;
   border-radius: 4px;
   cursor: pointer;
   align-self: center;
+  transition: background 0.12s ease, color 0.12s ease;
 }
-.ch-clear:hover { color: var(--danger); border-color: var(--danger); }
+.ch-clear:hover { background: var(--border-strong); color: var(--danger); }
 
 /* meta 行：无选中时几乎隐藏（只留 hint），有选中时贴在搜索框下方，紧凑 */
 .ch-meta {
@@ -565,20 +570,18 @@ onBeforeUnmount(() => {
 }
 .ch-row.is-selected:hover { background: rgba(137, 180, 250, 0.24); }
 
-/* 命令主体：一行两列 —— 左命令省略，右时间+repeat（flex:1 整行可点执行） */
+/* 命令主体：一行两列 —— 左命令省略，右时间+repeat（纯展示，执行用右侧 .ch-act 箭头按钮） */
 .ch-body {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
   gap: 12px;
-  background: transparent;
-  border: none;
   padding: 4px 2px;
-  cursor: pointer;
   text-align: left;
 }
 .ch-cmd {
+  display: block;
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -724,19 +727,21 @@ onBeforeUnmount(() => {
 }
 .ch-meta > .ch-select-all:hover { color: var(--fg); }
 
-.ch-batch-actions { display: flex; gap: 6px; }
+.ch-batch-actions { display: flex; gap: 2px; }
 .ch-batch-del,
 .ch-batch-cancel {
-  padding: 2px 10px;
+  padding: 3px 10px;
   font-size: calc(var(--ui-font-size) - 2px);
-  border-radius: 3px;
+  border-radius: 4px;
   cursor: pointer;
-  transition: background 0.12s, color 0.12s, border-color 0.12s;
+  background: transparent;
+  border: none;
+  transition: background 0.12s ease, color 0.12s ease;
 }
-.ch-batch-del { background: transparent; border: 1px solid var(--danger); color: var(--danger); }
-.ch-batch-del:hover { background: var(--danger); color: #fff; }
-.ch-batch-cancel { background: transparent; border: 1px solid var(--border-strong); color: var(--fg-muted); }
-.ch-batch-cancel:hover { border-color: var(--accent); color: var(--fg); }
+.ch-batch-del { color: var(--danger); }
+.ch-batch-del:hover { background: var(--border-strong); }
+.ch-batch-cancel { color: var(--fg-muted); }
+.ch-batch-cancel:hover { background: var(--border-strong); color: var(--fg); }
 
 /* ========== 三点子菜单（Teleport，跟 side-panel-shared.css 的 ctx 风格对齐） ========== */
 .ch-ctx {

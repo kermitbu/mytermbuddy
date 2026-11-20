@@ -9,12 +9,15 @@
  * 不拦截容器内任何鼠标操作；容器若不是定位上下文会自动临时设为 relative。
  */
 
-const THICKNESS = 6; // 竖向 thumb 视觉粗细（原生条宽 8px，右侧留 1px 边）
-const H_THICKNESS = 4; // 横向 thumb 更细，压缩 tab 栏底部的滚动条占用高度
+const THICKNESS = 10; // 竖向 thumb 视觉粗细（更宽、更易点按，贴近右边界）
+const H_THICKNESS = 10; // 横向 thumb 也加宽
 const MIN_THUMB = 24; // 最短 thumb，避免超长内容时滑块过小
-const FADE_IN_MS = 350; // 淡入时长：快速响应，避免显得迟钝
-const FADE_OUT_MS = 900; // 淡出时长更舒缓，避免滚动条「啪」地一下消失
-const IDLE_HIDE_MS = 1000; // 滚动停止后无悬停则延时淡出
+const FADE_IN_MS = 300; // 淡入时长：快速响应，避免显得迟钝
+const FADE_OUT_MS = 800; // 淡出时长更舒缓，避免滚动条「啪」地一下消失
+const IDLE_HIDE_MS = 800; // 滚动停止后无悬停则延时淡出
+
+const VERTICAL_OFFSET = 0; // 竖向 thumb 离右边界的距离（0 = 贴边）
+const HORIZONTAL_OFFSET = 0; // 横向 thumb 离下边界的距离（0 = 贴边）
 
 export type ScrollOrientation = "vertical" | "horizontal";
 
@@ -89,24 +92,23 @@ export function attachOverlayScrollbar(
           Math.max(0, parent.clientHeight - size),
         );
         thumb.style.top = `${top}px`;
-        thumb.style.right = "1px";
+        thumb.style.right = `${VERTICAL_OFFSET}px`;
       } else {
         const left = Math.min(
           Math.max(elRect.left - hostRect.left + pos, 0),
           Math.max(0, parent.clientWidth - size),
         );
-        // 横向条贴在 el 底边的滚动条轨道内（再让 1px 给底部边框，避免压住分隔线）
-        const top = Math.max(0, elRect.bottom - hostRect.top - H_THICKNESS - 1);
+        const top = Math.max(0, elRect.bottom - hostRect.top - H_THICKNESS - HORIZONTAL_OFFSET);
         thumb.style.left = `${left}px`;
         thumb.style.top = `${top}px`;
         thumb.style.bottom = "";
       }
     } else if (vertical) {
       thumb.style.top = `${pos}px`;
-      thumb.style.right = "1px";
+      thumb.style.right = `${VERTICAL_OFFSET}px`;
     } else {
       thumb.style.left = `${pos}px`;
-      thumb.style.bottom = "1px";
+      thumb.style.bottom = `${HORIZONTAL_OFFSET}px`;
     }
   };
 

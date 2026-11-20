@@ -109,6 +109,8 @@ let SELECTION_COLOR = getTheme(cfg.config.theme).term.selection;
 let GUTTER_LN_COLOR = getTheme(cfg.config.theme).ui.fgSubtle;
 /** gutter 时间色（稍亮于行号以可辨识） */
 let GUTTER_TS_COLOR = getTheme(cfg.config.theme).ui.fgMuted;
+/** 滚动条描边色（读 CSS 变量 --border-strong，主题切换时刷新；缓存避免每帧 getComputedStyle） */
+let SCROLLBAR_COLOR = getComputedStyle(document.documentElement).getPropertyValue("--border-strong").trim() || "#45475a";
 /** gutter 时间固定位数（HH:MM:SS = 8 字符） */
 const TIME_CHARS = 8;
 /** gutter 占用字符宽（含行号/时间区与右留白）；未开启任何增强返回 0；行号宽度由 lnWidth 动态给定 */
@@ -219,6 +221,11 @@ let rows = 0;
 let pendingScroll = 0;
 /** 滚动条拖拽中（mousedown 起至 mouseup） */
 let draggingScrollbar = false;
+/** 自绘滚动条的动画状态：用 rAF 每帧平滑插值 alpha，避免状态跳变 */
+const scrollbar = {
+  lastTouch: 0 as number, // 最近一次滚动触发时间戳
+  alpha: 0.55 as number, // 当前亮度（每帧插值向 target）
+};
 /** 会话创建请求是否已发出（首帧拿到有效尺寸才 create） */
 let createRequested = false;
 /** 最近一次 onMounted 的时间戳：重挂载后短时间内抑制 resize_session，避免瞬态尺寸抖动
@@ -442,6 +449,8 @@ const applyTermPalette = () => {
   ANSI16 = t.term.ansi16;
   SEARCH_MATCH_COLOR = hexToRgba(t.ui.warning, 0.32);
   SEARCH_ACTIVE_COLOR = hexToRgba(t.ui.warning, 0.72);
+  // 主题切换可能改了 CSS 变量 --border-strong，同步刷新滚动条色
+  SCROLLBAR_COLOR = getComputedStyle(document.documentElement).getPropertyValue("--border-strong").trim() || "#45475a";
   dirty = true;
 };
 watch(() => cfg.config.theme, applyTermPalette);
@@ -620,11 +629,33 @@ const draw = () => {
     }
   }
 
-  // 滚动条：右缘 4px 半透明 thumb（有 scrollback 历史时）
+  // 滚动条：视觉对齐侧栏 overlayScrollbar —— 10px 宽、贴右边界、胶囊圆角
+  // 位置用 canvas.clientWidth（实际 CSS 显示宽度）而非 canvas.width/dpr（位图尺寸），
+  // 避免 Math.floor + DPR 取整造成的右边界亚像素缝隙
   const thumb = scrollbarThumb(viewH, snapshot.history_rows, snapshot.display_offset, snapshot.rows);
   if (thumb) {
-    ctx.fillStyle = "rgba(88, 91, 112, 0.55)";
-    ctx.fillRect(viewW - 6, thumb.y, 4, thumb.h);
+    const scrollbarW = 10;
+    const radius = scrollbarW / 2;
+    ctx.globalAlpha = scrollbar.alpha;
+    ctx.fillStyle = SCROLLBAR_COLOR;
+    const actualCssW = canvas.clientWidth; // 实际显示宽度（含小数），绝对贴边
+    const x = actualCssW - scrollbarW;
+    const y = thumb.y;
+    const h = Math.max(thumb.h, radius * 2);
+    // 胶囊形
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.lineTo(x + scrollbarW - radius, y);
+    ctx.arc(x + scrollbarW - radius, y + radius, radius, -Math.PI / 2, 0);
+    ctx.lineTo(x + scrollbarW, y + h - radius);
+    ctx.arc(x + scrollbarW - radius, y + h - radius, radius, 0, Math.PI / 2);
+    ctx.lineTo(x + radius, y + h);
+    ctx.arc(x + radius, y + h - radius, radius, Math.PI / 2, Math.PI);
+    ctx.lineTo(x, y + radius);
+    ctx.arc(x + radius, y + radius, radius, Math.PI, -Math.PI / 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
   }
 
   // 搜索命中高亮：按 1-based 绝对行号粘附内容（滚动时跟随）；全部命中淡色、当前跳转项更醒目。
@@ -693,6 +724,7 @@ const loop = () => {
         pendingScroll += actual; // 复用现有 IPC 合并通道（每帧至多一次 term_scroll）
         // 焦点粘在视口边界行（滚动后该行的 line_id），选区随内容自动延伸
         if (selection) selection.er = (dir > 0 ? 0 : snap.rows - 1) - newOff;
+        scrollbar.lastTouch = performance.now();
         dirty = true;
       }
     }
@@ -719,6 +751,26 @@ const loop = () => {
   if (dirty) {
     dirty = false;
     draw();
+  }
+  // 滚动条亮度平滑插值：每帧向目标值逼近，全程无跳变
+  {
+    const idleMs = performance.now() - scrollbar.lastTouch;
+    let target = 0.55; // 空闲自然态
+    if (draggingScrollbar) {
+      target = 1; // 拖拽按住最亮
+    } else if (idleMs < 300) {
+      // 刚滚完：idle 0→300ms 线性从 1.0 滑到 0.75
+      target = 1 - (idleMs / 300) * 0.25;
+    } else if (idleMs < 1100) {
+      // 继续衰减：300→1100ms 从 0.75 滑到 0.55
+      target = 0.75 - ((idleMs - 300) / 800) * 0.2;
+    }
+    // 指数逼近：每帧拉进 20% 距离，天然平滑（类似 CSS transition）
+    scrollbar.alpha += (target - scrollbar.alpha) * 0.2;
+    // 还没稳定就强制重绘（滚动条正在变亮/变暗）
+    if (Math.abs(target - scrollbar.alpha) > 0.005 && snapshot?.history_rows > 0) {
+      draw();
+    }
   }
   raf = requestAnimationFrame(loop);
 };
@@ -2059,6 +2111,8 @@ const onWheel = (e: WheelEvent) => {
   e.preventDefault();
   // 一格滚 3 行：deltaY<0（向上滚）回看历史 = 正 delta
   pendingScroll += e.deltaY < 0 ? 3 : -3;
+  scrollbar.lastTouch = performance.now();
+  dirty = true;
 };
 
 /** window 尺寸变化兜底：重算 canvas 位图与行列（覆盖 ResizeObserver 在最大化时漏触发的场景）。
@@ -2094,6 +2148,8 @@ const scrollToTrackY = (clientY: number) => {
   invoke("term_scroll_to", { sessionId: props.sessionId, offset: target }).catch((err) =>
     console.warn(`term_scroll_to failed for ${props.sessionId}:`, err),
   );
+  scrollbar.lastTouch = performance.now();
+  dirty = true;
 };
 
 const onMouseDown = (e: MouseEvent) => {
@@ -2155,6 +2211,7 @@ const onMouseMove = (e: MouseEvent) => {
 const onMouseUp = () => {
   if (draggingScrollbar) {
     draggingScrollbar = false;
+    // loop 里的 alpha 插值会自动从 1.0 平滑回落，不需要额外标 dirty
     return;
   }
   if (selecting) {
