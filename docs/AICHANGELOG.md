@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-11-20 修复 Git Bash 在含空格安装路径下启动为空 tab
+
+- 背景/动机：用户反馈本机打开 Git Bash 只有黑色空 tab、没有提示符，另一台机器正常。本机 Git 装在 `C:\Program Files\Git`，快速/深度检测把未加引号的绝对路径写进 `exec_path`；`resolve_command` 的 `split_cmd` 按空白拆分后把 `C:\Program Files\Git\bin\bash.exe` 拆成 `C:\Program` 与 `Files\Git\bin\bash.exe`，`spawn_command` 失败，前端收不到任何输出。另一台机器装在 `D:\Programs\Git`（无空格）所以未触发。
+- 关键改动点：`src/session/local.rs` 新增 `exec_path_for_command_line`，Git Bash 快速检测与后台深度检测写入 `exec_path` 前统一给含空格路径加双引号；`find_git_bash_path()` 仍返回原始路径供 `shell_command` 的 `CommandBuilder::new` 直接使用，默认启动语义不变；新增单测覆盖含空格/不含空格两种路径的拆分结果。
+- 约束与权衡：只在检测出的 Git Bash 可执行路径写入 `exec_path` 时加引号，不修改通用 `split_cmd` 对 WSL 命令行与 gsudo 带引号命令的处理；不新增依赖、不改前端、不触及快捷键。`shell_command` 默认分支虽能按 ShellKind 定位 Git Bash，但 `create_session` 优先使用 exec_path，故必须在源头修正。
+- 验证：`cargo test --no-default-features -- --ignored --nocapture probe_gitbash_enter_and_resize` 用真实 ConPTY 确认 Git Bash 本身能正常出提示符；修复后 `cargo fmt --all` 已执行并还原其带入的无关格式化，仅保留本次改动相关格式；`cargo check --no-default-features`、`cargo clippy --no-default-features -- -D warnings`、`cargo test --no-default-features`（55 passed）均通过，新增单测通过，IDE 诊断 0 条。需用户实机确认：本机新建 Git Bash tab 能显示提示符并可输入命令。
+
 ## 2026-11-18 文件管理布局调整：去掉重复标题，路径输入框 + 右侧图标 + 三个点菜单
 
 - 背景/动机：用户要求（接上一条「风格对齐会话管理」）：外层侧栏标题栏已显示「文件管理」，面板内不必再重复分区标题；文件管理下直接显示输入框，输入框右侧放返回上一级 / 刷新 / 三个点引导图标，底部按钮全部收进三个点菜单。

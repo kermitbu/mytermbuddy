@@ -122,7 +122,10 @@ pub fn detect_local_shells() -> Vec<LocalShell> {
             .iter()
             .map(|(id, name)| {
                 let (available, exec_path) = if *id == "gitbash" {
-                    (git_bash.is_some(), git_bash.clone())
+                    (
+                        git_bash.is_some(),
+                        git_bash.as_ref().map(|p| exec_path_for_command_line(p)),
+                    )
                 } else {
                     (shell_available(id), None)
                 };
@@ -176,7 +179,7 @@ pub fn detect_local_shells_deep() -> Vec<LocalShell> {
             id: "gitbash".into(),
             name: "Git Bash".into(),
             available: true,
-            exec_path: Some(p),
+            exec_path: Some(exec_path_for_command_line(&p)),
         });
     }
     // WSL：存在 wsl.exe 才枚举发行版（每台机器可能装了多个，也可能一个都没装）
@@ -561,6 +564,20 @@ fn split_cmd(s: &str) -> Vec<String> {
         out.push(cur);
     }
     out
+}
+
+/// 把检测到的可执行文件路径转成可安全拆分的命令行片段。
+///
+/// Git 可能装在 `C:\Program Files\Git`（路径含空格），而检测函数返回的是原始绝对路径；
+/// `split_cmd` 只认双引号，未加引号的路径会被拆成两个参数，导致 `spawn_command` 失败。
+/// 因此凡是写入 exec_path 的 Git Bash 路径统一加引号；`find_git_bash_path()` 返回的
+/// 原始路径仍供 `CommandBuilder::new` 直接使用，默认启动命令语义不变。
+fn exec_path_for_command_line(path: &str) -> String {
+    if path.contains('"') || !path.chars().any(char::is_whitespace) {
+        path.to_string()
+    } else {
+        format!("\"{path}\"")
+    }
 }
 
 /// 构造 shell 启动命令（按种类选择可执行与启动参数）
@@ -1126,7 +1143,9 @@ pub fn process_cwd(pid: u32) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_docker_internal_distro, parse_wsl_distro_list};
+    use super::{
+        exec_path_for_command_line, is_docker_internal_distro, parse_wsl_distro_list, split_cmd,
+    };
 
     #[test]
     fn docker_internal_distros_are_ignored_case_insensitively() {
@@ -1165,6 +1184,21 @@ mod tests {
             vec!["Ubuntu".to_string(), "Debian".to_string()]
         );
         assert!(parse_wsl_distro_list("docker-desktop").is_empty());
+    }
+
+    #[test]
+    fn gitbash_exec_path_with_spaces_is_single_command_token() {
+        // Git 装在 `C:\Program Files` 时，未加引号的原始路径会被 split_cmd 拆成两段，
+        // spawn_command 随之失败；写入 exec_path 前必须补引号。
+        let raw = r"C:\Program Files\Git\bin\bash.exe";
+        let quoted = exec_path_for_command_line(raw);
+        assert_eq!(quoted, r#""C:\Program Files\Git\bin\bash.exe""#);
+        assert_eq!(split_cmd(&quoted), vec![raw.to_string()]);
+
+        // 无空格路径（如 D:\Programs\Git）保持原样，避免无谓改变既有启动命令。
+        let plain = r"D:\Programs\Git\bin\bash.exe";
+        assert_eq!(exec_path_for_command_line(plain), plain);
+        assert_eq!(split_cmd(plain), vec![plain.to_string()]);
     }
 
     /// 验证 PEB 读取链（OpenProcess → ProcessParameters → CURDIR.DosPath）的偏移正确
