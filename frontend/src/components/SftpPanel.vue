@@ -20,8 +20,8 @@
         <button class="sp-tool" :disabled="!canGoUp || loading || !activeTab" title="上级目录" @click="goUp">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12V4M4 8l4-4 4 4" /></svg>
         </button>
-        <button class="sp-tool" :disabled="!activeTab || loading" title="刷新" @click="refresh">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 5V2.5L16 5l-3 2.5V5a5.5 5.5 0 1 0 1.5 7.5" /></svg>
+        <button class="sp-tool" :disabled="!activeTab || loading" title="定位到终端当前目录" @click="locateToTerminalCwd">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 2.5v3M8 10.5v3M2.5 8h3M10.5 8h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
         </button>
         <button ref="moreBtnEl" class="sp-tool" title="更多操作" @click="toggleMoreMenu">
           <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -76,6 +76,8 @@
         class="sftp-ctx sftp-more"
         :style="{ left: `${moreMenu.x}px`, top: `${moreMenu.y}px` }"
       >
+        <button class="ctx-item" :disabled="!activeTab || loading" @click="moreRefresh">刷新列表</button>
+        <div class="ctx-sep" />
         <button class="ctx-item" :disabled="!activeTab || loading" @click="moreMkdir">新建目录</button>
         <button class="ctx-item" :disabled="!activeTab || loading" @click="moreUpload">上传文件…</button>
         <div class="ctx-sep" />
@@ -248,6 +250,62 @@ async function refresh() {
   } finally {
     loading.value = false;
   }
+}
+
+/**
+ * 定位按钮：手动同步到终端真实 cwd。
+ *
+ * 查找优先级（与 syncWithActiveTab 保持同一套分支逻辑）：
+ *   CMD/PowerShell 本地 → 进程真实 cwd（PEB 读取，脚本内 cd 也能跟上）；
+ *   Git Bash / WSL / SSH → 命令跟踪链路：
+ *     ① takePendingCwdTarget（面板关闭期间 cd 事件没人接，暂存的目标）
+ *     ② getSessionCwd（面板已记录的最近一次生效目录）
+ *
+ * 注意：Git Bash(MSYS2) 进程 cwd 不随 chdir 变化，查了也是启动时的旧值，
+ *       所以必须跳过 session_cwd 调用。
+ */
+async function locateToTerminalCwd() {
+  const tab = activeTab.value;
+  const sid = sessionId.value;
+  if (!tab || !sid) return;
+
+  loading.value = true;
+  error.value = "";
+
+  let path: string | null = null;
+  const cls = shellClass(tab.shell);
+
+  // 1) CMD/PowerShell 本地：查进程真实 cwd（PEB 最准）
+  if (!tab.ssh && (cls === "cmd" || cls === "powershell")) {
+    const live = await invoke<string | null>("session_cwd", { sessionId: sid }).catch(() => null);
+    if (live) path = normPath(live);
+  }
+
+  // 2) Git Bash / WSL / SSH：走命令跟踪链路（进程 cwd 对这些 shell 不准）
+  if (!path) {
+    const pending = takePendingCwdTarget(sid);
+    if (pending) {
+      path = resolveCdPath(currentPath.value, pending, isRemote.value, homePath.value);
+    }
+    if (!path) {
+      const tracked = getSessionCwd(sid);
+      if (tracked) path = tracked;
+    }
+  }
+
+  if (!path) {
+    loading.value = false;
+    return;
+  }
+
+  if (path === currentPath.value) {
+    loading.value = false;
+    return;
+  }
+
+  const ok = await applyPath(path, sid);
+  if (!ok) error.value = `无法访问 ${path}`;
+  loading.value = false;
 }
 
 /** Windows 反斜杠统一成 `/`（Rust Path 也接受），供路径拼接与展示 */
@@ -530,6 +588,10 @@ function moreRename() {
 function moreRemove() {
   closeMoreMenu();
   void removeSelected();
+}
+function moreRefresh() {
+  closeMoreMenu();
+  void refresh();
 }
 function moreGoHome() {
   closeMoreMenu();
