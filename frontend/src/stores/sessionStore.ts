@@ -150,6 +150,16 @@ export const useSessionStore = defineStore("session", () => {
 
   // --- getters ---
   const allHosts = computed(() => hostGroups.value.flatMap((g) => g.hosts));
+  /**
+   * 本机已安装的 shell：后端 detect_local_shells 只把 available 的项 seed 成 local-* 主机，
+   * 因此这里天然过滤掉未安装的 pwsh；WSL 各发行版也以 local-wsl-<发行版> 形式列入。
+   * id 去掉 local- 前缀后可直接作为 defaultShell / create_session 的 shell 参数。
+   */
+  const localShells = computed(() =>
+    allHosts.value
+      .filter((h) => h.hostType === "local" && h.id.startsWith("local-"))
+      .map((h) => ({ id: h.id.slice("local-".length), name: h.name })),
+  );
   // 已连接主机（群发/SSH 目标用）：真实数据源下本地 shell 也视为已连接，纳入目标
   const connectedHosts = computed(() => allHosts.value.filter((h) => h.connected));
   /**
@@ -962,6 +972,7 @@ export const useSessionStore = defineStore("session", () => {
     selectedHostId,
     selectedSessionId,
     allHosts,
+    localShells,
     connectedHosts,
     connectedHostList,
     hostSessions,

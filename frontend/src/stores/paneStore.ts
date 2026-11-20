@@ -359,34 +359,40 @@ export const usePaneStore = defineStore("pane", () => {
   /** 群发视图 tab 的固定 id（全局唯一，树上只应存在一个） */
   const BROADCAST_TAB_ID = "broadcast-view";
 
-  /** 本地 shell id → 展示名（新建 tab / 右键打开目录共用） */
-  const LOCAL_SHELL_NAMES: Record<string, string> = {
-    powershell: "PowerShell",
-    pwsh: "PowerShell 7",
-    cmd: "命令提示符 (CMD)",
-    gitbash: "Git Bash",
+  /**
+   * 解析新建终端使用的 shell：配置值必须是本机已安装项，未安装时回退到 PowerShell →
+   * CMD → 首个已安装项。不在这里回写配置（设置页 watch 会修正），只保证当前操作能启动。
+   */
+  const resolveDefaultShell = () => {
+    const options = useSessionStore().localShells;
+    const configured = useConfigStore().config.defaultShell;
+    const hit = options.find((o) => o.id === configured);
+    if (hit) return hit;
+    return (
+      options.find((o) => o.id === "powershell") ??
+      options.find((o) => o.id === "cmd") ??
+      options[0] ?? { id: "powershell", name: "PowerShell" }
+    );
   };
 
   /** 在活动 pane 新建本地终端 tab（shell 取自设置项 defaultShell） */
   const openDefaultTerminal = (): string => {
-    const cfg = useConfigStore();
-    const shell = LOCAL_SHELL_NAMES[cfg.config.defaultShell] ? cfg.config.defaultShell : "powershell";
+    const shell = resolveDefaultShell();
     return openTerminalForHost({
-      id: `local-${shell}`,
-      name: LOCAL_SHELL_NAMES[shell] ?? "PowerShell",
-      shell,
+      id: `local-${shell.id}`,
+      name: shell.name,
+      shell: shell.id,
     });
   };
 
   /** 资源管理器右键「用 MyTerm 打开」：在活动 pane 新建本地 tab，并以指定目录为起始工作目录。
    *  shell 取设置项 defaultShell（与「新建终端」一致，避免两处默认值不一致）。 */
   const openDirectoryTab = (dir: string): string => {
-    const cfg = useConfigStore();
-    const shell = LOCAL_SHELL_NAMES[cfg.config.defaultShell] ? cfg.config.defaultShell : "powershell";
+    const shell = resolveDefaultShell();
     return openTerminalForHost({
-      id: `local-${shell}`,
-      name: LOCAL_SHELL_NAMES[shell] ?? "PowerShell",
-      shell,
+      id: `local-${shell.id}`,
+      name: shell.name,
+      shell: shell.id,
       cwd: dir,
     });
   };

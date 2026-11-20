@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-11-20 设置页默认 Shell 只列已安装项
+
+- 背景/动机：设置页的下拉框硬编码了 PowerShell 7（pwsh），但本地环境面板只列探测到且可用的 shell；本机未安装 pwsh，导致下拉框有该项、侧栏却没有 `local-pwsh` 主机，且当前 `config.yaml` 里残留 `defaultShell: pwsh` 会让新建终端直接启动失败的 `pwsh.exe`。
+- 关键改动点：`sessionStore.ts` 新增 `localShells`，从已 seed 的 `local-*` 主机派生 id/名称（后端只 seed 可用项，WSL 各发行版也在内）；`SettingsPage.vue` 下拉改为渲染该列表，并在检测到配置值不在列表中时回退到 PowerShell / 首个已安装项（由 configStore 防抖回写）；`paneStore.ts` 的 `openDefaultTerminal` / `openDirectoryTab` 改用同一份已安装列表校验，失效时运行时回退且展示名取真实主机名。
+- 约束与权衡：不再硬编码 shell 选项，新增安装或卸载 shell 后随 `session-list` 自动反映；运行时回退只保证当前操作可用，配置回写由设置页 watch 完成，避免 store 间互相写配置；WSL 发行版现在也能作为默认 shell 使用。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：设置页只显示本机已有 shell、残留 `pwsh` 自动修正、新建终端与资源管理器打开都使用已安装项。
+
 ## 2026-11-20 无终端 tab 时禁用历史与快速命令面板
 
 - 背景/动机：用户指出命令历史和快速命令在没有打开任何终端 tab 时仍可打开；两者都依赖活动终端上下文（历史来源、快速命令发送目标），空 tab 状态下展示没有意义。

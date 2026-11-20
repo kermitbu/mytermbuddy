@@ -11,14 +11,29 @@
  *
  * 关闭方式：右上角 × 按钮、Esc 键、再次点击活动栏设置图标。
  */
-import { onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
+import { useSessionStore } from "../stores/sessionStore";
 import { THEMES } from "../theme";
 
 const panel = usePanelStore();
 const cfg = useConfigStore();
+const session = useSessionStore();
+
+/** 默认 Shell 只列本机已安装项（来源同会话侧栏「本地环境」分组） */
+const shellOptions = computed(() => session.localShells);
+/** 配置里残留的未安装 shell（如换机后的 pwsh）自动回退，避免下拉框空选且新建终端失败 */
+watch(
+  shellOptions,
+  (options) => {
+    if (!options.length || options.some((s) => s.id === cfg.config.defaultShell)) return;
+    const fallback = options.find((s) => s.id === "powershell") ?? options[0];
+    cfg.config.defaultShell = fallback.id;
+  },
+  { immediate: true },
+);
 
 /** 界面字号输入框允许临时输入任意数字，失焦后收敛到 10-24（与后端 clamp 一致，避免显示值与实际生效值不符） */
 const clampUiFont = () => {
@@ -321,14 +336,13 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
         <div class="setting-row">
           <div class="setting-info">
             <div class="setting-name">默认 Shell</div>
-            <div class="setting-desc">新建本地终端时使用的 shell（资源管理器右键打开时同样使用）。</div>
+            <div class="setting-desc">新建本地终端时使用的 shell，只列本机已安装项（资源管理器右键打开时同样使用）。</div>
           </div>
           <div class="setting-control">
             <select v-model="cfg.config.defaultShell">
-              <option value="powershell">PowerShell</option>
-              <option value="pwsh">PowerShell 7</option>
-              <option value="cmd">命令提示符 (CMD)</option>
-              <option value="gitbash">Git Bash</option>
+              <option v-for="shell in shellOptions" :key="shell.id" :value="shell.id">
+                {{ shell.name }}
+              </option>
             </select>
           </div>
         </div>
