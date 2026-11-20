@@ -3,9 +3,9 @@
  * QuickCommandsPanel —— 快速命令面板（单级分组 + 折叠 + 新建/删除）
  *
  * 交互与会话面板一致：分区头折叠 / 折叠所有 / 弹窗新建（样式共享 side-panel-shared.css）。
- * 数据：quickCommandStore 内存态（Phase 1 布局）。
+ * 数据：quickCommandStore 通过 SQLite（myterm.db）持久化，启动加载、变更防抖回写。
  * 发送：▶ / 全局快捷键均已接真实终端（write_session + CR 执行，见 quickCommandStore.sendCommand）。
- * 待做：数据随 config.yaml 持久化（原 Phase 4 后半）、快捷键与标题栏快捷键冲突收编（Phase 9）。
+ * 待做：快捷键与标题栏快捷键冲突收编（Phase 9）。
  */
 import {
   computed,

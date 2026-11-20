@@ -17,6 +17,7 @@ mod hosts;
 mod key_manager;
 mod local_fs;
 mod monitor;
+mod quick_commands;
 mod secrets;
 mod session;
 mod sftp;
@@ -158,6 +159,12 @@ fn main() {
                 hosts::HostState::in_memory().expect("内存数据库初始化失败")
             });
             app.manage(host_state);
+            // 快速命令与历史/主机共用 myterm.db；磁盘不可用时降级内存库，不阻塞启动
+            let quick_state = quick_commands::QuickCommandState::load(app.handle()).unwrap_or_else(|e| {
+                log::warn!("quick_commands: {e}，改用内存数据库");
+                quick_commands::QuickCommandState::in_memory().expect("内存数据库初始化失败")
+            });
+            app.manage(quick_state);
             let manager = app.state::<session::SessionManager>();
             manager.set_app(handle);
             // 快速 seed（PowerShell / CMD / pwsh / 标准路径 Git Bash）：纯 stat，零 spawn
@@ -251,6 +258,8 @@ fn main() {
             hosts::host_save,
             hosts::host_remove,
             hosts::host_set_group,
+            quick_commands::quick_command_list,
+            quick_commands::quick_command_save,
             clipboard::read_clipboard_text,
             clipboard::write_clipboard_text,
         ])

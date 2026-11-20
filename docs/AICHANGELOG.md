@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-11-20 快速命令改用 SQLite 持久化
+
+- 背景/动机：用户反馈快速命令每次启动都重置。根因是 `quickCommandStore` 只用硬编码种子初始化 Pinia，新建/编辑/删除/快捷键/折叠状态全在内存里，没有 localStorage 或后端写入。
+- 关键改动点：新增 `src/quick_commands.rs`，在共用的 `myterm.db` 中建 `quick_command_groups` / `quick_commands` / `quick_command_meta` 三表，提供 `quick_command_list` / `quick_command_save`（数组顺序存 `sort_order`，一次事务全量替换，`initialized` 区分首次种子与用户主动清空）；`main.rs` 注册 `QuickCommandState` 与两个 command，磁盘失败降级内存库；`quickCommandStore.ts` 启动时加载，首次注入种子并落库，之后任一分组/命令字段（含折叠）变更 200ms 防抖回写，选中态不入库。`QuickCommandsPanel.vue` 注释同步。
+- 约束与权衡：全量快照替换比逐条 upsert 更容易保证分组与命令一致，但每次变更写全量数据；快速命令数量有限，这点开销可接受。所有 SQL 字段用 `params!` 绑定，避免注入；`initialized` 标记确保用户清空后不会被种子重新填满。磁盘不可用时降级内存库，本次会话可用但重启后数据不保留。
+- 验证：`cargo check --no-default-features`、`cargo clippy --no-default-features -- -D warnings`、`cargo test --no-default-features`（58 passed / 3 ignored，含 3 个新增 quick_commands 单测）、`npm --prefix ./frontend run build` 均通过，IDE 诊断 0 条。需用户实机确认：新建/编辑/删除/快捷键/折叠在重启后保留，用户清空后重启仍为空。
+
 ## 2026-11-20 快速命令缩进对齐会话侧栏
 
 - 背景/动机：快速命令分组标题 / 组内命令 / 根级命令的缩进是 12/28/12px，和会话侧栏的 14/30/12px 层次不一致，且缺少分组引导线，视觉上分不清父子层级。
