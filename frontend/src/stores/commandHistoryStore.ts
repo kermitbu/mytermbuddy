@@ -209,8 +209,10 @@ export const useCommandHistoryStore = defineStore("commandHistory", () => {
    * 前缀补全：返回使用次数最高的若干条候选（前缀树查询，O(前缀长度)）。
    * 严格按 shell 类隔离：只展示与当前会话同一类（cmd/powershell/gitbash/wsl/ssh）的命令，
    * 未记录来源的旧数据（空串）不参与提示；同一条命令在多个 shell 都有记录时只展示一条。
+   * `sessionId` 可选传入，返回结果中的条目已自带 sessionId 字段供调用方做二次排序加权
+   * （如 TerminalCanvas 在候选列表里把「当前 tab 最近执行过」的命令置顶）。
    */
-  const suggest = (prefix: string, limit = 8, shell?: string): HistoryEntry[] => {
+  const suggest = (prefix: string, limit = 8, shell?: string, sessionId?: string): HistoryEntry[] => {
     // 首次补全时兜底触发加载；本次可能返回空，加载完成后 TerminalCanvas 会重算候选
     void ensureLoaded();
     const cls = shellClass(shell);

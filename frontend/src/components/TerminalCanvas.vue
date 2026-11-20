@@ -802,8 +802,8 @@ const syncLineBufFromGrid = (snap: TermSnapshot) => {
   }
 };
 
-/** 下拉最多展示条数：按使用频度从高到低取 5 条，避免弹窗过高遮挡上方输出 */
-const SUGGEST_MAX = 5;
+/** 下拉最多展示条数：按使用频度从高到低取 8 条，匹配当前 tab 的命令优先靠前 */
+const SUGGEST_MAX = 8;
 /** 候选行近似高度（px）：只用于估算弹窗高度、决定向上还是向下展开 */
 const SUGGEST_ROW_H = 24;
 /**
@@ -965,11 +965,25 @@ const refreshSuggest = () => {
     return;
   }
   // 前缀树按使用次数返回候选，此处再显式按频度降序（次数相同则最近执行的在前），
-  // 保证列表自上而下就是「最常用 → 最少用」，并固定只展示前 5 条
+  // 保证列表自上而下就是「最常用 → 最少用」，并固定只展示前 SUGGEST_MAX 条。
+  // 额外加权：当前 tab / 同一会话最近执行过的命令优先置顶，匹配「当前 tab 上下文」。
   const hits = history
-    .suggest(prefix, SUGGEST_MAX, currentShell.value)
+    .suggest(prefix, SUGGEST_MAX * 3, currentShell.value, props.sessionId)
     .slice()
-    .sort((a, b) => b.useCount - a.useCount || b.time - a.time)
+    .sort((a, b) => {
+      // 1) 当前 tab 执行过的命令最优先（最近一次执行来源会话 == 当前会话）
+      const aCur = a.sessionId && a.sessionId === props.sessionId ? 1 : 0;
+      const bCur = b.sessionId && b.sessionId === props.sessionId ? 1 : 0;
+      if (aCur !== bCur) return bCur - aCur;
+      // 2) 跨所有会话：最近 24h 内执行过的比更早的优先（弱化"匹配当前 tab"以外的陈旧历史）
+      const day = Date.now() - 86_400_000;
+      const aRecent = a.time >= day ? 1 : 0;
+      const bRecent = b.time >= day ? 1 : 0;
+      if (aRecent !== bRecent) return bRecent - aRecent;
+      // 3) 全局使用次数 → 最近时间
+      if (a.useCount !== b.useCount) return b.useCount - a.useCount;
+      return b.time - a.time;
+    })
     .slice(0, SUGGEST_MAX);
   suggestions.value = hits;
   sugIndex.value = hits.length ? 0 : -1;
@@ -1728,7 +1742,7 @@ const checkPathExists = async (absPath: string): Promise<boolean> => {
     let result = false;
     try {
       if (props.ssh && props.sessionId) {
-        result = await invoke<bool>("sftp_path_exists", {
+        result = await invoke<boolean>("sftp_path_exists", {
           sessionId: props.sessionId,
           path: absPath,
         }).catch(() => false);

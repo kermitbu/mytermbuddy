@@ -14,7 +14,7 @@
  *
  * 说明：Phase 3 起显示区为 TerminalCanvas（订阅 Rust `session-output` 快照 + Canvas 2D 真实渲染）。
  */
-import { nextTick, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { attachOverlayScrollbar } from "../overlayScrollbar";
 import { usePaneStore, type PaneNode, type TermTab } from "../stores/paneStore";
@@ -26,6 +26,55 @@ import { glyphColor, hostGlyph, hostGlyphColor, NERD, nf } from "../nerdIcons";
 
 /** 色板 hover 预览：只作用于右键菜单当前指向的 tab，离开色块即恢复，不写入 store */
 const preview = ref<{ tabId: string; color: string } | null>(null);
+
+// ========== 最近使用的标签颜色 ==========
+const RECENT_COLORS_KEY = "myterm.recentTagColors";
+const MAX_RECENT_COLORS = 6;
+const MAX_DISPLAY_COLORS = 11; // 色板最多展示 11 个 + 1 个自定义按钮 = 12 格
+/** 最近使用的颜色（localStorage 持久化，最多 6 个，自定义颜色优先入列） */
+const recentTagColors = ref<string[]>(loadRecentColors());
+function loadRecentColors(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_COLORS_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    return arr.filter((x) => typeof x === "string" && /^#[0-9a-f]{6}$/i.test(x)).slice(0, MAX_RECENT_COLORS);
+  } catch {
+    return [];
+  }
+}
+function saveRecentColors() {
+  try {
+    localStorage.setItem(RECENT_COLORS_KEY, JSON.stringify(recentTagColors.value));
+  } catch {
+    /* 存储空间不足或隐私模式，静默忽略 */
+  }
+}
+/** 合并色板：recent 在前、预设在后（去重），截到 11 个；不在 recent 的自定义色也可能被追加到末尾 */
+const displaySwatches = computed(() => {
+  const seen = new Set<string>();
+  const out: { hex: string; label: string; custom: boolean }[] = [];
+  for (const hex of recentTagColors.value) {
+    seen.add(hex.toLowerCase());
+    out.push({ hex, label: "最近使用", custom: true });
+  }
+  for (const c of ACCENT_SWATCHES) {
+    if (seen.has(c.hex.toLowerCase())) continue;
+    seen.add(c.hex.toLowerCase());
+    out.push({ hex: c.hex, label: c.label, custom: false });
+    if (out.length >= MAX_DISPLAY_COLORS) break;
+  }
+  return out.slice(0, MAX_DISPLAY_COLORS);
+});
+/** 把刚用过的 hex 挪到 recent 首位（去重、截断、持久化） */
+function pushRecentColor(hex: string) {
+  const h = hex.toLowerCase();
+  // 预设色也允许进 recent（用户高频用某个预设色的话），但不必特意区分
+  const list = [h, ...recentTagColors.value.filter((x) => x.toLowerCase() !== h)];
+  recentTagColors.value = list.slice(0, MAX_RECENT_COLORS);
+  saveRecentColors();
+}
 /** tab 当前应显示的标签色：预览色优先，其次才是已保存的颜色；都没有则返回 null */
 const tabTagColor = (t: TermTab): string | null =>
   (preview.value?.tabId === t.id ? preview.value.color : null) ?? t.tagColor ?? null;
@@ -227,9 +276,11 @@ const previewSwatch = (hex: string) => {
 const clearSwatchPreview = () => {
   preview.value = null;
 };
-/** 点击色块 / 清除颜色：写入 store 后立即收起菜单；传 null 表示恢复默认 */
+/** 点击色块 / 清除颜色：写入 store 后立即收起菜单；传 null 表示恢复默认。
+   选中颜色（不论预设还是自定义）都会推入「最近使用」首位，下次打开菜单自动排在最前 */
 const applyTabColor = (hex: string | null) => {
   if (!menu.value) return;
+  if (hex) pushRecentColor(hex);
   store.setTabColor(menu.value.tab.id, hex);
   closeTabMenu();
 };
@@ -271,7 +322,15 @@ watch(
 // ========== 全局监听：点击任意处 / Esc 关闭右键菜单（随实例卸载移除，避免树收缩后监听泄漏） ==========
 /** 菜单 DOM 引用：用于区分「点在菜单内部」还是「点在菜单外」 */
 const menuEl = ref<HTMLElement | null>(null);
+/** 自定义颜色 picker 引用：模板里隐藏的 <input type="color">，通过 ref.click() 打开 */
+const customColorPicker = ref<HTMLInputElement | null>(null);
+/** color picker 打开期间置 true：临时屏蔽全局 pointerdown 关闭菜单逻辑，
+ *  避免系统调色板关闭瞬间触发的 document pointerdown 被误判为"点在菜单外" */
+const colorPickerOpen = ref(false);
 const onGlobalPointerDown = (e: PointerEvent) => {
+  // color picker 打开期间一律忽略：原生调色板是独立窗口，关闭瞬间浏览器会把焦点还给 document，
+  // 此时触发的 pointerdown target 为 html/body，不应关闭右键菜单
+  if (colorPickerOpen.value) return;
   // 点在菜单内部时不能关闭：捕获阶段先关会让 Vue 在 pointerup 前移除菜单 DOM，导致菜单项 click 落空
   if (menuEl.value && e.target instanceof Node && menuEl.value.contains(e.target)) return;
   closeTabMenu();
@@ -477,8 +536,9 @@ onUnmounted(() => {
         <!-- 标签颜色：色板直接平铺在一级菜单里，hover 即预览、点击即应用，比二级子菜单少一层交互 -->
         <div class="ctx-label">标签颜色</div>
         <div class="tag-swatches">
+          <!-- 最多 11 个色板（最近使用优先、预设色板兜底）+ 最后 1 格是自定义颜色按钮 = 12 格 / 2 行 -->
           <button
-            v-for="c in ACCENT_SWATCHES"
+            v-for="c in displaySwatches"
             :key="c.hex"
             type="button"
             class="tag-swatch"
@@ -492,6 +552,18 @@ onUnmounted(() => {
             @blur="clearSwatchPreview"
             @click="applyTabColor(c.hex)"
           ></button>
+          <!-- 第 12 格：自定义颜色 -->
+          <input
+            ref="customColorPicker"
+            type="color"
+            class="tag-swatch tag-swatch-custom"
+            title="自定义颜色"
+            aria-label="自定义颜色"
+            :value="menu?.tab.tagColor ?? '#7aa2f7'"
+            @focus="colorPickerOpen = true"
+            @blur="colorPickerOpen = false"
+            @change="applyTabColor(($event.target as HTMLInputElement).value)"
+          />
         </div>
         <button
           class="ctx-item tag-clear"
@@ -670,8 +742,8 @@ onUnmounted(() => {
   user-select: none;
   white-space: nowrap;
 }
-/* 标签色：左侧竖条用伪元素画，避免与 is-active 顶部的 box-shadow 互相覆盖。
-   未设色时不绑定 --tab-tag-color，回退透明，选中与未选中态都不被干扰 */
+/* 标签色：未激活时左侧一条 3px 竖条作弱标识；激活态整条 tab 背景染色。
+   未设色时不绑定 --tab-tag-color，回退透明 / accent，两种状态都不被干扰 */
 .t-tab::before {
   content: "";
   position: absolute;
@@ -687,9 +759,22 @@ onUnmounted(() => {
 }
 .t-tab.is-active {
   color: var(--fg);
-  background: var(--bg-panel);
+  /* 激活时整条 tab 背景染色：设了 tag color 就用它，没设就用 accent（强调色），
+     40% 透明度叠加在 panel 底色上，既能明显区分又不刺眼 */
+  background: color-mix(
+    in srgb,
+    var(--tab-tag-color, var(--accent)) 40%,
+    var(--bg-panel)
+  );
   border-color: var(--border);
-  box-shadow: inset 0 2px 0 var(--tab-tag-color, var(--accent));
+}
+/* 激活态的 ::before 竖条撑满高度（没设 tag color 时用 accent 代替，视觉锚点始终存在） */
+.t-tab.is-active::before {
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  border-radius: 0;
+  background: var(--tab-tag-color, var(--accent));
 }
 .t-tab.is-drop-target {
   outline: 2px solid var(--accent);
@@ -846,7 +931,8 @@ onUnmounted(() => {
 }
 .tag-swatches {
   display: grid;
-  grid-template-columns: repeat(5, 20px);
+  /* 固定 6 列：5 个预设色 + 1 个自定义按钮，避免预设数量变化后按钮错位 */
+  grid-template-columns: repeat(6, 20px);
   gap: 6px;
   padding: 2px 12px 8px;
 }
@@ -864,5 +950,48 @@ onUnmounted(() => {
 .tag-swatch.sel {
   outline: 2px solid var(--fg);
   outline-offset: 2px;
+}
+/* 自定义颜色按钮：直接把 input[type=color] 伪装成色板按钮，
+   appearance:none 去掉原生颜色条，保留浏览器原生点击→弹 picker 的行为。
+   棋盘格底 + 中央 "+" 图标，明确传达"自定义/添加"语义 */
+.tag-swatch.tag-swatch-custom {
+  -webkit-appearance: none;
+  appearance: none;
+  background:
+    conic-gradient(#888 25%, #fff 0 50%, #888 0 75%, #fff 0)
+    0 0 / 6px 6px;
+  cursor: pointer;
+  position: relative;
+}
+/* 中央 "+" 图标：让自定义按钮一眼区别于预设色板 */
+.tag-swatch.tag-swatch-custom::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(var(--fg-muted), var(--fg-muted)) center / 10px 2px no-repeat,
+    linear-gradient(var(--fg-muted), var(--fg-muted)) center / 2px 10px no-repeat;
+}
+.tag-swatch.tag-swatch-custom:hover::before {
+  background:
+    linear-gradient(var(--fg), var(--fg)) center / 10px 2px no-repeat,
+    linear-gradient(var(--fg), var(--fg)) center / 2px 10px no-repeat;
+}
+/* 点击/选中态：和预设色板一致的 hover / sel 效果 */
+.tag-swatch.tag-swatch-custom:hover {
+  transform: scale(1.12);
+}
+.tag-swatch.tag-swatch-custom:focus {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+/* color input 内部的原生颜色预览方块（Chromium）：我们用棋盘格 + "+" 表示自定义，
+   这个内部 UI 直接隐藏 */
+.tag-swatch.tag-swatch-custom::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.tag-swatch.tag-swatch-custom::-webkit-color-swatch {
+  border: none;
+  background: transparent;
 }
 </style>
