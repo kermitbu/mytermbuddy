@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-11-20 无终端 tab 时禁用历史与快速命令面板
+
+- 背景/动机：用户指出命令历史和快速命令在没有打开任何终端 tab 时仍可打开；两者都依赖活动终端上下文（历史来源、快速命令发送目标），空 tab 状态下展示没有意义。
+- 关键改动点：`frontend/src/stores/panelStore.ts` 将 `command-history` / `quick-commands` 从 `ALWAYS_AVAILABLE` 移出，复用既有 `hasTerminalContent` 规则；Activity Bar 图标随之置灰并提示「请先打开一个终端会话」，`selectPanel` 统一拦截点击 / 快捷键 / 命令中心，最后一个 tab 关闭时已打开的侧栏自动收起。
+- 约束与权衡：会话管理、主题、设置仍始终可用；资源监控仍需 SSH 会话；只改面板启用规则，面板内容与 SQLite 数据不变。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：无 tab 时两个图标禁用且无法打开，打开任意终端后可正常打开，关闭最后一个 tab 时侧栏自动收起。
+
 ## 2026-11-20 快速命令改用 SQLite 持久化
 
 - 背景/动机：用户反馈快速命令每次启动都重置。根因是 `quickCommandStore` 只用硬编码种子初始化 Pinia，新建/编辑/删除/快捷键/折叠状态全在内存里，没有 localStorage 或后端写入。
