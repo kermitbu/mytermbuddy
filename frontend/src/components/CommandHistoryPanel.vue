@@ -338,6 +338,7 @@ onBeforeUnmount(() => {
         class="ch-input"
         type="text"
         placeholder="搜索历史命令（跨所有终端）"
+        :title="`仅显示最近 ${RECENT_DAYS} 天的命令`"
         spellcheck="false"
       />
       <template v-if="!selectedCount">
@@ -359,7 +360,6 @@ onBeforeUnmount(() => {
     <!-- meta 行：无选中时只显示 hint；有选中时显示全选 + 批量删除 + 取消 -->
     <div class="ch-meta">
       <template v-if="!selectedCount">
-        <span class="ch-range-note">仅显示最近 {{ RECENT_DAYS }} 天</span>
         <span v-if="batchMode" class="ch-batch-indicator">批量选择中（右键行菜单可删除）</span>
         <Transition name="ch-hint-fade">
           <span v-if="hint" class="ch-hint">{{ hint }}</span>
@@ -468,7 +468,11 @@ onBeforeUnmount(() => {
       </template>
 
       <div v-if="!items.length" class="ch-empty">
-        {{ query ? "没有匹配的历史命令" : "还没有命令历史：在终端执行命令后会记录在这里" }}
+        {{
+          query
+            ? `最近 ${RECENT_DAYS} 天内没有匹配的命令`
+            : `最近 ${RECENT_DAYS} 天还没有命令历史：在终端执行命令后会记录在这里`
+        }}
       </div>
     </div>
 
@@ -569,7 +573,6 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 .ch-hint { color: var(--warning); }
-.ch-range-note { color: var(--fg-muted); }
 /* hint 淡入淡出 */
 .ch-hint-fade-enter-active,
 .ch-hint-fade-leave-active {
