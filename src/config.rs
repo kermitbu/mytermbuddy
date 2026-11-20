@@ -84,7 +84,7 @@ impl Default for ShortcutConfig {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppConfig {
-    /// 主题 id（mocha / macchiato / frappe / latte / high-contrast）
+    /// 主题 id（dracula / mocha / macchiato / frappe / latte / high-contrast）
     pub theme: String,
     /// 界面语言（zh-CN / en-US；当前仅影响状态栏展示文案）
     pub language: String,
@@ -131,7 +131,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            theme: "mocha".into(),
+            theme: "dracula".into(),
             language: "zh-CN".into(),
             ui_font_size: 13,
             terminal_font_size: 14,
@@ -429,7 +429,7 @@ impl ConfigState {
         self.config
             .lock()
             .map(|c| c.theme.clone())
-            .unwrap_or_else(|_| "mocha".into())
+            .unwrap_or_else(|_| "dracula".into())
     }
 
     /// 原子写：先写临时文件再 rename，避免留下半截 YAML

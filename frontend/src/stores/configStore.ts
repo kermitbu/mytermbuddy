@@ -59,7 +59,7 @@ export interface AppConfig {
 
 /** 默认值（与 Rust Default 保持一致；后端不可用时也能正常渲染） */
 export const DEFAULT_CONFIG: AppConfig = {
-  theme: "mocha",
+  theme: "dracula",
   language: "zh-CN",
   uiFontSize: 13,
   terminalFontSize: 14,
@@ -125,7 +125,7 @@ const normalize = (raw: Partial<AppConfig>): AppConfig => ({
 
 export const useConfigStore = defineStore("config", () => {
   // 首帧先采用上次主题（与 index.html 内联脚本同源），避免 store 创建时同步 apply()
-  // 把刚着好的启动底色覆盖回默认 mocha；cfg.load() 随后用 config.yaml 校正并回写缓存。
+  // 把刚着好的启动底色覆盖回默认主题（当前为 Dracula）；cfg.load() 随后用 config.yaml 校正并回写缓存。
   const config = ref<AppConfig>(
     normalize({ theme: readBootTheme()?.id ?? DEFAULT_CONFIG.theme }),
   );

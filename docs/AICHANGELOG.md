@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-11-20 默认主题改为 Dracula
+
+- 背景/动机：用户要求把默认风格设为 Dracula。原默认 Mocha 只在 `config.yaml` 缺失时生效，且窗口静态底色与首帧 CSS 回退色仍是 Mocha 的 `#11111b`，首次启动会出现主题与底色不一致。
+- 关键改动点：`src/config.rs` 的 `AppConfig::default` 与 `theme_id()` 锁异常回退改为 `dracula`，主题字段注释补上 `dracula`；`frontend/src/stores/configStore.ts` 的 `DEFAULT_CONFIG.theme` 改为 `dracula`，同步启动缓存注释；`tauri.conf.json` 的 `backgroundColor` 与 `frontend/index.html` 首帧 CSS 回退色统一改为 Dracula 的 `#282a36`。
+- 约束与权衡：只改默认值与首帧底色，不改主题定义、CSS 变量、快捷键或依赖；已有 `config.yaml` 的主题值仍优先，不强制覆盖用户已保存的选择；未知主题 id 仍按前端 `getTheme` 回退 Mocha。
+- 验证：`cargo check --no-default-features`、`cargo clippy --no-default-features -- -D warnings`、`cargo test --no-default-features`（55 passed）、`npm --prefix ./frontend run build` 均通过，IDE 诊断 0 条。需用户实机确认：无 `config.yaml` 的新实例启动即为 Dracula 且无闪色；已有配置仍保持原主题。
+
 ## 2026-11-20 修复滚动条插值重绘的 TS18048 类型错误
 
 - 背景/动机：`npm --prefix ./frontend run build` 在 `TerminalCanvas.vue(771)` 报 `TS18048: 'snapshot.history_rows' is possibly 'undefined'`，前端交付门槛无法通过。根因是滚动条亮度插值重绘条件写成 `snapshot?.history_rows > 0`，而 `snapshot` 类型为 `TermSnapshot | null`，可选链结果变成 `number | undefined`，与 0 比较时 TypeScript 拒绝。
