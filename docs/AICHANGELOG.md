@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-11-20 修复快速命令 hover 时的宽度跳动
+
+- 背景/动机：快速命令分组的删除按钮和命令行的操作按钮原来用 `display: none` 切换，鼠标移入时才占位，导致分组名/计数和命令预览左右跳动；保留背景高亮即可，不需要宽度变化。
+- 关键改动点：`frontend/src/components/QuickCommandsPanel.vue` 把 `.qc-del` 与 `.qc-actions` 改为 `display: inline-flex` 始终占位，默认 `opacity: 0` + `pointer-events: none`，hover 或 `:focus-within` 时只切到 `opacity: 1` 并恢复指针事件；保留原有行/分组 hover 高亮。
+- 约束与权衡：按钮区始终占据固定宽度，命令预览的非 hover 可用宽度略减，换取无布局抖动；`pointer-events: none` 避免隐藏按钮被误点，`:focus-within` 保证键盘聚焦时按钮可见。折叠、发送 / 编辑 / 删除逻辑与快捷键不变。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认 hover 时只出现高亮与按钮淡入、文字不再左右跳动。
+
 ## 2026-11-20 快速命令面板样式对齐历史面板
 
 - 背景/动机：快速命令面板与刚改版的历史面板并列时视觉差异明显：分组头是普通矮行、命令列表没有斑马纹与底分隔线、行内操作按钮和空状态尺寸也不一致。

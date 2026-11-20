@@ -391,7 +391,7 @@ const confirmCreateGroup = () => {
 }
 
 .qc-del {
-  display: none;
+  display: inline-flex;
   margin-left: 6px;
   width: 18px;
   height: 18px;
@@ -404,9 +404,15 @@ const confirmCreateGroup = () => {
   cursor: default;
   font-size: var(--ui-font-size);
   line-height: 1;
+  /* 始终占位：hover/聚焦只切透明度，避免分组名和计数左右跳动 */
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
 }
-.qc-group-title:hover .qc-del {
-  display: inline-flex;
+.qc-group-title:hover .qc-del,
+.qc-group-title:focus-within .qc-del {
+  opacity: 1;
+  pointer-events: auto;
 }
 .qc-del:hover {
   background: var(--border-strong);
@@ -458,14 +464,20 @@ const confirmCreateGroup = () => {
 }
 
 .qc-actions {
-  display: none;
+  display: inline-flex;
   flex-shrink: 0;
   align-items: center;
   gap: 0;
   margin-left: 4px;
+  /* 始终占位：hover/聚焦只切透明度，避免名称/命令预览被挤出导致宽度跳动 */
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
 }
-.qc-item:hover .qc-actions {
-  display: inline-flex;
+.qc-item:hover .qc-actions,
+.qc-item:focus-within .qc-actions {
+  opacity: 1;
+  pointer-events: auto;
 }
 /* 行内操作按钮与历史面板 .ch-act 对齐：26px 容器 + 16px、2px 描边 SVG */
 .quick-panel .qc-actions .sp-tool {
