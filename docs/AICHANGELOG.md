@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-11-21 修复 tab 栏横向滚动条与标签重叠且无法拖动
+
+- 背景/动机：用户反馈 tab 数量超过一屏时，底部滚动条与 tab 重叠、拖动被 tab 抢走。根因是 tabbar 把原生横向滚动条压成 `height: 0`，只留自绘 thumb 显示；自绘 thumb 画在栏底往上 10px，而 tab 因原生条不占位延伸到栏底，两者重叠；自绘层 `pointer-events:none` 又把拖拽穿透给下面的 tab，被 tab 拖拽逻辑接管。
+- 关键改动点：`frontend/src/components/PaneView.vue` 恢复原生横向滚动条 10px 占位（透明但可拖拽），`scrollbar-width` 由 `none` 改为 `auto`，`::-webkit-scrollbar` 高度由 0 改为 10px（与 `overlayScrollbar.ts` 的 `H_THICKNESS` 一致）。自绘 thumb 仍覆盖其上负责渐变显隐，tab 下沿因原生条占位自然贴紧滚动条顶端。
+- 约束与权衡：滚动条视觉位置不变（仍在栏底 10px），只是从「覆盖 tab」变成「tab 下方占位」；原生条 track / thumb 保持透明，拖拽事件穿透到原生条而非自绘层，tab 不再抢事件；滚轮横向滚动与左右箭头不受影响。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：多个 tab 溢出时滚动条贴紧 tab 下沿、可直接拖动滚动、左右箭头仍可用。
+- 后续修正（同日）：用户反馈 tab 下沿与滚动条仍有空隙。根因是上一步加的 `scrollbar-width: auto` + `scrollbar-color: transparent transparent` 让 Chromium 走标准滚动条路径、忽略 `::-webkit-scrollbar` 的 10px 固定高度，原生条按默认更宽高度占位，与按 10px 定位的自绘 thumb 错位。改为去掉这两个标准属性（WebView2 走 Chromium 伪元素路径即可），并把栏底 1px 分隔线从 `.pane-tabbar` 移到 `.tabbar-wrap`（同时去掉 `.tab-arrow` 的 border-bottom），使 `elRect.bottom - H_THICKNESS` 算出的 thumb 顶端与原生滚动条顶端精确对齐，tab 下沿贴紧滚动条。
+
 ## 2026-11-21 快速命令标题栏工具按钮上移到 SidePanel
 
 - 背景/动机：用户指出快速命令面板出现两个「快速命令」标题——SidePanel 标题栏已显示面板名，面板内部又有一行 `sp-head`，且新建命令 / 新建分组 / 折叠所有三个按钮藏在内部标题行里。要求去掉内部标题，把按钮完全提到 SidePanel 标题栏。

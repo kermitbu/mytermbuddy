@@ -641,6 +641,9 @@ onUnmounted(() => {
   display: flex;
   align-items: stretch;
   flex-shrink: 0;
+  /* 栏底分隔线放包裹层：tabbar 自身不再带 border，使自绘 thumb 的 top 计算
+     （elRect.bottom - H_THICKNESS）与原生滚动条顶端精确对齐，tab 下沿贴紧滚动条 */
+  border-bottom: 1px solid var(--border);
 }
 .tabbar-wrap .pane-tabbar {
   flex: 1 1 auto;
@@ -652,7 +655,6 @@ onUnmounted(() => {
   width: 20px;
   padding: 0;
   border: none;
-  border-bottom: 1px solid var(--border);
   background: var(--bg-elevated);
   color: var(--fg-muted);
   line-height: 1;
@@ -693,16 +695,15 @@ onUnmounted(() => {
   /* 底部不留额外内边距：滚动条紧贴 tab 下沿，避免标签与滚动条之间出现一条空隙带 */
   padding: 4px 6px 0;
   background: var(--bg-elevated);
-  border-bottom: 1px solid var(--border);
   overflow-x: auto;
-  /* 横向滚动条采用「覆盖式」：不让原生条占位，避免 tab 下沿与栏底之间凭空多出一条空隙；
-     显隐由 overlayScrollbar.ts 的自绘层负责（悬停/滚动时浮现，带渐变） */
-  scrollbar-width: none;
-  scrollbar-color: transparent transparent;
+  /* 原生滚动条只保留透明可拖拽占位，视觉交给 overlayScrollbar.ts 自绘层。
+     不用 scrollbar-width / scrollbar-color：Chromium 一旦走标准滚动条路径会忽略
+     ::-webkit-scrollbar 的固定高度，导致占位高度与自绘 thumb 错位、tab 下沿出现空隙。 */
 }
-/* Chromium/WebView2：原生条压成 0 高（仍可滚轮横向滚动），仅保留自绘浮层 */
+/* Chromium/WebView2：原生条占位但透明，仅保留自绘浮层做渐变。
+   高度必须与 overlayScrollbar.ts 的 H_THICKNESS 一致，thumb 才能贴紧 tab 下沿 */
 .pane-tabbar::-webkit-scrollbar {
-  height: 0;
+  height: 10px;
 }
 .pane-tabbar::-webkit-scrollbar-track {
   background: transparent;
