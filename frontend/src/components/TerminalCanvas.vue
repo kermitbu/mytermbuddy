@@ -19,7 +19,6 @@ import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, SEA
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { useCommandHistoryStore, shellClass, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
-import { useQuickCommandStore } from "../stores/quickCommandStore";
 import { getTheme } from "../theme";
 import { comboMatches } from "../shortcuts";
 import { ct, setTraceSession, markCursorIssue, dumpCursorTrace } from "../cursorTrace";
@@ -786,16 +785,6 @@ const loop = () => {
 /** 当前命令行缓冲：Enter 时提交到命令历史（跨 pane 统一存储） */
 let lineBuf = "";
 const history = useCommandHistoryStore();
-const quick = useQuickCommandStore();
-/** 命令 → 快速命令快捷键：只在提示条右侧展示已绑定快捷键的候选，命令完全匹配才显示 */
-const quickShortcuts = computed(() => {
-  const map = new Map<string, string>();
-  for (const cmd of quick.commands) {
-    if (cmd.shortcut && !map.has(cmd.command)) map.set(cmd.command, cmd.shortcut);
-  }
-  return map;
-});
-const suggestShortcut = (command: string) => quickShortcuts.value.get(command) ?? null;
 /** 当前会话的 shell 类别（cmd / powershell / gitbash / wsl / ssh）：
  *  SSH 会话统一记为 ssh，本地按主机 shell 标识归类（WSL 各发行版归为 wsl）。
  *  历史按此类别独立计数，补全只展示同类命令，避免在 CMD 里提示 Git Bash 的历史 */
@@ -1108,15 +1097,15 @@ const acceptSuggest = (idx = sugIndex.value) => {
 };
 
 /**
- * Alt+Enter：采用当前候选并立即执行（普通 Enter 已回到「直接提交当前输入」的终端语义）。
+ * Alt+Enter / Alt+N：采用（指定下标或当前）候选并立即执行（普通 Enter 只提交已输入内容）。
  * 后缀与回车合并为一次 write_session 写入，字节顺序天然正确：
  * 既不会两次 IPC 并发让 shell 先提交半截命令，也不需要 await 回执才发回车。
  * 旧实现在候选失效或写入失败时直接 return，会把这一次回车静默吞掉。
  * 历史入库用候选全文——此刻终端回显尚未刷新，readInputLine() 会读到补全前的旧行。
  */
-const acceptAndSubmitSuggest = () => {
+const acceptAndSubmitSuggest = (idx = sugIndex.value) => {
   if (!props.sessionId) return;
-  const item = suggestions.value[sugIndex.value];
+  const item = suggestions.value[idx];
   if (!item) {
     // 候选恰好在本次 keydown 前失效：按普通回车提交当前输入，绝不静默吞键
     ct("ENTER_SUGGEST_FALLBACK");
@@ -1264,7 +1253,7 @@ const onKeydown = (e: KeyboardEvent) => {
   }
   // 历史提示（列表 / 幽灵文字均可）激活时：Alt+Enter 采用并执行、Alt+J/K（↑↓）切换候选、
   // Alt+L（→）补全、Alt+H 取消提示、Delete 从历史删除；
-  // 列表弹窗额外让 Tab 采用选中项、Alt+1..5 直选对应条目；普通 Enter 不拦截，按终端语义直接提交当前输入
+  // 列表弹窗额外让 Tab 采用选中项、Alt+1..8 直接采用并执行对应条目；普通 Enter 不拦截，按终端语义直接提交当前输入
   if (suggestions.value.length) {
     if (e.key === "Enter" && e.altKey) {
       e.preventDefault();
@@ -1284,7 +1273,7 @@ const onKeydown = (e: KeyboardEvent) => {
         return;
       }
     }
-    // Alt+1..9：直接采用第 N 条候选（不执行，随后按 Enter 提交），与命令中心的 Alt+N 徽章语义一致。
+    // Alt+1..9：直接采用并立即执行第 N 条候选；编号显示在候选项右侧，
     // 用物理键位 e.code 判定，避免 Alt+数字在不同键盘布局下 e.key 变形；
     // 只对实际存在的候选拦截，超出列表长度的 Alt+N 仍交给终端（shell 的数字参数键）。
     if (
@@ -1296,7 +1285,7 @@ const onKeydown = (e: KeyboardEvent) => {
       if (idx < suggestions.value.length) {
         e.preventDefault();
         e.stopPropagation();
-        acceptSuggest(idx);
+        acceptAndSubmitSuggest(idx);
         return;
       }
     }
@@ -2445,15 +2434,11 @@ defineExpose({ focus });
         :key="s.id"
         class="sug-item"
         :class="{ active: i === sugIndex }"
-        :title="s.command"
+        :title="`${s.command}（Alt+${i + 1} 直接执行）`"
         @mousedown.prevent="acceptSuggest(i)"
       >
         <span class="sug-cmd">{{ s.command }}</span>
-        <span
-          v-if="suggestShortcut(s.command)"
-          class="sug-shortcut"
-          :title="`快速命令快捷键：${suggestShortcut(s.command)}`"
-        >{{ suggestShortcut(s.command) }}</span>
+        <span class="sug-hotkey" :title="`按 Alt+${i + 1} 直接采用并执行这条命令`">Alt+{{ i + 1 }}</span>
         <!-- 单条删除：只清理这条历史（比如之前执行失败的误提示），不会采用它 -->
         <span
           class="sug-del"
@@ -2465,7 +2450,7 @@ defineExpose({ focus });
         <span v-if="shellLabel(currentShell)" class="sug-hint-shell">
           {{ shellLabel(currentShell) }} 历史
         </span>
-        <span class="sug-hint-keys" title="Tab 或 →/Alt+L 采用当前候选（补到输入行，不执行）；↑↓ 或 Alt+K（上）/Alt+J（下）移动选中；Enter 直接提交已输入内容（不执行候选）；Alt+Enter 采用并立即执行；Alt+H 或 Esc 关闭列表后，Tab 交给 shell 原生补全；Del 从历史上删除这条">Tab/→/Alt+L 采用 · Enter 提交 · ↑↓/Alt+K·J 选择 · Alt+H/Esc 关闭 · Del 删除</span>
+        <span class="sug-hint-keys" title="Alt+1..8 直接采用并立即执行对应编号的候选；Tab 或 →/Alt+L 只采用当前候选（补到输入行，不执行）；↑↓ 或 Alt+K（上）/Alt+J（下）移动选中；Enter 只提交已输入内容（不执行候选）；Alt+Enter 采用并立即执行选中候选；Alt+H 或 Esc 关闭列表后，Tab 交给 shell 原生补全；Del 从历史上删除这条">Alt+1..8 执行 · Tab/→/Alt+L 采用 · Enter 提交 · ↑↓/Alt+K·J 选择 · Alt+H/Esc 关闭 · Del 删除</span>
       </div>
     </div>
     <div
@@ -2632,16 +2617,20 @@ defineExpose({ focus });
 .sug-del:hover {
   color: var(--danger);
 }
-/* 快速命令快捷键徽标：只在该命令确实绑定快捷键时出现，替代原先的使用次数 */
-.sug-shortcut {
+/* 每条候选的 Alt+N 编号徽标：编号与列表顺序一一对应，按下即采用并执行 */
+.sug-hotkey {
   flex-shrink: 0;
   padding: 0 4px;
   border-radius: 3px;
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: color-mix(in srgb, var(--bg-base) 72%, transparent);
+  color: var(--fg-dim);
   font-size: calc(var(--ui-font-size) - 3px);
   font-weight: 600;
   white-space: nowrap;
+}
+.sug-item.active .sug-hotkey {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .sug-hint {
   display: flex;
