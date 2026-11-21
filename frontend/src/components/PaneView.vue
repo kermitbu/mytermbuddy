@@ -16,7 +16,6 @@
  */
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import { attachOverlayScrollbar } from "../overlayScrollbar";
 import { usePaneStore, type PaneNode, type TermTab } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { useConfigStore } from "../stores/configStore";
@@ -382,16 +381,10 @@ watch(
   () => nextTick(updateTabScrollHints),
 );
 
-// tab 栏横向滚动条：原生伪元素无法渐变，挂覆盖式自绘条（渐变显隐，见 overlayScrollbar.ts）。
-// 自绘层挂在 tabbar 的父级（不滚动的 .tabbar-wrap）：若挂在 tabbar 自身，thumb 会随横向滚动一起位移
-let tabbarScrollbarCleanup: (() => void) | null = null;
+// tab 栏不显示滚动条：原生条压成 0 高，滚动完全由滚轮 onTabWheel / 左右箭头驱动。
 /** tab 栏宽度变化（窗口缩放 / 侧栏开合 / 箭头出现占位）时刷新箭头显隐 */
 let tabbarResizeObserver: ResizeObserver | null = null;
 watch(tabbarEl, (el) => {
-  tabbarScrollbarCleanup?.();
-  tabbarScrollbarCleanup = el
-    ? attachOverlayScrollbar(el, "horizontal", el.parentElement)
-    : null;
   tabbarResizeObserver?.disconnect();
   tabbarResizeObserver = null;
   if (el) {
@@ -404,7 +397,6 @@ watch(tabbarEl, (el) => {
 onUnmounted(() => {
   window.removeEventListener("pointerdown", onGlobalPointerDown, true);
   window.removeEventListener("keydown", onGlobalKeyDown);
-  tabbarScrollbarCleanup?.();
   tabbarResizeObserver?.disconnect();
 });
 </script>
@@ -658,8 +650,7 @@ onUnmounted(() => {
   display: flex;
   align-items: stretch;
   flex-shrink: 0;
-  /* 栏底分隔线放包裹层：tabbar 自身不再带 border，使自绘 thumb 的 top 计算
-     （elRect.bottom - H_THICKNESS）与原生滚动条顶端精确对齐，tab 下沿贴紧滚动条 */
+  /* 栏底分隔线放包裹层：tabbar 自身不带 border，标签下沿直接贴这条线 */
   border-bottom: 1px solid var(--border);
 }
 .tabbar-wrap .pane-tabbar {
@@ -709,18 +700,15 @@ onUnmounted(() => {
   display: flex;
   align-items: stretch;
   gap: 1px;
-  /* 底部不留额外内边距：滚动条紧贴 tab 下沿，避免标签与滚动条之间出现一条空隙带 */
+  /* 底部不留额外内边距，标签下沿直接贴栏底分隔线 */
   padding: 4px 6px 0;
   background: var(--bg-elevated);
   overflow-x: auto;
-  /* 原生滚动条只保留透明可拖拽占位，视觉交给 overlayScrollbar.ts 自绘层。
-     不用 scrollbar-width / scrollbar-color：Chromium 一旦走标准滚动条路径会忽略
-     ::-webkit-scrollbar 的固定高度，导致占位高度与自绘 thumb 错位、tab 下沿出现空隙。 */
+  /* tab 栏不显示滚动条：横向滚动由滚轮 onTabWheel / 左右箭头驱动，无需拖拽滚动条 */
 }
-/* Chromium/WebView2：原生条占位但透明，仅保留自绘浮层做渐变。
-   高度必须与 overlayScrollbar.ts 的 H_THICKNESS 一致，thumb 才能贴紧 tab 下沿 */
+/* Chromium/WebView2：原生条压成 0 高，完全隐藏 */
 .pane-tabbar::-webkit-scrollbar {
-  height: 10px;
+  height: 0;
 }
 .pane-tabbar::-webkit-scrollbar-track {
   background: transparent;

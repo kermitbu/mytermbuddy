@@ -21,6 +21,16 @@ const HORIZONTAL_OFFSET = 0; // 横向 thumb 离下边界的距离（0 = 贴边�
 
 export type ScrollOrientation = "vertical" | "horizontal";
 
+/** 自绘滚动条外观选项（不传则保持默认细条样式） */
+export interface OverlayScrollbarOptions {
+  /** thumb 厚度（竖向=宽、横向=高），缺省用 THICKNESS / H_THICKNESS；可传函数按容器实时计算 */
+  thickness?: number | (() => number);
+  /** thumb 背景，缺省 var(--border-strong)；可传半透明色做覆盖式指示 */
+  background?: string;
+  /** thumb 圆角，缺省为厚度一半（胶囊） */
+  radius?: string;
+}
+
 /**
  * 为指定滚动容器挂载渐变滚动条。
  *
@@ -30,12 +40,14 @@ export type ScrollOrientation = "vertical" | "horizontal";
  *                    比侧栏边界内缩，thumb 若挂在容器上会「离分隔线较远」；
  *                    传入侧栏根节点后，thumb 改挂到根上并贴右边界绘制（仍按 el 的
  *                    可视区/滚动量计算长度与位置）。缺省时挂在 el 自身。
+ * @param options     可选：自定义 thumb 厚度 / 背景 / 圆角（覆盖式滚动条用）
  * @returns 清理函数（元素卸载时必须调用，移除监听与自绘节点）
  */
 export function attachOverlayScrollbar(
   el: HTMLElement,
   orientation: ScrollOrientation,
   host?: HTMLElement | null,
+  options?: OverlayScrollbarOptions,
 ): () => void {
   // 幂等：同一容器只挂一层（重复扫描时不再叠加）
   if (el.dataset.osbAttached === "1") return () => {};
@@ -47,18 +59,26 @@ export function attachOverlayScrollbar(
   if (getComputedStyle(parent).position === "static") parent.style.position = "relative";
 
   const vertical = orientation === "vertical";
+  // 自定义厚度 / 背景 / 圆角：覆盖式滚动条用它做成与内容等高的半透明指示块
+  const resolveThickness = () =>
+    typeof options?.thickness === "function"
+      ? options.thickness()
+      : options?.thickness ?? (vertical ? THICKNESS : H_THICKNESS);
+  const thickness = resolveThickness();
+  const background = options?.background ?? "var(--border-strong)";
+  const radius = options?.radius ?? `${thickness / 2}px`;
   const thumb = document.createElement("div");
   thumb.setAttribute("aria-hidden", "true");
   thumb.style.cssText = [
     "position:absolute",
     "pointer-events:none",
-    `border-radius:${THICKNESS / 2}px`,
-    "background:var(--border-strong)",
+    `border-radius:${radius}`,
+    `background:${background}`,
     `transition:opacity ${FADE_IN_MS}ms ease`,
     "opacity:0",
     "display:none",
     "z-index:3",
-    vertical ? `width:${THICKNESS}px` : `height:${H_THICKNESS}px`,
+    vertical ? `width:${thickness}px` : `height:${thickness}px`,
   ].join(";");
   parent.appendChild(thumb);
 
@@ -80,8 +100,14 @@ export function attachOverlayScrollbar(
     const maxScroll = total - view;
     const scroll = vertical ? el.scrollTop : el.scrollLeft;
     const pos = maxScroll > 0 ? (scroll / maxScroll) * maxPos : 0;
-    if (vertical) thumb.style.height = `${size}px`;
-    else thumb.style.width = `${size}px`;
+    // 厚度按实时值更新（自定义厚度可能是随容器尺寸变化的函数）
+    if (vertical) {
+      thumb.style.width = `${resolveThickness()}px`;
+      thumb.style.height = `${size}px`;
+    } else {
+      thumb.style.height = `${resolveThickness()}px`;
+      thumb.style.width = `${size}px`;
+    }
     if (parentIsHost) {
       // 挂在宿主机（侧栏根）上：把 el 可视区换算到宿主坐标，并贴右/下边界 1px
       const elRect = el.getBoundingClientRect();
@@ -98,7 +124,7 @@ export function attachOverlayScrollbar(
           Math.max(elRect.left - hostRect.left + pos, 0),
           Math.max(0, parent.clientWidth - size),
         );
-        const top = Math.max(0, elRect.bottom - hostRect.top - H_THICKNESS - HORIZONTAL_OFFSET);
+        const top = Math.max(0, elRect.bottom - hostRect.top - resolveThickness() - HORIZONTAL_OFFSET);
         thumb.style.left = `${left}px`;
         thumb.style.top = `${top}px`;
         thumb.style.bottom = "";

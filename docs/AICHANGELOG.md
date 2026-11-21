@@ -1,5 +1,19 @@
 # AI 变更记录
 
+## 2026-11-21 移除 tab 栏覆盖式滚动条
+
+- 背景/动机：用户觉得覆盖式半透明滚动条的视觉效果不好，要求移除该滚动条。
+- 关键改动点：`frontend/src/components/PaneView.vue` 移除 `attachOverlayScrollbar` 的 import、`tabbarScrollbarCleanup` 状态与创建 / 清理逻辑，tab 栏不再挂自绘滚动条；CSS 注释同步更新。`overlayScrollbar.ts` 保留上一步新增的 options 通用能力（无调用方，不影响行为，供后续复用）。
+- 约束与权衡：tab 栏不显示任何滚动条（原生条仍压成 0 高）；横向滚动完全由 `onTabWheel` 滚轮和左右箭头驱动，两者不受影响；`ResizeObserver` 仍保留用于箭头显隐刷新；其它面板的自绘滚动条不受影响。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：tab 栏无滚动条显示、滚轮与左右箭头仍可左右切换 tab。
+
+## 2026-11-21 tab 栏滚动条改为覆盖式半透明指示块
+
+- 背景/动机：用户希望 tab 溢出时滚动条与 tab 等高重叠、半透明常驻，鼠标移上去能看出大致滚动位置，滚轮滚动时随之变化，并且不需要拖拽滚动条（滚轮已可驱动）。
+- 关键改动点：`overlayScrollbar.ts` 的 `attachOverlayScrollbar` 新增可选 `options`（`thickness` 支持 number 或实时计算函数、`background`、`radius`），update 时按实时厚度更新 thumb 尺寸与位置；`PaneView.vue` 的 tab 栏改为传选项：厚度取 tab 内容区高度（`clientHeight - paddingTop`）、背景用 `color-mix(in srgb, var(--accent) 16%, transparent)`、圆角 3px，并把原生 `::-webkit-scrollbar` 压回 0 高移除拖拽支持。横向滚动继续由 `onTabWheel` 滚轮和左右箭头驱动。
+- 约束与权衡：自绘层 `pointer-events:none`，不拦截 tab 点击 / 拖拽 / 滚轮；指示块只做位置与范围提示，不可拖拽；厚度用函数按容器实时计算，主题字号变化时 ResizeObserver 触发 update 会同步尺寸；其余面板（侧栏等）不传 options，保持原细条样式，行为不变。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：指示块半透明与 tab 等高重叠、hover / 滚轮时显现并随位置变化、无法拖拽滚动条、tab 点击拖拽与终端滚轮不受影响。
+
 ## 2026-11-21 tab 栏支持滚轮转为水平滚动
 
 - 背景/动机：用户反馈多个 tab 溢出时只能拖滚动条或点箭头，希望鼠标停在标签上时滚轮也能左右切换标签（VSCode 风格）。
