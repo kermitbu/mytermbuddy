@@ -907,6 +907,10 @@ pub fn create_ssh_session(
     public_key: Option<ssh::PublicKeyRef>,
     // 远端起始目录（文件面板「在新标签打开」传入）：shell 就绪后发一条 cd 进入；None 用登录默认目录
     cwd: Option<String>,
+    // X11 转发：是否启用 + 本地 DISPLAY + cookie（来自主机配置；cookie 敏感，禁止日志打印）
+    x11_forwarding: Option<bool>,
+    x11_display: Option<String>,
+    x11_cookie: Option<String>,
 ) -> Result<(), String> {
     // IPC 数据校验（安全第 11 条）：尺寸合理上限 + 关键字段非空/长度护栏，禁止信任前端输入
     let cols = cols.clamp(2, 500);
@@ -947,6 +951,21 @@ pub fn create_ssh_session(
             return Err("cwd too long".into());
         }
     }
+    // X11 护栏：长度上限 + 启用时必须提供 DISPLAY（IP 地址 / cookie 的回环校验在 ssh 模块完成，
+    // cookie 绝不写日志）。未启用时忽略 DISPLAY/cookie，兼容旧前端不传这些参数。
+    if let Some(d) = &x11_display {
+        if d.len() > 256 {
+            return Err("x11 display too long".into());
+        }
+    }
+    if let Some(c) = &x11_cookie {
+        if c.len() > 1024 {
+            return Err("x11 cookie too long".into());
+        }
+    }
+    if x11_forwarding.unwrap_or(false) && x11_display.as_deref().unwrap_or("").trim().is_empty() {
+        return Err("x11 display required when forwarding enabled".into());
+    }
     // 幂等：已存在的会话只调整尺寸（与 create_session 一致），避免重复连接
     if registry.contains(&session_id) {
         return registry.resize(&session_id, cols, rows);
@@ -960,6 +979,16 @@ pub fn create_ssh_session(
             crate::key_manager::add_key_binding(&app, kid, &host_id);
         }
     }
+    // 仅在启用且 DISPLAY 合法时构造 X11Config；解析失败在 ssh 模块记日志并降级为不启用，
+    // 不阻断 SSH 连接本身（X11 是附加能力）。
+    let x11 = if x11_forwarding.unwrap_or(false) {
+        ssh::build_x11_config(
+            x11_display.as_deref().unwrap_or(""),
+            x11_cookie.as_deref().unwrap_or(""),
+        )
+    } else {
+        None
+    };
     let params = ssh::SshConnectParams {
         host_id,
         display_name,
@@ -972,6 +1001,7 @@ pub fn create_ssh_session(
         scrollback: config.scrollback_lines(),
         public_key: public_key.clone(),
         cwd,
+        x11,
     };
     let handle = ssh::spawn_ssh_session(&runtime, app, session_id.clone(), params);
     registry.insert(session_id, handle);

@@ -54,6 +54,8 @@ export interface AppConfig {
   historyHintMode: "list" | "ghost" | "off";
   /** 双击 tab 标题 / 连接树会话节点的行为：none=无动作；duplicate=复制开新 tab（默认）；rename=进入重命名 */
   tabDoubleClickAction: "none" | "duplicate" | "rename";
+  /** 本机 X Server（vcxsrv.exe）完整路径；留空时不指定固定路径，真需要时未找到会提示安装 */
+  x11XserverPath: string;
   shortcuts: ShortcutConfig;
 }
 
@@ -79,6 +81,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   enableDiagnostics: false,
   historyHintMode: "list",
   tabDoubleClickAction: "duplicate",
+  x11XserverPath: "",
   shortcuts: {
     commandPalette: "Ctrl+Shift+P",
     search: "Ctrl+Shift+F,Alt+F",

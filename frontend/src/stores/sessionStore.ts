@@ -45,6 +45,12 @@ export interface Host {
   keyData?: string;
   /** 私钥/加密私钥的口令（可选） */
   keyPassphrase?: string;
+  /** 是否对该 SSH 主机启用 X11 转发（仅 SSH 主机有效） */
+  x11Forwarding?: boolean;
+  /** 本地 X Server DISPLAY（如 127.0.0.1:0.0 / 127.0.0.1:6000），仅回环地址允许 */
+  x11Display?: string;
+  /** X11 认证 cookie（敏感，经 Rust 加密 KV 落盘，可空以适配禁用访问控制的 X Server） */
+  x11Cookie?: string;
 }
 
 /** 数据库 hosts 表中的一条持久化配置；密码/私钥由 Rust 加密 KV 保存，host_list 时才合并进返回值 */
@@ -63,6 +69,9 @@ export interface HostRecord {
   password: string;
   keyData: string;
   keyPassphrase: string;
+  x11Forwarding: boolean;
+  x11Display: string;
+  x11Cookie: string;
 }
 
 /** Rust SessionManager 推送的主机条目（字段名与 serde 序列化对齐） */
@@ -287,7 +296,7 @@ export const useSessionStore = defineStore("session", () => {
         ? {
             id: h.id,
             name: h.name,
-            ssh: { host: h.address.trim(), port: h.port || 22, user: (h.user || "").trim(), password: h.password || "", group: h.group ?? "", displayName: h.name, keyId: h.keyId, keyData: h.keyData, keyPassphrase: h.keyPassphrase },
+            ssh: { host: h.address.trim(), port: h.port || 22, user: (h.user || "").trim(), password: h.password || "", group: h.group ?? "", displayName: h.name, keyId: h.keyId, keyData: h.keyData, keyPassphrase: h.keyPassphrase, x11Forwarding: h.x11Forwarding, x11Display: h.x11Display, x11Cookie: h.x11Cookie },
           }
         : { id: h.id, name: h.name, shell: h.shell },
     );
@@ -310,6 +319,10 @@ export const useSessionStore = defineStore("session", () => {
       keyId?: string;
       keyData?: string;
       keyPassphrase?: string;
+      x11Forwarding?: boolean;
+      x11Display?: string;
+      /** cookie 留空表示沿用原值（敏感，不回填明文） */
+      x11Cookie?: string;
     },
   ) => {
     const host = findHostById(id);
@@ -326,6 +339,10 @@ export const useSessionStore = defineStore("session", () => {
     if (patch.keyId !== undefined) host.keyId = patch.keyId;
     if (patch.keyData !== undefined) host.keyData = patch.keyData;
     if (patch.keyPassphrase !== undefined) host.keyPassphrase = patch.keyPassphrase;
+    if (patch.x11Forwarding !== undefined) host.x11Forwarding = patch.x11Forwarding;
+    if (patch.x11Display !== undefined) host.x11Display = patch.x11Display;
+    // cookie 留空沿用原值（编辑时不回填明文），避免误清已保存的 cookie
+    host.x11Cookie = patch.x11Cookie && patch.x11Cookie.length ? patch.x11Cookie : host.x11Cookie;
     const newPath = (patch.groupName || "").split("/").map((s) => s.trim()).filter(Boolean);
     const oldPath = hostCurrentPath(id);
     const changed = newPath.length !== oldPath.length || newPath.some((s, i) => s !== oldPath[i]);
@@ -342,6 +359,9 @@ export const useSessionStore = defineStore("session", () => {
       keyId: host.keyId,
       keyData: host.keyData,
       keyPassphrase: host.keyPassphrase,
+      x11Forwarding: host.x11Forwarding,
+      x11Display: host.x11Display,
+      x11Cookie: host.x11Cookie,
     });
     // 以树中真实路径为准同步 Host.group，保证下次打开连接传给后端的 group 与数据库一致
     host.group = hostCurrentPath(id).join("/");
@@ -516,6 +536,9 @@ export const useSessionStore = defineStore("session", () => {
     password: h.password || "",
     keyData: h.keyData || "",
     keyPassphrase: h.keyPassphrase || "",
+    x11Forwarding: h.x11Forwarding || false,
+    x11Display: h.x11Display || "",
+    x11Cookie: h.x11Cookie || "",
   });
 
   /** HostRecord（数据库记录）→ Host（运行时状态）；连接状态随后由 session-list 事件补齐 */
@@ -534,6 +557,9 @@ export const useSessionStore = defineStore("session", () => {
     keyId: r.keyId || undefined,
     keyData: r.keyData || undefined,
     keyPassphrase: r.keyPassphrase || undefined,
+    x11Forwarding: r.x11Forwarding || false,
+    x11Display: r.x11Display || undefined,
+    x11Cookie: r.x11Cookie || undefined,
     group: r.groupPath,
     status: "disconnected",
   });

@@ -124,6 +124,9 @@ pub struct AppConfig {
     pub history_hint_mode: String,
     /// 双击 tab / 连接树会话节点的行为：none（无动作）/ duplicate（复制开新 tab，默认）/ rename（进入重命名）
     pub tab_double_click_action: String,
+    /// X11 转发用的本机 X Server（vcxsrv.exe）完整路径；空串表示启动时自动探测、
+    /// 未找到则留空并由 X11 运行时提示用户安装。MyTerm 不随包分发该 GPL 二进制。
+    pub x11_xserver_path: String,
     /// 快捷键配置
     pub shortcuts: ShortcutConfig,
 }
@@ -151,6 +154,7 @@ impl Default for AppConfig {
             enable_diagnostics: false,
             history_hint_mode: "list".into(),
             tab_double_click_action: "duplicate".into(),
+            x11_xserver_path: String::new(),
             shortcuts: ShortcutConfig::default(),
         }
     }
@@ -175,6 +179,10 @@ impl AppConfig {
         // 双击行为：未知值回落到 duplicate（安全默认）
         if !matches!(self.tab_double_click_action.as_str(), "none" | "duplicate" | "rename") {
             self.tab_double_click_action = "duplicate".into();
+        }
+        // X Server 路径护栏：超过 1024 字符视为手改误填，清空回落到自动探测
+        if self.x11_xserver_path.trim().len() > 1024 {
+            self.x11_xserver_path.clear();
         }
     }
 
@@ -256,6 +264,11 @@ historyHintMode: {history_hint_mode}
 # rename=进入重命名；改名入口始终保留在右键菜单里，不受此项影响。
 tabDoubleClickAction: {tab_double_click_action}
 
+# X11 转发使用的本机 X Server（vcxsrv.exe）完整路径；MyTerm 不内置该 GPL 程序。
+# 留空 = 不指定固定路径；启用 X11 的 SSH 连接若无法使用会提示安装。
+# 可在设置页「X11 转发」分组填写。
+x11XserverPath: {x11_xserver_path}
+
 # 快捷键：格式为「修饰键+键」，修饰键 Ctrl/Shift/Alt，键名可为字母、F1-F12 等；
 # 空字符串 "" 表示禁用该快捷键（终端内 Ctrl+C 是中断信号，故复制默认 Ctrl+Shift+C）
 shortcuts:
@@ -302,6 +315,7 @@ shortcuts:
             enable_diagnostics = self.enable_diagnostics,
             history_hint_mode = yaml_quoted(&self.history_hint_mode),
             tab_double_click_action = yaml_quoted(&self.tab_double_click_action),
+            x11_xserver_path = yaml_quoted(&self.x11_xserver_path),
             sc_command_palette = yaml_quoted(&self.shortcuts.command_palette),
             sc_search = yaml_quoted(&self.shortcuts.search),
             sc_new_terminal = yaml_quoted(&self.shortcuts.new_terminal),
@@ -430,6 +444,35 @@ impl ConfigState {
             .lock()
             .map(|c| c.theme.clone())
             .unwrap_or_else(|_| "dracula".into())
+    }
+
+    /// 当前 X Server 完整路径（空串表示未配置/自动探测）
+    pub fn x11_xserver_path(&self) -> String {
+        self.config
+            .lock()
+            .map(|c| c.x11_xserver_path.clone())
+            .unwrap_or_default()
+    }
+
+    /// 启动时后台探测到本机 VcXsrv 后自动填入配置：仅当当前为空时写入并落盘，
+    /// 不覆盖用户在设置页的显式配置（含特意留空的情形之外的普通空值）。
+    pub fn fill_x11_xserver_path(&self, path: &str) {
+        if path.is_empty() {
+            return;
+        }
+        let updated = {
+            let Ok(mut config) = self.config.lock() else {
+                return;
+            };
+            if !config.x11_xserver_path.trim().is_empty() {
+                return;
+            }
+            config.x11_xserver_path = path.to_string();
+            config.clone()
+        };
+        if let Err(e) = self.write(&updated) {
+            log::warn!("config: 自动填入 X Server 路径失败（不影响运行）: {e}");
+        }
     }
 
     /// 原子写：先写临时文件再 rename，避免留下半截 YAML

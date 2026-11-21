@@ -1,6 +1,6 @@
 [package]
 name = "myterm"
-version = "0.3.2"
+version = "0.4.0"
 edition = "2021"
 description = "MyTerm 一款基于 Tauri 的终端应用"
 authors = ["MyTerm Team"]
@@ -28,6 +28,10 @@ russh-sftp = "3.0.1"
 tauri-plugin-single-instance = "2"
 # 终端粘贴：由 Rust 侧直接读系统剪贴板，避免 WebView 的网页式剪贴板权限弹窗
 tauri-plugin-clipboard-manager = "2"
+# 设置页选择 X Server 可执行文件的原生文件选择弹窗
+tauri-plugin-dialog = "2"
+# 用系统默认浏览器打开外部链接（X11 安装指引里的官方下载页）
+tauri-plugin-opener = "2"
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 
 # 应用内弹出 Windows 资源管理器的原生右键菜单（文件面板「系统右键菜单」入口）。

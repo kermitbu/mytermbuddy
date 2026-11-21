@@ -1,5 +1,78 @@
 # AI 变更记录
 
+## 2026-11-21 修复 X11 指引弹窗「下载链接点击无反应 + 底部多余链接」
+
+- 背景/动机：实机反馈 X11 缺失提示弹窗里 `<a target="_blank">` 在 Tauri WebView 中被拦截、点击无反应，且底部另加的纯文本 URL 兜底显得多余。
+- 关键改动点：
+  - 依赖：`Cargo.toml` 新增 `tauri-plugin-opener = "2"`（解析到 2.7.3），`main.rs` 注册插件；`capabilities/default.json` 加 `opener:allow-open-url` + `opener:allow-default-urls`；前端加 `@tauri-apps/plugin-opener@^2.7.3`。
+  - 前端 `X11MissingDialog.vue` 与 `SettingsPage.vue`：移除 `<a href target=_blank>` 与纯文本 URL 兜底段，改为「打开官方下载页」文字按钮，点击调 `openUrl(RELEASE_URL)` 交系统默认浏览器（浏览器预览无 Tauri 时 catch 退回 `window.open`）；删除相关 `.x11-url` / `.setting-desc a` 样式，新增 `.x11-link` / `.x11-text-link`。
+- 约束与权衡：`opener` 权限含 `allow-default-urls`（放行 http/https/mailto 等），但应用内仅有两处硬编码常量 URL 会调用，不接受用户输入 URL，风险可控；不引入额外 UI 依赖。
+- 验证：待 `cargo check` / `clippy -D warnings` / `cargo test --no-default-features` 与 `npm run build` 通过；实机需确认点击「打开官方下载页」能拉起系统浏览器。
+
+## 2026-11-21 X Server 路径输入框支持原生文件选择弹窗
+
+- 背景/动机：用户要求设置页的 X Server 路径既能手动输入，也能弹窗选择文件，两种方式并存。
+- 关键改动点：
+  - 依赖：`Cargo.toml` 新增 `tauri-plugin-dialog = "2"`（解析到 2.8.4），`main.rs` 注册 `.plugin(tauri_plugin_dialog::init())`；`capabilities/default.json` 加 `dialog:allow-open`；前端 `package.json` 加 `@tauri-apps/plugin-dialog@^2.8.4`。
+  - 前端 `SettingsPage.vue`：导入 `open as openFileDialog`，新增 `pickXserver()`（过滤器 `exe`、单选、取消不改原值、回填由 configStore deep watch 自动落盘）；X11 路径控件改为「输入框 + 浏览…」按钮并排，新增对应样式（`.x11-path-control` / `.x11-browse-btn`）。手动输入路径仍可用，双模式并存。
+- 约束与权衡：仅申请 `dialog:allow-open` 最小权限；文件对话框是原生弹窗，不涉及 WebView 权限；取消选择不修改已配置路径。
+- 验证：待 `cargo check` / `clippy -D warnings` / `cargo test --no-default-features` 与 `npm run build` 通过；实机需确认「浏览…」能打开选择器并回填路径。
+
+## 2026-11-21 设置页新增 X11 配置分组（X Server 完整路径 + 启动自动探测 + 缺失提示）
+
+- 背景/动机：方案 A 移除内置 VcXsrv 后，路径靠环境变量/固定目录不够直观。用户要求在设置里加 X11 分组配置完整路径，启动后台自动探测填入（找不到留空），真正需要时弹提示指导下载配置。
+- 关键改动点：
+  - 后端 `config.rs`：`AppConfig` 新增 `x11_xserver_path`（camelCase `x11XserverPath`，默认空串，`#[serde(default)]` 自动兼容旧 config.yaml）；`sanitize` 加 1024 字符护栏；`to_commented_yaml` 加自解释注释段（Windows 路径经 `yaml_quoted` 转义反斜杠）；`ConfigState` 新增 `x11_xserver_path()` 读取与 `fill_x11_xserver_path()`（仅当为空时写入并原子落盘，不覆盖用户显式配置）。
+  - 后端 `ssh.rs`：`detect_vcxsrv_path(app)` 抽出纯自动探测（环境变量 → 数据目录 → 系统目录，供启动后台调用）；`find_vcxsrv_exe` 改为配置项优先、配置项文件失效则回退自动探测；`ensure_ready` 找不到 exe 时 `app.emit("x11-server-missing", server_addr)` 通知前端（SSH shell 不阻断）。
+  - 后端 `main.rs`：setup 的 `spawn_blocking` 增加后台探测 VcXsrv 并填入配置（不阻塞窗口显示）。
+  - 前端：`configStore.ts` 的 `AppConfig`/`DEFAULT_CONFIG` 加 `x11XserverPath`；`SettingsPage.vue` 在「连接」与「快捷键」间新增「X11 转发」分组（完整路径输入框 + 官方 releases 链接 + 可选中纯文本 URL）；新建 `X11MissingDialog.vue` 监听事件弹安装/配置指引（含「打开设置」跳到设置页），在 `App.vue` 全局挂载；`NewHostDialog.vue` 原安装指引精简为「设置 → X11」一句，避免两处维护。
+- 约束与权衡：配置项是**完整 exe 路径**（非目录），支持绿色版任意文件名；用户填的路径若文件已搬移会自动回退探测，避免永久失效；启动探测只填空白配置，尊重用户显式留空/指定；仍不分发 GPL 二进制，未引入 opener 插件（`target="_blank"` 交系统浏览器 + 纯文本 URL 兜底）。事件名仅字母/横线，符合 Tauri v2 约束，无订阅者时 emit 静默。
+- 验证：待 `cargo check` / `clippy -D warnings` / `cargo test --no-default-features` 与 `npm run build` 通过；实机需确认：启动自动填路径、设置页改路径生效、未安装时弹窗出现。
+
+## 2026-11-21 移除内置 VcXsrv，改为用户自行安装（方案 A）
+
+- 背景/动机：X11 转发实机验证通过后，用户出于 GPL 合规与包体积考虑，选择「只提供下载链接 + 指导安装」，不再随 MyTerm 分发 VcXsrv 二进制（原内置目录约 101MB / 5202 文件）。
+- 关键改动点：
+  - `tauri.conf.json`：`bundle.resources` 移除 `resources/xserver`，只保留 `resources/blesh`；删除整个 `resources/xserver/` 目录（含被 GPL 覆盖的二进制与 README）。
+  - 后端 `src/session/ssh.rs`：`XServerManager::find_bundled_exe` 改为 `find_vcxsrv_exe`，探测顺序为 `MYTERM_XSERVER` 环境变量 → 用户数据目录 `~/.myterm/xserver/vcxsrv.exe` → `ProgramFiles` / `ProgramFiles(x86)` / `LOCALAPPDATA` 下的 `VcXsrv/vcxsrv.exe`；`ensure_ready` 与补拉路径沿用同一函数，错误文案改为引导安装。探测到已有端口监听仍直接复用，不要求安装。
+  - 前端 `NewHostDialog.vue`：X11 配置展开区新增安装指引（官方 releases 链接，Tauri 2 下 `target="_blank"` 交系统浏览器打开，并保留可选中的纯文本 URL 兜底）、`MYTERM_XSERVER` 用法说明与对应样式。
+- 约束与权衡：**MyTerm 不再分发任何第三方 GPL 二进制**，分发义务转移给用户自行安装时承担；用户体验上首次需自行安装，但装后 MyTerm 仍可自动拉起，或设环境变量指向任意位置。复用已运行 X Server 的路径不受影响（未安装也能配合用户手动启动的 VcXsrv 使用）。未引入 opener 等新依赖。
+- 验证：待 `cargo check` / `clippy -D warnings` / `cargo test --no-default-features` 与 `npm run build` 通过；实机需用户按新安装流程确认（先装 VcXsrv，再 X11 连接 + `xeyes`）。
+
+## 2026-11-21 修复 X11 channel 打开时本地 X Server 可能已退出
+
+- 背景/动机：实机验证中，SSH 连接建立时 `ensure_ready` 复用了当时在监听的临时 X Server，随后该实例退出；远端运行 `xeyes` 时 x11 channel 已打通到 myterm，但本地 6000 无监听，channel 被拒、报 `Can't open display`。
+- 关键改动点：`src/session/ssh.rs` 的 `server_channel_open_x11` 在 `TcpStream::connect` 失败时，先通过 `app.state::<XServerManager>()` 调 `ensure_ready` 补拉内置 X Server，再重试连接；两次都失败才拒绝 channel。把 handler 持有的 `AppHandle` clone 进异步桥接闭包。
+- 约束与权衡：补拉复用同一全局 `XServerManager`，仍受其 `Drop` 回收管理；仅回环地址，不引入新的攻击面；补拉失败只拒绝本次 x11 channel，不阻断 SSH shell。X11 前移到了「真正需要时」也能就绪，覆盖连接后 X Server 中途退出的自愈。
+- 验证：`cargo check` / `clippy -D warnings` / `cargo test --no-default-features`（61 passed / 3 ignored）通过；待用户重连并跑 `xeyes` 实机确认。
+
+## 2026-11-21 修复 X11 空 cookie 导致远端 xauth add 失败
+
+- 背景/动机：实机验证 X11 转发时，远端回显 `/usr/bin/xauth: (stdin):2: bad "add" command line`。定位为 x11-req 已成功送达 sshd，但配置 cookie 留空时 sshd 执行的 `xauth add <display> MIT-MAGIC-COOKIE-1 <cookie>` 缺参数，远端认证项写入失败。
+- 关键改动点：`src/session/ssh.rs` 的 `build_x11_config` 在 cookie 为空/全空白时，用 `ring::SystemRandom` 生成 16 字节随机数转 32 字符 hex 作为一次性占位 cookie（复用项目已有 ring 依赖），不再把空串透传给 `x11-req`；用户显式填写的 cookie 原样使用。
+- 约束与权衡：占位值仅满足 xauth 参数格式，不参与真实认证（VcXsrv `-ac` 关闭访问控制），不落盘、不写日志；熵源异常时退化为固定占位串，仍保证 xauth add 参数非空。用户配置层面 cookie 仍可留空，UI 与持久化不变。
+- 验证：待 `cargo check` / `clippy -D warnings` / `cargo test --no-default-features` 与实机复验（远端不再报 xauth 错、`echo $DISPLAY` 有值、GUI 弹窗）。
+
+## 2026-11-21 内置 X Server 生命周期管理（捆绑 VcXsrv 方案）
+
+- 背景/动机：用户希望 MyTerm 内置 X Server，免去手动安装 / 启动 VcXsrv。评估后采用「捆绑 + 自动拉起 + 自动回收」方案（自研 X Server 不现实；RDP/VNC 是另一套协议）。
+- 关键改动点：`src/session/ssh.rs` 新增 `XServerManager`（Tauri State，全局唯一）——`ensure_ready` 先探测配置的回环地址是否已有 X Server 监听，无则从资源目录拉起 `vcxsrv.exe`（display 号按配置端口反推，`-multiwindow -ac -nowgl`），tokio sleep 轮询最多 2s 等就绪；`Drop` 在进程退出时 kill 由本管理器拉起的实例（复用系统实例不误关）。`src/main.rs` 注入该 State。`tauri.conf.json` 的 `bundle.resources` 增加 `resources/xserver`。新增 `resources/xserver/README.txt` 说明放置位置与 GPL 合规。
+- 约束与权衡：**不随源码附带第三方 GPL 二进制**，需使用者合规获取 `vcxsrv.exe` 放入 `resources/xserver/`；三级路径探测与 `resources/blesh` 一致（打包两种布局 + 开发态工程目录兜底）。若 6000/配置端口已有实例（系统预装）则直接复用，不重复拉起。X Server 未就绪只降级本次 X11 转发、不阻断 SSH 连接；仍在连接的后台 task 内 await，不占 command handler。
+- 验证：`cargo check`、`cargo clippy -- -D warnings`、`cargo test --no-default-features`（61 passed / 3 ignored）通过，IDE 诊断 0 条。
+- 二进制获取（同日续）：用户确认后，从官方 GitHub 仓库 `marchaesen/vcxsrv` 的 21.1.16.1 release 下载 `vcxsrv-64.21.1.16.1.installer.noadmin.exe`（经 gh-proxy.org 加速，安装包装人 SHA-256 `dea6c7d6…d620`），用 7-Zip 解包提取全部 5202 个文件到 `resources/xserver/`（含 `vcxsrv.exe`、依赖 DLL、字体、locale），未运行安装程序、未改动系统。`README.txt` 已记录版本 / 来源 / 校验值 / GPL 合规提醒。内置拉起链路与远端 GUI 显示仍需实机确认。
+- 待办/边界：macOS/Linux 未适配（X Server 捆绑仅 Windows 有意义，其他平台需系统自带 X Server 或走复用路径）；端口被非 X Server 程序占用时探测会误判为就绪；该目录约 101MB，会显著增大发布包。
+
+## 2026-11-21 新增 SSH X11 转发（按主机配置）
+
+- 背景/动机：用户要求给 SSH 会话增加 X11 转发，让远端 GUI 程序显示到本地 X Server（如 Windows 上的 VcXsrv）。经确认采用「每个 SSH 主机单独配置」与「cookie 可选 + 仅回环地址」方案。
+- 关键改动点：
+  - 后端 `hosts.rs`：`HostRecord` 新增 `x11_forwarding` / `x11_display`（SQLite，含旧库幂等迁移）与 `x11_cookie`（加密 KV `host_credentials`）；`validate` 加长度护栏；主机读写 / 删沿途贯通。
+  - 后端 `session/ssh.rs`：新增 `X11Config` 与 `parse_x11_display`（纯函数，DISPLAY 语义 `6000+n` 与直写端口兼容、仅回环白名单、screen 解析）；`SshHandler` 新增 `x11` 字段并实现 `server_channel_open_x11`，把远端入站 x11 channel 与本地 X Server TCP 双向桥接（两路独立 tokio task，不阻塞 russh 事件循环）；`SshConnectParams` 加 `x11`，`connect_and_run` 在 session channel 上发 `x11-req`（multiconnection、MIT-MAGIC-COOKIE-1、screen）。新增 3 个 DISPLAY 解析单测。
+  - 后端 `session/mod.rs`：`create_ssh_session` 追加 `x11_forwarding` / `x11_display` / `x11_cookie` 三个可选参数（兼容旧前端），做长度与「启用必填 DISPLAY」护栏，构造 `X11Config` 传入连接参数。
+  - 前端：`sessionStore.ts` 的 `Host` / `HostRecord` 与 `toRecord`/`fromRecord`/`updateHost` 贯通三个字段（cookie 编辑留空沿用原值），`paneStore.ts` 的 `TermTab.ssh` 与 `updateHostConnection` 同步；`TerminalCanvas.vue` 调 `create_ssh_session` 带上三个参数；`NewHostDialog.vue` 新增「X11 转发」开关 + DISPLAY / Cookie 输入，启用时必须填 DISPLAY。
+- 约束与权衡：安全上强制仅回环 X Server（远端一旦连上 X Server 可完全控制它），cookie 可空以适配 VcXsrv「Disable access control」，cookie 绝不写入日志；X11 配置非法只降级禁用并记日志，不阻断 SSH 连接；桥接失败仅关闭该 x11 channel，不影响交互 shell；未启用时不发 x11-req、远端开 x11 channel 直接拒绝。russh 版本 0.62.7 已核对真实 API（`server_channel_open_x11` / `Channel::split` / `request_x11`），未臆造。
+- 验证：`cargo check --no-default-features`、`cargo clippy --no-default-features -- -D warnings`、`cargo test --no-default-features`（61 passed / 3 ignored）与 `npm --prefix ./frontend run build`（vue-tsc 0 error）均通过，IDE 诊断 0 条。需用户实机确认：VcXsrv 场景下远端 `xterm` 等 GUI 程序能显示到本地。
+
 ## 2026-11-21 移除 tab 栏覆盖式滚动条
 
 - 背景/动机：用户觉得覆盖式半透明滚动条的视觉效果不好，要求移除该滚动条。

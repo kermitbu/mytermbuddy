@@ -13,6 +13,8 @@
  */
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { useSessionStore } from "../stores/sessionStore";
@@ -34,6 +36,29 @@ watch(
   },
   { immediate: true },
 );
+
+/** VcXsrv 官方发布页；用 opener 插件交系统浏览器打开（Webview 里 a[target=_blank] 会被拦截） */
+const VCXSRV_RELEASE_URL = "https://github.com/marchaesen/vcxsrv/releases";
+const openVcxsrvRelease = () => {
+  void openUrl(VCXSRV_RELEASE_URL).catch(() => window.open(VCXSRV_RELEASE_URL, "_blank"));
+};
+
+/**
+ * 浏览选择 X Server 可执行文件：原生文件选择弹窗，过滤器只列 exe（Windows 上 vcxsrv.exe）。
+ * 取消（返回 null）时不改动原值；路径回填后由 configStore 的 deep watch 自动落盘。
+ */
+const pickXserver = async () => {
+  try {
+    const picked = await openFileDialog({
+      multiple: false,
+      directory: false,
+      filters: [{ name: "可执行文件", extensions: ["exe"] }],
+    });
+    if (typeof picked === "string" && picked) cfg.config.x11XserverPath = picked;
+  } catch (err) {
+    console.warn("选择 X Server 路径失败:", err);
+  }
+};
 
 /** 界面字号输入框允许临时输入任意数字，失焦后收敛到 10-24（与后端 clamp 一致，避免显示值与实际生效值不符） */
 const clampUiFont = () => {
@@ -373,6 +398,32 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
         </div>
       </section>
 
+      <!-- ===== X11 转发 ===== -->
+      <section class="settings-group">
+        <h2 class="group-title">X11 转发</h2>
+        <p class="group-note">
+          MyTerm 不内置 X Server（GPL，需自行下载安装：<button type="button" class="x11-text-link" @click="openVcxsrvRelease">打开官方下载页</button>）。
+          填入 vcxsrv.exe 路径后即可使用 X11 转发。
+        </p>
+
+        <div class="setting-row x11-path-row">
+          <div class="setting-info">
+            <div class="setting-name">X Server 路径（vcxsrv.exe）</div>
+            <div class="setting-desc">
+              本机 VcXsrv 可执行文件的完整路径，也可点「浏览…」选择。
+            </div>
+          </div>
+          <div class="x11-path-control">
+            <input
+              v-model="cfg.config.x11XserverPath"
+              type="text"
+              placeholder="如 C:\Program Files\VcXsrv\vcxsrv.exe"
+            />
+            <button type="button" class="mini-btn" @click="pickXserver">浏览…</button>
+          </div>
+        </div>
+      </section>
+
       <!-- ===== 快捷键 ===== -->
       <section class="settings-group">
         <h2 class="group-title">快捷键</h2>
@@ -551,11 +602,38 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
   font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg-dim);
 }
-.group-note code {
+.group-note code,
+.setting-desc code {
   padding: 1px 4px;
   border-radius: 3px;
   background: var(--bg-elevated);
   color: var(--fg-muted);
+}
+/* X11 下载指引：文字按钮交系统浏览器打开 */
+.x11-text-link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  font-size: calc(var(--ui-font-size) - 1px);
+  text-decoration: underline;
+  cursor: default;
+}
+/* X11 路径：说明在上、输入框整行铺满顶格；双类选择器确保覆盖后面的 .setting-row flex 布局 */
+.setting-row.x11-path-row {
+  display: block;
+}
+.x11-path-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: 6px;
+}
+.x11-path-control input {
+  flex: 1;
+  min-width: 0;
 }
 
 /* 单条设置项：左信息（名称+说明），右控件 */
@@ -601,7 +679,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 }
 
 .setting-control select,
-.setting-control input {
+.setting-control input,
+.x11-path-control input {
   width: 100%;
   background: var(--bg-base);
   border: 1px solid var(--border-strong);
@@ -613,7 +692,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 }
 
 .setting-control select:focus,
-.setting-control input:focus {
+.setting-control input:focus,
+.x11-path-control input:focus {
   border-color: var(--accent);
 }
 

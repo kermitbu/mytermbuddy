@@ -50,6 +50,12 @@ const props = defineProps<{
     keyData?: string;
     /** 私钥口令（可选） */
     keyPassphrase?: string;
+    /** 是否启用 X11 转发（来自主机配置） */
+    x11Forwarding?: boolean;
+    /** 本地 X Server DISPLAY（仅回环地址允许） */
+    x11Display?: string;
+    /** X11 认证 cookie（敏感，仅本次连接使用） */
+    x11Cookie?: string;
   };
 }>();
 
@@ -311,6 +317,10 @@ const requestCreate = () => {
       publicKey,
       // 文件面板「在新标签打开」可指定远端起始目录；普通 SSH tab 无 cwd 时为 null
       cwd: props.cwd ?? null,
+      // X11 转发：来自主机配置；未启用时传 false + 空串，后端据此跳过
+      x11Forwarding: s.x11Forwarding ?? false,
+      x11Display: s.x11Display ?? null,
+      x11Cookie: s.x11Cookie ?? null,
     }).catch((err) => console.error("create_ssh_session failed:", err));
   } else {
     // 本地 PTY 会话。同 session_id 已存在则后端只 resize，天然幂等。

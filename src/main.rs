@@ -99,8 +99,14 @@ fn main() {
         .manage(runtime)
         // 剪贴板插件：终端粘贴/复制走系统原生剪贴板（无 WebView 网页权限弹窗）
         .plugin(tauri_plugin_clipboard_manager::init())
+        // 原生文件选择弹窗：设置页选择 X Server 可执行文件
+        .plugin(tauri_plugin_dialog::init())
+        // 用系统默认浏览器打开外部链接（X11 安装指引里的官方下载页）
+        .plugin(tauri_plugin_opener::init())
         .manage(session::SessionRegistry::new())
         .manage(session::SessionManager::new())
+        // 本机 X Server 生命周期（X11 转发需要时按需拉起用户已安装的 VcXsrv，进程退出时 Drop 回收）
+        .manage(session::ssh::XServerManager::new())
         .manage(shell_integration::PendingOpenDirectory::new(
             shell_integration::directory_arg(&std::env::args().collect::<Vec<_>>()),
         ))
@@ -179,6 +185,16 @@ fn main() {
                 if !deep.is_empty() {
                     let mgr = deep_app.state::<session::SessionManager>();
                     mgr.seed_local_shells_and_notify(&deep);
+                }
+            });
+            // 后台自动探测本机 VcXsrv：命中则填入配置（仅当留空），供 X11 转发直接使用；
+            // 未找到则配置保持空，真正启用 X11 时由前端弹安装指引。探测含环境变量/目录 stat，
+            // 同样放 spawn_blocking，不阻塞窗口显示。
+            let x11_app = app.handle().clone();
+            rt.spawn_blocking(move || {
+                if let Some(path) = session::ssh::XServerManager::detect_vcxsrv_path(&x11_app) {
+                    let cfg = x11_app.state::<config::ConfigState>();
+                    cfg.fill_x11_xserver_path(&path.to_string_lossy());
                 }
             });
             Ok(())

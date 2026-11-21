@@ -33,6 +33,7 @@ import MainArea from "./components/MainArea.vue";
 import TitleBar from "./components/TitleBar.vue";
 import NewHostDialog from "./components/NewHostDialog.vue";
 import AboutDialog from "./components/AboutDialog.vue";
+import X11MissingDialog from "./components/X11MissingDialog.vue";
 import StatusBar from "./components/StatusBar.vue";
 import { getPanelIconSvg } from "./components/icons";
 import { useQuickCommandStore } from "./stores/quickCommandStore";
@@ -336,6 +337,8 @@ if (typeof window !== "undefined") {
   <!-- 命令中心（标题栏搜索框，Ctrl+Shift+P 亦可呼出，终端聚焦时也能展开）随 TitleBar 常驻挂载 -->
   <!-- 关于弹窗（帮助菜单触发，全局挂载一次，显隐由 store.showAboutDialog 控制） -->
   <AboutDialog />
+  <!-- X11 转发缺少本机 X Server 时的安装指引（全局挂载，监听后端 x11-server-missing 事件） -->
+  <X11MissingDialog />
 </template>
 
 <style>

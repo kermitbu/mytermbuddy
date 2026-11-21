@@ -42,6 +42,13 @@ const selectedKeyId = ref("");
 const inlineKeyData = ref("");
 const keyPassphrase = ref("");
 
+// SSH X11 转发：仅对 SSH 主机有意义；DISPLAY 仅允许回环（后端强制校验）
+const x11Forwarding = ref(false);
+/** 本地 X Server DISPLAY，如 127.0.0.1:0.0 或 127.0.0.1:6000 */
+const x11Display = ref("");
+/** X11 认证 cookie（敏感，不回填明文；留空适配禁用访问控制的 X Server） */
+const x11Cookie = ref("");
+
 // 弹窗打开（新建或编辑）时预填表单；同时监听显隐与编辑目标，任一变化都重算
 watch(
   () => [session.showNewHostDialog, session.editingHostId] as const,
@@ -66,6 +73,9 @@ watch(
       selectedKeyId.value = h.keyId ?? "";
       inlineKeyData.value = ""; // 不回填内联私钥明文
       keyPassphrase.value = h.keyPassphrase ?? "";
+      x11Forwarding.value = h.x11Forwarding ?? false;
+      x11Display.value = h.x11Display ?? "";
+      x11Cookie.value = ""; // cookie 敏感，不回填明文；留空表示沿用原值或禁用访问控制
     } else {
       hostGroupName.value = session.hostGroups[0]?.name ?? "";
       hostName.value = "";
@@ -79,6 +89,9 @@ watch(
       selectedKeyId.value = "";
       inlineKeyData.value = "";
       keyPassphrase.value = "";
+      x11Forwarding.value = false;
+      x11Display.value = "";
+      x11Cookie.value = "";
     }
   },
 );
@@ -98,7 +111,9 @@ const canConfirm = computed(() => {
         : session.editingHostId
           ? true
           : hostPassword.value.length > 0;
-  return !!addr && !!user && authOk;
+  // 启用 X11 转发时必须填 DISPLAY（回环校验在后端，避免前端重复规则）
+  const x11Ok = !x11Forwarding.value || !!x11Display.value.trim();
+  return !!addr && !!user && authOk && x11Ok;
 });
 
 const confirmHost = () => {
@@ -116,6 +131,9 @@ const confirmHost = () => {
     keyId: authMethod.value === "key" ? selectedKeyId.value : undefined,
     keyData: authMethod.value === "key_inline" ? inlineKeyData.value : undefined,
     keyPassphrase: keyPassphrase.value || undefined,
+    x11Forwarding: x11Forwarding.value,
+    x11Display: x11Display.value.trim(),
+    x11Cookie: x11Cookie.value || undefined,
   };
   if (session.editingHostId) {
     session.updateHost(session.editingHostId, payload);
@@ -176,6 +194,30 @@ const cancelHost = () => {
             <span>端口</span>
             <input v-model="hostPort" type="number" placeholder="22" @keyup.enter="confirmHost" />
           </label>
+          <!-- SSH X11 转发：远端 GUI 程序经此连接显示到本地 X Server（仅回环地址） -->
+          <div class="x11-block">
+            <label class="modal-row x11-toggle">
+              <span>X11 转发</span>
+              <input v-model="x11Forwarding" type="checkbox" />
+              <small>在本机运行 X Server（如 VcXsrv）时可转发远端图形程序</small>
+            </label>
+            <template v-if="x11Forwarding">
+              <label class="modal-row">
+                <span>DISPLAY</span>
+                <input v-model="x11Display" placeholder="127.0.0.1:0.0（仅回环地址）" @keyup.enter="confirmHost" />
+              </label>
+              <label class="modal-row">
+                <span>Cookie</span>
+                <input v-model="x11Cookie" type="password" :placeholder="session.editingHostId ? '留空则沿用原值 / 禁用访问控制' : 'X11 认证 cookie（可留空）'" @keyup.enter="confirmHost" />
+              </label>
+              <div class="x11-guide">
+                <p>
+                  MyTerm 不内置 X Server。本机 VcXsrv 路径请在
+                  <strong>设置 → X11 转发</strong>中配置。
+                </p>
+              </div>
+            </template>
+          </div>
           <label class="modal-row icon-row">
             <span>图标</span>
             <div class="icon-grid">
@@ -262,6 +304,27 @@ const cancelHost = () => {
 /* 弹窗加宽（新建/编辑连接内容较多：图标网格 + 颜色 + 多字段） */
 .modal {
   width: 440px;
+}
+/* X11 转发配置块：与常规字段留一条分隔线，提示文字弱化 */
+.x11-block {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  margin-top: 2px;
+}
+.x11-toggle small {
+  color: var(--fg-dim);
+  font-size: calc(var(--ui-font-size) - 2px);
+  line-height: 1.3;
+}
+/* X11 路径指引：弱化文字，指向设置页 */
+.x11-guide {
+  color: var(--fg-dim);
+  font-size: calc(var(--ui-font-size) - 2px);
+  line-height: 1.4;
+  padding: 4px 0 2px;
+}
+.x11-guide p {
+  margin: 2px 0;
 }
 /* 图标选择：一行自动换行的 Nerd Font 字形网格（nf-linux-* 系列） */
 .icon-row {

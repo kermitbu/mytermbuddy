@@ -48,6 +48,12 @@ export interface TermTab {
     keyData?: string;
     /** 私钥口令（可选） */
     keyPassphrase?: string;
+    /** 是否启用 X11 转发（来自主机配置，仅 SSH 主机有效） */
+    x11Forwarding?: boolean;
+    /** 本地 X Server DISPLAY（仅回环地址允许） */
+    x11Display?: string;
+    /** X11 认证 cookie（敏感，仅本次连接使用，不落盘） */
+    x11Cookie?: string;
   };
   /** tab 类型：terminal=普通终端；broadcast=命令群发分块视图（无对应单会话，不调 close_session） */
   kind?: "terminal" | "broadcast";
@@ -626,6 +632,9 @@ export const usePaneStore = defineStore("pane", () => {
       keyId?: string;
       keyData?: string;
       keyPassphrase?: string;
+      x11Forwarding?: boolean;
+      x11Display?: string;
+      x11Cookie?: string;
     },
   ) => {
     const walk = (node: PaneNode | null): void => {
@@ -642,6 +651,9 @@ export const usePaneStore = defineStore("pane", () => {
             if (patch.keyId !== undefined) t.ssh.keyId = patch.keyId;
             if (patch.keyData !== undefined) t.ssh.keyData = patch.keyData;
             if (patch.keyPassphrase !== undefined) t.ssh.keyPassphrase = patch.keyPassphrase;
+            if (patch.x11Forwarding !== undefined) t.ssh.x11Forwarding = patch.x11Forwarding;
+            if (patch.x11Display !== undefined) t.ssh.x11Display = patch.x11Display;
+            if (patch.x11Cookie !== undefined) t.ssh.x11Cookie = patch.x11Cookie;
           }
           if (patch.name !== undefined) {
             const prefix = t.title.includes(". ") ? t.title.split(". ")[0] : "";
