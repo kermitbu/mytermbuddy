@@ -85,7 +85,8 @@ export const usePanelStore = defineStore("panel", () => {
   /** 各 UI 区域显隐（布局开关 / VSCode 风格，true=显示） */
   const showActivityBar = ref(true);
   const showLeftSidebar = ref(true);
-  const showRightSidebar = ref(true);
+  /** 右栏默认没有 active 面板，开关初始为关，避免标题栏按钮高亮却看不到侧栏；首次开启由 toggleRightSidebar 自动激活一个面板 */
+  const showRightSidebar = ref(false);
 
   /** 「帮助 → 关于 MyTerm」弹窗显隐：由标题栏菜单打开，弹窗在 App.vue 全局挂载一次 */
   const showAboutDialog = ref(false);
@@ -105,8 +106,8 @@ export const usePanelStore = defineStore("panel", () => {
   /** 当前打开的主区独立页面（如设置页，null=未打开）*/
   const mainPage = ref<PanelId | null>(null);
 
-  /** 打开主区页面前的侧栏显隐快照（页面关闭时恢复，无需响应式） */
-  let sidebarVisibleBeforePage = { left: true, right: true };
+  /** 打开主区页面前的侧栏显隐快照（页面关闭时恢复，无需响应式），初值与两侧栏默认值一致 */
+  let sidebarVisibleBeforePage = { left: true, right: false };
 
   // --- getters ---
 

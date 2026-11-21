@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-11-21 修正辅助侧栏开关初始状态
+
+- 背景/动机：用户发现启动后标题栏辅助侧栏按钮高亮（`showRightSidebar` 默认 `true`），但右栏三个 sidebar 面板默认都是 `active: false`，实际看不到侧栏，按钮选中态与实际显示不一致。
+- 关键改动点：`frontend/src/stores/panelStore.ts` 将 `showRightSidebar` 初始值改为 `false`，同步 `sidebarVisibleBeforePage.right` 初值，并补注释说明首次开启由 `toggleRightSidebar` 自动激活面板。
+- 约束与权衡：左栏默认值与各面板 active 状态不变；启动时右栏不高亮、不占位，首次点菜单 / `Ctrl+Alt+B` / ◨ 按钮时由 `toggleRightSidebar` 自动激活「快速命令」等可用面板，按钮随之高亮；无终端等无可用面板场景仍保持无内容。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：启动后辅助侧栏按钮不高亮、右栏不显示；首次点击后出现「快速命令」面板且按钮高亮。
+
 ## 2026-11-21 切换辅助侧栏时自动激活右栏面板
 
 - 背景/动机：用户反馈菜单「视图 → 切换辅助侧栏」没什么效果。根因是该开关只翻转 `showRightSidebar`，而右栏渲染还要求存在 `activeRightPanel`；默认右栏三个 sidebar 面板均为 inactive，切换布尔值不会产生任何可见变化。
