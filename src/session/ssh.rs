@@ -76,9 +76,14 @@ pub struct PublicKeyRef {
 /// 安全约束：本地 X Server 一旦被远端连上，远端即可完全控制它（截屏 / 键盘记录 / 注入）。
 /// 因此 DISPLAY 的主机部分强制仅允许回环地址（127.0.0.1 / ::1 / localhost），拒绝远程地址；
 /// cookie 可空（适配 VcXsrv「Disable access control」），但绝不写日志。
+///
+/// 平台边界（当前仅 Windows/TCP）：`server_addr` 是 TCP 地址，本地 X Server 由用户安装的
+/// VcXsrv 提供。未来支持 Linux 时需扩展为 Unix socket（`/tmp/.X11-unix/XN`）并读取
+/// XAUTHORITY（`~/.Xauthority`）做本地认证；详见 `docs/AICHANGELOG.md` 的 Linux 待办。
 #[derive(Clone)]
 pub struct X11Config {
-    /// 本地 X Server 的 TCP 地址（已完成 DISPLAY 解析 + 回环校验，形如 `127.0.0.1:6000`）
+    /// 本地 X Server 的 TCP 地址（已完成 DISPLAY 解析 + 回环校验，形如 `127.0.0.1:6000`）。
+    /// Linux 待办：此处需能表示 Unix socket 路径，或新增独立的 socket 字段。
     pub server_addr: String,
     /// X11 认证协议（固定 MIT-MAGIC-COOKIE-1）
     pub auth_protocol: String,
@@ -91,7 +96,12 @@ pub struct X11Config {
 /// 解析本地 DISPLAY 为 X Server TCP 地址（`host:port`）。
 ///
 /// 支持两种写法：`127.0.0.1:0.0`（DISPLAY 语义，端口 = 6000 + display）与
-/// `127.0.0.1:6000`（直写端口）。主机部分仅允许回环地址，其余一律拒绝。
+/// `127.0.0.1:6000`（直写端口）。空主机 `:0.0` 也接受（按 127.0.0.1 处理）。
+/// 主机部分仅允许回环地址，其余一律拒绝。
+///
+/// Linux 待办：Linux 本地 X Server（Xorg/XWayland）默认走 Unix socket，DISPLAY 形如 `:0`，
+/// 对应 `/tmp/.X11-unix/X0`。当前把 `:0.0` 解析成 TCP `127.0.0.1:6000`，在 Linux 上会连错目标；
+/// 需按平台分支：Windows 保持 TCP，Linux 解析为 Unix socket 路径并放行无主机写法。
 ///
 /// # 返回
 /// `Ok((addr, screen))`；非法参数（空串 / 非回环 / 端口越界 / 格式错）返回 `Err`。
@@ -169,6 +179,9 @@ pub(crate) fn build_x11_config(display: &str, cookie: &str) -> Option<X11Config>
 /// 职责：X11 转发需要本地 X Server 时，先探测回环 6000 端口是否已有实例在监听；
 /// 有则复用（不重复拉起），无则从用户本机已安装的 VcXsrv 拉起，并在本对象销毁时回收本进程拉起的实例。
 /// MyTerm 不分发第三方 GPL 二进制：VcXsrv 由用户自行下载安装（见新建连接对话框的 X11 指引）。
+///
+/// Linux 待办：Linux 桌面（X11 会话的 Xorg / Wayland 会话的 XWayland）自带 X Server，
+/// 无需本管理器拉起；到时按平台跳过探测/拉起，改为读取 DISPLAY + XAUTHORITY 直连既有实例。
 pub struct XServerManager {
     /// 由本进程拉起的 X Server 子进程；复用系统已有实例时为 None
     child: std::sync::Mutex<Option<std::process::Child>>,
@@ -350,6 +363,10 @@ impl Handler for SshHandler {
     /// 未启用转发时直接拒绝（丢弃 reply 即自动 reject）；启用时接受 channel 并在后台
     /// task 把它与本地 X Server 的 TCP 连接双向桥接。桥接在独立 task 中进行，不阻塞
     /// russh 的事件循环。连接失败仅记日志并关闭 channel。
+    ///
+    /// Linux 待办：下方 `TcpStream::connect(&cfg.server_addr)` 写死 TCP；Linux 本地 X Server
+    /// 用 Unix socket（`/tmp/.X11-unix/XN`），需改用 `tokio::net::UnixStream`，并注入
+    /// XAUTHORITY cookie 完成本地认证（当前 `-ac`/空 cookie 方案不适用）。
     fn server_channel_open_x11(
         &mut self,
         channel: Channel<Msg>,

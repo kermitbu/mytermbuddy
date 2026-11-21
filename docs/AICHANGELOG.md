@@ -1,5 +1,18 @@
 # AI 变更记录
 
+## 2026-11-21 标注 Linux 平台 X11 适配待办（仅文档/注释，不改行为）
+
+- 背景/动机：用户规划 MyTerm 未来支持 Linux 平台，关注本地 X Server 来源与连接方式在 Linux 上的差异（Linux 桌面自带 Xorg/XWayland，无需下载 VcXsrv）。当前 X11 转发按 Windows/TCP 假设实现，先把差异与待办写进代码注释和变更记录，不做实际改动。
+- 关键改动点：在 `src/session/ssh.rs` 的 `X11Config` 结构注释、`parse_x11_display` 文档、`server_channel_open_x11` 文档、`XServerManager` 结构注释四处标注「Linux 待办」。
+- 约束与权衡：**仅注释，零行为变更**，Windows 现有流程不受影响；待办内容为规划性说明，不代表已实现。
+- Linux 待办清单（未来实施时的差异点）：
+  1. **X Server 来源**：Linux 的 X11 会话有 Xorg、Wayland 会话有 XWayland，系统自带，无需 `XServerManager` 拉起/回收；按平台跳过探测与拉起，改为直连既有实例。
+  2. **连接方式**：Windows 走 TCP `127.0.0.1:6000`（VcXsrv）；Linux 走 Unix socket `/tmp/.X11-unix/XN`，需把 `server_addr: String` 扩展为可表示 socket 路径（或新增字段），桥接处 `TcpStream::connect` 改为 `tokio::net::UnixStream`。
+  3. **DISPLAY 解析**：Linux 形如 `:0` / `:1`（无主机段），当前 `parse_x11_display` 把 `:0.0` 解析成 TCP `127.0.0.1:6000` 会连错目标；需按平台分支解析。
+  4. **本地认证**：Windows 用 `-ac` 禁用访问控制 + 空 cookie；Linux X Server 需从 `~/.Xauthority`（或 `XAUTHORITY` 环境变量）读取 MIT-MAGIC-COOKIE-1 完成本地认证——这与发给 sshd 的 x11-req cookie 是两码事，不能混用。
+  5. **安全白名单**：当前「仅回环地址」护栏针对 TCP；Unix socket 场景需改为校验 socket 路径归属本地用户、防越权。
+- 验证：本次仅注释，待 `cargo check` / `clippy -D warnings` / `cargo test --no-default-features` 通过确认无回归。
+
 ## 2026-11-21 修复 X11 指引弹窗「下载链接点击无反应 + 底部多余链接」
 
 - 背景/动机：实机反馈 X11 缺失提示弹窗里 `<a target="_blank">` 在 Tauri WebView 中被拦截、点击无反应，且底部另加的纯文本 URL 兜底显得多余。
