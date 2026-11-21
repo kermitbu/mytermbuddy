@@ -6,6 +6,7 @@
  * - 根据 dockSide（'left' | 'right'）显示 store 里 active 的那个面板
  * - 标题区可拖拽到另一栏（改变 dockSide，坐标判定复用 store.dockSideFromX）
  * - 标题区纯点击无操作（收起/展开侧栏只经 Activity Bar 图标切换）
+ * - 快速命令面板的「新建命令 / 新建分组 / 折叠所有」按钮挂在标题栏右侧（按钮 pointerdown 阻止拖拽）
  * - 拖拽 dock 时整栏蓝色高亮（highlight prop，由 App.vue 根据鼠标位置下发）
  * - 面板内容均为真实组件，数据由各 store / Rust event 驱动
  *
@@ -13,6 +14,7 @@
 import { computed, ref, watch, onBeforeUnmount, defineAsyncComponent } from "vue";
 import { usePanelStore, type DockSide } from "../stores/panelStore";
 import { usePaneStore } from "../stores/paneStore";
+import { useQuickCommandStore } from "../stores/quickCommandStore";
 import { attachOverlayScrollbar } from "../overlayScrollbar";
 // 会话面板是首屏默认显示的唯一面板，保持同步加载。
 import SessionPanel from "./SessionPanel.vue";
@@ -31,6 +33,12 @@ const props = defineProps<{ dockSide: DockSide; highlight?: boolean }>();
 
 const store = usePanelStore();
 const pane = usePaneStore();
+const qc = useQuickCommandStore();
+
+/** 快速命令标题栏工具：把按钮动作转发给面板内部处理（面板按需加载，避免直接持有其方法） */
+const emitQuickAction = (action: "new-command" | "new-group" | "toggle-all") => {
+  window.dispatchEvent(new CustomEvent("myterm:quick-command-action", { detail: action }));
+};
 
 /** 本栏当前独占显示的面板 */
 const panel = computed(() =>
@@ -167,12 +175,40 @@ onBeforeUnmount(() => {
     >
       <span class="panel-icon" v-html="getPanelIconSvg(panel.id)" />
       <span class="panel-title">{{ panel.title }}</span>
+      <!-- 快速命令面板的工具按钮提到标题栏；pointerdown 阻止拖拽，避免按钮误触 dock -->
+      <div v-if="panel.id === 'quick-commands'" class="panel-tools">
+        <button
+          class="panel-tool"
+          title="新建命令"
+          @pointerdown.stop
+          @click.stop="emitQuickAction('new-command')"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
+        </button>
+        <button
+          class="panel-tool"
+          title="新建分组"
+          @pointerdown.stop
+          @click.stop="emitQuickAction('new-group')"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3.5h4L7 5h7v7.5H1.5z" /><path d="M8 7v4M6 9h4" /></svg>
+        </button>
+        <button
+          class="panel-tool"
+          :title="qc.areAllGroupsCollapsed ? '展开所有' : '折叠所有'"
+          @pointerdown.stop
+          @click.stop="emitQuickAction('toggle-all')"
+        >
+          <svg v-if="qc.areAllGroupsCollapsed" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4l5 5 5-5" /><path d="M3 8l5 5 5-5" /></svg>
+          <svg v-else viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8l5-5 5 5" /><path d="M3 12l5-5 5 5" /></svg>
+        </button>
+      </div>
     </header>
 
     <!-- 面板内容 -->
     <div
       class="panel-content"
-      :class="{ 'panel-content--flush': panel.id === 'sessions' || panel.id === 'file-tree' || panel.id === 'command-history' || panel.id === 'resource-monitor' }"
+      :class="{ 'panel-content--flush': panel.id === 'sessions' || panel.id === 'file-tree' || panel.id === 'quick-commands' || panel.id === 'command-history' || panel.id === 'resource-monitor' }"
     >
       <!-- 会话面板：两段式（主机分组 / 连接树：主机为父、会话为子） -->
       <template v-if="panel.id === 'sessions'">
@@ -285,6 +321,40 @@ onBeforeUnmount(() => {
   font-size: calc(var(--ui-font-size) - 1px);
   font-weight: 600;
   color: var(--fg-muted);
+}
+
+/* 标题栏右侧工具按钮（快速命令面板）：常驻显示，hover 高亮 */
+.panel-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+.panel-tool {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-dim);
+  cursor: default;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.panel-tool:hover {
+  background: var(--border-strong);
+  color: var(--fg);
+}
+.panel-tool svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .panel-content {

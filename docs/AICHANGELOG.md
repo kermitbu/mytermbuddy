@@ -1,5 +1,19 @@
 # AI 变更记录
 
+## 2026-11-21 快速命令标题栏工具按钮上移到 SidePanel
+
+- 背景/动机：用户指出快速命令面板出现两个「快速命令」标题——SidePanel 标题栏已显示面板名，面板内部又有一行 `sp-head`，且新建命令 / 新建分组 / 折叠所有三个按钮藏在内部标题行里。要求去掉内部标题，把按钮完全提到 SidePanel 标题栏。
+- 关键改动点：`QuickCommandsPanel.vue` 删除内部 `sp-head`（标题 + caret + 三个工具按钮）及 `collapsed.list` / `toggle` / `allCollapsed` / `toggleAll`，列表直接渲染；新增 `myterm:quick-command-action` 全局事件监听处理三个动作（折叠动作改为只切换全部分组折叠，不再有列表级折叠）。`SidePanel.vue` 在标题栏右侧为 `quick-commands` 面板渲染同款三个按钮，点击 emit 该事件，按钮 `@pointerdown.stop` 避免触发标题栏 dock 拖拽；同时把 `quick-commands` 加入 `panel-content--flush`，列表紧贴标题栏。折叠按钮的图标与 title 由 store 的 `areAllGroupsCollapsed` 驱动，折叠 / 展开时切换向下 / 向上双箭头，补上原先内部按钮随状态变化的样式。
+- 约束与权衡：按钮逻辑仍留在面板组件内（面板异步加载，SidePanel 不直接持有面板方法），仅通过命名事件转发，符合命令历史面板的全局事件先例；SidePanel 只读 `quickCommandStore.areAllGroupsCollapsed` 用于图标，不重复维护折叠状态；三个按钮的 title / SVG 与原内部按钮一致；`panel-content--flush` 只影响顶部留白，不改行布局。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：面板内只剩一个标题、标题栏右侧显示三个按钮且点击可用、折叠按钮图标随分组折叠状态切换、按钮不误触 dock 拖拽。
+
+## 2026-11-21 快速命令面板对齐命令历史样式并收敛操作到右键菜单
+
+- 背景/动机：用户希望快速命令的列表样式与命令历史一致，行内只留执行箭头，编辑 / 删除等操作收进右键菜单，并把历史面板显示时间的位置用于显示该命令的快捷键。
+- 关键改动点：`frontend/src/components/QuickCommandsPanel.vue` 命令行改用与历史面板相同的 `.ch-row` / `.ch-body` / `.ch-actions` 布局（斑马纹、底分隔线、选中态、hover 浮现箭头一致），右侧 `.ch-meta` 位放快捷键徽标；移除行内编辑 / 删除按钮与分组行的 × 删除按钮，新增 Teleport 右键菜单（命令行：编辑命令 / 删除命令；分组行：删除分组），沿用历史面板的视口边界定位与 pointerdown / Esc 关闭方式。
+- 约束与权衡：顶部「新建命令 / 新建分组 / 折叠所有」工具按钮保留；执行箭头默认隐藏（`opacity: 0`，仍占 26px 位），hover 整行才浮现，无终端等禁用场景始终不显示；组内缩进引导线、选中态与 SQLite 持久化逻辑未改；右键菜单 Teleport 到 body 避免被列表 `overflow` 裁剪，样式在本组件 scoped 内定义，不改动命令历史面板。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：行样式与历史一致、行内只有 ▶、快捷键出现在右侧时间位、右键命令行 / 分组弹出对应菜单且点外部或 Esc 可关闭。
+
 ## 2026-11-21 修正辅助侧栏开关初始状态
 
 - 背景/动机：用户发现启动后标题栏辅助侧栏按钮高亮（`showRightSidebar` 默认 `true`），但右栏三个 sidebar 面板默认都是 `active: false`，实际看不到侧栏，按钮选中态与实际显示不一致。
