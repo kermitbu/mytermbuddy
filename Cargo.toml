@@ -2,7 +2,7 @@
 name = "myterm"
 version = "0.3.1"
 edition = "2021"
-description = "MyTerm —— VSCode 级终端 IDE (Phase 1)"
+description = "MyTerm 一款基于 Tauri 的终端应用"
 authors = ["MyTerm Team"]
 
 [dependencies]
@@ -13,15 +13,15 @@ serde_json = "1"
 serde_yaml = "0.9"
 log = "0.4"
 env_logger = "0.11"
-# Phase 2：多线程 runtime（Arc<Runtime> 注入 Tauri State，Phase 3 起 spawn PTY/SSH 任务用）
+# 多线程 runtime（Arc<Runtime> 注入 Tauri State）
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"] }
-# Phase 3：终端 VT 解析引擎 + 本地 PTY
+# 终端 VT 解析引擎 + 本地 PTY
 alacritty_terminal = "0.24"
 portable-pty = "0.8"
-# Phase 5：SSH 客户端（密码登录；依赖清单 CODING_STANDARD 2.3 预声明版本）。
+# SSH 客户端（密码登录；依赖清单 CODING_STANDARD 2.3 预声明版本）。
 # 0.62 默认加密后端 aws-lc-rs 需要 NASM（本机未装）；改用 ring 后端（与 0.51 一致，纯编译无 NASM 依赖）。
 russh = { version = "0.62.4", default-features = false, features = ["flate2", "ring", "rsa"] }
-# Phase 6：凭据/密钥/known_hosts 加密落盘。ring 已是 russh 的加密后端，显式声明以直接用其 AEAD(KDF)。
+# 凭据/密钥/known_hosts 加密落盘。ring 已是 russh 的加密后端，显式声明以直接用其 AEAD(KDF)。
 ring = "0.17"
 russh-sftp = "3.0.1"
 # 资源管理器右键「用 MyTerm 打开」：第二次启动把目录参数转交给已运行实例

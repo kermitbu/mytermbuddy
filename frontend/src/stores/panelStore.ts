@@ -102,7 +102,7 @@ export const usePanelStore = defineStore("panel", () => {
     set: (v: boolean) => (cfg.config.showTimestamps = v),
   });
 
-  /** 当前打开的主区独立页面（如设置页，null=未打开）。Phase 2 会被正式 Tab 系统替代 */
+  /** 当前打开的主区独立页面（如设置页，null=未打开）*/
   const mainPage = ref<PanelId | null>(null);
 
   /** 打开主区页面前的侧栏显隐快照（页面关闭时恢复，无需响应式） */
