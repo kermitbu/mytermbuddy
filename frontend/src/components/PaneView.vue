@@ -356,6 +356,23 @@ const scrollTabs = (dir: -1 | 1) => {
   tabbarEl.value?.scrollBy({ left: dir * TAB_SCROLL_STEP, behavior: "smooth" });
 };
 
+/**
+ * tab 栏滚轮：鼠标停在标签上时，垂直滚轮转为水平滚动（VSCode 风格）。
+ * - 内容未溢出时不拦截，避免无意义地吞掉滚轮；
+ * - 触控板横向滚动（|deltaX| 占优）交给浏览器原生处理，避免重复滚动；
+ * - deltaMode 0=像素 / 1=行 / 2=页，统一折算成像素再改 scrollLeft。
+ */
+const onTabWheel = (e: WheelEvent) => {
+  const bar = tabbarEl.value;
+  if (!bar || bar.scrollWidth - bar.clientWidth <= 1) return;
+  if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  const delta = e.deltaY;
+  if (!delta) return;
+  e.preventDefault();
+  const factor = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? bar.clientWidth : 1;
+  bar.scrollLeft += delta * factor;
+};
+
 /** tab 增删/改名会改变总宽度，重新判断箭头显隐 */
 watch(
   () =>
@@ -433,7 +450,7 @@ onUnmounted(() => {
           </svg>
         </button>
       </template>
-      <div ref="tabbarEl" class="pane-tabbar" @scroll="updateTabScrollHints">
+      <div ref="tabbarEl" class="pane-tabbar" @scroll="updateTabScrollHints" @wheel="onTabWheel">
         <div
           v-for="t in node.tabs"
           :key="t.id"

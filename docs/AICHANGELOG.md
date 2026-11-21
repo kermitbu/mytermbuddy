@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-11-21 tab 栏支持滚轮转为水平滚动
+
+- 背景/动机：用户反馈多个 tab 溢出时只能拖滚动条或点箭头，希望鼠标停在标签上时滚轮也能左右切换标签（VSCode 风格）。
+- 关键改动点：`frontend/src/components/PaneView.vue` 新增 `onTabWheel` 并绑定到 `.pane-tabbar` 的 `wheel` 事件——垂直滚轮（`deltaY`）折算成 `scrollLeft` 实现左右滚动；内容未溢出时不拦截；触控板横向滚动（`|deltaX|` 占优）交回浏览器原生处理避免重复；`deltaMode` 像素 / 行 / 页折算成像素。滚动后的 `scroll` 事件沿用现有 `updateTabScrollHints` 刷新箭头与自绘滚动条。
+- 约束与权衡：只接管垂直滚轮，不改变终端区域滚轮（终端画布不在 tabbar 内，事件不冒泡到此处）；箭头固定步长平滑滚动与滚动条拖拽保持不变；无溢出时完全不 `preventDefault`，避免吞掉无效滚轮。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：鼠标停在标签上垂直滚轮可左右滚动、到两端箭头禁用态正确、终端区域滚轮仍正常滚动缓冲。
+
 ## 2026-11-21 修复 tab 栏横向滚动条与标签重叠且无法拖动
 
 - 背景/动机：用户反馈 tab 数量超过一屏时，底部滚动条与 tab 重叠、拖动被 tab 抢走。根因是 tabbar 把原生横向滚动条压成 `height: 0`，只留自绘 thumb 显示；自绘 thumb 画在栏底往上 10px，而 tab 因原生条不占位延伸到栏底，两者重叠；自绘层 `pointer-events:none` 又把拖拽穿透给下面的 tab，被 tab 拖拽逻辑接管。
