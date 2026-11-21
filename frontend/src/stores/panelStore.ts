@@ -257,6 +257,28 @@ export const usePanelStore = defineStore("panel", () => {
   };
 
   /**
+   * 切换辅助侧栏显隐（菜单「视图 → 切换辅助侧栏」/ Ctrl+Alt+B / 标题栏 ◨ 三处共用）。
+   * 只翻转布尔值时若右栏没有活动面板，界面不会有任何变化；因此打开时若无活动面板，
+   * 按面板定义顺序自动激活首个当前可用的右侧 sidebar 面板，让切换立刻可见。
+   */
+  const toggleRightSidebar = () => {
+    if (showRightSidebar.value || activeRightPanel.value) {
+      showRightSidebar.value = !showRightSidebar.value;
+      return;
+    }
+    const fallback = panels.value.find(
+      (p) => p.dockSide === "right" && p.openIn === "sidebar" && isPanelEnabled(p.id),
+    );
+    if (fallback) {
+      // selectPanel 内部会展开右栏并独占激活该面板；启用规则在上方已过滤
+      selectPanel(fallback.id);
+    } else {
+      // 无可用面板（如尚无终端会话）时只切开关，右栏因无内容仍不渲染
+      showRightSidebar.value = true;
+    }
+  };
+
+  /**
    * 拖拽 dock：修改面板的 dockSide。
    * 拖拽完成后，如果目标栏当前有 active 面板 → 切到被拖拽面板；
    * 如果目标栏没有 active 面板 → 被拖拽面板自动成为 active。
@@ -358,6 +380,7 @@ export const usePanelStore = defineStore("panel", () => {
     isPanelEnabled,
     // actions
     selectPanel,
+    toggleRightSidebar,
     dockPanel,
     dockPanelByX,
     dockSideFromX,

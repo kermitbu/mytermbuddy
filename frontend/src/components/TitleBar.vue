@@ -5,7 +5,7 @@
  * 职责：
  * - 左侧：应用 logo + 标题 + 菜单栏（连接/视图/帮助），三个菜单各有 Alt+字母访问键（标签里的 (X)）
  * - 右侧：布局开关按钮（活动栏 / 主侧栏 / 辅助侧栏）+ 窗口控制（最小/最大/关闭）
- * - 菜单栏"视图"含布局开关项，点击切换对应栏显隐（store.show*）
+ * - 菜单栏"视图"含布局开关项，点击切换对应栏显隐（辅助侧栏统一走 store.toggleRightSidebar）
  * - 菜单栏"帮助"含"关于 MyTerm"，打开全局挂载的关于弹窗（store.showAboutDialog）
  * - 标题栏 @mousedown 用 mouse 事件 + setPosition 自管拖拽（Tauri 的 startDragging / data-tauri-drag-region 在本环境不稳定）；按钮 @mousedown.stop 阻止拖拽冒泡
  *
@@ -48,7 +48,7 @@ const menus: MenuGroup[] = [
     items: [
       { label: "切换活动栏", shortcut: "Ctrl+Shift+B", action: () => (store.showActivityBar = !store.showActivityBar), checked: () => store.showActivityBar },
       { label: "切换主侧栏", shortcut: "Ctrl+B", action: () => (store.showLeftSidebar = !store.showLeftSidebar), checked: () => store.showLeftSidebar },
-      { label: "切换辅助侧栏", shortcut: "Ctrl+Alt+B", action: () => (store.showRightSidebar = !store.showRightSidebar), checked: () => store.showRightSidebar },
+      { label: "切换辅助侧栏", shortcut: "Ctrl+Alt+B", action: () => store.toggleRightSidebar(), checked: () => store.showRightSidebar },
       { label: "显示行号", action: () => (store.showLineNumbers = !store.showLineNumbers), checked: () => store.showLineNumbers },
       { label: "显示时间", action: () => (store.showTimestamps = !store.showTimestamps), checked: () => store.showTimestamps },
     ],
@@ -139,7 +139,7 @@ const onMenuKeydown = (e: KeyboardEvent) => {
   if (!(e.ctrlKey || e.metaKey)) return;
   const key = e.key.toLowerCase();
   if (key === "b" && e.altKey) {
-    store.showRightSidebar = !store.showRightSidebar;
+    store.toggleRightSidebar();
   } else if (key === "b" && e.shiftKey) {
     store.showActivityBar = !store.showActivityBar;
   } else if (key === "b") {
@@ -365,7 +365,7 @@ const onDragEnd = () => {
         :aria-pressed="store.showRightSidebar"
         :title="store.showRightSidebar ? '隐藏辅助侧栏' : '显示辅助侧栏'"
         @mousedown.stop
-        @click="store.showRightSidebar = !store.showRightSidebar"
+        @click="store.toggleRightSidebar()"
         @dblclick.stop
       >◨</button>
       <button class="tb-win-btn" title="最小化" @mousedown.stop @click="minimize" @dblclick.stop>

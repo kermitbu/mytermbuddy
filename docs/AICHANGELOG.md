@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-11-21 切换辅助侧栏时自动激活右栏面板
+
+- 背景/动机：用户反馈菜单「视图 → 切换辅助侧栏」没什么效果。根因是该开关只翻转 `showRightSidebar`，而右栏渲染还要求存在 `activeRightPanel`；默认右栏三个 sidebar 面板均为 inactive，切换布尔值不会产生任何可见变化。
+- 关键改动点：`frontend/src/stores/panelStore.ts` 新增 `toggleRightSidebar` action，打开时若无活动右栏面板，按面板定义顺序自动激活首个当前可用的右侧 sidebar 面板（复用 `isPanelEnabled` 过滤，再交给 `selectPanel` 展开右栏并独占激活）；`frontend/src/components/TitleBar.vue` 的菜单项、`Ctrl+Alt+B` 与标题栏 ◨ 按钮统一改调该 action，避免三处入口逻辑漂移。
+- 约束与权衡：关闭侧栏保持原语义；已有活动面板时只切显隐，不替换用户当前选择；无终端 / 无可用右栏面板时仍只切开关（右栏因无内容不渲染），不强行激活被禁用面板；`selectPanel` 顺带处理设置页退出、隐藏面板恢复与同栏独占，不重复实现。`Ctrl+Alt+B` 键位与布局结构未改。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：右栏无内容时关掉再打开开关，会自动出现「快速命令」面板（有终端前提下）；已有活动面板时切换仍只收起 / 展开。
+
 ## 2026-11-21 清理已实现功能的 Phase 注释并梳理未完成项
 
 - 背景/动机：代码注释里保留了大量早期 Phase / 占位说明，其中配置、SSH、SFTP、监控、密钥、会话、历史、搜索、终端渲染等早已落地，继续留在注释里会误导维护者；同时需要把真正未完成项单独梳理出来。
