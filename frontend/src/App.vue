@@ -2,17 +2,17 @@
 /**
  * App.vue —— 全局布局容器
  *
- * Phase 1 实现内容（纯前端，零业务后端）：
+ * 应用外壳与全局联动：
  * - Activity Bar（7 个 icon，左侧固定 48px）
  * - 左栏（独占模式，显示 activeLeftPanel，宽度可拖拽）
- * - 中间主区（Phase 1 占位，Phase 2 才加 Pane）
+ * - 中间主区（Pane 树 + TerminalCanvas）
  * - 右栏（独占模式，显示 activeRightPanel，宽度可拖拽）
  * - 两个 SplitBar（可拖拽调整左/右栏宽度）
  * - Activity Bar icon 可拖拽 dock 到另一栏（改变 panel.dockSide）
- * - 侧边面板标题区也可拖拽 dock 到另一栏（Phase 1 修复）
+ * - 侧边面板标题区也可拖拽 dock 到另一栏
  * - 拖拽 dock 时目标栏显示蓝色高亮提示（dock-drag-move 事件驱动）
  * - SplitBar 可拖拽调整左/右栏宽度
- * - 全部是 Vue DOM，零 Rust invoke
+ * - 布局为 Vue DOM；业务数据通过 invoke / event 与各 store 联动
  *
  * 性能注意（CODING_STANDARD 1.4/1.7/1.8 节）：
  * - 终端 Canvas 的 `contain: paint layout; will-change: transform;`（禁用 `will-change: contents`，非标准）在 TerminalCanvas.vue 内
@@ -85,10 +85,10 @@ onMounted(async () => {
     .catch((err) => console.warn("take_open_directory failed:", err));
 });
 
-// 快速命令全局快捷键触发（store 内匹配 → 命中即占位发送 + 广播事件给面板提示；Phase 9 收编统一快捷键管理）
+// 快速命令全局快捷键触发（store 内匹配 → 命中即发送真实命令 + 广播事件给面板提示；Phase 9 收编统一快捷键管理）
 useQuickCommandStore().bindShortcutTrigger();
 
-// ===== Phase 9 全局快捷键（搜索 / 新建终端）=====
+// ===== 全局快捷键（搜索 / 新建终端）=====
 import { comboMatches, isTypingTarget } from "./shortcuts";
 
 /** 确保搜索面板打开（selectPanel 是 toggle，已打开时调用会把它关掉） */

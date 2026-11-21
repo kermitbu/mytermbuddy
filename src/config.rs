@@ -1,4 +1,4 @@
-//! config —— 应用配置（config.yaml）读写（Phase 7）
+//! config —— 应用配置（config.yaml）读写
 //!
 //! 职责：
 //! - 启动时加载 YAML 配置，缺失/损坏则用默认值并补写一份可编辑模板；

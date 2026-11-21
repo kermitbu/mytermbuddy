@@ -37,7 +37,7 @@ export interface Host {
   icon?: number;
   /** 用户为连接图标挑选的颜色（十六进制，如 #89b4fa）；存在时侧栏/标签页图标用该色，否则沿用默认 */
   iconColor?: string;
-  /** Phase 6 M4 认证方式：password=密码登录；key=引用密钥库密钥（keyId）；key_inline=内联私钥（keyData） */
+  /** 认证方式：password=密码登录；key=引用密钥库密钥（keyId）；key_inline=内联私钥（keyData） */
   authMethod?: "password" | "key" | "key_inline";
   /** 密钥库中的密钥 id（authMethod=key 时使用） */
   keyId?: string;
@@ -142,7 +142,7 @@ export const useSessionStore = defineStore("session", () => {
   // 主区 pane 树（引入以按主机汇总已开终端；paneStore 不反向依赖本 store，无循环引用）
   const pane = usePaneStore();
   // 主机/会话列表以 Rust SessionManager 推送的真实数据为准（initSessionSync 拉取 + 订阅 session-list）；
-  // 不预置占位假数据，避免会话面板出现无真实连接的伪主机（Phase 1 的演示分组已移除）。
+  // 不预置占位假数据，避免会话面板出现无真实连接的伪主机。
   const hostGroups = ref<HostGroup[]>([]);
   const sessions = ref<Session[]>([]);
   const selectedHostId = ref<string | null>(null);
@@ -421,7 +421,7 @@ export const useSessionStore = defineStore("session", () => {
     return real(hostGroups.value).length > 0 && all(hostGroups.value);
   };
 
-  /** 新建主机（占位：Phase 1 仅前端生成，默认视为已连接并自动产生一个默认会话；Phase 4 接入 Rust 真实 SSH 连接）。分组可填可选：填已有分组名归入、填新名新建分组 */
+  /** 新建主机：已接入 Rust 真实 SSH 连接，默认视为已连接并自动产生一个默认会话。分组可填可选：填已有分组名归入、填新名新建分组 */
   let hostSeq = 0;
   let sessionSeq = 0;
   const createHost = (payload: {
@@ -438,7 +438,7 @@ export const useSessionStore = defineStore("session", () => {
     keyData?: string;
     keyPassphrase?: string;
   }) => {
-    // 带地址 = SSH 真实连接目标（Phase 5）；无地址 = 本地预设主机
+    // 带地址 = SSH 真实连接目标；无地址 = 本地预设主机
     const isSsh = !!(payload.address && payload.address.trim());
     const id = `h_${Date.now()}_${hostSeq++}`;
     const name =
@@ -918,7 +918,7 @@ export const useSessionStore = defineStore("session", () => {
     invoke("host_set_group", { hostId, group }).catch((e) => console.warn("host_set_group failed:", e));
   };
 
-  // --- 命令群发（Phase 4 接 Rust broadcast_command 真实写入多 PTY） ---
+  // --- 命令群发（Rust broadcast_command 真实写入多 PTY） ---
   /** 群发目标列表（弹窗选择后整体写入；每个目标自带会话标识，可复用已开会话或新开 bc_ 会话） */
   const broadcastTargets = ref<BroadcastTarget[]>([]);
   /** 后端群发会话 id（create_broadcast 返回）；broadcast_command 按此 id 扇出，

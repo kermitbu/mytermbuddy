@@ -1,6 +1,6 @@
 //! MyTerm —— 主入口
 //!
-//! Phase 3 职责：在 Phase 2 的 tokio runtime 装配之上，接入终端业务模块：
+//! 职责：在 tokio runtime 装配之上，接入终端业务模块：
 //! `channel`（每 pane 独立 channel 对、容量 256、方向性丢弃策略）、
 //! `terminal`（alacritty_terminal::Term 封装 + grid 游程快照 + 按键映射纯函数）、
 //! `session`（本地 PTY 会话 + SessionRegistry + Tauri commands）。
@@ -39,7 +39,7 @@ fn main() {
         .filter_level(log::LevelFilter::Warn)
         .init();
 
-    // 全局唯一多线程 tokio runtime（Phase 2 引入），PTY/Term 后台任务共享。
+    // 全局唯一多线程 tokio runtime，PTY/Term 后台任务共享。
     // 启动优化：`Runtime::new()` 默认按 CPU 核数创建十几个 OS 线程，属冷启动固定开销；
     // 本项目重活（PTY 读、shell 深度探测）都在 spawn_blocking 池，异步 worker 固定 4 个足够。
     let runtime = Arc::new(
@@ -128,7 +128,7 @@ fn main() {
             // 可安全克隆 handle 供后续事件推送。setup 在主线程同步执行、返回前窗口不显示，
             // 故这里只允许纯内存 / 少量文件读取，外部进程探测一律放到后台任务。
             let handle = app.handle().clone();
-            // Phase 7：加载 config.yaml（主题/字号/回滚/快捷键等），供设置页与各 command 读取。
+            // 加载 config.yaml（主题/字号/回滚/快捷键等），供设置页与各 command 读取。
             // 放在 setup 内注册 State，是因为配置路径解析依赖 AppHandle（获取用户主目录）。
             let config_state = config::ConfigState::load(app.handle());
             // 窗口底色由 tauri.conf.json 静态固化，这里按 config.yaml 的主题同步一次：

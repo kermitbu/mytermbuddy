@@ -1,6 +1,6 @@
-//! session::monitor —— Phase 6 M6：远端资源监控。
+//! session::monitor —— 远端资源监控。
 //!
-//! 复用 M1b（Phase 6）暴露的 russh Handle 在同一 SSH 连接上开独立的 exec channel，
+//! 复用 M1b 暴露的 russh Handle 在同一 SSH 连接上开独立的 exec channel，
 //! 执行只读采集命令解析 `/proc` 与 `df` 得到 CPU / 内存 / 磁盘 / 负载 / 开机时长。
 //! 前端按固定间隔（每 2s）轮询本命令；每次轮询独立开 exec channel（开销小，断开即回收），
 //! 命令均为 `async fn`（Tauri 2 原生支持），直接 `.await` russh 的异步 API。

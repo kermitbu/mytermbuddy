@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * SshKeysPanel —— SSH 密钥管理 + 凭据对库（Phase 6 M3 + M2）
+ * SshKeysPanel —— SSH 密钥管理 + 凭据对库
  *
  * 上块：密钥（生成 ed25519 / 导入任意 OpenSSH-PEM / 列表含算法徽标·指纹·绑定数 / 推送公钥 / 删除）。
  * 下块：凭据对（新建 / 列表脱敏 / 删除）。

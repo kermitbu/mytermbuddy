@@ -225,7 +225,7 @@ impl TermState {
         Self::new_with_history(cols, rows, SCROLLBACK_LINES)
     }
 
-    /// 按配置的回滚行数创建（Phase 7：config.scrollbackLines，设置页可调）
+    /// 按配置的回滚行数创建（config.scrollbackLines，设置页可调）
     pub fn new_with_history(cols: u16, rows: u16, history: usize) -> Self {
         let config = Config {
             scrolling_history: history,

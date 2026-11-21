@@ -158,7 +158,7 @@ onUnmounted(() => {
 
 
 
-// --- 新建分组（弹窗）：Phase 1 仅前端生成顶层分组；Phase 4 可对接真实分组同步 ---
+// --- 新建分组（弹窗）：前端生成顶层分组并同步到 Rust / 数据库 ---
 const showGroupDialog = ref(false);
 const groupNameInput = ref("");
 const openGroupDialog = () => {

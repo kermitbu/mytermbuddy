@@ -1,6 +1,6 @@
-//! session::sftp —— Phase 6 M5：SFTP 远程文件管理器。
+//! session::sftp —— SFTP 远程文件管理器。
 //!
-//! 复用 M1b（Phase 6）暴露的 russh Handle 在同一 SSH 连接上开独立的 SFTP subsystem channel，
+//! 复用 M1b 暴露的 russh Handle 在同一 SSH 连接上开独立的 SFTP subsystem channel，
 //! 与 PTY 交互式会话 / exec 推送公钥互不干扰。每次操作新建一个 SFTP channel（开销小，操作完即回收）。
 //! 命令均为 `async fn`（Tauri 2 原生支持），直接 `.await` russh 的异步 API（无需 block_on）。
 

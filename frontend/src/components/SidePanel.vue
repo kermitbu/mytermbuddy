@@ -7,10 +7,8 @@
  * - 标题区可拖拽到另一栏（改变 dockSide，坐标判定复用 store.dockSideFromX）
  * - 标题区纯点击无操作（收起/展开侧栏只经 Activity Bar 图标切换）
  * - 拖拽 dock 时整栏蓝色高亮（highlight prop，由 App.vue 根据鼠标位置下发）
- * - 面板内容是纯占位（Phase 1 零业务后端，Phase 4+ 接真实数据）
+ * - 面板内容均为真实组件，数据由各 store / Rust event 驱动
  *
- * Phase 1 内容：会话面板显示双层占位（主机列表 + 会话详情），
- * 其他面板显示标题 + 说明文字 + 占位矩形。
  */
 import { computed, ref, watch, onBeforeUnmount, defineAsyncComponent } from "vue";
 import { usePanelStore, type DockSide } from "../stores/panelStore";
@@ -171,7 +169,7 @@ onBeforeUnmount(() => {
       <span class="panel-title">{{ panel.title }}</span>
     </header>
 
-    <!-- 面板内容（Phase 1 占位，Phase 4+ 接真实数据） -->
+    <!-- 面板内容 -->
     <div
       class="panel-content"
       :class="{ 'panel-content--flush': panel.id === 'sessions' || panel.id === 'file-tree' || panel.id === 'command-history' || panel.id === 'resource-monitor' }"
@@ -181,17 +179,17 @@ onBeforeUnmount(() => {
         <SessionPanel />
       </template>
 
-      <!-- 快速命令面板：单级分组 + 折叠 + 新建/删除（Phase 4 接真实发送） -->
+      <!-- 快速命令面板：单级分组 + 折叠 + 新建/删除 + 真实发送 -->
       <template v-else-if="panel.id === 'quick-commands'">
         <QuickCommandsPanel />
       </template>
 
-      <!-- 文件管理面板（Phase 6 M5）：SFTP 远程文件管理器 -->
+      <!-- 文件管理面板：SFTP 远程文件管理器 -->
       <template v-else-if="panel.id === 'file-tree'">
         <SftpPanel />
       </template>
 
-      <!-- 资源监控面板（Phase 6 M6）：复用 M1b Handle 开 exec channel 采集远端 CPU/内存/磁盘 -->
+      <!-- 资源监控面板：复用 M1b Handle 开 exec channel 采集远端 CPU/内存/磁盘 -->
       <template v-else-if="panel.id === 'resource-monitor'">
         <ResourceMonitorPanel />
       </template>
@@ -201,21 +199,21 @@ onBeforeUnmount(() => {
         <SearchPanel />
       </template>
 
-      <!-- SSH 密钥管理面板（Phase 6 M3）：密钥生成/导入/推送 + 凭据对库 -->
+      <!-- SSH 密钥管理面板：密钥生成/导入/推送 + 凭据对库 -->
       <template v-else-if="panel.id === 'ssh-keys'">
         <SshKeysPanel />
       </template>
 
-      <!-- 命令历史（Phase 9）：跨 pane 搜索 + 一键重执行 -->
+      <!-- 命令历史：跨 pane 搜索 + 一键重执行 -->
       <template v-else-if="panel.id === 'command-history'">
         <CommandHistoryPanel />
       </template>
 
-      <!-- 其他面板兜底：当前已无未实现面板，保留占位以防未来新增 -->
+      <!-- 未知面板兜底：正常配置下不可达 -->
       <template v-else>
         <section class="generic-section">
           <h4>{{ panel.title }}</h4>
-          <p class="placeholder">该面板尚未实现</p>
+          <p class="placeholder">未知面板</p>
         </section>
       </template>
     </div>

@@ -1,5 +1,5 @@
 /**
- * Pane Store —— 主区 pane 树 + 终端 tab 管理（Phase 2 纯前端占位，Phase 3 接真实终端）
+ * Pane Store —— 主区 pane 树 + 终端 tab 管理
  *
  * 核心模型：二叉树分屏（类 VSCode 编辑器布局）
  * - 叶子（PaneLeaf）= 一个 Pane 容器，内含若干 tab（终端会话标签）
@@ -42,11 +42,11 @@ export interface TermTab {
     password: string;
     group: string;
     displayName: string;
-    /** Phase 6 M4：密钥库密钥 id（与 keyData 二选一） */
+    /** 密钥库密钥 id（与 keyData 二选一） */
     keyId?: string;
-    /** Phase 6 M4：内联私钥内容 */
+    /** 内联私钥内容 */
     keyData?: string;
-    /** Phase 6 M4：私钥口令（可选） */
+    /** 私钥口令（可选） */
     keyPassphrase?: string;
   };
   /** tab 类型：terminal=普通终端；broadcast=命令群发分块视图（无对应单会话，不调 close_session） */
@@ -406,7 +406,7 @@ export const usePaneStore = defineStore("pane", () => {
    * 群发视图 tab 无对应单会话，不支持复制，返回 null。
    *
    * 说明：起始目录沿用 tab 创建时记录的 cwd，而非原终端当前所在目录
-   * （后端未跟踪运行中 shell 的 cwd，暂不支持「复制当前工作目录」）。
+   * （后端已可查询运行中 shell 的 cwd，但当前未提供「复制当前工作目录」入口）。
    */
   const duplicateTab = (paneId: string, tabId: string): string | null => {
     const leaf = findLeaf(root.value, paneId);

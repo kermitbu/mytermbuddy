@@ -1,5 +1,5 @@
 /**
- * commandHistoryStore —— 命令历史（Phase 9「会话历史：跨 pane 搜索 + 一键重执行」）
+ * commandHistoryStore —— 命令历史（跨 pane 搜索 + 一键重执行）
  *
  * 采集方式：TerminalCanvas 在按键发送时维护当前命令行缓冲，Enter 时以终端画面上的
  * 实际输入行为准（可覆盖 shell 侧 Tab 补全/预测补全这类不经过 keydown 的字符），

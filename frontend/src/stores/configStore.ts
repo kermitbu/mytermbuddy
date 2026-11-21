@@ -1,5 +1,5 @@
 /**
- * configStore —— 应用配置的前端镜像（Phase 7）
+ * configStore —— 应用配置的前端镜像
  *
  * 数据流：启动 `load()` 从后端 config.yaml 读 → 组件直接 `v-model` 改字段 →
  * deep watch 统一 `apply()`（主题/字号）+ 防抖 `set_config` 落盘。

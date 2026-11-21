@@ -1,8 +1,8 @@
 //! session —— 会话域：SessionRegistry + Tauri commands（一个 command 一个功能）
 //!
-//! Phase 3 仅本地 PTY 单机多会话：每个终端 tab 一个 sessionId，对应一个
+//! 本地 PTY 单机多会话：每个终端 tab 一个 sessionId，对应一个
 //! SessionHandle（独立 PTY + Term + channel 对，见 `local::spawn_local_session`）。
-//! Session trait 统一抽象留给 Phase 4 SessionManager 正式化。
+//! Session trait 统一抽象由 SessionManager 统一承载。
 //!
 //! channel 方向约定（架构铁律第 5 条）：
 //! - input_tx（ui_to_backend，丢新）：command sync handler 里 try_send，满了直接丢
@@ -13,7 +13,7 @@
 
 pub mod local;
 
-/// SSH 会话（russh + 密码登录）；Phase 5 新增，与 local 同享 SessionHandle 抽象。
+/// SSH 会话（russh + 密码/公钥登录），与 local 同享 SessionHandle 抽象。
 pub mod ssh;
 
 use std::collections::HashMap;
@@ -53,7 +53,7 @@ pub struct SessionHandle {
 #[derive(Default)]
 pub struct SessionRegistry {
     sessions: Mutex<HashMap<String, SessionHandle>>,
-    /// Phase 6 M1b：SSH 会话底层 russh Handle（供 SFTP / 资源监控复用同一连接开额外 channel）。
+    /// SSH 会话底层 russh Handle（供 SFTP / 资源监控复用同一连接开额外 channel）。
     /// 用 Arc 共享（russh Handle 自身不可 Clone）：注册表与后台 task 各持一份，refcount 归零时连接关闭。
     ssh_handles:
         Mutex<HashMap<String, Arc<russh::client::Handle<crate::session::ssh::SshHandler>>>>,
@@ -99,7 +99,7 @@ impl SessionRegistry {
         Ok(crate::session::local::process_cwd(pid))
     }
 
-    /// Phase 6 M1b：登记 SSH 会话底层 russh Handle，供 SFTP / 资源监控在同一连接开额外 channel。
+    /// 登记 SSH 会话底层 russh Handle，供 SFTP / 资源监控在同一连接开额外 channel。
     pub fn attach_ssh_handle(
         &self,
         session_id: &str,
@@ -229,7 +229,7 @@ impl SessionRegistry {
     }
 }
 
-// ===== SessionManager：主机/会话列表（Phase 4 会话面板真实数据源） =====
+// ===== SessionManager：主机/会话列表（会话面板真实数据源） =====
 
 /// 主机条目（会话面板第一段「主机列表」每一行的数据源）。
 ///
@@ -290,7 +290,7 @@ pub struct BroadcastMember {
     pub session_id: String,
 }
 
-/// 群发会话：Phase 4「命令群发」在后端建模为**单一会话对象**，关联多个已连接主机。
+/// 群发会话：在后端建模为**单一会话对象**，关联多个已连接主机。
 ///
 /// 与前端 `broadcastTargets` 一一对应（members 即各目标会话）。仅作数据模型，
 /// 不进 `session-list` 快照、不在左侧面板展示；网格分块仍按 members 逐个渲染，
@@ -610,7 +610,7 @@ impl SessionManager {
         self.emit_list();
     }
 
-    /// 新增预设主机（前端「新建主机」调用，Phase 5 前仅占位，无真实 SSH 连接）。
+    /// 新增预设主机（前端「新建主机」调用，无 SSH 地址；真实 SSH 连接见 ensure_ssh_host）。
     pub fn add_host(&self, host_id: &str, name: &str, group: &str) {
         {
             let mut inner = self.inner.lock().expect("session manager poisoned");
@@ -642,7 +642,7 @@ impl SessionManager {
         self.emit_list();
     }
 
-    /// 新增/更新 SSH 主机条目（前端「新建主机」调用，Phase 5 起为真实 SSH 连接目标）。
+    /// 新增/更新 SSH 主机条目（前端「新建主机」调用，真实 SSH 连接目标）。
     ///
     /// 与 `add_host`（preset）不同：SSH 主机带地址与端口，初始状态 `connecting`，
     /// 连接成功后由 `register_session` 依据会话数转 `connected`，失败由调用方转 `disconnected`。
@@ -953,7 +953,7 @@ pub fn create_ssh_session(
     }
     // 先置主机状态 connecting（面板即时显示 ●），连接结果由后台 task 覆盖
     manager.ensure_ssh_host(&host_id, &display_name, &host, port, &group);
-    // M4（Phase 6）：若本次通过密钥库中的某把密钥登录，把 host_id 追加到该密钥的 bindings（去重），
+    // 若本次通过密钥库中的某把密钥登录，把 host_id 追加到该密钥的 bindings（去重），
     // 便于 SSH 密钥面板展示「该密钥绑定了几个主机」。
     if let Some(pk) = &public_key {
         if let Some(kid) = &pk.key_id {
@@ -1005,7 +1005,7 @@ pub fn handle_input(
     Ok(())
 }
 
-/// 直写字节流到 PTY stdin（IME 组合输入/粘贴类文本；Phase 4 群发命令复用）
+/// 直写字节流到 PTY stdin（IME 组合输入/粘贴类文本；群发命令复用）
 #[tauri::command]
 pub fn write_session(
     registry: State<'_, SessionRegistry>,
@@ -1086,7 +1086,7 @@ pub fn set_host_group(manager: State<'_, SessionManager>, host_id: String, group
     manager.set_host_group(&host_id, &group);
 }
 
-/// 新增预设主机（前端「新建主机」调用；Phase 5 前仅占位，无真实 SSH 连接）。
+/// 新增预设主机（前端「新建主机」调用；无 SSH 地址；真实 SSH 连接见 ensure_ssh_host）。
 ///
 /// # 参数
 /// - `host_id`：前端生成的唯一标识

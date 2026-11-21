@@ -1,4 +1,4 @@
-//! secrets —— 机密数据加密落盘（Phase 6 地基）
+//! secrets —— 机密数据加密落盘
 //!
 //! 为凭据对（用户名+密码）、SSH 密钥私钥/元数据、known_hosts 等提供**加密存储**。
 //! 设计（首版，可演进）：
@@ -221,7 +221,7 @@ pub fn secret_kv_list(app: AppHandle, ns: String) -> Vec<String> {
     open(&app).map(|s| s.list(&ns)).unwrap_or_default()
 }
 
-// --- 凭据对库（Phase 6 M2）：`credentials` 命名空间，列表脱敏（不回传明文密码） ---
+// --- 凭据对库：`credentials` 命名空间，列表脱敏（不回传明文密码） ---
 
 /// 凭据对元数据（脱敏：仅暴露是否含密码，不回传明文）。
 #[derive(serde::Serialize)]

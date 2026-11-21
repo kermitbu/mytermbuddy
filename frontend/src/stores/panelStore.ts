@@ -9,7 +9,7 @@
 
  * 数据流向：
  * - 面板状态 100% 前端管理，不 invoke Rust
- * - 会话列表/文件树等真实数据由对应 Phase 的 Rust event 推送
+ * - 会话列表/文件树等真实数据由对应 Rust event 推送
 
  * 性能注意：
  * - state 里没有大数组，无需 markRaw
@@ -38,7 +38,7 @@ export type PanelId =
 export interface Panel {
   /** 唯一标识 */
   id: PanelId;
-  /** Activity Bar 上显示的 icon（emoji，Phase 1 用 emoji，后续可换 SVG） */
+  /** Activity Bar 上显示的 icon（SVG，见 getPanelIconSvg） */
   icon: string;
   /** 面板标题 */
   title: string;
@@ -54,7 +54,7 @@ export interface Panel {
 
 /** 8 个面板的初始定义（固定，不允许动态增减；settings 为主区页面固定最底部，其余按 dockSide 归左右栏）。
  *  默认列归属：左栏 = 会话管理 / 文件管理 / 搜索 / SSH 密钥；右栏 = 快速命令 / 命令历史 / 资源监控。
- *  搜索面板（search）功能为搜索主窗体终端文本（VSCode 风格），真实匹配 Phase 9 落地。 */
+ *  搜索面板（search）功能为搜索主窗体终端文本（VSCode 风格），已接 Rust 全缓冲区搜索。 */
 const INITIAL_PANELS: Panel[] = [
   { id: "sessions",         icon: "📂", title: "会话管理",   defaultSide: "left",  dockSide: "left",  active: true,  openIn: "sidebar" },
   { id: "file-tree",        icon: "📁", title: "文件管理",   defaultSide: "left",  dockSide: "left",  active: false, openIn: "sidebar" },
@@ -90,7 +90,7 @@ export const usePanelStore = defineStore("panel", () => {
   /** 「帮助 → 关于 MyTerm」弹窗显隐：由标题栏菜单打开，弹窗在 App.vue 全局挂载一次 */
   const showAboutDialog = ref(false);
 
-  // 终端显示增强：行号 / 每行时间戳（Phase 7 起统一由 config.yaml 管理，面板 store 只做只读转发）
+  // 终端显示增强：行号 / 每行时间戳（统一由 config.yaml 管理，面板 store 只做只读转发）
   const cfg = useConfigStore();
   const pane = usePaneStore();
   const showLineNumbers = computed({

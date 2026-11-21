@@ -1,4 +1,4 @@
-//! key_manager —— SSH 密钥管理（Phase 6 M3）
+//! key_manager —— SSH 密钥管理
 //!
 //! 密钥元数据 + 私钥存于加密存储 `keys` 命名空间（整体 secrets.bin 已 AES-256-GCM 加密，
 //! 私钥本体无需再设 passphrase，避免双重加密复杂度）。提供生成 / 导入 / 列表 / 详情 / 删除 / 推送公钥。
@@ -298,7 +298,7 @@ pub async fn key_push(
     Ok(out)
 }
 
-/// M4（Phase 6）：把主机 id 追加到某密钥的 `bindings`（去重），用于面板展示「该密钥绑定了几个主机」。
+/// 把主机 id 追加到某密钥的 `bindings`（去重），用于面板展示「该密钥绑定了几个主机」。
 /// 非命令内部函数：由 `create_ssh_session` 在建立连接时调用。失败静默（不影响主连接）。
 pub fn add_key_binding(app: &AppHandle, key_id: &str, host_id: &str) {
     let store = match secrets::open(app) {

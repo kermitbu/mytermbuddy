@@ -2,13 +2,13 @@
 /**
  * MainArea —— 主区（终端工作区）
  *
- * Phase 2：Pane 容器 + Tab Bar + Canvas 2D 灰框占位 + 多 pane 分屏（PaneView 递归渲染）。
+ * Pane 容器 + Tab Bar + Canvas 2D + 多 pane 分屏（PaneView 递归渲染）。
  * - 渲染优先级：设置页(mainPage) > pane 工作区（含普通终端 tab 与「群发」视图 tab，二者共存）
  * - 左栏会话面板选中会话 → watch 联动 paneStore.openSessionTab（已有 tab 激活，没有则新开）
  * - pane 树为空（启动未连会话 / 关掉最后一个 tab）时显示欢迎页：应用图标 + 快捷键速查，
  *   键位取自 configStore.shortcuts，随用户在设置里改键同步刷新
  *
- * Phase 3 才接 Rust 后端 PTY + Term + Canvas 真实绘制。
+ * 已接 Rust 后端 PTY + Term + Canvas 真实绘制。
  */
 import { watch, computed, defineAsyncComponent } from "vue";
 import { useSessionStore } from "../stores/sessionStore";

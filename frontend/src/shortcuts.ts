@@ -1,5 +1,5 @@
 /**
- * shortcuts.ts —— 键盘组合键归一化与匹配（Phase 9 快捷键体系共用）
+ * shortcuts.ts —— 键盘组合键归一化与匹配（App / TitleBar 等共用）
  *
  * 统一格式：`Ctrl+Shift+P`（修饰键按 Ctrl/Alt/Shift/Meta 顺序，主键用可读名）。
  * 配置里允许大小写、空格随意书写，比较前统一归一化，避免用户手写不一致导致快捷键失效。

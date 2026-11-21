@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * SearchPanel —— 搜索「主窗体终端文本」（VSCode 风格，替代原 Phase 9 占位）
+ * SearchPanel —— 搜索「主窗体终端文本」（VSCode 风格，已接 Rust 全缓冲区搜索）
  *
  * 行为：
  * - 检索当前所有打开终端 tab 的「屏幕可见内容」（前端仅持有可见快照，见 termRegistry）

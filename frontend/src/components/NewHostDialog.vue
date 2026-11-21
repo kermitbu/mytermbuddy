@@ -36,7 +36,7 @@ const hostIcon = ref(0xf31a);
 /** 为主机图标挑选的颜色（十六进制）。新建时随机选一个；编辑时取已有色或回退列表文字色 */
 const hostColor = ref("#cdd6f4");
 
-// Phase 6 M4：认证方式（password=密码 / key=引用密钥库密钥 / key_inline=内联私钥）
+// 认证方式（password=密码 / key=引用密钥库密钥 / key_inline=内联私钥）
 const authMethod = ref<"password" | "key" | "key_inline">("password");
 const selectedKeyId = ref("");
 const inlineKeyData = ref("");

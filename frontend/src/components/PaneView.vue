@@ -12,7 +12,7 @@
  * props：
  * - node：当前子树的根节点（PaneLeaf | PaneSplit）
  *
- * 说明：Phase 3 起显示区为 TerminalCanvas（订阅 Rust `session-output` 快照 + Canvas 2D 真实渲染）。
+ * 说明：显示区为 TerminalCanvas（订阅 Rust `session-output` 快照 + Canvas 2D 渲染）。
  */
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";

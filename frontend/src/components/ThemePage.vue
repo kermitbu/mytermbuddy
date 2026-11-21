@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * ThemePage —— 主区独立页面：主题选择（Phase 7「Dock 主题入口」）
+ * ThemePage —— 主区独立页面：主题选择（Dock 主题入口）
  *
  * 每个主题以一张预览卡片呈现（背景/面板/强调色 + 终端 ANSI 色条），点击即生效；
  * 选中状态写回 configStore.config.theme，由 deep watch 自动落盘到 config.yaml。

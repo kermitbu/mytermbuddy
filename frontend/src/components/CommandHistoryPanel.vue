@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * CommandHistoryPanel —— 命令历史面板（Phase 9，浏览器历史风格）
+ * CommandHistoryPanel —— 命令历史面板（浏览器历史风格）
  *
  * 数据来自 commandHistoryStore（TerminalCanvas 在 Enter 时提交，跨 pane 汇总）。
  * - 顶部搜索框：跨 pane 关键字过滤；

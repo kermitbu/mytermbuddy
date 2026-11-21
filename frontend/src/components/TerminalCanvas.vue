@@ -36,7 +36,7 @@ const props = defineProps<{
   hostId?: string;
   /** 会话展示名（如 `1. PowerShell`），透传给 create_session 写入 SessionManager */
   sessionName?: string;
-  /** SSH 连接信息（Phase 5）：存在时为 SSH 会话，挂载时调 create_ssh_session 而非 create_session */
+  /** SSH 连接信息：存在时为 SSH 会话，挂载时调 create_ssh_session 而非 create_session */
   ssh?: {
     host: string;
     port: number;
@@ -44,11 +44,11 @@ const props = defineProps<{
     password: string;
     group: string;
     displayName: string;
-    /** Phase 6 M4：密钥库密钥 id（与 keyData 二选一） */
+    /** 密钥库密钥 id（与 keyData 二选一） */
     keyId?: string;
-    /** Phase 6 M4：内联私钥内容 */
+    /** 内联私钥内容 */
     keyData?: string;
-    /** Phase 6 M4：私钥口令（可选） */
+    /** 私钥口令（可选） */
     keyPassphrase?: string;
   };
 }>();
@@ -287,9 +287,9 @@ const requestCreate = () => {
     startHideTimer = setTimeout(hideStarting, 30000); // 兜底：30s 后无论如何收起，避免卡死
   }
   if (props.ssh) {
-    // SSH 会话：密码或公钥登录远程主机（Phase 6 M4）。同 session_id 已存在则后端只 resize，天然幂等。
+    // SSH 会话：密码或公钥登录远程主机。同 session_id 已存在则后端只 resize，天然幂等。
     const s = props.ssh;
-    // Phase 6 M4：公钥认证引用（密钥库 key_id 或内联 key_data）；密码方式传 null，后端退回 password
+    // 公钥认证引用（密钥库 key_id 或内联 key_data）；密码方式传 null，后端退回 password
     const publicKey = s.keyData
       ? { keyData: s.keyData, keyId: null, passphrase: s.keyPassphrase || null }
       : s.keyId

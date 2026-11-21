@@ -1,5 +1,5 @@
 /**
- * sshKeysStore —— SSH 密钥 / 凭据对管理（Phase 6 M2 + M3）
+ * sshKeysStore —— SSH 密钥 / 凭据对管理
  *
  * 后端命令（Rust）：key_list / key_generate / key_import / key_delete / key_push、
  * credential_list / credential_create / credential_delete。

@@ -43,14 +43,14 @@ pub struct SshConnectParams {
     pub rows: u16,
     /// 回滚历史行数上限（来自 config.scrollbackLines）
     pub scrollback: usize,
-    /// SSH 公钥认证引用（Phase 6 M1）；为 None 时退回密码登录（保留现有 password 方案）
+    /// SSH 公钥认证引用；为 None 时退回密码登录
     pub public_key: Option<PublicKeyRef>,
     /// 远端起始目录（文件面板「在新标签打开」传入）：shell 就绪后发一条 cd 进入；
     /// None 用登录默认目录。单引号包裹发送，含单引号的路径直接放弃 cd（防命令注入）。
     pub cwd: Option<String>,
 }
 
-/// 公钥认证引用（Phase 6 M1）：私钥可来自加密存储（key_id）或直接内联（key_data）。
+/// 公钥认证引用：私钥可来自加密存储（key_id）或直接内联（key_data）。
 /// 作为 Tauri 命令参数反序列化；字段均 `Option` 且 `#[serde(default)]` 宽容解析（前端可只传部分字段）。
 #[derive(Clone, serde::Deserialize)]
 pub struct PublicKeyRef {
@@ -65,7 +65,7 @@ pub struct PublicKeyRef {
     pub passphrase: Option<String>,
 }
 
-/// russh client handler：known_hosts 主机密钥钉固（TOFU，Phase 6 M1）。
+/// russh client handler：known_hosts 主机密钥钉固（TOFU）。
 ///
 /// - 首次见到某 `host:port`：接受并记录其公钥（trust on first use）。
 /// - 已记录且公钥一致：接受。
@@ -317,7 +317,7 @@ async fn connect_and_run(
     let mgr = app.state::<crate::session::SessionManager>();
     mgr.register_session(&params.host_id, session_id, &params.display_name);
 
-    // M1b（Phase 6）：暴露底层 russh Handle，供 SFTP / 资源监控在同一连接开额外 channel，
+    // 暴露底层 russh Handle，供 SFTP / 资源监控在同一连接开额外 channel，
     // 不影响当前交互式 PTY 会话（russh 多 channel 是标准能力）。Arc 共享底层连接。
     let registry = app.state::<crate::session::SessionRegistry>();
     let handle = Arc::new(session);

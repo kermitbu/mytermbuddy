@@ -1,5 +1,21 @@
 # AI 变更记录
 
+## 2026-11-21 清理已实现功能的 Phase 注释并梳理未完成项
+
+- 背景/动机：代码注释里保留了大量早期 Phase / 占位说明，其中配置、SSH、SFTP、监控、密钥、会话、历史、搜索、终端渲染等早已落地，继续留在注释里会误导维护者；同时需要把真正未完成项单独梳理出来。
+- 关键改动点：清理 `src/**/*.rs` 与 `frontend/src/**/*.{ts,vue}` 中已实现功能的 Phase 阶段标记与过时“占位/待接入”描述，改为当前职责描述；保留算法步骤、事件阶段（如「捕获阶段」「第一/第二阶段」）等技术性“阶段”用语；修正 `App.vue`「零 Rust invoke」与 `paneStore.ts`「后端未跟踪 cwd」两处过时说法。只改注释，不改行为。
+- 约束与权衡：未实现项的 `Phase` / `TODO` 标记保留，便于后续检索；`docs/AICHANGELOG.md` 中的历史记录不改写。
+- 仍未实现 / 仍受限：
+  1. 快速命令快捷键仍由 `quickCommandStore.ts` 独立 `window keydown` 处理，未收编进统一快捷键体系，与标题栏 `Ctrl+B` / `Ctrl+,` 存在潜在冲突（`App.vue:88`、`QuickCommandsPanel.vue:8`、`quickCommandStore.ts:256`）。
+  2. 标题栏菜单快捷键仍是「Phase 9 体系落地前的最小实现」，未与统一快捷键体系合流（`TitleBar.vue:124`）。
+  3. `mainPage` 仍是设置 / 主题整页的专用状态，尚未替换为正式 Tab 系统（`panelStore.ts:105`）。
+  4. SSH 密钥面板后端与 UI 均已实现，但入口仍被 `ALWAYS_DISABLED` 禁用（`panelStore.ts`、`ActivityBar.vue`）。
+  5. WSL `/mnt/<盘符>` 路径无法映射回 Win32 路径，跟随终端目录在该场景仍受限（`SettingsPage.vue:261`、`TerminalCanvas.vue`）。
+  6. 「复制当前工作目录」入口未提供；后端已有 `session_cwd`，复制 tab 仍使用创建时记录的起始目录（`paneStore.ts`）。
+  7. 大文件下载仍受体积阈值拒绝（`src/local_fs.rs`）。
+  8. `add_host` 只创建无 SSH 地址的预设主机，真实 SSH 由 `ensure_ssh_host` 承担；这是分层设计而非缺失（`src/session/mod.rs`）。
+- 验证：`cargo check --no-default-features`、`cargo clippy --no-default-features -- -D warnings`、`cargo test --no-default-features`、`npm --prefix ./frontend run build` 均通过，IDE 诊断 0 条。
+
 ## 2026-11-21 历史提示候选项显示 Alt+N 并直接执行
 
 - 背景/动机：用户希望在输入命令时的候选列表每一项上直接看到 `Alt+1` / `Alt+2` 等触发键，并按该键直接执行对应命令；此前 `Alt+数字` 只「采用」不执行，界面也不显示编号。
