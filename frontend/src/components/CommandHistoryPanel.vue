@@ -492,7 +492,7 @@ onBeforeUnmount(() => {
           <button
             class="ctx-item ctx-danger"
             @click="ctxDelete"
-          >删除这 {{ ctxMenu.entry.repeat > 1 ? ctxMenu.entry.repeat + ' 条连续历史' : '条历史' }}</button>
+          >{{ ctxMenu.entry.repeat > 1 ? `删除这 ${ctxMenu.entry.repeat} 条连续历史` : "删除这条历史" }}</button>
         </template>
         <template v-else>
           <button
