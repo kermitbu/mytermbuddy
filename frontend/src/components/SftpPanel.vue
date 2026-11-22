@@ -432,6 +432,7 @@ async function syncWithActiveTab() {
   const tab = activeTab.value;
   closeCtxMenu(); // 切换活动会话时收起右键菜单，避免菜单项作用于旧会话
   closeMoreMenu(); // 同时收起「更多操作」菜单
+  cancelRename(); // 取消未完成的行内重命名，避免输入框悬空到别的会话
   if (!tab) {
     entries.value = [];
     currentPath.value = "";
@@ -1155,6 +1156,17 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
   overflow: hidden;
   text-overflow: ellipsis;
   text-align: left;
+}
+/* 行内重命名输入框：继承名称列的弹性宽度，强调边框便于识别编辑态 */
+.sftp-rename-input {
+  padding: 0 4px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: var(--bg-elevated);
+  color: var(--fg);
+  font: inherit;
+  outline: none;
+  box-sizing: border-box;
 }
 /* 大小：flex-shrink: 2，比 mtime 晚一点压缩，可挤到 0 宽 */
 .sftp-size {

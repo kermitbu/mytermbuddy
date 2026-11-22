@@ -1,5 +1,17 @@
 # AI 变更记录
 
+## 2026-11-22 文件管理：重命名改为行内编辑（去掉弹窗）
+
+- 背景/动机：用户希望文件重命名不再弹 `window.prompt` 框，直接在文件行上修改。
+- 关键改动点：`frontend/src/components/SftpPanel.vue`：
+  - 新增行内重命名状态 `renamingName` / `renameDraft` / `renameInputEl`；文件行名称列在 `renamingName === e.name` 时渲染 `<input>` 代替文件名 span。
+  - `renameSelected`（更多菜单）与 `renameFromMenu`（右键菜单）统一改为进入行内编辑态：`nextTick` 后 focus + 全选原名；不再弹 prompt。
+  - 新增 `commitRename`（回车 / 失焦提交，名称未变或为空直接收起，否则走 `call("rename")` + `refresh`）与 `cancelRename`（Esc 取消，置 `renameCancelled` 避免随后 blur 再次提交）。
+  - `syncWithActiveTab` 切换会话时调 `cancelRename()`，避免编辑态输入框悬空到别的会话。
+  - 输入框 `@click/@dblclick/@contextmenu` 均 `.stop`，避免触发行选中、双击打开、右键菜单；加 `.sftp-rename-input` 样式（强调边框、继承名称列弹性宽度）。
+- 约束与权衡：提交/取消语义对齐常见文件管理器（回车或失焦确认、Esc 取消、整名选中直接输入）；后端 rename 命令与参数不变，仅替换交互层；刷新后列表重建，输入框自然收起。
+- 验证：`npm run build` 与 lint 通过；实机需确认右键/更多菜单的重命名进入行内编辑、回车与失焦能提交、Esc 取消不误提交、切 tab 不残留输入框。
+
 ## 2026-11-22 文件管理：SSH 新会话连接中不再误报「无法使用 SFTP」
 
 - 背景/动机：用户反馈 SSH 新会话打开目录时提示「目标会话未连接或已结束（无法使用 SFTP）」。根因是竞态：`create_ssh_session` 命令连接异步、立即返回，底层 russh Handle 要等认证成功才 `attach_ssh_handle`；前端新建 tab 后文件面板立刻 `syncWithActiveTab` → `sftp_cwd` / `sftp_list`，此时 handle 尚未注册，报该错误。
