@@ -13,8 +13,9 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { usePanelStore } from "../stores/panelStore";
 
-/** VcXsrv 官方发布页（GPL，用户自行获取）。用 opener 插件交系统浏览器打开，Webview 里 a[target=_blank] 会被拦截。 */
-const RELEASE_URL = "https://github.com/marchaesen/vcxsrv/releases";
+/** VcXsrv 官方 21.1.16.1 noadmin 安装包直链（免管理员权限，GPL，用户自行获取）。
+ *  用 opener 插件交系统浏览器打开，Webview 里 a[target=_blank] 会被拦截。 */
+const RELEASE_URL = "https://github.com/marchaesen/vcxsrv/releases/download/21.1.16.1/vcxsrv-64.21.1.16.1.installer.noadmin.exe";
 
 const store = usePanelStore();
 const open = ref(false);
@@ -76,8 +77,8 @@ onUnmounted(() => {
           <p v-if="display" class="x11-detail">期望的本地地址：<code>{{ display }}</code></p>
           <ol class="x11-steps">
             <li>
-              下载并安装 VcXsrv（GPL，需自行获取）：
-              <button type="button" class="x11-link" @click="openRelease">打开官方下载页</button>
+              下载并安装 VcXsrv（GPL，需自行获取，推荐免管理员权限版）：
+              <button type="button" class="x11-link" @click="openRelease">下载 VcXsrv 21.1.16.1（noadmin）</button>
             </li>
             <li>
               打开 <strong>设置 → X11 转发</strong>，在「X Server 路径」填写 <code>vcxsrv.exe</code> 的完整路径，
@@ -87,8 +88,8 @@ onUnmounted(() => {
           </ol>
         </div>
         <div class="modal-actions">
-          <button class="btn" @click="close">知道了</button>
           <button class="btn ok" @click="gotoSettings">打开设置</button>
+          <button class="btn" @click="close">知道了</button>
         </div>
       </div>
     </div>

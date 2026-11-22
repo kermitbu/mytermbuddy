@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-11-22 X11 安装指引链接改为具体版本直链（noadmin）
+
+- 背景/动机：用户确认应推荐免管理员权限版（noadmin），不再让用户到 releases 页面自行选版本，直接给具体下载链接省一步。
+- 关键改动点：`X11MissingDialog.vue` 与 `SettingsPage.vue` 的 URL 常量由 `releases` 页面改为 `https://github.com/marchaesen/vcxsrv/releases/download/21.1.16.1/vcxsrv-64.21.1.16.1.installer.noadmin.exe`，按钮文案相应改为「下载 VcXsrv 21.1.16.1（noadmin）」。
+- 约束与权衡：仅前端链接/文案变更，opener 插件与权限不变；选 noadmin 版因其免管理员权限、安装位置灵活（与后端探测路径匹配）、与正式版功能一致。用户看到的是官方 GitHub 直链，版本固定为当前验证过的 21.1.16.1，未来升级需同时更新两处常量。
+- 验证：待 `npm run build` 与 lint 通过确认。
+
 ## 2026-11-21 标注 Linux 平台 X11 适配待办（仅文档/注释，不改行为）
 
 - 背景/动机：用户规划 MyTerm 未来支持 Linux 平台，关注本地 X Server 来源与连接方式在 Linux 上的差异（Linux 桌面自带 Xorg/XWayland，无需下载 VcXsrv）。当前 X11 转发按 Windows/TCP 假设实现，先把差异与待办写进代码注释和变更记录，不做实际改动。

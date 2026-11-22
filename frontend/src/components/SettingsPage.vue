@@ -37,8 +37,8 @@ watch(
   { immediate: true },
 );
 
-/** VcXsrv 官方发布页；用 opener 插件交系统浏览器打开（Webview 里 a[target=_blank] 会被拦截） */
-const VCXSRV_RELEASE_URL = "https://github.com/marchaesen/vcxsrv/releases";
+/** VcXsrv 官方 21.1.16.1 noadmin 安装包直链（免管理员权限）；用 opener 插件交系统浏览器打开 */
+const VCXSRV_RELEASE_URL = "https://github.com/marchaesen/vcxsrv/releases/download/21.1.16.1/vcxsrv-64.21.1.16.1.installer.noadmin.exe";
 const openVcxsrvRelease = () => {
   void openUrl(VCXSRV_RELEASE_URL).catch(() => window.open(VCXSRV_RELEASE_URL, "_blank"));
 };
@@ -402,7 +402,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
       <section class="settings-group">
         <h2 class="group-title">X11 转发</h2>
         <p class="group-note">
-          MyTerm 不内置 X Server（GPL，需自行下载安装：<button type="button" class="x11-text-link" @click="openVcxsrvRelease">打开官方下载页</button>）。
+          MyTerm 不内置 X Server（GPL，需自行下载安装：<button type="button" class="x11-text-link" @click="openVcxsrvRelease">下载 VcXsrv 21.1.16.1（noadmin）</button>）。
           填入 vcxsrv.exe 路径后即可使用 X11 转发。
         </p>
 
