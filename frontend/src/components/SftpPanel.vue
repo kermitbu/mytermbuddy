@@ -56,7 +56,22 @@
           :style="{ color: fileGlyphColor(e.name, e.is_dir, e.is_symlink) }"
           :title="fileTypeLabel(e)"
         >{{ fileGlyph(e.name, e.is_dir, e.is_symlink) }}</span>
-        <span class="sftp-name">{{ e.name }}</span>
+        <!-- 行内重命名：命中 renamingName 的行用输入框代替文件名，回车/失焦提交、Esc 取消 -->
+        <input
+          v-if="renamingName === e.name"
+          ref="renameInputEl"
+          v-model="renameDraft"
+          class="sftp-name sftp-rename-input"
+          type="text"
+          :aria-label="`重命名 ${e.name}`"
+          @click.stop
+          @dblclick.stop
+          @contextmenu.stop
+          @keydown.enter.prevent="commitRename"
+          @keydown.esc.prevent="cancelRename"
+          @blur="commitRename"
+        />
+        <span v-else class="sftp-name">{{ e.name }}</span>
         <span class="sftp-size">{{ e.is_dir ? '' : formatSize(e.size) }}</span>
         <span class="sftp-mtime">{{ formatMtime(e.mtime) }}</span>
       </div>
@@ -213,6 +228,13 @@ const fileInput = ref<HTMLInputElement | null>(null);
 const pathInput = ref("");
 /** 输入框内容是否被用户改动过（改动后不被 currentPath 的同步覆盖） */
 const pathDirty = ref(false);
+/** 行内重命名：正在重命名的原文件名（null=无）；renameDraft 为输入框当前值 */
+const renamingName = ref<string | null>(null);
+const renameDraft = ref("");
+const renameInputEl = ref<HTMLInputElement | null>(null);
+/** 避免 Esc 取消时 blur 又触发 commit（cancelRename 里置位，commit 检测后跳过） */
+let renameCancelled = false;
+
 /** 「更多操作」菜单（三个点）：收纳新建 / 上传 / 下载 / 重命名 / 删除 */
 const moreMenu = ref<{ x: number; y: number } | null>(null);
 const moreBtnEl = ref<HTMLElement | null>(null);
@@ -700,16 +722,39 @@ async function removeSelected() {
   }
 }
 
-async function renameSelected() {
+/** 进入行内重命名：把选中项的文件名替换为输入框，预填原名并选中（不含扩展名外的全部文本，
+ *  与常见文件管理器一致：整名选中，用户可直接输入新名）。 */
+function renameSelected() {
   if (!selected.value || !activeTab.value) return;
-  const nn = window.prompt("重命名为：", selected.value);
-  if (!nn || nn === selected.value) return;
+  renameCancelled = false;
+  renamingName.value = selected.value;
+  renameDraft.value = selected.value;
+  void nextTick(() => {
+    const el = renameInputEl.value;
+    if (!el) return;
+    el.focus();
+    el.select();
+  });
+}
+
+/** 提交行内重命名：回车 / 失焦触发。名称未变或为空则直接收起；否则走 call("rename") */
+async function commitRename() {
+  const oldName = renamingName.value;
+  if (!oldName) return;
+  // Esc 取消会先触发 blur，这里跳过（cancelRename 已复位状态）
+  if (renameCancelled) {
+    renameCancelled = false;
+    return;
+  }
+  const newName = renameDraft.value.trim();
+  renamingName.value = null;
+  if (!newName || newName === oldName) return;
   loading.value = true;
   error.value = "";
   try {
     await call("rename", {
-      oldPath: joinPath(currentPath.value, selected.value),
-      newPath: joinPath(currentPath.value, nn),
+      oldPath: joinPath(currentPath.value, oldName),
+      newPath: joinPath(currentPath.value, newName),
     });
     await refresh();
   } catch (e) {
@@ -717,6 +762,13 @@ async function renameSelected() {
   } finally {
     loading.value = false;
   }
+}
+
+/** 取消行内重命名（Esc）：置取消标记避免随后的 blur 再次提交 */
+function cancelRename() {
+  renameCancelled = true;
+  renamingName.value = null;
+  renameDraft.value = "";
 }
 
 function formatSize(s?: number): string {
