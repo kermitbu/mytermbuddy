@@ -138,7 +138,7 @@ impl Default for AppConfig {
             language: "zh-CN".into(),
             ui_font_size: 13,
             terminal_font_size: 14,
-            cursor_style: "block".into(),
+            cursor_style: "bar".into(),
             cursor_blink: true,
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             connect_timeout_secs: 10,
@@ -170,7 +170,7 @@ impl AppConfig {
         self.connect_timeout_secs = self.connect_timeout_secs.clamp(1, 300);
         self.keepalive_secs = self.keepalive_secs.min(600);
         if !matches!(self.cursor_style.as_str(), "block" | "bar" | "underline") {
-            self.cursor_style = "block".into();
+            self.cursor_style = "bar".into();
         }
         // 手改 config.yaml 写出未知提示方式时回落到列表，避免前端两种渲染都不命中
         if !matches!(self.history_hint_mode.as_str(), "list" | "ghost" | "off") {
@@ -208,7 +208,7 @@ uiFontSize: {ui_font_size}
 # 终端字号（px），范围 8-40；运行时可 Ctrl+滚轮 / Ctrl+± 临时缩放
 terminalFontSize: {terminal_font_size}
 
-# 光标样式，可选：block（方块）| bar（竖线）| underline（下划线）；非法值回落 block
+# 光标样式，可选：block（方块）| bar（竖线）| underline（下划线）；非法值回落 bar
 cursorStyle: {cursor_style}
 
 # 光标是否闪烁（仅当前活动终端显示光标）
@@ -556,7 +556,7 @@ mod tests {
         assert_eq!(c.scrollback_lines, 1_000);
         // 超时至少 1 秒，避免 0 导致立即失败
         assert_eq!(c.connect_timeout_secs, 1);
-        assert_eq!(c.cursor_style, "block");
+        assert_eq!(c.cursor_style, "bar");
         assert_eq!(c.history_hint_mode, "list");
     }
 

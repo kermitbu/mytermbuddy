@@ -65,7 +65,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   language: "zh-CN",
   uiFontSize: 13,
   terminalFontSize: 14,
-  cursorStyle: "block",
+  cursorStyle: "bar",
   cursorBlink: true,
   scrollbackLines: 10_000,
   connectTimeoutSecs: 10,

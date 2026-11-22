@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-11-22 光标样式默认值改为竖线（bar）
+
+- 背景/动机：用户要求默认光标样式由块状（block）改为竖线（bar）。
+- 关键改动点：
+  - `src/config.rs`：默认 `cursor_style` 由 `block` 改为 `bar`；`sanitize()` 非法值回落由 `block` 改为 `bar`；配置生成注释同步；`sanitize` 测试断言同步为 `bar`。
+  - `frontend/src/stores/configStore.ts`：`DEFAULT_CONFIG.cursorStyle` 由 `block` 改为 `bar`，与后端默认一致。
+- 约束与权衡：只改默认值，不改已有用户的持久化配置——老用户 `config.yaml` 里已有的 `cursorStyle: block` 仍按其主动选择生效；如需竖线可在设置页选一次或删除该配置项。合法选项 block/bar/underline 与设置页下拉均不变。
+- 验证：`cargo test --no-default-features`（64 passed）与 `npm run build`、lint 通过。
+
 ## 2026-11-22 X11 DISPLAY 留空：前后端校验统一为可选，修复编辑后无法连接
 
 - 背景/动机：新建连接勾选 X11 转发后 DISPLAY 留空无法点确认；放宽前端后又发现**编辑保存后点开连接失败**——「正在建立连接」遮罩几秒后消失、tab 留在但无会话。根因是后端 `create_ssh_session` 有一道 `x11_forwarding && DISPLAY 为空 → Err("x11 display required...")` 校验，与 `build_x11_config`「空/非法 DISPLAY 返回 None、不阻断连接」的降级语义自相矛盾：前端 tab 建了、遮罩起来了，但后端直接拒绝建连。
