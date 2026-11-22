@@ -98,6 +98,7 @@
         :style="{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px` }"
         @pointerdown.stop
       >
+        <!-- 右键条目：针对具体文件/目录的完整菜单 -->
         <template v-if="ctxMenu.entry">
           <button class="ctx-item" @click="openFromMenu">
             {{ ctxMenu.entry.is_dir ? "进入目录" : "下载此文件" }}
@@ -107,7 +108,7 @@
             <button class="ctx-item" @click="renameFromMenu">重命名</button>
             <button class="ctx-item" @click="removeFromMenu">删除</button>
             <button
-              v-if="isWindowsHost && !isRemote"
+              v-if="isWindowsHost"
               class="ctx-item ctx-submenu"
               :class="{ open: systemMenuOpen }"
               title="悬停展开 Windows 资源管理器原生菜单（打开方式、属性等）"
@@ -119,25 +120,12 @@
             ><span>系统右键菜单</span><span class="ctx-arrow" aria-hidden="true">›</span></button>
           </template>
         </template>
-        <div class="ctx-sep" />
-        <button
-          v-if="ctxMenu.entry?.is_dir"
-          class="ctx-item"
-          title="在主窗体终端执行 cd 进入该目录（绝对路径）"
-          @click="enterDirInTerminalFromMenu"
-        >进入路径</button>
-        <button
-          v-if="ctxMenu.entry?.is_dir"
-          class="ctx-item"
-          title="新开一个同会话的终端标签，并以该目录为起始目录"
-          @click="openDirInNewTabFromMenu"
-        >在新标签打开</button>
-        <button class="ctx-item" @click="mkdirFromMenu">新建目录</button>
-        <button class="ctx-item" @click="uploadFromMenu">上传文件…</button>
-        <button class="ctx-item" @click="refreshFromMenu">刷新</button>
-        <template v-if="isWindowsHost && !isRemote && !ctxMenu.entry">
-          <div class="ctx-sep" />
+        <!-- 右键空白处：以「当前目录」为上下文的菜单，而非只给新建/上传/刷新。
+             复制路径 / 系统菜单仅本地（远端路径无本机意义）；进入路径 / 新标签打开对当前目录同样有效 -->
+        <template v-else>
+          <button v-if="!isRemote" class="ctx-item" @click="copyPathFromMenu">复制当前目录路径</button>
           <button
+            v-if="isWindowsHost && !isRemote"
             class="ctx-item ctx-submenu"
             :class="{ open: systemMenuOpen }"
             title="悬停展开当前目录的 Windows 资源管理器原生菜单"
@@ -148,6 +136,24 @@
             @click="openSystemMenuAtPointer"
           ><span>系统右键菜单</span><span class="ctx-arrow" aria-hidden="true">›</span></button>
         </template>
+        <!-- 仅当上方分组有菜单项时才分隔：SSH 远端空白处上方分组为空（复制路径/系统菜单均已隐藏），
+             无条件渲染会让分隔线成为菜单第一项，表现为「顶部一条横线」 -->
+        <div v-if="ctxMenu.entry || !isRemote" class="ctx-sep" />
+        <button
+          v-if="!ctxMenu.entry || ctxMenu.entry.is_dir"
+          class="ctx-item"
+          title="在主窗体终端执行 cd 进入该路径（绝对路径）；空白处为当前目录"
+          @click="enterDirInTerminalFromMenu"
+        >进入路径</button>
+        <button
+          v-if="!ctxMenu.entry || ctxMenu.entry.is_dir"
+          class="ctx-item"
+          title="新开一个同会话的终端标签，并以该目录为起始目录；空白处为当前目录"
+          @click="openDirInNewTabFromMenu"
+        >在新标签打开</button>
+        <button class="ctx-item" @click="mkdirFromMenu">新建目录</button>
+        <button class="ctx-item" @click="uploadFromMenu">上传文件…</button>
+        <button class="ctx-item" @click="refreshFromMenu">刷新</button>
       </div>
     </Teleport>
   </section>
@@ -228,10 +234,30 @@ const canGoUp = computed(() => {
 });
 
 /** 按当前终端来源分派后端命令：SSH 带 sessionId 走 sftp_*，本地走 local_* */
-function call<T>(op: string, args: Record<string, unknown> = {}): Promise<T> {
+/**
+ * 按当前终端来源分派后端命令：SSH 带 sessionId 走 sftp_*，本地走 local_*。
+ *
+ * SSH 新建会话的连接在后端异步进行：create_ssh_session 立即返回，底层 russh Handle
+ * 要等认证成功才注册。若此时文件面板已切到该 tab 并调用 sftp_*（cwd/list），会报
+ * 「目标会话未连接或已结束」——实则只是还在连接中。这里对这类错误做有限次延迟重试，
+ * 让连接完成后自动成功；真正已结束的会话重试到上限后仍返回原错误（最多约 3 秒）。
+ */
+async function call<T>(op: string, args: Record<string, unknown> = {}): Promise<T> {
   const remote = isRemote.value;
   const cmd = `${remote ? "sftp" : "local"}_${op}`;
-  return invoke<T>(cmd, remote ? { sessionId: sessionId.value, ...args } : args);
+  const payload = remote ? { sessionId: sessionId.value, ...args } : args;
+  if (!remote) return invoke<T>(cmd, payload);
+  const maxAttempts = 10; // 10 × 300ms ≈ 3s 连接窗口
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await invoke<T>(cmd, payload);
+    } catch (e) {
+      const msg = typeof e === "string" ? e : String(e);
+      const connecting = msg.includes("目标会话未连接") || msg.includes("无法使用 SFTP");
+      if (!connecting || attempt + 1 >= maxAttempts) throw e;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
 }
 
 async function refresh() {
@@ -771,8 +797,11 @@ function openFromMenu() {
 function copyPathFromMenu() {
   const entry = ctxMenu.value?.entry;
   closeCtxMenu();
-  if (!entry || isRemote.value) return;
-  invoke("write_clipboard_text", { text: joinPath(currentPath.value, entry.name) })
+  if (isRemote.value) return;
+  // 空白处右键：复制当前目录路径；条目右键：复制该条目完整路径
+  const text = entry ? joinPath(currentPath.value, entry.name) : currentPath.value;
+  if (!text) return;
+  invoke("write_clipboard_text", { text })
     .catch((err) => { error.value = String(err); });
 }
 
@@ -797,8 +826,10 @@ async function enterDirInTerminalFromMenu() {
   const entry = ctxMenu.value?.entry;
   const sid = sessionId.value;
   closeCtxMenu();
-  if (!entry || !sid || !entry.is_dir) return;
-  const dir = joinPath(currentPath.value, entry.name);
+  // 空白处右键：目标为当前目录；条目右键：目标为该子目录（非目录条目不显示该项）
+  if (!sid || (entry && !entry.is_dir)) return;
+  const dir = entry ? joinPath(currentPath.value, entry.name) : currentPath.value;
+  if (!dir) return;
   const cls = isRemote.value ? "ssh" : shellClass(activeTab.value?.shell);
   // CMD 不认单引号且跨盘要 /d；其余 shell 用单引号包裹。路径含所用引号或换行则放弃，
   // 避免把目录名拼成注入到真实 shell 的额外命令。
@@ -836,11 +867,13 @@ async function enterDirInTerminalFromMenu() {
  */
 function openDirInNewTabFromMenu() {
   const tab = activeTab.value;
-  const dirName = ctxMenu.value?.entry?.name;
+  const entry = ctxMenu.value?.entry;
   closeCtxMenu();
-  if (!tab || !dirName || !tab.hostId) return;
+  if (!tab || !tab.hostId) return;
+  // 空白处右键：以当前目录为起始目录；条目右键：以该子目录为起始目录
   // joinPath 产出 `/` 风格路径：本地 Win32 路径 Rust 接受；SSH 远端多为 POSIX 路径同样适用
-  const dir = joinPath(currentPath.value, dirName);
+  const dir = entry ? joinPath(currentPath.value, entry.name) : currentPath.value;
+  if (!dir) return;
   pane.openTerminalForHost({
     id: tab.hostId,
     name: tab.title.replace(/^\d+\.\s*/, ""),
