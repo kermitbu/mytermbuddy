@@ -3,10 +3,10 @@
  * TitleBar —— 顶部自定义标题栏（VSCode 风格，需 tauri.conf.json decorations=false）
  *
  * 职责：
- * - 左侧：应用 logo + 标题 + 菜单栏（连接/视图/帮助），三个菜单各有 Alt+字母访问键（标签里的 (X)）
+ * - 左侧：应用 logo（点击展开统一主菜单，含连接/视图/应用三组）+ 无平铺文字菜单
  * - 右侧：布局开关按钮（活动栏 / 主侧栏 / 辅助侧栏）+ 窗口控制（最小/最大/关闭）
- * - 菜单栏"视图"含布局开关项，点击切换对应栏显隐（辅助侧栏统一走 store.toggleRightSidebar）
- * - 菜单栏"帮助"含"关于 MyTerm"，打开全局挂载的关于弹窗（store.showAboutDialog）
+ * - 主菜单「视图」组含布局开关项；「应用」组含设置/主题/关于（旧入口如 Ctrl+,、命令中心、ActivityBar 图标均保留）
+ * - 关于弹窗在 App.vue 全局挂载，这里只改 store.showAboutDialog
  * - 标题栏 @mousedown 用 mouse 事件 + setPosition 自管拖拽（Tauri 的 startDragging / data-tauri-drag-region 在本环境不稳定）；按钮 @mousedown.stop 阻止拖拽冒泡
  *
  * 注意：窗口控制仅在 Tauri 运行时生效（浏览器 vite 预览忽略，避免报错）。
@@ -35,16 +35,15 @@ interface MenuGroup {
 }
 
 const menus: MenuGroup[] = [
-  // 连接菜单（访问键 Alt+C）：终端软件以「连接」为中心，文件菜单不符合产品语义
   {
-    name: "连接(C)",
+    name: "连接",
     items: [
       { label: "新建连接…", action: () => session.requestCreateHost() },
       { label: "新建群发…", action: () => (session.showBroadcastDialog = true) },
     ],
   },
   {
-    name: "视图(V)",
+    name: "视图",
     items: [
       { label: "切换活动栏", shortcut: "Ctrl+Shift+B", action: () => (store.showActivityBar = !store.showActivityBar), checked: () => store.showActivityBar },
       { label: "切换主侧栏", shortcut: "Ctrl+B", action: () => (store.showLeftSidebar = !store.showLeftSidebar), checked: () => store.showLeftSidebar },
@@ -53,59 +52,24 @@ const menus: MenuGroup[] = [
       { label: "显示时间", action: () => (store.showTimestamps = !store.showTimestamps), checked: () => store.showTimestamps },
     ],
   },
-  // 关于弹窗在 App.vue 全局挂载，这里只改 store 布尔，不依赖侧栏或主区当前状态
-  { name: "帮助(H)", items: [{ label: "关于 MyTerm", action: () => (store.showAboutDialog = true) }] },
+  {
+    name: "应用",
+    items: [
+      { label: "设置…", shortcut: "Ctrl+,", action: () => store.selectPanel("settings") },
+      { label: "主题…", action: () => store.selectPanel("theme") },
+      // 关于弹窗在 App.vue 全局挂载，这里只改 store 布尔，不依赖侧栏或主区当前状态
+      { label: "关于 MyTerm", action: () => (store.showAboutDialog = true) },
+    ],
+  },
 ];
 
-/**
- * 菜单访问键：键为 Alt 后的字母，值为菜单名（与按钮标签里的 (X) 标注一一对应）。
- * Alt+C 连接 / Alt+V 视图 / Alt+H 帮助；集中成表避免每个键写一段分支。
- */
-const MNEMONIC_MENUS: Record<string, string> = {
-  c: "连接(C)",
-  v: "视图(V)",
-  h: "帮助(H)",
-};
-/** 从菜单名末尾的 (X) 取访问键，供按钮 tooltip 与 aria-keyshortcuts 使用 */
-const menuShortcut = (name: string): string | undefined => {
-  const m = /\(([A-Za-z])\)$/.exec(name);
-  return m ? `Alt+${m[1].toUpperCase()}` : undefined;
-};
-const menuTitle = (name: string): string => {
-  const sc = menuShortcut(name);
-  return sc ? `${name}（${sc}）` : name;
-};
-
-const openMenu = ref<string | null>(null);
-/** 菜单栏容器：键盘访问键打开菜单时按名称定位按钮 */
-const menuNavEl = ref<HTMLElement | null>(null);
-/** 下拉左偏移，与被点击的菜单按钮左边缘对齐（相对 .tb-menu 定位） */
-const dropdownLeft = ref(0);
-
-/** 访问键（Alt+C/E/V/H）没有点击目标时，按 data-menu-name 找到对应按钮 */
-const findMenuButton = (name: string): HTMLElement | null => {
-  const buttons = menuNavEl.value?.querySelectorAll<HTMLButtonElement>("button[data-menu-name]");
-  if (!buttons) return null;
-  return Array.from(buttons).find((b) => b.dataset.menuName === name) ?? null;
-};
-const alignDropdown = (name: string, btn?: HTMLElement) => {
-  // .tb-menu 是 position: relative，按钮 offsetLeft 与下拉的 containing block 同基准
-  dropdownLeft.value = (btn ?? findMenuButton(name))?.offsetLeft ?? 0;
-};
-/** 点击 / 访问键打开菜单：先按目标按钮对齐再切换，点同一项则关闭 */
-const toggleMenu = (name: string, btn?: HTMLElement) => {
-  if (openMenu.value === name) {
-    openMenu.value = null;
-    return;
-  }
-  alignDropdown(name, btn);
-  openMenu.value = name;
-};
-const onMenuClick = (name: string, e: MouseEvent) => {
-  toggleMenu(name, e.currentTarget as HTMLElement);
+/** 统一主菜单开关：点击 logo 展开，整栏只有一个下拉（含全部分组） */
+const openMenu = ref(false);
+const toggleMenu = () => {
+  openMenu.value = !openMenu.value;
 };
 const closeMenu = () => {
-  openMenu.value = null;
+  openMenu.value = false;
 };
 const runItem = (item: MenuItem) => {
   if (item.disabled) return;
@@ -121,21 +85,11 @@ const onDocClick = (e: MouseEvent) => {
 onMounted(() => document.addEventListener("click", onDocClick));
 onUnmounted(() => document.removeEventListener("click", onDocClick));
 
-// 菜单快捷键（全局，Phase 9 快捷键体系落地前的最小实现）：
-// Alt+C/V/H 菜单访问键；Ctrl+B 主侧栏 / Ctrl+Alt+B 辅助侧栏 / Ctrl+Shift+B 活动栏 / Ctrl+, 首选项
-// 注意：先匹配修饰键多的组合（Alt/Shift），否则 Ctrl+B 会截胡 Ctrl+Alt+B / Ctrl+Shift+B
+// 布局快捷键（全局，保留旧入口）：
+// Ctrl+B 主侧栏 / Ctrl+Alt+B 辅助侧栏 / Ctrl+Shift+B 活动栏 / Ctrl+, 首选项。
+// 注意：先匹配修饰键多的组合（Alt/Shift），否则 Ctrl+B 会截胡 Ctrl+Alt+B / Ctrl+Shift+B。
+// Alt+C/V/H 菜单访问键随三个平铺菜单移除而取消；统一菜单用点击 logo 打开。
 const onMenuKeydown = (e: KeyboardEvent) => {
-  // 菜单访问键：仅单个 Alt（不带 Ctrl/Meta/Shift），按映射表打开对应菜单。
-  // 监听留在 window 冒泡阶段：终端 / 命令中心会在自身 keydown 里 stopPropagation，
-  // 因此 Alt+V 粘贴、Alt+H 关闭候选提示等既有键位在输入区仍由原组件优先处理。
-  if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-    const menuName = MNEMONIC_MENUS[e.key.toLowerCase()];
-    if (menuName) {
-      e.preventDefault();
-      toggleMenu(menuName);
-      return;
-    }
-  }
   if (!(e.ctrlKey || e.metaKey)) return;
   const key = e.key.toLowerCase();
   if (key === "b" && e.altKey) {
@@ -299,40 +253,41 @@ const onDragEnd = () => {
 <template>
   <div ref="titlebarEl" class="titlebar" @mousedown="onDragStart">
     <div class="tb-left">
-      <img class="tb-logo" src="/app-icon.png" alt="MyTerm" />
-      <nav class="tb-menu" ref="menuNavEl">
+      <nav class="tb-menu">
         <button
-          v-for="m in menus"
-          :key="m.name"
-          class="tb-menu-btn"
-          :class="{ active: openMenu === m.name }"
-          :data-menu-name="m.name"
-          :title="menuTitle(m.name)"
-          :aria-keyshortcuts="menuShortcut(m.name)"
+          class="tb-logo-btn"
+          :class="{ active: openMenu }"
+          title="MyTerm 菜单"
+          aria-label="MyTerm 菜单"
+          :aria-expanded="openMenu"
           @mousedown.stop
-          @click.stop="onMenuClick(m.name, $event)"
+          @click.stop="toggleMenu"
           @dblclick.stop
-        >{{ m.name }}</button>
+        >
+          <img class="tb-logo" src="/app-icon.png" alt="MyTerm" />
+        </button>
         <div
           v-if="openMenu"
           class="tb-dropdown"
-          :style="{ left: dropdownLeft + 'px' }"
           @mousedown.stop
           @click.stop
           @dblclick.stop
         >
-          <div
-            v-for="(it, i) in (menus.find((m) => m.name === openMenu)?.items ?? [])"
-            :key="i"
-            class="tb-item"
-            :class="{ disabled: it.disabled }"
-            @click="runItem(it)"
-            @dblclick.stop
-          >
-            <span class="tb-check">{{ it.checked && it.checked() ? "✓" : "" }}</span>
-            <span class="tb-label">{{ it.label }}</span>
-            <span v-if="it.shortcut" class="tb-shortcut">{{ it.shortcut }}</span>
-          </div>
+          <template v-for="group in menus" :key="group.name">
+            <div class="tb-group-title">{{ group.name }}</div>
+            <div
+              v-for="(it, i) in group.items"
+              :key="i"
+              class="tb-item"
+              :class="{ disabled: it.disabled }"
+              @click="runItem(it)"
+              @dblclick.stop
+            >
+              <span class="tb-check">{{ it.checked && it.checked() ? "✓" : "" }}</span>
+              <span class="tb-label">{{ it.label }}</span>
+              <span v-if="it.shortcut" class="tb-shortcut">{{ it.shortcut }}</span>
+            </div>
+          </template>
         </div>
       </nav>
     </div>
@@ -433,6 +388,31 @@ const onDragEnd = () => {
   padding-left: 12px;
 }
 
+.tb-menu {
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+
+/* logo 兼主菜单触发按钮：点击展开统一菜单（替代原三个平铺文字菜单） */
+.tb-logo-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  cursor: default;
+}
+
+.tb-logo-btn:hover,
+.tb-logo-btn.active {
+  background: var(--border);
+}
+
 .tb-logo {
   width: 18px;
   height: 18px;
@@ -440,45 +420,35 @@ const onDragEnd = () => {
   border-radius: 4px;
 }
 
-.tb-menu {
-  display: flex;
-  align-items: center;
-  position: relative;
-  margin-left: 4px;
-}
-
-.tb-menu-btn {
-  background: none;
-  border: none;
-  color: var(--fg);
-  /* 胶囊样式：不上下贴边，圆角括住文字；高度随标题栏收窄到 24px（32 - 上下各 4） */
-  height: 24px;
-  margin: 0 2px;
-  border-radius: 6px;
-  padding: 0 10px;
-  cursor: default;
-  /* 跟随标题栏基础字号（不再比全局大 1px） */
-  font-size: inherit;
-}
-
-.tb-menu-btn:hover,
-.tb-menu-btn.active {
-  background: var(--border);
-}
-
-/* 宽度按最长一行内容自适应，不因固定宽度把短标签挤到换行；至少 200px 保持观感 */
+/* 宽度按最长一行内容自适应，不因固定宽度把短标签挤到换行；至少 220px 保持观感 */
 .tb-dropdown {
   position: absolute;
   top: 32px;
   left: 0;
   width: max-content;
-  min-width: 200px;
+  min-width: 220px;
+  max-height: 70vh;
+  overflow-y: auto;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: 6px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
   padding: 4px 0;
   z-index: 10000;
+}
+
+/* 分组标题：弱化显示，与菜单项拉开层次 */
+.tb-group-title {
+  padding: 6px 12px 3px;
+  color: var(--fg-dim);
+  font-size: calc(var(--ui-font-size) - 2px);
+  user-select: none;
+}
+/* 非首组加分隔线，视觉上分隔三组 */
+.tb-group-title:not(:first-child) {
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
 }
 
 .tb-item {

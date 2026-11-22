@@ -1,5 +1,73 @@
 # AI 变更记录
 
+## 2026-11-22 群发会话关闭 resize 残影自愈，修复 ls 输出空行/列错位
+
+- 背景/动机：用户截图反馈群发执行 `ls` 后 PowerShell 目录列表中间出现列错位（两个时间、`20:65` 非法时间、缺日期）与随机空行，多输入几次位置不同。定位到 `heal_resize_remnant` 是空行的直接制造者：它在 resize 后 800ms 窗口内用「上方行是下方行前缀」判定残影并 `reset_region` 清空——而多次 `ls` 的相似输出行（日期 `2024/7/1` 是 `2024/7/19` 前缀、重复目录列表）天然满足该前缀关系，被误判为 Git Bash readline 残影清空，留下位置随机的空行/错位。
+- 关键改动点：
+  - `src/terminal/mod.rs`：`TermState` 新增 `resize_heal_enabled`（默认 true），提供 `disable_resize_heal()`；`resize()` 与 `heal_resize_remnant()` 均按开关决定是否打开/执行自愈。
+  - `src/session/local.rs` / `ssh.rs`：创建会话时若 `session_id.starts_with("bc_")`（群发专属会话）则关闭自愈。群发执行的是一次性命令（ls 等），无 readline 重画残影，关闭后不再误删正常输出行。
+- 约束与权衡：主区交互 tab 的自愈保持开启，Git Bash 输入长行后 resize 的残影清理不受影响；群发 tab 失去该自愈（本就不需要），换来输出块稳定、空行不再随机漂移。仅后端改动，前端 `bc_` 会话创建链路无需变化。
+- 验证：`cargo check` / `clippy -D warnings` / `cargo test --no-default-features`（61 passed / 3 ignored）通过；实机需确认群发连续执行 `ls` 不再出现列错位/随机空行，且主区 Git Bash 长行 resize 残影清理仍正常。
+
+## 2026-11-22 修复群发执行命令后整屏刷新（布局抖动 + 字体尺寸错配）
+
+- 背景/动机：改为独立 `bc_` 会话后用户反馈群发执行 `ls` 仍「整体刷新」，空行位置随机。深入排查发现两个与会话共享无关的 resize 源：
+  1. `BroadcastBar` 成功提示用 `v-if`，出现与 2.5s 后消失两次改变主区高度，所有画布的 `ResizeObserver` 在 shell 输出期间下发 `resize_session`；
+  2. webfont 就绪后 `cellW` 由 fallback 的 8px 变为打包字体的 9px，前端 `cols/rows` 改变但 `fitCanvas(sendResize=false)` 未同步后端，首份快照到达时 mismatch 补发（`session-output` / `draw` 两处无 `mountedAt` 抑制窗）在输出期间 resize。
+  后端 alacritty reflow + `heal_resize_remnant` 清空残影行，前端整屏重绘，即用户所见「刷新」与空行漂移。
+- 关键改动点：
+  - `BroadcastBar.vue`：成功提示由 `v-if` 改为常驻元素 + `visibility` 切换，加 `min-height: 1.5em` 固定行高，整栏高度恒定，回车不再触发布局 resize。
+  - `TerminalCanvas.vue`：`document.fonts.load().then()` 内在 `fitCanvas(rect, false)` 前后比较 `cols/rows`，若会话已创建且尺寸变化则主动 `scheduleResize()`，把对齐提前到启动早期（至多一行提示符），避免首份快照到达时才补发。
+- 约束与权衡：提示行常驻占位使群发栏始终多一行高度（无提示时留白），换取布局稳定；字体就绪的 resize 仍发生但时机提前到用户不可见阶段；两处均为前端改动，后端 resize/reflow 语义不变。
+- 验证：待 `npm run build` / lint 与后端 check/clippy/test 通过；实机确认群发连续执行 `ls` 不再整屏刷新、空行位置稳定。
+
+## 2026-11-22 群发目标全面改用独立会话，消除双画布 resize 冲突
+
+- 背景/动机：群发中「已打开会话」目标与主区 tab 共用同一 `sessionId`，两个不同尺寸的 `TerminalCanvas` 同时向同一 PTY 下发 `resize_session`，导致尺寸来回横跳、命令输出重复、空行位置随机；用户反馈执行 `ls` 后页面整体刷新且内容与初始不一致。曾评估禁用 alacritty reflow（配套状态私有，风险高）与扩展残影自愈（易误删真实输出），均放弃；用户选择「独立群发会话」方案。
+- 关键改动点：
+  - `BroadcastTargetDialog.vue`：`openSessions` / `managedHosts` 两类候选均携带完整连接参数（`ssh` / `cwd` / `shell` / `hostId`）；`confirm()` 中所有目标统一生成 `bc_` 前缀独立会话 id（会话类用 `bc_<原sessionId>`，主机类用 `bc_<hostId>`），不再镜像主区 tab 的 PTY。
+  - `sessionStore.ts`：`BroadcastTarget` 新增 `cwd` / `ssh` 字段；`setBroadcastTargets()` 替换目标前先 `await close_broadcast` 回收旧 `bc_` PTY，避免孤儿会话，并避免 kill 落到新会话创建之后。
+  - `BroadcastView.vue`：向 `TerminalCanvas` 透传 `cwd` / `ssh`，各分块按连接参数幂等创建独立本地 / SSH 会话；徽标文案由「复用会话 / 群发目标」改为「会话 / 主机」。
+  - `session/mod.rs`：同步更新 `BroadcastMember` / `close_broadcast` / `broadcast_command` 注释为独立会话语义；后端扇出与回收逻辑不变（仍按 `bc_` 前缀识别成员会话）。
+- 约束与权衡：群发分块看到的不再是与主区 tab 同一会话——命令历史、工作目录、shell 状态独立，这是彻底消除双画布 resize 冲突的必要代价；保留 `bc_` 前缀使 `close_broadcast` 现有回收逻辑可直接复用；SSH 群发现在能建立真实远端会话（此前主机类目标未传 `ssh`，实际建成本地 shell）。
+- 验证：待前端 `npm run build` / lint 与后端 `cargo check` / `clippy -D warnings` / `cargo test --no-default-features` 通过；实机确认群发执行 `ls` 后不再整页刷新、空行位置稳定、各分块光标与输出独立。
+
+## 2026-11-22 修复群发光标多窗格同闪 + 诊断日志刷盘
+
+- 背景/动机：上一版用 `focused` ref 判断群发分块是否画光标，但分块间切换时 blur 可能丢失，导致本地两个窗格同时闪光标（SSH 那个不闪）；同时发现 `cursor-trace.log` 在终端高频事件下实时刷盘涨到 3.6MB。
+- 关键改动点：
+  - `TerminalCanvas.vue`：光标门控由 `props.active || focused.value` 改为 `props.active || (document.activeElement === imeEl.value)`——实时读 DOM 焦点（全局唯一），保证至多一个窗格画光标，不依赖可能残留的 focus/blur 状态；focus/blur 仍标脏保证切换帧即时重绘。
+  - `cursor_trace.rs`：诊断日志改为**仅内存环形缓冲（CAP 8000）**，平时不写盘；移除 `TraceState.file` 字段与实时 `writeln!`/`flush`，`init` 只记录路径；仅 `dump_cursor_trace`（用户主动导出）时写文件。清除了磁盘上遗留的 3.6MB 旧日志。
+- 约束与权衡：诊断能力保留（导出仍可拿到完整时间线），但不再"启动即有日志文件"，需主动导出才落盘——符合该模块"临时排查用"的定位；DOM 实时焦点判断在多分块间天然互斥，优于状态标记。
+- 验证：`cargo check` / `clippy -D warnings` / `cargo test --no-default-features`（61 passed / 3 ignored）、`npm run build` 全通过；实机需确认群发只有当前窗格闪光标、不再刷日志。
+
+## 2026-11-22 修复群发分块可输入但不显示光标
+
+- 背景/动机：群发模式点击某目标窗格后可单独输入（DOM 焦点在 IME 承载层），但窗格内不显示终端光标。根因是光标绘制只按 `props.active` 门控，而 `BroadcastView` 为避免挂载抢焦点把各分块 `active` 恒设为 `false`。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue`：
+  - 光标绘制条件由 `blinkOn && props.active` 改为 `blinkOn && (props.active || focused.value)`——普通 tab 仍靠 `active`，群发分块按 IME 承载层的 DOM 焦点（`focused`）判断，点哪块哪块画光标，与键盘输入目标一致；
+  - IME textarea 的 `@focus`/`@blur` 由直接赋值改为 `onImeFocus`/`onImeBlur`，在设置 `focused` 同时 `dirty = true` 标脏，使焦点切换当帧即时重绘（否则要等下一次 530ms 闪烁翻转才补画）。
+- 约束与权衡：保留「群发分块 `active` 恒 false 避免挂载抢焦点」的既定设计，不改为按 active 切换；失焦/失活都会标脏擦除残留光标，不会在多分块间留下多个光标；纯前端改动。
+- 验证：待 `npm run build` 与 lint 通过；实机确认群发点击目标后窗格显示光标、切换到另一目标光标随之转移、普通 tab 行为不变。
+
+## 2026-11-22 修复命令中心搜索框因左侧菜单收敛而偏离居中
+
+- 背景/动机：标题栏三个平铺菜单收敛为单个 logo 后，左侧宽度变窄，原「flex:1 剩余空间居中」的搜索框随之偏左，不再位于窗口正中。
+- 关键改动点：`CommandCenter.vue` 的 `.tb-center` 由 `flex:1 + padding` 改为相对 `.titlebar`（`position:relative`）绝对居中：`position:absolute; left:50%; transform:translateX(-50%); width:38vw`，与左右控件宽度彻底解耦；`.cc-box` 的 `max-width:38vw` 保持一致，窄窗口（<600px）隐藏规则不变。
+- 约束与权衡：绝对定位后中间空白区域仍放行 mousedown 冒泡（拖拽能力不变）；`38vw` 在 600px 以上窗口不会与左右按钮重叠；以后左侧按钮增减不再影响搜索框位置。
+- 验证：待 `npm run build` 与 lint 通过；实机确认搜索框居中、拖拽/点击/打开命令中心正常。
+
+## 2026-11-22 标题栏三个平铺菜单收敛为 logo 统一主菜单
+
+- 背景/动机：用户觉得顶部「连接/视图/帮助」三个平铺菜单没必要，希望像 opencode 那样左上角一个入口搞定；确认方案为「点击 logo 展开单菜单 + 保留全部旧快捷入口」。
+- 关键改动点：`frontend/src/components/TitleBar.vue`：
+  - `menus` 三组（连接/视图/应用）合入一个下拉，「应用」组新增「设置…（Ctrl+,）」「主题…」与「关于 MyTerm」；
+  - 移除三个平铺菜单按钮与访问键机制（Alt+C/V/H、`MNEMONIC_MENUS`、`menuShortcut`/`menuTitle`、`findMenuButton`/`alignDropdown`/`dropdownLeft`），`openMenu` 由 `string|null` 改为布尔，点击 logo 切换；
+  - 下拉按组渲染（`.tb-group-title`，非首组分隔线），加 `max-height:70vh` 滚动；logo 加 `.tb-logo-btn` 触发样式；保留 Ctrl+B / Ctrl+Alt+B / Ctrl+Shift+B / Ctrl+, 快捷键。
+  - 旧入口（ActivityBar ⚙️🎨、Ctrl+,、命令中心、会话面板新建连接按钮）未删除，用户选择保留。
+- 约束与权衡：单菜单成为统一入口但旧快捷路径并存，互不冲突；Alt+C/V/H 访问键随平铺菜单移除而取消（用户确认聚焦单菜单）；仅前端改动，无 Tauri/后端依赖变化。
+- 验证：待 `npm run build` 与 lint 通过；实机需确认点击 logo 展开、三组项可点、Ctrl+, 仍开设置。
+
 ## 2026-11-22 X11 安装指引链接改为具体版本直链（noadmin）
 
 - 背景/动机：用户确认应推荐免管理员权限版（noadmin），不再让用户到 releases 页面自行选版本，直接给具体下载链接省一步。

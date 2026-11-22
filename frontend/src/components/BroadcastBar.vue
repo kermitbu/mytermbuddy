@@ -61,7 +61,10 @@ onUnmounted(() => window.clearTimeout(tipTimer));
       ></textarea>
       <button class="bb-send" title="群发命令（回车）" @click="sendBroadcast">▶ 群发</button>
     </div>
-    <div v-if="broadcastTip" class="bb-tip">{{ broadcastTip }}</div>
+    <!-- 提示行始终占位：v-if 会改变整栏高度→主区高度变化→所有终端画布 ResizeObserver
+         触发 resize_session，后端 reflow 重排内容（用户看到"执行后整屏刷新"）。改为常驻元素，
+         仅切换 visibility，布局高度恒定。 -->
+    <div class="bb-tip" :class="{ hidden: !broadcastTip }">{{ broadcastTip }}</div>
   </div>
 </template>
 
@@ -140,6 +143,12 @@ onUnmounted(() => window.clearTimeout(tipTimer));
 
 .bb-tip {
   font-size: calc(var(--ui-font-size) - 2px);
+  line-height: 1.5;
   color: var(--success);
+  /* 常驻一行高度：无提示时用 visibility 隐藏文本但保留高度，避免主区反复 resize */
+  min-height: 1.5em;
+}
+.bb-tip.hidden {
+  visibility: hidden;
 }
 </style>

@@ -281,8 +281,8 @@ pub struct SessionInfo {
 
 /// 群发成员：一个已连接主机 + 其目标 PTY 会话。
 ///
-/// `host_id` 体现「群发关联哪些已连接主机」；`session_id` 是真正投递命令的 PTY 会话
-/// （已开会话复用原 sessionId，未开主机为 `bc_<host_id>` 新开会话）。
+/// `host_id` 体现「群发关联哪些已连接主机」；`session_id` 是真正投递命令的独立 PTY
+/// 会话（`bc_` 前缀，不与主区已开 tab 共用，避免双画布争抢 resize）。
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BroadcastMember {
@@ -707,8 +707,8 @@ impl SessionManager {
             .map(|b| b.members.clone())
     }
 
-    /// 关闭群发会话：移除记录，并 kill 其专属的 `bc_` 成员会话（已开会话保持原样）。
-    /// `bc_` 会话是群发专用容器，群发结束后回收，避免注册表里堆积孤儿 PTY。
+    /// 关闭群发会话：移除记录，并 kill 其全部 `bc_` 成员会话。
+    /// 所有群发目标均为独立 `bc_` 会话，群发结束后统一回收，避免注册表里堆积孤儿 PTY。
     pub fn close_broadcast(&self, registry: &SessionRegistry, broadcast_id: &str) {
         let members = {
             let mut inner = self.inner.lock().expect("session manager poisoned");
@@ -716,7 +716,7 @@ impl SessionManager {
         };
         if let Some(members) = members {
             for m in members {
-                // 仅回收群发专属会话；已开会话（复用原 sessionId）由用户自己关闭
+                // 回收群发专属的独立会话；主区 tab 的原会话不在成员列表内，不受影响
                 if m.session_id.starts_with("bc_") {
                     registry.kill_then_remove(&m.session_id);
                 }
@@ -1164,8 +1164,8 @@ pub fn close_broadcast(
 /// 命令群发：把同一命令写入某群发会话关联的全部目标 PTY（追加换行使其执行）。
 ///
 /// 群发在后端建模为单一会话对象（`create_broadcast` 创建），此处按 `broadcast_id`
-/// 取出成员并扇出。写独立会话而非用户已开的交互 tab，避免群发命令污染
-/// 正在全屏交互（vim/top 等）的会话。
+/// 取出成员并扇出。所有成员均为独立 `bc_` 会话，不与主区 tab 共用 PTY：既避免
+/// 两个不同尺寸画布争抢 resize 导致输出错乱，也不会污染 vim/top 等交互会话。
 ///
 /// # 参数
 /// - `broadcast_id`：群发会话 id

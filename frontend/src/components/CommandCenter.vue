@@ -471,13 +471,17 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* 搜索框相对整条标题栏绝对居中：与左右两侧控件宽度解耦。
+   原 flex:1 只在 left/right 之间的剩余空间居中，左侧菜单收敛后左右宽度不等会跟着偏。
+   .titlebar 是 position:relative，故 left:50% + translateX(-50%) 即窗口正中；
+   空白区域仍放行 mousedown 冒泡以支持拖拽（见组件顶部说明）。 */
 .tb-center {
-  flex: 1;
-  min-width: 0;
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 38vw;
   display: flex;
   justify-content: center;
-  /* 与左右两侧控件各留余量：窄窗口至少 12px，宽窗口随屏幕比例放宽 */
-  padding: 0 clamp(12px, 1.2vw, 28px);
 }
 
 .cc-box {

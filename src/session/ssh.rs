@@ -530,6 +530,11 @@ pub fn spawn_ssh_session(
 
     let mut ts = TermState::new_with_history(params.cols, params.rows, params.scrollback);
     ts.set_trace_id(&params.host_id);
+    // 群发专属会话（bc_ 前缀）关闭 resize 残影自愈，理由同本地会话：
+    // 一次性命令输出无 readline 重画，误判反而清空正常行、留下随机空行。
+    if session_id.starts_with("bc_") {
+        ts.disable_resize_heal();
+    }
     let term_state = Arc::new(std::sync::Mutex::new(ts));
 
     // 占位 SessionHandle：PTY 字段为 None，关闭走 ssh_close_tx；

@@ -1,14 +1,13 @@
 //! 光标诊断黑匣子（临时排查用，定位后可整体移除）。
 //!
-//! **启动时即在数据目录创建 `cursor-trace.log` 并实时追加每一条事件**，不依赖任何
-//! 手动导出动作——只要应用跑起来，文件就在那里。前端事件攒在本地数组，标记/导出时
-//! 批量推给后端；`dump_cursor_trace` 会把前后端合并、按时间排序后重写该文件。
+//! 事件只写内存环形缓冲（CAP 条上限），**平时不落盘**，避免终端高频输出时
+//! 实时刷写 `cursor-trace.log`（曾在群发 resize 风暴下涨到数 MB）。需要排查时
+//! 前端点「导出诊断日志」→ `dump_cursor_trace` 把前后端合并、按时间排序后写文件。
+//! 前端事件攒在本地数组，标记/导出时批量推给后端。
 //!
-//! 只在「关键事件」记录，纯文本输出包不记；文件与内存环形缓冲双写，任一路径都能取到数据。
+//! 只在「关键事件」记录，纯文本输出包不记。
 
 use std::collections::VecDeque;
-use std::fs::{File, OpenOptions};
-use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -21,7 +20,6 @@ const CAP: usize = 8000;
 
 struct TraceState {
     buf: VecDeque<String>,
-    file: Option<File>,
     path: PathBuf,
 }
 
@@ -31,41 +29,20 @@ fn state() -> &'static Mutex<TraceState> {
     STATE.get_or_init(|| {
         Mutex::new(TraceState {
             buf: VecDeque::with_capacity(512),
-            file: None,
             path: PathBuf::from(LOG_NAME),
         })
     })
 }
 
-/// 应用启动时调用：解析数据目录、创建/清空日志文件并写表头。
-/// 即使什么都没标记，文件也会立刻存在，方便确认诊断代码是否生效。
+/// 应用启动时调用：解析数据目录并记录日志路径。
+/// 只写内存缓冲、不创建/追加日志文件——避免终端高频事件持续刷盘；
+/// 日志仅在用户主动导出（`dump_cursor_trace`）时落盘。
 pub fn init(app: &AppHandle) {
     let dir = crate::config::resolve_data_dir(app);
     let path = dir.join(LOG_NAME);
-    let created = std::fs::create_dir_all(&dir).is_ok()
-        && File::create(&path)
-            .and_then(|mut f| {
-                writeln!(f, "# MyTerm 光标诊断日志（实时追加）")?;
-                writeln!(f, "# 格式: <epoch_ms> <来源> <事件>   rust=后端 fe=前端")?;
-                writeln!(
-                    f,
-                    "# 关注: RESIZE_CMD / RESIZE_GRID / PTY_IN / CUP_REWRITE / NORM / AFTER / SNAP / USER_MARK"
-                )?;
-                f.flush()
-            })
-            .is_ok();
     let mut st = state().lock().expect("trace state poisoned");
     st.path = path.clone();
-    st.file = if created {
-        OpenOptions::new().append(true).open(&path).ok()
-    } else {
-        None
-    };
-    log::info!(
-        "cursor trace: {} -> {}",
-        if st.file.is_some() { "实时写入" } else { "仅内存缓冲" },
-        path.display()
-    );
+    log::info!("cursor trace: 仅内存缓冲（导出时写 {}）", path.display());
 }
 
 pub fn now_ms() -> u128 {
@@ -75,18 +52,14 @@ pub fn now_ms() -> u128 {
         .unwrap_or(0)
 }
 
-/// 追加一条已带来源标签的事件（格式：`<epoch_ms> <source> <event>`）。
-/// 同时实时写入日志文件（write-through），用户不必点导出就能看到内容。
+/// 追加一条已带来源标签的事件（格式：`<epoch_ms> <source> <event>`）到内存环形缓冲。
+/// 不写盘；仅在用户导出时由 `dump_cursor_trace` 落盘。
 pub fn push_raw(line: String) {
     if let Ok(mut st) = state().lock() {
         if st.buf.len() >= CAP {
             st.buf.pop_front();
         }
-        st.buf.push_back(line.clone());
-        if let Some(f) = st.file.as_mut() {
-            let _ = writeln!(f, "{line}");
-            let _ = f.flush();
-        }
+        st.buf.push_back(line);
     }
 }
 
@@ -134,8 +107,8 @@ pub fn trace_event(event: String) {
     push_raw(format!("{} fe {}", now_ms(), event));
 }
 
-/// 把前后端合并的日志按时间排序**重写**文件，返回绝对路径。
-/// 文件本身在 `init()` 时已创建并实时追加，这里只是整理成有序时间线（不是唯一的落盘途径）。
+/// 把内存缓冲里前后端合并的日志按时间排序**写入**文件，返回绝对路径。
+/// 这是诊断日志唯一的落盘途径（用户主动导出时调用）。
 #[tauri::command]
 pub fn dump_cursor_trace() -> Result<String, String> {
     let st = state().lock().map_err(|_| "trace state poisoned".to_string())?;
@@ -157,10 +130,6 @@ pub fn dump_cursor_trace() -> Result<String, String> {
         text.push('\n');
     }
     std::fs::write(&path, text).map_err(|e| format!("写入 {} 失败: {e}", path.display()))?;
-    // 重写后重新挂 append 句柄，后续事件继续追加
-    if let Ok(mut st2) = state().lock() {
-        st2.file = OpenOptions::new().append(true).open(&path).ok();
-    }
     log::info!("cursor trace dumped: {} lines -> {}", lines.len(), path.display());
     Ok(path.to_string_lossy().to_string())
 }

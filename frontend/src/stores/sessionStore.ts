@@ -13,7 +13,7 @@ import { defineStore } from "pinia";
 import { ref, computed, reactive } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { usePaneStore, type PaneNode } from "./paneStore";
+import { usePaneStore, type PaneNode, type TermTab } from "./paneStore";
 
 export interface Host {
   id: string;
@@ -107,20 +107,26 @@ export interface RustSessionList {
 }
 
 /** 群发目标条目（弹窗选择后生成，驱动 BroadcastView 网格与 broadcastCommand）。
- * - kind 'session'：主区已打开的终端 tab（复用其原 sessionId，网格内镜像同一 PTY 输出）
- * - kind 'host'：尚未打开的主机，群发时按 bc_<hostId> 新开专属群发会话 */
+ *  所有目标均建独立 bc_ 会话，不与主区已开 tab 共用 PTY，避免两个不同尺寸画布争抢 resize
+ *  导致输出错乱、空行随机。
+ * - kind 'session'：来自主区已打开的终端 tab（复制其连接参数另建独立会话）
+ * - kind 'host'：来自已管理主机（按其连接参数建独立会话） */
 export interface BroadcastTarget {
-  /** 唯一键（v-for / 去重）：session 取 sessionId，host 取 `host:<hostId>` */
+  /** 唯一键（v-for / 去重）：session 取原 sessionId，host 取 `host:<hostId>` */
   key: string;
   kind: "session" | "host";
   /** 展示名（会话标题或主机名） */
   label: string;
-  /** 真实写入的 PTY 会话 id：session 用原 sessionId 复用，host 用 bc_<hostId> 新开 */
+  /** 独立群发会话 id（bc_ 前缀，由 close_broadcast 统一回收） */
   sessionId: string;
-  /** 归属主机 id（host 类必填，session 类来自原 tab） */
+  /** 归属主机 id（透传 create_session / create_ssh_session） */
   hostId?: string;
-  /** shell 种类（透传 create_session，确保群发会话用对 shell） */
+  /** shell 种类（本地会话透传 create_session 启动正确 shell） */
   shell?: string;
+  /** 本地 shell 起始工作目录（透传 create_session） */
+  cwd?: string;
+  /** SSH 连接信息：存在时 TerminalCanvas 调 create_ssh_session 建独立 SSH 会话 */
+  ssh?: TermTab["ssh"];
 }
 
 export interface HostGroup {
@@ -952,9 +958,19 @@ export const useSessionStore = defineStore("session", () => {
   const broadcastSessionId = ref<string>("");
   /** 群发目标选择弹窗显隐（全局，由顶部「会话」菜单触发，App.vue 挂载弹窗） */
   const showBroadcastDialog = ref(false);
-  /** 弹窗确认后整体替换群发目标：先在后端建群发会话（记录成员），再开「群发」tab。
-   *  空列表则关 tab（取消当前群发）。create_broadcast 失败仅记日志，仍按本地目标兜底。 */
+  /** 弹窗确认后整体替换群发目标：先关旧群发（回收其独立 bc_ 会话，避免 PTY 泄漏），
+   *  再在后端建新群发会话（记录成员）并开「群发」tab。空列表则关 tab（取消当前群发）。
+   *  create_broadcast 失败仅记日志，仍按本地目标兜底。 */
   const setBroadcastTargets = async (targets: BroadcastTarget[]) => {
+    // 目标整体替换：旧群发的 bc_ 会话必须显式回收，否则注册表堆积孤儿 PTY
+    if (broadcastSessionId.value) {
+      try {
+        await invoke("close_broadcast", { broadcastId: broadcastSessionId.value });
+      } catch (e) {
+        console.warn("close_broadcast failed:", e);
+      }
+      broadcastSessionId.value = "";
+    }
     broadcastTargets.value = targets;
     if (targets.length === 0) {
       pane.closeBroadcastTab();
@@ -982,7 +998,7 @@ export const useSessionStore = defineStore("session", () => {
   /** 有效群发目标数（= 已选目标条数） */
   const broadcastTargetCount = computed(() => broadcastTargets.value.length);
   /** 群发命令：把命令真实写入后端群发会话关联的全部目标 PTY（后端按 broadcast_id 扇出，
-   *  已开会话复用原会话、host 写 bc_ 会话），后端追加换行执行。返回后端实际送达数。 */
+   *  所有目标均为独立 bc_ 会话），后端追加换行执行。返回后端实际送达数。 */
   const broadcastCommand = async (input: string): Promise<number> => {
     const text = input.trim();
     if (!text || !broadcastSessionId.value) return 0;

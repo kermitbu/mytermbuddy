@@ -796,6 +796,11 @@ pub fn spawn_local_session(
     // Term 状态共享句柄：term_task 独占锁做攒包/快照；滚动 command 短锁改 display_offset。
     let mut term_state_inner = TermState::new_with_history(cols, rows, scrollback);
     term_state_inner.set_trace_id(&session_id);
+    // 群发专属会话（bc_ 前缀）关闭 resize 残影自愈：其输出是一次性命令结果（ls 等），
+    // 无 readline 重画残影；宽泛前缀匹配会误删相似的正常输出行、留下随机空行。
+    if session_id.starts_with("bc_") {
+        term_state_inner.disable_resize_heal();
+    }
     let term_state = std::sync::Arc::new(std::sync::Mutex::new(term_state_inner));
 
     // PTY 死亡通知（read task → term task，容量 1 一次性信号）：shell 退出/读错误时

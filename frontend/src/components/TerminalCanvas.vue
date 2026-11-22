@@ -693,7 +693,12 @@ const draw = () => {
   const cx = snapshot.cursor_x;
   const cy = snapshot.cursor_y - snapshot.display_offset;
   if (cx >= 0 && cx < snapshot.cols && cy >= 0 && cy < snapshot.rows && snapshot.display_offset === 0) {
-    if (blinkOn && props.active) {
+    // 光标显示条件：普通 tab 靠 props.active；群发分块 active 恒 false（避免挂载抢焦点），
+    // 改为实时读 DOM 焦点（document.activeElement），不依赖 focused ref——后者在群发分块间
+    // 切换时 blur 可能丢失导致多个分块同时 focused=true、同时闪光标。
+    // 实时判断保证任何时刻至多一个分块画光标（DOM 焦点唯一）。
+    const hasImeFocus = !!imeEl.value && document.activeElement === imeEl.value;
+    if (blinkOn && (props.active || hasImeFocus)) {
       const gx = gw + cx * cellW;
       const gy = cy * cellH;
       ctx.fillStyle = CURSOR_COLOR;
@@ -2271,7 +2276,21 @@ onMounted(async () => {
       if (disposed || !ctx) return;
       updateMetrics();
       const c = canvasEl.value;
-      if (c) fitCanvas(c.getBoundingClientRect(), false);
+      if (c) {
+        const prevCols = cols;
+        const prevRows = rows;
+        fitCanvas(c.getBoundingClientRect(), false);
+        // 真字体就绪后 cellW 会变（fallback 字宽 8px → 打包字体 9px），前端 cols/rows
+        // 随之改变，但上面的 fitCanvas(sendResize=false) 只更新画布、不下发后端。
+        // 若不在此主动对齐，首份快照到达时会命中 mismatch 补发（session-output / draw
+        // 两处无 mountedAt 抑制窗），在 shell 输出期间才发 resize_session → 后端 reflow
+        // 重排已显示内容，表现为「群发执行命令后整屏刷新、空行位置漂移」。
+        // 字体加载处于启动早期（至多一行提示符），此时 resize 代价最小。
+        if (createRequested && !disposed && (cols !== prevCols || rows !== prevRows)) {
+          ct(`FONT_RESIZE cols=${cols} rows=${rows} prev=${prevCols}x${prevRows}`);
+          scheduleResize();
+        }
+      }
       dirty = true;
     })
     .catch(() => {
@@ -2403,6 +2422,17 @@ watch(
 /** 供父组件（TabBar 点击）主动聚焦 */
 const focus = () => imeEl.value?.focus({ preventScroll: true });
 defineExpose({ focus });
+
+/** IME 承载层焦点变化：群发分块靠 focused 决定是否画光标，变化时标脏即时重绘
+ *  （否则要等下一次 530ms 闪烁翻转才补画）。普通 tab 同理避免失焦后残留光标。 */
+const onImeFocus = () => {
+  focused.value = true;
+  dirty = true;
+};
+const onImeBlur = () => {
+  focused.value = false;
+  dirty = true;
+};
 </script>
 
 <template>
@@ -2429,8 +2459,8 @@ defineExpose({ focus });
       @input="onImeInput"
       @paste="onImePaste"
       @contextmenu="onContextMenu"
-      @focus="focused = true"
-      @blur="focused = false"
+      @focus="onImeFocus"
+      @blur="onImeBlur"
     />
     <!-- 命令历史提示：list=候选列表弹窗（按当前 tab/最近/频度排序，最多 8 条）；ghost=光标后半透明续写文字。
          两者共用同一套候选与键位，由设置项 historyHintMode 切换。 -->

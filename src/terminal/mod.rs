@@ -216,6 +216,11 @@ pub struct TermState {
     /// ConPTY（conhost）reflow 与 shell（readline）重画语义冲突会在缓冲区里留下
     /// 一段重复内容，详见 `heal_resize_remnant`。
     resize_heal_until: Option<Instant>,
+    /// 是否启用残影自愈。默认 true（交互式 tab 需要清理 readline 重画残影）。
+    /// 群发会话（bc_ 前缀）关闭：其命令是一次性输出（ls 等），无 readline 重画，
+    /// 而宽泛的前缀匹配会把相似的正常输出行（重复 ls 目录列表）误判为残影清空，
+    /// 造成空行位置随机（用户实测）。
+    resize_heal_enabled: bool,
 }
 
 impl TermState {
@@ -249,7 +254,14 @@ impl TermState {
             trace_id: String::new(),
             await_repaint_until: None,
             resize_heal_until: None,
+            resize_heal_enabled: true,
         }
+    }
+
+    /// 关闭 resize 残影自愈（群发会话专用：一次性命令输出无 readline 重画残影，
+    /// 宽泛前缀匹配反而误删正常输出行）。创建会话后、喂字节前调用。
+    pub fn disable_resize_heal(&mut self) {
+        self.resize_heal_enabled = false;
     }
 
     /// 设置诊断会话标识（创建会话时调用，仅影响日志）
@@ -303,8 +315,11 @@ impl TermState {
         // 中间态，与 ConPTY 缓冲区不一致；此时推快照会把中间态画到屏幕上（拖拽/最大化
         // 瞬间的排版错乱）。先等 ConPTY 的重绘帧到达，期间不推快照。
         self.await_repaint_until = Some(Instant::now() + RESIZE_REPAINT_WAIT);
-        // 打开「重复残行」自愈窗口：ConPTY reflow 与 shell 重画语义冲突会留下重复内容
-        self.resize_heal_until = Some(Instant::now() + RESIZE_HEAL_WINDOW);
+        // 打开「重复残行」自愈窗口：ConPTY reflow 与 shell 重画语义冲突会留下重复内容。
+        // 群发会话（一次性命令输出）已禁用自愈，不打开窗口，避免误删正常输出行。
+        if self.resize_heal_enabled {
+            self.resize_heal_until = Some(Instant::now() + RESIZE_HEAL_WINDOW);
+        }
         self.dirty = true;
     }
 
@@ -325,6 +340,10 @@ impl TermState {
     /// 2. 候选残影行（输入行上方的若干行）的内容必须是「输入行及其下方各行拼接内容」
     ///    的前缀 —— 只有同一段文本被写了两遍时才成立。
     fn heal_resize_remnant(&mut self) {
+        if !self.resize_heal_enabled {
+            self.resize_heal_until = None;
+            return;
+        }
         let Some(until) = self.resize_heal_until else {
             return;
         };
