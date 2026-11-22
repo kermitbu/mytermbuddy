@@ -963,9 +963,9 @@ pub fn create_ssh_session(
             return Err("x11 cookie too long".into());
         }
     }
-    if x11_forwarding.unwrap_or(false) && x11_display.as_deref().unwrap_or("").trim().is_empty() {
-        return Err("x11 display required when forwarding enabled".into());
-    }
+    // X11 是附加能力：勾选转发但 DISPLAY 留空时按「不启用 X11」降级处理，不阻断 SSH 连接。
+    // 下方 build_x11_config 对空/非法 DISPLAY 返回 None，语义与此一致；
+    // 不再因 DISPLAY 为空直接 Err（否则前端已允许留空保存、点开连接却报 "正在建立连接" 后无会话）。
     // 幂等：已存在的会话只调整尺寸（与 create_session 一致），避免重复连接
     if registry.contains(&session_id) {
         return registry.resize(&session_id, cols, rows);

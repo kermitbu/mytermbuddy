@@ -343,8 +343,11 @@ export const useSessionStore = defineStore("session", () => {
     if (patch.iconColor !== undefined) host.iconColor = patch.iconColor || undefined;
     if (patch.authMethod !== undefined) host.authMethod = patch.authMethod;
     if (patch.keyId !== undefined) host.keyId = patch.keyId;
-    if (patch.keyData !== undefined) host.keyData = patch.keyData;
-    if (patch.keyPassphrase !== undefined) host.keyPassphrase = patch.keyPassphrase;
+    // 内联私钥 / 私钥口令不回填明文：编辑时传空串表示「沿用原值」，避免误清已保存凭据
+    // （与 password / x11Cookie 同理）。否则 key_inline 主机编辑后私钥丢失、无法连接。
+    host.keyData = patch.keyData && patch.keyData.length ? patch.keyData : host.keyData;
+    host.keyPassphrase =
+      patch.keyPassphrase && patch.keyPassphrase.length ? patch.keyPassphrase : host.keyPassphrase;
     if (patch.x11Forwarding !== undefined) host.x11Forwarding = patch.x11Forwarding;
     if (patch.x11Display !== undefined) host.x11Display = patch.x11Display;
     // cookie 留空沿用原值（编辑时不回填明文），避免误清已保存的 cookie

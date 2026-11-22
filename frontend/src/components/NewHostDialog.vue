@@ -111,9 +111,9 @@ const canConfirm = computed(() => {
         : session.editingHostId
           ? true
           : hostPassword.value.length > 0;
-  // 启用 X11 转发时必须填 DISPLAY（回环校验在后端，避免前端重复规则）
-  const x11Ok = !x11Forwarding.value || !!x11Display.value.trim();
-  return !!addr && !!user && authOk && x11Ok;
+  // X11 DISPLAY 可选：留空时后端 build_x11_config 返回 None（自动放弃转发、不中断连接），
+  // 与后端语义保持一致；DISPLAY 非空时的回环校验也在后端，前端不重复规则。
+  return !!addr && !!user && authOk;
 });
 
 const confirmHost = () => {
@@ -204,7 +204,7 @@ const cancelHost = () => {
             <template v-if="x11Forwarding">
               <label class="modal-row">
                 <span>DISPLAY</span>
-                <input v-model="x11Display" placeholder="127.0.0.1:0.0（仅回环地址）" @keyup.enter="confirmHost" />
+                <input v-model="x11Display" placeholder="127.0.0.1:0.0（仅回环，可留空）" @keyup.enter="confirmHost" />
               </label>
               <label class="modal-row">
                 <span>Cookie</span>

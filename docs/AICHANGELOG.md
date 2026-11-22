@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-22 X11 DISPLAY 留空：前后端校验统一为可选，修复编辑后无法连接
+
+- 背景/动机：新建连接勾选 X11 转发后 DISPLAY 留空无法点确认；放宽前端后又发现**编辑保存后点开连接失败**——「正在建立连接」遮罩几秒后消失、tab 留在但无会话。根因是后端 `create_ssh_session` 有一道 `x11_forwarding && DISPLAY 为空 → Err("x11 display required...")` 校验，与 `build_x11_config`「空/非法 DISPLAY 返回 None、不阻断连接」的降级语义自相矛盾：前端 tab 建了、遮罩起来了，但后端直接拒绝建连。
+- 关键改动点：
+  - `frontend/src/components/NewHostDialog.vue`：`canConfirm` 移除 `x11Ok = !x11Forwarding || !!x11Display.trim()`，DISPLAY 留空不再阻断确认（IP/用户/凭证校验不变）；placeholder 改为「127.0.0.1:0.0（仅回环，可留空）」。
+  - `src/session/mod.rs`：`create_ssh_session` 删除「启用转发但 DISPLAY 为空直接 Err」的校验；DISPLAY 留空按「不启用 X11」降级，由 `build_x11_config` 返回 None，SSH 连接照常建立。保留 DISPLAY/cookie 长度护栏与非空时的回环校验（在 ssh 模块）。
+  - `frontend/src/stores/sessionStore.ts`（编辑凭据防护）：`updateHost` 中内联私钥 `keyData` / 口令 `keyPassphrase` 改为「空串沿用原值」，与 `password` / `x11Cookie` 一致——编辑时这两个敏感字段不回填明文，空串覆盖会清空已保存凭据（本次故障主机为密码登录，非此因，但属同类隐患，一并修掉）。
+- 约束与权衡：X11 从「勾选即强制 DISPLAY」改为「附加能力、可降级」；长度护栏与合法 DISPLAY 的回环校验仍在后端，不放宽安全边界；编辑敏感字段空串不再误清，需真正改密钥时输入新值即可覆盖。
+- 验证：`npm run build` / lint 与 `cargo check` / `clippy -D warnings` / `cargo test --no-default-features`（61 passed / 3 ignored）通过；实机确认：X11 勾选 + DISPLAY 留空时能确认、编辑保存后点开连接能正常连上、SSH 仍可用。
+
 ## 2026-11-22 群发会话关闭 resize 残影自愈，修复 ls 输出空行/列错位
 
 - 背景/动机：用户截图反馈群发执行 `ls` 后 PowerShell 目录列表中间出现列错位（两个时间、`20:65` 非法时间、缺日期）与随机空行，多输入几次位置不同。定位到 `heal_resize_remnant` 是空行的直接制造者：它在 resize 后 800ms 窗口内用「上方行是下方行前缀」判定残影并 `reset_region` 清空——而多次 `ls` 的相似输出行（日期 `2024/7/1` 是 `2024/7/19` 前缀、重复目录列表）天然满足该前缀关系，被误判为 Git Bash readline 残影清空，留下位置随机的空行/错位。
