@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-22 文件管理：SSH 会话不显示「系统右键菜单」
+
+- 背景/动机：用户反馈 SSH 连接时文件管理面板的右键菜单仍出现「系统右键菜单」入口。该入口调用 Windows 资源管理器原生菜单，只能作用于本机路径，对 SSH 远端目录无意义且误导。面板注释的设计意图本就是「远端会话不渲染该项」。
+- 根因：渲染条件只用了 `isWindowsHost`（判断**本机**是否为 Windows），未判断会话是否远端；本机为 Windows 时，SSH 会话也满足该条件。真正的远端判断是 `isRemote`（`!!activeTab.ssh`）。
+- 关键改动点：`frontend/src/components/SftpPanel.vue`：
+  - 空白处右键的系统菜单入口条件由 `isWindowsHost && !ctxMenu.entry` 改为 `isWindowsHost && !isRemote && !ctxMenu.entry`（关键漏洞）；
+  - 文件条目右键的系统菜单入口由 `isWindowsHost` 改为 `isWindowsHost && !isRemote`（与外层 `!isRemote` 一致，防御性收紧）。
+- 约束与权衡：仅前端渲染条件改动，后端 `show_system_context_menu` 无需改（其调用点 `showSystemMenu` 已有 `isRemote` 守卫，不会对本机弹远端路径菜单）；Windows 本地会话行为不变，仍可展开原生菜单。
+- 验证：`npm run build` 与 lint 通过；实机需确认 SSH 会话下文件列表/空白处右键均无「系统右键菜单」项，Windows 本地会话仍有。
+
 ## 2026-11-22 Dock 图标加固定快捷键（用户指定键位）+ hover 提示
 
 - 背景/动机：用户要求给 Dock 上的图标都加快捷键，并指定具体键位（Alt+Shift+字母系列 + Ctrl+,），且鼠标悬停 tooltip 要包含快捷键提示。

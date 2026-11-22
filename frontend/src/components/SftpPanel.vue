@@ -107,7 +107,7 @@
             <button class="ctx-item" @click="renameFromMenu">重命名</button>
             <button class="ctx-item" @click="removeFromMenu">删除</button>
             <button
-              v-if="isWindowsHost"
+              v-if="isWindowsHost && !isRemote"
               class="ctx-item ctx-submenu"
               :class="{ open: systemMenuOpen }"
               title="悬停展开 Windows 资源管理器原生菜单（打开方式、属性等）"
@@ -135,7 +135,7 @@
         <button class="ctx-item" @click="mkdirFromMenu">新建目录</button>
         <button class="ctx-item" @click="uploadFromMenu">上传文件…</button>
         <button class="ctx-item" @click="refreshFromMenu">刷新</button>
-        <template v-if="isWindowsHost && !ctxMenu.entry">
+        <template v-if="isWindowsHost && !isRemote && !ctxMenu.entry">
           <div class="ctx-sep" />
           <button
             class="ctx-item ctx-submenu"
