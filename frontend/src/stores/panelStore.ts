@@ -52,6 +52,25 @@ export interface Panel {
   openIn: "sidebar" | "page";
 }
 
+/** Dock 图标快捷键（固定映射，按用户指定键位）。
+ *  采用 Alt+Shift+字母：避开现有不带 Shift 的 Alt+字母（复制/搜索/新建/关标签）
+ *  及 Ctrl+Shift+字母（命令面板/清屏等）；Alt+Shift+T 也与 Alt+T 时间戳互不干扰
+ *  （时间戳 handler 要求 !shiftKey）。settings 用 Ctrl+, 与既有 openSettings 一致。
+ *  固定映射而非 config 项：与布局开关（Ctrl+B 系列）一致，属导航类固定键。
+ *  由 App.vue 全局捕获阶段匹配后调 selectPanel（其内统一拦截禁用规则）。 */
+export const PANEL_SHORTCUTS: Partial<Record<PanelId, string>> = {
+  sessions: "Alt+Shift+S",
+  "file-tree": "Alt+Shift+F",
+  search: "Alt+Shift+Q",
+  "ssh-keys": "Alt+Shift+D",
+  "quick-commands": "Alt+Shift+C",
+  "command-history": "Alt+Shift+H",
+  "resource-monitor": "Alt+Shift+M",
+  theme: "Alt+Shift+T",
+};
+// 注：设置面板的快捷键沿用可配置项 config.shortcuts.openSettings（默认 Ctrl+,），
+// 走 App.vue 既有 openSettings 分支，不在此固定映射中重复绑定。
+
 /** 8 个面板的初始定义（固定，不允许动态增减；settings 为主区页面固定最底部，其余按 dockSide 归左右栏）。
  *  默认列归属：左栏 = 会话管理 / 文件管理 / 搜索 / SSH 密钥；右栏 = 快速命令 / 命令历史 / 资源监控。
  *  搜索面板（search）功能为搜索主窗体终端文本（VSCode 风格），已接 Rust 全缓冲区搜索。 */

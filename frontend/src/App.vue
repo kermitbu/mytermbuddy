@@ -23,7 +23,7 @@
 import { ref, computed, onMounted, onUnmounted, defineAsyncComponent } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { usePanelStore, type DockSide } from "./stores/panelStore";
+import { usePanelStore, PANEL_SHORTCUTS, type DockSide } from "./stores/panelStore";
 import { usePaneStore } from "./stores/paneStore";
 import { useSessionStore } from "./stores/sessionStore";
 import ActivityBar from "./components/ActivityBar.vue";
@@ -142,6 +142,18 @@ const onGlobalShortcut = (e: KeyboardEvent) => {
     e.stopPropagation();
     pane.openDefaultTerminal();
     return;
+  }
+  // Dock 图标快捷键（Alt+Shift+字母）：按固定映射切换对应面板。
+  // selectPanel 内部已统一拦截禁用规则（无终端 / 页面型 / 暂未开放），快捷键与点击行为一致。
+  // 设置面板不在此列：其快捷键走上方可配置的 openSettings（默认 Ctrl+,）。
+  for (const panel of store.panels) {
+    const combo = PANEL_SHORTCUTS[panel.id];
+    if (combo && comboMatches(e, combo)) {
+      e.preventDefault();
+      e.stopPropagation();
+      store.selectPanel(panel.id);
+      return;
+    }
   }
   // Alt+T 切换时间戳（仅 Alt 修饰，避开 Alt+Shift/Ctrl 组合）。
   // 注：Alt+L 已不再在此占用——改为终端 / 命令中心的「采用候选 / 执行选中项」快捷键，

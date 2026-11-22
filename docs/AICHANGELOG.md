@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-11-22 Dock 图标加固定快捷键（用户指定键位）+ hover 提示
+
+- 背景/动机：用户要求给 Dock 上的图标都加快捷键，并指定具体键位（Alt+Shift+字母系列 + Ctrl+,），且鼠标悬停 tooltip 要包含快捷键提示。
+- 关键改动点：
+  - `frontend/src/stores/panelStore.ts`：新增 `PANEL_SHORTCUTS: Partial<Record<PanelId, string>>` 固定映射——`Alt+Shift+S` 会话管理 / `Alt+Shift+F` 文件管理 / `Alt+Shift+Q` 搜索 / `Alt+Shift+D` SSH 密钥 / `Alt+Shift+C` 快速命令 / `Alt+Shift+H` 命令历史 / `Alt+Shift+M` 资源监控 / `Alt+Shift+T` 主题。设置不在固定映射内，沿用可配置 `openSettings`（默认 `Ctrl+,`），避免与既有分支重复绑定、也尊重用户对该键的自定义/禁用。
+  - `frontend/src/App.vue`：全局快捷键（捕获阶段）遍历映射，`comboMatches` 命中即 `preventDefault + stopPropagation + selectPanel`；禁用规则由 `selectPanel` 内部统一拦截，与点击行为一致。
+  - `frontend/src/components/ActivityBar.vue`：hover tooltip 追加「（快捷键）」；settings 读 `config.shortcuts.openSettings` 实际值，其余读固定映射，空值不追加。
+  - `frontend/src/components/SettingsPage.vue`：快捷键分组补充说明 Dock 固定键位，设置项为可配置。
+- 约束与权衡：Alt+Shift+字母避开现有不带 Shift 的 Alt+字母（复制/搜索/新建/关标签）与 Ctrl+Shift+字母；`Alt+Shift+T` 主题与 `Alt+T` 时间戳互不干扰（时间戳 handler 要求 `!shiftKey`）；固定映射不进 config.yaml，与 Ctrl+B 系列布局键一致；与用户自定义快速命令若撞键，Dock 在捕获阶段先命中并截断冒泡，导航键优先；`isTypingTarget` 保证输入框/命令中心内不抢键。
+- 验证：`npm run build` 与 lint 通过；实机需确认各 Alt+Shift+键能切换/收起对应面板、禁用面板按键无副作用、hover 提示含正确快捷键、输入框内不误触发。
+
 ## 2026-11-22 光标样式默认值改为竖线（bar）
 
 - 背景/动机：用户要求默认光标样式由块状（block）改为竖线（bar）。

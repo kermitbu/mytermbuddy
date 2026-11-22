@@ -13,10 +13,12 @@
  * - 拖拽事件用 Pointer Events（统一鼠标/触控板/触屏）
  */
 import { ref } from "vue";
-import { usePanelStore, type Panel, type PanelId } from "../stores/panelStore";
+import { usePanelStore, PANEL_SHORTCUTS, type Panel, type PanelId } from "../stores/panelStore";
+import { useConfigStore } from "../stores/configStore";
 import { getPanelIconSvg } from "./icons";
 
 const store = usePanelStore();
+const cfg = useConfigStore();
 
 /** 图标是否禁用：与 panelStore.isPanelEnabled 同一规则（store 内也会拦截 selectPanel） */
 const isPanelDisabled = (id: PanelId): boolean => !store.isPanelEnabled(id);
@@ -31,6 +33,18 @@ const panelDisabledReason = (id: PanelId): string | null => {
   return store.mainPage
     ? "当前显示设置/主题页面，请先回到终端"
     : "请先打开一个终端会话";
+};
+
+/** 面板快捷键提示：settings 走可配置 openSettings，其余为固定映射 */
+const panelShortcut = (id: PanelId): string | undefined =>
+  id === "settings" ? cfg.config.shortcuts.openSettings : PANEL_SHORTCUTS[id];
+
+/** tooltip 文案：禁用时显示原因，否则显示「标题（快捷键）」，让用户能发现快捷键绑定 */
+const panelTitle = (panel: Panel): string => {
+  const reason = panelDisabledReason(panel.id);
+  const base = reason ?? panel.title;
+  const shortcut = panelShortcut(panel.id);
+  return shortcut ? `${base}（${shortcut}）` : base;
 };
 
 /** 拖拽状态：dragging 表示正在拖，didDrag 表示拖拽中发生过移动（用于区分点击） */
@@ -119,7 +133,7 @@ const pulseId = ref<string | null>(null);
         pulsing: pulseId === panel.id,
         disabled: isPanelDisabled(panel.id),
       }"
-      :title="panelDisabledReason(panel.id) ?? panel.title"
+      :title="panelTitle(panel)"
       @pointerdown="onIconPointerDown($event, panel)"
       @pointermove="onIconPointerMove"
       @pointerup="onIconPointerUp($event, panel)"
