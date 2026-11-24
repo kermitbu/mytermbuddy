@@ -10,12 +10,14 @@ import { computed, reactive, ref, watch, onMounted, onUnmounted } from "vue";
 import { usePaneStore } from "../stores/paneStore";
 import { useSessionStore, type Host, type Session } from "../stores/sessionStore";
 import { useConfigStore } from "../stores/configStore";
+import { usePinnedStore } from "../stores/pinnedStore";
 import GroupTree from "./GroupTree.vue";
 import { hostGlyph, hostGlyphColor, nf } from "../nerdIcons";
 
 const session = useSessionStore();
 const pane = usePaneStore();
 const cfg = useConfigStore();
+const pinnedStore = usePinnedStore();
 // 两段折叠状态（false=展开，true=折叠），类 VSCode 资源管理器分区
 const collapsed = reactive({ groups: false, connections: false });
 const toggle = (key: "groups" | "connections") => {
@@ -99,7 +101,8 @@ const closeMenu = () => {
 /** 打开菜单：按视口边界裁剪，贴右/下边缘时菜单不会被截断 */
 const openMenu = (e: MouseEvent, target: MenuTarget) => {
   const MENU_W = 160;
-  const MENU_H = target.kind === "host" ? 40 : 108;
+  // 会话菜单 4 项（钉住/取消钉住 + 重命名 + 复制 + 关闭），主机菜单 1 项
+  const MENU_H = target.kind === "host" ? 40 : 144;
   ctxMenu.value = {
     x: Math.min(e.clientX, window.innerWidth - MENU_W - 8),
     y: Math.min(e.clientY, window.innerHeight - MENU_H - 8),
@@ -137,6 +140,16 @@ const renameConnection = () => {
   closeMenu();
   if (t?.kind !== "session") return;
   startEdit(t.session);
+};
+
+/** 钉住 / 取消钉住连接：钉住后保存该 tab 的类型、所在目录与名字，下次启动自动恢复。
+ *  会话 id 统一取 session.id（本地会话 = tab.id，SSH 会话 = tab.sessionId，pin 内部两者都匹配） */
+const togglePinConnection = () => {
+  const t = ctxMenu.value?.target;
+  closeMenu();
+  if (t?.kind !== "session") return;
+  if (pinnedStore.isPinned(t.session.id)) pinnedStore.unpinSession(t.session.id);
+  else pinnedStore.pinSession(t.session.id);
 };
 
 /** 点击菜单外部 / Esc 关闭；捕获阶段判断菜单内部，避免菜单项 click 落空 */
@@ -308,6 +321,17 @@ const onLeaveRoot = () => {
                 @blur="commitEdit(s)"
               />
               <span v-else class="sp-name">{{ s.name }}</span>
+              <!-- 钉住标识：该连接已钉住（下次启动自动恢复），常驻显示 -->
+              <span
+                v-if="editingId !== s.id && pinnedStore.isPinned(s.id)"
+                class="sp-pin"
+                title="已钉住：关闭工具后保存此连接的目录与名字，下次启动自动恢复"
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M9.5 2.5l4 4-2.6.7-2.4 2.4-.7 2.9-4.2-4.2 2.9-.7 2.4-2.4z" />
+                  <path d="M5.6 10.4L2.5 13.5" />
+                </svg>
+              </span>
               <!-- 悬停出现的关闭小叉：点击断开该连接（阻止冒泡避免触发选中/改名） -->
               <span
                 v-if="editingId !== s.id"
@@ -337,6 +361,9 @@ const onLeaveRoot = () => {
         <button class="sp-ctx-item" @click="closeHostConnections">关闭主机连接</button>
       </template>
       <template v-else>
+        <button class="sp-ctx-item" @click="togglePinConnection">
+          {{ pinnedStore.isPinned(ctxMenu.target.session.id) ? "取消钉住" : "钉住" }}
+        </button>
         <button class="sp-ctx-item" @click="renameConnection">重命名</button>
         <button class="sp-ctx-item" @click="duplicateConnection">复制</button>
         <button class="sp-ctx-item" @click="closeConnection">关闭</button>
@@ -394,6 +421,30 @@ const onLeaveRoot = () => {
 .sp-tree-session .sp-close:hover {
   background: var(--border-strong);
   color: var(--fg);
+}
+
+/* 钉住标识：跟随名字右侧常驻显示，配色取主题强调色 */
+.sp-tree-session .sp-pin {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  margin-left: 4px;
+  display: flex;
+  align-items: center;
+  color: var(--accent);
+}
+.sp-tree-session .sp-pin svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* 已钉住的行：关闭小叉始终显示（钉住行常需要取消入口，不用等悬停） */
+.sp-tree-session:has(.sp-pin) .sp-close {
+  opacity: 0.55;
 }
 
 /* 连接树右键菜单：深色浮层，配色全部取自主题 CSS 变量 */

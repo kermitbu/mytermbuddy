@@ -38,6 +38,7 @@ import StatusBar from "./components/StatusBar.vue";
 import { getPanelIconSvg } from "./components/icons";
 import { useQuickCommandStore } from "./stores/quickCommandStore";
 import { useConfigStore } from "./stores/configStore";
+import { usePinnedStore } from "./stores/pinnedStore";
 import { requestPanelFocus } from "./panelFocus";
 
 // 群发栏 / 群发目标弹窗只在 v-if 为真时渲染，首屏不加载。
@@ -75,7 +76,15 @@ onMounted(async () => {
 
   // 启动只读主机/会话数据（host_list + list_sessions）；命令历史按需加载，
   // 由首个终端 / 历史面板 / 首次补全触发，启动期不再拉 500 条历史 + 5000 条高频集。
-  void useSessionStore().initSessionSync();
+  // 主机列表就绪后恢复「钉住的连接」：逐条重开 tab、还原名字并 cd 进保存的目录
+  // （放在同步完成之后：恢复要按 hostId 查主机配置，列表没就绪查不到）。
+  const sessionStore = useSessionStore();
+  const pinned = usePinnedStore();
+  void (async () => {
+    await sessionStore.initSessionSync();
+    await pinned.load();
+    pinned.restore();
+  })();
 
   // config 含默认 shell：资源管理器「用 MyTerm 打开」据此建 tab，故仍需等它就绪。
   // 只等这一项 + 事件订阅，其余初始化不再拖慢首个终端的打开时机。

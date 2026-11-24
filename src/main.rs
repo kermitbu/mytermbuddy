@@ -17,6 +17,7 @@ mod hosts;
 mod key_manager;
 mod local_fs;
 mod monitor;
+mod pinned;
 mod quick_commands;
 mod secrets;
 mod session;
@@ -278,6 +279,8 @@ fn main() {
             quick_commands::quick_command_save,
             clipboard::read_clipboard_text,
             clipboard::write_clipboard_text,
+            pinned::get_pinned_connections,
+            pinned::set_pinned_connections,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
