@@ -241,22 +241,12 @@ export const usePinnedStore = defineStore("pinned", () => {
 
   /**
    * 启动恢复：主机列表就绪后（App.vue 调用）按快照逐条重开 tab。
-   * 固定收藏语义：主机暂不可用的快照原样保留（不丢弃），待用户从「已钉住」列表手动恢复；
+   * 固定收藏语义：主机暂不可用的快照原样保留（不丢弃），不因一次性恢复失败丢失收藏；
    * 恢复出的 tab 已由 restoreOne 重新登记 sessionPins，后续 sweep 可继续跟踪目录与名字。
    */
   const restore = () => {
     for (const item of pinned.value) restoreOne(item);
     startAutoSave();
-  };
-
-  /** 从「已钉住」列表手动恢复单条：已恢复且 tab 仍开着则直接激活；否则重开。
-   *  返回 sessionId，主机不存在返回 null（快照仍保留）。 */
-  const restorePinById = (pinId: string): string | null => {
-    for (const [sid, id] of sessionPins.entries()) {
-      if (id === pinId && findTabBySessionId(sid)) return sid;
-    }
-    const item = pinned.value.find((p) => p.id === pinId);
-    return item ? restoreOne(item) : null;
   };
 
   return {
@@ -269,7 +259,6 @@ export const usePinnedStore = defineStore("pinned", () => {
     unpinSession,
     onTabClosed,
     restore,
-    restorePinById,
     startAutoSave,
   };
 });

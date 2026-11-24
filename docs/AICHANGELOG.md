@@ -4,13 +4,12 @@
 
 - 背景/动机：用户反馈钉住功能不好用——① 重启后没自动恢复；② 关标签/断线后钉住就没了；③ 目录记不准（SSH 总回 home、Git Bash/WSL 的 cd 不保存）。根因：① 与 ② 同源，`paneStore.closeTab` 与后端 `session-ended` 事件都走 `onTabClosed → unpinSession`，退出应用时后端会话终止 emit `session-ended`，把快照从 `pinned.json` 删掉，下次启动自然无可恢复；③ 是 `sftp_cwd` 只返回会话起始 home（不跟随 shell 内 cd），且 Git Bash/WSL 的 cd 跟踪依赖文件面板挂载与「跟随终端目录」开关。
 - 关键改动点：
-  - `frontend/src/stores/pinnedStore.ts`：钉住改为固定收藏——新增 `unpinById`（唯一删除入口），`unpinSession` 仅经它删快照；`onTabClosed` 与 `sweep()` 的「tab 不存在」分支只清运行期 `sessionPins` 映射，不再删快照；`restore()` 不再因主机缺失而丢弃快照，抽出 `restoreOne` 单条恢复并暴露 `restorePinById`；`resolveCwd` 移除 SSH 的 `sftp_cwd` 查询（只给 home，会覆盖真实 cd 目录），改为 SSH/Git Bash/WSL 优先读 `getSessionCwd`。
+  - `frontend/src/stores/pinnedStore.ts`：钉住改为固定收藏——新增 `unpinById`（唯一删除入口），`unpinSession` 仅经它删快照；`onTabClosed` 与 `sweep()` 的「tab 不存在」分支只清运行期 `sessionPins` 映射，不再删快照；`restore()` 不再因主机缺失而丢弃快照，抽出 `restoreOne` 单条恢复；`resolveCwd` 移除 SSH 的 `sftp_cwd` 查询（只给 home，会覆盖真实 cd 目录），改为 SSH/Git Bash/WSL 优先读 `getSessionCwd`。
   - `frontend/src/components/TerminalCanvas.vue`：`rememberHistoryLine` 提交 cd 时无条件（不再受 `followTerminalCwd` 开关限制）异步折算绝对路径，`advanceCdBase` 把结果写入 `termRegistry.setSessionCwd`；文件面板跟随仍按开关派发事件，二者解耦。
-  - `frontend/src/components/SessionPanel.vue`：新增第三段「已钉住」管理区，列出全部常驻快照（名字 + 主机），提供按快照恢复打开、取消钉住入口——会话关闭后连接树无对应节点，必须有独立入口才能手动取消收藏。
   - `frontend/src/stores/paneStore.ts`、`frontend/src/App.vue`：注释同步为新语义（关 tab / session-ended 只解绑运行期映射）。
   - `src/pinned.rs`：`PinnedConnection` 的手写 `Default` 改为 `#[derive(Default)]`（原基线遗留 clippy `derivable_impls` 报错，影响交付门槛）。
-- 约束与权衡：快照生命周期只由用户显式取消控制，关闭标签、断线、应用退出均不解除——磁盘上可能积累用户不再需要的收藏，由「已钉住」区提供集中清理入口；启动恢复时主机暂不可用（如 WSL 深度检测稍后完成）保留快照不丢，用户可在该区手动重试；cd 目录跟踪为尽力而为（解析失败时保留上一次值），CMD/PowerShell 仍走 PEB 实时查询，不受影响；`setSessionCwd` 是非响应式 Map，不引入 Vue 深层代理开销。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 error）、`cargo check --no-default-features`、`cargo clippy -- -D warnings`（0 warning）、`cargo test --no-default-features`（63 passed）均通过。实机需用户确认：① 钉住后关标签/断线/重启应用，「已钉住」区仍保留且启动自动重开 tab；② 在 SSH / Git Bash / WSL 会话里 `cd` 后钉住，重启恢复落在保存目录（SSH 不再回 home）；③ 「已钉住」区的恢复按钮能重新打开、取消按钮能永久删除；④ 文件面板「跟随终端目录」开关行为不受影响。
+- 约束与权衡：快照生命周期只由用户显式取消控制，关闭标签、断线、应用退出均不解除；曾加过独立的「已钉住」管理区，按用户反馈去掉——不新增 UI 分区，取消钉住仍走会话树右键菜单（仅在会话打开时可见），因此会话关闭期间没有独立取消入口，这是用户明确接受的取舍。启动恢复时主机暂不可用（如 WSL 深度检测稍后完成）保留快照不丢；cd 目录跟踪为尽力而为（解析失败时保留上一次值），CMD/PowerShell 仍走 PEB 实时查询，不受影响；`setSessionCwd` 是非响应式 Map，不引入 Vue 深层代理开销。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 error）、`cargo check --no-default-features`、`cargo clippy -- -D warnings`（0 warning）、`cargo test --no-default-features`（63 passed）均通过。实机需用户确认：① 钉住后关标签/断线/重启应用，快照保留且启动自动重开 tab；② 在 SSH / Git Bash / WSL 会话里 `cd` 后钉住，重启恢复落在保存目录（SSH 不再回 home）；③ 会话树右键「取消钉住」能永久删除快照；④ 文件面板「跟随终端目录」开关行为不受影响。
 
 ## 2026-11-22 文件管理：重命名改为行内编辑（去掉弹窗）
 
