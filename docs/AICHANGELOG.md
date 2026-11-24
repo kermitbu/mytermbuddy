@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-11-24 修复启动恢复后侧栏只显示最后一个主机
+
+- 背景/动机：用户钉住 Git Bash 与 WSL 两个会话，重启后两个 tab 都打开了，但侧栏连接列表只显示 WSL 一个；点击 Git Bash tab 后侧栏才刷新出来。
+- 根因：启动恢复 `restore()` 用 `openTerminalForHost` 批量建 tab，`putTab` 把每个新 tab 都设为激活，最终只有最后一个（WSL）的 `TerminalCanvas` 可见。隐藏 tab（`v-show=false`）的 canvas 尺寸为 0，`fitCanvas` 在 `w < 20 || h < 20` 处直接跳过，永远不发 `create_session`——后端未建立会话、主机状态停留 `disconnected`，而侧栏连接树只列已连接主机，故该主机不显示。点击 tab 后 canvas 变可见、拿到尺寸才建会话，侧栏随之刷新。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue`：`onMounted` 中 `ResizeObserver` 注册后增加兜底——若 `createRequested` 仍为 false（隐藏 tab 尺寸为 0 未触发 fitCanvas），用默认行列 80x24 先建后端会话，使 `register_session` 推送 `session-list`、侧栏立即显示该主机；tab 变可见后 `ResizeObserver` 用真实尺寸发 `resize_session` 修正，用户无感知。仅覆盖确未建会话的隐藏 tab，不影响可见 tab 与既有尺寸链路。
+- 约束与权衡：默认 80x24 是终端通行尺寸；后端 `create_session` 幂等，后续真实尺寸由 `resize_session` 覆盖；不改动侧栏「只列已连接主机」的设计，也不提前展开全部主机，修复限定在会话创建时机一处。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 error）、`cargo clippy -- -D warnings` 通过。实机需用户确认：钉住多个本地 shell 会话后重启，侧栏一次显示全部主机（无需逐个点击 tab）；点击此前隐藏的 tab 能正常 resize 到当前窗格尺寸、终端内容不错位。
+
 ## 2026-11-24 钉住改为固定收藏语义，修复重启丢失与目录记不准
 
 - 背景/动机：用户反馈钉住功能不好用——① 重启后没自动恢复；② 关标签/断线后钉住就没了；③ 目录记不准（SSH 总回 home、Git Bash/WSL 的 cd 不保存）。根因：① 与 ② 同源，`paneStore.closeTab` 与后端 `session-ended` 事件都走 `onTabClosed → unpinSession`，退出应用时后端会话终止 emit `session-ended`，把快照从 `pinned.json` 删掉，下次启动自然无可恢复；③ 是 `sftp_cwd` 只返回会话起始 home（不跟随 shell 内 cd），且 Git Bash/WSL 的 cd 跟踪依赖文件面板挂载与「跟随终端目录」开关。

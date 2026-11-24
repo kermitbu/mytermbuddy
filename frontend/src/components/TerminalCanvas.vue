@@ -2325,6 +2325,16 @@ onMounted(async () => {
     roFirst = false;
   });
   if (bodyEl.value) resizeObserver.observe(bodyEl.value);
+  // 隐藏 tab（v-show=false，如启动恢复出的非激活 tab）canvas 尺寸为 0，fitCanvas 跳过 →
+  // createRequested 仍为 false → 后端没有会话、主机停在 disconnected，侧栏连接树不显示该主机。
+  // 这里用默认行列先把会话建起来（后端 register_session 推 session-list，侧栏立即显示）；
+  // tab 真正可见后 ResizeObserver 拿到真实尺寸会发 resize_session 修正，用户无感知。
+  // 440x240 对应约 80x24，是终端通行默认尺寸；只在确实没建过会话时触发，不影响可见 tab。
+  if (!createRequested && props.sessionId) {
+    cols = 80;
+    rows = 24;
+    requestCreate();
+  }
   // 兜底：Tauri 窗口最大化/还原时子元素 ResizeObserver 可能不触发或拿到动画中间尺寸，
   // 监听 window resize 主动重算 canvas 位图与行列，保证底部正确渲染。
   window.addEventListener("resize", onWindowResize);
