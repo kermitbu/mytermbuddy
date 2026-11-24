@@ -19,7 +19,7 @@ use std::sync::Mutex;
 use tauri::AppHandle;
 
 /// 单条钉住的连接快照（字段与前端 PinnedConnection 对齐，camelCase）
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PinnedConnection {
     /// 稳定 id（前端生成，解除钉住/恢复映射用）
@@ -32,18 +32,6 @@ pub struct PinnedConnection {
     pub cwd: String,
     /// 保存时的 tab 名字（恢复时原样还原，如 "2. Git Bash"）
     pub title: String,
-}
-
-impl Default for PinnedConnection {
-    fn default() -> Self {
-        Self {
-            id: String::new(),
-            host_id: String::new(),
-            shell: String::new(),
-            cwd: String::new(),
-            title: String::new(),
-        }
-    }
 }
 
 /// 持久化文件名（与 config.yaml 同目录）

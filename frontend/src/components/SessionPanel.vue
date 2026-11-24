@@ -152,6 +152,24 @@ const togglePinConnection = () => {
   else pinnedStore.pinSession(t.session.id);
 };
 
+/**
+ * 「已钉住」管理区：固定收藏的快照常驻磁盘，会话关闭后连接树里不再有该节点，
+ * 因此需要独立入口查看全部钉住项、按快照 id 恢复打开或取消钉住。
+ * 快照顺序即钉住顺序；恢复失败（主机已删）时保留快照并提示。
+ */
+const pinnedList = computed(() => pinnedStore.pinned);
+/** 快照对应的主机是否仍存在（主机已删时恢复按钮禁用，只能取消钉住） */
+const pinnedHostAlive = (hostId: string): boolean => !!session.findHostById(hostId);
+const pinnedHostName = (hostId: string): string => session.findHostById(hostId)?.name ?? "主机已删除";
+/** 从管理区恢复单条钉住：恢复后激活对应 tab 并同步连接树选中态（新增与复用已开 tab 走同一路径） */
+const restorePinned = (id: string) => {
+  const sid = pinnedStore.restorePinById(id);
+  if (!sid) return;
+  const hit = pane.collectTabs().find((x) => x.tab.sessionId === sid || x.tab.id === sid);
+  if (hit) pane.activateTab(hit.paneId, hit.tab.id);
+  session.selectSession(sid);
+};
+
 /** 点击菜单外部 / Esc 关闭；捕获阶段判断菜单内部，避免菜单项 click 落空 */
 const onGlobalPointerDown = (e: PointerEvent) => {
   if (ctxMenuEl.value && e.target instanceof Node && ctxMenuEl.value.contains(e.target)) return;
@@ -325,7 +343,7 @@ const onLeaveRoot = () => {
               <span
                 v-if="editingId !== s.id && pinnedStore.isPinned(s.id)"
                 class="sp-pin"
-                title="已钉住：关闭工具后保存此连接的目录与名字，下次启动自动恢复"
+                title="已钉住：固定收藏此连接的目录与名字，下次启动自动恢复；关闭标签或断线不会解除"
               >
                 <svg viewBox="0 0 16 16" aria-hidden="true">
                   <path d="M9.5 2.5l4 4-2.6.7-2.4 2.4-.7 2.9-4.2-4.2 2.9-.7 2.4-2.4z" />
@@ -344,6 +362,49 @@ const onLeaveRoot = () => {
           </div>
         </template>
         <div v-if="!connectionTree.length" class="sp-empty">无已连接主机</div>
+      </div>
+    </section>
+
+    <!-- 第三段：已钉住（固定收藏）：快照常驻，会话关闭后仍在这里，可恢复打开或取消钉住 -->
+    <section class="sp-section sp-section--pinned">
+      <div class="sp-head">
+        <span class="sp-caret sp-caret--static">
+          <svg class="chev" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M9.5 2.5l4 4-2.6.7-2.4 2.4-.7 2.9-4.2-4.2 2.9-.7 2.4-2.4z" />
+            <path d="M5.6 10.4L2.5 13.5" />
+          </svg>
+        </span>
+        <span class="sp-head-title">已钉住</span>
+        <span v-if="pinnedList.length" class="sp-badge">{{ pinnedList.length }}</span>
+      </div>
+      <div class="sp-list">
+        <div
+          v-for="item in pinnedList"
+          :key="item.id"
+          class="sp-item sp-pinned-item"
+          :title="`${item.title} · ${pinnedHostName(item.hostId)}${item.cwd ? ' · ' + item.cwd : ''}`"
+        >
+          <span class="sp-pin sp-pin--list">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M9.5 2.5l4 4-2.6.7-2.4 2.4-.7 2.9-4.2-4.2 2.9-.7 2.4-2.4z" />
+              <path d="M5.6 10.4L2.5 13.5" />
+            </svg>
+          </span>
+          <span class="sp-name">{{ item.title }}</span>
+          <span class="sp-pinned-host">{{ pinnedHostName(item.hostId) }}</span>
+          <button
+            v-if="pinnedHostAlive(item.hostId)"
+            class="sp-pinned-action"
+            title="恢复打开"
+            @click="restorePinned(item.id)"
+          >↗</button>
+          <button
+            class="sp-pinned-action sp-pinned-action--danger"
+            title="取消钉住"
+            @click="pinnedStore.unpinById(item.id)"
+          >×</button>
+        </div>
+        <div v-if="!pinnedList.length" class="sp-empty">暂无钉住的连接</div>
       </div>
     </section>
   </div>
@@ -530,6 +591,80 @@ const onLeaveRoot = () => {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+}
+
+/* 已钉住区：固定收藏的常驻入口，高度贴合内容、最多占左栏 30%；
+   空间不足时自身列表滚动，不像连接区那样被其它分区挤占到底部不可见 */
+.session-panel .sp-section--pinned {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 30%;
+  overflow: hidden;
+  border-top: 1px solid var(--border);
+}
+.session-panel .sp-section--pinned .sp-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+/* 静态 caret：该分区不可折叠，仅用图钉代替箭头保持与其它分区头视觉一致 */
+.sp-caret--static {
+  color: var(--accent);
+}
+/* 钉住项：图钉 + 名字 + 主机名（弱化），右侧恢复/取消按钮悬停才显形 */
+.sp-pinned-item {
+  gap: 4px;
+}
+.sp-pin--list {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  color: var(--accent);
+}
+.sp-pin--list svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sp-pinned-host {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-dim);
+  font-size: calc(var(--ui-font-size) - 1px);
+}
+.sp-pinned-action {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--fg-dim);
+  font-size: calc(var(--ui-font-size) - 1px);
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.sp-pinned-item:hover .sp-pinned-action {
+  opacity: 1;
+}
+.sp-pinned-action:hover {
+  background: var(--border-strong);
+  color: var(--fg);
+}
+.sp-pinned-action--danger:hover {
+  color: var(--error-fg, var(--fg));
 }
 
 .sp-group {

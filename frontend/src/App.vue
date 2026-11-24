@@ -76,8 +76,9 @@ onMounted(async () => {
 
   // 启动只读主机/会话数据（host_list + list_sessions）；命令历史按需加载，
   // 由首个终端 / 历史面板 / 首次补全触发，启动期不再拉 500 条历史 + 5000 条高频集。
-  // 主机列表就绪后恢复「钉住的连接」：逐条重开 tab、还原名字并 cd 进保存的目录
-  // （放在同步完成之后：恢复要按 hostId 查主机配置，列表没就绪查不到）。
+  // 主机列表就绪后恢复「已钉住的连接」（固定收藏）：逐条重开 tab、还原名字并 cd 进保存的目录。
+  // 放在同步完成之后：恢复要按 hostId 查主机配置，列表没就绪查不到；此时快照原样保留不丢。
+  // 会话断线 emit 的 session-ended 只会清运行期映射，不会删除收藏快照。
   const sessionStore = useSessionStore();
   const pinned = usePinnedStore();
   void (async () => {

@@ -15,7 +15,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget } from "../stores/termRegistry";
+import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { useCommandHistoryStore, shellClass, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
@@ -1676,10 +1676,18 @@ const rememberHistoryLine = () => {
   hideSuggest();
   if (!cmd.trim()) return;
   history.add(cmd, props.sessionId, currentShell.value);
-  if (!cfg.config.followTerminalCwd || !props.sessionId) return;
+  if (!props.sessionId) return;
   const target = extractCdTarget(cmd, currentShell.value);
   if (target === null) return;
-  // 文件面板是 v-if 挂载的：目标先记进注册表，面板关闭期间的 cd 也不会丢
+  // 目录跟踪与「文件面板跟随」开关解耦：钉住需要在面板关闭 / 用户关掉跟随时也记住 cd。
+  // 先补齐基准目录（SSH 取 sftp home、本地取 local_cwd / 进程 cwd），再走统一路径换算；
+  // 这是尽力而为的辅助记录，cd 真失败时最坏是恢复时回到默认目录，不影响终端本身。
+  void (async () => {
+    await resolveCdBase();
+    advanceCdBase(target);
+  })();
+  // 文件面板跟随仍受开关控制：目标是 v-if 挂载期间之外的也先记进注册表
+  if (!cfg.config.followTerminalCwd) return;
   setPendingCwdTarget(props.sessionId, target);
   window.dispatchEvent(
     new CustomEvent(SESSION_CWD_EVENT, {
@@ -1874,12 +1882,15 @@ const filterCdHints = async (hits: HistoryEntry[]): Promise<HistoryEntry[]> => {
   return results;
 };
 
-/** 把一次 cd 目标折算成新的基准目录（路径换算规则与 SftpPanel 一致） */
+/** 把一次 cd 目标折算成新的基准目录（路径换算规则与 SftpPanel 一致）。
+ *  折算结果同步写入 termRegistry：钉住快照的目录来源于此，不依赖文件面板是否打开；
+ *  非响应式 Map，不会触发 Vue 深层代理开销（TS 规约 §1.1）。 */
 const advanceCdBase = (target: string | null) => {
   if (target === null) return;
   let arg = target.trim();
   if (!arg || arg === "~" || arg === "-") {
     cdBaseDir = cdHomeDir;
+    if (props.sessionId) setSessionCwd(props.sessionId, cdBaseDir);
     return;
   }
   if (arg.startsWith("~/")) arg = joinCdPath(cdHomeDir, arg.slice(2));
@@ -1905,6 +1916,7 @@ const advanceCdBase = (target: string | null) => {
     else stack.push(s);
   }
   cdBaseDir = root + stack.join("/");
+  if (props.sessionId) setSessionCwd(props.sessionId, cdBaseDir);
 };
 
 /** 首次需要模糊匹配时才取起始目录：设置默认关闭时零 IPC */
