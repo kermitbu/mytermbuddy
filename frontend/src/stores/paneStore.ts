@@ -20,6 +20,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useSessionStore } from "./sessionStore";
 import { useConfigStore } from "./configStore";
 import { usePinnedStore } from "./pinnedStore";
+import { emitSessionMeta } from "./termRegistry";
 
 /** 终端 tab（每个 tab 对应一个真实后端会话/PTY，sessionId 全局唯一） */
 export interface TermTab {
@@ -584,6 +585,7 @@ export const usePaneStore = defineStore("pane", () => {
   /**
    * 重命名 tab：遍历整棵树定位 tab 并改标题。主区 tab 与左侧「会话」列表（shell 主机动态读取
    * 此标题）共用同一字段，故改名一处即两处联动。
+   * 改名后派发 SESSION_META_EVENT：钉住快照等订阅方据此实时同步（事件驱动，不再靠周期扫描）。
    */
   const renameTab = (tabId: string, name: string) => {
     const walk = (node: PaneNode | null): boolean => {
@@ -592,6 +594,7 @@ export const usePaneStore = defineStore("pane", () => {
         const t = node.tabs.find((x) => x.id === tabId);
         if (t) {
           t.title = name;
+          emitSessionMeta({ sessionId: t.sessionId ?? t.id, title: name });
           return true;
         }
         return false;

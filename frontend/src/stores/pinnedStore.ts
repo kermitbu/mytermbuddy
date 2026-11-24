@@ -8,8 +8,10 @@
  *
  * 数据流：
  * - 钉住：右键连接 → 按当前 tab 建快照落盘（pinned.json，经 Rust command）；
- * - 运行期：每 10s 扫描一次已钉住的 tab，刷新目录与名字（CMD/PowerShell 查进程真实 cwd，
- *   SSH / Git Bash / WSL 走前端 cd 跟踪链路）——磁盘上永远是最近状态，无需「退出保存」钩子；
+ * - 运行期同步（事件驱动）：改名由 paneStore.renameTab 派发 SESSION_META_EVENT(title)，
+ *   改目录由 termRegistry.setSessionCwd（TerminalCanvas 的 cd 跟踪）派发 SESSION_META_EVENT(cwd)，
+ *   本 store 单点监听后即时更新对应快照并落盘——无需各 UI 入口手动调用，改完即写盘；
+ *   另每 10s sweep 一次，仅补 CMD/PowerShell 的进程真实 cwd（PEB，无法事件化，只能轮询）；
  * - 恢复：App.vue 在主机列表加载完成后调用 restore()，逐条重开 tab、还原名字并 cd
  *   进保存的目录（本地经 create_session 的 cwd，SSH 经 create_ssh_session 的远端起始目录）。
  *   主机暂不可用时快照原样保留，不因一次性恢复失败而丢失收藏。
@@ -22,7 +24,7 @@ import { reactive, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore, type TermTab } from "./paneStore";
 import { useSessionStore, type Host } from "./sessionStore";
-import { getSessionCwd } from "./termRegistry";
+import { getSessionCwd, setSessionCwd, SESSION_META_EVENT, type SessionMetaChange } from "./termRegistry";
 
 /** 单条钉住的连接快照（字段与 Rust pinned::PinnedConnection 对齐） */
 export interface PinnedConnection {
@@ -42,10 +44,8 @@ export interface PinnedConnection {
  *  Git Bash(MSYS2)/WSL 进程 cwd 不随 cd 变化，查了是启动时的旧值，必须排除。 */
 const PEB_CWD_SHELLS = new Set(["cmd", "powershell", "pwsh"]);
 
-/** 目录同步周期（ms）：关闭应用前的最后一次刷新最多滞后该时长 */
+/** PEB 进程 cwd 轮询周期（ms）：无法事件化，只能定期现查 */
 const SWEEP_INTERVAL_MS = 10_000;
-/** 落盘防抖（ms）：仅 sweep 周期刷新目录用，连续变化只写最后一次 */
-const PERSIST_DEBOUNCE_MS = 300;
 
 let seq = 0;
 
@@ -56,30 +56,39 @@ export const usePinnedStore = defineStore("pinned", () => {
    *  reactive Map：连接树的钉住标识 / 右键菜单文案据此响应式刷新。 */
   const sessionPins = reactive(new Map<string, string>());
 
-  let saveTimer: number | undefined;
   let sweepTimer: number | undefined;
 
-  /** 实际写盘：整体覆盖提交（数据量小，几条快照）。取消未执行的防抖，避免旧值覆盖新值 */
-  const persistNow = () => {
-    if (saveTimer !== undefined) {
-      window.clearTimeout(saveTimer);
-      saveTimer = undefined;
-    }
+  /** 写盘：整体覆盖提交（数据量小，几条快照）。所有变更即时写入，无防抖窗口 */
+  const persist = () => {
     invoke("set_pinned_connections", { items: pinned.value }).catch((e) =>
       console.warn("set_pinned_connections failed:", e),
     );
   };
 
-  /** 防抖落盘：仅用于 sweep 周期刷新目录，避免连读抖动反复写盘 */
-  const persist = () => {
-    if (saveTimer !== undefined) window.clearTimeout(saveTimer);
-    saveTimer = window.setTimeout(() => {
-      saveTimer = undefined;
-      invoke("set_pinned_connections", { items: pinned.value }).catch((e) =>
-        console.warn("set_pinned_connections failed:", e),
-      );
-    }, PERSIST_DEBOUNCE_MS);
+  /**
+   * 会话元数据变化监听（事件驱动同步）：改名 / 改目录由源头底层派发 SESSION_META_EVENT，
+   * 这里按 sessionId 找到对应快照即时更新并落盘；非钉住会话直接忽略。
+   * 只处理本次事件真正携带的字段，避免用旧值覆盖另一路刚写入的新值。
+   */
+  const onSessionMeta = (e: Event) => {
+    const { sessionId, title, cwd } = (e as CustomEvent<SessionMetaChange>).detail;
+    if (!sessionId) return;
+    const pinId = sessionPins.get(sessionId);
+    if (!pinId) return;
+    const item = pinned.value.find((p) => p.id === pinId);
+    if (!item) return;
+    let changed = false;
+    if (title !== undefined && item.title !== title) {
+      item.title = title;
+      changed = true;
+    }
+    if (cwd !== undefined && item.cwd !== cwd) {
+      item.cwd = cwd;
+      changed = true;
+    }
+    if (changed) persist();
   };
+  window.addEventListener(SESSION_META_EVENT, onSessionMeta);
 
   /** 启动加载（App.vue 在恢复前调用；失败按空列表继续，不阻断启动） */
   const load = async () => {
@@ -118,12 +127,12 @@ export const usePinnedStore = defineStore("pinned", () => {
   };
 
   /**
-   * 周期扫描：逐条核对运行期映射与已钉住的快照——
-   * - tab 已不存在（如会话被动结束后映射残留）→ 只清运行期映射，快照保留供启动恢复；
-   * - tab 存在 → 现查最新目录并刷新快照（目录/名字变化才落盘，避免无谓写盘）。
+   * 周期扫描：只做两件事——
+   * - tab 已不存在（如会话被动结束后映射残留）→ 清运行期映射，快照保留供启动恢复；
+   * - CMD/PowerShell 的进程真实 cwd（PEB 无法事件化，只能轮询）→ 经 setSessionCwd 走统一事件同步。
+   * 改名与 SSH/Git Bash/WSL 的目录已由 SESSION_META_EVENT 事件驱动，本函数不再轮询它们。
    */
   const sweep = async () => {
-    let changed = false;
     for (const [sid, pinId] of [...sessionPins.entries()]) {
       const hit = findTabBySessionId(sid);
       const item = pinned.value.find((p) => p.id === pinId);
@@ -133,22 +142,16 @@ export const usePinnedStore = defineStore("pinned", () => {
         continue;
       }
       const tab = hit.tab;
-      // 只有 CMD/PowerShell 需要现查进程 cwd；其余 shell 的进程 cwd 不随 cd 变化
+      // 只有 CMD/PowerShell 需要现查进程 cwd（chdir 同步到 Win32 PEB）；其余走 cd 事件
       if (!tab.ssh && tab.shell && PEB_CWD_SHELLS.has(tab.shell)) {
         const live = await invoke<string | null>("session_cwd", { sessionId: sid }).catch(() => null);
-        if (live) liveCwdCache.set(sid, live);
-      }
-      const cwd = resolveCwd(tab);
-      if (item.cwd !== cwd) {
-        item.cwd = cwd;
-        changed = true;
-      }
-      if (item.title !== tab.title) {
-        item.title = tab.title;
-        changed = true;
+        if (live) {
+          liveCwdCache.set(sid, live);
+          // 走统一事件同步快照（与 cd 跟踪同路径），避免另写一份快照逻辑
+          setSessionCwd(sid, live);
+        }
       }
     }
-    if (changed) persist();
   };
 
   /** 启动周期扫描（restore 末尾调用一次；重复调用安全） */
@@ -173,7 +176,7 @@ export const usePinnedStore = defineStore("pinned", () => {
     };
     pinned.value.push(item);
     sessionPins.set(sessionId, item.id);
-    persistNow();
+    persist();
     // 钉住即扫一轮：CMD/PowerShell 的真实目录现查补齐（首查前先回落起始目录）
     void sweep();
   };
@@ -184,7 +187,7 @@ export const usePinnedStore = defineStore("pinned", () => {
     for (const [sid, id] of [...sessionPins.entries()]) {
       if (id === pinId) sessionPins.delete(sid);
     }
-    persistNow();
+    persist();
   };
 
   /** 解除钉住指定会话（会话树右键菜单入口） */
@@ -192,20 +195,6 @@ export const usePinnedStore = defineStore("pinned", () => {
     const pinId = sessionPins.get(sessionId);
     sessionPins.delete(sessionId);
     if (pinId) unpinById(pinId);
-  };
-
-  /**
-   * 会话改名后同步已钉住的快照 title 并立即落盘。
-   * 由 sessionStore.renameSession 改名成功后调用——否则要等下一轮 10s sweep 才写盘，
-   * 改名后马上退出应用会丢掉新名字（恢复时还是旧名）。非钉住会话调用为 no-op。
-   */
-  const renameBySession = (sessionId: string, title: string) => {
-    const pinId = sessionPins.get(sessionId);
-    if (!pinId) return;
-    const item = pinned.value.find((p) => p.id === pinId);
-    if (!item || item.title === title) return;
-    item.title = title;
-    persistNow();
   };
 
   /** 终端 tab 主动关闭回调（paneStore.closeTab 默认路径）：清运行期映射并删快照。
@@ -283,7 +272,6 @@ export const usePinnedStore = defineStore("pinned", () => {
     pinSession,
     unpinById,
     unpinSession,
-    renameBySession,
     onTabClosed,
     restore,
     startAutoSave,

@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-11-24 钉住快照改为事件驱动同步（改名/改目录自动跟随）
+
+- 背景/动机：用户希望改名、改目录都由事件触发自动同步钉住快照，而非各 UI 入口手动调用 + 10s 轮询。上一轮虽已修好「改名丢新名」，但做法是在两个改名入口各写一次 `renameBySession`，属分散调用，新增修改源头时容易漏接。
+- 关键改动点：
+  - `frontend/src/stores/termRegistry.ts`：新增 `SESSION_META_EVENT`（detail: `{ sessionId, title?, cwd? }`）与 `emitSessionMeta()`，沿用 `window.CustomEvent` 模式；`setSessionCwd()` 写入目录后统一派发 `cwd` 事件，所有写目录的源头（TerminalCanvas cd 跟踪、文件面板 applyPath、PEB 轮询）自动覆盖。
+  - `frontend/src/stores/paneStore.ts`：`renameTab()` 改名成功后派发 `title` 事件，覆盖主区 tab 与侧栏会话树两个改名入口（二者底层都走 renameTab）。
+  - `frontend/src/stores/pinnedStore.ts`：单点监听 `SESSION_META_EVENT`，按 sessionId 找到对应快照即时更新携带字段并写盘（非钉住会话忽略，只处理事件真正带的字段避免互相覆盖）；`sweep()` 瘦身为仅「清失效映射 + CMD/PowerShell 的 PEB 目录轮询（经 setSessionCwd 走同一事件）」，不再轮询 title 与直接改快照；移除 `renameBySession`；写盘统一为一个即时 `persist()`，删掉防抖定时器与常量。
+  - `frontend/src/components/SessionPanel.vue`、`PaneView.vue`：移除改名后手动调 `renameBySession` 的代码（改由底层事件覆盖），PaneView 不再 import pinnedStore。
+- 约束与权衡：事件常量放非响应式 `termRegistry` 而非 store 中，避免 paneStore/pinnedStore 互相 import 形成循环依赖；`window.CustomEvent` 与项目既有 `SESSION_CWD_EVENT` 同模式，无新增依赖。CMD/PowerShell 的进程 cwd 无 shell cd 事件可挂，仍只能 10s 轮询（经统一事件落盘）；其余 shell 的目录与所有改名都是改完即时写盘。写盘不再防抖：快照条目少、变更低频，且要保证「改完立即退出不丢」。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 error）、`cargo clippy -- -D warnings`、IDE 诊断 0 条。实机需用户确认：① 侧栏与主区 tab 改名后立即退出再启动，显示新名字（事件路径代替原手动调用）；② SSH/Git Bash/WSL 里 cd 后钉住快照即时更新，重启落在保存目录；③ CMD/PowerShell 的目录仍在 10s 内同步；④ 取消钉住/主动关闭标签仍正常清理。
+
 ## 2026-11-24 修复钉住会话改名后重启丢失新名字
 
 - 背景/动机：用户钉住会话后改名，重启恢复出来的是旧名字。根因是快照的 title 只在每 10s 的 `sweep()` 里刷新并落盘，改名后若未等到下一轮就退出，磁盘 `pinned.json` 仍是旧名；而 `renameSession` / `pane.renameTab` 改名链路完全没通知 pinnedStore。

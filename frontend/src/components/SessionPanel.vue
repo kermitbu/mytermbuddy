@@ -81,8 +81,7 @@ const onSessionDblClick = (s: Session, host: Host) => {
 };
 const commitEdit = (s: { id: string }) => {
   session.renameSession(s.id, editingName.value);
-  // 改名后同步已钉住快照的 title 并立即落盘（不等 10s sweep，避免马上退出丢新名）
-  pinnedStore.renameBySession(s.id, editingName.value.trim());
+  // 改名同步由 paneStore.renameTab 派发 SESSION_META_EVENT，pinnedStore 订阅后即时落盘
   editingId.value = null;
 };
 const cancelEdit = () => {
