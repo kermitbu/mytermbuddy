@@ -1,16 +1,16 @@
 /**
- * Pinned Store —— 连接「钉住」：固定收藏连接的工作状态，下次启动自动恢复
+ * Pinned Store —— 连接「钉住」：保存连接的工作状态，下次启动自动恢复
  *
- * 模型：钉住的对象是「一条连接」（主机 + 本地 shell 种类），与具体 tab 生命周期解耦。
- * 快照字段：所属主机、本地 shell 种类（SSH 为空）、最近所在目录、tab 名字。
- * 语义为「固定收藏」：快照一旦建立就常驻磁盘，只有用户手动「取消钉住」才删除；
- * 关闭 tab、会话断线、应用退出都不会解除钉住。
+ * 模型：钉住的对象是「一条连接」（主机 + 本地 shell 种类）；快照字段为所属主机、
+ * 本地 shell 种类（SSH 为空）、最近所在目录、tab 名字。
+ * 语义：用户主动关闭被钉住的 tab（×、关闭连接、关闭主机）或手动取消钉住时删除快照；
+ * 会话被动结束（断线、应用退出触发的 session-ended）不删快照，留待下次启动恢复。
  *
  * 数据流：
  * - 钉住：右键连接 → 按当前 tab 建快照落盘（pinned.json，经 Rust command）；
  * - 运行期：每 10s 扫描一次已钉住的 tab，刷新目录与名字（CMD/PowerShell 查进程真实 cwd，
  *   SSH / Git Bash / WSL 走前端 cd 跟踪链路）——磁盘上永远是最近状态，无需「退出保存」钩子；
- * - 启动恢复：App.vue 在主机列表加载完成后调用 restore()，逐条重开 tab、还原名字并 cd
+ * - 恢复：App.vue 在主机列表加载完成后调用 restore()，逐条重开 tab、还原名字并 cd
  *   进保存的目录（本地经 create_session 的 cwd，SSH 经 create_ssh_session 的远端起始目录）。
  *   主机暂不可用时快照原样保留，不因一次性恢复失败而丢失收藏。
  *
@@ -108,7 +108,7 @@ export const usePinnedStore = defineStore("pinned", () => {
 
   /**
    * 周期扫描：逐条核对运行期映射与已钉住的快照——
-   * - tab 已被关闭 → 只清运行期映射，快照保留（固定收藏语义，不随 tab 消失）；
+   * - tab 已不存在（如会话被动结束后映射残留）→ 只清运行期映射，快照保留供启动恢复；
    * - tab 存在 → 现查最新目录并刷新快照（目录/名字变化才落盘，避免无谓写盘）。
    */
   const sweep = async () => {
@@ -183,10 +183,11 @@ export const usePinnedStore = defineStore("pinned", () => {
     if (pinId) unpinById(pinId);
   };
 
-  /** tab 关闭回调（paneStore.closeTab 调用）：固定收藏语义下只清运行期映射，快照保留 */
+  /** 终端 tab 主动关闭回调（paneStore.closeTab 默认路径）：清运行期映射并删快照。
+   *  会话被动结束（session-ended）走 closeTab(clearPin=false)，不调本函数，快照保留供启动恢复。 */
   const onTabClosed = (sessionId: string | undefined) => {
     if (!sessionId) return;
-    sessionPins.delete(sessionId);
+    unpinSession(sessionId);
   };
 
   /**
@@ -241,7 +242,7 @@ export const usePinnedStore = defineStore("pinned", () => {
 
   /**
    * 启动恢复：主机列表就绪后（App.vue 调用）按快照逐条重开 tab。
-   * 固定收藏语义：主机暂不可用的快照原样保留（不丢弃），不因一次性恢复失败丢失收藏；
+   * 主机暂不可用的快照原样保留（不丢弃），不因一次性恢复失败丢失收藏；
    * 恢复出的 tab 已由 restoreOne 重新登记 sessionPins，后续 sweep 可继续跟踪目录与名字。
    */
   const restore = () => {

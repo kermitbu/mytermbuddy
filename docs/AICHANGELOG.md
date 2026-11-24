@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-11-24 主动关闭标签清理钉住，会话被动结束仍保留
+
+- 背景/动机：用户要求「钉住的 tab 主动关闭标签时应随之清理」。此前为避免应用退出时后端会话终止 emit `session-ended` 误删快照，把「关 tab」与「会话结束」统一改成只清运行期映射、快照常驻，导致主动关闭的钉住项成了无法从侧栏取消的残留收藏。
+- 关键改动点：
+  - `frontend/src/stores/paneStore.ts`：`closeTab(paneId, tabId, clearPin = true)` 增加可选参数——主动关闭（×、关闭连接、关闭主机、Ctrl+W、命令中心）默认调 `onTabClosed` 清理快照；`clearPin=false` 仅供会话被动结束路径。
+  - `frontend/src/App.vue`：`session-ended` 监听改调 `closeTab(..., false)`，断线 / 应用退出只关 tab、不删快照，保留下次启动恢复能力。
+  - `frontend/src/stores/pinnedStore.ts`：`onTabClosed` 恢复为删快照 + 清映射（经 `unpinSession`）；`sweep` 的「tab 不存在」分支仍只清映射（覆盖被动结束后残留的映射）；顶部与 restore/sweep 注释同步为新语义。
+  - `frontend/src/components/SessionPanel.vue`：钉住标识 tooltip 改为「断线不解除，主动关闭标签则清理」。
+- 约束与权衡：区分「主动关闭」与「会话被动结束」是本次关键——若二者统一处理，应用退出时后端会话终止会连带删掉钉住，重启又无法恢复；因此把清理责任放在 `closeTab` 调用方而非统一回调。用户已不再要求独立的「已钉住」管理区，主动关闭即清理后不再需要额外入口。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 error）、`cargo clippy -- -D warnings` 通过。实机需用户确认：① 钉住的 tab 用 × / 关闭连接 / Ctrl+W 关闭后，重启不再自动恢复；② 钉住的会话断线、或直接退出应用再启动，仍自动恢复；③ 右键「取消钉住」仍正常删除。
+
 ## 2026-11-24 修复启动恢复后侧栏只显示最后一个主机
 
 - 背景/动机：用户钉住 Git Bash 与 WSL 两个会话，重启后两个 tab 都打开了，但侧栏连接列表只显示 WSL 一个；点击 Git Bash tab 后侧栏才刷新出来。

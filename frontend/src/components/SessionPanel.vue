@@ -325,7 +325,7 @@ const onLeaveRoot = () => {
               <span
                 v-if="editingId !== s.id && pinnedStore.isPinned(s.id)"
                 class="sp-pin"
-                title="已钉住：固定收藏此连接的目录与名字，下次启动自动恢复；关闭标签或断线不会解除"
+                title="已钉住：保存此连接的目录与名字，下次启动自动恢复；断线不解除，主动关闭标签则清理"
               >
                 <svg viewBox="0 0 16 16" aria-hidden="true">
                   <path d="M9.5 2.5l4 4-2.6.7-2.4 2.4-.7 2.9-4.2-4.2 2.9-.7 2.4-2.4z" />

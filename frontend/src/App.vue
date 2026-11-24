@@ -67,7 +67,8 @@ onMounted(async () => {
     listen<string>("session-ended", (e) => {
       const hit = pane.collectTabs().find((x) => x.tab.sessionId === e.payload);
       // 找不到 = 用户已手动关过该 tab（幂等）；bc_ 群发会话无 tab，同样安全跳过
-      if (hit) pane.closeTab(hit.paneId, hit.tab.id);
+      // clearPin=false：会话被动结束（断线 / 应用退出）不清钉住快照，留待下次启动恢复
+      if (hit) pane.closeTab(hit.paneId, hit.tab.id, false);
     }).catch((err) => console.error("session-ended listen failed:", err)),
     listen<string>("open-directory", (e) => openDir(e.payload)).catch((err) =>
       console.error("open-directory listen failed:", err),
@@ -76,9 +77,9 @@ onMounted(async () => {
 
   // 启动只读主机/会话数据（host_list + list_sessions）；命令历史按需加载，
   // 由首个终端 / 历史面板 / 首次补全触发，启动期不再拉 500 条历史 + 5000 条高频集。
-  // 主机列表就绪后恢复「已钉住的连接」（固定收藏）：逐条重开 tab、还原名字并 cd 进保存的目录。
+  // 主机列表就绪后恢复「已钉住的连接」：逐条重开 tab、还原名字并 cd 进保存的目录。
   // 放在同步完成之后：恢复要按 hostId 查主机配置，列表没就绪查不到；此时快照原样保留不丢。
-  // 会话断线 emit 的 session-ended 只会清运行期映射，不会删除收藏快照。
+  // 会话断线 emit 的 session-ended 走 closeTab(clearPin=false)，只关 tab 不删快照。
   const sessionStore = useSessionStore();
   const pinned = usePinnedStore();
   void (async () => {

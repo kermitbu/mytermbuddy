@@ -517,8 +517,10 @@ export const usePaneStore = defineStore("pane", () => {
 
   /** 关闭 tab：从 leaf 移除；空 leaf 收缩树；活动 pane 失效时回退到第一个 leaf。
    *  关闭「群发」视图 tab 时同步清空群发勾选（终止当前群发操作）；
-   *  已钉住的会话关闭时只解除运行期映射，快照保留（钉住是固定收藏，不随 tab 消失）。 */
-  const closeTab = (paneId: string, tabId: string) => {
+   *  终端 tab 关闭默认同步清理钉住快照（等同一个 tab 被用户主动关闭）；
+   *  `clearPin=false` 仅供会话被动结束（后端 session-ended）调用——此时应保留快照供启动恢复，
+   *  否则应用退出时后端会话终止会连带清掉收藏。 */
+  const closeTab = (paneId: string, tabId: string, clearPin = true) => {
     const leaf = findLeaf(root.value, paneId);
     if (!leaf) return;
     const idx = leaf.tabs.findIndex((t) => t.id === tabId);
@@ -529,8 +531,8 @@ export const usePaneStore = defineStore("pane", () => {
     fixActiveTab(leaf, tabId);
     if (tab?.kind === "broadcast") {
       useSessionStore().clearBroadcastTargets();
-    } else {
-      // 终端 tab 关闭 → 只清钉住的运行期映射（会话 id：本地 = tab.id，SSH = tab.sessionId），快照保留
+    } else if (clearPin) {
+      // 主动关闭终端 tab → 同步清理钉住（会话 id：本地 = tab.id，SSH = tab.sessionId）
       usePinnedStore().onTabClosed(tab?.sessionId ?? tabId);
     }
     if (!leaf.tabs.length) {
