@@ -44,7 +44,7 @@ const PEB_CWD_SHELLS = new Set(["cmd", "powershell", "pwsh"]);
 
 /** 目录同步周期（ms）：关闭应用前的最后一次刷新最多滞后该时长 */
 const SWEEP_INTERVAL_MS = 10_000;
-/** 落盘防抖（ms）：连学多个目录变化只写最后一次 */
+/** 落盘防抖（ms）：仅 sweep 周期刷新目录用，连续变化只写最后一次 */
 const PERSIST_DEBOUNCE_MS = 300;
 
 let seq = 0;
@@ -59,7 +59,18 @@ export const usePinnedStore = defineStore("pinned", () => {
   let saveTimer: number | undefined;
   let sweepTimer: number | undefined;
 
-  /** 防抖落盘：整体覆盖提交（数据量小，几条快照） */
+  /** 实际写盘：整体覆盖提交（数据量小，几条快照）。取消未执行的防抖，避免旧值覆盖新值 */
+  const persistNow = () => {
+    if (saveTimer !== undefined) {
+      window.clearTimeout(saveTimer);
+      saveTimer = undefined;
+    }
+    invoke("set_pinned_connections", { items: pinned.value }).catch((e) =>
+      console.warn("set_pinned_connections failed:", e),
+    );
+  };
+
+  /** 防抖落盘：仅用于 sweep 周期刷新目录，避免连读抖动反复写盘 */
   const persist = () => {
     if (saveTimer !== undefined) window.clearTimeout(saveTimer);
     saveTimer = window.setTimeout(() => {
@@ -162,7 +173,7 @@ export const usePinnedStore = defineStore("pinned", () => {
     };
     pinned.value.push(item);
     sessionPins.set(sessionId, item.id);
-    persist();
+    persistNow();
     // 钉住即扫一轮：CMD/PowerShell 的真实目录现查补齐（首查前先回落起始目录）
     void sweep();
   };
@@ -173,7 +184,7 @@ export const usePinnedStore = defineStore("pinned", () => {
     for (const [sid, id] of [...sessionPins.entries()]) {
       if (id === pinId) sessionPins.delete(sid);
     }
-    persist();
+    persistNow();
   };
 
   /** 解除钉住指定会话（会话树右键菜单入口） */
@@ -181,6 +192,20 @@ export const usePinnedStore = defineStore("pinned", () => {
     const pinId = sessionPins.get(sessionId);
     sessionPins.delete(sessionId);
     if (pinId) unpinById(pinId);
+  };
+
+  /**
+   * 会话改名后同步已钉住的快照 title 并立即落盘。
+   * 由 sessionStore.renameSession 改名成功后调用——否则要等下一轮 10s sweep 才写盘，
+   * 改名后马上退出应用会丢掉新名字（恢复时还是旧名）。非钉住会话调用为 no-op。
+   */
+  const renameBySession = (sessionId: string, title: string) => {
+    const pinId = sessionPins.get(sessionId);
+    if (!pinId) return;
+    const item = pinned.value.find((p) => p.id === pinId);
+    if (!item || item.title === title) return;
+    item.title = title;
+    persistNow();
   };
 
   /** 终端 tab 主动关闭回调（paneStore.closeTab 默认路径）：清运行期映射并删快照。
@@ -258,6 +283,7 @@ export const usePinnedStore = defineStore("pinned", () => {
     pinSession,
     unpinById,
     unpinSession,
+    renameBySession,
     onTabClosed,
     restore,
     startAutoSave,

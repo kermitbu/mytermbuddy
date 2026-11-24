@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-24 修复钉住会话改名后重启丢失新名字
+
+- 背景/动机：用户钉住会话后改名，重启恢复出来的是旧名字。根因是快照的 title 只在每 10s 的 `sweep()` 里刷新并落盘，改名后若未等到下一轮就退出，磁盘 `pinned.json` 仍是旧名；而 `renameSession` / `pane.renameTab` 改名链路完全没通知 pinnedStore。
+- 关键改动点：
+  - `frontend/src/stores/pinnedStore.ts`：新增 `renameBySession(sessionId, title)`——按运行期映射找到对应快照，立即更新 title 并写盘（非钉住会话 no-op）；新增 `persistNow()` 即时写盘（取消未执行的防抖，避免旧值覆盖），钉住 / 取消钉住 / 改名三个用户操作都改走它；`persist()` 防抖保留给 `sweep()` 周期刷新目录。
+  - `frontend/src/components/SessionPanel.vue`：`commitEdit`（侧栏右键/双击改名）改名成功后调 `renameBySession`。
+  - `frontend/src/components/PaneView.vue`：`commitTabRename`（主区 tab 改名）同样调 `renameBySession`，会话 id 取 `t.sessionId ?? t.id` 与 pin 的匹配规则一致。两个改名入口都覆盖。
+- 约束与权衡：不在 `paneStore.renameTab` 底层直接同步，因 paneStore 与 pinnedStore 互相 import 会形成循环依赖；改为在两个 UI 入口各调一次，改动局限且覆盖全部改名路径。用户操作改用即时写盘后防抖窗口不再丢数据，周期目录刷新仍是防抖、不会增加写盘频率。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 error）、`cargo clippy -- -D warnings` 通过。实机需用户确认：侧栏改名与主区 tab 改名后立即退出应用，重启恢复显示新名字；钉住/取消钉住仍即时生效。
+
 ## 2026-11-24 主动关闭标签清理钉住，会话被动结束仍保留
 
 - 背景/动机：用户要求「钉住的 tab 主动关闭标签时应随之清理」。此前为避免应用退出时后端会话终止 emit `session-ended` 误删快照，把「关 tab」与「会话结束」统一改成只清运行期映射、快照常驻，导致主动关闭的钉住项成了无法从侧栏取消的残留收藏。

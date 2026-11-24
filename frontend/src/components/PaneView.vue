@@ -17,6 +17,7 @@
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore, type PaneNode, type TermTab } from "../stores/paneStore";
+import { usePinnedStore } from "../stores/pinnedStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { useConfigStore } from "../stores/configStore";
 import { ACCENT_SWATCHES } from "../theme";
@@ -116,7 +117,12 @@ const onTabClick = (paneId: string, t: TermTab) => {
 };
 const commitTabRename = (t: TermTab) => {
   const name = editingName.value.trim();
-  if (name) store.renameTab(t.id, name);
+  if (name) {
+    store.renameTab(t.id, name);
+    // 改名后同步已钉住快照的 title 并立即落盘（不等 10s sweep，避免马上退出丢新名）
+    // 会话 id：本地 = tab.id，SSH = tab.sessionId
+    usePinnedStore().renameBySession(t.sessionId ?? t.id, name);
+  }
   editingTabId.value = null;
 };
 
