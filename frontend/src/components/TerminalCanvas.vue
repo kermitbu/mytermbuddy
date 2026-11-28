@@ -1094,7 +1094,7 @@ const moveSuggest = (delta: number) => {
 /** 采用候选：只把光标后缺失的后半段写入 PTY，避免重复发送已输入的字符 */
 const acceptSuggest = (idx = sugIndex.value) => {
   if (!props.sessionId) return;
-  dismissSelectionForInput();
+  onActualInput();
   const item = suggestions.value[idx];
   if (!item) return;
   const suffix = item.command.slice(lineBuf.length);
@@ -1121,13 +1121,12 @@ const acceptSuggest = (idx = sugIndex.value) => {
  */
 const acceptAndSubmitSuggest = (idx = sugIndex.value) => {
   if (!props.sessionId) return;
-  const selectionDismissed = dismissSelectionForInput();
+  onActualInput();
   const item = suggestions.value[idx];
   if (!item) {
     // 候选恰好在本次 keydown 前失效：按普通回车提交当前输入，绝不静默吞键
     ct("ENTER_SUGGEST_FALLBACK");
     commitHistoryLine();
-    if (!selectionDismissed) scrollToPrompt();
     suggestDismissed = false;
     invoke("handle_input", {
       sessionId: props.sessionId,
@@ -1143,7 +1142,6 @@ const acceptAndSubmitSuggest = (idx = sugIndex.value) => {
   dismissSuggest("submit-suggest");
   rememberHistoryLine();
   resetInputTracking();
-  if (!selectionDismissed) scrollToPrompt();
   suggestDismissed = false;
   ct(`ENTER_SUGGEST suffix=${suffix.length}`);
   if (suffix) {
@@ -1183,11 +1181,10 @@ const RESERVED = (e: KeyboardEvent): boolean =>
   e.key === "F5" || e.key === "F11" || e.key === "F12" ||
   (e.ctrlKey && e.shiftKey && ["I", "J", "C", "R"].includes(e.key));
 
-/** 回车（Enter）在终端惯例里是在提示符提交命令/换行。若视口因回看历史
- * （display_offset>0，即内容超过一屏且停在历史上方）停在历史上，回车前先把
- * 视口滚回实时底部（光标/提示符处）：否则回车被 shell 在提示符处理、后端
- * auto-scroll 让历史高亮块错位下移一行。仅在视口不在底部时发滚动命令，
- * 已到底部（display_offset=0）不重复发，无副作用。
+/** 真实输入落地时把视口滚回实时底部（光标/提示符处）。若视口因回看历史
+ * （display_offset>0，即内容超过一屏且停在历史上方）停在历史上，输入前先回到底部，
+ * 否则新输入会被 shell 作用于提示符、画面却仍停在历史行，看起来像「键入没反应」。
+ * 仅在视口不在底部时发滚动命令，已到底部（display_offset=0）不重复发，无副作用。
  * 额外兜底：满屏后继续输出新行时，后端可能把 cursor_y 推到屏外（== rows）而
  * display_offset 仍为 0，此时光标不绘制，表现为「停在上一行提示符」。这种
  * 「已在底部但光标越界」的情况同样滚到底，避免光标错位/消失。 */
@@ -1203,17 +1200,17 @@ const scrollToPrompt = () => {
 };
 
 /**
- * 有内容写入 PTY 时取消鼠标选区并把视口定位到光标（提示符）处。
- * 典型场景：选中历史输出后直接键入 / 粘贴 / 输入法上屏——高亮应立即消失，
- * 屏幕回到正在输入的位置，而不是继续停在历史行。
- * 返回是否真的清掉了选区，供 Enter 分支避免重复调用 scrollToPrompt。
+ * 真实输入落地时：取消鼠标选区并把视口定位到光标（提示符）处。
+ * 仅用于字符键入 / 回车 / 退格 / 粘贴 / 输入法上屏 / 采用历史候选等确实改变
+ * 命令行内容的场景；鼠标选择、滚轮、滚动条、复制 / 全选 / 翻页等快捷键一律
+ * 不调用，视口停在用户正在查看的位置。
  */
-const dismissSelectionForInput = (): boolean => {
-  if (!selection) return false;
-  selection = null;
-  dirty = true; // 标脏后由 rAF 循环统一重绘，立即擦掉选区高亮
+const onActualInput = () => {
+  if (selection) {
+    selection = null;
+    dirty = true; // 标脏后由 rAF 循环统一重绘，立即擦掉选区高亮
+  }
   scrollToPrompt();
-  return true;
 };
 
 const onKeydown = (e: KeyboardEvent) => {
@@ -1384,8 +1381,8 @@ const onKeydown = (e: KeyboardEvent) => {
   // 使焦点不在终端时也能缩放，与 Ctrl+滚轮效果一致。
   e.preventDefault();
   e.stopPropagation();
-  // 选中内容后直接按键输入：取消选区并把视口定位到光标（Enter 分支据此避免重复滚）
-  const selectionDismissed = dismissSelectionForInput();
+  // 方向键 / 功能键 / Esc / Ctrl+C 等虽会转发给 shell，但不写入新的命令行内容，
+  // 不清选区也不搬动视口；只有下面确实改变输入的分支才调用 onActualInput()。
   // 回车（Enter）：先记录到命令历史、滚回光标/提示符处，再发送回车，
   // 保证回车作用于实时底部而非历史
   let afterWrite: Promise<void> | null = null;
@@ -1393,6 +1390,7 @@ const onKeydown = (e: KeyboardEvent) => {
   let fuzzyPlan: Promise<FuzzyCdPlan | null> | null = null;
   let fuzzyOriginalTarget: string | null = null;
   if (e.key === "Enter") {
+    onActualInput();
     // Tab / → 采用候选后，后缀写入 PTY 尚未完成：回车排在其后（有超时上限），
     // 且此刻画面回显可能还没到，历史入库直接用缓冲里的完整命令
     afterWrite = pendingAcceptWrite;
@@ -1416,9 +1414,9 @@ const onKeydown = (e: KeyboardEvent) => {
     } else {
       commitHistoryLine();
     }
-    if (!selectionDismissed) scrollToPrompt();
     suggestDismissed = false;
   } else if (e.key === "Backspace") {
+    onActualInput();
     suggestDismissed = false;
     lineBuf = lineBuf.slice(0, -1);
     refreshSuggest();
@@ -1433,6 +1431,7 @@ const onKeydown = (e: KeyboardEvent) => {
       refreshSuggest();
     }
   } else if (!e.ctrlKey && !e.altKey && !e.metaKey && e.key.length === 1) {
+    onActualInput();
     suggestDismissed = false;
     beginInput();
     lineBuf += e.key;
@@ -1499,7 +1498,7 @@ const onCompositionEnd = (e: CompositionEvent) => {
   ta.value = "";
   imeInputGuardUntil = Date.now() + 30;
   if (!text || !props.sessionId) return;
-  dismissSelectionForInput();
+  onActualInput();
   // 只有「确实有文本上屏」才可能是选词确认回车。按 Esc 取消组字（text 为空）时
   // 不设抑制窗口，紧随的第一次 Enter 应正常提交命令，而不是被当作选词回车吞掉。
   imeEndedAt = Date.now();
@@ -1527,7 +1526,7 @@ const onImeInput = (e: Event) => {
   if (!text) return;
   ta.value = "";
   if (!props.sessionId) return;
-  dismissSelectionForInput();
+  onActualInput();
   beginInput();
   rememberTypedText(text);
   invoke("write_session", { sessionId: props.sessionId, text }).catch(() => {});
@@ -2015,7 +2014,7 @@ const dispatchFuzzyCwd = (target: string) => {
 /** 把粘贴文本写入会话：换行统一为 \r（PTY 只有收到回车才会执行，\n 不会） */
 const writePastedText = (text: string) => {
   if (!props.sessionId || !text) return;
-  dismissSelectionForInput();
+  onActualInput();
   const normalized = text.replace(/\r\n/g, "\n").replace(/\n/g, "\r");
   rememberTypedText(normalized);
   invoke("write_session", { sessionId: props.sessionId, text: normalized }).catch(() => {});
