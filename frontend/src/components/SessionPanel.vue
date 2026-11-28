@@ -635,14 +635,16 @@ const onLeaveRoot = () => {
   color: var(--fg);
 }
 
-/* 子节点容器：左侧引导线（类 VSCode 树），子项相对父节点缩进一级 */
+/* 子节点容器：左侧引导线对齐父节点折叠箭头中心（12px 内边距 + 16px 箭头 / 2），
+   与主机列表分组引导线同一套视觉基准 */
 .sp-tree-children {
   margin-left: 19px;
   border-left: 1px solid var(--border);
 }
-/* 子项相对父节点缩进一级：左侧已有引导线与图标列，内边距收紧避免离边缘过远 */
+/* 子项图钉列距引导线 8px，与主机列表「引导线→主机图标」间距一致；
+   避免具体连接名字右侧留大片空白 */
 .sp-tree-children .sp-item,
 .sp-tree-children .sp-empty {
-  padding-left: 18px;
+  padding-left: 8px;
 }
 </style>
