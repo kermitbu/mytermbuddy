@@ -2,7 +2,7 @@
 /**
  * SshKeysPanel —— SSH 密钥管理 + 凭据对库
  *
- * 上块：密钥（生成 ed25519 / 导入任意 OpenSSH-PEM / 列表含算法徽标·指纹·绑定数 / 推送公钥 / 删除）。
+ * 上块：密钥（生成 ed25519·RSA / 导入任意 OpenSSH-PEM / 列表含算法徽标·指纹·绑定数 / 推送公钥 / 删除）。
  * 下块：凭据对（新建 / 列表脱敏 / 删除）。
  * 推送公钥复用当前活动会话的 SSH 连接（M1b 暴露的 Handle 开 exec channel，不影响 PTY）。
  *
@@ -222,7 +222,7 @@ const onPush = async (keyId: string) => {
               <span>类型</span>
               <select v-model="genType">
                 <option value="ed25519">ed25519（推荐）</option>
-                <option value="rsa">rsa（请改用「导入」）</option>
+                <option value="rsa">rsa（4096 位，生成较慢）</option>
               </select>
             </label>
             <label class="modal-row">
@@ -232,7 +232,7 @@ const onPush = async (keyId: string) => {
           </div>
           <div class="modal-actions">
             <button class="btn" @click="showGen = false">取消</button>
-            <button class="btn ok" @click="confirmGen">生成</button>
+            <button class="btn ok" :disabled="ks.busy" @click="confirmGen">{{ ks.busy ? '生成中…' : '生成' }}</button>
           </div>
         </div>
       </div>

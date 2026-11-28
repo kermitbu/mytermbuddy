@@ -3015,6 +3015,7 @@ dependencies = [
  "env_logger",
  "log",
  "portable-pty",
+ "rand",
  "ring",
  "rusqlite",
  "russh",

@@ -23,6 +23,8 @@ portable-pty = "0.8"
 russh = { version = "0.62.4", default-features = false, features = ["flate2", "ring", "rsa"] }
 # 凭据/密钥/known_hosts 加密落盘。ring 已是 russh 的加密后端，显式声明以直接用其 AEAD(KDF)。
 ring = "0.17"
+# RSA 密钥生成的随机源：与 ssh-key 使用的 rand_core 0.10 对齐（russh 已引入该版本，不新增编译包）
+rand = { version = "0.10", features = ["thread_rng"] }
 russh-sftp = "3.0.1"
 # 资源管理器右键「用 MyTerm 打开」：第二次启动把目录参数转交给已运行实例
 tauri-plugin-single-instance = "2"

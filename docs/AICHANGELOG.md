@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-11-28 支持生成 RSA 密钥
+
+- 背景/动机：用户问「RSA 不能自动生成吗」。此前 `key_generate` 仅支持 ed25519，因为生成走 `ring`，而 ring 不支持 RSA 密钥生成；`russh` 已开启 `rsa` 特性，具备生成能力，只是没接。
+- 关键改动点：
+  - `Cargo.toml` 新增 `rand = { version = "0.10", features = ["thread_rng"] }`（与 ssh-key 使用的 rand_core 0.10 对齐，复用 russh 已引入版本）。
+  - `src/key_manager.rs::key_generate` 改为按类型分支：ed25519 仍走 ring 种子；新增 `rsa` 分支用 `PrivateKey::random(&mut rand::rng(), Algorithm::Rsa { hash: Some(HashAlg::Sha256) })`，由 ssh-key 默认生成 4096 位；未知类型返回错误。
+  - `frontend/src/components/SshKeysPanel.vue` 生成弹窗的 rsa 选项文案由「请改用导入」改为「4096 位，生成较慢」；生成按钮在 `ks.busy` 时禁用并显示「生成中…」。
+- 约束与权衡：RSA 固定 4096 位（`PrivateKey::random` 内 `DEFAULT_RSA_KEY_SIZE` 写死），生成约 0.5–3 秒，故加 busy 禁用防重复提交；Ed25519 路径与存储格式不变。若要 2048 位需改用 `rsa` crate 直接生成，本次未做。
+- 验证：`cargo check`、`cargo clippy -- -D warnings`、`npx vue-tsc --noEmit` 均通过。实机需用户确认：SSH 密钥面板选 rsa 能生成、列表算法显示 rsa、可推送公钥并用它登录。
+
 ## 2026-11-28 放开 SSH 密钥管理面板入口
 
 - 背景/动机：用户发现在「添加主机」里选「密钥库」时下拉为空。排查确认密钥的生成/导入/保存能力与 SSH 密钥面板 UI 均已实现，但入口被 `ALWAYS_DISABLED = ["ssh-keys"]` 硬编码关闭，界面上无法打开面板，等同于不可用。

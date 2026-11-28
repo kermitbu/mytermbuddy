@@ -108,7 +108,7 @@ fn meta_of(v: &Value, fallback_id: &str) -> KeyMeta {
     }
 }
 
-/// 生成一个密钥对（当前仅支持 ed25519；RSA 等请用导入）。
+/// 生成一个密钥对（ed25519 / rsa；其它类型请用导入）。
 #[tauri::command]
 pub fn key_generate(
     app: AppHandle,
@@ -116,18 +116,27 @@ pub fn key_generate(
     key_type: String,
     comment: String,
 ) -> Result<KeyMeta, String> {
-    if key_type != "ed25519" {
-        return Err("当前仅支持生成 ed25519；RSA 等请使用「导入」".into());
-    }
     if id.is_empty() || id.len() > 128 {
         return Err("invalid key id".into());
     }
-    // 用 ring 生成 32 字节种子（无需额外依赖）
-    let rng = ring::rand::SystemRandom::new();
-    let mut seed = [0u8; 32];
-    rng.fill(&mut seed).map_err(|_| "rng failed".to_string())?;
-    let keypair = Ed25519Keypair::from_seed(&seed);
-    let private = PrivateKey::from(keypair);
+    let private = match key_type.as_str() {
+        // Ed25519：ring 生成 32 字节种子（ring 不支持 RSA 密钥生成）
+        "ed25519" => {
+            let rng = ring::rand::SystemRandom::new();
+            let mut seed = [0u8; 32];
+            rng.fill(&mut seed).map_err(|_| "rng failed".to_string())?;
+            PrivateKey::from(Ed25519Keypair::from_seed(&seed))
+        }
+        // RSA：复用 russh 已开启的 ssh-key rsa 特性，固定 4096 位（生成较慢，前端有 busy 态）
+        "rsa" => PrivateKey::random(
+            &mut rand::rng(),
+            Algorithm::Rsa {
+                hash: Some(HashAlg::Sha256),
+            },
+        )
+        .map_err(|e| format!("生成 RSA 私钥失败: {e}"))?,
+        other => return Err(format!("不支持的密钥类型: {other}")),
+    };
 
     let (algorithm, fingerprint, public_key) = extract_meta(&private)?;
     let private_key = private
