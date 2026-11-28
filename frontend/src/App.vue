@@ -82,19 +82,31 @@ onMounted(async () => {
   // 会话断线 emit 的 session-ended 走 closeTab(clearPin=false)，只关 tab 不删快照。
   const sessionStore = useSessionStore();
   const pinned = usePinnedStore();
-  void (async () => {
-    await sessionStore.initSessionSync();
+  // 复用同一个同步 Promise：冷启动目录与钉住恢复都依赖主机列表就绪，
+  // 且 initSessionSync 内部会注册 session-list 监听，不能重复调用。
+  const sessionReady = sessionStore.initSessionSync();
+  void sessionReady.then(async () => {
     await pinned.load();
     pinned.restore();
-  })();
+  });
 
-  // config 含默认 shell：资源管理器「用 MyTerm 打开」据此建 tab，故仍需等它就绪。
-  // 只等这一项 + 事件订阅，其余初始化不再拖慢首个终端的打开时机。
+  // config 含默认 shell + 主机列表（localShells）：资源管理器「用 MyTerm 打开」据此建 tab。
+  // 冷启动目录必须等两者就绪后再处理：否则 resolveDefaultShell 在 localShells 为空时
+  // 回退到硬编码 powershell，若本机未安装该 shell 会 spawn 失败，表现为「开了 tab 但没进目录」。
+  // take_open_directory 放在 initSessionSync 之后的同一异步块，保证 shell 列表已就绪。
   await cfg.load();
   await listeners;
-  invoke<string | null>("take_open_directory")
-    .then((dir) => openDir(dir ?? ""))
-    .catch((err) => console.warn("take_open_directory failed:", err));
+  let coldStartDir: string | null = null;
+  try {
+    coldStartDir = await invoke<string | null>("take_open_directory");
+  } catch (err) {
+    console.warn("take_open_directory failed:", err);
+  }
+  if (coldStartDir) {
+    // 等本机 shell 主机就绪（复用上面已启动的同步 Promise，不重复注册监听）
+    await sessionReady;
+    openDir(coldStartDir);
+  }
 });
 
 // 快速命令全局快捷键触发（store 内匹配 → 命中即发送真实命令 + 广播事件给面板提示；Phase 9 收编统一快捷键管理）

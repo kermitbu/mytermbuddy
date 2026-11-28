@@ -37,11 +37,30 @@ impl PendingOpenDirectory {
 ///
 /// 右键菜单会把目录作为唯一参数传入；跳过选项参数（以 `-` 开头），
 /// 避免把 dev 模式或未来命令行参数误判成目录。
+/// 把右键传入的原始参数规范化成Windows 可判定的目录路径。
+/// 注册表用 `"<exe>" "%V"`：不同 Windows 版本 / 目录形态下 `%V` 可能带多余引号、尾随空格
+/// 或正斜杠（Git Bash 风格），直接 `Path::is_dir()` 会失败导致冷启动目录丢失。
+/// 这里只做字符串规整（不去重、不解析相对路径），原样返回给前端用于建 tab。
+fn normalize_directory_arg(raw: &str) -> String {
+    let mut s = raw.trim().trim_matches('"').trim().to_string();
+    // 文件资源管理器在部分场景把路径写成 file:///D:/... URI
+    if let Some(rest) = s.strip_prefix("file:///") {
+        s = rest.replace('/', "\\");
+    }
+    s
+}
+
 pub fn directory_arg(args: &[String]) -> Option<String> {
-    args.iter()
-        .skip(1)
-        .find(|a| !a.starts_with('-') && std::path::Path::new(a.as_str()).is_dir())
-        .cloned()
+    args.iter().skip(1).find_map(|a| {
+        if a.starts_with('-') {
+            return None;
+        }
+        let normalized = normalize_directory_arg(a);
+        if normalized.is_empty() || !std::path::Path::new(&normalized).is_dir() {
+            return None;
+        }
+        Some(normalized)
+    })
 }
 
 /// 调用 reg.exe 执行注册表操作，失败时把 stderr 返回给前端便于提示
@@ -310,6 +329,18 @@ mod tests {
         ];
         // "." 一定是存在目录；前面的选项与不存在路径都应被跳过
         assert_eq!(directory_arg(&args), Some(".".to_string()));
+    }
+
+    #[test]
+    fn directory_arg_normalizes_quoted_and_uri_forms() {
+        // 用当前工作目录（一定存在）构造「带引号」与「file:/// URI」形态，
+        // 验证规范化后 is_dir() 能通过、返回值已去引号/反斜杠化。
+        let cwd = std::env::current_dir().expect("cwd").to_string_lossy().to_string();
+        let forward = cwd.replace('\\', "/");
+        let quoted = vec!["myterm.exe".to_string(), format!("\"{cwd}\"")];
+        assert_eq!(directory_arg(&quoted), Some(cwd.clone()));
+        let uri = vec!["myterm.exe".to_string(), format!("file:///{forward}")];
+        assert_eq!(directory_arg(&uri), Some(cwd));
     }
 
     #[test]

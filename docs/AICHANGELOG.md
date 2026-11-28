@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-11-28 修复冷启动右键打开目录不生效
+
+- 背景/动机：资源管理器右键「在此目录打开 MyTerm」，应用未运行时启动后没有进入对应目录；已运行时右键打开正常。
+- 关键改动点：
+  - `frontend/src/App.vue`：冷启动取到的目录（`take_open_directory`）改为等 `initSessionSync()` 完成后再 `openDirectoryTab`——此前它与会话同步并行，`localShells` 未就绪时 `resolveDefaultShell` 回退到硬编码 `powershell`，若本机未安装该 shell 则 spawn 失败，表现为「tab 开了但目录不对」；把会话同步 Promise 提取为共享变量 `sessionReady`，钉住恢复与冷启动目录都复用它，避免重复调用 `initSessionSync`（其内部会注册 `session-list` 监听，重复调用会重复注册）。
+  - `src/shell_integration.rs`：`directory_arg` 新增参数规范化——去首尾空白/包裹引号、处理 `file:///` URI 形态（`%V` 在不同 Windows 版本/目录形态下可能带引号或 URI 前缀，直接 `Path::is_dir()` 会失败导致冷启动目录丢失）；新增 `directory_arg_normalizes_quoted_and_uri_forms` 单测，用当前目录构造引号与 URI 形态验证。
+- 约束与权衡：已运行实例走单实例插件 `emit("open-directory")` 路径，经静态核对（插件源码仅第二实例回调、首实例不消费 argv）与用户实测均正常，未改动；冷启动目录延后到 shell 列表就绪才建 tab，启动期多一次 IPC 等待但只在右键冷启动时发生；规范化仅做字符串规整，不做相对路径解析或目录猜测，非目录参数仍被丢弃。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 error）、`cargo test --no-default-features`（64 passed，含新增单测）、`cargo clippy -- -D warnings` 均通过。实机需用户确认：① 应用未运行时在目录上右键打开 MyTerm，终端落在对应目录；② 已运行时右键仍正常；③ 带空格路径的目录右键也能正确进入。
+
 ## 2026-11-28 新增 Alt+` 一键切换三栏显隐
 
 - 背景/动机：用户要求增加 `Alt+\`` 快速关闭左右侧栏和 Dock（活动栏）。经确认采用「一键切换」语义——任一栏可见则全部隐藏，三栏全隐藏时再按一次恢复；且按用户选择做硬编固定键，不纳入可配置体系。
