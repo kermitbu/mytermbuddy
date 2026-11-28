@@ -167,7 +167,7 @@ const onGlobalShortcut = (e: KeyboardEvent) => {
     return;
   }
   // Dock 图标快捷键（Alt+Shift+字母）：按固定映射切换对应面板。
-  // selectPanel 内部已统一拦截禁用规则（无终端 / 页面型 / 暂未开放），快捷键与点击行为一致。
+  // selectPanel 内部已统一拦截禁用规则（无终端 / 页面型），快捷键与点击行为一致。
   // 设置面板不在此列：其快捷键走上方可配置的 openSettings（默认 Ctrl+,）。
   for (const panel of store.panels) {
     const combo = PANEL_SHORTCUTS[panel.id];

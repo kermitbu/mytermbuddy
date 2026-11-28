@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-11-28 放开 SSH 密钥管理面板入口
+
+- 背景/动机：用户发现在「添加主机」里选「密钥库」时下拉为空。排查确认密钥的生成/导入/保存能力与 SSH 密钥面板 UI 均已实现，但入口被 `ALWAYS_DISABLED = ["ssh-keys"]` 硬编码关闭，界面上无法打开面板，等同于不可用。
+- 关键改动点：`frontend/src/stores/panelStore.ts` 把 `ssh-keys` 从 `ALWAYS_DISABLED` 移入 `ALWAYS_AVAILABLE`（不依赖是否有终端会话，无终端也能管理密钥），删除 `ALWAYS_DISABLED` 常量；`frontend/src/components/ActivityBar.vue` 移除「SSH 密钥管理暂未开放」的特殊禁用提示；同步订正 `App.vue`、`ActivityBar.vue` 中「暂未开放」相关注释。
+- 约束与权衡：面板经活动栏图标与 `Alt+Shift+D` 打开；「推送公钥」仍要求当前有活动终端会话（无会话时面板内提示先打开终端），生成/导入/删除不受影响。生成目前仅支持 Ed25519，其它类型仍走「导入」。
+- 验证：`npx vue-tsc --noEmit`（0 error）。实机需用户确认：活动栏 SSH 密钥图标可点、能生成/导入密钥，随后「添加主机 → 密钥库」下拉能看到该密钥并成功连接。
+
 ## 2026-11-28 版本号升级到 0.6.0
 
 - 背景/动机：用户要求把应用版本从 0.5.0 升级到 0.6.0，作为本批 UI 改进后的新版本。

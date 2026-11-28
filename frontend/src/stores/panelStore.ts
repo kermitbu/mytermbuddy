@@ -178,14 +178,12 @@ export const usePanelStore = defineStore("panel", () => {
   });
 
   /** 面板启用规则：会话管理是打开终端的入口，主题/设置是主区页面，搜索面板在无终端时
-   *  也会显示「请先打开终端会话」占位，因此这四者始终可用（快捷键能打开并有反馈）；
-   *  SSH 密钥暂不开放；资源监控仅跟随活动 SSH 会话；
+   *  也会显示「请先打开终端会话」占位，SSH 密钥管理（生成/导入密钥）也不依赖终端，
+   *  因此这五者始终可用（快捷键能打开并有反馈）；资源监控仅跟随活动 SSH 会话；
    *  其余面板（文件管理、命令历史、快速命令）都需要主区有终端内容，
    *  无 tab 时 Activity Bar 图标禁用，已打开的面板在最后一个会话关闭时自动收起。 */
-  const ALWAYS_AVAILABLE: PanelId[] = ["sessions", "theme", "settings", "search"];
-  const ALWAYS_DISABLED: PanelId[] = ["ssh-keys"];
+  const ALWAYS_AVAILABLE: PanelId[] = ["sessions", "theme", "settings", "search", "ssh-keys"];
   const isPanelEnabled = (id: PanelId): boolean => {
-    if (ALWAYS_DISABLED.includes(id)) return false;
     if (ALWAYS_AVAILABLE.includes(id)) return true;
     if (id === "resource-monitor") return activeSshSessionId.value !== null;
     return hasTerminalContent.value;
