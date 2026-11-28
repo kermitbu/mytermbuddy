@@ -166,10 +166,24 @@ const onGlobalShortcut = (e: KeyboardEvent) => {
       return;
     }
   }
-  // Alt+T 切换时间戳（仅 Alt 修饰，避开 Alt+Shift/Ctrl 组合）。
+  // 仅 Alt 修饰的组合（避开 Alt+Shift 的 Dock 面板，那些已在上方先匹配）。
   // 注：Alt+L 已不再在此占用——改为终端 / 命令中心的「采用候选 / 执行选中项」快捷键，
-  // 让历史提示的 Alt+L 选择语义不再被行号切换抢走（见 KEYMAP「四、命令中心内快捷键」）。
+  // 让历史提示的 Alt+L 选择语义不再被行号切换抢走（见 KEYMAP 面板内导航章节）。
   if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey) {
+    // Alt+` 一键切换三栏（活动栏 Dock + 左右侧栏）：
+    // 任一栏可见 → 全部隐藏；三栏全隐藏 → 全部恢复。用 e.code 判定反引号，
+    // 避免不同键盘布局下 e.key 变形（如中文输入法下的死键）。
+    if (e.code === "Backquote") {
+      e.preventDefault();
+      e.stopPropagation();
+      const anyVisible =
+        store.showActivityBar || store.showLeftSidebar || store.showRightSidebar;
+      store.showActivityBar = !anyVisible;
+      store.showLeftSidebar = !anyVisible;
+      store.showRightSidebar = !anyVisible;
+      return;
+    }
+    // Alt+T 切换时间戳
     if (e.code === "KeyT") {
       e.preventDefault();
       e.stopPropagation();

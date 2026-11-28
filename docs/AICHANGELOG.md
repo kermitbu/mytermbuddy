@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-11-28 新增 Alt+` 一键切换三栏显隐
+
+- 背景/动机：用户要求增加 `Alt+\`` 快速关闭左右侧栏和 Dock（活动栏）。经确认采用「一键切换」语义——任一栏可见则全部隐藏，三栏全隐藏时再按一次恢复；且按用户选择做硬编固定键，不纳入可配置体系。
+- 关键改动点：`frontend/src/App.vue` 的 `onGlobalShortcut` 在仅 Alt 修饰分支里增加 `e.code === "Backquote"` 判定（用物理键位避开不同键盘布局下 `e.key` 变形，也避开已由 Alt+Shift+字母占用的 Dock 面板键）：三栏 `showActivityBar`/`showLeftSidebar`/`showRightSidebar` 按「任一可见则全隐、全隐则全显」统一翻转；`docs/KEYMAP.md` 的 Alt 章节加入该键及说明。
+- 约束与权衡：硬编与 `Ctrl+B` 系列布局键一致，不动 `ShortcutConfig` 与 Rust 配置默认值；放在捕获阶段全局监听，终端聚焦时可用、输入框聚焦时让位，与既有布局键行为一致。恢复时直接恢复三栏显隐开关，不自动激活面板（保持用户此前的面板选择）。
+- 冲突核对：现有 Alt 组合（F/N/Q/C/V/T、Alt+Shift+S/F/Q/D/C/H/M/T、Alt+JK/L/H、Alt+Enter、Alt+1..9）与 shell 默认键位（Alt+B/F/D/T/.?）均无 `Alt+\``，无冲突，无需二次确认。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 error）、`cargo clippy -- -D warnings`、IDE 诊断 0 条。实机需用户确认：终端聚焦与窗口聚焦下按 `Alt+\`` 能一次隐藏活动栏+左右侧栏，再按一次全部恢复；中文输入法下按键能命中。
+
 ## 2026-11-28 KEYMAP 按修饰键归类重排，补全遗漏键位
 
 - 背景/动机：用户要求快捷键清单按 `Alt+…` / `Ctrl+…` / `Ctrl+Shift+…` 归类重排。原文档按「可配置 / 硬编 / 面板内 / Shell」分节，同一修饰键散落多处，不便对照；且盘点源码时发现原清单漏了几组硬编快捷键。
