@@ -425,12 +425,12 @@ const onLeaveRoot = () => {
   color: var(--fg);
 }
 
-/* 钉住标识：位于名字左侧常驻显示，配色取主题强调色 */
+/* 钉住标识：位于名字左侧常驻显示，配色取主题强调色。
+   不设 margin-right：与名字的间距交给 .sp-item 的 gap: 8px，和主机列表图标/文字间距一致 */
 .sp-tree-session .sp-pin {
   flex-shrink: 0;
   width: 12px;
   height: 12px;
-  margin-right: 1px;
   display: flex;
   align-items: center;
   color: var(--accent);
