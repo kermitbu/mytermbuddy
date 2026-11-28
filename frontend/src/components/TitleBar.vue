@@ -3,9 +3,10 @@
  * TitleBar —— 顶部自定义标题栏（VSCode 风格，需 tauri.conf.json decorations=false）
  *
  * 职责：
- * - 左侧：应用 logo（仅展示）+ 三横线菜单按钮（点击展开统一主菜单，含连接/视图/应用三组）+ 无平铺文字菜单
+ * - 左侧：应用 logo（点击弹出「关于」弹窗）
  * - 右侧：布局开关按钮（活动栏 / 主侧栏 / 辅助侧栏）+ 窗口控制（最小/最大/关闭）
- * - 主菜单「视图」组含布局开关项；「应用」组含设置/主题/关于（旧入口如 Ctrl+,、命令中心、ActivityBar 图标均保留）
+ * - 原三横线统一菜单已移除：添加主机/新建群发走侧栏按钮，布局开关有右侧按钮与快捷键，
+ *   行号/时间戳在设置页与终端右键菜单，设置/主题有活动栏图标与 Ctrl+,，关于改为点击 logo 打开
  * - 关于弹窗在 App.vue 全局挂载，这里只改 store.showAboutDialog
  * - 标题栏 @mousedown 用 mouse 事件 + setPosition 自管拖拽（Tauri 的 startDragging / data-tauri-drag-region 在本环境不稳定）；按钮 @mousedown.stop 阻止拖拽冒泡
  *
@@ -13,82 +14,15 @@
  */
 import { ref, onMounted, onUnmounted } from "vue";
 import { usePanelStore } from "../stores/panelStore";
-import { useSessionStore } from "../stores/sessionStore";
 import { getCurrentWindow, PhysicalPosition } from "@tauri-apps/api/window";
 import CommandCenter from "./CommandCenter.vue";
 import { ct } from "../cursorTrace";
 
 const store = usePanelStore();
-const session = useSessionStore();
 
-interface MenuItem {
-  label: string;
-  /** 右侧显示的快捷键提示（如 "Ctrl+B"） */
-  shortcut?: string;
-  disabled?: boolean;
-  action?: () => void;
-  checked?: () => boolean;
-}
-interface MenuGroup {
-  name: string;
-  items: MenuItem[];
-}
-
-const menus: MenuGroup[] = [
-  {
-    name: "连接",
-    items: [
-      { label: "添加主机…", action: () => session.requestCreateHost() },
-      { label: "新建群发…", action: () => (session.showBroadcastDialog = true) },
-    ],
-  },
-  {
-    name: "视图",
-    items: [
-      { label: "切换活动栏", shortcut: "Ctrl+Shift+B", action: () => (store.showActivityBar = !store.showActivityBar), checked: () => store.showActivityBar },
-      { label: "切换主侧栏", shortcut: "Ctrl+B", action: () => (store.showLeftSidebar = !store.showLeftSidebar), checked: () => store.showLeftSidebar },
-      { label: "切换辅助侧栏", shortcut: "Ctrl+Alt+B", action: () => store.toggleRightSidebar(), checked: () => store.showRightSidebar },
-      { label: "显示行号", action: () => (store.showLineNumbers = !store.showLineNumbers), checked: () => store.showLineNumbers },
-      { label: "显示时间", action: () => (store.showTimestamps = !store.showTimestamps), checked: () => store.showTimestamps },
-    ],
-  },
-  {
-    name: "应用",
-    items: [
-      { label: "设置…", shortcut: "Ctrl+,", action: () => store.selectPanel("settings") },
-      { label: "主题…", action: () => store.selectPanel("theme") },
-      // 关于弹窗在 App.vue 全局挂载，这里只改 store 布尔，不依赖侧栏或主区当前状态
-      { label: "关于 MyTerm", action: () => (store.showAboutDialog = true) },
-    ],
-  },
-];
-
-/** 统一主菜单开关：点击左上角三横线按钮展开，整栏只有一个下拉（含全部分组） */
-const openMenu = ref(false);
-const toggleMenu = () => {
-  openMenu.value = !openMenu.value;
-};
-const closeMenu = () => {
-  openMenu.value = false;
-};
-const runItem = (item: MenuItem) => {
-  if (item.disabled) return;
-  item.action?.();
-  closeMenu();
-};
-
-// 点击标题栏外部关闭下拉菜单
-const onDocClick = (e: MouseEvent) => {
-  const el = e.target as HTMLElement;
-  if (!el.closest(".titlebar")) closeMenu();
-};
-onMounted(() => document.addEventListener("click", onDocClick));
-onUnmounted(() => document.removeEventListener("click", onDocClick));
-
-// 布局快捷键（全局，保留旧入口）：
+// 布局快捷键（全局）：
 // Ctrl+B 主侧栏 / Ctrl+Alt+B 辅助侧栏 / Ctrl+Shift+B 活动栏 / Ctrl+, 首选项。
 // 注意：先匹配修饰键多的组合（Alt/Shift），否则 Ctrl+B 会截胡 Ctrl+Alt+B / Ctrl+Shift+B。
-// Alt+C/V/H 菜单访问键随三个平铺菜单移除而取消；统一菜单用点击三横线按钮打开。
 const onMenuKeydown = (e: KeyboardEvent) => {
   if (!(e.ctrlKey || e.metaKey)) return;
   const key = e.key.toLowerCase();
@@ -104,7 +38,6 @@ const onMenuKeydown = (e: KeyboardEvent) => {
     return;
   }
   e.preventDefault();
-  closeMenu();
 };
 onMounted(() => window.addEventListener("keydown", onMenuKeydown));
 onUnmounted(() => window.removeEventListener("keydown", onMenuKeydown));
@@ -253,52 +186,21 @@ const onDragEnd = () => {
 <template>
   <div ref="titlebarEl" class="titlebar" @mousedown="onDragStart">
     <div class="tb-left">
-      <nav class="tb-menu">
-        <div class="tb-logo-group" @mousedown.stop>
-          <img class="tb-logo" src="/app-icon.png" alt="MyTerm" />
-          <button
-            class="tb-menu-trigger"
-            :class="{ active: openMenu }"
-            title="MyTerm 菜单"
-            aria-label="MyTerm 菜单"
-            :aria-expanded="openMenu"
-            @mousedown.stop
-            @click.stop="toggleMenu"
-            @dblclick.stop
-          >
-            <svg class="tb-menu-icon" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M2 4.5h12M2 8h12M2 11.5h12" />
-            </svg>
-          </button>
-        </div>
-        <div
-          v-if="openMenu"
-          class="tb-dropdown"
-          @mousedown.stop
-          @click.stop
-          @dblclick.stop
-        >
-          <template v-for="group in menus" :key="group.name">
-            <div class="tb-group-title">{{ group.name }}</div>
-            <div
-              v-for="(it, i) in group.items"
-              :key="i"
-              class="tb-item"
-              :class="{ disabled: it.disabled }"
-              @click="runItem(it)"
-              @dblclick.stop
-            >
-              <span class="tb-check">{{ it.checked && it.checked() ? "✓" : "" }}</span>
-              <span class="tb-label">{{ it.label }}</span>
-              <span v-if="it.shortcut" class="tb-shortcut">{{ it.shortcut }}</span>
-            </div>
-          </template>
-        </div>
-      </nav>
+      <!-- 应用 logo：点击打开「关于」弹窗（原三横线统一菜单已移除，各功能均有独立入口） -->
+      <button
+        class="tb-logo-btn"
+        title="关于 MyTerm"
+        aria-label="关于 MyTerm"
+        @mousedown.stop
+        @click.stop="store.showAboutDialog = true"
+        @dblclick.stop
+      >
+        <img class="tb-logo" src="/app-icon.png" alt="MyTerm" />
+      </button>
     </div>
 
     <!-- 标题栏命令中心：平时轮换快捷键弱提示，点击后原地变搜索框 -->
-    <CommandCenter @activated="closeMenu" />
+    <CommandCenter />
 
     <div class="tb-right">
       <button
@@ -390,30 +292,16 @@ const onDragEnd = () => {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding-left: 16px;
+  padding-left: 10px;
 }
 
-.tb-menu {
-  display: flex;
-  align-items: center;
-  position: relative;
-}
-
-/* logo 仅作展示；三横线按钮才是菜单入口，点击展开统一菜单 */
-.tb-logo-group {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  height: 26px;
-  padding: 0 5px;
-}
-
-.tb-menu-trigger {
+/* 应用 logo：作为「关于」入口，点击区域略大于图标便于命中 */
+.tb-logo-btn {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   background: none;
   border: none;
@@ -422,12 +310,8 @@ const onDragEnd = () => {
   transition: background-color 0.15s ease;
 }
 
-.tb-menu-trigger:hover {
+.tb-logo-btn:hover {
   background: color-mix(in srgb, var(--fg) 8%, transparent);
-}
-
-.tb-menu-trigger.active {
-  background: var(--accent-soft);
 }
 
 .tb-logo {
@@ -435,122 +319,6 @@ const onDragEnd = () => {
   height: 18px;
   object-fit: contain;
   border-radius: 4px;
-}
-
-/* 三横线菜单图标：展开时转强调色，不做方向翻转 */
-.tb-menu-icon {
-  width: 18px;
-  height: 18px;
-  fill: none;
-  stroke: var(--fg-muted);
-  stroke-width: 1.75;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  opacity: 0.8;
-  transition: stroke 0.15s ease, opacity 0.15s ease;
-}
-
-.tb-menu-trigger:hover .tb-menu-icon,
-.tb-menu-trigger.active .tb-menu-icon {
-  stroke: var(--fg);
-  opacity: 1;
-}
-
-.tb-menu-trigger.active .tb-menu-icon {
-  stroke: var(--accent);
-}
-
-/* 宽度按最长一行内容自适应，不因固定宽度把短标签挤到换行；至少 224px 保持观感 */
-.tb-dropdown {
-  position: absolute;
-  top: 32px;
-  left: 0;
-  width: max-content;
-  min-width: 224px;
-  max-height: 70vh;
-  overflow-y: auto;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.14);
-  padding: 6px 0;
-  z-index: 10000;
-  scrollbar-width: thin;
-  transform-origin: top left;
-  animation: tb-dropdown-in 0.14s ease-out;
-}
-
-@keyframes tb-dropdown-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tb-dropdown {
-    animation: none;
-  }
-}
-
-/* 分组标题：弱化显示，与菜单项拉开层次 */
-.tb-group-title {
-  padding: 7px 12px 4px;
-  color: var(--fg-muted);
-  font-size: calc(var(--ui-font-size) - 2px);
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  user-select: none;
-}
-/* 非首组加分隔线，视觉上分隔三组 */
-.tb-group-title:not(:first-child) {
-  margin-top: 5px;
-  border-top: 1px solid var(--border);
-  padding-top: 9px;
-}
-
-.tb-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 4px;
-  padding: 6px 8px;
-  border-radius: 5px;
-  cursor: pointer;
-  /* 标签与快捷键都不折行，所需宽度由菜单的 max-content 撑开 */
-  white-space: nowrap;
-  transition: background-color 0.1s ease;
-}
-
-.tb-item:hover {
-  background: color-mix(in srgb, var(--fg) 8%, transparent);
-}
-
-.tb-item.disabled {
-  color: var(--fg-dim);
-  cursor: default;
-}
-
-.tb-item.disabled:hover {
-  background: none;
-}
-
-.tb-check {
-  width: 12px;
-  color: var(--accent);
-}
-
-/* 菜单项右侧快捷键提示：右对齐置灰，比菜单文字再小一级 */
-.tb-shortcut {
-  margin-left: auto;
-  padding-left: 32px;
-  color: var(--fg-subtle);
-  font-size: calc(var(--ui-font-size) - 2px);
-  font-variant-numeric: tabular-nums;
 }
 
 .tb-right {

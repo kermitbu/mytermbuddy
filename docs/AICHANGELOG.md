@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-11-28 移除标题栏统一菜单，logo 点击打开「关于」
+
+- 背景/动机：用户认为标题栏三横线菜单已无必要——各项功能都有独立入口，菜单反而占位；希望点击左上角 logo 直接打开「关于」。
+- 关键改动点：
+  - `frontend/src/components/TitleBar.vue`：删除三横线菜单按钮、`menus` 数据、`openMenu/closeMenu/runItem` 与文档点击关闭逻辑，移除 `useSessionStore` 依赖及下拉菜单相关样式；logo 改为 `.tb-logo-btn` 按钮，`@click.stop` 置 `store.showAboutDialog = true`（保留 `@mousedown.stop` 防拖拽）；`CommandCenter` 去掉 `@activated="closeMenu"`；布局快捷键 Ctrl+B / Ctrl+Alt+B / Ctrl+Shift+B / Ctrl+, 保留，仅去掉对菜单的关闭调用。
+  - 同步更新 `panelStore.ts`、`sessionStore.ts`、`MainArea.vue`、`AboutDialog.vue` 中仍称「标题栏菜单」的注释；`docs/KEYMAP.md` 更正 logo 行为与行号开关入口说明。
+- 约束与权衡：核实菜单项均有替代入口后移除——添加主机/新建群发走侧栏、布局开关有右侧按钮与快捷键、行号/时间戳在设置页与终端右键菜单、设置/主题有活动栏图标与 Ctrl+,、关于改由 logo 打开；未丢失可达路径。logo 命中区 26×26，略大于 18px 图标。
+- 验证：`npx vue-tsc --noEmit`（0 error）。实机需用户确认：点击 logo 弹出关于弹窗、标题栏不再有三横线、右侧布局按钮与 Ctrl+B 等快捷键仍正常。
+
 ## 2026-11-28 分区工具按钮改为悬停整个分区即显示
 
 - 背景/动机：主机列表、连接列表的工具按钮此前仅鼠标悬停标题行才淡入，入口偏隐蔽；用户要求鼠标进入对应章节区域（标题或列表）即出现。

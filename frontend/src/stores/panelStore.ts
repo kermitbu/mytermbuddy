@@ -107,7 +107,7 @@ export const usePanelStore = defineStore("panel", () => {
   /** 右栏默认没有 active 面板，开关初始为关，避免标题栏按钮高亮却看不到侧栏；首次开启由 toggleRightSidebar 自动激活一个面板 */
   const showRightSidebar = ref(false);
 
-  /** 「帮助 → 关于 MyTerm」弹窗显隐：由标题栏菜单打开，弹窗在 App.vue 全局挂载一次 */
+  /** 「关于 MyTerm」弹窗显隐：由标题栏 logo 点击打开，弹窗在 App.vue 全局挂载一次 */
   const showAboutDialog = ref(false);
 
   // 终端显示增强：行号 / 每行时间戳（统一由 config.yaml 管理，面板 store 只做只读转发）

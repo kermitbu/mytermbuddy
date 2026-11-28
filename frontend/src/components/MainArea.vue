@@ -57,7 +57,7 @@ const splitShortcut = (combos: string, preferred?: string) => {
     title: list.length > 1 ? `可用组合：${list.map(displayCombo).join(" / ")}` : displayCombo(shown),
   };
 };
-/** 空态快捷键速查：前四项读真实配置（改键后自动刷新），第五项是标题栏菜单里固定的主侧栏开关键 */
+/** 空态快捷键速查：前四项读真实配置（改键后自动刷新），第五项是固定的主侧栏开关键（Ctrl+B） */
 const welcomeItems = computed<WelcomeItem[]>(() => {
   const sc = cfg.config.shortcuts;
   const fromConfig = (label: string, combos: string, preferred?: string): WelcomeItem => ({

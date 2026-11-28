@@ -21,7 +21,7 @@
 | `Alt+T` | 切换时间戳显示 | 硬编（仅 `Alt`，不响应 `Ctrl/Shift/Meta+Alt+T`） | `App.vue` 窗口捕获，终端聚焦时；输入框聚焦不触发 |
 | `Alt+Shift+S/F/Q/D/C/H/M/T` | 切换对应 Dock 面板（会话 / 文件 / 搜索 / SSH 密钥 / 快速命令 / 命令历史 / 资源监控 / 主题） | 硬编固定映射 `PANEL_SHORTCUTS` | `panelStore.ts` 定义，`App.vue` 捕获阶段匹配 |
 | `Alt+K` / `Alt+J` | 命令中心 / 历史候选中上移 / 下移 | 硬编（vim 风格） | `CommandCenter.vue`、`TerminalCanvas.vue` 候选列表内 |
-| `Alt+L` | 命令中心执行选中项 / 终端采用当前候选（补到输入行不执行） | 硬编 | `CommandCenter.vue`、`TerminalCanvas.vue`；与原「切换行号」无关，行号改由菜单/设置开关 |
+| `Alt+L` | 命令中心执行选中项 / 终端采用当前候选（补到输入行不执行） | 硬编 | `CommandCenter.vue`、`TerminalCanvas.vue`；与原「切换行号」无关，行号改由设置页 / 终端右键菜单开关 |
 | `Alt+H` | 关闭命令中心 / 关闭终端候选提示（保留已输入内容） | 硬编 | `CommandCenter.vue`、`TerminalCanvas.vue` |
 | `Alt+Enter` | 采用并立即执行选中的历史候选 | 硬编 | `TerminalCanvas.vue` 候选列表内 |
 | `Alt+1`…`Alt+9` | 直接采用并立即执行对应编号候选 | 硬编（按物理键位 `Digit1-9`，只对实际存在的候选拦截） | `TerminalCanvas.vue` 列表模式 |
@@ -30,7 +30,7 @@
 - `Alt+F` 是应用级搜索快捷键，会覆盖 Bash/Zsh 中「右移一个单词」的 shell 键位；需要该编辑键时可在设置里把 `search` 改成不含 `Alt+F` 的组合。
 - `Alt+T` 全局语义抢了 Bash 的「交换两个单词」，属已知冲突（见文末）。
 - `Alt+F1` 只在终端/窗口聚焦时切换布局，不影响 shell 行编辑；按物理键位 `F1` 判定，中文输入法下也能命中。裸 `F1`（如 CMD 的逐字符回放上条）仍照常发给 shell。
-- `Alt+C/V/H` 菜单访问键已取消（平铺菜单移除），现统一点击 logo 打开菜单。
+- `Alt+C/V/H` 菜单访问键已取消；标题栏统一菜单已整体移除，点击左上角 logo 改为打开「关于」弹窗。
 
 ---
 
