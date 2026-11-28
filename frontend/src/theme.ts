@@ -6,8 +6,8 @@
  * - 组件样式统一引用 CSS 变量（`var(--fg)` 等），切换主题只改 `:root` 变量值，零重渲染；
  * - 终端 Canvas 不能读 CSS 变量做逐 cell 绘制，故同时导出结构化色板供 TerminalCanvas 使用。
  *
- * 当前主题以深色为主，另有 Catppuccin Latte 浅色主题（`mode: "light"`，
- * 同时写入 `color-scheme` 让原生滚动条/表单控件跟随变浅）。
+ * 主题含多组深色与浅色预设；浅色主题均为 `mode: "light"`，
+ * 同时写入 `color-scheme` 让原生滚动条/表单控件跟随变浅。
  */
 
 import { writeBootTheme } from "./bootTheme";
@@ -122,6 +122,41 @@ const LATTE_ANSI = [
   "#1e66f5", "#ea76cb", "#179299", "#acb0be",
   "#6c6f85", "#d20f39", "#40a02b", "#df8e1d",
   "#1e66f5", "#ea76cb", "#179299", "#bcc0cc",
+];
+
+const GITHUB_LIGHT_ANSI = [
+  "#24292e", "#cf222e", "#1a7f37", "#9a6700",
+  "#0969da", "#8250df", "#1b7c83", "#8c959f",
+  "#57606a", "#d1242f", "#2da44e", "#bf8700",
+  "#0969da", "#a371f7", "#0a7f8d", "#d0d7de",
+];
+
+const SOLARIZED_LIGHT_ANSI = [
+  "#073642", "#dc322f", "#859900", "#b58900",
+  "#268bd2", "#d33682", "#2aa198", "#839496",
+  "#002b36", "#cb4b16", "#93a1a1", "#657b83",
+  "#586e75", "#6c71c4", "#073642", "#fdf6e3",
+];
+
+const GRUVBOX_LIGHT_ANSI = [
+  "#282828", "#cc241d", "#98971a", "#d79921",
+  "#458588", "#b16286", "#689d6a", "#7c6f64",
+  "#928374", "#9d0006", "#79740e", "#b57614",
+  "#076678", "#8f3f71", "#427b58", "#3c3836",
+];
+
+const ONE_LIGHT_ANSI = [
+  "#383a42", "#e45649", "#50a14f", "#c18401",
+  "#4078f2", "#a626a4", "#0184bc", "#a0a1a7",
+  "#4f525e", "#e45649", "#50a14f", "#c18401",
+  "#4078f2", "#a626a4", "#0184bc", "#f4f4f5",
+];
+
+const TOKYO_DAY_ANSI = [
+  "#343b58", "#b0414e", "#4f6c4b", "#a4662a",
+  "#34548a", "#8a68aa", "#3b6c98", "#6f7b9e",
+  "#5a6489", "#b0414e", "#4f6c4b", "#a4662a",
+  "#34548a", "#8a68aa", "#3b6c98", "#e1e2e7",
 ];
 
 export const THEMES: ThemePreset[] = [
@@ -249,6 +284,96 @@ export const THEMES: ThemePreset[] = [
     term: {
       fg: "#4c4f69", bg: "#eff1f5", cursor: "#1e66f5",
       selection: "rgba(30, 102, 245, 0.22)", ansi16: LATTE_ANSI,
+    },
+  },
+  {
+    id: "github-light",
+    label: "GitHub Light",
+    desc: "干净白底，代码阅读清晰",
+    mode: "light",
+    ui: {
+      base: "#ffffff", panel: "#f6f8fa", panelTranslucent: "rgba(246, 248, 250, 0.78)",
+      elevated: "#ffffff", border: "#d0d7de", borderStrong: "#afb8c1",
+      fg: "#1f2328", fgMuted: "#59636e", fgDim: "#6e7781", fgSubtle: "#8c959f",
+      accent: "#0969da", accentSoft: "rgba(9, 105, 218, 0.12)",
+      danger: "#cf222e", warning: "#9a6700", success: "#1a7f37",
+      selection: "rgba(9, 105, 218, 0.18)", hover: "rgba(31, 35, 40, 0.05)",
+    },
+    term: {
+      fg: "#1f2328", bg: "#ffffff", cursor: "#0969da",
+      selection: "rgba(9, 105, 218, 0.18)", ansi16: GITHUB_LIGHT_ANSI,
+    },
+  },
+  {
+    id: "solarized-light",
+    label: "Solarized Light",
+    desc: "低对比暖色，长时间阅读柔和",
+    mode: "light",
+    ui: {
+      base: "#fdf6e3", panel: "#eee8d5", panelTranslucent: "rgba(238, 232, 213, 0.78)",
+      elevated: "#fffbf0", border: "#d8cbb3", borderStrong: "#c4b497",
+      fg: "#657b83", fgMuted: "#586e75", fgDim: "#93a1a1", fgSubtle: "#a5a395",
+      accent: "#268bd2", accentSoft: "rgba(38, 139, 210, 0.14)",
+      danger: "#dc322f", warning: "#b58900", success: "#859900",
+      selection: "rgba(38, 139, 210, 0.18)", hover: "rgba(101, 123, 131, 0.07)",
+    },
+    term: {
+      fg: "#657b83", bg: "#fdf6e3", cursor: "#268bd2",
+      selection: "rgba(38, 139, 210, 0.18)", ansi16: SOLARIZED_LIGHT_ANSI,
+    },
+  },
+  {
+    id: "gruvbox-light",
+    label: "Gruvbox Light",
+    desc: "复古暖黄，护眼低疲劳",
+    mode: "light",
+    ui: {
+      base: "#fbf1c7", panel: "#ebdbb2", panelTranslucent: "rgba(235, 219, 178, 0.78)",
+      elevated: "#fff8dc", border: "#d5c4a1", borderStrong: "#bdae93",
+      fg: "#3c3836", fgMuted: "#504945", fgDim: "#7c6f64", fgSubtle: "#928374",
+      accent: "#076678", accentSoft: "rgba(7, 102, 120, 0.13)",
+      danger: "#9d0006", warning: "#b57614", success: "#79740e",
+      selection: "rgba(7, 102, 120, 0.18)", hover: "rgba(60, 56, 54, 0.06)",
+    },
+    term: {
+      fg: "#3c3836", bg: "#fbf1c7", cursor: "#076678",
+      selection: "rgba(7, 102, 120, 0.18)", ansi16: GRUVBOX_LIGHT_ANSI,
+    },
+  },
+  {
+    id: "one-light",
+    label: "One Light",
+    desc: "明亮简洁，高对比白底",
+    mode: "light",
+    ui: {
+      base: "#ffffff", panel: "#fafafa", panelTranslucent: "rgba(250, 250, 250, 0.78)",
+      elevated: "#ffffff", border: "#e5e5e5", borderStrong: "#d3d3d3",
+      fg: "#383a42", fgMuted: "#4f525e", fgDim: "#696c77", fgSubtle: "#a0a1a7",
+      accent: "#4078f2", accentSoft: "rgba(64, 120, 242, 0.13)",
+      danger: "#e45649", warning: "#c18401", success: "#50a14f",
+      selection: "rgba(64, 120, 242, 0.18)", hover: "rgba(56, 58, 66, 0.05)",
+    },
+    term: {
+      fg: "#383a42", bg: "#ffffff", cursor: "#4078f2",
+      selection: "rgba(64, 120, 242, 0.18)", ansi16: ONE_LIGHT_ANSI,
+    },
+  },
+  {
+    id: "tokyo-day",
+    label: "Tokyo Night Day",
+    desc: "冷蓝灰浅色，Tokyo Night 日间版",
+    mode: "light",
+    ui: {
+      base: "#e1e2e7", panel: "#d5d8e0", panelTranslucent: "rgba(213, 216, 224, 0.78)",
+      elevated: "#f0f1f5", border: "#c8ccd9", borderStrong: "#b4bacb",
+      fg: "#343b58", fgMuted: "#4d5474", fgDim: "#6f7b9e", fgSubtle: "#8a93ad",
+      accent: "#34548a", accentSoft: "rgba(52, 84, 138, 0.14)",
+      danger: "#b0414e", warning: "#a4662a", success: "#4f6c4b",
+      selection: "rgba(52, 84, 138, 0.18)", hover: "rgba(52, 59, 88, 0.06)",
+    },
+    term: {
+      fg: "#343b58", bg: "#e1e2e7", cursor: "#34548a",
+      selection: "rgba(52, 84, 138, 0.18)", ansi16: TOKYO_DAY_ANSI,
     },
   },
 ];
