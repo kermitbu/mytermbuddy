@@ -11,6 +11,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { applyTheme, applyUiFontSize } from "../theme";
 import { readBootTheme } from "../bootTheme";
 import { setTraceEnabled } from "../cursorTrace";
+import { splitCombos } from "../shortcuts";
 
 /** 快捷键（字符串格式如 `Ctrl+Shift+P`，支持逗号分隔多组合键；空串=禁用） */
 export interface ShortcutConfig {
@@ -106,14 +107,16 @@ function mergeShortcuts(
     const def = DEFAULT_CONFIG.shortcuts[key];
     const user = (raw?.[key] ?? def) as string;
     if (!def || user === def) continue; // 未覆盖或完全等于默认，保持原样
-    // 把默认里的组合键逐个追加到用户配置（用户没有的才加）
-    const userSet = new Set(user.split(",").map((s) => s.trim().toLowerCase()));
-    const extras = def
-      .split(",")
-      .map((s) => s.trim())
-      .filter((d) => !userSet.has(d.toLowerCase()));
+    // 用 splitCombos 拆分：主键本身可能是逗号（如 openSettings 默认 "Ctrl+,"），
+    // 直接 split(",") 会把它切成 "Ctrl+" 和空串，导致欢迎页展示的键位与实际绑定不一致。
+    const userSet = new Set(
+      splitCombos(user)
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean),
+    );
+    const extras = splitCombos(def).filter((d) => !userSet.has(d.trim().toLowerCase()));
     if (extras.length) {
-      merged[key] = user + "," + extras.join(",");
+      merged[key] = [user, ...extras].filter(Boolean).join(",");
     }
   }
   return merged;

@@ -6,7 +6,7 @@
  * - 外观：主题 / 界面语言 / 界面字号 / 终端字号 / 光标样式 / 光标闪烁 / 行号 / 时间戳
  * - 终端：回滚行数 / 复制去尾随空白 / 关闭运行中会话二次确认 / 默认 shell
  * - 连接：SSH 超时 / 保活间隔
- * - 快捷键：命令面板 / 搜索 / 新建终端 / 复制 / 粘贴 / 清屏
+ * - 快捷键：命令面板 / 打开设置 / 搜索 / 新建终端 / 复制 / 粘贴 / 清屏 / 关闭 tab / 切换 tab / 全选
  * - 系统集成：资源管理器右键菜单（写 HKCU 注册表，实时读取状态）
  *
  * 关闭方式：右上角 × 按钮、Esc 键、再次点击活动栏设置图标。
@@ -428,7 +428,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
       <section class="settings-group">
         <h2 class="group-title">快捷键</h2>
         <p class="group-note">格式为修饰键 + 主键，如 <code>Ctrl+Shift+P</code>；留空表示禁用该快捷键。</p>
-        <p class="group-note">左侧 Dock 图标固定快捷键（不可配置）：<code>Alt+Shift+S</code> 会话管理、<code>Alt+Shift+F</code> 文件管理、<code>Alt+Shift+Q</code> 搜索、<code>Alt+Shift+D</code> SSH 密钥、<code>Alt+Shift+C</code> 快速命令、<code>Alt+Shift+H</code> 命令历史、<code>Alt+Shift+M</code> 资源监控、<code>Alt+Shift+T</code> 主题；设置为上方「打开设置」可配置项（默认 <code>Ctrl+,</code>）。</p>
+        <p class="group-note">左侧 Dock 图标固定快捷键（不可配置）：<code>Alt+Shift+S</code> 会话管理、<code>Alt+Shift+F</code> 文件管理、<code>Alt+Shift+Q</code> 搜索、<code>Alt+Shift+D</code> SSH 密钥、<code>Alt+Shift+C</code> 快速命令、<code>Alt+Shift+H</code> 命令历史、<code>Alt+Shift+M</code> 资源监控、<code>Alt+Shift+T</code> 主题；「打开设置」在下方单独配置（默认 <code>Ctrl+,</code>）。</p>
 
         <div class="setting-row">
           <div class="setting-info">
@@ -442,8 +442,18 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
+            <div class="setting-name">打开设置</div>
+            <div class="setting-desc">打开本设置页（默认 Ctrl+,，主键是逗号时按此处格式写）。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model="cfg.config.shortcuts.openSettings" class="key-input" type="text" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
             <div class="setting-name">搜索</div>
-            <div class="setting-desc">打开搜索面板并聚焦搜索框。</div>
+            <div class="setting-desc">打开搜索面板并聚焦搜索框；无终端时面板显示占位提示。</div>
           </div>
           <div class="setting-control">
             <input v-model="cfg.config.shortcuts.search" class="key-input" type="text" />
@@ -487,6 +497,46 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
           </div>
           <div class="setting-control">
             <input v-model="cfg.config.shortcuts.clearScreen" class="key-input" type="text" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">关闭当前 tab</div>
+            <div class="setting-desc">关闭终端 tab 并清理对应会话（默认 Ctrl+W、Alt+Q）。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model="cfg.config.shortcuts.closeTab" class="key-input" type="text" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">下一个 tab</div>
+            <div class="setting-desc">切换到当前 pane 的下一个终端 tab。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model="cfg.config.shortcuts.nextTab" class="key-input" type="text" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">上一个 tab</div>
+            <div class="setting-desc">切换到当前 pane 的上一个终端 tab。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model="cfg.config.shortcuts.prevTab" class="key-input" type="text" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">全选</div>
+            <div class="setting-desc">选中当前终端的全部回滚内容。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model="cfg.config.shortcuts.selectAll" class="key-input" type="text" />
           </div>
         </div>
       </section>
