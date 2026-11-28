@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-11-28 KEYMAP 按修饰键归类重排，补全遗漏键位
+
+- 背景/动机：用户要求快捷键清单按 `Alt+…` / `Ctrl+…` / `Ctrl+Shift+…` 归类重排。原文档按「可配置 / 硬编 / 面板内 / Shell」分节，同一修饰键散落多处，不便对照；且盘点源码时发现原清单漏了几组硬编快捷键。
+- 关键改动点：`docs/KEYMAP.md` 整体重写为按修饰键分节（Alt / Ctrl / Ctrl+Shift / 其它组合 / 面板终端导航 / Shell 自身键位 / 冲突可调点 / 源码位置），每节表格统一「键位 | 功能 | 类型 | 来源」四列；补全原清单遗漏：`Alt+Shift+S/F/Q/D/C/H/M/T` 八个 Dock 面板切换（`PANEL_SHORTCUTS`）、`Ctrl+B`/`Ctrl+Shift+B`/`Ctrl+Alt+B` 布局开关（`TitleBar.vue`）、快速命令种子 `Ctrl+Alt+T`（`quickCommandStore.ts`）、终端 `Shift+PgUp/PgDn` 翻页；补记终端缩放 `Ctrl+=`/`Ctrl+-`/`Ctrl+0` 为硬编全局。
+- 约束与权衡：仅重排与补全文档，未新增/修改/删除任何快捷键，不涉及 `ShortcutConfig` 或绑定代码，无冲突需二次确认；所有键位与默认值已对照 `configStore.ts`、`App.vue`、`TitleBar.vue`、`panelStore.ts`、`quickCommandStore.ts`、`TerminalCanvas.vue`、`CommandCenter.vue` 源码核对，`Alt+1..9` 编号范围按源码 `Digit1-9` 修正（原文档写 `Alt+1..8`）。
+- 验证：纯文档改动，无构建影响。实机无需确认（键位未变）。
+
 ## 2026-11-24 钉住快照改为事件驱动同步（改名/改目录自动跟随）
 
 - 背景/动机：用户希望改名、改目录都由事件触发自动同步钉住快照，而非各 UI 入口手动调用 + 10s 轮询。上一轮虽已修好「改名丢新名」，但做法是在两个改名入口各写一次 `renameBySession`，属分散调用，新增修改源头时容易漏接。
