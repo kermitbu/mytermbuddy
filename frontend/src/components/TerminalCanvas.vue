@@ -6,7 +6,8 @@
  * - 输出：订阅 Rust `session-output` event → 快照存普通变量（禁入 reactive，9.8.1）
  *   → rAF 循环检测 dirty → Canvas 2D 按游程绘制（连续同色一次 fillRect/fillText）
  * - 输入：keydown → invoke handle_input（Rust key_event_to_bytes 映射）；
- *   IME 组合输入 compositionend → invoke write_session
+ *   IME 组合输入 compositionend → invoke write_session；
+ *   鼠标上报模式下点击/拖拽/滚轮 → 编码 SGR 1006（无 SGR 时 X10）经 write_session 写入 PTY
  * - 尺寸：ResizeObserver → 行列重算（变化才 debounce invoke resize_session）
  *
  * 生命周期：挂载即 create_session（幂等，后端已存在则只 resize），后台 tab 的
@@ -87,8 +88,17 @@ interface TermSnapshot {
   history_rows: number;
   /** 是否处于 alt-screen（top/vim/less 等）；前端据此隐藏行号/时间 */
   is_alt: boolean;
+  /** 鼠标上报模式位（与 Rust 端对齐）：bit0=开启, bit1=SGR1006, bit2=拖拽1002, bit3=任意移动1003, bit4=UTF8 不支持 */
+  mouse_mode: number;
   lines: LineSnapshot[];
 }
+
+/** 鼠标上报模式位（与 Rust TermSnapshot.mouse_mode 对齐） */
+const MOUSE_REPORT_ENABLED = 1;
+const MOUSE_SGR = 2;
+const MOUSE_DRAG = 4;
+const MOUSE_MOTION = 8;
+const MOUSE_UTF8 = 16;
 
 // ===== 渲染常量（Catppuccin Mocha 调色板，与全局主题一致） =====
 // 字体族首选本地打包的 "AdwaitaMono Nerd Font"（见 src/nerd-font.css 的 @font-face），
@@ -279,6 +289,14 @@ let selection: { sr: number; sc: number; er: number; ec: number } | null = null;
 let selecting = false;
 /** 拖拽选择时鼠标的最新 clientY（window 级监听，可超出画布）；供 loop 判断出界自动滚屏 */
 let dragClientY = 0;
+/** 鼠标上报：当前按下的按钮（0/1/2），null=未按下；窗口级 mouseup 保证释放一定能发出 */
+let mouseReportButton: number | null = null;
+/** 鼠标上报：按下瞬间的修饰键位（SGR Cb 高 3 位），释放时沿用 */
+let mouseReportMods = 0;
+/** 鼠标上报：已上报的最后一格，按 cell 去重，避免 1003 模式下高频 mousemove 冲垮 PTY */
+let lastMouseCell: { col: number; row: number } | null = null;
+/** 右键已被鼠标上报吞掉：紧随的 contextmenu 不再弹自绘菜单 */
+let suppressContextMenu = false;
 
 // ===== 会话创建 / 尺寸同步 =====
 
@@ -1548,6 +1566,44 @@ const cellFromEvent = (e: MouseEvent, rect: DOMRect) => {
   };
 };
 
+/** 当前快照是否处于鼠标上报模式；UTF8(1005) 本实现未支持，避免发错编码 */
+const mouseReporting = (): boolean => {
+  const mode = snapshot?.mouse_mode ?? 0;
+  if (!(mode & MOUSE_REPORT_ENABLED)) return false;
+  // 1006 与 1005 同时开启时按终端惯例优先 SGR；仅 1005 时退回本地选择
+  return !!(mode & MOUSE_SGR) || !(mode & MOUSE_UTF8);
+};
+
+/** 鼠标事件修饰键 → SGR / X10 共用的 Cb 高位（Shift=4, Alt=8, Ctrl=16） */
+const mouseModifierBits = (e: MouseEvent | WheelEvent): number =>
+  (e.shiftKey ? 4 : 0) | (e.altKey ? 8 : 0) | (e.ctrlKey ? 16 : 0);
+
+/** 编码并写入鼠标报告：SGR 1006（ESC[<Cb;Cx;CyM/m），无 SGR 时退回 X10（ESC[M + 3 字节） */
+const sendMouseReport = (
+  col: number,
+  row: number,
+  button: number,
+  pressed: boolean,
+  motion: boolean,
+  mods: number,
+) => {
+  if (!props.sessionId || !snapshot) return;
+  const cb = button | mods | (motion ? 32 : 0);
+  // cellFromEvent 的选择端点允许 col===cols，上报坐标必须落回真实格子（1-based）
+  const cx = Math.min(snapshot.cols, Math.max(1, col + 1));
+  const cy = Math.min(snapshot.rows, Math.max(1, row + 1));
+  let text: string;
+  if (snapshot.mouse_mode & MOUSE_SGR) {
+    text = `\x1b[<${cb};${cx};${cy}${pressed ? "M" : "m"}`;
+  } else {
+    // X10 用 button=3 表示释放；坐标按 +32 转成可打印字节并 clamp 到 32..255
+    const code = pressed ? cb : 3 | mods;
+    const byte = (v: number) => String.fromCharCode(Math.min(255, Math.max(32, v + 32)));
+    text = `\x1b[M${byte(code)}${byte(cx)}${byte(cy)}`;
+  }
+  invoke("write_session", { sessionId: props.sessionId, text }).catch(() => {});
+};
+
 /** 取某行显示列 [c0,c1) 对应文本（按字符显示宽度推进，宽字符占 2 列；越界即截断） */
 const rowSubText = (runs: RunSnapshot[], c0: number, c1: number): string => {
   let out = "";
@@ -2051,10 +2107,17 @@ const clearScreen = () => {
 const ctxMenu = ref<{ x: number; y: number } | null>(null);
 const ctxMenuEl = ref<HTMLElement | null>(null);
 
-/** 右键：阻止浏览器默认菜单，在鼠标处弹出终端菜单；无选区时「复制」置灰 */
+/** 右键：阻止浏览器默认菜单，在鼠标处弹出终端菜单；无选区时「复制」置灰。
+ * 鼠标上报模式下右键已作为按钮 2 发给应用，这里只吞掉菜单；Shift+右键保留菜单作为逃逸口。 */
 const onContextMenu = (e: MouseEvent) => {
-  if (!props.sessionId) return;
   e.preventDefault();
+  if (suppressContextMenu) {
+    suppressContextMenu = false;
+    return;
+  }
+  // 1003 等模式下右键已上报；Shift+右键保留本地菜单作为逃逸口
+  if (mouseReporting() && !e.shiftKey) return;
+  if (!props.sessionId) return;
   ctxMenu.value = { x: e.clientX, y: e.clientY };
   imeEl.value?.focus({ preventScroll: true });
 };
@@ -2161,6 +2224,17 @@ const onWheel = (e: WheelEvent) => {
     return;
   }
   e.preventDefault();
+  // 鼠标上报模式：滚轮按按钮 64/65 发给应用（nvim 自己滚 buffer），不再滚本地历史视口
+  const canvas = canvasEl.value;
+  if (!canvas) return;
+  if (mouseReporting()) {
+    e.stopPropagation();
+    const cell = cellFromEvent(e, canvas.getBoundingClientRect());
+    if (cell) {
+      sendMouseReport(cell.col, cell.row, e.deltaY < 0 ? 64 : 65, true, false, mouseModifierBits(e));
+    }
+    return;
+  }
   // 一格滚 3 行：deltaY<0（向上滚）回看历史 = 正 delta
   pendingScroll += e.deltaY < 0 ? 3 : -3;
   scrollbar.lastTouch = performance.now();
@@ -2206,24 +2280,43 @@ const scrollToTrackY = (clientY: number) => {
 
 const onMouseDown = (e: MouseEvent) => {
   if (!props.sessionId) return;
-  // 仅左键参与选择/滚动条拖拽；右键用于上下文菜单，
-  // 若也走选择逻辑会把点击处重置成零宽选区，导致已选中的高亮消失
-  if (e.button !== 0) return;
+  suppressContextMenu = false;
   const canvas = canvasEl.value;
   if (!canvas || !snapshot) return;
-  // preventDefault 会连带取消浏览器「点击聚焦」默认行为：终端必须点一下就能打字，
-  // 否则从侧栏/搜索框/别的 pane 点回终端后 IME 承载层没有 DOM 焦点，keydown 不再派发
-  // （表现为「无法输入」，且 Shift+PgUp/PgDn 翻页滚动一并失效）。这里显式补回聚焦，
-  // 滚动条拖拽路径同样受益（拖完即可直接键入）。
-  imeEl.value?.focus({ preventScroll: true });
   const rect = canvas.getBoundingClientRect();
-  // 命中右缘滚动条区（12px 命中带）有历史即进入拖拽（与 scrollbarThumb 的 history===0 判据一致）
+  // 命中右缘滚动条区（12px 命中带）有历史即进入拖拽（与 scrollbarThumb 的 history===0 判据一致）。
+  // 滚动条是本地视口控件，即使应用开启了鼠标上报也保留这条路径。
   if (snapshot.history_rows > 0 && e.clientX - rect.left > rect.width - 12) {
     e.preventDefault();
+    imeEl.value?.focus({ preventScroll: true });
     draggingScrollbar = true;
     scrollToTrackY(e.clientY);
     return;
   }
+
+  // 鼠标上报模式：点击/右键交给应用（nvim 等），跳过本地文本选择
+  if (mouseReporting()) {
+    // Shift+右键作为逃逸口：仍弹自绘菜单，方便复制/粘贴
+    if (e.button === 2 && e.shiftKey) return;
+    e.preventDefault();
+    imeEl.value?.focus({ preventScroll: true });
+    const cell = cellFromEvent(e, rect);
+    if (cell) {
+      mouseReportButton = e.button;
+      mouseReportMods = mouseModifierBits(e);
+      lastMouseCell = { col: cell.col, row: cell.row };
+      sendMouseReport(cell.col, cell.row, e.button, true, false, mouseReportMods);
+      if (e.button === 2) suppressContextMenu = true;
+    }
+    return;
+  }
+
+  // 仅左键参与选择；右键用于上下文菜单，若也走选择逻辑会把点击处重置成零宽选区
+  if (e.button !== 0) return;
+  // preventDefault 会连带取消浏览器「点击聚焦」默认行为：终端必须点一下就能打字，
+  // 否则从侧栏/搜索框/别的 pane 点回终端后 IME 承载层没有 DOM 焦点，keydown 不再派发
+  // （表现为「无法输入」，且 Shift+PgUp/PgDn 翻页滚动一并失效）。这里显式补回聚焦。
+  imeEl.value?.focus({ preventScroll: true });
   // 文本选择：三击选整行 / 双击选词 / 单击拖拽选区域
   const cell = cellFromEvent(e, rect);
   if (!cell) return;
@@ -2247,6 +2340,48 @@ const onMouseMove = (e: MouseEvent) => {
     scrollToTrackY(e.clientY);
     return;
   }
+  // 鼠标上报：1002（按住拖拽）/1003（任意移动）才发运动报告；按 cell 去重防 IPC 洪泛
+  if (mouseReportButton !== null && snapshot && canvasEl.value && mouseReporting()) {
+    if (snapshot.mouse_mode & (MOUSE_DRAG | MOUSE_MOTION)) {
+      const cell = cellFromEvent(e, canvasEl.value.getBoundingClientRect());
+      if (
+        cell &&
+        (!lastMouseCell || cell.col !== lastMouseCell.col || cell.row !== lastMouseCell.row)
+      ) {
+        lastMouseCell = { col: cell.col, row: cell.row };
+        sendMouseReport(cell.col, cell.row, mouseReportButton, true, true, mouseReportMods);
+      }
+      return;
+    }
+  }
+  // 1003 任意移动：未按键也上报，Cb=35 表示无按键；窗口级监听只对本画布内的移动生效
+  if (
+    mouseReportButton === null &&
+    snapshot &&
+    canvasEl.value &&
+    mouseReporting() &&
+    !!(snapshot.mouse_mode & MOUSE_MOTION)
+  ) {
+    const rect = canvasEl.value.getBoundingClientRect();
+    const inside =
+      e.clientX >= rect.left &&
+      e.clientX < rect.right &&
+      e.clientY >= rect.top &&
+      e.clientY < rect.bottom;
+    if (inside) {
+      const cell = cellFromEvent(e, rect);
+      if (
+        cell &&
+        (!lastMouseCell || cell.col !== lastMouseCell.col || cell.row !== lastMouseCell.row)
+      ) {
+        lastMouseCell = { col: cell.col, row: cell.row };
+        sendMouseReport(cell.col, cell.row, 35, true, true, mouseModifierBits(e));
+      }
+    } else {
+      lastMouseCell = null;
+    }
+    return;
+  }
   if (selecting) {
     dragClientY = e.clientY; // 记录位置，供 loop 判断出界自动滚屏
     if (snapshot && canvasEl.value) {
@@ -2260,7 +2395,18 @@ const onMouseMove = (e: MouseEvent) => {
     }
   }
 };
-const onMouseUp = () => {
+const onMouseUp = (e: MouseEvent) => {
+  if (mouseReportButton !== null) {
+    // 释放必须发出，否则应用会一直认为按钮按着
+    if (mouseReporting() && canvasEl.value) {
+      const cell = cellFromEvent(e, canvasEl.value.getBoundingClientRect()) ?? lastMouseCell;
+      if (cell) sendMouseReport(cell.col, cell.row, mouseReportButton, false, false, mouseReportMods);
+    }
+    mouseReportButton = null;
+    mouseReportMods = 0;
+    lastMouseCell = null;
+    return;
+  }
   if (draggingScrollbar) {
     draggingScrollbar = false;
     // loop 里的 alpha 插值会自动从 1.0 平滑回落，不需要额外标 dirty

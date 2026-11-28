@@ -663,9 +663,32 @@ impl TermState {
                 timestamp: 0,
             });
         }
-        // 取光标与 alt-screen 标记（仍处 grid 不可变借用阶段）
+        // 取光标、alt-screen 与鼠标上报模式（仍处 grid 不可变借用阶段）
         let cursor = grid.cursor.point;
-        let is_alt = self.term.mode().contains(TermMode::ALT_SCREEN);
+        let mode = self.term.mode();
+        let is_alt = mode.contains(TermMode::ALT_SCREEN);
+        // alacritty 已解析 DECSET/DECRST 鼠标模式，这里只把位状态透出给前端：
+        // bit0=上报开启(1000/1002/1003)，bit1=SGR 1006，bit2=拖拽 1002，
+        // bit3=任意移动 1003，bit4=UTF8 1005（前端未实现，遇到时退回本地选择）。
+        let mouse_mode = {
+            let mut bits = 0u8;
+            if mode.intersects(TermMode::MOUSE_MODE) {
+                bits |= 1;
+            }
+            if mode.contains(TermMode::SGR_MOUSE) {
+                bits |= 2;
+            }
+            if mode.contains(TermMode::MOUSE_DRAG) {
+                bits |= 4;
+            }
+            if mode.contains(TermMode::MOUSE_MOTION) {
+                bits |= 8;
+            }
+            if mode.contains(TermMode::UTF8_MOUSE) {
+                bits |= 16;
+            }
+            bits
+        };
 
         // 第二阶段：维护行时间戳（与 scrollback 同步后，回填到 lines）
         // 取巧方案：不逐行记时，只在有输出的 dirty tick 取一次 now（批次时间）；并给「本次产生的
@@ -715,6 +738,7 @@ impl TermState {
             display_offset: offset,
             history_rows: history_size,
             is_alt,
+            mouse_mode,
             lines,
         }
     }
@@ -755,6 +779,8 @@ pub struct TermSnapshot {
     pub history_rows: usize,
     /// 是否处于 alt-screen（应用模式，如 top/vim/less）：前端据此隐藏行号/时间
     pub is_alt: bool,
+    /// 鼠标上报模式位：bit0=开启, bit1=SGR1006, bit2=拖拽1002, bit3=任意移动1003, bit4=UTF8_1005(不支持)
+    pub mouse_mode: u8,
     /// 可见区行快照（每 tick 无输出且不脏时整个 event 不推送）
     pub lines: Vec<LineSnapshot>,
 }
