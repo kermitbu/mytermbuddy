@@ -247,7 +247,7 @@ const duplicateFromMenu = () => {
 const closeTabAndSession = (tab: TermTab) => {
   if (props.node.kind !== "leaf") return;
   if (tab.kind !== "broadcast") {
-    invoke("close_session", { sessionId: tab.sessionId }).catch(() => {});
+    invoke("close_session", { sessionId: tab.sessionId, hostId: tab.hostId }).catch(() => {});
   }
   store.closeTab(props.node.id, tab.id);
 };

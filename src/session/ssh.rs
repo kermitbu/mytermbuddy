@@ -597,8 +597,13 @@ async fn connect_and_run(
     term_state: Arc<std::sync::Mutex<TermState>>,
     input_rx: Receiver<Vec<u8>>,
     resize_rx: Receiver<(u16, u16)>,
-    close_rx: Receiver<()>,
+    mut close_rx: Receiver<()>,
 ) -> Result<(), String> {
+    // 用户可能在 TCP/认证完成前就关掉 tab；关闭信号平时由 ssh_session_task 消费，
+    // 连接阶段无人接收，这里主动检查，避免稍后 register_session 复活一个已取消的幽灵会话。
+    if close_rx.try_recv().is_ok() {
+        return Err("ssh 会话在连接建立前已关闭".into());
+    }
     let config = Arc::new(Config::default());
     let handler = SshHandler {
         host: params.host.clone(),
@@ -614,6 +619,9 @@ async fn connect_and_run(
     let auth = authenticate(&mut session, params, app).await?;
     if !auth.success() {
         return Err("ssh 认证失败：凭证错误或认证方式不支持".into());
+    }
+    if close_rx.try_recv().is_ok() {
+        return Err("ssh 会话在认证完成后已关闭".into());
     }
 
     let channel = session
@@ -679,6 +687,11 @@ async fn connect_and_run(
         } else {
             log::warn!("ssh 初始目录含非法字符，跳过 cd: {dir}");
         }
+    }
+
+    // shell 就绪后最后确认一次：期间用户关了 tab 就不登记会话，避免幽灵连接
+    if close_rx.try_recv().is_ok() {
+        return Err("ssh 会话在 shell 就绪前已关闭".into());
     }
 
     // 连接成功：登记会话（host status → connected）

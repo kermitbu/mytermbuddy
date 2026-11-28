@@ -708,7 +708,7 @@ export const usePaneStore = defineStore("pane", () => {
     for (const h of hits) {
       // 群发视图 tab 无对应单会话；已关过的会话后端幂等（kill_then_remove 返回 false）
       if (h.kind !== "broadcast" && h.sessionId) {
-        invoke("close_session", { sessionId: h.sessionId }).catch((e) =>
+        invoke("close_session", { sessionId: h.sessionId, hostId }).catch((e) =>
           console.warn(`close_session failed for ${h.sessionId}:`, e),
         );
       }
@@ -723,24 +723,32 @@ export const usePaneStore = defineStore("pane", () => {
   const closeSessionById = (id: string) => {
     const walk = (
       node: PaneNode | null,
-    ): { paneId: string; tabId: string; sessionId?: string; kind?: TermTab["kind"] } | null => {
+    ): {
+      paneId: string;
+      tabId: string;
+      sessionId?: string;
+      hostId?: string;
+      kind?: TermTab["kind"];
+    } | null => {
       if (!node) return null;
       if (node.kind === "leaf") {
         const t = node.tabs.find((x) => x.id === id || x.sessionId === id);
-        return t ? { paneId: node.id, tabId: t.id, sessionId: t.sessionId, kind: t.kind } : null;
+        return t
+          ? { paneId: node.id, tabId: t.id, sessionId: t.sessionId, hostId: t.hostId, kind: t.kind }
+          : null;
       }
       return walk(node.children[0]) ?? walk(node.children[1]);
     };
     const hit = walk(root.value);
     if (!hit) {
-      invoke("close_session", { sessionId: id }).catch((e) =>
+      invoke("close_session", { sessionId: id, hostId: null }).catch((e) =>
         console.warn(`close_session failed for ${id}:`, e),
       );
       return;
     }
     closeTab(hit.paneId, hit.tabId);
     if (hit.kind !== "broadcast" && hit.sessionId) {
-      invoke("close_session", { sessionId: hit.sessionId }).catch((e) =>
+      invoke("close_session", { sessionId: hit.sessionId, hostId: hit.hostId }).catch((e) =>
         console.warn(`close_session failed for ${hit.sessionId}:`, e),
       );
     }

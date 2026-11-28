@@ -951,9 +951,11 @@ export const useSessionStore = defineStore("session", () => {
       c.host.sessionCount = rh.session_count;
       c.host.status = rh.status;
       c.host.hostType = rh.host_type;
-      // SSH 一旦连上（含连接中）就留标记，断线后仍能显示在连接树里标红；
-      // 以 host_addr 判定远程，不依赖后端可能返回 unknown 的 host_type
-      if ((rh.status === "connected" || rh.status === "connecting") && rh.host_addr) {
+      // 只有真正建立过会话（connected）才算「曾连上」，断线后仍留在连接树里标红。
+      // 不能把 connecting 算进去：连接中关闭 tab 时后端尚未注册会话，若此时置位，
+      // 后续 disconnected + 零会话会留下一个只有主机信息的空节点。
+      // 以 host_addr 判定远程，不依赖后端可能返回 unknown 的 host_type。
+      if (rh.status === "connected" && rh.host_addr) {
         c.host.everConnected = true;
       }
       // 后端 host_addr 形如 "ip:port"，必须拆出纯地址；否则二次打开会把 ":port" 当主机名 → os error 11001

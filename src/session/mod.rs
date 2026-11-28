@@ -599,6 +599,16 @@ impl SessionManager {
         self.emit_list();
     }
 
+    /// 查询某主机当前登记的会话数（关闭连接中 tab 时判断是否还有其它会话）
+    pub fn host_session_count(&self, host_id: &str) -> usize {
+        let inner = self.inner.lock().expect("session manager poisoned");
+        inner
+            .sessions
+            .values()
+            .filter(|s| s.host_id == host_id)
+            .count()
+    }
+
     /// 修改主机所属分组（前端拖拽归类后调用），随后推送列表让前端重建嵌套分组树。
     pub fn set_host_group(&self, host_id: &str, group: &str) {
         {
@@ -1074,15 +1084,25 @@ pub fn clear_session(registry: State<'_, SessionRegistry>, session_id: String) -
     registry.clear_screen(&session_id)
 }
 
-/// 关闭会话：kill 子进程并从注册表移除，同时从 SessionManager 注销（会话数 -1，推送列表）
+/// 关闭会话：kill 子进程并从注册表移除，同时从 SessionManager 注销（会话数 -1，推送列表）。
+///
+/// `host_id` 可选：前端关 tab 时传入，用于在「连接中尚未注册会话」的场景里立即把主机
+/// 置回 disconnected 并推送列表——否则连接任务要等失败/超时才补发状态，连接列表会
+/// 残留一个零会话的主机节点数秒。若该主机仍有其它会话，则不改状态。
 #[tauri::command]
 pub fn close_session(
     registry: State<'_, SessionRegistry>,
     manager: State<'_, SessionManager>,
     session_id: String,
+    host_id: Option<String>,
 ) -> Result<(), String> {
     registry.kill_then_remove(&session_id);
     manager.unregister_session(&session_id);
+    if let Some(host_id) = host_id {
+        if manager.host_session_count(&host_id) == 0 {
+            manager.set_host_status(&host_id, "disconnected");
+        }
+    }
     Ok(())
 }
 
