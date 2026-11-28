@@ -575,11 +575,20 @@ export const usePaneStore = defineStore("pane", () => {
   /** 全局上一个 tab（当前 pane 开头 → 上一个 pane 末个；全局开头 → 末尾） */
   const prevTab = () => stepTab(-1);
 
-  /** 关闭活动 pane 的活动 tab */
+  /** 关闭活动 pane 的活动 tab（Alt+Q / Ctrl+W 等全局快捷键入口）。
+   *  必须与主区 × 按钮走同一条清理链路：同步关闭后端会话并传 hostId，
+   *  否则 SSH 连接中关闭时后端状态留在 connecting，连接列表会残留空主机节点。 */
   const closeActiveTab = () => {
     const leaf = activePaneId.value ? findLeaf(root.value, activePaneId.value) : null;
     if (!leaf || !leaf.activeTabId) return;
-    closeTab(leaf.id, leaf.activeTabId);
+    const tab = leaf.tabs.find((t) => t.id === leaf.activeTabId);
+    if (!tab) return;
+    closeTab(leaf.id, tab.id);
+    if (tab.kind !== "broadcast" && tab.sessionId) {
+      invoke("close_session", { sessionId: tab.sessionId, hostId: tab.hostId }).catch((e) =>
+        console.warn(`close_session failed for ${tab.sessionId}:`, e),
+      );
+    }
   };
 
   /**

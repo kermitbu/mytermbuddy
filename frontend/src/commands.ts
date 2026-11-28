@@ -45,12 +45,19 @@ export const useCommandItems = (): ComputedRef<CommandItem[]> => {
     );
   };
 
-  /** 关闭活动 tab：从 sessionId 反查 pane + tab，复用既有 closeTab 生命周期 */
+  /** 关闭活动 tab：从 sessionId 反查 pane + tab；与 × 按钮 / Alt+Q 一样同步关后端会话 */
   const closeActiveTab = () => {
     const sid = pane.activeSessionId;
     if (!sid) return;
     const hit = pane.collectTabs().find((x) => x.tab.sessionId === sid);
-    if (hit) pane.closeTab(hit.paneId, hit.tab.id);
+    if (!hit) return;
+    pane.closeTab(hit.paneId, hit.tab.id);
+    if (hit.tab.kind !== "broadcast" && hit.tab.sessionId) {
+      invoke("close_session", {
+        sessionId: hit.tab.sessionId,
+        hostId: hit.tab.hostId,
+      }).catch((err) => console.warn("close_session failed:", err));
+    }
   };
 
   /** 打开搜索面板并聚焦输入框（面板可能是异步挂载，聚焦请求带缓冲） */
