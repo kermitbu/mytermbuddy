@@ -103,6 +103,11 @@
   background: var(--fg-subtle);
 }
 
+/* 曾连过的远程主机当前已断开：红点警示，与主题 danger 色一致 */
+.sp-dot.lost {
+  background: var(--danger);
+}
+
 .sp-name {
   overflow: hidden;
   text-overflow: ellipsis;

@@ -27,6 +27,8 @@ export interface Host {
   shell?: string;
   /** 连接状态（来自 Rust SessionManager）：connected/connecting/disconnected/preset */
   status?: string;
+  /** 运行时标记：远程主机曾连上过，断线后仍留在连接树里显示红点（不持久化，重启后重置） */
+  everConnected?: boolean;
   /** 活跃会话数（badge 显示，来自 Rust session-list 事件） */
   sessionCount?: number;
   /** 主机类型（local/ssh/preset），用于图标与分流 */
@@ -183,6 +185,16 @@ export const useSessionStore = defineStore("session", () => {
    * 每个节点展开后由 `hostSessions(host.id)` 提供会话子项；状态栏也用它统计数量。
    */
   const connectedHostList = computed<Host[]>(() => allHosts.value.filter((h) => h.connected));
+  /**
+   * 连接树父节点：当前已连接主机 + 曾连上但已断开的远程主机（红点）。
+   * 与 connectedHostList 分开：后者供状态栏「已连接主机」计数，不能把断线项算进去。
+   * 用 everConnected 而非「所有 SSH 主机」，避免从未连过的配置也挤进连接列表。
+   */
+  const connectionTreeHosts = computed<Host[]>(() =>
+    allHosts.value.filter(
+      (h) => h.connected || (h.everConnected === true && !!h.address && h.status === "disconnected"),
+    ),
+  );
   const selectedHost = computed(
     () => allHosts.value.find((h) => h.id === selectedHostId.value) ?? null,
   );
@@ -881,6 +893,11 @@ export const useSessionStore = defineStore("session", () => {
       c.host.sessionCount = rh.session_count;
       c.host.status = rh.status;
       c.host.hostType = rh.host_type;
+      // SSH 一旦连上（含连接中）就留标记，断线后仍能显示在连接树里标红；
+      // 以 host_addr 判定远程，不依赖后端可能返回 unknown 的 host_type
+      if ((rh.status === "connected" || rh.status === "connecting") && rh.host_addr) {
+        c.host.everConnected = true;
+      }
       // 后端 host_addr 形如 "ip:port"，必须拆出纯地址；否则二次打开会把 ":port" 当主机名 → os error 11001
       const ci = rh.host_addr.lastIndexOf(":");
       c.host.address = ci > 0 ? rh.host_addr.slice(0, ci) : rh.host_addr;
@@ -1020,6 +1037,7 @@ export const useSessionStore = defineStore("session", () => {
     localShells,
     connectedHosts,
     connectedHostList,
+    connectionTreeHosts,
     hostSessions,
     selectedHost,
     selectedHostSessions,

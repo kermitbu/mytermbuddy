@@ -26,7 +26,7 @@ const toggle = (key: "groups" | "connections") => {
 
 /** 连接树：主机父节点 + 该主机的会话子节点（一次 computed 生成，避免模板重复查询） */
 const connectionTree = computed(() =>
-  session.connectedHostList.map((h) => ({ host: h, sessions: session.hostSessions(h.id) })),
+  session.connectionTreeHosts.map((h) => ({ host: h, sessions: session.hostSessions(h.id) })),
 );
 
 /** 主机节点展开状态（按 hostId）；响应式对象，新增键也会被 Vue 追踪 */
@@ -47,7 +47,7 @@ watch(
 );
 /** 折叠/展开所有时统一设置所有主机节点 */
 const setAllHostsExpanded = (value: boolean) => {
-  for (const h of session.connectedHostList) expandedHosts[h.id] = value;
+  for (const h of session.connectionTreeHosts) expandedHosts[h.id] = value;
 };
 
 // --- 连接树会话子节点：单击选中、双击复制开新 tab；改名收归右键菜单 ---
@@ -194,7 +194,7 @@ const allCollapsed = computed(
     collapsed.groups &&
     collapsed.connections &&
     session.areAllGroupsCollapsed() &&
-    session.connectedHostList.every((h) => !isExpanded(h.id)),
+    session.connectionTreeHosts.every((h) => !isExpanded(h.id)),
 );
 const toggleAll = () => {
   if (allCollapsed.value) {
@@ -290,7 +290,12 @@ const onLeaveRoot = () => {
             <span class="sp-caret" :class="{ 'is-collapsed': !isExpanded(node.host.id) }">
               <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
             </span>
-            <span class="sp-dot on" />
+            <!-- 远程连接断开后仍留在此树中：绿点变红点，提示曾连过但当前不可用 -->
+            <span
+              class="sp-dot"
+              :class="node.host.connected ? 'on' : 'lost'"
+              :title="node.host.connected ? '已连接' : '连接已断开'"
+            />
             <span class="sp-ico" :style="{ color: hostGlyphColor(node.host) }">
               {{ nf(hostGlyph(node.host)) }}
             </span>

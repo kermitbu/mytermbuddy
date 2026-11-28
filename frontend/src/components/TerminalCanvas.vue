@@ -1094,6 +1094,7 @@ const moveSuggest = (delta: number) => {
 /** 采用候选：只把光标后缺失的后半段写入 PTY，避免重复发送已输入的字符 */
 const acceptSuggest = (idx = sugIndex.value) => {
   if (!props.sessionId) return;
+  dismissSelectionForInput();
   const item = suggestions.value[idx];
   if (!item) return;
   const suffix = item.command.slice(lineBuf.length);
@@ -1120,12 +1121,13 @@ const acceptSuggest = (idx = sugIndex.value) => {
  */
 const acceptAndSubmitSuggest = (idx = sugIndex.value) => {
   if (!props.sessionId) return;
+  const selectionDismissed = dismissSelectionForInput();
   const item = suggestions.value[idx];
   if (!item) {
     // 候选恰好在本次 keydown 前失效：按普通回车提交当前输入，绝不静默吞键
     ct("ENTER_SUGGEST_FALLBACK");
     commitHistoryLine();
-    scrollToPrompt();
+    if (!selectionDismissed) scrollToPrompt();
     suggestDismissed = false;
     invoke("handle_input", {
       sessionId: props.sessionId,
@@ -1141,7 +1143,7 @@ const acceptAndSubmitSuggest = (idx = sugIndex.value) => {
   dismissSuggest("submit-suggest");
   rememberHistoryLine();
   resetInputTracking();
-  scrollToPrompt();
+  if (!selectionDismissed) scrollToPrompt();
   suggestDismissed = false;
   ct(`ENTER_SUGGEST suffix=${suffix.length}`);
   if (suffix) {
@@ -1198,6 +1200,20 @@ const scrollToPrompt = () => {
       console.warn(`term_scroll_to(0) failed for ${props.sessionId}:`, err),
     );
   }
+};
+
+/**
+ * 有内容写入 PTY 时取消鼠标选区并把视口定位到光标（提示符）处。
+ * 典型场景：选中历史输出后直接键入 / 粘贴 / 输入法上屏——高亮应立即消失，
+ * 屏幕回到正在输入的位置，而不是继续停在历史行。
+ * 返回是否真的清掉了选区，供 Enter 分支避免重复调用 scrollToPrompt。
+ */
+const dismissSelectionForInput = (): boolean => {
+  if (!selection) return false;
+  selection = null;
+  dirty = true; // 标脏后由 rAF 循环统一重绘，立即擦掉选区高亮
+  scrollToPrompt();
+  return true;
 };
 
 const onKeydown = (e: KeyboardEvent) => {
@@ -1368,6 +1384,8 @@ const onKeydown = (e: KeyboardEvent) => {
   // 使焦点不在终端时也能缩放，与 Ctrl+滚轮效果一致。
   e.preventDefault();
   e.stopPropagation();
+  // 选中内容后直接按键输入：取消选区并把视口定位到光标（Enter 分支据此避免重复滚）
+  const selectionDismissed = dismissSelectionForInput();
   // 回车（Enter）：先记录到命令历史、滚回光标/提示符处，再发送回车，
   // 保证回车作用于实时底部而非历史
   let afterWrite: Promise<void> | null = null;
@@ -1398,7 +1416,7 @@ const onKeydown = (e: KeyboardEvent) => {
     } else {
       commitHistoryLine();
     }
-    scrollToPrompt();
+    if (!selectionDismissed) scrollToPrompt();
     suggestDismissed = false;
   } else if (e.key === "Backspace") {
     suggestDismissed = false;
@@ -1481,6 +1499,7 @@ const onCompositionEnd = (e: CompositionEvent) => {
   ta.value = "";
   imeInputGuardUntil = Date.now() + 30;
   if (!text || !props.sessionId) return;
+  dismissSelectionForInput();
   // 只有「确实有文本上屏」才可能是选词确认回车。按 Esc 取消组字（text 为空）时
   // 不设抑制窗口，紧随的第一次 Enter 应正常提交命令，而不是被当作选词回车吞掉。
   imeEndedAt = Date.now();
@@ -1508,6 +1527,7 @@ const onImeInput = (e: Event) => {
   if (!text) return;
   ta.value = "";
   if (!props.sessionId) return;
+  dismissSelectionForInput();
   beginInput();
   rememberTypedText(text);
   invoke("write_session", { sessionId: props.sessionId, text }).catch(() => {});
@@ -1995,6 +2015,7 @@ const dispatchFuzzyCwd = (target: string) => {
 /** 把粘贴文本写入会话：换行统一为 \r（PTY 只有收到回车才会执行，\n 不会） */
 const writePastedText = (text: string) => {
   if (!props.sessionId || !text) return;
+  dismissSelectionForInput();
   const normalized = text.replace(/\r\n/g, "\n").replace(/\n/g, "\r");
   rememberTypedText(normalized);
   invoke("write_session", { sessionId: props.sessionId, text: normalized }).catch(() => {});

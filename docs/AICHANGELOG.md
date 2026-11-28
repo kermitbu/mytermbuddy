@@ -1,5 +1,22 @@
 # AI 变更记录
 
+## 2026-11-28 输入时自动取消鼠标选区并定位光标
+
+- 背景/动机：用户反馈鼠标选中终端内容后直接输入，选区高亮仍保留、视口还停在历史行，希望有内容输入时自动取消选区并把屏幕定位到光标（提示符）处。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 新增 `dismissSelectionForInput()`——有选区时清空 `selection`、标脏重绘并复用 `scrollToPrompt()` 滚回实时底部；覆盖键盘透传（`onKeydown`）、输入法上屏（`onCompositionEnd`）、非组合文本输入（`onImeInput`）、所有粘贴路径（`writePastedText`，含快捷键 / 右键菜单 / 原生 paste）、历史候选采用（`acceptSuggest` / `acceptAndSubmitSuggest`）；Enter 与候选执行分支用函数返回值避免重复发送 `term_scroll_to`。
+- 约束与权衡：只在「有选区」时清选区与滚动，不改变无选区时回看历史直接按键的行为；复制 / 全选 / 翻页等快捷键在清选区逻辑之前 return，选区保留以便继续操作；输入法组字未上屏（`text` 为空）不清选区；滚动复用既有 `scrollToPrompt`，已在底部且光标未越界时不发 IPC；选区清除经 rAF 统一重绘，不增加同步绘制开销。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 error）、IDE 诊断 0 条。实机需用户确认：① 选中历史输出后键入字符 / 粘贴 / 输入中文，高亮立即消失且屏幕回到提示符；② 回看历史时输入，视口滚回实时底部；③ 选中后复制与 Shift+PageUp 翻页仍正常、不清选区。
+
+## 2026-11-28 连接列表断线远程主机显示红点
+
+- 背景/动机：用户发现连接列表父节点前的绿点是固定写死的，要求「跟远程机器断开连接显示成红色点」。此前断线会让 `connected=false`，主机直接从连接列表消失，看不到断开状态。
+- 关键改动点：
+  - `frontend/src/stores/sessionStore.ts`：`Host` 增加运行时标记 `everConnected`；`applySessionList` 收到 Rust 推送的 `connected`/`connecting` 且带地址时置位（以 `host_addr` 判定远程，不依赖后端可能返回 `unknown` 的 `host_type`）；新增 `connectionTreeHosts`，包含当前已连接主机与「曾连过、已断开、带地址」的远程主机。
+  - `frontend/src/components/SessionPanel.vue`：连接树父节点及其展开/折叠全量判断改用 `connectionTreeHosts`；状态点按 `connected` 切换 `on`/`lost` 类并加连接状态 tooltip。
+  - `frontend/src/components/side-panel-shared.css`：新增 `.sp-dot.lost`，使用主题 `--danger` 红色。
+- 约束与权衡：`connectedHostList` 仍仅统计当前已连接主机，供状态栏「已连接主机」计数使用，断线项不计入；`everConnected` 是内存标记、重启重置，避免从未连过的 SSH 配置挤进连接列表；本地 shell 主机无地址，退出后不显示红点。远端断开、连接失败、主动关闭会话都会收到 `disconnected`，均显示红点——主动关闭的主机也保留红点条目，符合「曾连接过」的展示语义。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 error）、IDE 诊断 0 条。实机需用户确认：① SSH 远端断开后连接列表保留该主机并显示红点；② 从未连接过的 SSH 主机不出现在连接列表；③ 状态栏「已连接主机」计数不含断线项；④ 本地 shell 终端退出后无红点残留。
+
 ## 2026-11-28 修复冷启动右键打开目录不生效
 
 - 背景/动机：资源管理器右键「在此目录打开 MyTerm」，应用未运行时启动后没有进入对应目录；已运行时右键打开正常。
