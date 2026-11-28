@@ -17,7 +17,7 @@
 | `Alt+Q` | 关闭当前标签 | 可配置 `closeTab`（与 `Ctrl+W` 并列） | `App.vue` 窗口捕获，终端聚焦时 |
 | `Alt+C` | 复制终端选区 | 可配置 `copy`（与 `Ctrl+Shift+C`/`Ctrl+Insert` 并列） | `TerminalCanvas.vue` 终端内 |
 | `Alt+V` | 粘贴到终端 | 可配置 `paste`（与 `Ctrl+Shift+V`/`Shift+Insert` 并列） | `TerminalCanvas.vue` 终端内 |
-| <code>Alt+`</code> | 一键切换三栏（活动栏 Dock + 左右侧栏）：任一栏可见则全部隐藏，全隐藏则全部恢复 | 硬编（仅 `Alt`，按物理键位 `Backquote`） | `App.vue` 窗口捕获，终端聚焦时；输入框聚焦不触发 |
+| `Alt+F1` | 一键切换三栏（活动栏 Dock + 左右侧栏）：任一栏可见则全部隐藏，全隐藏则全部恢复 | 硬编（仅 `Alt`，按物理键位 `F1`） | `App.vue` 窗口捕获，终端聚焦时；输入框聚焦不触发 |
 | `Alt+T` | 切换时间戳显示 | 硬编（仅 `Alt`，不响应 `Ctrl/Shift/Meta+Alt+T`） | `App.vue` 窗口捕获，终端聚焦时；输入框聚焦不触发 |
 | `Alt+Shift+S/F/Q/D/C/H/M/T` | 切换对应 Dock 面板（会话 / 文件 / 搜索 / SSH 密钥 / 快速命令 / 命令历史 / 资源监控 / 主题） | 硬编固定映射 `PANEL_SHORTCUTS` | `panelStore.ts` 定义，`App.vue` 捕获阶段匹配 |
 | `Alt+K` / `Alt+J` | 命令中心 / 历史候选中上移 / 下移 | 硬编（vim 风格） | `CommandCenter.vue`、`TerminalCanvas.vue` 候选列表内 |
@@ -29,7 +29,7 @@
 说明：
 - `Alt+F` 是应用级搜索快捷键，会覆盖 Bash/Zsh 中「右移一个单词」的 shell 键位；需要该编辑键时可在设置里把 `search` 改成不含 `Alt+F` 的组合。
 - `Alt+T` 全局语义抢了 Bash 的「交换两个单词」，属已知冲突（见文末）。
-- <code>Alt+`</code> 只在终端/窗口聚焦时切换布局，不影响 shell 行编辑；按物理键位 `Backquote` 判定，中文输入法下也能命中。
+- `Alt+F1` 只在终端/窗口聚焦时切换布局，不影响 shell 行编辑；按物理键位 `F1` 判定，中文输入法下也能命中。裸 `F1`（如 CMD 的逐字符回放上条）仍照常发给 shell。
 - `Alt+C/V/H` 菜单访问键已取消（平铺菜单移除），现统一点击 logo 打开菜单。
 
 ---

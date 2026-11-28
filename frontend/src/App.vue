@@ -182,10 +182,10 @@ const onGlobalShortcut = (e: KeyboardEvent) => {
   // 注：Alt+L 已不再在此占用——改为终端 / 命令中心的「采用候选 / 执行选中项」快捷键，
   // 让历史提示的 Alt+L 选择语义不再被行号切换抢走（见 KEYMAP 面板内导航章节）。
   if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey) {
-    // Alt+` 一键切换三栏（活动栏 Dock + 左右侧栏）：
-    // 任一栏可见 → 全部隐藏；三栏全隐藏 → 全部恢复。用 e.code 判定反引号，
-    // 避免不同键盘布局下 e.key 变形（如中文输入法下的死键）。
-    if (e.code === "Backquote") {
+    // Alt+F1 一键切换三栏（活动栏 Dock + 左右侧栏）：
+    // 任一栏可见 → 全部隐藏；三栏全隐藏 → 全部恢复。用 e.code 判定物理键位，
+    // 避免不同键盘布局下 e.key 变形；只拦截带 Alt 的组合，裸 F1 仍交给 shell。
+    if (e.code === "F1") {
       e.preventDefault();
       e.stopPropagation();
       const anyVisible =
