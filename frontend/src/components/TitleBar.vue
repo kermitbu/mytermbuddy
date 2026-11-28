@@ -38,7 +38,7 @@ const menus: MenuGroup[] = [
   {
     name: "连接",
     items: [
-      { label: "新建连接…", action: () => session.requestCreateHost() },
+      { label: "添加主机…", action: () => session.requestCreateHost() },
       { label: "新建群发…", action: () => (session.showBroadcastDialog = true) },
     ],
   },

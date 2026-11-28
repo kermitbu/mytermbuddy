@@ -31,7 +31,7 @@ export const nf = (cp: number): string => String.fromCodePoint(cp);
 
 /**
  * nf-linux-* 系列图标（Nerd Fonts 内置的 Linux 发行版/系统字形），
- * 供「新建连接」弹窗让用户为主机挑选侧栏/标签页前的图标。
+ * 供「添加主机」弹窗让用户为主机挑选侧栏/标签页前的图标。
  * codepoint 均经 fonttools 核对「打包的 AdwaitaMonoNerdFont-Regular.ttf」实际字形名，
  * 随字体分发，无需本机安装即可渲染。（注意：此字体 nf-linux-* 的真实码位与网上常见
  * Nerd Fonts 备忘录用值整体偏移，故以本字体 cmap 为准，非标准速查表。）

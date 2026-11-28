@@ -238,7 +238,7 @@ const onLeaveRoot = () => {
         </span>
         <span class="sp-head-title">主机列表</span>
         <div class="sp-tools">
-          <button class="sp-tool" title="新建连接" @click.stop="session.requestCreateHost()">
+          <button class="sp-tool" title="添加主机" @click.stop="session.requestCreateHost()">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
           </button>
           <button class="sp-tool" title="新建分组" @click.stop="openGroupDialog">
@@ -275,6 +275,14 @@ const onLeaveRoot = () => {
           <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
         </span>
         <span class="sp-head-title">连接列表</span>
+        <div class="sp-tools">
+          <button class="sp-tool" title="新建群发" @click.stop="session.showBroadcastDialog = true">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M13.5 4 6.8 6.3H4.2A1.7 1.7 0 0 0 2.5 8v.6a1.7 1.7 0 0 0 1.7 1.7h2.6L13.5 12z" />
+              <path d="M6.2 10.4v1.7a1 1 0 0 0 1 1h.6a1 1 0 0 0 1-1v-1.3" />
+            </svg>
+          </button>
+        </div>
       </div>
       <div v-show="!collapsed.connections" class="sp-list">
         <template v-for="node in connectionTree" :key="node.host.id">
@@ -543,7 +551,7 @@ const onLeaveRoot = () => {
   margin-bottom: 4px;
 }
 
-/* VSCode 风格：分区头部工具按钮（新建连接/新建分组/折叠所有）默认隐藏，鼠标悬停分区头时淡入 */
+/* VSCode 风格：分区头部工具按钮（添加主机/新建分组/折叠所有/新建群发）默认隐藏，鼠标悬停分区头时淡入 */
 .sp-tools {
   opacity: 0;
   transition: opacity 0.12s ease;

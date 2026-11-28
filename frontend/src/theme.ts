@@ -71,7 +71,7 @@ export const ACCENT_SWATCHES = [
   { hex: "#f5c2e7", label: "粉色" },
 ] as const;
 
-/** 「新建连接」对话框只需 hex 列表（随机默认图标色 + 色块渲染） */
+/** 「添加主机」对话框只需 hex 列表（随机默认图标色 + 色块渲染） */
 export const ACCENT_HEXES: readonly string[] = ACCENT_SWATCHES.map((c) => c.hex);
 
 const MOCHA_ANSI = [

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 /**
- * NewHostDialog —— 新建/编辑连接弹窗（全局挂载，独立于侧栏显隐）。
+ * NewHostDialog —— 添加/编辑主机弹窗（全局挂载，独立于侧栏显隐）。
  *
- * 受 session.showNewHostDialog 控制显隐；session.editingHostId 非空为「编辑连接」。
- * 标题栏「新建连接」菜单项与侧栏「会话管理」分区头的「新建连接」按钮共用本弹窗，
+ * 受 session.showNewHostDialog 控制显隐；session.editingHostId 非空为「编辑主机」。
+ * 标题栏「添加主机」菜单项与侧栏「主机列表」分区头的「添加主机」按钮共用本弹窗，
  * 二者都只调 session.requestCreateHost()（不再联动侧栏开关），所以即使左侧侧栏关闭也能弹窗。
- * 新建确认后连接会出现在分组树中，用户打开侧栏即可看到。
+ * 添加确认后连接会出现在分组树中，用户打开侧栏即可看到。
  */
 import { ref, watch, computed } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
@@ -14,10 +14,10 @@ import { LINUX_ICONS, nf } from "../nerdIcons";
 import { ACCENT_HEXES } from "../theme";
 
 /** 图标颜色快捷预设：与终端 tab 标签色共用 theme.ts 的强调色板，点击即填到 hostColor；
- *  新建连接时从中随机选取一个作默认色 */
+ *  添加主机时从中随机选取一个作默认色 */
 const COLOR_SWATCHES = ACCENT_HEXES;
 
-/** 从预设色板随机取一个颜色，作为新建连接的默认图标色（每次打开对话框重新随机） */
+/** 从预设色板随机取一个颜色，作为添加主机的默认图标色（每次打开对话框重新随机） */
 const randomColor = (): string =>
   COLOR_SWATCHES[Math.floor(Math.random() * COLOR_SWATCHES.length)];
 
@@ -153,7 +153,7 @@ const cancelHost = () => {
   <Teleport to="body">
     <div v-if="session.showNewHostDialog" class="modal-mask" @click.self="cancelHost">
       <div class="modal">
-        <div class="modal-title">{{ session.editingHostId ? '编辑连接' : '新建连接' }}</div>
+        <div class="modal-title">{{ session.editingHostId ? '编辑主机' : '添加主机' }}</div>
         <div class="modal-body">
           <label class="modal-row">
             <span>IP</span>
@@ -301,7 +301,7 @@ const cancelHost = () => {
 <style scoped src="./side-panel-shared.css"></style>
 
 <style scoped>
-/* 弹窗加宽（新建/编辑连接内容较多：图标网格 + 颜色 + 多字段） */
+/* 弹窗加宽（添加/编辑主机内容较多：图标网格 + 颜色 + 多字段） */
 .modal {
   width: 440px;
 }

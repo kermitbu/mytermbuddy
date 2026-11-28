@@ -42,7 +42,7 @@ import { usePinnedStore } from "./stores/pinnedStore";
 import { requestPanelFocus } from "./panelFocus";
 
 // 群发栏 / 群发目标弹窗只在 v-if 为真时渲染，首屏不加载。
-// 命令中心（标题栏搜索框）与新建连接弹窗保持同步：前者在自身 onMounted 注册 Ctrl+Shift+P 全局快捷键，
+// 命令中心（标题栏搜索框）与添加主机弹窗保持同步：前者在自身 onMounted 注册 Ctrl+Shift+P 全局快捷键，
 // 后者无条件挂载且靠 watch 预填表单，异步化会破坏启动期语义（收益也有限）。
 const BroadcastBar = defineAsyncComponent(() => import("./components/BroadcastBar.vue"));
 const BroadcastTargetDialog = defineAsyncComponent(() =>
@@ -381,7 +381,7 @@ if (typeof window !== "undefined") {
   </div>
   <!-- 群发目标选择弹窗（全局挂载，由顶部「会话」菜单触发，挂载点无关，内部 Teleport 到 body） -->
   <BroadcastTargetDialog v-if="session.showBroadcastDialog" @close="session.showBroadcastDialog = false" />
-  <!-- 新建/编辑连接弹窗（全局挂载，独立于侧栏显隐；标题栏与侧栏按钮共用） -->
+  <!-- 添加/编辑主机弹窗（全局挂载，独立于侧栏显隐；标题栏与侧栏按钮共用） -->
   <NewHostDialog />
   <!-- 命令中心（标题栏搜索框，Ctrl+Shift+P 亦可呼出，终端聚焦时也能展开）随 TitleBar 常驻挂载 -->
   <!-- 关于弹窗（帮助菜单触发，全局挂载一次，显隐由 store.showAboutDialog 控制） -->
