@@ -2,7 +2,7 @@
 /**
  * NewHostDialog —— 新建/编辑连接弹窗（全局挂载，独立于侧栏显隐）。
  *
- * 受 session.showNewHostDialog 控制显隐；session.editingHostId 非空时为「编辑连接」模式。
+ * 受 session.showNewHostDialog 控制显隐；session.editingHostId 非空为「编辑连接」。
  * 标题栏「新建连接」菜单项与侧栏「会话管理」分区头的「新建连接」按钮共用本弹窗，
  * 二者都只调 session.requestCreateHost()（不再联动侧栏开关），所以即使左侧侧栏关闭也能弹窗。
  * 新建确认后连接会出现在分组树中，用户打开侧栏即可看到。

@@ -9,7 +9,7 @@
  * 折叠时随子项一起隐藏；多层分组各自成线，形成树形层级引导。
  * 折叠状态来自 sessionStore.collapsedGroups（按 id 记录）。
  */
-import { ref } from "vue";
+import { ref, onMounted, onUnmounted } from "vue";
 import { useSessionStore, ROOT_GROUP_ID } from "../stores/sessionStore";
 import type { Host, HostGroup, DropPosition } from "../stores/sessionStore";
 import { hostGlyph, hostGlyphColor, nf } from "../nerdIcons";
@@ -66,6 +66,42 @@ const deleteHostCtx = (h: Host) => {
     session.deleteHost(h.id);
   }
 };
+
+/** 快速重命名：右键菜单进入内联输入，Enter/失焦提交，Esc 取消 */
+const vFocus = {
+  mounted: (el: HTMLInputElement) => {
+    el.focus();
+    el.select();
+  },
+};
+const editingHostId = ref<string | null>(null);
+const editingName = ref("");
+const renameInputEl = ref<HTMLInputElement | null>(null);
+const startRename = (h: Host) => {
+  editingHostId.value = h.id;
+  editingName.value = h.name;
+};
+const commitRename = () => {
+  const id = editingHostId.value;
+  if (!id) return;
+  session.renameHost(id, editingName.value);
+  editingHostId.value = null;
+};
+const cancelRename = () => {
+  editingHostId.value = null;
+};
+/** 点击输入框以外任意位置：提交并退出编辑（点空白区域不一定触发 input 的 blur） */
+const onGlobalPointerDown = (e: PointerEvent) => {
+  if (!editingHostId.value) return;
+  const el = renameInputEl.value;
+  if (el && e.target instanceof Node && el.contains(e.target)) return;
+  commitRename();
+};
+onMounted(() => window.addEventListener("pointerdown", onGlobalPointerDown, true));
+onUnmounted(() => {
+  window.removeEventListener("pointerdown", onGlobalPointerDown, true);
+  commitRename(); // 面板收起/组件卸载时若仍在改名，保存当前输入
+});
 
 // --- 拖拽：主机 / 分组 可在分组间移动、嵌套、上下重排 ---
 // 拖拽源在 dataTransfer 写入 node-id + node-type；放置目标分两种：
@@ -246,13 +282,26 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
         @drop.prevent.stop="onDropPos($event, h.id, 'host')"
       >
         <span class="sp-ico" :style="{ color: hostGlyphColor(h) }">{{ nf(hostGlyph(h)) }}</span>
-        <span class="sp-name">{{ h.name }}</span>
+        <input
+          v-if="editingHostId === h.id"
+          v-model="editingName"
+          v-focus
+          ref="renameInputEl"
+          class="sp-rename-input"
+          :size="Math.max(4, editingName.length || 4)"
+          @click.stop
+          @dblclick.stop
+          @keydown.enter.stop.prevent="commitRename"
+          @keydown.esc.stop.prevent="cancelRename"
+          @blur="commitRename"
+        />
+        <span v-else class="sp-name">{{ h.name }}</span>
       </div>
       <GroupTree v-if="g.children && g.children.length" :groups="g.children" :depth="depth + 1" />
     </div>
   </div>
 
-  <!-- 右键菜单：与双击等价，开新终端（纯单击仅选中，防误触） -->
+  <!-- 右键菜单：重命名 / 编辑 / 复制为新主机 / 开新终端 / 删除（纯单击仅选中，防误触） -->
   <Teleport to="body">
     <div
       v-if="ctxMenu"
@@ -265,7 +314,9 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
         :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
         @click.stop
       >
+        <div class="ctx-item" @click="startRename(ctxMenu.host); closeCtxMenu()">重命名</div>
         <div class="ctx-item" @click="session.openEditHost(ctxMenu.host); closeCtxMenu()">编辑</div>
+        <div v-if="ctxMenu.host.address" class="ctx-item" @click="session.requestDuplicateHost(ctxMenu.host); closeCtxMenu()">复制为新主机</div>
         <div class="ctx-item" @click="openHost(ctxMenu.host); closeCtxMenu()">打开</div>
         <div class="ctx-item danger" @click="deleteHostCtx(ctxMenu.host); closeCtxMenu()">删除</div>
       </div>
@@ -404,6 +455,20 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 主机内联改名输入框：宽度随内容增长但可被容器压缩，避免撑破侧栏 */
+.sp-rename-input {
+  flex: 0 1 auto;
+  min-width: 60px;
+  width: auto;
+  background: var(--bg-base);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  color: var(--fg);
+  font-size: calc(var(--ui-font-size) - 2px);
+  padding: 1px 4px;
+  outline: none;
 }
 
 /* 主机项前的 Nerd Fonts 图标（linux 企鹅 / windows / 终端），需本机装有 Nerd Font */

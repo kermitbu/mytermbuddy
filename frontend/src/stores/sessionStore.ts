@@ -273,6 +273,38 @@ export const useSessionStore = defineStore("session", () => {
   };
 
   /**
+   * 复制 SSH 主机：直接用源主机配置新增一条记录（新 id、名称加「副本」），不弹窗、不自动连接。
+   * 凭据与 X11 配置一并复制，落库后立即可在分组树中看到；原主机不受影响。
+   */
+  const requestDuplicateHost = (h: Host) => {
+    const used = new Set(allHosts.value.map((x) => x.name));
+    const base = (h.name || "连接").slice(0, 240); // 留出「 - 副本N」后缀余量，后端名称上限 256
+    let name = `${base} - 副本`;
+    let i = 2;
+    while (used.has(name)) name = `${base} - 副本${i++}`;
+    createHost(
+      {
+        name,
+        groupName: hostCurrentPath(h.id).join("/") || h.group || "",
+        address: h.address,
+        user: h.user,
+        password: h.password,
+        port: h.port,
+        icon: h.icon,
+        iconColor: h.iconColor,
+        authMethod: h.authMethod,
+        keyId: h.keyId,
+        keyData: h.keyData,
+        keyPassphrase: h.keyPassphrase,
+        x11Forwarding: h.x11Forwarding,
+        x11Display: h.x11Display,
+        x11Cookie: h.x11Cookie,
+      },
+      false,
+    );
+  };
+
+  /**
    * 删除连接：从分组树递归移除该主机、清选中/编辑态、关闭其所有已开终端 tab，
    * 并同步后端 remove_host（清注册表）。删除不可逆，调用方（右键菜单）应先确认。
    */
@@ -389,6 +421,17 @@ export const useSessionStore = defineStore("session", () => {
     saveHost(host);
   };
 
+  /** 主机快速重命名（主机列表内联改名）：只改显示名，同步已开 tab 标题并落库；空名或未变化不写入 */
+  const renameHost = (id: string, rawName: string) => {
+    const host = findHostById(id);
+    if (!host) return;
+    const name = rawName.trim();
+    if (!name || name === host.name) return;
+    host.name = name;
+    pane.updateHostConnection(id, { name });
+    saveHost(host);
+  };
+
   /** 无分组容器：不参与分组下拉与折叠状态，只承载根级主机；始终排在最前 */
   const ensureRootGroup = (): HostGroup => {
     const found = hostGroups.value.find((g) => g.id === ROOT_GROUP_ID);
@@ -462,23 +505,30 @@ export const useSessionStore = defineStore("session", () => {
     return real(hostGroups.value).length > 0 && all(hostGroups.value);
   };
 
-  /** 新建主机：已接入 Rust 真实 SSH 连接，默认视为已连接并自动产生一个默认会话。分组可填可选：填已有分组名归入、填新名新建分组 */
+  /** 新建主机：已接入 Rust 真实 SSH 连接，默认视为已连接并自动产生一个默认会话。分组可填可选：填已有分组名归入、填新名新建分组。
+   *  openTerminal=false 供「复制主机」使用：只保存配置，不自动发起真实连接。 */
   let hostSeq = 0;
   let sessionSeq = 0;
-  const createHost = (payload: {
-    name: string;
-    groupName: string;
-    address?: string;
-    user?: string;
-    password?: string;
-    port?: number;
-    icon?: number;
-    iconColor?: string;
-    authMethod?: "password" | "key" | "key_inline";
-    keyId?: string;
-    keyData?: string;
-    keyPassphrase?: string;
-  }) => {
+  const createHost = (
+    payload: {
+      name: string;
+      groupName: string;
+      address?: string;
+      user?: string;
+      password?: string;
+      port?: number;
+      icon?: number;
+      iconColor?: string;
+      authMethod?: "password" | "key" | "key_inline";
+      keyId?: string;
+      keyData?: string;
+      keyPassphrase?: string;
+      x11Forwarding?: boolean;
+      x11Display?: string;
+      x11Cookie?: string;
+    },
+    openTerminal = true,
+  ) => {
     // 带地址 = SSH 真实连接目标；无地址 = 本地预设主机
     const isSsh = !!(payload.address && payload.address.trim());
     const id = `h_${Date.now()}_${hostSeq++}`;
@@ -501,6 +551,9 @@ export const useSessionStore = defineStore("session", () => {
       keyId: payload.keyId,
       keyData: payload.keyData,
       keyPassphrase: payload.keyPassphrase,
+      x11Forwarding: payload.x11Forwarding,
+      x11Display: payload.x11Display,
+      x11Cookie: payload.x11Cookie,
     };
     const groupName = payload.groupName.trim();
     // 分组留空 = 不建任何分组，主机直接放到根级；填了路径才逐级定位或新建
@@ -510,6 +563,8 @@ export const useSessionStore = defineStore("session", () => {
     // 主机配置落库：重启后由 host_list 恢复，前端不再临时注入任何预设连接
     saveHost(host);
     selectedHostId.value = id;
+    // 复制场景只保存配置：不建 tab、不发起连接，避免误连生产主机
+    if (!openTerminal) return;
     if (isSsh) {
       // SSH：开终端 tab，TerminalCanvas 挂载时调 create_ssh_session 建立真实连接（幂等）；
       // 不预置假会话，会话由 Rust 连接成功后经 session-list 推送
@@ -526,6 +581,9 @@ export const useSessionStore = defineStore("session", () => {
           keyId: payload.keyId,
           keyData: payload.keyData,
           keyPassphrase: payload.keyPassphrase,
+          x11Forwarding: payload.x11Forwarding,
+          x11Display: payload.x11Display,
+          x11Cookie: payload.x11Cookie,
         },
       });
       selectedSessionId.value = sid;
@@ -1050,8 +1108,10 @@ export const useSessionStore = defineStore("session", () => {
     findHostById,
     editingHostId,
     openEditHost,
+    requestDuplicateHost,
     deleteHost,
     updateHost,
+    renameHost,
     showNewHostDialog,
     requestCreateHost,
     openHostNewTab,

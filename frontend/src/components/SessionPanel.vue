@@ -88,8 +88,8 @@ const cancelEdit = () => {
   editingId.value = null;
 };
 
-// --- 连接树右键菜单：主机 = 关闭该主机全部连接；连接 = 关闭 / 复制 / 重命名 ---
-/** 菜单目标：主机父节点或某个具体连接（host 完整对象供「复制」复用其 shell/ssh 配置） */
+// --- 连接树右键菜单：主机 = 关闭全部连接；连接 = 钉住 / 重命名 / 再开一个 / 关闭 ---
+/** 菜单目标：主机父节点或某个具体连接（host 完整对象供「再开一个」复用其 shell/ssh 配置） */
 type MenuTarget =
   | { kind: "host"; host: Host }
   | { kind: "session"; session: Session; host: Host };
@@ -102,7 +102,7 @@ const closeMenu = () => {
 /** 打开菜单：按视口边界裁剪，贴右/下边缘时菜单不会被截断 */
 const openMenu = (e: MouseEvent, target: MenuTarget) => {
   const MENU_W = 160;
-  // 会话菜单 4 项（钉住/取消钉住 + 重命名 + 复制 + 关闭），主机菜单 1 项
+  // 会话菜单 4 项（钉住/取消钉住 + 重命名 + 再开一个 + 关闭），主机菜单 1 项
   const MENU_H = target.kind === "host" ? 40 : 144;
   ctxMenu.value = {
     x: Math.min(e.clientX, window.innerWidth - MENU_W - 8),
@@ -372,7 +372,7 @@ const onLeaveRoot = () => {
           {{ pinnedStore.isPinned(ctxMenu.target.session.id) ? "取消钉住" : "钉住" }}
         </button>
         <button class="sp-ctx-item" @click="renameConnection">重命名</button>
-        <button class="sp-ctx-item" @click="duplicateConnection">复制</button>
+        <button class="sp-ctx-item" @click="duplicateConnection">再开一个连接</button>
         <button class="sp-ctx-item" @click="closeConnection">关闭</button>
       </template>
     </div>
