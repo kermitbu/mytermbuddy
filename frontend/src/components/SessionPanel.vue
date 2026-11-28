@@ -310,6 +310,18 @@ const onLeaveRoot = () => {
               @dblclick="onSessionDblClick(s, node.host)"
               @contextmenu.prevent.stop="openMenu($event, { kind: 'session', session: s, host: node.host })"
             >
+              <!-- 钉住标识列：固定在名字左侧；未钉住时留空占位，保证各行名字对齐 -->
+              <span
+                class="sp-pin"
+                :title="editingId !== s.id && pinnedStore.isPinned(s.id)
+                  ? '已钉住：保存此连接的目录与名字，下次启动自动恢复；断线不解除，主动关闭标签则清理'
+                  : undefined"
+              >
+                <svg v-if="editingId !== s.id && pinnedStore.isPinned(s.id)" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M9.5 2.5l4 4-2.6.7-2.4 2.4-.7 2.9-4.2-4.2 2.9-.7 2.4-2.4z" />
+                  <path d="M5.6 10.4L2.5 13.5" />
+                </svg>
+              </span>
               <input
                 v-if="editingId === s.id"
                 v-model="editingName"
@@ -322,17 +334,6 @@ const onLeaveRoot = () => {
                 @blur="commitEdit(s)"
               />
               <span v-else class="sp-name">{{ s.name }}</span>
-              <!-- 钉住标识：该连接已钉住（下次启动自动恢复），常驻显示 -->
-              <span
-                v-if="editingId !== s.id && pinnedStore.isPinned(s.id)"
-                class="sp-pin"
-                title="已钉住：保存此连接的目录与名字，下次启动自动恢复；断线不解除，主动关闭标签则清理"
-              >
-                <svg viewBox="0 0 16 16" aria-hidden="true">
-                  <path d="M9.5 2.5l4 4-2.6.7-2.4 2.4-.7 2.9-4.2-4.2 2.9-.7 2.4-2.4z" />
-                  <path d="M5.6 10.4L2.5 13.5" />
-                </svg>
-              </span>
               <!-- 悬停出现的关闭小叉：点击断开该连接（阻止冒泡避免触发选中/改名） -->
               <span
                 v-if="editingId !== s.id"
@@ -424,12 +425,12 @@ const onLeaveRoot = () => {
   color: var(--fg);
 }
 
-/* 钉住标识：跟随名字右侧常驻显示，配色取主题强调色 */
+/* 钉住标识：位于名字左侧常驻显示，配色取主题强调色 */
 .sp-tree-session .sp-pin {
   flex-shrink: 0;
   width: 12px;
   height: 12px;
-  margin-left: 4px;
+  margin-right: 5px;
   display: flex;
   align-items: center;
   color: var(--accent);
@@ -443,8 +444,8 @@ const onLeaveRoot = () => {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-/* 已钉住的行：关闭小叉始终显示（钉住行常需要取消入口，不用等悬停） */
-.sp-tree-session:has(.sp-pin) .sp-close {
+/* 已钉住的行（图标列有 svg）：关闭小叉始终显示，钉住行常需要取消入口 */
+.sp-tree-session:has(.sp-pin svg) .sp-close {
   opacity: 0.55;
 }
 
