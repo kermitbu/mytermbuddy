@@ -430,7 +430,7 @@ const onLeaveRoot = () => {
   flex-shrink: 0;
   width: 12px;
   height: 12px;
-  margin-right: 5px;
+  margin-right: 3px;
   display: flex;
   align-items: center;
   color: var(--accent);
