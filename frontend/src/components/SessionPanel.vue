@@ -640,9 +640,9 @@ const onLeaveRoot = () => {
   margin-left: 19px;
   border-left: 1px solid var(--border);
 }
-/* 子项文字对齐到父节点图标列（父节点 caret+状态点之后），形成清晰的父子层次 */
+/* 子项相对父节点缩进一级：左侧已有引导线与图标列，内边距收紧避免离边缘过远 */
 .sp-tree-children .sp-item,
 .sp-tree-children .sp-empty {
-  padding-left: 32px;
+  padding-left: 18px;
 }
 </style>
