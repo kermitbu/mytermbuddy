@@ -278,8 +278,10 @@ const onLeaveRoot = () => {
         <div class="sp-tools">
           <button class="sp-tool" title="新建群发" @click.stop="session.showBroadcastDialog = true">
             <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M13.5 4 6.8 6.3H4.2A1.7 1.7 0 0 0 2.5 8v.6a1.7 1.7 0 0 0 1.7 1.7h2.6L13.5 12z" />
-              <path d="M6.2 10.4v1.7a1 1 0 0 0 1 1h.6a1 1 0 0 0 1-1v-1.3" />
+              <path d="M9.3 3.1 3.1 5.4H2.3A1.3 1.3 0 0 0 1 6.7v2.6a1.3 1.3 0 0 0 1.3 1.3h.8l6.2 2.3z" />
+              <path d="M4.1 10.7v2.1a1 1 0 0 0 1 1h.5a1 1 0 0 0 1-1v-1.5" />
+              <path d="M11.4 5.4a3.4 3.4 0 0 1 0 5.2" />
+              <path d="M13.2 3.7a6 6 0 0 1 0 8.6" />
             </svg>
           </button>
         </div>
@@ -551,12 +553,13 @@ const onLeaveRoot = () => {
   margin-bottom: 4px;
 }
 
-/* VSCode 风格：分区头部工具按钮（添加主机/新建分组/折叠所有/新建群发）默认隐藏，鼠标悬停分区头时淡入 */
+/* VSCode 风格：分区头部工具按钮（添加主机/新建分组/折叠所有/新建群发）默认隐藏，
+   鼠标进入整个分区（标题或列表区域）时淡入，避免入口只在标题上悬停才出现、过于隐蔽 */
 .sp-tools {
   opacity: 0;
   transition: opacity 0.12s ease;
 }
-.sp-head:hover .sp-tools {
+.sp-section:hover .sp-tools {
   opacity: 1;
 }
 

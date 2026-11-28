@@ -1,5 +1,35 @@
 # AI 变更记录
 
+## 2026-11-28 分区工具按钮改为悬停整个分区即显示
+
+- 背景/动机：主机列表、连接列表的工具按钮此前仅鼠标悬停标题行才淡入，入口偏隐蔽；用户要求鼠标进入对应章节区域（标题或列表）即出现。
+- 关键改动点：`frontend/src/components/SessionPanel.vue` 的显隐选择器由 `.sp-head:hover .sp-tools` 改为 `.sp-section:hover .sp-tools`，标题或列表任意位置悬停都触发淡入；对应注释同步。
+- 约束与权衡：仅调整悬停触发范围，按钮位置、淡入动画（0.12s）与其他分区工具行为不变；该规则为 SessionPanel scoped，不影响其他面板。
+- 验证：纯样式改动，无构建影响（未改 TS / 模板逻辑）。
+
+## 2026-11-28 全局悬停提示加速（自绘快速 tooltip）
+
+- 背景/动机：用户反馈鼠标悬停按钮后提示出现太慢。原生 `title` 的弹出延迟由系统/WebView2 控制（约 0.5–1s），CSS/JS 无法调整，只能自绘提示层接管。
+- 关键改动点：
+  - 新增 `frontend/src/fastTooltip.ts`：在捕获阶段委托 `pointerover`，命中带 `title` 的元素时读取文本并同步移除 `title` 以阻止系统原生提示，`SHOW_DELAY=120ms` 后弹出单例气泡；`pointerout` / `pointerdown` / `scroll` / `blur` 时收起并还原 `title`；气泡优先显示在元素上方，空间不足翻到下方并夹在视口内；样式引用 `--bg-panel` / `--fg` / `--border` / `--ui-font-size` 主题变量，`pointer-events:none` 不挡鼠标。
+  - `frontend/src/main.ts`：挂载前调用 `installFastTooltip()` 安装一次。
+- 约束与权衡：只接管 DOM、不改各组件模板，现有 `title` 全部自动生效；临时移除 `title` 后若组件在悬停期间重新写入则不覆盖；未引入第三方提示库。全局接管意味着所有 `title`（含终端/面板）统一走新气泡。
+- 验证：`npx vue-tsc --noEmit`（0 error）。实机需用户确认：悬停按钮提示明显变快、位置不越界、点击/滚动后不残留。
+
+## 2026-11-28 连接列表新增「新建群发」入口并重画喇叭图标
+
+- 背景/动机：用户希望在连接列表上直接新建群发，不必每次走标题栏「连接」菜单；同时反馈原喇叭图标偏小。
+- 关键改动点：`frontend/src/components/SessionPanel.vue` 的「连接列表」分区头新增 `.sp-tools` 工具组与「新建群发」按钮，点击 `@click.stop` 置 `session.showBroadcastDialog = true`（与菜单同一入口，不误触分区折叠）；喇叭图标重画为更大锥体 + 右侧两道声波，填满 16×16 视域；`.sp-tools` 的注释同步补上该按钮。
+- 约束与权衡：沿用分区头工具按钮「悬停淡入」的统一规则，与主机列表那组按钮观感一致；复用现有 `BroadcastTargetDialog`，不新增弹窗逻辑。
+- 验证：`npx vue-tsc --noEmit`（0 error）。实机需用户确认：连接列表标题悬停出现喇叭按钮，点击弹出群发目标选择弹窗，图标在 20px 按钮内大小合适。
+
+## 2026-11-28 「新建连接」统一更名为「添加主机」
+
+- 背景/动机：主机列表分区头加号的实际行为是登记一台主机，而侧栏下方另有「连接列表」指活跃会话，两个「连接」概念冲突；用户确认改名为「添加主机」。
+- 关键改动点：`frontend/src/components/SessionPanel.vue` 加号按钮 title 改「添加主机」；`frontend/src/components/TitleBar.vue` 菜单项改「添加主机…」；`frontend/src/components/NewHostDialog.vue` 弹窗标题改「添加主机 / 编辑主机」；`NewHostDialog.vue`、`sessionStore.ts`、`App.vue`、`theme.ts`、`nerdIcons.ts` 中相关注释同步更新（并把过时的「会话管理」分区名订正为「主机列表」）。
+- 约束与权衡：仅改文案与注释，`requestCreateHost` 等逻辑与入口不变；编辑态标题一并改为「编辑主机」以保持语义一致。
+- 验证：纯文案/注释改动，无逻辑影响；`npx vue-tsc --noEmit`（0 error）。
+
 ## 2026-11-28 三栏显隐快捷键改为 Alt+F1
 
 - 背景/动机：用户要求把一键切换三栏显隐的 `Alt+\`` 改成 `Alt+F1`，避免反引号在部分键盘布局 / 输入法下的死键问题。
