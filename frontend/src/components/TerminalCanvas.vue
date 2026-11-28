@@ -2284,17 +2284,9 @@ const onMouseDown = (e: MouseEvent) => {
   const canvas = canvasEl.value;
   if (!canvas || !snapshot) return;
   const rect = canvas.getBoundingClientRect();
-  // 命中右缘滚动条区（12px 命中带）有历史即进入拖拽（与 scrollbarThumb 的 history===0 判据一致）。
-  // 滚动条是本地视口控件，即使应用开启了鼠标上报也保留这条路径。
-  if (snapshot.history_rows > 0 && e.clientX - rect.left > rect.width - 12) {
-    e.preventDefault();
-    imeEl.value?.focus({ preventScroll: true });
-    draggingScrollbar = true;
-    scrollToTrackY(e.clientY);
-    return;
-  }
-
-  // 鼠标上报模式：点击/右键交给应用（nvim 等），跳过本地文本选择
+  // 鼠标上报模式：点击/右键交给应用（nvim 等），跳过本地文本选择与滚动条命中带。
+  // 命中带必须放在此分支之后：nvim 默认 tabline 的关闭「X」在屏幕右上角，
+  // 若先被右缘 12px 滚动条带截获，左键就永远到不了应用。
   if (mouseReporting()) {
     // Shift+右键作为逃逸口：仍弹自绘菜单，方便复制/粘贴
     if (e.button === 2 && e.shiftKey) return;
@@ -2308,6 +2300,15 @@ const onMouseDown = (e: MouseEvent) => {
       sendMouseReport(cell.col, cell.row, e.button, true, false, mouseReportMods);
       if (e.button === 2) suppressContextMenu = true;
     }
+    return;
+  }
+
+  // 命中右缘滚动条区（12px 命中带）有历史即进入拖拽（与 scrollbarThumb 的 history===0 判据一致）
+  if (snapshot.history_rows > 0 && e.clientX - rect.left > rect.width - 12) {
+    e.preventDefault();
+    imeEl.value?.focus({ preventScroll: true });
+    draggingScrollbar = true;
+    scrollToTrackY(e.clientY);
     return;
   }
 
