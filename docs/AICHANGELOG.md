@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-11-29 版本号升级到 0.7.0
+
+- 背景/动机：本批新增 RSA 密钥生成、弹窗 Esc 关闭等功能，按用户确认将应用版本从 0.6.0 提升到 0.7.0（次版本号）。
+- 关键改动点：同步更新 `package.json`、`package-lock.json`（根节点 + `packages[""]`）、`Cargo.toml`、`Cargo.lock`（仅 `myterm` 包）、`tauri.conf.json`、`frontend/package.json`、`frontend/package-lock.json`（根节点 + `packages[""]`）。
+- 约束与权衡：`Cargo.lock` 中其它 `0.6.0` 为依赖 crate 自身版本，未改动；所有应用版本声明保持一致，避免后续 `cargo`/`npm` 自动改写差异。
+- 验证：全仓版本声明统一为 `0.7.0`（已 grep 核对）。
+
 ## 2026-11-29 弹窗支持 Esc 关闭
 
 - 背景/动机：用户要求所有弹窗在按下 Esc 时自动关闭。此前仅「关于」「X11 转发未就绪」各自实现了 Esc；「添加主机」「新建分组」「群发目标」「SSH 密钥（生成/导入/凭据）」「快速命令（命令/分组）」只能点取消或遮罩关闭。
