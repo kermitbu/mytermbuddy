@@ -13,7 +13,7 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import { HistoryTrie } from "../historyTrie";
+import { HistoryTrie } from "../lib/historyTrie";
 
 /** 一条命令历史（字段与 Rust HistoryEntry 对齐，camelCase） */
 export interface HistoryEntry {

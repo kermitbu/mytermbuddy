@@ -22,7 +22,7 @@ import {
   clearSearchHighlights,
   SEARCH_HIGHLIGHT_EVENT,
 } from "../stores/termRegistry";
-import { takePanelFocus } from "../panelFocus";
+import { takePanelFocus } from "../lib/panelFocus";
 
 const pane = usePaneStore();
 const panel = usePanelStore();

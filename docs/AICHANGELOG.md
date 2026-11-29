@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-11-29 前端目录归拢：工具模块收进 lib/、主题相关收进 theme/
+
+- 背景/动机：`frontend/src` 根目录混放 12 个工具/引导模块，层级不清晰，找代码需要先猜位置。
+- 关键改动点：
+  - 新增 `frontend/src/lib/`：`commands`、`fastTooltip`、`overlayScrollbar`、`escClose`、`shortcuts`、`panelFocus`、`statusTips`、`historyTrie`、`cursorTrace`。
+  - 新增 `frontend/src/theme/`：`theme`、`bootTheme`、`nerdIcons`、`nerd-font.css`。
+  - 同步更新 `App.vue`、`main.ts`、stores 及 16 个组件的 import 路径。
+  - `nerd-font.css` 内字体相对路径由 `./assets/fonts/...` 改为 `../assets/fonts/...`，避免移动后字体 404。
+- 约束与权衡：只做文件移动与路径替换，不改逻辑；`components` 仍保持平铺，超大组件拆分另行安排。
+- 验证：`npx vue-tsc --noEmit` 通过；`npm run build` 通过，字体被正确打包为 `dist/assets/AdwaitaMonoNerdFont-Regular-*.ttf`。
+
 ## 2026-11-29 删除分组支持选择「主机上移」或「一并删除」
 
 - 背景/动机：此前删除分组只能把主机迁移到上一级，无法连同组内主机一起删除。

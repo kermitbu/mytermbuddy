@@ -8,10 +8,10 @@
 import { defineStore } from "pinia";
 import { nextTick, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import { applyTheme, applyUiFontSize } from "../theme";
-import { readBootTheme } from "../bootTheme";
-import { setTraceEnabled } from "../cursorTrace";
-import { splitCombos } from "../shortcuts";
+import { applyTheme, applyUiFontSize } from "../theme/theme";
+import { readBootTheme } from "../theme/bootTheme";
+import { setTraceEnabled } from "../lib/cursorTrace";
+import { splitCombos } from "../lib/shortcuts";
 
 /** 快捷键（字符串格式如 `Ctrl+Shift+P`，支持逗号分隔多组合键；空串=禁用） */
 export interface ShortcutConfig {

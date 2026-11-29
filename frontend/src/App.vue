@@ -39,7 +39,7 @@ import { getPanelIconSvg } from "./components/icons";
 import { useQuickCommandStore } from "./stores/quickCommandStore";
 import { useConfigStore } from "./stores/configStore";
 import { usePinnedStore } from "./stores/pinnedStore";
-import { requestPanelFocus } from "./panelFocus";
+import { requestPanelFocus } from "./lib/panelFocus";
 
 // 群发栏 / 群发目标弹窗只在 v-if 为真时渲染，首屏不加载。
 // 命令中心（标题栏搜索框）与添加主机弹窗保持同步：前者在自身 onMounted 注册 Ctrl+Shift+P 全局快捷键，
@@ -113,7 +113,7 @@ onMounted(async () => {
 useQuickCommandStore().bindShortcutTrigger();
 
 // ===== 全局快捷键（搜索 / 新建终端）=====
-import { comboMatches, isTypingTarget } from "./shortcuts";
+import { comboMatches, isTypingTarget } from "./lib/shortcuts";
 
 /** 确保搜索面板打开（selectPanel 是 toggle，已打开时调用会把它关掉） */
 const openSearchPanel = () => {

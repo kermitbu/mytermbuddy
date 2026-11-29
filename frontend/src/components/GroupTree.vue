@@ -12,7 +12,7 @@
 import { ref, onMounted, onUnmounted } from "vue";
 import { useSessionStore, ROOT_GROUP_ID, LOCAL_ENV_GROUP } from "../stores/sessionStore";
 import type { Host, HostGroup, DropPosition } from "../stores/sessionStore";
-import { hostGlyph, hostGlyphColor, nf } from "../nerdIcons";
+import { hostGlyph, hostGlyphColor, nf } from "../theme/nerdIcons";
 
 defineOptions({ name: "GroupTree" });
 defineProps<{ groups: HostGroup[]; depth: number }>();

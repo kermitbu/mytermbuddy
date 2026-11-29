@@ -7,9 +7,9 @@
 import { createApp } from "vue";
 import { createPinia } from "pinia";
 import App from "./App.vue";
-import "./nerd-font.css";
-import { installFastTooltip } from "./fastTooltip";
-import { vEscClose } from "./escClose";
+import "./theme/nerd-font.css";
+import { installFastTooltip } from "./lib/fastTooltip";
+import { vEscClose } from "./lib/escClose";
 
 // 接管 title 悬停提示，覆盖原生约 0.5–1s 的延迟（见 fastTooltip.ts）
 installFastTooltip();

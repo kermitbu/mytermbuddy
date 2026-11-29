@@ -18,8 +18,8 @@ import { useConfigStore } from "../stores/configStore";
 import { usePaneStore } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { useCommandHistoryStore } from "../stores/commandHistoryStore";
-import { useCommandItems } from "../commands";
-import { comboMatches, isTypingTarget } from "../shortcuts";
+import { useCommandItems } from "../lib/commands";
+import { comboMatches, isTypingTarget } from "../lib/shortcuts";
 import {
   buildStatusTips,
   normalizeShell,
@@ -27,7 +27,7 @@ import {
   tipTextCandidates,
   type ShellKind,
   type StatusTip,
-} from "../statusTips";
+} from "../lib/statusTips";
 
 const emit = defineEmits(["activated"]);
 

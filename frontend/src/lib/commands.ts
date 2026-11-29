@@ -6,10 +6,10 @@
  */
 import { computed, type ComputedRef } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import { usePanelStore, type PanelId } from "./stores/panelStore";
-import { usePaneStore } from "./stores/paneStore";
-import { useConfigStore } from "./stores/configStore";
-import { THEMES } from "./theme";
+import { usePanelStore, type PanelId } from "../stores/panelStore";
+import { usePaneStore } from "../stores/paneStore";
+import { useConfigStore } from "../stores/configStore";
+import { THEMES } from "../theme/theme";
 import { requestPanelFocus } from "./panelFocus";
 
 export interface CommandItem {

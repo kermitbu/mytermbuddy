@@ -15,7 +15,7 @@ import { computed, ref, watch, onBeforeUnmount, defineAsyncComponent } from "vue
 import { usePanelStore, type DockSide } from "../stores/panelStore";
 import { usePaneStore } from "../stores/paneStore";
 import { useQuickCommandStore } from "../stores/quickCommandStore";
-import { attachOverlayScrollbar } from "../overlayScrollbar";
+import { attachOverlayScrollbar } from "../lib/overlayScrollbar";
 // 会话面板是首屏默认显示的唯一面板，保持同步加载。
 import SessionPanel from "./SessionPanel.vue";
 import { getPanelIconSvg } from "./icons";

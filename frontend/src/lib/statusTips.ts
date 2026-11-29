@@ -12,7 +12,7 @@
  * 可用宽度挑「能完整放下的最长一条」，让文字尽量占满又不溢出/被截断。
  */
 import { normalizeCombo, splitCombos } from "./shortcuts";
-import type { ShortcutConfig } from "./stores/configStore";
+import type { ShortcutConfig } from "../stores/configStore";
 
 /** 当前会话的 shell 种类；"none" = 无会话（只显示 MyTerm 提示） */
 export type ShellKind = "bash" | "zsh" | "powershell" | "cmd" | "fish" | "none";

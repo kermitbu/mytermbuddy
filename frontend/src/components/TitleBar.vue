@@ -16,7 +16,7 @@ import { ref, onMounted, onUnmounted } from "vue";
 import { usePanelStore } from "../stores/panelStore";
 import { getCurrentWindow, PhysicalPosition } from "@tauri-apps/api/window";
 import CommandCenter from "./CommandCenter.vue";
-import { ct } from "../cursorTrace";
+import { ct } from "../lib/cursorTrace";
 
 const store = usePanelStore();
 

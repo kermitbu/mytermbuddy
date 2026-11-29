@@ -18,8 +18,8 @@ import {
 } from "../stores/commandHistoryStore";
 import { useQuickCommandStore } from "../stores/quickCommandStore";
 import { usePaneStore } from "../stores/paneStore";
-import { nf, hostGlyph, glyphColor, NERD_FONT_FAMILY, NERD } from "../nerdIcons";
-import { takePanelFocus } from "../panelFocus";
+import { nf, hostGlyph, glyphColor, NERD_FONT_FAMILY, NERD } from "../theme/nerdIcons";
+import { takePanelFocus } from "../lib/panelFocus";
 
 const history = useCommandHistoryStore();
 const qc = useQuickCommandStore();

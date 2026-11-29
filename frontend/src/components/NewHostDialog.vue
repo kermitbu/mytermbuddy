@@ -11,7 +11,7 @@ import { ref, watch, computed } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
 import { useSshKeysStore } from "../stores/sshKeysStore";
 import { usePanelStore } from "../stores/panelStore";
-import { hostGlyphColor, LINUX_ICONS, nf } from "../nerdIcons";
+import { hostGlyphColor, LINUX_ICONS, nf } from "../theme/nerdIcons";
 
 /** 主机图标颜色预设：改用高饱和色，保证在深/浅主题下都醒目；
  *  有意与终端 tab 的柔和强调色板分开，避免随机默认色发灰看不清 */

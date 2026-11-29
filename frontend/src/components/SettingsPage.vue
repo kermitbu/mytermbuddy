@@ -18,7 +18,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { useSessionStore } from "../stores/sessionStore";
-import { THEMES } from "../theme";
+import { THEMES } from "../theme/theme";
 
 const panel = usePanelStore();
 const cfg = useConfigStore();

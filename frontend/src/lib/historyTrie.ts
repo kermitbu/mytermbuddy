@@ -11,7 +11,7 @@
  * 匹配规则：大小写不敏感（Windows 终端命令习惯），命令按小写建树；
  * 返回的仍是原文条目（保留原始大小写）。
  */
-import type { HistoryEntry } from "./stores/commandHistoryStore";
+import type { HistoryEntry } from "../stores/commandHistoryStore";
 
 /** 每个节点保留的候选上限：够一个下拉框展示即可，控制内存占用
  * （同一条命令在多个 shell 类各占一条，故比展示条数留出余量） */

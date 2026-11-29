@@ -20,9 +20,9 @@ import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, set
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { useCommandHistoryStore, shellClass, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
-import { getTheme } from "../theme";
-import { comboMatches } from "../shortcuts";
-import { ct, setTraceSession, markCursorIssue, dumpCursorTrace } from "../cursorTrace";
+import { getTheme } from "../theme/theme";
+import { comboMatches } from "../lib/shortcuts";
+import { ct, setTraceSession, markCursorIssue, dumpCursorTrace } from "../lib/cursorTrace";
 
 const props = defineProps<{
   /** 关联的后端会话 id（= TermTab.sessionId）；群发视图 tab 不渲染本组件，故允许缺省 */

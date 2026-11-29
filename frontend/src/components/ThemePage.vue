@@ -8,7 +8,7 @@
 import { onMounted, onUnmounted } from "vue";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
-import { THEMES } from "../theme";
+import { THEMES } from "../theme/theme";
 
 const panel = usePanelStore();
 const cfg = useConfigStore();

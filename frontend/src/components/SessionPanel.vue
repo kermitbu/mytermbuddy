@@ -12,7 +12,7 @@ import { useSessionStore, type Host, type Session } from "../stores/sessionStore
 import { useConfigStore } from "../stores/configStore";
 import { usePinnedStore } from "../stores/pinnedStore";
 import GroupTree from "./GroupTree.vue";
-import { hostGlyph, hostGlyphColor, nf } from "../nerdIcons";
+import { hostGlyph, hostGlyphColor, nf } from "../theme/nerdIcons";
 
 const session = useSessionStore();
 const pane = usePaneStore();

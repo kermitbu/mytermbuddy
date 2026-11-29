@@ -19,10 +19,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore, type PaneNode, type TermTab } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { useConfigStore } from "../stores/configStore";
-import { ACCENT_SWATCHES } from "../theme";
+import { ACCENT_SWATCHES } from "../theme/theme";
 import TerminalCanvas from "./TerminalCanvas.vue";
 import BroadcastView from "./BroadcastView.vue";
-import { glyphColor, hostGlyph, hostGlyphColor, NERD, nf } from "../nerdIcons";
+import { glyphColor, hostGlyph, hostGlyphColor, NERD, nf } from "../theme/nerdIcons";
 
 /** 色板 hover 预览：只作用于右键菜单当前指向的 tab，离开色块即恢复，不写入 store */
 const preview = ref<{ tabId: string; color: string } | null>(null);

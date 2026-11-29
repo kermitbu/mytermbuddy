@@ -196,7 +196,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore, type TermTab } from "../stores/paneStore";
 import { useConfigStore } from "../stores/configStore";
 import { shellClass } from "../stores/commandHistoryStore";
-import { fileGlyph, fileGlyphColor } from "../nerdIcons";
+import { fileGlyph, fileGlyphColor } from "../theme/nerdIcons";
 import {
   setSessionCwd,
   getSessionCwd,
