@@ -363,7 +363,7 @@ export const useSessionStore = defineStore("session", () => {
         ? {
             id: h.id,
             name: h.name,
-            ssh: { host: h.address.trim(), port: h.port || 22, user: (h.user || "").trim(), password: h.password || "", group: h.group ?? "", displayName: h.name, keyId: h.keyId, keyData: h.keyData, keyPassphrase: h.keyPassphrase, x11Forwarding: h.x11Forwarding, x11Display: h.x11Display, x11Cookie: h.x11Cookie },
+            ssh: { host: h.address.trim(), port: h.port || 22, user: (h.user || "").trim(), password: h.password || "", group: h.group ?? "", displayName: h.name, keyId: h.authMethod === "key" ? h.keyId : undefined, keyData: h.authMethod === "key_inline" ? h.keyData : undefined, keyPassphrase: h.keyPassphrase, x11Forwarding: h.x11Forwarding, x11Display: h.x11Display, x11Cookie: h.x11Cookie },
           }
         : { id: h.id, name: h.name, shell: h.shell },
     );

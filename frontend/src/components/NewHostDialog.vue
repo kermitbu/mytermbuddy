@@ -38,6 +38,8 @@ const hostGroupName = ref("");
 const hostAddress = ref("");
 const hostUser = ref("");
 const hostPassword = ref("");
+/** 密码明文切换：自定义眼睛按钮，避免依赖浏览器原生按钮的焦点态 */
+const showHostPassword = ref(false);
 const hostPort = ref(22);
 /** 为主机挑选的图标 codepoint（nf-linux-* 系列）。默认选第一个「Linux (Tux)」企鹅 */
 const hostIcon = ref(0xf31a);
@@ -47,13 +49,64 @@ const hostColor = ref("#cdd6f4");
 // 认证方式（password=密码 / key=引用密钥库密钥 / key_inline=内联私钥）
 const authMethod = ref<"password" | "key" | "key_inline">("password");
 
-/** 切到「密钥」认证：默认用密钥库来源；已在密钥认证下则保持当前来源 */
-const selectKeyAuth = () => {
-  if (authMethod.value === "password") authMethod.value = "key";
-};
+/** 左侧认证方式下拉：历史 key_inline 统一显示为「密钥」，切换时才改写 authMethod */
+const authMode = computed<"password" | "key">({
+  get: () => (authMethod.value === "password" ? "password" : "key"),
+  set: (v) => {
+    authMethod.value = v;
+  },
+});
+
+/** 下拉里的「添加新私钥」哨兵值：选中时打开右侧粘贴面板，不写入 selectedKeyId */
+const ADD_KEY_OPTION = "__add_key__";
 const selectedKeyId = ref("");
-const inlineKeyData = ref("");
-const keyPassphrase = ref("");
+const showKeyImport = ref(false);
+const newKeyId = ref("");
+const newKeyData = ref("");
+const newKeyPassphrase = ref("");
+const keyImportError = ref("");
+
+/** 密钥下拉变更：选中哨兵项则打开粘贴面板，否则切到密钥认证 */
+const onKeySelectChange = () => {
+  if (selectedKeyId.value === ADD_KEY_OPTION) {
+    selectedKeyId.value = "";
+    keyImportError.value = "";
+    showKeyImport.value = true;
+    return;
+  }
+  authMethod.value = "key";
+};
+
+/** 关闭粘贴面板并清空敏感内容 */
+const cancelKeyImport = () => {
+  showKeyImport.value = false;
+  keyImportError.value = "";
+  newKeyId.value = "";
+  newKeyData.value = "";
+  newKeyPassphrase.value = "";
+};
+
+/** 导入粘贴的新私钥并直接选中它 */
+const confirmImportKey = async () => {
+  const id = newKeyId.value.trim();
+  if (!id) {
+    keyImportError.value = "请填写密钥名称";
+    return;
+  }
+  if (!newKeyData.value.trim()) {
+    keyImportError.value = "请粘贴私钥内容";
+    return;
+  }
+  keyImportError.value = "";
+  try {
+    await ks.importKey(id, newKeyData.value, newKeyPassphrase.value || null, "");
+    selectedKeyId.value = id;
+    authMethod.value = "key";
+    cancelKeyImport();
+  } catch (e) {
+    keyImportError.value = String(e);
+  }
+};
 
 // SSH X11 转发：仅对 SSH 主机有意义；DISPLAY 仅允许回环（后端强制校验）
 const x11Forwarding = ref(false);
@@ -67,6 +120,9 @@ watch(
   () => [session.showNewHostDialog, session.editingHostId] as const,
   ([open]) => {
     if (!open) return;
+    // 每次打开都清空上一轮私钥粘贴面板，避免私钥残留在内存/界面
+    cancelKeyImport();
+    showHostPassword.value = false;
     void ks.loadKeys();
     if (session.editingHostId) {
       const h = session.findHostById(session.editingHostId);
@@ -84,8 +140,6 @@ watch(
       hostColor.value = h.iconColor ?? "#cdd6f4";
       authMethod.value = h.authMethod || "password";
       selectedKeyId.value = h.keyId ?? "";
-      inlineKeyData.value = ""; // 不回填内联私钥明文
-      keyPassphrase.value = h.keyPassphrase ?? "";
       x11Forwarding.value = h.x11Forwarding ?? false;
       x11Display.value = h.x11Display ?? "";
       x11Cookie.value = ""; // cookie 敏感，不回填明文；留空表示沿用原值或禁用访问控制
@@ -100,8 +154,6 @@ watch(
       hostColor.value = randomColor();
       authMethod.value = "password";
       selectedKeyId.value = "";
-      inlineKeyData.value = "";
-      keyPassphrase.value = "";
       x11Forwarding.value = false;
       x11Display.value = "";
       x11Cookie.value = "";
@@ -118,8 +170,7 @@ const canConfirm = computed(() => {
   const addr = hostAddress.value.trim();
   if (!addr) return false;
   if (!session.connectAfterHostEdit) return true;
-  if (authMethod.value === "key") return !!selectedKeyId.value;
-  if (authMethod.value === "key_inline") return inlineKeyData.value.trim().length > 0;
+  if (authMethod.value !== "password") return !!selectedKeyId.value;
   return hostPassword.value.length > 0;
 });
 
@@ -139,9 +190,7 @@ const confirmHost = () => {
     icon: hostIcon.value,
     iconColor: hostColor.value,
     authMethod: authMethod.value,
-    keyId: authMethod.value === "key" ? selectedKeyId.value : undefined,
-    keyData: authMethod.value === "key_inline" ? inlineKeyData.value : undefined,
-    keyPassphrase: keyPassphrase.value || undefined,
+    keyId: authMethod.value === "password" ? undefined : selectedKeyId.value,
     x11Forwarding: x11Forwarding.value,
     x11Display: x11Display.value.trim(),
     x11Cookie: x11Cookie.value || undefined,
@@ -165,11 +214,19 @@ const cancelHost = () => {
   session.connectAfterHostEdit = false;
   session.showNewHostDialog = false;
 };
+/** 关闭最上层：右侧私钥面板是独立一层，先关面板；面板已关时才关闭主机弹窗 */
+const closeTopLayer = () => {
+  if (showKeyImport.value) {
+    cancelKeyImport();
+    return;
+  }
+  cancelHost();
+};
 </script>
 
 <template>
   <Teleport to="body">
-    <div v-if="session.showNewHostDialog" class="modal-mask" @click.self="cancelHost" v-esc-close="cancelHost">
+    <div v-if="session.showNewHostDialog" class="modal-mask" @click.self="closeTopLayer" v-esc-close="closeTopLayer">
       <div class="modal">
         <div class="modal-title">{{ session.connectAfterHostEdit ? '补全登录凭据' : session.editingHostId ? '编辑主机' : '添加主机' }}</div>
         <div class="modal-body">
@@ -182,42 +239,42 @@ const cancelHost = () => {
             <span>用户</span>
             <input v-model="hostUser" placeholder="登录用户名（必填，如 root）" @keyup.enter="confirmHost" />
           </label>
-          <!-- 认证方式收敛为「密码 / 密钥」；密钥下再切换私钥来源，后端仍区分 key / key_inline -->
+          <!-- 认证方式与凭据同一行：左侧选密码 / 密钥，右侧按选择显示密码框或密钥下拉 -->
           <label class="modal-row">
             <span>认证</span>
-            <div class="auth-seg">
-              <button type="button" :class="{ sel: authMethod === 'password' }" @click="authMethod = 'password'">密码</button>
-              <button type="button" :class="{ sel: authMethod !== 'password' }" @click="selectKeyAuth">密钥</button>
+            <select v-model="authMode" class="auth-mode-select">
+              <option value="password">密码</option>
+              <option value="key">密钥</option>
+            </select>
+            <div v-if="authMode === 'password'" class="pw-field">
+              <input
+                v-model="hostPassword"
+                :type="showHostPassword ? 'text' : 'password'"
+                :placeholder="session.editingHostId ? '留空则保留原密码' : '登录密码（必填）'"
+                @keyup.enter="confirmHost"
+              />
+              <button
+                v-if="hostPassword.length"
+                type="button"
+                class="pw-toggle"
+                :title="showHostPassword ? '隐藏密码' : '显示密码'"
+                @click="showHostPassword = !showHostPassword"
+              >
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8z" />
+                  <circle cx="8" cy="8" r="2.1" />
+                  <path v-if="showHostPassword" d="M2.6 2.6l10.8 10.8" />
+                </svg>
+              </button>
             </div>
-          </label>
-          <label class="modal-row" v-if="authMethod === 'password'">
-            <span>密码</span>
-            <input v-model="hostPassword" type="password" :placeholder="session.editingHostId ? '留空则保留原密码' : '登录密码（必填）'" @keyup.enter="confirmHost" />
-          </label>
-          <label class="modal-row" v-else>
-            <span>来源</span>
-            <div class="auth-seg">
-              <button type="button" :class="{ sel: authMethod === 'key' }" @click="authMethod = 'key'">密钥库</button>
-              <button type="button" :class="{ sel: authMethod === 'key_inline' }" @click="authMethod = 'key_inline'">粘贴私钥</button>
-            </div>
-          </label>
-          <label class="modal-row" v-if="authMethod === 'key'">
-            <span>密钥</span>
-            <div class="auth-key-body">
-              <select v-model="selectedKeyId" class="auth-key-select">
+            <div v-else class="auth-key-body">
+              <select v-model="selectedKeyId" class="auth-key-select" @change="onKeySelectChange">
                 <option value="">选择已保存密钥…</option>
                 <option v-for="k in ks.keys" :key="k.id" :value="k.id">{{ k.id }}（{{ k.algorithm }}）</option>
+                <option :value="ADD_KEY_OPTION">＋ 添加新私钥…</option>
               </select>
-              <span v-if="!ks.keys.length" class="auth-key-empty">暂无密钥，请先在 SSH 密钥面板导入</span>
+              <span v-if="authMethod === 'key_inline'" class="auth-key-empty">当前使用内联私钥；选择库中的密钥可替换</span>
             </div>
-          </label>
-          <label class="modal-row" v-if="authMethod === 'key_inline'">
-            <span>私钥</span>
-            <textarea v-model="inlineKeyData" rows="5" placeholder="粘贴 OpenSSH / PEM 私钥内容" class="auth-key-area"></textarea>
-          </label>
-          <label class="modal-row" v-if="authMethod !== 'password'">
-            <span>口令</span>
-            <input v-model="keyPassphrase" type="password" placeholder="私钥口令（可选）" @keyup.enter="confirmHost" />
           </label>
           <label class="modal-row">
             <span>端口</span>
@@ -323,6 +380,29 @@ const cancelHost = () => {
           <button class="btn" @click="cancelHost">取消</button>
           <button class="btn ok" :disabled="!canConfirm" @click="confirmHost">确定</button>
         </div>
+        <!-- 从密钥下拉的「添加新私钥…」展开：贴在弹窗右侧，导入后自动选中 -->
+        <div v-if="showKeyImport" class="key-import-panel">
+          <div class="modal-title">添加新私钥</div>
+          <div class="modal-body">
+            <label class="modal-row">
+              <span>名称</span>
+              <input v-model="newKeyId" placeholder="如 work-key" />
+            </label>
+            <label class="modal-row">
+              <span>私钥</span>
+              <textarea v-model="newKeyData" rows="7" class="kip-area" placeholder="粘贴 OpenSSH / PEM 私钥内容"></textarea>
+            </label>
+            <label class="modal-row">
+              <span>口令</span>
+              <input v-model="newKeyPassphrase" type="password" placeholder="私钥口令（可选）" />
+            </label>
+            <p v-if="keyImportError" class="kip-error">{{ keyImportError }}</p>
+          </div>
+          <div class="modal-actions">
+            <button class="btn" @click="cancelKeyImport">取消</button>
+            <button class="btn ok" :disabled="ks.busy" @click="confirmImportKey">{{ ks.busy ? '导入中…' : '导入' }}</button>
+          </div>
+        </div>
       </div>
     </div>
   </Teleport>
@@ -334,6 +414,36 @@ const cancelHost = () => {
 /* 弹窗加宽（添加/编辑主机内容较多：图标网格 + 颜色 + 多字段） */
 .modal {
   width: 440px;
+  /* 右侧私钥粘贴面板以此为定位基准 */
+  position: relative;
+}
+/* 「添加新私钥」侧挂面板：贴在弹窗右侧，样式与弹窗保持一致 */
+.key-import-panel {
+  position: absolute;
+  top: 0;
+  left: calc(100% + 10px);
+  width: 300px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+}
+.kip-area {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--bg-base);
+  color: var(--fg);
+  font-family: var(--nerd-font);
+  font-size: calc(var(--ui-font-size) - 2px);
+  line-height: 1.4;
+  resize: vertical;
+}
+.kip-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: calc(var(--ui-font-size) - 2px);
 }
 /* X11 转发配置块：与常规字段留一条分隔线，提示文字弱化 */
 .x11-block {
@@ -452,24 +562,43 @@ const cancelHost = () => {
   justify-content: center;
 }
 /* M4 认证方式分段选择 + 密钥下拉 / 私钥文本域 */
-.auth-seg {
-  display: flex;
-  gap: 4px;
+/* 认证方式左下拉：固定宽度，右侧留给密码框 / 密钥下拉 */
+.modal-row .auth-mode-select {
+  flex: 0 0 92px;
 }
-.auth-seg button {
+/* 密码框 + 常驻显示/隐藏按钮（不依赖原生按钮的焦点态） */
+.pw-field {
+  position: relative;
   flex: 1;
-  height: 28px;
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  background: var(--bg-base);
-  color: var(--fg);
-  font-size: calc(var(--ui-font-size) - 1px);
+  min-width: 0;
+  display: flex;
+}
+.modal-row .pw-field input {
+  flex: 1;
+  min-width: 0;
+  padding-right: 28px;
+}
+.pw-field input::-ms-reveal {
+  display: none;
+}
+.pw-toggle {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--fg-dim);
   cursor: default;
 }
-.auth-seg button.sel {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
+.pw-toggle:hover {
+  color: var(--fg);
 }
 .auth-key-body {
   flex: 1;
@@ -491,17 +620,5 @@ const cancelHost = () => {
   background: var(--bg-base);
   color: var(--fg);
   font-size: calc(var(--ui-font-size) - 1px);
-}
-.auth-key-area {
-  flex: 1;
-  min-width: 0;
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  background: var(--bg-base);
-  color: var(--fg);
-  font-family: var(--nerd-font);
-  font-size: calc(var(--ui-font-size) - 2px);
-  line-height: 1.4;
-  resize: vertical;
 }
 </style>
