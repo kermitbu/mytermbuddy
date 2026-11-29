@@ -11,11 +11,19 @@ import { ref, watch, computed } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
 import { useSshKeysStore } from "../stores/sshKeysStore";
 import { LINUX_ICONS, nf } from "../nerdIcons";
-import { ACCENT_HEXES } from "../theme";
 
-/** 图标颜色快捷预设：与终端 tab 标签色共用 theme.ts 的强调色板，点击即填到 hostColor；
- *  添加主机时从中随机选取一个作默认色 */
-const COLOR_SWATCHES = ACCENT_HEXES;
+/** 主机图标颜色预设：改用高饱和色，保证在深/浅主题下都醒目；
+ *  有意与终端 tab 的柔和强调色板分开，避免随机默认色发灰看不清 */
+const COLOR_SWATCHES = [
+  "#ff4d4f", // 红
+  "#ff7a45", // 橙
+  "#ffc53d", // 黄
+  "#52c41a", // 绿
+  "#13c2c2", // 青
+  "#40a9ff", // 蓝
+  "#9254de", // 紫
+  "#f759ab", // 粉
+] as const;
 
 /** 从预设色板随机取一个颜色，作为添加主机的默认图标色（每次打开对话框重新随机） */
 const randomColor = (): string =>
@@ -227,7 +235,7 @@ const cancelHost = () => {
                 type="button"
                 class="icon-cell"
                 :class="{ sel: hostIcon === ic.cp }"
-                :style="{ color: hostColor || '#cdd6f4' }"
+                :style="{ color: hostColor || 'var(--fg)' }"
                 :title="ic.label"
                 @click="hostIcon = ic.cp"
               >{{ nf(ic.cp) }}</button>
@@ -399,16 +407,18 @@ const cancelHost = () => {
   gap: 4px;
 }
 .swatch {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border: 1px solid var(--border-strong);
   border-radius: 3px;
+  /* 内描一圈暗边：亮色块在浅色主题下也能与背景区分 */
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
   cursor: default;
 }
 .swatch.sel {
   border-color: var(--fg);
-  box-shadow: 0 0 0 1px var(--fg);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25), 0 0 0 2px var(--fg);
 }
 .swatch.clear {
   background: var(--bg-base);
