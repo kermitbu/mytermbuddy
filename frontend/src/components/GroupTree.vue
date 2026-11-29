@@ -346,10 +346,10 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
         @click.stop
       >
         <template v-if="ctxMenu.kind === 'host'">
+          <div class="ctx-item" @click="openHost(ctxMenu.host); closeCtxMenu()">打开</div>
           <div class="ctx-item" @click="startRename(ctxMenu.host); closeCtxMenu()">重命名</div>
           <div class="ctx-item" @click="session.openEditHost(ctxMenu.host); closeCtxMenu()">编辑</div>
           <div v-if="ctxMenu.host.address" class="ctx-item" @click="session.requestDuplicateHost(ctxMenu.host); closeCtxMenu()">复制为新主机</div>
-          <div class="ctx-item" @click="openHost(ctxMenu.host); closeCtxMenu()">打开</div>
           <div class="ctx-item danger" @click="deleteHostCtx(ctxMenu.host); closeCtxMenu()">删除</div>
         </template>
         <template v-else>
