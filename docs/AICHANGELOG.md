@@ -1,5 +1,46 @@
 # AI 变更记录
 
+## 2026-11-29 删除分组支持选择「主机上移」或「一并删除」
+
+- 背景/动机：此前删除分组只能把主机迁移到上一级，无法连同组内主机一起删除。
+- 关键改动点：
+  - `frontend/src/stores/sessionStore.ts` 的 `deleteGroup(groupId, { deleteHosts })`：`deleteHosts` 为真时逐个调用 `deleteHost`（关闭终端并同步 `remove_host` / `host_remove`），否则沿用迁移到上一级。
+  - `frontend/src/components/GroupTree.vue` 分组右键菜单：空分组显示「删除分组」；有主机时显示「删除分组（主机上移）」与「删除分组及主机」，各自给出对应确认文案。
+- 约束与权衡：本地环境分组仍受保护；一并删除不逐个弹确认，由分组级确认覆盖。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：有主机的分组右键出现两个选项，行为分别符合预期。
+
+## 2026-11-29 本地环境分组禁止删除
+
+- 背景/动机：本地环境分组由本机 shell 自动生成，误删会让本机 shell 入口消失。
+- 关键改动点：
+  - `frontend/src/stores/sessionStore.ts` 将 `LOCAL_ENV_GROUP` 提升为模块级导出常量；`deleteGroup` 遇到路径为「本地环境」的分组直接返回。
+  - `frontend/src/components/GroupTree.vue` 右键该分组时显示禁用的「本地环境不可删除」，不提供删除操作。
+- 约束与权衡：UI 按分组名判定（顶层为本地环境），其它同名嵌套分组也会显示禁用，属罕见场景。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：右键本地环境分组无删除项，其它分组仍可删除。
+
+## 2026-11-29 点击分组/空白处取消主机选中
+
+- 背景/动机：主机列表选中主机后，点击分组标题或其他区域选中态仍保留，像被粘住。
+- 关键改动点：`frontend/src/stores/sessionStore.ts` 新增 `clearHostSelection`；`frontend/src/components/SessionPanel.vue` 在捕获阶段监听 `pointerdown`，目标不在 `.sp-item` 上且有选中主机时清空 `selectedHostId`。
+- 约束与权衡：只清主机高亮，不改 `selectedSessionId`，主区终端不受影响；点击右键菜单项时同样会清除，属操作后自然结束。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：点击分组、空白、其他面板后主机高亮消失；点击主机行仍保持选中。
+
+## 2026-11-29 分组支持右键删除
+
+- 背景/动机：分组只能新建和拖拽，无法删除。
+- 关键改动点：
+  - `frontend/src/stores/sessionStore.ts` 新增 `deleteGroup(groupId)`：递归收集分组子树内主机并迁移到上一级（根级即无分组），同步 `set_host_group` / `host_set_group` 持久化，再移除分组节点。
+  - `frontend/src/components/GroupTree.vue` 分组标题增加右键菜单（`kind` 区分主机 / 分组），根容器不提供删除；组内仍有主机时确认提示「N 台主机将移动到上一级分组」。
+- 约束与权衡：分组本身不落库，删除空分组后重启不会恢复；删除分组会连同子分组一起移除，主机不删除只上移。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：右键分组出现「删除分组」；非空分组提示数量，确认后主机上移、分组消失。
+
+## 2026-11-29 主机列表支持选中，右键先选中再弹菜单
+
+- 背景/动机：主机列表单击没有选中态，右键弹出菜单后看不出菜单作用于哪台主机。
+- 关键改动点：`frontend/src/components/GroupTree.vue` 单击主机调用 `session.selectHost(h.id)`；右键菜单打开前先选中该主机；行节点增加 `sel` 类与本地选中样式（弱蓝填充 + 左侧 accent 条，与连接树一致）。
+- 约束与权衡：选中只改变高亮，不切换主区会话；开终端仍需双击或右键「打开」。复用全局 `selectedHostId`，与连接树状态保持一致。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：单击 / 右键主机时出现选中高亮，菜单打开期间保持。
+
 ## 2026-11-29 主机表单标签右对齐
 
 - 背景/动机：字段标签左对齐时长短不一，右侧参差，视觉不够整齐。

@@ -10,7 +10,7 @@
  * 折叠状态来自 sessionStore.collapsedGroups（按 id 记录）。
  */
 import { ref, onMounted, onUnmounted } from "vue";
-import { useSessionStore, ROOT_GROUP_ID } from "../stores/sessionStore";
+import { useSessionStore, ROOT_GROUP_ID, LOCAL_ENV_GROUP } from "../stores/sessionStore";
 import type { Host, HostGroup, DropPosition } from "../stores/sessionStore";
 import { hostGlyph, hostGlyphColor, nf } from "../nerdIcons";
 
@@ -33,10 +33,12 @@ const INDENT_STEP = 10;
 const CARET_CENTER = 8;
 
 /**
- * 第一段「主机列表」单击主机：不做任何选中/联动切换——会话切换只由第二段
- * 「连接树」的会话子节点触发。此处故意不调用 selectHost。开终端请用双击 / 右键「打开」。
+ * 第一段「主机列表」单击主机：仅更新选中态（高亮），不联动切换主区会话。
+ * 开终端仍用双击 / 右键「打开」。
  */
-const onHostClick = () => {};
+const onHostClick = (h: Host) => {
+  session.selectHost(h.id);
+};
 
 /**
  * 双击 / 右键「打开」= 为主机开一个「新终端」（永远新建独立 tab，可开多个，与 SSH 一致）。
@@ -49,12 +51,39 @@ const openHost = (h: Host) => {
   session.openHostNewTab(h);
 };
 
-// --- 右键菜单：作为双击的等价入口，避免纯单击误开窗口 ---
-const ctxMenu = ref<{ x: number; y: number; host: Host } | null>(null);
+// --- 右键菜单：主机与分组共用一套浮层，用 kind 区分 ---
+type CtxMenuState =
+  | { kind: "host"; x: number; y: number; host: Host }
+  | { kind: "group"; x: number; y: number; group: HostGroup };
+const ctxMenu = ref<CtxMenuState | null>(null);
 const onHostContextMenu = (e: MouseEvent, h: Host) => {
-  // 与双击等价：仅弹出「打开」菜单，不调用 selectHost（避免联动切换，开 tab 不抢占选中态）
+  // 右键先选中该主机，避免弹出菜单后底下看不出操作对象
   e.preventDefault();
-  ctxMenu.value = { x: e.clientX, y: e.clientY, host: h };
+  session.selectHost(h.id);
+  ctxMenu.value = { kind: "host", x: e.clientX, y: e.clientY, host: h };
+};
+/** 分组右键：根容器不提供删除；菜单只含「删除分组」 */
+const onGroupContextMenu = (e: MouseEvent, g: HostGroup) => {
+  e.preventDefault();
+  if (isRootGroup(g)) return;
+  ctxMenu.value = { kind: "group", x: e.clientX, y: e.clientY, group: g };
+};
+/** 本地环境分组由本机 shell 自动生成，不允许删除 */
+const isLocalEnvGroup = (g: HostGroup) => g.name === LOCAL_ENV_GROUP;
+/** 统计分组子树内的主机数（含子分组），用于删除前提示 */
+const countGroupHosts = (g: HostGroup): number =>
+  g.hosts.length + (g.children ?? []).reduce((n, c) => n + countGroupHosts(c), 0);
+/** 删除分组：有主机时二选一（主机上移 / 连同主机删除），删除前给出对应确认 */
+const deleteGroupCtx = (g: HostGroup, deleteHosts = false) => {
+  const count = countGroupHosts(g);
+  const tip =
+    count === 0
+      ? `确定删除分组「${g.name}」？`
+      : deleteHosts
+        ? `分组「${g.name}」下还有 ${count} 台主机，将连同主机及其已开终端一并删除，操作不可恢复。确定吗？`
+        : `分组「${g.name}」下还有 ${count} 台主机，删除分组后这些主机将移动到上一级分组。确定吗？`;
+  if (!window.confirm(tip)) return;
+  session.deleteGroup(g.id, { deleteHosts });
 };
 const closeCtxMenu = () => {
   ctxMenu.value = null;
@@ -250,6 +279,7 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
       :style="{ paddingLeft: GROUP_INDENT + depth * INDENT_STEP + 'px' }"
       draggable="true"
       @click="session.toggleGroup(g.id)"
+      @contextmenu.prevent.stop="onGroupContextMenu($event, g)"
       @dragstart="onDragStart($event, g.id, 'group')"
       @dragend="onDragEnd"
     >
@@ -268,12 +298,13 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
         :key="h.id"
         class="sp-item"
         :class="{
+          sel: session.selectedHostId === h.id,
           'drop-before': session.dragOver?.id === h.id && session.dragOver.position === 'before',
           'drop-after': session.dragOver?.id === h.id && session.dragOver.position === 'after',
         }"
         :style="{ paddingLeft: (isRootGroup(g) ? ROOT_HOST_INDENT : HOST_INDENT + depth * INDENT_STEP) + 'px' }"
         :draggable="!h.shell"
-        @click="onHostClick"
+        @click="onHostClick(h)"
         @dblclick="openHost(h)"
         @contextmenu="onHostContextMenu($event, h)"
         @dragstart="onDragStart($event, h.id, 'host')"
@@ -301,7 +332,7 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
     </div>
   </div>
 
-  <!-- 右键菜单：重命名 / 编辑 / 复制为新主机 / 开新终端 / 删除（纯单击仅选中，防误触） -->
+  <!-- 右键菜单：主机（重命名/编辑/复制/打开/删除）与分组（删除分组）共用 -->
   <Teleport to="body">
     <div
       v-if="ctxMenu"
@@ -314,11 +345,21 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
         :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
         @click.stop
       >
-        <div class="ctx-item" @click="startRename(ctxMenu.host); closeCtxMenu()">重命名</div>
-        <div class="ctx-item" @click="session.openEditHost(ctxMenu.host); closeCtxMenu()">编辑</div>
-        <div v-if="ctxMenu.host.address" class="ctx-item" @click="session.requestDuplicateHost(ctxMenu.host); closeCtxMenu()">复制为新主机</div>
-        <div class="ctx-item" @click="openHost(ctxMenu.host); closeCtxMenu()">打开</div>
-        <div class="ctx-item danger" @click="deleteHostCtx(ctxMenu.host); closeCtxMenu()">删除</div>
+        <template v-if="ctxMenu.kind === 'host'">
+          <div class="ctx-item" @click="startRename(ctxMenu.host); closeCtxMenu()">重命名</div>
+          <div class="ctx-item" @click="session.openEditHost(ctxMenu.host); closeCtxMenu()">编辑</div>
+          <div v-if="ctxMenu.host.address" class="ctx-item" @click="session.requestDuplicateHost(ctxMenu.host); closeCtxMenu()">复制为新主机</div>
+          <div class="ctx-item" @click="openHost(ctxMenu.host); closeCtxMenu()">打开</div>
+          <div class="ctx-item danger" @click="deleteHostCtx(ctxMenu.host); closeCtxMenu()">删除</div>
+        </template>
+        <template v-else>
+          <div v-if="isLocalEnvGroup(ctxMenu.group)" class="ctx-item disabled" title="本地环境分组不可删除">本地环境不可删除</div>
+          <template v-else-if="countGroupHosts(ctxMenu.group) > 0">
+            <div class="ctx-item" @click="deleteGroupCtx(ctxMenu.group, false); closeCtxMenu()">删除分组（主机上移）</div>
+            <div class="ctx-item danger" @click="deleteGroupCtx(ctxMenu.group, true); closeCtxMenu()">删除分组及主机</div>
+          </template>
+          <div v-else class="ctx-item danger" @click="deleteGroupCtx(ctxMenu.group); closeCtxMenu()">删除分组</div>
+        </template>
       </div>
     </div>
   </Teleport>
@@ -451,6 +492,12 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
   background: var(--border);
 }
 
+/* 选中态：与连接树保持一致（弱蓝填充 + 左侧 accent 条） */
+.sp-item.sel {
+  background: rgba(137, 180, 250, 0.14);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
 .sp-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -510,5 +557,12 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
 }
 .ctx-item.danger:hover {
   background: rgba(243, 139, 168, 0.15);
+}
+/* 受保护分组的禁用项：弱化且无 hover 反馈 */
+.ctx-item.disabled {
+  color: var(--fg-dim);
+}
+.ctx-item.disabled:hover {
+  background: transparent;
 }
 </style>

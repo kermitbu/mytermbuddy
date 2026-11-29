@@ -154,6 +154,9 @@ export type DropPosition = "into" | "before" | "after";
 /** 无分组主机的承载容器 id：name 为空、不渲染分组标题，仅作为根级主机列表 */
 export const ROOT_GROUP_ID = "__root__";
 
+/** 本地环境分组名（Rust 种子本地 shell 时的默认分组路径，禁止删除） */
+export const LOCAL_ENV_GROUP = "本地环境";
+
 export const useSessionStore = defineStore("session", () => {
   // --- state ---
   // 主区 pane 树（引入以按主机汇总已开终端；paneStore 不反向依赖本 store，无循环引用）
@@ -236,6 +239,10 @@ export const useSessionStore = defineStore("session", () => {
   // --- actions ---
   const selectHost = (id: string) => {
     selectedHostId.value = id;
+  };
+  /** 清空主机选中态（点击分组 / 空白处时调用），不影响当前会话与主区 */
+  const clearHostSelection = () => {
+    selectedHostId.value = null;
   };
   const selectSession = (id: string) => {
     selectedSessionId.value = id;
@@ -487,6 +494,53 @@ export const useSessionStore = defineStore("session", () => {
     const before = JSON.stringify(hostGroups.value);
     ensureGroupPath(path);
     return JSON.stringify(hostGroups.value) !== before;
+  };
+
+  /**
+   * 删除分组（含子分组）。组内有主机时由调用方选择：
+   * - 默认：主机迁移到上一级分组（根级即「无分组」）；
+   * - deleteHosts=true：连同主机及其已开终端一并删除。
+   * 分组本身不落库，只由主机的 group 路径派生出树，迁移/删除主机后同步持久化即可。
+   */
+  const deleteGroup = (groupId: string, opts: { deleteHosts?: boolean } = {}) => {
+    if (groupId === ROOT_GROUP_ID) return;
+    type Found = { group: HostGroup; siblings: HostGroup[]; parent: HostGroup | null; parentPath: string };
+    const find = (list: HostGroup[], id: string, parentPath: string, parent: HostGroup | null): Found | null => {
+      for (const g of list) {
+        if (g.id === id) return { group: g, siblings: list, parent, parentPath };
+        const childPath = parentPath ? `${parentPath}/${g.name}` : g.name;
+        const hit = g.children ? find(g.children, id, childPath, g) : null;
+        if (hit) return hit;
+      }
+      return null;
+    };
+    const found = find(hostGroups.value, groupId, "", null);
+    if (!found) return;
+    const { group, siblings, parent, parentPath } = found;
+    // 本地环境分组由本机 shell 自动生成，禁止删除
+    if ((parentPath ? `${parentPath}/${group.name}` : group.name) === LOCAL_ENV_GROUP) return;
+    // 收集子树内所有主机，再按调用方选择迁移或删除
+    const hosts: Host[] = [];
+    const collect = (node: HostGroup) => {
+      hosts.push(...node.hosts);
+      for (const c of node.children ?? []) collect(c);
+    };
+    collect(group);
+    if (opts.deleteHosts) {
+      // 连同主机删除：deleteHost 内部会关闭终端并同步 remove_host / host_remove
+      for (const h of hosts) deleteHost(h.id);
+    } else {
+      const dest = parent ?? ensureRootGroup();
+      const destPath = parent ? parentPath : "";
+      for (const h of hosts) {
+        h.group = destPath;
+        dest.hosts.push(h);
+        setHostGroup(h.id, destPath);
+      }
+    }
+    group.hosts = [];
+    const idx = siblings.indexOf(group);
+    if (idx >= 0) siblings.splice(idx, 1);
   };
 
   /** 折叠所有分组（含递归子分组），供「折叠/展开所有」使用 */
@@ -915,8 +969,10 @@ export const useSessionStore = defineStore("session", () => {
     setHostGroup((moved as Host).id, "");
   };
 
-  /** 本地环境分组名（Rust 种子本地 shell 时的默认分组路径） */
-  const LOCAL_ENV_GROUP = "本地环境";
+  /**
+   * 本地环境分组名（Rust 种子本地 shell 时的默认分组路径）
+   * 已提升为模块级常量 LOCAL_ENV_GROUP，供组件判断是否受保护
+   */
 
   /**
    * 启动会话数据同步：先从主机库加载配置，再订阅 `session-list` 事件持续更新连接状态。
@@ -1120,6 +1176,7 @@ export const useSessionStore = defineStore("session", () => {
     selectedHostSessions,
     selectedSession,
     selectHost,
+    clearHostSelection,
     selectSession,
     renameSession,
     closeSession,
@@ -1136,6 +1193,7 @@ export const useSessionStore = defineStore("session", () => {
     requestCreateHost,
     openHostNewTab,
     createGroup,
+    deleteGroup,
     collapseAllGroups,
     expandAllGroups,
     areAllGroupsCollapsed,

@@ -18,6 +18,18 @@ const session = useSessionStore();
 const pane = usePaneStore();
 const cfg = useConfigStore();
 const pinnedStore = usePinnedStore();
+
+/**
+ * 点击主机项以外的位置（分组标题、空白、连接树、其他面板）时取消主机列表选中态。
+ * 用 pointerdown 捕获，早于行的 click 选中执行；主机行自身点击仍由 GroupTree 处理。
+ */
+const onDocPointerDown = (e: PointerEvent) => {
+  const target = e.target as HTMLElement | null;
+  if (!target || target.closest(".sp-item")) return;
+  if (session.selectedHostId) session.clearHostSelection();
+};
+onMounted(() => document.addEventListener("pointerdown", onDocPointerDown, true));
+onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown, true));
 // 两段折叠状态（false=展开，true=折叠），类 VSCode 资源管理器分区
 const collapsed = reactive({ groups: false, connections: false });
 const toggle = (key: "groups" | "connections") => {
