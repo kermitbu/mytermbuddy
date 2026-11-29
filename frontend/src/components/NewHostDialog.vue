@@ -10,7 +10,7 @@
 import { ref, watch, computed } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
 import { useSshKeysStore } from "../stores/sshKeysStore";
-import { LINUX_ICONS, nf } from "../nerdIcons";
+import { hostGlyphColor, LINUX_ICONS, nf } from "../nerdIcons";
 
 /** 主机图标颜色预设：改用高饱和色，保证在深/浅主题下都醒目；
  *  有意与终端 tab 的柔和强调色板分开，避免随机默认色发灰看不清 */
@@ -24,6 +24,9 @@ const COLOR_SWATCHES = [
   "#9254de", // 紫
   "#f759ab", // 粉
 ] as const;
+
+/** 「恢复默认色」使用的固定色：取色板里的高饱和蓝，深浅主题下都清晰 */
+const DEFAULT_HOST_COLOR = "#40a9ff";
 
 /** 从预设色板随机取一个颜色，作为添加主机的默认图标色（每次打开对话框重新随机） */
 const randomColor = (): string =>
@@ -43,8 +46,8 @@ const showHostPassword = ref(false);
 const hostPort = ref(22);
 /** 为主机挑选的图标 codepoint（nf-linux-* 系列）。默认选第一个「Linux (Tux)」企鹅 */
 const hostIcon = ref(0xf31a);
-/** 为主机图标挑选的颜色（十六进制）。新建时随机选一个；编辑时取已有色或回退列表文字色 */
-const hostColor = ref("#cdd6f4");
+/** 为主机图标挑选的颜色（十六进制）。始终为有效色值，避免原生取色器显示成黑色 */
+const hostColor = ref(DEFAULT_HOST_COLOR);
 
 // 认证方式（password=密码 / key=引用密钥库密钥 / key_inline=内联私钥）
 const authMethod = ref<"password" | "key" | "key_inline">("password");
@@ -137,7 +140,8 @@ watch(
       hostPassword.value = "";
       hostPort.value = h.port ?? 22;
       hostIcon.value = typeof h.icon === "number" ? h.icon : 0xf31a;
-      hostColor.value = h.iconColor ?? "#cdd6f4";
+      // 无显式颜色（或旧版默认蓝）时，取列表实际展示的品牌色，保证预览与列表一致
+      hostColor.value = h.iconColor && h.iconColor.toLowerCase() !== "#89b4fa" ? h.iconColor : hostGlyphColor(h);
       authMethod.value = h.authMethod || "password";
       selectedKeyId.value = h.keyId ?? "";
       x11Forwarding.value = h.x11Forwarding ?? false;
@@ -174,14 +178,16 @@ const canConfirm = computed(() => {
   return hostPassword.value.length > 0;
 });
 
-const confirmHost = () => {
+/** 保存主机；connect=true 时保存后立即连接（新建）或继续连接（编辑补全凭据） */
+const saveHost = (connect: boolean) => {
   if (!canConfirm.value) return;
   const targetAddress = hostAddress.value.trim();
-  // 名称可空时用地址兜底，避免分组树里出现空白行
-  const connectAfter = session.connectAfterHostEdit;
+  // 名称可空时用地址兜底，避免分组树里出现空白行；补全凭据场景始终继续连接
+  const connectAfter = session.connectAfterHostEdit || connect;
   const editingId = session.editingHostId;
   const payload = {
-    name: hostName.value.trim() || targetAddress,
+    // 名称留空时默认用「用户@IP」；未填用户则退回 IP，避免分组树出现空白行
+    name: hostName.value.trim() || (hostUser.value.trim() ? `${hostUser.value.trim()}@${targetAddress}` : targetAddress),
     groupName: hostGroupName.value.trim(),
     address: targetAddress, // 去首尾空格，避免 "192.168.100.137 " 之类被原样传后端导致解析失败 (os error 11001)
     user: hostUser.value.trim(),
@@ -199,16 +205,20 @@ const confirmHost = () => {
     session.updateHost(editingId, payload);
     session.editingHostId = null;
   } else {
-    session.createHost(payload);
+    session.createHost(payload, connectAfter);
   }
   session.showNewHostDialog = false;
   session.connectAfterHostEdit = false;
-  // 连接时补全凭据：保存成功后用最新主机配置继续连接
+  // 编辑场景的连接（如补全凭据）在保存后继续发起
   if (connectAfter && editingId) {
     const host = session.findHostById(editingId);
     if (host) session.openHostNewTab(host);
   }
 };
+/** 仅添加 / 保存，不自动连接（新建主机默认行为） */
+const confirmHost = () => saveHost(false);
+/** 添加并立即连接 */
+const confirmAndConnect = () => saveHost(true);
 const cancelHost = () => {
   session.editingHostId = null;
   session.connectAfterHostEdit = false;
@@ -283,7 +293,7 @@ const closeTopLayer = () => {
           <!-- 主机名 / 分组属于展示与归类信息，放在连接参数之后 -->
           <label class="modal-row">
             <span>主机名</span>
-            <input v-model="hostName" placeholder="如 prod-web-01（可空）" @keyup.enter="confirmHost" />
+            <input v-model="hostName" placeholder="如 prod-web-01（留空则用户@IP）" @keyup.enter="confirmHost" />
           </label>
           <label class="modal-row">
             <span>分组</span>
@@ -366,11 +376,11 @@ const closeTopLayer = () => {
                   @click="hostColor = c"
                 ></button>
                 <button
-                  v-if="hostColor"
+                  v-if="hostColor.toLowerCase() !== DEFAULT_HOST_COLOR"
                   type="button"
                   class="swatch clear"
                   title="恢复默认色"
-                  @click="hostColor = ''"
+                  @click="hostColor = DEFAULT_HOST_COLOR"
                 >×</button>
               </div>
             </div>
@@ -378,7 +388,15 @@ const closeTopLayer = () => {
         </div>
         <div class="modal-actions">
           <button class="btn" @click="cancelHost">取消</button>
-          <button class="btn ok" :disabled="!canConfirm" @click="confirmHost">确定</button>
+          <template v-if="session.editingHostId">
+            <button class="btn ok" :disabled="!canConfirm" @click="confirmHost">
+              {{ session.connectAfterHostEdit ? '保存并连接' : '保存' }}
+            </button>
+          </template>
+          <template v-else>
+            <button class="btn" :disabled="!canConfirm" @click="confirmAndConnect">添加并连接</button>
+            <button class="btn ok" :disabled="!canConfirm" @click="confirmHost">添加</button>
+          </template>
         </div>
         <!-- 从密钥下拉的「添加新私钥…」展开：贴在弹窗右侧，导入后自动选中 -->
         <div v-if="showKeyImport" class="key-import-panel">
