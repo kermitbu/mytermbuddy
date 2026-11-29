@@ -340,7 +340,24 @@ export const useSessionStore = defineStore("session", () => {
    * 关键：`Host` 不含 `ssh` 连接对象，必须显式构造 `ssh` 再传给 `openTerminalForHost`（见 TS 规约 §3.6）；
    * 直接透传 `Host` 会让 `tab.ssh` 为空、后端回退本地 shell（如 PowerShell）。SSH 主机构造 ssh 对象，本地主机传 shell。
    */
+  /** 判断 SSH 主机是否缺少登录凭据（密码 / 密钥库引用 / 内联私钥） */
+  const hasCredential = (h: Host): boolean => {
+    if (h.authMethod === "key") return !!h.keyId;
+    if (h.authMethod === "key_inline") return !!(h.keyData && h.keyData.trim());
+    return !!(h.password && h.password.length > 0);
+  };
+
+  /** 连接时因缺少凭据而打开编辑弹窗；NewHostDialog 保存后据此自动继续连接 */
+  const connectAfterHostEdit = ref(false);
+
   const openHostNewTab = (h: Host): string => {
+    // SSH 主机缺少凭据时先引导补全：打开编辑弹窗，保存后自动继续连接
+    if (h.hostType === "ssh" && h.address && !hasCredential(h)) {
+      editingHostId.value = h.id;
+      connectAfterHostEdit.value = true;
+      showNewHostDialog.value = true;
+      return "";
+    }
     const sid = pane.openTerminalForHost(
       h.hostType === "ssh" && h.address
         ? {
@@ -1115,6 +1132,7 @@ export const useSessionStore = defineStore("session", () => {
     updateHost,
     renameHost,
     showNewHostDialog,
+    connectAfterHostEdit,
     requestCreateHost,
     openHostNewTab,
     createGroup,

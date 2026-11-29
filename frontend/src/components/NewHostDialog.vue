@@ -46,6 +46,11 @@ const hostColor = ref("#cdd6f4");
 
 // 认证方式（password=密码 / key=引用密钥库密钥 / key_inline=内联私钥）
 const authMethod = ref<"password" | "key" | "key_inline">("password");
+
+/** 切到「密钥」认证：默认用密钥库来源；已在密钥认证下则保持当前来源 */
+const selectKeyAuth = () => {
+  if (authMethod.value === "password") authMethod.value = "key";
+};
 const selectedKeyId = ref("");
 const inlineKeyData = ref("");
 const keyPassphrase = ref("");
@@ -107,29 +112,27 @@ watch(
 /** 分组下拉只列真实分组，排除无分组容器（空名） */
 const groupOptions = computed(() => session.hostGroups.filter((g) => !!g.name));
 
-/** 必要信息齐全才可确认：IP、用户必填；分组可选（留空放在最外层）；按认证方式校验对应凭证 */
+/** 保存门槛：只要求填主机地址（IP/域名），用户名与凭据可留空、连接时再补；
+ *  由「连接缺凭据」触发的补全流程例外：必须补齐对应凭据才能继续连接。 */
 const canConfirm = computed(() => {
   const addr = hostAddress.value.trim();
-  const user = hostUser.value.trim();
-  const authOk =
-    authMethod.value === "key"
-      ? !!selectedKeyId.value
-      : authMethod.value === "key_inline"
-        ? inlineKeyData.value.trim().length > 0
-        : session.editingHostId
-          ? true
-          : hostPassword.value.length > 0;
-  // X11 DISPLAY 可选：留空时后端 build_x11_config 返回 None（自动放弃转发、不中断连接），
-  // 与后端语义保持一致；DISPLAY 非空时的回环校验也在后端，前端不重复规则。
-  return !!addr && !!user && authOk;
+  if (!addr) return false;
+  if (!session.connectAfterHostEdit) return true;
+  if (authMethod.value === "key") return !!selectedKeyId.value;
+  if (authMethod.value === "key_inline") return inlineKeyData.value.trim().length > 0;
+  return hostPassword.value.length > 0;
 });
 
 const confirmHost = () => {
   if (!canConfirm.value) return;
+  const targetAddress = hostAddress.value.trim();
+  // 名称可空时用地址兜底，避免分组树里出现空白行
+  const connectAfter = session.connectAfterHostEdit;
+  const editingId = session.editingHostId;
   const payload = {
-    name: hostName.value.trim(),
+    name: hostName.value.trim() || targetAddress,
     groupName: hostGroupName.value.trim(),
-    address: hostAddress.value.trim(), // 去首尾空格，避免 "192.168.100.137 " 之类被原样传后端导致解析失败 (os error 11001)
+    address: targetAddress, // 去首尾空格，避免 "192.168.100.137 " 之类被原样传后端导致解析失败 (os error 11001)
     user: hostUser.value.trim(),
     password: hostPassword.value, // 密码不 trim（可能含有意空格）
     port: Number(hostPort.value) || 22,
@@ -143,16 +146,23 @@ const confirmHost = () => {
     x11Display: x11Display.value.trim(),
     x11Cookie: x11Cookie.value || undefined,
   };
-  if (session.editingHostId) {
-    session.updateHost(session.editingHostId, payload);
+  if (editingId) {
+    session.updateHost(editingId, payload);
     session.editingHostId = null;
   } else {
     session.createHost(payload);
   }
   session.showNewHostDialog = false;
+  session.connectAfterHostEdit = false;
+  // 连接时补全凭据：保存成功后用最新主机配置继续连接
+  if (connectAfter && editingId) {
+    const host = session.findHostById(editingId);
+    if (host) session.openHostNewTab(host);
+  }
 };
 const cancelHost = () => {
   session.editingHostId = null;
+  session.connectAfterHostEdit = false;
   session.showNewHostDialog = false;
 };
 </script>
@@ -161,8 +171,9 @@ const cancelHost = () => {
   <Teleport to="body">
     <div v-if="session.showNewHostDialog" class="modal-mask" @click.self="cancelHost" v-esc-close="cancelHost">
       <div class="modal">
-        <div class="modal-title">{{ session.editingHostId ? '编辑主机' : '添加主机' }}</div>
+        <div class="modal-title">{{ session.connectAfterHostEdit ? '补全登录凭据' : session.editingHostId ? '编辑主机' : '添加主机' }}</div>
         <div class="modal-body">
+          <p v-if="session.connectAfterHostEdit" class="modal-desc">该主机缺少登录凭据，补全后将自动连接。</p>
           <label class="modal-row">
             <span>IP</span>
             <input v-model="hostAddress" placeholder="主机 IP 或域名（必填）" @keyup.enter="confirmHost" />
@@ -171,36 +182,72 @@ const cancelHost = () => {
             <span>用户</span>
             <input v-model="hostUser" placeholder="登录用户名（必填，如 root）" @keyup.enter="confirmHost" />
           </label>
+          <!-- 认证方式收敛为「密码 / 密钥」；密钥下再切换私钥来源，后端仍区分 key / key_inline -->
           <label class="modal-row">
             <span>认证</span>
             <div class="auth-seg">
               <button type="button" :class="{ sel: authMethod === 'password' }" @click="authMethod = 'password'">密码</button>
-              <button type="button" :class="{ sel: authMethod === 'key' }" @click="authMethod = 'key'">密钥库</button>
-              <button type="button" :class="{ sel: authMethod === 'key_inline' }" @click="authMethod = 'key_inline'">私钥</button>
+              <button type="button" :class="{ sel: authMethod !== 'password' }" @click="selectKeyAuth">密钥</button>
             </div>
           </label>
           <label class="modal-row" v-if="authMethod === 'password'">
             <span>密码</span>
             <input v-model="hostPassword" type="password" :placeholder="session.editingHostId ? '留空则保留原密码' : '登录密码（必填）'" @keyup.enter="confirmHost" />
           </label>
-          <label class="modal-row" v-else-if="authMethod === 'key'">
-            <span>密钥</span>
-            <select v-model="selectedKeyId" class="auth-key-select">
-              <option value="">选择已保存密钥…</option>
-              <option v-for="k in ks.keys" :key="k.id" :value="k.id">{{ k.id }}（{{ k.algorithm }}）</option>
-            </select>
+          <label class="modal-row" v-else>
+            <span>来源</span>
+            <div class="auth-seg">
+              <button type="button" :class="{ sel: authMethod === 'key' }" @click="authMethod = 'key'">密钥库</button>
+              <button type="button" :class="{ sel: authMethod === 'key_inline' }" @click="authMethod = 'key_inline'">粘贴私钥</button>
+            </div>
           </label>
-          <label class="modal-row" v-if="authMethod === 'key' || authMethod === 'key_inline'">
-            <span>口令</span>
-            <input v-model="keyPassphrase" type="password" placeholder="私钥口令（可选）" @keyup.enter="confirmHost" />
+          <label class="modal-row" v-if="authMethod === 'key'">
+            <span>密钥</span>
+            <div class="auth-key-body">
+              <select v-model="selectedKeyId" class="auth-key-select">
+                <option value="">选择已保存密钥…</option>
+                <option v-for="k in ks.keys" :key="k.id" :value="k.id">{{ k.id }}（{{ k.algorithm }}）</option>
+              </select>
+              <span v-if="!ks.keys.length" class="auth-key-empty">暂无密钥，请先在 SSH 密钥面板导入</span>
+            </div>
           </label>
           <label class="modal-row" v-if="authMethod === 'key_inline'">
             <span>私钥</span>
             <textarea v-model="inlineKeyData" rows="5" placeholder="粘贴 OpenSSH / PEM 私钥内容" class="auth-key-area"></textarea>
           </label>
+          <label class="modal-row" v-if="authMethod !== 'password'">
+            <span>口令</span>
+            <input v-model="keyPassphrase" type="password" placeholder="私钥口令（可选）" @keyup.enter="confirmHost" />
+          </label>
           <label class="modal-row">
             <span>端口</span>
             <input v-model="hostPort" type="number" placeholder="22" @keyup.enter="confirmHost" />
+          </label>
+          <!-- 主机名 / 分组属于展示与归类信息，放在连接参数之后 -->
+          <label class="modal-row">
+            <span>主机名</span>
+            <input v-model="hostName" placeholder="如 prod-web-01（可空）" @keyup.enter="confirmHost" />
+          </label>
+          <label class="modal-row">
+            <span>分组</span>
+            <div class="group-combo">
+              <input
+                v-model="hostGroupName"
+                placeholder="分组（可选，留空放在最外层；可 / 多级，如 环境/区域）"
+                @focus="groupOpen = true"
+                @blur="groupOpen = false"
+                @keyup.enter="confirmHost"
+              />
+              <div v-show="groupOpen" class="group-pop">
+                <div
+                  v-for="g in groupOptions"
+                  :key="g.id"
+                  @mousedown.prevent="hostGroupName = g.name; groupOpen = false"
+                >
+                  {{ g.name }}
+                </div>
+              </div>
+            </div>
           </label>
           <!-- SSH X11 转发：远端 GUI 程序经此连接显示到本地 X Server（仅回环地址） -->
           <div class="x11-block">
@@ -270,31 +317,6 @@ const cancelHost = () => {
                 >×</button>
               </div>
             </div>
-          </label>
-          <label class="modal-row">
-            <span>分组</span>
-            <div class="group-combo">
-              <input
-                v-model="hostGroupName"
-                placeholder="分组（可选，留空放在最外层；可 / 多级，如 环境/区域）"
-                @focus="groupOpen = true"
-                @blur="groupOpen = false"
-                @keyup.enter="confirmHost"
-              />
-              <div v-show="groupOpen" class="group-pop">
-                <div
-                  v-for="g in groupOptions"
-                  :key="g.id"
-                  @mousedown.prevent="hostGroupName = g.name; groupOpen = false"
-                >
-                  {{ g.name }}
-                </div>
-              </div>
-            </div>
-          </label>
-          <label class="modal-row">
-            <span>主机名</span>
-            <input v-model="hostName" placeholder="如 prod-web-01（可空）" @keyup.enter="confirmHost" />
           </label>
         </div>
         <div class="modal-actions">
@@ -448,6 +470,17 @@ const cancelHost = () => {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
+}
+.auth-key-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.auth-key-empty {
+  color: var(--fg-dim);
+  font-size: calc(var(--ui-font-size) - 2px);
 }
 .auth-key-select {
   flex: 1;

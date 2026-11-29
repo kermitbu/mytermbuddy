@@ -139,7 +139,8 @@ const onTabTitleDblClick = (t: TermTab) => {
   const host = session.allHosts.find((h) => h.id === t.hostId);
   if (!host) return;
   const newId = session.openHostNewTab(host);
-  if (store.activePaneId) store.activateTab(store.activePaneId, newId);
+  // 缺少凭据时 openHostNewTab 会改为打开补全弹窗并返回空串，此处不能激活空 tab
+  if (newId && store.activePaneId) store.activateTab(store.activePaneId, newId);
 };
 
 // ========== tab 同 pane 内拖拽重排（视觉指示） ==========
