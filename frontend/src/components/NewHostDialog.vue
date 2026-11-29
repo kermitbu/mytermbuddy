@@ -10,6 +10,7 @@
 import { ref, watch, computed } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
 import { useSshKeysStore } from "../stores/sshKeysStore";
+import { usePanelStore } from "../stores/panelStore";
 import { hostGlyphColor, LINUX_ICONS, nf } from "../nerdIcons";
 
 /** 主机图标颜色预设：改用高饱和色，保证在深/浅主题下都醒目；
@@ -34,6 +35,7 @@ const randomColor = (): string =>
 
 const session = useSessionStore();
 const ks = useSshKeysStore();
+const panel = usePanelStore();
 
 const groupOpen = ref(false);
 const hostName = ref("");
@@ -232,6 +234,11 @@ const closeTopLayer = () => {
   }
   cancelHost();
 };
+/** 引导配置 VcXsrv：关闭主机弹窗并跳到设置页（未保存输入会丢弃，属主动跳转） */
+const gotoX11Settings = () => {
+  cancelHost();
+  panel.selectPanel("settings");
+};
 </script>
 
 <template>
@@ -239,7 +246,7 @@ const closeTopLayer = () => {
     <div v-if="session.showNewHostDialog" class="modal-mask" @click.self="closeTopLayer" v-esc-close="closeTopLayer">
       <div class="modal">
         <div class="modal-title">{{ session.connectAfterHostEdit ? '补全登录凭据' : session.editingHostId ? '编辑主机' : '添加主机' }}</div>
-        <div class="modal-body">
+        <div class="modal-body host-form">
           <p v-if="session.connectAfterHostEdit" class="modal-desc">该主机缺少登录凭据，补全后将自动连接。</p>
           <label class="modal-row">
             <span>IP</span>
@@ -321,24 +328,22 @@ const closeTopLayer = () => {
             <label class="modal-row x11-toggle">
               <span>X11 转发</span>
               <input v-model="x11Forwarding" type="checkbox" />
-              <small>在本机运行 X Server（如 VcXsrv）时可转发远端图形程序</small>
+              <small>
+                转到<button type="button" class="x11-settings-link" @click.stop.prevent="gotoX11Settings">设置中心</button>配置 X Server
+              </small>
             </label>
-            <template v-if="x11Forwarding">
-              <label class="modal-row">
-                <span>DISPLAY</span>
-                <input v-model="x11Display" placeholder="127.0.0.1:0.0（仅回环，可留空）" @keyup.enter="confirmHost" />
-              </label>
-              <label class="modal-row">
-                <span>Cookie</span>
-                <input v-model="x11Cookie" type="password" :placeholder="session.editingHostId ? '留空则沿用原值 / 禁用访问控制' : 'X11 认证 cookie（可留空）'" @keyup.enter="confirmHost" />
-              </label>
-              <div class="x11-guide">
-                <p>
-                  MyTerm 不内置 X Server。本机 VcXsrv 路径请在
-                  <strong>设置 → X11 转发</strong>中配置。
-                </p>
+            <div class="x11-details" :class="{ open: x11Forwarding }">
+              <div class="x11-details-inner">
+                <label class="modal-row">
+                  <span>DISPLAY</span>
+                  <input v-model="x11Display" :disabled="!x11Forwarding" placeholder="127.0.0.1:0.0（仅回环，可留空）" @keyup.enter="confirmHost" />
+                </label>
+                <label class="modal-row">
+                  <span>Cookie</span>
+                  <input v-model="x11Cookie" type="password" :disabled="!x11Forwarding" :placeholder="session.editingHostId ? '留空则沿用原值 / 禁用访问控制' : 'X11 认证 cookie（可留空）'" @keyup.enter="confirmHost" />
+                </label>
               </div>
-            </template>
+            </div>
           </div>
           <label class="modal-row icon-row">
             <span>图标</span>
@@ -469,20 +474,52 @@ const closeTopLayer = () => {
   padding-top: 8px;
   margin-top: 2px;
 }
+/* X11 明细：用 grid 行高 0fr↔1fr 过渡，展开/收起时弹窗高度平滑变化，不再瞬间跳变 */
+.x11-details {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.18s ease;
+}
+.x11-details.open {
+  grid-template-rows: 1fr;
+}
+.x11-details-inner {
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+}
+/* 表单标签列随字号缩放：默认 44px 放不下 DISPLAY 等较长标签，会压到输入框上 */
+.host-form .modal-row > span {
+  width: 4.8em;
+  text-align: right;
+}
+/* 勾选框恢复原生尺寸：避免继承 .modal-row input 的 flex:1 与内边距，导致左边缘比输入框偏右 */
+.x11-toggle input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+}
 .x11-toggle small {
   color: var(--fg-dim);
   font-size: calc(var(--ui-font-size) - 2px);
   line-height: 1.3;
+  white-space: nowrap;
 }
-/* X11 路径指引：弱化文字，指向设置页 */
-.x11-guide {
-  color: var(--fg-dim);
-  font-size: calc(var(--ui-font-size) - 2px);
-  line-height: 1.4;
-  padding: 4px 0 2px;
-}
-.x11-guide p {
-  margin: 2px 0;
+/* 指引链接：跳转设置页配置 VcXsrv 路径 */
+.x11-settings-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: inherit;
+  text-decoration: underline;
+  cursor: default;
 }
 /* 图标选择：一行自动换行的 Nerd Font 字形网格（nf-linux-* 系列） */
 .icon-row {

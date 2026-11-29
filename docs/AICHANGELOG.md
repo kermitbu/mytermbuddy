@@ -1,5 +1,54 @@
 # AI 变更记录
 
+## 2026-11-29 主机表单标签右对齐
+
+- 背景/动机：字段标签左对齐时长短不一，右侧参差，视觉不够整齐。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 的 `.host-form .modal-row > span` 增加 `text-align: right`。
+- 约束与权衡：仅主机表单生效，私钥侧挂面板保持原样；输入框起始位置不变。
+- 验证：`npx vue-tsc --noEmit` 通过。
+
+## 2026-11-29 加宽主机表单标签列，修复 DISPLAY 重叠
+
+- 背景/动机：标签列固定 44px，「DISPLAY」这类较长标签会溢出压到右侧输入框上。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 主表单容器加 `.host-form`，标签列改为 `width: 4.8em`（随界面字号缩放）；私钥侧挂面板不受影响。
+- 约束与权衡：所有输入框左边缘统一右移，X11 勾选框仍与输入框对齐。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：DISPLAY 标签完整显示且不与输入框重叠。
+
+## 2026-11-29 调整 X11 提示措辞
+
+- 背景/动机：原「需本地 X Server（如 VcXsrv）·去设置配置」表述生硬，没有说明入口在哪。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 提示改为「转到设置中心配置 X Server」，「设置中心」保持可点击并跳转设置页。
+- 约束与权衡：仍保持单行（`white-space: nowrap`）。
+- 验证：`npx vue-tsc --noEmit` 通过。
+
+## 2026-11-29 修正 X11 勾选框与输入框左对齐
+
+- 背景/动机：X11 勾选框继承了 `.modal-row input` 的 `flex: 1` 与 8px 内边距，视觉左边缘比上方输入框偏右。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 为 `.x11-toggle input[type="checkbox"]` 增加专用样式（`flex: 0 0 auto`、14×14、margin/padding 0），使其与文本输入框同一左起点。
+- 约束与权衡：仅影响 X11 勾选框，不改动全局 `.modal-row input` 规则。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：勾选框左边缘与上方输入框对齐。
+
+## 2026-11-29 精简 X11 提示文案为一行
+
+- 背景/动机：X11 勾选行旁的提示与展开后的指引段落内容重复、占多行。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 提示精简为「需本地 X Server（如 VcXsrv）·去设置配置」，并 `white-space: nowrap` 保证单行；删除展开区里重复的 `.x11-guide` 段落及样式。
+- 约束与权衡：说明集中到勾选行，DISPLAY / Cookie 的用法由各自 placeholder 承担。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：提示保持一行、弹窗宽度不变。
+
+## 2026-11-29 X11 提示增加「去设置配置」引导
+
+- 背景/动机：X11 勾选项旁的提示只说明可转发，没有指出 VcXsrv 需先在设置中配置路径。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 提示文案补充引导，并新增「去设置配置」链接；点击关闭主机弹窗并 `panel.selectPanel("settings")` 跳到设置页。链接用 `@click.stop.prevent`，避免触发外层 label 的勾选。
+- 约束与权衡：跳转是主动操作，未保存的主机表单内容会丢弃（与 X11MissingDialog 的「打开设置」一致）。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：点击链接不切换勾选，并打开设置页。
+
+## 2026-11-29 X11 明细展开改为平滑过渡
+
+- 背景/动机：勾选「X11 转发」会让添加主机弹窗高度瞬间变化，观感突兀。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 将 DISPLAY / Cookie / 指引包进 `.x11-details`，用 `grid-template-rows: 0fr ↔ 1fr` + `transition` 做展开收起动画；明细常驻 DOM，收起时 `overflow: hidden` 裁剪，输入框在未启用时 `disabled`。
+- 约束与权衡：依赖 WebView2 对 grid 行高过渡的支持（Chromium 117+）；不支持时退化为瞬时展开，功能不受影响。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：勾选 / 取消 X11 时高度平滑变化，无瞬间跳变。
+
 ## 2026-11-29 主机名留空时默认使用「用户@IP」
 
 - 背景/动机：新建主机时名称留空只回退到 IP，辨识度不足；改为默认 `用户@IP`。
