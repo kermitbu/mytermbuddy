@@ -151,7 +151,7 @@ const cancelHost = () => {
 
 <template>
   <Teleport to="body">
-    <div v-if="session.showNewHostDialog" class="modal-mask" @click.self="cancelHost">
+    <div v-if="session.showNewHostDialog" class="modal-mask" @click.self="cancelHost" v-esc-close="cancelHost">
       <div class="modal">
         <div class="modal-title">{{ session.editingHostId ? '编辑主机' : '添加主机' }}</div>
         <div class="modal-body">

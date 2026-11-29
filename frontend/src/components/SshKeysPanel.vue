@@ -210,7 +210,12 @@ const onPush = async (keyId: string) => {
 
     <!-- 生成弹窗 -->
     <Teleport to="body">
-      <div v-if="showGen" class="modal-mask" @click.self="showGen = false">
+      <div
+        v-if="showGen"
+        class="modal-mask"
+        @click.self="showGen = false"
+        v-esc-close="() => { if (!ks.busy) showGen = false }"
+      >
         <div class="modal">
           <div class="modal-title">生成 SSH 密钥</div>
           <div class="modal-body">
@@ -240,7 +245,12 @@ const onPush = async (keyId: string) => {
 
     <!-- 导入弹窗 -->
     <Teleport to="body">
-      <div v-if="showImport" class="modal-mask" @click.self="showImport = false">
+      <div
+        v-if="showImport"
+        class="modal-mask"
+        @click.self="showImport = false"
+        v-esc-close="() => { if (!ks.busy) showImport = false }"
+      >
         <div class="modal">
           <div class="modal-title">导入私钥</div>
           <div class="modal-body">
@@ -271,7 +281,12 @@ const onPush = async (keyId: string) => {
 
     <!-- 凭据弹窗 -->
     <Teleport to="body">
-      <div v-if="showCred" class="modal-mask" @click.self="showCred = false">
+      <div
+        v-if="showCred"
+        class="modal-mask"
+        @click.self="showCred = false"
+        v-esc-close="() => { if (!ks.busy) showCred = false }"
+      >
         <div class="modal">
           <div class="modal-title">新建凭据对</div>
           <div class="modal-body">

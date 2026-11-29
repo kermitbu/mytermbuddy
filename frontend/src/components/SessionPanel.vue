@@ -390,7 +390,7 @@ const onLeaveRoot = () => {
 
   <!-- 新建分组弹窗 -->
   <Teleport to="body">
-    <div v-if="showGroupDialog" class="modal-mask" @click.self="cancelCreateGroup">
+    <div v-if="showGroupDialog" class="modal-mask" @click.self="cancelCreateGroup" v-esc-close="cancelCreateGroup">
       <div class="modal">
         <div class="modal-title">新建分组</div>
         <div class="modal-body">

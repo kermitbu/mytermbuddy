@@ -133,7 +133,7 @@ const cancel = () => emit("close");
 
 <template>
   <Teleport to="body">
-    <div class="modal-mask" @click.self="cancel">
+    <div class="modal-mask" @click.self="cancel" v-esc-close="cancel">
       <div class="modal bc-dialog">
         <div class="modal-title">选择群发目标</div>
         <div class="modal-body">

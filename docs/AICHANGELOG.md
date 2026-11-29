@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-11-29 弹窗支持 Esc 关闭
+
+- 背景/动机：用户要求所有弹窗在按下 Esc 时自动关闭。此前仅「关于」「X11 转发未就绪」各自实现了 Esc；「添加主机」「新建分组」「群发目标」「SSH 密钥（生成/导入/凭据）」「快速命令（命令/分组）」只能点取消或遮罩关闭。
+- 关键改动点：
+  - 新增全局指令 `frontend/src/escClose.ts`（`v-esc-close`）：弹窗挂载期间注册窗口级捕获监听，卸载即移除；多弹窗并存时仅最后挂载（最上层）响应；`isComposing` 时放行给 IME；带 `data-esc-ignore` 的控件内部不触发关闭。
+  - `frontend/src/main.ts` 注册 `app.directive("esc-close", vEscClose)`。
+  - 为 `NewHostDialog`、`SessionPanel`（新建分组）、`BroadcastTargetDialog`、`SshKeysPanel`（生成/导入/凭据三个弹窗，`ks.busy` 期间不关闭）、`QuickCommandsPanel`（命令/分组两个弹窗）的遮罩层加 `v-esc-close`。
+  - `QuickCommandsPanel` 快捷键录制输入框加 `data-esc-ignore`，保证录制时 Esc 仍是「清除已录制组合」而非关闭弹窗。
+- 约束与权衡：`AboutDialog`、`X11MissingDialog` 原已有各自的 Esc 逻辑（含焦点处理），保持不动；指令采用捕获阶段并 `stopPropagation`，避免 Esc 继续下发到终端/IME 层。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：上述弹窗按 Esc 均关闭；快捷键录制框内按 Esc 只清除组合不关弹窗；弹窗关闭后终端内 Esc 仍正常发送。
+
 ## 2026-11-28 支持生成 RSA 密钥
 
 - 背景/动机：用户问「RSA 不能自动生成吗」。此前 `key_generate` 仅支持 ed25519，因为生成走 `ring`，而 ring 不支持 RSA 密钥生成；`russh` 已开启 `rsa` 特性，具备生成能力，只是没接。

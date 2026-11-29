@@ -316,7 +316,12 @@ onUnmounted(() => {
 
   <!-- 新建/编辑命令弹窗 -->
   <Teleport to="body">
-    <div v-if="showCommandDialog" class="modal-mask" @click.self="showCommandDialog = false">
+    <div
+      v-if="showCommandDialog"
+      class="modal-mask"
+      @click.self="showCommandDialog = false"
+      v-esc-close="() => (showCommandDialog = false)"
+    >
       <div class="modal">
         <div class="modal-title">{{ editingId ? "编辑命令" : "新建命令" }}</div>
         <div class="modal-body">
@@ -336,6 +341,7 @@ onUnmounted(() => {
             <div class="shortcut-box">
               <input
                 class="shortcut-input"
+                data-esc-ignore
                 :value="cmdShortcut ?? ''"
                 placeholder="点击后按下组合键（Esc 清除）"
                 readonly
@@ -381,7 +387,12 @@ onUnmounted(() => {
 
   <!-- 新建分组弹窗 -->
   <Teleport to="body">
-    <div v-if="showGroupDialog" class="modal-mask" @click.self="showGroupDialog = false">
+    <div
+      v-if="showGroupDialog"
+      class="modal-mask"
+      @click.self="showGroupDialog = false"
+      v-esc-close="() => (showGroupDialog = false)"
+    >
       <div class="modal">
         <div class="modal-title">新建分组</div>
         <div class="modal-body">
