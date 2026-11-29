@@ -342,7 +342,7 @@ const closeTopLayer = () => {
                 :style="{ color: hostColor || 'var(--fg)' }"
                 :title="ic.label"
                 @click="hostIcon = ic.cp"
-              >{{ nf(ic.cp) }}</button>
+              ><span class="icon-glyph">{{ nf(ic.cp) }}</span></button>
             </div>
           </label>
           <label class="modal-row color-row">
@@ -495,6 +495,11 @@ const closeTopLayer = () => {
   line-height: 1;
   cursor: default;
   padding: 0;
+}
+/* Nerd Font 图标的左右 bearing 不对称，flex 居中后视觉上会偏右；统一向左补偿 1px */
+.icon-glyph {
+  display: inline-block;
+  transform: translateX(-1px);
 }
 /* hover 不做任何变色（仅指针手势），避免鼠标划过让图标看起来像被选中；
    只有真正 `.sel` 的那一个保持蓝色高亮 */
