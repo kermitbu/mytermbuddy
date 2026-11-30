@@ -158,6 +158,9 @@ fn main() {
             // 加载 config.yaml（主题/字号/回滚/快捷键等），供设置页与各 command 读取。
             // 放在 setup 内注册 State，是因为配置路径解析依赖 AppHandle（获取用户主目录）。
             let config_state = config::ConfigState::load(app.handle());
+            // 诊断日志收集开关：以 config.yaml 的 enableDiagnostics 为准（默认关闭）。
+            // 此前启动早期的 WIN_CLAMP 等埋点在关闭状态下会被丢弃（预期行为）。
+            cursor_trace::set_enabled(config_state.enable_diagnostics());
             // 窗口底色由 tauri.conf.json 静态固化，这里按 config.yaml 的主题同步一次：
             // WebviewWindow 会同时改 window 层与 webview 层，浅色主题启动不再先闪默认深色。
             let boot_hex = config::boot_background_color(&config_state.theme_id());

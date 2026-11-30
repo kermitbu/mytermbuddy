@@ -118,7 +118,8 @@ pub struct AppConfig {
     pub cd_fuzzy_match: bool,
     /// 终端 Shell 增强（ble.sh）：新建 Git Bash 会话时自动 source ble.sh，提供语法高亮 / 补全增强
     pub shell_enhancement: bool,
-    /// 前端诊断日志（光标跟踪黑匣子 ct()）：默认关闭，排查光标/渲染问题时开启
+    /// 诊断日志（前后端黑匣子）：默认关闭，开启后才收集（前端 ct() 事件 + 后端
+    /// 窗口缩放 / PTY 流等埋点），排查光标错位、换屏渲染等问题用
     pub enable_diagnostics: bool,
     /// 命令历史提示方式：list（候选列表弹窗）/ ghost（光标后半透明续写文字）/ off（完全关闭候选提示）
     pub history_hint_mode: String,
@@ -251,8 +252,9 @@ cdFuzzyMatch: {cd_fuzzy_match}
 # 需将 blesh 放到内置资源 resources/blesh，或 ~/.local/share/blesh、~/blesh 等常见路径。
 shellEnhancement: {shell_enhancement}
 
-# 前端诊断日志（光标跟踪黑匣子）：false=关闭（默认，零开销）；true=记录光标/缩放/快照等事件，
-# 用于排查光标错位等渲染问题。开启后于终端右键菜单「导出光标诊断日志」获取文件。
+# 诊断日志（前后端黑匣子）：false=关闭（默认，零开销，不收集任何事件）；true=记录前端事件
+# 与后端窗口缩放 / PTY 流等埋点，用于排查光标错位等渲染问题。
+# 开启后于终端右键菜单「导出光标诊断日志」获取文件。
 enableDiagnostics: {enable_diagnostics}
 
 # 命令历史提示方式：list（默认）= 跟随光标的候选列表，按使用频度从高到低列 5 条；
@@ -438,6 +440,14 @@ impl ConfigState {
             .unwrap_or(false)
     }
 
+    /// 当前是否开启诊断日志（cursor-trace 黑匣子）：启动加载配置时同步到收集开关
+    pub fn enable_diagnostics(&self) -> bool {
+        self.config
+            .lock()
+            .map(|c| c.enable_diagnostics)
+            .unwrap_or(false)
+    }
+
     /// 当前主题 id（启动时同步原生窗口底色用）
     pub fn theme_id(&self) -> String {
         self.config
@@ -515,21 +525,24 @@ pub fn get_config(state: State<'_, ConfigState>) -> Result<AppConfig, String> {
         .map_err(|_| "配置状态锁损坏".to_string())
 }
 
-/// 保存配置：收敛范围 → 落盘 → 更新内存（落盘成功才更新，避免 UI 与磁盘不一致）
+/// 保存配置：收敛范围 → 落盘 → 更新内存（落盘成功才更新，避免 UI 与磁盘不一致）。
+/// 诊断开关实时生效：同步到 cursor_trace 的收集开关，设置页勾选后立即开始/停止记录。
 #[tauri::command]
 pub fn set_config(state: State<'_, ConfigState>, mut config: AppConfig) -> Result<(), String> {
     config.sanitize();
     state.write(&config)?;
+    crate::cursor_trace::set_enabled(config.enable_diagnostics);
     let mut guard = state.config.lock().map_err(|_| "配置状态锁损坏".to_string())?;
     *guard = config;
     Ok(())
 }
 
-/// 恢复默认配置并落盘
+/// 恢复默认配置并落盘（默认关闭诊断日志，同步收集开关）
 #[tauri::command]
 pub fn reset_config(state: State<'_, ConfigState>) -> Result<AppConfig, String> {
     let config = AppConfig::default();
     state.write(&config)?;
+    crate::cursor_trace::set_enabled(config.enable_diagnostics);
     let mut guard = state.config.lock().map_err(|_| "配置状态锁损坏".to_string())?;
     *guard = config.clone();
     Ok(config)

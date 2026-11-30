@@ -6,10 +6,14 @@
 //! 前端事件攒在本地数组，标记/导出时批量推给后端。
 //!
 //! 只在「关键事件」记录，纯文本输出包不记。
+//! 收集行为受配置 `enableDiagnostics` 开关控制（默认关闭）：关闭时前后端都零开销。
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex, OnceLock,
+};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tauri::AppHandle;
@@ -17,6 +21,16 @@ use tauri::AppHandle;
 const LOG_NAME: &str = "cursor-trace.log";
 /// 环形缓冲容量：足够覆盖「复现操作 → 发现异常」之间十几秒的关键事件
 const CAP: usize = 8000;
+
+/// 诊断记录总开关（配置 `enableDiagnostics`，默认 false）：关闭时 push_raw 直接丢弃，
+/// 前端事件（trace_batch/trace_event）与后端埋点（WIN_SCALE / PTY_IN 等）一并不收集，
+/// 环形缓冲保持为空。由 config 加载 / 保存时同步到本开关。
+static ENABLED: AtomicBool = AtomicBool::new(false);
+
+/// 按配置同步诊断记录开关（启动加载配置、设置页保存配置时调用）
+pub fn set_enabled(v: bool) {
+    ENABLED.store(v, Ordering::Relaxed);
+}
 
 struct TraceState {
     buf: VecDeque<String>,
@@ -53,8 +67,11 @@ pub fn now_ms() -> u128 {
 }
 
 /// 追加一条已带来源标签的事件（格式：`<epoch_ms> <source> <event>`）到内存环形缓冲。
-/// 不写盘；仅在用户导出时由 `dump_cursor_trace` 落盘。
+/// 不写盘；仅在用户导出时由 `dump_cursor_trace` 落盘。诊断开关关闭时直接丢弃（零开销）。
 pub fn push_raw(line: String) {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
     if let Ok(mut st) = state().lock() {
         if st.buf.len() >= CAP {
             st.buf.pop_front();
@@ -108,12 +125,14 @@ pub fn trace_event(event: String) {
 }
 
 /// 把内存缓冲里前后端合并的日志按时间排序**写入**文件，返回绝对路径。
-/// 这是诊断日志唯一的落盘途径（用户主动导出时调用）。
+/// 这是诊断日志唯一的落盘途径（用户主动导出时调用）；开关关闭时缓冲为空，
+/// 导出只产出带说明的空文件（提示先在设置里开启诊断）。
 #[tauri::command]
 pub fn dump_cursor_trace() -> Result<String, String> {
     let st = state().lock().map_err(|_| "trace state poisoned".to_string())?;
     let mut lines: Vec<String> = st.buf.iter().cloned().collect();
     let path = st.path.clone();
+    let enabled = ENABLED.load(Ordering::Relaxed);
     drop(st);
     // 行首是 epoch ms 数字，按数值稳定排序（同一毫秒内保持原顺序）
     lines.sort_by_key(|l| {
@@ -125,6 +144,10 @@ pub fn dump_cursor_trace() -> Result<String, String> {
     text.push_str("# MyTerm 光标诊断日志（前后端合并，按时间排序）\n");
     text.push_str("# 格式: <epoch_ms> <来源> <事件>   rust=后端 fe=前端\n");
     text.push_str("# 关注: RESIZE_CMD / RESIZE_GRID / PTY_IN / CUP_REWRITE / NORM / AFTER / SNAP / USER_MARK\n");
+    if !enabled && lines.is_empty() {
+        text.push_str("# 注意: 诊断开关 enableDiagnostics 当前为关闭，本文件没有事件记录。\n");
+        text.push_str("#       排查问题时先在「设置 → 诊断日志」开启，复现问题后再导出。\n");
+    }
     for line in &lines {
         text.push_str(line);
         text.push('\n');

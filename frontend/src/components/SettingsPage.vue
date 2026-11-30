@@ -321,8 +321,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">诊断日志（光标跟踪黑匣子）</div>
-            <div class="setting-desc">开启后前端会把光标/缩放/快照等事件写入诊断日志，便于排查光标错位等渲染问题；平时保持关闭以零开销。开启后请在终端右键菜单「导出光标诊断日志」获取文件。</div>
+            <div class="setting-name">诊断日志（黑匣子）</div>
+            <div class="setting-desc">开启后才记录诊断事件（前端光标/缩放/快照 + 后端窗口缩放、终端数据流等埋点），用于排查光标错位、换屏渲染等问题；默认关闭，零开销。开启并复现问题后，在终端右键菜单「导出光标诊断日志」获取文件。</div>
           </div>
           <div class="setting-control">
             <label class="sp-switch">
