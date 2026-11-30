@@ -893,7 +893,8 @@ const syncLineBufFromGrid = (snap: TermSnapshot) => {
 };
 
 /** 下拉最多展示条数：按使用频度从高到低取 8 条，匹配当前 tab 的命令优先靠前 */
-const SUGGEST_MAX = 8;
+/** 候选列表最多展示条数：与设置页文案「按频度列 5 条」及 Alt+1..5 直选键位保持一致，改这里要同步 */
+const SUGGEST_MAX = 5;
 /** 候选行近似高度（px）：只用于估算弹窗高度、决定向上还是向下展开 */
 const SUGGEST_ROW_H = 24;
 /**
@@ -1299,7 +1300,7 @@ const onKeydown = (e: KeyboardEvent) => {
   }
   // 历史提示（列表 / 幽灵文字均可）激活时：Alt+Enter 采用并执行、Alt+J/K（↑↓）切换候选、
   // Alt+L（→）补全、Alt+H 取消提示、Delete 从历史删除；
-  // 列表弹窗额外让 Tab 采用选中项、Alt+1..8 直接采用并执行对应条目；普通 Enter 不拦截，按终端语义直接提交当前输入
+  // 列表弹窗额外让 Tab 采用选中项、Alt+1..5 直接采用并执行对应条目；普通 Enter 不拦截，按终端语义直接提交当前输入
   if (suggestions.value.length) {
     if (e.key === "Enter" && e.altKey) {
       e.preventDefault();
@@ -2651,7 +2652,7 @@ const onImeBlur = () => {
       @focus="onImeFocus"
       @blur="onImeBlur"
     />
-    <!-- 命令历史提示：list=候选列表弹窗（按当前 tab/最近/频度排序，最多 8 条）；ghost=光标后半透明续写文字。
+    <!-- 命令历史提示：list=候选列表弹窗（按当前 tab/最近/频度排序，最多 5 条）；ghost=光标后半透明续写文字。
          两者共用同一套候选与键位，由设置项 historyHintMode 切换。 -->
     <div
       v-if="hintMode === 'list' && suggestions.length"
