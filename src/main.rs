@@ -82,6 +82,26 @@ fn main() {
                             new_inner_size.width, new_inner_size.height
                         ),
                     );
+                    // 跨缩放倍率的显示器换屏（如 125% → 200%）后，WebView2 的内容区域可能
+                    // 仍按旧 scale 计算边界：网页只渲染在窗口左上角一部分（200% 时正好一半
+                    // 宽高），其余露出空底色，观感即「设置/主题等页面居左、只占一半宽度」。
+                    // 等 DPI 切换稳定后用 1px 微调触发一次 WM_SIZE，强制 wry 按新 scale
+                    // 重算 webview bounds；最大化/全屏时不干预，避免扰动系统管理的布局。
+                    let win = window.clone();
+                    let size = *new_inner_size;
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(80));
+                        if win.is_maximized().unwrap_or(false) || win.is_fullscreen().unwrap_or(false) {
+                            return;
+                        }
+                        let _ = win.set_size(tauri::PhysicalSize::new(size.width, size.height + 1));
+                        std::thread::sleep(std::time::Duration::from_millis(80));
+                        let _ = win.set_size(tauri::PhysicalSize::new(size.width, size.height));
+                        cursor_trace::log(
+                            "rust",
+                            format!("WIN_SCALE_NUDGE {}x{}", size.width, size.height),
+                        );
+                    });
                 }
                 _ => {}
             }
