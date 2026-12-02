@@ -124,6 +124,12 @@
       >
         <!-- 右键条目：针对具体文件/目录的完整菜单 -->
         <template v-if="ctxMenu.entry">
+          <!-- 本地文件：「用默认程序打开」放第一条（对齐资源管理器习惯），其次才是下载 -->
+          <button
+            v-if="!isRemote && !ctxMenu.entry.is_dir"
+            class="ctx-item"
+            @click="openLocalFromMenu"
+          >用默认程序打开</button>
           <button class="ctx-item" @click="openFromMenu">
             {{ ctxMenu.entry.is_dir ? "进入目录" : "下载此文件" }}
           </button>
@@ -134,12 +140,6 @@
             @click="editRemoteFromMenu"
           >{{ isEditingEntry(ctxMenu.entry) ? "停止编辑同步" : "编辑此文件（保存自动同步）" }}</button>
           <template v-if="!isRemote">
-            <!-- 本地文件：系统默认程序打开（无同步需求） -->
-            <button
-              v-if="!ctxMenu.entry.is_dir"
-              class="ctx-item"
-              @click="openLocalFromMenu"
-            >用默认程序打开</button>
             <button class="ctx-item" @click="copyPathFromMenu">复制本地路径</button>
             <button class="ctx-item" @click="renameFromMenu">重命名</button>
             <button class="ctx-item" @click="removeFromMenu">删除</button>
