@@ -322,6 +322,22 @@ const onLeaveRoot = () => {
               {{ nf(hostGlyph(node.host)) }}
             </span>
             <span class="sp-name">{{ node.host.name }}</span>
+            <!-- 主机 tab 显隐开关（会话数 badge 左侧）：隐藏后该主机的 tab 不在主区 TabBar
+                 展示标签，仅激活中的 tab 例外（点选连接列表具体会话即临时显示）；
+                 张眼=正常展示，闭眼（accent 色）=已隐藏。@click.stop 避免触发主机行选中/折叠 -->
+            <button
+              v-if="node.host.sessionCount"
+              class="sp-hide-tabs"
+              :class="{ 'is-hidden': pane.hiddenHostTabs.has(node.host.id) }"
+              :title="pane.hiddenHostTabs.has(node.host.id) ? '显示该主机的标签页' : '隐藏该主机的标签页'"
+              @click.stop="pane.toggleHostTabsHidden(node.host.id)"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M1.5 8s2.7-4.3 6.5-4.3S14.5 8 14.5 8s-2.7 4.3-6.5 4.3S1.5 8 1.5 8z" />
+                <circle cx="8" cy="8" r="2.1" />
+                <path v-if="pane.hiddenHostTabs.has(node.host.id)" d="M2.5 2.8l10.8 10.4" />
+              </svg>
+            </button>
             <!-- 会话数 badge：来自 Rust SessionManager session_count -->
             <span v-if="node.host.sessionCount" class="sp-badge">{{ node.host.sessionCount }}</span>
           </div>
@@ -683,6 +699,42 @@ const onLeaveRoot = () => {
 }
 .sp-tree-host:hover .sp-caret {
   color: var(--fg);
+}
+
+/* 主机行 tab 显隐按钮（会话数 badge 左侧）：margin-left:auto 与 badge 一起推到行右端；
+   张眼=正常展示，闭眼（accent 色）=该主机 tab 已从 TabBar 隐藏 */
+.sp-hide-tabs {
+  margin-left: auto;
+  flex-shrink: 0;
+  width: 13px;
+  height: 13px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--fg-dim);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.sp-hide-tabs svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+}
+.sp-hide-tabs:hover {
+  color: var(--fg);
+}
+.sp-hide-tabs.is-hidden {
+  color: var(--accent);
+}
+/* 全局 .sp-badge 用 margin-left:auto 推右；按钮出现后两个 auto 会平分剩余空间，
+   故主机行内 badge 归零、紧随按钮（按钮的 auto 承担推右职责） */
+.sp-tree-host .sp-badge {
+  margin-left: 0;
 }
 
 /* 子节点容器：左侧引导线对齐父节点折叠箭头中心（12px 内边距 + 16px 箭头 / 2），

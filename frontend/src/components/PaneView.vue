@@ -101,6 +101,20 @@ const store = usePaneStore();
 const session = useSessionStore();
 const cfg = useConfigStore();
 
+/**
+ * TabBar 渲染列表：被隐藏主机的 tab 不展示标签，仅激活中的那个例外
+ * （用户在连接列表点选该主机具体会话 → activateTab 激活 → 临时可见，切走即再次隐藏）。
+ * 显示区的 TerminalCanvas 循环【不做】此过滤——全部画布保持挂载 + v-show 切换，
+ * 过滤会导致后台终端组件销毁重建、丢失输出订阅（性能红线，见 TerminalCanvas 挂载注释）。
+ */
+const barTabs = computed(() => {
+  const n = props.node;
+  if (n.kind !== "leaf") return [];
+  return n.tabs.filter(
+    (t) => !(t.hostId && store.hiddenHostTabs.has(t.hostId) && t.id !== n.activeTabId),
+  );
+});
+
 // ========== tab 内联改名（右键菜单入口，回车/失焦提交，Esc 取消） ==========
 // 改名写入 TermTab.title，段3「会话」列表动态读取它，故两处天然联动
 const vFocus = { mounted: (el: HTMLInputElement) => { el.focus(); el.select(); } };
@@ -445,8 +459,9 @@ onUnmounted(() => {
         </button>
       </template>
       <div ref="tabbarEl" class="pane-tabbar" @scroll="updateTabScrollHints" @wheel="onTabWheel">
+        <!-- barTabs：过滤被隐藏主机的 tab（激活中的例外），见 script 内 barTabs 注释 -->
         <div
-          v-for="t in node.tabs"
+          v-for="t in barTabs"
           :key="t.id"
           class="t-tab"
           :class="{ 'is-active': t.id === node.activeTabId, 'is-drop-target': dropTargetTabId === t.id, 'is-dead': t.disconnected === true }"

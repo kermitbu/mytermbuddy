@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-02 连接列表主机行新增 tab 显隐开关
+
+- 背景/动机：同一主机常开多个终端 tab，用户希望临时聚焦其他主机时能把某主机的 tab 整体从主区 TabBar 隐藏，减少标签栏噪音；且需要保留「点选具体会话即可临时显示」的快捷路径，而非强制先取消隐藏。
+- 关键改动点：
+  - `paneStore` 新增 `hiddenHostTabs`（Set\<hostId\>，整体替换保证响应式）与 `toggleHostTabsHidden` action，作为显隐状态单一数据源；仅内存态，tab 不持久化故无需落盘。
+  - `PaneView` leaf 的 TabBar 渲染列表改为 `barTabs`：过滤「隐藏主机的 tab」，仅激活中的那个例外（切走自动再隐藏）；显示区 TerminalCanvas 循环不过滤，保持全部挂载 + v-show 语义，避免后台终端组件销毁重建丢失输出订阅（性能红线）。
+  - `SessionPanel` 连接列表主机行在会话数 badge 左侧新增眼睛按钮（张眼=展示、闭眼 accent 色=已隐藏），`@click.stop` 避免触发行选中/折叠；样式上按钮接管 `margin-left: auto` 推右、行内 badge 归零紧随其后（避免两个 auto margin 平分剩余空间）。
+- 约束与权衡：隐藏粒度是主机级（按钮挂在主机行），单 tab 级显隐不做；`Ctrl+Tab` 全局切换（stepTab）仍会走到隐藏 tab 并激活显示——激活即例外可见，与「选中才显示」语义一致；本地 shell 的合成主机 tab（`local-*`，新建默认终端产生，不在连接列表）无入口也不受影响。
+- 验证：`npm run build`（vue-tsc）零 error 后交付。
+
 ## 2026-12-02 编码规范改为 .agent Skill 单一源头，移除 docs 原文
 
 - 背景/动机：编码规范同时存在于 `docs/` 原文与 `.agent/skills/myterm-coding-standard/references/` 副本两处，存在双源失同步风险；用户确认改用 Skill 内副本作为唯一源头，实现跨 IDE 复用。

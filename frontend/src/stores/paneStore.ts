@@ -202,6 +202,22 @@ export const usePaneStore = defineStore("pane", () => {
   const dropHint = ref<{ paneId: string; edge: DropEdge } | null>(null);
 
   /**
+   * 「隐藏 tab」主机集合（连接列表主机行的显隐按钮写入）：
+   * 集合内的主机，其终端 tab 不在主区 TabBar 展示标签，仅激活中的那个 tab 例外——
+   * 用户在连接列表点选该主机某个会话时 activateTab 使其激活 → 临时可见，切走即再次隐藏。
+   * 整体替换 Set 保证 ref 触发响应式；仅内存态，tab 不持久化，重启后自然失效。
+   */
+  const hiddenHostTabs = ref<Set<string>>(new Set());
+
+  /** 切换某主机 tab 的隐藏状态（SessionPanel 主机行显隐按钮入口） */
+  const toggleHostTabsHidden = (hostId: string) => {
+    const next = new Set(hiddenHostTabs.value);
+    if (next.has(hostId)) next.delete(hostId);
+    else next.add(hostId);
+    hiddenHostTabs.value = next;
+  };
+
+  /**
    * 当前被拖拽的 tab（模块级普通变量，非响应式：拖拽源信息只需在 drop 时消费一次，
    * 无需驱动视图；dataTransfer 仅作跨组件兜底标识）
    */
@@ -942,8 +958,10 @@ export const usePaneStore = defineStore("pane", () => {
     root,
     activePaneId,
     dropHint,
+    hiddenHostTabs,
     // actions
     activatePane,
+    toggleHostTabsHidden,
     activateTab,
     collectTabs,
     openSessionTab,
