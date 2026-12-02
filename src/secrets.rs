@@ -307,7 +307,8 @@ pub fn credential_delete(app: AppHandle, id: String) -> Result<(), String> {
     open(&app)?.remove("credentials", &id)
 }
 
-/// 取凭据对详情（含明文密码；仅连接时由 Rust 内存使用，前端不应常驻）。
+/// 取凭据对详情（含明文密码）。用途：连接时由 Rust 内存取用；主机弹窗回显 /
+/// 二次编辑已存密码时前端按需临时取用（不落盘、不常驻）。
 #[tauri::command]
 pub fn credential_get(app: AppHandle, id: String) -> Result<Value, String> {
     open(&app)?

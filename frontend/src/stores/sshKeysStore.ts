@@ -118,6 +118,12 @@ export const useSshKeysStore = defineStore("ssh-keys", () => {
     await loadCredentials();
   }
 
+  /** 取已保存密码的明文（主机弹窗回显 / 二次编辑用；仅前端临时内存，不落盘） */
+  async function getCredential(id: string): Promise<{ username: string; password: string }> {
+    const v = await invoke<Record<string, unknown>>("credential_get", { id });
+    return { username: String(v.username ?? ""), password: String(v.password ?? "") };
+  }
+
   async function deleteCredential(id: string): Promise<void> {
     await invoke("credential_delete", { id });
     await loadCredentials();
@@ -135,6 +141,7 @@ export const useSshKeysStore = defineStore("ssh-keys", () => {
     deleteKey,
     pushKey,
     createCredential,
+    getCredential,
     deleteCredential,
   };
 });

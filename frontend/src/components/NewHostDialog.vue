@@ -71,13 +71,18 @@ const pwMenuOpen = ref(false);
 const selectedCredentialUser = computed(
   () => ks.credentials.find((c) => c.id === selectedCredentialId.value)?.username ?? "",
 );
-/** 下拉选中已存密码：清空手动输入，回填用户名（已填不覆盖） */
-const pickCredential = (id: string) => {
+/** 下拉选中已存密码：取回明文回显到输入框（可二次编辑），回填用户名（已填不覆盖），软盘默认开=保存时同步回写 */
+const pickCredential = async (id: string) => {
   selectedCredentialId.value = id;
-  hostPassword.value = "";
   pwMenuOpen.value = false;
-  const c = ks.credentials.find((c) => c.id === id);
-  if (c && c.username && !hostUser.value.trim()) hostUser.value = c.username;
+  savePasswordAsCredential.value = true;
+  try {
+    const c = await ks.getCredential(id);
+    hostPassword.value = c.password;
+    if (c.username && !hostUser.value.trim()) hostUser.value = c.username;
+  } catch {
+    selectedCredentialId.value = "";
+  }
 };
 
 /** 下拉里的「添加新私钥」哨兵值：选中时打开右侧粘贴面板，不写入 selectedKeyId */
@@ -211,6 +216,17 @@ const credentialAutoId = computed(() => {
   const a = hostAddress.value.trim();
   return u ? `${u}@${a}` : a;
 });
+/** 软盘按钮提示：未选已存密码=新建凭据对；已选=把当前输入同步回写该密码 */
+const credToggleTitle = computed(() => {
+  if (savePasswordAsCredential.value) {
+    return selectedCredentialId.value
+      ? `不再把修改同步到已存密码「${selectedCredentialId.value}」`
+      : "取消保存为凭据对";
+  }
+  return selectedCredentialId.value
+    ? `保存修改到已存密码「${selectedCredentialId.value}」`
+    : `保存密码为凭据对「${credentialAutoId.value}」（改密码只需改秘钥库）`;
+});
 
 /** 保存主机；connect=true 时保存后立即连接（新建）或继续连接（编辑补全凭据） */
 const saveHost = (connect: boolean) => {
@@ -219,14 +235,17 @@ const saveHost = (connect: boolean) => {
   // 名称可空时用地址兜底，避免分组树里出现空白行；补全凭据场景始终继续连接
   const connectAfter = session.connectAfterHostEdit || connect;
   const editingId = session.editingHostId;
-  // 密码行生效逻辑优先级：已选已存密码 > 软盘保存开关 > 手动输入密码。
-  // 前两者把认证切为 credential 引用（明文只落加密 KV、不进主机表）
+  // 密码行生效逻辑优先级：已选已存密码（软盘开=编辑内容同步回写该密码）> 软盘新建 > 手动输入。
+  // credential 引用模式下明文只落加密 KV、不进主机表
   let effectiveAuthMethod = authMethod.value;
   let effectiveCredentialId: string | undefined;
   if (authMethod.value === "password" || authMethod.value === "credential") {
     if (selectedCredentialId.value) {
       effectiveAuthMethod = "credential";
       effectiveCredentialId = selectedCredentialId.value;
+      if (savePasswordAsCredential.value && hostPassword.value.length > 0) {
+        void ks.createCredential(effectiveCredentialId, hostUser.value.trim(), hostPassword.value);
+      }
     } else if (savePasswordAsCredential.value && hostPassword.value.length > 0) {
       effectiveAuthMethod = "credential";
       effectiveCredentialId = credentialAutoId.value;
@@ -312,32 +331,32 @@ const gotoX11Settings = () => {
               <option value="key">密钥</option>
             </select>
             <div v-if="authMode === 'password'" class="pw-field" @focusout="pwMenuOpen = false">
-              <!-- 已选已存密码：只读凭据条替代密码输入，× 改回手动输入 -->
-              <div v-if="selectedCredentialId" class="pw-cred-selected">
-                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <!-- 已存密码以输入框内左侧小标签提示，输入框始终可编辑：开始输入即自动切回手动模式 -->
+              <span v-if="selectedCredentialId" class="pw-cred-tag" :title="`使用已保存密码：${selectedCredentialId}（${selectedCredentialUser}）`">
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <rect x="3.5" y="7" width="9" height="6.5" rx="1.2" />
                   <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
                 </svg>
-                <span class="pw-cred-selected-text">{{ selectedCredentialId }}（{{ selectedCredentialUser }}）</span>
+                <span class="pw-cred-tag-text">{{ selectedCredentialId }}</span>
                 <button type="button" class="pw-cred-clear" title="改用手动输入密码" @click="selectedCredentialId = ''">
-                  <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                  <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
                     <path d="M4 4l8 8M12 4l-8 8" />
                   </svg>
                 </button>
-              </div>
+              </span>
               <input
-                v-else
                 v-model="hostPassword"
+                :class="{ 'has-tag': !!selectedCredentialId }"
                 :type="showHostPassword ? 'text' : 'password'"
                 :placeholder="session.editingHostId ? '留空则保留原密码' : '登录密码（必填）'"
                 @keyup.enter="confirmHost"
               />
               <button
-                v-if="!selectedCredentialId"
+                v-if="!selectedCredentialId || savePasswordAsCredential"
                 type="button"
                 class="pw-cred-toggle"
                 :class="{ active: savePasswordAsCredential }"
-                :title="savePasswordAsCredential ? '取消保存为凭据对' : `保存密码为凭据对「${credentialAutoId}」（改密码只需改秘钥库）`"
+                :title="credToggleTitle"
                 @click="savePasswordAsCredential = !savePasswordAsCredential"
               >
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -756,35 +775,42 @@ const gotoX11Settings = () => {
 .pw-caret:hover {
   color: var(--fg);
 }
-/* 已存密码下拉：复用 .group-pop 基础样式，这里只补最小宽度与空态文案 */
+/* 已存密码下拉：复用 .group-pop 基础样式，铺满整个输入框宽度 */
 .pw-pop {
-  min-width: 180px;
+  min-width: 100%;
 }
 .pw-pop-empty {
   color: var(--fg-dim);
   cursor: default !important;
 }
-/* 已选已存密码的只读凭据条：占满输入框位，锁形图标 + id（用户名）+ × 清除 */
-.pw-cred-selected {
-  flex: 1;
-  min-width: 0;
+/* 输入框内左侧的已存密码标签：小锁 + id（截断）+ ×；开始输入即消失 */
+.pw-cred-tag {
+  position: absolute;
+  left: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1;
+  max-width: 45%;
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: var(--input-height, 30px);
-  padding: 0 4px 0 8px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg-input);
-  color: var(--fg);
-  font-size: calc(var(--ui-font-size) - 1px);
+  gap: 4px;
+  height: 20px;
+  padding: 0 2px 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  background: var(--bg-elevated);
+  color: var(--fg-muted);
+  font-size: calc(var(--ui-font-size) - 2px);
+  line-height: 1;
 }
-.pw-cred-selected-text {
-  flex: 1;
+.pw-cred-tag-text {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.modal-row .pw-field input.has-tag {
+  padding-left: 8px;
 }
 .pw-cred-clear {
   flex: none;
