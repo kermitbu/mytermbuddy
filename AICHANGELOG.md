@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-12-02 快速命令分组内命令行的竖向引导线移除
+
+- 背景/动机：快速命令面板分组下的命令行左侧画了 1px 竖向引导线（沿用会话侧栏 GroupTree 的做法），但命令行本身已有底分隔线与斑马纹，再叠加竖线视觉噪音，用户反馈观感怪异。
+- 关键改动点：`QuickCommandsPanel.vue` 删除 `.qc-row.in-group::before` 引导线规则与模板上的 `in-group` class、`--qc-guide-left` 样式变量及 `GROUP_GUIDE_LEFT`/`CARET_CENTER` 常量；组内层级仅靠缩进（`GROUPED_COMMAND_INDENT`）表达。同批按用户反馈：组内缩进 30px → 23px（回收约半个字符宽 ≈7px），命令行文字相对分组标题左移，层级落差从 16px 收敛到 9px；快捷键徽标 `.qc-key` 放宽内边距（`padding: 2px 6px` + `line-height: 1` + `white-space: nowrap`），文字不再贴边、框内垂直居中，整体高度不变。
+- 约束与权衡：不再与侧栏会话树视觉完全一致（会话树引导线保留，其行没有斑马纹/分隔线，竖线不冲突）；快速命令分组层级只有一层，缩进已足够。
+- 验证：`npm run build`（vue-tsc）零 error。
+
 ## 2026-12-02 修复钉住连接行的关闭小叉常驻显示
 
 - 背景/动机：钉住的连接行右侧关闭小叉此前被 `.sp-tree-session:has(.sp-pin svg) .sp-close` 规则设为常驻 0.55 透明度（当时考虑「钉住行常需要取消入口」），与其它行「悬停才出现」的显隐逻辑不一致，视觉上多余。

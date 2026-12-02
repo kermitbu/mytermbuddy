@@ -36,12 +36,12 @@ interface CommandRow {
 }
 type Row = GroupRow | CommandRow;
 
-/** 与会话侧栏 GroupTree 对齐：分组标题、组内项、根级项的左缩进与引导线位置 */
+/** 与会话侧栏 GroupTree 对齐：分组标题、组内项、根级项的左缩进。
+ *  组内命令 30px 相对分组标题 14px 有 16px 落差，视觉偏深；按 UI 字号（13px）
+ *  的半个字符宽（≈7px）回收，命令名与分组标题的层级关系仍清晰。 */
 const GROUP_INDENT = 14;
-const GROUPED_COMMAND_INDENT = 30;
+const GROUPED_COMMAND_INDENT = 23;
 const ROOT_COMMAND_INDENT = 12;
-const CARET_CENTER = 8;
-const GROUP_GUIDE_LEFT = GROUP_INDENT + CARET_CENTER;
 
 const rows = computed<Row[]>(() => {
   const list: Row[] = [];
@@ -252,14 +252,8 @@ onUnmounted(() => {
           <div
             v-else
             class="ch-row qc-row"
-            :class="{
-              'is-selected': qc.selectedCommandId === row.command.id,
-              'in-group': row.depth === 1,
-            }"
-            :style="{
-              paddingLeft: `${row.depth ? GROUPED_COMMAND_INDENT : ROOT_COMMAND_INDENT}px`,
-              '--qc-guide-left': `${GROUP_GUIDE_LEFT}px`,
-            }"
+            :class="{ 'is-selected': qc.selectedCommandId === row.command.id }"
+            :style="{ paddingLeft: `${row.depth ? GROUPED_COMMAND_INDENT : ROOT_COMMAND_INDENT}px` }"
             @click="qc.select(row.command.id)"
             @contextmenu.prevent="openCtx({ kind: 'command', command: row.command }, $event)"
           >
@@ -461,7 +455,8 @@ onUnmounted(() => {
   color: var(--fg-muted);
 }
 
-/* 命令行：与历史面板 .ch-row 同款（斑马纹 / 底分隔线 / 选中态），组内缩进与引导线沿用会话侧栏 */
+/* 命令行：与历史面板 .ch-row 同款（斑马纹 / 底分隔线 / 选中态），组内仅用缩进表达层级
+   （不画竖向引导线：命令行本身有底分隔线与斑马纹，再叠加竖线视觉噪音） */
 .quick-panel .ch-row.qc-row {
   position: relative;
   display: flex;
@@ -472,16 +467,6 @@ onUnmounted(() => {
   border-radius: 0;
   border-bottom: 1px solid var(--border);
   transition: background 0.1s ease;
-}
-.quick-panel .ch-row.qc-row.in-group::before {
-  content: "";
-  position: absolute;
-  left: var(--qc-guide-left, 22px);
-  top: 0;
-  bottom: 0;
-  width: 1px;
-  background: var(--border-strong);
-  pointer-events: none;
 }
 .quick-panel .ch-row.qc-row:nth-child(even) { background: rgba(127, 127, 127, 0.04); }
 .quick-panel .ch-row.qc-row:hover { background: var(--border); }
@@ -537,14 +522,16 @@ onUnmounted(() => {
 /* 快捷键徽标：占据历史面板 .ch-time 的位置 */
 .qc-key {
   flex-shrink: 0;
+  white-space: nowrap;
   font-family: var(--nerd-font);
   font-size: calc(var(--ui-font-size) - 3px);
   color: var(--accent);
   background: var(--bg-base);
   border: 1px solid var(--fg-subtle);
   border-radius: 3px;
-  padding: 0 4px;
-  line-height: 14px;
+  /* 内边距放宽（左右 6px）+ line-height:1 让文字在框内垂直居中，不再贴边显挤 */
+  padding: 2px 6px;
+  line-height: 1;
 }
 
 /* 右侧执行箭头：与历史面板 .ch-actions / .ch-act 同款，hover 整行才浮现 */
