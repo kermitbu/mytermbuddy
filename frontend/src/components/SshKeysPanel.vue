@@ -1,9 +1,9 @@
 <script setup lang="ts">
 /**
- * SshKeysPanel —— SSH 密钥管理 + 凭据对库
+ * SshKeysPanel —— SSH 密钥管理 + 已保存密码库
  *
  * 上块：密钥（生成 ed25519·RSA / 导入任意 OpenSSH-PEM / 列表含算法徽标·指纹·绑定数 / 推送公钥 / 删除）。
- * 下块：凭据对（新建 / 列表脱敏 / 删除）。
+ * 下块：密码（新建 / 列表脱敏 / 删除）——主机添加/编辑时密码下拉的数据源。
  * 推送公钥复用当前活动会话的 SSH 连接（M1b 暴露的 Handle 开 exec channel，不影响 PTY）。
  *
  * 风格与 QuickCommandsPanel 一致：分区头折叠 + 工具按钮 + 弹窗。
@@ -94,7 +94,7 @@ const confirmCred = async () => {
     credId.value = "";
     credUser.value = "";
     credPw.value = "";
-    showTip("凭据已保存");
+    showTip("已保存密码");
   } catch (e) {
     showTip("保存失败：" + String(e));
   }
@@ -116,7 +116,7 @@ const onDeleteKey = async (id: string) => {
 };
 
 const onDeleteCred = async (id: string) => {
-  if (!window.confirm(`确定删除凭据 ${id}？`)) return;
+  if (!window.confirm(`确定删除已保存密码 ${id}？引用它的主机将无法自动取用密码`)) return;
   try {
     await ks.deleteCredential(id);
     showTip("已删除");
@@ -177,15 +177,15 @@ const onPush = async (keyId: string) => {
       </div>
     </section>
 
-    <!-- 下块：凭据对 -->
+    <!-- 下块：密码（主机添加/编辑的密码下拉数据源） -->
     <section class="sp-section">
       <div class="sp-head" @click="collapsedCreds = !collapsedCreds">
         <span class="sp-caret" :class="{ 'is-collapsed': collapsedCreds }">
           <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
         </span>
-        <span class="sp-head-title">凭据对</span>
+        <span class="sp-head-title">密码</span>
         <div class="sp-tools" @click.stop>
-          <button class="sp-tool" title="新建凭据" @click="showCred = true">
+          <button class="sp-tool" title="新建已保存密码" @click="showCred = true">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
           </button>
         </div>
@@ -194,14 +194,14 @@ const onPush = async (keyId: string) => {
         <div v-for="c in ks.credentials" :key="c.id" class="sp-item cred-item">
           <span class="cred-name" :title="c.id">{{ c.id }}</span>
           <span class="cred-user">{{ c.username }}</span>
-          <span class="cred-pw">{{ c.has_password ? "● 密码" : "○ 无密码" }}</span>
+          <span class="cred-pw">{{ c.has_password ? "● 已存" : "○ 无密码" }}</span>
           <span class="key-actions" @click.stop>
             <button class="sp-tool" title="删除" @click="onDeleteCred(c.id)">
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
             </button>
           </span>
         </div>
-        <div v-if="!ks.credentials.length" class="sp-empty">暂无凭据，点击 ＋ 新建</div>
+        <div v-if="!ks.credentials.length" class="sp-empty">暂无已保存密码，点击 ＋ 新建</div>
       </div>
     </section>
 
@@ -288,11 +288,11 @@ const onPush = async (keyId: string) => {
         v-esc-close="() => { if (!ks.busy) showCred = false }"
       >
         <div class="modal">
-          <div class="modal-title">新建凭据对</div>
+          <div class="modal-title">新建已保存密码</div>
           <div class="modal-body">
             <label class="modal-row">
               <span>标识 ID</span>
-              <input v-model="credId" placeholder="如 root-cred" @keyup.enter="confirmCred" />
+              <input v-model="credId" placeholder="如 user@192.168.1.5" @keyup.enter="confirmCred" />
             </label>
             <label class="modal-row">
               <span>用户名</span>

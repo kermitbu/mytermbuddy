@@ -51,22 +51,32 @@ const hostIcon = ref(0xf31a);
 /** 为主机图标挑选的颜色（十六进制）。始终为有效色值，避免原生取色器显示成黑色 */
 const hostColor = ref(DEFAULT_HOST_COLOR);
 
-// 认证方式（password=密码 / credential=引用凭据对 / key=引用密钥库密钥 / key_inline=内联私钥）
+// 认证方式（password=密码（手动输入或引用已存密码）/ key=引用密钥库密钥 / key_inline=内联私钥；
+// credential 为内部态：密码行选中已存密码或勾选软盘保存后写入，界面上不单独暴露）
 const authMethod = ref<"password" | "credential" | "key" | "key_inline">("password");
 
 /** 左侧认证方式下拉：历史 key_inline 统一显示为「密钥」，切换时才改写 authMethod */
-const authMode = computed<"password" | "credential" | "key">({
-  get: () => (authMethod.value === "password" ? "password" : authMethod.value === "credential" ? "credential" : "key"),
+const authMode = computed<"password" | "key">({
+  get: () => (authMethod.value === "key" || authMethod.value === "key_inline" ? "key" : "password"),
   set: (v) => {
     authMethod.value = v;
   },
 });
 
-/** 引用的凭据对 id（秘钥库 credentials）；选中后自动回填该凭据的用户名 */
+/** 引用的已存密码（秘钥库 credentials）id；选中后密码行显示只读凭据条，× 可改回手动输入 */
 const selectedCredentialId = ref("");
-/** 凭据对下拉变更：回填用户名（用户名已填时不覆盖，避免破坏用户输入） */
-const onCredentialSelectChange = () => {
-  const c = ks.credentials.find((c) => c.id === selectedCredentialId.value);
+/** 已存密码下拉展开态（分组下拉同款交互：mousedown.pick 防止失焦先行关闭） */
+const pwMenuOpen = ref(false);
+/** 选中凭据的用户名（凭据条展示 + 自动回填主机用户名） */
+const selectedCredentialUser = computed(
+  () => ks.credentials.find((c) => c.id === selectedCredentialId.value)?.username ?? "",
+);
+/** 下拉选中已存密码：清空手动输入，回填用户名（已填不覆盖） */
+const pickCredential = (id: string) => {
+  selectedCredentialId.value = id;
+  hostPassword.value = "";
+  pwMenuOpen.value = false;
+  const c = ks.credentials.find((c) => c.id === id);
   if (c && c.username && !hostUser.value.trim()) hostUser.value = c.username;
 };
 
@@ -136,6 +146,7 @@ watch(
     // 每次打开都清空上一轮私钥粘贴面板，避免私钥残留在内存/界面
     cancelKeyImport();
     showHostPassword.value = false;
+    savePasswordAsCredential.value = false;
     void ks.loadKeys();
     void ks.loadCredentials();
     if (session.editingHostId) {
@@ -187,9 +198,18 @@ const canConfirm = computed(() => {
   const addr = hostAddress.value.trim();
   if (!addr) return false;
   if (!session.connectAfterHostEdit) return true;
-  if (authMethod.value === "credential") return !!selectedCredentialId.value;
-  if (authMethod.value !== "password") return !!selectedKeyId.value;
-  return hostPassword.value.length > 0;
+  // 密码行：选中已存密码或手动输入密码任一即可；密钥行需选中密钥
+  if (authMode.value === "key") return !!selectedKeyId.value;
+  return !!selectedCredentialId.value || hostPassword.value.length > 0;
+});
+
+/** 密码模式下勾选：把输入的密码存为凭据对，主机改为引用凭据（改密码只需改秘钥库一处） */
+const savePasswordAsCredential = ref(false);
+/** 自动生成的凭据对 id：用户@地址（用户名留空退回地址），与秘钥面板展示一致 */
+const credentialAutoId = computed(() => {
+  const u = hostUser.value.trim();
+  const a = hostAddress.value.trim();
+  return u ? `${u}@${a}` : a;
 });
 
 /** 保存主机；connect=true 时保存后立即连接（新建）或继续连接（编辑补全凭据） */
@@ -199,6 +219,20 @@ const saveHost = (connect: boolean) => {
   // 名称可空时用地址兜底，避免分组树里出现空白行；补全凭据场景始终继续连接
   const connectAfter = session.connectAfterHostEdit || connect;
   const editingId = session.editingHostId;
+  // 密码行生效逻辑优先级：已选已存密码 > 软盘保存开关 > 手动输入密码。
+  // 前两者把认证切为 credential 引用（明文只落加密 KV、不进主机表）
+  let effectiveAuthMethod = authMethod.value;
+  let effectiveCredentialId: string | undefined;
+  if (authMethod.value === "password" || authMethod.value === "credential") {
+    if (selectedCredentialId.value) {
+      effectiveAuthMethod = "credential";
+      effectiveCredentialId = selectedCredentialId.value;
+    } else if (savePasswordAsCredential.value && hostPassword.value.length > 0) {
+      effectiveAuthMethod = "credential";
+      effectiveCredentialId = credentialAutoId.value;
+      void ks.createCredential(effectiveCredentialId, hostUser.value.trim(), hostPassword.value);
+    }
+  }
   const payload = {
     // 名称留空时默认用「用户@IP」；未填用户则退回 IP，避免分组树出现空白行
     name: hostName.value.trim() || (hostUser.value.trim() ? `${hostUser.value.trim()}@${targetAddress}` : targetAddress),
@@ -209,10 +243,10 @@ const saveHost = (connect: boolean) => {
     port: Number(hostPort.value) || 22,
     icon: hostIcon.value,
     iconColor: hostColor.value,
-    authMethod: authMethod.value,
+    authMethod: effectiveAuthMethod,
     // key/inline 才写 keyId；credential 写 credentialId（密码明文仅存后端加密 KV，host.password 留空）
-    keyId: authMethod.value === "key" || authMethod.value === "key_inline" ? selectedKeyId.value : undefined,
-    credentialId: authMethod.value === "credential" ? selectedCredentialId.value : undefined,
+    keyId: effectiveAuthMethod === "key" || effectiveAuthMethod === "key_inline" ? selectedKeyId.value : undefined,
+    credentialId: effectiveAuthMethod === "credential" ? effectiveCredentialId : undefined,
     x11Forwarding: x11Forwarding.value,
     x11Display: x11Display.value.trim(),
     x11Cookie: x11Cookie.value || undefined,
@@ -270,23 +304,50 @@ const gotoX11Settings = () => {
             <span>用户</span>
             <input v-model="hostUser" placeholder="登录用户名（必填，如 root）" @keyup.enter="confirmHost" />
           </label>
-          <!-- 认证方式与凭据同一行：左侧选密码 / 凭据对 / 密钥，右侧按选择显示对应输入或下拉 -->
+          <!-- 认证方式与凭据同一行：左侧选密码 / 密钥；密码行可手动输入，也可下拉选已保存密码 -->
           <label class="modal-row">
             <span>认证</span>
             <select v-model="authMode" class="auth-mode-select">
               <option value="password">密码</option>
-              <option value="credential">凭据对</option>
               <option value="key">密钥</option>
             </select>
-            <div v-if="authMode === 'password'" class="pw-field">
+            <div v-if="authMode === 'password'" class="pw-field" @focusout="pwMenuOpen = false">
+              <!-- 已选已存密码：只读凭据条替代密码输入，× 改回手动输入 -->
+              <div v-if="selectedCredentialId" class="pw-cred-selected">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3.5" y="7" width="9" height="6.5" rx="1.2" />
+                  <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+                </svg>
+                <span class="pw-cred-selected-text">{{ selectedCredentialId }}（{{ selectedCredentialUser }}）</span>
+                <button type="button" class="pw-cred-clear" title="改用手动输入密码" @click="selectedCredentialId = ''">
+                  <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                    <path d="M4 4l8 8M12 4l-8 8" />
+                  </svg>
+                </button>
+              </div>
               <input
+                v-else
                 v-model="hostPassword"
                 :type="showHostPassword ? 'text' : 'password'"
                 :placeholder="session.editingHostId ? '留空则保留原密码' : '登录密码（必填）'"
                 @keyup.enter="confirmHost"
               />
               <button
-                v-if="hostPassword.length"
+                v-if="!selectedCredentialId"
+                type="button"
+                class="pw-cred-toggle"
+                :class="{ active: savePasswordAsCredential }"
+                :title="savePasswordAsCredential ? '取消保存为凭据对' : `保存密码为凭据对「${credentialAutoId}」（改密码只需改秘钥库）`"
+                @click="savePasswordAsCredential = !savePasswordAsCredential"
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3.5 2.5h7.5l2 2v9h-9.5z" />
+                  <path d="M6 2.5v3h4v-3" />
+                  <path d="M5.5 13v-4h5v4" />
+                </svg>
+              </button>
+              <button
+                v-if="!selectedCredentialId && hostPassword.length"
                 type="button"
                 class="pw-toggle"
                 :title="showHostPassword ? '隐藏密码' : '显示密码'"
@@ -298,15 +359,23 @@ const gotoX11Settings = () => {
                   <path v-if="showHostPassword" d="M2.6 2.6l10.8 10.8" />
                 </svg>
               </button>
-            </div>
-            <!-- 凭据对：引用秘钥库的「用户名+密码」组合，密码明文仅存后端加密存储 -->
-            <div v-else-if="authMode === 'credential'" class="auth-key-body">
-              <select v-model="selectedCredentialId" class="auth-key-select" @change="onCredentialSelectChange">
-                <option value="">选择已保存凭据对…</option>
-                <option v-for="c in ks.credentials" :key="c.id" :value="c.id">{{ c.id }}（{{ c.username }}）</option>
-              </select>
-              <span v-if="!ks.credentials.length" class="auth-key-empty">暂无凭据对，可在「秘钥」面板新建</span>
-              <span v-else class="auth-key-empty">选中后自动回填该凭据的用户名；密码由后端加密存储取用</span>
+              <!-- 已存密码下拉（分组下拉同款交互） -->
+              <button
+                type="button"
+                class="pw-caret"
+                title="选择已保存密码"
+                @mousedown.prevent="pwMenuOpen = !pwMenuOpen"
+              >
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 6l4 4 4-4" />
+                </svg>
+              </button>
+              <div v-show="pwMenuOpen" class="group-pop pw-pop">
+                <div v-if="!ks.credentials.length" class="pw-pop-empty">暂无已保存密码；输入密码后点软盘图标保存</div>
+                <div v-for="c in ks.credentials" :key="c.id" @mousedown.prevent="pickCredential(c.id)">
+                  {{ c.id }}（{{ c.username }}）
+                </div>
+              </div>
             </div>
             <div v-else class="auth-key-body">
               <select v-model="selectedKeyId" class="auth-key-select" @change="onKeySelectChange">
@@ -660,12 +729,14 @@ const gotoX11Settings = () => {
 .modal-row .pw-field input {
   flex: 1;
   min-width: 0;
-  padding-right: 28px;
+  /* 右侧常驻三个小按钮（软盘 / 明文切换 / 已存密码下拉），预留空间 */
+  padding-right: 76px;
 }
 .pw-field input::-ms-reveal {
   display: none;
 }
-.pw-toggle {
+/* 密码行右侧按钮自右向左排布：下拉箭头最右，明文切换居中，软盘保存最左 */
+.pw-caret {
   position: absolute;
   right: 3px;
   top: 50%;
@@ -679,7 +750,102 @@ const gotoX11Settings = () => {
   border: none;
   background: transparent;
   color: var(--fg-dim);
+  cursor: pointer;
+  border-radius: 4px;
+}
+.pw-caret:hover {
+  color: var(--fg);
+}
+/* 已存密码下拉：复用 .group-pop 基础样式，这里只补最小宽度与空态文案 */
+.pw-pop {
+  min-width: 180px;
+}
+.pw-pop-empty {
+  color: var(--fg-dim);
+  cursor: default !important;
+}
+/* 已选已存密码的只读凭据条：占满输入框位，锁形图标 + id（用户名）+ × 清除 */
+.pw-cred-selected {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--input-height, 30px);
+  padding: 0 4px 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-input);
+  color: var(--fg);
+  font-size: calc(var(--ui-font-size) - 1px);
+}
+.pw-cred-selected-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pw-cred-clear {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: none;
+  color: var(--fg-dim);
+  cursor: pointer;
+  border-radius: 4px;
+}
+.pw-cred-clear:hover {
+  color: var(--fg);
+  background: var(--border-strong);
+}
+.pw-toggle {
+  position: absolute;
+  right: 27px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--fg-dim);
   cursor: default;
+}
+.pw-toggle:hover {
+  color: var(--fg);
+}
+/* 密码框右侧两个小按钮：凭据对保存开关（常驻，避免显隐抖动弹窗）+ 明文切换 */
+.pw-cred-toggle {
+  position: absolute;
+  right: 51px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+  border-radius: 4px;
+}
+.pw-cred-toggle:hover {
+  color: var(--fg);
+}
+.pw-cred-toggle.active {
+  color: var(--accent);
 }
 .pw-toggle:hover {
   color: var(--fg);
