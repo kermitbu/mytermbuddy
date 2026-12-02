@@ -130,6 +130,13 @@
             class="ctx-item"
             @click="openLocalFromMenu"
           >用默认程序打开</button>
+          <!-- 本地文件（Windows）：系统「打开方式」对话框，默认程序无法识别的格式用它选软件 -->
+          <button
+            v-if="isWindowsHost && !isRemote && !ctxMenu.entry.is_dir"
+            class="ctx-item"
+            title="选择本机程序打开此文件，可勾选「始终使用此应用」设为默认"
+            @click="openWithFromMenu"
+          >打开方式…</button>
           <button class="ctx-item" @click="openFromMenu">
             {{ ctxMenu.entry.is_dir ? "进入目录" : "下载此文件" }}
           </button>
@@ -948,6 +955,16 @@ function openLocalFromMenu() {
   closeCtxMenu();
   if (!entry || entry.is_dir || isRemote.value) return;
   invoke("local_open", { path: joinPath(currentPath.value, entry.name) })
+    .catch((err) => { error.value = String(err); });
+}
+
+/** 右键菜单「打开方式…」（仅 Windows 本地文件）：弹系统「打开方式」对话框选本机程序，
+ *  用于默认程序不识别的格式；可在对话框里勾选「始终使用此应用」注册默认关联 */
+function openWithFromMenu() {
+  const entry = ctxMenu.value?.entry;
+  closeCtxMenu();
+  if (!entry || entry.is_dir || isRemote.value || !isWindowsHost) return;
+  invoke("show_open_with_dialog", { path: joinPath(currentPath.value, entry.name) })
     .catch((err) => { error.value = String(err); });
 }
 

@@ -305,6 +305,7 @@ fn main() {
             shell_integration::set_shell_integration,
             shell_integration::take_open_directory,
             shell_integration::show_system_context_menu,
+            shell_integration::show_open_with_dialog,
             config::get_config,
             config::set_config,
             config::reset_config,

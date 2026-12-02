@@ -316,6 +316,64 @@ pub fn take_open_directory(state: State<'_, PendingOpenDirectory>) -> Option<Str
     state.0.lock().ok().and_then(|mut v| v.take())
 }
 
+/// 弹出系统「打开方式」对话框（文件管理右键入口：默认程序无法识别的格式用它选软件打开）。
+///
+/// Windows 走 shell32 的 `SHOpenWithDialog`，与资源管理器「打开方式」完全一致：
+/// 列出已安装应用 + 浏览本机程序；`OAIF_ALLOW_REGISTRATION` 允许勾选「始终使用此应用」
+/// 注册默认关联（不传 `OAIF_REGISTER_DEFAULT`，绝不静默改默认），`OAIF_EXEC` 选完立即打开。
+/// 对话框是模态的，命令线程阻塞等待直到用户关闭（与 show_system_context_menu 同模式）。
+#[tauri::command]
+pub fn show_open_with_dialog(path: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::core::PCWSTR;
+        use windows::Win32::System::Com::{
+            CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+        };
+        use windows::Win32::UI::Shell::{
+            OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OPENASINFO, SHOpenWithDialog,
+        };
+
+        let shell_path = normalize_shell_path(&path);
+        if shell_path.is_empty() || !std::path::Path::new(&shell_path).exists() {
+            return Err(format!("路径不存在，无法打开：{path} → {shell_path}"));
+        }
+
+        /// COM 单元守卫：S_OK / S_FALSE 时在本 guard 析构时配对反初始化（同上函数）
+        struct ComGuard(bool);
+        impl Drop for ComGuard {
+            fn drop(&mut self) {
+                if self.0 {
+                    unsafe { CoUninitialize() };
+                }
+            }
+        }
+
+        unsafe {
+            // Tauri 命令在线程池执行，线程套间状态未知：显式初始化 STA 并配对反初始化
+            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            if hr.is_err() {
+                return Err(format!("初始化 COM 失败: {hr:?}"));
+            }
+            let _com = ComGuard(true);
+
+            let wide: Vec<u16> = shell_path.encode_utf16().chain(std::iter::once(0)).collect();
+            let info = OPENASINFO {
+                pcszFile: PCWSTR(wide.as_ptr()),
+                // pcszClass 留空：按文件扩展名（而非 ProgID）确定候选应用列表
+                pcszClass: PCWSTR::null(),
+                oaifInFlags: OAIF_ALLOW_REGISTRATION | OAIF_EXEC,
+            };
+            SHOpenWithDialog(None, &info).map_err(|e| format!("打开方式对话框失败: {e}"))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err("「打开方式」仅支持 Windows 本地文件".into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
