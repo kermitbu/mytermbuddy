@@ -1,5 +1,11 @@
 # AI 变更记录
 
+## 2026-12-02 版本号升级到 0.8.1
+
+- 背景/动机：按用户要求将应用版本从 0.8.0 提升到 0.8.1（修订号）。
+- 关键改动点：统一更新全仓版本声明——`Cargo.toml`、`Cargo.lock`（myterm 包条目）、`tauri.conf.json`、`package.json`、`package-lock.json`、`frontend/package.json`、`frontend/package-lock.json`、`README.md` 当前版本表格。
+- 验证：grep 全仓核对无遗留 0.8.0 应用版本引用（仅剩第三方依赖 0.8.0 与 AICHANGELOG 历史记录，不涉及）。
+
 ## 2026-12-02 候选列表打开时 Tab 不再采用候选，始终透传给 shell 原生补全
 
 - 背景/动机：用户期望列表提示弹窗打开时按 Tab 做 shell 原生补全（bash 习惯），但此前列表模式下 Tab 被拦截为「采用当前高亮候选」，与习惯冲突。
