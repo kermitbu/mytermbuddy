@@ -11,6 +11,7 @@
  */
 
 import { writeBootTheme } from "./bootTheme";
+import { FILE_ICON_COLORS } from "./nerdIcons";
 
 /** 终端色板（Canvas 绘制专用） */
 export interface TermTheme {
@@ -406,6 +407,11 @@ export const applyTheme = (themeId: string): ThemePreset => {
     "--hover": t.ui.hover,
   };
   for (const [k, v] of Object.entries(vars)) style.setProperty(k, v);
+  // 文件图标颜色按明暗模式取对应变体（浅黄/亮灰品牌色在浅色主题下不可辨，
+  // 如 Gruvbox Light 下目录图标发白）：写入 `--ficon-<codepoint>`，切主题零重渲染
+  for (const c of FILE_ICON_COLORS) {
+    style.setProperty(`--ficon-${c.cp.toString(16)}`, t.mode === "light" ? (c.light ?? c.dark) : c.dark);
+  }
   document.documentElement.dataset.theme = t.id;
   // 原生滚动条 / 输入框等内置控件跟随明暗（浅色主题下不改会残留深色滚动条）
   style.colorScheme = t.mode;

@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-12-02 文件图标颜色主题感知：浅色主题自动换深色变体（修复 Gruvbox Light 下目录图标发白）
+
+- 背景/动机：文件面板的 Nerd 字体图标色是固定的品牌色，多为「为深底调的浅色系」（目录黄 #f9e2af、JS 黄、JSON/图片灰等），切到浅色主题（Gruvbox Light / Latte / GitHub Light）后与浅底几乎融为一体，用户反馈不清晰。
+- 关键改动点：
+  - `nerdIcons.ts`：`FILE_GLYPH_COLORS`（固定 hex）重构为 `FILE_ICON_COLORS`（`{cp, dark, light?}`，light 缺省 = 明暗同色、对比度足够）；13 个浅色系图标补 light 变体（同色相加深：目录/压缩包 #f9e2af→#b57614，Shell 绿 →#3f9c22，灰系 →#6c6f85 等）；`fileGlyphColor` 改为返回 `var(--ficon-<codepoint>)` 变量引用，未收录图标仍回退 `var(--fg-muted)`。
+  - `theme.ts` `applyTheme`：按主题 `mode` 把每项写入 `--ficon-<codepoint>`（light 取变体），与既有语义变量同一写入时机——切主题零重渲染。
+- 约束与权衡：品牌色语义保留（Python 蓝、TypeScript 蓝、YAML 红等深色两套同值）；light 变体为手工挑选的同色相加深值（未做逐主题精调，一套浅色变体通吃所有 light 主题）；主机图标品牌色（`GLYPH_COLORS`）未纳入本次范围，同样存在浅底可读性问题，待用户反馈再统一处理。
+- 验证：`npm run build`（vue-tsc）零 error。
+
 ## 2026-12-02 文件管理：本地文件新增「打开方式…」（不识别的格式可选本机程序打开）
 
 - 背景/动机：`local_open` 依赖系统默认关联，遇到无关联的扩展名（如 `.xyz`、未注册格式）就无法打开；需要一个「选本地软件打开」的入口，对齐资源管理器的「打开方式」。

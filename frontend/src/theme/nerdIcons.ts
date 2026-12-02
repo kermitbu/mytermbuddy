@@ -333,39 +333,59 @@ export const fileGlyph = (name: string, isDir: boolean, isSymlink: boolean): str
   return nf(FILE_BASE.file);
 };
 
-/** 文件图标显示色（按类别分组，加深类型辨识度）；未命中回退到普通文字色 */
-const FILE_GLYPH_COLORS: Record<number, string> = {
-  [FILE_BASE.dir]: "#f9e2af",     // 目录：黄
-  [FILE_BASE.symlink]: "#a6adc8", // 链接：灰
-  [0xe606]: "#3572a5",            // Python 蓝
-  [0xe61d]: "#00599c",            // C++ 蓝
-  [0xe61e]: "#a8b9cc",            // C 灰蓝
-  [0xe7a8]: "#dea584",            // Rust 橙
-  [0xe60c]: "#f1e05a",            // JavaScript 黄
-  [0xe628]: "#3178c6",            // TypeScript 蓝
-  [0xe738]: "#b07219",            // Java 棕
-  [0xe736]: "#e34c26",            // HTML 橙红
-  [0xe749]: "#563d7c",            // CSS 紫
-  [0xe60e]: "#083fa1",            // Markdown 深蓝
-  [0xe615]: "#cb171e",            // YAML 红
-  [0xe60b]: "#a6adc8",            // JSON 中性灰（深浅主题均可辨）
-  [0xe60f]: "#89e051",            // Shell 绿
-  [0xe5fa]: "#e38c00",            // SQL / 数据库 橙
-  [0xf17a]: "#0078d4",            // Windows 可执行 蓝
-  [0xf179]: "#999999",            // macOS 应用 灰
-  [0xf17c]: "#fcc624",            // Linux 包 黄
-  [0xe600]: "#cdd6c4",            // 通用二进制 浅灰
-  [0xf1c5]: "#a6adc8",            // 图片 灰
-  [0xf1c6]: "#f9e2af",            // 压缩包 黄
-  [0xf1c1]: "#e38c00",            // PDF 橙
-};
+/**
+ * 文件图标显示色（按类别分组，加深类型辨识度）——主题感知。
+ *
+ * 每项 dark 为深色主题用色；light 为浅色主题变体（缺省 = 明暗同色，对比度足够）。
+ * 浅黄 / 亮灰这类「为深底调的浅色系」在浅色主题下几乎不可见（Gruvbox Light 下目录
+ * 图标发白），light 变体统一取同色相更深的值；theme.applyTheme 按主题 mode 把每项
+ * 写成 `--ficon-<codepoint>` CSS 变量，组件 inline style 引用变量，切主题零重渲染。
+ */
+interface FileIconColor {
+  cp: number;
+  dark: string;
+  light?: string;
+}
+export const FILE_ICON_COLORS: FileIconColor[] = [
+  { cp: FILE_BASE.dir, dark: "#f9e2af", light: "#b57614" },      // 目录：黄
+  { cp: FILE_BASE.symlink, dark: "#a6adc8", light: "#7c7f93" },  // 链接：灰
+  { cp: 0xe606, dark: "#3572a5" },                                // Python 蓝
+  { cp: 0xe61d, dark: "#00599c" },                                // C++ 蓝
+  { cp: 0xe61e, dark: "#a8b9cc", light: "#6d7f95" },             // C 灰蓝
+  { cp: 0xe7a8, dark: "#dea584", light: "#b05a2a" },             // Rust 橙
+  { cp: 0xe60c, dark: "#f1e05a", light: "#8f7f1e" },             // JavaScript 黄
+  { cp: 0xe628, dark: "#3178c6" },                                // TypeScript 蓝
+  { cp: 0xe738, dark: "#b07219" },                                // Java 棕
+  { cp: 0xe736, dark: "#e34c26" },                                // HTML 橙红
+  { cp: 0xe749, dark: "#563d7c" },                                // CSS 紫
+  { cp: 0xe60e, dark: "#083fa1" },                                // Markdown 深蓝
+  { cp: 0xe615, dark: "#cb171e" },                                // YAML 红
+  { cp: 0xe60b, dark: "#a6adc8", light: "#6c6f85" },             // JSON 中性灰
+  { cp: 0xe60f, dark: "#89e051", light: "#3f9c22" },             // Shell 绿
+  { cp: 0xe5fa, dark: "#e38c00", light: "#a35c00" },             // SQL / 数据库 橙
+  { cp: 0xf17a, dark: "#0078d4" },                                // Windows 可执行 蓝
+  { cp: 0xf179, dark: "#999999", light: "#6b6b6b" },             // macOS 应用 灰
+  { cp: 0xf17c, dark: "#fcc624", light: "#b58900" },             // Linux 包 黄
+  { cp: 0xe600, dark: "#cdd6c4", light: "#767d6b" },             // 通用二进制
+  { cp: 0xf1c5, dark: "#a6adc8", light: "#6c6f85" },             // 图片 灰
+  { cp: 0xf1c6, dark: "#f9e2af", light: "#b57614" },             // 压缩包 黄
+  { cp: 0xf1c1, dark: "#e38c00", light: "#a35c00" },             // PDF 橙
+];
+
+/** codepoint → CSS 变量名（由 theme.applyTheme 按 currentTheme 写入 :root） */
+const FILE_ICON_VAR: Record<number, string> = Object.fromEntries(
+  FILE_ICON_COLORS.map((c) => [c.cp, `--ficon-${c.cp.toString(16)}`]),
+);
+
+/** 文件图标显示色：返回主题变量引用（未收录的图标回退普通文字色 var(--fg-muted)） */
 export const fileGlyphColor = (name: string, isDir: boolean, isSymlink: boolean): string => {
-  if (isDir) return FILE_GLYPH_COLORS[FILE_BASE.dir];
-  if (isSymlink) return FILE_GLYPH_COLORS[FILE_BASE.symlink];
+  if (isDir) return `var(${FILE_ICON_VAR[FILE_BASE.dir]})`;
+  if (isSymlink) return `var(${FILE_ICON_VAR[FILE_BASE.symlink]})`;
   const lower = name.toLowerCase();
   const named = FILE_NAMES[lower];
   const dot = lower.lastIndexOf(".");
   const ext = dot > 0 ? lower.slice(dot + 1) : "";
   const cp = named ?? (ext ? EXT_ICONS[ext] : undefined) ?? FILE_BASE.file;
-  return FILE_GLYPH_COLORS[cp] ?? "var(--fg-muted)";
+  const v = FILE_ICON_VAR[cp];
+  return v ? `var(${v})` : "var(--fg-muted)";
 };
