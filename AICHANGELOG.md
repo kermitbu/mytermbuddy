@@ -1,5 +1,11 @@
 # AI 变更记录
 
+## 2026-12-02 主题页预览卡片加固：显式 stretch + 子项 100% 宽，防 button flex 收缩 quirk
+
+- 背景/动机：用户反馈主题选择页卡片的效果图只显示约一半宽度（收缩为内容宽、居左）。本机无法直接复现：dev 实例（CDP 探针实测 DPR 1.25 / 1.0、1366x768 双显示器、最大化）与 headless Edge 下 `.card-preview` 均铺满整卡（288.65/290.66px），生产构建 CSS 语义一致——判断是个别 WebView2 运行时/环境对 `<button>` 上的 flex 子项默认收缩（非 stretch）的 quirk。
+- 关键改动点：`ThemePage.vue` `.theme-card` 显式声明 `align-items: stretch`；`.card-preview` 与 `.card-meta` 显式 `width: 100%`，双保险保证预览区与元信息区在任意内核下都铺满整卡宽度。
+- 验证：`npm run build`（vue-tsc + vite）零 error；CDP 探针复测 `align-items: stretch`、预览宽度 288.65/290.66 铺满，截图确认视觉正常。
+
 ## 2026-12-02 版本号升级到 0.8.0
 
 - 背景/动机：按用户要求将应用版本从 0.7.0 提升到 0.8.0（次版本号）。

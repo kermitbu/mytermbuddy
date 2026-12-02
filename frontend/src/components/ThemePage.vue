@@ -153,6 +153,9 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 .theme-card {
   display: flex;
   flex-direction: column;
+  /* 显式 stretch：个别 WebView2/浏览器内核对 <button> 上的 flex 子项默认收缩为内容宽，
+     导致预览区只占卡片一半宽度；声明 stretch 并给子项 100% 宽双保险，保证铺满整卡 */
+  align-items: stretch;
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -172,6 +175,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 }
 
 .card-preview {
+  width: 100%;
   padding: 10px;
   display: flex;
   flex-direction: column;
@@ -212,6 +216,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 }
 
 .card-meta {
+  width: 100%;
   padding: 9px 12px 11px;
   border-top: 1px solid var(--border);
 }
