@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-12-02 文件管理：本地文件新增「打开方式…」（不识别的格式可选本机程序打开）
+
+- 背景/动机：`local_open` 依赖系统默认关联，遇到无关联的扩展名（如 `.xyz`、未注册格式）就无法打开；需要一个「选本地软件打开」的入口，对齐资源管理器的「打开方式」。
+- 关键改动点：
+  - `shell_integration.rs` 新增 `show_open_with_dialog` 命令：Windows 走 shell32 `SHOpenWithDialog`（windows crate 已有绑定，零新依赖），与资源管理器「打开方式」一致——列已装应用 + 浏览本机程序；`OAIF_ALLOW_REGISTRATION` 允许勾选「始终使用此应用」注册默认关联（不传 `OAIF_REGISTER_DEFAULT`，绝不静默改默认），`OAIF_EXEC` 选完立即打开；路径经 `normalize_shell_path` 归一并校验存在；COM STA 显式初始化 + 守卫配对反初始化（与 `show_system_context_menu` 同模式）。
+  - `SftpPanel.vue`：本地文件右键在「用默认程序打开」下新增「打开方式…」（仅 Windows 渲染，前端守卫 + 后端 cfg 双层）；处理函数 `openWithFromMenu` 复用 `joinPath` 与统一错误行。
+- 约束与权衡：对话框模态阻塞命令线程直至用户关闭（与系统菜单命令同模式，线程池承受）；仅 Windows 提供（`SHOpenWithDialog` 为 shell32 专有），非 Windows 报错文案明确。
+- 验证：`cargo clippy --all-targets -D warnings` 零 warning；`npm run build`（vue-tsc）零 error。
+
 ## 2026-12-02 文件管理：本地文件右键「用默认程序打开」提为菜单第一条
 
 - 背景/动机：本地文件右键菜单第一条是「下载此文件」，常用操作「用默认程序打开」排在后面，不符合资源管理器的习惯；用户要求把打开放第一条。
