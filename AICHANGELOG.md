@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-12-02 候选列表打开时 Tab 不再采用候选，始终透传给 shell 原生补全
+
+- 背景/动机：用户期望列表提示弹窗打开时按 Tab 做 shell 原生补全（bash 习惯），但此前列表模式下 Tab 被拦截为「采用当前高亮候选」，与习惯冲突。
+- 关键改动点：`TerminalCanvas.vue` keydown 处理移除列表模式下对 plain Tab 的拦截（原 preventDefault + acceptSuggest），Tab 一律透传终端交给 shell；采用候选入口保留 →/Alt+L，执行入口保留 Alt+Enter 与 Alt+1..5；同步订正采用写入等待的注释与弹窗底部键位提示（title 与可见文案均去掉「Tab 采用」）。
+- 约束与权衡：不再提供「Tab 采用」路径后，想要 bash 式 Tab 补全无需先关列表（此前需 Alt+H/Esc），交互更顺；ghost 模式行为不变（本就不拦截 Tab）。
+- 验证：`npm run build`（vue-tsc + vite）零 error。
+
 ## 2026-12-02 主题页预览卡片加固：显式 stretch + 子项 100% 宽，防 button flex 收缩 quirk
 
 - 背景/动机：用户反馈主题选择页卡片的效果图只显示约一半宽度（收缩为内容宽、居左）。本机无法直接复现：dev 实例（CDP 探针实测 DPR 1.25 / 1.0、1366x768 双显示器、最大化）与 headless Edge 下 `.card-preview` 均铺满整卡（288.65/290.66px），生产构建 CSS 语义一致——判断是个别 WebView2 运行时/环境对 `<button>` 上的 flex 子项默认收缩（非 stretch）的 quirk。

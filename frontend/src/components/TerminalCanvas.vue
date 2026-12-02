@@ -962,7 +962,7 @@ const SUGGEST_ROW_H = 24;
  * 只被键盘/输入逻辑读取，用普通变量即可，不进响应式。
  */
 let suggestDismissed = false;
-/** Tab / → 采用候选时后缀异步写入 PTY 的 Promise；紧接着的 Enter 最多等它一个短超时 */
+/** →（Alt+L）采用候选时后缀异步写入 PTY 的 Promise；紧接着的 Enter 最多等它一个短超时 */
 let pendingAcceptWrite: Promise<void> | null = null;
 /** IME 上屏后「选词回车」的墙钟窗口（ms）：只在确实有文本上屏时启用，且只吞一次 */
 const IME_ENTER_GUARD_MS = 60;
@@ -1366,25 +1366,14 @@ const onKeydown = (e: KeyboardEvent) => {
   }
   // 历史提示（列表 / 幽灵文字均可）激活时：Alt+Enter 采用并执行、Alt+J/K（↑↓）切换候选、
   // Alt+L（→）补全、Alt+H 取消提示、Delete 从历史删除；
-  // 列表弹窗额外让 Tab 采用选中项、Alt+1..5 直接采用并执行对应条目；普通 Enter 不拦截，按终端语义直接提交当前输入
+  // 列表弹窗额外让 Alt+1..5 直接采用并执行对应条目；普通 Enter 不拦截，按终端语义直接提交当前输入。
+  // Tab 不拦截：始终透传给 shell 原生补全（用户需要 bash 式 Tab 补全）；采用候选用 → / Alt+L
   if (suggestions.value.length) {
     if (e.key === "Enter" && e.altKey) {
       e.preventDefault();
       e.stopPropagation();
       acceptAndSubmitSuggest();
       return;
-    }
-    // 列表打开时 Tab 只采用候选（不执行）。要执行候选：先 Tab / → 采用，再按 Enter；
-    // 或直接用 Alt+Enter 一步采用并执行。普通 Enter 落到下面的通用分支提交已输入内容。
-    // 想让 Tab 做 shell 原生补全时，先按 Alt+H / Esc 关掉列表；幽灵文字模式不拦截 Tab。
-    if (hintMode.value === "list") {
-      const plain = !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
-      if (plain && e.key === "Tab") {
-        e.preventDefault();
-        e.stopPropagation();
-        acceptSuggest();
-        return;
-      }
     }
     // Alt+1..9：直接采用并立即执行第 N 条候选；编号显示在候选项右侧，
     // 用物理键位 e.code 判定，避免 Alt+数字在不同键盘布局下 e.key 变形；
@@ -1476,7 +1465,7 @@ const onKeydown = (e: KeyboardEvent) => {
   let fuzzyOriginalTarget: string | null = null;
   if (e.key === "Enter") {
     onActualInput();
-    // Tab / → 采用候选后，后缀写入 PTY 尚未完成：回车排在其后（有超时上限），
+    // →（Alt+L）采用候选后，后缀写入 PTY 尚未完成：回车排在其后（有超时上限），
     // 且此刻画面回显可能还没到，历史入库直接用缓冲里的完整命令
     afterWrite = pendingAcceptWrite;
     pendingAcceptWrite = null;
@@ -2746,7 +2735,7 @@ const onImeBlur = () => {
         <span v-if="shellLabel(currentShell)" class="sug-hint-shell">
           {{ shellLabel(currentShell) }} 历史
         </span>
-        <span class="sug-hint-keys" title="Alt+1..8 直接采用并立即执行对应编号的候选；Tab 或 →/Alt+L 只采用当前候选（补到输入行，不执行）；↑↓ 或 Alt+K（上）/Alt+J（下）移动选中；Enter 只提交已输入内容（不执行候选）；Alt+Enter 采用并立即执行选中候选；Alt+H 或 Esc 关闭列表后，Tab 交给 shell 原生补全；Del 从历史上删除这条">Alt+1..5 执行 · Tab/→/Alt+L 采用 · Enter 提交 · ↑↓/Alt+K·J 选择 · Alt+H/Esc 关闭 · Del 删除</span>
+        <span class="sug-hint-keys" title="Alt+1..8 直接采用并立即执行对应编号的候选；→/Alt+L 只采用当前候选（补到输入行，不执行）；↑↓ 或 Alt+K（上）/Alt+J（下）移动选中；Enter 只提交已输入内容（不执行候选）；Alt+Enter 采用并立即执行选中候选；Alt+H 或 Esc 关闭列表；Tab 始终透传给 shell 原生补全，不采用候选；Del 从历史上删除这条">Alt+1..5 执行 · →/Alt+L 采用 · Enter 提交 · ↑↓/Alt+K·J 选择 · Alt+H/Esc 关闭 · Del 删除</span>
       </div>
     </div>
     <div
