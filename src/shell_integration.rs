@@ -193,21 +193,25 @@ pub fn show_system_context_menu(
 ) -> Result<(), String> {
     #[cfg(windows)]
     {
+        use windows::core::PCSTR;
         use windows::Win32::Foundation::POINT;
         use windows::Win32::Graphics::Gdi::ClientToScreen;
-        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+        use windows::Win32::System::Com::{
+            CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+        };
         use windows::Win32::UI::Shell::{
-            SHCreateItemFromParsingName, BHID_SFUIObject, CMF_CANRENAME, CMF_EXPLORE,
-            CMINVOKECOMMANDINFO, IShellItem,
+            BHID_SFUIObject, IShellItem, SHCreateItemFromParsingName, CMF_CANRENAME, CMF_EXPLORE,
+            CMINVOKECOMMANDINFO,
         };
         use windows::Win32::UI::WindowsAndMessaging::{
             CreatePopupMenu, DestroyMenu, TrackPopupMenu, SW_SHOWNORMAL, TPM_RETURNCMD,
         };
-        use windows::core::PCSTR;
 
         let shell_path = normalize_shell_path(&path);
         if shell_path.is_empty() || !std::path::Path::new(&shell_path).exists() {
-            return Err(format!("路径不存在，无法打开系统菜单：{path} → {shell_path}"));
+            return Err(format!(
+                "路径不存在，无法打开系统菜单：{path} → {shell_path}"
+            ));
         }
 
         /// COM 单元守卫：只有 CoInitializeEx 返回 S_OK 时才在本 guard 析构时配对反初始化；
@@ -230,7 +234,9 @@ pub fn show_system_context_menu(
         impl Drop for MenuGuard {
             fn drop(&mut self) {
                 if let Some(h) = self.hmenu.take() {
-                    unsafe { let _ = DestroyMenu(h); }
+                    unsafe {
+                        let _ = DestroyMenu(h);
+                    }
                 }
             }
         }
@@ -244,7 +250,9 @@ pub fn show_system_context_menu(
             }
             let _com = ComGuard(true);
 
-            let hwnd = window.hwnd().map_err(|e| format!("获取窗口句柄失败: {e}"))?;
+            let hwnd = window
+                .hwnd()
+                .map_err(|e| format!("获取窗口句柄失败: {e}"))?;
             let scale = window.scale_factor().unwrap_or(1.0);
             // WebView 客户区 CSS 坐标 → 物理坐标 → 屏幕坐标（TrackPopupMenu 用屏幕坐标）
             let mut pt = POINT {
@@ -253,12 +261,13 @@ pub fn show_system_context_menu(
             };
             let _ = ClientToScreen(hwnd, &mut pt);
 
-            let wide: Vec<u16> = shell_path.encode_utf16().chain(std::iter::once(0)).collect();
-            let item: IShellItem = SHCreateItemFromParsingName(
-                windows::core::PCWSTR(wide.as_ptr()),
-                None,
-            )
-            .map_err(|e| format!("解析路径失败：{shell_path}（原始 {path}）: {e}"))?;
+            let wide: Vec<u16> = shell_path
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            let item: IShellItem =
+                SHCreateItemFromParsingName(windows::core::PCWSTR(wide.as_ptr()), None)
+                    .map_err(|e| format!("解析路径失败：{shell_path}（原始 {path}）: {e}"))?;
             let mut guard = MenuGuard { hmenu: None };
 
             // 走 IShellItem 的绑定链取 IContextMenu：与资源管理器一致，包含第三方静态谓词。
@@ -273,15 +282,7 @@ pub fn show_system_context_menu(
                 .map_err(|e| format!("填充系统菜单失败: {e}"))?;
 
             // TPM_RETURNCMD：不自行分发命令，返回用户点击的 id 交由 InvokeCommand 执行。
-            let cmd = TrackPopupMenu(
-                hmenu,
-                TPM_RETURNCMD,
-                pt.x,
-                pt.y,
-                Some(0),
-                hwnd,
-                None,
-            );
+            let cmd = TrackPopupMenu(hmenu, TPM_RETURNCMD, pt.x, pt.y, Some(0), hwnd, None);
             if cmd.0 <= 0 {
                 return Ok(()); // 用户点了菜单外 / Esc，无操作
             }
@@ -335,7 +336,10 @@ mod tests {
     fn directory_arg_normalizes_quoted_and_uri_forms() {
         // 用当前工作目录（一定存在）构造「带引号」与「file:/// URI」形态，
         // 验证规范化后 is_dir() 能通过、返回值已去引号/反斜杠化。
-        let cwd = std::env::current_dir().expect("cwd").to_string_lossy().to_string();
+        let cwd = std::env::current_dir()
+            .expect("cwd")
+            .to_string_lossy()
+            .to_string();
         let forward = cwd.replace('\\', "/");
         let quoted = vec!["myterm.exe".to_string(), format!("\"{cwd}\"")];
         assert_eq!(directory_arg(&quoted), Some(cwd.clone()));
@@ -346,12 +350,18 @@ mod tests {
     #[test]
     fn normalize_shell_path_converts_posix_and_msys_forms() {
         // 面板常规路径（正斜杠）→ 反斜杠，Shell API 才能稳定解析
-        assert_eq!(normalize_shell_path("C:/Users/kermit/proj"), "C:\\Users\\kermit\\proj");
+        assert_eq!(
+            normalize_shell_path("C:/Users/kermit/proj"),
+            "C:\\Users\\kermit\\proj"
+        );
         // Git Bash 的 MSYS2 盘符形态 → 标准盘符
         assert_eq!(normalize_shell_path("/c/Users/kermit"), "C:\\Users\\kermit");
         assert_eq!(normalize_shell_path("/d"), "D:\\");
         // 已规范化的路径幂等
-        assert_eq!(normalize_shell_path("C:\\Users\\kermit"), "C:\\Users\\kermit");
+        assert_eq!(
+            normalize_shell_path("C:\\Users\\kermit"),
+            "C:\\Users\\kermit"
+        );
         // 非盘符的形态（如 UNC 前缀 /mnt）按普通路径转换，不误判为 MSYS2 盘符
         assert_eq!(normalize_shell_path("/mnt/c/Users"), "\\mnt\\c\\Users");
     }

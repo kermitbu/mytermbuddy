@@ -1,5 +1,27 @@
 # AI 变更记录
 
+## 2026-12-02 文件管理支持本地编辑打开：远端文件本地改、保存自动同步（含外部修改冲突检测）
+
+- 背景/动机：文件管理此前对远端文件只能下载/上传，改一个配置文件要手动来回搬运；希望右键直接用本地常用编辑器打开远端文件，保存后自动同步回远端，且必须感知「编辑期间远端被外部修改」的冲突，绝不静默覆盖。
+- 关键改动点：
+  - `sftp.rs`：新增远程本地编辑子系统——`sftp_edit_open`（拉远端文件到工作副本 `appData/remote-edit/<hash>/<文件名>` 并用系统默认程序打开）、`sftp_edit_resolve`（冲突确认后强制上传）、`sftp_edit_close`（停止同步，保留本地副本）、`sftp_edit_list`（面板重开恢复状态）；`EditWatchRegistry`（Tauri State）登记同步任务，`EditShared` 共享远端 mtime 基线；后台巡检任务 `edit_watch_task`：本地 mtime 每 2s 轮询、改动后等一拍确认稳定再同步（防编辑器分段写入读到半截），上传前 stat 远端 mtime 与基线比对，不一致发 `conflict` 事件交前端确认；无待同步时每 6s 低频巡检远端，外部修改发 `remote_changed` 提醒（只提醒不阻断）；副本被删/远端被删/SSH 断连发 `stopped` 并自摘除。事件统一走 `sftp.edit`（kind: synced/conflict/remote_changed/error/stopped）。
+  - `sftp.rs::cleanup_edit_copies` + `main.rs`：应用启动时清空上次运行遗留的工作副本（此时不可能有活动同步任务，整体删除安全）；注册新命令与 `EditWatchRegistry`。
+  - `local_fs.rs`：新增 `local_open`——本地文件/目录用系统默认程序打开（复用 tauri-plugin-opener，无新依赖），经 `checked_path` 护栏。
+  - `SftpPanel.vue`：远端文件右键新增「编辑此文件（保存自动同步）」（同步中变为「停止编辑同步」）；本地文件右键新增「用默认程序打开」；监听 `sftp.edit` 事件——`conflict` 弹确认框（确认调 `sftp_edit_resolve` 覆盖上传，取消则保留远端版本下次保存再确认），其余转黄色提示条（`.sftp-notice`，与红色错误行并列）；面板挂载时 `sftp_edit_list` 恢复编辑中列表，卸载时对称解绑监听。
+- 约束与权衡：变更检测用轮询（本地 2s / 远端 6s）而非 notify crate，避免新增依赖（规范第 8 条），编辑器保存本身离散、2s 粒度足够；watch_id 取会话+路径哈希截断 u32（前端 JS Number 精度），冲突概率可忽略且最坏只是复用已有任务；同步任务在后端常驻，面板关闭不影响编辑与同步，同一文件重复打开幂等复用（只再次唤起编辑器）；冲突确认用 `window.confirm` 与面板现有删除确认同风格（自定义弹窗按规范需全局挂载，此处沿用轻量方案）；本地副本在同步停止后保留不删，尊重编辑器中可能未保存的内容。
+- 验证：`cargo check --all-targets` 通过；`npm run build`（vue-tsc）零 error；`cargo clippy --all-targets --all-features -D warnings` 零 warning、`cargo fmt --all` 已执行（顺带清掉 3 处历史遗留 clippy 违规：terminal/mod.rs 测试的单元素 for 循环与冗余闭包、cursor_trace.rs 测试的 useless vec，均为测试代码机械改写）；`cargo test --bins`（local_fs 8 + cursor_trace 3）全过。
+
+## 2026-12-02 文件管理默认隐藏隐藏文件，三点菜单可开关显示
+
+- 背景/动机：文件管理面板此前原样列出所有条目，Linux 的 `.` 文件（`.bashrc`/`.git` 等）与 Windows 隐藏文件混在列表里干扰浏览；对齐资源管理器习惯，默认隐藏、需要时在「更多操作」（三个点）菜单里打开。
+- 关键改动点：
+  - `local_fs.rs`：`LocalEntry` 新增 `hidden` 字段——Windows 取 DOS 隐藏属性位（`FILE_ATTRIBUTE_HIDDEN`，`std::os::windows::fs::MetadataExt::file_attributes`），`.` 开头按 Linux 惯例统一视为隐藏（断链/无权限条目 meta 缺失时按名字规则兜底）。
+  - `sftp.rs`：`SftpEntry` 新增 `hidden`（`.` 开头；SFTP 协议不透出 Windows DOS 隐藏属性，统一按 Unix 惯例）。
+  - `SftpPanel.vue`：`showHidden` 开关（localStorage 持久化，key `myterm.sftpShowHidden`）+ `visibleEntries` 过滤渲染；三点菜单新增「显示隐藏文件」勾选项（切换后菜单保持打开以便看到勾选变化）；过滤后目录非空但全部为隐藏项时提示「含隐藏文件，可在更多操作里开启显示」。
+  - 隐藏判定收敛在后端条目字段，前端只做过滤零重复逻辑；刷新/重命名/删除等操作仍基于完整 `entries`，选中名不受过滤影响（隐藏条目不渲染即不可选中）。
+- 约束与权衡：隐藏是纯展示层过滤，后端仍返回全部条目（切换开关无需重新列目录）；Windows 上 `.` 开头文件（如 `.git`）也按隐藏处理，规则跨端统一而非严格跟随 Explorer 语义；TerminalCanvas 的 cd 模糊跳转本就跳过 `.` 目录（`safe_fuzzy_name`），与默认视图一致。
+- 验证：`cargo test local_fs` 8 个全过（`list_dir` 单测补 `.dotfile` 隐藏断言）；`npm run build`（vue-tsc）零 error；`cargo clippy --all-targets -D warnings` 零 warning（应用关闭后补跑）。
+
 ## 2026-12-02 连接列表主机行新增 tab 显隐开关
 
 - 背景/动机：同一主机常开多个终端 tab，用户希望临时聚焦其他主机时能把某主机的 tab 整体从主区 TabBar 隐藏，减少标签栏噪音；且需要保留「点选具体会话即可临时显示」的快捷路径，而非强制先取消隐藏。

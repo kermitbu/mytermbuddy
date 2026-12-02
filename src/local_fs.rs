@@ -9,11 +9,17 @@
 
 use serde::Serialize;
 use std::fs;
+#[cfg(windows)]
+use std::os::windows::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 /// 单文件传输硬上限（字节，与 sftp.rs 的 TRANSFER_LIMIT 一致）
 const TRANSFER_LIMIT: u64 = 25 * 1024 * 1024;
+
+/// Windows DOS 隐藏属性位（FILE_ATTRIBUTE_HIDDEN），file_attributes 位掩码用
+#[cfg(windows)]
+const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
 
 /// 本地文件条目（字段名与 `sftp::SftpEntry` / 前端 FileEntry 对齐，前端无需按来源分支）
 #[derive(Serialize)]
@@ -24,6 +30,9 @@ pub struct LocalEntry {
     pub size: Option<u64>,
     pub mtime: Option<u32>,
     pub permissions: Option<u32>,
+    /// 是否隐藏条目：Windows 取 DOS 隐藏属性位，`.` 开头按 Linux 惯例统一视为隐藏；
+    /// 前端「显示隐藏文件」开关关闭时不渲染该条目（判定收在后端，前端零重复逻辑）
+    pub hidden: bool,
 }
 
 /// 本地 shell 的默认起始工作目录：Windows 取 `%USERPROFILE%`，其它平台取 `$HOME`，
@@ -96,7 +105,20 @@ fn list_dir(dir: &Path) -> Result<Vec<LocalEntry>, String> {
             }
             None => (None, None, None),
         };
+        // 隐藏判定：Windows 取 DOS 隐藏属性位；`.` 开头按 Linux 惯例统一视为隐藏
+        // （规则收敛在后端，前端「显示隐藏文件」开关只做过滤不做判定）。meta 缺失
+        // （断链 / 无权限）时按名字规则兜底。
+        let hidden = {
+            #[cfg(windows)]
+            let dos_hidden = meta
+                .as_ref()
+                .is_some_and(|m| m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0);
+            #[cfg(not(windows))]
+            let dos_hidden = false;
+            dos_hidden || name.starts_with('.')
+        };
         out.push(LocalEntry {
+            hidden,
             name,
             is_dir: ft.is_dir(),
             is_symlink: ft.is_symlink(),
@@ -178,6 +200,18 @@ pub fn local_path_exists(path: String) -> bool {
     let p = Path::new(&path);
     // 绝对路径直接检查；相对路径不做解析（调用方已在前端解析成绝对路径）
     p.is_dir()
+}
+
+/// 用系统默认程序打开本地文件 / 目录（文件管理右键「打开」入口；目录走资源管理器）。
+/// 经 checked_path 护栏后仍要求路径真实存在，避免把不存在的路径抛给系统关联程序。
+/// 复用 tauri-plugin-opener，无新依赖。
+#[tauri::command]
+pub fn local_open(path: String) -> Result<(), String> {
+    let p = checked_path(&path)?;
+    if !p.exists() {
+        return Err(format!("路径不存在: {}", p.display()));
+    }
+    tauri_plugin_opener::open_path(&p, None::<&str>).map_err(|e| format!("打开失败: {e}"))
 }
 
 // ===== cd 模糊跳转的目录名匹配 =====
@@ -331,6 +365,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("a.txt"), b"hello").unwrap();
         fs::create_dir(dir.join("sub")).unwrap();
+        fs::write(dir.join(".dotfile"), b"hidden").unwrap();
 
         let entries = list_dir(&dir).unwrap();
         let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
@@ -338,6 +373,11 @@ mod tests {
         assert!(names.contains(&"sub"));
         assert!(!names.contains(&"."));
         assert_eq!(entries[0].name, "sub");
+        // `.` 开头的条目标记为隐藏（Windows DOS 属性位无法在单测里可靠构造，只验证名字规则）
+        let dot = entries.iter().find(|e| e.name == ".dotfile").unwrap();
+        assert!(dot.hidden);
+        let normal = entries.iter().find(|e| e.name == "a.txt").unwrap();
+        assert!(!normal.hidden);
 
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -375,7 +415,8 @@ mod tests {
         let names = vec!["dev_action".into(), "other".into()];
         assert_eq!(pick_fuzzy_dir("dev", &names).as_deref(), Some("dev_action")); // 前缀级
         assert_eq!(pick_fuzzy_dir("da", &names).as_deref(), Some("dev_action")); // 首字符锚定子序列
-        assert_eq!(pick_fuzzy_dir("ea", &names).as_deref(), Some("dev_action")); // 纯子序列
+        assert_eq!(pick_fuzzy_dir("ea", &names).as_deref(), Some("dev_action"));
+        // 纯子序列
     }
 
     #[test]

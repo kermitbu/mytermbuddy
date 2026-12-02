@@ -651,7 +651,8 @@ fn resolve_blesh_path(app: &AppHandle) -> Option<std::path::PathBuf> {
         candidates.push(home.join("blesh/ble.sh"));
     }
     // 开发态兜底：源码工程内的 resources/blesh（打包后此路径不存在，会自动跳过）
-    candidates.push(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/blesh/ble.sh"));
+    candidates
+        .push(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/blesh/ble.sh"));
     candidates.push(std::path::PathBuf::from("/usr/local/share/blesh/ble.sh"));
     candidates.into_iter().find(|p| p.is_file())
 }
@@ -731,24 +732,23 @@ pub fn spawn_local_session(
     // 改为在 PTY 首帧输出后由 term_task 写入一次 `source ble.sh`（官方支持的运行中 attach），
     // 既不改启动语义、也不污染用户 ~/.bashrc。其它 shell 完全不受影响。
     let mut command = resolve_command(shell, &exec_override);
-    let startup_inject: Option<Vec<u8>> =
-        if shell == ShellKind::GitBash && shell_enhancement {
-            match resolve_blesh_path(&app) {
-                Some(ble) => {
-                    // ble.sh 需要 256 色以上终端能力声明
-                    command.env("TERM", "xterm-256color");
-                    Some(ble_source_command(&ble))
-                }
-                None => {
-                    log::warn!(
+    let startup_inject: Option<Vec<u8>> = if shell == ShellKind::GitBash && shell_enhancement {
+        match resolve_blesh_path(&app) {
+            Some(ble) => {
+                // ble.sh 需要 256 色以上终端能力声明
+                command.env("TERM", "xterm-256color");
+                Some(ble_source_command(&ble))
+            }
+            None => {
+                log::warn!(
                         "Shell 增强已开启但未找到 ble.sh：请将其放到 resources/blesh 或 ~/.local/share/blesh"
                     );
-                    None
-                }
+                None
             }
-        } else {
-            None
-        };
+        }
+    } else {
+        None
+    };
     let start_dir = cwd
         .as_deref()
         .map(std::path::PathBuf::from)

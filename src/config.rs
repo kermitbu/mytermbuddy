@@ -178,7 +178,10 @@ impl AppConfig {
             self.history_hint_mode = "list".into();
         }
         // 双击行为：未知值回落到 duplicate（安全默认）
-        if !matches!(self.tab_double_click_action.as_str(), "none" | "duplicate" | "rename") {
+        if !matches!(
+            self.tab_double_click_action.as_str(),
+            "none" | "duplicate" | "rename"
+        ) {
             self.tab_double_click_action = "duplicate".into();
         }
         // X Server 路径护栏：超过 1024 字符视为手改误填，清空回落到自动探测
@@ -488,8 +491,7 @@ impl ConfigState {
     /// 原子写：先写临时文件再 rename，避免留下半截 YAML
     fn write(&self, config: &AppConfig) -> Result<(), String> {
         if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("创建配置目录失败: {e}"))?;
+            std::fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
         }
         let text = config.to_commented_yaml();
         let tmp = self.path.with_extension("yaml.tmp");
@@ -532,7 +534,10 @@ pub fn set_config(state: State<'_, ConfigState>, mut config: AppConfig) -> Resul
     config.sanitize();
     state.write(&config)?;
     crate::cursor_trace::set_enabled(config.enable_diagnostics);
-    let mut guard = state.config.lock().map_err(|_| "配置状态锁损坏".to_string())?;
+    let mut guard = state
+        .config
+        .lock()
+        .map_err(|_| "配置状态锁损坏".to_string())?;
     *guard = config;
     Ok(())
 }
@@ -543,7 +548,10 @@ pub fn reset_config(state: State<'_, ConfigState>) -> Result<AppConfig, String> 
     let config = AppConfig::default();
     state.write(&config)?;
     crate::cursor_trace::set_enabled(config.enable_diagnostics);
-    let mut guard = state.config.lock().map_err(|_| "配置状态锁损坏".to_string())?;
+    let mut guard = state
+        .config
+        .lock()
+        .map_err(|_| "配置状态锁损坏".to_string())?;
     *guard = config.clone();
     Ok(config)
 }

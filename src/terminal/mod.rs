@@ -133,9 +133,7 @@ fn is_clear_redraw(bytes: &[u8]) -> bool {
     if wipes < 8 {
         return false;
     }
-    bytes
-        .windows(4)
-        .any(|w| w == b"\x1b[2J" || w == b"\x1b[3J")
+    bytes.windows(4).any(|w| w == b"\x1b[2J" || w == b"\x1b[3J")
 }
 
 /// 把未被识别为清屏帧的 `ESC[3J`（ED3：清可见区 + 清 scrollback）等长替换为
@@ -271,10 +269,7 @@ impl TermState {
 
     /// 诊断日志：带会话标识的 Rust 侧事件
     fn trace(&self, event: impl AsRef<str>) {
-        crate::cursor_trace::log(
-            "rust",
-            format!("[{}] {}", self.trace_id, event.as_ref()),
-        );
+        crate::cursor_trace::log("rust", format!("[{}] {}", self.trace_id, event.as_ref()));
     }
 
     /// 调整 grid 尺寸（alacritty 内部自动重排并保留 scrollback）。
@@ -295,9 +290,7 @@ impl TermState {
         ));
         // 与 grow_lines 的 from_history 保持一致：行数增量与当前历史行数取小
         let history = self.term.grid().history_size();
-        let pulled = (rows as usize)
-            .saturating_sub(old.0)
-            .min(history);
+        let pulled = (rows as usize).saturating_sub(old.0).min(history);
         self.term.resize(GridSize {
             cols: cols as usize,
             rows: rows as usize,
@@ -360,9 +353,8 @@ impl TermState {
                 return;
             }
             let cols = grid.columns();
-            let first = (cursor_row as usize).saturating_sub(
-                RESIZE_HEAL_MAX_LINE_ROWS + RESIZE_HEAL_MAX_ROWS,
-            );
+            let first = (cursor_row as usize)
+                .saturating_sub(RESIZE_HEAL_MAX_LINE_ROWS + RESIZE_HEAL_MAX_ROWS);
             let texts: Vec<String> = (first..=cursor_row as usize)
                 .map(|r| {
                     let line = Line(r as i32);
@@ -380,7 +372,7 @@ impl TermState {
             (cursor_row as usize, texts)
         };
         let base = cursor_row + 1 - texts.len(); // texts[0] 对应的屏幕行号
-        // 从光标行往上找「输入行的起始行 s」，并检查 s 上方是否存在内容为前缀的残影行
+                                                 // 从光标行往上找「输入行的起始行 s」，并检查 s 上方是否存在内容为前缀的残影行
         for s in (0..texts.len()).rev() {
             let line_text: String = texts[s..].concat();
             if line_text.is_empty() {
@@ -959,7 +951,8 @@ mod probe {
 
     /// 取快照某一行的可见文本（去尾部空格填充）
     fn line_text(line: &crate::terminal::LineSnapshot) -> String {
-        line.runs            .iter()
+        line.runs
+            .iter()
             .map(|r| r.text.as_str())
             .collect::<String>()
             .trim_end()
@@ -1045,7 +1038,10 @@ mod probe {
         st.feed_bytes(lines(100, "L").as_bytes());
         let before = st.snapshot("p");
         assert_eq!(before.history_rows, 20, "前置条件：回滚被钳在配置上限");
-        assert_eq!(before.lines[0].line_no, 21, "前置条件：实时底视口首行 = 上限+1");
+        assert_eq!(
+            before.lines[0].line_no, 21,
+            "前置条件：实时底视口首行 = 上限+1"
+        );
 
         let mut frame = Vec::new();
         frame.extend_from_slice(b"\x1b[3J\x1b[H\x1b[?25l");
@@ -1093,11 +1089,7 @@ mod probe {
         }
         ps_cls.extend_from_slice(b"\x1b[K\x1b[H\x1b[?25h\x1b[3JPS C:\\Users\\kermit>\x1b[1C");
 
-        for frame in [
-            real_cmd_cls_frame(),
-            real_gitbash_clear_redraw(),
-            ps_cls,
-        ] {
+        for frame in [real_cmd_cls_frame(), real_gitbash_clear_redraw(), ps_cls] {
             let mut st = TermState::new_with_history(80, 24, 20);
             st.feed_bytes(lines(100, "L").as_bytes());
             assert_eq!(st.snapshot("p").history_rows, 20, "前置条件：回滚已满");
@@ -1269,7 +1261,8 @@ mod probe {
         dump_full(&mut mirror, "MIRROR-after-drag");
 
         // 最大化
-        for (c, r) in [(200u16, 50u16)] {
+        {
+            let (c, r) = (200u16, 50u16);
             let _ = pair.master.resize(PtySize {
                 rows: r,
                 cols: c,
@@ -1357,7 +1350,14 @@ mod probe {
         dump_full(&mut st, "after-type");
 
         // 快速连发：每个尺寸只等 15ms（小于一帧），渲染会滞后于尺寸变化
-        for (c, r) in [(100u16, 35u16), (84, 31), (68, 27), (60, 26), (110, 36), (200, 50)] {
+        for (c, r) in [
+            (100u16, 35u16),
+            (84, 31),
+            (68, 27),
+            (60, 26),
+            (110, 36),
+            (200, 50),
+        ] {
             let _ = pair.master.resize(PtySize {
                 rows: r,
                 cols: c,
@@ -1378,7 +1378,7 @@ mod probe {
         let all: String = snap
             .lines
             .iter()
-            .map(|l| line_text(l))
+            .map(line_text)
             .collect::<Vec<_>>()
             .join("\n");
         all.matches("ABCDEFGHIJKLMNOPQRSTUVWXYZ").count()
@@ -1426,7 +1426,10 @@ mod probe {
     fn dump_full(st: &mut TermState, tag: &str) {
         let snap = st.snapshot("probe");
         let mut all = String::new();
-        println!("--- {tag}: cursor=({},{}) rows={} hist={}", snap.cursor_x, snap.cursor_y, snap.rows, snap.history_rows);
+        println!(
+            "--- {tag}: cursor=({},{}) rows={} hist={}",
+            snap.cursor_x, snap.cursor_y, snap.rows, snap.history_rows
+        );
         for line in snap.lines.iter() {
             let text = line_text(line);
             all.push_str(&text);
@@ -1435,7 +1438,11 @@ mod probe {
                 println!(
                     "{:>2}{}|{}",
                     line.row,
-                    if line.row as i32 == snap.cursor_y { ">" } else { " " },
+                    if line.row as i32 == snap.cursor_y {
+                        ">"
+                    } else {
+                        " "
+                    },
                     text
                 );
             }
@@ -1592,7 +1599,11 @@ mod probe {
                 "{:>2}{}|{}",
                 row,
                 if row == cy { ">" } else { " " },
-                if text.is_empty() { "·".to_string() } else { text }
+                if text.is_empty() {
+                    "·".to_string()
+                } else {
+                    text
+                }
             );
         }
     }
@@ -1609,7 +1620,11 @@ mod probe {
             println!(
                 "{:>2}|{}",
                 line.row,
-                if text.is_empty() { "·".to_string() } else { text }
+                if text.is_empty() {
+                    "·".to_string()
+                } else {
+                    text
+                }
             );
         }
     }

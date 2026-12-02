@@ -242,11 +242,7 @@ fn frequency(conn: &Connection, limit: i64) -> rusqlite::Result<Vec<HistoryEntry
 }
 
 /// 共用查询与行映射（列表与高频集查询字段一致，只差排序）
-fn query_entries(
-    conn: &Connection,
-    sql: &str,
-    limit: i64,
-) -> rusqlite::Result<Vec<HistoryEntry>> {
+fn query_entries(conn: &Connection, sql: &str, limit: i64) -> rusqlite::Result<Vec<HistoryEntry>> {
     let mut stmt = conn.prepare(sql)?;
     let rows = stmt.query_map(params![limit], |row| {
         // 读取时也做归类：上一版曾按原始标识（如 wsl-ubuntu-24.04）落库，统一收敛到 5 类
@@ -487,7 +483,11 @@ mod tests {
         }
         let all = list(&conn, limit).expect("读取");
         assert_eq!(all.len() as i64, limit, "应截断到上限");
-        assert_eq!(all[0].command, format!("cmd-{}", limit + 4), "最新一条在最前");
+        assert_eq!(
+            all[0].command,
+            format!("cmd-{}", limit + 4),
+            "最新一条在最前"
+        );
         assert_eq!(
             all.last().map(|e| e.command.clone()).unwrap_or_default(),
             "cmd-5".to_string(),

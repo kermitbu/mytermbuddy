@@ -111,7 +111,9 @@ fn parse_x11_display(display: &str) -> Result<(String, u32), String> {
         return Err("X11 DISPLAY 为空".into());
     }
     // 取最后一个 ':' 之前为主机，之后为 display[.screen]；兼容 ":0.0" 空主机（视为 localhost）
-    let colon = display.rfind(':').ok_or_else(|| "X11 DISPLAY 格式非法".to_string())?;
+    let colon = display
+        .rfind(':')
+        .ok_or_else(|| "X11 DISPLAY 格式非法".to_string())?;
     let host = &display[..colon];
     let tail = &display[colon + 1..];
     let host = if host.is_empty() { "127.0.0.1" } else { host };
@@ -201,9 +203,7 @@ impl XServerManager {
     /// 只要端口在监听，X11 channel 就能桥接成功。短超时避免阻塞连接流程。
     fn probe(addr: &str) -> bool {
         addr.parse::<std::net::SocketAddr>()
-            .map(|sa| {
-                std::net::TcpStream::connect_timeout(&sa, Duration::from_millis(200)).is_ok()
-            })
+            .map(|sa| std::net::TcpStream::connect_timeout(&sa, Duration::from_millis(200)).is_ok())
             .unwrap_or(false)
     }
 
@@ -237,9 +237,7 @@ impl XServerManager {
     /// （`detect_vcxsrv_path`，其本身含环境变量/数据目录/系统目录）。
     /// 配置项若存在但文件已不存在，则回退到自动探测，避免用户搬移安装目录后 X11 永久失效。
     fn find_vcxsrv_exe(app: &AppHandle) -> Option<std::path::PathBuf> {
-        let configured = app
-            .state::<crate::config::ConfigState>()
-            .x11_xserver_path();
+        let configured = app.state::<crate::config::ConfigState>().x11_xserver_path();
         let configured = std::path::PathBuf::from(configured.trim());
         if configured.is_file() {
             return Some(configured);
@@ -287,7 +285,10 @@ impl XServerManager {
             .spawn()
             .map_err(|e| format!("拉起 VcXsrv 失败: {e}"))?;
         log::info!("ssh X11: 已拉起本机 VcXsrv（pid {}）", child.id());
-        *self.child.lock().map_err(|_| "X Server 锁中毒".to_string())? = Some(child);
+        *self
+            .child
+            .lock()
+            .map_err(|_| "X Server 锁中毒".to_string())? = Some(child);
         // 等端口就绪再返回：X Server 冷启动需数百毫秒，间隔 50ms 轮询最多 2s，
         // 用 tokio sleep 不阻塞 worker（本函数运行在 ssh 后台 task）。
         for _ in 0..40 {

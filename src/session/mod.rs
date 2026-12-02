@@ -92,7 +92,9 @@ impl SessionRegistry {
         let Some(child) = handle.child.as_ref() else {
             return Ok(None);
         };
-        let child = child.lock().map_err(|_| "child lock poisoned".to_string())?;
+        let child = child
+            .lock()
+            .map_err(|_| "child lock poisoned".to_string())?;
         let Some(pid) = child.process_id() else {
             return Ok(None);
         };
@@ -194,10 +196,7 @@ impl SessionRegistry {
     /// 清屏：清可见区与回滚历史（与 shell clear 的屏幕效果一致，不写入 PTY）
     pub fn clear_screen(&self, session_id: &str) -> Result<(), String> {
         self.with_handle(session_id, |h| {
-            h.term
-                .lock()
-                .expect("term state poisoned")
-                .clear_screen();
+            h.term.lock().expect("term state poisoned").clear_screen();
         })
         .ok_or_else(|| format!("session not found: {session_id}"))
     }
@@ -1080,7 +1079,10 @@ pub fn resize_session(
 /// 不向 PTY 写 Ctrl+L/clear 命令，避免 shell 侧再插入空行或命令回显；
 /// 直接修改本地 grid 后由 term_task 推新快照重绘。
 #[tauri::command]
-pub fn clear_session(registry: State<'_, SessionRegistry>, session_id: String) -> Result<(), String> {
+pub fn clear_session(
+    registry: State<'_, SessionRegistry>,
+    session_id: String,
+) -> Result<(), String> {
     registry.clear_screen(&session_id)
 }
 

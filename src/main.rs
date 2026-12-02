@@ -91,7 +91,9 @@ fn main() {
                     let size = *new_inner_size;
                     std::thread::spawn(move || {
                         std::thread::sleep(std::time::Duration::from_millis(80));
-                        if win.is_maximized().unwrap_or(false) || win.is_fullscreen().unwrap_or(false) {
+                        if win.is_maximized().unwrap_or(false)
+                            || win.is_fullscreen().unwrap_or(false)
+                        {
                             return;
                         }
                         let _ = win.set_size(tauri::PhysicalSize::new(size.width, size.height + 1));
@@ -126,6 +128,8 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .manage(session::SessionRegistry::new())
         .manage(session::SessionManager::new())
+        // 「编辑中」远程文件的自动同步任务注册表（文件管理右键编辑入口）
+        .manage(sftp::EditWatchRegistry::new())
         // 本机 X Server 生命周期（X11 转发需要时按需拉起用户已安装的 VcXsrv，进程退出时 Drop 回收）
         .manage(session::ssh::XServerManager::new())
         .manage(shell_integration::PendingOpenDirectory::new(
@@ -139,15 +143,23 @@ fn main() {
             // 观感就是「先超出屏幕、再缩回一点」。按当前显示器工作区夹取（留 60px 余量），
             // 保证还原态完整可见，且最大化时宽高都单调变大。此时窗口尚未显示，无闪烁。
             if let Some(window) = app.get_webview_window("main") {
-                if let (Ok(Some(monitor)), Ok(size)) = (window.current_monitor(), window.inner_size()) {
+                if let (Ok(Some(monitor)), Ok(size)) =
+                    (window.current_monitor(), window.inner_size())
+                {
                     let work = monitor.work_area().size;
-                    let (max_w, max_h) = (work.width.saturating_sub(60), work.height.saturating_sub(60));
+                    let (max_w, max_h) = (
+                        work.width.saturating_sub(60),
+                        work.height.saturating_sub(60),
+                    );
                     if size.width > max_w || size.height > max_h {
                         let w = size.width.min(max_w);
                         let h = size.height.min(max_h);
                         let _ = window.set_size(tauri::PhysicalSize::new(w, h));
                         let _ = window.center();
-                        cursor_trace::log("rust", format!("WIN_CLAMP {w}x{h} work={}x{}", work.width, work.height));
+                        cursor_trace::log(
+                            "rust",
+                            format!("WIN_CLAMP {w}x{h} work={}x{}", work.width, work.height),
+                        );
                     }
                 }
             }
@@ -155,6 +167,8 @@ fn main() {
             // 可安全克隆 handle 供后续事件推送。setup 在主线程同步执行、返回前窗口不显示，
             // 故这里只允许纯内存 / 少量文件读取，外部进程探测一律放到后台任务。
             let handle = app.handle().clone();
+            // 清空上次运行遗留的远程编辑工作副本（启动时无活动同步任务，整体删除安全）
+            sftp::cleanup_edit_copies(&handle);
             // 加载 config.yaml（主题/字号/回滚/快捷键等），供设置页与各 command 读取。
             // 放在 setup 内注册 State，是因为配置路径解析依赖 AppHandle（获取用户主目录）。
             let config_state = config::ConfigState::load(app.handle());
@@ -190,10 +204,11 @@ fn main() {
             });
             app.manage(host_state);
             // 快速命令与历史/主机共用 myterm.db；磁盘不可用时降级内存库，不阻塞启动
-            let quick_state = quick_commands::QuickCommandState::load(app.handle()).unwrap_or_else(|e| {
-                log::warn!("quick_commands: {e}，改用内存数据库");
-                quick_commands::QuickCommandState::in_memory().expect("内存数据库初始化失败")
-            });
+            let quick_state =
+                quick_commands::QuickCommandState::load(app.handle()).unwrap_or_else(|e| {
+                    log::warn!("quick_commands: {e}，改用内存数据库");
+                    quick_commands::QuickCommandState::in_memory().expect("内存数据库初始化失败")
+                });
             app.manage(quick_state);
             let manager = app.state::<session::SessionManager>();
             manager.set_app(handle);
@@ -271,6 +286,10 @@ fn main() {
             sftp::sftp_rename,
             sftp::sftp_cwd,
             sftp::sftp_path_exists,
+            sftp::sftp_edit_open,
+            sftp::sftp_edit_resolve,
+            sftp::sftp_edit_close,
+            sftp::sftp_edit_list,
             local_fs::local_cwd,
             local_fs::local_list,
             local_fs::local_read,
@@ -279,6 +298,7 @@ fn main() {
             local_fs::local_remove,
             local_fs::local_rename,
             local_fs::local_path_exists,
+            local_fs::local_open,
             local_fs::fuzzy_cd_pick,
             monitor::monitor_snapshot,
             shell_integration::shell_integration_status,

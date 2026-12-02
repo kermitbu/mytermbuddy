@@ -57,19 +57,17 @@ pub fn get_pinned_connections(app: AppHandle) -> Result<Vec<PinnedConnection>, S
     if text.trim().is_empty() {
         return Ok(Vec::new());
     }
-    serde_json::from_str(&text)
-        .map_err(|e| format!("解析 {} 失败: {e}", path.display()))
+    serde_json::from_str(&text).map_err(|e| format!("解析 {} 失败: {e}", path.display()))
 }
 
 /// 全量覆盖写入钉住的连接列表（前端持久化时整体提交，原子写避免半截文件）
 #[tauri::command]
-pub fn set_pinned_connections(
-    app: AppHandle,
-    items: Vec<PinnedConnection>,
-) -> Result<(), String> {
+pub fn set_pinned_connections(app: AppHandle, items: Vec<PinnedConnection>) -> Result<(), String> {
     let path = resolve_path(&app);
     let text = serde_json::to_string_pretty(&items).map_err(|e| format!("序列化失败: {e}"))?;
-    let _guard = WRITE_LOCK.lock().map_err(|_| "pinned 写锁损坏".to_string())?;
+    let _guard = WRITE_LOCK
+        .lock()
+        .map_err(|_| "pinned 写锁损坏".to_string())?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
     }

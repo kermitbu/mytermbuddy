@@ -147,11 +147,11 @@ fn migrate_x11_columns(conn: &Connection) -> rusqlite::Result<()> {
         ("x11_forwarding", "INTEGER NOT NULL DEFAULT 0"),
         ("x11_display", "TEXT NOT NULL DEFAULT ''"),
     ] {
-        let exists = conn.prepare("PRAGMA table_info(hosts)")?.query_map([], |row| {
-            row.get::<_, String>(1)
-        })?
-        .filter_map(Result::ok)
-        .any(|name| name == column);
+        let exists = conn
+            .prepare("PRAGMA table_info(hosts)")?
+            .query_map([], |row| row.get::<_, String>(1))?
+            .filter_map(Result::ok)
+            .any(|name| name == column);
         if !exists {
             conn.execute(&format!("ALTER TABLE hosts ADD COLUMN {column} {decl}"), [])?;
         }

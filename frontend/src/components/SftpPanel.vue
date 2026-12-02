@@ -43,7 +43,7 @@
         <span class="sftp-h-mtime">修改时间</span>
       </div>
       <div
-        v-for="e in entries"
+        v-for="e in visibleEntries"
         :key="e.name"
         class="sp-item sftp-row"
         :class="{ sel: selected === e.name }"
@@ -75,10 +75,14 @@
         <span class="sftp-size">{{ e.is_dir ? '' : formatSize(e.size) }}</span>
         <span class="sftp-mtime">{{ formatMtime(e.mtime) }}</span>
       </div>
-      <div v-if="!loading && entries.length === 0" class="sp-empty">空目录</div>
+      <div v-if="!loading && visibleEntries.length === 0" class="sp-empty">
+        {{ entries.length ? "空目录（含隐藏文件，可在更多操作里开启显示）" : "空目录" }}
+      </div>
       <div v-if="loading" class="sp-empty">加载中…</div>
     </div>
     <div v-if="error" class="sftp-error">{{ error }}</div>
+    <!-- 非阻塞提示条：远程编辑同步的成功 / 外部修改提醒 / 停止等事件（黄色，区别于红色错误行） -->
+    <div v-if="notice" class="sftp-notice">{{ notice }}</div>
     <div v-if="!activeTab" class="sp-empty">请先在会话管理打开一个终端会话，文件列表会跟随主窗体当前终端。</div>
 
     <input ref="fileInput" type="file" style="display:none" @change="onFilePicked" />
@@ -92,6 +96,11 @@
         :style="{ left: `${moreMenu.x}px`, top: `${moreMenu.y}px` }"
       >
         <button class="ctx-item" :disabled="!activeTab || loading" @click="moreRefresh">刷新列表</button>
+        <!-- 显示隐藏文件：视图开关，切换后菜单保持打开让用户看到勾选变化；不依赖当前选中/会话状态 -->
+        <button class="ctx-item ctx-check-row" @click="toggleShowHidden">
+          <span>显示隐藏文件</span>
+          <span class="ctx-check" aria-hidden="true">{{ showHidden ? "✓" : "" }}</span>
+        </button>
         <div class="ctx-sep" />
         <button class="ctx-item" :disabled="!activeTab || loading" @click="moreMkdir">新建目录</button>
         <button class="ctx-item" :disabled="!activeTab || loading" @click="moreUpload">上传文件…</button>
@@ -118,7 +127,19 @@
           <button class="ctx-item" @click="openFromMenu">
             {{ ctxMenu.entry.is_dir ? "进入目录" : "下载此文件" }}
           </button>
+          <!-- 远端文件：本地编辑 + 保存自动同步（已在同步中的文件显示「停止」入口） -->
+          <button
+            v-if="!ctxMenu.entry.is_dir && isRemote"
+            class="ctx-item"
+            @click="editRemoteFromMenu"
+          >{{ isEditingEntry(ctxMenu.entry) ? "停止编辑同步" : "编辑此文件（保存自动同步）" }}</button>
           <template v-if="!isRemote">
+            <!-- 本地文件：系统默认程序打开（无同步需求） -->
+            <button
+              v-if="!ctxMenu.entry.is_dir"
+              class="ctx-item"
+              @click="openLocalFromMenu"
+            >用默认程序打开</button>
             <button class="ctx-item" @click="copyPathFromMenu">复制本地路径</button>
             <button class="ctx-item" @click="renameFromMenu">重命名</button>
             <button class="ctx-item" @click="removeFromMenu">删除</button>
@@ -193,6 +214,7 @@
  */
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { usePaneStore, type TermTab } from "../stores/paneStore";
 import { useConfigStore } from "../stores/configStore";
 import { shellClass } from "../stores/commandHistoryStore";
@@ -212,6 +234,8 @@ interface FileEntry {
   size?: number;
   /** 最后修改时间（Unix 秒，来自后端 local_* / sftp_* 的 mtime） */
   mtime?: number;
+  /** 是否隐藏条目（Windows DOS 隐藏属性位或 `.` 开头，判定收在后端，前端只做过滤） */
+  hidden?: boolean;
 }
 
 const pane = usePaneStore();
@@ -223,6 +247,22 @@ const entries = ref<FileEntry[]>([]);
 const selected = ref("");
 const loading = ref(false);
 const error = ref("");
+
+/**
+ * 显示隐藏文件开关：默认关闭（Linux 的 `.` 文件与 Windows 隐藏文件不列出，对齐资源管理器习惯）。
+ * hidden 判定收在后端条目字段，前端只做过滤；localStorage 持久化（与 PaneView 最近标签色同一套路）。
+ */
+const SHOW_HIDDEN_KEY = "myterm.sftpShowHidden";
+const showHidden = ref(localStorage.getItem(SHOW_HIDDEN_KEY) === "1");
+/** 三点菜单「显示隐藏文件」入口：切换后不关菜单，用户能当场看到勾选状态变化 */
+function toggleShowHidden() {
+  showHidden.value = !showHidden.value;
+  localStorage.setItem(SHOW_HIDDEN_KEY, showHidden.value ? "1" : "0");
+}
+/** 列表实际渲染的条目：开关关闭时过滤隐藏条目（刷新/操作仍基于完整 entries，选中名不受影响） */
+const visibleEntries = computed(() =>
+  showHidden.value ? entries.value : entries.value.filter((e) => !e.hidden),
+);
 const fileInput = ref<HTMLInputElement | null>(null);
 /** 路径输入框内容：默认等于当前路径，用户可编辑后回车跳转 */
 const pathInput = ref("");
@@ -433,6 +473,7 @@ async function syncWithActiveTab() {
   closeCtxMenu(); // 切换活动会话时收起右键菜单，避免菜单项作用于旧会话
   closeMoreMenu(); // 同时收起「更多操作」菜单
   cancelRename(); // 取消未完成的行内重命名，避免输入框悬空到别的会话
+  notice.value = ""; // 切换会话时清掉上一会话的同步提示
   if (!tab) {
     entries.value = [];
     currentPath.value = "";
@@ -492,11 +533,15 @@ watch(currentPath, (p) => {
 });
 onMounted(() => {
   void syncWithActiveTab();
+  void restoreEditingFiles();
+  listen<EditEventPayload>("sftp.edit", onEditEvent).then((un) => { unlistenEdit = un; });
   window.addEventListener(SESSION_CWD_EVENT, onSessionCwd);
   window.addEventListener("pointerdown", onCtxGlobalPointerDown, true);
   window.addEventListener("keydown", onCtxGlobalKeyDown);
 });
 onBeforeUnmount(() => {
+  unlistenEdit?.();
+  unlistenEdit = null;
   window.removeEventListener(SESSION_CWD_EVENT, onSessionCwd);
   window.removeEventListener("pointerdown", onCtxGlobalPointerDown, true);
   window.removeEventListener("keydown", onCtxGlobalKeyDown);
@@ -770,6 +815,140 @@ function cancelRename() {
   renameCancelled = true;
   renamingName.value = null;
   renameDraft.value = "";
+}
+
+// ========== 远程文件本地编辑（保存自动同步） ==========
+
+/**
+ * 远程编辑后端事件（sftp.edit）：kind 见后端 EditEvent 注释。
+ * synced=已同步 / conflict=远端被外部修改需确认 / remote_changed=外部修改提醒 /
+ * error=单次同步失败 / stopped=同步任务结束。
+ */
+interface EditEventPayload {
+  kind: string;
+  watchId: number;
+  sessionId: string;
+  remotePath: string;
+  fileName: string;
+  message?: string | null;
+}
+
+/** 后端 sftp_edit_list / sftp_edit_open 的返回信息 */
+interface EditInfo {
+  watch_id: number;
+  session_id: string;
+  remote_path: string;
+  local_path: string;
+  file_name: string;
+}
+
+/**
+ * 编辑中（保存自动同步）的远端文件：watchId → 条目。
+ * 同步任务在后端常驻，面板关闭不影响；面板重挂载时经 sftp_edit_list 恢复展示。
+ * 每次变更整体换成新 Map 触发响应式更新（条目极少，无性能压力）。
+ */
+const editingFiles = ref(new Map<number, { sessionId: string; remotePath: string; fileName: string }>());
+/** 非阻塞提示（同步成功 / 远端被外部修改 / 停止等），与红色错误行并列的黄色提示条 */
+const notice = ref("");
+let unlistenEdit: UnlistenFn | null = null;
+
+/** 找到某条目对应的编辑同步条目（sessionId + 远端完整路径匹配）；无则 null */
+function findWatch(entry: FileEntry | null): { watchId: number; sessionId: string; remotePath: string; fileName: string } | null {
+  if (!entry) return null;
+  const sid = sessionId.value;
+  const path = joinPath(currentPath.value, entry.name);
+  for (const [watchId, f] of editingFiles.value) {
+    if (f.sessionId === sid && f.remotePath === path) return { watchId, ...f };
+  }
+  return null;
+}
+
+/** 右键菜单文案切换依据：该文件是否正处于自动同步中 */
+function isEditingEntry(entry: FileEntry | null): boolean {
+  return findWatch(entry) !== null;
+}
+
+/** 面板重开时恢复编辑中列表（同步任务在后端常驻，前端只重建展示状态） */
+async function restoreEditingFiles() {
+  try {
+    const list = await invoke<EditInfo[]>("sftp_edit_list");
+    const map = new Map<number, { sessionId: string; remotePath: string; fileName: string }>();
+    for (const info of list) {
+      map.set(info.watch_id, {
+        sessionId: info.session_id,
+        remotePath: info.remote_path,
+        fileName: info.file_name,
+      });
+    }
+    editingFiles.value = map;
+  } catch {
+    // 后端命令不可用（理论上仅开发热更窗口）时静默，不影响面板其它功能
+  }
+}
+
+/**
+ * 同步事件处理：stopped 摘除条目并提示；conflict 弹确认框（用户确认才强制上传，
+ * 取消则本地副本不动、下次保存再次确认）；其余 kind 转为提示条文案。
+ */
+function onEditEvent(ev: { payload: EditEventPayload }) {
+  const p = ev.payload;
+  if (p.kind === "stopped") {
+    const next = new Map(editingFiles.value);
+    next.delete(p.watchId);
+    editingFiles.value = next;
+    notice.value = `「${p.fileName}」同步已停止${p.message ? `：${p.message}` : ""}`;
+    return;
+  }
+  if (p.kind === "conflict") {
+    const ok = window.confirm(
+      `远端文件「${p.fileName}」在编辑期间已被外部修改。\n仍要用本地内容覆盖远端吗？\n（取消则保留远端版本，可继续编辑，下次保存会再次确认）`,
+    );
+    if (!ok) return;
+    invoke("sftp_edit_resolve", { watchId: p.watchId })
+      .then(() => { notice.value = `「${p.fileName}」已覆盖同步到远端`; })
+      .catch((err) => { error.value = String(err); });
+    return;
+  }
+  if (p.kind === "synced") {
+    notice.value = `「${p.fileName}」已同步到远端`;
+    return;
+  }
+  notice.value = `「${p.fileName}」${p.message ?? "同步异常"}`;
+}
+
+/** 右键菜单「编辑此文件 / 停止编辑同步」：按当前同步状态分派 */
+function editRemoteFromMenu() {
+  const entry = ctxMenu.value?.entry;
+  closeCtxMenu();
+  if (!entry || entry.is_dir || !isRemote.value) return;
+  const watch = findWatch(entry);
+  if (watch) {
+    invoke("sftp_edit_close", { watchId: watch.watchId })
+      .catch((err) => { error.value = String(err); });
+    return; // 停止确认与列表摘除由后端 stopped 事件统一驱动，避免双处维护
+  }
+  const sid = sessionId.value;
+  if (!sid) return;
+  loading.value = true;
+  error.value = "";
+  call<EditInfo>("edit_open", { remotePath: joinPath(currentPath.value, entry.name) })
+    .then((info) => {
+      const next = new Map(editingFiles.value);
+      next.set(info.watch_id, { sessionId: info.session_id, remotePath: info.remote_path, fileName: info.file_name });
+      editingFiles.value = next;
+      notice.value = `已用系统默认程序打开「${info.file_name}」，保存后自动同步到远端`;
+    })
+    .catch((err) => { error.value = String(err); })
+    .finally(() => { loading.value = false; });
+}
+
+/** 右键菜单「用默认程序打开」（仅本地文件）：系统关联程序打开，无同步需求 */
+function openLocalFromMenu() {
+  const entry = ctxMenu.value?.entry;
+  closeCtxMenu();
+  if (!entry || entry.is_dir || isRemote.value) return;
+  invoke("local_open", { path: joinPath(currentPath.value, entry.name) })
+    .catch((err) => { error.value = String(err); });
 }
 
 function formatSize(s?: number): string {
@@ -1200,6 +1379,14 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
   font-size: calc(var(--ui-font-size) - 2px);
   word-break: break-all;
 }
+/* 同步提示条：与错误行同布局，黄色区分（同步成功 / 远端被外部修改 / 停止等非错误信息） */
+.sftp-notice {
+  flex-shrink: 0;
+  padding: 2px 12px;
+  color: var(--warning);
+  font-size: calc(var(--ui-font-size) - 2px);
+  word-break: break-all;
+}
 </style>
 
 <!-- Teleport 到 body 的菜单不在本组件 DOM 树内，样式必须非 scoped（与 PaneView 的 tab 菜单一致） -->
@@ -1245,6 +1432,19 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+/* 「显示隐藏文件」开关行：文字左、勾选标记右（开启时显示 ✓，accent 色提示当前生效） */
+.sftp-ctx .ctx-check-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sftp-ctx .ctx-check {
+  margin-left: auto;
+  color: var(--accent);
+  font-weight: 600;
+  line-height: 1;
 }
 .sftp-ctx .ctx-arrow {
   margin-left: auto;

@@ -129,7 +129,9 @@ pub fn trace_event(event: String) {
 /// 导出只产出带说明的空文件（提示先在设置里开启诊断）。
 #[tauri::command]
 pub fn dump_cursor_trace() -> Result<String, String> {
-    let st = state().lock().map_err(|_| "trace state poisoned".to_string())?;
+    let st = state()
+        .lock()
+        .map_err(|_| "trace state poisoned".to_string())?;
     let mut lines: Vec<String> = st.buf.iter().cloned().collect();
     let path = st.path.clone();
     let enabled = ENABLED.load(Ordering::Relaxed);
@@ -153,7 +155,11 @@ pub fn dump_cursor_trace() -> Result<String, String> {
         text.push('\n');
     }
     std::fs::write(&path, text).map_err(|e| format!("写入 {} 失败: {e}", path.display()))?;
-    log::info!("cursor trace dumped: {} lines -> {}", lines.len(), path.display());
+    log::info!(
+        "cursor trace dumped: {} lines -> {}",
+        lines.len(),
+        path.display()
+    );
     Ok(path.to_string_lossy().to_string())
 }
 
@@ -187,7 +193,7 @@ mod tests {
     #[test]
     fn ring_buffer_bounded_and_sorted_for_dump() {
         // 前端行与后端行交错时按 epoch ms 数值排序（而非字符串序）
-        let mut lines = vec![
+        let mut lines = [
             "100 fe B".to_string(),
             "99 rust A".to_string(),
             "100 fe C".to_string(),
