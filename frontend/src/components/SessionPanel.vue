@@ -493,10 +493,8 @@ const onLeaveRoot = () => {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-/* 已钉住的行（图标列有 svg）：关闭小叉始终显示，钉住行常需要取消入口 */
-.sp-tree-session:has(.sp-pin svg) .sp-close {
-  opacity: 0.55;
-}
+/* 钉住行的关闭小叉与普通行同一套悬停显隐（.sp-tree-session:hover .sp-close）：
+   不再常驻显示，钉住取消走右键菜单的「取消钉住」入口 */
 
 /* SSH 断开会话：名字降透明 + 红点标记；条目保留在列表中，点击激活既有 tab 自动重连 */
 .sp-tree-session.is-dead .sp-name {
