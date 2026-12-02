@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-12-02 编码规范改为 .agent Skill 单一源头，移除 docs 原文
+
+- 背景/动机：编码规范同时存在于 `docs/` 原文与 `.agent/skills/myterm-coding-standard/references/` 副本两处，存在双源失同步风险；用户确认改用 Skill 内副本作为唯一源头，实现跨 IDE 复用。
+- 关键改动点：
+  - Skill 重构为标准 Agent Skills 格式：`.agent/skills/myterm-coding-standard/SKILL.md`（frontmatter name/description + 核心红线摘要）+ `references/rust-standard.md`、`references/frontend-standard.md`（完整规范全文副本，与原 docs 文件 SHA256 一致）。
+  - 以 junction 链接接入各 IDE：`.trae/skills/myterm-coding-standard` 与 `.claude/skills/myterm-coding-standard` 均指向 `.agent` 下的 skill 目录（junction 为本地文件系统特性，不随 git 同步，协作者克隆后需自行创建）。
+  - 经哈希比对确认副本一致后，移除 `docs/CODING_STANDARD.md` 与 `docs/TS_CODING_STANDARD.md`（回收站可恢复）；`docs/KEYMAP.md`、`docs/PROMPT_TEMPLATE.md` 非编码规范，保留。
+  - 源码注释中的 `CODING_STANDARD 9.x` / `§17` 等按名称引用无需改动，可在 skill references 中检索到相同章节号。
+- 约束与权衡：规范编辑入口从 `docs/` 转移到 `.agent/skills/.../references/`（改规范即改副本，改完无需同步）；放弃此前「Skill 提炼入口、docs 为人读原文」的双文件方案；`.agent` 不被 IDE 自动加载，依赖 junction 桥接。
+- 验证：`Get-FileHash` 比对 docs 原文与 references 副本 SHA256 完全一致后删除；junction 建成后实测经链接可读取 `SKILL.md` 与 `references/`。
+
 ## 2026-12-02 变更记录移至仓库根目录 + 编码规范封装为项目级 Skill
 
 - 背景/动机：变更日志是 AI 协作高频读写入口，放 `docs/` 层级偏深；编码规范此前只有人读文档，AI 助手需要每次手动索引，封装成项目级 Skill 后可随工程发布并被自动加载。
