@@ -332,7 +332,7 @@ const onLeaveRoot = () => {
               v-for="s in node.sessions"
               :key="s.id"
               class="sp-item sp-tree-session"
-              :class="{ sel: session.selectedSessionId === s.id }"
+              :class="{ sel: session.selectedSessionId === s.id, 'is-dead': s.dead === true }"
               @click="onSessionClick(s, node.host.id)"
               @dblclick="onSessionDblClick(s, node.host)"
               @contextmenu.prevent.stop="openMenu($event, { kind: 'session', session: s, host: node.host })"
@@ -361,6 +361,12 @@ const onLeaveRoot = () => {
                 @blur="commitEdit(s)"
               />
               <span v-else class="sp-name">{{ s.name }}</span>
+              <!-- 断开标记：远程断线后会话保留在列表（红点），点击激活既有 tab 自动重连 -->
+              <span
+                v-if="editingId !== s.id && s.dead"
+                class="sp-dead-dot"
+                title="连接已断开 · 点击重新激活将自动重连"
+              />
               <!-- 悬停出现的关闭小叉：点击断开该连接（阻止冒泡避免触发选中/改名） -->
               <span
                 v-if="editingId !== s.id"
@@ -474,6 +480,22 @@ const onLeaveRoot = () => {
 /* 已钉住的行（图标列有 svg）：关闭小叉始终显示，钉住行常需要取消入口 */
 .sp-tree-session:has(.sp-pin svg) .sp-close {
   opacity: 0.55;
+}
+
+/* SSH 断开会话：名字降透明 + 红点标记；条目保留在列表中，点击激活既有 tab 自动重连 */
+.sp-tree-session.is-dead .sp-name {
+  opacity: 0.55;
+}
+.sp-dead-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--danger);
+}
+.sp-tree-session.is-dead .sp-close {
+  margin-left: 6px;
 }
 
 /* 连接树右键菜单：深色浮层，配色全部取自主题 CSS 变量 */

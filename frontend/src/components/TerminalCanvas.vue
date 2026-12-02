@@ -19,6 +19,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
+import { usePaneStore } from "../stores/paneStore";
 import { useCommandHistoryStore, shellClass, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
 import { getTheme } from "../theme/theme";
 import { comboMatches } from "../lib/shortcuts";
@@ -58,6 +59,10 @@ const props = defineProps<{
     /** X11 认证 cookie（敏感，仅本次连接使用） */
     x11Cookie?: string;
   };
+  /** SSH 会话已断开（远程主动断线 / 连接失败）：tab 保留展示冻结画面并弹断开遮罩；
+   *  重新激活本 tab（active 变 true）时自动按原参数重连（rebindSession 换绑新会话）。
+   *  本地 shell 无此状态。 */
+  disconnected?: boolean;
 }>();
 
 // ===== Rust 快照结构（字段名与 serde 序列化对齐，snake_case） =====
@@ -107,6 +112,7 @@ const MOUSE_UTF8 = 16;
 const FONT_FAMILY = '"AdwaitaMono Nerd Font", "JetBrainsMono Nerd Font", "FiraCode Nerd Font", "Cascadia Code", "Cascadia Mono", Consolas, "Courier New", "Microsoft YaHei UI", "Microsoft YaHei", monospace';
 /** 终端字号（css px）：初始值取自 config.yaml，运行时可被 Ctrl+滚轮 / Ctrl+± 临时缩放 */
 const cfg = useConfigStore();
+const pane = usePaneStore(); // SSH 断线重连：rebindSession 给 tab 换绑新会话 id
 let fontPx = Math.max(8, Math.min(40, cfg.config.terminalFontSize)) || 14;
 /** 终端字号的响应式镜像：cellW/cellH/fontPx 本身是 let，不触发 Vue 重渲；
  *  幽灵文字提示的 DOM 样式（字号/字距）需随缩放实时更新，故用 ref 镜像。 */
@@ -354,12 +360,61 @@ const requestCreate = () => {
   }
 };
 
+// ===== SSH 断线重连 =====
+
+/** 断开态（响应式镜像 props.disconnected，供模板遮罩与守卫使用） */
+const disconnected = computed(() => props.disconnected === true);
+/** 重连中标记：防止激活/点击在换绑落定前重复触发 */
+let reconnecting = false;
+
+/**
+ * SSH 断线重连：让 paneStore 给本 tab 换绑全新 sessionId（tab.id 不变 → 组件不重挂载，
+ * 冻结画面保留），等 props.sessionId 更新后重置 createRequested 并按原 SSH 参数重建会话。
+ * 输出监听闭包实时读 props.sessionId，新会话快照自动接上；旧冻结画面被新快照覆盖。
+ * 触发时机：用户点击断开遮罩（重连按钮 / 任意处），或本 tab 重新激活（watch active）。
+ */
+const reconnect = async () => {
+  if (!disconnected.value || !props.ssh || reconnecting) return;
+  const newId = pane.rebindSession(props.sessionId ?? "");
+  if (!newId) return;
+  reconnecting = true;
+  try {
+    await nextTick(); // paneStore 已换绑，此刻 props.sessionId 才是新 id
+    // 清 createRequested 让 requestCreate 走「建会话」分支（用新 id + 当前行列）
+    createRequested = false;
+    hideSuggest();
+    if (shouldShowStarting() && !showStarting.value) {
+      showStarting.value = true;
+      if (startHideTimer) clearTimeout(startHideTimer);
+      startHideTimer = setTimeout(hideStarting, 30000); // 兜底同首次连接：30s 必收起
+    }
+    requestCreate();
+  } finally {
+    reconnecting = false;
+  }
+};
+
+// 断开 / 激活联动：断开瞬间收起候选与「正在启动」提示（连接失败时 starting 可能还挂着），
+// 改由断开遮罩接管；tab 重新激活且处于断开态 → 按用户习惯自动重连
+watch(
+  () => [props.active, props.disconnected] as const,
+  ([act, dead]) => {
+    if (dead) {
+      hideSuggest();
+      hideStarting();
+      if (act) void reconnect();
+    }
+  },
+);
+
 /** 尺寸变化 → 防抖后同步 PTY/Term grid（80ms：分割条拖拽中间帧不刷后端） */
 const scheduleResize = () => {
   if (resizeTimer) clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
     resizeTimer = null;
     if (cols < 2 || rows < 2) return;
+    // SSH 断开态：会话已不存在，resize 只会对死会话刷错误日志；重连后会按新行列 create
+    if (props.disconnected) return;
     ct(`RESIZE_SENT cols=${cols} rows=${rows} sessionId=${props.sessionId}`);
     createRequested
       ? invoke("resize_session", { sessionId: props.sessionId, cols, rows })
@@ -1033,6 +1088,11 @@ const refreshSuggest = () => {
     hideSuggest();
     return;
   }
+  // SSH 断开态：快照已冻结、会话不存在，不再弹候选
+  if (props.disconnected) {
+    hideSuggest();
+    return;
+  }
   // 用户刚关闭/采用过候选：快照回显触发的同步刷新不得把列表重新弹开，
   // 否则紧接着的 Enter 又会被候选分支拦下（表现为第一次回车不响应）。
   if (suggestDismissed) {
@@ -1233,6 +1293,8 @@ const onActualInput = () => {
 };
 
 const onKeydown = (e: KeyboardEvent) => {
+  // SSH 断开态：会话已不存在，忽略全部按键（遮罩接管交互，重连后恢复输入）
+  if (props.disconnected) return;
   // 组字中按 Esc / Alt+H 关闭候选窗：部分输入法不会补发 compositionend，
   // 若不在此时复位组字状态，后续所有按键都会被下面的 composing 分支吞掉。
   // 不 preventDefault，把 Esc 交还输入法完成取消组字。
@@ -2680,7 +2742,7 @@ const onImeBlur = () => {
         <span v-if="shellLabel(currentShell)" class="sug-hint-shell">
           {{ shellLabel(currentShell) }} 历史
         </span>
-        <span class="sug-hint-keys" title="Alt+1..8 直接采用并立即执行对应编号的候选；Tab 或 →/Alt+L 只采用当前候选（补到输入行，不执行）；↑↓ 或 Alt+K（上）/Alt+J（下）移动选中；Enter 只提交已输入内容（不执行候选）；Alt+Enter 采用并立即执行选中候选；Alt+H 或 Esc 关闭列表后，Tab 交给 shell 原生补全；Del 从历史上删除这条">Alt+1..8 执行 · Tab/→/Alt+L 采用 · Enter 提交 · ↑↓/Alt+K·J 选择 · Alt+H/Esc 关闭 · Del 删除</span>
+        <span class="sug-hint-keys" title="Alt+1..8 直接采用并立即执行对应编号的候选；Tab 或 →/Alt+L 只采用当前候选（补到输入行，不执行）；↑↓ 或 Alt+K（上）/Alt+J（下）移动选中；Enter 只提交已输入内容（不执行候选）；Alt+Enter 采用并立即执行选中候选；Alt+H 或 Esc 关闭列表后，Tab 交给 shell 原生补全；Del 从历史上删除这条">Alt+1..5 执行 · Tab/→/Alt+L 采用 · Enter 提交 · ↑↓/Alt+K·J 选择 · Alt+H/Esc 关闭 · Del 删除</span>
       </div>
     </div>
     <div
@@ -2723,6 +2785,16 @@ const onImeBlur = () => {
       <div class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
       <button class="ctx-item" @click="ctxMarkCursor">标记光标异常（诊断）</button>
       <button class="ctx-item" @click="ctxDumpTrace">导出光标诊断日志</button>
+    </div>
+    <!-- SSH 断开遮罩：远程断线 / 连接失败后覆盖终端（半透明，冻结画面隐约可见，可先复制
+         断线前的内容），点击重连按钮或任意处重连；重新激活此 tab 也会自动重连 -->
+    <div v-if="disconnected" class="term-dead" @click="reconnect">
+      <div class="term-dead-card">
+        <div class="term-dead-title">连接已断开</div>
+        <div class="term-dead-sub">远程主机关闭了连接，或网络不可达</div>
+        <button class="term-dead-btn" type="button" @click.stop="reconnect">重连</button>
+        <div class="term-dead-hint">重新激活此标签页时也会自动重连</div>
+      </div>
     </div>
     <!-- 启动/连接提示：WSL 冷启动 / SSH 连接数秒无输出时覆盖显示，收到首个真实输出后由监听器隐藏 -->
     <div v-if="showStarting" class="term-starting">
@@ -2925,6 +2997,57 @@ const onImeBlur = () => {
   gap: 12px;
   background: var(--bg-base);
   pointer-events: none;
+}
+
+/* SSH 断开遮罩：半透明底让冻结画面隐约可见（断线前内容可复制），点击任意处重连 */
+.term-dead {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--bg-base) 72%, transparent);
+  cursor: pointer;
+}
+.term-dead-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 18px 28px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-panel);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+  cursor: default;
+}
+.term-dead-title {
+  font-size: calc(var(--ui-font-size) + 2px);
+  font-weight: 600;
+  color: var(--fg);
+}
+.term-dead-sub {
+  font-size: calc(var(--ui-font-size) - 1px);
+  color: var(--fg-dim);
+}
+.term-dead-btn {
+  margin-top: 8px;
+  padding: 5px 24px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--bg-base);
+  font-size: var(--ui-font-size);
+  cursor: pointer;
+}
+.term-dead-btn:hover {
+  filter: brightness(1.12);
+}
+.term-dead-hint {
+  margin-top: 4px;
+  font-size: calc(var(--ui-font-size) - 2px);
+  color: var(--fg-dim);
 }
 .spin-ring {
   width: 28px;

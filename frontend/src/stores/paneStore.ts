@@ -61,6 +61,10 @@ export interface TermTab {
   kind?: "terminal" | "broadcast";
   /** 用户为这个标签单独设置的强调色（hex）；不设置时图标/色条沿用主机品牌色与主题 accent */
   tagColor?: string;
+  /** SSH 会话已断开（远程主动断线 / 连接失败）：tab 保留展示冻结画面，不清列表；
+   *  重新激活该 tab 时自动按原参数重连（rebindSession 换绑新 sessionId 后清除本标记）。
+   *  本地 shell 退出不置位（用户 exit 即关 tab，维持原行为）。 */
+  disconnected?: boolean;
 }
 
 /** 叶子节点：一个 Pane 容器（TabBar + Canvas 显示区） */
@@ -764,6 +768,31 @@ export const usePaneStore = defineStore("pane", () => {
   };
 
   /**
+   * 标记 SSH 会话已断开（session-ended 事件、且对应 tab 带 ssh 参数时调用）：
+   * tab 保留（展示冻结画面），连接树条目不清除；重新激活 tab 时由 TerminalCanvas
+   * 自动调 rebindSession 重连。找不到 tab（用户已手动关过）时为 no-op。
+   */
+  const markSessionDisconnected = (sessionId: string) => {
+    const hit = findTabBySession(root.value, sessionId);
+    if (hit?.tab.ssh) hit.tab.disconnected = true;
+  };
+
+  /**
+   * SSH 断线重连：给原 tab 换绑一个全新 sessionId（旧会话后端注册表已清理），
+   * 清除断开标记并返回新 id；TerminalCanvas 拿新 id 重新 create_ssh_session。
+   * tab.id 不变 → PaneView 的 :key 不变 → TerminalCanvas 组件不重挂载，冻结画面保留。
+   * 找不到 tab / 非 SSH tab 返回空串（调用方据此放弃重连）。
+   */
+  const rebindSession = (oldSessionId: string): string => {
+    const hit = findTabBySession(root.value, oldSessionId);
+    if (!hit?.tab.ssh) return "";
+    const newId = `term-${seq++}`;
+    hit.tab.sessionId = newId;
+    hit.tab.disconnected = false;
+    return newId;
+  };
+
+  /**
    * 右键 tab 拆分（分屏入口一）：把该 tab 移到原 pane 右侧（horizontal）或下侧（vertical）的新 pane。
    * 流程：先按目标 leaf 位置插入 split（新 leaf 持有该 tab），再从原 leaf 摘走 tab（空则收缩）。
    */
@@ -929,6 +958,8 @@ export const usePaneStore = defineStore("pane", () => {
     nextTab,
     prevTab,
     closeSessionById,
+    markSessionDisconnected,
+    rebindSession,
     renameTab,
     setTabColor,
     updateHostConnection,

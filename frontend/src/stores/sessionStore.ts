@@ -146,6 +146,9 @@ export interface Session {
   encoding?: string;
   /** Windows 代码页编号（0 表示无代码页概念） */
   codePage?: number;
+  /** 会话已断开（SSH 远程断线后 tab 保留、后端注册表已清理）：来自主区 tab 派生，
+   *  连接树据此显示断开态样式；重连换绑新 sessionId 后走 Rust 正常列表，标记消失 */
+  dead?: boolean;
 }
 
 /** 拖拽放置位置：into=嵌套进目标分组；before/after=作为目标节点的同级前/后插入 */
@@ -226,7 +229,28 @@ export const useSessionStore = defineStore("session", () => {
       walk(pane.root);
       return out;
     }
-    return sessions.value.filter((s) => s.hostId === hostId);
+    // SSH 主机：Rust 会话列表为主；已断开但 tab 保留的会话（远程断线，后端注册表已
+    // 清理、session-list 不再包含）从主区 tab 派生补齐，保证连接列表不清除该连接，
+    // 点击树中条目 → openSessionTab 激活既有 tab → 自动重连。与本地 shell 主机同机制。
+    const live = sessions.value.filter((s) => s.hostId === hostId);
+    const seen = new Set(live.map((s) => s.id));
+    const out = [...live];
+    const walk = (node: PaneNode | null) => {
+      if (!node) return;
+      if (node.kind === "leaf") {
+        for (const t of node.tabs) {
+          if (t.ssh && t.hostId === hostId && t.sessionId && !seen.has(t.sessionId)) {
+            seen.add(t.sessionId);
+            out.push({ id: t.sessionId, hostId, name: t.title, dead: t.disconnected === true });
+          }
+        }
+      } else {
+        walk(node.children[0]);
+        walk(node.children[1]);
+      }
+    };
+    walk(pane.root);
+    return out;
   };
   /** 选中主机的会话列表：保留给 `selectedSession` / MainArea 联动，委托给通用查询 */
   const selectedHostSessions = computed<Session[]>(() =>

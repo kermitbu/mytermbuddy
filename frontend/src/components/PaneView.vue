@@ -449,7 +449,7 @@ onUnmounted(() => {
           v-for="t in node.tabs"
           :key="t.id"
           class="t-tab"
-          :class="{ 'is-active': t.id === node.activeTabId, 'is-drop-target': dropTargetTabId === t.id }"
+          :class="{ 'is-active': t.id === node.activeTabId, 'is-drop-target': dropTargetTabId === t.id, 'is-dead': t.disconnected === true }"
           :style="tabStyle(t)"
           :draggable="editingTabId !== t.id"
           @click="onTabClick(node.id, t)"
@@ -474,6 +474,8 @@ onUnmounted(() => {
           <template v-else>
             <span class="t-ico" :style="tabColor(t) ? { color: tabColor(t) } : null">{{ nf(tabGlyph(t)) }}</span>
             <span class="t-title" @dblclick="onTabTitleDblClick(t)">{{ t.title }}</span>
+            <!-- SSH 断开标记：远程断线后 tab 保留（激活自动重连），红点提示状态 -->
+            <span v-if="t.disconnected" class="t-dead-dot" title="连接已断开 · 重新激活此标签页时自动重连" />
           </template>
           <span class="t-close" title="关闭" @click.stop="closeTabAndSession(t)">×</span>
         </div>
@@ -512,6 +514,7 @@ onUnmounted(() => {
           :host-id="t.hostId"
           :session-name="t.title"
           :ssh="t.ssh"
+          :disconnected="t.disconnected === true"
           :active="t.id === node.activeTabId && node.id === store.activePaneId"
         />
       </template>
@@ -784,6 +787,18 @@ onUnmounted(() => {
 .t-title {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* SSH 断开态 tab：标题降透明 + 红点标记，激活该 tab 即自动重连 */
+.t-tab.is-dead .t-title {
+  opacity: 0.55;
+}
+.t-dead-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  margin-left: 2px;
+  border-radius: 50%;
+  background: var(--danger);
 }
 /* tab 标题前的 Nerd Fonts 图标（linux 企鹅 / windows / 终端 / 喇叭），需本机装有 Nerd Font */
 .t-ico {

@@ -66,9 +66,12 @@ onMounted(async () => {
   const listeners = Promise.all([
     listen<string>("session-ended", (e) => {
       const hit = pane.collectTabs().find((x) => x.tab.sessionId === e.payload);
-      // 找不到 = 用户已手动关过该 tab（幂等）；bc_ 群发会话无 tab，同样安全跳过
-      // clearPin=false：会话被动结束（断线 / 应用退出）不清钉住快照，留待下次启动恢复
-      if (hit) pane.closeTab(hit.paneId, hit.tab.id, false);
+      // 找不到 = 用户已手动关过该 tab（幂等）；bc_ 群发会话无 tab，同样安全跳过。
+      // SSH 会话结束（远程主动断线 / 连接失败）：tab 保留进入断开态、连接列表不清除，
+      // 重新激活该 tab 时自动按原参数重连（TerminalCanvas watch active 触发 rebindSession）；
+      // 本地 shell 退出（用户 exit）维持原行为：关 tab（clearPin=false 不清钉住快照）。
+      if (hit?.tab.ssh) pane.markSessionDisconnected(e.payload);
+      else if (hit) pane.closeTab(hit.paneId, hit.tab.id, false);
     }).catch((err) => console.error("session-ended listen failed:", err)),
     listen<string>("open-directory", (e) => openDir(e.payload)).catch((err) =>
       console.error("open-directory listen failed:", err),
