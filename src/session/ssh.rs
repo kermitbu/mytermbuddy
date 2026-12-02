@@ -79,7 +79,7 @@ pub struct PublicKeyRef {
 ///
 /// 平台边界（当前仅 Windows/TCP）：`server_addr` 是 TCP 地址，本地 X Server 由用户安装的
 /// VcXsrv 提供。未来支持 Linux 时需扩展为 Unix socket（`/tmp/.X11-unix/XN`）并读取
-/// XAUTHORITY（`~/.Xauthority`）做本地认证；详见 `docs/AICHANGELOG.md` 的 Linux 待办。
+/// XAUTHORITY（`~/.Xauthority`）做本地认证；详见仓库根目录 `AICHANGELOG.md` 的 Linux 待办。
 #[derive(Clone)]
 pub struct X11Config {
     /// 本地 X Server 的 TCP 地址（已完成 DISPLAY 解析 + 回环校验，形如 `127.0.0.1:6000`）。

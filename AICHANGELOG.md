@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-02 变更记录移至仓库根目录 + 编码规范封装为项目级 Skill
+
+- 背景/动机：变更日志是 AI 协作高频读写入口，放 `docs/` 层级偏深；编码规范此前只有人读文档，AI 助手需要每次手动索引，封装成项目级 Skill 后可随工程发布并被自动加载。
+- 关键改动点：
+  - `docs/AICHANGELOG.md` 经 `git mv` 移至仓库根目录 `AICHANGELOG.md`；同步修正活引用（`.agent/conventions.md` 三处、`src/session/ssh.rs` 注释一处），changelog 内部历史条目按规约不改写，`docs/` 内引用本就写「仓库根目录」无需调整。
+  - 新增 `.trae/skills/myterm-coding-standard/SKILL.md`：规约索引 + 硬红线 + 交付门槛 + AICHANGELOG 四段式 + 快捷键冲突二次确认 + 文档同步 + Git 工作流。放在 TRAE 项目 Skill 标准发现路径 `.trae/skills/`（`.agent/` 下不会被自动加载），随工程提交发布。
+  - `.agent/conventions.md` 规约索引表新增 Skill 入口一行，并说明其与 `docs/` 原文的关系（Skill 是执行入口，人读以原文为准）。
+- 约束与权衡：Skill 内容从既有规约提炼为「入口 + 红线 + 门槛」，不复制全文，避免与 `docs/` 原文双源失同步；skill 位置与最初设想的 `.agent/` 不同，是自动发现的硬性要求。
+- 验证：Skill frontmatter/name/description 按 Create 规范逐项自检通过（name 与目录一致、description 无冒号空格、含触发条件）；引用的规约文件与组件路径均实际存在。
+
 ## 2026-11-29 README 重写为正式对外项目说明
 
 - 背景/动机：原 `README.md` 定位为内部精简版，仅有构建说明，无法直接用于 AtomGit 等公开仓库首页。
