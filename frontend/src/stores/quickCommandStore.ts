@@ -223,6 +223,8 @@ export const useQuickCommandStore = defineStore("quickCommand", () => {
 
   /** 选中命令（高亮） */
   const select = (id: string) => (selectedCommandId.value = id);
+  /** 取消选中：点击面板外其它区域时调用，与主机列表「点击别处取消选中」的交互一致 */
+  const clearSelect = () => (selectedCommandId.value = null);
 
   /**
    * 发送命令到当前活动终端：写入活动 pane 选中 tab 的 PTY。
@@ -302,6 +304,7 @@ export const useQuickCommandStore = defineStore("quickCommand", () => {
     collapseAllGroups,
     expandAllGroups,
     select,
+    clearSelect,
     sendCommand,
     lastSent,
     bindShortcutTrigger,

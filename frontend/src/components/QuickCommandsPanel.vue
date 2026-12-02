@@ -194,10 +194,19 @@ const openCtx = (target: CtxTarget, ev: MouseEvent) => {
   };
 };
 const closeCtx = () => (ctxMenu.value = null);
+/** 面板根元素：全局 pointerdown 据此判断点击是否发生在面板外 */
+const panelRootEl = ref<HTMLElement | null>(null);
 const onCtxGlobalPointerDown = (ev: PointerEvent) => {
-  if (!ctxMenu.value) return;
-  if (ctxMenuEl.value && ev.target instanceof Node && ctxMenuEl.value.contains(ev.target)) return;
-  closeCtx();
+  // 右键菜单：点菜单外（菜单自身 @pointerdown.stop 放行）关闭
+  if (ctxMenu.value) {
+    if (ctxMenuEl.value && ev.target instanceof Node && ctxMenuEl.value.contains(ev.target)) return;
+    closeCtx();
+  }
+  // 选中态：点击面板外（其它面板 / 终端区 / 弹窗）取消，与主机列表点击别处取消选中一致；
+  // 点面板内部（含命令行选中、折叠）不打扰
+  const t = ev.target instanceof Node ? ev.target : null;
+  if (t && panelRootEl.value?.contains(t)) return;
+  qc.clearSelect();
 };
 const onCtxGlobalKeyDown = (ev: KeyboardEvent) => {
   if (ev.key === "Escape" && ctxMenu.value) {
@@ -231,7 +240,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="quick-panel">
+  <div ref="panelRootEl" class="quick-panel">
     <section class="sp-section">
       <div class="sp-list">
         <template v-for="row in rows" :key="row.key">
