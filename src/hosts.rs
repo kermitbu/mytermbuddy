@@ -36,6 +36,7 @@ const SCHEMA: &str = "
         username TEXT NOT NULL DEFAULT '',
         auth_method TEXT NOT NULL DEFAULT 'password',
         key_id TEXT NOT NULL DEFAULT '',
+        credential_id TEXT NOT NULL DEFAULT '',
         icon INTEGER,
         icon_color TEXT NOT NULL DEFAULT '',
         x11_forwarding INTEGER NOT NULL DEFAULT 0,
@@ -69,6 +70,10 @@ pub struct HostRecord {
     pub auth_method: String,
     #[serde(default)]
     pub key_id: String,
+    /// 凭据对 id（auth_method=credential 时指向秘钥库 `credentials` 命名空间的记录；
+    /// 密码明文仅存加密 KV，连接时由后端取回，前端不持有）
+    #[serde(default)]
+    pub credential_id: String,
     #[serde(default)]
     pub icon: Option<i64>,
     #[serde(default)]
@@ -146,6 +151,8 @@ fn migrate_x11_columns(conn: &Connection) -> rusqlite::Result<()> {
     for (column, decl) in [
         ("x11_forwarding", "INTEGER NOT NULL DEFAULT 0"),
         ("x11_display", "TEXT NOT NULL DEFAULT ''"),
+        // 旧库补列：凭据对引用（auth_method=credential 的主机指向秘钥库凭据 id）
+        ("credential_id", "TEXT NOT NULL DEFAULT ''"),
     ] {
         let exists = conn
             .prepare("PRAGMA table_info(hosts)")?
@@ -188,6 +195,7 @@ fn validate(h: &HostRecord) -> Result<(), String> {
         || h.address.len() > 256
         || h.username.len() > 256
         || h.key_id.len() > 256
+        || h.credential_id.len() > 256
         || h.icon_color.len() > 64
     {
         return Err("主机字段过长".into());
@@ -202,7 +210,10 @@ fn validate(h: &HostRecord) -> Result<(), String> {
     if !matches!(h.host_type.as_str(), "local" | "ssh" | "preset") {
         return Err("未知主机类型".into());
     }
-    if !matches!(h.auth_method.as_str(), "password" | "key" | "key_inline") {
+    if !matches!(
+        h.auth_method.as_str(),
+        "password" | "key" | "key_inline" | "credential"
+    ) {
         return Err("未知认证方式".into());
     }
     Ok(())
@@ -212,13 +223,13 @@ fn validate(h: &HostRecord) -> Result<(), String> {
 fn list_records(conn: &Connection) -> rusqlite::Result<Vec<HostRecord>> {
     let mut stmt = conn.prepare(
         "SELECT host_id, name, group_path, host_type, address, port, username,
-                auth_method, key_id, icon, icon_color, x11_forwarding, x11_display
+                auth_method, key_id, credential_id, icon, icon_color, x11_forwarding, x11_display
          FROM hosts ORDER BY group_path, name",
     )?;
     let rows = stmt.query_map([], |row| {
         let port: i64 = row.get(5)?;
         // 旧库迁移后列默认为 0 / 空串；此处按 i64 读取再转 bool，容忍异常值
-        let x11_forwarding: i64 = row.get(11)?;
+        let x11_forwarding: i64 = row.get(12)?;
         Ok(HostRecord {
             host_id: row.get(0)?,
             name: row.get(1)?,
@@ -230,10 +241,11 @@ fn list_records(conn: &Connection) -> rusqlite::Result<Vec<HostRecord>> {
             username: row.get(6)?,
             auth_method: row.get(7)?,
             key_id: row.get(8)?,
-            icon: row.get(9)?,
-            icon_color: row.get(10)?,
+            credential_id: row.get(9)?,
+            icon: row.get(10)?,
+            icon_color: row.get(11)?,
             x11_forwarding: x11_forwarding != 0,
-            x11_display: row.get(12)?,
+            x11_display: row.get(13)?,
             password: String::new(),
             key_data: String::new(),
             key_passphrase: String::new(),
@@ -248,8 +260,8 @@ fn upsert_record(conn: &Connection, r: &HostRecord) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO hosts
             (host_id, name, group_path, host_type, address, port, username,
-             auth_method, key_id, icon, icon_color, x11_forwarding, x11_display, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+             auth_method, key_id, credential_id, icon, icon_color, x11_forwarding, x11_display, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
          ON CONFLICT(host_id) DO UPDATE SET
              name = excluded.name,
              group_path = excluded.group_path,
@@ -259,6 +271,7 @@ fn upsert_record(conn: &Connection, r: &HostRecord) -> rusqlite::Result<()> {
              username = excluded.username,
              auth_method = excluded.auth_method,
              key_id = excluded.key_id,
+             credential_id = excluded.credential_id,
              icon = excluded.icon,
              icon_color = excluded.icon_color,
              x11_forwarding = excluded.x11_forwarding,
@@ -273,6 +286,7 @@ fn upsert_record(conn: &Connection, r: &HostRecord) -> rusqlite::Result<()> {
             r.username,
             r.auth_method,
             r.key_id,
+            r.credential_id,
             r.icon,
             r.icon_color,
             i64::from(r.x11_forwarding),
@@ -417,6 +431,7 @@ mod tests {
             username: "tester".into(),
             auth_method: "password".into(),
             key_id: String::new(),
+            credential_id: String::new(),
             icon: Some(0xf17c),
             icon_color: "#89b4fa".into(),
             x11_forwarding: false,

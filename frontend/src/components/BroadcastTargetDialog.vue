@@ -72,6 +72,7 @@ const managedHosts = computed(() =>
             group: h.group ?? "",
             displayName: h.name,
             keyId: h.keyId,
+            credentialId: h.credentialId,
             keyData: h.keyData,
             keyPassphrase: h.keyPassphrase,
             x11Forwarding: h.x11Forwarding,

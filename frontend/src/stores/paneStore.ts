@@ -46,6 +46,8 @@ export interface TermTab {
     displayName: string;
     /** 密钥库密钥 id（与 keyData 二选一） */
     keyId?: string;
+    /** 凭据对 id（秘钥库 credentials）：非空时后端从加密存储取密码，前端不持明文 */
+    credentialId?: string;
     /** 内联私钥内容 */
     keyData?: string;
     /** 私钥口令（可选） */
@@ -669,6 +671,7 @@ export const usePaneStore = defineStore("pane", () => {
       password?: string;
       port?: number;
       keyId?: string;
+      credentialId?: string;
       keyData?: string;
       keyPassphrase?: string;
       x11Forwarding?: boolean;
@@ -688,6 +691,7 @@ export const usePaneStore = defineStore("pane", () => {
             if (patch.port !== undefined) t.ssh.port = patch.port;
             if (patch.name !== undefined) t.ssh.displayName = patch.name;
             if (patch.keyId !== undefined) t.ssh.keyId = patch.keyId;
+            if (patch.credentialId !== undefined) t.ssh.credentialId = patch.credentialId;
             if (patch.keyData !== undefined) t.ssh.keyData = patch.keyData;
             if (patch.keyPassphrase !== undefined) t.ssh.keyPassphrase = patch.keyPassphrase;
             if (patch.x11Forwarding !== undefined) t.ssh.x11Forwarding = patch.x11Forwarding;

@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-12-02 添加主机支持直接引用已存凭据对（密码明文只存后端加密 KV）
+
+- 背景/动机：秘钥面板已支持创建「用户名+密码」凭据对，但添加主机时仍要手动再输一遍密码；希望在添加/编辑主机时直接选择凭据对复用，且不把明文密码带进前端。
+- 关键改动点：
+  - 后端 `hosts.rs`：`HostRecord` 新增 `credential_id`（SQLite 建列 + 旧库 `ALTER TABLE` 增量迁移），`auth_method` 枚举放行 `credential`；写入前校验补长度护栏。
+  - 后端 `session/mod.rs` `create_ssh_session`：新增 `credential_id` 参数——非空时从加密 KV（`credentials` 命名空间）取回明文密码覆盖入参，凭据缺失/未设密码直接报错；明文仅在本函数内存使用，不经前端回传。
+  - 前端认证链路全线透传 `credentialId`：`sessionStore`（Host/HostRecord/hasCredential/openHostNewTab/updateHost/createHost/toRecord/fromRecord）、`paneStore`（ssh 类型 + updateHostConnection 补丁）、`TerminalCanvas`（invoke 传参）、`pinnedStore`（开机恢复钉住连接）、`BroadcastTargetDialog`（群发目标）。
+  - `NewHostDialog`：认证下拉新增「凭据对」——列出秘钥库凭据（id + 用户名），选中自动回填用户名（已填不覆盖）；补全凭据流程的保存门槛同步覆盖；编辑时回显已选凭据。
+- 约束与权衡：采用「引用凭据 id」而非「把密码复制进主机表」——密码改一处处处生效、明文不出加密 KV，与 keyId 引用密钥的既有模式对称；代价是凭据被删除后引用主机会在连接时报「凭据不存在」（明确报错优于静默明文残留）；`host.password` 在 credential 模式下留空，切回密码模式需重新输入。
+- 验证：`cargo clippy --all-targets -D warnings` 零 warning；`npm run build`（vue-tsc）零 error。
+
 ## 2026-12-02 文件图标颜色主题感知：浅色主题自动换深色变体（修复 Gruvbox Light 下目录图标发白）
 
 - 背景/动机：文件面板的 Nerd 字体图标色是固定的品牌色，多为「为深底调的浅色系」（目录黄 #f9e2af、JS 黄、JSON/图片灰等），切到浅色主题（Gruvbox Light / Latte / GitHub Light）后与浅底几乎融为一体，用户反馈不清晰。

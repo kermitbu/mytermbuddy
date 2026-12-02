@@ -48,6 +48,8 @@ const props = defineProps<{
     displayName: string;
     /** 密钥库密钥 id（与 keyData 二选一） */
     keyId?: string;
+    /** 凭据对 id（秘钥库 credentials）：非空时后端从加密存储取密码，前端不持明文 */
+    credentialId?: string;
     /** 内联私钥内容 */
     keyData?: string;
     /** 私钥口令（可选） */
@@ -334,6 +336,8 @@ const requestCreate = () => {
       port: s.port,
       user: s.user,
       password: s.password,
+      // 凭据对引用（秘钥库 credentials）：非空时后端从加密存储取密码，前端不持明文
+      credentialId: s.credentialId ?? null,
       cols,
       rows,
       displayName: s.displayName,

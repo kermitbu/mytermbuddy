@@ -240,6 +240,7 @@ export const usePinnedStore = defineStore("pinned", () => {
           group: host.group ?? "",
           displayName: host.name,
           keyId: host.keyId,
+          credentialId: host.credentialId,
           keyData: host.keyData,
           keyPassphrase: host.keyPassphrase,
           x11Forwarding: host.x11Forwarding,

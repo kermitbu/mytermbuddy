@@ -39,10 +39,12 @@ export interface Host {
   icon?: number;
   /** 用户为连接图标挑选的颜色（十六进制，如 #89b4fa）；存在时侧栏/标签页图标用该色，否则沿用默认 */
   iconColor?: string;
-  /** 认证方式：password=密码登录；key=引用密钥库密钥（keyId）；key_inline=内联私钥（keyData） */
-  authMethod?: "password" | "key" | "key_inline";
+  /** 认证方式：password=密码登录；key=引用密钥库密钥（keyId）；key_inline=内联私钥（keyData）；credential=引用凭据对（credentialId，明文密码只在后端加密存储） */
+  authMethod?: "password" | "key" | "key_inline" | "credential";
   /** 密钥库中的密钥 id（authMethod=key 时使用） */
   keyId?: string;
+  /** 凭据对 id（authMethod=credential 时使用；密码明文仅存后端加密 KV） */
+  credentialId?: string;
   /** 内联私钥内容（authMethod=key_inline 时使用；经后端 secrets 加密落盘，前端仅编辑/连接时持有） */
   keyData?: string;
   /** 私钥/加密私钥的口令（可选） */
@@ -66,6 +68,7 @@ export interface HostRecord {
   username: string;
   authMethod: string;
   keyId: string;
+  credentialId: string;
   icon: number | null;
   iconColor: string;
   password: string;
@@ -371,10 +374,11 @@ export const useSessionStore = defineStore("session", () => {
    * 关键：`Host` 不含 `ssh` 连接对象，必须显式构造 `ssh` 再传给 `openTerminalForHost`（见 TS 规约 §3.6）；
    * 直接透传 `Host` 会让 `tab.ssh` 为空、后端回退本地 shell（如 PowerShell）。SSH 主机构造 ssh 对象，本地主机传 shell。
    */
-  /** 判断 SSH 主机是否缺少登录凭据（密码 / 密钥库引用 / 内联私钥） */
+  /** 判断 SSH 主机是否缺少登录凭据（密码 / 密钥库引用 / 内联私钥 / 凭据对引用） */
   const hasCredential = (h: Host): boolean => {
     if (h.authMethod === "key") return !!h.keyId;
     if (h.authMethod === "key_inline") return !!(h.keyData && h.keyData.trim());
+    if (h.authMethod === "credential") return !!h.credentialId;
     return !!(h.password && h.password.length > 0);
   };
 
@@ -394,7 +398,7 @@ export const useSessionStore = defineStore("session", () => {
         ? {
             id: h.id,
             name: h.name,
-            ssh: { host: h.address.trim(), port: h.port || 22, user: (h.user || "").trim(), password: h.password || "", group: h.group ?? "", displayName: h.name, keyId: h.authMethod === "key" ? h.keyId : undefined, keyData: h.authMethod === "key_inline" ? h.keyData : undefined, keyPassphrase: h.keyPassphrase, x11Forwarding: h.x11Forwarding, x11Display: h.x11Display, x11Cookie: h.x11Cookie },
+            ssh: { host: h.address.trim(), port: h.port || 22, user: (h.user || "").trim(), password: h.password || "", group: h.group ?? "", displayName: h.name, keyId: h.authMethod === "key" ? h.keyId : undefined, credentialId: h.credentialId, keyData: h.authMethod === "key_inline" ? h.keyData : undefined, keyPassphrase: h.keyPassphrase, x11Forwarding: h.x11Forwarding, x11Display: h.x11Display, x11Cookie: h.x11Cookie },
           }
         : { id: h.id, name: h.name, shell: h.shell },
     );
@@ -413,8 +417,9 @@ export const useSessionStore = defineStore("session", () => {
       port?: number;
       icon?: number;
       iconColor?: string;
-      authMethod?: "password" | "key" | "key_inline";
+      authMethod?: "password" | "key" | "key_inline" | "credential";
       keyId?: string;
+      credentialId?: string;
       keyData?: string;
       keyPassphrase?: string;
       x11Forwarding?: boolean;
@@ -435,6 +440,7 @@ export const useSessionStore = defineStore("session", () => {
     if (patch.iconColor !== undefined) host.iconColor = patch.iconColor || undefined;
     if (patch.authMethod !== undefined) host.authMethod = patch.authMethod;
     if (patch.keyId !== undefined) host.keyId = patch.keyId;
+    if (patch.credentialId !== undefined) host.credentialId = patch.credentialId;
     // 内联私钥 / 私钥口令不回填明文：编辑时传空串表示「沿用原值」，避免误清已保存凭据
     // （与 password / x11Cookie 同理）。否则 key_inline 主机编辑后私钥丢失、无法连接。
     host.keyData = patch.keyData && patch.keyData.length ? patch.keyData : host.keyData;
@@ -458,6 +464,7 @@ export const useSessionStore = defineStore("session", () => {
       password: host.password,
       port: host.port,
       keyId: host.keyId,
+      credentialId: host.credentialId,
       keyData: host.keyData,
       keyPassphrase: host.keyPassphrase,
       x11Forwarding: host.x11Forwarding,
@@ -614,8 +621,9 @@ export const useSessionStore = defineStore("session", () => {
       port?: number;
       icon?: number;
       iconColor?: string;
-      authMethod?: "password" | "key" | "key_inline";
+      authMethod?: "password" | "key" | "key_inline" | "credential";
       keyId?: string;
+      credentialId?: string;
       keyData?: string;
       keyPassphrase?: string;
       x11Forwarding?: boolean;
@@ -644,6 +652,7 @@ export const useSessionStore = defineStore("session", () => {
       status: isSsh ? "connecting" : undefined,
       authMethod: payload.authMethod,
       keyId: payload.keyId,
+      credentialId: payload.credentialId,
       keyData: payload.keyData,
       keyPassphrase: payload.keyPassphrase,
       x11Forwarding: payload.x11Forwarding,
@@ -674,6 +683,7 @@ export const useSessionStore = defineStore("session", () => {
           group: groupName,
           displayName: name,
           keyId: payload.keyId,
+          credentialId: payload.credentialId,
           keyData: payload.keyData,
           keyPassphrase: payload.keyPassphrase,
           x11Forwarding: payload.x11Forwarding,
@@ -705,6 +715,7 @@ export const useSessionStore = defineStore("session", () => {
     username: h.user || "",
     authMethod: h.authMethod || "password",
     keyId: h.keyId || "",
+    credentialId: h.credentialId || "",
     icon: h.icon ?? null,
     iconColor: h.iconColor || "",
     password: h.password || "",
@@ -729,6 +740,7 @@ export const useSessionStore = defineStore("session", () => {
     iconColor: r.iconColor || undefined,
     authMethod: (r.authMethod as Host["authMethod"]) || "password",
     keyId: r.keyId || undefined,
+    credentialId: r.credentialId || undefined,
     keyData: r.keyData || undefined,
     keyPassphrase: r.keyPassphrase || undefined,
     x11Forwarding: r.x11Forwarding || false,

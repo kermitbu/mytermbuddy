@@ -51,16 +51,24 @@ const hostIcon = ref(0xf31a);
 /** 为主机图标挑选的颜色（十六进制）。始终为有效色值，避免原生取色器显示成黑色 */
 const hostColor = ref(DEFAULT_HOST_COLOR);
 
-// 认证方式（password=密码 / key=引用密钥库密钥 / key_inline=内联私钥）
-const authMethod = ref<"password" | "key" | "key_inline">("password");
+// 认证方式（password=密码 / credential=引用凭据对 / key=引用密钥库密钥 / key_inline=内联私钥）
+const authMethod = ref<"password" | "credential" | "key" | "key_inline">("password");
 
 /** 左侧认证方式下拉：历史 key_inline 统一显示为「密钥」，切换时才改写 authMethod */
-const authMode = computed<"password" | "key">({
-  get: () => (authMethod.value === "password" ? "password" : "key"),
+const authMode = computed<"password" | "credential" | "key">({
+  get: () => (authMethod.value === "password" ? "password" : authMethod.value === "credential" ? "credential" : "key"),
   set: (v) => {
     authMethod.value = v;
   },
 });
+
+/** 引用的凭据对 id（秘钥库 credentials）；选中后自动回填该凭据的用户名 */
+const selectedCredentialId = ref("");
+/** 凭据对下拉变更：回填用户名（用户名已填时不覆盖，避免破坏用户输入） */
+const onCredentialSelectChange = () => {
+  const c = ks.credentials.find((c) => c.id === selectedCredentialId.value);
+  if (c && c.username && !hostUser.value.trim()) hostUser.value = c.username;
+};
 
 /** 下拉里的「添加新私钥」哨兵值：选中时打开右侧粘贴面板，不写入 selectedKeyId */
 const ADD_KEY_OPTION = "__add_key__";
@@ -129,6 +137,7 @@ watch(
     cancelKeyImport();
     showHostPassword.value = false;
     void ks.loadKeys();
+    void ks.loadCredentials();
     if (session.editingHostId) {
       const h = session.findHostById(session.editingHostId);
       if (!h) {
@@ -146,6 +155,7 @@ watch(
       hostColor.value = h.iconColor && h.iconColor.toLowerCase() !== "#89b4fa" ? h.iconColor : hostGlyphColor(h);
       authMethod.value = h.authMethod || "password";
       selectedKeyId.value = h.keyId ?? "";
+      selectedCredentialId.value = h.credentialId ?? "";
       x11Forwarding.value = h.x11Forwarding ?? false;
       x11Display.value = h.x11Display ?? "";
       x11Cookie.value = ""; // cookie 敏感，不回填明文；留空表示沿用原值或禁用访问控制
@@ -160,6 +170,7 @@ watch(
       hostColor.value = randomColor();
       authMethod.value = "password";
       selectedKeyId.value = "";
+      selectedCredentialId.value = "";
       x11Forwarding.value = false;
       x11Display.value = "";
       x11Cookie.value = "";
@@ -176,6 +187,7 @@ const canConfirm = computed(() => {
   const addr = hostAddress.value.trim();
   if (!addr) return false;
   if (!session.connectAfterHostEdit) return true;
+  if (authMethod.value === "credential") return !!selectedCredentialId.value;
   if (authMethod.value !== "password") return !!selectedKeyId.value;
   return hostPassword.value.length > 0;
 });
@@ -198,7 +210,9 @@ const saveHost = (connect: boolean) => {
     icon: hostIcon.value,
     iconColor: hostColor.value,
     authMethod: authMethod.value,
-    keyId: authMethod.value === "password" ? undefined : selectedKeyId.value,
+    // key/inline 才写 keyId；credential 写 credentialId（密码明文仅存后端加密 KV，host.password 留空）
+    keyId: authMethod.value === "key" || authMethod.value === "key_inline" ? selectedKeyId.value : undefined,
+    credentialId: authMethod.value === "credential" ? selectedCredentialId.value : undefined,
     x11Forwarding: x11Forwarding.value,
     x11Display: x11Display.value.trim(),
     x11Cookie: x11Cookie.value || undefined,
@@ -256,11 +270,12 @@ const gotoX11Settings = () => {
             <span>用户</span>
             <input v-model="hostUser" placeholder="登录用户名（必填，如 root）" @keyup.enter="confirmHost" />
           </label>
-          <!-- 认证方式与凭据同一行：左侧选密码 / 密钥，右侧按选择显示密码框或密钥下拉 -->
+          <!-- 认证方式与凭据同一行：左侧选密码 / 凭据对 / 密钥，右侧按选择显示对应输入或下拉 -->
           <label class="modal-row">
             <span>认证</span>
             <select v-model="authMode" class="auth-mode-select">
               <option value="password">密码</option>
+              <option value="credential">凭据对</option>
               <option value="key">密钥</option>
             </select>
             <div v-if="authMode === 'password'" class="pw-field">
@@ -283,6 +298,15 @@ const gotoX11Settings = () => {
                   <path v-if="showHostPassword" d="M2.6 2.6l10.8 10.8" />
                 </svg>
               </button>
+            </div>
+            <!-- 凭据对：引用秘钥库的「用户名+密码」组合，密码明文仅存后端加密存储 -->
+            <div v-else-if="authMode === 'credential'" class="auth-key-body">
+              <select v-model="selectedCredentialId" class="auth-key-select" @change="onCredentialSelectChange">
+                <option value="">选择已保存凭据对…</option>
+                <option v-for="c in ks.credentials" :key="c.id" :value="c.id">{{ c.id }}（{{ c.username }}）</option>
+              </select>
+              <span v-if="!ks.credentials.length" class="auth-key-empty">暂无凭据对，可在「秘钥」面板新建</span>
+              <span v-else class="auth-key-empty">选中后自动回填该凭据的用户名；密码由后端加密存储取用</span>
             </div>
             <div v-else class="auth-key-body">
               <select v-model="selectedKeyId" class="auth-key-select" @change="onKeySelectChange">
