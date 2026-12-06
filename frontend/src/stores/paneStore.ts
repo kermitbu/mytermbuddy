@@ -96,6 +96,23 @@ export type DropEdge = "center" | "top" | "bottom" | "left" | "right";
 /** tab 拖拽数据类型标记（dataTransfer 自定义 type，dragover 阶段通过 types 识别来源） */
 const TAB_MIME = "application/x-myterm-tab";
 
+/** 标题栏「主机标签」分组 key：群发视图 / 无法解析主机归属的标签各自成组 */
+export const BROADCAST_HOST_KEY = "__broadcast__";
+export const OTHER_HOST_KEY = "__other__";
+
+/** 标题栏主机标签分组：同一主机的所有已开会话归为一组（浏览器式标签页） */
+export interface HostTabGroup {
+  /** 分组 key：主机 id / BROADCAST_HOST_KEY / OTHER_HOST_KEY */
+  key: string;
+  /** 主机 id（群发/未知分组为 null） */
+  hostId: string | null;
+  /** 组内会话及其所在 pane（按视觉顺序，左→右、上→下） */
+  tabs: { paneId: string; tab: TermTab }[];
+}
+
+/** 每个主机分组最近一次激活的标签（切走再切回时优先回到它）；模块级非响应式缓存 */
+const lastHostTab = new Map<string, { paneId: string; tabId: string }>();
+
 /** 放置指示最小占比阈值：边缘 25% 区域触发分屏 */
 const EDGE_ZONE = 0.25;
 
@@ -219,6 +236,89 @@ export const usePaneStore = defineStore("pane", () => {
     hiddenHostTabs.value = next;
   };
 
+  // --- 标题栏主机分组标签 ---
+
+  /** 解析标签所属主机分组 key：群发视图独立成组；无 hostId 时按会话反查；仍未知归入「其他」 */
+  const hostKeyOf = (tab: TermTab): string => {
+    if (tab.kind === "broadcast") return BROADCAST_HOST_KEY;
+    if (tab.hostId) return tab.hostId;
+    if (tab.sessionId) {
+      const hit = useSessionStore().sessions.find((s) => s.id === tab.sessionId);
+      if (hit?.hostId) return hit.hostId;
+    }
+    return OTHER_HOST_KEY;
+  };
+
+  /** 标签是否在标签栏可见：被隐藏主机的标签只展示其激活中的那个（与 barTabs 规则一致） */
+  const tabVisible = (leaf: PaneLeaf, t: TermTab) =>
+    !(t.hostId && hiddenHostTabs.value.has(t.hostId) && t.id !== leaf.activeTabId);
+
+  /**
+   * 标题栏主机标签分组：按 pane 树视觉顺序（左→右、上→下）遍历所有标签，
+   * 同主机的会话归入一个分组，首次出现决定分组顺序（浏览器式标签页）。
+   */
+  const hostTabGroups = computed<HostTabGroup[]>(() => {
+    const out: HostTabGroup[] = [];
+    const index = new Map<string, HostTabGroup>();
+    for (const leaf of collectLeaves(root.value)) {
+      for (const tab of leaf.tabs) {
+        if (!tabVisible(leaf, tab)) continue;
+        const key = hostKeyOf(tab);
+        let group = index.get(key);
+        if (!group) {
+          group = {
+            key,
+            hostId: key === BROADCAST_HOST_KEY || key === OTHER_HOST_KEY ? null : key,
+            tabs: [],
+          };
+          index.set(key, group);
+          out.push(group);
+        }
+        group.tabs.push({ paneId: leaf.id, tab });
+      }
+    }
+    return out;
+  });
+
+  /** 当前活动主机分组 key（活动 pane 的激活标签所属主机）；无标签时为 null */
+  const activeHostKey = computed<string | null>(() => {
+    const leaf = activePaneId.value ? findLeaf(root.value, activePaneId.value) : firstLeaf(root.value);
+    const tab = leaf?.tabs.find((t) => t.id === leaf.activeTabId) ?? leaf?.tabs[0];
+    return tab ? hostKeyOf(tab) : null;
+  });
+
+  /** 点击标题栏主机标签：优先回到该主机上次激活的标签，其次活动 pane 内它的标签，最后首个 */
+  const activateHost = (key: string) => {
+    const group = hostTabGroups.value.find((g) => g.key === key);
+    if (!group || !group.tabs.length) return;
+    const last = lastHostTab.get(key);
+    const remembered =
+      last && group.tabs.find((x) => x.paneId === last.paneId && x.tab.id === last.tabId);
+    const inActivePane = group.tabs.find((x) => x.paneId === activePaneId.value);
+    const target = remembered ?? inActivePane ?? group.tabs[0];
+    activateTab(target.paneId, target.tab.id);
+  };
+
+  /** 关闭标题栏主机标签：关闭该主机下全部会话（前端标签 + 后端 PTY） */
+  const closeHostGroup = (key: string) => {
+    const group = hostTabGroups.value.find((g) => g.key === key);
+    if (!group) return;
+    if (key === BROADCAST_HOST_KEY) {
+      closeBroadcastTab();
+      return;
+    }
+    // 先拷贝再逐个关：closeTab 会就地 splice，直接遍历会漏关
+    for (const { paneId, tab } of [...group.tabs]) {
+      closeTab(paneId, tab.id);
+      if (tab.kind !== "broadcast" && tab.sessionId) {
+        invoke("close_session", { sessionId: tab.sessionId, hostId: tab.hostId }).catch((e) =>
+          console.warn(`close_session failed for ${tab.sessionId}:`, e),
+        );
+      }
+    }
+    lastHostTab.delete(key);
+  };
+
   /**
    * 当前被拖拽的 tab（模块级普通变量，非响应式：拖拽源信息只需在 drop 时消费一次，
    * 无需驱动视图；dataTransfer 仅作跨组件兜底标识）
@@ -301,6 +401,8 @@ export const usePaneStore = defineStore("pane", () => {
 
     const tab = leaf.tabs.find((t) => t.id === tabId);
     if (!tab) return;
+    // 记录该主机分组最近激活的标签，供标题栏主机标签切回时恢复
+    lastHostTab.set(hostKeyOf(tab), { paneId, tabId });
     const session = useSessionStore();
     let hid: string | null = tab.hostId ?? null;
     if (!hid) {
@@ -316,7 +418,7 @@ export const usePaneStore = defineStore("pane", () => {
    * - 已有该会话的 tab → 激活其 pane + tab（不重复开）
    * - 没有 → 在活动 pane 开新 tab；无活动 pane 时落到第一个 leaf；树为空则建根 leaf
    */
-  const openSessionTab = (session: { id: string; name: string } | null) => {
+  const openSessionTab = (session: { id: string; name: string; hostId?: string } | null) => {
     if (!session) return;
     const existing = findTabBySession(root.value, session.id);
     if (existing) {
@@ -326,7 +428,13 @@ export const usePaneStore = defineStore("pane", () => {
     const target =
       (activePaneId.value ? findLeaf(root.value, activePaneId.value) : null) ??
       firstLeaf(root.value);
-    const tab: TermTab = { id: nextId("tab"), title: session.name, sessionId: session.id };
+    // 带上 hostId：标题栏主机标签分组无需等 session-list 事件即可归位
+    const tab: TermTab = {
+      id: nextId("tab"),
+      title: session.name,
+      sessionId: session.id,
+      hostId: session.hostId,
+    };
     if (target) {
       putTab(target.id, tab);
     } else {
@@ -968,6 +1076,11 @@ export const usePaneStore = defineStore("pane", () => {
     toggleHostTabsHidden,
     activateTab,
     collectTabs,
+    hostKeyOf,
+    hostTabGroups,
+    activeHostKey,
+    activateHost,
+    closeHostGroup,
     openSessionTab,
     openTerminalForHost,
     openDirectoryTab,

@@ -195,13 +195,48 @@ export const useSessionStore = defineStore("session", () => {
    */
   const connectedHostList = computed<Host[]>(() => allHosts.value.filter((h) => h.connected));
   /**
-   * 连接树父节点：当前已连接主机 + 曾连上但已断开的远程主机（红点）。
-   * 与 connectedHostList 分开：后者供状态栏「已连接主机」计数，不能把断线项算进去。
+   * 主区仍有打开标签的主机 id（含「连接中尚未注册」的会话）。
+   * 连接树用它保留主机行：同一主机并发连接时关掉其中一个，后端会话数归零会先把主机
+   * 置为 disconnected；若只按 connected / everConnected 过滤，另一个还在连接的会话会让
+   * 整个主机从连接列表消失。以主区 tab 为准可保证「关一个会话只少一行会话」。
+   */
+  const hostIdsWithOpenTabs = computed<Set<string>>(() => {
+    const ids = new Set<string>();
+    const walk = (node: PaneNode | null) => {
+      if (!node) return;
+      if (node.kind === "leaf") {
+        for (const t of node.tabs) {
+          if (t.kind === "broadcast") continue;
+          if (t.hostId) {
+            ids.add(t.hostId);
+            continue;
+          }
+          // 无 hostId 的旧标签（如从连接树打开的 SSH 会话）：按 sessionId 反查归属主机
+          if (t.sessionId) {
+            const hit = sessions.value.find((s) => s.id === t.sessionId);
+            if (hit?.hostId) ids.add(hit.hostId);
+          }
+        }
+        return;
+      }
+      walk(node.children[0]);
+      walk(node.children[1]);
+    };
+    walk(pane.root);
+    return ids;
+  });
+  /**
+   * 连接树父节点：当前已连接主机 + 曾连上但已断开的远程主机（红点）+ 主区仍有打开标签的主机
+   * （后者覆盖「连接中」这类后端尚未注册会话的过渡态）。与 connectedHostList 分开：
+   * 后者供状态栏「已连接主机」计数，不能把断线/连接中算进去。
    * 用 everConnected 而非「所有 SSH 主机」，避免从未连过的配置也挤进连接列表。
    */
   const connectionTreeHosts = computed<Host[]>(() =>
     allHosts.value.filter(
-      (h) => h.connected || (h.everConnected === true && !!h.address && h.status === "disconnected"),
+      (h) =>
+        h.connected ||
+        hostIdsWithOpenTabs.value.has(h.id) ||
+        (h.everConnected === true && !!h.address && h.status === "disconnected"),
     ),
   );
   const selectedHost = computed(

@@ -35,6 +35,7 @@ import NewHostDialog from "./components/NewHostDialog.vue";
 import AboutDialog from "./components/AboutDialog.vue";
 import X11MissingDialog from "./components/X11MissingDialog.vue";
 import StatusBar from "./components/StatusBar.vue";
+import CommandCenter from "./components/CommandCenter.vue";
 import { getPanelIconSvg } from "./components/icons";
 import { useQuickCommandStore } from "./stores/quickCommandStore";
 import { useConfigStore } from "./stores/configStore";
@@ -42,7 +43,7 @@ import { usePinnedStore } from "./stores/pinnedStore";
 import { requestPanelFocus } from "./lib/panelFocus";
 
 // 群发栏 / 群发目标弹窗只在 v-if 为真时渲染，首屏不加载。
-// 命令中心（标题栏搜索框）与添加主机弹窗保持同步：前者在自身 onMounted 注册 Ctrl+Shift+P 全局快捷键，
+// 命令中心（Ctrl+Shift+P 浮层）与添加主机弹窗保持同步：前者在自身 onMounted 注册全局快捷键，
 // 后者无条件挂载且靠 watch 预填表单，异步化会破坏启动期语义（收益也有限）。
 const BroadcastBar = defineAsyncComponent(() => import("./components/BroadcastBar.vue"));
 const BroadcastTargetDialog = defineAsyncComponent(() =>
@@ -386,7 +387,8 @@ if (typeof window !== "undefined") {
   <BroadcastTargetDialog v-if="session.showBroadcastDialog" @close="session.showBroadcastDialog = false" />
   <!-- 添加/编辑主机弹窗（全局挂载，独立于侧栏显隐；标题栏与侧栏按钮共用） -->
   <NewHostDialog />
-  <!-- 命令中心（标题栏搜索框，Ctrl+Shift+P 亦可呼出，终端聚焦时也能展开）随 TitleBar 常驻挂载 -->
+  <!-- 命令中心：Ctrl+Shift+P / 点击状态栏提示时以浮层出现（Teleport 到 body） -->
+  <CommandCenter />
   <!-- 关于弹窗（帮助菜单触发，全局挂载一次，显隐由 store.showAboutDialog 控制） -->
   <AboutDialog />
   <!-- X11 转发缺少本机 X Server 时的安装指引（全局挂载，监听后端 x11-server-missing 事件） -->

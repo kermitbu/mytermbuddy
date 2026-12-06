@@ -1,5 +1,5 @@
 /**
- * statusTips.ts —— 标题栏命令中心「快捷键弱提示」的数据源
+ * statusTips.ts —— 底部状态栏「快捷键轮换提示」的数据源
  *
  * 两类提示：
  * - Bash / Readline 的行编辑、历史扩展、进程控制、补全（仅在 bash 类会话下出现）；
@@ -8,7 +8,7 @@
  * 准确性约定：应用已占用的组合键（默认如 Ctrl+W 关闭标签、Ctrl+L 清屏）会被
  * 动态过滤，避免提示了一个实际被 MyTerm 拦截、根本送不到 shell 的按键。
  *
- * 每条提示带三级文案（long / text，detail 用于 tooltip）；命令中心按输入框实际
+ * 每条提示带三级文案（long / text，detail 用于 tooltip）；状态栏按实际
  * 可用宽度挑「能完整放下的最长一条」，让文字尽量占满又不溢出/被截断。
  */
 import { normalizeCombo, splitCombos } from "./shortcuts";

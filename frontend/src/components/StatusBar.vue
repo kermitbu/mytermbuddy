@@ -2,13 +2,15 @@
 /**
  * StatusBar —— 窗体底部状态栏（VSCode 风格）
  *
- * 显示辅助信息：字符编码、界面语言、当前活动会话、已连接主机数、群发状态等。
+ * 显示辅助信息：字符编码、界面语言、当前活动会话、已连接主机数、群发状态等；
+ * 中间承载从标题栏迁移来的轮换快捷键提示（StatusTips，点击可打开命令中心）。
  * 字符编码取自 Rust `session-list` 推送的会话元数据（后端按 shell 启动参数确定），
  * 不是前端写死的默认值；界面语言为当前固定显示值。
  */
 import { computed } from "vue";
 import { usePaneStore } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
+import StatusTips from "./StatusTips.vue";
 
 const pane = usePaneStore();
 const session = useSessionStore();
@@ -46,6 +48,8 @@ const inBroadcast = computed(() => pane.activeTabIsBroadcast);
       <span class="sb-sep" />
       <span class="sb-item">活动会话 <b>{{ activeSessionName }}</b></span>
     </div>
+    <!-- 中间：轮换快捷键提示（原标题栏命令中心的静置提示） -->
+    <StatusTips />
     <div class="sb-right">
       <span class="sb-item" :class="{ 'sb-on': inBroadcast }">
         群发 {{ inBroadcast ? "进行中" : "未启用" }}
@@ -76,6 +80,7 @@ const inBroadcast = computed(() => pane.activeTabIsBroadcast);
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: none;
 }
 
 .sb-item {

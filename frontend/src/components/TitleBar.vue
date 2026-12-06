@@ -4,6 +4,7 @@
  *
  * 职责：
  * - 左侧：应用 logo（点击弹出「关于」弹窗）
+ * - 中间：主机标签页（HostTabs，浏览器式，一个主机一个标签；命令中心已改为 Ctrl+Shift+P 浮层）
  * - 右侧：布局开关按钮（活动栏 / 主侧栏 / 辅助侧栏）+ 窗口控制（最小/最大/关闭）
  * - 原三横线统一菜单已移除：添加主机/新建群发走侧栏按钮，布局开关有右侧按钮与快捷键，
  *   行号/时间戳在设置页与终端右键菜单，设置/主题有活动栏图标与 Ctrl+,，关于改为点击 logo 打开
@@ -15,7 +16,7 @@
 import { ref, onMounted, onUnmounted } from "vue";
 import { usePanelStore } from "../stores/panelStore";
 import { getCurrentWindow, PhysicalPosition } from "@tauri-apps/api/window";
-import CommandCenter from "./CommandCenter.vue";
+import HostTabs from "./HostTabs.vue";
 import { ct } from "../lib/cursorTrace";
 
 const store = usePanelStore();
@@ -199,8 +200,8 @@ const onDragEnd = () => {
       </button>
     </div>
 
-    <!-- 标题栏命令中心：平时轮换快捷键弱提示，点击后原地变搜索框 -->
-    <CommandCenter />
+    <!-- 中间主机标签页：点击标签切回该主机最近激活的会话；空白区域放行 mousedown 以支持窗口拖拽 -->
+    <HostTabs />
 
     <div class="tb-right">
       <button

@@ -104,15 +104,22 @@ const cfg = useConfigStore();
 /**
  * TabBar 渲染列表：被隐藏主机的 tab 不展示标签，仅激活中的那个例外
  * （用户在连接列表点选该主机具体会话 → activateTab 激活 → 临时可见，切走即再次隐藏）。
+ * 开启「主机子标签栏」后，只保留与当前 pane 活动标签同主机的会话（子标签）。
  * 显示区的 TerminalCanvas 循环【不做】此过滤——全部画布保持挂载 + v-show 切换，
  * 过滤会导致后台终端组件销毁重建、丢失输出订阅（性能红线，见 TerminalCanvas 挂载注释）。
  */
 const barTabs = computed(() => {
   const n = props.node;
   if (n.kind !== "leaf") return [];
-  return n.tabs.filter(
+  const visible = n.tabs.filter(
     (t) => !(t.hostId && store.hiddenHostTabs.has(t.hostId) && t.id !== n.activeTabId),
   );
+  if (!cfg.config.hostSubTabs) return visible;
+  // 子标签模式：以本 pane 活动标签所属主机为准，仅展示同主机会话
+  const active = n.tabs.find((t) => t.id === n.activeTabId);
+  if (!active) return visible;
+  const key = store.hostKeyOf(active);
+  return visible.filter((t) => store.hostKeyOf(t) === key);
 });
 
 // ========== tab 内联改名（右键菜单入口，回车/失焦提交，Esc 取消） ==========
@@ -720,8 +727,8 @@ onUnmounted(() => {
   display: flex;
   align-items: stretch;
   gap: 1px;
-  /* 底部不留额外内边距，标签下沿直接贴栏底分隔线 */
-  padding: 4px 6px 0;
+  /* 底部不留额外内边距，标签下沿直接贴栏底分隔线；顶部留 2px 让圆角不贴边 */
+  padding: 2px 6px 0;
   background: var(--bg-elevated);
   overflow-x: auto;
   /* tab 栏不显示滚动条：横向滚动由滚轮 onTabWheel / 左右箭头驱动，无需拖拽滚动条 */
@@ -748,9 +755,11 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 8px 5px 10px;
+  /* 子标签栏高度收窄：垂直内边距 5px → 3px，行高压到 1.3 */
+  padding: 3px 7px 3px 9px;
   max-width: 180px;
   font-size: calc(var(--ui-font-size) - 1px);
+  line-height: 1.3;
   color: var(--fg-muted);
   background: transparent;
   border: 1px solid transparent;
