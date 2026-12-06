@@ -1,3 +1,5 @@
+# MyTerm
+
 <p align="center">
   <img src="icons/icon.png" width="96" height="96" alt="MyTerm" />
 </p>
@@ -85,7 +87,7 @@ MyTerm 是一款面向开发者与运维人员的桌面终端工具。它把「�
 
 ## 目录结构
 
-```text
+```
 myterm/
 ├── src/                        Rust 后端
 │   ├── main.rs                 Tauri 入口与 command 注册
@@ -170,7 +172,7 @@ npm run tauri build
 
 产物位置：
 
-```text
+```
 target/release/myterm.exe                 自包含可执行程序
 target/release/bundle/                    msi / nsis 安装包（Windows）
 ```
