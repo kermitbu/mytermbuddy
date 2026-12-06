@@ -353,7 +353,7 @@ const onLeaveRoot = () => {
               @dblclick="onSessionDblClick(s, node.host)"
               @contextmenu.prevent.stop="openMenu($event, { kind: 'session', session: s, host: node.host })"
             >
-              <!-- 钉住标识列：固定在名字左侧；未钉住时留空占位，保证各行名字对齐 -->
+              <!-- 钉住标识列：固定在图标左侧；未钉住时留空占位，保证各行名字对齐 -->
               <span
                 class="sp-pin"
                 :title="editingId !== s.id && pinnedStore.isPinned(s.id)
@@ -364,6 +364,11 @@ const onLeaveRoot = () => {
                   <path d="M9.5 2.5l4 4-2.6.7-2.4 2.4-.7 2.9-4.2-4.2 2.9-.7 2.4-2.4z" />
                   <path d="M5.6 10.4L2.5 13.5" />
                 </svg>
+              </span>
+              <!-- 会话图标列：复刻 VSCode 资源管理器——子项也保留一列图标，
+                   让会话名与主机名对齐，而不是缩到主机图标左侧显得层级错乱 -->
+              <span class="sp-ico" :style="{ color: hostGlyphColor(node.host) }">
+                {{ nf(hostGlyph(node.host)) }}
               </span>
               <input
                 v-if="editingId === s.id"
@@ -735,16 +740,39 @@ const onLeaveRoot = () => {
   margin-left: 0;
 }
 
-/* 子节点容器：左侧引导线对齐父节点折叠箭头中心（12px 内边距 + 16px 箭头 / 2），
-   与主机列表分组引导线同一套视觉基准 */
+/* 子节点容器：复刻 VSCode 树形缩进
+   - 引导线用绝对定位固定在 x=20px（分区左内边距 12 + 折叠箭头 16/2），与主机 caret 中心对齐；
+   - 子项内容整体缩进到 28px（基础 12px + 一级 16px），与引导线保持 8px 间距，并保留「钉住 + 图标」两列；
+   - 图标列固定 16px，与主机行图标列对齐，使会话名正好落在主机名下方（VSCode 父子标签对齐效果）。
+   折叠主机时容器随 v-show 隐藏，引导线一并收起，不会残留。 */
 .sp-tree-children {
-  margin-left: 19px;
-  border-left: 1px solid var(--border);
+  position: relative;
 }
-/* 子项图钉列距引导线 8px，与主机列表「引导线→主机图标」间距一致；
+.sp-tree-children::before {
+  content: "";
+  position: absolute;
+  left: 20px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border-strong);
+  pointer-events: none;
+}
+/* 子项图钉列距引导线 6px，与主机列表「引导线→图标」间距一致；
    避免具体连接名字右侧留大片空白 */
 .sp-tree-children .sp-item,
 .sp-tree-children .sp-empty {
-  padding-left: 8px;
+  padding-left: 28px;
+}
+/* 主机行与图标列固定宽度：让子项图标列能与主机图标列严格对齐 */
+.sp-tree-host .sp-ico,
+.sp-tree-session .sp-ico {
+  flex: none;
+  width: 16px;
+  text-align: center;
+}
+.sp-tree-session .sp-ico {
+  font-size: calc(var(--ui-font-size) - 1px);
+  opacity: 0.9;
 }
 </style>

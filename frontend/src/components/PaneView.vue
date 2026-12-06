@@ -94,6 +94,20 @@ const tabColor = (t: TermTab): string =>
     ? glyphColor(NERD.bullhorn)
     : hostGlyphColor(t.hostId ? (session.findHostById(t.hostId) ?? t) : t));
 
+/**
+ * 子标签显示文案：开启「主机子标签栏」后，标签栏只列当前主机的会话，
+ * 自动生成的「序号. 主机名」里的主机名与标题栏主标签重复，这里精简为只显示序号。
+ * 用户自定义改名（不再匹配自动命名规则）、群发视图或关闭子标签模式时，保持原标题。
+ */
+const subTabTitle = (t: TermTab): string => {
+  if (!cfg.config.hostSubTabs || t.kind === "broadcast") return t.title;
+  const host = t.hostId ? session.findHostById(t.hostId) : null;
+  const m = /^(\d+)\.\s+(.+)$/.exec(t.title);
+  // 仅剥离「序号. 主机名」这种自动标题；改名后的自定义名称原样展示
+  if (!m || !host?.name || m[2] !== host.name) return t.title;
+  return m[1];
+};
+
 defineOptions({ name: "PaneView" });
 
 const props = defineProps<{ node: PaneNode }>();
@@ -498,6 +512,7 @@ onUnmounted(() => {
           :class="{ 'is-active': t.id === node.activeTabId, 'is-drop-target': dropTargetTabId === t.id, 'is-dead': t.disconnected === true }"
           :style="tabStyle(t)"
           :draggable="editingTabId !== t.id"
+          :title="t.title"
           @click="onTabClick(node.id, t)"
           @dragstart="store.beginTabDrag(node.id, t.id, $event)"
           @dragend="store.endTabDrag(); clearDropTarget()"
@@ -519,7 +534,7 @@ onUnmounted(() => {
           />
           <template v-else>
             <span class="t-ico" :style="tabColor(t) ? { color: tabColor(t) } : null">{{ nf(tabGlyph(t)) }}</span>
-            <span class="t-title" @dblclick="onTabTitleDblClick(t)">{{ t.title }}</span>
+            <span class="t-title" @dblclick="onTabTitleDblClick(t)">{{ subTabTitle(t) }}</span>
             <!-- SSH 断开标记：远程断线后 tab 保留（激活自动重连），红点提示状态 -->
             <span v-if="t.disconnected" class="t-dead-dot" title="连接已断开 · 重新激活此标签页时自动重连" />
           </template>
