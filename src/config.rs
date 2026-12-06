@@ -125,8 +125,8 @@ pub struct AppConfig {
     pub history_hint_mode: String,
     /// 双击 tab / 连接树会话节点的行为：none（无动作）/ duplicate（复制开新 tab，默认）/ rename（进入重命名）
     pub tab_double_click_action: String,
-    /// 主机子标签栏：true 时 pane 内标签栏只列当前主机（活动标签所属主机）的会话；
-    /// false（默认）时仍列该 pane 内全部标签。标题栏始终按主机分组展示标签。
+    /// 主机子标签栏：true（默认）时 pane 内标签栏只列当前主机（活动标签所属主机）的会话；
+    /// false 时仍列该 pane 内全部标签。标题栏始终按主机分组展示标签。
     pub host_sub_tabs: bool,
     /// X11 转发用的本机 X Server（vcxsrv.exe）完整路径；空串表示启动时自动探测、
     /// 未找到则留空并由 X11 运行时提示用户安装。MyTerm 不随包分发该 GPL 二进制。
@@ -158,7 +158,7 @@ impl Default for AppConfig {
             enable_diagnostics: false,
             history_hint_mode: "list".into(),
             tab_double_click_action: "duplicate".into(),
-            host_sub_tabs: false,
+            host_sub_tabs: true,
             x11_xserver_path: String::new(),
             shortcuts: ShortcutConfig::default(),
         }
@@ -273,8 +273,8 @@ historyHintMode: {history_hint_mode}
 # rename=进入重命名；改名入口始终保留在右键菜单里，不受此项影响。
 tabDoubleClickAction: {tab_double_click_action}
 
-# 主机子标签栏：true=每个分屏窗格的标签栏只显示「当前主机」（该窗格活动标签所属主机）的会话；
-# false（默认）=仍显示该窗格内的全部标签。标题栏始终按主机分组展示标签，不受此项影响。
+# 主机子标签栏：true（默认）=每个分屏窗格的标签栏只显示「当前主机」（该窗格活动标签所属主机）的会话；
+# false=仍显示该窗格内的全部标签。标题栏始终按主机分组展示标签，不受此项影响。
 hostSubTabs: {host_sub_tabs}
 
 # X11 转发使用的本机 X Server（vcxsrv.exe）完整路径；MyTerm 不内置该 GPL 程序。

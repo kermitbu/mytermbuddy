@@ -273,7 +273,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
         <div class="setting-row">
           <div class="setting-info">
             <div class="setting-name">主机子标签栏</div>
-            <div class="setting-desc">开启后，每个分屏窗格的标签栏只显示「当前主机」（该窗格活动标签所属主机）的会话；关闭时显示该窗格内的全部标签。标题栏始终按主机分组展示标签，不受此项影响。</div>
+            <div class="setting-desc">默认开启：每个分屏窗格的标签栏只显示「当前主机」（该窗格活动标签所属主机）的会话；关闭后显示该窗格内的全部标签。标题栏始终按主机分组展示标签，不受此项影响。</div>
           </div>
           <div class="setting-control">
             <label class="sp-switch" title="切换主机子标签栏">
