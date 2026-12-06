@@ -39,7 +39,7 @@
   stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
-  transition: transform 0.12s ease;
+  transition: transform 0.2s ease;
 }
 
 /* 展开态箭头朝下，折叠时逆时针 90° 指向右侧，类 VSCode 资源管理器分区 */

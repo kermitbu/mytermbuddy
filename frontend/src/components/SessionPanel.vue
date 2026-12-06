@@ -6,7 +6,7 @@
  * 第二段：连接树（原「已连接主机」+「连接」两段整合）——已连接主机为父节点，
  *         展开后列出该主机的会话子节点；点击会话 → 主窗体切到该会话
  */
-import { computed, reactive, ref, watch, onMounted, onUnmounted } from "vue";
+import { computed, reactive, ref, watch, nextTick, onMounted, onUnmounted } from "vue";
 import { usePaneStore } from "../stores/paneStore";
 import { useSessionStore, type Host, type Session } from "../stores/sessionStore";
 import { useConfigStore } from "../stores/configStore";
@@ -32,8 +32,45 @@ onMounted(() => document.addEventListener("pointerdown", onDocPointerDown, true)
 onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown, true));
 // 两段折叠状态（false=展开，true=折叠），类 VSCode 资源管理器分区
 const collapsed = reactive({ groups: false, connections: false });
+/** 连接分区 DOM：收起后标题要贴到侧栏底部，布局瞬间位移需要补间，否则看起来是“闪一下” */
+const connectionsEl = ref<HTMLElement | null>(null);
+let connFlip: Animation | null = null;
+const COLLAPSE_MS = 300;
+
+/**
+ * 连接分区的 FLIP 位移补间：
+ * 收起/展开时它的高度由网格行过渡慢慢变化，但「贴底」的布局位置是瞬间生效的，
+ * 这里把位置差换算成 transform 动画，与高度过渡同步，形成平滑的下移/上移。
+ */
+const flipConnections = (apply: () => void) => {
+  const el = connectionsEl.value;
+  connFlip?.cancel();
+  connFlip = null;
+  const beforeTop = el?.getBoundingClientRect().top ?? 0;
+  apply();
+  if (!el) return;
+  void nextTick(() => {
+    const dy = beforeTop - el.getBoundingClientRect().top;
+    if (Math.abs(dy) < 0.5) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    connFlip = el.animate(
+      [{ transform: `translateY(${dy}px)` }, { transform: "translateY(0)" }],
+      { duration: COLLAPSE_MS, easing: "ease" },
+    );
+    connFlip.onfinish = () => {
+      connFlip = null;
+    };
+  });
+};
+
 const toggle = (key: "groups" | "connections") => {
-  collapsed[key] = !collapsed[key];
+  if (key === "connections") {
+    flipConnections(() => {
+      collapsed.connections = !collapsed.connections;
+    });
+    return;
+  }
+  collapsed.groups = !collapsed.groups;
 };
 
 /** 连接树：主机父节点 + 该主机的会话子节点（一次 computed 生成，避免模板重复查询） */
@@ -210,13 +247,17 @@ const allCollapsed = computed(
 );
 const toggleAll = () => {
   if (allCollapsed.value) {
-    collapsed.groups = false;
-    collapsed.connections = false;
+    flipConnections(() => {
+      collapsed.groups = false;
+      collapsed.connections = false;
+    });
     session.expandAllGroups();
     setAllHostsExpanded(true);
   } else {
-    collapsed.groups = true;
-    collapsed.connections = true;
+    flipConnections(() => {
+      collapsed.groups = true;
+      collapsed.connections = true;
+    });
     session.collapseAllGroups();
     setAllHostsExpanded(false);
   }
@@ -241,9 +282,9 @@ const onLeaveRoot = () => {
 </script>
 
 <template>
-  <div class="session-panel">
+  <div class="session-panel" :class="{ 'is-connections-collapsed': collapsed.connections }">
     <!-- 第一段：主机分组（独立滚动；内容少时高度贴合内容，最多占左栏一半） -->
-    <section class="sp-section sp-section--groups">
+    <section class="sp-section sp-section--groups" :class="{ 'is-collapsed': collapsed.groups }">
       <div class="sp-head" @click="toggle('groups')">
         <span class="sp-caret" :class="{ 'is-collapsed': collapsed.groups }">
           <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
@@ -266,9 +307,9 @@ const onLeaveRoot = () => {
           </button>
         </div>
       </div>
-      <!-- 树空白区也允许放置：拖到根级空白 = 提到最外层（分组→根级末尾；主机→无分组根级列表） -->
+      <!-- 树空白区也允许放置：拖到根级空白 = 提到最外层（分组→根级末尾；主机→无分组根级列表）
+           收起动画由分区网格行高过渡完成，列表本身保持挂载（不再用 v-show 瞬间消失） -->
       <div
-        v-show="!collapsed.groups"
         class="sp-list"
         :class="{ 'drop-root': session.dragOver?.id === session.ROOT_DROP_ID }"
         @dragover.prevent="onDragOverRoot"
@@ -281,7 +322,11 @@ const onLeaveRoot = () => {
 
     <!-- 第二段：连接树（原「已连接主机」+「连接」两段整合，主机为父节点、会话为子节点）。
          独立滚动，占据主机分组区之后的剩余高度 -->
-    <section class="sp-section sp-section--connections">
+    <section
+      ref="connectionsEl"
+      class="sp-section sp-section--connections"
+      :class="{ 'is-collapsed': collapsed.connections }"
+    >
       <div class="sp-head" @click="toggle('connections')">
         <span class="sp-caret" :class="{ 'is-collapsed': collapsed.connections }">
           <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
@@ -298,7 +343,7 @@ const onLeaveRoot = () => {
           </button>
         </div>
       </div>
-      <div v-show="!collapsed.connections" class="sp-list">
+      <div class="sp-list">
         <template v-for="node in connectionTree" :key="node.host.id">
           <!-- 父节点：已连接主机；点击展开/折叠并选中。
                选中高亮仅在「折叠」时出现——展开时下方具体会话已可见，高亮落在会话上；
@@ -555,11 +600,27 @@ const onLeaveRoot = () => {
   overflow: hidden;
 }
 
-/* 分区通用：竖向 flex 容器，标题固定、列表区可收缩滚动 */
+/* 分区通用：网格两行（标题 auto / 内容 1fr），标题固定、列表区可收缩滚动。
+   收起时把内容行从 1fr 过渡到 0fr，列表保持挂载但高度收为 0，形成平滑的折叠动画。 */
 .session-panel .sp-section {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
   min-height: 0;
+  transition: grid-template-rows 0.3s ease;
+}
+.session-panel .sp-section.is-collapsed {
+  grid-template-rows: auto 0fr;
+}
+/* 收起后清掉列表自身上下内边距，避免连接区标题离侧栏底部还差 8px */
+.session-panel .sp-section.is-collapsed > .sp-list {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .session-panel .sp-section {
+    transition: none;
+  }
 }
 
 /* 分区头（28px）是标题性质：加一层很弱的中性提亮底，与下方透明子项区分。
@@ -600,6 +661,17 @@ const onLeaveRoot = () => {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+}
+
+/* 连接列表收起时（类 VSCode 视图收起）：标题吸附到侧栏最底端，
+   上方「主机列表」顺势撑满剩余空间并在内部滚动，避免中间留一大块空白。
+   两者都收起时 margin-top:auto 保证两个标题分别贴顶 / 贴底。 */
+.session-panel .sp-section--connections.is-collapsed {
+  margin-top: auto;
+}
+.session-panel.is-connections-collapsed .sp-section--groups {
+  max-height: none;
+  flex: 1 1 auto;
 }
 
 .sp-group {
