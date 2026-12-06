@@ -314,7 +314,7 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
         :key="h.id"
         class="sp-item"
         :class="{
-          sel: session.selectedHostId === h.id,
+          sel: session.selectedHostId === h.id && !session.suppressHostListHighlight,
           'drop-before': session.dragOver?.id === h.id && session.dragOver.position === 'before',
           'drop-after': session.dragOver?.id === h.id && session.dragOver.position === 'after',
         }"

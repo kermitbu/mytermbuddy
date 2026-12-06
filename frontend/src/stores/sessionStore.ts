@@ -173,6 +173,11 @@ export const useSessionStore = defineStore("session", () => {
   const sessions = ref<Session[]>([]);
   const selectedHostId = ref<string | null>(null);
   const selectedSessionId = ref<string | null>(null);
+  /**
+   * 标题栏主机标签切换时置 true：连接列表照常跟随选中会话，
+   * 但左侧「主机列表」不显示对应主机高亮。用户显式点击侧栏 / pane / 子标签时复位。
+   */
+  const suppressHostListHighlight = ref(false);
 
   // --- getters ---
   const allHosts = computed(() => hostGroups.value.flatMap((g) => g.hosts));
@@ -301,6 +306,8 @@ export const useSessionStore = defineStore("session", () => {
   // --- actions ---
   const selectHost = (id: string) => {
     selectedHostId.value = id;
+    // 显式选中主机（点击主机/会话、右键、pane 联动）恢复主机列表高亮
+    suppressHostListHighlight.value = false;
   };
   /** 清空主机选中态（点击分组 / 空白处时调用），不影响当前会话与主区 */
   const clearHostSelection = () => {
@@ -1237,6 +1244,7 @@ export const useSessionStore = defineStore("session", () => {
     sessions,
     selectedHostId,
     selectedSessionId,
+    suppressHostListHighlight,
     allHosts,
     localShells,
     connectedHosts,

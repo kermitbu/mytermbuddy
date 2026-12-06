@@ -296,12 +296,10 @@ export const usePaneStore = defineStore("pane", () => {
       last && group.tabs.find((x) => x.paneId === last.paneId && x.tab.id === last.tabId);
     const inActivePane = group.tabs.find((x) => x.paneId === activePaneId.value);
     const target = remembered ?? inActivePane ?? group.tabs[0];
-    // 标题栏主标签只负责切终端上下文，不联动左侧主机列表 / 连接树高亮；
-    // 同时清空选中，避免上一次侧栏选中项残留造成“看起来有关联”的误导
-    activateTab(target.paneId, target.tab.id, false);
-    const session = useSessionStore();
-    session.selectedHostId = null;
-    session.selectedSessionId = null;
+    // 主标签切换：连接列表照常联动（activateTab 会同步 selectedHostId/selectedSessionId），
+    // 但左侧「主机列表」不显示该主机的选中高亮；用户显式点击侧栏或 pane 后恢复联动
+    activateTab(target.paneId, target.tab.id);
+    useSessionStore().suppressHostListHighlight = true;
   };
 
   /** 关闭标题栏主机标签：关闭该主机下全部会话（前端标签 + 后端 PTY） */
@@ -394,10 +392,11 @@ export const usePaneStore = defineStore("pane", () => {
 
   /**
    * 点击 tab → 激活该 tab 并把所在 pane 设为活动 pane。
-   * 默认同时让左栏「已连接主机」（selectedHostId）与「会话」（selectedSessionId）
-   * 跟随当前 tab 高亮；标题栏主机标签切换时传 syncSidebar=false，避免左侧列表跟着跳。
+   * 同时让左栏「已连接主机」（selectedHostId）与「会话」（selectedSessionId）
+   * 跟随当前 tab 高亮：本地 shell tab 直接用 tab.hostId；SSH 占位 tab 无 hostId 时
+   * 退而从 sessionStore.sessions 按 sessionId 反查 hostId。
    */
-  const activateTab = (paneId: string, tabId: string, syncSidebar = true) => {
+  const activateTab = (paneId: string, tabId: string) => {
     const leaf = findLeaf(root.value, paneId);
     if (!leaf) return;
     leaf.activeTabId = tabId;
@@ -407,7 +406,6 @@ export const usePaneStore = defineStore("pane", () => {
     if (!tab) return;
     // 记录该主机分组最近激活的标签，供标题栏主机标签切回时恢复
     lastHostTab.set(hostKeyOf(tab), { paneId, tabId });
-    if (!syncSidebar) return;
     const session = useSessionStore();
     let hid: string | null = tab.hostId ?? null;
     if (!hid) {
@@ -416,6 +414,8 @@ export const usePaneStore = defineStore("pane", () => {
     }
     session.selectedHostId = hid;
     session.selectedSessionId = tab.sessionId ?? null;
+    // 点击 pane / 子标签属于显式切换，恢复主机列表高亮联动
+    session.suppressHostListHighlight = false;
   };
 
   /**
@@ -427,6 +427,10 @@ export const usePaneStore = defineStore("pane", () => {
     if (!session) return;
     const existing = findTabBySession(root.value, session.id);
     if (existing) {
+      // 已经是「活动 pane 的活动 tab」时无需再激活：主标签切换时 activateHost 已同步好选中态，
+      // 这里若重复 activateTab 会把 suppressHostListHighlight 复位，导致主机列表又亮起来
+      const leaf = findLeaf(root.value, existing.paneId);
+      if (leaf?.activeTabId === existing.tab.id && activePaneId.value === existing.paneId) return;
       activateTab(existing.paneId, existing.tab.id);
       return;
     }
