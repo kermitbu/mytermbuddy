@@ -251,3 +251,7 @@ MyTerm 的实现建立在以下开源项目之上：
 - [Vue.js](https://vuejs.org/) / [Pinia](https://pinia.vuejs.org/) / [Vite](https://vitejs.dev/)：前端框架与构建工具
 - [ble.sh](https://github.com/akinomyoga/ble.sh)：Git Bash 增强脚本（`resources/blesh`）
 - [Nerd Fonts](https://www.nerdfonts.com/) 与 AdwaitaMono Nerd Font：终端图标字体（SIL OFL 1.1，许可文件见 [frontend/src/assets/fonts](frontend/src/assets/fonts)）
+
+## 许可证
+
+本项目采用[木兰宽松许可证，第 2 版](http://license.coscl.org.cn/MulanPSL2)（MulanPSL-2.0），全文见 [LICENSE](LICENSE)。
