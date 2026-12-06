@@ -127,8 +127,10 @@ const groupTitle = (g: HostTabGroup): string =>
   background: color-mix(in srgb, var(--fg) 8%, transparent);
   color: var(--fg);
 }
+/* 激活标签：整块填充主题强调色（叠加在底色上，深浅主题都可辨识），
+   不再只靠底部横杠提示当前主机 */
 .ht-tab.is-active {
-  background: var(--bg-base);
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg-base));
   color: var(--fg);
 }
 /* 激活态底部强调线（贴标题栏底边） */
@@ -169,6 +171,11 @@ const groupTitle = (g: HostTabGroup): string =>
   font-size: calc(var(--ui-font-size) - 4px);
   line-height: 15px;
   text-align: center;
+}
+/* 激活标签的徽标同步用强调色，避免在填色背景上对比度不足 */
+.ht-tab.is-active .ht-count {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  color: var(--fg);
 }
 
 .ht-close {
