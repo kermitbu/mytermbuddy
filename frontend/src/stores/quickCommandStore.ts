@@ -1,12 +1,11 @@
 /**
- * quickCommandStore —— 快速命令面板数据
+ * quickCommandStore —— 快速命令面板数据（SQLite 持久化）
  *
- * 单级分组（Phase 1 内存态，Phase 4+ 随 config.yaml 持久化）：
- * - 分组可折叠；命令可归属某分组或留在未分组（根级）
- * - 新建命令时分组可填可选：填已有分组名则归入，填新名则自动建组
- * - ▶ 发送为 Phase 4 占位（将来写入当前活动终端 PTY）
+ * - 分组/命令存 myterm.db，由 quick_command_list / quick_command_save 读写；
+ * - 首次启动写入内置种子并落库，之后以库中数据为准（包括用户主动清空）；
+ * - 选中态与发送提示为纯 UI 状态，不持久化。
  */
-import { computed, ref } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { defineStore } from "pinia";
 import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore } from "./paneStore";
@@ -44,28 +43,100 @@ export interface QuickCommandGroup {
   collapsed: boolean;
 }
 
-/** Phase 1 自增 id（内存态足够；持久化后改 uuid） */
+/** 自增 id：仅保证单次会话内唯一，落库后作为稳定主键使用 */
 let idSeq = 0;
 const nextId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${++idSeq}`;
 
+/** 首次启动种子：写库后不再重新注入，用户清空也不会复活 */
+const seedGroups = (): QuickCommandGroup[] => [
+  { id: "qg-seed-sys", name: "系统状态", collapsed: false },
+  { id: "qg-seed-net", name: "网络", collapsed: false },
+];
+const seedCommands = (): QuickCommand[] => [
+  { id: "qc-seed-1", name: "运行时长", command: "uptime", groupId: "qg-seed-sys", shortcut: null },
+  { id: "qc-seed-2", name: "磁盘占用", command: "df -h", groupId: "qg-seed-sys", shortcut: null },
+  { id: "qc-seed-3", name: "内存", command: "free -m", groupId: "qg-seed-sys", shortcut: null },
+  { id: "qc-seed-4", name: "监听端口", command: "ss -tlnp", groupId: "qg-seed-net", shortcut: null },
+  { id: "qc-seed-5", name: "实时进程", command: "top", groupId: null, shortcut: "Ctrl+Alt+T" },
+];
+
+/** 与后端 quick_commands.rs 的快照结构一致 */
+interface QuickCommandSnapshot {
+  initialized: boolean;
+  groups: QuickCommandGroup[];
+  commands: QuickCommand[];
+}
+
 export const useQuickCommandStore = defineStore("quickCommand", () => {
-  // --- 数据（含 Phase 1 演示种子） ---
-  const groups = ref<QuickCommandGroup[]>([
-    { id: "qg-seed-sys", name: "系统状态", collapsed: false },
-    { id: "qg-seed-net", name: "网络", collapsed: false },
-  ]);
-  const commands = ref<QuickCommand[]>([
-    { id: "qc-seed-1", name: "运行时长", command: "uptime", groupId: "qg-seed-sys", shortcut: null },
-    { id: "qc-seed-2", name: "磁盘占用", command: "df -h", groupId: "qg-seed-sys", shortcut: null },
-    { id: "qc-seed-3", name: "内存", command: "free -m", groupId: "qg-seed-sys", shortcut: null },
-    { id: "qc-seed-4", name: "监听端口", command: "ss -tlnp", groupId: "qg-seed-net", shortcut: null },
-    { id: "qc-seed-5", name: "实时进程", command: "top", groupId: null, shortcut: "Ctrl+Alt+T" },
-  ]);
+  // --- 数据：先空，ensureLoaded 从 SQLite 读入或写入种子 ---
+  const groups = ref<QuickCommandGroup[]>([]);
+  const commands = ref<QuickCommand[]>([]);
 
   /** 当前选中（高亮）的命令 */
   const selectedCommandId = ref<string | null>(null);
   /** 最近一次成功发送的快速命令（用于面板轻提示） */
   const lastSent = ref<{ name: string } | null>(null);
+
+  // --- SQLite 持久化 ---
+  let hydrating = false;
+  let loadPromise: Promise<void> | null = null;
+  let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** 全量回写；force 供首次种子落库使用（此时 hydrating 仍为 true） */
+  const persist = async (force = false) => {
+    if (hydrating && !force) return;
+    const snapshot: QuickCommandSnapshot = {
+      initialized: true,
+      groups: groups.value,
+      commands: commands.value,
+    };
+    try {
+      await invoke("quick_command_save", { snapshot });
+    } catch (e) {
+      console.warn("快速命令保存失败：", e);
+    }
+  };
+
+  /** 防抖：连续新建/编辑/折叠只落库一次 */
+  const schedulePersist = () => {
+    if (hydrating) return;
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => { void persist(); }, 200);
+  };
+
+  /** 启动时读取；initialized=false 时注入种子并立即落库 */
+  const ensureLoaded = (): Promise<void> => {
+    if (loadPromise) return loadPromise;
+    loadPromise = (async () => {
+      hydrating = true;
+      try {
+        const snapshot = await invoke<QuickCommandSnapshot>("quick_command_list");
+        if (snapshot.initialized) {
+          groups.value = snapshot.groups;
+          commands.value = snapshot.commands;
+        } else {
+          groups.value = seedGroups();
+          commands.value = seedCommands();
+          await persist(true);
+        }
+      } catch (e) {
+        console.warn("快速命令加载失败，本次使用内置种子：", e);
+        if (!groups.value.length && !commands.value.length) {
+          groups.value = seedGroups();
+          commands.value = seedCommands();
+        }
+      } finally {
+        // 等 watcher 排空后再解除 hydrating，避免加载本身触发一次无谓回写
+        await nextTick();
+        hydrating = false;
+      }
+    })();
+    return loadPromise;
+  };
+
+  // 分组/命令任一字段变更（含折叠状态）都回写；选中态不入库
+  watch([groups, commands], schedulePersist, { deep: true });
+  void ensureLoaded();
 
   // --- 查询 ---
   /** 未分组（根级）命令 */
@@ -152,6 +223,8 @@ export const useQuickCommandStore = defineStore("quickCommand", () => {
 
   /** 选中命令（高亮） */
   const select = (id: string) => (selectedCommandId.value = id);
+  /** 取消选中：点击面板外其它区域时调用，与主机列表「点击别处取消选中」的交互一致 */
+  const clearSelect = () => (selectedCommandId.value = null);
 
   /**
    * 发送命令到当前活动终端：写入活动 pane 选中 tab 的 PTY。
@@ -231,6 +304,7 @@ export const useQuickCommandStore = defineStore("quickCommand", () => {
     collapseAllGroups,
     expandAllGroups,
     select,
+    clearSelect,
     sendCommand,
     lastSent,
     bindShortcutTrigger,

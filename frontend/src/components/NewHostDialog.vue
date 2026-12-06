@@ -1,29 +1,41 @@
 <script setup lang="ts">
 /**
- * NewHostDialog —— 新建/编辑连接弹窗（全局挂载，独立于侧栏显隐）。
+ * NewHostDialog —— 添加/编辑主机弹窗（全局挂载，独立于侧栏显隐）。
  *
- * 受 session.showNewHostDialog 控制显隐；session.editingHostId 非空时为「编辑连接」模式。
- * 标题栏「新建连接」菜单项与侧栏「会话管理」分区头的「新建连接」按钮共用本弹窗，
+ * 受 session.showNewHostDialog 控制显隐；session.editingHostId 非空为「编辑主机」。
+ * 标题栏「添加主机」菜单项与侧栏「主机列表」分区头的「添加主机」按钮共用本弹窗，
  * 二者都只调 session.requestCreateHost()（不再联动侧栏开关），所以即使左侧侧栏关闭也能弹窗。
- * 新建确认后连接会出现在分组树中，用户打开侧栏即可看到。
+ * 添加确认后连接会出现在分组树中，用户打开侧栏即可看到。
  */
 import { ref, watch, computed } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
 import { useSshKeysStore } from "../stores/sshKeysStore";
-import { LINUX_ICONS, nf } from "../nerdIcons";
+import { usePanelStore } from "../stores/panelStore";
+import { hostGlyphColor, LINUX_ICONS, nf } from "../theme/nerdIcons";
 
-/** 图标颜色快捷预设（Catppuccin 调色板），点击即填到 hostColor；新建连接时从中随机选取一个作默认色 */
+/** 主机图标颜色预设：改用高饱和色，保证在深/浅主题下都醒目；
+ *  有意与终端 tab 的柔和强调色板分开，避免随机默认色发灰看不清 */
 const COLOR_SWATCHES = [
-  "#cdd6f4", "#89b4fa", "#a6e3a1", "#f38ba8", "#fab387",
-  "#f9e2af", "#cba6f7", "#94e2d5", "#f5c2e7",
-];
+  "#ff4d4f", // 红
+  "#ff7a45", // 橙
+  "#ffc53d", // 黄
+  "#52c41a", // 绿
+  "#13c2c2", // 青
+  "#40a9ff", // 蓝
+  "#9254de", // 紫
+  "#f759ab", // 粉
+] as const;
 
-/** 从预设色板随机取一个颜色，作为新建连接的默认图标色（每次打开对话框重新随机） */
+/** 「恢复默认色」使用的固定色：取色板里的高饱和蓝，深浅主题下都清晰 */
+const DEFAULT_HOST_COLOR = "#40a9ff";
+
+/** 从预设色板随机取一个颜色，作为添加主机的默认图标色（每次打开对话框重新随机） */
 const randomColor = (): string =>
   COLOR_SWATCHES[Math.floor(Math.random() * COLOR_SWATCHES.length)];
 
 const session = useSessionStore();
 const ks = useSshKeysStore();
+const panel = usePanelStore();
 
 const groupOpen = ref(false);
 const hostName = ref("");
@@ -31,24 +43,117 @@ const hostGroupName = ref("");
 const hostAddress = ref("");
 const hostUser = ref("");
 const hostPassword = ref("");
+/** 密码明文切换：自定义眼睛按钮，避免依赖浏览器原生按钮的焦点态 */
+const showHostPassword = ref(false);
 const hostPort = ref(22);
 /** 为主机挑选的图标 codepoint（nf-linux-* 系列）。默认选第一个「Linux (Tux)」企鹅 */
 const hostIcon = ref(0xf31a);
-/** 为主机图标挑选的颜色（十六进制）。新建时随机选一个；编辑时取已有色或回退列表文字色 */
-const hostColor = ref("#cdd6f4");
+/** 为主机图标挑选的颜色（十六进制）。始终为有效色值，避免原生取色器显示成黑色 */
+const hostColor = ref(DEFAULT_HOST_COLOR);
 
-// Phase 6 M4：认证方式（password=密码 / key=引用密钥库密钥 / key_inline=内联私钥）
-const authMethod = ref<"password" | "key" | "key_inline">("password");
+// 认证方式（password=密码（手动输入或引用已存密码）/ key=引用密钥库密钥 / key_inline=内联私钥；
+// credential 为内部态：密码行选中已存密码或勾选软盘保存后写入，界面上不单独暴露）
+const authMethod = ref<"password" | "credential" | "key" | "key_inline">("password");
+
+/** 左侧认证方式下拉：历史 key_inline 统一显示为「密钥」，切换时才改写 authMethod */
+const authMode = computed<"password" | "key">({
+  get: () => (authMethod.value === "key" || authMethod.value === "key_inline" ? "key" : "password"),
+  set: (v) => {
+    authMethod.value = v;
+  },
+});
+
+/** 引用的已存密码（秘钥库 credentials）id；选中后密码行显示只读凭据条，× 可改回手动输入 */
+const selectedCredentialId = ref("");
+/** 已存密码下拉展开态（分组下拉同款交互：mousedown.pick 防止失焦先行关闭） */
+const pwMenuOpen = ref(false);
+/** 选中凭据的用户名（凭据条展示 + 自动回填主机用户名） */
+const selectedCredentialUser = computed(
+  () => ks.credentials.find((c) => c.id === selectedCredentialId.value)?.username ?? "",
+);
+/** 下拉选中已存密码：取回明文回显到输入框（可二次编辑），回填用户名（已填不覆盖），软盘默认开=保存时同步回写 */
+const pickCredential = async (id: string) => {
+  selectedCredentialId.value = id;
+  pwMenuOpen.value = false;
+  savePasswordAsCredential.value = true;
+  try {
+    const c = await ks.getCredential(id);
+    hostPassword.value = c.password;
+    if (c.username && !hostUser.value.trim()) hostUser.value = c.username;
+  } catch {
+    selectedCredentialId.value = "";
+  }
+};
+
+/** 下拉里的「添加新私钥」哨兵值：选中时打开右侧粘贴面板，不写入 selectedKeyId */
+const ADD_KEY_OPTION = "__add_key__";
 const selectedKeyId = ref("");
-const inlineKeyData = ref("");
-const keyPassphrase = ref("");
+const showKeyImport = ref(false);
+const newKeyId = ref("");
+const newKeyData = ref("");
+const newKeyPassphrase = ref("");
+const keyImportError = ref("");
+
+/** 密钥下拉变更：选中哨兵项则打开粘贴面板，否则切到密钥认证 */
+const onKeySelectChange = () => {
+  if (selectedKeyId.value === ADD_KEY_OPTION) {
+    selectedKeyId.value = "";
+    keyImportError.value = "";
+    showKeyImport.value = true;
+    return;
+  }
+  authMethod.value = "key";
+};
+
+/** 关闭粘贴面板并清空敏感内容 */
+const cancelKeyImport = () => {
+  showKeyImport.value = false;
+  keyImportError.value = "";
+  newKeyId.value = "";
+  newKeyData.value = "";
+  newKeyPassphrase.value = "";
+};
+
+/** 导入粘贴的新私钥并直接选中它 */
+const confirmImportKey = async () => {
+  const id = newKeyId.value.trim();
+  if (!id) {
+    keyImportError.value = "请填写密钥名称";
+    return;
+  }
+  if (!newKeyData.value.trim()) {
+    keyImportError.value = "请粘贴私钥内容";
+    return;
+  }
+  keyImportError.value = "";
+  try {
+    await ks.importKey(id, newKeyData.value, newKeyPassphrase.value || null, "");
+    selectedKeyId.value = id;
+    authMethod.value = "key";
+    cancelKeyImport();
+  } catch (e) {
+    keyImportError.value = String(e);
+  }
+};
+
+// SSH X11 转发：仅对 SSH 主机有意义；DISPLAY 仅允许回环（后端强制校验）
+const x11Forwarding = ref(false);
+/** 本地 X Server DISPLAY，如 127.0.0.1:0.0 或 127.0.0.1:6000 */
+const x11Display = ref("");
+/** X11 认证 cookie（敏感，不回填明文；留空适配禁用访问控制的 X Server） */
+const x11Cookie = ref("");
 
 // 弹窗打开（新建或编辑）时预填表单；同时监听显隐与编辑目标，任一变化都重算
 watch(
   () => [session.showNewHostDialog, session.editingHostId] as const,
   ([open]) => {
     if (!open) return;
+    // 每次打开都清空上一轮私钥粘贴面板，避免私钥残留在内存/界面
+    cancelKeyImport();
+    showHostPassword.value = false;
+    savePasswordAsCredential.value = false;
     void ks.loadKeys();
+    void ks.loadCredentials();
     if (session.editingHostId) {
       const h = session.findHostById(session.editingHostId);
       if (!h) {
@@ -62,11 +167,14 @@ watch(
       hostPassword.value = "";
       hostPort.value = h.port ?? 22;
       hostIcon.value = typeof h.icon === "number" ? h.icon : 0xf31a;
-      hostColor.value = h.iconColor ?? "#cdd6f4";
+      // 无显式颜色（或旧版默认蓝）时，取列表实际展示的品牌色，保证预览与列表一致
+      hostColor.value = h.iconColor && h.iconColor.toLowerCase() !== "#89b4fa" ? h.iconColor : hostGlyphColor(h);
       authMethod.value = h.authMethod || "password";
       selectedKeyId.value = h.keyId ?? "";
-      inlineKeyData.value = ""; // 不回填内联私钥明文
-      keyPassphrase.value = h.keyPassphrase ?? "";
+      selectedCredentialId.value = h.credentialId ?? "";
+      x11Forwarding.value = h.x11Forwarding ?? false;
+      x11Display.value = h.x11Display ?? "";
+      x11Cookie.value = ""; // cookie 敏感，不回填明文；留空表示沿用原值或禁用访问控制
     } else {
       hostGroupName.value = session.hostGroups[0]?.name ?? "";
       hostName.value = "";
@@ -78,8 +186,10 @@ watch(
       hostColor.value = randomColor();
       authMethod.value = "password";
       selectedKeyId.value = "";
-      inlineKeyData.value = "";
-      keyPassphrase.value = "";
+      selectedCredentialId.value = "";
+      x11Forwarding.value = false;
+      x11Display.value = "";
+      x11Cookie.value = "";
     }
   },
 );
@@ -87,57 +197,124 @@ watch(
 /** 分组下拉只列真实分组，排除无分组容器（空名） */
 const groupOptions = computed(() => session.hostGroups.filter((g) => !!g.name));
 
-/** 必要信息齐全才可确认：IP、用户必填；分组可选（留空放在最外层）；按认证方式校验对应凭证 */
+/** 保存门槛：只要求填主机地址（IP/域名），用户名与凭据可留空、连接时再补；
+ *  由「连接缺凭据」触发的补全流程例外：必须补齐对应凭据才能继续连接。 */
 const canConfirm = computed(() => {
   const addr = hostAddress.value.trim();
-  const user = hostUser.value.trim();
-  const authOk =
-    authMethod.value === "key"
-      ? !!selectedKeyId.value
-      : authMethod.value === "key_inline"
-        ? inlineKeyData.value.trim().length > 0
-        : session.editingHostId
-          ? true
-          : hostPassword.value.length > 0;
-  return !!addr && !!user && authOk;
+  if (!addr) return false;
+  if (!session.connectAfterHostEdit) return true;
+  // 密码行：选中已存密码或手动输入密码任一即可；密钥行需选中密钥
+  if (authMode.value === "key") return !!selectedKeyId.value;
+  return !!selectedCredentialId.value || hostPassword.value.length > 0;
 });
 
-const confirmHost = () => {
+/** 密码模式下勾选：把输入的密码存为凭据对，主机改为引用凭据（改密码只需改秘钥库一处） */
+const savePasswordAsCredential = ref(false);
+/** 自动生成的凭据对 id：用户@地址（用户名留空退回地址），与秘钥面板展示一致 */
+const credentialAutoId = computed(() => {
+  const u = hostUser.value.trim();
+  const a = hostAddress.value.trim();
+  return u ? `${u}@${a}` : a;
+});
+/** 软盘按钮提示：未选已存密码=新建凭据对；已选=把当前输入同步回写该密码 */
+const credToggleTitle = computed(() => {
+  if (savePasswordAsCredential.value) {
+    return selectedCredentialId.value
+      ? `不再把修改同步到已存密码「${selectedCredentialId.value}」`
+      : "取消保存为凭据对";
+  }
+  return selectedCredentialId.value
+    ? `保存修改到已存密码「${selectedCredentialId.value}」`
+    : `保存密码为凭据对「${credentialAutoId.value}」（改密码只需改秘钥库）`;
+});
+
+/** 保存主机；connect=true 时保存后立即连接（新建）或继续连接（编辑补全凭据） */
+const saveHost = (connect: boolean) => {
   if (!canConfirm.value) return;
+  const targetAddress = hostAddress.value.trim();
+  // 名称可空时用地址兜底，避免分组树里出现空白行；补全凭据场景始终继续连接
+  const connectAfter = session.connectAfterHostEdit || connect;
+  const editingId = session.editingHostId;
+  // 密码行生效逻辑优先级：已选已存密码（软盘开=编辑内容同步回写该密码）> 软盘新建 > 手动输入。
+  // credential 引用模式下明文只落加密 KV、不进主机表
+  let effectiveAuthMethod = authMethod.value;
+  let effectiveCredentialId: string | undefined;
+  if (authMethod.value === "password" || authMethod.value === "credential") {
+    if (selectedCredentialId.value) {
+      effectiveAuthMethod = "credential";
+      effectiveCredentialId = selectedCredentialId.value;
+      if (savePasswordAsCredential.value && hostPassword.value.length > 0) {
+        void ks.createCredential(effectiveCredentialId, hostUser.value.trim(), hostPassword.value);
+      }
+    } else if (savePasswordAsCredential.value && hostPassword.value.length > 0) {
+      effectiveAuthMethod = "credential";
+      effectiveCredentialId = credentialAutoId.value;
+      void ks.createCredential(effectiveCredentialId, hostUser.value.trim(), hostPassword.value);
+    }
+  }
   const payload = {
-    name: hostName.value.trim(),
+    // 名称留空时默认用「用户@IP」；未填用户则退回 IP，避免分组树出现空白行
+    name: hostName.value.trim() || (hostUser.value.trim() ? `${hostUser.value.trim()}@${targetAddress}` : targetAddress),
     groupName: hostGroupName.value.trim(),
-    address: hostAddress.value.trim(), // 去首尾空格，避免 "192.168.100.137 " 之类被原样传后端导致解析失败 (os error 11001)
+    address: targetAddress, // 去首尾空格，避免 "192.168.100.137 " 之类被原样传后端导致解析失败 (os error 11001)
     user: hostUser.value.trim(),
     password: hostPassword.value, // 密码不 trim（可能含有意空格）
     port: Number(hostPort.value) || 22,
     icon: hostIcon.value,
     iconColor: hostColor.value,
-    authMethod: authMethod.value,
-    keyId: authMethod.value === "key" ? selectedKeyId.value : undefined,
-    keyData: authMethod.value === "key_inline" ? inlineKeyData.value : undefined,
-    keyPassphrase: keyPassphrase.value || undefined,
+    authMethod: effectiveAuthMethod,
+    // key/inline 才写 keyId；credential 写 credentialId（密码明文仅存后端加密 KV，host.password 留空）
+    keyId: effectiveAuthMethod === "key" || effectiveAuthMethod === "key_inline" ? selectedKeyId.value : undefined,
+    credentialId: effectiveAuthMethod === "credential" ? effectiveCredentialId : undefined,
+    x11Forwarding: x11Forwarding.value,
+    x11Display: x11Display.value.trim(),
+    x11Cookie: x11Cookie.value || undefined,
   };
-  if (session.editingHostId) {
-    session.updateHost(session.editingHostId, payload);
+  if (editingId) {
+    session.updateHost(editingId, payload);
     session.editingHostId = null;
   } else {
-    session.createHost(payload);
+    session.createHost(payload, connectAfter);
   }
   session.showNewHostDialog = false;
+  session.connectAfterHostEdit = false;
+  // 编辑场景的连接（如补全凭据）在保存后继续发起
+  if (connectAfter && editingId) {
+    const host = session.findHostById(editingId);
+    if (host) session.openHostNewTab(host);
+  }
 };
+/** 仅添加 / 保存，不自动连接（新建主机默认行为） */
+const confirmHost = () => saveHost(false);
+/** 添加并立即连接 */
+const confirmAndConnect = () => saveHost(true);
 const cancelHost = () => {
   session.editingHostId = null;
+  session.connectAfterHostEdit = false;
   session.showNewHostDialog = false;
+};
+/** 关闭最上层：右侧私钥面板是独立一层，先关面板；面板已关时才关闭主机弹窗 */
+const closeTopLayer = () => {
+  if (showKeyImport.value) {
+    cancelKeyImport();
+    return;
+  }
+  cancelHost();
+};
+/** 引导配置 VcXsrv：关闭主机弹窗并跳到设置页（未保存输入会丢弃，属主动跳转） */
+const gotoX11Settings = () => {
+  cancelHost();
+  panel.selectPanel("settings");
 };
 </script>
 
 <template>
   <Teleport to="body">
-    <div v-if="session.showNewHostDialog" class="modal-mask" @click.self="cancelHost">
+    <div v-if="session.showNewHostDialog" class="modal-mask" @click.self="closeTopLayer" v-esc-close="closeTopLayer">
       <div class="modal">
-        <div class="modal-title">{{ session.editingHostId ? '编辑连接' : '新建连接' }}</div>
-        <div class="modal-body">
+        <div class="modal-title">{{ session.connectAfterHostEdit ? '补全登录凭据' : session.editingHostId ? '编辑主机' : '添加主机' }}</div>
+        <div class="modal-body host-form">
+          <p v-if="session.connectAfterHostEdit" class="modal-desc">该主机缺少登录凭据，补全后将自动连接。</p>
           <label class="modal-row">
             <span>IP</span>
             <input v-model="hostAddress" placeholder="主机 IP 或域名（必填）" @keyup.enter="confirmHost" />
@@ -146,37 +323,140 @@ const cancelHost = () => {
             <span>用户</span>
             <input v-model="hostUser" placeholder="登录用户名（必填，如 root）" @keyup.enter="confirmHost" />
           </label>
+          <!-- 认证方式与凭据同一行：左侧选密码 / 密钥；密码行可手动输入，也可下拉选已保存密码 -->
           <label class="modal-row">
             <span>认证</span>
-            <div class="auth-seg">
-              <button type="button" :class="{ sel: authMethod === 'password' }" @click="authMethod = 'password'">密码</button>
-              <button type="button" :class="{ sel: authMethod === 'key' }" @click="authMethod = 'key'">密钥库</button>
-              <button type="button" :class="{ sel: authMethod === 'key_inline' }" @click="authMethod = 'key_inline'">私钥</button>
-            </div>
-          </label>
-          <label class="modal-row" v-if="authMethod === 'password'">
-            <span>密码</span>
-            <input v-model="hostPassword" type="password" :placeholder="session.editingHostId ? '留空则保留原密码' : '登录密码（必填）'" @keyup.enter="confirmHost" />
-          </label>
-          <label class="modal-row" v-else-if="authMethod === 'key'">
-            <span>密钥</span>
-            <select v-model="selectedKeyId" class="auth-key-select">
-              <option value="">选择已保存密钥…</option>
-              <option v-for="k in ks.keys" :key="k.id" :value="k.id">{{ k.id }}（{{ k.algorithm }}）</option>
+            <select v-model="authMode" class="auth-mode-select">
+              <option value="password">密码</option>
+              <option value="key">密钥</option>
             </select>
-          </label>
-          <label class="modal-row" v-if="authMethod === 'key' || authMethod === 'key_inline'">
-            <span>口令</span>
-            <input v-model="keyPassphrase" type="password" placeholder="私钥口令（可选）" @keyup.enter="confirmHost" />
-          </label>
-          <label class="modal-row" v-if="authMethod === 'key_inline'">
-            <span>私钥</span>
-            <textarea v-model="inlineKeyData" rows="5" placeholder="粘贴 OpenSSH / PEM 私钥内容" class="auth-key-area"></textarea>
+            <div v-if="authMode === 'password'" class="pw-field" @focusout="pwMenuOpen = false">
+              <!-- 已存密码以输入框内左侧小标签提示，输入框始终可编辑：开始输入即自动切回手动模式 -->
+              <span v-if="selectedCredentialId" class="pw-cred-tag" :title="`使用已保存密码：${selectedCredentialId}（${selectedCredentialUser}）`">
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3.5" y="7" width="9" height="6.5" rx="1.2" />
+                  <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+                </svg>
+                <span class="pw-cred-tag-text">{{ selectedCredentialId }}</span>
+                <button type="button" class="pw-cred-clear" title="改用手动输入密码" @click="selectedCredentialId = ''">
+                  <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                    <path d="M4 4l8 8M12 4l-8 8" />
+                  </svg>
+                </button>
+              </span>
+              <input
+                v-model="hostPassword"
+                :class="{ 'has-tag': !!selectedCredentialId }"
+                :type="showHostPassword ? 'text' : 'password'"
+                :placeholder="session.editingHostId ? '留空则保留原密码' : '登录密码（必填）'"
+                @keyup.enter="confirmHost"
+              />
+              <button
+                v-if="!selectedCredentialId || savePasswordAsCredential"
+                type="button"
+                class="pw-cred-toggle"
+                :class="{ active: savePasswordAsCredential }"
+                :title="credToggleTitle"
+                @click="savePasswordAsCredential = !savePasswordAsCredential"
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3.5 2.5h7.5l2 2v9h-9.5z" />
+                  <path d="M6 2.5v3h4v-3" />
+                  <path d="M5.5 13v-4h5v4" />
+                </svg>
+              </button>
+              <button
+                v-if="!selectedCredentialId && hostPassword.length"
+                type="button"
+                class="pw-toggle"
+                :title="showHostPassword ? '隐藏密码' : '显示密码'"
+                @click="showHostPassword = !showHostPassword"
+              >
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8z" />
+                  <circle cx="8" cy="8" r="2.1" />
+                  <path v-if="showHostPassword" d="M2.6 2.6l10.8 10.8" />
+                </svg>
+              </button>
+              <!-- 已存密码下拉（分组下拉同款交互） -->
+              <button
+                type="button"
+                class="pw-caret"
+                title="选择已保存密码"
+                @mousedown.prevent="pwMenuOpen = !pwMenuOpen"
+              >
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 6l4 4 4-4" />
+                </svg>
+              </button>
+              <div v-show="pwMenuOpen" class="group-pop pw-pop">
+                <div v-if="!ks.credentials.length" class="pw-pop-empty">暂无已保存密码；输入密码后点软盘图标保存</div>
+                <div v-for="c in ks.credentials" :key="c.id" @mousedown.prevent="pickCredential(c.id)">
+                  {{ c.id }}（{{ c.username }}）
+                </div>
+              </div>
+            </div>
+            <div v-else class="auth-key-body">
+              <select v-model="selectedKeyId" class="auth-key-select" @change="onKeySelectChange">
+                <option value="">选择已保存密钥…</option>
+                <option v-for="k in ks.keys" :key="k.id" :value="k.id">{{ k.id }}（{{ k.algorithm }}）</option>
+                <option :value="ADD_KEY_OPTION">＋ 添加新私钥…</option>
+              </select>
+              <span v-if="authMethod === 'key_inline'" class="auth-key-empty">当前使用内联私钥；选择库中的密钥可替换</span>
+            </div>
           </label>
           <label class="modal-row">
             <span>端口</span>
             <input v-model="hostPort" type="number" placeholder="22" @keyup.enter="confirmHost" />
           </label>
+          <!-- 主机名 / 分组属于展示与归类信息，放在连接参数之后 -->
+          <label class="modal-row">
+            <span>主机名</span>
+            <input v-model="hostName" placeholder="如 prod-web-01（留空则用户@IP）" @keyup.enter="confirmHost" />
+          </label>
+          <label class="modal-row">
+            <span>分组</span>
+            <div class="group-combo">
+              <input
+                v-model="hostGroupName"
+                placeholder="分组（可选，留空放在最外层；可 / 多级，如 环境/区域）"
+                @focus="groupOpen = true"
+                @blur="groupOpen = false"
+                @keyup.enter="confirmHost"
+              />
+              <div v-show="groupOpen" class="group-pop">
+                <div
+                  v-for="g in groupOptions"
+                  :key="g.id"
+                  @mousedown.prevent="hostGroupName = g.name; groupOpen = false"
+                >
+                  {{ g.name }}
+                </div>
+              </div>
+            </div>
+          </label>
+          <!-- SSH X11 转发：远端 GUI 程序经此连接显示到本地 X Server（仅回环地址） -->
+          <div class="x11-block">
+            <label class="modal-row x11-toggle">
+              <span>X11 转发</span>
+              <input v-model="x11Forwarding" type="checkbox" />
+              <small>
+                转到<button type="button" class="x11-settings-link" @click.stop.prevent="gotoX11Settings">设置中心</button>配置 X Server
+              </small>
+            </label>
+            <div class="x11-details" :class="{ open: x11Forwarding }">
+              <div class="x11-details-inner">
+                <label class="modal-row">
+                  <span>DISPLAY</span>
+                  <input v-model="x11Display" :disabled="!x11Forwarding" placeholder="127.0.0.1:0.0（仅回环，可留空）" @keyup.enter="confirmHost" />
+                </label>
+                <label class="modal-row">
+                  <span>Cookie</span>
+                  <input v-model="x11Cookie" type="password" :disabled="!x11Forwarding" :placeholder="session.editingHostId ? '留空则沿用原值 / 禁用访问控制' : 'X11 认证 cookie（可留空）'" @keyup.enter="confirmHost" />
+                </label>
+              </div>
+            </div>
+          </div>
           <label class="modal-row icon-row">
             <span>图标</span>
             <div class="icon-grid">
@@ -186,10 +466,10 @@ const cancelHost = () => {
                 type="button"
                 class="icon-cell"
                 :class="{ sel: hostIcon === ic.cp }"
-                :style="{ color: hostColor || '#cdd6f4' }"
+                :style="{ color: hostColor || 'var(--fg)' }"
                 :title="ic.label"
                 @click="hostIcon = ic.cp"
-              >{{ nf(ic.cp) }}</button>
+              ><span class="icon-glyph">{{ nf(ic.cp) }}</span></button>
             </div>
           </label>
           <label class="modal-row color-row">
@@ -213,44 +493,50 @@ const cancelHost = () => {
                   @click="hostColor = c"
                 ></button>
                 <button
-                  v-if="hostColor"
+                  v-if="hostColor.toLowerCase() !== DEFAULT_HOST_COLOR"
                   type="button"
                   class="swatch clear"
                   title="恢复默认色"
-                  @click="hostColor = ''"
+                  @click="hostColor = DEFAULT_HOST_COLOR"
                 >×</button>
               </div>
             </div>
           </label>
-          <label class="modal-row">
-            <span>分组</span>
-            <div class="group-combo">
-              <input
-                v-model="hostGroupName"
-                placeholder="分组（可选，留空放在最外层；可 / 多级，如 环境/区域）"
-                @focus="groupOpen = true"
-                @blur="groupOpen = false"
-                @keyup.enter="confirmHost"
-              />
-              <div v-show="groupOpen" class="group-pop">
-                <div
-                  v-for="g in groupOptions"
-                  :key="g.id"
-                  @mousedown.prevent="hostGroupName = g.name; groupOpen = false"
-                >
-                  {{ g.name }}
-                </div>
-              </div>
-            </div>
-          </label>
-          <label class="modal-row">
-            <span>主机名</span>
-            <input v-model="hostName" placeholder="如 prod-web-01（可空）" @keyup.enter="confirmHost" />
-          </label>
         </div>
         <div class="modal-actions">
           <button class="btn" @click="cancelHost">取消</button>
-          <button class="btn ok" :disabled="!canConfirm" @click="confirmHost">确定</button>
+          <template v-if="session.editingHostId">
+            <button class="btn ok" :disabled="!canConfirm" @click="confirmHost">
+              {{ session.connectAfterHostEdit ? '保存并连接' : '保存' }}
+            </button>
+          </template>
+          <template v-else>
+            <button class="btn" :disabled="!canConfirm" @click="confirmAndConnect">添加并连接</button>
+            <button class="btn ok" :disabled="!canConfirm" @click="confirmHost">添加</button>
+          </template>
+        </div>
+        <!-- 从密钥下拉的「添加新私钥…」展开：贴在弹窗右侧，导入后自动选中 -->
+        <div v-if="showKeyImport" class="key-import-panel">
+          <div class="modal-title">添加新私钥</div>
+          <div class="modal-body">
+            <label class="modal-row">
+              <span>名称</span>
+              <input v-model="newKeyId" placeholder="如 work-key" />
+            </label>
+            <label class="modal-row">
+              <span>私钥</span>
+              <textarea v-model="newKeyData" rows="7" class="kip-area" placeholder="粘贴 OpenSSH / PEM 私钥内容"></textarea>
+            </label>
+            <label class="modal-row">
+              <span>口令</span>
+              <input v-model="newKeyPassphrase" type="password" placeholder="私钥口令（可选）" />
+            </label>
+            <p v-if="keyImportError" class="kip-error">{{ keyImportError }}</p>
+          </div>
+          <div class="modal-actions">
+            <button class="btn" @click="cancelKeyImport">取消</button>
+            <button class="btn ok" :disabled="ks.busy" @click="confirmImportKey">{{ ks.busy ? '导入中…' : '导入' }}</button>
+          </div>
         </div>
       </div>
     </div>
@@ -260,9 +546,92 @@ const cancelHost = () => {
 <style scoped src="./side-panel-shared.css"></style>
 
 <style scoped>
-/* 弹窗加宽（新建/编辑连接内容较多：图标网格 + 颜色 + 多字段） */
+/* 弹窗加宽（添加/编辑主机内容较多：图标网格 + 颜色 + 多字段） */
 .modal {
   width: 440px;
+  /* 右侧私钥粘贴面板以此为定位基准 */
+  position: relative;
+}
+/* 「添加新私钥」侧挂面板：贴在弹窗右侧，样式与弹窗保持一致 */
+.key-import-panel {
+  position: absolute;
+  top: 0;
+  left: calc(100% + 10px);
+  width: 300px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+}
+.kip-area {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--bg-base);
+  color: var(--fg);
+  font-family: var(--nerd-font);
+  font-size: calc(var(--ui-font-size) - 2px);
+  line-height: 1.4;
+  resize: vertical;
+}
+.kip-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: calc(var(--ui-font-size) - 2px);
+}
+/* X11 转发配置块：与常规字段留一条分隔线，提示文字弱化 */
+.x11-block {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  margin-top: 2px;
+}
+/* X11 明细：用 grid 行高 0fr↔1fr 过渡，展开/收起时弹窗高度平滑变化，不再瞬间跳变 */
+.x11-details {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.18s ease;
+}
+.x11-details.open {
+  grid-template-rows: 1fr;
+}
+.x11-details-inner {
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+}
+/* 表单标签列随字号缩放：默认 44px 放不下 DISPLAY 等较长标签，会压到输入框上 */
+.host-form .modal-row > span {
+  width: 4.8em;
+  text-align: right;
+}
+/* 勾选框恢复原生尺寸：避免继承 .modal-row input 的 flex:1 与内边距，导致左边缘比输入框偏右 */
+.x11-toggle input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+}
+.x11-toggle small {
+  color: var(--fg-dim);
+  font-size: calc(var(--ui-font-size) - 2px);
+  line-height: 1.3;
+  white-space: nowrap;
+}
+/* 指引链接：跳转设置页配置 VcXsrv 路径 */
+.x11-settings-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: inherit;
+  text-decoration: underline;
+  cursor: default;
 }
 /* 图标选择：一行自动换行的 Nerd Font 字形网格（nf-linux-* 系列） */
 .icon-row {
@@ -293,6 +662,11 @@ const cancelHost = () => {
   line-height: 1;
   cursor: default;
   padding: 0;
+}
+/* Nerd Font 图标的左右 bearing 不对称，flex 居中后视觉上会偏右；统一向左补偿 1px */
+.icon-glyph {
+  display: inline-block;
+  transform: translateX(-1px);
 }
 /* hover 不做任何变色（仅指针手势），避免鼠标划过让图标看起来像被选中；
    只有真正 `.sel` 的那一个保持蓝色高亮 */
@@ -337,16 +711,18 @@ const cancelHost = () => {
   gap: 4px;
 }
 .swatch {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border: 1px solid var(--border-strong);
   border-radius: 3px;
+  /* 内描一圈暗边：亮色块在浅色主题下也能与背景区分 */
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
   cursor: default;
 }
 .swatch.sel {
   border-color: var(--fg);
-  box-shadow: 0 0 0 1px var(--fg);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25), 0 0 0 2px var(--fg);
 }
 .swatch.clear {
   background: var(--bg-base);
@@ -358,24 +734,158 @@ const cancelHost = () => {
   justify-content: center;
 }
 /* M4 认证方式分段选择 + 密钥下拉 / 私钥文本域 */
-.auth-seg {
-  display: flex;
-  gap: 4px;
+/* 认证方式左下拉：固定宽度，右侧留给密码框 / 密钥下拉 */
+.modal-row .auth-mode-select {
+  flex: 0 0 92px;
 }
-.auth-seg button {
+/* 密码框 + 常驻显示/隐藏按钮（不依赖原生按钮的焦点态） */
+.pw-field {
+  position: relative;
   flex: 1;
-  height: 28px;
-  border: 1px solid var(--border-strong);
+  min-width: 0;
+  display: flex;
+}
+.modal-row .pw-field input {
+  flex: 1;
+  min-width: 0;
+  /* 右侧常驻三个小按钮（软盘 / 明文切换 / 已存密码下拉），预留空间 */
+  padding-right: 76px;
+}
+.pw-field input::-ms-reveal {
+  display: none;
+}
+/* 密码行右侧按钮自右向左排布：下拉箭头最右，明文切换居中，软盘保存最左 */
+.pw-caret {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--fg-dim);
+  cursor: pointer;
   border-radius: 4px;
-  background: var(--bg-base);
+}
+.pw-caret:hover {
   color: var(--fg);
-  font-size: calc(var(--ui-font-size) - 1px);
+}
+/* 已存密码下拉：复用 .group-pop 基础样式，铺满整个输入框宽度 */
+.pw-pop {
+  min-width: 100%;
+}
+.pw-pop-empty {
+  color: var(--fg-dim);
+  cursor: default !important;
+}
+/* 输入框内左侧的已存密码标签：小锁 + id（截断）+ ×；开始输入即消失 */
+.pw-cred-tag {
+  position: absolute;
+  left: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1;
+  max-width: 45%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 2px 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  background: var(--bg-elevated);
+  color: var(--fg-muted);
+  font-size: calc(var(--ui-font-size) - 2px);
+  line-height: 1;
+}
+.pw-cred-tag-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.modal-row .pw-field input.has-tag {
+  padding-left: 8px;
+}
+.pw-cred-clear {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: none;
+  color: var(--fg-dim);
+  cursor: pointer;
+  border-radius: 4px;
+}
+.pw-cred-clear:hover {
+  color: var(--fg);
+  background: var(--border-strong);
+}
+.pw-toggle {
+  position: absolute;
+  right: 27px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--fg-dim);
   cursor: default;
 }
-.auth-seg button.sel {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+.pw-toggle:hover {
+  color: var(--fg);
+}
+/* 密码框右侧两个小按钮：凭据对保存开关（常驻，避免显隐抖动弹窗）+ 明文切换 */
+.pw-cred-toggle {
+  position: absolute;
+  right: 51px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+  border-radius: 4px;
+}
+.pw-cred-toggle:hover {
+  color: var(--fg);
+}
+.pw-cred-toggle.active {
   color: var(--accent);
+}
+.pw-toggle:hover {
+  color: var(--fg);
+}
+.auth-key-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.auth-key-empty {
+  color: var(--fg-dim);
+  font-size: calc(var(--ui-font-size) - 2px);
 }
 .auth-key-select {
   flex: 1;
@@ -386,17 +896,5 @@ const cancelHost = () => {
   background: var(--bg-base);
   color: var(--fg);
   font-size: calc(var(--ui-font-size) - 1px);
-}
-.auth-key-area {
-  flex: 1;
-  min-width: 0;
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  background: var(--bg-base);
-  color: var(--fg);
-  font-family: var(--nerd-font);
-  font-size: calc(var(--ui-font-size) - 2px);
-  line-height: 1.4;
-  resize: vertical;
 }
 </style>

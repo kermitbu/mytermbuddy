@@ -105,17 +105,62 @@ export const getSearchHighlights = (sessionId: string): SearchHighlights | null 
 /** 终端提交 cd 类命令时通知文件面板（detail: { sessionId, target }） */
 export const SESSION_CWD_EVENT = "myterm:session-cwd";
 
+/**
+ * 会话元数据变化事件（改名 / 改目录）：由修改源头在底层统一派发，订阅方据此同步自身状态。
+ * detail: { sessionId, title?, cwd? }——各字段可选，只带本次真正变化的项。
+ * 用途：钉住快照需要实时跟随 tab 的名字与目录变化，不必等周期 sweep 或各 UI 入口手动调用。
+ * 放在非响应式的 termRegistry 而非 store 中，避免 store 间互相 import 形成循环依赖。
+ */
+export const SESSION_META_EVENT = "myterm:session-meta";
+export interface SessionMetaChange {
+  sessionId: string;
+  title?: string;
+  cwd?: string;
+}
+/** 派发会话元数据变化（浏览器环境用 window CustomEvent，与 SESSION_CWD_EVENT 同模式） */
+export const emitSessionMeta = (change: SessionMetaChange): void => {
+  window.dispatchEvent(new CustomEvent(SESSION_META_EVENT, { detail: change }));
+};
+
 /** 每个会话最近一次生效的 cd 目录（切 tab 时恢复；非响应式，由事件显式通知） */
 const sessionCwd = new Map<string, string>();
 
-/** 记录会话当前目录（仅目录校验通过后写入） */
+/** 记录会话当前目录（仅目录校验通过后写入），并派发元数据事件通知钉住快照等订阅方 */
 export const setSessionCwd = (sessionId: string, path: string): void => {
-  if (sessionId) sessionCwd.set(sessionId, path);
+  if (!sessionId) return;
+  sessionCwd.set(sessionId, path);
+  emitSessionMeta({ sessionId, cwd: path });
 };
 
 /** 读取会话当前目录（无 cd 记录返回 null） */
 export const getSessionCwd = (sessionId: string): string | null =>
   sessionCwd.get(sessionId) ?? null;
+
+/**
+ * 每个会话最近一次「尚未被文件面板消费」的 cd 目标（原样保存）。
+ * 文件面板是 v-if 挂载的：关闭期间的 cd 事件没人接，先记下目标字符串，
+ * 面板再次打开时再按当时的基准目录解析 + 校验。
+ * Git Bash（MSYS2）不把 chdir 同步到 Win32 进程 cwd，只能走这条命令跟踪链路。
+ */
+const pendingCwdTarget = new Map<string, string>();
+
+/** 登记一次 cd 目标（覆盖式，只保留最近一次） */
+export const setPendingCwdTarget = (sessionId: string, target: string): void => {
+  if (sessionId) pendingCwdTarget.set(sessionId, target);
+};
+
+/** 取走并清除待处理的 cd 目标（面板打开时消费一次） */
+export const takePendingCwdTarget = (sessionId: string): string | null => {
+  const t = pendingCwdTarget.get(sessionId);
+  if (t === undefined) return null;
+  pendingCwdTarget.delete(sessionId);
+  return t;
+};
+
+/** 面板已实时跟随过该目标时清除待处理记录（避免下次打开被旧目标再跳一次） */
+export const clearPendingCwdTarget = (sessionId: string, target: string): void => {
+  if (pendingCwdTarget.get(sessionId) === target) pendingCwdTarget.delete(sessionId);
+};
 
 /** tab 卸载时清理（避免残留；搜索只遍历现有 tab，残留本身无害，仅求干净） */
 export const dropSnapshot = (sessionId: string): void => {
@@ -123,4 +168,5 @@ export const dropSnapshot = (sessionId: string): void => {
   registry.delete(sessionId);
   searchHighlights.delete(sessionId);
   sessionCwd.delete(sessionId);
+  pendingCwdTarget.delete(sessionId);
 };

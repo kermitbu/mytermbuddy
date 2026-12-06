@@ -1,8 +1,8 @@
 //! session —— 会话域：SessionRegistry + Tauri commands（一个 command 一个功能）
 //!
-//! Phase 3 仅本地 PTY 单机多会话：每个终端 tab 一个 sessionId，对应一个
+//! 本地 PTY 单机多会话：每个终端 tab 一个 sessionId，对应一个
 //! SessionHandle（独立 PTY + Term + channel 对，见 `local::spawn_local_session`）。
-//! Session trait 统一抽象留给 Phase 4 SessionManager 正式化。
+//! Session trait 统一抽象由 SessionManager 统一承载。
 //!
 //! channel 方向约定（架构铁律第 5 条）：
 //! - input_tx（ui_to_backend，丢新）：command sync handler 里 try_send，满了直接丢
@@ -13,13 +13,13 @@
 
 pub mod local;
 
-/// SSH 会话（russh + 密码登录）；Phase 5 新增，与 local 同享 SessionHandle 抽象。
+/// SSH 会话（russh + 密码/公钥登录），与 local 同享 SessionHandle 抽象。
 pub mod ssh;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use portable_pty::{Child, MasterPty, PtySize};
+use portable_pty::Child;
 use tauri::{AppHandle, Emitter, State};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::Sender;
@@ -31,8 +31,9 @@ use crate::terminal::{build_full_buffer, TermBuffer};
 
 /// 一个活会话的句柄：command 侧通过它投递输入 / 调整尺寸 / 滚动 / 终止进程。
 ///
-/// 本地 PTY 与 SSH 复用同一结构：PTY 用 `master`/`child` 持有进程句柄；
-/// SSH 无本地进程，对应字段为 `None`，关闭改走 `ssh_close_tx` 信号（后台 task 收到后关闭 channel）。
+/// 本地 PTY 与 SSH 复用同一结构：PTY 用 `child` 持有进程句柄，master 由 term_task
+/// 独占（见下方 resize 说明）；SSH 无本地进程，对应字段为 `None`，关闭改走
+/// `ssh_close_tx` 信号（后台 task 收到后关闭 channel）。
 pub struct SessionHandle {
     /// ui_to_backend 发送端（容量 256，丢新——用户输入保持有序，满了丢最新）
     pub input_tx: Sender<Vec<u8>>,
@@ -41,9 +42,6 @@ pub struct SessionHandle {
     /// Term 状态共享句柄（term_task 持锁攒包/快照；滚动 command 短锁访问，
     /// std Mutex 锁段内无 await，不阻塞 tick 排空）
     pub term: Arc<Mutex<crate::terminal::TermState>>,
-    /// PTY master（portable-pty 返回类型即 Box<dyn MasterPty + Send>）；
-    /// 只在 command 同步持注册表锁期间访问，无需 Sync。SSH 会话为 None。
-    pub master: Option<Box<dyn MasterPty + Send>>,
     /// PTY 子进程（kill 需要 &mut，Mutex 包裹）。SSH 会话为 None。
     pub child: Option<Mutex<Box<dyn Child + Send + Sync>>>,
     /// SSH 会话关闭信号：存在时 kill_then_remove 发送该信号，由 SSH 后台 task 关闭 channel 并退出。
@@ -55,7 +53,7 @@ pub struct SessionHandle {
 #[derive(Default)]
 pub struct SessionRegistry {
     sessions: Mutex<HashMap<String, SessionHandle>>,
-    /// Phase 6 M1b：SSH 会话底层 russh Handle（供 SFTP / 资源监控复用同一连接开额外 channel）。
+    /// SSH 会话底层 russh Handle（供 SFTP / 资源监控复用同一连接开额外 channel）。
     /// 用 Arc 共享（russh Handle 自身不可 Clone）：注册表与后台 task 各持一份，refcount 归零时连接关闭。
     ssh_handles:
         Mutex<HashMap<String, Arc<russh::client::Handle<crate::session::ssh::SshHandler>>>>,
@@ -81,7 +79,29 @@ impl SessionRegistry {
             .contains_key(session_id)
     }
 
-    /// Phase 6 M1b：登记 SSH 会话底层 russh Handle，供 SFTP / 资源监控在同一连接开额外 channel。
+    /// 本地会话 shell 进程的当前工作目录（文件管理面板打开时现查）。
+    /// SSH 会话无本地进程、读取失败（如提权 shell）均返回 None，由前端回退到起始目录。
+    pub fn process_cwd(&self, session_id: &str) -> Result<Option<String>, String> {
+        let sessions = self
+            .sessions
+            .lock()
+            .map_err(|_| "session registry poisoned".to_string())?;
+        let Some(handle) = sessions.get(session_id) else {
+            return Err(format!("session not found: {session_id}"));
+        };
+        let Some(child) = handle.child.as_ref() else {
+            return Ok(None);
+        };
+        let child = child
+            .lock()
+            .map_err(|_| "child lock poisoned".to_string())?;
+        let Some(pid) = child.process_id() else {
+            return Ok(None);
+        };
+        Ok(crate::session::local::process_cwd(pid))
+    }
+
+    /// 登记 SSH 会话底层 russh Handle，供 SFTP / 资源监控在同一连接开额外 channel。
     pub fn attach_ssh_handle(
         &self,
         session_id: &str,
@@ -127,34 +147,23 @@ impl SessionRegistry {
             .unwrap_or(false)
     }
 
-    /// 终端尺寸调整：Term grid（走 channel）+ PTY master（直接调）同步改。
+    /// 终端尺寸调整：只投递到 resize_tx，由 term_task 在字节流边界上统一应用。
     ///
-    /// 投递顺序保证：本地 Term 侧一定收到 resize 消息（先发 channel，PTY 失败仅作为
-    /// 错误返回，不阻断）——否则 PTY resize 失败时本地 grid 也不重排，前端停留在旧尺寸。
+    /// 不在 command 线程直接调 `master.resize`：那会让 ConPTY 立刻按新尺寸重绘，
+    /// 而 Term grid 要等到下一个 tick 才改尺寸，重绘帧就可能按【旧尺寸】解析，
+    /// 光标被错放到中间尺寸的行列上——readline 随后按错误位置补画提示符，
+    /// 表现为「最大化/恢复几次后多出 `$` 行」。统一由 term_task 处理可保证
+    /// 「先解析已缓冲字节（旧尺寸）→ 再改 PTY 与 grid」的顺序确定。
     pub fn resize(&self, session_id: &str, cols: u16, rows: u16) -> Result<(), String> {
+        crate::cursor_trace::log(
+            "rust",
+            format!("[{}] RESIZE_CMD cols={} rows={}", session_id, cols, rows),
+        );
         self.with_handle(session_id, |h| {
-            // SSH 会话无 PTY master，尺寸调整只走 resize_tx（后台 task 调 window_change）；
-            // 本地 PTY 同时调 master.resize 与 resize_tx（两者幂等，低频丢新无影响）
-            let pty_err = match &h.master {
-                Some(master) => master
-                    .resize(PtySize {
-                        rows,
-                        cols,
-                        pixel_width: 0,
-                        pixel_height: 0,
-                    })
-                    .err()
-                    .map(|e| e.to_string()),
-                None => None,
-            };
             // 满则丢新：resize 低频，窗口拖动中丢中间帧无影响
             let _ = h.resize_tx.try_send((cols, rows));
-            match pty_err {
-                Some(e) => Err(e),
-                None => Ok(()),
-            }
         })
-        .unwrap_or_else(|| Err(format!("session not found: {session_id}")))
+        .ok_or_else(|| format!("session not found: {session_id}"))
     }
 
     /// 终端滚动（相对）：正 delta 回看历史，负 delta 向实时区；置脏由 term_task 快照重推
@@ -187,10 +196,7 @@ impl SessionRegistry {
     /// 清屏：清可见区与回滚历史（与 shell clear 的屏幕效果一致，不写入 PTY）
     pub fn clear_screen(&self, session_id: &str) -> Result<(), String> {
         self.with_handle(session_id, |h| {
-            h.term
-                .lock()
-                .expect("term state poisoned")
-                .clear_screen();
+            h.term.lock().expect("term state poisoned").clear_screen();
         })
         .ok_or_else(|| format!("session not found: {session_id}"))
     }
@@ -222,7 +228,7 @@ impl SessionRegistry {
     }
 }
 
-// ===== SessionManager：主机/会话列表（Phase 4 会话面板真实数据源） =====
+// ===== SessionManager：主机/会话列表（会话面板真实数据源） =====
 
 /// 主机条目（会话面板第一段「主机列表」每一行的数据源）。
 ///
@@ -274,8 +280,8 @@ pub struct SessionInfo {
 
 /// 群发成员：一个已连接主机 + 其目标 PTY 会话。
 ///
-/// `host_id` 体现「群发关联哪些已连接主机」；`session_id` 是真正投递命令的 PTY 会话
-/// （已开会话复用原 sessionId，未开主机为 `bc_<host_id>` 新开会话）。
+/// `host_id` 体现「群发关联哪些已连接主机」；`session_id` 是真正投递命令的独立 PTY
+/// 会话（`bc_` 前缀，不与主区已开 tab 共用，避免双画布争抢 resize）。
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BroadcastMember {
@@ -283,7 +289,7 @@ pub struct BroadcastMember {
     pub session_id: String,
 }
 
-/// 群发会话：Phase 4「命令群发」在后端建模为**单一会话对象**，关联多个已连接主机。
+/// 群发会话：在后端建模为**单一会话对象**，关联多个已连接主机。
 ///
 /// 与前端 `broadcastTargets` 一一对应（members 即各目标会话）。仅作数据模型，
 /// 不进 `session-list` 快照、不在左侧面板展示；网格分块仍按 members 逐个渲染，
@@ -470,10 +476,17 @@ impl SessionManager {
                 continue;
             }
             let host_id = format!("local-{}", s.id);
-            inner
-                .hosts
-                .entry(host_id.clone())
-                .or_insert_with(|| HostEntry {
+            if let Some(existing) = inner.hosts.get_mut(&host_id) {
+                // 后台深度检测后到：启动期快速 seed 没拿到 exec_path 时补齐具体启动命令，
+                // 避免每次新建该终端都重新走一遍完整路径探测（含 spawn 外部进程）。
+                if existing.exec_path.is_none() && s.exec_path.is_some() {
+                    existing.exec_path = s.exec_path.clone();
+                }
+                continue;
+            }
+            inner.hosts.insert(
+                host_id.clone(),
+                HostEntry {
                     host_id,
                     host_type: "local".into(),
                     display_name: s.name.clone(),
@@ -483,7 +496,8 @@ impl SessionManager {
                     last_connected_at: None,
                     exec_path: s.exec_path.clone(),
                     group: LOCAL_ENV_GROUP.into(),
-                });
+                },
+            );
         }
     }
 
@@ -584,6 +598,16 @@ impl SessionManager {
         self.emit_list();
     }
 
+    /// 查询某主机当前登记的会话数（关闭连接中 tab 时判断是否还有其它会话）
+    pub fn host_session_count(&self, host_id: &str) -> usize {
+        let inner = self.inner.lock().expect("session manager poisoned");
+        inner
+            .sessions
+            .values()
+            .filter(|s| s.host_id == host_id)
+            .count()
+    }
+
     /// 修改主机所属分组（前端拖拽归类后调用），随后推送列表让前端重建嵌套分组树。
     pub fn set_host_group(&self, host_id: &str, group: &str) {
         {
@@ -595,7 +619,7 @@ impl SessionManager {
         self.emit_list();
     }
 
-    /// 新增预设主机（前端「新建主机」调用，Phase 5 前仅占位，无真实 SSH 连接）。
+    /// 新增预设主机（前端「新建主机」调用，无 SSH 地址；真实 SSH 连接见 ensure_ssh_host）。
     pub fn add_host(&self, host_id: &str, name: &str, group: &str) {
         {
             let mut inner = self.inner.lock().expect("session manager poisoned");
@@ -627,7 +651,7 @@ impl SessionManager {
         self.emit_list();
     }
 
-    /// 新增/更新 SSH 主机条目（前端「新建主机」调用，Phase 5 起为真实 SSH 连接目标）。
+    /// 新增/更新 SSH 主机条目（前端「新建主机」调用，真实 SSH 连接目标）。
     ///
     /// 与 `add_host`（preset）不同：SSH 主机带地址与端口，初始状态 `connecting`，
     /// 连接成功后由 `register_session` 依据会话数转 `connected`，失败由调用方转 `disconnected`。
@@ -692,8 +716,8 @@ impl SessionManager {
             .map(|b| b.members.clone())
     }
 
-    /// 关闭群发会话：移除记录，并 kill 其专属的 `bc_` 成员会话（已开会话保持原样）。
-    /// `bc_` 会话是群发专用容器，群发结束后回收，避免注册表里堆积孤儿 PTY。
+    /// 关闭群发会话：移除记录，并 kill 其全部 `bc_` 成员会话。
+    /// 所有群发目标均为独立 `bc_` 会话，群发结束后统一回收，避免注册表里堆积孤儿 PTY。
     pub fn close_broadcast(&self, registry: &SessionRegistry, broadcast_id: &str) {
         let members = {
             let mut inner = self.inner.lock().expect("session manager poisoned");
@@ -701,7 +725,7 @@ impl SessionManager {
         };
         if let Some(members) = members {
             for m in members {
-                // 仅回收群发专属会话；已开会话（复用原 sessionId）由用户自己关闭
+                // 回收群发专属的独立会话；主区 tab 的原会话不在成员列表内，不受影响
                 if m.session_id.starts_with("bc_") {
                     registry.kill_then_remove(&m.session_id);
                 }
@@ -841,6 +865,7 @@ pub fn create_session(
             rows,
             cwd,
             scrollback: config.scrollback_lines(),
+            shell_enhancement: config.shell_enhancement(),
         },
     )
     .inspect_err(|e| log::error!("create_session: spawn failed for {session_id}: {e}"))?;
@@ -884,11 +909,20 @@ pub fn create_ssh_session(
     port: u16,
     user: String,
     password: String,
+    // 凭据对引用（authMethod=credential 的主机）：非空时从秘钥库加密存储取回密码覆盖上方入参，
+    // 明文不经前端回传；None / 空串 = 不使用凭据对
+    credential_id: Option<String>,
     cols: u16,
     rows: u16,
     display_name: String,
     group: String,
     public_key: Option<ssh::PublicKeyRef>,
+    // 远端起始目录（文件面板「在新标签打开」传入）：shell 就绪后发一条 cd 进入；None 用登录默认目录
+    cwd: Option<String>,
+    // X11 转发：是否启用 + 本地 DISPLAY + cookie（来自主机配置；cookie 敏感，禁止日志打印）
+    x11_forwarding: Option<bool>,
+    x11_display: Option<String>,
+    x11_cookie: Option<String>,
 ) -> Result<(), String> {
     // IPC 数据校验（安全第 11 条）：尺寸合理上限 + 关键字段非空/长度护栏，禁止信任前端输入
     let cols = cols.clamp(2, 500);
@@ -909,6 +943,26 @@ pub fn create_ssh_session(
     if password.len() > 256 {
         return Err("password too long".into());
     }
+    // 凭据对引用护栏 + 密码解析：id 长度校验后从加密 KV 取回明文（仅本函数内存使用）。
+    // 凭据对缺失 / 未设密码都直接报错，避免拿着空密码去触发服务端认证失败。
+    let mut password = password;
+    if let Some(cid) = credential_id.as_deref().filter(|s| !s.is_empty()) {
+        if cid.len() > 128 {
+            return Err("invalid credential id".into());
+        }
+        let store = crate::secrets::open(&app)?;
+        let v = store
+            .get("credentials", cid)
+            .ok_or_else(|| format!("凭据 {cid} 不存在"))?;
+        password = v
+            .get("password")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
+        if password.is_empty() {
+            return Err(format!("凭据 {cid} 未设置密码"));
+        }
+    }
     // 公钥引用护栏：内联私钥长度上限、key_id 长度（过大直接拒绝，避免异常内存占用）
     if let Some(pk) = &public_key {
         if let Some(d) = &pk.key_data {
@@ -922,19 +976,51 @@ pub fn create_ssh_session(
             }
         }
     }
+    // 远端起始目录护栏：仅长度限制；内容由远端 shell 自行解析，非法目录最坏 cd 失败，
+    // 用单引号包裹发送（见 ssh.rs），不允许内嵌单引号，防命令注入到远端 shell。
+    if let Some(d) = &cwd {
+        if d.len() > 4096 {
+            return Err("cwd too long".into());
+        }
+    }
+    // X11 护栏：长度上限 + 启用时必须提供 DISPLAY（IP 地址 / cookie 的回环校验在 ssh 模块完成，
+    // cookie 绝不写日志）。未启用时忽略 DISPLAY/cookie，兼容旧前端不传这些参数。
+    if let Some(d) = &x11_display {
+        if d.len() > 256 {
+            return Err("x11 display too long".into());
+        }
+    }
+    if let Some(c) = &x11_cookie {
+        if c.len() > 1024 {
+            return Err("x11 cookie too long".into());
+        }
+    }
+    // X11 是附加能力：勾选转发但 DISPLAY 留空时按「不启用 X11」降级处理，不阻断 SSH 连接。
+    // 下方 build_x11_config 对空/非法 DISPLAY 返回 None，语义与此一致；
+    // 不再因 DISPLAY 为空直接 Err（否则前端已允许留空保存、点开连接却报 "正在建立连接" 后无会话）。
     // 幂等：已存在的会话只调整尺寸（与 create_session 一致），避免重复连接
     if registry.contains(&session_id) {
         return registry.resize(&session_id, cols, rows);
     }
     // 先置主机状态 connecting（面板即时显示 ●），连接结果由后台 task 覆盖
     manager.ensure_ssh_host(&host_id, &display_name, &host, port, &group);
-    // M4（Phase 6）：若本次通过密钥库中的某把密钥登录，把 host_id 追加到该密钥的 bindings（去重），
+    // 若本次通过密钥库中的某把密钥登录，把 host_id 追加到该密钥的 bindings（去重），
     // 便于 SSH 密钥面板展示「该密钥绑定了几个主机」。
     if let Some(pk) = &public_key {
         if let Some(kid) = &pk.key_id {
             crate::key_manager::add_key_binding(&app, kid, &host_id);
         }
     }
+    // 仅在启用且 DISPLAY 合法时构造 X11Config；解析失败在 ssh 模块记日志并降级为不启用，
+    // 不阻断 SSH 连接本身（X11 是附加能力）。
+    let x11 = if x11_forwarding.unwrap_or(false) {
+        ssh::build_x11_config(
+            x11_display.as_deref().unwrap_or(""),
+            x11_cookie.as_deref().unwrap_or(""),
+        )
+    } else {
+        None
+    };
     let params = ssh::SshConnectParams {
         host_id,
         display_name,
@@ -946,6 +1032,8 @@ pub fn create_ssh_session(
         rows,
         scrollback: config.scrollback_lines(),
         public_key: public_key.clone(),
+        cwd,
+        x11,
     };
     let handle = ssh::spawn_ssh_session(&runtime, app, session_id.clone(), params);
     registry.insert(session_id, handle);
@@ -979,7 +1067,7 @@ pub fn handle_input(
     Ok(())
 }
 
-/// 直写字节流到 PTY stdin（IME 组合输入/粘贴类文本；Phase 4 群发命令复用）
+/// 直写字节流到 PTY stdin（IME 组合输入/粘贴类文本；群发命令复用）
 #[tauri::command]
 pub fn write_session(
     registry: State<'_, SessionRegistry>,
@@ -1014,19 +1102,32 @@ pub fn resize_session(
 /// 不向 PTY 写 Ctrl+L/clear 命令，避免 shell 侧再插入空行或命令回显；
 /// 直接修改本地 grid 后由 term_task 推新快照重绘。
 #[tauri::command]
-pub fn clear_session(registry: State<'_, SessionRegistry>, session_id: String) -> Result<(), String> {
+pub fn clear_session(
+    registry: State<'_, SessionRegistry>,
+    session_id: String,
+) -> Result<(), String> {
     registry.clear_screen(&session_id)
 }
 
-/// 关闭会话：kill 子进程并从注册表移除，同时从 SessionManager 注销（会话数 -1，推送列表）
+/// 关闭会话：kill 子进程并从注册表移除，同时从 SessionManager 注销（会话数 -1，推送列表）。
+///
+/// `host_id` 可选：前端关 tab 时传入，用于在「连接中尚未注册会话」的场景里立即把主机
+/// 置回 disconnected 并推送列表——否则连接任务要等失败/超时才补发状态，连接列表会
+/// 残留一个零会话的主机节点数秒。若该主机仍有其它会话，则不改状态。
 #[tauri::command]
 pub fn close_session(
     registry: State<'_, SessionRegistry>,
     manager: State<'_, SessionManager>,
     session_id: String,
+    host_id: Option<String>,
 ) -> Result<(), String> {
     registry.kill_then_remove(&session_id);
     manager.unregister_session(&session_id);
+    if let Some(host_id) = host_id {
+        if manager.host_session_count(&host_id) == 0 {
+            manager.set_host_status(&host_id, "disconnected");
+        }
+    }
     Ok(())
 }
 
@@ -1039,6 +1140,17 @@ pub fn list_sessions(manager: State<'_, SessionManager>) -> SessionList {
     manager.snapshot()
 }
 
+/// 查询本地会话 shell 进程的当前工作目录（文件管理面板打开时「现进入」当前目录）。
+///
+/// 返回 `Ok(None)` 表示 SSH 会话无本地进程或读取失败，前端回退到会话起始目录。
+#[tauri::command]
+pub fn session_cwd(
+    registry: State<'_, SessionRegistry>,
+    session_id: String,
+) -> Result<Option<String>, String> {
+    registry.process_cwd(&session_id)
+}
+
 /// 修改主机所属分组（前端拖拽归类后调用）。分组路径支持「环境/区域」多级（`/` 分隔）。
 ///
 /// # 参数
@@ -1049,7 +1161,7 @@ pub fn set_host_group(manager: State<'_, SessionManager>, host_id: String, group
     manager.set_host_group(&host_id, &group);
 }
 
-/// 新增预设主机（前端「新建主机」调用；Phase 5 前仅占位，无真实 SSH 连接）。
+/// 新增预设主机（前端「新建主机」调用；无 SSH 地址；真实 SSH 连接见 ensure_ssh_host）。
 ///
 /// # 参数
 /// - `host_id`：前端生成的唯一标识
@@ -1097,8 +1209,8 @@ pub fn close_broadcast(
 /// 命令群发：把同一命令写入某群发会话关联的全部目标 PTY（追加换行使其执行）。
 ///
 /// 群发在后端建模为单一会话对象（`create_broadcast` 创建），此处按 `broadcast_id`
-/// 取出成员并扇出。写独立会话而非用户已开的交互 tab，避免群发命令污染
-/// 正在全屏交互（vim/top 等）的会话。
+/// 取出成员并扇出。所有成员均为独立 `bc_` 会话，不与主区 tab 共用 PTY：既避免
+/// 两个不同尺寸画布争抢 resize 导致输出错乱，也不会污染 vim/top 等交互会话。
 ///
 /// # 参数
 /// - `broadcast_id`：群发会话 id

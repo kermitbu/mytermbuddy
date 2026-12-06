@@ -9,7 +9,7 @@
 
  * 数据流向：
  * - 面板状态 100% 前端管理，不 invoke Rust
- * - 会话列表/文件树等真实数据由对应 Phase 的 Rust event 推送
+ * - 会话列表/文件树等真实数据由对应 Rust event 推送
 
  * 性能注意：
  * - state 里没有大数组，无需 markRaw
@@ -38,7 +38,7 @@ export type PanelId =
 export interface Panel {
   /** 唯一标识 */
   id: PanelId;
-  /** Activity Bar 上显示的 icon（emoji，Phase 1 用 emoji，后续可换 SVG） */
+  /** Activity Bar 上显示的 icon（SVG，见 getPanelIconSvg） */
   icon: string;
   /** 面板标题 */
   title: string;
@@ -52,9 +52,28 @@ export interface Panel {
   openIn: "sidebar" | "page";
 }
 
+/** Dock 图标快捷键（固定映射，按用户指定键位）。
+ *  采用 Alt+Shift+字母：避开现有不带 Shift 的 Alt+字母（复制/搜索/新建/关标签）
+ *  及 Ctrl+Shift+字母（命令面板/清屏等）；Alt+Shift+T 也与 Alt+T 时间戳互不干扰
+ *  （时间戳 handler 要求 !shiftKey）。settings 用 Ctrl+, 与既有 openSettings 一致。
+ *  固定映射而非 config 项：与布局开关（Ctrl+B 系列）一致，属导航类固定键。
+ *  由 App.vue 全局捕获阶段匹配后调 selectPanel（其内统一拦截禁用规则）。 */
+export const PANEL_SHORTCUTS: Partial<Record<PanelId, string>> = {
+  sessions: "Alt+Shift+S",
+  "file-tree": "Alt+Shift+F",
+  search: "Alt+Shift+Q",
+  "ssh-keys": "Alt+Shift+D",
+  "quick-commands": "Alt+Shift+C",
+  "command-history": "Alt+Shift+H",
+  "resource-monitor": "Alt+Shift+M",
+  theme: "Alt+Shift+T",
+};
+// 注：设置面板的快捷键沿用可配置项 config.shortcuts.openSettings（默认 Ctrl+,），
+// 走 App.vue 既有 openSettings 分支，不在此固定映射中重复绑定。
+
 /** 8 个面板的初始定义（固定，不允许动态增减；settings 为主区页面固定最底部，其余按 dockSide 归左右栏）。
  *  默认列归属：左栏 = 会话管理 / 文件管理 / 搜索 / SSH 密钥；右栏 = 快速命令 / 命令历史 / 资源监控。
- *  搜索面板（search）功能为搜索主窗体终端文本（VSCode 风格），真实匹配 Phase 9 落地。 */
+ *  搜索面板（search）功能为搜索主窗体终端文本（VSCode 风格），已接 Rust 全缓冲区搜索。 */
 const INITIAL_PANELS: Panel[] = [
   { id: "sessions",         icon: "📂", title: "会话管理",   defaultSide: "left",  dockSide: "left",  active: true,  openIn: "sidebar" },
   { id: "file-tree",        icon: "📁", title: "文件管理",   defaultSide: "left",  dockSide: "left",  active: false, openIn: "sidebar" },
@@ -85,9 +104,13 @@ export const usePanelStore = defineStore("panel", () => {
   /** 各 UI 区域显隐（布局开关 / VSCode 风格，true=显示） */
   const showActivityBar = ref(true);
   const showLeftSidebar = ref(true);
-  const showRightSidebar = ref(true);
+  /** 右栏默认没有 active 面板，开关初始为关，避免标题栏按钮高亮却看不到侧栏；首次开启由 toggleRightSidebar 自动激活一个面板 */
+  const showRightSidebar = ref(false);
 
-  // 终端显示增强：行号 / 每行时间戳（Phase 7 起统一由 config.yaml 管理，面板 store 只做只读转发）
+  /** 「关于 MyTerm」弹窗显隐：由标题栏 logo 点击打开，弹窗在 App.vue 全局挂载一次 */
+  const showAboutDialog = ref(false);
+
+  // 终端显示增强：行号 / 每行时间戳（统一由 config.yaml 管理，面板 store 只做只读转发）
   const cfg = useConfigStore();
   const pane = usePaneStore();
   const showLineNumbers = computed({
@@ -99,11 +122,11 @@ export const usePanelStore = defineStore("panel", () => {
     set: (v: boolean) => (cfg.config.showTimestamps = v),
   });
 
-  /** 当前打开的主区独立页面（如设置页，null=未打开）。Phase 2 会被正式 Tab 系统替代 */
+  /** 当前打开的主区独立页面（如设置页，null=未打开）*/
   const mainPage = ref<PanelId | null>(null);
 
-  /** 打开主区页面前的侧栏显隐快照（页面关闭时恢复，无需响应式） */
-  let sidebarVisibleBeforePage = { left: true, right: true };
+  /** 打开主区页面前的侧栏显隐快照（页面关闭时恢复，无需响应式），初值与两侧栏默认值一致 */
+  let sidebarVisibleBeforePage = { left: true, right: false };
 
   // --- getters ---
 
@@ -154,12 +177,13 @@ export const usePanelStore = defineStore("panel", () => {
     return tab?.ssh ? sid : null;
   });
 
-  /** 面板启用规则：会话管理是打开终端的入口，主题/设置是主区页面，三者始终可用；
-   *  SSH 密钥暂不开放；资源监控仅跟随活动 SSH 会话；其余面板需要主区有终端内容。 */
-  const ALWAYS_AVAILABLE: PanelId[] = ["sessions", "theme", "settings"];
-  const ALWAYS_DISABLED: PanelId[] = ["ssh-keys"];
+  /** 面板启用规则：会话管理是打开终端的入口，主题/设置是主区页面，搜索面板在无终端时
+   *  也会显示「请先打开终端会话」占位，SSH 密钥管理（生成/导入密钥）也不依赖终端，
+   *  因此这五者始终可用（快捷键能打开并有反馈）；资源监控仅跟随活动 SSH 会话；
+   *  其余面板（文件管理、命令历史、快速命令）都需要主区有终端内容，
+   *  无 tab 时 Activity Bar 图标禁用，已打开的面板在最后一个会话关闭时自动收起。 */
+  const ALWAYS_AVAILABLE: PanelId[] = ["sessions", "theme", "settings", "search", "ssh-keys"];
   const isPanelEnabled = (id: PanelId): boolean => {
-    if (ALWAYS_DISABLED.includes(id)) return false;
     if (ALWAYS_AVAILABLE.includes(id)) return true;
     if (id === "resource-monitor") return activeSshSessionId.value !== null;
     return hasTerminalContent.value;
@@ -200,7 +224,7 @@ export const usePanelStore = defineStore("panel", () => {
   const selectPanel = (id: PanelId) => {
     const target = getPanel(id);
     if (!target) return;
-    // 统一拦截：图标点击、快捷键、命令面板都走这里，避免绕过禁用规则打开面板
+    // 统一拦截：图标点击、快捷键、命令中心都走这里，避免绕过禁用规则打开面板
     if (!isPanelEnabled(id)) return;
 
     // 主区页面型面板（如设置）：切换 mainPage 开合，同步图标高亮
@@ -248,6 +272,28 @@ export const usePanelStore = defineStore("panel", () => {
     if (hiddenIds.value.has(id)) hiddenIds.value.delete(id);
     for (const p of panels.value) {
       if (p.dockSide === side) p.active = p.id === id;
+    }
+  };
+
+  /**
+   * 切换辅助侧栏显隐（菜单「视图 → 切换辅助侧栏」/ Ctrl+Alt+B / 标题栏 ◨ 三处共用）。
+   * 只翻转布尔值时若右栏没有活动面板，界面不会有任何变化；因此打开时若无活动面板，
+   * 按面板定义顺序自动激活首个当前可用的右侧 sidebar 面板，让切换立刻可见。
+   */
+  const toggleRightSidebar = () => {
+    if (showRightSidebar.value || activeRightPanel.value) {
+      showRightSidebar.value = !showRightSidebar.value;
+      return;
+    }
+    const fallback = panels.value.find(
+      (p) => p.dockSide === "right" && p.openIn === "sidebar" && isPanelEnabled(p.id),
+    );
+    if (fallback) {
+      // selectPanel 内部会展开右栏并独占激活该面板；启用规则在上方已过滤
+      selectPanel(fallback.id);
+    } else {
+      // 无可用面板（如尚无终端会话）时只切开关，右栏因无内容仍不渲染
+      showRightSidebar.value = true;
     }
   };
 
@@ -340,6 +386,7 @@ export const usePanelStore = defineStore("panel", () => {
     showActivityBar,
     showLeftSidebar,
     showRightSidebar,
+    showAboutDialog,
     showLineNumbers,
     showTimestamps,
     mainPage,
@@ -352,6 +399,7 @@ export const usePanelStore = defineStore("panel", () => {
     isPanelEnabled,
     // actions
     selectPanel,
+    toggleRightSidebar,
     dockPanel,
     dockPanelByX,
     dockSideFromX,

@@ -1,16 +1,19 @@
 /**
- * configStore —— 应用配置的前端镜像（Phase 7）
+ * configStore —— 应用配置的前端镜像
  *
  * 数据流：启动 `load()` 从后端 config.yaml 读 → 组件直接 `v-model` 改字段 →
  * deep watch 统一 `apply()`（主题/字号）+ 防抖 `set_config` 落盘。
  * 因此设置页无需为每个控件写 setter，新增配置项只要在 `AppConfig` 里加字段。
  */
 import { defineStore } from "pinia";
-import { ref, watch } from "vue";
+import { nextTick, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import { applyTheme, applyUiFontSize } from "../theme";
+import { applyTheme, applyUiFontSize } from "../theme/theme";
+import { readBootTheme } from "../theme/bootTheme";
+import { setTraceEnabled } from "../lib/cursorTrace";
+import { splitCombos } from "../lib/shortcuts";
 
-/** 快捷键（字符串格式如 `Ctrl+Shift+P`，空串=禁用） */
+/** 快捷键（字符串格式如 `Ctrl+Shift+P`，支持逗号分隔多组合键；空串=禁用） */
 export interface ShortcutConfig {
   commandPalette: string;
   search: string;
@@ -18,6 +21,11 @@ export interface ShortcutConfig {
   copy: string;
   paste: string;
   clearScreen: string;
+  closeTab: string;
+  nextTab: string;
+  prevTab: string;
+  selectAll: string;
+  openSettings: string;
 }
 
 /** 与 Rust `config::AppConfig` 字段一一对应（camelCase） */
@@ -37,16 +45,28 @@ export interface AppConfig {
   copyTrimTrailing: boolean;
   confirmCloseRunning: boolean;
   followTerminalCwd: boolean;
+  /** cd 模糊跳转：按 ble.sh 模糊补全规则把单段目录名匹配到当前目录的子目录，默认关闭 */
+  cdFuzzyMatch: boolean;
+  /** 终端 Shell 增强（ble.sh）：新建 Git Bash 会话自动 source ble.sh（语法高亮 / 补全增强） */
+  shellEnhancement: boolean;
+  /** 前端诊断日志（光标跟踪黑匣子 ct()）：默认关闭；排查光标/渲染问题时在设置页开启 */
+  enableDiagnostics: boolean;
+  /** 命令历史提示方式：list=候选列表弹窗（按频度列 5 条）；ghost=光标后半透明幽灵文字；off=完全关闭候选提示 */
+  historyHintMode: "list" | "ghost" | "off";
+  /** 双击 tab 标题 / 连接树会话节点的行为：none=无动作；duplicate=复制开新 tab（默认）；rename=进入重命名 */
+  tabDoubleClickAction: "none" | "duplicate" | "rename";
+  /** 本机 X Server（vcxsrv.exe）完整路径；留空时不指定固定路径，真需要时未找到会提示安装 */
+  x11XserverPath: string;
   shortcuts: ShortcutConfig;
 }
 
 /** 默认值（与 Rust Default 保持一致；后端不可用时也能正常渲染） */
 export const DEFAULT_CONFIG: AppConfig = {
-  theme: "mocha",
+  theme: "dracula",
   language: "zh-CN",
   uiFontSize: 13,
   terminalFontSize: 14,
-  cursorStyle: "block",
+  cursorStyle: "bar",
   cursorBlink: true,
   scrollbackLines: 10_000,
   connectTimeoutSecs: 10,
@@ -57,25 +77,64 @@ export const DEFAULT_CONFIG: AppConfig = {
   copyTrimTrailing: true,
   confirmCloseRunning: true,
   followTerminalCwd: true,
+  cdFuzzyMatch: false,
+  shellEnhancement: false,
+  enableDiagnostics: false,
+  historyHintMode: "list",
+  tabDoubleClickAction: "duplicate",
+  x11XserverPath: "",
   shortcuts: {
     commandPalette: "Ctrl+Shift+P",
-    search: "Ctrl+Shift+F",
-    newTerminal: "Ctrl+Shift+T",
-    copy: "Ctrl+Shift+C",
-    paste: "Ctrl+Shift+V",
-    clearScreen: "Ctrl+Shift+K",
+    search: "Ctrl+Shift+F,Alt+F",
+    newTerminal: "Ctrl+Shift+T,Alt+N",
+    copy: "Ctrl+Shift+C,Ctrl+Insert,Alt+C",
+    paste: "Ctrl+Shift+V,Shift+Insert,Alt+V",
+    clearScreen: "Ctrl+Shift+K,Ctrl+L",
+    closeTab: "Ctrl+W,Alt+Q",
+    nextTab: "Ctrl+Tab,Ctrl+PgDn",
+    prevTab: "Ctrl+Shift+Tab,Ctrl+PgUp",
+    selectAll: "Ctrl+Shift+A",
+    openSettings: "Ctrl+,",
   },
 };
+
+/** 合并快捷键：用户已配置的保留，同时补齐新版默认组合键（用逗号追加，不覆盖用户自定义） */
+function mergeShortcuts(
+  raw: Partial<ShortcutConfig> | undefined,
+): ShortcutConfig {
+  const merged: ShortcutConfig = { ...DEFAULT_CONFIG.shortcuts, ...(raw ?? {}) } as ShortcutConfig;
+  for (const key of Object.keys(DEFAULT_CONFIG.shortcuts) as (keyof ShortcutConfig)[]) {
+    const def = DEFAULT_CONFIG.shortcuts[key];
+    const user = (raw?.[key] ?? def) as string;
+    if (!def || user === def) continue; // 未覆盖或完全等于默认，保持原样
+    // 用 splitCombos 拆分：主键本身可能是逗号（如 openSettings 默认 "Ctrl+,"），
+    // 直接 split(",") 会把它切成 "Ctrl+" 和空串，导致欢迎页展示的键位与实际绑定不一致。
+    const userSet = new Set(
+      splitCombos(user)
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean),
+    );
+    const extras = splitCombos(def).filter((d) => !userSet.has(d.trim().toLowerCase()));
+    if (extras.length) {
+      merged[key] = [user, ...extras].filter(Boolean).join(",");
+    }
+  }
+  return merged;
+}
 
 /** 后端返回可能缺字段（旧版本 config.yaml），补齐默认值 */
 const normalize = (raw: Partial<AppConfig>): AppConfig => ({
   ...DEFAULT_CONFIG,
   ...raw,
-  shortcuts: { ...DEFAULT_CONFIG.shortcuts, ...(raw.shortcuts ?? {}) },
+  shortcuts: mergeShortcuts(raw.shortcuts),
 });
 
 export const useConfigStore = defineStore("config", () => {
-  const config = ref<AppConfig>(normalize({}));
+  // 首帧先采用上次主题（与 index.html 内联脚本同源），避免 store 创建时同步 apply()
+  // 把刚着好的启动底色覆盖回默认主题（当前为 Dracula）；cfg.load() 随后用 config.yaml 校正并回写缓存。
+  const config = ref<AppConfig>(
+    normalize({ theme: readBootTheme()?.id ?? DEFAULT_CONFIG.theme }),
+  );
   /** 配置是否已从后端加载（加载前的修改也会落盘，但可能被覆盖，UI 可据此禁用） */
   const loaded = ref(false);
   /** 最近一次落盘失败信息（设置页可展示提示） */
@@ -85,6 +144,9 @@ export const useConfigStore = defineStore("config", () => {
     applyTheme(config.value.theme);
     applyUiFontSize(config.value.uiFontSize);
   };
+
+  /** 启动 hydrate 期间为 true：读回配置触发的 watch 只应用主题，不做「读后立即写回」 */
+  let hydrating = false;
 
   let saveTimer: number | undefined;
   /** 防抖落盘：连续拖动/输入时只写最后一次 */
@@ -103,14 +165,21 @@ export const useConfigStore = defineStore("config", () => {
 
   /** 启动时加载：失败则保持默认值（不阻断界面） */
   const load = async () => {
+    hydrating = true;
     try {
       const raw = await invoke<Partial<AppConfig>>("get_config");
       config.value = normalize(raw ?? {});
+      // 同步诊断日志开关：加载的配置里无此项时 normalize 已补默认 false
+      setTraceEnabled(config.value.enableDiagnostics);
     } catch (err) {
       console.warn("get_config failed, use defaults:", err);
     } finally {
       apply();
       loaded.value = true;
+      // 等 pre-flush 的 watch 回调跑完再解除标志：既跳过「读后立即写回」，
+      // 又不影响用户随后的真实修改落盘
+      await nextTick();
+      hydrating = false;
     }
   };
 
@@ -131,9 +200,16 @@ export const useConfigStore = defineStore("config", () => {
     config,
     () => {
       apply();
-      persist();
+      // 启动 hydrate 只是把磁盘上已有的配置读进内存，无需再整份写回磁盘
+      if (!hydrating) persist();
     },
     { deep: true },
+  );
+
+  // 诊断日志开关：用户改动即同步给 cursorTrace（开启才记录、关闭时零开销）
+  watch(
+    () => config.value.enableDiagnostics,
+    (v) => setTraceEnabled(v),
   );
 
   // 首帧即应用默认变量，避免组件样式引用 var() 时短暂失效

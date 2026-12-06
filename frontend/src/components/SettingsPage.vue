@@ -2,23 +2,63 @@
 /**
  * SettingsPage —— 主区设置页面（VSCode 风格独立 Tab 页）
  *
- * Phase 7：所有设置项直连 configStore（~/.myterm/config.yaml），改动即生效并防抖落盘：
+ * 所有设置项直连 configStore（~/.myterm/config.yaml），改动即生效并防抖落盘：
  * - 外观：主题 / 界面语言 / 界面字号 / 终端字号 / 光标样式 / 光标闪烁 / 行号 / 时间戳
  * - 终端：回滚行数 / 复制去尾随空白 / 关闭运行中会话二次确认 / 默认 shell
  * - 连接：SSH 超时 / 保活间隔
- * - 快捷键：命令面板 / 搜索 / 新建终端 / 复制 / 粘贴 / 清屏
+ * - 快捷键：命令面板 / 打开设置 / 搜索 / 新建终端 / 复制 / 粘贴 / 清屏 / 关闭 tab / 切换 tab / 全选
  * - 系统集成：资源管理器右键菜单（写 HKCU 注册表，实时读取状态）
  *
  * 关闭方式：右上角 × 按钮、Esc 键、再次点击活动栏设置图标。
  */
-import { onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
-import { THEMES } from "../theme";
+import { useSessionStore } from "../stores/sessionStore";
+import { THEMES } from "../theme/theme";
 
 const panel = usePanelStore();
 const cfg = useConfigStore();
+const session = useSessionStore();
+
+/** 默认 Shell 只列本机已安装项（来源同会话侧栏「本地环境」分组） */
+const shellOptions = computed(() => session.localShells);
+/** 配置里残留的未安装 shell（如换机后的 pwsh）自动回退，避免下拉框空选且新建终端失败 */
+watch(
+  shellOptions,
+  (options) => {
+    if (!options.length || options.some((s) => s.id === cfg.config.defaultShell)) return;
+    const fallback = options.find((s) => s.id === "powershell") ?? options[0];
+    cfg.config.defaultShell = fallback.id;
+  },
+  { immediate: true },
+);
+
+/** VcXsrv 官方 21.1.16.1 noadmin 安装包直链（免管理员权限）；用 opener 插件交系统浏览器打开 */
+const VCXSRV_RELEASE_URL = "https://github.com/marchaesen/vcxsrv/releases/download/21.1.16.1/vcxsrv-64.21.1.16.1.installer.noadmin.exe";
+const openVcxsrvRelease = () => {
+  void openUrl(VCXSRV_RELEASE_URL).catch(() => window.open(VCXSRV_RELEASE_URL, "_blank"));
+};
+
+/**
+ * 浏览选择 X Server 可执行文件：原生文件选择弹窗，过滤器只列 exe（Windows 上 vcxsrv.exe）。
+ * 取消（返回 null）时不改动原值；路径回填后由 configStore 的 deep watch 自动落盘。
+ */
+const pickXserver = async () => {
+  try {
+    const picked = await openFileDialog({
+      multiple: false,
+      directory: false,
+      filters: [{ name: "可执行文件", extensions: ["exe"] }],
+    });
+    if (typeof picked === "string" && picked) cfg.config.x11XserverPath = picked;
+  } catch (err) {
+    console.warn("选择 X Server 路径失败:", err);
+  }
+};
 
 /** 界面字号输入框允许临时输入任意数字，失焦后收敛到 10-24（与后端 clamp 一致，避免显示值与实际生效值不符） */
 const clampUiFont = () => {
@@ -204,6 +244,34 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
+            <div class="setting-name">命令历史提示方式</div>
+            <div class="setting-desc">输入命令时如何展示历史候选：列表弹窗一次列出最多 5 条并按使用频度从高到低排序；幽灵文字只在光标后叠半透明续写文本，不遮挡输出；也可选择「无提示」完全关闭候选。有提示的两种方式共用同一套选择 / 采用 / 删除键位。</div>
+          </div>
+          <div class="setting-control">
+            <select v-model="cfg.config.historyHintMode">
+              <option value="list">候选列表（按频度列 5 条）</option>
+              <option value="ghost">幽灵文字（不遮挡）</option>
+              <option value="off">无提示（关闭候选）</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">双击 tab / 会话节点行为</div>
+            <div class="setting-desc">双击主区 tab 标题或连接树里的会话条目时执行什么操作。重命名入口始终保留在右键菜单，不受此项影响。</div>
+          </div>
+          <div class="setting-control">
+            <select v-model="cfg.config.tabDoubleClickAction">
+              <option value="duplicate">复制开新 tab（默认）</option>
+              <option value="rename">进入重命名</option>
+              <option value="none">无动作</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
             <div class="setting-name">回滚行数</div>
             <div class="setting-desc">每个会话保留的历史行数（1000 ~ 100000），超出后丢弃最旧的行。对已打开会话不生效，新会话才使用新值。</div>
           </div>
@@ -220,6 +288,45 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
           <div class="setting-control">
             <label class="sp-switch">
               <input type="checkbox" v-model="cfg.config.followTerminalCwd" />
+              <span class="sp-switch-track" />
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">cd 模糊跳转</div>
+            <div class="setting-desc">开启后输入 `cd action` 回车，若当前目录没有名为 action 的子目录，会按 ble.sh 模糊补全规则（前缀 → 子串 → 首字符锚定子序列 → 子序列）匹配并进入，例如 dev_action。只处理单条 cd / Set-Location 的单段相对目录名，多个候选同等匹配时不改写；关闭时终端保持原生 cd 语义。</div>
+          </div>
+          <div class="setting-control">
+            <label class="sp-switch">
+              <input type="checkbox" v-model="cfg.config.cdFuzzyMatch" />
+              <span class="sp-switch-track" />
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Shell 增强 (ble.sh)</div>
+            <div class="setting-desc">为新建的 Git Bash 会话自动 source ble.sh，提供语法高亮、补全增强等体验。需将 blesh 放到内置资源 resources/blesh 或 ~/.local/share/blesh 等常见路径。</div>
+          </div>
+          <div class="setting-control">
+            <label class="sp-switch">
+              <input type="checkbox" v-model="cfg.config.shellEnhancement" />
+              <span class="sp-switch-track" />
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">诊断日志（黑匣子）</div>
+            <div class="setting-desc">开启后才记录诊断事件（前端光标/缩放/快照 + 后端窗口缩放、终端数据流等埋点），用于排查光标错位、换屏渲染等问题；默认关闭，零开销。开启并复现问题后，在终端右键菜单「导出光标诊断日志」获取文件。</div>
+          </div>
+          <div class="setting-control">
+            <label class="sp-switch">
+              <input type="checkbox" v-model="cfg.config.enableDiagnostics" />
               <span class="sp-switch-track" />
             </label>
           </div>
@@ -254,14 +361,13 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
         <div class="setting-row">
           <div class="setting-info">
             <div class="setting-name">默认 Shell</div>
-            <div class="setting-desc">新建本地终端时使用的 shell（资源管理器右键打开时同样使用）。</div>
+            <div class="setting-desc">新建本地终端时使用的 shell，只列本机已安装项（资源管理器右键打开时同样使用）。</div>
           </div>
           <div class="setting-control">
             <select v-model="cfg.config.defaultShell">
-              <option value="powershell">PowerShell</option>
-              <option value="pwsh">PowerShell 7</option>
-              <option value="cmd">命令提示符 (CMD)</option>
-              <option value="gitbash">Git Bash</option>
+              <option v-for="shell in shellOptions" :key="shell.id" :value="shell.id">
+                {{ shell.name }}
+              </option>
             </select>
           </div>
         </div>
@@ -292,15 +398,42 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
         </div>
       </section>
 
+      <!-- ===== X11 转发 ===== -->
+      <section class="settings-group">
+        <h2 class="group-title">X11 转发</h2>
+        <p class="group-note">
+          MyTerm 不内置 X Server（GPL，需自行下载安装：<button type="button" class="x11-text-link" @click="openVcxsrvRelease">下载 VcXsrv 21.1.16.1（noadmin）</button>）。
+          填入 vcxsrv.exe 路径后即可使用 X11 转发。
+        </p>
+
+        <div class="setting-row x11-path-row">
+          <div class="setting-info">
+            <div class="setting-name">X Server 路径（vcxsrv.exe）</div>
+            <div class="setting-desc">
+              本机 VcXsrv 可执行文件的完整路径，也可点「浏览…」选择。
+            </div>
+          </div>
+          <div class="x11-path-control">
+            <input
+              v-model="cfg.config.x11XserverPath"
+              type="text"
+              placeholder="如 C:\Program Files\VcXsrv\vcxsrv.exe"
+            />
+            <button type="button" class="mini-btn" @click="pickXserver">浏览…</button>
+          </div>
+        </div>
+      </section>
+
       <!-- ===== 快捷键 ===== -->
       <section class="settings-group">
         <h2 class="group-title">快捷键</h2>
         <p class="group-note">格式为修饰键 + 主键，如 <code>Ctrl+Shift+P</code>；留空表示禁用该快捷键。</p>
+        <p class="group-note">左侧 Dock 图标固定快捷键（不可配置）：<code>Alt+Shift+S</code> 会话管理、<code>Alt+Shift+F</code> 文件管理、<code>Alt+Shift+Q</code> 搜索、<code>Alt+Shift+D</code> SSH 密钥、<code>Alt+Shift+C</code> 快速命令、<code>Alt+Shift+H</code> 命令历史、<code>Alt+Shift+M</code> 资源监控、<code>Alt+Shift+T</code> 主题；「打开设置」在下方单独配置（默认 <code>Ctrl+,</code>）。</p>
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">命令面板</div>
-            <div class="setting-desc">呼出命令面板（输入命令名执行）。</div>
+            <div class="setting-name">命令中心</div>
+            <div class="setting-desc">呼出命令中心（搜索命令 / 主机 / 会话 / 历史命令；Ctrl+Shift+P 或点击标题栏搜索框）。</div>
           </div>
           <div class="setting-control">
             <input v-model="cfg.config.shortcuts.commandPalette" class="key-input" type="text" />
@@ -309,8 +442,18 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
+            <div class="setting-name">打开设置</div>
+            <div class="setting-desc">打开本设置页（默认 Ctrl+,，主键是逗号时按此处格式写）。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model="cfg.config.shortcuts.openSettings" class="key-input" type="text" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
             <div class="setting-name">搜索</div>
-            <div class="setting-desc">打开搜索面板并聚焦搜索框。</div>
+            <div class="setting-desc">打开搜索面板并聚焦搜索框；无终端时面板显示占位提示。</div>
           </div>
           <div class="setting-control">
             <input v-model="cfg.config.shortcuts.search" class="key-input" type="text" />
@@ -356,6 +499,46 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
             <input v-model="cfg.config.shortcuts.clearScreen" class="key-input" type="text" />
           </div>
         </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">关闭当前 tab</div>
+            <div class="setting-desc">关闭终端 tab 并清理对应会话（默认 Ctrl+W、Alt+Q）。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model="cfg.config.shortcuts.closeTab" class="key-input" type="text" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">下一个 tab</div>
+            <div class="setting-desc">切换到当前 pane 的下一个终端 tab。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model="cfg.config.shortcuts.nextTab" class="key-input" type="text" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">上一个 tab</div>
+            <div class="setting-desc">切换到当前 pane 的上一个终端 tab。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model="cfg.config.shortcuts.prevTab" class="key-input" type="text" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">全选</div>
+            <div class="setting-desc">选中当前终端的全部回滚内容。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model="cfg.config.shortcuts.selectAll" class="key-input" type="text" />
+          </div>
+        </div>
       </section>
 
       <!-- ===== 系统集成 ===== -->
@@ -365,7 +548,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
           <div class="setting-info">
             <div class="setting-name">资源管理器右键菜单</div>
             <div class="setting-desc">
-              在文件夹或其空白处右键显示「用 MyTerm 打开」；点击后在当前窗口新建终端 tab，
+              在文件夹或其空白处右键显示「在此目录打开 MyTerm」；点击后在当前窗口新建终端 tab，
               并直接以该目录为起始工作目录。
             </div>
           </div>
@@ -470,11 +653,38 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
   font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg-dim);
 }
-.group-note code {
+.group-note code,
+.setting-desc code {
   padding: 1px 4px;
   border-radius: 3px;
   background: var(--bg-elevated);
   color: var(--fg-muted);
+}
+/* X11 下载指引：文字按钮交系统浏览器打开 */
+.x11-text-link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  font-size: calc(var(--ui-font-size) - 1px);
+  text-decoration: underline;
+  cursor: default;
+}
+/* X11 路径：说明在上、输入框整行铺满顶格；双类选择器确保覆盖后面的 .setting-row flex 布局 */
+.setting-row.x11-path-row {
+  display: block;
+}
+.x11-path-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: 6px;
+}
+.x11-path-control input {
+  flex: 1;
+  min-width: 0;
 }
 
 /* 单条设置项：左信息（名称+说明），右控件 */
@@ -520,7 +730,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 }
 
 .setting-control select,
-.setting-control input {
+.setting-control input,
+.x11-path-control input {
   width: 100%;
   background: var(--bg-base);
   border: 1px solid var(--border-strong);
@@ -532,13 +743,14 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 }
 
 .setting-control select:focus,
-.setting-control input:focus {
+.setting-control input:focus,
+.x11-path-control input:focus {
   border-color: var(--accent);
 }
 
-/* 快捷键输入框用等宽字体，便于核对组合键 */
+/* 快捷键输入框用统一等宽字体，便于核对组合键 */
 .key-input {
-  font-family: Consolas, "Cascadia Mono", monospace;
+  font-family: var(--nerd-font);
 }
 
 .mini-btn {

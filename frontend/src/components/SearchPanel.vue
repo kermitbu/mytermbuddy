@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * SearchPanel —— 搜索「主窗体终端文本」（VSCode 风格，替代原 Phase 9 占位）
+ * SearchPanel —— 搜索「主窗体终端文本」（VSCode 风格，已接 Rust 全缓冲区搜索）
  *
  * 行为：
  * - 检索当前所有打开终端 tab 的「屏幕可见内容」（前端仅持有可见快照，见 termRegistry）
@@ -22,6 +22,7 @@ import {
   clearSearchHighlights,
   SEARCH_HIGHLIGHT_EVENT,
 } from "../stores/termRegistry";
+import { takePanelFocus } from "../lib/panelFocus";
 
 const pane = usePaneStore();
 const panel = usePanelStore();
@@ -34,10 +35,12 @@ const activeKey = ref("");
 const resultKey = (r: MatchResult): string =>
   `${r.sessionId}:${r.lineNo}:${r.start}:${r.end}`;
 
-/** 搜索输入框：供全局快捷键 Ctrl+Shift+F 打开面板后自动聚焦 */
+/** 搜索输入框：供全局快捷键 Ctrl+Shift+F / Alt+F 打开面板后自动聚焦 */
 const searchInputEl = ref<HTMLInputElement | null>(null);
 onMounted(() => {
   window.addEventListener("myterm:focus-search", focusSearchInput);
+  // 异步 chunk 挂载可能晚于 requestPanelFocus 的 dispatch，这里补消费一次聚焦请求
+  if (takePanelFocus("search")) focusSearchInput();
 });
 onBeforeUnmount(() => {
   window.removeEventListener("myterm:focus-search", focusSearchInput);
@@ -592,7 +595,7 @@ onBeforeUnmount(() => {
   cursor: default;
 }
 .res:hover {
-  background: #31324466;
+  background: var(--hover);
 }
 /* 当前跳转到主界面的结果：警示色左条 + 弱底，与画布上的醒目高亮对应 */
 .res.active {

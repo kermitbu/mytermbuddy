@@ -13,7 +13,7 @@ import { defineStore } from "pinia";
 import { ref, computed, reactive } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { usePaneStore, type PaneNode } from "./paneStore";
+import { usePaneStore, type PaneNode, type TermTab } from "./paneStore";
 
 export interface Host {
   id: string;
@@ -27,6 +27,8 @@ export interface Host {
   shell?: string;
   /** 连接状态（来自 Rust SessionManager）：connected/connecting/disconnected/preset */
   status?: string;
+  /** 运行时标记：远程主机曾连上过，断线后仍留在连接树里显示红点（不持久化，重启后重置） */
+  everConnected?: boolean;
   /** 活跃会话数（badge 显示，来自 Rust session-list 事件） */
   sessionCount?: number;
   /** 主机类型（local/ssh/preset），用于图标与分流 */
@@ -37,14 +39,22 @@ export interface Host {
   icon?: number;
   /** 用户为连接图标挑选的颜色（十六进制，如 #89b4fa）；存在时侧栏/标签页图标用该色，否则沿用默认 */
   iconColor?: string;
-  /** Phase 6 M4 认证方式：password=密码登录；key=引用密钥库密钥（keyId）；key_inline=内联私钥（keyData） */
-  authMethod?: "password" | "key" | "key_inline";
+  /** 认证方式：password=密码登录；key=引用密钥库密钥（keyId）；key_inline=内联私钥（keyData）；credential=引用凭据对（credentialId，明文密码只在后端加密存储） */
+  authMethod?: "password" | "key" | "key_inline" | "credential";
   /** 密钥库中的密钥 id（authMethod=key 时使用） */
   keyId?: string;
+  /** 凭据对 id（authMethod=credential 时使用；密码明文仅存后端加密 KV） */
+  credentialId?: string;
   /** 内联私钥内容（authMethod=key_inline 时使用；经后端 secrets 加密落盘，前端仅编辑/连接时持有） */
   keyData?: string;
   /** 私钥/加密私钥的口令（可选） */
   keyPassphrase?: string;
+  /** 是否对该 SSH 主机启用 X11 转发（仅 SSH 主机有效） */
+  x11Forwarding?: boolean;
+  /** 本地 X Server DISPLAY（如 127.0.0.1:0.0 / 127.0.0.1:6000），仅回环地址允许 */
+  x11Display?: string;
+  /** X11 认证 cookie（敏感，经 Rust 加密 KV 落盘，可空以适配禁用访问控制的 X Server） */
+  x11Cookie?: string;
 }
 
 /** 数据库 hosts 表中的一条持久化配置；密码/私钥由 Rust 加密 KV 保存，host_list 时才合并进返回值 */
@@ -58,11 +68,15 @@ export interface HostRecord {
   username: string;
   authMethod: string;
   keyId: string;
+  credentialId: string;
   icon: number | null;
   iconColor: string;
   password: string;
   keyData: string;
   keyPassphrase: string;
+  x11Forwarding: boolean;
+  x11Display: string;
+  x11Cookie: string;
 }
 
 /** Rust SessionManager 推送的主机条目（字段名与 serde 序列化对齐） */
@@ -98,20 +112,26 @@ export interface RustSessionList {
 }
 
 /** 群发目标条目（弹窗选择后生成，驱动 BroadcastView 网格与 broadcastCommand）。
- * - kind 'session'：主区已打开的终端 tab（复用其原 sessionId，网格内镜像同一 PTY 输出）
- * - kind 'host'：尚未打开的主机，群发时按 bc_<hostId> 新开专属群发会话 */
+ *  所有目标均建独立 bc_ 会话，不与主区已开 tab 共用 PTY，避免两个不同尺寸画布争抢 resize
+ *  导致输出错乱、空行随机。
+ * - kind 'session'：来自主区已打开的终端 tab（复制其连接参数另建独立会话）
+ * - kind 'host'：来自已管理主机（按其连接参数建独立会话） */
 export interface BroadcastTarget {
-  /** 唯一键（v-for / 去重）：session 取 sessionId，host 取 `host:<hostId>` */
+  /** 唯一键（v-for / 去重）：session 取原 sessionId，host 取 `host:<hostId>` */
   key: string;
   kind: "session" | "host";
   /** 展示名（会话标题或主机名） */
   label: string;
-  /** 真实写入的 PTY 会话 id：session 用原 sessionId 复用，host 用 bc_<hostId> 新开 */
+  /** 独立群发会话 id（bc_ 前缀，由 close_broadcast 统一回收） */
   sessionId: string;
-  /** 归属主机 id（host 类必填，session 类来自原 tab） */
+  /** 归属主机 id（透传 create_session / create_ssh_session） */
   hostId?: string;
-  /** shell 种类（透传 create_session，确保群发会话用对 shell） */
+  /** shell 种类（本地会话透传 create_session 启动正确 shell） */
   shell?: string;
+  /** 本地 shell 起始工作目录（透传 create_session） */
+  cwd?: string;
+  /** SSH 连接信息：存在时 TerminalCanvas 调 create_ssh_session 建独立 SSH 会话 */
+  ssh?: TermTab["ssh"];
 }
 
 export interface HostGroup {
@@ -129,6 +149,9 @@ export interface Session {
   encoding?: string;
   /** Windows 代码页编号（0 表示无代码页概念） */
   codePage?: number;
+  /** 会话已断开（SSH 远程断线后 tab 保留、后端注册表已清理）：来自主区 tab 派生，
+   *  连接树据此显示断开态样式；重连换绑新 sessionId 后走 Rust 正常列表，标记消失 */
+  dead?: boolean;
 }
 
 /** 拖拽放置位置：into=嵌套进目标分组；before/after=作为目标节点的同级前/后插入 */
@@ -137,12 +160,15 @@ export type DropPosition = "into" | "before" | "after";
 /** 无分组主机的承载容器 id：name 为空、不渲染分组标题，仅作为根级主机列表 */
 export const ROOT_GROUP_ID = "__root__";
 
+/** 本地环境分组名（Rust 种子本地 shell 时的默认分组路径，禁止删除） */
+export const LOCAL_ENV_GROUP = "本地环境";
+
 export const useSessionStore = defineStore("session", () => {
   // --- state ---
   // 主区 pane 树（引入以按主机汇总已开终端；paneStore 不反向依赖本 store，无循环引用）
   const pane = usePaneStore();
   // 主机/会话列表以 Rust SessionManager 推送的真实数据为准（initSessionSync 拉取 + 订阅 session-list）；
-  // 不预置占位假数据，避免会话面板出现无真实连接的伪主机（Phase 1 的演示分组已移除）。
+  // 不预置占位假数据，避免会话面板出现无真实连接的伪主机。
   const hostGroups = ref<HostGroup[]>([]);
   const sessions = ref<Session[]>([]);
   const selectedHostId = ref<string | null>(null);
@@ -150,6 +176,16 @@ export const useSessionStore = defineStore("session", () => {
 
   // --- getters ---
   const allHosts = computed(() => hostGroups.value.flatMap((g) => g.hosts));
+  /**
+   * 本机已安装的 shell：后端 detect_local_shells 只把 available 的项 seed 成 local-* 主机，
+   * 因此这里天然过滤掉未安装的 pwsh；WSL 各发行版也以 local-wsl-<发行版> 形式列入。
+   * id 去掉 local- 前缀后可直接作为 defaultShell / create_session 的 shell 参数。
+   */
+  const localShells = computed(() =>
+    allHosts.value
+      .filter((h) => h.hostType === "local" && h.id.startsWith("local-"))
+      .map((h) => ({ id: h.id.slice("local-".length), name: h.name })),
+  );
   // 已连接主机（群发/SSH 目标用）：真实数据源下本地 shell 也视为已连接，纳入目标
   const connectedHosts = computed(() => allHosts.value.filter((h) => h.connected));
   /**
@@ -158,6 +194,16 @@ export const useSessionStore = defineStore("session", () => {
    * 每个节点展开后由 `hostSessions(host.id)` 提供会话子项；状态栏也用它统计数量。
    */
   const connectedHostList = computed<Host[]>(() => allHosts.value.filter((h) => h.connected));
+  /**
+   * 连接树父节点：当前已连接主机 + 曾连上但已断开的远程主机（红点）。
+   * 与 connectedHostList 分开：后者供状态栏「已连接主机」计数，不能把断线项算进去。
+   * 用 everConnected 而非「所有 SSH 主机」，避免从未连过的配置也挤进连接列表。
+   */
+  const connectionTreeHosts = computed<Host[]>(() =>
+    allHosts.value.filter(
+      (h) => h.connected || (h.everConnected === true && !!h.address && h.status === "disconnected"),
+    ),
+  );
   const selectedHost = computed(
     () => allHosts.value.find((h) => h.id === selectedHostId.value) ?? null,
   );
@@ -186,7 +232,28 @@ export const useSessionStore = defineStore("session", () => {
       walk(pane.root);
       return out;
     }
-    return sessions.value.filter((s) => s.hostId === hostId);
+    // SSH 主机：Rust 会话列表为主；已断开但 tab 保留的会话（远程断线，后端注册表已
+    // 清理、session-list 不再包含）从主区 tab 派生补齐，保证连接列表不清除该连接，
+    // 点击树中条目 → openSessionTab 激活既有 tab → 自动重连。与本地 shell 主机同机制。
+    const live = sessions.value.filter((s) => s.hostId === hostId);
+    const seen = new Set(live.map((s) => s.id));
+    const out = [...live];
+    const walk = (node: PaneNode | null) => {
+      if (!node) return;
+      if (node.kind === "leaf") {
+        for (const t of node.tabs) {
+          if (t.ssh && t.hostId === hostId && t.sessionId && !seen.has(t.sessionId)) {
+            seen.add(t.sessionId);
+            out.push({ id: t.sessionId, hostId, name: t.title, dead: t.disconnected === true });
+          }
+        }
+      } else {
+        walk(node.children[0]);
+        walk(node.children[1]);
+      }
+    };
+    walk(pane.root);
+    return out;
   };
   /** 选中主机的会话列表：保留给 `selectedSession` / MainArea 联动，委托给通用查询 */
   const selectedHostSessions = computed<Session[]>(() =>
@@ -199,6 +266,10 @@ export const useSessionStore = defineStore("session", () => {
   // --- actions ---
   const selectHost = (id: string) => {
     selectedHostId.value = id;
+  };
+  /** 清空主机选中态（点击分组 / 空白处时调用），不影响当前会话与主区 */
+  const clearHostSelection = () => {
+    selectedHostId.value = null;
   };
   const selectSession = (id: string) => {
     selectedSessionId.value = id;
@@ -236,6 +307,38 @@ export const useSessionStore = defineStore("session", () => {
   };
 
   /**
+   * 复制 SSH 主机：直接用源主机配置新增一条记录（新 id、名称加「副本」），不弹窗、不自动连接。
+   * 凭据与 X11 配置一并复制，落库后立即可在分组树中看到；原主机不受影响。
+   */
+  const requestDuplicateHost = (h: Host) => {
+    const used = new Set(allHosts.value.map((x) => x.name));
+    const base = (h.name || "连接").slice(0, 240); // 留出「 - 副本N」后缀余量，后端名称上限 256
+    let name = `${base} - 副本`;
+    let i = 2;
+    while (used.has(name)) name = `${base} - 副本${i++}`;
+    createHost(
+      {
+        name,
+        groupName: hostCurrentPath(h.id).join("/") || h.group || "",
+        address: h.address,
+        user: h.user,
+        password: h.password,
+        port: h.port,
+        icon: h.icon,
+        iconColor: h.iconColor,
+        authMethod: h.authMethod,
+        keyId: h.keyId,
+        keyData: h.keyData,
+        keyPassphrase: h.keyPassphrase,
+        x11Forwarding: h.x11Forwarding,
+        x11Display: h.x11Display,
+        x11Cookie: h.x11Cookie,
+      },
+      false,
+    );
+  };
+
+  /**
    * 删除连接：从分组树递归移除该主机、清选中/编辑态、关闭其所有已开终端 tab，
    * 并同步后端 remove_host（清注册表）。删除不可逆，调用方（右键菜单）应先确认。
    */
@@ -257,7 +360,7 @@ export const useSessionStore = defineStore("session", () => {
     invoke("host_remove", { hostId: id }).catch((e) => console.warn("host_remove failed:", e));
   };
   /**
-   * 「新建连接」弹窗显隐（store 级布尔，标题栏菜单与侧栏「会话管理」按钮共用同一全局弹窗）。
+   * 「添加主机」弹窗显隐（store 级布尔，由侧栏「主机列表」分区头的「添加主机」按钮打开）。
    * 弹窗 DOM 已提升为 App 级 NewHostDialog 组件（Teleport 到 body），故与侧栏是否可见无关；
    * requestCreateHost 仅置此布尔 + 清编辑态，调用方无需（也不应）联动侧栏显隐。
    */
@@ -271,13 +374,31 @@ export const useSessionStore = defineStore("session", () => {
    * 关键：`Host` 不含 `ssh` 连接对象，必须显式构造 `ssh` 再传给 `openTerminalForHost`（见 TS 规约 §3.6）；
    * 直接透传 `Host` 会让 `tab.ssh` 为空、后端回退本地 shell（如 PowerShell）。SSH 主机构造 ssh 对象，本地主机传 shell。
    */
+  /** 判断 SSH 主机是否缺少登录凭据（密码 / 密钥库引用 / 内联私钥 / 凭据对引用） */
+  const hasCredential = (h: Host): boolean => {
+    if (h.authMethod === "key") return !!h.keyId;
+    if (h.authMethod === "key_inline") return !!(h.keyData && h.keyData.trim());
+    if (h.authMethod === "credential") return !!h.credentialId;
+    return !!(h.password && h.password.length > 0);
+  };
+
+  /** 连接时因缺少凭据而打开编辑弹窗；NewHostDialog 保存后据此自动继续连接 */
+  const connectAfterHostEdit = ref(false);
+
   const openHostNewTab = (h: Host): string => {
+    // SSH 主机缺少凭据时先引导补全：打开编辑弹窗，保存后自动继续连接
+    if (h.hostType === "ssh" && h.address && !hasCredential(h)) {
+      editingHostId.value = h.id;
+      connectAfterHostEdit.value = true;
+      showNewHostDialog.value = true;
+      return "";
+    }
     const sid = pane.openTerminalForHost(
       h.hostType === "ssh" && h.address
         ? {
             id: h.id,
             name: h.name,
-            ssh: { host: h.address.trim(), port: h.port || 22, user: (h.user || "").trim(), password: h.password || "", group: h.group ?? "", displayName: h.name, keyId: h.keyId, keyData: h.keyData, keyPassphrase: h.keyPassphrase },
+            ssh: { host: h.address.trim(), port: h.port || 22, user: (h.user || "").trim(), password: h.password || "", group: h.group ?? "", displayName: h.name, keyId: h.authMethod === "key" ? h.keyId : undefined, credentialId: h.credentialId, keyData: h.authMethod === "key_inline" ? h.keyData : undefined, keyPassphrase: h.keyPassphrase, x11Forwarding: h.x11Forwarding, x11Display: h.x11Display, x11Cookie: h.x11Cookie },
           }
         : { id: h.id, name: h.name, shell: h.shell },
     );
@@ -296,10 +417,15 @@ export const useSessionStore = defineStore("session", () => {
       port?: number;
       icon?: number;
       iconColor?: string;
-      authMethod?: "password" | "key" | "key_inline";
+      authMethod?: "password" | "key" | "key_inline" | "credential";
       keyId?: string;
+      credentialId?: string;
       keyData?: string;
       keyPassphrase?: string;
+      x11Forwarding?: boolean;
+      x11Display?: string;
+      /** cookie 留空表示沿用原值（敏感，不回填明文） */
+      x11Cookie?: string;
     },
   ) => {
     const host = findHostById(id);
@@ -314,8 +440,16 @@ export const useSessionStore = defineStore("session", () => {
     if (patch.iconColor !== undefined) host.iconColor = patch.iconColor || undefined;
     if (patch.authMethod !== undefined) host.authMethod = patch.authMethod;
     if (patch.keyId !== undefined) host.keyId = patch.keyId;
-    if (patch.keyData !== undefined) host.keyData = patch.keyData;
-    if (patch.keyPassphrase !== undefined) host.keyPassphrase = patch.keyPassphrase;
+    if (patch.credentialId !== undefined) host.credentialId = patch.credentialId;
+    // 内联私钥 / 私钥口令不回填明文：编辑时传空串表示「沿用原值」，避免误清已保存凭据
+    // （与 password / x11Cookie 同理）。否则 key_inline 主机编辑后私钥丢失、无法连接。
+    host.keyData = patch.keyData && patch.keyData.length ? patch.keyData : host.keyData;
+    host.keyPassphrase =
+      patch.keyPassphrase && patch.keyPassphrase.length ? patch.keyPassphrase : host.keyPassphrase;
+    if (patch.x11Forwarding !== undefined) host.x11Forwarding = patch.x11Forwarding;
+    if (patch.x11Display !== undefined) host.x11Display = patch.x11Display;
+    // cookie 留空沿用原值（编辑时不回填明文），避免误清已保存的 cookie
+    host.x11Cookie = patch.x11Cookie && patch.x11Cookie.length ? patch.x11Cookie : host.x11Cookie;
     const newPath = (patch.groupName || "").split("/").map((s) => s.trim()).filter(Boolean);
     const oldPath = hostCurrentPath(id);
     const changed = newPath.length !== oldPath.length || newPath.some((s, i) => s !== oldPath[i]);
@@ -330,11 +464,26 @@ export const useSessionStore = defineStore("session", () => {
       password: host.password,
       port: host.port,
       keyId: host.keyId,
+      credentialId: host.credentialId,
       keyData: host.keyData,
       keyPassphrase: host.keyPassphrase,
+      x11Forwarding: host.x11Forwarding,
+      x11Display: host.x11Display,
+      x11Cookie: host.x11Cookie,
     });
     // 以树中真实路径为准同步 Host.group，保证下次打开连接传给后端的 group 与数据库一致
     host.group = hostCurrentPath(id).join("/");
+    saveHost(host);
+  };
+
+  /** 主机快速重命名（主机列表内联改名）：只改显示名，同步已开 tab 标题并落库；空名或未变化不写入 */
+  const renameHost = (id: string, rawName: string) => {
+    const host = findHostById(id);
+    if (!host) return;
+    const name = rawName.trim();
+    if (!name || name === host.name) return;
+    host.name = name;
+    pane.updateHostConnection(id, { name });
     saveHost(host);
   };
 
@@ -378,6 +527,53 @@ export const useSessionStore = defineStore("session", () => {
     return JSON.stringify(hostGroups.value) !== before;
   };
 
+  /**
+   * 删除分组（含子分组）。组内有主机时由调用方选择：
+   * - 默认：主机迁移到上一级分组（根级即「无分组」）；
+   * - deleteHosts=true：连同主机及其已开终端一并删除。
+   * 分组本身不落库，只由主机的 group 路径派生出树，迁移/删除主机后同步持久化即可。
+   */
+  const deleteGroup = (groupId: string, opts: { deleteHosts?: boolean } = {}) => {
+    if (groupId === ROOT_GROUP_ID) return;
+    type Found = { group: HostGroup; siblings: HostGroup[]; parent: HostGroup | null; parentPath: string };
+    const find = (list: HostGroup[], id: string, parentPath: string, parent: HostGroup | null): Found | null => {
+      for (const g of list) {
+        if (g.id === id) return { group: g, siblings: list, parent, parentPath };
+        const childPath = parentPath ? `${parentPath}/${g.name}` : g.name;
+        const hit = g.children ? find(g.children, id, childPath, g) : null;
+        if (hit) return hit;
+      }
+      return null;
+    };
+    const found = find(hostGroups.value, groupId, "", null);
+    if (!found) return;
+    const { group, siblings, parent, parentPath } = found;
+    // 本地环境分组由本机 shell 自动生成，禁止删除
+    if ((parentPath ? `${parentPath}/${group.name}` : group.name) === LOCAL_ENV_GROUP) return;
+    // 收集子树内所有主机，再按调用方选择迁移或删除
+    const hosts: Host[] = [];
+    const collect = (node: HostGroup) => {
+      hosts.push(...node.hosts);
+      for (const c of node.children ?? []) collect(c);
+    };
+    collect(group);
+    if (opts.deleteHosts) {
+      // 连同主机删除：deleteHost 内部会关闭终端并同步 remove_host / host_remove
+      for (const h of hosts) deleteHost(h.id);
+    } else {
+      const dest = parent ?? ensureRootGroup();
+      const destPath = parent ? parentPath : "";
+      for (const h of hosts) {
+        h.group = destPath;
+        dest.hosts.push(h);
+        setHostGroup(h.id, destPath);
+      }
+    }
+    group.hosts = [];
+    const idx = siblings.indexOf(group);
+    if (idx >= 0) siblings.splice(idx, 1);
+  };
+
   /** 折叠所有分组（含递归子分组），供「折叠/展开所有」使用 */
   const collapseAllGroups = () => {
     const mark = (groups: HostGroup[]) => {
@@ -411,24 +607,32 @@ export const useSessionStore = defineStore("session", () => {
     return real(hostGroups.value).length > 0 && all(hostGroups.value);
   };
 
-  /** 新建主机（占位：Phase 1 仅前端生成，默认视为已连接并自动产生一个默认会话；Phase 4 接入 Rust 真实 SSH 连接）。分组可填可选：填已有分组名归入、填新名新建分组 */
+  /** 新建主机：已接入 Rust 真实 SSH 连接，默认视为已连接并自动产生一个默认会话。分组可填可选：填已有分组名归入、填新名新建分组。
+   *  openTerminal=false 供「复制主机」使用：只保存配置，不自动发起真实连接。 */
   let hostSeq = 0;
   let sessionSeq = 0;
-  const createHost = (payload: {
-    name: string;
-    groupName: string;
-    address?: string;
-    user?: string;
-    password?: string;
-    port?: number;
-    icon?: number;
-    iconColor?: string;
-    authMethod?: "password" | "key" | "key_inline";
-    keyId?: string;
-    keyData?: string;
-    keyPassphrase?: string;
-  }) => {
-    // 带地址 = SSH 真实连接目标（Phase 5）；无地址 = 本地预设主机
+  const createHost = (
+    payload: {
+      name: string;
+      groupName: string;
+      address?: string;
+      user?: string;
+      password?: string;
+      port?: number;
+      icon?: number;
+      iconColor?: string;
+      authMethod?: "password" | "key" | "key_inline" | "credential";
+      keyId?: string;
+      credentialId?: string;
+      keyData?: string;
+      keyPassphrase?: string;
+      x11Forwarding?: boolean;
+      x11Display?: string;
+      x11Cookie?: string;
+    },
+    openTerminal = true,
+  ) => {
+    // 带地址 = SSH 真实连接目标；无地址 = 本地预设主机
     const isSsh = !!(payload.address && payload.address.trim());
     const id = `h_${Date.now()}_${hostSeq++}`;
     const name =
@@ -448,8 +652,12 @@ export const useSessionStore = defineStore("session", () => {
       status: isSsh ? "connecting" : undefined,
       authMethod: payload.authMethod,
       keyId: payload.keyId,
+      credentialId: payload.credentialId,
       keyData: payload.keyData,
       keyPassphrase: payload.keyPassphrase,
+      x11Forwarding: payload.x11Forwarding,
+      x11Display: payload.x11Display,
+      x11Cookie: payload.x11Cookie,
     };
     const groupName = payload.groupName.trim();
     // 分组留空 = 不建任何分组，主机直接放到根级；填了路径才逐级定位或新建
@@ -459,6 +667,8 @@ export const useSessionStore = defineStore("session", () => {
     // 主机配置落库：重启后由 host_list 恢复，前端不再临时注入任何预设连接
     saveHost(host);
     selectedHostId.value = id;
+    // 复制场景只保存配置：不建 tab、不发起连接，避免误连生产主机
+    if (!openTerminal) return;
     if (isSsh) {
       // SSH：开终端 tab，TerminalCanvas 挂载时调 create_ssh_session 建立真实连接（幂等）；
       // 不预置假会话，会话由 Rust 连接成功后经 session-list 推送
@@ -473,8 +683,12 @@ export const useSessionStore = defineStore("session", () => {
           group: groupName,
           displayName: name,
           keyId: payload.keyId,
+          credentialId: payload.credentialId,
           keyData: payload.keyData,
           keyPassphrase: payload.keyPassphrase,
+          x11Forwarding: payload.x11Forwarding,
+          x11Display: payload.x11Display,
+          x11Cookie: payload.x11Cookie,
         },
       });
       selectedSessionId.value = sid;
@@ -501,11 +715,15 @@ export const useSessionStore = defineStore("session", () => {
     username: h.user || "",
     authMethod: h.authMethod || "password",
     keyId: h.keyId || "",
+    credentialId: h.credentialId || "",
     icon: h.icon ?? null,
     iconColor: h.iconColor || "",
     password: h.password || "",
     keyData: h.keyData || "",
     keyPassphrase: h.keyPassphrase || "",
+    x11Forwarding: h.x11Forwarding || false,
+    x11Display: h.x11Display || "",
+    x11Cookie: h.x11Cookie || "",
   });
 
   /** HostRecord（数据库记录）→ Host（运行时状态）；连接状态随后由 session-list 事件补齐 */
@@ -522,8 +740,12 @@ export const useSessionStore = defineStore("session", () => {
     iconColor: r.iconColor || undefined,
     authMethod: (r.authMethod as Host["authMethod"]) || "password",
     keyId: r.keyId || undefined,
+    credentialId: r.credentialId || undefined,
     keyData: r.keyData || undefined,
     keyPassphrase: r.keyPassphrase || undefined,
+    x11Forwarding: r.x11Forwarding || false,
+    x11Display: r.x11Display || undefined,
+    x11Cookie: r.x11Cookie || undefined,
     group: r.groupPath,
     status: "disconnected",
   });
@@ -783,8 +1005,10 @@ export const useSessionStore = defineStore("session", () => {
     setHostGroup((moved as Host).id, "");
   };
 
-  /** 本地环境分组名（Rust 种子本地 shell 时的默认分组路径） */
-  const LOCAL_ENV_GROUP = "本地环境";
+  /**
+   * 本地环境分组名（Rust 种子本地 shell 时的默认分组路径）
+   * 已提升为模块级常量 LOCAL_ENV_GROUP，供组件判断是否受保护
+   */
 
   /**
    * 启动会话数据同步：先从主机库加载配置，再订阅 `session-list` 事件持续更新连接状态。
@@ -836,6 +1060,13 @@ export const useSessionStore = defineStore("session", () => {
       c.host.sessionCount = rh.session_count;
       c.host.status = rh.status;
       c.host.hostType = rh.host_type;
+      // 只有真正建立过会话（connected）才算「曾连上」，断线后仍留在连接树里标红。
+      // 不能把 connecting 算进去：连接中关闭 tab 时后端尚未注册会话，若此时置位，
+      // 后续 disconnected + 零会话会留下一个只有主机信息的空节点。
+      // 以 host_addr 判定远程，不依赖后端可能返回 unknown 的 host_type。
+      if (rh.status === "connected" && rh.host_addr) {
+        c.host.everConnected = true;
+      }
       // 后端 host_addr 形如 "ip:port"，必须拆出纯地址；否则二次打开会把 ":port" 当主机名 → os error 11001
       const ci = rh.host_addr.lastIndexOf(":");
       c.host.address = ci > 0 ? rh.host_addr.slice(0, ci) : rh.host_addr;
@@ -908,7 +1139,7 @@ export const useSessionStore = defineStore("session", () => {
     invoke("host_set_group", { hostId, group }).catch((e) => console.warn("host_set_group failed:", e));
   };
 
-  // --- 命令群发（Phase 4 接 Rust broadcast_command 真实写入多 PTY） ---
+  // --- 命令群发（Rust broadcast_command 真实写入多 PTY） ---
   /** 群发目标列表（弹窗选择后整体写入；每个目标自带会话标识，可复用已开会话或新开 bc_ 会话） */
   const broadcastTargets = ref<BroadcastTarget[]>([]);
   /** 后端群发会话 id（create_broadcast 返回）；broadcast_command 按此 id 扇出，
@@ -916,9 +1147,19 @@ export const useSessionStore = defineStore("session", () => {
   const broadcastSessionId = ref<string>("");
   /** 群发目标选择弹窗显隐（全局，由顶部「会话」菜单触发，App.vue 挂载弹窗） */
   const showBroadcastDialog = ref(false);
-  /** 弹窗确认后整体替换群发目标：先在后端建群发会话（记录成员），再开「群发」tab。
-   *  空列表则关 tab（取消当前群发）。create_broadcast 失败仅记日志，仍按本地目标兜底。 */
+  /** 弹窗确认后整体替换群发目标：先关旧群发（回收其独立 bc_ 会话，避免 PTY 泄漏），
+   *  再在后端建新群发会话（记录成员）并开「群发」tab。空列表则关 tab（取消当前群发）。
+   *  create_broadcast 失败仅记日志，仍按本地目标兜底。 */
   const setBroadcastTargets = async (targets: BroadcastTarget[]) => {
+    // 目标整体替换：旧群发的 bc_ 会话必须显式回收，否则注册表堆积孤儿 PTY
+    if (broadcastSessionId.value) {
+      try {
+        await invoke("close_broadcast", { broadcastId: broadcastSessionId.value });
+      } catch (e) {
+        console.warn("close_broadcast failed:", e);
+      }
+      broadcastSessionId.value = "";
+    }
     broadcastTargets.value = targets;
     if (targets.length === 0) {
       pane.closeBroadcastTab();
@@ -946,7 +1187,7 @@ export const useSessionStore = defineStore("session", () => {
   /** 有效群发目标数（= 已选目标条数） */
   const broadcastTargetCount = computed(() => broadcastTargets.value.length);
   /** 群发命令：把命令真实写入后端群发会话关联的全部目标 PTY（后端按 broadcast_id 扇出，
-   *  已开会话复用原会话、host 写 bc_ 会话），后端追加换行执行。返回后端实际送达数。 */
+   *  所有目标均为独立 bc_ 会话），后端追加换行执行。返回后端实际送达数。 */
   const broadcastCommand = async (input: string): Promise<number> => {
     const text = input.trim();
     if (!text || !broadcastSessionId.value) return 0;
@@ -962,13 +1203,16 @@ export const useSessionStore = defineStore("session", () => {
     selectedHostId,
     selectedSessionId,
     allHosts,
+    localShells,
     connectedHosts,
     connectedHostList,
+    connectionTreeHosts,
     hostSessions,
     selectedHost,
     selectedHostSessions,
     selectedSession,
     selectHost,
+    clearHostSelection,
     selectSession,
     renameSession,
     closeSession,
@@ -976,12 +1220,16 @@ export const useSessionStore = defineStore("session", () => {
     findHostById,
     editingHostId,
     openEditHost,
+    requestDuplicateHost,
     deleteHost,
     updateHost,
+    renameHost,
     showNewHostDialog,
+    connectAfterHostEdit,
     requestCreateHost,
     openHostNewTab,
     createGroup,
+    deleteGroup,
     collapseAllGroups,
     expandAllGroups,
     areAllGroupsCollapsed,

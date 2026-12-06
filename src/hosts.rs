@@ -36,8 +36,11 @@ const SCHEMA: &str = "
         username TEXT NOT NULL DEFAULT '',
         auth_method TEXT NOT NULL DEFAULT 'password',
         key_id TEXT NOT NULL DEFAULT '',
+        credential_id TEXT NOT NULL DEFAULT '',
         icon INTEGER,
         icon_color TEXT NOT NULL DEFAULT '',
+        x11_forwarding INTEGER NOT NULL DEFAULT 0,
+        x11_display TEXT NOT NULL DEFAULT '',
         created_at INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS idx_hosts_group ON hosts(group_path);
@@ -67,16 +70,29 @@ pub struct HostRecord {
     pub auth_method: String,
     #[serde(default)]
     pub key_id: String,
+    /// 凭据对 id（auth_method=credential 时指向秘钥库 `credentials` 命名空间的记录；
+    /// 密码明文仅存加密 KV，连接时由后端取回，前端不持有）
+    #[serde(default)]
+    pub credential_id: String,
     #[serde(default)]
     pub icon: Option<i64>,
     #[serde(default)]
     pub icon_color: String,
+    /// 是否对该主机启用 SSH X11 转发（仅 SSH 主机有效）
+    #[serde(default)]
+    pub x11_forwarding: bool,
+    /// 本地 X Server DISPLAY（如 `127.0.0.1:0.0` / `127.0.0.1:6000`）；仅回环地址允许
+    #[serde(default)]
+    pub x11_display: String,
     #[serde(default)]
     pub password: String,
     #[serde(default)]
     pub key_data: String,
     #[serde(default)]
     pub key_passphrase: String,
+    /// X11 认证 cookie（敏感，存加密 KV，可空以适配禁用访问控制的 X Server）
+    #[serde(default)]
+    pub x11_cookie: String,
 }
 
 /// 主机数据库状态：单连接 + Mutex（rusqlite `Connection` 非 Sync，不能直接放 State）
@@ -125,7 +141,29 @@ fn open_connection(path: &Path) -> Result<Connection, String> {
 
 /// 建表（含索引），重复调用幂等
 fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(SCHEMA)
+    conn.execute_batch(SCHEMA)?;
+    // 增量迁移：旧库 hosts 表尚无 X11 列（CREATE TABLE IF NOT EXISTS 不会补列），逐列补齐。
+    migrate_x11_columns(conn)
+}
+
+/// 为旧版 hosts 表补 X11 转发列（幂等：列已存在则跳过）。
+fn migrate_x11_columns(conn: &Connection) -> rusqlite::Result<()> {
+    for (column, decl) in [
+        ("x11_forwarding", "INTEGER NOT NULL DEFAULT 0"),
+        ("x11_display", "TEXT NOT NULL DEFAULT ''"),
+        // 旧库补列：凭据对引用（auth_method=credential 的主机指向秘钥库凭据 id）
+        ("credential_id", "TEXT NOT NULL DEFAULT ''"),
+    ] {
+        let exists = conn
+            .prepare("PRAGMA table_info(hosts)")?
+            .query_map([], |row| row.get::<_, String>(1))?
+            .filter_map(Result::ok)
+            .any(|name| name == column);
+        if !exists {
+            conn.execute(&format!("ALTER TABLE hosts ADD COLUMN {column} {decl}"), [])?;
+        }
+    }
+    Ok(())
 }
 
 /// 取数据库锁（中毒时返回可读错误，不让 panic 穿透到 UI）
@@ -157,6 +195,7 @@ fn validate(h: &HostRecord) -> Result<(), String> {
         || h.address.len() > 256
         || h.username.len() > 256
         || h.key_id.len() > 256
+        || h.credential_id.len() > 256
         || h.icon_color.len() > 64
     {
         return Err("主机字段过长".into());
@@ -164,10 +203,17 @@ fn validate(h: &HostRecord) -> Result<(), String> {
     if h.password.len() > 1024 || h.key_data.len() > 16_384 || h.key_passphrase.len() > 1024 {
         return Err("凭据字段过长".into());
     }
+    // X11 护栏：DISPLAY 长度上限、cookie 长度上限（cookie 敏感走加密 KV，仍限制尺寸防异常载荷）
+    if h.x11_display.len() > 256 || h.x11_cookie.len() > 1024 {
+        return Err("X11 字段过长".into());
+    }
     if !matches!(h.host_type.as_str(), "local" | "ssh" | "preset") {
         return Err("未知主机类型".into());
     }
-    if !matches!(h.auth_method.as_str(), "password" | "key" | "key_inline") {
+    if !matches!(
+        h.auth_method.as_str(),
+        "password" | "key" | "key_inline" | "credential"
+    ) {
         return Err("未知认证方式".into());
     }
     Ok(())
@@ -177,11 +223,13 @@ fn validate(h: &HostRecord) -> Result<(), String> {
 fn list_records(conn: &Connection) -> rusqlite::Result<Vec<HostRecord>> {
     let mut stmt = conn.prepare(
         "SELECT host_id, name, group_path, host_type, address, port, username,
-                auth_method, key_id, icon, icon_color
+                auth_method, key_id, credential_id, icon, icon_color, x11_forwarding, x11_display
          FROM hosts ORDER BY group_path, name",
     )?;
     let rows = stmt.query_map([], |row| {
         let port: i64 = row.get(5)?;
+        // 旧库迁移后列默认为 0 / 空串；此处按 i64 读取再转 bool，容忍异常值
+        let x11_forwarding: i64 = row.get(12)?;
         Ok(HostRecord {
             host_id: row.get(0)?,
             name: row.get(1)?,
@@ -193,11 +241,15 @@ fn list_records(conn: &Connection) -> rusqlite::Result<Vec<HostRecord>> {
             username: row.get(6)?,
             auth_method: row.get(7)?,
             key_id: row.get(8)?,
-            icon: row.get(9)?,
-            icon_color: row.get(10)?,
+            credential_id: row.get(9)?,
+            icon: row.get(10)?,
+            icon_color: row.get(11)?,
+            x11_forwarding: x11_forwarding != 0,
+            x11_display: row.get(13)?,
             password: String::new(),
             key_data: String::new(),
             key_passphrase: String::new(),
+            x11_cookie: String::new(),
         })
     })?;
     rows.collect()
@@ -208,8 +260,8 @@ fn upsert_record(conn: &Connection, r: &HostRecord) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO hosts
             (host_id, name, group_path, host_type, address, port, username,
-             auth_method, key_id, icon, icon_color, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             auth_method, key_id, credential_id, icon, icon_color, x11_forwarding, x11_display, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
          ON CONFLICT(host_id) DO UPDATE SET
              name = excluded.name,
              group_path = excluded.group_path,
@@ -219,8 +271,11 @@ fn upsert_record(conn: &Connection, r: &HostRecord) -> rusqlite::Result<()> {
              username = excluded.username,
              auth_method = excluded.auth_method,
              key_id = excluded.key_id,
+             credential_id = excluded.credential_id,
              icon = excluded.icon,
-             icon_color = excluded.icon_color",
+             icon_color = excluded.icon_color,
+             x11_forwarding = excluded.x11_forwarding,
+             x11_display = excluded.x11_display",
         params![
             r.host_id,
             r.name,
@@ -231,8 +286,11 @@ fn upsert_record(conn: &Connection, r: &HostRecord) -> rusqlite::Result<()> {
             r.username,
             r.auth_method,
             r.key_id,
+            r.credential_id,
             r.icon,
             r.icon_color,
+            i64::from(r.x11_forwarding),
+            r.x11_display,
             now_ms()
         ],
     )?;
@@ -241,31 +299,42 @@ fn upsert_record(conn: &Connection, r: &HostRecord) -> rusqlite::Result<()> {
 
 /// 列出全部主机配置（含解密后的凭据）。
 ///
-/// 凭据读取按主机逐条进行：主机数量通常为几十台、且仅在启动时调用，属冷路径；
-/// 换来的好处是 SQLite 与前端源码都不保存明文密码 / 私钥。
+/// 凭据一次性从加密 KV 取出（一次读盘 + 解密），再在内存里按 host_id 查表合并；
+/// 旧实现每台主机都重新读盘解密整个 `secrets.bin`，主机多时启动拉取会明显变慢。
+/// SQLite 与前端源码都不保存明文密码 / 私钥的约束不变。
 #[tauri::command]
 pub fn host_list(app: AppHandle, state: State<'_, HostState>) -> Result<Vec<HostRecord>, String> {
     let conn = lock(&state)?;
     let mut records = list_records(&conn).map_err(|e| format!("读取主机列表失败: {e}"))?;
     drop(conn);
-    let store = crate::secrets::open(&app).ok();
-    for r in &mut records {
-        if let Some(v) = store.as_ref().and_then(|s| s.get(SECRET_NS, &r.host_id)) {
-            r.password = v
-                .get("password")
-                .and_then(|x| x.as_str())
-                .unwrap_or("")
-                .to_string();
-            r.key_data = v
-                .get("keyData")
-                .and_then(|x| x.as_str())
-                .unwrap_or("")
-                .to_string();
-            r.key_passphrase = v
-                .get("keyPassphrase")
-                .and_then(|x| x.as_str())
-                .unwrap_or("")
-                .to_string();
+    if records.is_empty() {
+        return Ok(records);
+    }
+    if let Ok(store) = crate::secrets::open(&app) {
+        let secrets = store.namespace(SECRET_NS);
+        for r in &mut records {
+            if let Some(v) = secrets.get(&r.host_id) {
+                r.password = v
+                    .get("password")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                r.key_data = v
+                    .get("keyData")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                r.key_passphrase = v
+                    .get("keyPassphrase")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                r.x11_cookie = v
+                    .get("x11Cookie")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+            }
         }
     }
     Ok(records)
@@ -290,6 +359,7 @@ pub fn host_save(
         "password": host.password,
         "keyData": host.key_data,
         "keyPassphrase": host.key_passphrase,
+        "x11Cookie": host.x11_cookie,
     });
     crate::secrets::open(&app)?
         .set(SECRET_NS, &id, val)
@@ -361,11 +431,15 @@ mod tests {
             username: "tester".into(),
             auth_method: "password".into(),
             key_id: String::new(),
+            credential_id: String::new(),
             icon: Some(0xf17c),
             icon_color: "#89b4fa".into(),
+            x11_forwarding: false,
+            x11_display: String::new(),
             password: "secret".into(),
             key_data: String::new(),
             key_passphrase: String::new(),
+            x11_cookie: String::new(),
         }
     }
 
@@ -396,11 +470,17 @@ mod tests {
         let mut changed = rec.clone();
         changed.name = "改名后".into();
         changed.port = 22;
+        // X11 字段应随主机一同持久化（cookie 为敏感字段，由加密 KV 管理，不在 SQLite）
+        changed.x11_forwarding = true;
+        changed.x11_display = "127.0.0.1:0.0".into();
         upsert_record(&conn, &changed).unwrap();
         let rows = list_records(&conn).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name, "改名后");
         assert_eq!(rows[0].port, 22);
+        assert!(rows[0].x11_forwarding);
+        assert_eq!(rows[0].x11_display, "127.0.0.1:0.0");
+        assert_eq!(rows[0].x11_cookie, "");
         conn.execute("DELETE FROM hosts WHERE host_id = ?1", params!["h_1"])
             .unwrap();
         assert!(list_records(&conn).unwrap().is_empty());

@@ -1,0 +1,22 @@
+/* Nerd Fonts 图标字体：已把 AdwaitaMonoNerdFont-Regular.ttf 打包进前端资源，
+   浏览器直接加载，无需用户系统安装（打到 exe 后随应用分发）。
+   版权声明与 SIL OFL 1.1 许可全文见 ../assets/fonts/FONT_NOTICE.txt、OFL.txt。 */
+@font-face {
+  font-family: "AdwaitaMono Nerd Font";
+  src: url("../assets/fonts/AdwaitaMonoNerdFont-Regular.ttf") format("truetype");
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* 全应用统一字体：西文与 Nerd 图标用随包分发的 AdwaitaMono Nerd Font。
+     该字体实测不含 CJK 字形，汉字按逐字符回退落到 Windows 系统 UI 中文字体
+     （原来标题栏菜单的中文观感）；只引用字体名、不打包字体文件，避免再分发风险。
+     全局样式与各组件都引用本变量，避免各处写不同的字体链。 */
+  --nerd-font: "AdwaitaMono Nerd Font", "JetBrainsMono Nerd Font",
+    "FiraCode Nerd Font", "Cascadia Code", "Cascadia Mono", Consolas,
+    "Courier New", "Microsoft YaHei UI", "Microsoft YaHei", monospace;
+  /* 界面字号初值：配置加载前（首帧）也有确定值，避免 calc(var(...)) 失效 */
+  --ui-font-size: 13px;
+}

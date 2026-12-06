@@ -1,5 +1,5 @@
 /**
- * Pane Store —— 主区 pane 树 + 终端 tab 管理（Phase 2 纯前端占位，Phase 3 接真实终端）
+ * Pane Store —— 主区 pane 树 + 终端 tab 管理
  *
  * 核心模型：二叉树分屏（类 VSCode 编辑器布局）
  * - 叶子（PaneLeaf）= 一个 Pane 容器，内含若干 tab（终端会话标签）
@@ -19,6 +19,8 @@ import { ref, computed } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { useSessionStore } from "./sessionStore";
 import { useConfigStore } from "./configStore";
+import { usePinnedStore } from "./pinnedStore";
+import { emitSessionMeta } from "./termRegistry";
 
 /** 终端 tab（每个 tab 对应一个真实后端会话/PTY，sessionId 全局唯一） */
 export interface TermTab {
@@ -42,15 +44,29 @@ export interface TermTab {
     password: string;
     group: string;
     displayName: string;
-    /** Phase 6 M4：密钥库密钥 id（与 keyData 二选一） */
+    /** 密钥库密钥 id（与 keyData 二选一） */
     keyId?: string;
-    /** Phase 6 M4：内联私钥内容 */
+    /** 凭据对 id（秘钥库 credentials）：非空时后端从加密存储取密码，前端不持明文 */
+    credentialId?: string;
+    /** 内联私钥内容 */
     keyData?: string;
-    /** Phase 6 M4：私钥口令（可选） */
+    /** 私钥口令（可选） */
     keyPassphrase?: string;
+    /** 是否启用 X11 转发（来自主机配置，仅 SSH 主机有效） */
+    x11Forwarding?: boolean;
+    /** 本地 X Server DISPLAY（仅回环地址允许） */
+    x11Display?: string;
+    /** X11 认证 cookie（敏感，仅本次连接使用，不落盘） */
+    x11Cookie?: string;
   };
   /** tab 类型：terminal=普通终端；broadcast=命令群发分块视图（无对应单会话，不调 close_session） */
   kind?: "terminal" | "broadcast";
+  /** 用户为这个标签单独设置的强调色（hex）；不设置时图标/色条沿用主机品牌色与主题 accent */
+  tagColor?: string;
+  /** SSH 会话已断开（远程主动断线 / 连接失败）：tab 保留展示冻结画面，不清列表；
+   *  重新激活该 tab 时自动按原参数重连（rebindSession 换绑新 sessionId 后清除本标记）。
+   *  本地 shell 退出不置位（用户 exit 即关 tab，维持原行为）。 */
+  disconnected?: boolean;
 }
 
 /** 叶子节点：一个 Pane 容器（TabBar + Canvas 显示区） */
@@ -151,6 +167,17 @@ const firstLeaf = (node: PaneNode | null): PaneLeaf | null => {
   return firstLeaf(node.children[0]) ?? firstLeaf(node.children[1]);
 };
 
+/**
+ * 按深度优先顺序收集所有 leaf（children[0] 是左/上、children[1] 是右/下，
+ * 与 PaneView 的渲染顺序一致），供跨 pane 的全局 tab 切换使用。
+ * 导出供单测验证顺序，不参与响应式。
+ */
+export const collectLeaves = (node: PaneNode | null): PaneLeaf[] => {
+  if (!node) return [];
+  if (node.kind === "leaf") return [node];
+  return [...collectLeaves(node.children[0]), ...collectLeaves(node.children[1])];
+};
+
 /** 按会话 id 查找已开的 tab（返回 tab 所在 leaf id，用于激活定位） */
 const findTabBySession = (
   node: PaneNode | null,
@@ -175,6 +202,22 @@ export const usePaneStore = defineStore("pane", () => {
 
   /** tab 拖拽时的放置指示（单一数据源：{paneId, edge}，供目标 pane 渲染高亮遮罩） */
   const dropHint = ref<{ paneId: string; edge: DropEdge } | null>(null);
+
+  /**
+   * 「隐藏 tab」主机集合（连接列表主机行的显隐按钮写入）：
+   * 集合内的主机，其终端 tab 不在主区 TabBar 展示标签，仅激活中的那个 tab 例外——
+   * 用户在连接列表点选该主机某个会话时 activateTab 使其激活 → 临时可见，切走即再次隐藏。
+   * 整体替换 Set 保证 ref 触发响应式；仅内存态，tab 不持久化，重启后自然失效。
+   */
+  const hiddenHostTabs = ref<Set<string>>(new Set());
+
+  /** 切换某主机 tab 的隐藏状态（SessionPanel 主机行显隐按钮入口） */
+  const toggleHostTabsHidden = (hostId: string) => {
+    const next = new Set(hiddenHostTabs.value);
+    if (next.has(hostId)) next.delete(hostId);
+    else next.add(hostId);
+    hiddenHostTabs.value = next;
+  };
 
   /**
    * 当前被拖拽的 tab（模块级普通变量，非响应式：拖拽源信息只需在 drop 时消费一次，
@@ -346,34 +389,40 @@ export const usePaneStore = defineStore("pane", () => {
   /** 群发视图 tab 的固定 id（全局唯一，树上只应存在一个） */
   const BROADCAST_TAB_ID = "broadcast-view";
 
-  /** 本地 shell id → 展示名（新建 tab / 右键打开目录共用） */
-  const LOCAL_SHELL_NAMES: Record<string, string> = {
-    powershell: "PowerShell",
-    pwsh: "PowerShell 7",
-    cmd: "命令提示符 (CMD)",
-    gitbash: "Git Bash",
+  /**
+   * 解析新建终端使用的 shell：配置值必须是本机已安装项，未安装时回退到 PowerShell →
+   * CMD → 首个已安装项。不在这里回写配置（设置页 watch 会修正），只保证当前操作能启动。
+   */
+  const resolveDefaultShell = () => {
+    const options = useSessionStore().localShells;
+    const configured = useConfigStore().config.defaultShell;
+    const hit = options.find((o) => o.id === configured);
+    if (hit) return hit;
+    return (
+      options.find((o) => o.id === "powershell") ??
+      options.find((o) => o.id === "cmd") ??
+      options[0] ?? { id: "powershell", name: "PowerShell" }
+    );
   };
 
   /** 在活动 pane 新建本地终端 tab（shell 取自设置项 defaultShell） */
   const openDefaultTerminal = (): string => {
-    const cfg = useConfigStore();
-    const shell = LOCAL_SHELL_NAMES[cfg.config.defaultShell] ? cfg.config.defaultShell : "powershell";
+    const shell = resolveDefaultShell();
     return openTerminalForHost({
-      id: `local-${shell}`,
-      name: LOCAL_SHELL_NAMES[shell] ?? "PowerShell",
-      shell,
+      id: `local-${shell.id}`,
+      name: shell.name,
+      shell: shell.id,
     });
   };
 
   /** 资源管理器右键「用 MyTerm 打开」：在活动 pane 新建本地 tab，并以指定目录为起始工作目录。
    *  shell 取设置项 defaultShell（与「新建终端」一致，避免两处默认值不一致）。 */
   const openDirectoryTab = (dir: string): string => {
-    const cfg = useConfigStore();
-    const shell = LOCAL_SHELL_NAMES[cfg.config.defaultShell] ? cfg.config.defaultShell : "powershell";
+    const shell = resolveDefaultShell();
     return openTerminalForHost({
-      id: `local-${shell}`,
-      name: LOCAL_SHELL_NAMES[shell] ?? "PowerShell",
-      shell,
+      id: `local-${shell.id}`,
+      name: shell.name,
+      shell: shell.id,
       cwd: dir,
     });
   };
@@ -387,7 +436,7 @@ export const usePaneStore = defineStore("pane", () => {
    * 群发视图 tab 无对应单会话，不支持复制，返回 null。
    *
    * 说明：起始目录沿用 tab 创建时记录的 cwd，而非原终端当前所在目录
-   * （后端未跟踪运行中 shell 的 cwd，暂不支持「复制当前工作目录」）。
+   * （后端已可查询运行中 shell 的 cwd，但当前未提供「复制当前工作目录」入口）。
    */
   const duplicateTab = (paneId: string, tabId: string): string | null => {
     const leaf = findLeaf(root.value, paneId);
@@ -406,6 +455,8 @@ export const usePaneStore = defineStore("pane", () => {
       cwd: tab.cwd,
       // SSH 会话需深拷贝并刷新展示名（密码/密钥参数原样沿用，仅本次连接使用）
       ssh: tab.ssh ? { ...tab.ssh, displayName: title } : undefined,
+      // 标签色属于用户给这个标签做的标记，复制标签页时一并沿用
+      tagColor: tab.tagColor,
     };
     leaf.tabs.splice(leaf.tabs.indexOf(tab) + 1, 0, copy);
     // 复用 activateTab：同时联动左侧主机的选中高亮与会话选中态
@@ -488,21 +539,24 @@ export const usePaneStore = defineStore("pane", () => {
   });
 
   /** 关闭 tab：从 leaf 移除；空 leaf 收缩树；活动 pane 失效时回退到第一个 leaf。
-   *  关闭「群发」视图 tab 时同步清空群发勾选（终止当前群发操作）。 */
-  const closeTab = (paneId: string, tabId: string) => {
+   *  关闭「群发」视图 tab 时同步清空群发勾选（终止当前群发操作）；
+   *  终端 tab 关闭默认同步清理钉住快照（等同一个 tab 被用户主动关闭）；
+   *  `clearPin=false` 仅供会话被动结束（后端 session-ended）调用——此时应保留快照供启动恢复，
+   *  否则应用退出时后端会话终止会连带清掉收藏。 */
+  const closeTab = (paneId: string, tabId: string, clearPin = true) => {
     const leaf = findLeaf(root.value, paneId);
     if (!leaf) return;
     const idx = leaf.tabs.findIndex((t) => t.id === tabId);
     if (idx === -1) return;
     const tab = leaf.tabs[idx];
-    // 关闭的是「活动 pane 的激活 tab」：关闭后 leaf 会回退到相邻 tab，
-    // 需同步侧栏选中焦点，否则高亮消失但输入已落到回退的 tab（状态与所见不一致）
     const wasActiveTabInActivePane = leaf.activeTabId === tabId && activePaneId.value === paneId;
     leaf.tabs.splice(idx, 1);
     fixActiveTab(leaf, tabId);
     if (tab?.kind === "broadcast") {
-      // 关掉群发视图 → 取消所有群发勾选（清空目标集合并关闭视图 tab，后者已在进行中故幂等）
       useSessionStore().clearBroadcastTargets();
+    } else if (clearPin) {
+      // 主动关闭终端 tab → 同步清理钉住（会话 id：本地 = tab.id，SSH = tab.sessionId）
+      usePinnedStore().onTabClosed(tab?.sessionId ?? tabId);
     }
     if (!leaf.tabs.length) {
       root.value = removeLeaf(root.value, paneId);
@@ -512,8 +566,57 @@ export const usePaneStore = defineStore("pane", () => {
   };
 
   /**
+   * 跨分屏切换 tab：把所有 pane 的 tab 按视觉顺序（DFS，左→右、上→下）展平成全局序列，
+   * 在当前 tab 上前进 / 后退一位，末尾与开头循环相连。
+   *
+   * 为什么不用「只在活动 pane 内循环」：分屏后用户按 Ctrl+Tab 期望能走到相邻 pane 的 tab，
+   * 旧实现只在本 leaf 内回绕，永远到不了别的 pane，看起来像快捷键失效。
+   * 定位当前 tab 用 activePaneId + activeTabId（而非 sessionId，broadcast tab 无 sessionId）；
+   * 找不到锚点（如刚关掉最后一个 tab）时退到序列首项 / 末项，仍可用。
+   */
+  const stepTab = (delta: 1 | -1) => {
+    const leaves = collectLeaves(root.value);
+    const flat: { paneId: string; tabId: string }[] = [];
+    for (const leaf of leaves) {
+      for (const tab of leaf.tabs) flat.push({ paneId: leaf.id, tabId: tab.id });
+    }
+    if (flat.length <= 1) return; // 全局只有一个 tab 时无可切换
+    const activeLeaf = leaves.find((l) => l.id === activePaneId.value);
+    const cur = flat.findIndex(
+      (item) => item.paneId === activePaneId.value && item.tabId === activeLeaf?.activeTabId,
+    );
+    // 找不到锚点（活动 pane 无 tab / 刚关闭）时：next 落到首项、prev 落到末项
+    const base = cur < 0 ? (delta === 1 ? -1 : 0) : cur;
+    const target = flat[(base + delta + flat.length) % flat.length];
+    activateTab(target.paneId, target.tabId);
+  };
+
+  /** 全局下一个 tab（当前 pane 末尾 → 下一个 pane 首个；全局末尾 → 开头） */
+  const nextTab = () => stepTab(1);
+
+  /** 全局上一个 tab（当前 pane 开头 → 上一个 pane 末个；全局开头 → 末尾） */
+  const prevTab = () => stepTab(-1);
+
+  /** 关闭活动 pane 的活动 tab（Alt+Q / Ctrl+W 等全局快捷键入口）。
+   *  必须与主区 × 按钮走同一条清理链路：同步关闭后端会话并传 hostId，
+   *  否则 SSH 连接中关闭时后端状态留在 connecting，连接列表会残留空主机节点。 */
+  const closeActiveTab = () => {
+    const leaf = activePaneId.value ? findLeaf(root.value, activePaneId.value) : null;
+    if (!leaf || !leaf.activeTabId) return;
+    const tab = leaf.tabs.find((t) => t.id === leaf.activeTabId);
+    if (!tab) return;
+    closeTab(leaf.id, tab.id);
+    if (tab.kind !== "broadcast" && tab.sessionId) {
+      invoke("close_session", { sessionId: tab.sessionId, hostId: tab.hostId }).catch((e) =>
+        console.warn(`close_session failed for ${tab.sessionId}:`, e),
+      );
+    }
+  };
+
+  /**
    * 重命名 tab：遍历整棵树定位 tab 并改标题。主区 tab 与左侧「会话」列表（shell 主机动态读取
    * 此标题）共用同一字段，故改名一处即两处联动。
+   * 改名后派发 SESSION_META_EVENT：钉住快照等订阅方据此实时同步（事件驱动，不再靠周期扫描）。
    */
   const renameTab = (tabId: string, name: string) => {
     const walk = (node: PaneNode | null): boolean => {
@@ -522,6 +625,29 @@ export const usePaneStore = defineStore("pane", () => {
         const t = node.tabs.find((x) => x.id === tabId);
         if (t) {
           t.title = name;
+          emitSessionMeta({ sessionId: t.sessionId ?? t.id, title: name });
+          return true;
+        }
+        return false;
+      }
+      return walk(node.children[0]) || walk(node.children[1]);
+    };
+    walk(root.value);
+  };
+
+  /**
+   * 设置/清除单个 tab 的标签颜色（hex；null = 恢复默认）。与 renameTab 一样遍历整棵树
+   * 就地 mutate，分屏/拖动复用同一个 tab 对象，颜色因此天然跟着 tab 走。
+   * 颜色只存在于内存中的 pane 树：tab 本身不持久化，重启后标签会重新创建，无需落盘。
+   */
+  const setTabColor = (tabId: string, color: string | null) => {
+    const walk = (node: PaneNode | null): boolean => {
+      if (!node) return false;
+      if (node.kind === "leaf") {
+        const t = node.tabs.find((x) => x.id === tabId);
+        if (t) {
+          if (color) t.tagColor = color;
+          else delete t.tagColor;
           return true;
         }
         return false;
@@ -545,8 +671,12 @@ export const usePaneStore = defineStore("pane", () => {
       password?: string;
       port?: number;
       keyId?: string;
+      credentialId?: string;
       keyData?: string;
       keyPassphrase?: string;
+      x11Forwarding?: boolean;
+      x11Display?: string;
+      x11Cookie?: string;
     },
   ) => {
     const walk = (node: PaneNode | null): void => {
@@ -561,8 +691,12 @@ export const usePaneStore = defineStore("pane", () => {
             if (patch.port !== undefined) t.ssh.port = patch.port;
             if (patch.name !== undefined) t.ssh.displayName = patch.name;
             if (patch.keyId !== undefined) t.ssh.keyId = patch.keyId;
+            if (patch.credentialId !== undefined) t.ssh.credentialId = patch.credentialId;
             if (patch.keyData !== undefined) t.ssh.keyData = patch.keyData;
             if (patch.keyPassphrase !== undefined) t.ssh.keyPassphrase = patch.keyPassphrase;
+            if (patch.x11Forwarding !== undefined) t.ssh.x11Forwarding = patch.x11Forwarding;
+            if (patch.x11Display !== undefined) t.ssh.x11Display = patch.x11Display;
+            if (patch.x11Cookie !== undefined) t.ssh.x11Cookie = patch.x11Cookie;
           }
           if (patch.name !== undefined) {
             const prefix = t.title.includes(". ") ? t.title.split(". ")[0] : "";
@@ -607,7 +741,7 @@ export const usePaneStore = defineStore("pane", () => {
     for (const h of hits) {
       // 群发视图 tab 无对应单会话；已关过的会话后端幂等（kill_then_remove 返回 false）
       if (h.kind !== "broadcast" && h.sessionId) {
-        invoke("close_session", { sessionId: h.sessionId }).catch((e) =>
+        invoke("close_session", { sessionId: h.sessionId, hostId }).catch((e) =>
           console.warn(`close_session failed for ${h.sessionId}:`, e),
         );
       }
@@ -622,27 +756,60 @@ export const usePaneStore = defineStore("pane", () => {
   const closeSessionById = (id: string) => {
     const walk = (
       node: PaneNode | null,
-    ): { paneId: string; tabId: string; sessionId?: string; kind?: TermTab["kind"] } | null => {
+    ): {
+      paneId: string;
+      tabId: string;
+      sessionId?: string;
+      hostId?: string;
+      kind?: TermTab["kind"];
+    } | null => {
       if (!node) return null;
       if (node.kind === "leaf") {
         const t = node.tabs.find((x) => x.id === id || x.sessionId === id);
-        return t ? { paneId: node.id, tabId: t.id, sessionId: t.sessionId, kind: t.kind } : null;
+        return t
+          ? { paneId: node.id, tabId: t.id, sessionId: t.sessionId, hostId: t.hostId, kind: t.kind }
+          : null;
       }
       return walk(node.children[0]) ?? walk(node.children[1]);
     };
     const hit = walk(root.value);
     if (!hit) {
-      invoke("close_session", { sessionId: id }).catch((e) =>
+      invoke("close_session", { sessionId: id, hostId: null }).catch((e) =>
         console.warn(`close_session failed for ${id}:`, e),
       );
       return;
     }
     closeTab(hit.paneId, hit.tabId);
     if (hit.kind !== "broadcast" && hit.sessionId) {
-      invoke("close_session", { sessionId: hit.sessionId }).catch((e) =>
+      invoke("close_session", { sessionId: hit.sessionId, hostId: hit.hostId }).catch((e) =>
         console.warn(`close_session failed for ${hit.sessionId}:`, e),
       );
     }
+  };
+
+  /**
+   * 标记 SSH 会话已断开（session-ended 事件、且对应 tab 带 ssh 参数时调用）：
+   * tab 保留（展示冻结画面），连接树条目不清除；重新激活 tab 时由 TerminalCanvas
+   * 自动调 rebindSession 重连。找不到 tab（用户已手动关过）时为 no-op。
+   */
+  const markSessionDisconnected = (sessionId: string) => {
+    const hit = findTabBySession(root.value, sessionId);
+    if (hit?.tab.ssh) hit.tab.disconnected = true;
+  };
+
+  /**
+   * SSH 断线重连：给原 tab 换绑一个全新 sessionId（旧会话后端注册表已清理），
+   * 清除断开标记并返回新 id；TerminalCanvas 拿新 id 重新 create_ssh_session。
+   * tab.id 不变 → PaneView 的 :key 不变 → TerminalCanvas 组件不重挂载，冻结画面保留。
+   * 找不到 tab / 非 SSH tab 返回空串（调用方据此放弃重连）。
+   */
+  const rebindSession = (oldSessionId: string): string => {
+    const hit = findTabBySession(root.value, oldSessionId);
+    if (!hit?.tab.ssh) return "";
+    const newId = `term-${seq++}`;
+    hit.tab.sessionId = newId;
+    hit.tab.disconnected = false;
+    return newId;
   };
 
   /**
@@ -795,8 +962,10 @@ export const usePaneStore = defineStore("pane", () => {
     root,
     activePaneId,
     dropHint,
+    hiddenHostTabs,
     // actions
     activatePane,
+    toggleHostTabsHidden,
     activateTab,
     collectTabs,
     openSessionTab,
@@ -807,8 +976,14 @@ export const usePaneStore = defineStore("pane", () => {
     openBroadcastTab,
     closeBroadcastTab,
     closeTab,
+    closeActiveTab,
+    nextTab,
+    prevTab,
     closeSessionById,
+    markSessionDisconnected,
+    rebindSession,
     renameTab,
+    setTabColor,
     updateHostConnection,
     closeHostTabs,
     splitTab,

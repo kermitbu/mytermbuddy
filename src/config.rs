@@ -1,4 +1,4 @@
-//! config —— 应用配置（config.yaml）读写（Phase 7）
+//! config —— 应用配置（config.yaml）读写
 //!
 //! 职责：
 //! - 启动时加载 YAML 配置，缺失/损坏则用默认值并补写一份可编辑模板；
@@ -50,17 +50,32 @@ pub struct ShortcutConfig {
     pub paste: String,
     /// 清屏（发送 Ctrl+L）
     pub clear_screen: String,
+    /// 关闭当前标签
+    pub close_tab: String,
+    /// 下一个标签
+    pub next_tab: String,
+    /// 上一个标签
+    pub prev_tab: String,
+    /// 全选终端内容
+    pub select_all: String,
+    /// 打开设置
+    pub open_settings: String,
 }
 
 impl Default for ShortcutConfig {
     fn default() -> Self {
         Self {
             command_palette: "Ctrl+Shift+P".into(),
-            search: "Ctrl+Shift+F".into(),
-            new_terminal: "Ctrl+Shift+T".into(),
-            copy: "Ctrl+Shift+C".into(),
-            paste: "Ctrl+Shift+V".into(),
-            clear_screen: "Ctrl+Shift+K".into(),
+            search: "Ctrl+Shift+F,Alt+F".into(),
+            new_terminal: "Ctrl+Shift+T,Alt+N".into(),
+            copy: "Ctrl+Shift+C,Ctrl+Insert,Alt+C".into(),
+            paste: "Ctrl+Shift+V,Shift+Insert,Alt+V".into(),
+            clear_screen: "Ctrl+Shift+K,Ctrl+L".into(),
+            close_tab: "Ctrl+W,Alt+Q".into(),
+            next_tab: "Ctrl+Tab,Ctrl+PgDn".into(),
+            prev_tab: "Ctrl+Shift+Tab,Ctrl+PgUp".into(),
+            select_all: "Ctrl+Shift+A".into(),
+            open_settings: "Ctrl+,".into(),
         }
     }
 }
@@ -69,7 +84,7 @@ impl Default for ShortcutConfig {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppConfig {
-    /// 主题 id（mocha / macchiato / frappe / latte / high-contrast）
+    /// 主题 id（dracula / mocha / macchiato / frappe / latte / high-contrast）
     pub theme: String,
     /// 界面语言（zh-CN / en-US；当前仅影响状态栏展示文案）
     pub language: String,
@@ -99,6 +114,20 @@ pub struct AppConfig {
     pub confirm_close_running: bool,
     /// 终端执行 cd 类命令后，文件管理面板自动切到新目录（校验目录可访问才切换）
     pub follow_terminal_cwd: bool,
+    /// cd 模糊跳转：Enter 提交时把单段相对目录名按 ble.sh 风格规则匹配到当前目录的子目录
+    pub cd_fuzzy_match: bool,
+    /// 终端 Shell 增强（ble.sh）：新建 Git Bash 会话时自动 source ble.sh，提供语法高亮 / 补全增强
+    pub shell_enhancement: bool,
+    /// 诊断日志（前后端黑匣子）：默认关闭，开启后才收集（前端 ct() 事件 + 后端
+    /// 窗口缩放 / PTY 流等埋点），排查光标错位、换屏渲染等问题用
+    pub enable_diagnostics: bool,
+    /// 命令历史提示方式：list（候选列表弹窗）/ ghost（光标后半透明续写文字）/ off（完全关闭候选提示）
+    pub history_hint_mode: String,
+    /// 双击 tab / 连接树会话节点的行为：none（无动作）/ duplicate（复制开新 tab，默认）/ rename（进入重命名）
+    pub tab_double_click_action: String,
+    /// X11 转发用的本机 X Server（vcxsrv.exe）完整路径；空串表示启动时自动探测、
+    /// 未找到则留空并由 X11 运行时提示用户安装。MyTerm 不随包分发该 GPL 二进制。
+    pub x11_xserver_path: String,
     /// 快捷键配置
     pub shortcuts: ShortcutConfig,
 }
@@ -106,11 +135,11 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            theme: "mocha".into(),
+            theme: "dracula".into(),
             language: "zh-CN".into(),
             ui_font_size: 13,
             terminal_font_size: 14,
-            cursor_style: "block".into(),
+            cursor_style: "bar".into(),
             cursor_blink: true,
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             connect_timeout_secs: 10,
@@ -121,6 +150,12 @@ impl Default for AppConfig {
             copy_trim_trailing: true,
             confirm_close_running: true,
             follow_terminal_cwd: true,
+            cd_fuzzy_match: false,
+            shell_enhancement: false,
+            enable_diagnostics: false,
+            history_hint_mode: "list".into(),
+            tab_double_click_action: "duplicate".into(),
+            x11_xserver_path: String::new(),
             shortcuts: ShortcutConfig::default(),
         }
     }
@@ -136,7 +171,22 @@ impl AppConfig {
         self.connect_timeout_secs = self.connect_timeout_secs.clamp(1, 300);
         self.keepalive_secs = self.keepalive_secs.min(600);
         if !matches!(self.cursor_style.as_str(), "block" | "bar" | "underline") {
-            self.cursor_style = "block".into();
+            self.cursor_style = "bar".into();
+        }
+        // 手改 config.yaml 写出未知提示方式时回落到列表，避免前端两种渲染都不命中
+        if !matches!(self.history_hint_mode.as_str(), "list" | "ghost" | "off") {
+            self.history_hint_mode = "list".into();
+        }
+        // 双击行为：未知值回落到 duplicate（安全默认）
+        if !matches!(
+            self.tab_double_click_action.as_str(),
+            "none" | "duplicate" | "rename"
+        ) {
+            self.tab_double_click_action = "duplicate".into();
+        }
+        // X Server 路径护栏：超过 1024 字符视为手改误填，清空回落到自动探测
+        if self.x11_xserver_path.trim().len() > 1024 {
+            self.x11_xserver_path.clear();
         }
     }
 
@@ -150,7 +200,7 @@ impl AppConfig {
 # 设置页的修改会自动写回本文件并保留以下注释；手工修改后重启应用生效。
 # ============================================================
 
-# 配色主题，可选：mocha | macchiato | frappe | dracula | high-contrast
+# 配色主题，可选：mocha | macchiato | frappe | dracula | high-contrast | latte（浅色）
 theme: {theme}
 
 # 界面语言，可选：zh-CN | en-US（当前仅影响状态栏文案）
@@ -162,7 +212,7 @@ uiFontSize: {ui_font_size}
 # 终端字号（px），范围 8-40；运行时可 Ctrl+滚轮 / Ctrl+± 临时缩放
 terminalFontSize: {terminal_font_size}
 
-# 光标样式，可选：block（方块）| bar（竖线）| underline（下划线）；非法值回落 block
+# 光标样式，可选：block（方块）| bar（竖线）| underline（下划线）；非法值回落 bar
 cursorStyle: {cursor_style}
 
 # 光标是否闪烁（仅当前活动终端显示光标）
@@ -195,6 +245,35 @@ confirmCloseRunning: {confirm_close_running}
 # 终端执行 cd / Set-Location 后，文件管理面板自动切到新目录（目录可访问才切换）
 followTerminalCwd: {follow_terminal_cwd}
 
+# cd 模糊跳转：false=关闭（默认，终端保持原生 cd 语义）；true=提交单条 cd / Set-Location 时，
+# 若目标不是当前目录下真实存在的子目录，按 ble.sh 模糊补全规则（前缀 → 子串 → 首字符锚定
+# 子序列 → 纯子序列）匹配子目录并改写命令进入，如 `cd action` 命中 `dev_action`。
+# 只处理不含路径分隔符的单段目录名；多个候选同等匹配时不改写，避免猜错目录。
+cdFuzzyMatch: {cd_fuzzy_match}
+
+# 终端 Shell 增强（ble.sh）：新建 Git Bash 会话自动 source ble.sh（语法高亮 / 补全增强）。
+# 需将 blesh 放到内置资源 resources/blesh，或 ~/.local/share/blesh、~/blesh 等常见路径。
+shellEnhancement: {shell_enhancement}
+
+# 诊断日志（前后端黑匣子）：false=关闭（默认，零开销，不收集任何事件）；true=记录前端事件
+# 与后端窗口缩放 / PTY 流等埋点，用于排查光标错位等渲染问题。
+# 开启后于终端右键菜单「导出光标诊断日志」获取文件。
+enableDiagnostics: {enable_diagnostics}
+
+# 命令历史提示方式：list（默认）= 跟随光标的候选列表，按使用频度从高到低列 5 条；
+# ghost = 光标后叠半透明续写文字，不弹窗、不遮挡输出；
+# off = 完全关闭候选提示。有提示的两种方式键位操作一致。
+historyHintMode: {history_hint_mode}
+
+# 双击 tab 标题或连接树会话节点的行为：none=无动作；duplicate=为同一主机开新会话 tab（默认）；
+# rename=进入重命名；改名入口始终保留在右键菜单里，不受此项影响。
+tabDoubleClickAction: {tab_double_click_action}
+
+# X11 转发使用的本机 X Server（vcxsrv.exe）完整路径；MyTerm 不内置该 GPL 程序。
+# 留空 = 不指定固定路径；启用 X11 的 SSH 连接若无法使用会提示安装。
+# 可在设置页「X11 转发」分组填写。
+x11XserverPath: {x11_xserver_path}
+
 # 快捷键：格式为「修饰键+键」，修饰键 Ctrl/Shift/Alt，键名可为字母、F1-F12 等；
 # 空字符串 "" 表示禁用该快捷键（终端内 Ctrl+C 是中断信号，故复制默认 Ctrl+Shift+C）
 shortcuts:
@@ -210,6 +289,16 @@ shortcuts:
   paste: {sc_paste}
   # 清屏（向 shell 发送 Ctrl+L）
   clearScreen: {sc_clear_screen}
+  # 关闭当前终端标签
+  closeTab: {sc_close_tab}
+  # 切换到下一个标签
+  nextTab: {sc_next_tab}
+  # 切换到上一个标签
+  prevTab: {sc_prev_tab}
+  # 全选终端内容
+  selectAll: {sc_select_all}
+  # 打开设置面板
+  openSettings: {sc_open_settings}
 "#,
             theme = yaml_quoted(&self.theme),
             language = yaml_quoted(&self.language),
@@ -226,12 +315,23 @@ shortcuts:
             copy_trim_trailing = self.copy_trim_trailing,
             confirm_close_running = self.confirm_close_running,
             follow_terminal_cwd = self.follow_terminal_cwd,
+            cd_fuzzy_match = self.cd_fuzzy_match,
+            shell_enhancement = self.shell_enhancement,
+            enable_diagnostics = self.enable_diagnostics,
+            history_hint_mode = yaml_quoted(&self.history_hint_mode),
+            tab_double_click_action = yaml_quoted(&self.tab_double_click_action),
+            x11_xserver_path = yaml_quoted(&self.x11_xserver_path),
             sc_command_palette = yaml_quoted(&self.shortcuts.command_palette),
             sc_search = yaml_quoted(&self.shortcuts.search),
             sc_new_terminal = yaml_quoted(&self.shortcuts.new_terminal),
             sc_copy = yaml_quoted(&self.shortcuts.copy),
             sc_paste = yaml_quoted(&self.shortcuts.paste),
             sc_clear_screen = yaml_quoted(&self.shortcuts.clear_screen),
+            sc_close_tab = yaml_quoted(&self.shortcuts.close_tab),
+            sc_next_tab = yaml_quoted(&self.shortcuts.next_tab),
+            sc_prev_tab = yaml_quoted(&self.shortcuts.prev_tab),
+            sc_select_all = yaml_quoted(&self.shortcuts.select_all),
+            sc_open_settings = yaml_quoted(&self.shortcuts.open_settings),
         )
     }
 }
@@ -335,17 +435,85 @@ impl ConfigState {
             .unwrap_or(DEFAULT_SCROLLBACK_LINES)
     }
 
+    /// 当前是否启用 Shell 增强（ble.sh）：新建 Git Bash 会话据此自动 source ble.sh
+    pub fn shell_enhancement(&self) -> bool {
+        self.config
+            .lock()
+            .map(|c| c.shell_enhancement)
+            .unwrap_or(false)
+    }
+
+    /// 当前是否开启诊断日志（cursor-trace 黑匣子）：启动加载配置时同步到收集开关
+    pub fn enable_diagnostics(&self) -> bool {
+        self.config
+            .lock()
+            .map(|c| c.enable_diagnostics)
+            .unwrap_or(false)
+    }
+
+    /// 当前主题 id（启动时同步原生窗口底色用）
+    pub fn theme_id(&self) -> String {
+        self.config
+            .lock()
+            .map(|c| c.theme.clone())
+            .unwrap_or_else(|_| "dracula".into())
+    }
+
+    /// 当前 X Server 完整路径（空串表示未配置/自动探测）
+    pub fn x11_xserver_path(&self) -> String {
+        self.config
+            .lock()
+            .map(|c| c.x11_xserver_path.clone())
+            .unwrap_or_default()
+    }
+
+    /// 启动时后台探测到本机 VcXsrv 后自动填入配置：仅当当前为空时写入并落盘，
+    /// 不覆盖用户在设置页的显式配置（含特意留空的情形之外的普通空值）。
+    pub fn fill_x11_xserver_path(&self, path: &str) {
+        if path.is_empty() {
+            return;
+        }
+        let updated = {
+            let Ok(mut config) = self.config.lock() else {
+                return;
+            };
+            if !config.x11_xserver_path.trim().is_empty() {
+                return;
+            }
+            config.x11_xserver_path = path.to_string();
+            config.clone()
+        };
+        if let Err(e) = self.write(&updated) {
+            log::warn!("config: 自动填入 X Server 路径失败（不影响运行）: {e}");
+        }
+    }
+
     /// 原子写：先写临时文件再 rename，避免留下半截 YAML
     fn write(&self, config: &AppConfig) -> Result<(), String> {
         if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("创建配置目录失败: {e}"))?;
+            std::fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
         }
         let text = config.to_commented_yaml();
         let tmp = self.path.with_extension("yaml.tmp");
         std::fs::write(&tmp, text).map_err(|e| format!("写入配置失败: {e}"))?;
         std::fs::rename(&tmp, &self.path).map_err(|e| format!("替换配置失败: {e}"))?;
         Ok(())
+    }
+}
+
+/// 启动底色：主题 id → 该主题的界面底色（`frontend/src/theme.ts` 的 `THEMES[].ui.base`）。
+///
+/// 窗口由 `tauri.conf.json` 静态创建、底色在编译期固化，拿不到运行时主题；setup 读完
+/// `config.yaml` 后用它同步一次 `set_background_color`，避免浅色 / 高对比度主题启动时
+/// 先闪一段默认深色。新增主题或修改 `ui.base` 时必须同步这里（运行期仍以 theme.ts 为准）。
+pub fn boot_background_color(theme_id: &str) -> &'static str {
+    match theme_id {
+        "macchiato" => "#181926",
+        "frappe" => "#232634",
+        "dracula" => "#282a36",
+        "high-contrast" => "#000000",
+        "latte" => "#eff1f5",
+        _ => "#11111b", // mocha / 未知 id（与前端 getTheme 的回退一致）
     }
 }
 
@@ -359,22 +527,31 @@ pub fn get_config(state: State<'_, ConfigState>) -> Result<AppConfig, String> {
         .map_err(|_| "配置状态锁损坏".to_string())
 }
 
-/// 保存配置：收敛范围 → 落盘 → 更新内存（落盘成功才更新，避免 UI 与磁盘不一致）
+/// 保存配置：收敛范围 → 落盘 → 更新内存（落盘成功才更新，避免 UI 与磁盘不一致）。
+/// 诊断开关实时生效：同步到 cursor_trace 的收集开关，设置页勾选后立即开始/停止记录。
 #[tauri::command]
 pub fn set_config(state: State<'_, ConfigState>, mut config: AppConfig) -> Result<(), String> {
     config.sanitize();
     state.write(&config)?;
-    let mut guard = state.config.lock().map_err(|_| "配置状态锁损坏".to_string())?;
+    crate::cursor_trace::set_enabled(config.enable_diagnostics);
+    let mut guard = state
+        .config
+        .lock()
+        .map_err(|_| "配置状态锁损坏".to_string())?;
     *guard = config;
     Ok(())
 }
 
-/// 恢复默认配置并落盘
+/// 恢复默认配置并落盘（默认关闭诊断日志，同步收集开关）
 #[tauri::command]
 pub fn reset_config(state: State<'_, ConfigState>) -> Result<AppConfig, String> {
     let config = AppConfig::default();
     state.write(&config)?;
-    let mut guard = state.config.lock().map_err(|_| "配置状态锁损坏".to_string())?;
+    crate::cursor_trace::set_enabled(config.enable_diagnostics);
+    let mut guard = state
+        .config
+        .lock()
+        .map_err(|_| "配置状态锁损坏".to_string())?;
     *guard = config.clone();
     Ok(config)
 }
@@ -391,6 +568,7 @@ mod tests {
             scrollback_lines: 10,
             connect_timeout_secs: 0,
             cursor_style: "bogus".into(),
+            history_hint_mode: "bogus".into(),
             ..Default::default()
         };
         c.sanitize();
@@ -399,7 +577,8 @@ mod tests {
         assert_eq!(c.scrollback_lines, 1_000);
         // 超时至少 1 秒，避免 0 导致立即失败
         assert_eq!(c.connect_timeout_secs, 1);
-        assert_eq!(c.cursor_style, "block");
+        assert_eq!(c.cursor_style, "bar");
+        assert_eq!(c.history_hint_mode, "list");
     }
 
     #[test]
@@ -409,6 +588,7 @@ mod tests {
         assert_eq!(cfg.theme, "latte");
         assert_eq!(cfg.terminal_font_size, 14);
         assert_eq!(cfg.shortcuts.command_palette, "Ctrl+Shift+P");
+        assert_eq!(cfg.history_hint_mode, "list");
     }
 
     #[test]
@@ -418,10 +598,15 @@ mod tests {
         let text = cfg.to_commented_yaml();
         assert!(text.contains("# 配色主题"));
         assert!(text.contains("terminalFontSize: 14"));
-        assert!(text.contains("  paste: \"Ctrl+Shift+V\""));
+        // paste 默认值是多组合键，断言完整值（不要写死单组合，否则默认改动即误报）
+        assert!(text.contains(&format!("  paste: \"{}\"", cfg.shortcuts.paste)));
+        assert!(text.contains("shellEnhancement: false"));
+        assert!(text.contains("cdFuzzyMatch: false"));
+        assert!(text.contains("historyHintMode: \"list\""));
         let back: AppConfig = serde_yaml::from_str(&text).unwrap();
         assert_eq!(back.theme, cfg.theme);
         assert_eq!(back.terminal_font_size, cfg.terminal_font_size);
+        assert_eq!(back.history_hint_mode, cfg.history_hint_mode);
         assert_eq!(back.shortcuts.paste, cfg.shortcuts.paste);
     }
 

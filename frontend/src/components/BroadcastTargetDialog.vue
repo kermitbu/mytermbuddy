@@ -3,13 +3,14 @@
  * BroadcastTargetDialog —— 群发目标选择弹窗（取代原「已连接主机」行内勾选）。
  *
  * 候选分两组：
- * - 已打开的会话：主区所有 terminal tab，群发时复用其原 sessionId（网格内镜像同一 PTY）；
- * - 已管理的主机：群发时按 bc_<hostId> 新开专属群发会话。
+ * - 已打开的会话：主区所有 terminal tab，复制其连接参数另建独立 bc_ 会话；
+ * - 已管理的主机：按其连接参数建独立 bc_ 会话。
+ * 所有目标均用 bc_ 前缀会话，不复用主区 tab 的 PTY，避免双画布争抢 resize。
  * 多选确认 → setBroadcastTargets（整体替换）并打开群发视图 tab。
  */
 import { computed, ref } from "vue";
 import { useSessionStore, type BroadcastTarget } from "../stores/sessionStore";
-import { usePaneStore, type PaneNode } from "../stores/paneStore";
+import { usePaneStore, type PaneNode, type TermTab } from "../stores/paneStore";
 
 const session = useSessionStore();
 const pane = usePaneStore();
@@ -17,15 +18,32 @@ const pane = usePaneStore();
 const emit = defineEmits<{ (e: "close"): void }>();
 
 /** 候选①：主区已打开的终端 tab（遍历 pane 树所有 leaf 的非群发 tab）。
- *  注意：普通终端 tab 创建时未设 kind 字段（TermTab.kind 可选），故用「排除 broadcast 且有 sessionId」判定。 */
+ *  注意：普通终端 tab 创建时未设 kind 字段（TermTab.kind 可选），故用「排除 broadcast 且有 sessionId」判定。
+ *  携带 ssh/cwd 连接参数，供群发分块另建独立会话（不复用主区 tab 的 PTY）。 */
 const openSessions = computed(() => {
-  const out: { key: string; label: string; sessionId: string; hostId?: string; shell?: string }[] = [];
+  const out: {
+    key: string;
+    label: string;
+    sessionId: string;
+    hostId?: string;
+    shell?: string;
+    cwd?: string;
+    ssh?: TermTab["ssh"];
+  }[] = [];
   const walk = (node: PaneNode | null) => {
     if (!node) return;
     if (node.kind === "leaf") {
       for (const t of node.tabs) {
         if (t.kind !== "broadcast" && t.sessionId) {
-          out.push({ key: t.sessionId, label: t.title, sessionId: t.sessionId, hostId: t.hostId, shell: t.shell });
+          out.push({
+            key: t.sessionId,
+            label: t.title,
+            sessionId: t.sessionId,
+            hostId: t.hostId,
+            shell: t.shell,
+            cwd: t.cwd,
+            ssh: t.ssh,
+          });
         }
       }
     } else {
@@ -37,13 +55,31 @@ const openSessions = computed(() => {
   return out;
 });
 
-/** 候选②：已管理主机（群发时新开 bc_<hostId> 会话；已开的可另选新会话） */
+/** 候选②：已管理主机（按其连接参数建独立 bc_<hostId> 会话；已开的可另选新会话） */
 const managedHosts = computed(() =>
   session.allHosts.map((h) => ({
     key: `host:${h.id}`,
     label: h.name,
     hostId: h.id,
     shell: h.shell,
+    ssh:
+      h.hostType === "ssh" && h.address
+        ? {
+            host: h.address.trim(),
+            port: h.port || 22,
+            user: (h.user || "").trim(),
+            password: h.password || "",
+            group: h.group ?? "",
+            displayName: h.name,
+            keyId: h.keyId,
+            credentialId: h.credentialId,
+            keyData: h.keyData,
+            keyPassphrase: h.keyPassphrase,
+            x11Forwarding: h.x11Forwarding,
+            x11Display: h.x11Display,
+            x11Cookie: h.x11Cookie,
+          }
+        : undefined,
   })),
 );
 
@@ -63,12 +99,30 @@ const confirm = () => {
   const targets: BroadcastTarget[] = [];
   for (const o of openSessions.value) {
     if (selected.value.has(o.key)) {
-      targets.push({ key: o.key, kind: "session", label: o.label, sessionId: o.sessionId, hostId: o.hostId, shell: o.shell });
+      targets.push({
+        key: o.key,
+        kind: "session",
+        label: o.label,
+        // 独立群发会话：bc_ + 原 sessionId（全局唯一），不与主区 tab 共用 PTY
+        sessionId: `bc_${o.sessionId}`,
+        hostId: o.hostId,
+        shell: o.shell,
+        cwd: o.cwd,
+        ssh: o.ssh,
+      });
     }
   }
   for (const h of managedHosts.value) {
     if (selected.value.has(h.key)) {
-      targets.push({ key: h.key, kind: "host", label: h.label, sessionId: `bc_${h.hostId}`, hostId: h.hostId, shell: h.shell });
+      targets.push({
+        key: h.key,
+        kind: "host",
+        label: h.label,
+        sessionId: `bc_${h.hostId}`,
+        hostId: h.hostId,
+        shell: h.shell,
+        ssh: h.ssh,
+      });
     }
   }
   session.setBroadcastTargets(targets);
@@ -80,12 +134,12 @@ const cancel = () => emit("close");
 
 <template>
   <Teleport to="body">
-    <div class="modal-mask" @click.self="cancel">
+    <div class="modal-mask" @click.self="cancel" v-esc-close="cancel">
       <div class="modal bc-dialog">
         <div class="modal-title">选择群发目标</div>
         <div class="modal-body">
           <p class="modal-desc">
-            勾选已打开的会话（复用其窗口，实时镜像输出）或已管理的主机（新开群发会话），确认后形成一个群发视图。
+            勾选已打开的会话或已管理的主机，确认后为每台目标建立独立会话并形成一个群发视图。
           </p>
 
           <div class="bc-group">

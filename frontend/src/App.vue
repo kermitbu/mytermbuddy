@@ -2,17 +2,17 @@
 /**
  * App.vue —— 全局布局容器
  *
- * Phase 1 实现内容（纯前端，零业务后端）：
+ * 应用外壳与全局联动：
  * - Activity Bar（7 个 icon，左侧固定 48px）
  * - 左栏（独占模式，显示 activeLeftPanel，宽度可拖拽）
- * - 中间主区（Phase 1 占位，Phase 2 才加 Pane）
+ * - 中间主区（Pane 树 + TerminalCanvas）
  * - 右栏（独占模式，显示 activeRightPanel，宽度可拖拽）
  * - 两个 SplitBar（可拖拽调整左/右栏宽度）
  * - Activity Bar icon 可拖拽 dock 到另一栏（改变 panel.dockSide）
- * - 侧边面板标题区也可拖拽 dock 到另一栏（Phase 1 修复）
+ * - 侧边面板标题区也可拖拽 dock 到另一栏
  * - 拖拽 dock 时目标栏显示蓝色高亮提示（dock-drag-move 事件驱动）
  * - SplitBar 可拖拽调整左/右栏宽度
- * - 全部是 Vue DOM，零 Rust invoke
+ * - 布局为 Vue DOM；业务数据通过 invoke / event 与各 store 联动
  *
  * 性能注意（CODING_STANDARD 1.4/1.7/1.8 节）：
  * - 终端 Canvas 的 `contain: paint layout; will-change: transform;`（禁用 `will-change: contents`，非标准）在 TerminalCanvas.vue 内
@@ -20,10 +20,10 @@
  * - 所有响应式状态变更都是同步 set，没有深层 watch
  * - v-show 而不是 v-if 控制左/右栏显示（避免 DOM 销毁重建开销）
  */
-import { ref, computed, onMounted, onUnmounted } from "vue";
+import { ref, computed, onMounted, onUnmounted, defineAsyncComponent } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { usePanelStore, type DockSide } from "./stores/panelStore";
+import { usePanelStore, PANEL_SHORTCUTS, type DockSide } from "./stores/panelStore";
 import { usePaneStore } from "./stores/paneStore";
 import { useSessionStore } from "./stores/sessionStore";
 import ActivityBar from "./components/ActivityBar.vue";
@@ -31,15 +31,23 @@ import SidePanel from "./components/SidePanel.vue";
 import SplitBar from "./components/SplitBar.vue";
 import MainArea from "./components/MainArea.vue";
 import TitleBar from "./components/TitleBar.vue";
-import BroadcastBar from "./components/BroadcastBar.vue";
-import BroadcastTargetDialog from "./components/BroadcastTargetDialog.vue";
 import NewHostDialog from "./components/NewHostDialog.vue";
+import AboutDialog from "./components/AboutDialog.vue";
+import X11MissingDialog from "./components/X11MissingDialog.vue";
 import StatusBar from "./components/StatusBar.vue";
-import CommandPalette from "./components/CommandPalette.vue";
 import { getPanelIconSvg } from "./components/icons";
 import { useQuickCommandStore } from "./stores/quickCommandStore";
 import { useConfigStore } from "./stores/configStore";
-import { useCommandHistoryStore } from "./stores/commandHistoryStore";
+import { usePinnedStore } from "./stores/pinnedStore";
+import { requestPanelFocus } from "./lib/panelFocus";
+
+// 群发栏 / 群发目标弹窗只在 v-if 为真时渲染，首屏不加载。
+// 命令中心（标题栏搜索框）与添加主机弹窗保持同步：前者在自身 onMounted 注册 Ctrl+Shift+P 全局快捷键，
+// 后者无条件挂载且靠 watch 预填表单，异步化会破坏启动期语义（收益也有限）。
+const BroadcastBar = defineAsyncComponent(() => import("./components/BroadcastBar.vue"));
+const BroadcastTargetDialog = defineAsyncComponent(() =>
+  import("./components/BroadcastTargetDialog.vue"),
+);
 
 const store = usePanelStore();
 const pane = usePaneStore();
@@ -50,54 +58,65 @@ const cfg = useConfigStore();
 // 并订阅后端「会话结束」事件（本地 shell 退出 / SSH 断连 / 连接失败）：按 sessionId
 // 关闭对应 tab——后端此时已清理注册表，前端保留 tab 只会得到无法输入、无法滚动的死视图。
 onMounted(async () => {
-  // Phase 7：先加载 config.yaml（主题/字号/默认 shell/快捷键），再做其它初始化
-  await cfg.load();
-  // 命令历史从 SQLite 读取一次（先加载可避免与后续新增记录竞争）
-  await useCommandHistoryStore().ensureLoaded();
-  useSessionStore().initSessionSync();
-  try {
-    await listen<string>("session-ended", (e) => {
-      const hit = pane.collectTabs().find((x) => x.tab.sessionId === e.payload);
-      // 找不到 = 用户已手动关过该 tab（幂等）；bc_ 群发会话无 tab，同样安全跳过
-      if (hit) pane.closeTab(hit.paneId, hit.tab.id);
-    });
-  } catch (err) {
-    console.error("session-ended listen failed:", err);
-  }
-  // 资源管理器右键「用 MyTerm 打开」：运行中实例由单实例插件转发 open-directory 事件；
-  // 首次启动则从后端取走初始化目录参数（取一次即清空，避免重复开 tab）
+  // 启动优化：这些初始化互不依赖，全部并行发出，避免一串 IPC 串行累加成启动瀑布。
+  // 事件订阅也立刻登记（原先排在多个 await 之后，早到的事件会漏收）。
   const openDir = (dir: string) => {
     if (dir) pane.openDirectoryTab(dir);
   };
+  const listeners = Promise.all([
+    listen<string>("session-ended", (e) => {
+      const hit = pane.collectTabs().find((x) => x.tab.sessionId === e.payload);
+      // 找不到 = 用户已手动关过该 tab（幂等）；bc_ 群发会话无 tab，同样安全跳过。
+      // SSH 会话结束（远程主动断线 / 连接失败）：tab 保留进入断开态、连接列表不清除，
+      // 重新激活该 tab 时自动按原参数重连（TerminalCanvas watch active 触发 rebindSession）；
+      // 本地 shell 退出（用户 exit）维持原行为：关 tab（clearPin=false 不清钉住快照）。
+      if (hit?.tab.ssh) pane.markSessionDisconnected(e.payload);
+      else if (hit) pane.closeTab(hit.paneId, hit.tab.id, false);
+    }).catch((err) => console.error("session-ended listen failed:", err)),
+    listen<string>("open-directory", (e) => openDir(e.payload)).catch((err) =>
+      console.error("open-directory listen failed:", err),
+    ),
+  ]);
+
+  // 启动只读主机/会话数据（host_list + list_sessions）；命令历史按需加载，
+  // 由首个终端 / 历史面板 / 首次补全触发，启动期不再拉 500 条历史 + 5000 条高频集。
+  // 主机列表就绪后恢复「已钉住的连接」：逐条重开 tab、还原名字并 cd 进保存的目录。
+  // 放在同步完成之后：恢复要按 hostId 查主机配置，列表没就绪查不到；此时快照原样保留不丢。
+  // 会话断线 emit 的 session-ended 走 closeTab(clearPin=false)，只关 tab 不删快照。
+  const sessionStore = useSessionStore();
+  const pinned = usePinnedStore();
+  // 复用同一个同步 Promise：冷启动目录与钉住恢复都依赖主机列表就绪，
+  // 且 initSessionSync 内部会注册 session-list 监听，不能重复调用。
+  const sessionReady = sessionStore.initSessionSync();
+  void sessionReady.then(async () => {
+    await pinned.load();
+    pinned.restore();
+  });
+
+  // config 含默认 shell + 主机列表（localShells）：资源管理器「用 MyTerm 打开」据此建 tab。
+  // 冷启动目录必须等两者就绪后再处理：否则 resolveDefaultShell 在 localShells 为空时
+  // 回退到硬编码 powershell，若本机未安装该 shell 会 spawn 失败，表现为「开了 tab 但没进目录」。
+  // take_open_directory 放在 initSessionSync 之后的同一异步块，保证 shell 列表已就绪。
+  await cfg.load();
+  await listeners;
+  let coldStartDir: string | null = null;
   try {
-    await listen<string>("open-directory", (e) => openDir(e.payload));
+    coldStartDir = await invoke<string | null>("take_open_directory");
   } catch (err) {
-    console.error("open-directory listen failed:", err);
+    console.warn("take_open_directory failed:", err);
   }
-  invoke<string | null>("take_open_directory")
-    .then((dir) => openDir(dir ?? ""))
-    .catch((err) => console.warn("take_open_directory failed:", err));
+  if (coldStartDir) {
+    // 等本机 shell 主机就绪（复用上面已启动的同步 Promise，不重复注册监听）
+    await sessionReady;
+    openDir(coldStartDir);
+  }
 });
 
-// 快速命令全局快捷键触发（store 内匹配 → 命中即占位发送 + 广播事件给面板提示；Phase 9 收编统一快捷键管理）
+// 快速命令全局快捷键触发（store 内匹配 → 命中即发送真实命令 + 广播事件给面板提示；Phase 9 收编统一快捷键管理）
 useQuickCommandStore().bindShortcutTrigger();
 
-// ===== Phase 9 全局快捷键（搜索 / 新建终端）=====
-import { comboMatches } from "./shortcuts";
-
-/** 输入类元素上不触发全局快捷键；终端 IME 承载层（.term-ime）例外：
- *  终端聚焦时快捷键仍需可用（该 textarea 只是隐藏的键盘入口，不是用户输入框） */
-const isTypingTarget = (target: EventTarget | null): boolean => {
-  const el = target as HTMLElement | null;
-  if (!el) return false;
-  if (el.classList?.contains("term-ime")) return false;
-  return (
-    el.tagName === "INPUT" ||
-    el.tagName === "SELECT" ||
-    el.tagName === "TEXTAREA" ||
-    el.isContentEditable === true
-  );
-};
+// ===== 全局快捷键（搜索 / 新建终端）=====
+import { comboMatches, isTypingTarget } from "./lib/shortcuts";
 
 /** 确保搜索面板打开（selectPanel 是 toggle，已打开时调用会把它关掉） */
 const openSearchPanel = () => {
@@ -105,13 +124,39 @@ const openSearchPanel = () => {
   const sideVisible =
     p?.dockSide === "left" ? store.showLeftSidebar : store.showRightSidebar;
   if (!p?.active || !sideVisible) store.selectPanel("search");
-  // 面板挂载后由 SearchPanel 监听事件把焦点放到搜索框
-  window.dispatchEvent(new CustomEvent("myterm:focus-search"));
+  // 搜索面板是异步组件：selectPanel 只改 store，组件要等 chunk 挂载后才存在。
+  // requestPanelFocus 同时留一条 pending 请求供 onMounted 消费，避免焦点丢失。
+  requestPanelFocus("search");
 };
 
 /** 全局快捷键：捕获阶段先于终端 keydown，命中即阻止事件继续下传 */
 const onGlobalShortcut = (e: KeyboardEvent) => {
+  // 输入框（含标题栏命令中心）里不抢全局快捷键；终端 IME 例外见 isTypingTarget
   if (isTypingTarget(e.target)) return;
+  if (comboMatches(e, cfg.config.shortcuts.closeTab)) {
+    e.preventDefault();
+    e.stopPropagation();
+    pane.closeActiveTab();
+    return;
+  }
+  if (comboMatches(e, cfg.config.shortcuts.nextTab)) {
+    e.preventDefault();
+    e.stopPropagation();
+    pane.nextTab();
+    return;
+  }
+  if (comboMatches(e, cfg.config.shortcuts.prevTab)) {
+    e.preventDefault();
+    e.stopPropagation();
+    pane.prevTab();
+    return;
+  }
+  if (comboMatches(e, cfg.config.shortcuts.openSettings)) {
+    e.preventDefault();
+    e.stopPropagation();
+    store.selectPanel("settings");
+    return;
+  }
   if (comboMatches(e, cfg.config.shortcuts.search)) {
     e.preventDefault();
     e.stopPropagation();
@@ -122,6 +167,44 @@ const onGlobalShortcut = (e: KeyboardEvent) => {
     e.preventDefault();
     e.stopPropagation();
     pane.openDefaultTerminal();
+    return;
+  }
+  // Dock 图标快捷键（Alt+Shift+字母）：按固定映射切换对应面板。
+  // selectPanel 内部已统一拦截禁用规则（无终端 / 页面型），快捷键与点击行为一致。
+  // 设置面板不在此列：其快捷键走上方可配置的 openSettings（默认 Ctrl+,）。
+  for (const panel of store.panels) {
+    const combo = PANEL_SHORTCUTS[panel.id];
+    if (combo && comboMatches(e, combo)) {
+      e.preventDefault();
+      e.stopPropagation();
+      store.selectPanel(panel.id);
+      return;
+    }
+  }
+  // 仅 Alt 修饰的组合（避开 Alt+Shift 的 Dock 面板，那些已在上方先匹配）。
+  // 注：Alt+L 已不再在此占用——改为终端 / 命令中心的「采用候选 / 执行选中项」快捷键，
+  // 让历史提示的 Alt+L 选择语义不再被行号切换抢走（见 KEYMAP 面板内导航章节）。
+  if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey) {
+    // Alt+F1 一键切换三栏（活动栏 Dock + 左右侧栏）：
+    // 任一栏可见 → 全部隐藏；三栏全隐藏 → 全部恢复。用 e.code 判定物理键位，
+    // 避免不同键盘布局下 e.key 变形；只拦截带 Alt 的组合，裸 F1 仍交给 shell。
+    if (e.code === "F1") {
+      e.preventDefault();
+      e.stopPropagation();
+      const anyVisible =
+        store.showActivityBar || store.showLeftSidebar || store.showRightSidebar;
+      store.showActivityBar = !anyVisible;
+      store.showLeftSidebar = !anyVisible;
+      store.showRightSidebar = !anyVisible;
+      return;
+    }
+    // Alt+T 切换时间戳
+    if (e.code === "KeyT") {
+      e.preventDefault();
+      e.stopPropagation();
+      cfg.config.showTimestamps = !cfg.config.showTimestamps;
+      return;
+    }
   }
 };
 
@@ -301,10 +384,13 @@ if (typeof window !== "undefined") {
   </div>
   <!-- 群发目标选择弹窗（全局挂载，由顶部「会话」菜单触发，挂载点无关，内部 Teleport 到 body） -->
   <BroadcastTargetDialog v-if="session.showBroadcastDialog" @close="session.showBroadcastDialog = false" />
-  <!-- 新建/编辑连接弹窗（全局挂载，独立于侧栏显隐；标题栏与侧栏按钮共用） -->
+  <!-- 添加/编辑主机弹窗（全局挂载，独立于侧栏显隐；标题栏与侧栏按钮共用） -->
   <NewHostDialog />
-  <!-- 命令面板（Ctrl+Shift+P，全局捕获监听，终端聚焦时也可呼出） -->
-  <CommandPalette />
+  <!-- 命令中心（标题栏搜索框，Ctrl+Shift+P 亦可呼出，终端聚焦时也能展开）随 TitleBar 常驻挂载 -->
+  <!-- 关于弹窗（帮助菜单触发，全局挂载一次，显隐由 store.showAboutDialog 控制） -->
+  <AboutDialog />
+  <!-- X11 转发缺少本机 X Server 时的安装指引（全局挂载，监听后端 x11-server-missing 事件） -->
+  <X11MissingDialog />
 </template>
 
 <style>
@@ -321,9 +407,15 @@ html, body, #app, #root {
   overflow: hidden;
   background: var(--bg-base);
   color: var(--fg);
-  font-family: "AdwaitaMono Nerd Font", "JetBrainsMono Nerd Font", "FiraCode Nerd Font", "Cascadia Code", "Cascadia Mono", Consolas, "Courier New", monospace;
+  font-family: var(--nerd-font);
   font-size: var(--ui-font-size);
   -webkit-font-smoothing: antialiased;
+}
+
+/* 表单控件的 UA 样式默认使用系统字体、不继承父级：显式继承，保证设置页输入框 / 下拉框、
+   菜单栏按钮、弹窗控件等与全局一样使用 AdwaitaMono Nerd Font */
+button, input, select, textarea, optgroup, option {
+  font-family: inherit;
 }
 </style>
 

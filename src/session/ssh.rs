@@ -11,9 +11,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use russh::client::{self, Config, Handler};
+use ring::rand::SecureRandom;
+use russh::client::{self, ChannelOpenHandle, Config, Handler, Msg, Session};
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg};
+use russh::{Channel, ChannelMsg};
 use tauri::{AppHandle, Emitter, Manager};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 use tokio::sync::mpsc::Receiver;
 
 use crate::channel::{DropOldQueue, CHANNEL_CAP};
@@ -43,11 +47,16 @@ pub struct SshConnectParams {
     pub rows: u16,
     /// 回滚历史行数上限（来自 config.scrollbackLines）
     pub scrollback: usize,
-    /// SSH 公钥认证引用（Phase 6 M1）；为 None 时退回密码登录（保留现有 password 方案）
+    /// SSH 公钥认证引用；为 None 时退回密码登录
     pub public_key: Option<PublicKeyRef>,
+    /// 远端起始目录（文件面板「在新标签打开」传入）：shell 就绪后发一条 cd 进入；
+    /// None 用登录默认目录。单引号包裹发送，含单引号的路径直接放弃 cd（防命令注入）。
+    pub cwd: Option<String>,
+    /// X11 转发配置；None 表示不启用（绝大多数会话）。来自主机配置的 DISPLAY / cookie。
+    pub x11: Option<X11Config>,
 }
 
-/// 公钥认证引用（Phase 6 M1）：私钥可来自加密存储（key_id）或直接内联（key_data）。
+/// 公钥认证引用：私钥可来自加密存储（key_id）或直接内联（key_data）。
 /// 作为 Tauri 命令参数反序列化；字段均 `Option` 且 `#[serde(default)]` 宽容解析（前端可只传部分字段）。
 #[derive(Clone, serde::Deserialize)]
 pub struct PublicKeyRef {
@@ -62,7 +71,249 @@ pub struct PublicKeyRef {
     pub passphrase: Option<String>,
 }
 
-/// russh client handler：known_hosts 主机密钥钉固（TOFU，Phase 6 M1）。
+/// X11 转发配置（仅 SSH 会话，来自主机配置）。
+///
+/// 安全约束：本地 X Server 一旦被远端连上，远端即可完全控制它（截屏 / 键盘记录 / 注入）。
+/// 因此 DISPLAY 的主机部分强制仅允许回环地址（127.0.0.1 / ::1 / localhost），拒绝远程地址；
+/// cookie 可空（适配 VcXsrv「Disable access control」），但绝不写日志。
+///
+/// 平台边界（当前仅 Windows/TCP）：`server_addr` 是 TCP 地址，本地 X Server 由用户安装的
+/// VcXsrv 提供。未来支持 Linux 时需扩展为 Unix socket（`/tmp/.X11-unix/XN`）并读取
+/// XAUTHORITY（`~/.Xauthority`）做本地认证；详见仓库根目录 `AICHANGELOG.md` 的 Linux 待办。
+#[derive(Clone)]
+pub struct X11Config {
+    /// 本地 X Server 的 TCP 地址（已完成 DISPLAY 解析 + 回环校验，形如 `127.0.0.1:6000`）。
+    /// Linux 待办：此处需能表示 Unix socket 路径，或新增独立的 socket 字段。
+    pub server_addr: String,
+    /// X11 认证协议（固定 MIT-MAGIC-COOKIE-1）
+    pub auth_protocol: String,
+    /// 认证 cookie（可空）
+    pub cookie: String,
+    /// screen 号（DISPLAY 的 screen 段，缺省 0）
+    pub screen: u32,
+}
+
+/// 解析本地 DISPLAY 为 X Server TCP 地址（`host:port`）。
+///
+/// 支持两种写法：`127.0.0.1:0.0`（DISPLAY 语义，端口 = 6000 + display）与
+/// `127.0.0.1:6000`（直写端口）。空主机 `:0.0` 也接受（按 127.0.0.1 处理）。
+/// 主机部分仅允许回环地址，其余一律拒绝。
+///
+/// Linux 待办：Linux 本地 X Server（Xorg/XWayland）默认走 Unix socket，DISPLAY 形如 `:0`，
+/// 对应 `/tmp/.X11-unix/X0`。当前把 `:0.0` 解析成 TCP `127.0.0.1:6000`，在 Linux 上会连错目标；
+/// 需按平台分支：Windows 保持 TCP，Linux 解析为 Unix socket 路径并放行无主机写法。
+///
+/// # 返回
+/// `Ok((addr, screen))`；非法参数（空串 / 非回环 / 端口越界 / 格式错）返回 `Err`。
+fn parse_x11_display(display: &str) -> Result<(String, u32), String> {
+    let display = display.trim();
+    if display.is_empty() {
+        return Err("X11 DISPLAY 为空".into());
+    }
+    // 取最后一个 ':' 之前为主机，之后为 display[.screen]；兼容 ":0.0" 空主机（视为 localhost）
+    let colon = display
+        .rfind(':')
+        .ok_or_else(|| "X11 DISPLAY 格式非法".to_string())?;
+    let host = &display[..colon];
+    let tail = &display[colon + 1..];
+    let host = if host.is_empty() { "127.0.0.1" } else { host };
+    // 回环白名单（安全：禁止远端 X Server，避免把本地 X 暴露到网络）
+    if !matches!(host, "127.0.0.1" | "::1" | "localhost") {
+        return Err("X11 DISPLAY 主机必须为回环地址".into());
+    }
+    let mut parts = tail.split('.');
+    let num: u32 = parts
+        .next()
+        .unwrap_or("")
+        .parse()
+        .map_err(|_| "X11 DISPLAY 编号非法".to_string())?;
+    let screen: u32 = match parts.next() {
+        Some(s) => s.parse().map_err(|_| "X11 screen 非法".to_string())?,
+        None => 0,
+    };
+    if parts.next().is_some() || screen > u16::MAX as u32 {
+        return Err("X11 DISPLAY 格式非法".into());
+    }
+    // 小编号按 DISPLAY 语义换算端口 6000 + n；大编号（>= 6000）视为直写端口
+    let port = if num < 6000 { 6000u32 + num } else { num };
+    if port == 0 || port > u16::MAX as u32 {
+        return Err("X11 端口越界".into());
+    }
+    Ok((format!("{host}:{port}"), screen))
+}
+
+/// 远端 sshd 在 x11-req 后会执行 `xauth add <display> MIT-MAGIC-COOKIE-1 <cookie>`，
+/// cookie 为空会让该命令缺参数、报 `bad "add" command line`，导致远端 DISPLAY 认证项写入失败。
+/// 因此配置的 cookie 为空时（适配 VcXsrv「Disable access control」），生成一次性随机占位值
+/// 满足 xauth 的参数要求；该值不解密任何认证，仅占位，绝不写日志、不落盘。
+fn placeholder_cookie() -> String {
+    let rng = ring::rand::SystemRandom::new();
+    let mut bytes = [0u8; 16];
+    if rng.fill(&mut bytes).is_err() {
+        // 熵源异常时退化为固定占位串，仍保证 xauth add 参数非空（不参与真实认证）
+        return "00000000000000000000000000000000".to_string();
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// 由主机配置构造 X11Config（未启用或 DISPLAY 非法时返回 None，只记日志不中断连接）。
+pub(crate) fn build_x11_config(display: &str, cookie: &str) -> Option<X11Config> {
+    match parse_x11_display(display) {
+        Ok((server_addr, screen)) => Some(X11Config {
+            server_addr,
+            auth_protocol: "MIT-MAGIC-COOKIE-1".to_string(),
+            cookie: if cookie.trim().is_empty() {
+                placeholder_cookie()
+            } else {
+                cookie.to_string()
+            },
+            screen,
+        }),
+        Err(e) => {
+            log::warn!("ssh X11 转发配置无效，已禁用: {e}");
+            None
+        }
+    }
+}
+
+/// 本机 X Server 生命周期管理器（Tauri State 注入，全局唯一）。
+///
+/// 职责：X11 转发需要本地 X Server 时，先探测回环 6000 端口是否已有实例在监听；
+/// 有则复用（不重复拉起），无则从用户本机已安装的 VcXsrv 拉起，并在本对象销毁时回收本进程拉起的实例。
+/// MyTerm 不分发第三方 GPL 二进制：VcXsrv 由用户自行下载安装（见新建连接对话框的 X11 指引）。
+///
+/// Linux 待办：Linux 桌面（X11 会话的 Xorg / Wayland 会话的 XWayland）自带 X Server，
+/// 无需本管理器拉起；到时按平台跳过探测/拉起，改为读取 DISPLAY + XAUTHORITY 直连既有实例。
+pub struct XServerManager {
+    /// 由本进程拉起的 X Server 子进程；复用系统已有实例时为 None
+    child: std::sync::Mutex<Option<std::process::Child>>,
+}
+
+impl XServerManager {
+    /// 创建空管理器（不启动任何进程，实际拉起在首次 X11 连接需要时）。
+    pub fn new() -> Self {
+        Self {
+            child: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// 探测本地 X Server 是否就绪（回环 6000 端口可连即认为就绪）。
+    ///
+    /// 这是「是否已有 X Server」的可靠信号：无论系统预装还是本进程拉起，
+    /// 只要端口在监听，X11 channel 就能桥接成功。短超时避免阻塞连接流程。
+    fn probe(addr: &str) -> bool {
+        addr.parse::<std::net::SocketAddr>()
+            .map(|sa| std::net::TcpStream::connect_timeout(&sa, Duration::from_millis(200)).is_ok())
+            .unwrap_or(false)
+    }
+
+    /// 自动探测用户本机已安装的 vcxsrv.exe（不读配置，供启动后台填入配置项用）。
+    ///
+    /// 探测顺序：`MYTERM_XSERVER` 环境变量（用户临时指定任意位置）→
+    /// 用户数据目录 `~/.myterm/xserver/vcxsrv.exe` → 常见系统安装目录。
+    /// MyTerm 不随包分发该 GPL 二进制，找不到返回 None。
+    pub fn detect_vcxsrv_path(app: &AppHandle) -> Option<std::path::PathBuf> {
+        let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+        if let Ok(p) = std::env::var("MYTERM_XSERVER") {
+            let p = p.trim();
+            if !p.is_empty() {
+                candidates.push(std::path::PathBuf::from(p));
+            }
+        }
+        // 用户数据目录：把安装/解压后的 vcxsrv.exe 放在此处即可被自动发现
+        candidates.push(crate::config::resolve_data_dir(app).join("xserver/vcxsrv.exe"));
+        // VcXsrv 常见安装目录（Program Files / 免管理员权限的 LOCALAPPDATA）
+        for root in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+            if let Ok(dir) = std::env::var(root) {
+                candidates.push(std::path::Path::new(&dir).join("VcXsrv/vcxsrv.exe"));
+            }
+        }
+        candidates.into_iter().find(|p| p.is_file())
+    }
+
+    /// 解析运行时使用的 vcxsrv.exe 路径。
+    ///
+    /// 优先级：设置页配置的完整路径（`x11XserverPath`）→ 启动自动探测结果
+    /// （`detect_vcxsrv_path`，其本身含环境变量/数据目录/系统目录）。
+    /// 配置项若存在但文件已不存在，则回退到自动探测，避免用户搬移安装目录后 X11 永久失效。
+    fn find_vcxsrv_exe(app: &AppHandle) -> Option<std::path::PathBuf> {
+        let configured = app.state::<crate::config::ConfigState>().x11_xserver_path();
+        let configured = std::path::PathBuf::from(configured.trim());
+        if configured.is_file() {
+            return Some(configured);
+        }
+        Self::detect_vcxsrv_path(app)
+    }
+
+    /// 确保本地 X Server 就绪：已有实例直接返回 Ok；否则尝试拉起用户本机已安装的二进制。
+    ///
+    /// 由 SSH 连接在启用 X11 转发时调用（连接成功后、发 x11-req 前）。同步执行，
+    /// 位于后台 tokio task 内，不占用 command handler。拉起失败返回错误由调用方记日志，
+    /// 不阻断 SSH 连接本身（X11 是附加能力）。
+    ///
+    /// # 参数
+    /// - `app`：Tauri 句柄，用于解析用户数据目录。
+    ///
+    /// # 返回
+    /// `Ok(())` 表示目标端口已就绪；`Err` 表示既无现成实例、本机也没找到 VcXsrv。
+    pub async fn ensure_ready(&self, app: &AppHandle, server_addr: &str) -> Result<(), String> {
+        if Self::probe(server_addr) {
+            return Ok(());
+        }
+        let exe = match Self::find_vcxsrv_exe(app) {
+            Some(path) => path,
+            None => {
+                // 真正需要 X11 却发现本机没装：通知前端弹安装指引（仅记日志用户看不到），
+                // 事件名只用字母/横线，符合 Tauri v2 约束；无订阅者时 emit 失败静默。
+                let _ = app.emit("x11-server-missing", server_addr.to_string());
+                return Err(format!(
+                    "未找到本机 VcXsrv，且 {server_addr} 无监听；请在设置 → X11 配置完整路径或安装 VcXsrv"
+                ));
+            }
+        };
+        // 从配置端口反推 display 号（6000+n → n），让 X Server 监听端口与目标一致
+        let display = server_addr
+            .rsplit(':')
+            .next()
+            .and_then(|p| p.parse::<u32>().ok())
+            .map(|port| port.saturating_sub(6000))
+            .unwrap_or(0);
+        // 安全：仅回环提供转发；-ac 关闭访问控制（对应 cookie 可空的配置方案）
+        let display_arg = format!(":{display}");
+        let child = std::process::Command::new(&exe)
+            .args([display_arg.as_str(), "-multiwindow", "-ac", "-nowgl"])
+            .spawn()
+            .map_err(|e| format!("拉起 VcXsrv 失败: {e}"))?;
+        log::info!("ssh X11: 已拉起本机 VcXsrv（pid {}）", child.id());
+        *self
+            .child
+            .lock()
+            .map_err(|_| "X Server 锁中毒".to_string())? = Some(child);
+        // 等端口就绪再返回：X Server 冷启动需数百毫秒，间隔 50ms 轮询最多 2s，
+        // 用 tokio sleep 不阻塞 worker（本函数运行在 ssh 后台 task）。
+        for _ in 0..40 {
+            if Self::probe(server_addr) {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Err(format!("VcXsrv 已启动但 {server_addr} 未就绪"))
+    }
+}
+
+impl Drop for XServerManager {
+    /// 进程退出时回收由本管理器拉起的 X Server；复用系统实例时 child 为 None，不误关。
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.child.lock() {
+            if let Some(child) = guard.as_mut() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+}
+
+/// russh client handler：known_hosts 主机密钥钉固（TOFU）+ X11 入站 channel 转发。
 ///
 /// - 首次见到某 `host:port`：接受并记录其公钥（trust on first use）。
 /// - 已记录且公钥一致：接受。
@@ -75,6 +326,8 @@ pub struct SshHandler {
     app: AppHandle,
     /// `host:port` → OpenSSH 公钥串；连接前预加载，TOFU 时插入并持久化
     known: Arc<std::sync::Mutex<HashMap<String, String>>>,
+    /// X11 转发配置；None 表示未启用，远端若开 x11 channel 直接拒绝
+    x11: Option<X11Config>,
 }
 
 impl Handler for SshHandler {
@@ -103,6 +356,90 @@ impl Handler for SshHandler {
                 log::info!("ssh host key recorded (TOFU) for {key}");
                 Ok(true)
             }
+        }
+    }
+
+    /// 远端请求打开 X11 channel（X11 forwarding 的入站连接）。
+    ///
+    /// 未启用转发时直接拒绝（丢弃 reply 即自动 reject）；启用时接受 channel 并在后台
+    /// task 把它与本地 X Server 的 TCP 连接双向桥接。桥接在独立 task 中进行，不阻塞
+    /// russh 的事件循环。连接失败仅记日志并关闭 channel。
+    ///
+    /// Linux 待办：下方 `TcpStream::connect(&cfg.server_addr)` 写死 TCP；Linux 本地 X Server
+    /// 用 Unix socket（`/tmp/.X11-unix/XN`），需改用 `tokio::net::UnixStream`，并注入
+    /// XAUTHORITY cookie 完成本地认证（当前 `-ac`/空 cookie 方案不适用）。
+    fn server_channel_open_x11(
+        &mut self,
+        channel: Channel<Msg>,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: ChannelOpenHandle,
+        _session: &mut Session,
+    ) -> impl std::future::Future<Output = Result<(), Self::Error>> + Send {
+        let x11 = self.x11.clone();
+        let app = self.app.clone();
+        async move {
+            let Some(cfg) = x11 else {
+                // 未配置 X11 转发：拒绝（reply 落下即 reject）
+                return Ok(());
+            };
+            // 安全校验在 build_x11_config 已完成（仅回环），这里只做连接。
+            // 连接失败时补拉一次本机 VcXsrv：覆盖「连接时复用的实例中途退出」或
+            // 「X11 channel 才首次真正需要 X Server」的场景，让已建立的 SSH 会话自愈。
+            let stream = match TcpStream::connect(&cfg.server_addr).await {
+                Ok(s) => s,
+                Err(_) => {
+                    let mgr = app.state::<XServerManager>();
+                    if let Err(e) = mgr.ensure_ready(&app, &cfg.server_addr).await {
+                        log::warn!("ssh X11: 补拉本地 X Server 失败，拒绝 channel: {e}");
+                        return Ok(()); // reply 落下 → reject 远端 channel
+                    }
+                    match TcpStream::connect(&cfg.server_addr).await {
+                        Ok(s) => s,
+                        Err(e) => {
+                            log::warn!(
+                                "ssh X11: 补拉后连接本地 X Server {} 仍失败: {e}",
+                                cfg.server_addr
+                            );
+                            return Ok(());
+                        }
+                    }
+                }
+            };
+            reply.accept().await;
+            let (mut chan_read, chan_write) = channel.split();
+            let (mut x_read, mut x_write) = stream.into_split();
+            // 方向一：远端 X11 客户端 → 本地 X Server
+            tokio::spawn(async move {
+                while let Some(msg) = chan_read.wait().await {
+                    match msg {
+                        ChannelMsg::Data { data } => {
+                            if x_write.write_all(&data).await.is_err() {
+                                break;
+                            }
+                        }
+                        ChannelMsg::Close | ChannelMsg::Eof => break,
+                        _ => {}
+                    }
+                }
+                let _ = x_write.shutdown().await;
+            });
+            // 方向二：本地 X Server → 远端 X11 客户端
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 16 * 1024];
+                loop {
+                    match x_read.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            if chan_write.data_bytes(buf[..n].to_vec()).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
+                let _ = chan_write.close().await;
+            });
+            Ok(())
         }
     }
 }
@@ -192,11 +529,14 @@ pub fn spawn_ssh_session(
     let (resize_tx, resize_rx) = tokio::sync::mpsc::channel::<(u16, u16)>(16);
     let (close_tx, close_rx) = tokio::sync::mpsc::channel::<()>(1);
 
-    let term_state = Arc::new(std::sync::Mutex::new(TermState::new_with_history(
-        params.cols,
-        params.rows,
-        params.scrollback,
-    )));
+    let mut ts = TermState::new_with_history(params.cols, params.rows, params.scrollback);
+    ts.set_trace_id(&params.host_id);
+    // 群发专属会话（bc_ 前缀）关闭 resize 残影自愈，理由同本地会话：
+    // 一次性命令输出无 readline 重画，误判反而清空正常行、留下随机空行。
+    if session_id.starts_with("bc_") {
+        ts.disable_resize_heal();
+    }
+    let term_state = Arc::new(std::sync::Mutex::new(ts));
 
     // 占位 SessionHandle：PTY 字段为 None，关闭走 ssh_close_tx；
     // 连接成功前输入进队缓冲（连接失败随 handle 移除丢弃），不影响主流程。
@@ -204,7 +544,6 @@ pub fn spawn_ssh_session(
         input_tx: input_tx.clone(),
         resize_tx: resize_tx.clone(),
         term: Arc::clone(&term_state),
-        master: None,
         child: None,
         ssh_close_tx: Some(close_tx),
     };
@@ -259,14 +598,20 @@ async fn connect_and_run(
     term_state: Arc<std::sync::Mutex<TermState>>,
     input_rx: Receiver<Vec<u8>>,
     resize_rx: Receiver<(u16, u16)>,
-    close_rx: Receiver<()>,
+    mut close_rx: Receiver<()>,
 ) -> Result<(), String> {
+    // 用户可能在 TCP/认证完成前就关掉 tab；关闭信号平时由 ssh_session_task 消费，
+    // 连接阶段无人接收，这里主动检查，避免稍后 register_session 复活一个已取消的幽灵会话。
+    if close_rx.try_recv().is_ok() {
+        return Err("ssh 会话在连接建立前已关闭".into());
+    }
     let config = Arc::new(Config::default());
     let handler = SshHandler {
         host: params.host.clone(),
         port: params.port,
         app: app.clone(),
         known: Arc::new(std::sync::Mutex::new(load_known_hosts(app))),
+        x11: params.x11.clone(),
     };
     let mut session = client::connect(config, (params.host.as_str(), params.port), handler)
         .await
@@ -276,11 +621,43 @@ async fn connect_and_run(
     if !auth.success() {
         return Err("ssh 认证失败：凭证错误或认证方式不支持".into());
     }
+    if close_rx.try_recv().is_ok() {
+        return Err("ssh 会话在认证完成后已关闭".into());
+    }
 
     let channel = session
         .channel_open_session()
         .await
         .map_err(|e| format!("ssh 打开通道失败: {e}"))?;
+
+    // X11 转发：发 x11-req 前先确保本地 X Server 就绪（复用已有实例或拉起本机 VcXsrv）。
+    // 就绪失败仅记日志并把本次 X11 降级为不可用，不阻断 SSH shell 连接。
+    if let Some(cfg) = &params.x11 {
+        let mgr = app.state::<XServerManager>();
+        if let Err(e) = mgr.ensure_ready(app, &cfg.server_addr).await {
+            log::warn!("ssh X11: 本地 X Server 未就绪，本次不启用转发: {e}");
+        }
+    }
+
+    // X11 转发：在 session channel 上发 x11-req，告知远端 sshd 后续可反向打开 x11 channel。
+    // 单连接=false（允许远端为多个 GUI 程序开多条 x11 channel）；cookie 绝不打印到日志。
+    if let Some(cfg) = &params.x11 {
+        if let Err(e) = channel
+            .request_x11(
+                true,
+                false,
+                cfg.auth_protocol.as_str(),
+                cfg.cookie.as_str(),
+                cfg.screen,
+            )
+            .await
+        {
+            log::warn!("ssh X11 x11-req 请求失败（会话仍可用，X11 转发不可用）: {e}");
+        } else {
+            log::info!("ssh X11 转发已请求（screen {}）", cfg.screen);
+        }
+    }
+
     channel
         .request_pty(
             true,
@@ -298,11 +675,31 @@ async fn connect_and_run(
         .await
         .map_err(|e| format!("ssh 启动 shell 失败: {e}"))?;
 
+    // 远端起始目录：文件面板「在新标签打开」时带 cwd，shell 就绪后发一条 cd。
+    // 用短延时等 shell 完成初始化再写 stdin，否则部分 shell 会丢弃启动瞬间的输入；
+    // 单引号包裹路径并拒绝含单引号 / 换行的路径，防注入到远端 shell。冷路径一次性 clone 可接受。
+    if let Some(dir) = params.cwd.clone() {
+        if !dir.contains('\'') && !dir.contains('\n') && !dir.contains('\r') {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            let cmd = format!("cd '{}'\r", dir.trim_end_matches('/'));
+            if let Err(e) = channel.data_bytes(cmd.into_bytes()).await {
+                log::warn!("ssh 初始 cd 失败（会话仍可用）: {e}");
+            }
+        } else {
+            log::warn!("ssh 初始目录含非法字符，跳过 cd: {dir}");
+        }
+    }
+
+    // shell 就绪后最后确认一次：期间用户关了 tab 就不登记会话，避免幽灵连接
+    if close_rx.try_recv().is_ok() {
+        return Err("ssh 会话在 shell 就绪前已关闭".into());
+    }
+
     // 连接成功：登记会话（host status → connected）
     let mgr = app.state::<crate::session::SessionManager>();
     mgr.register_session(&params.host_id, session_id, &params.display_name);
 
-    // M1b（Phase 6）：暴露底层 russh Handle，供 SFTP / 资源监控在同一连接开额外 channel，
+    // 暴露底层 russh Handle，供 SFTP / 资源监控在同一连接开额外 channel，
     // 不影响当前交互式 PTY 会话（russh 多 channel 是标准能力）。Arc 共享底层连接。
     let registry = app.state::<crate::session::SessionRegistry>();
     let handle = Arc::new(session);
@@ -371,21 +768,27 @@ async fn ssh_session_task(
             }
             // 16ms tick：排空远端输出 → Term → 攒包推快照
             _ = ticker.tick() => {
-                let snapshot = {
+                let (snapshot, replies) = {
                     let mut st = term_state.lock().expect("term state poisoned");
-                    for bytes in pty_out.drain() {
-                        st.feed_bytes(&bytes);
-                    }
-                    // 兜底：排空 select 两次轮询之间到达的 resize（TermState::resize 幂等，重复应用无副作用）
+                    // 与本地会话一致：先 resize 再解析字节，避免远端按新尺寸重绘的帧
+                    // 被按旧尺寸 grid 解析导致光标错位。
                     while let Ok((cols, rows)) = resize_rx.try_recv() {
                         st.resize(cols, rows);
                     }
+                    for bytes in pty_out.drain() {
+                        st.feed_bytes(&bytes);
+                    }
+                    // 终端应答（DSR 光标位置报告等）写回远端，否则远端 readline 定位不到光标
+                    let replies = st.take_pty_replies();
                     if st.take_dirty() {
-                        Some(st.snapshot(&session_id))
+                        (Some(st.snapshot(&session_id)), replies)
                     } else {
-                        None
+                        (None, replies)
                     }
                 };
+                if !replies.is_empty() {
+                    let _ = write_half.data(std::io::Cursor::new(replies)).await;
+                }
                 if let Some(snapshot) = snapshot {
                     let _ = app.emit("session-output", snapshot);
                 }
@@ -415,4 +818,54 @@ async fn ssh_session_task(
     mgr.set_host_status(&host_id, "disconnected");
     let _ = app.emit("session-ended", session_id.clone());
     log::info!("ssh session ended: {session_id}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_x11_display;
+
+    #[test]
+    fn x11_display_display_semantics() {
+        // DISPLAY 语义：小编号按 6000 + n 换算，screen 解析
+        assert_eq!(
+            parse_x11_display("127.0.0.1:0.0").unwrap(),
+            ("127.0.0.1:6000".to_string(), 0)
+        );
+        assert_eq!(
+            parse_x11_display("localhost:1.2").unwrap(),
+            ("localhost:6001".to_string(), 2)
+        );
+        // 空主机视为回环
+        assert_eq!(
+            parse_x11_display(":0").unwrap(),
+            ("127.0.0.1:6000".to_string(), 0)
+        );
+    }
+
+    #[test]
+    fn x11_display_direct_port() {
+        // 直写端口（>= 6000）原样使用
+        assert_eq!(
+            parse_x11_display("127.0.0.1:6010").unwrap(),
+            ("127.0.0.1:6010".to_string(), 0)
+        );
+        // ::1 回环允许
+        assert_eq!(
+            parse_x11_display("::1:0").unwrap(),
+            ("::1:6000".to_string(), 0)
+        );
+    }
+
+    #[test]
+    fn x11_display_rejects_remote_and_invalid() {
+        // 安全：拒绝非回环主机（防止把本地 X 暴露到网络）
+        assert!(parse_x11_display("192.168.1.10:0").is_err());
+        assert!(parse_x11_display("example.com:0").is_err());
+        // 格式 / 越界
+        assert!(parse_x11_display("").is_err());
+        assert!(parse_x11_display("127.0.0.1").is_err());
+        assert!(parse_x11_display("127.0.0.1:abc").is_err());
+        assert!(parse_x11_display("127.0.0.1:0.1.2").is_err());
+        assert!(parse_x11_display("127.0.0.1:70000").is_err());
+    }
 }

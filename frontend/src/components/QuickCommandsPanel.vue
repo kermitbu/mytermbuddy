@@ -1,19 +1,15 @@
 <script setup lang="ts">
 /**
- * QuickCommandsPanel —— 快速命令面板（单级分组 + 折叠 + 新建/删除）
+ * QuickCommandsPanel —— 快速命令面板（单级分组 + 折叠 + 右键编辑/删除）
  *
- * 交互与会话面板一致：分区头折叠 / 折叠所有 / 弹窗新建（样式共享 side-panel-shared.css）。
- * 数据：quickCommandStore 内存态（Phase 1 布局）。
+ * 行样式与命令历史面板一致：命令主体 + 右侧快捷键 + 最右执行箭头；编辑/删除收敛到右键菜单。
+ * 面板标题与「新建命令 / 新建分组 / 折叠所有」按钮由 SidePanel 标题栏承载，本面板通过全局事件响应。
+ * 交互：分组头折叠 / 命令行右键编辑删除 / 分组行右键删除。
+ * 数据：quickCommandStore 通过 SQLite（myterm.db）持久化，启动加载、变更防抖回写。
  * 发送：▶ / 全局快捷键均已接真实终端（write_session + CR 执行，见 quickCommandStore.sendCommand）。
- * 待做：数据随 config.yaml 持久化（原 Phase 4 后半）、快捷键与标题栏快捷键冲突收编（Phase 9）。
+ * 待做：快捷键与标题栏快捷键冲突收编（Phase 9）。
  */
-import {
-  computed,
-  onMounted,
-  onUnmounted,
-  reactive,
-  ref,
-} from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import {
   useQuickCommandStore,
   normalizeShortcutEvent,
@@ -24,19 +20,6 @@ import { usePanelStore } from "../stores/panelStore";
 
 const qc = useQuickCommandStore();
 const panel = usePanelStore();
-
-/** 分区折叠（false=展开） */
-const collapsed = reactive({ list: false });
-const toggle = () => (collapsed.list = !collapsed.list);
-
-/** 折叠所有 = 分区收起 + 全部分组折叠；再次点击全部展开 */
-const allCollapsed = computed(() => collapsed.list && qc.areAllGroupsCollapsed);
-const toggleAll = () => {
-  const expand = allCollapsed.value;
-  collapsed.list = !expand;
-  if (expand) qc.expandAllGroups();
-  else qc.collapseAllGroups();
-};
 
 // --- 列表展示行：分组行 + 组内命令行 + 根级命令行，扁平化后单循环渲染（避免模板重复） ---
 interface GroupRow {
@@ -52,6 +35,13 @@ interface CommandRow {
   depth: number;
 }
 type Row = GroupRow | CommandRow;
+
+/** 与会话侧栏 GroupTree 对齐：分组标题、组内项、根级项的左缩进。
+ *  组内命令 30px 相对分组标题 14px 有 16px 落差，视觉偏深；按 UI 字号（13px）
+ *  的半个字符宽（≈7px）回收，命令名与分组标题的层级关系仍清晰。 */
+const GROUP_INDENT = 14;
+const GROUPED_COMMAND_INDENT = 23;
+const ROOT_COMMAND_INDENT = 12;
 
 const rows = computed<Row[]>(() => {
   const list: Row[] = [];
@@ -164,88 +154,141 @@ const confirmCreateGroup = () => {
   qc.createGroup(groupNameInput.value);
   showGroupDialog.value = false;
 };
+
+// --- 标题栏工具按钮：由 SidePanel 的面板标题栏转发到这里 ---
+/** 折叠/展开所有分组（原列表级折叠已随内部标题行移除） */
+const toggleAllGroups = () => {
+  if (qc.areAllGroupsCollapsed) qc.expandAllGroups();
+  else qc.collapseAllGroups();
+};
+const onPanelAction = (e: Event) => {
+  const action = (e as CustomEvent<"new-command" | "new-group" | "toggle-all">).detail;
+  if (action === "new-command") openCommandDialog();
+  else if (action === "new-group") showGroupDialog.value = true;
+  else if (action === "toggle-all") toggleAllGroups();
+};
+onMounted(() =>
+  window.addEventListener("myterm:quick-command-action", onPanelAction as EventListener),
+);
+onUnmounted(() =>
+  window.removeEventListener("myterm:quick-command-action", onPanelAction as EventListener),
+);
+
+// --- 右键菜单：命令编辑/删除、分组删除（与命令历史面板交互一致，Teleport 避免被列表裁剪） ---
+type CtxTarget =
+  | { kind: "command"; command: QuickCommand }
+  | { kind: "group"; group: QuickCommandGroup };
+const ctxMenu = ref<{ x: number; y: number; target: CtxTarget } | null>(null);
+const ctxMenuEl = ref<HTMLElement | null>(null);
+
+const openCtx = (target: CtxTarget, ev: MouseEvent) => {
+  ev.preventDefault();
+  ev.stopPropagation();
+  // 定位到鼠标位置，不超出视口右下
+  const maxX = window.innerWidth - 150;
+  const maxY = window.innerHeight - 90;
+  ctxMenu.value = {
+    x: Math.min(ev.clientX, maxX),
+    y: Math.min(ev.clientY + 2, maxY),
+    target,
+  };
+};
+const closeCtx = () => (ctxMenu.value = null);
+/** 面板根元素：全局 pointerdown 据此判断点击是否发生在面板外 */
+const panelRootEl = ref<HTMLElement | null>(null);
+const onCtxGlobalPointerDown = (ev: PointerEvent) => {
+  // 右键菜单：点菜单外（菜单自身 @pointerdown.stop 放行）关闭
+  if (ctxMenu.value) {
+    if (ctxMenuEl.value && ev.target instanceof Node && ctxMenuEl.value.contains(ev.target)) return;
+    closeCtx();
+  }
+  // 选中态：点击面板外（其它面板 / 终端区 / 弹窗）取消，与主机列表点击别处取消选中一致；
+  // 点面板内部（含命令行选中、折叠）不打扰
+  const t = ev.target instanceof Node ? ev.target : null;
+  if (t && panelRootEl.value?.contains(t)) return;
+  qc.clearSelect();
+};
+const onCtxGlobalKeyDown = (ev: KeyboardEvent) => {
+  if (ev.key === "Escape" && ctxMenu.value) {
+    closeCtx();
+    ev.preventDefault();
+  }
+};
+const ctxEditCommand = () => {
+  const t = ctxMenu.value?.target;
+  if (t?.kind === "command") openCommandDialog(t.command);
+  closeCtx();
+};
+const ctxDeleteCommand = () => {
+  const t = ctxMenu.value?.target;
+  if (t?.kind === "command") qc.removeCommand(t.command.id);
+  closeCtx();
+};
+const ctxDeleteGroup = () => {
+  const t = ctxMenu.value?.target;
+  if (t?.kind === "group") qc.removeGroup(t.group.id);
+  closeCtx();
+};
+onMounted(() => {
+  window.addEventListener("pointerdown", onCtxGlobalPointerDown, true);
+  window.addEventListener("keydown", onCtxGlobalKeyDown);
+});
+onUnmounted(() => {
+  window.removeEventListener("pointerdown", onCtxGlobalPointerDown, true);
+  window.removeEventListener("keydown", onCtxGlobalKeyDown);
+});
 </script>
 
 <template>
-  <div class="quick-panel">
+  <div ref="panelRootEl" class="quick-panel">
     <section class="sp-section">
-      <div class="sp-head" @click="toggle">
-        <span class="sp-caret" :class="{ 'is-collapsed': collapsed.list }">
-          <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
-        </span>
-        <span class="sp-head-title">快速命令</span>
-        <div class="sp-tools">
-          <button class="sp-tool" title="新建命令" @click.stop="openCommandDialog()">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
-          </button>
-          <button class="sp-tool" title="新建分组" @click.stop="showGroupDialog = true">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3.5h4L7 5h7v7.5H1.5z" /><path d="M8 7v4M6 9h4" /></svg>
-          </button>
-          <button
-            class="sp-tool"
-            :title="allCollapsed ? '展开所有' : '折叠所有'"
-            @click.stop="toggleAll"
-          >
-            <svg v-if="allCollapsed" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4l5 5 5-5" /><path d="M3 8l5 5 5-5" /></svg>
-            <svg v-else viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8l5-5 5 5" /><path d="M3 12l5-5 5 5" /></svg>
-          </button>
-        </div>
-      </div>
-      <div v-show="!collapsed.list" class="sp-list">
+      <div class="sp-list">
         <template v-for="row in rows" :key="row.key">
-          <!-- 分组行：点击折叠组内命令；hover 显示删除 -->
+          <!-- 分组行：点击折叠组内命令；右键菜单提供删除分组 -->
           <div
             v-if="row.kind === 'group'"
             class="qc-group-title"
             @click="qc.toggleGroup(row.group.id)"
+            @contextmenu.prevent="openCtx({ kind: 'group', group: row.group }, $event)"
           >
             <span class="sp-caret" :class="{ 'is-collapsed': row.group.collapsed }">
               <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
             </span>
             <span class="qc-group-name">{{ row.group.name }}</span>
-            <span class="qc-count">{{ qc.commandsIn(row.group.id).length }}</span>
-            <button
-              class="qc-del"
-              title="删除分组（组内命令移到未分组）"
-              @click.stop="qc.removeGroup(row.group.id)"
-            >×</button>
+            <span class="qc-count">{{ qc.commandsIn(row.group.id).length }} 条</span>
           </div>
-          <!-- 命令行：depth 控制缩进；名称 + 命令预览；hover 显示发送/删除 -->
+          <!-- 命令行：与历史面板同款行布局 —— 主体 + 右侧快捷键 + 最右执行箭头 -->
           <div
             v-else
-            class="sp-item qc-item"
-            :class="{ sel: qc.selectedCommandId === row.command.id }"
-            :style="{ paddingLeft: `${12 + row.depth * 16}px` }"
-            :title="row.command.command"
+            class="ch-row qc-row"
+            :class="{ 'is-selected': qc.selectedCommandId === row.command.id }"
+            :style="{ paddingLeft: `${row.depth ? GROUPED_COMMAND_INDENT : ROOT_COMMAND_INDENT}px` }"
             @click="qc.select(row.command.id)"
+            @contextmenu.prevent="openCtx({ kind: 'command', command: row.command }, $event)"
           >
-            <span v-if="row.command.shortcut" class="qc-key">{{ row.command.shortcut }}</span>
-            <span class="qc-name">{{ row.command.name }}</span>
-            <span class="qc-cmd">{{ row.command.command }}</span>
-            <span class="qc-actions" @click.stop>
+            <div class="ch-body">
+              <div class="qc-text">
+                <code class="qc-name" :title="row.command.name">{{ row.command.name }}</code>
+                <code class="qc-cmd" :title="row.command.command">{{ row.command.command }}</code>
+              </div>
+              <div class="ch-meta">
+                <span
+                  v-if="row.command.shortcut"
+                  class="qc-key"
+                  :title="`快捷键 ${row.command.shortcut}`"
+                >{{ row.command.shortcut }}</span>
+              </div>
+            </div>
+            <div class="ch-actions">
               <button
-                class="sp-tool"
+                class="ch-act qc-send"
                 :disabled="!panel.hasTerminalContent"
                 :title="panel.hasTerminalContent ? '发送到当前终端' : '请先打开终端会话并回到主区'"
                 @click.stop="onSend(row.command)"
               >
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 3.5l8 4.5-8 4.5z" /></svg>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8h8M9.5 4.5L13 8l-3.5 3.5" /></svg>
               </button>
-              <button
-                class="sp-tool"
-                title="编辑命令"
-                @click.stop="openCommandDialog(row.command)"
-              >
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.5 2.5l2 2L6 12l-2.7.7.7-2.7z" /></svg>
-              </button>
-              <button
-                class="sp-tool"
-                title="删除命令"
-                @click.stop="qc.removeCommand(row.command.id)"
-              >
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
-              </button>
-            </span>
+            </div>
           </div>
         </template>
         <div v-if="!rows.length" class="sp-empty">暂无快速命令，点击 ＋ 新建</div>
@@ -254,9 +297,34 @@ const confirmCreateGroup = () => {
     </section>
   </div>
 
+  <!-- 右键菜单（Teleport 到 body，避免被列表 overflow 裁剪） -->
+  <Teleport to="body">
+    <div
+      v-if="ctxMenu"
+      ref="ctxMenuEl"
+      class="qc-ctx"
+      :style="{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px` }"
+      @pointerdown.stop
+    >
+      <template v-if="ctxMenu?.target.kind === 'command'">
+        <button class="ctx-item" @click="ctxEditCommand">编辑命令</button>
+        <div class="ctx-sep" />
+        <button class="ctx-item ctx-danger" @click="ctxDeleteCommand">删除命令</button>
+      </template>
+      <template v-else>
+        <button class="ctx-item ctx-danger" @click="ctxDeleteGroup">删除分组（组内命令移到未分组）</button>
+      </template>
+    </div>
+  </Teleport>
+
   <!-- 新建/编辑命令弹窗 -->
   <Teleport to="body">
-    <div v-if="showCommandDialog" class="modal-mask" @click.self="showCommandDialog = false">
+    <div
+      v-if="showCommandDialog"
+      class="modal-mask"
+      @click.self="showCommandDialog = false"
+      v-esc-close="() => (showCommandDialog = false)"
+    >
       <div class="modal">
         <div class="modal-title">{{ editingId ? "编辑命令" : "新建命令" }}</div>
         <div class="modal-body">
@@ -276,6 +344,7 @@ const confirmCreateGroup = () => {
             <div class="shortcut-box">
               <input
                 class="shortcut-input"
+                data-esc-ignore
                 :value="cmdShortcut ?? ''"
                 placeholder="点击后按下组合键（Esc 清除）"
                 readonly
@@ -321,7 +390,12 @@ const confirmCreateGroup = () => {
 
   <!-- 新建分组弹窗 -->
   <Teleport to="body">
-    <div v-if="showGroupDialog" class="modal-mask" @click.self="showGroupDialog = false">
+    <div
+      v-if="showGroupDialog"
+      class="modal-mask"
+      @click.self="showGroupDialog = false"
+      v-esc-close="() => (showGroupDialog = false)"
+    >
       <div class="modal">
         <div class="modal-title">新建分组</div>
         <div class="modal-body">
@@ -349,22 +423,29 @@ const confirmCreateGroup = () => {
   height: 100%;
   overflow-y: auto;
 }
+/* 列表上下留白与历史面板 .ch-list 对齐 */
+.quick-panel .sp-list {
+  padding: 0 0 8px;
+}
 
-/* 分组行：比条目略矮，hover 才显示删除按钮 */
+/* 分组行：与历史面板日期分隔条同款 sticky 通栏头，hover 才显示删除按钮 */
 .qc-group-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
-  gap: 4px;
-  height: 24px;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 12px 4px 14px;
   font-size: calc(var(--ui-font-size) - 2px);
   color: var(--fg-muted);
-  padding: 0 8px 0 4px;
-  cursor: default;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
   user-select: none;
 }
-.qc-group-title:hover {
-  color: var(--fg);
-}
+.qc-group-title:hover,
 .qc-group-title:hover .sp-caret {
   color: var(--fg);
 }
@@ -373,45 +454,64 @@ const confirmCreateGroup = () => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: 600;
+  letter-spacing: 0.04em;
 }
 
 .qc-count {
-  font-size: calc(var(--ui-font-size) - 3px);
-  color: var(--fg-dim);
-}
-
-.qc-del {
-  display: none;
   margin-left: auto;
-  width: 18px;
-  height: 18px;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  background: transparent;
-  color: var(--fg-dim);
-  border-radius: 4px;
-  cursor: default;
-  font-size: var(--ui-font-size);
-  line-height: 1;
-}
-.qc-group-title:hover .qc-del {
-  display: inline-flex;
-}
-.qc-del:hover {
-  background: var(--border-strong);
-  color: var(--danger);
+  font-size: calc(var(--ui-font-size) - 3px);
+  color: var(--fg-muted);
 }
 
-/* 命令行：名称固定宽 + 命令预览截断；hover 才显示操作按钮 */
+/* 命令行：与历史面板 .ch-row 同款（斑马纹 / 底分隔线 / 选中态），组内仅用缩进表达层级
+   （不画竖向引导线：命令行本身有底分隔线与斑马纹，再叠加竖线视觉噪音） */
+.quick-panel .ch-row.qc-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin: 0 6px;
+  padding: 3px 4px;
+  border-radius: 0;
+  border-bottom: 1px solid var(--border);
+  transition: background 0.1s ease;
+}
+.quick-panel .ch-row.qc-row:nth-child(even) { background: rgba(127, 127, 127, 0.04); }
+.quick-panel .ch-row.qc-row:hover { background: var(--border); }
+.quick-panel .ch-row.qc-row.is-selected {
+  background: rgba(137, 180, 250, 0.18);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.quick-panel .ch-row.qc-row.is-selected:hover { background: rgba(137, 180, 250, 0.24); }
+
+/* 命令主体：对齐历史面板 .ch-body，左侧名称 + 命令预览，右侧时间位显示快捷键 */
+.qc-row .ch-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 2px;
+  text-align: left;
+}
+.qc-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .qc-name {
   flex-shrink: 0;
   max-width: 45%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--fg);
+  font-family: inherit;
+  font-size: calc(var(--ui-font-size) - 1px);
 }
-
 .qc-cmd {
   flex: 1;
   min-width: 0;
@@ -422,29 +522,88 @@ const confirmCreateGroup = () => {
   font-size: calc(var(--ui-font-size) - 2px);
   color: var(--fg-dim);
 }
-
-.qc-actions {
-  display: none;
+.qc-row .ch-meta {
   flex-shrink: 0;
+  display: flex;
   align-items: center;
-  gap: 2px;
+  font-size: calc(var(--ui-font-size) - 2px);
 }
-.qc-item:hover .qc-actions {
-  display: inline-flex;
-}
-
-/* 快捷键徽标（行内展示在名称前） */
+/* 快捷键徽标：占据历史面板 .ch-time 的位置 */
 .qc-key {
   flex-shrink: 0;
+  white-space: nowrap;
   font-family: var(--nerd-font);
   font-size: calc(var(--ui-font-size) - 3px);
   color: var(--accent);
   background: var(--bg-base);
   border: 1px solid var(--fg-subtle);
   border-radius: 3px;
-  padding: 0 4px;
-  line-height: 14px;
+  /* 内边距放宽（左右 6px）+ line-height:1 让文字在框内垂直居中，不再贴边显挤 */
+  padding: 2px 6px;
+  line-height: 1;
 }
+
+/* 右侧执行箭头：与历史面板 .ch-actions / .ch-act 同款，hover 整行才浮现 */
+.qc-row .ch-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  margin-left: 4px;
+}
+.qc-row .ch-act {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+  /* 默认隐藏但保留 26px 占位，hover 整行才浮现（与历史面板箭头一致） */
+  opacity: 0;
+  transition: color 0.12s, transform 0.12s, opacity 0.12s;
+}
+.qc-row .ch-act svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.qc-row .ch-act:disabled { cursor: default; }
+.qc-row:hover .ch-act:not(:disabled) { opacity: 1; color: var(--accent); transform: scale(1.1); }
+.qc-row .ch-act:hover:not(:disabled) { transform: scale(1.2); }
+
+/* 右键菜单：与命令历史面板 .ch-ctx 同款 */
+.qc-ctx {
+  position: fixed;
+  z-index: 1000;
+  min-width: 140px;
+  padding: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  font-size: calc(var(--ui-font-size) - 1px);
+}
+.qc-ctx .ctx-item {
+  width: 100%;
+  text-align: left;
+  padding: 5px 10px;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  color: var(--fg);
+  cursor: default;
+  white-space: nowrap;
+}
+.qc-ctx .ctx-item:hover { background: var(--border-strong); }
+.qc-ctx .ctx-item.ctx-danger { color: var(--danger); }
+.qc-ctx .ctx-item.ctx-danger:hover { background: var(--danger); color: #fff; }
+.qc-ctx .ctx-sep { height: 1px; margin: 3px 4px; background: var(--border); }
 
 /* 快捷键录制输入：点击聚焦后按下组合键即录制 */
 .shortcut-box {
@@ -491,5 +650,14 @@ const confirmCreateGroup = () => {
   padding: 0 12px 8px;
   font-size: calc(var(--ui-font-size) - 2px);
   color: var(--success);
+}
+
+/* 空状态与历史面板一致 */
+.quick-panel .sp-empty {
+  padding: 20px 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
+  color: var(--fg-dim);
+  text-align: center;
+  font-style: normal;
 }
 </style>

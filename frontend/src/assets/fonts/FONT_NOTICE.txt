@@ -1,0 +1,23 @@
+Bundled font: AdwaitaMonoNerdFont-Regular.ttf
+Family (name ID 1/4): AdwaitaMono Nerd Font
+PostScript name (ID 6): AdwaitaMonoNF
+Version (ID 3/5): 3.5.1 / Version 34.1.0, Nerd Fonts 3.5.1
+
+Copyright (font name table, ID 0):
+  Copyright 2015-2026, Renzhi Li (aka. Belleve Invis, belleve@typeof.net).
+
+License (font name table, ID 13): SIL Open Font License, Version 1.1
+License reference (ID 14): https://openfontlicense.org/
+Full license text: OFL.txt in this directory.
+
+The font description (ID 10) points to the Iosevka project by Belleve Invis:
+  http://be5invis.github.io/Iosevka
+Nerd Fonts patch: https://github.com/ryanoasis/nerd-fonts
+
+The font file is redistributed unmodified with MyTerm. The copyright and license
+statements above are transcribed from the font's own name table; the license text
+is the official SIL OFL 1.1 document.
+
+No system fonts are bundled. "Microsoft YaHei UI" / "Microsoft YaHei" appear in
+CSS and Canvas font stacks as font-family names only, so Chinese glyphs are
+rendered by the fonts already installed on the user's Windows system.

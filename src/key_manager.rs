@@ -1,4 +1,4 @@
-//! key_manager —— SSH 密钥管理（Phase 6 M3）
+//! key_manager —— SSH 密钥管理
 //!
 //! 密钥元数据 + 私钥存于加密存储 `keys` 命名空间（整体 secrets.bin 已 AES-256-GCM 加密，
 //! 私钥本体无需再设 passphrase，避免双重加密复杂度）。提供生成 / 导入 / 列表 / 详情 / 删除 / 推送公钥。
@@ -108,7 +108,7 @@ fn meta_of(v: &Value, fallback_id: &str) -> KeyMeta {
     }
 }
 
-/// 生成一个密钥对（当前仅支持 ed25519；RSA 等请用导入）。
+/// 生成一个密钥对（ed25519 / rsa；其它类型请用导入）。
 #[tauri::command]
 pub fn key_generate(
     app: AppHandle,
@@ -116,18 +116,27 @@ pub fn key_generate(
     key_type: String,
     comment: String,
 ) -> Result<KeyMeta, String> {
-    if key_type != "ed25519" {
-        return Err("当前仅支持生成 ed25519；RSA 等请使用「导入」".into());
-    }
     if id.is_empty() || id.len() > 128 {
         return Err("invalid key id".into());
     }
-    // 用 ring 生成 32 字节种子（无需额外依赖）
-    let rng = ring::rand::SystemRandom::new();
-    let mut seed = [0u8; 32];
-    rng.fill(&mut seed).map_err(|_| "rng failed".to_string())?;
-    let keypair = Ed25519Keypair::from_seed(&seed);
-    let private = PrivateKey::from(keypair);
+    let private = match key_type.as_str() {
+        // Ed25519：ring 生成 32 字节种子（ring 不支持 RSA 密钥生成）
+        "ed25519" => {
+            let rng = ring::rand::SystemRandom::new();
+            let mut seed = [0u8; 32];
+            rng.fill(&mut seed).map_err(|_| "rng failed".to_string())?;
+            PrivateKey::from(Ed25519Keypair::from_seed(&seed))
+        }
+        // RSA：复用 russh 已开启的 ssh-key rsa 特性，固定 4096 位（生成较慢，前端有 busy 态）
+        "rsa" => PrivateKey::random(
+            &mut rand::rng(),
+            Algorithm::Rsa {
+                hash: Some(HashAlg::Sha256),
+            },
+        )
+        .map_err(|e| format!("生成 RSA 私钥失败: {e}"))?,
+        other => return Err(format!("不支持的密钥类型: {other}")),
+    };
 
     let (algorithm, fingerprint, public_key) = extract_meta(&private)?;
     let private_key = private
@@ -193,10 +202,9 @@ pub fn key_import(
 pub fn key_list(app: AppHandle) -> Result<Vec<KeyMeta>, String> {
     let store = secrets::open(&app)?;
     let mut out = Vec::new();
-    for id in store.list("keys") {
-        if let Some(v) = store.get("keys", &id) {
-            out.push(meta_of(&v, &id));
-        }
+    // 一次读盘解密整个命名空间：循环里逐条 get 会重复 N 次文件读取 + AES 解密
+    for (id, v) in store.namespace("keys") {
+        out.push(meta_of(&v, &id));
     }
     Ok(out)
 }
@@ -299,7 +307,7 @@ pub async fn key_push(
     Ok(out)
 }
 
-/// M4（Phase 6）：把主机 id 追加到某密钥的 `bindings`（去重），用于面板展示「该密钥绑定了几个主机」。
+/// 把主机 id 追加到某密钥的 `bindings`（去重），用于面板展示「该密钥绑定了几个主机」。
 /// 非命令内部函数：由 `create_ssh_session` 在建立连接时调用。失败静默（不影响主连接）。
 pub fn add_key_binding(app: &AppHandle, key_id: &str, host_id: &str) {
     let store = match secrets::open(app) {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * ThemePage —— 主区独立页面：主题选择（Phase 7「Dock 主题入口」）
+ * ThemePage —— 主区独立页面：主题选择（Dock 主题入口）
  *
  * 每个主题以一张预览卡片呈现（背景/面板/强调色 + 终端 ANSI 色条），点击即生效；
  * 选中状态写回 configStore.config.theme，由 deep watch 自动落盘到 config.yaml。
@@ -8,7 +8,7 @@
 import { onMounted, onUnmounted } from "vue";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
-import { THEMES } from "../theme";
+import { THEMES } from "../theme/theme";
 
 const panel = usePanelStore();
 const cfg = useConfigStore();
@@ -153,6 +153,9 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 .theme-card {
   display: flex;
   flex-direction: column;
+  /* 显式 stretch：个别 WebView2/浏览器内核对 <button> 上的 flex 子项默认收缩为内容宽，
+     导致预览区只占卡片一半宽度；声明 stretch 并给子项 100% 宽双保险，保证铺满整卡 */
+  align-items: stretch;
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -172,6 +175,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 }
 
 .card-preview {
+  width: 100%;
   padding: 10px;
   display: flex;
   flex-direction: column;
@@ -212,6 +216,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 }
 
 .card-meta {
+  width: 100%;
   padding: 9px 12px 11px;
   border-top: 1px solid var(--border);
 }

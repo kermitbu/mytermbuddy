@@ -4,10 +4,11 @@
  * 与用户原有的终端 tab 平级共存，互不覆盖）。
  *
  * 渲染：勾选的每台目标主机一块（头部主机名 + 群发目标标 + 实时终端画布）。
- * 执行：每块内嵌 TerminalCanvas，使用该主机专属的群发会话（bc_<hostId>，
- *       挂载时幂等 create_session → 立即显示提示符）；底部 BroadcastBar 回车
- *       即把命令写入各群发会话 PTY，输出经 session-output 事件实时回显在画布上。
- *       独立会话与用户已开的交互 tab 隔离，群发命令不会污染 vim/top 等会话。
+ * 执行：每块内嵌 TerminalCanvas，使用该目标的独立群发会话（bc_ 前缀，
+ *       挂载时按连接参数幂等 create_session / create_ssh_session → 立即显示提示符）；
+ *       底部 BroadcastBar 回车即把命令写入各群发会话 PTY，输出经 session-output
+ *       事件实时回显在画布上。独立会话不与主区 tab 共用 PTY，避免双画布争抢 resize
+ *       导致输出错乱；群发命令也不会污染 vim/top 等交互会话。
  */
 import { computed } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
@@ -33,16 +34,18 @@ const gridStyle = computed(() => {
       <div class="bpane-head">
         <span class="bpane-dot" />
         <span class="bpane-title">{{ t.label }}</span>
-        <span class="bpane-badge">{{ t.kind === "session" ? "复用会话" : "群发目标" }}</span>
+        <span class="bpane-badge">{{ t.kind === "session" ? "会话" : "主机" }}</span>
       </div>
       <div class="bpane-body">
-        <!-- 实时画布：session 类复用原会话 PTY（镜像主区窗口输出），host 类写 bc_ 新会话。
-             active=false 不自动抢焦点，点击分块即可本地键入。 -->
+        <!-- 实时画布：所有目标均为独立 bc_ 会话（携带各自连接参数创建），active=false
+             不自动抢焦点，点击分块即可本地键入。 -->
         <TerminalCanvas
           :session-id="t.sessionId"
           :host-id="t.hostId ?? ''"
           :session-name="t.label"
           :shell="t.shell"
+          :cwd="t.cwd"
+          :ssh="t.ssh"
           :active="false"
         />
       </div>

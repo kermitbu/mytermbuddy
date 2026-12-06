@@ -11,12 +11,21 @@
 use std::io::{Read, Write};
 use std::time::Duration;
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+#[cfg(windows)]
+use std::sync::OnceLock;
+#[cfg(windows)]
+/// Windows：spawn console 进程时不创建可见控制台窗口（Tauri 本身是 GUI 应用）
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
 use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::Receiver;
 
 use crate::channel::{DropOldQueue, CHANNEL_CAP};
+use crate::session::SessionRegistry;
 use crate::terminal::TermState;
 
 /// tick 间隔：终端输出批量攒包周期（16ms ≈ 一帧）
@@ -90,28 +99,42 @@ pub struct LocalShell {
     pub exec_path: Option<String>,
 }
 
-/// 启动期「固定位置」快速检测：仅判定 PATH / 已知安装目录是否命中，**不 spawn 进程**，
-/// 因此瞬时完成、可同步 seed（PowerShell / CMD / pwsh 必在，Git Bash 命中标准路径即在）。
-/// 注意 WSL 不在此列——其发行版需经 `wsl -l -q` 枚举（见 `detect_local_shells_deep`），
-/// 故启动时先不显示笼统的「WSL」，待后台枚举出具体发行版（Ubuntu/Debian…）再单独成行。
+/// 启动期快速检测：只做纯文件系统 stat，**不 spawn 任何进程**，可在 setup 主线程同步完成。
+///
+/// 旧实现里 Git Bash 走 `find_git_bash_path()`，最坏情况会同步 spawn `where.exe`、
+/// `reg`（两次）、`powershell.exe Get-PSDrive` 并遍历所有盘符，冷启动 PowerShell 常达数百
+/// 毫秒甚至秒级，且 setup 返回前窗口无法显示。现在快速版只查标准安装路径，命中时把绝对路径
+/// 一并写入 exec_path；非标路径与 WSL 发行版由后台 `detect_local_shells_deep` 补齐并
+/// 经 `session-list` 补推，首屏无需等待。
 #[tauri::command]
 pub fn detect_local_shells() -> Vec<LocalShell> {
     #[cfg(windows)]
     {
+        // 只探测一次 Git Bash：available 判定与 exec_path 共用结果
+        let git_bash = find_git_bash_path_fast();
         let candidates = [
             ("powershell", "PowerShell"),
             ("pwsh", "PowerShell 7"),
             ("cmd", "命令提示符 (CMD)"),
-            ("admincmd", "命令提示符（管理员CMD）"),
             ("gitbash", "Git Bash"),
         ];
         candidates
             .iter()
-            .map(|(id, name)| LocalShell {
-                id: id.to_string(),
-                name: name.to_string(),
-                available: shell_available(id),
-                exec_path: None,
+            .map(|(id, name)| {
+                let (available, exec_path) = if *id == "gitbash" {
+                    (
+                        git_bash.is_some(),
+                        git_bash.as_ref().map(|p| exec_path_for_command_line(p)),
+                    )
+                } else {
+                    (shell_available(id), None)
+                };
+                LocalShell {
+                    id: id.to_string(),
+                    name: name.to_string(),
+                    available,
+                    exec_path,
+                }
             })
             .collect()
     }
@@ -135,9 +158,10 @@ pub fn detect_local_shells() -> Vec<LocalShell> {
     }
 }
 
-/// 旁路深度检测（在启动阶段后台线程执行，会 spawn `wsl.exe` 并遍历额外目录，**不阻塞 UI**）。
+/// 旁路深度检测（在启动阶段后台线程执行，**不阻塞 UI**）。
 ///
-/// - Git Bash：固定位置未命中时，再扫描常见非标安装路径（GIT_HOME、scoop、`C:\tools\Git` 等）；
+/// - Git Bash：调用带缓存的 `find_git_bash_path()` 做全量探测（where/reg/盘符），补齐
+///   非标安装的 exec_path；`SessionManager::seed_local_shells` 会覆盖已有条目的空 exec_path；
 /// - WSL：存在 `wsl.exe` 时通过 `wsl -l -q` 枚举已安装发行版，每个发行版独立成行、
 ///   以发行版名展示（如 `Ubuntu` / `Debian`），不再笼统显示「WSL」；
 ///   Docker Desktop 的内部发行版（`docker-desktop` / `docker-desktop-data`）不作为可交互
@@ -147,16 +171,16 @@ pub fn detect_local_shells() -> Vec<LocalShell> {
 #[tauri::command]
 pub fn detect_local_shells_deep() -> Vec<LocalShell> {
     let mut out: Vec<LocalShell> = Vec::new();
-    // Git Bash：固定位置已命中则不重复；否则搜非标路径
-    if !shell_available("gitbash") {
-        if let Some(p) = find_gitbash_extra() {
-            out.push(LocalShell {
-                id: "gitbash".into(),
-                name: "Git Bash".into(),
-                available: true,
-                exec_path: Some(p),
-            });
-        }
+    // Git Bash：启动期快速 seed 只覆盖标准安装路径，这里补齐非标路径（结果进程内缓存）；
+    // 提前存入可让 create_session 的 host_exec 直接命中，无需每次新建终端重新探测
+    #[cfg(windows)]
+    if let Some(p) = find_git_bash_path() {
+        out.push(LocalShell {
+            id: "gitbash".into(),
+            name: "Git Bash".into(),
+            available: true,
+            exec_path: Some(exec_path_for_command_line(&p)),
+        });
     }
     // WSL：存在 wsl.exe 才枚举发行版（每台机器可能装了多个，也可能一个都没装）
     #[cfg(windows)]
@@ -173,26 +197,89 @@ pub fn detect_local_shells_deep() -> Vec<LocalShell> {
     out
 }
 
-/// 在固定位置之外的常见路径搜索 Git Bash 可执行文件，返回首个命中路径。
-fn find_gitbash_extra() -> Option<String> {
-    let extra = [
-        "C:\\Git\\bin\\bash.exe",
-        "C:\\tools\\Git\\bin\\bash.exe",
-        "C:\\ProgramData\\Git\\bin\\bash.exe",
-    ];
-    for p in extra {
+/// 启动期快速探测 Git Bash：只查标准安装路径（纯 stat，不 spawn 进程、不遍历盘符）。
+///
+/// setup 主线程同步调用它，必须瞬时返回；非标安装由后台 `detect_local_shells_deep`
+/// 走全量探测补齐。命中时把绝对路径写进 seed 的 exec_path，新建终端无需再探测。
+#[cfg(windows)]
+fn find_git_bash_path_fast() -> Option<String> {
+    for p in [
+        r"C:\Program Files\Git\bin\bash.exe",
+        r"C:\Program Files (x86)\Git\bin\bash.exe",
+        r"C:\Git\bin\bash.exe",
+        r"C:\tools\Git\bin\bash.exe",
+        r"C:\ProgramData\Git\bin\bash.exe",
+    ] {
         if path_exists(p) {
             return Some(p.to_string());
         }
     }
-    // 环境变量 GIT_HOME/bin/bash.exe
+    None
+}
+
+/// 全量探测结果缓存：后台深度检测与 `shell_command` 都取该路径，进程内只探测一次，
+/// 避免每次新建 Git Bash 终端都重复 spawn `where.exe` / `reg` 等外部进程。
+#[cfg(windows)]
+static GIT_BASH_PATH: OnceLock<Option<String>> = OnceLock::new();
+
+/// 全量自动检测 Git Bash 可执行文件路径，返回首个命中的绝对路径。
+///
+/// 查找顺序见 `detect_git_bash_path_slow`；结果由 `OnceLock` 缓存（含 None，
+/// 进程内安装 Git 后需重启才重新探测，属可接受的冷启动语义）。
+/// 调用方：后台深度检测（补 exec_path）与启动命令解析（`shell_command` GitBash 分支）。
+#[cfg(windows)]
+fn find_git_bash_path() -> Option<String> {
+    // 冷路径（新建终端时）clone 一次路径字符串，换取零重复进程探测
+    GIT_BASH_PATH
+        .get_or_init(detect_git_bash_path_slow)
+        .as_ref()
+        .cloned()
+}
+
+#[cfg(not(windows))]
+fn find_git_bash_path() -> Option<String> {
+    None
+}
+
+/// 查找优先级：1 标准安装路径 → 2 `where.exe git` 反推 → 3 注册表 InstallPath →
+/// 4 `GIT_HOME` → 5 Scoop → 6 所有盘符。仅由 `find_git_bash_path` 经 OnceLock 调用一次。
+#[cfg(windows)]
+fn detect_git_bash_path_slow() -> Option<String> {
+    // 1. 标准安装路径（与启动期快速探测共用，命中则完全无需 spawn）
+    if let Some(p) = find_git_bash_path_fast() {
+        return Some(p);
+    }
+
+    // 2. where.exe git → 反推 Git 根目录
+    if let Some(root) = git_root_from_where_git() {
+        let p = std::path::Path::new(&root).join("bin").join("bash.exe");
+        if p.exists() {
+            return Some(p.to_string_lossy().into_owned());
+        }
+    }
+
+    // 3. 注册表 InstallPath
+    for reg_path in [
+        r"HKCU\SOFTWARE\GitForWindows",
+        r"HKLM\SOFTWARE\GitForWindows",
+    ] {
+        if let Some(root) = query_reg_install_path(reg_path) {
+            let p = std::path::Path::new(&root).join("bin").join("bash.exe");
+            if p.exists() {
+                return Some(p.to_string_lossy().into_owned());
+            }
+        }
+    }
+
+    // 4. GIT_HOME 环境变量
     if let Ok(home) = std::env::var("GIT_HOME") {
         let p = std::path::Path::new(&home).join("bin").join("bash.exe");
         if p.exists() {
             return Some(p.to_string_lossy().into_owned());
         }
     }
-    // scoop：%USERPROFILE%\scoop\apps\git\current\bin\bash.exe
+
+    // 5. Scoop
     if let Ok(profile) = std::env::var("USERPROFILE") {
         let p = std::path::Path::new(&profile)
             .join("scoop")
@@ -205,7 +292,96 @@ fn find_gitbash_extra() -> Option<String> {
             return Some(p.to_string_lossy().into_owned());
         }
     }
+
+    // 6. 遍历所有驱动器根目录
+    if let Ok(drives) = all_drive_roots() {
+        for root in drives {
+            for sub in [r"Git\bin\bash.exe", r"tools\Git\bin\bash.exe"] {
+                let p = std::path::Path::new(&root).join(sub);
+                if p.exists() {
+                    return Some(p.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+
     None
+}
+
+/// 通过 `where.exe git` 从 PATH 中定位 git.exe，推导出 Git 安装根目录。
+///
+/// `where.exe` 输出形如 `D:\Programs\Git\cmd\git.exe`；Git 的 `cmd\` 目录只含
+/// 包装 shim（git.exe / bash.exe / ssh.exe 等），真正的 bash.exe 在相邻的 `bin\` 目录，
+/// 故 Git 根目录 = `cmd\git.exe` 的父目录的父目录。
+#[cfg(windows)]
+fn git_root_from_where_git() -> Option<String> {
+    let Ok(out) = std::process::Command::new("where.exe")
+        .arg("git")
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    else {
+        return None;
+    };
+    if !out.status.success() {
+        return None;
+    }
+    // where.exe 可能输出多个路径（PATH 中有多个 git），取第一个
+    let first_line = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .next()
+        .map(|l| l.trim().to_string())?;
+    let git_path = std::path::Path::new(&first_line);
+    // git.exe 通常在 <root>\cmd\ 或 <root>\bin\，取其父目录的父目录即根
+    let parent = git_path.parent()?;
+    parent.parent().map(|p| p.to_string_lossy().into_owned())
+}
+
+/// 查询 Windows 注册表中 GitForWindows 的 InstallPath 值。
+///
+/// 使用 `reg query` 命令而非 winreg crate，避免新增依赖；spawn 一次进程开销可忽略
+/// （仅在启动期检测 Git Bash 时调用）。
+#[cfg(windows)]
+fn query_reg_install_path(reg_key: &str) -> Option<String> {
+    let Ok(out) = std::process::Command::new("reg")
+        .args(["query", reg_key, "/v", "InstallPath"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    else {
+        return None;
+    };
+    if !out.status.success() {
+        return None;
+    }
+    // reg query 输出的 InstallPath 行形如：
+    // "    InstallPath    REG_SZ    D:\Programs\Git\"
+    // 按空白分割后取最后一个 token（值），去掉末尾反斜杠
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        if line.contains("InstallPath") {
+            let val = line.split_whitespace().last()?;
+            let trimmed = val.trim_end_matches('\\').trim_end_matches('/');
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// 枚举系统所有驱动器根目录（如 `C:\`、`D:\`）。
+///
+/// 早期用 `powershell.exe Get-PSDrive` 列出盘符，但 PowerShell 冷启动常达数百毫秒，
+/// 且在后台深度检测里与窗口首帧抢 CPU/磁盘。改为直接对 A-Z 盘符做 `Path::exists()`：
+/// 纯文件系统调用、零进程创建，网络映射盘与本地盘同样以盘符形式出现在结果里。
+#[cfg(windows)]
+fn all_drive_roots() -> Result<Vec<String>, String> {
+    let mut roots = Vec::new();
+    for letter in b'A'..=b'Z' {
+        let root = format!("{}:\\", letter as char);
+        if std::path::Path::new(&root).exists() {
+            roots.push(root);
+        }
+    }
+    Ok(roots)
 }
 
 /// Docker Desktop 的 WSL2 后端内部发行版名（大小写不敏感）。
@@ -252,6 +428,7 @@ fn enumerate_wsl_distros() -> Vec<String> {
     let Ok(out) = std::process::Command::new("wsl.exe")
         .env("WSL_UTF8", "1")
         .args(["-l", "-q"])
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
     else {
         return Vec::new();
@@ -268,7 +445,9 @@ fn decode_wsl_output(raw: &[u8]) -> String {
     let looks_utf16 = raw.len().is_multiple_of(2) && raw.iter().skip(1).step_by(2).any(|&b| b == 0);
     if looks_utf16 {
         let units: Vec<u16> = raw
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
         String::from_utf16_lossy(&units)
@@ -292,11 +471,8 @@ fn shell_available(id: &str) -> bool {
             "cmd" => path_exists("C:\\Windows\\System32\\cmd.exe"),
             // 管理员 CMD 与 cmd 同源：可启动性跟随 cmd.exe；实际以 gsudo 提权，gsudo 是否存在运行时再校验
             "admincmd" => path_exists("C:\\Windows\\System32\\cmd.exe"),
-            "gitbash" => {
-                path_exists("C:\\Program Files\\Git\\bin\\bash.exe")
-                    || path_exists("C:\\Program Files (x86)\\Git\\bin\\bash.exe")
-                    || exe_in_path("bash.exe")
-            }
+            // 启动期只走快速版（零 spawn）；全量探测由后台深度检测完成
+            "gitbash" => find_git_bash_path_fast().is_some(),
             "wsl" => exe_in_path("wsl.exe") || path_exists("C:\\Windows\\System32\\wsl.exe"),
             _ => false,
         }
@@ -390,6 +566,20 @@ fn split_cmd(s: &str) -> Vec<String> {
     out
 }
 
+/// 把检测到的可执行文件路径转成可安全拆分的命令行片段。
+///
+/// Git 可能装在 `C:\Program Files\Git`（路径含空格），而检测函数返回的是原始绝对路径；
+/// `split_cmd` 只认双引号，未加引号的路径会被拆成两个参数，导致 `spawn_command` 失败。
+/// 因此凡是写入 exec_path 的 Git Bash 路径统一加引号；`find_git_bash_path()` 返回的
+/// 原始路径仍供 `CommandBuilder::new` 直接使用，默认启动命令语义不变。
+fn exec_path_for_command_line(path: &str) -> String {
+    if path.contains('"') || !path.chars().any(char::is_whitespace) {
+        path.to_string()
+    } else {
+        format!("\"{path}\"")
+    }
+}
+
 /// 构造 shell 启动命令（按种类选择可执行与启动参数）
 fn shell_command(shell: ShellKind) -> CommandBuilder {
     match shell {
@@ -421,15 +611,10 @@ fn shell_command(shell: ShellKind) -> CommandBuilder {
             cmd
         }
         ShellKind::GitBash => {
-            // Git 安装路径（优先 64 位），以 login shell 启动，避免缺少 HOME/环境变量
-            let git = if path_exists("C:\\Program Files\\Git\\bin\\bash.exe") {
-                "C:\\Program Files\\Git\\bin\\bash.exe"
-            } else if path_exists("C:\\Program Files (x86)\\Git\\bin\\bash.exe") {
-                "C:\\Program Files (x86)\\Git\\bin\\bash.exe"
-            } else {
-                "bash.exe"
-            };
-            let mut cmd = CommandBuilder::new(git);
+            // 优先用统一检测定位的绝对路径，回退 PATH 中的 bash.exe
+            let git = find_git_bash_path().unwrap_or_else(|| "bash.exe".to_string());
+            let mut cmd = CommandBuilder::new(&git);
+            // 注意：bash 要求长选项排在短选项之前，否则报 "--: invalid option"
             cmd.args(["--login", "-i"]);
             cmd
         }
@@ -450,6 +635,52 @@ fn shell_command(shell: ShellKind) -> CommandBuilder {
     }
 }
 
+/// 解析 ble.sh 入口脚本路径：优先内置资源，回退到常见用户路径。
+///
+/// Tauri 打包后 `bundle.resources = ["resources/blesh"]` 可能落在
+/// `<resource_dir>/blesh/` 或 `<resource_dir>/resources/blesh/`，两种都探测；
+/// 开发态（`tauri dev` 不复制资源）直接用编译期工程目录兜底。
+fn resolve_blesh_path(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(dir) = app.path().resource_dir() {
+        candidates.push(dir.join("resources/blesh/ble.sh"));
+        candidates.push(dir.join("blesh/ble.sh"));
+    }
+    if let Ok(home) = app.path().home_dir() {
+        candidates.push(home.join(".local/share/blesh/ble.sh"));
+        candidates.push(home.join("blesh/ble.sh"));
+    }
+    // 开发态兜底：源码工程内的 resources/blesh（打包后此路径不存在，会自动跳过）
+    candidates
+        .push(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/blesh/ble.sh"));
+    candidates.push(std::path::PathBuf::from("/usr/local/share/blesh/ble.sh"));
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// 生成 `source <ble.sh>` 的 PTY 输入字节（gitbash 走 POSIX 路径：反斜杠换成斜杠）。
+/// ble.sh 官方支持在运行中的交互 shell 里 source 后 attach，因此无需改启动参数或污染 ~/.bashrc。
+fn ble_source_command(ble: &std::path::Path) -> Vec<u8> {
+    let ble_posix = ble.display().to_string().replace('\\', "/");
+    format!("source \"{}\"\n", ble_posix).into_bytes()
+}
+
+/// 已开启的 Git Bash 会话即时启用 Shell 增强：向后端输入通道发送 `source ble.sh`，
+/// 让正在运行的 shell 立即挂载 ble.sh（无需重开终端）。前端仅在当前会话为 Git Bash 时调用。
+#[tauri::command]
+pub fn enable_shell_enhancement(
+    registry: State<'_, SessionRegistry>,
+    app: AppHandle,
+    session_id: String,
+) -> Result<(), String> {
+    let ble = resolve_blesh_path(&app).ok_or_else(|| {
+        "未找到 ble.sh：请将其放到 resources/blesh 或 ~/.local/share/blesh".to_string()
+    })?;
+    registry
+        .send_input(&session_id, ble_source_command(&ble))
+        .then_some(())
+        .ok_or_else(|| format!("会话不存在或输入队列已满: {session_id}"))
+}
+
 /// 本地会话启动参数（参数对象，避免 spawn 函数参数列表过长）
 pub struct LocalSessionSpec {
     pub session_id: String,
@@ -462,6 +693,8 @@ pub struct LocalSessionSpec {
     pub cwd: Option<String>,
     /// 回滚历史行数上限（来自 config.scrollbackLines）
     pub scrollback: usize,
+    /// Shell 增强（ble.sh）：新建 Git Bash 会话时自动 source ble.sh
+    pub shell_enhancement: bool,
 }
 
 /// 创建本地 PTY 会话：spawn shell + 启动读/Term 双任务，返回 command 侧句柄
@@ -478,6 +711,7 @@ pub fn spawn_local_session(
         rows,
         cwd,
         scrollback,
+        shell_enhancement,
     } = spec;
     let pty_system = NativePtySystem::default();
     let pair = pty_system
@@ -492,7 +726,29 @@ pub fn spawn_local_session(
     // 启动命令：shell 种类 / exec 覆盖 + 起始目录。
     // 与文件管理面板共用 local_fs::default_shell_cwd()：显式传入且有效时用它，
     // 否则用统一默认目录（用户目录），避免便携模式下「终端在 user 目录、面板却在 exe 目录」。
+    // Shell 增强（ble.sh）：Git Bash 会话按配置开关自动 source ble.sh（语法高亮 / 补全增强）。
+    // Shell 增强（ble.sh）：保持 Git Bash 原有 `--login -i` 启动参数不变
+    // （实测 `--login --rcfile` 下登录 shell 只读 profile、会忽略 rcfile），
+    // 改为在 PTY 首帧输出后由 term_task 写入一次 `source ble.sh`（官方支持的运行中 attach），
+    // 既不改启动语义、也不污染用户 ~/.bashrc。其它 shell 完全不受影响。
     let mut command = resolve_command(shell, &exec_override);
+    let startup_inject: Option<Vec<u8>> = if shell == ShellKind::GitBash && shell_enhancement {
+        match resolve_blesh_path(&app) {
+            Some(ble) => {
+                // ble.sh 需要 256 色以上终端能力声明
+                command.env("TERM", "xterm-256color");
+                Some(ble_source_command(&ble))
+            }
+            None => {
+                log::warn!(
+                        "Shell 增强已开启但未找到 ble.sh：请将其放到 resources/blesh 或 ~/.local/share/blesh"
+                    );
+                None
+            }
+        }
+    } else {
+        None
+    };
     let start_dir = cwd
         .as_deref()
         .map(std::path::PathBuf::from)
@@ -506,21 +762,22 @@ pub fn spawn_local_session(
     // 父进程侧不再需要 slave（shell 已持有），立即释放句柄
     drop(pair.slave);
 
-    // 防御：ConPTY 偶发输出泵冻结（子进程存活但输出停在初始序列，resize 后才恢复）。
-    // 创建后立即做一次真实尺寸变化再复原，强制 conhost 刷新输出泵，消除首屏黑屏。
-    let shrink = PtySize {
-        rows: rows.saturating_sub(1).max(2),
-        cols,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
-    let _ = pair.master.resize(shrink);
-    let _ = pair.master.resize(PtySize {
-        rows,
-        cols,
-        pixel_width: 0,
-        pixel_height: 0,
-    });
+    // NOTE: 暂停 resize 抖动调试 Git Bash 光标下一行问题
+    // resize 抖动会向 shell 发送两次 SIGWINCH，可能导致 bash 在初始化期间
+    // 重新排版并产生一个额外换行/光标偏移。
+    // let shrink = PtySize {
+    //     rows: rows.saturating_sub(1).max(2),
+    //     cols,
+    //     pixel_width: 0,
+    //     pixel_height: 0,
+    // };
+    // let _ = pair.master.resize(shrink);
+    // let _ = pair.master.resize(PtySize {
+    //     rows,
+    //     cols,
+    //     pixel_width: 0,
+    //     pixel_height: 0,
+    // });
 
     let reader = pair
         .master
@@ -537,11 +794,13 @@ pub fn spawn_local_session(
     let pty_out = std::sync::Arc::new(DropOldQueue::new(PTY_QUEUE_CAP));
 
     // Term 状态共享句柄：term_task 独占锁做攒包/快照；滚动 command 短锁改 display_offset。
-    // 仅本地 PTY 启用启动期前导换行归一化：ConPTY / login profile 会注入前导 CRLF，
-    // 使 CMD / Git Bash 可见区顶部凭空多一空白行（PowerShell 无此现象）。
-    // SSH 远端字节流不启用（远端 MOTD / rc 首行属于真实内容，本迭代不碰远程 SSH 处理）。
     let mut term_state_inner = TermState::new_with_history(cols, rows, scrollback);
-    term_state_inner.enable_startup_crlf_strip();
+    term_state_inner.set_trace_id(&session_id);
+    // 群发专属会话（bc_ 前缀）关闭 resize 残影自愈：其输出是一次性命令结果（ls 等），
+    // 无 readline 重画残影；宽泛前缀匹配会误删相似的正常输出行、留下随机空行。
+    if session_id.starts_with("bc_") {
+        term_state_inner.disable_resize_heal();
+    }
     let term_state = std::sync::Arc::new(std::sync::Mutex::new(term_state_inner));
 
     // PTY 死亡通知（read task → term task，容量 1 一次性信号）：shell 退出/读错误时
@@ -553,23 +812,27 @@ pub fn spawn_local_session(
     let out_for_reader = std::sync::Arc::clone(&pty_out);
     runtime.spawn_blocking(move || pty_read_loop(reader, &out_for_reader, dead_tx));
 
-    // Term task：Term + writer 独占，tick 攒包推送
+    // Term task：Term + writer + PTY master 独占，tick 攒包推送。
+    // master 交给 term_task 而不是留在 SessionHandle：resize 必须在「解析字节」的同一线程、
+    // 同一 tick 内完成，才能保证 ConPTY 为新尺寸生成的重绘帧一定按新尺寸解析
+    // （见 term_task 内 resize 顺序说明）。
     runtime.spawn(term_task(
         session_id.clone(),
         app,
         std::sync::Arc::clone(&term_state),
         writer,
+        pair.master,
         pty_out,
         input_rx,
         resize_rx,
         dead_rx,
+        startup_inject,
     ));
 
     Ok(super::SessionHandle {
         input_tx,
         resize_tx,
         term: term_state,
-        master: Some(pair.master),
         child: Some(std::sync::Mutex::new(child)),
         ssh_close_tx: None,
     })
@@ -583,8 +846,6 @@ fn pty_read_loop(
 ) {
     // 栈上固定缓冲（9.6.2/9.6.4：热路径禁 Box、缓冲预分配）
     let mut buf = [0u8; 4096];
-    let mut first = true;
-    let mut early_count = 0u32; // 诊断：前 3 个数据包打点（正常时 PowerShell 提示符在首包后 0.2s 内到达）
     loop {
         match reader.read(&mut buf) {
             Ok(0) => {
@@ -592,18 +853,6 @@ fn pty_read_loop(
                 break;
             }
             Ok(n) => {
-                // 诊断日志：首个数据包证明 ConPTY 输出管道已通
-                if first {
-                    first = false;
-                    log::info!("pty_read_loop: first {} bytes received", n);
-                } else if early_count < 2 {
-                    early_count += 1;
-                    log::info!(
-                        "pty_read_loop: packet +{} bytes (early {})",
-                        n,
-                        early_count + 1
-                    );
-                }
                 out.push(Vec::from(&buf[..n]));
             }
             Err(e) => {
@@ -616,8 +865,9 @@ fn pty_read_loop(
     let _ = dead_tx.try_send(());
 }
 
-/// Term 主循环：16ms tick 攒包推快照 + select 即时处理输入/resize/PTY 死亡。
+/// Term 主循环：16ms tick 攒包推快照 + select 即时处理输入/PTY 死亡。
 /// state 由滚动 command 共享（Arc<Mutex>）：锁段内纯同步操作，不跨 await。
+/// resize 请求只在 tick 内应用（合并为最终尺寸），与字节解析同序，见 tick 内注释。
 // 参数较多但拆 builder 反而更糟（CODING_STANDARD §17 明确允许 too_many_arguments）
 #[allow(clippy::too_many_arguments)]
 async fn term_task(
@@ -625,40 +875,109 @@ async fn term_task(
     app: AppHandle,
     state: std::sync::Arc<std::sync::Mutex<TermState>>,
     mut writer: Box<dyn Write + Send>,
+    master: Box<dyn portable_pty::MasterPty + Send>,
     pty_out: std::sync::Arc<DropOldQueue>,
     mut input_rx: Receiver<Vec<u8>>,
     mut resize_rx: Receiver<(u16, u16)>,
     mut dead_rx: Receiver<()>,
+    mut startup_inject: Option<Vec<u8>>,
 ) {
     let mut ticker = tokio::time::interval(Duration::from_millis(FLUSH_INTERVAL_MS));
-    let mut first_emit = true; // 诊断：证明快照推送链路已通
+    // 临时诊断：resize 后的屏幕内容是否在 ConPTY 重绘后仍残留脏字符
+    let mut digest_pending = false;
     loop {
         tokio::select! {
             _ = ticker.tick() => {
                 // 锁段：排空 PTY 字节 + resize + 快照生成（dirty 由 TermState 内部标记）
-                let snapshot = {
+                let (snapshot, had_output, replies) = {
                     let mut st = state.lock().expect("term state poisoned");
-                    // 排空 PTY 字节（move 语义零 clone）；只要有新输出 feed_bytes 内部就置脏，
-                    // 否则快照永不重推、前端停在首帧，终端表现为「卡死不响应」
+                    // 顺序铁律：先解析【已缓冲】字节，再应用 resize。
+                    // ConPTY 的重绘帧只由我们调 master.resize 触发，因此此刻队列里的字节
+                    // 一定是在旧尺寸下产生的，必须按旧尺寸解析；应用新尺寸后再到达的字节
+                    // 才会按新尺寸解析。反过来（先 resize 再 feed）会把旧尺寸的重绘帧按新
+                    // 尺寸解析，光标被错放到别的行列，readline 随后在那里补画提示符——
+                    // 这正是「最大化/恢复几次后多出 `$` 行」的成因。
+                    let mut had_output = false;
                     for bytes in pty_out.drain() {
+                        had_output = true;
                         st.feed_bytes(&bytes);
                     }
-                    // resize 请求在 tick 内排空（Term grid 重排后需重推快照）
-                    while let Ok((cols, rows)) = resize_rx.try_recv() {
-                        st.resize(cols, rows);
+                    // 合并本轮所有 resize 请求，只应用最后一个：中间尺寸不再下发给 ConPTY，
+                    // 避免一次窗口动画引发多次 SIGWINCH 整屏重绘。
+                    let mut target = None;
+                    while let Ok(size) = resize_rx.try_recv() {
+                        target = Some(size);
                     }
+                    if let Some((cols, rows)) = target {
+                        // 关键：真正 resize 前再排空一次队列。PTY 读线程与本任务并行，
+                        // 首次 drain 之后仍可能塞入「旧尺寸下产生」的输出（高频输出时必然出现）；
+                        // 若不先解析，这批字节会等到下一 tick 才被按【新尺寸】解析，折行与光标
+                        // 随即错位。错位后 Git Bash 的 readline 会拿错误的 DSR 回执重画提示符，
+                        // 且静置不再有输出纠正，表现为「切 tab + 频繁输出后光标停在错误行」。
+                        for bytes in pty_out.drain() {
+                            had_output = true;
+                            st.feed_bytes(&bytes);
+                        }
+                        if let Err(e) = master.resize(portable_pty::PtySize {
+                            rows,
+                            cols,
+                            pixel_width: 0,
+                            pixel_height: 0,
+                        }) {
+                            log::warn!("term_task: PTY resize 失败: {e}");
+                        }
+                        st.resize(cols, rows);
+                        // 临时诊断：resize 后（ConPTY 重绘前）grid 里已有的内容，并标记
+                        // 下一批输出处理后再 dump 一次，用于定位残留脏字符。
+                        crate::cursor_trace::log(
+                            "rust",
+                            format!(
+                                "[{session_id}] SCREEN_AFTER_RESIZE {cols}x{rows} {}",
+                                st.screen_digest()
+                            ),
+                        );
+                        digest_pending = true;
+                    } else if digest_pending && had_output {
+                        crate::cursor_trace::log(
+                            "rust",
+                            format!("[{session_id}] SCREEN_AFTER_REPAINT {}", st.screen_digest()),
+                        );
+                        digest_pending = false;
+                    }
+                    // alacritty 在解析 `ESC[6n` 等查询时产生的应答（DSR 光标位置报告等），
+                    // 必须写回 PTY 才能让 shell/readline 获知真实光标位置。
+                    let replies = st.take_pty_replies();
                     if st.take_dirty() {
-                        Some(st.snapshot(&session_id))
+                        (Some(st.snapshot(&session_id)), had_output, replies)
                     } else {
-                        None
+                        (None, had_output, replies)
                     }
                 };
-                if let Some(snapshot) = snapshot {
-                    // 诊断日志：仅首帧打点，避免 60fps 刷屏
-                    if first_emit {
-                        first_emit = false;
-                        log::info!("term_task: first snapshot emitted for {session_id}");
+                if !replies.is_empty() {
+                    log::debug!("term_task: 写回终端应答 {} 字节", replies.len());
+                    crate::cursor_trace::log(
+                        "rust",
+                        format!(
+                            "[{}] REPLY_WRITE data={}",
+                            session_id,
+                            crate::cursor_trace::escape(&replies, 64),
+                        ),
+                    );
+                    if writer.write_all(&replies).and_then(|_| writer.flush()).is_err() {
+                        break;
                     }
+                }
+                // Shell 增强：等 PTY 首帧输出（shell 已完成初始化、进入交互态）后写入一次
+                // `source ble.sh`，避免命令在 shell 尚未就绪时被启动帧吞掉。
+                // 与键盘输入共用同一 writer（term_task 独占），写失败视为 PTY 已死。
+                if had_output {
+                    if let Some(inject) = startup_inject.take() {
+                        if writer.write_all(&inject).and_then(|_| writer.flush()).is_err() {
+                            break;
+                        }
+                    }
+                }
+                if let Some(snapshot) = snapshot {
                     // 无订阅者/窗口关闭时 emit 失败，静默即可
                     // 事件名不能含 `.`（Tauri v2 仅允许字母数字与 - / : _）
                     let _ = app.emit("session-output", snapshot);
@@ -669,10 +988,6 @@ async fn term_task(
                 if writer.write_all(&bytes).and_then(|_| writer.flush()).is_err() {
                     break;
                 }
-            }
-            Some((cols, rows)) = resize_rx.recv() => {
-                // 立即路径的 resize：置脏即可，快照由下一 tick 统一推送
-                state.lock().expect("term state poisoned").resize(cols, rows);
             }
             // PTY 死亡（shell 退出 / 读错误）：会话已终结，跳出主循环收尾
             _ = dead_rx.recv() => break,
@@ -691,9 +1006,160 @@ async fn term_task(
     log::info!("local session ended: {session_id}");
 }
 
+/// 读取指定进程的当前工作目录（文件管理面板打开时现查 shell 真实目录，
+/// 不依赖「面板常驻监听 cd 事件」，面板关闭期间的 cd 也能跟上）。
+///
+/// Windows 没有公开 API 可取别的进程 cwd，故按 PEB 读取（仅 x64）：
+/// OpenProcess → NtQueryInformationProcess(ProcessBasicInformation) 取 PEB
+/// → PEB.ProcessParameters → RTL_USER_PROCESS_PARAMETERS.CurrentDirectory.DosPath
+/// （UNICODE_STRING）。任一步失败返回 None，调用方回退到会话起始目录。
+/// 提权会话（管理员 CMD 经 gsudo 起的是另一个进程）拿不到句柄，同样回退。
+#[cfg(all(windows, target_pointer_width = "64"))]
+pub fn process_cwd(pid: u32) -> Option<String> {
+    win_cwd::process_cwd(pid)
+}
+
+/// Windows x64 PEB 读取实现（私有模块：常量/结构体/FFI 不外泄）
+#[cfg(all(windows, target_pointer_width = "64"))]
+mod win_cwd {
+    use std::ffi::c_void;
+
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const PROCESS_VM_READ: u32 = 0x0010;
+    /// PEB.ProcessParameters 偏移（x64）
+    const PEB_PROCESS_PARAMETERS: usize = 0x20;
+    /// RTL_USER_PROCESS_PARAMETERS.CurrentDirectory（CURDIR）偏移（x64）
+    const PROCESS_PARAMS_CURDIR: usize = 0x38;
+
+    #[repr(C)]
+    struct ProcessBasicInformation {
+        reserved1: *mut c_void,
+        peb_base_address: *mut c_void,
+        reserved2: [*mut c_void; 2],
+        unique_process_id: usize,
+        reserved3: *mut c_void,
+    }
+
+    /// CURDIR 开头的 UNICODE_STRING（Length/MaximumLength/Buffer），x64 下按 8 字节对齐
+    #[repr(C)]
+    struct UnicodeStringHeader {
+        length: u16,
+        maximum_length: u16,
+        _pad: u32,
+        buffer: *mut u16,
+    }
+
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtQueryInformationProcess(
+            handle: *mut c_void,
+            class: u32,
+            info: *mut c_void,
+            len: u32,
+            ret_len: *mut u32,
+        ) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn ReadProcessMemory(
+            handle: *mut c_void,
+            base: *const c_void,
+            buf: *mut c_void,
+            size: usize,
+            read: *mut usize,
+        ) -> i32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+
+    /// 读目标进程内存；读满 `size` 字节才算成功
+    unsafe fn read_mem(
+        handle: *mut c_void,
+        addr: *const c_void,
+        buf: *mut c_void,
+        size: usize,
+    ) -> Option<()> {
+        let mut read = 0usize;
+        if ReadProcessMemory(handle, addr, buf, size, &mut read) == 0 || read != size {
+            return None;
+        }
+        Some(())
+    }
+
+    /// 句柄有效后的 PEB → 参数块 → DosPath 读取链
+    unsafe fn read_cwd(handle: *mut c_void) -> Option<String> {
+        let mut pbi: ProcessBasicInformation = std::mem::zeroed();
+        let mut ret_len = 0u32;
+        let status = NtQueryInformationProcess(
+            handle,
+            0, // ProcessBasicInformation
+            &mut pbi as *mut ProcessBasicInformation as *mut c_void,
+            std::mem::size_of::<ProcessBasicInformation>() as u32,
+            &mut ret_len,
+        );
+        if status < 0 || pbi.peb_base_address.is_null() {
+            return None;
+        }
+        let mut params: *mut c_void = std::ptr::null_mut();
+        read_mem(
+            handle,
+            (pbi.peb_base_address as usize + PEB_PROCESS_PARAMETERS) as *const c_void,
+            &mut params as *mut *mut c_void as *mut c_void,
+            std::mem::size_of::<*mut c_void>(),
+        )?;
+        if params.is_null() {
+            return None;
+        }
+        let mut us: UnicodeStringHeader = std::mem::zeroed();
+        read_mem(
+            handle,
+            (params as usize + PROCESS_PARAMS_CURDIR) as *const c_void,
+            &mut us as *mut UnicodeStringHeader as *mut c_void,
+            std::mem::size_of::<UnicodeStringHeader>(),
+        )?;
+        if us.length == 0 || us.buffer.is_null() {
+            return None;
+        }
+        let mut buf = vec![0u16; (us.length as usize).div_ceil(2)];
+        read_mem(
+            handle,
+            us.buffer as *const c_void,
+            buf.as_mut_ptr() as *mut c_void,
+            us.length as usize,
+        )?;
+        Some(String::from_utf16_lossy(&buf))
+    }
+
+    pub fn process_cwd(pid: u32) -> Option<String> {
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, 0, pid);
+            if handle.is_null() {
+                return None;
+            }
+            let cwd = read_cwd(handle);
+            CloseHandle(handle);
+            cwd
+        }
+    }
+}
+
+#[cfg(all(windows, not(target_pointer_width = "64")))]
+pub fn process_cwd(_pid: u32) -> Option<String> {
+    None
+}
+
+#[cfg(unix)]
+pub fn process_cwd(pid: u32) -> Option<String> {
+    std::fs::read_link(format!("/proc/{pid}/cwd"))
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{is_docker_internal_distro, parse_wsl_distro_list};
+    use super::{
+        exec_path_for_command_line, is_docker_internal_distro, parse_wsl_distro_list, split_cmd,
+    };
 
     #[test]
     fn docker_internal_distros_are_ignored_case_insensitively() {
@@ -732,5 +1198,39 @@ mod tests {
             vec!["Ubuntu".to_string(), "Debian".to_string()]
         );
         assert!(parse_wsl_distro_list("docker-desktop").is_empty());
+    }
+
+    #[test]
+    fn gitbash_exec_path_with_spaces_is_single_command_token() {
+        // Git 装在 `C:\Program Files` 时，未加引号的原始路径会被 split_cmd 拆成两段，
+        // spawn_command 随之失败；写入 exec_path 前必须补引号。
+        let raw = r"C:\Program Files\Git\bin\bash.exe";
+        let quoted = exec_path_for_command_line(raw);
+        assert_eq!(quoted, r#""C:\Program Files\Git\bin\bash.exe""#);
+        assert_eq!(split_cmd(&quoted), vec![raw.to_string()]);
+
+        // 无空格路径（如 D:\Programs\Git）保持原样，避免无谓改变既有启动命令。
+        let plain = r"D:\Programs\Git\bin\bash.exe";
+        assert_eq!(exec_path_for_command_line(plain), plain);
+        assert_eq!(split_cmd(plain), vec![plain.to_string()]);
+    }
+
+    /// 验证 PEB 读取链（OpenProcess → ProcessParameters → CURDIR.DosPath）的偏移正确
+    #[test]
+    #[cfg(all(windows, target_pointer_width = "64"))]
+    fn process_cwd_reads_child_working_directory() {
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/c", "ping -n 10 127.0.0.1 > NUL"])
+            .current_dir("C:\\Windows")
+            .spawn()
+            .expect("spawn cmd.exe");
+        let cwd = crate::session::local::process_cwd(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        let cwd = cwd.expect("应能读到子进程 cwd");
+        assert!(
+            cwd.eq_ignore_ascii_case("C:\\Windows") || cwd.eq_ignore_ascii_case("C:\\Windows\\"),
+            "读到的 cwd 应为 C:\\Windows，实际 {cwd}"
+        );
     }
 }

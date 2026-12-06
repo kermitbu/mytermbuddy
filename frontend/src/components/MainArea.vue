@@ -2,24 +2,29 @@
 /**
  * MainArea —— 主区（终端工作区）
  *
- * Phase 2：Pane 容器 + Tab Bar + Canvas 2D 灰框占位 + 多 pane 分屏（PaneView 递归渲染）。
+ * Pane 容器 + Tab Bar + Canvas 2D + 多 pane 分屏（PaneView 递归渲染）。
  * - 渲染优先级：设置页(mainPage) > pane 工作区（含普通终端 tab 与「群发」视图 tab，二者共存）
  * - 左栏会话面板选中会话 → watch 联动 paneStore.openSessionTab（已有 tab 激活，没有则新开）
- * - pane 树为空时显示空态占位
+ * - pane 树为空（启动未连会话 / 关掉最后一个 tab）时显示欢迎页：应用图标 + 快捷键速查，
+ *   键位取自 configStore.shortcuts，随用户在设置里改键同步刷新
  *
- * Phase 3 才接 Rust 后端 PTY + Term + Canvas 真实绘制。
+ * 已接 Rust 后端 PTY + Term + Canvas 真实绘制。
  */
-import { watch } from "vue";
+import { watch, computed, defineAsyncComponent } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
 import { usePanelStore } from "../stores/panelStore";
 import { usePaneStore } from "../stores/paneStore";
-import { getPanelIconSvg } from "./icons";
-import SettingsPage from "./SettingsPage.vue";
-import ThemePage from "./ThemePage.vue";
-import PaneView from "./PaneView.vue";
+import { useConfigStore } from "../stores/configStore";
+import { normalizeCombo, splitCombos } from "../lib/shortcuts";
+// 设置页 / 主题页 / pane 树（含最重的 TerminalCanvas）首屏都不渲染：
+// mainPage 默认 null、pane.root 默认 null，改为按需加载可显著缩小启动期主 bundle。
+const SettingsPage = defineAsyncComponent(() => import("./SettingsPage.vue"));
+const ThemePage = defineAsyncComponent(() => import("./ThemePage.vue"));
+const PaneView = defineAsyncComponent(() => import("./PaneView.vue"));
 const session = useSessionStore();
 const panel = usePanelStore();
 const pane = usePaneStore();
+const cfg = useConfigStore();
 
 // 会话面板选中变化 → 打开/激活对应终端 tab（树空时自动建根 leaf）
 watch(
@@ -27,6 +32,46 @@ watch(
   () => pane.openSessionTab(session.selectedSession),
   { immediate: true },
 );
+
+/** 欢迎页一行：动作说明 + 拆成键帽的组合键 + 悬停提示（多组组合键时列出全部） */
+interface WelcomeItem {
+  label: string;
+  keys: string[];
+  title: string;
+}
+/** 配置里 `Ctrl+,` 经 splitCombos / normalizeCombo 会变成 `Ctrl+Comma`，展示时还原成 `,` */
+const displayKey = (k: string): string => (k === "Comma" ? "," : k);
+const displayCombo = (combo: string): string =>
+  combo.split("+").map((k) => displayKey(k.trim())).join("+");
+/**
+ * 一个动作可能配了多组快捷键（configStore 用逗号分隔，如 newTerminal="Ctrl+Shift+T,Alt+N"），
+ * 界面只展示一组：优先展示首选组合（新建会话优先 Alt+N），其余放进 title 供悬停查看。
+ * 拆分复用 shortcuts.ts 的 splitCombos，避免把 `Ctrl+,` 里的逗号误当成组合分隔符。
+ */
+const splitShortcut = (combos: string, preferred?: string) => {
+  const list = splitCombos(combos).map((s) => normalizeCombo(s.trim())).filter(Boolean);
+  const hit = preferred ? list.find((c) => c.toLowerCase() === preferred.toLowerCase()) : undefined;
+  const shown = hit ?? list[0] ?? "";
+  return {
+    keys: shown.split("+").map((k) => displayKey(k.trim())).filter(Boolean),
+    title: list.length > 1 ? `可用组合：${list.map(displayCombo).join(" / ")}` : displayCombo(shown),
+  };
+};
+/** 空态快捷键速查：前四项读真实配置（改键后自动刷新），第五项是固定的主侧栏开关键（Ctrl+B） */
+const welcomeItems = computed<WelcomeItem[]>(() => {
+  const sc = cfg.config.shortcuts;
+  const fromConfig = (label: string, combos: string, preferred?: string): WelcomeItem => ({
+    label,
+    ...splitShortcut(combos, preferred),
+  });
+  return [
+    fromConfig("新建默认会话", sc.newTerminal, "Alt+N"),
+    fromConfig("命令中心", sc.commandPalette),
+    fromConfig("搜索终端内容", sc.search),
+    fromConfig("打开设置", sc.openSettings),
+    { label: "切换主侧栏", keys: ["Ctrl", "B"], title: "Ctrl+B：显示 / 隐藏主侧栏" },
+  ];
+});
 </script>
 
 <template>
@@ -35,15 +80,29 @@ watch(
     <SettingsPage v-if="panel.mainPage === 'settings'" />
     <ThemePage v-else-if="panel.mainPage === 'theme'" />
     <!-- pane 工作区：递归渲染 pane 树（含普通终端 tab 与「群发」视图 tab，二者共存互不覆盖）；
-    // 树空显示占位 -->
+    树空（启动未连会话 / 最后一个 tab 关闭）显示欢迎页与快捷键速查 -->
     <div v-else class="pane-workspace">
       <PaneView v-if="pane.root" :node="pane.root" />
       <div v-else class="main-placeholder">
-        <div class="placeholder-icon" v-html="getPanelIconSvg('sessions')" />
-        <div class="placeholder-text">
-          <h2>主区（终端区域）</h2>
-          <p>在左侧「会话管理」选择一个会话以打开终端</p>
+        <div class="welcome-head">
+          <img class="welcome-logo" src="/app-icon.png" alt="MyTerm" />
+          <div class="welcome-intro">
+            <h1>MyTerm</h1>
+            <p class="welcome-desc">从左侧「会话管理」打开会话，或用快捷键开始</p>
+          </div>
         </div>
+        <div class="welcome-shortcuts">
+          <div v-for="it in welcomeItems" :key="it.label" class="welcome-row" :title="it.title">
+            <span class="welcome-label">{{ it.label }}</span>
+            <span class="welcome-keys">
+              <template v-for="(k, i) in it.keys" :key="`${it.label}-${i}`">
+                <span v-if="i" class="welcome-plus">+</span>
+                <kbd class="welcome-key">{{ k }}</kbd>
+              </template>
+            </span>
+          </div>
+        </div>
+        <p class="welcome-foot">快捷键可在「设置」中修改</p>
       </div>
     </div>
   </div>
@@ -68,31 +127,92 @@ watch(
   overflow: hidden;
 }
 
+/* 空态欢迎页：图标 + 引导语 + 快捷键速查，整体居中；只在 pane 树为空时出现 */
 .main-placeholder {
   flex: 1;
-  text-align: center;
-  align-self: center;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 26px;
+  padding: 24px;
+  overflow: auto;
+  color: var(--fg-dim);
+  user-select: none;
+}
+
+.welcome-head {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  text-align: left;
+}
+.welcome-logo {
+  width: 72px;
+  height: 72px;
+  flex-shrink: 0;
+  object-fit: contain;
+  border-radius: 12px;
+}
+.welcome-intro h1 {
+  margin: 0 0 6px;
+  font-size: calc(var(--ui-font-size) + 9px);
+  font-weight: 600;
+  color: var(--fg);
+}
+.welcome-intro p {
+  margin: 0;
+  font-size: calc(var(--ui-font-size) + 2px);
+  color: var(--fg-muted);
+}
+.welcome-intro .welcome-desc {
+  margin-top: 10px;
+  font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg-dim);
 }
 
-.placeholder-icon {
-  margin-bottom: 16px;
+.welcome-shortcuts {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  gap: 9px;
+  width: min(360px, 100%);
 }
-.placeholder-icon :deep(.codicon) {
-  width: 48px;
-  height: 48px;
-}
-
-.placeholder-text h2 {
-  margin: 0 0 12px 0;
-  font-size: calc(var(--ui-font-size) + 5px);
-  color: var(--fg);
-}
-
-.placeholder-text p {
-  margin: 4px 0;
+.welcome-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 32px;
   font-size: calc(var(--ui-font-size) - 1px);
+  color: var(--fg-muted);
+}
+.welcome-keys {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+/* 键帽：贴合主题的浅底 + 底边略厚，模拟桌面应用里的快捷键提示 */
+.welcome-key {
+  min-width: 22px;
+  padding: 2px 7px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--bg-elevated);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: calc(var(--ui-font-size) - 2px);
+  line-height: 1.4;
+  text-align: center;
+}
+.welcome-plus {
+  color: var(--fg-dim);
+  font-size: calc(var(--ui-font-size) - 2px);
+}
+.welcome-foot {
+  margin: 0;
+  font-size: calc(var(--ui-font-size) - 2px);
+  color: var(--fg-dim);
 }
 </style>

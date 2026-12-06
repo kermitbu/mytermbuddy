@@ -9,11 +9,27 @@
 import { computed, reactive, ref, watch, onMounted, onUnmounted } from "vue";
 import { usePaneStore } from "../stores/paneStore";
 import { useSessionStore, type Host, type Session } from "../stores/sessionStore";
+import { useConfigStore } from "../stores/configStore";
+import { usePinnedStore } from "../stores/pinnedStore";
 import GroupTree from "./GroupTree.vue";
-import { hostGlyph, hostGlyphColor, nf } from "../nerdIcons";
+import { hostGlyph, hostGlyphColor, nf } from "../theme/nerdIcons";
 
 const session = useSessionStore();
 const pane = usePaneStore();
+const cfg = useConfigStore();
+const pinnedStore = usePinnedStore();
+
+/**
+ * 点击主机项以外的位置（分组标题、空白、连接树、其他面板）时取消主机列表选中态。
+ * 用 pointerdown 捕获，早于行的 click 选中执行；主机行自身点击仍由 GroupTree 处理。
+ */
+const onDocPointerDown = (e: PointerEvent) => {
+  const target = e.target as HTMLElement | null;
+  if (!target || target.closest(".sp-item")) return;
+  if (session.selectedHostId) session.clearHostSelection();
+};
+onMounted(() => document.addEventListener("pointerdown", onDocPointerDown, true));
+onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown, true));
 // 两段折叠状态（false=展开，true=折叠），类 VSCode 资源管理器分区
 const collapsed = reactive({ groups: false, connections: false });
 const toggle = (key: "groups" | "connections") => {
@@ -22,7 +38,7 @@ const toggle = (key: "groups" | "connections") => {
 
 /** 连接树：主机父节点 + 该主机的会话子节点（一次 computed 生成，避免模板重复查询） */
 const connectionTree = computed(() =>
-  session.connectedHostList.map((h) => ({ host: h, sessions: session.hostSessions(h.id) })),
+  session.connectionTreeHosts.map((h) => ({ host: h, sessions: session.hostSessions(h.id) })),
 );
 
 /** 主机节点展开状态（按 hostId）；响应式对象，新增键也会被 Vue 追踪 */
@@ -43,10 +59,10 @@ watch(
 );
 /** 折叠/展开所有时统一设置所有主机节点 */
 const setAllHostsExpanded = (value: boolean) => {
-  for (const h of session.connectedHostList) expandedHosts[h.id] = value;
+  for (const h of session.connectionTreeHosts) expandedHosts[h.id] = value;
 };
 
-// --- 连接树会话子节点内联改名：两次有间隔的单击进入编辑，回车/失焦提交，Esc 取消 ---
+// --- 连接树会话子节点：单击选中、双击复制开新 tab；改名收归右键菜单 ---
 const vFocus = { mounted: (el: HTMLInputElement) => { el.focus(); el.select(); } };
 const editingId = ref<string | null>(null);
 const editingName = ref("");
@@ -54,40 +70,38 @@ const startEdit = (s: { id: string; name: string }) => {
   editingId.value = s.id;
   editingName.value = s.name;
 };
-/**
- * Windows 习惯：两次「有间隔的单击」改名——间隔太短（< RENAME_MIN，等同双击）不改名，
- * 间隔太长（> RENAME_MAX，视为两次独立选中）也不改名；只有落在 [MIN, MAX] 区间才进入改名。
- */
-const RENAME_MIN = 500;
-const RENAME_MAX = 1000;
-let lastClickId: string | null = null;
-let lastClickTs = 0;
 const onSessionClick = (s: { id: string; name: string }, hostId: string) => {
   if (editingId.value === s.id) return;
-  const now = Date.now();
-  const gap = now - lastClickTs;
-  if (lastClickId === s.id && gap >= RENAME_MIN && gap <= RENAME_MAX) {
-    lastClickId = null;
+  // 树里可同时展开多个主机，点非选中主机的会话时先切 selectedHostId，
+  // 保证 selectedHostSessions / selectedSession 与本节点一致，MainArea 才会切换
+  session.selectHost(hostId);
+  session.selectSession(s.id);
+};
+/** 双击会话节点：按设置页 tabDoubleClickAction 分发
+ * - duplicate（默认）：为该主机再开一个新会话 tab
+ * - rename：进入内联改名
+ * - none：无动作
+ */
+const onSessionDblClick = (s: Session, host: Host) => {
+  const action = cfg.config.tabDoubleClickAction;
+  if (action === "none") return;
+  if (action === "rename") {
     startEdit(s);
-  } else {
-    lastClickId = s.id;
-    lastClickTs = now;
-    // 树里可同时展开多个主机，点非选中主机的会话时先切 selectedHostId，
-    // 保证 selectedHostSessions / selectedSession 与本节点一致，MainArea 才会切换
-    session.selectHost(hostId);
-    session.selectSession(s.id);
+    return;
   }
+  session.openHostNewTab(host);
 };
 const commitEdit = (s: { id: string }) => {
   session.renameSession(s.id, editingName.value);
+  // 改名同步由 paneStore.renameTab 派发 SESSION_META_EVENT，pinnedStore 订阅后即时落盘
   editingId.value = null;
 };
 const cancelEdit = () => {
   editingId.value = null;
 };
 
-// --- 连接树右键菜单：主机 = 关闭该主机全部连接；连接 = 关闭 / 复制 / 重命名 ---
-/** 菜单目标：主机父节点或某个具体连接（host 完整对象供「复制」复用其 shell/ssh 配置） */
+// --- 连接树右键菜单：主机 = 关闭全部连接；连接 = 钉住 / 重命名 / 再开一个 / 关闭 ---
+/** 菜单目标：主机父节点或某个具体连接（host 完整对象供「再开一个」复用其 shell/ssh 配置） */
 type MenuTarget =
   | { kind: "host"; host: Host }
   | { kind: "session"; session: Session; host: Host };
@@ -100,7 +114,8 @@ const closeMenu = () => {
 /** 打开菜单：按视口边界裁剪，贴右/下边缘时菜单不会被截断 */
 const openMenu = (e: MouseEvent, target: MenuTarget) => {
   const MENU_W = 160;
-  const MENU_H = target.kind === "host" ? 40 : 108;
+  // 会话菜单 4 项（钉住/取消钉住 + 重命名 + 再开一个 + 关闭），主机菜单 1 项
+  const MENU_H = target.kind === "host" ? 40 : 144;
   ctxMenu.value = {
     x: Math.min(e.clientX, window.innerWidth - MENU_W - 8),
     y: Math.min(e.clientY, window.innerHeight - MENU_H - 8),
@@ -140,6 +155,16 @@ const renameConnection = () => {
   startEdit(t.session);
 };
 
+/** 钉住 / 取消钉住连接：钉住后保存该 tab 的类型、所在目录与名字，下次启动自动恢复。
+ *  会话 id 统一取 session.id（本地会话 = tab.id，SSH 会话 = tab.sessionId，pin 内部两者都匹配） */
+const togglePinConnection = () => {
+  const t = ctxMenu.value?.target;
+  closeMenu();
+  if (t?.kind !== "session") return;
+  if (pinnedStore.isPinned(t.session.id)) pinnedStore.unpinSession(t.session.id);
+  else pinnedStore.pinSession(t.session.id);
+};
+
 /** 点击菜单外部 / Esc 关闭；捕获阶段判断菜单内部，避免菜单项 click 落空 */
 const onGlobalPointerDown = (e: PointerEvent) => {
   if (ctxMenuEl.value && e.target instanceof Node && ctxMenuEl.value.contains(e.target)) return;
@@ -159,7 +184,7 @@ onUnmounted(() => {
 
 
 
-// --- 新建分组（弹窗）：Phase 1 仅前端生成顶层分组；Phase 4 可对接真实分组同步 ---
+// --- 新建分组（弹窗）：前端生成顶层分组并同步到 Rust / 数据库 ---
 const showGroupDialog = ref(false);
 const groupNameInput = ref("");
 const openGroupDialog = () => {
@@ -181,7 +206,7 @@ const allCollapsed = computed(
     collapsed.groups &&
     collapsed.connections &&
     session.areAllGroupsCollapsed() &&
-    session.connectedHostList.every((h) => !isExpanded(h.id)),
+    session.connectionTreeHosts.every((h) => !isExpanded(h.id)),
 );
 const toggleAll = () => {
   if (allCollapsed.value) {
@@ -225,7 +250,7 @@ const onLeaveRoot = () => {
         </span>
         <span class="sp-head-title">主机列表</span>
         <div class="sp-tools">
-          <button class="sp-tool" title="新建连接" @click.stop="session.requestCreateHost()">
+          <button class="sp-tool" title="添加主机" @click.stop="session.requestCreateHost()">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
           </button>
           <button class="sp-tool" title="新建分组" @click.stop="openGroupDialog">
@@ -262,6 +287,16 @@ const onLeaveRoot = () => {
           <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
         </span>
         <span class="sp-head-title">连接列表</span>
+        <div class="sp-tools">
+          <button class="sp-tool" title="新建群发" @click.stop="session.showBroadcastDialog = true">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M9.3 3.1 3.1 5.4H2.3A1.3 1.3 0 0 0 1 6.7v2.6a1.3 1.3 0 0 0 1.3 1.3h.8l6.2 2.3z" />
+              <path d="M4.1 10.7v2.1a1 1 0 0 0 1 1h.5a1 1 0 0 0 1-1v-1.5" />
+              <path d="M11.4 5.4a3.4 3.4 0 0 1 0 5.2" />
+              <path d="M13.2 3.7a6 6 0 0 1 0 8.6" />
+            </svg>
+          </button>
+        </div>
       </div>
       <div v-show="!collapsed.connections" class="sp-list">
         <template v-for="node in connectionTree" :key="node.host.id">
@@ -277,11 +312,32 @@ const onLeaveRoot = () => {
             <span class="sp-caret" :class="{ 'is-collapsed': !isExpanded(node.host.id) }">
               <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
             </span>
-            <span class="sp-dot on" />
+            <!-- 远程连接断开后仍留在此树中：绿点变红点，提示曾连过但当前不可用 -->
+            <span
+              class="sp-dot"
+              :class="node.host.connected ? 'on' : 'lost'"
+              :title="node.host.connected ? '已连接' : '连接已断开'"
+            />
             <span class="sp-ico" :style="{ color: hostGlyphColor(node.host) }">
               {{ nf(hostGlyph(node.host)) }}
             </span>
             <span class="sp-name">{{ node.host.name }}</span>
+            <!-- 主机 tab 显隐开关（会话数 badge 左侧）：隐藏后该主机的 tab 不在主区 TabBar
+                 展示标签，仅激活中的 tab 例外（点选连接列表具体会话即临时显示）；
+                 张眼=正常展示，闭眼（accent 色）=已隐藏。@click.stop 避免触发主机行选中/折叠 -->
+            <button
+              v-if="node.host.sessionCount"
+              class="sp-hide-tabs"
+              :class="{ 'is-hidden': pane.hiddenHostTabs.has(node.host.id) }"
+              :title="pane.hiddenHostTabs.has(node.host.id) ? '显示该主机的标签页' : '隐藏该主机的标签页'"
+              @click.stop="pane.toggleHostTabsHidden(node.host.id)"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M1.5 8s2.7-4.3 6.5-4.3S14.5 8 14.5 8s-2.7 4.3-6.5 4.3S1.5 8 1.5 8z" />
+                <circle cx="8" cy="8" r="2.1" />
+                <path v-if="pane.hiddenHostTabs.has(node.host.id)" d="M2.5 2.8l10.8 10.4" />
+              </svg>
+            </button>
             <!-- 会话数 badge：来自 Rust SessionManager session_count -->
             <span v-if="node.host.sessionCount" class="sp-badge">{{ node.host.sessionCount }}</span>
           </div>
@@ -292,10 +348,23 @@ const onLeaveRoot = () => {
               v-for="s in node.sessions"
               :key="s.id"
               class="sp-item sp-tree-session"
-              :class="{ sel: session.selectedSessionId === s.id }"
+              :class="{ sel: session.selectedSessionId === s.id, 'is-dead': s.dead === true }"
               @click="onSessionClick(s, node.host.id)"
+              @dblclick="onSessionDblClick(s, node.host)"
               @contextmenu.prevent.stop="openMenu($event, { kind: 'session', session: s, host: node.host })"
             >
+              <!-- 钉住标识列：固定在名字左侧；未钉住时留空占位，保证各行名字对齐 -->
+              <span
+                class="sp-pin"
+                :title="editingId !== s.id && pinnedStore.isPinned(s.id)
+                  ? '已钉住：保存此连接的目录与名字，下次启动自动恢复；断线不解除，主动关闭标签则清理'
+                  : undefined"
+              >
+                <svg v-if="editingId !== s.id && pinnedStore.isPinned(s.id)" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M9.5 2.5l4 4-2.6.7-2.4 2.4-.7 2.9-4.2-4.2 2.9-.7 2.4-2.4z" />
+                  <path d="M5.6 10.4L2.5 13.5" />
+                </svg>
+              </span>
               <input
                 v-if="editingId === s.id"
                 v-model="editingName"
@@ -308,6 +377,12 @@ const onLeaveRoot = () => {
                 @blur="commitEdit(s)"
               />
               <span v-else class="sp-name">{{ s.name }}</span>
+              <!-- 断开标记：远程断线后会话保留在列表（红点），点击激活既有 tab 自动重连 -->
+              <span
+                v-if="editingId !== s.id && s.dead"
+                class="sp-dead-dot"
+                title="连接已断开 · 点击重新激活将自动重连"
+              />
               <!-- 悬停出现的关闭小叉：点击断开该连接（阻止冒泡避免触发选中/改名） -->
               <span
                 v-if="editingId !== s.id"
@@ -337,8 +412,11 @@ const onLeaveRoot = () => {
         <button class="sp-ctx-item" @click="closeHostConnections">关闭主机连接</button>
       </template>
       <template v-else>
+        <button class="sp-ctx-item" @click="togglePinConnection">
+          {{ pinnedStore.isPinned(ctxMenu.target.session.id) ? "取消钉住" : "钉住" }}
+        </button>
         <button class="sp-ctx-item" @click="renameConnection">重命名</button>
-        <button class="sp-ctx-item" @click="duplicateConnection">复制</button>
+        <button class="sp-ctx-item" @click="duplicateConnection">再开一个连接</button>
         <button class="sp-ctx-item" @click="closeConnection">关闭</button>
       </template>
     </div>
@@ -346,7 +424,7 @@ const onLeaveRoot = () => {
 
   <!-- 新建分组弹窗 -->
   <Teleport to="body">
-    <div v-if="showGroupDialog" class="modal-mask" @click.self="cancelCreateGroup">
+    <div v-if="showGroupDialog" class="modal-mask" @click.self="cancelCreateGroup" v-esc-close="cancelCreateGroup">
       <div class="modal">
         <div class="modal-title">新建分组</div>
         <div class="modal-body">
@@ -394,6 +472,44 @@ const onLeaveRoot = () => {
 .sp-tree-session .sp-close:hover {
   background: var(--border-strong);
   color: var(--fg);
+}
+
+/* 钉住标识：位于名字左侧常驻显示，配色取主题强调色。
+   不设 margin-right：与名字的间距交给 .sp-item 的 gap: 8px，和主机列表图标/文字间距一致 */
+.sp-tree-session .sp-pin {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  display: flex;
+  align-items: center;
+  color: var(--accent);
+}
+.sp-tree-session .sp-pin svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* 钉住行的关闭小叉与普通行同一套悬停显隐（.sp-tree-session:hover .sp-close）：
+   不再常驻显示，钉住取消走右键菜单的「取消钉住」入口 */
+
+/* SSH 断开会话：名字降透明 + 红点标记；条目保留在列表中，点击激活既有 tab 自动重连 */
+.sp-tree-session.is-dead .sp-name {
+  opacity: 0.55;
+}
+.sp-dead-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--danger);
+}
+.sp-tree-session.is-dead .sp-close {
+  margin-left: 6px;
 }
 
 /* 连接树右键菜单：深色浮层，配色全部取自主题 CSS 变量 */
@@ -448,7 +564,7 @@ const onLeaveRoot = () => {
 .session-panel .sp-section > .sp-head {
   flex-shrink: 0;
   padding-left: 6px;
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--hover);
 }
 
 /* 主机分组区：高度贴合内容，最多占左栏 50%。
@@ -485,12 +601,13 @@ const onLeaveRoot = () => {
   margin-bottom: 4px;
 }
 
-/* VSCode 风格：分区头部工具按钮（新建连接/新建分组/折叠所有）默认隐藏，鼠标悬停分区头时淡入 */
+/* VSCode 风格：分区头部工具按钮（添加主机/新建分组/折叠所有/新建群发）默认隐藏，
+   鼠标进入整个分区（标题或列表区域）时淡入，避免入口只在标题上悬停才出现、过于隐蔽 */
 .sp-tools {
   opacity: 0;
   transition: opacity 0.12s ease;
 }
-.sp-head:hover .sp-tools {
+.sp-section:hover .sp-tools {
   opacity: 1;
 }
 
@@ -582,14 +699,52 @@ const onLeaveRoot = () => {
   color: var(--fg);
 }
 
-/* 子节点容器：左侧引导线（类 VSCode 树），子项相对父节点缩进一级 */
+/* 主机行 tab 显隐按钮（会话数 badge 左侧）：margin-left:auto 与 badge 一起推到行右端；
+   张眼=正常展示，闭眼（accent 色）=该主机 tab 已从 TabBar 隐藏 */
+.sp-hide-tabs {
+  margin-left: auto;
+  flex-shrink: 0;
+  width: 13px;
+  height: 13px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--fg-dim);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.sp-hide-tabs svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+}
+.sp-hide-tabs:hover {
+  color: var(--fg);
+}
+.sp-hide-tabs.is-hidden {
+  color: var(--accent);
+}
+/* 全局 .sp-badge 用 margin-left:auto 推右；按钮出现后两个 auto 会平分剩余空间，
+   故主机行内 badge 归零、紧随按钮（按钮的 auto 承担推右职责） */
+.sp-tree-host .sp-badge {
+  margin-left: 0;
+}
+
+/* 子节点容器：左侧引导线对齐父节点折叠箭头中心（12px 内边距 + 16px 箭头 / 2），
+   与主机列表分组引导线同一套视觉基准 */
 .sp-tree-children {
   margin-left: 19px;
   border-left: 1px solid var(--border);
 }
-/* 子项文字对齐到父节点图标列（父节点 caret+状态点之后），形成清晰的父子层次 */
+/* 子项图钉列距引导线 8px，与主机列表「引导线→主机图标」间距一致；
+   避免具体连接名字右侧留大片空白 */
 .sp-tree-children .sp-item,
 .sp-tree-children .sp-empty {
-  padding-left: 32px;
+  padding-left: 8px;
 }
 </style>

@@ -1,5 +1,2082 @@
 # AI 变更记录
 
+## 2026-12-02 版本号升级到 0.8.1
+
+- 背景/动机：按用户要求将应用版本从 0.8.0 提升到 0.8.1（修订号）。
+- 关键改动点：统一更新全仓版本声明——`Cargo.toml`、`Cargo.lock`（myterm 包条目）、`tauri.conf.json`、`package.json`、`package-lock.json`、`frontend/package.json`、`frontend/package-lock.json`、`README.md` 当前版本表格。
+- 验证：grep 全仓核对无遗留 0.8.0 应用版本引用（仅剩第三方依赖 0.8.0 与 AICHANGELOG 历史记录，不涉及）。
+
+## 2026-12-02 候选列表打开时 Tab 不再采用候选，始终透传给 shell 原生补全
+
+- 背景/动机：用户期望列表提示弹窗打开时按 Tab 做 shell 原生补全（bash 习惯），但此前列表模式下 Tab 被拦截为「采用当前高亮候选」，与习惯冲突。
+- 关键改动点：`TerminalCanvas.vue` keydown 处理移除列表模式下对 plain Tab 的拦截（原 preventDefault + acceptSuggest），Tab 一律透传终端交给 shell；采用候选入口保留 →/Alt+L，执行入口保留 Alt+Enter 与 Alt+1..5；同步订正采用写入等待的注释与弹窗底部键位提示（title 与可见文案均去掉「Tab 采用」）。
+- 约束与权衡：不再提供「Tab 采用」路径后，想要 bash 式 Tab 补全无需先关列表（此前需 Alt+H/Esc），交互更顺；ghost 模式行为不变（本就不拦截 Tab）。
+- 验证：`npm run build`（vue-tsc + vite）零 error。
+
+## 2026-12-02 主题页预览卡片加固：显式 stretch + 子项 100% 宽，防 button flex 收缩 quirk
+
+- 背景/动机：用户反馈主题选择页卡片的效果图只显示约一半宽度（收缩为内容宽、居左）。本机无法直接复现：dev 实例（CDP 探针实测 DPR 1.25 / 1.0、1366x768 双显示器、最大化）与 headless Edge 下 `.card-preview` 均铺满整卡（288.65/290.66px），生产构建 CSS 语义一致——判断是个别 WebView2 运行时/环境对 `<button>` 上的 flex 子项默认收缩（非 stretch）的 quirk。
+- 关键改动点：`ThemePage.vue` `.theme-card` 显式声明 `align-items: stretch`；`.card-preview` 与 `.card-meta` 显式 `width: 100%`，双保险保证预览区与元信息区在任意内核下都铺满整卡宽度。
+- 验证：`npm run build`（vue-tsc + vite）零 error；CDP 探针复测 `align-items: stretch`、预览宽度 288.65/290.66 铺满，截图确认视觉正常。
+
+## 2026-12-02 版本号升级到 0.8.0
+
+- 背景/动机：按用户要求将应用版本从 0.7.0 提升到 0.8.0（次版本号）。
+- 关键改动点：统一更新全仓版本声明——`Cargo.toml`、`Cargo.lock`（myterm 包条目）、`tauri.conf.json`、`package.json`、`package-lock.json`、`frontend/package.json`、`frontend/package-lock.json`、`README.md` 当前版本表格。
+- 验证：grep 全仓核对无遗留 0.7.0 引用（仅剩第三方依赖 0.7.0-rc.11 与 AICHANGELOG 历史记录，不涉及）。
+
+## 2026-12-02 密码与已存密码整合：主机弹窗密码行改组合框；秘钥面板「凭据对」更名「密码」
+
+- 背景/动机：认证下拉里「密码 / 凭据对 / 密钥」三项并存、凭据对是独立模式，概念割裂；用户希望像「分组」一样在一个输入框里手动输入或下拉选已存密码，且「凭据对」名称不直观。
+- 关键改动点：
+  - `NewHostDialog.vue`：认证下拉收敛为「密码 / 密钥」两项（credential 降为内部态，界面不再单独暴露）。密码行改组合框（复用 `.group-combo/.group-pop` 交互，下拉铺满输入框宽度）：手动输入密码，或点右侧 ▾ 下拉选已保存密码——选中即取回明文回显到输入框（可二次编辑），自动回填主机用户名；软盘保存开关对两种状态都生效（未选=新建凭据对，已选=把修改同步回写该密码，选中时默认开启），明文切换与 × 清除（保留输入文本转为手动模式）同样对两种状态生效。保存优先级：已选已存密码 > 软盘新建 > 手动输入。
+  - `SshKeysPanel.vue`：面向用户的「凭据对」文案统一改为「密码」——区块标题、新建弹窗标题、空态/提示/删除确认；占位示例改为 `user@192.168.1.5` 与主机密码下拉自动命名对齐。后端命名空间仍为 credentials，数据兼容不动。
+- 约束与权衡：凭据条只显示 id 与用户名、不显示密码（明文不出加密 KV）；选中已存密码回显明文改变了此前「明文不出加密 KV 到前端」的约束——现经 `credential_get` 按需临时取用（仅前端内存、不落盘），换取密码管理器的「查看/二次编辑」体验；下拉交互复用分组下拉的 `mousedown.prevent` 模式（焦点不丢失、选完即收），未做键盘导航——弹窗场景点击操作为主，保持简单。
+- 验证：`npm run build`（vue-tsc）零 error。
+
+## 2026-12-02 添加主机密码模式新增「保存密码为凭据对」选项
+
+- 背景/动机：密码登录的主机每次添加都要手动在秘钥面板先建凭据对；希望输密码时顺手勾选保存，复用上一条的凭据引用链路。
+- 关键改动点：`NewHostDialog.vue` 密码输入框右侧新增常驻软盘图标开关（悬停 title 提示「保存密码为凭据对『user@address』」，激活态高亮 accent 色）——固定占位，不改变弹窗尺寸；保存时先 `credential_create`（同 id 覆盖更新），主机认证自动切换为 `credential` 引用该凭据——明文密码只落加密 KV、不进主机表，改密码只需改秘钥库一处。凭据 id 自动取 `用户名@地址`（用户名留空退回地址），与主机默认命名一致便于查找；每次打开弹窗重置勾选。
+- 约束与权衡：id 采用 `user@address` 自动生成而非让用户命名（少一次输入；同主机改密码=覆盖更新，语义正确）；`createCredential` 为异步 fire-and-forget（`void`），失败仅影响秘钥库缺失该凭据、主机仍按 credential 模式保存并在连接时报「凭据不存在」，未做回滚——凭据创建与主机保存无事务，保持简单。
+- 验证：`npm run build`（vue-tsc）零 error。
+
+## 2026-12-02 添加主机支持直接引用已存凭据对（密码明文只存后端加密 KV）
+
+- 背景/动机：秘钥面板已支持创建「用户名+密码」凭据对，但添加主机时仍要手动再输一遍密码；希望在添加/编辑主机时直接选择凭据对复用，且不把明文密码带进前端。
+- 关键改动点：
+  - 后端 `hosts.rs`：`HostRecord` 新增 `credential_id`（SQLite 建列 + 旧库 `ALTER TABLE` 增量迁移），`auth_method` 枚举放行 `credential`；写入前校验补长度护栏。
+  - 后端 `session/mod.rs` `create_ssh_session`：新增 `credential_id` 参数——非空时从加密 KV（`credentials` 命名空间）取回明文密码覆盖入参，凭据缺失/未设密码直接报错；明文仅在本函数内存使用，不经前端回传。
+  - 前端认证链路全线透传 `credentialId`：`sessionStore`（Host/HostRecord/hasCredential/openHostNewTab/updateHost/createHost/toRecord/fromRecord）、`paneStore`（ssh 类型 + updateHostConnection 补丁）、`TerminalCanvas`（invoke 传参）、`pinnedStore`（开机恢复钉住连接）、`BroadcastTargetDialog`（群发目标）。
+  - `NewHostDialog`：认证下拉新增「凭据对」——列出秘钥库凭据（id + 用户名），选中自动回填用户名（已填不覆盖）；补全凭据流程的保存门槛同步覆盖；编辑时回显已选凭据。
+- 约束与权衡：采用「引用凭据 id」而非「把密码复制进主机表」——密码改一处处处生效、明文不出加密 KV，与 keyId 引用密钥的既有模式对称；代价是凭据被删除后引用主机会在连接时报「凭据不存在」（明确报错优于静默明文残留）；`host.password` 在 credential 模式下留空，切回密码模式需重新输入。
+- 验证：`cargo clippy --all-targets -D warnings` 零 warning；`npm run build`（vue-tsc）零 error。
+
+## 2026-12-02 文件图标颜色主题感知：浅色主题自动换深色变体（修复 Gruvbox Light 下目录图标发白）
+
+- 背景/动机：文件面板的 Nerd 字体图标色是固定的品牌色，多为「为深底调的浅色系」（目录黄 #f9e2af、JS 黄、JSON/图片灰等），切到浅色主题（Gruvbox Light / Latte / GitHub Light）后与浅底几乎融为一体，用户反馈不清晰。
+- 关键改动点：
+  - `nerdIcons.ts`：`FILE_GLYPH_COLORS`（固定 hex）重构为 `FILE_ICON_COLORS`（`{cp, dark, light?}`，light 缺省 = 明暗同色、对比度足够）；13 个浅色系图标补 light 变体（同色相加深：目录/压缩包 #f9e2af→#b57614，Shell 绿 →#3f9c22，灰系 →#6c6f85 等）；`fileGlyphColor` 改为返回 `var(--ficon-<codepoint>)` 变量引用，未收录图标仍回退 `var(--fg-muted)`。
+  - `theme.ts` `applyTheme`：按主题 `mode` 把每项写入 `--ficon-<codepoint>`（light 取变体），与既有语义变量同一写入时机——切主题零重渲染。
+- 约束与权衡：品牌色语义保留（Python 蓝、TypeScript 蓝、YAML 红等深色两套同值）；light 变体为手工挑选的同色相加深值（未做逐主题精调，一套浅色变体通吃所有 light 主题）；主机图标品牌色（`GLYPH_COLORS`）未纳入本次范围，同样存在浅底可读性问题，待用户反馈再统一处理。
+- 验证：`npm run build`（vue-tsc）零 error。
+
+## 2026-12-02 文件管理：本地文件新增「打开方式…」（不识别的格式可选本机程序打开）
+
+- 背景/动机：`local_open` 依赖系统默认关联，遇到无关联的扩展名（如 `.xyz`、未注册格式）就无法打开；需要一个「选本地软件打开」的入口，对齐资源管理器的「打开方式」。
+- 关键改动点：
+  - `shell_integration.rs` 新增 `show_open_with_dialog` 命令：Windows 走 shell32 `SHOpenWithDialog`（windows crate 已有绑定，零新依赖），与资源管理器「打开方式」一致——列已装应用 + 浏览本机程序；`OAIF_ALLOW_REGISTRATION` 允许勾选「始终使用此应用」注册默认关联（不传 `OAIF_REGISTER_DEFAULT`，绝不静默改默认），`OAIF_EXEC` 选完立即打开；路径经 `normalize_shell_path` 归一并校验存在；COM STA 显式初始化 + 守卫配对反初始化（与 `show_system_context_menu` 同模式）。
+  - `SftpPanel.vue`：本地文件右键在「用默认程序打开」下新增「打开方式…」（仅 Windows 渲染，前端守卫 + 后端 cfg 双层）；处理函数 `openWithFromMenu` 复用 `joinPath` 与统一错误行。
+- 约束与权衡：对话框模态阻塞命令线程直至用户关闭（与系统菜单命令同模式，线程池承受）；仅 Windows 提供（`SHOpenWithDialog` 为 shell32 专有），非 Windows 报错文案明确。
+- 验证：`cargo clippy --all-targets -D warnings` 零 warning；`npm run build`（vue-tsc）零 error。
+
+## 2026-12-02 文件管理：本地文件右键「用默认程序打开」提为菜单第一条
+
+- 背景/动机：本地文件右键菜单第一条是「下载此文件」，常用操作「用默认程序打开」排在后面，不符合资源管理器的习惯；用户要求把打开放第一条。
+- 关键改动点：`SftpPanel.vue` 右键条目菜单重排——本地文件时「用默认程序打开」置顶，「下载此文件」随其后；目录仍以「进入目录」为首选，远端文件菜单（下载 / 编辑此文件）不变。
+- 约束与权衡：仅调整渲染顺序，处理函数复用不变；打开入口只对本地文件渲染，远端菜单首条仍为下载。
+- 验证：`npm run build`（vue-tsc）零 error。
+
+## 2026-12-02 快速命令分组内命令行的竖向引导线移除
+
+- 背景/动机：快速命令面板分组下的命令行左侧画了 1px 竖向引导线（沿用会话侧栏 GroupTree 的做法），但命令行本身已有底分隔线与斑马纹，再叠加竖线视觉噪音，用户反馈观感怪异。
+- 关键改动点：`QuickCommandsPanel.vue` 删除 `.qc-row.in-group::before` 引导线规则与模板上的 `in-group` class、`--qc-guide-left` 样式变量及 `GROUP_GUIDE_LEFT`/`CARET_CENTER` 常量；组内层级仅靠缩进（`GROUPED_COMMAND_INDENT`）表达。同批按用户反馈：组内缩进 30px → 23px（回收约半个字符宽 ≈7px），命令行文字相对分组标题左移，层级落差从 16px 收敛到 9px；快捷键徽标 `.qc-key` 放宽内边距（`padding: 2px 6px` + `line-height: 1` + `white-space: nowrap`），文字不再贴边、框内垂直居中，整体高度不变；选中态改为点击面板外即取消（复用面板已有的全局 pointerdown 捕获监听，store 新增 `clearSelect` action），与主机列表「点击别处取消选中」交互一致。
+- 约束与权衡：不再与侧栏会话树视觉完全一致（会话树引导线保留，其行没有斑马纹/分隔线，竖线不冲突）；快速命令分组层级只有一层，缩进已足够。
+- 验证：`npm run build`（vue-tsc）零 error。
+
+## 2026-12-02 修复钉住连接行的关闭小叉常驻显示
+
+- 背景/动机：钉住的连接行右侧关闭小叉此前被 `.sp-tree-session:has(.sp-pin svg) .sp-close` 规则设为常驻 0.55 透明度（当时考虑「钉住行常需要取消入口」），与其它行「悬停才出现」的显隐逻辑不一致，视觉上多余。
+- 关键改动点：`SessionPanel.vue` 删除该特殊规则，钉住行小叉回到与普通行完全相同的悬停显隐（`.sp-tree-session:hover .sp-close` → opacity 1）；钉住的取消入口仍保留在行右键菜单「取消钉住」。
+- 约束与权衡：小叉悬停逻辑收敛为单一路径，零特例；牺牲「不悬停也能一眼找到取消钉住按钮」的可达性——右键菜单入口足够。
+- 验证：`npm run build`（vue-tsc）零 error。
+
+## 2026-12-02 文件管理支持本地编辑打开：远端文件本地改、保存自动同步（含外部修改冲突检测）
+
+- 背景/动机：文件管理此前对远端文件只能下载/上传，改一个配置文件要手动来回搬运；希望右键直接用本地常用编辑器打开远端文件，保存后自动同步回远端，且必须感知「编辑期间远端被外部修改」的冲突，绝不静默覆盖。
+- 关键改动点：
+  - `sftp.rs`：新增远程本地编辑子系统——`sftp_edit_open`（拉远端文件到工作副本 `appData/remote-edit/<hash>/<文件名>` 并用系统默认程序打开）、`sftp_edit_resolve`（冲突确认后强制上传）、`sftp_edit_close`（停止同步，保留本地副本）、`sftp_edit_list`（面板重开恢复状态）；`EditWatchRegistry`（Tauri State）登记同步任务，`EditShared` 共享远端 mtime 基线；后台巡检任务 `edit_watch_task`：本地 mtime 每 2s 轮询、改动后等一拍确认稳定再同步（防编辑器分段写入读到半截），上传前 stat 远端 mtime 与基线比对，不一致发 `conflict` 事件交前端确认；无待同步时每 6s 低频巡检远端，外部修改发 `remote_changed` 提醒（只提醒不阻断）；副本被删/远端被删/SSH 断连发 `stopped` 并自摘除。事件统一走 `sftp.edit`（kind: synced/conflict/remote_changed/error/stopped）。
+  - `sftp.rs::cleanup_edit_copies` + `main.rs`：应用启动时清空上次运行遗留的工作副本（此时不可能有活动同步任务，整体删除安全）；注册新命令与 `EditWatchRegistry`。
+  - `local_fs.rs`：新增 `local_open`——本地文件/目录用系统默认程序打开（复用 tauri-plugin-opener，无新依赖），经 `checked_path` 护栏。
+  - `SftpPanel.vue`：远端文件右键新增「编辑此文件（保存自动同步）」（同步中变为「停止编辑同步」）；本地文件右键新增「用默认程序打开」；监听 `sftp.edit` 事件——`conflict` 弹确认框（确认调 `sftp_edit_resolve` 覆盖上传，取消则保留远端版本下次保存再确认），其余转黄色提示条（`.sftp-notice`，与红色错误行并列）；面板挂载时 `sftp_edit_list` 恢复编辑中列表，卸载时对称解绑监听。
+- 约束与权衡：变更检测用轮询（本地 2s / 远端 6s）而非 notify crate，避免新增依赖（规范第 8 条），编辑器保存本身离散、2s 粒度足够；watch_id 取会话+路径哈希截断 u32（前端 JS Number 精度），冲突概率可忽略且最坏只是复用已有任务；同步任务在后端常驻，面板关闭不影响编辑与同步，同一文件重复打开幂等复用（只再次唤起编辑器）；冲突确认用 `window.confirm` 与面板现有删除确认同风格（自定义弹窗按规范需全局挂载，此处沿用轻量方案）；本地副本在同步停止后保留不删，尊重编辑器中可能未保存的内容。
+- 验证：`cargo check --all-targets` 通过；`npm run build`（vue-tsc）零 error；`cargo clippy --all-targets --all-features -D warnings` 零 warning、`cargo fmt --all` 已执行（顺带清掉 3 处历史遗留 clippy 违规：terminal/mod.rs 测试的单元素 for 循环与冗余闭包、cursor_trace.rs 测试的 useless vec，均为测试代码机械改写）；`cargo test --bins`（local_fs 8 + cursor_trace 3）全过。
+
+## 2026-12-02 文件管理默认隐藏隐藏文件，三点菜单可开关显示
+
+- 背景/动机：文件管理面板此前原样列出所有条目，Linux 的 `.` 文件（`.bashrc`/`.git` 等）与 Windows 隐藏文件混在列表里干扰浏览；对齐资源管理器习惯，默认隐藏、需要时在「更多操作」（三个点）菜单里打开。
+- 关键改动点：
+  - `local_fs.rs`：`LocalEntry` 新增 `hidden` 字段——Windows 取 DOS 隐藏属性位（`FILE_ATTRIBUTE_HIDDEN`，`std::os::windows::fs::MetadataExt::file_attributes`），`.` 开头按 Linux 惯例统一视为隐藏（断链/无权限条目 meta 缺失时按名字规则兜底）。
+  - `sftp.rs`：`SftpEntry` 新增 `hidden`（`.` 开头；SFTP 协议不透出 Windows DOS 隐藏属性，统一按 Unix 惯例）。
+  - `SftpPanel.vue`：`showHidden` 开关（localStorage 持久化，key `myterm.sftpShowHidden`）+ `visibleEntries` 过滤渲染；三点菜单新增「显示隐藏文件」勾选项（切换后菜单保持打开以便看到勾选变化）；过滤后目录非空但全部为隐藏项时提示「含隐藏文件，可在更多操作里开启显示」。
+  - 隐藏判定收敛在后端条目字段，前端只做过滤零重复逻辑；刷新/重命名/删除等操作仍基于完整 `entries`，选中名不受过滤影响（隐藏条目不渲染即不可选中）。
+- 约束与权衡：隐藏是纯展示层过滤，后端仍返回全部条目（切换开关无需重新列目录）；Windows 上 `.` 开头文件（如 `.git`）也按隐藏处理，规则跨端统一而非严格跟随 Explorer 语义；TerminalCanvas 的 cd 模糊跳转本就跳过 `.` 目录（`safe_fuzzy_name`），与默认视图一致。
+- 验证：`cargo test local_fs` 8 个全过（`list_dir` 单测补 `.dotfile` 隐藏断言）；`npm run build`（vue-tsc）零 error；`cargo clippy --all-targets -D warnings` 零 warning（应用关闭后补跑）。
+
+## 2026-12-02 连接列表主机行新增 tab 显隐开关
+
+- 背景/动机：同一主机常开多个终端 tab，用户希望临时聚焦其他主机时能把某主机的 tab 整体从主区 TabBar 隐藏，减少标签栏噪音；且需要保留「点选具体会话即可临时显示」的快捷路径，而非强制先取消隐藏。
+- 关键改动点：
+  - `paneStore` 新增 `hiddenHostTabs`（Set\<hostId\>，整体替换保证响应式）与 `toggleHostTabsHidden` action，作为显隐状态单一数据源；仅内存态，tab 不持久化故无需落盘。
+  - `PaneView` leaf 的 TabBar 渲染列表改为 `barTabs`：过滤「隐藏主机的 tab」，仅激活中的那个例外（切走自动再隐藏）；显示区 TerminalCanvas 循环不过滤，保持全部挂载 + v-show 语义，避免后台终端组件销毁重建丢失输出订阅（性能红线）。
+  - `SessionPanel` 连接列表主机行在会话数 badge 左侧新增眼睛按钮（张眼=展示、闭眼 accent 色=已隐藏），`@click.stop` 避免触发行选中/折叠；样式上按钮接管 `margin-left: auto` 推右、行内 badge 归零紧随其后（避免两个 auto margin 平分剩余空间）。
+- 约束与权衡：隐藏粒度是主机级（按钮挂在主机行），单 tab 级显隐不做；`Ctrl+Tab` 全局切换（stepTab）仍会走到隐藏 tab 并激活显示——激活即例外可见，与「选中才显示」语义一致；本地 shell 的合成主机 tab（`local-*`，新建默认终端产生，不在连接列表）无入口也不受影响。
+- 验证：`npm run build`（vue-tsc）零 error 后交付。
+
+## 2026-12-02 编码规范改为 .agent Skill 单一源头，移除 docs 原文
+
+- 背景/动机：编码规范同时存在于 `docs/` 原文与 `.agent/skills/myterm-coding-standard/references/` 副本两处，存在双源失同步风险；用户确认改用 Skill 内副本作为唯一源头，实现跨 IDE 复用。
+- 关键改动点：
+  - Skill 重构为标准 Agent Skills 格式：`.agent/skills/myterm-coding-standard/SKILL.md`（frontmatter name/description + 核心红线摘要）+ `references/rust-standard.md`、`references/frontend-standard.md`（完整规范全文副本，与原 docs 文件 SHA256 一致）。
+  - 以 junction 链接接入各 IDE：`.trae/skills/myterm-coding-standard` 与 `.claude/skills/myterm-coding-standard` 均指向 `.agent` 下的 skill 目录（junction 为本地文件系统特性，不随 git 同步，协作者克隆后需自行创建）。
+  - 经哈希比对确认副本一致后，移除 `docs/CODING_STANDARD.md` 与 `docs/TS_CODING_STANDARD.md`（回收站可恢复）；`docs/KEYMAP.md`、`docs/PROMPT_TEMPLATE.md` 非编码规范，保留。
+  - 源码注释中的 `CODING_STANDARD 9.x` / `§17` 等按名称引用无需改动，可在 skill references 中检索到相同章节号。
+- 约束与权衡：规范编辑入口从 `docs/` 转移到 `.agent/skills/.../references/`（改规范即改副本，改完无需同步）；放弃此前「Skill 提炼入口、docs 为人读原文」的双文件方案；`.agent` 不被 IDE 自动加载，依赖 junction 桥接。
+- 验证：`Get-FileHash` 比对 docs 原文与 references 副本 SHA256 完全一致后删除；junction 建成后实测经链接可读取 `SKILL.md` 与 `references/`。
+
+## 2026-12-02 变更记录移至仓库根目录 + 编码规范封装为项目级 Skill
+
+- 背景/动机：变更日志是 AI 协作高频读写入口，放 `docs/` 层级偏深；编码规范此前只有人读文档，AI 助手需要每次手动索引，封装成项目级 Skill 后可随工程发布并被自动加载。
+- 关键改动点：
+  - `docs/AICHANGELOG.md` 经 `git mv` 移至仓库根目录 `AICHANGELOG.md`；同步修正活引用（`.agent/conventions.md` 三处、`src/session/ssh.rs` 注释一处），changelog 内部历史条目按规约不改写，`docs/` 内引用本就写「仓库根目录」无需调整。
+  - 新增 `.trae/skills/myterm-coding-standard/SKILL.md`：规约索引 + 硬红线 + 交付门槛 + AICHANGELOG 四段式 + 快捷键冲突二次确认 + 文档同步 + Git 工作流。放在 TRAE 项目 Skill 标准发现路径 `.trae/skills/`（`.agent/` 下不会被自动加载），随工程提交发布。
+  - `.agent/conventions.md` 规约索引表新增 Skill 入口一行，并说明其与 `docs/` 原文的关系（Skill 是执行入口，人读以原文为准）。
+- 约束与权衡：Skill 内容从既有规约提炼为「入口 + 红线 + 门槛」，不复制全文，避免与 `docs/` 原文双源失同步；skill 位置与最初设想的 `.agent/` 不同，是自动发现的硬性要求。
+- 验证：Skill frontmatter/name/description 按 Create 规范逐项自检通过（name 与目录一致、description 无冒号空格、含触发条件）；引用的规约文件与组件路径均实际存在。
+
+## 2026-11-29 README 重写为正式对外项目说明
+
+- 背景/动机：原 `README.md` 定位为内部精简版，仅有构建说明，无法直接用于 AtomGit 等公开仓库首页。
+- 关键改动点：
+  - 重写 `README.md`：新增项目简介、功能特性（终端 / SSH 与主机 / 文件管理 / 效率工具 / 外观）、技术栈、目录结构、环境要求、快速开始、配置与数据、常用快捷键、文档索引、平台限制与致谢。
+  - 构建章节按当前 `tauri.conf.json` 更新：`bundle.active=true`、`targets=all`，产物含 `target/release/bundle/` 安装包；补充 Linux 构建依赖与便携模式说明。
+  - 快捷键表与 `frontend/src/stores/panelStore.ts` 的 `PANEL_SHORTCUTS`、`docs/KEYMAP.md` 逐项核对后写入。
+- 约束与权衡：仅改文档，不动代码与依赖；仓库当前无 `LICENSE` 文件，故未声明许可证，也未放置无实际文件的截图占位。
+- 验证：文档中的版本号、构建脚本、数据目录、快捷键与源码/配置实际值逐项核对；纯文档改动无需编译。
+
+## 2026-11-29 主机右键菜单将「打开」置顶
+
+- 背景/动机：打开主机是右键菜单里最常用的操作，原先排在中段。
+- 关键改动点：`frontend/src/components/GroupTree.vue` 主机右键菜单顺序调整为：打开、重命名、编辑、复制为新主机、删除。
+- 约束与权衡：仅调整顺序，无逻辑变化。
+- 验证：`npx vue-tsc --noEmit` 通过。
+
+## 2026-11-29 前端目录归拢：工具模块收进 lib/、主题相关收进 theme/
+
+- 背景/动机：`frontend/src` 根目录混放 12 个工具/引导模块，层级不清晰，找代码需要先猜位置。
+- 关键改动点：
+  - 新增 `frontend/src/lib/`：`commands`、`fastTooltip`、`overlayScrollbar`、`escClose`、`shortcuts`、`panelFocus`、`statusTips`、`historyTrie`、`cursorTrace`。
+  - 新增 `frontend/src/theme/`：`theme`、`bootTheme`、`nerdIcons`、`nerd-font.css`。
+  - 同步更新 `App.vue`、`main.ts`、stores 及 16 个组件的 import 路径。
+  - `nerd-font.css` 内字体相对路径由 `./assets/fonts/...` 改为 `../assets/fonts/...`，避免移动后字体 404。
+- 约束与权衡：只做文件移动与路径替换，不改逻辑；`components` 仍保持平铺，超大组件拆分另行安排。
+- 验证：`npx vue-tsc --noEmit` 通过；`npm run build` 通过，字体被正确打包为 `dist/assets/AdwaitaMonoNerdFont-Regular-*.ttf`。
+
+## 2026-11-29 删除分组支持选择「主机上移」或「一并删除」
+
+- 背景/动机：此前删除分组只能把主机迁移到上一级，无法连同组内主机一起删除。
+- 关键改动点：
+  - `frontend/src/stores/sessionStore.ts` 的 `deleteGroup(groupId, { deleteHosts })`：`deleteHosts` 为真时逐个调用 `deleteHost`（关闭终端并同步 `remove_host` / `host_remove`），否则沿用迁移到上一级。
+  - `frontend/src/components/GroupTree.vue` 分组右键菜单：空分组显示「删除分组」；有主机时显示「删除分组（主机上移）」与「删除分组及主机」，各自给出对应确认文案。
+- 约束与权衡：本地环境分组仍受保护；一并删除不逐个弹确认，由分组级确认覆盖。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：有主机的分组右键出现两个选项，行为分别符合预期。
+
+## 2026-11-29 本地环境分组禁止删除
+
+- 背景/动机：本地环境分组由本机 shell 自动生成，误删会让本机 shell 入口消失。
+- 关键改动点：
+  - `frontend/src/stores/sessionStore.ts` 将 `LOCAL_ENV_GROUP` 提升为模块级导出常量；`deleteGroup` 遇到路径为「本地环境」的分组直接返回。
+  - `frontend/src/components/GroupTree.vue` 右键该分组时显示禁用的「本地环境不可删除」，不提供删除操作。
+- 约束与权衡：UI 按分组名判定（顶层为本地环境），其它同名嵌套分组也会显示禁用，属罕见场景。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：右键本地环境分组无删除项，其它分组仍可删除。
+
+## 2026-11-29 点击分组/空白处取消主机选中
+
+- 背景/动机：主机列表选中主机后，点击分组标题或其他区域选中态仍保留，像被粘住。
+- 关键改动点：`frontend/src/stores/sessionStore.ts` 新增 `clearHostSelection`；`frontend/src/components/SessionPanel.vue` 在捕获阶段监听 `pointerdown`，目标不在 `.sp-item` 上且有选中主机时清空 `selectedHostId`。
+- 约束与权衡：只清主机高亮，不改 `selectedSessionId`，主区终端不受影响；点击右键菜单项时同样会清除，属操作后自然结束。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：点击分组、空白、其他面板后主机高亮消失；点击主机行仍保持选中。
+
+## 2026-11-29 分组支持右键删除
+
+- 背景/动机：分组只能新建和拖拽，无法删除。
+- 关键改动点：
+  - `frontend/src/stores/sessionStore.ts` 新增 `deleteGroup(groupId)`：递归收集分组子树内主机并迁移到上一级（根级即无分组），同步 `set_host_group` / `host_set_group` 持久化，再移除分组节点。
+  - `frontend/src/components/GroupTree.vue` 分组标题增加右键菜单（`kind` 区分主机 / 分组），根容器不提供删除；组内仍有主机时确认提示「N 台主机将移动到上一级分组」。
+- 约束与权衡：分组本身不落库，删除空分组后重启不会恢复；删除分组会连同子分组一起移除，主机不删除只上移。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：右键分组出现「删除分组」；非空分组提示数量，确认后主机上移、分组消失。
+
+## 2026-11-29 主机列表支持选中，右键先选中再弹菜单
+
+- 背景/动机：主机列表单击没有选中态，右键弹出菜单后看不出菜单作用于哪台主机。
+- 关键改动点：`frontend/src/components/GroupTree.vue` 单击主机调用 `session.selectHost(h.id)`；右键菜单打开前先选中该主机；行节点增加 `sel` 类与本地选中样式（弱蓝填充 + 左侧 accent 条，与连接树一致）。
+- 约束与权衡：选中只改变高亮，不切换主区会话；开终端仍需双击或右键「打开」。复用全局 `selectedHostId`，与连接树状态保持一致。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：单击 / 右键主机时出现选中高亮，菜单打开期间保持。
+
+## 2026-11-29 主机表单标签右对齐
+
+- 背景/动机：字段标签左对齐时长短不一，右侧参差，视觉不够整齐。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 的 `.host-form .modal-row > span` 增加 `text-align: right`。
+- 约束与权衡：仅主机表单生效，私钥侧挂面板保持原样；输入框起始位置不变。
+- 验证：`npx vue-tsc --noEmit` 通过。
+
+## 2026-11-29 加宽主机表单标签列，修复 DISPLAY 重叠
+
+- 背景/动机：标签列固定 44px，「DISPLAY」这类较长标签会溢出压到右侧输入框上。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 主表单容器加 `.host-form`，标签列改为 `width: 4.8em`（随界面字号缩放）；私钥侧挂面板不受影响。
+- 约束与权衡：所有输入框左边缘统一右移，X11 勾选框仍与输入框对齐。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：DISPLAY 标签完整显示且不与输入框重叠。
+
+## 2026-11-29 调整 X11 提示措辞
+
+- 背景/动机：原「需本地 X Server（如 VcXsrv）·去设置配置」表述生硬，没有说明入口在哪。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 提示改为「转到设置中心配置 X Server」，「设置中心」保持可点击并跳转设置页。
+- 约束与权衡：仍保持单行（`white-space: nowrap`）。
+- 验证：`npx vue-tsc --noEmit` 通过。
+
+## 2026-11-29 修正 X11 勾选框与输入框左对齐
+
+- 背景/动机：X11 勾选框继承了 `.modal-row input` 的 `flex: 1` 与 8px 内边距，视觉左边缘比上方输入框偏右。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 为 `.x11-toggle input[type="checkbox"]` 增加专用样式（`flex: 0 0 auto`、14×14、margin/padding 0），使其与文本输入框同一左起点。
+- 约束与权衡：仅影响 X11 勾选框，不改动全局 `.modal-row input` 规则。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：勾选框左边缘与上方输入框对齐。
+
+## 2026-11-29 精简 X11 提示文案为一行
+
+- 背景/动机：X11 勾选行旁的提示与展开后的指引段落内容重复、占多行。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 提示精简为「需本地 X Server（如 VcXsrv）·去设置配置」，并 `white-space: nowrap` 保证单行；删除展开区里重复的 `.x11-guide` 段落及样式。
+- 约束与权衡：说明集中到勾选行，DISPLAY / Cookie 的用法由各自 placeholder 承担。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：提示保持一行、弹窗宽度不变。
+
+## 2026-11-29 X11 提示增加「去设置配置」引导
+
+- 背景/动机：X11 勾选项旁的提示只说明可转发，没有指出 VcXsrv 需先在设置中配置路径。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 提示文案补充引导，并新增「去设置配置」链接；点击关闭主机弹窗并 `panel.selectPanel("settings")` 跳到设置页。链接用 `@click.stop.prevent`，避免触发外层 label 的勾选。
+- 约束与权衡：跳转是主动操作，未保存的主机表单内容会丢弃（与 X11MissingDialog 的「打开设置」一致）。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：点击链接不切换勾选，并打开设置页。
+
+## 2026-11-29 X11 明细展开改为平滑过渡
+
+- 背景/动机：勾选「X11 转发」会让添加主机弹窗高度瞬间变化，观感突兀。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 将 DISPLAY / Cookie / 指引包进 `.x11-details`，用 `grid-template-rows: 0fr ↔ 1fr` + `transition` 做展开收起动画；明细常驻 DOM，收起时 `overflow: hidden` 裁剪，输入框在未启用时 `disabled`。
+- 约束与权衡：依赖 WebView2 对 grid 行高过渡的支持（Chromium 117+）；不支持时退化为瞬时展开，功能不受影响。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：勾选 / 取消 X11 时高度平滑变化，无瞬间跳变。
+
+## 2026-11-29 主机名留空时默认使用「用户@IP」
+
+- 背景/动机：新建主机时名称留空只回退到 IP，辨识度不足；改为默认 `用户@IP`。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 名称兜底改为 `用户@IP`（未填用户时退回 IP），并同步主机名输入框提示文案。
+- 约束与权衡：与 `sessionStore.createHost` 的兜底规则保持一致。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：填了用户名和 IP、名称留空保存后，列表显示 `user@ip`。
+
+## 2026-11-29 添加主机默认不自动连接
+
+- 背景/动机：添加主机点「确定」会立即发起连接，但多数情况下用户只想先登记到列表；改为默认只添加，连接作为独立动作。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 新增 `saveHost(connect)`，`confirmHost()` 仅保存、`confirmAndConnect()` 保存并连接；新建时底部按钮变为「取消 / 添加并连接 / 添加」，编辑时为「取消 / 保存」，补全凭据场景保持「保存并连接」；输入框 Enter 等同「添加」。
+- 约束与权衡：`createHost(payload, false)` 复用复制主机的「只保存不连接」路径；补全凭据流程仍强制连接。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：点「添加」只出现在列表、不建 tab；点「添加并连接」才开终端。
+
+## 2026-11-29 修复主机颜色「恢复默认」导致的黑色/透明图标
+
+- 背景/动机：添加主机时点颜色区「×」，原生取色器因空值被渲染成黑色；保存后列表图标回退到偏淡的品牌色，在浅色主题下几乎透明。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 新增 `DEFAULT_HOST_COLOR`（色板高饱和蓝 `#40a9ff`）；`hostColor` 始终为有效色值，「×」改为重置到该默认色而非空串；编辑无显式颜色的主机时取 `hostGlyphColor(h)`，使预览与列表实际色一致。
+- 约束与权衡：不再用空串表示「未设色」，避免 `<input type="color">` 把空值渲染成黑色；旧版默认蓝 `#89b4fa` 仍按未设色处理。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：点「×」后取色器与图标变蓝、列表图标同为蓝色且清晰可见。
+
+## 2026-11-29 添加主机图标做水平视觉居中补偿
+
+- 背景/动机：用户反馈添加主机的图标字形看起来偏右。排查为 Nerd Font 字形左右 bearing 不对称，flex 居中的是字宽盒而非可见墨迹，属于字体度量特性，不是布局错位。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 图标字面外包 `.icon-glyph`，统一 `transform: translateX(-1px)` 做视觉补偿。
+- 约束与权衡：仅作用于添加主机弹窗的图标网格；若实际偏移量不同，只需调这一个 1px。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认图标是否居中，不居中可继续微调。
+
+## 2026-11-29 主机密码框改用常驻显示/隐藏按钮
+
+- 背景/动机：原密码框依赖浏览器原生 reveal 按钮，该按钮只在焦点态出现，切走窗口/失焦后就消失，已输入的密码无法再切换可见。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 密码输入包进 `.pw-field`，新增自定义眼睛按钮 `.pw-toggle`（有内容时常驻），点击在 `password` / `text` 间切换；用 `::-ms-reveal { display: none }` 隐藏 WebView2 原生按钮避免重复；弹窗打开时重置为隐藏态。
+- 约束与权衡：本次只处理主机密码框；按钮显示与输入焦点无关，失焦后仍可切换。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：输入密码后切到别的窗口再回来，眼睛按钮仍在，可正常切换明文 / 密文。
+
+## 2026-11-29 添加主机认证方式与凭据合并为一行
+
+- 背景/动机：用户希望「认证方式」和「密码 / 密钥」放在同一行：左侧下拉选择密码或密钥（默认密码），右侧按选择显示密码框或密钥下拉，减少纵向占用。
+- 关键改动点：
+  - `frontend/src/components/NewHostDialog.vue` 用 `authMode` 可写 computed 替代原分段按钮；认证行改为「认证 + 方式下拉 + 凭据控件」，历史 `key_inline` 统一显示为「密钥」；删除 `selectKeyAuth` 与 `.auth-seg` 样式，新增固定宽度 `.auth-mode-select`。
+  - `frontend/src/stores/sessionStore.ts`：`openHostNewTab` 按 `authMethod` 只传对应凭据（`key` → `keyId`；`key_inline` → `keyData`；密码 → 都不传），避免切换认证方式后仍误用旧凭据。
+- 约束与权衡：不改后端与数据模型；历史内联私钥主机仍可在下拉里改为库中密钥。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：同行内切换密码 / 密钥即时切换右侧控件；切换后连接使用对应凭据。
+
+## 2026-11-29 主机弹窗分层关闭：先关私钥面板再关弹窗
+
+- 背景/动机：右侧「添加新私钥」面板是弹窗之上的一层，点空白处应先关最上层，而不是把主机弹窗一起关掉。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 新增 `closeTopLayer()`，遮罩 `@click.self` 与 `v-esc-close` 都改为调用它：`showKeyImport` 为真时先 `cancelKeyImport()`，否则才 `cancelHost()`。
+- 约束与权衡：面板与主机弹窗的 Esc 行为保持一致；点击面板或弹窗内部不受影响。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：面板打开时点空白只关面板，再点一次才关主机弹窗；Esc 同理。
+
+## 2026-11-29 移除主机密钥下拉的空密钥提示
+
+- 背景/动机：下拉里已有「＋ 添加新私钥…」，点开即可看到引导，额外的「暂无密钥，请先在 SSH 密钥面板生成或导入私钥」文字显得冗余。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 删除该提示，仅保留历史内联私钥主机的替换提示。
+- 约束与权衡：不影响下拉选项与导入流程；`.auth-key-empty` 样式仍被旧内联提示复用。
+- 验证：`npx vue-tsc --noEmit` 通过。
+
+## 2026-11-29 移除添加主机的口令字段
+
+- 背景/动机：导入私钥时口令已用于解密并归一为未加密私钥存储，连接按 `keyId` 取用无需再传口令；内联粘贴入口也已移除，主机级口令字段失去作用。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 删除「口令」行与 `keyPassphrase` 状态（含打开弹窗时的赋值/重置），保存载荷不再传 `keyPassphrase`。
+- 约束与权衡：历史 `key_inline` 主机已存的口令不会被清空——`updateHost` 对未传字段沿用原值；导入面板里用于解密的口令保留。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：密钥库认证表单不再出现口令；已有内联私钥主机仍可正常连接。
+
+## 2026-11-29 主机密钥下拉支持直接添加新私钥
+
+- 背景/动机：用户希望在「密钥」下拉里直接新增私钥，而不是先跳到 SSH 密钥面板；粘贴窗口从弹窗右侧展开，不打断当前主机表单。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 下拉新增哨兵项「＋ 添加新私钥…」，选中后在弹窗右侧展开 `.key-import-panel`（名称 / 私钥 / 口令 + 导入）；导入调用 `ks.importKey()`，成功后自动选中新密钥并切到 `key`；导入或取消都会清空粘贴内容，弹窗每次打开也会清空。
+- 约束与权衡：面板用绝对定位挂在弹窗右侧（`left: calc(100% + 10px)`），窗口过窄时可能贴近或超出视口，后续可按需加自适应；后端仍是现有的 `key_import` 加密存储。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：下拉选「添加新私钥」右侧展开面板、导入成功后下拉自动选中、取消或再次打开不残留私钥内容。
+
+## 2026-11-29 主机认证移除粘贴私钥，仅允许从密钥库选择
+
+- 背景/动机：用户希望「密钥」认证只从密钥库选择，不再支持在主机弹窗里粘贴内联私钥；缺少密钥时给出引导。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 删除「来源」分段与内联私钥 textarea / `inlineKeyData`，认证保留「密码 / 密钥」，密钥行只保留下拉选择；无密钥时提示「请先在 SSH 密钥面板生成或导入私钥」；选择密钥时自动把认证方式切到 `key`；移除不再使用的 `.auth-key-area` 样式。
+- 约束与权衡：后端仍保留 `key_inline` 兼容历史主机。编辑这类主机时下拉提示「当前使用内联私钥；选择库中的密钥可替换」，不选则保存后原凭据仍保留（`updateHost` 对空 `keyData` 沿用原值）；选定库中密钥即切换为 `key`。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：新建主机只能从密钥库选密钥；无密钥时有引导；编辑内联私钥主机不会丢配置。
+
+## 2026-11-29 主机保存放宽校验并在连接时补全凭据
+
+- 背景/动机：用户希望保存主机时只要求主机地址，用户名/密码/密钥可留空；等到实际连接时再补全，避免为了保存而被迫填写凭据。
+- 关键改动点：
+  - `frontend/src/components/NewHostDialog.vue`：`canConfirm` 改为仅校验主机地址非空；名称留空时用地址兜底；补全流程下额外要求对应凭据齐全；`confirmHost` 保存后若处于补全流程则自动继续连接；弹窗标题在补全时显示「补全登录凭据」并给出提示。
+  - `frontend/src/stores/sessionStore.ts`：新增 `hasCredential()` 与 `connectAfterHostEdit`；`openHostNewTab()` 遇到缺凭据的 SSH 主机不再直接开 tab，而是打开编辑弹窗并置位补全流程。
+  - `frontend/src/components/PaneView.vue`：`openHostNewTab` 返回空串（改走补全弹窗）时不再激活空 tab。
+- 约束与权衡：补全的凭据会随「确定」写回主机（沿用现有加密存储），下次连接不再提示；普通保存不填凭据不会触发连接。名称自动用地址兜底，避免分组树出现空白行。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：仅填地址即可保存；双击缺凭据主机弹出补全框，填好后自动连上；取消后不发起连接。
+
+## 2026-11-29 添加主机表单调整字段顺序
+
+- 背景/动机：用户希望「主机名」「分组」放到「端口」下面，让 IP/用户/认证/端口等连接参数更集中，名称与归类信息靠后。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 将「主机名」「分组」两行从弹窗底部移到「端口」之后、「X11 转发」之前，字段绑定与校验不变。
+- 约束与权衡：纯模板顺序调整，不涉及数据与校验；分组下拉的展开/失焦逻辑随块移动，行为保持一致。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：字段顺序符合预期，分组下拉仍可正常展开选择。
+
+## 2026-11-29 添加主机认证方式合并为「密码 / 密钥」
+
+- 背景/动机：用户反馈「密钥库」和「私钥」并列在认证方式里不易理解，二者本质都是公钥认证，差别只是私钥来源。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 顶部认证只保留「密码 / 密钥」；选密钥后新增「来源」分段「密钥库 / 粘贴私钥」，分别对应原 `key` / `key_inline`；密钥库下拉为空时提示先在 SSH 密钥面板导入；新增 `selectKeyAuth()`，从密码切到密钥时默认选密钥库，编辑已有主机按 `keyId`/内联自动落到对应来源。
+- 约束与权衡：仅改前端交互，`authMethod`、`keyId`、`keyData` 等后端字段与校验逻辑不变，历史主机数据无需迁移。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：密码↔密钥切换、两种来源切换、编辑已有密钥主机回填来源均正常。
+
+## 2026-11-29 添加主机默认图标色改用高对比色板
+
+- 背景/动机：用户反馈添加主机时默认图标颜色不够醒目。原色板复用 Catppuccin 柔和强调色，首项为近白 `#cdd6f4`，随机默认色偏灰、低对比，浅色主题下尤其不清。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 新增独立 8 色高饱和预设（红/橙/黄/绿/青/蓝/紫/粉），随机默认色从该色板取；「恢复默认色」预览回退由固定 `#cdd6f4` 改为 `var(--fg)` 随主题自适应；色块尺寸 18→20px 并加内描暗边，选中态改为 2px 外环 + 内边。
+- 约束与权衡：仅影响「添加主机」的图标色预设，不改 `theme.ts` 的 `ACCENT_SWATCHES`（终端 tab 标签色仍用原柔和色板）；已存在主机的图标色不受影响。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：新建主机色块清晰可辨、随机默认色醒目、点 × 恢复默认后在深浅主题下图标仍看得见。
+
+## 2026-11-29 版本号升级到 0.7.0
+
+- 背景/动机：本批新增 RSA 密钥生成、弹窗 Esc 关闭等功能，按用户确认将应用版本从 0.6.0 提升到 0.7.0（次版本号）。
+- 关键改动点：同步更新 `package.json`、`package-lock.json`（根节点 + `packages[""]`）、`Cargo.toml`、`Cargo.lock`（仅 `myterm` 包）、`tauri.conf.json`、`frontend/package.json`、`frontend/package-lock.json`（根节点 + `packages[""]`）。
+- 约束与权衡：`Cargo.lock` 中其它 `0.6.0` 为依赖 crate 自身版本，未改动；所有应用版本声明保持一致，避免后续 `cargo`/`npm` 自动改写差异。
+- 验证：全仓版本声明统一为 `0.7.0`（已 grep 核对）。
+
+## 2026-11-29 弹窗支持 Esc 关闭
+
+- 背景/动机：用户要求所有弹窗在按下 Esc 时自动关闭。此前仅「关于」「X11 转发未就绪」各自实现了 Esc；「添加主机」「新建分组」「群发目标」「SSH 密钥（生成/导入/凭据）」「快速命令（命令/分组）」只能点取消或遮罩关闭。
+- 关键改动点：
+  - 新增全局指令 `frontend/src/escClose.ts`（`v-esc-close`）：弹窗挂载期间注册窗口级捕获监听，卸载即移除；多弹窗并存时仅最后挂载（最上层）响应；`isComposing` 时放行给 IME；带 `data-esc-ignore` 的控件内部不触发关闭。
+  - `frontend/src/main.ts` 注册 `app.directive("esc-close", vEscClose)`。
+  - 为 `NewHostDialog`、`SessionPanel`（新建分组）、`BroadcastTargetDialog`、`SshKeysPanel`（生成/导入/凭据三个弹窗，`ks.busy` 期间不关闭）、`QuickCommandsPanel`（命令/分组两个弹窗）的遮罩层加 `v-esc-close`。
+  - `QuickCommandsPanel` 快捷键录制输入框加 `data-esc-ignore`，保证录制时 Esc 仍是「清除已录制组合」而非关闭弹窗。
+- 约束与权衡：`AboutDialog`、`X11MissingDialog` 原已有各自的 Esc 逻辑（含焦点处理），保持不动；指令采用捕获阶段并 `stopPropagation`，避免 Esc 继续下发到终端/IME 层。
+- 验证：`npx vue-tsc --noEmit` 通过。实机需用户确认：上述弹窗按 Esc 均关闭；快捷键录制框内按 Esc 只清除组合不关弹窗；弹窗关闭后终端内 Esc 仍正常发送。
+
+## 2026-11-28 支持生成 RSA 密钥
+
+- 背景/动机：用户问「RSA 不能自动生成吗」。此前 `key_generate` 仅支持 ed25519，因为生成走 `ring`，而 ring 不支持 RSA 密钥生成；`russh` 已开启 `rsa` 特性，具备生成能力，只是没接。
+- 关键改动点：
+  - `Cargo.toml` 新增 `rand = { version = "0.10", features = ["thread_rng"] }`（与 ssh-key 使用的 rand_core 0.10 对齐，复用 russh 已引入版本）。
+  - `src/key_manager.rs::key_generate` 改为按类型分支：ed25519 仍走 ring 种子；新增 `rsa` 分支用 `PrivateKey::random(&mut rand::rng(), Algorithm::Rsa { hash: Some(HashAlg::Sha256) })`，由 ssh-key 默认生成 4096 位；未知类型返回错误。
+  - `frontend/src/components/SshKeysPanel.vue` 生成弹窗的 rsa 选项文案由「请改用导入」改为「4096 位，生成较慢」；生成按钮在 `ks.busy` 时禁用并显示「生成中…」。
+- 约束与权衡：RSA 固定 4096 位（`PrivateKey::random` 内 `DEFAULT_RSA_KEY_SIZE` 写死），生成约 0.5–3 秒，故加 busy 禁用防重复提交；Ed25519 路径与存储格式不变。若要 2048 位需改用 `rsa` crate 直接生成，本次未做。
+- 验证：`cargo check`、`cargo clippy -- -D warnings`、`npx vue-tsc --noEmit` 均通过。实机需用户确认：SSH 密钥面板选 rsa 能生成、列表算法显示 rsa、可推送公钥并用它登录。
+
+## 2026-11-28 放开 SSH 密钥管理面板入口
+
+- 背景/动机：用户发现在「添加主机」里选「密钥库」时下拉为空。排查确认密钥的生成/导入/保存能力与 SSH 密钥面板 UI 均已实现，但入口被 `ALWAYS_DISABLED = ["ssh-keys"]` 硬编码关闭，界面上无法打开面板，等同于不可用。
+- 关键改动点：`frontend/src/stores/panelStore.ts` 把 `ssh-keys` 从 `ALWAYS_DISABLED` 移入 `ALWAYS_AVAILABLE`（不依赖是否有终端会话，无终端也能管理密钥），删除 `ALWAYS_DISABLED` 常量；`frontend/src/components/ActivityBar.vue` 移除「SSH 密钥管理暂未开放」的特殊禁用提示；同步订正 `App.vue`、`ActivityBar.vue` 中「暂未开放」相关注释。
+- 约束与权衡：面板经活动栏图标与 `Alt+Shift+D` 打开；「推送公钥」仍要求当前有活动终端会话（无会话时面板内提示先打开终端），生成/导入/删除不受影响。生成目前仅支持 Ed25519，其它类型仍走「导入」。
+- 验证：`npx vue-tsc --noEmit`（0 error）。实机需用户确认：活动栏 SSH 密钥图标可点、能生成/导入密钥，随后「添加主机 → 密钥库」下拉能看到该密钥并成功连接。
+
+## 2026-11-28 版本号升级到 0.6.0
+
+- 背景/动机：用户要求把应用版本从 0.5.0 升级到 0.6.0，作为本批 UI 改进后的新版本。
+- 关键改动点：`package.json`、`package-lock.json`（根节点与 `packages[""]` 两处）、`Cargo.toml`、`Cargo.lock`（仅 `myterm` 包条目）、`tauri.conf.json`、`frontend/package.json` 与 `frontend/package-lock.json`（两处）的版本号统一改为 `0.6.0`。
+- 约束与权衡：`Cargo.lock` 里其他 crate 的 `0.5.0` 是依赖自身版本，未改动；前端私有包版本与主应用保持一致，避免同一仓库出现两套版本号。
+- 验证：已核对各版本声明文件一致，均为 0.6.0。
+
+## 2026-11-28 移除标题栏统一菜单，logo 点击打开「关于」
+
+- 背景/动机：用户认为标题栏三横线菜单已无必要——各项功能都有独立入口，菜单反而占位；希望点击左上角 logo 直接打开「关于」。
+- 关键改动点：
+  - `frontend/src/components/TitleBar.vue`：删除三横线菜单按钮、`menus` 数据、`openMenu/closeMenu/runItem` 与文档点击关闭逻辑，移除 `useSessionStore` 依赖及下拉菜单相关样式；logo 改为 `.tb-logo-btn` 按钮，`@click.stop` 置 `store.showAboutDialog = true`（保留 `@mousedown.stop` 防拖拽）；`CommandCenter` 去掉 `@activated="closeMenu"`；布局快捷键 Ctrl+B / Ctrl+Alt+B / Ctrl+Shift+B / Ctrl+, 保留，仅去掉对菜单的关闭调用。
+  - 同步更新 `panelStore.ts`、`sessionStore.ts`、`MainArea.vue`、`AboutDialog.vue` 中仍称「标题栏菜单」的注释；`docs/KEYMAP.md` 更正 logo 行为与行号开关入口说明。
+- 约束与权衡：核实菜单项均有替代入口后移除——添加主机/新建群发走侧栏、布局开关有右侧按钮与快捷键、行号/时间戳在设置页与终端右键菜单、设置/主题有活动栏图标与 Ctrl+,、关于改由 logo 打开；未丢失可达路径。logo 命中区 26×26，略大于 18px 图标。
+- 验证：`npx vue-tsc --noEmit`（0 error）。实机需用户确认：点击 logo 弹出关于弹窗、标题栏不再有三横线、右侧布局按钮与 Ctrl+B 等快捷键仍正常。
+
+## 2026-11-28 分区工具按钮改为悬停整个分区即显示
+
+- 背景/动机：主机列表、连接列表的工具按钮此前仅鼠标悬停标题行才淡入，入口偏隐蔽；用户要求鼠标进入对应章节区域（标题或列表）即出现。
+- 关键改动点：`frontend/src/components/SessionPanel.vue` 的显隐选择器由 `.sp-head:hover .sp-tools` 改为 `.sp-section:hover .sp-tools`，标题或列表任意位置悬停都触发淡入；对应注释同步。
+- 约束与权衡：仅调整悬停触发范围，按钮位置、淡入动画（0.12s）与其他分区工具行为不变；该规则为 SessionPanel scoped，不影响其他面板。
+- 验证：纯样式改动，无构建影响（未改 TS / 模板逻辑）。
+
+## 2026-11-28 全局悬停提示加速（自绘快速 tooltip）
+
+- 背景/动机：用户反馈鼠标悬停按钮后提示出现太慢。原生 `title` 的弹出延迟由系统/WebView2 控制（约 0.5–1s），CSS/JS 无法调整，只能自绘提示层接管。
+- 关键改动点：
+  - 新增 `frontend/src/fastTooltip.ts`：在捕获阶段委托 `pointerover`，命中带 `title` 的元素时读取文本并同步移除 `title` 以阻止系统原生提示，`SHOW_DELAY=120ms` 后弹出单例气泡；`pointerout` / `pointerdown` / `scroll` / `blur` 时收起并还原 `title`；气泡优先显示在元素上方，空间不足翻到下方并夹在视口内；样式引用 `--bg-panel` / `--fg` / `--border` / `--ui-font-size` 主题变量，`pointer-events:none` 不挡鼠标。
+  - `frontend/src/main.ts`：挂载前调用 `installFastTooltip()` 安装一次。
+- 约束与权衡：只接管 DOM、不改各组件模板，现有 `title` 全部自动生效；临时移除 `title` 后若组件在悬停期间重新写入则不覆盖；未引入第三方提示库。全局接管意味着所有 `title`（含终端/面板）统一走新气泡。
+- 验证：`npx vue-tsc --noEmit`（0 error）。实机需用户确认：悬停按钮提示明显变快、位置不越界、点击/滚动后不残留。
+
+## 2026-11-28 连接列表新增「新建群发」入口并重画喇叭图标
+
+- 背景/动机：用户希望在连接列表上直接新建群发，不必每次走标题栏「连接」菜单；同时反馈原喇叭图标偏小。
+- 关键改动点：`frontend/src/components/SessionPanel.vue` 的「连接列表」分区头新增 `.sp-tools` 工具组与「新建群发」按钮，点击 `@click.stop` 置 `session.showBroadcastDialog = true`（与菜单同一入口，不误触分区折叠）；喇叭图标重画为更大锥体 + 右侧两道声波，填满 16×16 视域；`.sp-tools` 的注释同步补上该按钮。
+- 约束与权衡：沿用分区头工具按钮「悬停淡入」的统一规则，与主机列表那组按钮观感一致；复用现有 `BroadcastTargetDialog`，不新增弹窗逻辑。
+- 验证：`npx vue-tsc --noEmit`（0 error）。实机需用户确认：连接列表标题悬停出现喇叭按钮，点击弹出群发目标选择弹窗，图标在 20px 按钮内大小合适。
+
+## 2026-11-28 「新建连接」统一更名为「添加主机」
+
+- 背景/动机：主机列表分区头加号的实际行为是登记一台主机，而侧栏下方另有「连接列表」指活跃会话，两个「连接」概念冲突；用户确认改名为「添加主机」。
+- 关键改动点：`frontend/src/components/SessionPanel.vue` 加号按钮 title 改「添加主机」；`frontend/src/components/TitleBar.vue` 菜单项改「添加主机…」；`frontend/src/components/NewHostDialog.vue` 弹窗标题改「添加主机 / 编辑主机」；`NewHostDialog.vue`、`sessionStore.ts`、`App.vue`、`theme.ts`、`nerdIcons.ts` 中相关注释同步更新（并把过时的「会话管理」分区名订正为「主机列表」）。
+- 约束与权衡：仅改文案与注释，`requestCreateHost` 等逻辑与入口不变；编辑态标题一并改为「编辑主机」以保持语义一致。
+- 验证：纯文案/注释改动，无逻辑影响；`npx vue-tsc --noEmit`（0 error）。
+
+## 2026-11-28 三栏显隐快捷键改为 Alt+F1
+
+- 背景/动机：用户要求把一键切换三栏显隐的 `Alt+\`` 改成 `Alt+F1`，避免反引号在部分键盘布局 / 输入法下的死键问题。
+- 关键改动点：`frontend/src/App.vue` 的 `onGlobalShortcut` 在仅 Alt 修饰分支把物理键位判定从 `Backquote` 改为 `F1`，阻止默认行为与冒泡后统一翻转活动栏、左右侧栏；`docs/KEYMAP.md` Alt 章节的表格与说明同步更新。
+- 约束与权衡：仍只拦截带 Alt 的组合，裸 `F1` 继续透传给 shell（CMD 的逐字符回放上条等键位不受影响）；判定用 `e.code` 而非 `e.key`，避开布局差异。该键为硬编，不进入 `ShortcutConfig`，设置页仍不可改；与现有 `Alt+Shift+字母` 的 Dock 面板键无冲突。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 error）、IDE 诊断 0 条。实机需用户确认：终端聚焦与窗口聚焦下按 `Alt+F1` 能一次隐藏活动栏 + 左右侧栏、再按一次全部恢复；中文输入法下可命中；裸 `F1` 在 CMD 中仍可逐字符回放上条。
+
+## 2026-11-28 仅有真实输入时才滚回光标
+
+- 背景/动机：用户反馈内容超过一屏后滚到历史区，鼠标选择并松开（以及随后按方向键 / 功能键 / 快捷键）时视口会自动跳回光标，打断历史查看。期望鼠标操作与快捷键都不搬动视口，只有在真正输入内容时才回到光标。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 把 `dismissSelectionForInput()` 改为 `onActualInput()`——不再以「有选区」为前提，清选区与 `scrollToPrompt()` 一起只在真实输入落地时执行；`onKeydown` 移除通用分支的无差别调用，改为只在 Enter / Backspace / 可打印字符分支调用；方向键、Home/End、Esc、Ctrl+C、Tab 等只转发字节、不写入命令行内容的按键不再触发。粘贴、输入法上屏、采用历史候选等原有真实输入路径统一改走 `onActualInput()`。
+- 约束与权衡：清选区与滚回光标绑定在同一入口，避免「高亮消失但视口不动」或「视口跳回但高亮还在」的割裂；鼠标按下 / 松开、滚轮、滚动条拖拽、三击 / 双击选词、复制 / 全选 / Shift+PgUp/PgDn 均不调用该入口，选区与历史位置保持不动；无选区时回看历史后键入字符 / 退格 / 回车现在也会回到底部，这是本次语义调整的目标；`scrollToPrompt()` 仍只在 `display_offset>0` 或光标越界时发 IPC，已在底部不产生额外滚动。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 error）、IDE 诊断 0 条。实机需用户确认：① 滚到历史区鼠标选择并松开，视口保持原位；② 选择后按方向键 / 功能键 / 复制 / 翻页，视口与选区保持；③ 历史区直接键入字符 / 退格 / 回车 / 粘贴 / 输入法上屏后视口回到提示符；④ 已在底部时输入不产生额外滚动。
+
+## 2026-11-28 输入时自动取消鼠标选区并定位光标
+
+- 背景/动机：用户反馈鼠标选中终端内容后直接输入，选区高亮仍保留、视口还停在历史行，希望有内容输入时自动取消选区并把屏幕定位到光标（提示符）处。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 新增 `dismissSelectionForInput()`——有选区时清空 `selection`、标脏重绘并复用 `scrollToPrompt()` 滚回实时底部；覆盖键盘透传（`onKeydown`）、输入法上屏（`onCompositionEnd`）、非组合文本输入（`onImeInput`）、所有粘贴路径（`writePastedText`，含快捷键 / 右键菜单 / 原生 paste）、历史候选采用（`acceptSuggest` / `acceptAndSubmitSuggest`）；Enter 与候选执行分支用函数返回值避免重复发送 `term_scroll_to`。
+- 约束与权衡：只在「有选区」时清选区与滚动，不改变无选区时回看历史直接按键的行为；复制 / 全选 / 翻页等快捷键在清选区逻辑之前 return，选区保留以便继续操作；输入法组字未上屏（`text` 为空）不清选区；滚动复用既有 `scrollToPrompt`，已在底部且光标未越界时不发 IPC；选区清除经 rAF 统一重绘，不增加同步绘制开销。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 error）、IDE 诊断 0 条。实机需用户确认：① 选中历史输出后键入字符 / 粘贴 / 输入中文，高亮立即消失且屏幕回到提示符；② 回看历史时输入，视口滚回实时底部；③ 选中后复制与 Shift+PageUp 翻页仍正常、不清选区。
+
+## 2026-11-28 连接列表断线远程主机显示红点
+
+- 背景/动机：用户发现连接列表父节点前的绿点是固定写死的，要求「跟远程机器断开连接显示成红色点」。此前断线会让 `connected=false`，主机直接从连接列表消失，看不到断开状态。
+- 关键改动点：
+  - `frontend/src/stores/sessionStore.ts`：`Host` 增加运行时标记 `everConnected`；`applySessionList` 收到 Rust 推送的 `connected`/`connecting` 且带地址时置位（以 `host_addr` 判定远程，不依赖后端可能返回 `unknown` 的 `host_type`）；新增 `connectionTreeHosts`，包含当前已连接主机与「曾连过、已断开、带地址」的远程主机。
+  - `frontend/src/components/SessionPanel.vue`：连接树父节点及其展开/折叠全量判断改用 `connectionTreeHosts`；状态点按 `connected` 切换 `on`/`lost` 类并加连接状态 tooltip。
+  - `frontend/src/components/side-panel-shared.css`：新增 `.sp-dot.lost`，使用主题 `--danger` 红色。
+- 约束与权衡：`connectedHostList` 仍仅统计当前已连接主机，供状态栏「已连接主机」计数使用，断线项不计入；`everConnected` 是内存标记、重启重置，避免从未连过的 SSH 配置挤进连接列表；本地 shell 主机无地址，退出后不显示红点。远端断开、连接失败、主动关闭会话都会收到 `disconnected`，均显示红点——主动关闭的主机也保留红点条目，符合「曾连接过」的展示语义。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 error）、IDE 诊断 0 条。实机需用户确认：① SSH 远端断开后连接列表保留该主机并显示红点；② 从未连接过的 SSH 主机不出现在连接列表；③ 状态栏「已连接主机」计数不含断线项；④ 本地 shell 终端退出后无红点残留。
+
+## 2026-11-28 修复冷启动右键打开目录不生效
+
+- 背景/动机：资源管理器右键「在此目录打开 MyTerm」，应用未运行时启动后没有进入对应目录；已运行时右键打开正常。
+- 关键改动点：
+  - `frontend/src/App.vue`：冷启动取到的目录（`take_open_directory`）改为等 `initSessionSync()` 完成后再 `openDirectoryTab`——此前它与会话同步并行，`localShells` 未就绪时 `resolveDefaultShell` 回退到硬编码 `powershell`，若本机未安装该 shell 则 spawn 失败，表现为「tab 开了但目录不对」；把会话同步 Promise 提取为共享变量 `sessionReady`，钉住恢复与冷启动目录都复用它，避免重复调用 `initSessionSync`（其内部会注册 `session-list` 监听，重复调用会重复注册）。
+  - `src/shell_integration.rs`：`directory_arg` 新增参数规范化——去首尾空白/包裹引号、处理 `file:///` URI 形态（`%V` 在不同 Windows 版本/目录形态下可能带引号或 URI 前缀，直接 `Path::is_dir()` 会失败导致冷启动目录丢失）；新增 `directory_arg_normalizes_quoted_and_uri_forms` 单测，用当前目录构造引号与 URI 形态验证。
+- 约束与权衡：已运行实例走单实例插件 `emit("open-directory")` 路径，经静态核对（插件源码仅第二实例回调、首实例不消费 argv）与用户实测均正常，未改动；冷启动目录延后到 shell 列表就绪才建 tab，启动期多一次 IPC 等待但只在右键冷启动时发生；规范化仅做字符串规整，不做相对路径解析或目录猜测，非目录参数仍被丢弃。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 error）、`cargo test --no-default-features`（64 passed，含新增单测）、`cargo clippy -- -D warnings` 均通过。实机需用户确认：① 应用未运行时在目录上右键打开 MyTerm，终端落在对应目录；② 已运行时右键仍正常；③ 带空格路径的目录右键也能正确进入。
+
+## 2026-11-28 新增 Alt+` 一键切换三栏显隐
+
+- 背景/动机：用户要求增加 `Alt+\`` 快速关闭左右侧栏和 Dock（活动栏）。经确认采用「一键切换」语义——任一栏可见则全部隐藏，三栏全隐藏时再按一次恢复；且按用户选择做硬编固定键，不纳入可配置体系。
+- 关键改动点：`frontend/src/App.vue` 的 `onGlobalShortcut` 在仅 Alt 修饰分支里增加 `e.code === "Backquote"` 判定（用物理键位避开不同键盘布局下 `e.key` 变形，也避开已由 Alt+Shift+字母占用的 Dock 面板键）：三栏 `showActivityBar`/`showLeftSidebar`/`showRightSidebar` 按「任一可见则全隐、全隐则全显」统一翻转；`docs/KEYMAP.md` 的 Alt 章节加入该键及说明。
+- 约束与权衡：硬编与 `Ctrl+B` 系列布局键一致，不动 `ShortcutConfig` 与 Rust 配置默认值；放在捕获阶段全局监听，终端聚焦时可用、输入框聚焦时让位，与既有布局键行为一致。恢复时直接恢复三栏显隐开关，不自动激活面板（保持用户此前的面板选择）。
+- 冲突核对：现有 Alt 组合（F/N/Q/C/V/T、Alt+Shift+S/F/Q/D/C/H/M/T、Alt+JK/L/H、Alt+Enter、Alt+1..9）与 shell 默认键位（Alt+B/F/D/T/.?）均无 `Alt+\``，无冲突，无需二次确认。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 error）、`cargo clippy -- -D warnings`、IDE 诊断 0 条。实机需用户确认：终端聚焦与窗口聚焦下按 `Alt+\`` 能一次隐藏活动栏+左右侧栏，再按一次全部恢复；中文输入法下按键能命中。
+
+## 2026-11-28 KEYMAP 按修饰键归类重排，补全遗漏键位
+
+- 背景/动机：用户要求快捷键清单按 `Alt+…` / `Ctrl+…` / `Ctrl+Shift+…` 归类重排。原文档按「可配置 / 硬编 / 面板内 / Shell」分节，同一修饰键散落多处，不便对照；且盘点源码时发现原清单漏了几组硬编快捷键。
+- 关键改动点：`docs/KEYMAP.md` 整体重写为按修饰键分节（Alt / Ctrl / Ctrl+Shift / 其它组合 / 面板终端导航 / Shell 自身键位 / 冲突可调点 / 源码位置），每节表格统一「键位 | 功能 | 类型 | 来源」四列；补全原清单遗漏：`Alt+Shift+S/F/Q/D/C/H/M/T` 八个 Dock 面板切换（`PANEL_SHORTCUTS`）、`Ctrl+B`/`Ctrl+Shift+B`/`Ctrl+Alt+B` 布局开关（`TitleBar.vue`）、快速命令种子 `Ctrl+Alt+T`（`quickCommandStore.ts`）、终端 `Shift+PgUp/PgDn` 翻页；补记终端缩放 `Ctrl+=`/`Ctrl+-`/`Ctrl+0` 为硬编全局。
+- 约束与权衡：仅重排与补全文档，未新增/修改/删除任何快捷键，不涉及 `ShortcutConfig` 或绑定代码，无冲突需二次确认；所有键位与默认值已对照 `configStore.ts`、`App.vue`、`TitleBar.vue`、`panelStore.ts`、`quickCommandStore.ts`、`TerminalCanvas.vue`、`CommandCenter.vue` 源码核对，`Alt+1..9` 编号范围按源码 `Digit1-9` 修正（原文档写 `Alt+1..8`）。
+- 验证：纯文档改动，无构建影响。实机无需确认（键位未变）。
+
+## 2026-11-24 钉住快照改为事件驱动同步（改名/改目录自动跟随）
+
+- 背景/动机：用户希望改名、改目录都由事件触发自动同步钉住快照，而非各 UI 入口手动调用 + 10s 轮询。上一轮虽已修好「改名丢新名」，但做法是在两个改名入口各写一次 `renameBySession`，属分散调用，新增修改源头时容易漏接。
+- 关键改动点：
+  - `frontend/src/stores/termRegistry.ts`：新增 `SESSION_META_EVENT`（detail: `{ sessionId, title?, cwd? }`）与 `emitSessionMeta()`，沿用 `window.CustomEvent` 模式；`setSessionCwd()` 写入目录后统一派发 `cwd` 事件，所有写目录的源头（TerminalCanvas cd 跟踪、文件面板 applyPath、PEB 轮询）自动覆盖。
+  - `frontend/src/stores/paneStore.ts`：`renameTab()` 改名成功后派发 `title` 事件，覆盖主区 tab 与侧栏会话树两个改名入口（二者底层都走 renameTab）。
+  - `frontend/src/stores/pinnedStore.ts`：单点监听 `SESSION_META_EVENT`，按 sessionId 找到对应快照即时更新携带字段并写盘（非钉住会话忽略，只处理事件真正带的字段避免互相覆盖）；`sweep()` 瘦身为仅「清失效映射 + CMD/PowerShell 的 PEB 目录轮询（经 setSessionCwd 走同一事件）」，不再轮询 title 与直接改快照；移除 `renameBySession`；写盘统一为一个即时 `persist()`，删掉防抖定时器与常量。
+  - `frontend/src/components/SessionPanel.vue`、`PaneView.vue`：移除改名后手动调 `renameBySession` 的代码（改由底层事件覆盖），PaneView 不再 import pinnedStore。
+- 约束与权衡：事件常量放非响应式 `termRegistry` 而非 store 中，避免 paneStore/pinnedStore 互相 import 形成循环依赖；`window.CustomEvent` 与项目既有 `SESSION_CWD_EVENT` 同模式，无新增依赖。CMD/PowerShell 的进程 cwd 无 shell cd 事件可挂，仍只能 10s 轮询（经统一事件落盘）；其余 shell 的目录与所有改名都是改完即时写盘。写盘不再防抖：快照条目少、变更低频，且要保证「改完立即退出不丢」。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 error）、`cargo clippy -- -D warnings`、IDE 诊断 0 条。实机需用户确认：① 侧栏与主区 tab 改名后立即退出再启动，显示新名字（事件路径代替原手动调用）；② SSH/Git Bash/WSL 里 cd 后钉住快照即时更新，重启落在保存目录；③ CMD/PowerShell 的目录仍在 10s 内同步；④ 取消钉住/主动关闭标签仍正常清理。
+
+## 2026-11-24 修复钉住会话改名后重启丢失新名字
+
+- 背景/动机：用户钉住会话后改名，重启恢复出来的是旧名字。根因是快照的 title 只在每 10s 的 `sweep()` 里刷新并落盘，改名后若未等到下一轮就退出，磁盘 `pinned.json` 仍是旧名；而 `renameSession` / `pane.renameTab` 改名链路完全没通知 pinnedStore。
+- 关键改动点：
+  - `frontend/src/stores/pinnedStore.ts`：新增 `renameBySession(sessionId, title)`——按运行期映射找到对应快照，立即更新 title 并写盘（非钉住会话 no-op）；新增 `persistNow()` 即时写盘（取消未执行的防抖，避免旧值覆盖），钉住 / 取消钉住 / 改名三个用户操作都改走它；`persist()` 防抖保留给 `sweep()` 周期刷新目录。
+  - `frontend/src/components/SessionPanel.vue`：`commitEdit`（侧栏右键/双击改名）改名成功后调 `renameBySession`。
+  - `frontend/src/components/PaneView.vue`：`commitTabRename`（主区 tab 改名）同样调 `renameBySession`，会话 id 取 `t.sessionId ?? t.id` 与 pin 的匹配规则一致。两个改名入口都覆盖。
+- 约束与权衡：不在 `paneStore.renameTab` 底层直接同步，因 paneStore 与 pinnedStore 互相 import 会形成循环依赖；改为在两个 UI 入口各调一次，改动局限且覆盖全部改名路径。用户操作改用即时写盘后防抖窗口不再丢数据，周期目录刷新仍是防抖、不会增加写盘频率。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 error）、`cargo clippy -- -D warnings` 通过。实机需用户确认：侧栏改名与主区 tab 改名后立即退出应用，重启恢复显示新名字；钉住/取消钉住仍即时生效。
+
+## 2026-11-24 主动关闭标签清理钉住，会话被动结束仍保留
+
+- 背景/动机：用户要求「钉住的 tab 主动关闭标签时应随之清理」。此前为避免应用退出时后端会话终止 emit `session-ended` 误删快照，把「关 tab」与「会话结束」统一改成只清运行期映射、快照常驻，导致主动关闭的钉住项成了无法从侧栏取消的残留收藏。
+- 关键改动点：
+  - `frontend/src/stores/paneStore.ts`：`closeTab(paneId, tabId, clearPin = true)` 增加可选参数——主动关闭（×、关闭连接、关闭主机、Ctrl+W、命令中心）默认调 `onTabClosed` 清理快照；`clearPin=false` 仅供会话被动结束路径。
+  - `frontend/src/App.vue`：`session-ended` 监听改调 `closeTab(..., false)`，断线 / 应用退出只关 tab、不删快照，保留下次启动恢复能力。
+  - `frontend/src/stores/pinnedStore.ts`：`onTabClosed` 恢复为删快照 + 清映射（经 `unpinSession`）；`sweep` 的「tab 不存在」分支仍只清映射（覆盖被动结束后残留的映射）；顶部与 restore/sweep 注释同步为新语义。
+  - `frontend/src/components/SessionPanel.vue`：钉住标识 tooltip 改为「断线不解除，主动关闭标签则清理」。
+- 约束与权衡：区分「主动关闭」与「会话被动结束」是本次关键——若二者统一处理，应用退出时后端会话终止会连带删掉钉住，重启又无法恢复；因此把清理责任放在 `closeTab` 调用方而非统一回调。用户已不再要求独立的「已钉住」管理区，主动关闭即清理后不再需要额外入口。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 error）、`cargo clippy -- -D warnings` 通过。实机需用户确认：① 钉住的 tab 用 × / 关闭连接 / Ctrl+W 关闭后，重启不再自动恢复；② 钉住的会话断线、或直接退出应用再启动，仍自动恢复；③ 右键「取消钉住」仍正常删除。
+
+## 2026-11-24 修复启动恢复后侧栏只显示最后一个主机
+
+- 背景/动机：用户钉住 Git Bash 与 WSL 两个会话，重启后两个 tab 都打开了，但侧栏连接列表只显示 WSL 一个；点击 Git Bash tab 后侧栏才刷新出来。
+- 根因：启动恢复 `restore()` 用 `openTerminalForHost` 批量建 tab，`putTab` 把每个新 tab 都设为激活，最终只有最后一个（WSL）的 `TerminalCanvas` 可见。隐藏 tab（`v-show=false`）的 canvas 尺寸为 0，`fitCanvas` 在 `w < 20 || h < 20` 处直接跳过，永远不发 `create_session`——后端未建立会话、主机状态停留 `disconnected`，而侧栏连接树只列已连接主机，故该主机不显示。点击 tab 后 canvas 变可见、拿到尺寸才建会话，侧栏随之刷新。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue`：`onMounted` 中 `ResizeObserver` 注册后增加兜底——若 `createRequested` 仍为 false（隐藏 tab 尺寸为 0 未触发 fitCanvas），用默认行列 80x24 先建后端会话，使 `register_session` 推送 `session-list`、侧栏立即显示该主机；tab 变可见后 `ResizeObserver` 用真实尺寸发 `resize_session` 修正，用户无感知。仅覆盖确未建会话的隐藏 tab，不影响可见 tab 与既有尺寸链路。
+- 约束与权衡：默认 80x24 是终端通行尺寸；后端 `create_session` 幂等，后续真实尺寸由 `resize_session` 覆盖；不改动侧栏「只列已连接主机」的设计，也不提前展开全部主机，修复限定在会话创建时机一处。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 error）、`cargo clippy -- -D warnings` 通过。实机需用户确认：钉住多个本地 shell 会话后重启，侧栏一次显示全部主机（无需逐个点击 tab）；点击此前隐藏的 tab 能正常 resize 到当前窗格尺寸、终端内容不错位。
+
+## 2026-11-24 钉住改为固定收藏语义，修复重启丢失与目录记不准
+
+- 背景/动机：用户反馈钉住功能不好用——① 重启后没自动恢复；② 关标签/断线后钉住就没了；③ 目录记不准（SSH 总回 home、Git Bash/WSL 的 cd 不保存）。根因：① 与 ② 同源，`paneStore.closeTab` 与后端 `session-ended` 事件都走 `onTabClosed → unpinSession`，退出应用时后端会话终止 emit `session-ended`，把快照从 `pinned.json` 删掉，下次启动自然无可恢复；③ 是 `sftp_cwd` 只返回会话起始 home（不跟随 shell 内 cd），且 Git Bash/WSL 的 cd 跟踪依赖文件面板挂载与「跟随终端目录」开关。
+- 关键改动点：
+  - `frontend/src/stores/pinnedStore.ts`：钉住改为固定收藏——新增 `unpinById`（唯一删除入口），`unpinSession` 仅经它删快照；`onTabClosed` 与 `sweep()` 的「tab 不存在」分支只清运行期 `sessionPins` 映射，不再删快照；`restore()` 不再因主机缺失而丢弃快照，抽出 `restoreOne` 单条恢复；`resolveCwd` 移除 SSH 的 `sftp_cwd` 查询（只给 home，会覆盖真实 cd 目录），改为 SSH/Git Bash/WSL 优先读 `getSessionCwd`。
+  - `frontend/src/components/TerminalCanvas.vue`：`rememberHistoryLine` 提交 cd 时无条件（不再受 `followTerminalCwd` 开关限制）异步折算绝对路径，`advanceCdBase` 把结果写入 `termRegistry.setSessionCwd`；文件面板跟随仍按开关派发事件，二者解耦。
+  - `frontend/src/stores/paneStore.ts`、`frontend/src/App.vue`：注释同步为新语义（关 tab / session-ended 只解绑运行期映射）。
+  - `src/pinned.rs`：`PinnedConnection` 的手写 `Default` 改为 `#[derive(Default)]`（原基线遗留 clippy `derivable_impls` 报错，影响交付门槛）。
+- 约束与权衡：快照生命周期只由用户显式取消控制，关闭标签、断线、应用退出均不解除；曾加过独立的「已钉住」管理区，按用户反馈去掉——不新增 UI 分区，取消钉住仍走会话树右键菜单（仅在会话打开时可见），因此会话关闭期间没有独立取消入口，这是用户明确接受的取舍。启动恢复时主机暂不可用（如 WSL 深度检测稍后完成）保留快照不丢；cd 目录跟踪为尽力而为（解析失败时保留上一次值），CMD/PowerShell 仍走 PEB 实时查询，不受影响；`setSessionCwd` 是非响应式 Map，不引入 Vue 深层代理开销。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 error）、`cargo check --no-default-features`、`cargo clippy -- -D warnings`（0 warning）、`cargo test --no-default-features`（63 passed）均通过。实机需用户确认：① 钉住后关标签/断线/重启应用，快照保留且启动自动重开 tab；② 在 SSH / Git Bash / WSL 会话里 `cd` 后钉住，重启恢复落在保存目录（SSH 不再回 home）；③ 会话树右键「取消钉住」能永久删除快照；④ 文件面板「跟随终端目录」开关行为不受影响。
+
+## 2026-11-22 文件管理：重命名改为行内编辑（去掉弹窗）
+
+- 背景/动机：用户希望文件重命名不再弹 `window.prompt` 框，直接在文件行上修改。
+- 关键改动点：`frontend/src/components/SftpPanel.vue`：
+  - 新增行内重命名状态 `renamingName` / `renameDraft` / `renameInputEl`；文件行名称列在 `renamingName === e.name` 时渲染 `<input>` 代替文件名 span。
+  - `renameSelected`（更多菜单）与 `renameFromMenu`（右键菜单）统一改为进入行内编辑态：`nextTick` 后 focus + 全选原名；不再弹 prompt。
+  - 新增 `commitRename`（回车 / 失焦提交，名称未变或为空直接收起，否则走 `call("rename")` + `refresh`）与 `cancelRename`（Esc 取消，置 `renameCancelled` 避免随后 blur 再次提交）。
+  - `syncWithActiveTab` 切换会话时调 `cancelRename()`，避免编辑态输入框悬空到别的会话。
+  - 输入框 `@click/@dblclick/@contextmenu` 均 `.stop`，避免触发行选中、双击打开、右键菜单；加 `.sftp-rename-input` 样式（强调边框、继承名称列弹性宽度）。
+- 约束与权衡：提交/取消语义对齐常见文件管理器（回车或失焦确认、Esc 取消、整名选中直接输入）；后端 rename 命令与参数不变，仅替换交互层；刷新后列表重建，输入框自然收起。
+- 验证：`npm run build` 与 lint 通过；实机需确认右键/更多菜单的重命名进入行内编辑、回车与失焦能提交、Esc 取消不误提交、切 tab 不残留输入框。
+
+## 2026-11-22 文件管理：SSH 新会话连接中不再误报「无法使用 SFTP」
+
+- 背景/动机：用户反馈 SSH 新会话打开目录时提示「目标会话未连接或已结束（无法使用 SFTP）」。根因是竞态：`create_ssh_session` 命令连接异步、立即返回，底层 russh Handle 要等认证成功才 `attach_ssh_handle`；前端新建 tab 后文件面板立刻 `syncWithActiveTab` → `sftp_cwd` / `sftp_list`，此时 handle 尚未注册，报该错误。
+- 关键改动点：`frontend/src/components/SftpPanel.vue`：统一 SFTP 调用的 `call()` 改为 async，对 SSH 命令遇到「目标会话未连接 / 无法使用 SFTP」错误时做有限次延迟重试（10 次 × 300ms ≈ 3s 连接窗口），连接完成即自动成功；非该错误或到上限立即抛原错误；本地命令不变。
+- 约束与权衡：选前端重试而非后端等待——后端 registry 无法区分「连接中」与「已结束」（两者都无 handle），后端等待会让真结束的会话白等；前端知道这是新 tab 场景，重试更精准。真正断连的会话重试到上限后仍报错（最多 3s）；重试期间切 tab 沿用进入时的 sessionId，与既有 call 捕获语义一致，syncSeq 防竞态不变。
+- 验证：`npm run build` 与 lint 通过；实机需确认 SSH 新会话（含「在新标签打开」带 cwd）文件面板能自动列出目录、不再闪该错误；真断连会话约 3s 后仍给出错误提示。
+
+## 2026-11-22 文件管理：空白处右键按当前目录显示完整菜单
+
+- 背景/动机：用户反馈文件管理面板在空白处右键只显示「新建目录/上传/刷新」的精简菜单，期望像右键目录条目那样「按当前目录」给出完整操作。
+- 关键改动点：`frontend/src/components/SftpPanel.vue`：
+  - 右键菜单模板重构：条目右键保持原菜单；空白处右键（`ctxMenu.entry` 为空）改为以**当前目录**为上下文——本地增加「复制当前目录路径」与「系统右键菜单」（Windows），并把「进入路径」「在新标签打开」从「仅目录条目」放宽为「目录条目或空白处（当前目录）」，与「新建/上传/刷新」共同组成完整菜单。
+  - `copyPathFromMenu` / `enterDirInTerminalFromMenu` / `openDirInNewTabFromMenu`：目标目录计算支持 `entry` 为空时用 `currentPath`（先前 `entry` 为空直接 return 或无目标）；文件条目仍不显示「进入路径/在新标签打开」（模板加 `is_dir` 守卫）。
+  - SSH 远端不显示「复制当前目录路径」（远端路径无本机意义），但「进入路径/在新标签打开」对远端当前目录仍有效；
+  - 分隔线由无条件渲染改为 `v-if="ctxMenu.entry || !isRemote"`：SSH 远端空白处上方分组为空（复制路径/系统菜单均隐藏），原来会让分隔线成为菜单第一项，表现为「顶部一条横线」。
+- 约束与权衡：不引入虚拟 FileEntry，直接让各操作以 `currentPath` 为目标，避免改动后端与数据结构；「重命名/删除」对当前目录本身无意义，空白处不显示；系统菜单仍限「本地 Windows」，与上一处修复一致。
+- 验证：`npm run build` 与 lint 通过；实机需确认空白处右键能复制/进入/新标签打开当前目录，条目右键行为不变，SSH 下无本地专属项。
+
+## 2026-11-22 文件管理：SSH 会话不显示「系统右键菜单」
+
+- 背景/动机：用户反馈 SSH 连接时文件管理面板的右键菜单仍出现「系统右键菜单」入口。该入口调用 Windows 资源管理器原生菜单，只能作用于本机路径，对 SSH 远端目录无意义且误导。面板注释的设计意图本就是「远端会话不渲染该项」。
+- 根因：渲染条件只用了 `isWindowsHost`（判断**本机**是否为 Windows），未判断会话是否远端；本机为 Windows 时，SSH 会话也满足该条件。真正的远端判断是 `isRemote`（`!!activeTab.ssh`）。
+- 关键改动点：`frontend/src/components/SftpPanel.vue`：
+  - 空白处右键的系统菜单入口条件由 `isWindowsHost && !ctxMenu.entry` 改为 `isWindowsHost && !isRemote && !ctxMenu.entry`（关键漏洞）；
+  - 文件条目右键的系统菜单入口由 `isWindowsHost` 改为 `isWindowsHost && !isRemote`（与外层 `!isRemote` 一致，防御性收紧）。
+- 约束与权衡：仅前端渲染条件改动，后端 `show_system_context_menu` 无需改（其调用点 `showSystemMenu` 已有 `isRemote` 守卫，不会对本机弹远端路径菜单）；Windows 本地会话行为不变，仍可展开原生菜单。
+- 验证：`npm run build` 与 lint 通过；实机需确认 SSH 会话下文件列表/空白处右键均无「系统右键菜单」项，Windows 本地会话仍有。
+
+## 2026-11-22 Dock 图标加固定快捷键（用户指定键位）+ hover 提示
+
+- 背景/动机：用户要求给 Dock 上的图标都加快捷键，并指定具体键位（Alt+Shift+字母系列 + Ctrl+,），且鼠标悬停 tooltip 要包含快捷键提示。
+- 关键改动点：
+  - `frontend/src/stores/panelStore.ts`：新增 `PANEL_SHORTCUTS: Partial<Record<PanelId, string>>` 固定映射——`Alt+Shift+S` 会话管理 / `Alt+Shift+F` 文件管理 / `Alt+Shift+Q` 搜索 / `Alt+Shift+D` SSH 密钥 / `Alt+Shift+C` 快速命令 / `Alt+Shift+H` 命令历史 / `Alt+Shift+M` 资源监控 / `Alt+Shift+T` 主题。设置不在固定映射内，沿用可配置 `openSettings`（默认 `Ctrl+,`），避免与既有分支重复绑定、也尊重用户对该键的自定义/禁用。
+  - `frontend/src/App.vue`：全局快捷键（捕获阶段）遍历映射，`comboMatches` 命中即 `preventDefault + stopPropagation + selectPanel`；禁用规则由 `selectPanel` 内部统一拦截，与点击行为一致。
+  - `frontend/src/components/ActivityBar.vue`：hover tooltip 追加「（快捷键）」；settings 读 `config.shortcuts.openSettings` 实际值，其余读固定映射，空值不追加。
+  - `frontend/src/components/SettingsPage.vue`：快捷键分组补充说明 Dock 固定键位，设置项为可配置。
+- 约束与权衡：Alt+Shift+字母避开现有不带 Shift 的 Alt+字母（复制/搜索/新建/关标签）与 Ctrl+Shift+字母；`Alt+Shift+T` 主题与 `Alt+T` 时间戳互不干扰（时间戳 handler 要求 `!shiftKey`）；固定映射不进 config.yaml，与 Ctrl+B 系列布局键一致；与用户自定义快速命令若撞键，Dock 在捕获阶段先命中并截断冒泡，导航键优先；`isTypingTarget` 保证输入框/命令中心内不抢键。
+- 验证：`npm run build` 与 lint 通过；实机需确认各 Alt+Shift+键能切换/收起对应面板、禁用面板按键无副作用、hover 提示含正确快捷键、输入框内不误触发。
+
+## 2026-11-22 光标样式默认值改为竖线（bar）
+
+- 背景/动机：用户要求默认光标样式由块状（block）改为竖线（bar）。
+- 关键改动点：
+  - `src/config.rs`：默认 `cursor_style` 由 `block` 改为 `bar`；`sanitize()` 非法值回落由 `block` 改为 `bar`；配置生成注释同步；`sanitize` 测试断言同步为 `bar`。
+  - `frontend/src/stores/configStore.ts`：`DEFAULT_CONFIG.cursorStyle` 由 `block` 改为 `bar`，与后端默认一致。
+- 约束与权衡：只改默认值，不改已有用户的持久化配置——老用户 `config.yaml` 里已有的 `cursorStyle: block` 仍按其主动选择生效；如需竖线可在设置页选一次或删除该配置项。合法选项 block/bar/underline 与设置页下拉均不变。
+- 验证：`cargo test --no-default-features`（64 passed）与 `npm run build`、lint 通过。
+
+## 2026-11-22 X11 DISPLAY 留空：前后端校验统一为可选，修复编辑后无法连接
+
+- 背景/动机：新建连接勾选 X11 转发后 DISPLAY 留空无法点确认；放宽前端后又发现**编辑保存后点开连接失败**——「正在建立连接」遮罩几秒后消失、tab 留在但无会话。根因是后端 `create_ssh_session` 有一道 `x11_forwarding && DISPLAY 为空 → Err("x11 display required...")` 校验，与 `build_x11_config`「空/非法 DISPLAY 返回 None、不阻断连接」的降级语义自相矛盾：前端 tab 建了、遮罩起来了，但后端直接拒绝建连。
+- 关键改动点：
+  - `frontend/src/components/NewHostDialog.vue`：`canConfirm` 移除 `x11Ok = !x11Forwarding || !!x11Display.trim()`，DISPLAY 留空不再阻断确认（IP/用户/凭证校验不变）；placeholder 改为「127.0.0.1:0.0（仅回环，可留空）」。
+  - `src/session/mod.rs`：`create_ssh_session` 删除「启用转发但 DISPLAY 为空直接 Err」的校验；DISPLAY 留空按「不启用 X11」降级，由 `build_x11_config` 返回 None，SSH 连接照常建立。保留 DISPLAY/cookie 长度护栏与非空时的回环校验（在 ssh 模块）。
+  - `frontend/src/stores/sessionStore.ts`（编辑凭据防护）：`updateHost` 中内联私钥 `keyData` / 口令 `keyPassphrase` 改为「空串沿用原值」，与 `password` / `x11Cookie` 一致——编辑时这两个敏感字段不回填明文，空串覆盖会清空已保存凭据（本次故障主机为密码登录，非此因，但属同类隐患，一并修掉）。
+- 约束与权衡：X11 从「勾选即强制 DISPLAY」改为「附加能力、可降级」；长度护栏与合法 DISPLAY 的回环校验仍在后端，不放宽安全边界；编辑敏感字段空串不再误清，需真正改密钥时输入新值即可覆盖。
+- 验证：`npm run build` / lint 与 `cargo check` / `clippy -D warnings` / `cargo test --no-default-features`（61 passed / 3 ignored）通过；实机确认：X11 勾选 + DISPLAY 留空时能确认、编辑保存后点开连接能正常连上、SSH 仍可用。
+
+## 2026-11-22 群发会话关闭 resize 残影自愈，修复 ls 输出空行/列错位
+
+- 背景/动机：用户截图反馈群发执行 `ls` 后 PowerShell 目录列表中间出现列错位（两个时间、`20:65` 非法时间、缺日期）与随机空行，多输入几次位置不同。定位到 `heal_resize_remnant` 是空行的直接制造者：它在 resize 后 800ms 窗口内用「上方行是下方行前缀」判定残影并 `reset_region` 清空——而多次 `ls` 的相似输出行（日期 `2024/7/1` 是 `2024/7/19` 前缀、重复目录列表）天然满足该前缀关系，被误判为 Git Bash readline 残影清空，留下位置随机的空行/错位。
+- 关键改动点：
+  - `src/terminal/mod.rs`：`TermState` 新增 `resize_heal_enabled`（默认 true），提供 `disable_resize_heal()`；`resize()` 与 `heal_resize_remnant()` 均按开关决定是否打开/执行自愈。
+  - `src/session/local.rs` / `ssh.rs`：创建会话时若 `session_id.starts_with("bc_")`（群发专属会话）则关闭自愈。群发执行的是一次性命令（ls 等），无 readline 重画残影，关闭后不再误删正常输出行。
+- 约束与权衡：主区交互 tab 的自愈保持开启，Git Bash 输入长行后 resize 的残影清理不受影响；群发 tab 失去该自愈（本就不需要），换来输出块稳定、空行不再随机漂移。仅后端改动，前端 `bc_` 会话创建链路无需变化。
+- 验证：`cargo check` / `clippy -D warnings` / `cargo test --no-default-features`（61 passed / 3 ignored）通过；实机需确认群发连续执行 `ls` 不再出现列错位/随机空行，且主区 Git Bash 长行 resize 残影清理仍正常。
+
+## 2026-11-22 修复群发执行命令后整屏刷新（布局抖动 + 字体尺寸错配）
+
+- 背景/动机：改为独立 `bc_` 会话后用户反馈群发执行 `ls` 仍「整体刷新」，空行位置随机。深入排查发现两个与会话共享无关的 resize 源：
+  1. `BroadcastBar` 成功提示用 `v-if`，出现与 2.5s 后消失两次改变主区高度，所有画布的 `ResizeObserver` 在 shell 输出期间下发 `resize_session`；
+  2. webfont 就绪后 `cellW` 由 fallback 的 8px 变为打包字体的 9px，前端 `cols/rows` 改变但 `fitCanvas(sendResize=false)` 未同步后端，首份快照到达时 mismatch 补发（`session-output` / `draw` 两处无 `mountedAt` 抑制窗）在输出期间 resize。
+  后端 alacritty reflow + `heal_resize_remnant` 清空残影行，前端整屏重绘，即用户所见「刷新」与空行漂移。
+- 关键改动点：
+  - `BroadcastBar.vue`：成功提示由 `v-if` 改为常驻元素 + `visibility` 切换，加 `min-height: 1.5em` 固定行高，整栏高度恒定，回车不再触发布局 resize。
+  - `TerminalCanvas.vue`：`document.fonts.load().then()` 内在 `fitCanvas(rect, false)` 前后比较 `cols/rows`，若会话已创建且尺寸变化则主动 `scheduleResize()`，把对齐提前到启动早期（至多一行提示符），避免首份快照到达时才补发。
+- 约束与权衡：提示行常驻占位使群发栏始终多一行高度（无提示时留白），换取布局稳定；字体就绪的 resize 仍发生但时机提前到用户不可见阶段；两处均为前端改动，后端 resize/reflow 语义不变。
+- 验证：待 `npm run build` / lint 与后端 check/clippy/test 通过；实机确认群发连续执行 `ls` 不再整屏刷新、空行位置稳定。
+
+## 2026-11-22 群发目标全面改用独立会话，消除双画布 resize 冲突
+
+- 背景/动机：群发中「已打开会话」目标与主区 tab 共用同一 `sessionId`，两个不同尺寸的 `TerminalCanvas` 同时向同一 PTY 下发 `resize_session`，导致尺寸来回横跳、命令输出重复、空行位置随机；用户反馈执行 `ls` 后页面整体刷新且内容与初始不一致。曾评估禁用 alacritty reflow（配套状态私有，风险高）与扩展残影自愈（易误删真实输出），均放弃；用户选择「独立群发会话」方案。
+- 关键改动点：
+  - `BroadcastTargetDialog.vue`：`openSessions` / `managedHosts` 两类候选均携带完整连接参数（`ssh` / `cwd` / `shell` / `hostId`）；`confirm()` 中所有目标统一生成 `bc_` 前缀独立会话 id（会话类用 `bc_<原sessionId>`，主机类用 `bc_<hostId>`），不再镜像主区 tab 的 PTY。
+  - `sessionStore.ts`：`BroadcastTarget` 新增 `cwd` / `ssh` 字段；`setBroadcastTargets()` 替换目标前先 `await close_broadcast` 回收旧 `bc_` PTY，避免孤儿会话，并避免 kill 落到新会话创建之后。
+  - `BroadcastView.vue`：向 `TerminalCanvas` 透传 `cwd` / `ssh`，各分块按连接参数幂等创建独立本地 / SSH 会话；徽标文案由「复用会话 / 群发目标」改为「会话 / 主机」。
+  - `session/mod.rs`：同步更新 `BroadcastMember` / `close_broadcast` / `broadcast_command` 注释为独立会话语义；后端扇出与回收逻辑不变（仍按 `bc_` 前缀识别成员会话）。
+- 约束与权衡：群发分块看到的不再是与主区 tab 同一会话——命令历史、工作目录、shell 状态独立，这是彻底消除双画布 resize 冲突的必要代价；保留 `bc_` 前缀使 `close_broadcast` 现有回收逻辑可直接复用；SSH 群发现在能建立真实远端会话（此前主机类目标未传 `ssh`，实际建成本地 shell）。
+- 验证：待前端 `npm run build` / lint 与后端 `cargo check` / `clippy -D warnings` / `cargo test --no-default-features` 通过；实机确认群发执行 `ls` 后不再整页刷新、空行位置稳定、各分块光标与输出独立。
+
+## 2026-11-22 修复群发光标多窗格同闪 + 诊断日志刷盘
+
+- 背景/动机：上一版用 `focused` ref 判断群发分块是否画光标，但分块间切换时 blur 可能丢失，导致本地两个窗格同时闪光标（SSH 那个不闪）；同时发现 `cursor-trace.log` 在终端高频事件下实时刷盘涨到 3.6MB。
+- 关键改动点：
+  - `TerminalCanvas.vue`：光标门控由 `props.active || focused.value` 改为 `props.active || (document.activeElement === imeEl.value)`——实时读 DOM 焦点（全局唯一），保证至多一个窗格画光标，不依赖可能残留的 focus/blur 状态；focus/blur 仍标脏保证切换帧即时重绘。
+  - `cursor_trace.rs`：诊断日志改为**仅内存环形缓冲（CAP 8000）**，平时不写盘；移除 `TraceState.file` 字段与实时 `writeln!`/`flush`，`init` 只记录路径；仅 `dump_cursor_trace`（用户主动导出）时写文件。清除了磁盘上遗留的 3.6MB 旧日志。
+- 约束与权衡：诊断能力保留（导出仍可拿到完整时间线），但不再"启动即有日志文件"，需主动导出才落盘——符合该模块"临时排查用"的定位；DOM 实时焦点判断在多分块间天然互斥，优于状态标记。
+- 验证：`cargo check` / `clippy -D warnings` / `cargo test --no-default-features`（61 passed / 3 ignored）、`npm run build` 全通过；实机需确认群发只有当前窗格闪光标、不再刷日志。
+
+## 2026-11-22 修复群发分块可输入但不显示光标
+
+- 背景/动机：群发模式点击某目标窗格后可单独输入（DOM 焦点在 IME 承载层），但窗格内不显示终端光标。根因是光标绘制只按 `props.active` 门控，而 `BroadcastView` 为避免挂载抢焦点把各分块 `active` 恒设为 `false`。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue`：
+  - 光标绘制条件由 `blinkOn && props.active` 改为 `blinkOn && (props.active || focused.value)`——普通 tab 仍靠 `active`，群发分块按 IME 承载层的 DOM 焦点（`focused`）判断，点哪块哪块画光标，与键盘输入目标一致；
+  - IME textarea 的 `@focus`/`@blur` 由直接赋值改为 `onImeFocus`/`onImeBlur`，在设置 `focused` 同时 `dirty = true` 标脏，使焦点切换当帧即时重绘（否则要等下一次 530ms 闪烁翻转才补画）。
+- 约束与权衡：保留「群发分块 `active` 恒 false 避免挂载抢焦点」的既定设计，不改为按 active 切换；失焦/失活都会标脏擦除残留光标，不会在多分块间留下多个光标；纯前端改动。
+- 验证：待 `npm run build` 与 lint 通过；实机确认群发点击目标后窗格显示光标、切换到另一目标光标随之转移、普通 tab 行为不变。
+
+## 2026-11-22 修复命令中心搜索框因左侧菜单收敛而偏离居中
+
+- 背景/动机：标题栏三个平铺菜单收敛为单个 logo 后，左侧宽度变窄，原「flex:1 剩余空间居中」的搜索框随之偏左，不再位于窗口正中。
+- 关键改动点：`CommandCenter.vue` 的 `.tb-center` 由 `flex:1 + padding` 改为相对 `.titlebar`（`position:relative`）绝对居中：`position:absolute; left:50%; transform:translateX(-50%); width:38vw`，与左右控件宽度彻底解耦；`.cc-box` 的 `max-width:38vw` 保持一致，窄窗口（<600px）隐藏规则不变。
+- 约束与权衡：绝对定位后中间空白区域仍放行 mousedown 冒泡（拖拽能力不变）；`38vw` 在 600px 以上窗口不会与左右按钮重叠；以后左侧按钮增减不再影响搜索框位置。
+- 验证：待 `npm run build` 与 lint 通过；实机确认搜索框居中、拖拽/点击/打开命令中心正常。
+
+## 2026-11-22 标题栏三个平铺菜单收敛为 logo 统一主菜单
+
+- 背景/动机：用户觉得顶部「连接/视图/帮助」三个平铺菜单没必要，希望像 opencode 那样左上角一个入口搞定；确认方案为「点击 logo 展开单菜单 + 保留全部旧快捷入口」。
+- 关键改动点：`frontend/src/components/TitleBar.vue`：
+  - `menus` 三组（连接/视图/应用）合入一个下拉，「应用」组新增「设置…（Ctrl+,）」「主题…」与「关于 MyTerm」；
+  - 移除三个平铺菜单按钮与访问键机制（Alt+C/V/H、`MNEMONIC_MENUS`、`menuShortcut`/`menuTitle`、`findMenuButton`/`alignDropdown`/`dropdownLeft`），`openMenu` 由 `string|null` 改为布尔，点击 logo 切换；
+  - 下拉按组渲染（`.tb-group-title`，非首组分隔线），加 `max-height:70vh` 滚动；logo 加 `.tb-logo-btn` 触发样式；保留 Ctrl+B / Ctrl+Alt+B / Ctrl+Shift+B / Ctrl+, 快捷键。
+  - 旧入口（ActivityBar ⚙️🎨、Ctrl+,、命令中心、会话面板新建连接按钮）未删除，用户选择保留。
+- 约束与权衡：单菜单成为统一入口但旧快捷路径并存，互不冲突；Alt+C/V/H 访问键随平铺菜单移除而取消（用户确认聚焦单菜单）；仅前端改动，无 Tauri/后端依赖变化。
+- 验证：待 `npm run build` 与 lint 通过；实机需确认点击 logo 展开、三组项可点、Ctrl+, 仍开设置。
+
+## 2026-11-22 X11 安装指引链接改为具体版本直链（noadmin）
+
+- 背景/动机：用户确认应推荐免管理员权限版（noadmin），不再让用户到 releases 页面自行选版本，直接给具体下载链接省一步。
+- 关键改动点：`X11MissingDialog.vue` 与 `SettingsPage.vue` 的 URL 常量由 `releases` 页面改为 `https://github.com/marchaesen/vcxsrv/releases/download/21.1.16.1/vcxsrv-64.21.1.16.1.installer.noadmin.exe`，按钮文案相应改为「下载 VcXsrv 21.1.16.1（noadmin）」。
+- 约束与权衡：仅前端链接/文案变更，opener 插件与权限不变；选 noadmin 版因其免管理员权限、安装位置灵活（与后端探测路径匹配）、与正式版功能一致。用户看到的是官方 GitHub 直链，版本固定为当前验证过的 21.1.16.1，未来升级需同时更新两处常量。
+- 验证：待 `npm run build` 与 lint 通过确认。
+
+## 2026-11-21 标注 Linux 平台 X11 适配待办（仅文档/注释，不改行为）
+
+- 背景/动机：用户规划 MyTerm 未来支持 Linux 平台，关注本地 X Server 来源与连接方式在 Linux 上的差异（Linux 桌面自带 Xorg/XWayland，无需下载 VcXsrv）。当前 X11 转发按 Windows/TCP 假设实现，先把差异与待办写进代码注释和变更记录，不做实际改动。
+- 关键改动点：在 `src/session/ssh.rs` 的 `X11Config` 结构注释、`parse_x11_display` 文档、`server_channel_open_x11` 文档、`XServerManager` 结构注释四处标注「Linux 待办」。
+- 约束与权衡：**仅注释，零行为变更**，Windows 现有流程不受影响；待办内容为规划性说明，不代表已实现。
+- Linux 待办清单（未来实施时的差异点）：
+  1. **X Server 来源**：Linux 的 X11 会话有 Xorg、Wayland 会话有 XWayland，系统自带，无需 `XServerManager` 拉起/回收；按平台跳过探测与拉起，改为直连既有实例。
+  2. **连接方式**：Windows 走 TCP `127.0.0.1:6000`（VcXsrv）；Linux 走 Unix socket `/tmp/.X11-unix/XN`，需把 `server_addr: String` 扩展为可表示 socket 路径（或新增字段），桥接处 `TcpStream::connect` 改为 `tokio::net::UnixStream`。
+  3. **DISPLAY 解析**：Linux 形如 `:0` / `:1`（无主机段），当前 `parse_x11_display` 把 `:0.0` 解析成 TCP `127.0.0.1:6000` 会连错目标；需按平台分支解析。
+  4. **本地认证**：Windows 用 `-ac` 禁用访问控制 + 空 cookie；Linux X Server 需从 `~/.Xauthority`（或 `XAUTHORITY` 环境变量）读取 MIT-MAGIC-COOKIE-1 完成本地认证——这与发给 sshd 的 x11-req cookie 是两码事，不能混用。
+  5. **安全白名单**：当前「仅回环地址」护栏针对 TCP；Unix socket 场景需改为校验 socket 路径归属本地用户、防越权。
+- 验证：本次仅注释，待 `cargo check` / `clippy -D warnings` / `cargo test --no-default-features` 通过确认无回归。
+
+## 2026-11-21 修复 X11 指引弹窗「下载链接点击无反应 + 底部多余链接」
+
+- 背景/动机：实机反馈 X11 缺失提示弹窗里 `<a target="_blank">` 在 Tauri WebView 中被拦截、点击无反应，且底部另加的纯文本 URL 兜底显得多余。
+- 关键改动点：
+  - 依赖：`Cargo.toml` 新增 `tauri-plugin-opener = "2"`（解析到 2.7.3），`main.rs` 注册插件；`capabilities/default.json` 加 `opener:allow-open-url` + `opener:allow-default-urls`；前端加 `@tauri-apps/plugin-opener@^2.7.3`。
+  - 前端 `X11MissingDialog.vue` 与 `SettingsPage.vue`：移除 `<a href target=_blank>` 与纯文本 URL 兜底段，改为「打开官方下载页」文字按钮，点击调 `openUrl(RELEASE_URL)` 交系统默认浏览器（浏览器预览无 Tauri 时 catch 退回 `window.open`）；删除相关 `.x11-url` / `.setting-desc a` 样式，新增 `.x11-link` / `.x11-text-link`。
+- 约束与权衡：`opener` 权限含 `allow-default-urls`（放行 http/https/mailto 等），但应用内仅有两处硬编码常量 URL 会调用，不接受用户输入 URL，风险可控；不引入额外 UI 依赖。
+- 验证：待 `cargo check` / `clippy -D warnings` / `cargo test --no-default-features` 与 `npm run build` 通过；实机需确认点击「打开官方下载页」能拉起系统浏览器。
+
+## 2026-11-21 X Server 路径输入框支持原生文件选择弹窗
+
+- 背景/动机：用户要求设置页的 X Server 路径既能手动输入，也能弹窗选择文件，两种方式并存。
+- 关键改动点：
+  - 依赖：`Cargo.toml` 新增 `tauri-plugin-dialog = "2"`（解析到 2.8.4），`main.rs` 注册 `.plugin(tauri_plugin_dialog::init())`；`capabilities/default.json` 加 `dialog:allow-open`；前端 `package.json` 加 `@tauri-apps/plugin-dialog@^2.8.4`。
+  - 前端 `SettingsPage.vue`：导入 `open as openFileDialog`，新增 `pickXserver()`（过滤器 `exe`、单选、取消不改原值、回填由 configStore deep watch 自动落盘）；X11 路径控件改为「输入框 + 浏览…」按钮并排，新增对应样式（`.x11-path-control` / `.x11-browse-btn`）。手动输入路径仍可用，双模式并存。
+- 约束与权衡：仅申请 `dialog:allow-open` 最小权限；文件对话框是原生弹窗，不涉及 WebView 权限；取消选择不修改已配置路径。
+- 验证：待 `cargo check` / `clippy -D warnings` / `cargo test --no-default-features` 与 `npm run build` 通过；实机需确认「浏览…」能打开选择器并回填路径。
+
+## 2026-11-21 设置页新增 X11 配置分组（X Server 完整路径 + 启动自动探测 + 缺失提示）
+
+- 背景/动机：方案 A 移除内置 VcXsrv 后，路径靠环境变量/固定目录不够直观。用户要求在设置里加 X11 分组配置完整路径，启动后台自动探测填入（找不到留空），真正需要时弹提示指导下载配置。
+- 关键改动点：
+  - 后端 `config.rs`：`AppConfig` 新增 `x11_xserver_path`（camelCase `x11XserverPath`，默认空串，`#[serde(default)]` 自动兼容旧 config.yaml）；`sanitize` 加 1024 字符护栏；`to_commented_yaml` 加自解释注释段（Windows 路径经 `yaml_quoted` 转义反斜杠）；`ConfigState` 新增 `x11_xserver_path()` 读取与 `fill_x11_xserver_path()`（仅当为空时写入并原子落盘，不覆盖用户显式配置）。
+  - 后端 `ssh.rs`：`detect_vcxsrv_path(app)` 抽出纯自动探测（环境变量 → 数据目录 → 系统目录，供启动后台调用）；`find_vcxsrv_exe` 改为配置项优先、配置项文件失效则回退自动探测；`ensure_ready` 找不到 exe 时 `app.emit("x11-server-missing", server_addr)` 通知前端（SSH shell 不阻断）。
+  - 后端 `main.rs`：setup 的 `spawn_blocking` 增加后台探测 VcXsrv 并填入配置（不阻塞窗口显示）。
+  - 前端：`configStore.ts` 的 `AppConfig`/`DEFAULT_CONFIG` 加 `x11XserverPath`；`SettingsPage.vue` 在「连接」与「快捷键」间新增「X11 转发」分组（完整路径输入框 + 官方 releases 链接 + 可选中纯文本 URL）；新建 `X11MissingDialog.vue` 监听事件弹安装/配置指引（含「打开设置」跳到设置页），在 `App.vue` 全局挂载；`NewHostDialog.vue` 原安装指引精简为「设置 → X11」一句，避免两处维护。
+- 约束与权衡：配置项是**完整 exe 路径**（非目录），支持绿色版任意文件名；用户填的路径若文件已搬移会自动回退探测，避免永久失效；启动探测只填空白配置，尊重用户显式留空/指定；仍不分发 GPL 二进制，未引入 opener 插件（`target="_blank"` 交系统浏览器 + 纯文本 URL 兜底）。事件名仅字母/横线，符合 Tauri v2 约束，无订阅者时 emit 静默。
+- 验证：待 `cargo check` / `clippy -D warnings` / `cargo test --no-default-features` 与 `npm run build` 通过；实机需确认：启动自动填路径、设置页改路径生效、未安装时弹窗出现。
+
+## 2026-11-21 移除内置 VcXsrv，改为用户自行安装（方案 A）
+
+- 背景/动机：X11 转发实机验证通过后，用户出于 GPL 合规与包体积考虑，选择「只提供下载链接 + 指导安装」，不再随 MyTerm 分发 VcXsrv 二进制（原内置目录约 101MB / 5202 文件）。
+- 关键改动点：
+  - `tauri.conf.json`：`bundle.resources` 移除 `resources/xserver`，只保留 `resources/blesh`；删除整个 `resources/xserver/` 目录（含被 GPL 覆盖的二进制与 README）。
+  - 后端 `src/session/ssh.rs`：`XServerManager::find_bundled_exe` 改为 `find_vcxsrv_exe`，探测顺序为 `MYTERM_XSERVER` 环境变量 → 用户数据目录 `~/.myterm/xserver/vcxsrv.exe` → `ProgramFiles` / `ProgramFiles(x86)` / `LOCALAPPDATA` 下的 `VcXsrv/vcxsrv.exe`；`ensure_ready` 与补拉路径沿用同一函数，错误文案改为引导安装。探测到已有端口监听仍直接复用，不要求安装。
+  - 前端 `NewHostDialog.vue`：X11 配置展开区新增安装指引（官方 releases 链接，Tauri 2 下 `target="_blank"` 交系统浏览器打开，并保留可选中的纯文本 URL 兜底）、`MYTERM_XSERVER` 用法说明与对应样式。
+- 约束与权衡：**MyTerm 不再分发任何第三方 GPL 二进制**，分发义务转移给用户自行安装时承担；用户体验上首次需自行安装，但装后 MyTerm 仍可自动拉起，或设环境变量指向任意位置。复用已运行 X Server 的路径不受影响（未安装也能配合用户手动启动的 VcXsrv 使用）。未引入 opener 等新依赖。
+- 验证：待 `cargo check` / `clippy -D warnings` / `cargo test --no-default-features` 与 `npm run build` 通过；实机需用户按新安装流程确认（先装 VcXsrv，再 X11 连接 + `xeyes`）。
+
+## 2026-11-21 修复 X11 channel 打开时本地 X Server 可能已退出
+
+- 背景/动机：实机验证中，SSH 连接建立时 `ensure_ready` 复用了当时在监听的临时 X Server，随后该实例退出；远端运行 `xeyes` 时 x11 channel 已打通到 myterm，但本地 6000 无监听，channel 被拒、报 `Can't open display`。
+- 关键改动点：`src/session/ssh.rs` 的 `server_channel_open_x11` 在 `TcpStream::connect` 失败时，先通过 `app.state::<XServerManager>()` 调 `ensure_ready` 补拉内置 X Server，再重试连接；两次都失败才拒绝 channel。把 handler 持有的 `AppHandle` clone 进异步桥接闭包。
+- 约束与权衡：补拉复用同一全局 `XServerManager`，仍受其 `Drop` 回收管理；仅回环地址，不引入新的攻击面；补拉失败只拒绝本次 x11 channel，不阻断 SSH shell。X11 前移到了「真正需要时」也能就绪，覆盖连接后 X Server 中途退出的自愈。
+- 验证：`cargo check` / `clippy -D warnings` / `cargo test --no-default-features`（61 passed / 3 ignored）通过；待用户重连并跑 `xeyes` 实机确认。
+
+## 2026-11-21 修复 X11 空 cookie 导致远端 xauth add 失败
+
+- 背景/动机：实机验证 X11 转发时，远端回显 `/usr/bin/xauth: (stdin):2: bad "add" command line`。定位为 x11-req 已成功送达 sshd，但配置 cookie 留空时 sshd 执行的 `xauth add <display> MIT-MAGIC-COOKIE-1 <cookie>` 缺参数，远端认证项写入失败。
+- 关键改动点：`src/session/ssh.rs` 的 `build_x11_config` 在 cookie 为空/全空白时，用 `ring::SystemRandom` 生成 16 字节随机数转 32 字符 hex 作为一次性占位 cookie（复用项目已有 ring 依赖），不再把空串透传给 `x11-req`；用户显式填写的 cookie 原样使用。
+- 约束与权衡：占位值仅满足 xauth 参数格式，不参与真实认证（VcXsrv `-ac` 关闭访问控制），不落盘、不写日志；熵源异常时退化为固定占位串，仍保证 xauth add 参数非空。用户配置层面 cookie 仍可留空，UI 与持久化不变。
+- 验证：待 `cargo check` / `clippy -D warnings` / `cargo test --no-default-features` 与实机复验（远端不再报 xauth 错、`echo $DISPLAY` 有值、GUI 弹窗）。
+
+## 2026-11-21 内置 X Server 生命周期管理（捆绑 VcXsrv 方案）
+
+- 背景/动机：用户希望 MyTerm 内置 X Server，免去手动安装 / 启动 VcXsrv。评估后采用「捆绑 + 自动拉起 + 自动回收」方案（自研 X Server 不现实；RDP/VNC 是另一套协议）。
+- 关键改动点：`src/session/ssh.rs` 新增 `XServerManager`（Tauri State，全局唯一）——`ensure_ready` 先探测配置的回环地址是否已有 X Server 监听，无则从资源目录拉起 `vcxsrv.exe`（display 号按配置端口反推，`-multiwindow -ac -nowgl`），tokio sleep 轮询最多 2s 等就绪；`Drop` 在进程退出时 kill 由本管理器拉起的实例（复用系统实例不误关）。`src/main.rs` 注入该 State。`tauri.conf.json` 的 `bundle.resources` 增加 `resources/xserver`。新增 `resources/xserver/README.txt` 说明放置位置与 GPL 合规。
+- 约束与权衡：**不随源码附带第三方 GPL 二进制**，需使用者合规获取 `vcxsrv.exe` 放入 `resources/xserver/`；三级路径探测与 `resources/blesh` 一致（打包两种布局 + 开发态工程目录兜底）。若 6000/配置端口已有实例（系统预装）则直接复用，不重复拉起。X Server 未就绪只降级本次 X11 转发、不阻断 SSH 连接；仍在连接的后台 task 内 await，不占 command handler。
+- 验证：`cargo check`、`cargo clippy -- -D warnings`、`cargo test --no-default-features`（61 passed / 3 ignored）通过，IDE 诊断 0 条。
+- 二进制获取（同日续）：用户确认后，从官方 GitHub 仓库 `marchaesen/vcxsrv` 的 21.1.16.1 release 下载 `vcxsrv-64.21.1.16.1.installer.noadmin.exe`（经 gh-proxy.org 加速，安装包装人 SHA-256 `dea6c7d6…d620`），用 7-Zip 解包提取全部 5202 个文件到 `resources/xserver/`（含 `vcxsrv.exe`、依赖 DLL、字体、locale），未运行安装程序、未改动系统。`README.txt` 已记录版本 / 来源 / 校验值 / GPL 合规提醒。内置拉起链路与远端 GUI 显示仍需实机确认。
+- 待办/边界：macOS/Linux 未适配（X Server 捆绑仅 Windows 有意义，其他平台需系统自带 X Server 或走复用路径）；端口被非 X Server 程序占用时探测会误判为就绪；该目录约 101MB，会显著增大发布包。
+
+## 2026-11-21 新增 SSH X11 转发（按主机配置）
+
+- 背景/动机：用户要求给 SSH 会话增加 X11 转发，让远端 GUI 程序显示到本地 X Server（如 Windows 上的 VcXsrv）。经确认采用「每个 SSH 主机单独配置」与「cookie 可选 + 仅回环地址」方案。
+- 关键改动点：
+  - 后端 `hosts.rs`：`HostRecord` 新增 `x11_forwarding` / `x11_display`（SQLite，含旧库幂等迁移）与 `x11_cookie`（加密 KV `host_credentials`）；`validate` 加长度护栏；主机读写 / 删沿途贯通。
+  - 后端 `session/ssh.rs`：新增 `X11Config` 与 `parse_x11_display`（纯函数，DISPLAY 语义 `6000+n` 与直写端口兼容、仅回环白名单、screen 解析）；`SshHandler` 新增 `x11` 字段并实现 `server_channel_open_x11`，把远端入站 x11 channel 与本地 X Server TCP 双向桥接（两路独立 tokio task，不阻塞 russh 事件循环）；`SshConnectParams` 加 `x11`，`connect_and_run` 在 session channel 上发 `x11-req`（multiconnection、MIT-MAGIC-COOKIE-1、screen）。新增 3 个 DISPLAY 解析单测。
+  - 后端 `session/mod.rs`：`create_ssh_session` 追加 `x11_forwarding` / `x11_display` / `x11_cookie` 三个可选参数（兼容旧前端），做长度与「启用必填 DISPLAY」护栏，构造 `X11Config` 传入连接参数。
+  - 前端：`sessionStore.ts` 的 `Host` / `HostRecord` 与 `toRecord`/`fromRecord`/`updateHost` 贯通三个字段（cookie 编辑留空沿用原值），`paneStore.ts` 的 `TermTab.ssh` 与 `updateHostConnection` 同步；`TerminalCanvas.vue` 调 `create_ssh_session` 带上三个参数；`NewHostDialog.vue` 新增「X11 转发」开关 + DISPLAY / Cookie 输入，启用时必须填 DISPLAY。
+- 约束与权衡：安全上强制仅回环 X Server（远端一旦连上 X Server 可完全控制它），cookie 可空以适配 VcXsrv「Disable access control」，cookie 绝不写入日志；X11 配置非法只降级禁用并记日志，不阻断 SSH 连接；桥接失败仅关闭该 x11 channel，不影响交互 shell；未启用时不发 x11-req、远端开 x11 channel 直接拒绝。russh 版本 0.62.7 已核对真实 API（`server_channel_open_x11` / `Channel::split` / `request_x11`），未臆造。
+- 验证：`cargo check --no-default-features`、`cargo clippy --no-default-features -- -D warnings`、`cargo test --no-default-features`（61 passed / 3 ignored）与 `npm --prefix ./frontend run build`（vue-tsc 0 error）均通过，IDE 诊断 0 条。需用户实机确认：VcXsrv 场景下远端 `xterm` 等 GUI 程序能显示到本地。
+
+## 2026-11-21 移除 tab 栏覆盖式滚动条
+
+- 背景/动机：用户觉得覆盖式半透明滚动条的视觉效果不好，要求移除该滚动条。
+- 关键改动点：`frontend/src/components/PaneView.vue` 移除 `attachOverlayScrollbar` 的 import、`tabbarScrollbarCleanup` 状态与创建 / 清理逻辑，tab 栏不再挂自绘滚动条；CSS 注释同步更新。`overlayScrollbar.ts` 保留上一步新增的 options 通用能力（无调用方，不影响行为，供后续复用）。
+- 约束与权衡：tab 栏不显示任何滚动条（原生条仍压成 0 高）；横向滚动完全由 `onTabWheel` 滚轮和左右箭头驱动，两者不受影响；`ResizeObserver` 仍保留用于箭头显隐刷新；其它面板的自绘滚动条不受影响。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：tab 栏无滚动条显示、滚轮与左右箭头仍可左右切换 tab。
+
+## 2026-11-21 tab 栏滚动条改为覆盖式半透明指示块
+
+- 背景/动机：用户希望 tab 溢出时滚动条与 tab 等高重叠、半透明常驻，鼠标移上去能看出大致滚动位置，滚轮滚动时随之变化，并且不需要拖拽滚动条（滚轮已可驱动）。
+- 关键改动点：`overlayScrollbar.ts` 的 `attachOverlayScrollbar` 新增可选 `options`（`thickness` 支持 number 或实时计算函数、`background`、`radius`），update 时按实时厚度更新 thumb 尺寸与位置；`PaneView.vue` 的 tab 栏改为传选项：厚度取 tab 内容区高度（`clientHeight - paddingTop`）、背景用 `color-mix(in srgb, var(--accent) 16%, transparent)`、圆角 3px，并把原生 `::-webkit-scrollbar` 压回 0 高移除拖拽支持。横向滚动继续由 `onTabWheel` 滚轮和左右箭头驱动。
+- 约束与权衡：自绘层 `pointer-events:none`，不拦截 tab 点击 / 拖拽 / 滚轮；指示块只做位置与范围提示，不可拖拽；厚度用函数按容器实时计算，主题字号变化时 ResizeObserver 触发 update 会同步尺寸；其余面板（侧栏等）不传 options，保持原细条样式，行为不变。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：指示块半透明与 tab 等高重叠、hover / 滚轮时显现并随位置变化、无法拖拽滚动条、tab 点击拖拽与终端滚轮不受影响。
+
+## 2026-11-21 tab 栏支持滚轮转为水平滚动
+
+- 背景/动机：用户反馈多个 tab 溢出时只能拖滚动条或点箭头，希望鼠标停在标签上时滚轮也能左右切换标签（VSCode 风格）。
+- 关键改动点：`frontend/src/components/PaneView.vue` 新增 `onTabWheel` 并绑定到 `.pane-tabbar` 的 `wheel` 事件——垂直滚轮（`deltaY`）折算成 `scrollLeft` 实现左右滚动；内容未溢出时不拦截；触控板横向滚动（`|deltaX|` 占优）交回浏览器原生处理避免重复；`deltaMode` 像素 / 行 / 页折算成像素。滚动后的 `scroll` 事件沿用现有 `updateTabScrollHints` 刷新箭头与自绘滚动条。
+- 约束与权衡：只接管垂直滚轮，不改变终端区域滚轮（终端画布不在 tabbar 内，事件不冒泡到此处）；箭头固定步长平滑滚动与滚动条拖拽保持不变；无溢出时完全不 `preventDefault`，避免吞掉无效滚轮。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：鼠标停在标签上垂直滚轮可左右滚动、到两端箭头禁用态正确、终端区域滚轮仍正常滚动缓冲。
+
+## 2026-11-21 修复 tab 栏横向滚动条与标签重叠且无法拖动
+
+- 背景/动机：用户反馈 tab 数量超过一屏时，底部滚动条与 tab 重叠、拖动被 tab 抢走。根因是 tabbar 把原生横向滚动条压成 `height: 0`，只留自绘 thumb 显示；自绘 thumb 画在栏底往上 10px，而 tab 因原生条不占位延伸到栏底，两者重叠；自绘层 `pointer-events:none` 又把拖拽穿透给下面的 tab，被 tab 拖拽逻辑接管。
+- 关键改动点：`frontend/src/components/PaneView.vue` 恢复原生横向滚动条 10px 占位（透明但可拖拽），`scrollbar-width` 由 `none` 改为 `auto`，`::-webkit-scrollbar` 高度由 0 改为 10px（与 `overlayScrollbar.ts` 的 `H_THICKNESS` 一致）。自绘 thumb 仍覆盖其上负责渐变显隐，tab 下沿因原生条占位自然贴紧滚动条顶端。
+- 约束与权衡：滚动条视觉位置不变（仍在栏底 10px），只是从「覆盖 tab」变成「tab 下方占位」；原生条 track / thumb 保持透明，拖拽事件穿透到原生条而非自绘层，tab 不再抢事件；滚轮横向滚动与左右箭头不受影响。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：多个 tab 溢出时滚动条贴紧 tab 下沿、可直接拖动滚动、左右箭头仍可用。
+- 后续修正（同日）：用户反馈 tab 下沿与滚动条仍有空隙。根因是上一步加的 `scrollbar-width: auto` + `scrollbar-color: transparent transparent` 让 Chromium 走标准滚动条路径、忽略 `::-webkit-scrollbar` 的 10px 固定高度，原生条按默认更宽高度占位，与按 10px 定位的自绘 thumb 错位。改为去掉这两个标准属性（WebView2 走 Chromium 伪元素路径即可），并把栏底 1px 分隔线从 `.pane-tabbar` 移到 `.tabbar-wrap`（同时去掉 `.tab-arrow` 的 border-bottom），使 `elRect.bottom - H_THICKNESS` 算出的 thumb 顶端与原生滚动条顶端精确对齐，tab 下沿贴紧滚动条。
+
+## 2026-11-21 快速命令标题栏工具按钮上移到 SidePanel
+
+- 背景/动机：用户指出快速命令面板出现两个「快速命令」标题——SidePanel 标题栏已显示面板名，面板内部又有一行 `sp-head`，且新建命令 / 新建分组 / 折叠所有三个按钮藏在内部标题行里。要求去掉内部标题，把按钮完全提到 SidePanel 标题栏。
+- 关键改动点：`QuickCommandsPanel.vue` 删除内部 `sp-head`（标题 + caret + 三个工具按钮）及 `collapsed.list` / `toggle` / `allCollapsed` / `toggleAll`，列表直接渲染；新增 `myterm:quick-command-action` 全局事件监听处理三个动作（折叠动作改为只切换全部分组折叠，不再有列表级折叠）。`SidePanel.vue` 在标题栏右侧为 `quick-commands` 面板渲染同款三个按钮，点击 emit 该事件，按钮 `@pointerdown.stop` 避免触发标题栏 dock 拖拽；同时把 `quick-commands` 加入 `panel-content--flush`，列表紧贴标题栏。折叠按钮的图标与 title 由 store 的 `areAllGroupsCollapsed` 驱动，折叠 / 展开时切换向下 / 向上双箭头，补上原先内部按钮随状态变化的样式。
+- 约束与权衡：按钮逻辑仍留在面板组件内（面板异步加载，SidePanel 不直接持有面板方法），仅通过命名事件转发，符合命令历史面板的全局事件先例；SidePanel 只读 `quickCommandStore.areAllGroupsCollapsed` 用于图标，不重复维护折叠状态；三个按钮的 title / SVG 与原内部按钮一致；`panel-content--flush` 只影响顶部留白，不改行布局。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：面板内只剩一个标题、标题栏右侧显示三个按钮且点击可用、折叠按钮图标随分组折叠状态切换、按钮不误触 dock 拖拽。
+
+## 2026-11-21 快速命令面板对齐命令历史样式并收敛操作到右键菜单
+
+- 背景/动机：用户希望快速命令的列表样式与命令历史一致，行内只留执行箭头，编辑 / 删除等操作收进右键菜单，并把历史面板显示时间的位置用于显示该命令的快捷键。
+- 关键改动点：`frontend/src/components/QuickCommandsPanel.vue` 命令行改用与历史面板相同的 `.ch-row` / `.ch-body` / `.ch-actions` 布局（斑马纹、底分隔线、选中态、hover 浮现箭头一致），右侧 `.ch-meta` 位放快捷键徽标；移除行内编辑 / 删除按钮与分组行的 × 删除按钮，新增 Teleport 右键菜单（命令行：编辑命令 / 删除命令；分组行：删除分组），沿用历史面板的视口边界定位与 pointerdown / Esc 关闭方式。
+- 约束与权衡：顶部「新建命令 / 新建分组 / 折叠所有」工具按钮保留；执行箭头默认隐藏（`opacity: 0`，仍占 26px 位），hover 整行才浮现，无终端等禁用场景始终不显示；组内缩进引导线、选中态与 SQLite 持久化逻辑未改；右键菜单 Teleport 到 body 避免被列表 `overflow` 裁剪，样式在本组件 scoped 内定义，不改动命令历史面板。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：行样式与历史一致、行内只有 ▶、快捷键出现在右侧时间位、右键命令行 / 分组弹出对应菜单且点外部或 Esc 可关闭。
+
+## 2026-11-21 修正辅助侧栏开关初始状态
+
+- 背景/动机：用户发现启动后标题栏辅助侧栏按钮高亮（`showRightSidebar` 默认 `true`），但右栏三个 sidebar 面板默认都是 `active: false`，实际看不到侧栏，按钮选中态与实际显示不一致。
+- 关键改动点：`frontend/src/stores/panelStore.ts` 将 `showRightSidebar` 初始值改为 `false`，同步 `sidebarVisibleBeforePage.right` 初值，并补注释说明首次开启由 `toggleRightSidebar` 自动激活面板。
+- 约束与权衡：左栏默认值与各面板 active 状态不变；启动时右栏不高亮、不占位，首次点菜单 / `Ctrl+Alt+B` / ◨ 按钮时由 `toggleRightSidebar` 自动激活「快速命令」等可用面板，按钮随之高亮；无终端等无可用面板场景仍保持无内容。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：启动后辅助侧栏按钮不高亮、右栏不显示；首次点击后出现「快速命令」面板且按钮高亮。
+
+## 2026-11-21 切换辅助侧栏时自动激活右栏面板
+
+- 背景/动机：用户反馈菜单「视图 → 切换辅助侧栏」没什么效果。根因是该开关只翻转 `showRightSidebar`，而右栏渲染还要求存在 `activeRightPanel`；默认右栏三个 sidebar 面板均为 inactive，切换布尔值不会产生任何可见变化。
+- 关键改动点：`frontend/src/stores/panelStore.ts` 新增 `toggleRightSidebar` action，打开时若无活动右栏面板，按面板定义顺序自动激活首个当前可用的右侧 sidebar 面板（复用 `isPanelEnabled` 过滤，再交给 `selectPanel` 展开右栏并独占激活）；`frontend/src/components/TitleBar.vue` 的菜单项、`Ctrl+Alt+B` 与标题栏 ◨ 按钮统一改调该 action，避免三处入口逻辑漂移。
+- 约束与权衡：关闭侧栏保持原语义；已有活动面板时只切显隐，不替换用户当前选择；无终端 / 无可用右栏面板时仍只切开关（右栏因无内容不渲染），不强行激活被禁用面板；`selectPanel` 顺带处理设置页退出、隐藏面板恢复与同栏独占，不重复实现。`Ctrl+Alt+B` 键位与布局结构未改。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：右栏无内容时关掉再打开开关，会自动出现「快速命令」面板（有终端前提下）；已有活动面板时切换仍只收起 / 展开。
+
+## 2026-11-21 清理已实现功能的 Phase 注释并梳理未完成项
+
+- 背景/动机：代码注释里保留了大量早期 Phase / 占位说明，其中配置、SSH、SFTP、监控、密钥、会话、历史、搜索、终端渲染等早已落地，继续留在注释里会误导维护者；同时需要把真正未完成项单独梳理出来。
+- 关键改动点：清理 `src/**/*.rs` 与 `frontend/src/**/*.{ts,vue}` 中已实现功能的 Phase 阶段标记与过时“占位/待接入”描述，改为当前职责描述；保留算法步骤、事件阶段（如「捕获阶段」「第一/第二阶段」）等技术性“阶段”用语；修正 `App.vue`「零 Rust invoke」与 `paneStore.ts`「后端未跟踪 cwd」两处过时说法。只改注释，不改行为。
+- 约束与权衡：未实现项的 `Phase` / `TODO` 标记保留，便于后续检索；`docs/AICHANGELOG.md` 中的历史记录不改写。
+- 仍未实现 / 仍受限：
+  1. 快速命令快捷键仍由 `quickCommandStore.ts` 独立 `window keydown` 处理，未收编进统一快捷键体系，与标题栏 `Ctrl+B` / `Ctrl+,` 存在潜在冲突（`App.vue:88`、`QuickCommandsPanel.vue:8`、`quickCommandStore.ts:256`）。
+  2. 标题栏菜单快捷键仍是「Phase 9 体系落地前的最小实现」，未与统一快捷键体系合流（`TitleBar.vue:124`）。
+  3. `mainPage` 仍是设置 / 主题整页的专用状态，尚未替换为正式 Tab 系统（`panelStore.ts:105`）。
+  4. SSH 密钥面板后端与 UI 均已实现，但入口仍被 `ALWAYS_DISABLED` 禁用（`panelStore.ts`、`ActivityBar.vue`）。
+  5. WSL `/mnt/<盘符>` 路径无法映射回 Win32 路径，跟随终端目录在该场景仍受限（`SettingsPage.vue:261`、`TerminalCanvas.vue`）。
+  6. 「复制当前工作目录」入口未提供；后端已有 `session_cwd`，复制 tab 仍使用创建时记录的起始目录（`paneStore.ts`）。
+  7. 大文件下载仍受体积阈值拒绝（`src/local_fs.rs`）。
+  8. `add_host` 只创建无 SSH 地址的预设主机，真实 SSH 由 `ensure_ssh_host` 承担；这是分层设计而非缺失（`src/session/mod.rs`）。
+- 验证：`cargo check --no-default-features`、`cargo clippy --no-default-features -- -D warnings`、`cargo test --no-default-features`、`npm --prefix ./frontend run build` 均通过，IDE 诊断 0 条。
+
+## 2026-11-21 历史提示候选项显示 Alt+N 并直接执行
+
+- 背景/动机：用户希望在输入命令时的候选列表每一项上直接看到 `Alt+1` / `Alt+2` 等触发键，并按该键直接执行对应命令；此前 `Alt+数字` 只「采用」不执行，界面也不显示编号。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 把上一轮的快速命令快捷键徽标换成 `.sug-hotkey`（`Alt+1`…`Alt+8`）；`acceptAndSubmitSuggest` 支持传入下标，`Alt+Digit1..9` 分支改为 `acceptAndSubmitSuggest(idx)`；候选项 tooltip 与底部提示同步说明。`docs/KEYMAP.md` 增加 `Alt+1`…`Alt+8` 行，并把「界面不显示编号」的说明改为编号徽标与按键一一对应。
+- 约束与权衡：候选上限 `SUGGEST_MAX=8`，徽标与按键一一对应；`Alt+9` 及超出当前列表长度的编号仍透传给终端（shell 数字参数键）；鼠标点击、`Tab` / `→` / `Alt+L` 仍是只采用不执行，避免改变普通提交语义；使用次数仍不展示。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：候选项右侧显示 `Alt+1` 等徽标、按对应键一条命令被采用并立即执行、无效编号仍交给终端。
+
+## 2026-11-20 历史提示列表用快捷键徽标替代使用次数
+
+- 背景/动机：用户反馈输入命令时的候选提示不用显示执行次数，但希望看到该命令是否已绑定快速命令快捷键，便于发现一键触发方式。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 移除候选条右侧的 `×N` 使用次数徽标与 `.sug-count` 样式；新增从 `quickCommandStore.commands` 构建的「命令 → 快捷键」映射，命令完全匹配且配置了快捷键时显示 `.sug-shortcut` 徽标；同步候选列表注释为「当前 tab / 最近 / 频度排序，最多 8 条」。
+- 约束与权衡：候选排序仍沿用原有规则，使用次数只是不再展示；快捷键按命令原文精确匹配，只显示首个已配置快捷键的快速命令；未绑定快捷键的候选右侧为空，不影响删除按钮固定在行尾。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：提示列表不再出现 `×N`、已配置快捷键的快速命令在候选中显示对应组合键。
+
+## 2026-11-20 移除标题栏中的首选项菜单入口
+
+- 背景/动机：用户指出 Dock 已有设置入口，`Ctrl+,` 也能打开设置，菜单里的「首选项」重复；且该项挂在「编辑(E)」菜单下语义也不合适。
+- 关键改动点：`frontend/src/components/TitleBar.vue` 删除整个「编辑(E)」菜单组及其「首选项」项，移除 `Alt+E` 访问键映射；菜单栏收敛为「连接 / 视图 / 帮助」，同步组件头注释与快捷键注释；Dock 图标和 `Ctrl+,` 打开设置保持不变。
+- 约束与权衡：设置入口仍保留 Dock 与快捷键两处，可发现性不受影响；菜单访问键 `Alt+E` 释放，未改快捷键 `Ctrl+,`、设置页与 configStore。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：标题栏不再显示「编辑」菜单，`Alt+E` 无响应，`Ctrl+,` 与 Dock 设置图标仍可打开设置页。
+
+## 2026-11-20 设置页默认 Shell 只列已安装项
+
+- 背景/动机：设置页的下拉框硬编码了 PowerShell 7（pwsh），但本地环境面板只列探测到且可用的 shell；本机未安装 pwsh，导致下拉框有该项、侧栏却没有 `local-pwsh` 主机，且当前 `config.yaml` 里残留 `defaultShell: pwsh` 会让新建终端直接启动失败的 `pwsh.exe`。
+- 关键改动点：`sessionStore.ts` 新增 `localShells`，从已 seed 的 `local-*` 主机派生 id/名称（后端只 seed 可用项，WSL 各发行版也在内）；`SettingsPage.vue` 下拉改为渲染该列表，并在检测到配置值不在列表中时回退到 PowerShell / 首个已安装项（由 configStore 防抖回写）；`paneStore.ts` 的 `openDefaultTerminal` / `openDirectoryTab` 改用同一份已安装列表校验，失效时运行时回退且展示名取真实主机名。
+- 约束与权衡：不再硬编码 shell 选项，新增安装或卸载 shell 后随 `session-list` 自动反映；运行时回退只保证当前操作可用，配置回写由设置页 watch 完成，避免 store 间互相写配置；WSL 发行版现在也能作为默认 shell 使用。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：设置页只显示本机已有 shell、残留 `pwsh` 自动修正、新建终端与资源管理器打开都使用已安装项。
+
+## 2026-11-20 无终端 tab 时禁用历史与快速命令面板
+
+- 背景/动机：用户指出命令历史和快速命令在没有打开任何终端 tab 时仍可打开；两者都依赖活动终端上下文（历史来源、快速命令发送目标），空 tab 状态下展示没有意义。
+- 关键改动点：`frontend/src/stores/panelStore.ts` 将 `command-history` / `quick-commands` 从 `ALWAYS_AVAILABLE` 移出，复用既有 `hasTerminalContent` 规则；Activity Bar 图标随之置灰并提示「请先打开一个终端会话」，`selectPanel` 统一拦截点击 / 快捷键 / 命令中心，最后一个 tab 关闭时已打开的侧栏自动收起。
+- 约束与权衡：会话管理、主题、设置仍始终可用；资源监控仍需 SSH 会话；只改面板启用规则，面板内容与 SQLite 数据不变。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：无 tab 时两个图标禁用且无法打开，打开任意终端后可正常打开，关闭最后一个 tab 时侧栏自动收起。
+
+## 2026-11-20 快速命令改用 SQLite 持久化
+
+- 背景/动机：用户反馈快速命令每次启动都重置。根因是 `quickCommandStore` 只用硬编码种子初始化 Pinia，新建/编辑/删除/快捷键/折叠状态全在内存里，没有 localStorage 或后端写入。
+- 关键改动点：新增 `src/quick_commands.rs`，在共用的 `myterm.db` 中建 `quick_command_groups` / `quick_commands` / `quick_command_meta` 三表，提供 `quick_command_list` / `quick_command_save`（数组顺序存 `sort_order`，一次事务全量替换，`initialized` 区分首次种子与用户主动清空）；`main.rs` 注册 `QuickCommandState` 与两个 command，磁盘失败降级内存库；`quickCommandStore.ts` 启动时加载，首次注入种子并落库，之后任一分组/命令字段（含折叠）变更 200ms 防抖回写，选中态不入库。`QuickCommandsPanel.vue` 注释同步。
+- 约束与权衡：全量快照替换比逐条 upsert 更容易保证分组与命令一致，但每次变更写全量数据；快速命令数量有限，这点开销可接受。所有 SQL 字段用 `params!` 绑定，避免注入；`initialized` 标记确保用户清空后不会被种子重新填满。磁盘不可用时降级内存库，本次会话可用但重启后数据不保留。
+- 验证：`cargo check --no-default-features`、`cargo clippy --no-default-features -- -D warnings`、`cargo test --no-default-features`（58 passed / 3 ignored，含 3 个新增 quick_commands 单测）、`npm --prefix ./frontend run build` 均通过，IDE 诊断 0 条。需用户实机确认：新建/编辑/删除/快捷键/折叠在重启后保留，用户清空后重启仍为空。
+
+## 2026-11-20 快速命令缩进对齐会话侧栏
+
+- 背景/动机：快速命令分组标题 / 组内命令 / 根级命令的缩进是 12/28/12px，和会话侧栏的 14/30/12px 层次不一致，且缺少分组引导线，视觉上分不清父子层级。
+- 关键改动点：`frontend/src/components/QuickCommandsPanel.vue` 引入与 GroupTree 同名的缩进常量（GROUP_INDENT=14、GROUPED_COMMAND_INDENT=30、ROOT_COMMAND_INDENT=12、CARET_CENTER=8）；分组标题左内边距 14px，组内命令 30px、根级命令 12px；组内命令通过 `--qc-guide-left` 画 1px 引导线对齐折叠箭头中心；去掉之前为对齐历史面板加的左右 6px margin。
+- 约束与权衡：只改视觉层级，分组折叠、选中、快捷键录制、发送 / 编辑 / 删除逻辑不变；斑马纹 / 底分隔线 / 选中竖线仍沿用历史面板；未改依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认分组标题、组内命令、根级命令的层次与会话侧栏一致，引导线对齐折叠箭头。
+
+## 2026-11-20 历史面板 30 天范围说明改为弱提示
+
+- 背景/动机：meta 行常驻「仅显示最近 30 天」文案占用视觉空间，用户希望改成弱提示，不再直接写在面板上方。
+- 关键改动点：`frontend/src/components/CommandHistoryPanel.vue` 移除 meta 行的 `ch-range-note` 常驻文案与对应 CSS；改为搜索框 `title` 提示「仅显示最近 30 天的命令」，并在空结果文案里带上相同时间范围；搜索、过滤、折叠和 30 天截断逻辑不变。
+- 约束与权衡：范围信息只在 hover 搜索框或结果为空时可见，降低常驻干扰，但用户不 hover 且列表非空时不会主动看到说明；时间范围仍由 `RECENT_DAYS` 单点控制，文案随常量更新。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认搜索框 hover 提示与空结果文案正确、面板上方不再显示常驻说明。
+
+## 2026-11-20 历史面板增加普通模式单行选中竖线
+
+- 背景/动机：快速命令点击行会出现背景高亮和左侧 2px accent 竖线，历史面板只有批量模式勾选时才有该样式，普通点击行没有视觉反馈。
+- 关键改动点：`frontend/src/components/CommandHistoryPanel.vue` 新增 `selectedHistoryKey` 与 `rowKey` / `selectRow`；普通模式点击历史行设置选中 key，模板把 `is-selected` 条件扩展为「批量已选」或「普通模式 key 匹配」。复用既有 `.ch-row.is-selected` 样式（蓝色弱填充 + 左侧竖线），不新增 CSS。
+- 约束与权衡：普通模式选中仅作视觉反馈，不触发执行或删除；批量模式仍由 checkbox / `selectedIds` 控制，点击行不会干扰多选；选中 key 用合并后的 `allIds` 拼接，重复命令合并行仍能稳定选中。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认点击历史行出现竖线、批量勾选不受影响。
+
+## 2026-11-20 修复快速命令 hover 时的宽度跳动
+
+- 背景/动机：快速命令分组的删除按钮和命令行的操作按钮原来用 `display: none` 切换，鼠标移入时才占位，导致分组名/计数和命令预览左右跳动；保留背景高亮即可，不需要宽度变化。
+- 关键改动点：`frontend/src/components/QuickCommandsPanel.vue` 把 `.qc-del` 与 `.qc-actions` 改为 `display: inline-flex` 始终占位，默认 `opacity: 0` + `pointer-events: none`，hover 或 `:focus-within` 时只切到 `opacity: 1` 并恢复指针事件；保留原有行/分组 hover 高亮。
+- 约束与权衡：按钮区始终占据固定宽度，命令预览的非 hover 可用宽度略减，换取无布局抖动；`pointer-events: none` 避免隐藏按钮被误点，`:focus-within` 保证键盘聚焦时按钮可见。折叠、发送 / 编辑 / 删除逻辑与快捷键不变。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认 hover 时只出现高亮与按钮淡入、文字不再左右跳动。
+
+## 2026-11-20 快速命令面板样式对齐历史面板
+
+- 背景/动机：快速命令面板与刚改版的历史面板并列时视觉差异明显：分组头是普通矮行、命令列表没有斑马纹与底分隔线、行内操作按钮和空状态尺寸也不一致。
+- 关键改动点：`frontend/src/components/QuickCommandsPanel.vue` 分组头改为 sticky 通栏、底分隔线、右侧计数的历史日期分隔条样式；命令行补斑马纹 / 底分隔线 / 选中态蓝色填充与左侧 accent 条；行内发送 / 编辑 / 删除按钮改为 26px 容器、16px、2px 描边 SVG；空状态居中留白，列表留白与历史一致。
+- 约束与权衡：纯样式调整，分组折叠、快捷键录制、发送 / 编辑 / 删除逻辑与数据结构均不变；分组名不使用 `uppercase`，避免改变用户自定义名称的显示。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认分组头吸顶、行斑马纹 / 选中态、按钮尺寸与历史面板观感一致。
+
+## 2026-11-20 修正折叠 chevron 的旋转方向
+
+- 背景/动机：展开态 chevron 是向下的 `∨`，折叠时用 `rotate(90deg)` 实际指向左侧，与「折叠=向右 `›`」的直觉相反；侧栏、分组树与历史面板三处都存在该问题。
+- 关键改动点：`frontend/src/components/side-panel-shared.css`、`GroupTree.vue`、`CommandHistoryPanel.vue` 的折叠态旋转统一由 `rotate(90deg)` 改为 `rotate(-90deg)`，同步修正注释为「逆时针 90° 指向右侧」。`SearchPanel.vue` 的 `›` 按钮展开时转 90° 变向下，语义正确，未改动。
+- 约束与权衡：只改 CSS transform 方向与注释，折叠状态逻辑、DOM 结构、快捷键和依赖都不变；三处样式仍保持同一套 chevron 尺寸与线宽。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：折叠后箭头指向右侧、展开后指向下方。
+
+## 2026-11-20 历史面板日期折叠箭头样式与侧栏统一
+
+- 背景/动机：新增的日期折叠箭头用字符 `▾` 绘制，尺寸偏小且随字体渲染变化，与侧栏统一的 SVG chevron 风格不一致。
+- 关键改动点：`frontend/src/components/CommandHistoryPanel.vue` 把日期标题里的字符箭头换成与 `.sp-caret` 相同的 SVG chevron（`viewBox="0 0 16 16"`、`M4 6l4 4 4-4`），样式对齐 16px 容器 / 14px 图形 / 2px 描边 / `var(--fg-dim)` 与 hover 提亮，折叠旋转沿用工程的 `rotate(-90deg)`（向下→向右）。
+- 约束与权衡：纯样式调整，折叠逻辑、可访问属性与 30 天过滤均不变；不新增依赖、不改快捷键。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认箭头大小与侧栏一致、折叠/展开方向符合预期。
+
+## 2026-11-20 历史面板日期分组可折叠，并只显示最近 30 天
+
+- 背景/动机：历史列表按日期分组后，日期标题只是静态标签，无法临时收起某个分组；列表还会展示后端返回的全部记录（最多 500 条，可能跨越数月），用户更关心最近活动。
+- 关键改动点：`frontend/src/components/CommandHistoryPanel.vue` 新增 `RECENT_DAYS = 30`，`items` 在关键字过滤后按 `Date.now() - 30 天` 截断，连续重复合并只发生在过滤后的序列上；日期标题改为 `<button>`，点击切换该组折叠状态，带 `aria-expanded`、箭头指示与组内条数；时间范围改为搜索框 title 与空结果文案的弱提示（见后续条目）。
+- 约束与权衡：只在展示层过滤，数据库与终端候选补全仍保留完整历史；折叠状态仅存组件内存，面板重建后回到全展开；不改后端查询上限、快捷键或依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：点击日期标题可收拢/展开、条数显示正确、30 天前命令不再显示、搜索与连续重复合并不受影响。
+
+## 2026-11-20 默认主题改为 Dracula
+
+- 背景/动机：用户要求把默认风格设为 Dracula。原默认 Mocha 只在 `config.yaml` 缺失时生效，且窗口静态底色与首帧 CSS 回退色仍是 Mocha 的 `#11111b`，首次启动会出现主题与底色不一致。
+- 关键改动点：`src/config.rs` 的 `AppConfig::default` 与 `theme_id()` 锁异常回退改为 `dracula`，主题字段注释补上 `dracula`；`frontend/src/stores/configStore.ts` 的 `DEFAULT_CONFIG.theme` 改为 `dracula`，同步启动缓存注释；`tauri.conf.json` 的 `backgroundColor` 与 `frontend/index.html` 首帧 CSS 回退色统一改为 Dracula 的 `#282a36`。
+- 约束与权衡：只改默认值与首帧底色，不改主题定义、CSS 变量、快捷键或依赖；已有 `config.yaml` 的主题值仍优先，不强制覆盖用户已保存的选择；未知主题 id 仍按前端 `getTheme` 回退 Mocha。
+- 验证：`cargo check --no-default-features`、`cargo clippy --no-default-features -- -D warnings`、`cargo test --no-default-features`（55 passed）、`npm --prefix ./frontend run build` 均通过，IDE 诊断 0 条。需用户实机确认：无 `config.yaml` 的新实例启动即为 Dracula 且无闪色；已有配置仍保持原主题。
+
+## 2026-11-20 修复滚动条插值重绘的 TS18048 类型错误
+
+- 背景/动机：`npm --prefix ./frontend run build` 在 `TerminalCanvas.vue(771)` 报 `TS18048: 'snapshot.history_rows' is possibly 'undefined'`，前端交付门槛无法通过。根因是滚动条亮度插值重绘条件写成 `snapshot?.history_rows > 0`，而 `snapshot` 类型为 `TermSnapshot | null`，可选链结果变成 `number | undefined`，与 0 比较时 TypeScript 拒绝。
+- 关键改动点：仅改 `frontend/src/components/TerminalCanvas.vue`：把条件改为 `snapshot !== null && snapshot.history_rows > 0`，并补注释说明首帧输出前 snapshot 为 null、必须先判空再取字段。
+- 约束与权衡：只在已有回滚行且滚动条 alpha 未稳定时继续 rAF 重绘，行为与原意一致；不改 snapshot 类型、不改绘制逻辑，不触及 Rust、快捷键或依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error，vite build 成功），IDE 诊断 0 条。需用户实机确认滚动条亮度过渡与自动淡出正常。
+
+## 2026-11-20 修复 Git Bash 在含空格安装路径下启动为空 tab
+
+- 背景/动机：用户反馈本机打开 Git Bash 只有黑色空 tab、没有提示符，另一台机器正常。本机 Git 装在 `C:\Program Files\Git`，快速/深度检测把未加引号的绝对路径写进 `exec_path`；`resolve_command` 的 `split_cmd` 按空白拆分后把 `C:\Program Files\Git\bin\bash.exe` 拆成 `C:\Program` 与 `Files\Git\bin\bash.exe`，`spawn_command` 失败，前端收不到任何输出。另一台机器装在 `D:\Programs\Git`（无空格）所以未触发。
+- 关键改动点：`src/session/local.rs` 新增 `exec_path_for_command_line`，Git Bash 快速检测与后台深度检测写入 `exec_path` 前统一给含空格路径加双引号；`find_git_bash_path()` 仍返回原始路径供 `shell_command` 的 `CommandBuilder::new` 直接使用，默认启动语义不变；新增单测覆盖含空格/不含空格两种路径的拆分结果。
+- 约束与权衡：只在检测出的 Git Bash 可执行路径写入 `exec_path` 时加引号，不修改通用 `split_cmd` 对 WSL 命令行与 gsudo 带引号命令的处理；不新增依赖、不改前端、不触及快捷键。`shell_command` 默认分支虽能按 ShellKind 定位 Git Bash，但 `create_session` 优先使用 exec_path，故必须在源头修正。
+- 验证：`cargo test --no-default-features -- --ignored --nocapture probe_gitbash_enter_and_resize` 用真实 ConPTY 确认 Git Bash 本身能正常出提示符；修复后 `cargo fmt --all` 已执行并还原其带入的无关格式化，仅保留本次改动相关格式；`cargo check --no-default-features`、`cargo clippy --no-default-features -- -D warnings`、`cargo test --no-default-features`（55 passed）均通过，新增单测通过，IDE 诊断 0 条。需用户实机确认：本机新建 Git Bash tab 能显示提示符并可输入命令。
+
+## 2026-11-20 侧边面板内容区样式适配命令历史面板
+
+- 背景/动机：命令历史面板改成按日期分组后，日期分隔条需要 sticky 贴顶；侧栏统一的内容区留白与文件管理共享样式的 padding-top 会让分隔条无法真正贴到顶边。
+- 关键改动点：`frontend/src/components/SidePanel.vue` 的 `panel-content--flush` 条件由 `sessions || file-tree` 扩展到 `command-history` 与 `resource-monitor`；`CommandHistoryPanel.vue` 列表 padding 由 `2px 0 8px` 改为只保留 `padding-bottom: 8px`；`SftpPanel.vue` 的 `.sftp-list` 覆盖共享样式的 `padding-top: 2px` 设为 0，并补注释说明覆盖原因。
+- 约束与权衡：纯 CSS/间距调整，不改面板数据逻辑、快捷键或依赖；覆盖共享样式仅在文件列表面板生效，避免影响其它复用 `.sp-list` 的面板。
+- 验证：随今日提交一并验证；补记时 `npm --prefix ./frontend run build` 因 `TerminalCanvas.vue(771)` 的 TS18048 未通过（由 63650d8 引入，现已修复），本轮仅补记录未改代码。需用户实机确认：命令历史日期分隔条贴顶、侧栏留白一致、文件列表面板无回归。
+
+## 2026-11-20 双击 tab / 会话节点行为改为可配置
+
+- 背景/动机：改名入口已统一到右键菜单，双击主区 tab 与连接树会话节点默认改为「复制开新 tab」；希望该项可按习惯切换为进入重命名或关闭响应。
+- 关键改动点：`src/config.rs` 的 `AppConfig` 新增 `tab_double_click_action`，默认 `duplicate`，`sanitize` 对未知值回落 `duplicate`，注释化 YAML 模板同步输出该字段；`frontend/src/stores/configStore.ts` 增加对应联合类型与默认值；`frontend/src/components/SettingsPage.vue` 新增「双击 tab / 会话节点行为」下拉（复制开新 tab / 进入重命名 / 无动作）；`PaneView.vue` 与 `SessionPanel.vue` 的双击处理按配置分派。
+- 约束与权衡：未知配置值统一回落 `duplicate`，避免手改 YAML 产生无响应交互；改名入口始终保留在右键菜单，不受该项影响；未改快捷键、未新增依赖。
+- 验证：`cargo check --no-default-features` 与 `cargo test --no-default-features` 通过；补记时前端构建受 63650d8 引入的 TS18048 阻塞（与本改动无关，现已修复）。需用户实机确认三种选项均生效，右键改名不受影响。
+
+## 2026-11-20 改名入口统一到右键菜单，单击/双击语义收敛
+
+- 背景/动机：此前 tab 与会话节点靠「单击间隔」触发改名，隐式计时容易误触，且与单击选中 / 双击复制的语义混杂。
+- 关键改动点：`frontend/src/components/PaneView.vue` 与 `SessionPanel.vue` 删除 `RENAME_MIN` / `RENAME_MAX` / `lastTabClickId` / `lastClickTs` 等单击计时改名逻辑及相关常量；改名只保留右键菜单入口；单击仅激活 / 选中，双击复制开同主机新会话。
+- 约束与权衡：不改动复制 / 打开会话的既有语义，仅收敛触发方式；右键菜单继续提供改名，避免功能丢失；未改配置、快捷键或依赖。随后提交 ff73d88 将双击行为扩展为可配置项。
+- 验证：随今日提交一并验证；补记时前端构建受 63650d8 引入的 TS18048 阻塞，现已修复。需用户实机确认：单击不再误触改名、双击复制开新 tab、右键改名仍可用。
+
+## 2026-11-20 命令历史提示 2.5 秒自动消失并加淡出动画
+
+- 背景/动机：命令历史面板执行、删除、清空等操作后的提示文字常驻不消，视觉上一直占用提示位。
+- 关键改动点：`frontend/src/components/CommandHistoryPanel.vue` 新增统一 `setHint(msg)`，写入提示后 2.5 秒自动清空，连续操作会重置计时；所有原 `hint.value = ...` 调用点改为 `setHint(...)`；模板给提示套 `<Transition name="ch-hint-fade">`，配 0.3s 淡入淡出；`onBeforeUnmount` 清理 `hintTimer` 防止定时器泄漏。
+- 约束与权衡：只改提示 UI 与定时器，不触碰历史数据、IPC 或批量删除逻辑；卸载清理避免组件反复挂载后残留回调；未改快捷键或依赖。
+- 验证：随今日提交一并验证；补记时前端构建受 63650d8 引入的 TS18048 阻塞，现已修复。需用户实机确认：提示 2.5 秒后淡出、连续操作重新计时、面板卸载无泄漏。
+
+## 2026-11-20 滚动条与终端面板交互重构
+
+- 背景/动机：侧栏自绘滚动条与终端自绘滚动条宽度、位置、样式不一致；命令历史搜索框只有一个「清空」按钮，容易把「清除搜索关键字」误当成「清空历史」；历史命令整行可点执行容易误触。
+- 关键改动点：`frontend/src/overlayScrollbar.ts` 竖向 / 横向 thumb 粗细 6/4→10，淡入 300ms / 淡出 800ms / 空闲隐藏 800ms，新增贴边偏移常量并设为 0；`TerminalCanvas.vue` 终端自绘滚动条改为 10px 胶囊、主题变量 `--border-strong` 取色，rAF 每帧插值 alpha（拖拽 1.0、刚滚完 1.0→0.75、随后 0.75→0.55、空闲 0.55），滚轮与轨道点击更新 `lastTouch`，位置用 `canvas.clientWidth` 贴右边避免 DPR 取整缝；`SidePanel.vue` / `PaneView.vue` 去掉右内边距适配自绘滚动条；`CommandHistoryPanel.vue` 搜索按钮按是否有输入切换「清除搜索」/「清空历史」，命令主体改纯展示 div，执行入口移到右侧箭头按钮。
+- 约束与权衡：alpha 插值需要对未稳定帧继续重绘，但仅在 `history_rows > 0` 时触发，避免无历史空转；主题切换时同步刷新滚动条色缓存，避免每帧 `getComputedStyle`；未改快捷键、未新增依赖。
+- 验证：`cargo check --no-default-features` 与 `cargo test --no-default-features` 通过；补记时 `npm --prefix ./frontend run build` 在本提交引入的 `TerminalCanvas.vue(771)` TS18048（`snapshot.history_rows` 可选）处失败，现已由后续提交修复，本轮仅补记录未改代码。需用户实机确认滚动条外观 / 亮度过渡、搜索按钮语义、命令执行入口位置。
+
+## 2026-11-20 命令历史面板重构：完整时间线、批量删除与浏览器风格显示
+
+- 背景/动机：旧历史按 `command + shell` 覆盖计数，只留一条记录，无法回看完整执行时间线，也不支持批量选择与删除；面板交互需要更接近浏览器的历史列表体验。
+- 关键改动点：`src/history.rs` 改为每次执行都 INSERT 新记录（单条 `use_count` 固定 1），`frequency` 改为 `GROUP BY command, shell` + `COUNT` 聚合，新增 `history_remove_many` 批量删除并在 `src/main.rs` 注册 command，配套单测改为验证完整时间线与聚合次数；`frontend/src/stores/commandHistoryStore.ts` 用唯一自增乐观 id 保留加载期间新命令，按 `command + shell` 在前端聚合 `useCount`，接入批量删除；`frontend/src/components/CommandHistoryPanel.vue` 大幅重构为按日期分组、连续重复合并显示、多选 / 批量操作 / 右键菜单的浏览器风格列表；`panelStore.ts` 同步调整。
+- 约束与权衡：保留完整时间线后「使用次数」由前端按 command+shell 聚合得出，后端单条记录不再自增减计数；shell 维度隔离仍然保留；多选与右键菜单只作用于历史面板，不改终端输入语义；未改快捷键、未新增依赖。
+- 验证：`cargo test --no-default-features` 55 passed / 3 ignored；补记时前端构建受 63650d8 引入的 TS18048 阻塞（与本改动无关，现已修复）。需用户实机确认批量删除、日期分组、连续重复合并、右键菜单与高频命令排序。
+
+## 2026-11-20 文件面板支持一键定位到终端当前目录
+
+- 背景/动机：文件面板手动导航后可能与终端真实工作目录脱节，缺少一键同步入口；原刷新图标被替换后需要在更多菜单里保留刷新能力。
+- 关键改动点：`frontend/src/components/SftpPanel.vue` 顶部工具按钮由「刷新」改为「定位到终端当前目录」（准星图标），新增 `locateToTerminalCwd`：本地 CMD / PowerShell 调 `session_cwd` 读进程真实 cwd（PEB），Git Bash / WSL / SSH 按 `takePendingCwdTarget` → `getSessionCwd` 的命令跟踪链路取目录，拿到有效路径后走 `applyPath` 切面板；更多菜单新增「刷新列表」保留原刷新能力。
+- 约束与权衡：Git Bash（MSYS2）进程 cwd 不随 `chdir` 变化，必须跳过 `session_cwd` 改走命令跟踪；定位只切文件面板视图，不改终端 cwd；目录不可达时给错误提示并保持原目录。未改 Rust IPC、快捷键或依赖。
+- 验证：随今日提交一并验证；补记时前端构建受 63650d8 引入的 TS18048 阻塞，现已修复。需用户实机确认 CMD / PowerShell / Git Bash / WSL / SSH 下定位结果正确，更多菜单刷新仍可用。
+
+## 2026-11-20 标签页支持自定义颜色，命令历史提示排序优化
+
+- 背景/动机：标签颜色只有固定预设色板，无法使用自定义色；命令历史提示只按全局频次排序，当前 tab 刚执行过的命令不够靠前。
+- 关键改动点：`frontend/src/components/PaneView.vue` 右键色板新增 `<input type="color">` 自定义颜色按钮，最近使用颜色通过 `localStorage` 持久化（最多 6 个，排在预设前，色板最多 11 预设 + 1 自定义），选中颜色推入最近使用首位；激活 tab 改为整条背景用 `color-mix` 按标签色 40% 染色并保留左侧竖条；color picker 打开期间用 `colorPickerOpen` 屏蔽全局 `pointerdown`，避免原生调色板关闭时误关右键菜单。`TerminalCanvas.vue` 提示候选上限 5→8，`commandHistoryStore.suggest` 增加可选 `sessionId`，排序为「当前 tab 最近执行过」>「最近 24 小时内」> 全局频次 > 时间；`docs/PROMPT_TEMPLATE.md` 同步相关说明。
+- 约束与权衡：最近颜色只存浏览器 `localStorage`，不进 Pinia / SQLite，因此换浏览器或清站点数据会丢失；原生 color picker 是独立窗口，必须屏蔽其间的主菜单关闭逻辑；候选排序只影响展示，不改历史数据与入库次数；未改快捷键、未新增依赖。
+- 验证：随今日提交一并验证；补记时前端构建受 63650d8 引入的 TS18048 阻塞，现已修复。需用户实机确认自定义颜色可选可持久化、激活 tab 染色与竖条并存、候选列表按当前 tab 优先排序。
+
+## 2026-11-18 文件管理布局调整：去掉重复标题，路径输入框 + 右侧图标 + 三个点菜单
+
+- 背景/动机：用户要求（接上一条「风格对齐会话管理」）：外层侧栏标题栏已显示「文件管理」，面板内不必再重复分区标题；文件管理下直接显示输入框，输入框右侧放返回上一级 / 刷新 / 三个点引导图标，底部按钮全部收进三个点菜单。
+- 关键改动点：
+  1. `frontend/src/components/SftpPanel.vue` 模板：删除 `.sp-head` 分区头（折叠箭头 + 全大写「文件管理」标题 + 工具按钮组）与 `listCollapsed` 状态、`sftp-body` / `sftp-section` 包裹层；顶部换成 `.sftp-toolbar`——左侧 `.sftp-path-input` 路径输入框（`v-model` + 回车提交 + Esc 回滚），右侧三枚 `.sp-tool` 图标按钮：上级目录（↑）、刷新（↻）、更多操作（三点圆点，inline `fill:currentColor` 覆盖共享 CSS 的 `fill:none`）。原 `.sftp-pathbar` 路径文字行删除（路径已由输入框承载）。
+  2. 路径输入框逻辑：新增 `pathInput` / `pathDirty` / `commitPathInput` / `resetPathInput` / `onPathBlur`；提交时复用既有 `resolveCdPath` 解析（支持 `~`、相对路径、`..`、Windows 盘符 `D:`、Git Bash `/c` 形式），列目录失败则保持原目录并回滚输入框内容；与双击进入目录同一语义——只切面板视图，不改会话记住的终端 cwd；期间切 tab 的结果丢弃（sessionId 比对）。`currentPath` 变化时同步回填输入框，用户正在编辑的内容不被覆盖（`pathDirty` 标记）。
+  3. 底部按钮行整体迁入「更多操作」下拉（Teleport 到 body，复用 `.sftp-ctx` / `.ctx-item` 样式，锚在按钮下沿右对齐并按视口回收坐标）：新建目录 / 上传文件… / 下载选中文件 / 重命名… / 删除 / 回到起始目录（原分区头里的 ⌂ 起始目录按钮一并收进菜单，功能不丢）。菜单项按 `selected` / `activeTab` / `loading` 置灰禁用（补 `.ctx-item:disabled` 样式）。全局 pointerdown / Esc 监听同时收起右键菜单与该菜单（点三个点按钮本身时交由 click 开关，避免「点一下关又开」）。
+  4. `frontend/src/components/SidePanel.vue`：`panel-content--flush` 条件由 `panel.id === 'sessions'` 扩展为 `sessions || file-tree`，去掉文件管理面板顶部 8px 留白，让路径输入框紧贴「文件管理」标题栏。
+- 约束与权衡：输入框只认回车提交（Esc / 失焦回滚），避免边输入边跳目录；路径跳转走面板自身的 `local_list` / `sftp_list`，不触发终端 cd，故终端当前目录不受面板手动导航影响；`.sp-item` 行样式、Nerd 类型图标、修改时间列、长名不换行横向滚动、右键菜单逻辑均未改动；未改 Rust / IPC / 快捷键 / 依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：面板顶部不再出现第二个「文件管理」标题，路径输入框紧随标题栏、右侧三枚图标位置对齐；输入绝对路径回车能跳转（相对路径 / `~` / 盘符均可），失败时输入框回滚且有错误提示；三个点菜单能正常展开/关闭，五个文件操作与「回到起始目录」均可用，未选中文件时相关项置灰。
+
+## 2026-11-18 文件管理侧栏整体风格对齐会话管理
+
+- 背景/动机：用户要求文件管理侧栏风格与会话管理（VSCode 树风格）一致，确认为整体对齐：复用共享样式、分区头 + 图标化工具按钮 + sp-item 列表行，保留全部功能。
+- 关键改动点（仅 `frontend/src/components/SftpPanel.vue`）：
+  - 新增 `<style scoped src="./side-panel-shared.css">` 复用会话管理 / 快速命令共用的 `.sp-head` / `.sp-caret` / `.sp-head-title` / `.sp-tools` / `.sp-tool` / `.sp-list` / `.sp-item` / `.sp-ico` / `.sp-empty` 等风格。
+  - 模板：原 `.sftp-toolbar`（路径 + 三个文字按钮）改为可折叠 `.sp-head` 分区头（28px、SVG chevron 折叠箭头、全大写「文件管理」标题、hover 淡入的图标化上级/起始/刷新按钮，新增 `listCollapsed` 状态）；文件行改 `.sp-item sftp-row`（继承 26px 高、hover `--border`、选中蓝底 + 左 2px accent 条），图标类从 `.sftp-icon` 换成 `.sp-ico`；空态/加载态用 `.sp-empty`。
+  - 当前路径改为分区头下一行弱底小字 `.sftp-pathbar`（无对应会话管理元素，风格贴近 `.sp-group-title`）。底部四个文字按钮改成 `.sp-tool` 图标化工具行（新建/上传/下载/重命名/删除），新增 `downloadSelectedFromBar` 复用既有 download；去掉列表的独立边框圆角框。
+  - 样式：删掉旧 `.sftp-toolbar/.sftp-path/.sftp-icon/.sftp-hint/.sftp-empty` 等，`.sftp-panel` 不再 padding（贴齐侧栏），`.sftp-section` 铺满 + 头弱底/左内边距与 SessionPanel 同款，`.sftp-row` 仍 `width:max-content` 保证长名横向滚动；补 `:focus-within .sp-tools` 显形保证键盘可达。
+- 约束与权衡：共享 CSS 用 scoped src 引入，类名不与 SessionPanel 互相泄漏；分区头工具按钮沿用 hover 淡入（与会话管理一致），底部文件操作按钮常驻可见（低频导航 vs 高频文件操作的区别）。未改任何 IPC / store / 右键菜单逻辑、未改快捷键（无需 `KEYMAP.md` 更新）/ 依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条，旧 class 名已全部清除。需用户实机确认：文件面板与会话管理视觉一致（分区头、折叠箭头、行高亮、图标按钮），上级/起始/刷新/新建/上传/下载/重命名/删除按钮仍可用，右键菜单与长文件名横向滚动不受影响。
+
+## 2026-11-18 文件列表显示修改时间 + Nerd 文件类型图标（不换行横向滚动保留）
+
+- 背景/动机：用户要求（合并 `PROMPT_TEMPLATE.md` 遗留第 5、7 项并扩展）：文件名不换行可横向滚动（已实现，本轮保留）、显示最后修改时间、按类型用 Nerd Font 图标区分（目录 / Python / C++ / 可执行程序等）。
+- 关键改动点：
+  1. `frontend/src/nerdIcons.ts`：新增文件类型图标体系——`fileGlyph(name, isDir, isSymlink)` 按目录 / 链接 / 特殊文件名（Dockerfile、Cargo.toml 等）/ 扩展名返回 Nerd 字形，`fileGlyphColor` 按类型给出辨识色。覆盖常见编程语言（py/cpp/c/rust/js/ts/java/go/php/lua/shell 等）、文档 / 图片 / 音视频 / 压缩包、平台可执行程序（exe→Windows、app→Apple、deb/rpm→Linux、bin/o/so→通用二进制）。所有 codepoint 用 Node 解析打包字体 cmap(format 12) 核验存在；语义取 Nerd Fonts v3 标准 devicons / Font Awesome 段（避开此前 nf-linux-* 的偏移坑）。
+  2. `frontend/src/components/SftpPanel.vue`：`FileEntry` 补 `mtime?: number`（后端 `local_*`/`sftp_*` 早已下发 Unix 秒，无需改 Rust）；列表行图标从 emoji 换成 Nerd 字形 + 类型色，`title` 显示「目录 / 符号链接 / PY 文件」等文字标注；新增固定宽度的修改时间列 `formatMtime`（秒→本地 `YYYY-MM-DD HH:mm`）；图标加 `font-family: var(--nerd-font)`。
+- 约束与权衡：图标颜色为写死的语义色（Python 蓝、C++ 蓝、Rust 橙等），浅色主题下个别深色值靠类型字形本身仍可辨；`.sftp-row` 用 `width:max-content` 保持长文件名横向滚动，新增两列后窄面板下文件名区更依赖横向滚动，属预期。未改后端、未改快捷键 / 依赖；纯前端展示增强。
+- 验证：所有图标码位经 cmap 存在性核验，22 个关键类型码位映射到 22 个互异 glyph（Node 临时脚本解析 cmap format 12，已删除），确认无「多类型共用同一图标」；`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：目录 / Python / C++ / 可执行程序等显示不同且正确的 Nerd 图标与颜色（无豆腐块），修改时间正确按本地时区显示，长文件名仍不换行且可横向滚动看全名。
+
+## 2026-11-18 标题栏字号收小一级
+
+- 背景/动机：用户在上一条标题栏收窄后反馈字体偏大，希望稍小一些。
+- 关键改动点（仅 `frontend/src/components/TitleBar.vue` 文字类字号，图标字号不动）：`.titlebar` 基础 `var(--ui-font-size)` → `calc(var(--ui-font-size) - 1px)`（下拉菜单项继承该字号一起收小）；`.tb-menu-btn` 由 `calc(var(--ui-font-size) + 1px)` 改为 `inherit`（不再比全局大 1px，跟随标题栏基础）；`.tb-shortcut` 由 `-1px` 改为 `calc(var(--ui-font-size) - 2px)`，保持比菜单文字再小一级的层级差。`.tb-layout-btn` 的 `20px` 是 ≡/◧/◨ 符号图标尺寸，非文字，未改。
+- 约束与权衡：所有字号仍基于 `--ui-font-size` 相对计算，用户在设置里调界面字号时标题栏同比缩放；纯 CSS 调整，未改逻辑 / 快捷键 / 依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：菜单文字、下拉项、快捷键提示字号协调不拥挤，界面字号设置变化时标题栏同步缩放。
+
+## 2026-11-18 标题栏高度收窄到约 4/5（40px → 32px）
+
+- 背景/动机：用户要求（此前记在 `PROMPT_TEMPLATE.md` 遗留缺陷）：标题栏太宽，收窄到现有高度的 4/5 左右。
+- 关键改动点：
+  - `frontend/src/components/TitleBar.vue`：`.titlebar min-height` 40→32px；`.tb-menu-btn height` 30→24px；`.tb-dropdown top` 40→32px（下拉紧贴新标题栏底）；`.tb-layout-btn height/width` 40×36→32×30px；`.tb-win-btn height/width` 40×46→32×40px；`.tb-logo` 22→18px。
+  - `frontend/src/components/CommandCenter.vue`：`.cc-box height` 26→22px（随标题栏等比收窄，保留上下各约 5px 余量）。
+- 约束与权衡：`.titlebar` 高度由 min-height 与子元素最大高度共同决定，故把左右按钮高度一起改小，否则会被 40px 按钮撑回原高；命令中心下拉用 `getBoundingClientRect().bottom + 6` 动态定位、不依赖写死高度，无需改；窗口按钮 svg 15px、菜单按钮字号未动，保证可读性。纯 CSS 调整，未改逻辑 / 快捷键（无需 `KEYMAP.md` 更新）/ 依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：标题栏明显变窄，菜单胶囊 / 窗口按钮 / 搜索框比例协调不裁切，下拉菜单仍紧贴标题栏底部、命令中心展开位置正确，拖拽区域正常。
+
+## 2026-11-18 文件列表文件名不换行、超长横向滚动
+
+- 背景/动机：用户要求（此前记在 `PROMPT_TEMPLATE.md` 遗留缺陷）：文件管理文件名不要换行，改为横向滚动查看。此前长文件名会折成多行，行高被撑大、列表显乱。
+- 根因：`.sftp-name` 用了 `overflow-wrap: anywhere` 允许折行，且 `.sftp-row` 是 block 级 flex 容器、宽度锁在列表可视宽内，`.sftp-list` 的 `overflow:auto` 没有横向内容可滚。
+- 关键改动点（仅 `frontend/src/components/SftpPanel.vue` 的 scoped 样式）：`.sftp-name` 去掉 `overflow-wrap: anywhere` 与 `min-width: 0`，改 `white-space: nowrap`（flex item 不再被压缩到比内容窄）；`.sftp-row` 加 `width: max-content; min-width: 100%; box-sizing: border-box`——行宽取内容宽与容器宽的较大者，超长文件名把行撑宽从而让 `.sftp-list` 的横向滚动生效，短名字仍铺满行使选中/悬停高亮正常；`.sftp-list` 注释补充双向滚动意图。
+- 约束与权衡：`box-sizing: border-box` 保证 `min-width:100%` 含 padding，避免短名字也误出横向滚动条；`.sftp-size` 维持 `flex-shrink:0; width:64px`，横向滚动时大小列跟随行右端。未改任何逻辑 / 依赖 / 快捷键；纯 CSS 行为调整。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：长文件名单行显示不折行，鼠标横向滚动可看全名，短文件名时无横向滚动条且选中/悬停高亮铺满整行。
+
+## 2026-11-17 文件管理支持「进入路径」与右键目录「在新标签打开」
+
+- 背景/动机：用户要求（此前记在 `PROMPT_TEMPLATE.md` 遗留缺陷）：文件管理支持命令行 cd 进入某个文件夹、支持新 tab cd 进入某个文件夹。确认交互为：右键目录项「进入路径」在**主窗体终端真实执行 cd 到该目录的绝对路径**（不弹窗）；右键目录项「在新标签打开」新开同会话 tab 并以该目录为起始目录。
+- 关键改动点：
+  1. `frontend/src/components/SftpPanel.vue`：右键菜单新增「进入路径」（仅目录项）与「在新标签打开」（仅目录项）。「进入路径」按 shell 语法拼 `cd <绝对路径>`（CMD 用 `cd /d "..."` 且路径转反斜杠，PowerShell / Git Bash / WSL / SSH 用 `cd '...'`），经 `write_session` 一次性写入 `{sessionId, text: cmd+\r}` 让 shell 真实执行；路径含所用引号或换行时拒绝注入防命令注入；注入后 `applyPath` 校验并更新面板（列目录成功才切）。同步改 `create_ssh_session` 注入的 cd 不进命令历史（未经 TerminalCanvas 的 lineBuf），这是真实终端命令的既有语义边界。
+  2. 「在新标签打开」：本地沿用当前 tab 的 shell/hostId，SSH 复用当前 `ssh` 连接配置（host/凭证/密钥），目标目录作为 `cwd` 传给 `pane.openTerminalForHost`，新 tab 落到当前活动 pane 并激活。
+  3. SSH 远端起始目录需后端支持：`create_ssh_session` 新增 `cwd: Option<String>` 参数（含长度护栏），`SshConnectParams` 加 `cwd` 字段；`src/session/ssh.rs` 在 `request_shell` 成功后延时 120ms 发 `cd '<dir>'\r` 到远端 shell（单引号包裹、拒绝含单引号/换行的路径防注入，失败仅告警不影响会话）。`TerminalCanvas.vue` 的 `create_ssh_session` invoke 带上 `cwd: props.cwd ?? null`（普通 SSH tab 为 null，用登录默认目录）。
+- 约束与权衡：本地 `cwd` 用面板的 `/` 风格路径，Win32 Rust 与远端 POSIX shell 均接受；SSH 的 cd 走远端 shell 而非 SFTP，命令会出现在终端回显里（用户期望的「cd 进入」语义），不记入命令历史。SSH 连接是异步的，带 cwd 的新 tab 面板起始目录直接用 tab.cwd，不依赖尚未就绪的 `sftp_cwd`。cd 延时 120ms 是给 shell 初始化的经验值；单引号内含 `'` 的目录放弃 cd（极罕见），最坏落在登录默认目录，不影响连接。未改快捷键（无需 `KEYMAP.md` 更新）、未新增依赖。
+- 验证：`cargo check --no-default-features` 0 警告；`cargo test --no-default-features` 54 passed / 1 ignored；独立 target 下 `cargo clippy -- -D warnings` 0 error / 0 warning；`npm --prefix ./frontend run build` 通过（vue-tsc 0 error）；IDE 诊断 0 条。需用户实机确认：右键目录「进入路径」后主窗体终端真实执行 cd（终端 prompt 切到目标目录、文件面板跟随）、CMD/PowerShell/Git Bash/SSH 各 shell 引号正确；右键目录「在新标签打开」本地新 tab 落在目标目录、SSH 新 tab 复用原连接并在远端 cd 到目标目录（终端可见 cd 回显）；普通 SSH tab 不受影响。
+
+## 2026-11-17 修复候选列表向上弹出时删条目后底角漂移
+
+- 背景/动机：用户反馈命令历史候选列表在光标**下方**弹出时正常，在光标**上方**（底部空间不足翻转上来）弹出时按 Del 删除一条后，弹窗右上角位置不变、底边随高度变矮而上移，观感错误——上方弹出应锚定底边（左下/右下角不动），让顶边随高度移动。此前记在 `PROMPT_TEMPLATE.md` 遗留缺陷里。
+- 根因：`updateHintPos()` 无论向上/向下都只算 `top` 一种锚点（向上时 `top = max(0, cursorY - boxH - 2)`），且 `removeSuggest()` 删除后不重定位；于是向上弹出时 `top` 停在旧值、DOM 高度变矮后底边上移。
+- 关键改动点（`frontend/src/components/TerminalCanvas.vue`）：`sugPos` 增加 `bottom` / `above` 字段；`updateHintPos()` 判断 `above` 后——向上弹出改用 `bottom = rect.height - cursorY + 2` 锚定底边（与条数无关），向下弹出仍用 `top` 锚定顶边；新增 `sugStyle` computed 按 `above` 只绑定 `bottom` 或 `top` 其一（并给另一边设 `auto`，避免 CSS top+bottom 同时存在把 auto 高度拉伸满容器）；模板 `:style` 改用 `sugStyle`。这样删除条目后无需 JS 重定位，CSS 自然保持底角不动、顶边随条数移动。
+- 约束与权衡：`.term-body` 是 `position: relative` 且 canvas 铺满，故 `bottom` 用容器高度反推光标位置成立；仅上方弹出改用底锚，下方弹出行为不变。`boxH` 估算（行高×条数+24）仍只用于判断向上/向下的触发方向，不再参与定位值；未改候选计算 / 删除逻辑 / 键位 / Rust、未新增依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条。需用户实机确认：底部空间不足使候选弹到光标上方时，按 Del 删除条目后弹窗底边不动、顶边下移；光标下方弹出时删除仍锚定顶边不变；向上弹出时候选增多会顶边上移但不越过容器顶部。
+
+## 2026-11-17 修复 Ctrl+Tab / Ctrl+Shift+Tab 分屏下无法跨 pane 切换
+
+- 背景/动机：用户反馈分屏时 `Ctrl+Shift+Tab`（及 `Ctrl+Tab`）只在当前 pane 的 tab 里回绕，到头就停，无法切到相邻 pane 的 tab（此前记在 `PROMPT_TEMPLATE.md` 遗留缺陷里）。
+- 根因：`paneStore.nextTab/prevTab` 只用 `findLeaf(root, activePaneId)` 取当前 leaf，在它自己的 `tabs` 内 `(idx±1) % len` 循环，从不触及其它 leaf；项目也没有任何键盘切 pane 的 action。
+- 关键改动点（`frontend/src/stores/paneStore.ts`）：新增导出纯函数 `collectLeaves(node)` 按 DFS（children[0] 左/上、children[1] 右/下，与 PaneView 渲染一致）收集所有 leaf；`nextTab/prevTab` 统一走新的 `stepTab(delta)`——把所有 pane 的 tab 按视觉顺序展平成全局序列，按 `activePaneId + activeTabId` 定位当前 tab 后前进/后退一位并 `activateTab`（该 action 会把目标 pane 设为活动 pane、同步侧栏高亮），全局末尾/开头循环相连；找不到锚点时 next 落首项、prev 落末项；全局仅一个 tab 时不动作。`docs/KEYMAP.md` 补注「标签切换为全局跨分屏」语义。
+- 约束与权衡：用 tab 展平序列而非「每个 pane 仅当前 tab」的方案，连续按 `Ctrl+Tab` 能依次走到所有 pane 的所有 tab，最贴合「跨分屏切换 tab」直觉；定位用 `activeTabId` 而非 `sessionId`（broadcast tab 无 sessionId），避免漏锚。未改键位组合（无 `KEYMAP.md` 键位表变更，仅补语义说明）、未改 Rust、未新增依赖、未加前端测试框架。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error），IDE 诊断 0 条；临时 Node 脚本模拟两 pane（A1-A3 / B1-B2）验证 DFS 顺序与循环：A3→B1→B2→A1→A2、反向 A2→A1→B2，均正确（脚本已删除）。需用户实机确认：分屏下 Ctrl+Tab / Ctrl+Shift+Tab 可从当前 pane 末尾跨到相邻 pane、全局循环正确、活动 pane 高亮与侧栏选中跟随。
+
+## 2026-11-17 系统右键菜单改为完整菜单（补回第三方 shell 扩展项）
+
+- 背景/动机：用户反馈弹菜单里没有资源管理器里常见的「通过 CodeBuddy CN 打开」「添加到压缩文件」「发送到」「打开方式」等第三方项，要求「与在文件上右键完全一样」。
+- 根因：写最小程序 dump 两种 COM 获取路径的菜单项对比确认——旧的 `SHGetDesktopFolder + GetUIObjectOf` 只返回文件系统基础谓词（打开 / 剪切 / 复制 / 删除 / 属性等），完全不含 `HKCU\Software\Classes\*\shell` 下注册的第三方静态谓词（CodeBuddy / TRAE / Notepad Next / 7-Zip 等）；而 `SHCreateItemFromParsingName + IShellItem::BindToHandler(BHID_SFUIObject)` 能拿到与资源管理器一致的完整菜单（实测含「通过 CodeBuddy CN 打开」「添加到压缩文件」「其他压缩命令」「共享」「打开方式」「还原以前的版本」「发送到」等全部项）。
+- 关键改动点（`src/shell_integration.rs`）：`show_system_context_menu` 用 `SHCreateItemFromParsingName` 解析路径成 `IShellItem`，再 `BindToHandler(BHID_SFUIObject)` 取 `IContextMenu`，替换原来的 `SHParseDisplayName` + `SHGetDesktopFolder` + `GetUIObjectOf`；`QueryContextMenu` flags 由 `CMF_EXPLORE` 改为 `CMF_EXPLORE | CMF_CANRENAME` 补回「重命名」；`MenuGuard` 不再管 PIDL（`IShellItem` 是 COM RAII 对象自动释放），移除 `CoTaskMemFree` / `SHParseDisplayName` / `SHGetDesktopFolder` 相关 import。路径规范化（`normalize_shell_path`）保留在前。
+- 约束与权衡：`IShellItem::BindToHandler` 仍属传统 `IContextMenu` 体系，拿到的是资源管理器「显示更多选项」那套完整传统菜单；Win11 新式简洁菜单是 Explorer 内部实现、无公开 API 从外部弹出，本次不涉及。仍是同步阻塞调用与 STA 线程要求，未变。未改前端、未改依赖、未改快捷键。
+- 验证：`cargo check --no-default-features` 0 警告；`cargo test --no-default-features` 54 passed / 1 ignored；独立 target 下 `cargo clippy -- -D warnings` 0 error / 0 warning；最小程序实测两种 API 的菜单项（方式 A 无第三方项、方式 B 全都有）坐实根因与修复。需用户实机确认：文件 / 目录的系统右键菜单现在包含「通过 CodeBuddy CN 打开」「添加到压缩文件」「发送到」「重命名」等项，且与资源管理器里该项右键的菜单一致、点击能正常执行。
+
+## 2026-11-17 修复系统右键菜单坐标浮点导致 Tauri 参数校验失败
+
+- 背景/动机：用户实机反馈点「系统右键菜单」报 `invalid args 'x' ... invalid type: floating point 406.2, expected i32`。改动子菜单样式后弹出坐标取自 `getBoundingClientRect().right/top`，这两个值是浮点数，而 Rust 命令 `show_system_context_menu(path, x: i32, y: i32)` 要求整数，Tauri 严格反序列化时直接拒绝。
+- 关键改动点（仅 `frontend/src/components/SftpPanel.vue`）：在 `showSystemMenu` 入口把 rawX/rawY 用 `Math.round` 取整后再 invoke，一处覆盖 hover 延时与点击两个调用点。
+- 约束与权衡：取整误差最多 0.5 CSS 像素，对菜单弹出位置无感知影响。未改 Rust、未改依赖、未改快捷键。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error）。需用户实机确认：悬停 / 点击「系统右键菜单」不再报参数错误，原生菜单正常贴着菜单项右侧弹出。
+
+## 2026-11-17 系统右键菜单改为子菜单样式（右箭头 + 悬停右侧展开）
+
+- 背景/动机：用户希望文件面板里的「系统右键菜单」项看起来像系统菜单的二级菜单——带右箭头，悬停时在侧边展开原生菜单，而不是点一下就地弹出。
+- 关键改动点（仅 `frontend/src/components/SftpPanel.vue`）：菜单项文本后加 `.ctx-arrow`（›）并用 flex 右对齐，`.open` 态高亮；交互改为 `@mouseenter/@focus` 延时 200ms 展开、`@mouseleave/@blur` 取消延时、`@click` 立即展开（键盘可达）；弹出坐标从「右键位置」改为菜单项 DOM 的 `getBoundingClientRect().right/top`（右边缘对齐，系统菜单向右展开形成父子层级）；新增 `systemMenuOpen` 防重入（原生菜单是系统级模态，IPC 返回前不可重复弹）、`systemMenuTimer` 延时句柄；系统菜单关闭后 `.finally` 复位标志并收起整层菜单，避免删除操作后菜单指向已失效条目。timer 在 `closeCtxMenu` 与 `onBeforeUnmount` 中清理。
+- 约束与权衡：保留点击展开作为无鼠标 / 键盘入口，与悬停共用同一防重入；200ms 延时对齐 Windows 二级菜单手感、避免快速划过误弹。原生菜单坐标仍由 Rust 内部做 CSS→物理→屏幕换算，前端只传菜单项右边缘的 CSS 坐标。未改 Rust、未改依赖、未改快捷键。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error）；需用户实机确认：本地会话右键后「系统右键菜单」项显示右箭头，悬停约 0.2 秒后原生菜单贴着该项右侧弹出、高亮保持，点击该项也可立即弹出，原生菜单关闭后整层菜单收起且列表已刷新；快速划过不误弹。
+
+## 2026-11-17 修复系统右键菜单在 Git Bash 会话报 0x80070057（路径正斜杠）
+
+- 背景/动机：用户实机反馈 Git Bash 会话下点「系统右键菜单…」报「解析路径失败: 参数错误 (0x80070057)」。写最小程序直接调用 `SHParseDisplayName` 对比确认：`C:\Users\...` 成功，而 `C:/Users/...`（正斜杠）与 `/c/Users/...`（MSYS2 盘符）都返回相同错误码。
+- 根因：文件面板所有路径经 `normPath` 统一成正斜杠 `/`，`std::path::Path::exists()` 接受该形态所以前置校验通过，但 Shell 的 `SHParseDisplayName` 要求 Win32 反斜杠绝对路径；Git Bash 的 `cd` 参数又可能留下 MSYS2 `/c/...` 形态。上一次实现直接把面板路径原样交给 Shell，故在 Git Bash（以及任何传正斜杠的本地会话）下必现 E_INVALIDARG。
+- 关键改动点（`src/shell_integration.rs`）：新增纯函数 `normalize_shell_path`，把 `/` 统一转 `\`，并把 `/c`、`/c/...` 的 MSYS2 盘符映射为 `C:\` / `C:\...`；`show_system_context_menu` 先用它规范化再做存在性校验与 `SHParseDisplayName`；错误提示带上「原始路径 → Shell 路径」便于后续定位；新增 4 个单测覆盖正斜杠 / MSYS2 / 盘符根 / 幂等 / UNC 误判。
+- 约束与权衡：规范化只作用于传给 Shell 的副本，不改面板 `currentPath` 与终端路径语义。UNC 形态 `//server/share` 会转成 `\\server\share`（正确）；`/mnt/c/...`（WSL 挂载）不含盘符形态，按普通路径转换——WSL 会话本就不该走本机 Shell 菜单，前端未在 WSL 下特殊隐藏，属已知边界，本次不扩大范围。未改前端、未改依赖、未改快捷键。
+- 验证：`cargo check --no-default-features` 0 警告；`cargo test --no-default-features` 54 passed / 1 ignored（含 4 个新用例）；独立 target 下 `cargo clippy -- -D warnings` 0 error / 0 warning；最小程序实测三种路径形态确认正斜杠与 MSYS2 均返回 0x80070057、反斜杠成功。需用户实机确认：Git Bash 会话（含 `cd /c/...` 后）右键文件 / 空白处点「系统右键菜单…」能正常弹出原生菜单。
+
+## 2026-11-17 文件面板支持右键菜单与 Windows 系统原生右键菜单
+
+- 背景/动机：文件管理面板此前只能靠底部按钮操作，用户希望在文件列表上直接右键唤起常用操作，并能在需要「打开方式 / 属性 / 压缩」等资源管理器原生能力时，从菜单里一键弹出系统右键菜单。系统菜单选项只在 Windows 本地会话出现，SSH 远端路径不适用。
+- 关键改动点：
+
+  1. 新增仅 Windows 编译的依赖 `windows = "0.62.2"`（`Cargo.toml` 的 `[target.'cfg(windows)'.dependencies]`，复用 Tauri 已带入的同版本，Cargo.lock 只在根包依赖表加一行，不引入新包版本；`cargo tree --target x86_64-unknown-linux-gnu` 下 0 个 windows 0.62，保证其它平台可编译）。
+  2. `src/shell_integration.rs` 新增 `show_system_context_menu`（`main.rs` 注册）：CSS 坐标按窗口缩放换算为屏幕坐标，`SHParseDisplayName` → `SHGetDesktopFolder` → `GetUIObjectOf::<IContextMenu>` → `CreatePopupMenu` + `QueryContextMenu` → `TrackPopupMenu(TPM_RETURNCMD)` → `InvokeCommand`，用 RAII guard 保证所有返回路径都 `CoUninitialize` / `DestroyMenu` / `CoTaskMemFree`。非 Windows 编译走 `#[cfg(not(windows))]` 分支返回错误。
+  3. `frontend/src/components/SftpPanel.vue`：列表行与空白处分别右键打开 Teleport 到 body 的菜单（边界回收 + 点外部 / Esc / 切 tab 关闭）；文件项含进入 / 下载、复制本地路径、重命名、删除、新建目录、上传、刷新；本地文件项与空白处在 `isWindowsHost`（`navigator.platform` 含 win）时多一项「系统右键菜单…」，调用上面的命令并在执行后刷新列表（原生菜单里的删除 / 重命名不经过面板，不刷新会导致界面与磁盘不一致）。
+- 约束与权衡：系统菜单只服务本地会话——远端路径传 `SHParseDisplayName` 会被当成 shell 项解析，语义错误，故前端对 SSH 会话不渲染该项、后端仍以路径存在性二次校验。弹菜单是同步阻塞调用，Tauri 命令线程会一直等到用户选择，期间前端只关掉自己的菜单、不禁用列表（用户仍可操作，但系统菜单模态会拦截大多数输入）。`navigator.platform` 仅用于隐藏无效入口，真正的平台与路径守卫在 Rust 侧。未改快捷键（无需更新 `KEYMAP.md`）、未改配置项、未新增前端依赖。
+- 验证：`cargo check --no-default-features` 0 警告；`cargo test --no-default-features` 53 passed / 1 ignored；`cargo clippy -- -D warnings`（因 build 脚本写 `libresource.a` 被其它进程占用，改在独立 `CARGO_TARGET_DIR` 下运行）0 error / 0 warning；`cargo tree` 两平台对比确认 windows crate 仅 Windows 编译；`npm --prefix ./frontend run build` 通过（vue-tsc 0 error）；IDE 诊断 0 条。需用户实机确认：Windows 本地会话下右键文件 / 空白处出现菜单，点「系统右键菜单…」弹出资源管理器原生菜单，选「打开」/「属性」等生效且列表随后刷新；SSH 会话下无该入口；切 tab / Esc / 点外部菜单正常收起。
+
+## 2026-11-13 修正命令历史候选列表毛玻璃不可见（底色遮住模糊结果）
+
+- 背景/动机：用户反馈上一轮加的毛玻璃「看不出来模糊效果」。根因是 `backdrop-filter` 只过滤元素**背后**的内容，元素自身的 `background` 绘制在模糊结果之上；初版用了 90% 不透明底色，只剩约 10% 的模糊结果能透出，肉眼几乎分辨不出。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue` 的 `.term-suggest`）：把毛玻璃声明拆到 `@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))` 分支——支持时底色降为 `color-mix(in srgb, var(--bg-elevated) 70%, transparent)`、模糊半径由 `blur(12px)` 加大到 `blur(18px)`（同时写 `-webkit-` 前缀）；基础规则保留 `92%` 较实底色，作为环境不支持 `backdrop-filter` 时的兜底，保证候选项仍可读。
+- 约束与权衡：底色太实会盖住模糊、太透又会让下方终端字符干扰选项；`70% + blur(18px)` 把 13px 等宽字符糊成均匀色块，兼顾玻璃质感与 `var(--fg)` 文字对比度。`@supports` 只判属性是否支持，不判运行时是否真的能采样 canvas 合成层；若 WebView2 对 canvas 不采样，表现会偏透，届时需换成不依赖 `backdrop-filter` 的实底 + 渐变高光方案。终端该区域正好是纯色背景时，模糊纯色本来就难辨认。未改主题变量、未改候选计算与键位、未新增依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 error、vite 构建成功），构建产物 CSS 中确认 `@supports` 分支生成了 `70%` 底色与 `blur(18px)`；IDE 诊断 0 条；未触碰 Rust，无需 cargo 验证。需用户实机确认：在有终端输出文字的位置弹出候选列表能看到背景被模糊、候选项文字清晰不被干扰；若是 `tauri build` 打包出的 exe，必须重新打包才会加载新 CSS，`tauri dev` 则热更新直接生效。
+
+## 2026-11-13 命令历史候选列表改为毛玻璃并提升可读性
+
+- 背景/动机：用户反馈候选列表「透过的颜色太透了，看不太出选项了」，要求增加毛玻璃效果。原 `.term-suggest` 是 `color-mix(in srgb, var(--bg-elevated) 78%, transparent)`，注释明确写着「半透明（不模糊）」，下方终端输出字符清晰透出并与候选项文字叠加；项目里其它下拉（命令中心 `.cc-pop`、标题栏 `.tb-dropdown`）用的是不透明 `--bg-elevated`，不存在该问题，故不动。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：`.term-suggest` 底色由 78% 提到 90%，新增 `backdrop-filter: blur(12px)` 与 `-webkit-backdrop-filter: blur(12px)`，注释改为解释「下方输出先被模糊、再叠较实底色」的意图；模板、候选计算、键位逻辑均未改。
+- 约束与权衡：`blur(12px)` 与侧栏 / 活动栏 / 标题栏已有的毛玻璃规格保持一致；继续引用 `var(--bg-elevated)`，深浅主题自动跟随。初版的 90% 底色随后被置顶条目修正（遮住了模糊结果），本条作为该迭代的意图记录保留。未改 Rust、未新增依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 error），构建产物中确认 `color-mix(... 90%, transparent)` 与 `backdrop-filter:blur(12px)`；IDE 诊断 0 条。需用户实机确认：候选项不再被下方终端字符干扰（该目标由后续迭代最终达成）。
+
+## 2026-11-13 标题栏命令中心搜索框宽度改为按屏宽百分比
+
+- 背景/动机：用户反馈顶部搜索框的固定 `max-width: 420px` 在高分辨率显示器上显得过窄、不好看，希望按百分比取约 1/3 ~ 2/5 屏宽，并以「不挤占两侧控件、各留一定余量」为标准。
+- 关键改动点（仅 `frontend/src/components/CommandCenter.vue`）：`.cc-box` 的 `max-width: 420px` 改为 `38vw`，保留 `width: 100%`，使实际宽度为 `min(38vw, .tb-center 可用宽度)`；`.tb-center` 的 `padding: 0 12px` 改为 `clamp(12px, 1.2vw, 28px)`，两侧余量随窗口宽度平滑放大。`TitleBar.vue` 中 `.tb-left` / `.tb-right` 仍为 `flex: none`，窄窗口下中间区域自动收缩；`@media (max-width: 600px)` 隐藏搜索框的规则未动。
+- 约束与权衡：选 `vw` 而非 `%`，让宽度以视口（屏幕）为基准，而不是以扣除两侧控件后的剩余空间为基准；高 DPI / 系统缩放下 `vw` 基于 CSS 逻辑视口，可随缩放等比放大。未设固定像素上限，超宽屏下搜索框会持续变宽；下拉 `.cc-pop` 宽度由 `updatePop()` 跟随胶囊实际宽度，未额外限制。静置提示文案的 `fitTipText()` 与 `ResizeObserver` 本就按实际宽度重算，无需改动。未改 Rust、未改快捷键、未新增依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 error），构建产物中确认 `max-width:38vw` 且旧 `420px` 已消失；IDE 诊断 0 条。需用户实机确认：1400 默认窗口与高分辨率 / 最大化下搜索框约为屏宽 38%、左右菜单与窗口按钮位置不受影响；最小窗口 800px 下搜索框自动收窄且不与两侧重叠；点击后下拉宽度与位置跟随正确。
+
+## 2026-11-13 tab 标签支持独立颜色（右键色板 + hover 预览）
+
+- 背景/动机：用户希望在 tab 标签上右键能给单个标签设置独立颜色，允许二级菜单，也接受更好的交互方式。现有 tab 只有按主机品牌色着色的图标，无法按标签区分；项目里没有通用二级菜单组件。
+- 关键改动点：
+  1. `frontend/src/theme.ts`：抽出 `ACCENT_SWATCHES`（9 色 Catppuccin 强调色 + 中文名）与 `ACCENT_HEXES`，作为连接图标色与 tab 标签色的单一数据源；`frontend/src/components/NewHostDialog.vue` 改为引用该常量、删除本地重复的 hex 数组，默认随机色行为不变。
+  2. `frontend/src/stores/paneStore.ts`：`TermTab` 增 `tagColor?: string`（hex），新增 `setTabColor(tabId, hex|null)` 遍历整棵树就地 mutate（null 时 delete 恢复默认）；`duplicateTab` 显式带上 `tagColor`，复制标签页不丢色。
+  3. `frontend/src/components/PaneView.vue`：右键菜单内**直接平铺**色板（不做二级子菜单，少一次悬停与点击）+「清除颜色」，当前色用外圈标记；hover / 键盘聚焦色块即在目标 tab 上实时预览，离开或关闭菜单自动还原，点击才写入 store。颜色经 `--tab-tag-color` 同时体现在 tab 左侧竖条（伪元素，不与选中态顶部 box-shadow 冲突）、选中态顶部 2px 条与图标色；未设色时回退到主题 accent / 主机品牌色。色块用原生 `<button>` 并带 `title` 与 `aria-label`。菜单变高后新增渲染后按视口边界回收坐标，避免靠近屏幕右下角被裁掉。
+- 约束与权衡：选一级平铺而非二级子菜单——项目没有子菜单范例，新写 hover 延时、左右翻转与 contains 判定会明显放大范围，而「菜单内直接放控件」已有 TerminalCanvas 右键菜单先例。颜色只存内存 pane 树：tab 本身不持久化、重启后重新创建，落盘需要重建整棵 tab 树，超出本次范围；分屏 / 拖动复用同一 tab 对象，颜色天然跟随。仅提供 9 个预设色，未引入原生取色器（与 Teleport 菜单的失焦 / pointerdown 捕获交互不稳定）。未新增依赖、未改 Rust、未改快捷键与设置项。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 0 error、vite 构建成功）；IDE 诊断 0 条；未触碰 Rust 文件，无需 cargo 验证。实机需用户确认：右键 tab 后色板出现、hover 时目标 tab 实时变色、点击后色条 / 顶条 / 图标三者同步、清除后恢复默认、分屏与拖动后颜色保留、复制标签页沿用颜色、靠近屏幕右下角时菜单不被裁掉、Esc 与点击外部关闭菜单后预览不残留。
+
+## 2026-11-13 cd 增加可选的 ble 风格模糊跳转（默认关闭）
+
+- 背景/动机：用户希望 `cd` 支持模糊匹配：当前目录存在 `dev_action` 时输入 `cd action` 回车即可进入，匹配规则对齐项目内置 ble.sh 的 ambiguous 补全；功能要能在设置里开关且默认关闭，关闭时保持终端原生 cd 语义。
+- 关键改动点：
+  1. 新增配置 `cdFuzzyMatch`（默认 false）：`src/config.rs` 的 `AppConfig` / `Default` / `to_commented_yaml()`（注释 + 占位符 + 模板单测断言）、`frontend/src/stores/configStore.ts` 的类型与默认值、`frontend/src/components/SettingsPage.vue` 的开关行与说明。
+  2. `src/local_fs.rs` 新增纯函数 `pick_fuzzy_dir` 与 IPC `fuzzy_cd_pick`：按 ble.sh `lib/core-complete.sh` L4399-4411 的逐级 fallback（前缀 → 子串 `:m:` → 首字符锚定子序列 `:a:` → 纯子序列 `:A:`）打分，同级取命中位置更靠前、字符更集中者，两个同等匹配不猜；过滤含 shell 元字符与隐藏目录，避免写回 PTY 时被解释成命令。`src/main.rs` 注册命令，新增 4 个单测覆盖各级规则、大小写、并列与安全过滤。
+  3. `frontend/src/components/TerminalCanvas.vue`：Enter 提交时，只在「画面命令与按键缓冲完全一致、非 alt-screen、视口在底部」时解析单条 cd / chdir / Set-Location / sl 命令的单段相对目录名，按当前会话目录列子目录（本地 `local_list`、SSH `sftp_list`）交给 Rust 匹配；命中后一次 `write_session` 写入「0x7f 退格 × 参数长度 + 真实目录名 + \r」，并补发真实目录的 `SESSION_CWD_EVENT` 让文件面板跟随。解析失败或超时（300ms）按原样发回车，绝不吞键。基准目录由 `session_cwd`（CMD/PowerShell 进程真实 cwd）、`getSessionCwd`（文件面板跟随）与本组件按提交过的 cd 命令推算三级兜底。
+- 约束与权衡：终端跑的是真实 shell，应用层没有内置 cd；改写只发生在回车提交时，写回的是目录名（由 shell 在它自己的当前目录解析），基准目录偶尔失准最坏是 cd 失败，不会误进入别的目录。不处理绝对路径 / 上级目录 / 复合命令 / `cd -` / 含空格需按 shell 转义的名字 / 多个同等匹配；默认关闭时零 IPC、零行为变化。命令历史仍记用户原始输入。未新增依赖、未改快捷键、未改动 ble.sh 资源。
+- 验证：`cargo check --no-default-features`、`cargo clippy -- -D warnings`（0 warning）、`cargo test --no-default-features`（53 passed / 1 ignored，含 4 个新用例）、`npm --prefix ./frontend run build`（vue-tsc 0 error）均通过；IDE 诊断 0 条。实机需用户确认：设置页开启「cd 模糊跳转」后，在含 `dev_action` 的目录输入 `cd action` 回车能进入、屏幕显示被改写成 `cd dev_action`、文件面板跟随到新目录；关闭开关后 `cd action` 保持 shell 原生报错；CMD / PowerShell / Git Bash / SSH 下退格改写均正常、连按回车不丢键。
+
+## 2026-11-13 从本地环境列表移除「管理员 CMD」预设
+
+- 背景/动机：用户反馈侧栏「本地环境」分组里的「命令提示符（管理员CMD）」不太好用、无法正常启动，希望先从列表中移除，后续再考虑是否重新添加。
+- 关键改动点（仅 `src/session/local.rs`）：`detect_local_shells()` 的 candidates 数组移除 `("admincmd", "命令提示符（管理员CMD）")` 一项；`detect_local_shells_deep()` 本就不生成 admincmd，故侧栏列表不再出现该项。`ShellKind::AdminCmd` 枚举、`parse`/`encoding` 映射、`shell_available` 的 admincmd 分支、gsudo 提权启动逻辑（`create_session` 的 exec_override）全部保留，作为「后续重新启用」的能力储备，未删除。
+- 约束与权衡：仅移除列表项的生成（启动 / 解析能力保留），符合用户「先移除、后续再考虑」的意图；前端 `LOCAL_SHELL_NAMES` 与默认 shell 选项本就无 admincmd，侧栏列表完全来自后端 session-list，故前端无需改动。`mod.rs` 的 `local_shell_order`（admincmd 归 CMD 类）与既有单测（直接 seed admincmd 验证排序）保留，不影响；内存 seed 是启动期纯内存数据，需重启应用后重新推送 `session-list` 才生效。未新增依赖。
+- 验证：`cargo check --no-default-features` 通过（仅删一行候选，编译安全；AdminCmd 仍被 parse/encoding/启动分支等多处使用，无 dead_code）。实机请确认：重启 `tauri dev` 后侧栏「本地环境」分组不再有「命令提示符（管理员CMD）」，其余 CMD/PowerShell/Git Bash/WSL 正常；历史已打开的管理员 CMD 会话不受影响（启动逻辑保留）。
+
+## 2026-11-13 规约文档归位：总纲留 .agent，其余移入 docs/
+
+- 背景/动机：用户认为规约类文档统一放到 `docs/` 比散在根目录或 `.agent/` 更标准；经确认采用折中方案——AI 协作工作流总纲 `.agent/conventions.md` 因与 agent 强相关留在 `.agent/`，其余项目级规约 / 参考文档（CODING_STANDARD、TS_CODING_STANDARD、KEYMAP、PROMPT_TEMPLATE、AICHANGELOG）移入 `docs/`。
+- 关键改动点（纯文档结构调整，无代码改动）：
+  1. `git mv` 将根目录 5 个文件移入 `docs/`（保留 git 历史）：`CODING_STANDARD.md`、`TS_CODING_STANDARD.md`、`KEYMAP.md`、`PROMPT_TEMPLATE.md`、`AICHANGELOG.md`。
+  2. `.agent/conventions.md` 索引表与正文各处路径更新为 `../docs/...` 前缀（§1 索引、§3/§4/§5/§6 中对 KEYMAP/AICHANGELOG/CODING_STANDARD 的引用）。
+  3. `docs/CODING_STANDARD.md` 总则 §0 第 14 条对 `.agent/conventions.md` 的引用改为 `../.agent/conventions.md`（跨目录相对路径）。
+- 约束与权衡：未移动代码、未改功能、未新增依赖；快捷键权威仍为 `docs/KEYMAP.md`、变更记录仍在 `docs/AICHANGELOG.md`（后续追加请写到该路径）；`docs/` 内同目录文件互引保持原名（如 `KEYMAP.md`），无需前缀；`docs/AICHANGELOG.md` 中历史条目（"整理开发协作规约到 .agent/conventions.md"）描述当时"不移动"的意图已被本次调整覆盖，作为历史保留不改动。
+- 验证：纯文档移动与引用修正，`git status` 确认 5 个文件为 renamed、总纲与各 md 内路径自洽；无编译产物变化。
+
+## 2026-11-13 整理开发协作规约到 .agent/conventions.md
+
+- 背景/动机：项目规约此前散落在 `CODING_STANDARD.md`、`TS_CODING_STANDARD.md`、`KEYMAP.md`、`PROMPT_TEMPLATE.md` 及多次对话形成的实践里，缺少一份面向 AI 协作的「总纲」；且此前改快捷键（如 `Alt+L` 占用、`Ctrl+加/减/0` 全局化）存在与现有键位冲突的隐患，用户要求建立「改快捷键与现有冲突需二次确认」的硬规则。
+- 关键改动点：
+  1. 新建 `.agent/conventions.md` 作为协作规约总纲：汇总 Git 工作流（dev 分支、自动提交推送 origin/dev）、交付验证门槛、AICHANGELOG 约定、文档同步、通用 AI 纪律，并**索引**既有根目录规约文件（不移动、不重复其内容）。
+  2. 第 6 节「快捷键规约」正式写入 **【强制】冲突二次确认**：任何快捷键（可配置或硬编）新增/修改/删除前，须核对 `KEYMAP.md` 与 shell 默认键位，若与现有应用快捷键或 shell 仍在用的默认键位冲突，必须先用 `ask_followup_question` 与用户二次确认。
+  3. `CODING_STANDARD.md` 总则 §0 补第 14 条（轻量引用 `.agent/conventions.md` 第 6 节），使该硬规则在母规约层面闭环。
+- 约束与权衡：优先采用「总纲 + 索引」而非移动既有规约文件，避免破坏模板/CI/子代理对根目录文件的引用；`.agent/conventions.md` 与母规约冲突时以母规约为准。未改代码、未改功能、未新增依赖。
+- 验证：纯文档改动，无编译产物变化；`git status` 确认 `.agent/conventions.md` 可被跟踪。实机无需验证（仅文档）。
+
+## 2026-11-13 撤销 Alt+L 全局切换行号，回归提示选择语义
+
+- 背景/动机：用户指出 `Alt+L` 此前被全局硬编为「切换行号」，抢占了终端历史提示与命令中心里 `Alt+L` 本应有的「提示选择」语义（终端 = 采用当前候选、命令中心 = 执行选中项），体验不好，希望 `Alt+L` 回归为提示选择快捷键。
+- 关键改动点：
+  1. `App.vue`：`onGlobalShortcut`（window 捕获阶段）删除 `Alt+L`（`KeyL`）切换行号分支，仅保留 `Alt+T` 切换时间戳。`Alt+L` 不再被全局吞掉，能透传到终端 IME 承载层（采用候选分支，原已实现于 `TerminalCanvas.vue` 行 1162）与命令中心输入框（执行选中项，原已实现于 `CommandCenter.vue` 行 353）。
+  2. `KEYMAP.md`：全局辅助快捷键表移除「切换左侧行号 `Alt+L`」一行；第四节「`Alt+L` 双语义」警告改为「已统一为提示选择」；第六节冲突说明删除 `Alt+L` 双语义条目（标记已修复），并同步「`App.vue` 全局监听说明」与「硬编项纳入可配置」里的 `Alt+L` 提及。
+- 约束与权衡：仅撤销 `Alt+L` 的全局占用，未触碰 `Alt+T`（切换时间戳仍全局占用，其抢占 Bash `Alt+T` 是既有问题，不在本次范围）。行号开关仍有入口（标题栏菜单「显示行号」、设置页开关），功能不丢。终端 `Alt+L` 采用候选、命令中心 `Alt+L` 执行选中项两处逻辑原本就已实现，只是被全局拦截而未生效，本次仅解除拦截。未改 Rust、未新增依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误）；IDE 诊断 0 条。实机请确认：终端有历史候选时按 `Alt+L` 采用当前候选（补到输入行，不执行）；命令中心内按 `Alt+L` 执行选中项；`Alt+L` 不再切换行号（行号改由标题栏菜单/设置页控制）。
+
+## 2026-11-13 移除主界面欢迎页「等待连接…」文案
+
+- 背景/动机：用户觉得主界面初始空状态（welcome 页）显示的「等待连接…」措辞奇怪——此时本没有任何连接在进行中，只是尚未打开会话，显示「等待连接」易让人误以为在等待某次连接或出了连接问题。
+- 关键改动点（仅 `MainArea.vue`）：删除欢迎页 `.welcome-intro` 中的 `<p>等待连接…</p>` 一行，保留 `MyTerm` 标题与「从左侧『会话管理』打开会话，或用快捷键开始」的说明，布局更简洁自然。
+- 约束与权衡：仅删文案，未改欢迎页结构、快捷键速查与样式；该文案仅此一处，不影响其它「等待数据…」等状态提示。未改 Rust、未新增依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误）；IDE 诊断 0 条。实机请确认：主界面初始空状态不再显示「等待连接…」，仅保留 MyTerm 标题与操作引导。
+
+## 2026-11-13 Ctrl+加/减/0 缩放提升为全局（与 Ctrl+滚轮一致）
+
+- 背景/动机：用户希望 Ctrl+加号/减号也能缩放终端，且与 Ctrl+滚轮效果一致。原实现把缩放逻辑放在终端 IME 的 `onKeydown` 里，只在终端真正获得焦点时生效；而滚轮缩放绑在 canvas（悬停即可），两者体验不一致——焦点在侧栏/设置页/命令中心时 Ctrl+加/减 无效。
+- 关键改动点（仅 `TerminalCanvas.vue`）：
+  1. 将 `Ctrl/Cmd + +/-/0` 缩放逻辑从终端内 `onKeydown`（绑在 IME 元素 `@keydown`，仅终端聚焦）上提到 `onGlobalKeydown`（window 捕获阶段监听，原来只处理 Esc 关右键菜单）。这样无论焦点在何处（终端/侧栏/设置页/命令中心输入框）按 Ctrl+加/减/0 都能缩放，与 Ctrl+滚轮一致。
+  2. 删除终端 `onKeydown` 中已冗余的缩放分支，避免与全局监听重复处理（功能只由全局监听一处负责）。
+- 约束与权衡：缩放仍是一次性前端度量缩放（applyZoom），不发送后端、不触发浏览器整页缩放；命中时 `preventDefault + stopPropagation`（捕获阶段）阻止事件落入输入框/终端，避免把 `+`/`-`/`0` 输入。组合键覆盖 `=`/`+`（放大）、`-`（缩小）、`0`（恢复设置项终端字号），与滚轮调用同一 `applyZoom`。未改 Rust、未新增依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误）；IDE 诊断 0 条。实机请确认：焦点在侧栏/设置页时按 Ctrl+加/减/0 也能缩放终端字号，Ctrl+0 恢复设置值，与 Ctrl+滚轮方向一致。
+
+## 2026-11-13 幽灵提示限定在第一个空格之后才出现
+
+- 背景/动机：用户希望幽灵（ghost）续写提示只在输入了第一个空格（命令名已输入完）之后才开始，避免在命令名阶段就用历史把整条命令名续写出来干扰输入。
+- 关键改动点（仅 `TerminalCanvas.vue`）：
+  1. `refreshSuggest()` 在算出 `prefix` 后新增判断：当 `historyHintMode === "ghost"` 且 `prefix` 不含空格时 `hideSuggest()` 并退出，不生成幽灵候选；列表（list）模式不受此限，仍可在命令名阶段补全命令名。
+  2. `watch(hintMode)` 由「仅重定位」改为调用 `refreshSuggest()`，使从列表切到幽灵时若仍处命令名阶段能立即收起（而非沿用列表已展开的候选），并与「无提示」守卫统一。
+- 约束与权衡：仅限制 ghost 的触发时机，不改变其渲染与采用/提交逻辑；空格判定用普通空格字符 `" "`（与 shell 参数分隔一致）；`history.suggest` 的前缀匹配逻辑不变，ghost 在参数阶段仍按整行前缀匹配历史并续写。未改 Rust、未新增依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误）；IDE 诊断 0 条。实机请确认：ghost 模式下输入命令名（如 `git`）不出现续写，敲入第一个空格并继续输入参数（如 `git s`）后 ghosts 才提示后续补全；列表模式在命令名阶段仍正常列出候选。
+
+## 2026-11-13 合并命令面板与命令中心为统一入口（保留命令中心）
+
+- 背景/动机：用户指出 `Ctrl+Shift+P` 弹出的「命令面板」与标题栏「命令中心」搜索框是两个重复的菜单，希望合并成一个。经确认，以功能更全的命令中心（命令 + 主机 + 会话 + 历史命令）为统一入口，`Ctrl+Shift+P` 也展开它，删除独立的居中命令面板浮层。
+- 关键改动点：
+  1. `CommandCenter.vue`：新增窗口捕获阶段 `keydown` 监听（沿用命令面板原逻辑），匹配 `shortcuts.commandPalette`（默认 `Ctrl+Shift+P`）时 toggle 展开/收起；`isTypingTarget` 仍放行终端 IME 承载层，使终端聚焦时也能呼出，其它输入框（如搜索面板）聚焦时不抢键。命令中心内部键盘导航补足 `Alt+H`（关闭）/ `Alt+J`（下）/ `Alt+K`（上）/ `Alt+L`（采用），与终端候选列表、原命令面板的 vim 风格一致。
+  2. 删除 `CommandPalette.vue`，并在 `App.vue` 移除其 `import` 与 `<CommandPalette />` 挂载（命令中心随 `TitleBar` 常驻）。
+  3. 文案/注释同步：设置页「命令面板」→「命令中心」并改写描述；`MainArea` 欢迎项「显示所有命令」→「命令中心」；`commands.ts` / `statusTips.ts` / `shortcuts.ts` / `panelStore.ts` / `TitleBar.vue` / `CommandHistoryPanel.vue` 的「命令面板」措辞改「命令中心」；`KEYMAP.md` 第四节标题、来源、表格与说明统一为命令中心。
+- 约束与权衡：复用既有 `shortcuts.commandPalette` 快捷键配置键名（避免改 Rust config 结构与旧 `config.yaml` 兼容），仅 UI 显示名改为「命令中心」；快捷键默认值 `Ctrl+Shift+P` 不变。命令中心原有「静置态轮换提示」保留，点击或快捷键均展开同一下拉（命令 + 主机 + 会话 + 历史）。未新增依赖、未改 Rust。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 模块）；IDE 诊断 0 条。实机请确认：`Ctrl+Shift+P` 与标题栏搜索框点击打开的是同一个命令中心下拉（含命令/主机/会话/历史），且 `Alt+H/J/K/L` 可导航/关闭。
+
+## 2026-11-13 优化资源管理器右键菜单文字为「在此目录打开 MyTerm」
+
+- 背景/动机：用户觉得集成到右键菜单的项描述不够直观，应为「在此目录打开 MyTerm」（即在该目录启动 MyTerm 终端），而非「用 MyTerm 打开（此目录）」。
+- 关键改动点：
+  1. `src/shell_integration.rs`：注册表菜单文字由 `用 MyTerm 打开`（文件夹本体，`%1`）与 `用 MyTerm 打开此目录`（空白处，`%V`）统一改为 `在此目录打开 MyTerm`；循环注释同步。
+  2. `SettingsPage.vue`：系统集成「资源管理器右键菜单」描述同步改为「在文件夹或其空白处右键显示『在此目录打开 MyTerm』」。
+- 约束与权衡：仅改显示文案，注册表键路径（`Directory\shell\MyTerm` 等）、参数（`%1`/`%V`）、命令与图标逻辑均不变；已注册过的机器需重新开关一次（`set_shell_integration` 幂等重写，重新启用即覆盖新文字）。未改前端交互、未新增依赖。
+- 验证：`cargo check --no-default-features` 通过；`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条。实机（Windows）请确认资源管理器右键项显示「在此目录打开 MyTerm」，点击后在该目录新建 MyTerm 终端 tab。
+
+## 2026-11-13 设置页「命令历史提示方式」增加「无提示」选项（撤回 UI 关闭按钮）
+
+- 背景/动机：用户澄清不想要候选列表上的可点击「关闭」按钮，而是希望在设置里提供「无提示」选项，由用户自行决定关闭命令历史候选提示。上一轮已提交的「关闭按钮」方案撤回（代码与样式还原）。
+- 关键改动点：
+  1. `configStore.ts`：`AppConfig.historyHintMode` 类型由 `"list" | "ghost"` 扩展为 `"list" | "ghost" | "off"`（默认值仍为 `"list"`）；`DEFAULT_CONFIG` 不变。
+  2. `src/config.rs`：`history_hint_mode` 注释补充 `off`；`apply()` 的有效值匹配由 `"list" | "ghost"` 放开为 `"list" | "ghost" | "off"`（手改未知值仍回落 `list`），使 `off` 作为合法持久化值被后端接受（该字段为自由字符串，无需新增字段）；`config.yaml` 模板注释同步。
+  3. `SettingsPage.vue`：「命令历史提示方式」下拉新增 `<option value="off">无提示（关闭候选）</option>`，描述补充「也可选择无提示完全关闭候选」。
+  4. `TerminalCanvas.vue`：`refreshSuggest()` 开头增加 `historyHintMode === "off"` 守卫（清空候选并退出）；`watch(hintMode)` 在切到 `off` 时立即 `hideSuggest()`，使切换即时生效；模板 `v-if` 仅命中 `list`/`ghost`，`off` 天然不渲染。
+- 约束与权衡：复用既有 `historyHintMode` 设置而非新增独立开关，语义更聚拢（提示方式=列表/幽灵/无）；候选列表的键盘交互（Tab 采用、Alt+数字、Alt+H/J/K/L 等）与「无提示」开关互不冲突——关闭后这些键均不生效。未改快捷键体系、未新增依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；`cargo check` 因开发机 `cargo run` 占用 `target` 未能复跑（Rust 仅改注释与一处 `matches!` 枚举量，无类型/API 变化）；IDE 诊断 0 条。实机请确认：设置选「无提示」后终端输入不再弹出任何候选（列表与幽灵文字都关闭）、切回列表/幽灵可立即恢复。
+
+## 2026-11-12 说明 Alt+H/J/K/L 与方向键等效（候选列表提示 + KEYMAP）
+
+- 背景/动机：用户指出应在合适位置说明终端内命令历史候选列表的 `Alt+H/J/K/L` 与方向键（及 `→`/`Esc`）等效。`KEYMAP.md` 此前只在「命令面板」段落写了这组键，终端候选列表（TerminalCanvas.vue）缺专门键位说明，且其底部提示只写了 `↑↓ 选择`，未提 `Alt+J/K`、未说 `Alt+L` = `→` 采用、`Alt+H` = `Esc`/左 关闭。
+- 关键改动点：
+  1. `TerminalCanvas.vue` 候选列表底部提示（`.sug-hint-keys`）：文本改为 `Tab/→/Alt+L 采用 · Enter 提交 · ↑↓/Alt+K·J 选择 · Alt+H/Esc 关闭 · Del 删除`；hover title 写明 `↑↓` 或 `Alt+K`（上）/`Alt+J`（下）移动、`→`/`Tab`/`Alt+L` 采用、`Alt+H` 或 `Esc` 关闭，与方向键 / `→` 等效。
+  2. `KEYMAP.md` 新增「五、终端内命令历史候选列表（弹出补全）内快捷键」段落（来源 TerminalCanvas.vue），列出 `↑/Alt+K`、`↓/Alt+J`、`→/Tab/Alt+L`、`Enter`、`Alt+Enter`、`Esc/Alt+H`、`Del`，并注明 `Alt+H/J/K/L` 即 vim 风格方向键、与命令面板 `Enter` 执行语义不同；原「五、Shell」顺延为「六、Shell」。
+- 约束与权衡：`Alt+H/J/K/L` 映射来自既有 `onKeydown` 逻辑（Alt+J/K 上下、Alt+L 采用、Alt+H 取消），本次只补文档/提示，未改按键行为；候选列表的 `Alt+1..5` 直选仍在代码中生效、界面不显示编号，故文档仅以「可用数字键直选（界面不显示编号）」一笔带过，呼应上一轮「不在选项上写数字」的要求。未改 Rust。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条。实机请确认候选列表底部提示能看到 `Alt+K·J`/`Alt+L`/`Alt+H` 与方向键的对应，且 `Alt+H/J/K/L` 实际操作与方向键一致。
+
+## 2026-11-12 候选列表不显示 Alt+N 数字徽章（保留按键直选与排序）
+
+- 背景/动机：上一轮给命令历史候选列表的每条加了 `Alt+N` 徽章，用户希望界面上不要写出具体数字——只保留「按数字直选 + 按序排列」的功能，不在候选项上显示 `Alt+1` 等字样。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：
+  1. 删除每条候选右侧的 `Alt+N` 徽章（模板 `span.sug-hotkey` 与对应 `.sug-hotkey` CSS），候选项现在只显示命令文本与执行次数。
+  2. 底部提示 hover title 去掉「`Alt+1..5` 直接采用对应编号的候选」一句，操作说明不再写出具体数字键；`Tab/→` 采用、`Enter` 提交、`↑↓` 选择、`Alt+Enter` 一步执行、`Alt+H/Esc` 关闭、`Del` 删除的说明保留。
+- 约束与权衡：`onKeydown` 里的 `Alt+1..9` 直选逻辑（`acceptSuggest(idx)`，只对有效条数生效）和列表排序（按 `useCount` 降序、自然对应 `Alt+1` 选第一条）**保持不变**，只是不在 UI 暴露数字；幽灵文字模式本就不显示徽章。未改 Rust、未新增依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条。实机请确认：候选项上不再出现数字徽章、`Alt+1`/`Alt+2` 仍能采用对应候选、列表顺序与直选键位一致。
+
+## 2026-11-12 移除命令中心（搜索框）内的 Alt+1..9 快速触发键
+
+- 背景/动机：用户希望去掉命令中心搜索框里的 `Alt+1..9` 直接执行对应项的快捷键。
+- 关键改动点（仅 `frontend/src/components/CommandCenter.vue`，配套更新 `KEYMAP.md`）：
+  1. 删除 `ResultItem` 上的 `hotkey` / `isCommand` 字段，以及 `results` computed 里「给无自身快捷键的项顺序分配 `Alt+1..9`」的循环（命令项原本靠 `isCommand` 跳过分配，该字段一并移除）。
+  2. 删除 `onKeydown` 里 `e.altKey && /^Digit[1-9]$/` 分支（不再按编号直达执行）。
+  3. 删除下拉项右侧的 `Alt+N` 徽章（模板 `v-if="it.hotkey"` + `.cc-item-hotkey` 样式）。
+  4. `KEYMAP.md`「三、命令中心内快捷键」表中移除 `Alt+1..9` 行，附录源码位置说明取消该标注。
+- 约束与权衡：命令中心列表项仍可通过鼠标点击、`↑↓` 移动 + `Enter`、输入过滤后回车来选中执行；移除的是「按编号一步直达」的快捷方式。终端内命令历史候选列表的 `Alt+1..5` 直选（上一轮新增，位于 `TerminalCanvas.vue`）不属搜索框，本轮保留。未改 Rust、未新增依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条。实机请确认：命令中心里 `Alt+1..9` 不再触发任何项、徽章消失、鼠标与 `↑↓`+`Enter` 仍可正常执行。
+
+## 2026-11-12 命令历史候选列表支持 Alt+1..5 直选
+
+- 背景/动机：用户希望弹出的候选列表能用 `Alt+1` 选第一个、`Alt+2` 选第二个，免去多次 `↑↓`。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：
+  1. `onKeydown` 候选分支（仅 `hintMode === "list"`）新增 `Alt+1..9`：用物理键位 `e.code`（`/^Digit[1-9]$/`）换算索引，`idx < suggestions.length` 时调 `acceptSuggest(idx)` 采用该候选（不执行，沿用「采用后按 Enter 执行」流程）；超出条数的 Alt+N 不拦截，仍透传给终端。
+  2. 每条候选右侧显示 `Alt+N` 徽章（`.sug-hotkey`，选中项跟随强调色），底部提示的 hover title 补充直选说明；幽灵文字模式不显示徽章、不拦截数字键，保持两种提示形态既有差异。
+  3. 与命令中心的 `Alt+1..9` 不冲突：后者绑在自身输入框的 `@keydown.stop`，只在命令中心聚焦时生效；这里是终端 IME 层且仅候选列表弹出时生效。
+- 约束与权衡：直选只「采用」（写入后缀并收起列表），不会像 `Alt+Enter` 那样立即执行，符合上一轮普通回车语义的回退；候选固定最多 5 条（`SUGGEST_MAX`），故有效键位是 `Alt+1..5`。shell readline 中 `Alt+数字` 是数字参数键，仅在列表弹出且编号有效时被应用接管，其余情况仍透传；未纳入 `ShortcutConfig`（硬编键位）。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条；本轮未改 Rust。实机请确认：Alt+1 / Alt+2 采用对应候选后再按 Enter 执行完整命令、徽章编号与列表一致、Alt+6 等无效编号不影响终端输入。
+
+## 2026-11-12 列表提示：普通回车恢复为直接提交，候选需先 Tab 采用
+
+- 背景/动机：用户反馈列表提示弹出时按 `Enter` 会直接采用并执行选中候选，希望回到「先 `Tab` / `→` 采用，再按 `Enter` 执行」的方式；`Enter` 应保持终端语义，只提交当前已输入内容。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：
+  1. 移除 `onKeydown` 候选分支里 `hintMode === "list"` 下 plain `Enter` → `acceptAndSubmitSuggest()` 的拦截；普通 `Enter` 落到通用分支，走 `commitHistoryLine()` + 发送回车，列表由 `rememberHistoryLine()` 同步收起。
+  2. `Tab`（及 `→` / `Alt+L`）仍只采用候选（写入后缀、关闭列表），随后 `Enter` 由 `pendingAcceptWrite` 串行（80ms 超时 + 幂等）保证完整命令先到 shell；`Alt+Enter` 仍可一步采用并执行。
+  3. 候选列表底部提示改为 `Tab/→ 采用 · Enter 提交 · ↑↓ 选择 · Alt+H / Esc 关闭 · Del 删除`，hover title 写明 `Enter` 不执行候选、`Alt+Enter` 可一步执行；`acceptAndSubmitSuggest` 与候选分支注释同步。
+- 约束与权衡：回退的是上一轮「Enter 优先作用于选中候选」的交互，不改候选数据、Tab 采用逻辑，也不动 `suggestDismissed` / `pendingAcceptWrite` 等吞键修复；幽灵文字模式行为不变（本来就不拦 Enter）。普通 Enter 会提交补全前的半截输入，这是用户明确要的终端语义。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条；本轮未改 Rust。实机请确认：列表弹出时 Enter 只提交当前输入、Tab 采用后 Enter 执行完整命令、Alt+Enter 仍可用、关闭候选后第一次 Enter 立即生效。
+
+## 2026-11-12 「搜索终端内容」快捷键追加 Alt+F
+
+- 背景/动机：用户希望用 `Alt+F` 快速打开搜索面板，与现有 `Ctrl+Shift+F` 并存。
+- 关键改动点：
+  1. `frontend/src/stores/configStore.ts` 的 `DEFAULT_CONFIG.shortcuts.search` 与 `src/config.rs` 的 `ShortcutConfig::default().search` 同步改为 `"Ctrl+Shift+F,Alt+F"`（后端默认值用于生成 `config.yaml`，必须与前端一致）。
+  2. 匹配逻辑无需改动：`App.vue` 的 `comboMatches(e, cfg.config.shortcuts.search)` 对逗号分隔的多组合任一命中即触发，命中后 `openSearchPanel()` 打开并聚焦搜索输入框。`configStore.mergeShortcuts` 会把新增的默认组合自动追加到用户已有配置（用户 `config.yaml` 里仍写 `Ctrl+Shift+F`，运行时自动补 `Alt+F`），设置页、命令面板 hint、空态欢迎页的悬停提示随之同步。
+  3. `KEYMAP.md` 更新默认键位表并注明与 shell `Alt+F` 的冲突；`SearchPanel.vue` 注释同步。
+- 约束与权衡：`Alt+F` 在 Bash/Zsh 中是「右移一个单词」（`statusTips.ts` 的 shell 提示也列出该键），窗口捕获阶段会优先打开搜索面板，终端里该 shell 编辑键不再可用；需要它可在设置里把 `search` 改成不含 `Alt+F` 的组合。未改快捷键匹配 / 搜索面板逻辑，未新增依赖。欢迎页仍以 `Ctrl+Shift+F` 为主键帽，悬停提示列出两组组合。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；`src/config.rs` 经 rustfmt 语法解析通过、IDE 诊断 0 条。`cargo check --no-default-features` 因用户正在运行 `cargo run`（`target/debug/libresource.a` 被占用，os error 32）未能完成；本轮 Rust 仅改一行字符串字面量，无类型 / API 变化，关闭占用进程或应用重启后可复跑确认。
+
+## 2026-11-12 主区无会话时显示欢迎页与快捷键速查
+
+- 背景/动机：用户反馈刚启动、未连接任何会话时主窗体只有一句「主区（终端区域）」灰占位，希望像 CodeBuddy 空态页一样展示快捷键用法（如 `Alt+N` 新建默认会话、`Ctrl+,` 打开设置）。
+- 关键改动点（仅 `frontend/src/components/MainArea.vue`）：
+  1. `pane.root === null`（启动未连会话或关掉最后一个 tab）时，把占位换成欢迎页：应用图标 + 「MyTerm / 等待连接…」+ 引导语 + 5 条快捷键键帽 + 「快捷键可在设置中修改」。
+  2. 键位取自 `configStore.shortcuts`（新建默认会话 / 显示所有命令 / 搜索终端内容 / 打开设置），`computed` 随用户改键实时刷新；一个动作有多组组合键时优先展示首选组合（`newTerminal` 优先 `Alt+N`），其余放进 hover title；第五项 `Ctrl+B` 是标题栏菜单固定的主侧栏开关键。
+  3. 组合键拆分复用 `shortcuts.ts` 的 `splitCombos` / `normalizeCombo`，避免把 `Ctrl+,` 里的逗号误当成多组合分隔符；归一化后的 `Comma` 在界面还原成 `,` 键帽。
+  4. 样式全部用主题 CSS 变量与 `--ui-font-size`，深浅主题与界面字号设置自动适配；移除不再使用的 `getPanelIconSvg` import 与旧占位样式。
+- 约束与权衡：欢迎页是纯展示（键帽不可点击），不新增动作 / IPC；settings/theme 主区页面仍优先于欢迎页显示（沿用原有渲染优先级），pane 树非空时完全不渲染欢迎页，不影响终端性能。「搜索终端内容」等需要终端内容的键位在无会话时仅作速查展示。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条；本轮未改 Rust。实机请确认：启动空态显示欢迎页、`Ctrl+,` 与 `Alt+N` 键帽正确、改设置里的快捷键后欢迎页同步更新、打开任一会话后欢迎页消失。
+
+## 2026-11-12 统一终端右键菜单文字字号
+
+- 背景/动机：用户反馈菜单里的文字大小不统一。根因是 `.ctx-item`（复制/粘贴/清屏/诊断）用 `calc(var(--ui-font-size) - 1px)`，而三个 checkbox 标签 `.ctx-check` 写死 `12px`；默认字号 13px 时两者恰好相同，用户配置为 `uiFontSize: 16` 时变成 15px vs 12px，差异明显。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：`.term-ctx` 统一声明 `font-size: calc(var(--ui-font-size) - 1px)`；`.ctx-item` 与 `.ctx-check` 改为 `font-size: inherit`（`button` 的 UA 样式默认不继承字号，必须显式覆盖）。菜单文字从此只有一处字号来源，随设置里的界面字号同步变化。
+- 约束与权衡：只收敛字号来源，不改字号数值（右键菜单仍比全局界面字号小 1px，保持与其它菜单的层级差）；标题栏菜单项仍继承全局 `var(--ui-font-size)`、快捷键提示仍为 -1px，属刻意层级差异，本轮未动。原生 checkbox 方框尺寸由 WebView 决定，不随文字字号缩放。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条；本轮未改 Rust。实机请确认：右键菜单所有项文字同大小、改设置里的界面字号后仍一致。
+
+## 2026-11-12 右键菜单显示开关统一为 checkbox 方框
+
+- 背景/动机：用户反馈上一轮新增的「显示行号 / 显示时间」用 ✓ 文字标记，与菜单里「启用 Shell 增强 (ble.sh)」的原生 checkbox 方框风格不一致，要求统一。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：
+  1. 两个 `ctx-item ctx-toggle` 按钮改为 `label.ctx-check` + `<input type="checkbox" v-model="panel.showLineNumbers / showTimestamps">`，勾选态交给原生方框；v-model 仍复用 panelStore 的 computed setter，与视图菜单、全局快捷键共用同一配置。
+  2. 把「启用 Shell 增强」原先的 label 内联样式抽成 scoped `.ctx-check` 类（含 hover、`border-radius`、checkbox `margin`），三个开关共用一份样式；删除不再使用的 `.ctx-toggle` / `.ctx-tick` 样式与 `ctxToggleGutter()`。
+  3. 新增 `ctxFinishToggle()` 作为三个开关的统一收尾（关闭菜单 + `nextTick` 把焦点还给终端 IME 层），`ctxOnEnhance` 末尾也改用它，交互一致。
+- 约束与权衡：本轮只统一右键菜单的形态、样式与收尾行为；配置来源、`[showLineNumbers, showTimestamps]` watch → `fitCanvas()`（标脏 + 重算 gutter + `resize_session`）、configStore 防抖落盘链路均未改。原生 checkbox 由 WebView 跟随 `color-scheme` 适配深浅主题，未额外定制配色；点击任一项仍即关闭菜单。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条；本轮未改 Rust。实机请确认：三个开关都有方框且勾选与配置同步、点击后仍可直接输入。
+
+## 2026-11-12 终端右键菜单增加「显示行号 / 显示时间」开关
+
+- 背景/动机：用户希望在主屏右键菜单里直接切换行号与每行时间戳，不必进「视图」菜单或记 `Alt+L` / `Alt+T`。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：
+  1. 右键菜单在「清屏」与「启用 Shell 增强」之间新增两个 `ctx-item ctx-toggle` 按钮，左侧固定宽度的 ✓ 显示当前状态（与标题栏「视图」菜单勾选态一致）；新增 `.ctx-toggle` / `.ctx-tick` 样式，未开启时留空占位保证文字对齐。
+  2. 新增 `ctxToggleGutter(kind)`：改写 `panel.showLineNumbers` / `panel.showTimestamps`（panelStore 的 computed setter 落到 `config.yaml`，与视图菜单、全局快捷键共用同一状态），关闭菜单并在 `nextTick` 把焦点还给 IME 承载层，切换完可直接继续输入。
+  3. 不额外发 IPC、不手动标脏：组件已有的 `[showLineNumbers, showTimestamps]` watch 会调 `fitCanvas()`（标脏 + 重算 gutter 宽度 + `resize_session`），配置落盘由 configStore 的 deep watch 负责。
+- 约束与权衡：两个开关与「复制 / 粘贴 / 清屏」一致，点击即关闭菜单；Shell 增强保持原有 checkbox 形态，未改动。切换会改变终端逻辑 `cols` 并同步后端尺寸，行为与 `Alt+L` / `Alt+T`、视图菜单完全一致；勾选态跟随配置实时刷新，无需重新打开菜单。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条；本轮未改 Rust。实机请确认：右键两个开关的 ✓ 与画面 gutter 同步、切换后终端可继续输入、视图菜单 / Alt+L / Alt+T 的状态保持一致。
+
+## 2026-11-12 菜单栏补齐 Alt+E / Alt+V / Alt+H 访问键
+
+- 背景/动机：用户要求给「编辑 / 视图 / 帮助」菜单加快捷键 Alt+E / Alt+V / Alt+H，与已有的「连接(C)」Alt+C 组成一套完整的菜单访问键。
+- 关键改动点（仅 `frontend/src/components/TitleBar.vue`）：
+  1. 三个菜单名改为 `编辑(E)` / `视图(V)` / `帮助(H)`，与 `连接(C)` 的标注风格一致；`data-menu-name` 随之变化，访问键打开菜单时 `findMenuButton` 仍按名称定位按钮、对齐下拉左边缘。
+  2. 新增 `MNEMONIC_MENUS` 映射表（c/e/v/h → 菜单名），`onMenuKeydown` 里原来只判 Alt+C 的分支改为按映射表统一处理；只接受「单个 Alt」（排除 Ctrl/Meta/Shift），避免截胡 Ctrl+Alt+B 等组合快捷键。
+  3. 新增 `menuShortcut()` / `menuTitle()`：按钮 tooltip 显示「编辑(E)（Alt+E）」，`aria-keyshortcuts` 标注 `Alt+E` 等，便于发现与无障碍访问；组件头注释与快捷键注释同步更新。
+- 约束与权衡：`Alt+V` 是默认「粘贴」备用键（另有 Ctrl+Shift+V / Shift+Insert），`Alt+H` 是终端「关闭候选提示」及命令面板关闭键，`Alt+C` 同时是连接访问键与默认「复制」备用键。本轮与现有 Alt+C 行为保持一致：监听留在 window 冒泡阶段，终端 / 命令面板在自身 keydown 中 `stopPropagation` 时仍优先执行原键位，因此菜单访问键在标题栏、侧栏等非输入区生效，终端输入焦点下不抢这些组合。若后续要求终端内也能直接打开菜单，需改为捕获阶段并同步迁移粘贴 / 候选关闭键位。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条；本轮未改 Rust。实机请确认：Alt+E / Alt+V / Alt+H 打开对应菜单、Alt+C 仍打开连接菜单、重复按同一访问键关闭菜单、Ctrl+Alt+B 等组合不受影响。
+
+## 2026-11-12 再修「关闭候选后第一次回车不响应」（补全所有吞键路径）
+
+- 背景/动机：用户复测反馈上一轮的 `suggestDismissed` / `pendingAcceptWrite` 修复后问题仍在。复查 `TerminalCanvas.vue` 发现，上一轮只处理了「历史提示列表被回显重弹」这一条路径，而「第一次 Enter」还有多条互不相关的吞键入口，尤其是 IME 选词回车抑制——它位于 `onKeydown` 最前面，与历史提示状态完全无关。
+- 根因（六条，均能把第一次 Enter 吞掉或变成空命令）：
+  1. `onKeydown` 开头 `e.key === "Enter" && Date.now() - imeEndedAt < 60` 无条件吞掉 compositionend 后 60ms 内的任何 Enter。中文输入法里「Esc 取消候选 / 空格或数字选词上屏」都会触发 compositionend，紧随的真实提交回车被当成选词回车吞掉，第二次按（已过窗口）才生效——这正是「第一次无响应、第二次才触发」。
+  2. 组字中按 Esc 关闭输入法候选时，部分输入法不补发 `compositionend`，`composing` 残留 `true`，后续 keydown 被 `if (composing ...) return` 整体放行/吞掉。
+  3. 历史候选列表可见时按 Esc 仍走「放弃当前行」分支：清 `lineBuf` 且把 ESC 字节发给 shell；PowerShell / CMD 会清空输入行，第一次回车只剩空命令，看起来就是没反应。
+  4. `acceptAndSubmitSuggest()` 在 `!item` 或 `write_session` 失败时直接 `return`，回车彻底不发；`pendingAcceptWrite` 把回车无限期挂在 IPC Promise 上（上一轮引入），后端繁忙时第一次回车被推迟到第二次之后。
+  5. `hideSuggest()` 用 `v-if` 移除列表 DOM 后没有把焦点还给 IME 承载层，焦点回落 body 时第一次 keydown 根本不派发到 `onKeydown`。
+  6. Alt+H 只在列表可见时置关闭态；列表被输出回显自动收起后按 Alt+H 会落到通用分支发字节给 shell，随后 `refreshSuggest()` 又可能把列表弹开，把紧随的 Enter 拦进候选执行分支。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：
+  1. 选词回车抑制收紧为「有文本上屏 + 与 compositionend 属于同一手势（DOM `timeStamp` 差 <30ms）+ 墙钟 <60ms」，且只吞一次；`onCompositionEnd` 只在 `text` 非空时记录时间戳，按 Esc 取消组字不设窗口。另拆出独立的 `imeInputGuardUntil` 保留「compositionend 后补发 input 去重」语义，避免两个语义共用一个时间戳。
+  2. 组字中按 Esc / Alt+H 时复位 `composing`、清抑制时间戳并把 Esc 交还输入法（不 preventDefault），防止后续按键被整体吞掉。
+  3. 新增统一入口 `dismissSuggest(reason)`：置 `suggestDismissed`、收起列表、清 IME 抑制时间戳、把焦点还给 IME 层；不向 PTY 发字节、不清空已输入命令。列表可见时 Esc 与 Alt+H 走它（Esc 只关提示，放弃行需再按一次 Esc）；列表不可见时 Alt+H 也走它，不再发给 shell；采用候选同样走它。
+  4. `acceptAndSubmitSuggest()` 改为同步：把「补全后缀 + `\r`」合并成一次 `write_session`，字节顺序天然正确、无需 `await` 回执，也不再有「候选失效 / 写入失败就静默吞回车」的分支（`!item` 回退成普通回车提交）。
+  5. 通用 Enter 分支遇到 `pendingAcceptWrite` 时改为「Promise 完成或 80ms 超时先到者发送」+ 幂等标志，保证只发一次且不会无限期挂起；其余按键仍同步发送。
+  6. 关键分支加 `ct()` 诊断锚点（`ENTER_GENERIC` / `ENTER_SUGGEST` / `ENTER_IME_GUARD` / `SUGGEST_DISMISS` / `IME_DISMISS`），仅在配置开启诊断时生效；列表底部提示补上 Esc 关闭。
+- 约束与权衡：`IME_SAME_GESTURE_MS=30` 用于区分 IME 自动补发回车与用户真实回车；若个别输入法补发回车的时间戳差超过 30ms，会漏吞（表现为选词后立即提交），实机需重点验证中文输入法。列表可见时 Esc 改为「只关提示、保留输入」，放弃当前行需再按一次 Esc（Ctrl+C 不变）。`write_session` 的 4KB 上限对短补全后缀无影响，`\r` 与 `handle_input(Enter)` 的映射完全一致。本轮未改 Rust、未加依赖、未动终端渲染热路径。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条。实机请确认：中文输入法选词/取消候选后第一次 Enter 立即提交、Esc 或 Alt+H 关闭历史列表后第一次 Enter 执行原命令、Tab 采用候选后 Enter 执行完整命令。若仍复现，开启 `enableDiagnostics` 后导出 `cursor-trace.log`，按上述 `ct` 锚点看第一次 Enter 走到了哪个分支。
+
+## 2026-11-12 实现帮助菜单「关于 MyTerm」弹窗
+
+- 背景/动机：`TitleBar.vue` 的「帮助 → 关于 MyTerm」仍是 `disabled` 占位项（Phase 8 待实现），点击无反应；需要一个真正可用的关于对话框，展示版本与运行环境，并在反馈问题时能一键复制诊断信息。
+- 关键改动点：
+  1. 新增 `frontend/src/components/AboutDialog.vue`：Teleport 到 body 的模态弹窗，复用 `side-panel-shared.css` 的 `.modal*` 样式；展示应用图标/名称/版本、Tauri 版本、运行平台、Chromium 内核、技术栈与版权行；提供「复制版本信息」（额外包含完整 User-Agent）。
+  2. 版本信息来自 `@tauri-apps/api/app` 的 `getName/getVersion/getTauriVersion`（`capabilities/default.json` 的 `core:default` 已含 app 只读权限），用 `Promise.allSettled` 逐项取值；浏览器 vite 预览不调 IPC，版本退回 `frontend/package.json` 的 `version` 并标注「浏览器预览」。
+  3. 复制在 Tauri 下走已有 Rust command `write_clipboard_text`（避开 WebView 剪贴板权限弹窗），预览环境退回 `navigator.clipboard`；按钮旁显示成功/失败反馈，1.8s 复位并在卸载时清理定时器。
+  4. `panelStore` 新增 `showAboutDialog`（与其余全局 UI 显隐状态同处）；`TitleBar.vue` 帮助菜单项去掉 `disabled` 并改为置位该布尔；`App.vue` 全局挂载一次 `<AboutDialog />`，与侧栏显隐、主区状态解耦。
+  5. 关闭方式：遮罩点击 / Esc / 「关闭」按钮；Esc 在 window 捕获阶段拦截并 `stopPropagation`，避免 ESC 字节透传到终端 PTY；打开时把焦点移到「关闭」按钮。
+- 约束与权衡：不新增 Rust command、不引入依赖、不动终端渲染热路径；只读 app IPC 在弹窗组件挂载时发一次，单项失败只让其字段显示「—」，弹窗仍可用。本轮只做「关于」信息展示，未做检查更新等需要网络/后端支持的能力。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、vite 134 模块）；IDE 诊断 0 条；本轮未改 Rust。实机请确认：帮助菜单可打开关于弹窗、Esc/遮罩/按钮均可关闭、复制按钮能粘贴出版本信息。
+
+## 2026-11-12 修复列表提示关闭后第一次回车不响应（第二次才触发）
+
+- 背景/动机：用户反馈关闭候选列表后按 Enter，第一次没有反应、第二次才触发；列表关闭后回车应立即按终端语义提交当前输入。
+- 根因（两条）：
+  1. `hideSuggest()` 只清候选，`session-output` 到达时 `syncLineBufFromGrid()` 会再调 `refreshSuggest()`，把列表重新弹开；下一次 Enter 又被候选分支拦进 `acceptAndSubmitSuggest()`（内部需 `await write_session` 才发回车），第一次回车因此被延迟/吞掉，用户再按第二次才走通用路径立即发送。
+  2. `acceptSuggest()`（Tab / → / 点击采用）把补全后缀异步 `write_session` 后不等回执，用户紧接着按 Enter 时两个 IPC 并发，`commitHistoryLine()` 还会用尚未回显的画面把 `lineBuf` 覆盖成半截命令。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：
+  1. 新增普通变量 `suggestDismissed`：Alt+H / Esc / Ctrl+C / 采用候选 / Enter 采用并执行时置位；`refreshSuggest()` 在置位期间只收起列表、不再重算候选；用户继续输入真实字符（keydown 单字符、Backspace、IME 上屏 / 粘贴）时清除，提示才会重新出现。
+  2. 新增 `pendingAcceptWrite`：`acceptSuggest()` 保存后缀写入的 Promise；通用 Enter 分支若有待完成写入，则用缓冲里的完整命令 `rememberHistoryLine()`（跳过画面校正）并把 `handle_input(Enter)` 串到写入完成之后，避免半截命令先提交。
+  3. 通用 Enter 提交后清除 `suggestDismissed`，下一行输入恢复正常提示；抽出 `sendKey()`，按是否有 pending 决定立即发送或串行发送。
+- 约束与权衡：`suggestDismissed` 只在「用户主动关闭/采用」时置位，`refreshSuggest()` 因 alt-screen / 前缀不足自动收起候选时不置位，不影响正常的输入即提示；串行只作用于「刚采用过候选」的那一次 Enter，其余按键仍同步发送。幽灵文字模式共用同一套状态，行为一致。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块）；本轮未改 Rust。实机请确认：Alt+H 关闭列表后第一次 Enter 立即提交、Tab 采用候选后按 Enter 执行完整命令、继续打字后候选重新出现。
+
+## 2026-11-12 修复输出超过 scrollback 上限后历史被自动清空、行号从 1 重来
+
+- 背景/动机：用户配置 `scrollbackLines=10000`，输出超过上限后没有执行 clear，回滚历史却被整段清空、行号从 1 重新开始。诊断日志 `~/.myterm/cursor-trace.log` 抓到 `PTY_IN len=535 data=\e[3J\e[?25l\e[117X\e[117C\r\n...` 之后 `AFTER hist=177 → 0`。
+- 根因（两条叠加）：
+  1. ConPTY 在大量输出 / 整屏重绘时也会发 `ESC[3J`（ED3）；alacritty 0.24 的 `Term::clear_screen(ClearMode::Saved)` 直接 `grid.clear_history()`，按标准语义清空整个 scrollback，与用户是否执行 clear 无关。
+  2. `is_clear_redraw()` 只在整包内找「任意位置的 ED2/ED3 + ≥8 组 `\e[K\r\n`」，带实际内容的整屏重绘帧或输出高峰的拼接包会被误判为清屏帧，再调一次 `reset_after_clear()`，把历史与行号一起归零。
+- 关键改动点（仅 `src/terminal/mod.rs`）：
+  1. 新增 `visible_text_len()`，`is_clear_redraw()` 加两道护栏：包长 ≤2048 且非控制序列的可见文本 ≤200。真清屏帧是「几百字节、几乎全是控制序列 + 末尾提示符」的短包；带目录/输出内容的整屏重绘帧文本量远超阈值，不再被当成清屏。
+  2. 新增 `downgrade_saved_clear()`：`feed_bytes` 对**非清屏帧**里的 `ESC[3J` 等长替换为 `ESC[0K`（EL0），阻止 alacritty 清 scrollback；等长替换不改变字节流长度与后续 CUP 绝对坐标的偏移，EL0 在光标位于行首时几乎无副作用，逐行刷屏帧本身会完成可见区清空。无 ED3 时返回 None，热路径零额外分配。
+  3. 真清屏帧（`is_clear_redraw` 命中）保留 ED3 并继续走 `reset_after_clear()`；UI 主动清屏 `clear_screen()` 直接喂 parser，不经过降级，行为不变。
+- 约束与权衡：ED3 的标准语义只在「明确识别为清屏帧」时生效，程序自行发 `\e[3J`（非 ConPTY 清屏帧）不再清 scrollback，需要清屏请用 UI 清屏 / `clear` / `cls`（这些帧仍带 `\e[K\r\n` 刷屏，识别不受影响）。阈值按实测清屏帧（CMD `cls` ≈205B、Git Bash `clear` ≈145B、可见文本 ≤60B）留足余量。`line_no` 仍是相对当前保留窗口的编号（最老历史恒为 1），本轮只修「被意外归零」，未改成会话累计行号。
+- 验证：`cargo test --no-default-features` 49 passed / 1 ignored（新增 `auto_ed3_frame_keeps_scrollback`、`content_redraw_frame_keeps_scrollback`，原有 4 个 clear 回归测试与 `plain_ed2_keeps_scrollback` 全通过）；IDE 诊断 0 条。本轮未改前端。实机请用 10000 行配置刷屏复测。
+
+## 2026-11-12 列表提示交互优化：Tab / Enter 优先作用于选中候选
+
+- 背景/动机：用户希望候选列表弹出时 Tab 不再直接透传给 shell 做原生补全，而是优先采用当前选中项；Enter 也不该把补全前的半截命令提交，应默认使用弹窗的当前选中项。真要用 shell 原生 Tab 补全，可先关闭列表再按 Tab。此版先按该方案实现，体验后再调整。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：
+  1. `onKeydown` 的候选分支新增「仅列表模式（`hintMode === "list"`）」拦截：无修饰键的 `Tab` → `acceptSuggest()`（只把缺失后缀写入 PTY、不执行）；无修饰键的 `Enter` → `acceptAndSubmitSuggest()`（先 await 补齐后缀再发回车，历史入库用候选全文，避免留下残缺命令）。带 Ctrl/Alt/Meta/Shift 的组合与 `Alt+Enter` 分支不变；幽灵文字模式不拦截，两个键仍交还 shell。
+  2. IME 组字放行与「选词回车」抑制位于该分支之前，中文输入法不受影响。
+  3. 列表底部提示改为 `Tab/→ 采用 · Enter 执行 · ↑↓ 选择 · Alt+H 关闭 · Del 删除`，hover title 写明「先按 Alt+H 关闭列表，即可把 Tab 交给 shell 原生补全、Enter 直接提交已输入内容」。
+- 约束与权衡：`Alt+H` 关闭列表后继续打字会重新提示，但 Tab 本身不触发 `refreshSuggest()`，故关闭后按 Tab 一定由 shell 收到；采用候选后 `hideSuggest()` 自动收起列表，紧接着再按 Tab 也交还 shell。Enter 采用并执行是「优先使用选中项」的最直接语义，体验后可再决定是否改成只采用不执行。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块）；本轮未改 Rust。实机请确认：列表弹出时 Tab 补全到选中命令、Enter 直接执行该命令、Alt+H 后再按 Tab 走 shell 补全。
+
+## 2026-11-12 幽灵提示微调：补偿垂直基线差、去掉续写文字后的序号
+
+- 背景/动机：用户反馈幽灵文字相对终端字符略微偏上，且续写文字后面的 `1/5` 序号徽标多余。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：
+  1. `.term-ghost` 增加 `transform: translateY(0.14em)`：DOM 行盒按 `line-height` 居中的基线与 Canvas `alphabetic` 基线（`rowY + cellH - (cellH - fontPx)/2 - 2`）有 1~2px 差，按字号比例下移补偿，缩放时偏移量同步放大，不会在大字号下补偿不足。
+  2. 删除 `.term-ghost-count` 徽标（模板里的 `{{ sugIndex + 1 }}/{{ suggestions.length }}` 与对应样式）及不再需要的 `gap`；候选仍可用 `↑↓` / `Alt+J/K` 循环切换，只是不在画面上显示序号。
+- 约束与权衡：偏移用 `em` 而非固定像素，跟随终端字号缩放；不改候选数据与键位，列表模式仍显示 5 条及各自执行次数。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块）；本轮未改 Rust。实机请确认：切到幽灵文字后续写部分与已输入字符基线齐平、末尾无序号。
+
+## 2026-11-12 幽灵提示右移一格并改用强调色：与正在输入的内容区分开
+
+- 背景/动机：用户反馈幽灵文字与已输入内容之间夹着光标，间隔观感不对；且续写文字只是把前景色调淡，和输入文字的色差不足。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：
+  1. `updateHintPos()` 里幽灵文字起点由 `cursorX` 改为 `cursorX + cellW`：光标本身占一格，续写文字从它右侧一格开始，三者（输入内容 / 光标 / 续写）不再挤在同一格；列表弹窗仍按 `cursorX` 定位，不受影响。
+  2. `.term-ghost-text` 颜色由 `color-mix(--fg 45%, transparent)` 改为 `color-mix(--accent 75%, --bg-base)`：用主题强调色掺入背景降低饱和度，深色 / 浅色主题下都与画布前景色有明显色相差，也不会抢过光标与选中项。
+- 约束与权衡：只改幽灵模式的定位与配色，候选来源、按频度降序取 5 条、键位与列表模式均不变；右移一格后光标贴近 pane 右边界时续写文字会被裁切，由 `.term-ghost` 的 `overflow: hidden` 兜住，不额外做换行（会破坏与终端网格的对齐）。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块）；本轮未改 Rust，`cargo test` 不受影响。实机请确认：切到幽灵文字后，续写部分紧接光标右侧一格、颜色明显区别于已输入命令。
+
+## 2026-11-12 命令历史提示方式改为可配置：列表弹窗 / 幽灵文字二选一
+
+- 背景/动机：两种提示形态各有取舍（列表能看到多条候选及频度但会覆盖少量输出；幽灵文字不遮挡但一次只显示一条），用户要求在设置里自行选择用哪种，而不是由代码定死。
+- 关键改动点：
+  1. `src/config.rs`：`AppConfig` 新增 `history_hint_mode`（`list` / `ghost`，默认 `list`）；`sanitize()` 把未知值收敛为 `list`；`to_commented_yaml()` 增加带注释的 `historyHintMode` 项，旧 config.yaml 缺字段由 `#[serde(default)]` 补默认值。
+  2. `frontend/src/stores/configStore.ts`：`AppConfig` / `DEFAULT_CONFIG` 同步该字段（`"list" | "ghost"`），沿用既有 deep watch 防抖落盘；`frontend/src/components/SettingsPage.vue` 终端分组新增「命令历史提示方式」下拉（候选列表 / 幽灵文字）。
+  3. `frontend/src/components/TerminalCanvas.vue`：恢复幽灵文字渲染（`.term-ghost*` 样式、字号/字距响应式镜像），与列表弹窗并存；`hintMode` 由配置计算，模板 `v-if` / `v-else-if` 二选一渲染。`updateHintPos()` 一次算好两套位置（列表按空间翻转、幽灵贴光标格），`watch(hintMode)` 让已打开的候选在切换设置时立即按新方式落位；候选查询、按频度降序取 5 条及全部键位由两种模式共用。
+- 约束与权衡：默认 `list`，与上一轮选定的列表样式一致；切换设置即时生效，无需重启或新建会话。两种模式共用同一份 `suggestions` / `sugIndex`，切换时选中项与输入缓冲都不丢。配置只影响展示形态，不改变候选来源、shell 隔离与排序规则。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块 / 5.17s）；`cargo test --no-default-features` 47 passed、1 ignored（含 `config::tests` 的默认值 / 非法值 / 模板反序列化断言）；IDE 诊断 0 条。实机请确认：设置页切换后，输入 ≥2 字符立刻呈现对应形态，键位操作一致。
+
+## 2026-11-12 命令历史提示恢复列表弹窗：按使用频度降序固定展示 5 条
+
+- 背景/动机：用户反馈 fish 风格幽灵文字（只在光标后叠半透明续写文本）观感仍不理想——看不到可选候选，也看不出哪条更常用；要求回到「最初的列表提示」形态，并按使用频度从高到低列 5 项。
+- 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：
+  1. 删除幽灵文字实现（`ghostText` / `ghostPos` / `updateGhostPos()` 及 `.term-ghost*` 样式），以及仅为它引入的 `termFontPx` / `termGlyphSpacing` 响应式镜像；恢复 `SUGGEST_ROW_H` / `sugPos` / `updateSuggestPos()`：弹窗跟随光标、宽度按 pane 自适应（240~560px）、底部空间不足时翻到光标上方，快照变化时重新定位。
+  2. 模板恢复 `.term-suggest` 列表：每条显示命令原文、`×执行次数` 徽标（≥5 次高亮，hover 说明「列表按此从高到低排序」）、单条删除按钮；底部显示 shell 类别与键位说明（补上现有的 `Alt+H` 取消）。
+  3. `refreshSuggest()` 在 `history.suggest()` 结果上再显式按 `useCount` 降序排序（次数相同则最近执行的在前）并 `slice(0, 5)`，保证列表自上而下即「最常用 → 最少用」且固定 5 条；键盘交互沿用现有能力（`Alt+J/K` 或 `↑↓` 选择、`Alt+L` 或 `→` 采用、`Alt+Enter` 执行、`Alt+H` 取消、`Delete` 删除），未回退功能。
+- 约束与权衡：列表弹窗会重新覆盖少量终端输出，这是为「一次看到 5 条候选及其频度」主动接受的取舍；沿用 78% 半透明背景（不加模糊）与向上翻转，尽量少遮挡。候选仍按当前 shell 类别严格过滤、同命令去重，频度排序只作用于已匹配候选，不改变前缀匹配语义。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块 / 3.60s、主包 203.52 kB / CSS 34.79 kB）；IDE 诊断 0 条。本轮未改 Rust，`cargo test` 不受影响。实机请确认：输入 ≥2 字符弹出最多 5 条、次数自上而下递减、光标在底部时弹窗翻到上方。
+
+## 2026-11-12 缩放/最大化后 `ls -l` 结果消失：把 alacritty 变高时的「历史回拉」推回去
+
+- 现象：执行 `ls -l` → 连按回车 → 滚轮缩放 → 最大化/还原，终端里 `ls -l` 的输出消失（光标偶尔错乱但会自行恢复）。
+- 取证（`SCREEN_AFTER_RESIZE` / `SCREEN_AFTER_REPAINT` 埋点）：变高时 `SCREEN_AFTER_RESIZE` 里仍有 `total 3553` 与整段 `ls` 输出，紧接着的 `SCREEN_AFTER_REPAINT` 只剩提示符块——内容是**被 ConPTY 的整屏重绘抹掉的**。
+- 根因：alacritty `Grid::grow_lines` 在行数变多时会把 `min(历史行数, 新增行数)` 行从 scrollback **回拉**进可见区并下移光标；ConPTY 没有这个语义（它的缓冲区在缩小时已丢掉这些行，变高后只重绘自己剩下的内容）。于是回拉出来的历史先显示、~16ms 后被重绘覆盖，观感就是「命令结果没了」；回拉还让光标先下移再被 CUP 拉回，造成偶发错乱。
+- 改动（`src/terminal/mod.rs`）：`TermState::resize` 在变高前按 `grow_lines` 的规则算出回拉量 `min(新增行数, 历史行数)`，resize 后用 SU（`CSI n S`，主屏会真正滚进 scrollback）把同等行数推回历史，再补一个 CUP 让光标跟随内容上移。可见区因此保持 ConPTY 的**顶对齐**语义：内容停在原位、空白补在底部，历史仍可滚动查看。
+- 验证：新增 `resize_grow_keeps_screen_top_anchored`（3 行屏 → 6 行，断言历史行数不变、光标位置不变、原有行内容原位、新增行为空白）；`cargo test` 47 passed。真实 ConPTY 探针按缩放序列重放：变高前后光标行保持一致（`132×41 → 239×71` 都是 `cursor_y=36`），`stray_rows=0`。
+
+## 2026-11-12 缩放后光标错乱续查：加屏幕内容摘要埋点，定位脏字符产生环节
+
+- 现有结论（按新日志复核）：
+  - 最新一轮（仅最大化/还原，2 次 `MAX_TOGGLE`、3 次 `RESIZE_CMD`）后端状态干净：`RESIZE_GRID` 后 ConPTY 整屏重绘（帧长与 `rows×~70B` 吻合，说明每行都被重画），`AFTER` 光标与 ConPTY 的 CUP 一致，`SNAP_SIZE_MISMATCH` 未触发。
+  - 缩放那轮（11:19）留下的证据：缩到 `50×15` 后 ConPTY 先发一帧**旧尺寸**定位 `\e[18;11H`（0-based 行 17、列 10），我们的 grid 只有 15 行 → 被 clamp 到 `(14,10)`；随后整屏重绘才把光标放回 `(14,2)`。说明「旧尺寸帧晚于新尺寸 grid」这一形态会真实发生，且会短暂污染光标坐标（DSR 应答随之失真）。
+  - 真实 ConPTY 探针按日志尺寸序列（`132×41 → 239×71 → 49×14 → 199×55 …`，含 `ls -la` 长行、250ms 节奏、DSR 应答写回）重放，`stray_rows=0`，无法复现脏字符——说明缺的是实机才有的交互时序，需实机日志定位。
+- 改动（临时埋点，定位后删除）：
+  1. `src/terminal/mod.rs`：新增 `TermState::screen_digest()`，输出非空行的 `行号|文本`（`>` 标光标行，单行截断 60 字）。
+  2. `src/session/local.rs`：应用 resize 后记 `SCREEN_AFTER_RESIZE`，并在随后第一桶输出处理完再记 `SCREEN_AFTER_REPAINT`，用于判断脏字符是「我们 reflow 残留」还是「ConPTY 重绘自带」。
+- 验证：`cargo check` 0 warning；`cargo test` 47 passed。
+
+## 2026-11-12 滚轮缩放后再切窗口大小光标错位：尺寸对齐方向反转（几何为准，后端跟随）
+
+- 现象：Ctrl+滚轮缩放字号后，再最大化/还原窗口，光标位置乱掉（提示符只占上半屏、光标停在半空）。
+- 取证：
+  - `cursor-trace.log`：`WIN_RESIZED w=181 h=25`（窗口被临时缩到极小）之后恢复到 `1920×1030`，但**没有对应的 `RESIZE_CMD`**——后端 grid 一直停在 `74×21`，画布却按新窗口渲染。
+  - 真实 ConPTY 探针按日志中的缩放尺寸序列（`132×41 → 239×71 → 49×14 → 199×55 …`）跑完整轮次，Rust 侧 `cursor` 始终落在 `$` 行，term 模型自洽——问题不在字节解析。
+- 根因：前端 `session-output` 处理器把「前端行数」改回后端快照的旧行数（`rows = payload.rows`），方向反了：一旦某次 `resize_session` 没送达（窗口瞬态过小导致测量被跳过、或落在 80ms 防抖窗口内被丢弃），后端永远不会被告知新尺寸，前端也被拉回旧尺寸 → 内容只占上半屏、光标停在半空。
+- 改动（`frontend/src/components/TerminalCanvas.vue`）：快照到达时若后端 `cols/rows` 与前端几何算出的值不一致，改为调用 `scheduleResize()` 重新下发 `resize_session`（80ms 防抖、幂等），并记 `SNAP_SIZE_MISMATCH` 诊断。
+- 验证：`npx vue-tsc --noEmit` 通过。实机复测请在设置页打开「诊断记录」开关，复现后 `cursor-trace.log` 里应能看到 `SNAP_SIZE_MISMATCH` 与随后的 `RESIZE_CMD`。
+
+## 2026-11-12 切换最大化/还原后多出 `$` 行：resize 与字节解析统一到 term_task 同序执行
+
+- 现象：Git Bash 连按回车后，来回切换最大化/还原几次，屏底会多出 2 个 `$` 提示符行。
+- 取证（`C:\Users\buxiangkun\.myterm\cursor-trace.log`）：每次 resize 后 ConPTY 立即整屏重绘，其中一帧末尾停在 `cy=32 cx=118`——行列恰好是**中间尺寸**（不是最终 132×39）的右下角。说明该帧被按另一套尺寸解析了，之后 readline 的 SIGWINCH 重绘从这个错误位置补画提示符。
+- 根因：resize 被拆到两个线程、两个时刻——`SessionRegistry::resize`（command 线程）先调 `master.resize`，ConPTY 随即按新尺寸重绘并吐出帧；Term grid 的 `resize` 却要等 term_task 下一个 16ms tick 才执行。两者之间到达的重绘帧因此可能按旧/新尺寸错配解析，光标被放到错误行；`try_recv` 一次应用多个中间尺寸时更明显（窗口动画 → 多次 SIGWINCH）。
+- 改动：
+  1. `src/session/local.rs`：PTY `master` 从 `SessionHandle` 移入 term_task（唯一持有者）；tick 内顺序改为「先 drain + 解析已缓冲字节（必为旧尺寸下产生）→ 再合并 resize 请求只取最后一个 → `master.resize` 后 `st.resize`」。删除 select 分支里的「立即 resize」，避免绕过字节序解析。
+  2. `src/session/mod.rs`：`SessionHandle` 去掉 `master` 字段；`resize()` 只投递 `resize_tx`（错误上报随之移除，PTY 失败仅记 warn）。
+  3. `src/session/ssh.rs`：占位句柄同步去掉 `master: None`。
+- 效果：ConPTY 的重绘帧只可能由我们的 `master.resize` 触发，而 grid 尺寸在同一 tick 紧随其后更新，因此「帧的尺寸」与「解析时的 grid 尺寸」必然一致；中间尺寸不再下发给 ConPTY，重绘次数也减少。
+- 验证：`cargo check --no-default-features` 0 warning；`cargo test --no-default-features` 47 passed；真实 ConPTY 探针（`probe_gitbash_enter_and_resize`，已补上 DSR 应答写回以对齐生产路径）3 轮 37↔39 行切换后屏幕仍是稳定的 `空行 + 提示符 + $` 结构，无多余 `$`。待实机确认。
+
+## 2026-11-12 Git Bash 光标乱跳定案：删除 ConPTY 字节流归一化，输出原样交给 alacritty
+
+- 现象：Git Bash 连按回车后，切换窗口最大化/还原，光标会乱跳；提示符之间的空行「时有时无」。
+- 取证（真实 ConPTY 探针，`terminal::probe_gitbash_enter_and_resize`，`#[ignore]`）：
+  - 归一化开启：启动与连续回车时光标正确，但**最大化/恢复后光标落在最后一个 `$` 下方 N 行**（N=屏上提示符个数），恢复后不回正；
+  - 归一化关闭：起始终态、连续回车、最大化、恢复四阶段光标**始终落在最后一个 `$` 行**，内容与位置完全自洽。
+- 根因：提示符前的空行是 Git Bash 默认 PS1 自带的真实输出（`D:\Programs\Git\etc\profile.d\git-prompt.sh` 第 13/35 行 `PS1="$PS1"'\n'`），ConPTY 的坐标（CUP）也是按「有空行」的模型给出的。此前在字节层删换行、再按累计 `shift` 改写 CUP，使「我们的网格布局」与「ConPTY 坐标系」永久错位；只要某类帧没被识别（无带参 CUP、`\n` 前是 `\e[?25l`、resize 后被 `just_resized` 抑制），偏移就随提示符数量累积 → 光标乱跳、空行忽有忽无。
+- 改动：
+  1. `src/terminal/mod.rs`：删除 `StartupStrip` 及其全部启发式（`is_conpty_redraw`、`prompt_leading_lf_positions`、`has_param_cup`、CUP 行号改写、跳换行、shift/budget/just_resized），`feed_bytes` 只剩「诊断日志 → `parser.advance` → 清屏兜底」；标配 `resize()` 不再碰归一化状态；文件 1964 → 954 行，相关单测一并删除。
+  2. `src/session/local.rs`：删除本地会话的 `enable_startup_crlf_strip()` 调用。
+- 取舍：提示符之间会出现 Git Bash 自身自带的空行（与在真实 Git Bash 窗口中一致）。若希望去掉，需要改用户 `PS1`（删除其中两处 `'\n'`），而不是在终端层改写字节流。
+- 验证：`cargo check --no-default-features` 0 error 0 warning；`cargo test --no-default-features` 47 passed；探针四阶段光标均为 `(2,2)/(2,11)/(2,11)/(2,11)`。
+
+## 2026-11-12 双击最大化「先超出屏幕再缩回」定案：启动窗口按显示器工作区夹取
+
+- 现象：双击标题栏最大化后，像先放大超出屏幕、再缩回一点。
+- 取证（`cursor-trace.log` 的 Rust 侧 `WIN_RESIZED`）：最大化终态 1920×1030（= 工作区），还原态 1750×1093——**比屏幕高 1080 还高 13px**，每个动作只有一个终态尺寸，无二次改尺寸；Win32 采样 928ms 也无过渡帧。
+- 根因：初始窗口（`1400×900` 逻辑，125% → 1750×1125，系统已裁到 1093）本就在屏幕之外，最大化时宽度增大、高度反而缩短 → 视觉上的「放大后缩一下」。
+- 改动：`src/main.rs` setup 内按当前显示器 `work_area()` 夹取窗口尺寸（留 60px 余量）并居中，命中时写 `WIN_CLAMP` 日志；`tauri.conf.json` 初始高度 900 → 820。
+- 验证：`cargo check` 通过；待实机双击最大化确认高度不再回缩。
+
+## 2026-11-12 双击最大化后「缩一下」：toggleMaximize 改为按真实状态显式 maximize/unmaximize
+
+- 现象：双击标题栏最大化时，视觉上「先放到最大、又缩一点、再全屏」。
+- 分析：`toggleMaximize()` 依赖后端当前状态决定方向；状态滞后（如刚结束原生拖拽、贴边吸附后）时会先执行还原再执行最大化，表现为放大后回缩一次。
+- 改动（`frontend/src/components/TitleBar.vue`）：
+  1. `toggleMax()` 改为先 `isMaximized()` 取真实状态，再显式 `maximize()` / `unmaximize()`，避免来回切换；
+  2. 诊断补强：新增 `MAX_TOGGLE from=` / `MAX_DONE isMax=`，`onResized` 记录 `WIN_RESIZED w/h/max`——若日志里出现「先变大再变小」两组尺寸，即为窗口真的被二次改变；若只有一组单调变化，则属于 Windows 11 对无边框窗口的最大化动画本身。
+- 验证：`vue-tsc --noEmit` 通过，`npm run build` 通过（4.08s）。
+
+## 2026-11-12 标题栏拖拽改回系统原生 startDragging（手动 setPosition 降级为兜底）
+
+- 背景/动机：手动 `setPosition` 逐帧驱动窗口「拖不跳但发涩」，用户质疑为何不用通用方案。
+- 关键发现：`startDragging()` 当初「不生效」的真实原因是项目缺 Tauri 2 capabilities（IPC 被静默拒绝，见「Tauri 图标不显示」条目），该文件后来已补齐（`capabilities/default.json` 含 `core:window:allow-start-dragging`），原生方案其实早已可用。
+- 改动（`frontend/src/components/TitleBar.vue`）：
+  1. `onDragStart` 改为调用 `getCurrentWindow().startDragging()`：Windows 下即 `ReleaseCapture + WM_NCLBUTTONDOWN(HTCAPTION)`，窗口移动、贴边吸附、最大化拖拽还原由系统处理，**零逐帧 IPC**，抖动/卡顿/自激震荡问题一并消失；
+  2. 原手动实现收拢为 `beginManualDrag()`，仅在 `startDragging()` reject 时兜底（保留屏幕绝对坐标 + 不等待回执的修正）；
+  3. 移除手动路径作为主路径后 `DRAG_START` 标记 `native`，新增 `DRAG_NATIVE_ERR`（兜底触发时才出现）；
+  4. 双击标题栏最大化/还原改为在 `onDragStart` 内自行判定（两次 mousedown <300ms、位移 <8px）并直接调 `toggleMax()`，并移除根节点的 `@dblclick`——`startDragging()` 的原生移动循环会抢走鼠标捕获，`dblclick` 不保证送达；保留根 `@dblclick` 会与自判重复触发导致「翻了两次等于没翻」。
+- 验证：`vue-tsc --noEmit` 通过，`npm run build` 通过（3.78s / 4.14s）。实机：dev 下直接拖动标题栏即可，双击最大化、滚轮缩放、菜单与窗口按钮的 `@mousedown.stop` 均不受影响。
+
+## 2026-11-12 标题栏拖拽跳动根治：位移改用屏幕绝对坐标（消除自激震荡）
+
+- 背景/动机：上一版改用物理像素 + 真实 DPR 后仍有拖拽跳动。
+- 根因：位移基准用的是 `e.clientX/clientY`（**相对视口**）。窗口由我们自己 `setPosition` 移动，光标相对窗口的位置会反向变化：窗口落后一帧 → client 变大 → 下一帧按放大量回拉 → 窗口追上 → client 变小 …… 与 rAF/IPC 延迟叠加形成自激震荡，即肉眼看到的跳动。距离拉长后震荡幅度更明显，与此前「拖越远晃越大」的现象同源。
+- 改动（`frontend/src/components/TitleBar.vue`）：
+  1. 新增 `dragStartScreen`，位移改取 `MouseEvent.screenX/screenY`（屏幕绝对坐标，**不随窗口自身移动变化**）之差 × `devicePixelRatio`，目标位置 = 按下时窗口物理位置 + 该位移；
+  2. 删除已无用的 `dragStartMouse`；
+  3. 诊断补强（仍由「诊断日志」开关门控，默认关闭，零常态开销）：`DRAG_START` 增加 `screen=`/`max=`；`DRAG_MOVE` 记录 `screen/target/win/lag`；新增 `DRAG_ACK`（setPosition 回执后的目标与实际位置差）、`DRAG_ERR`、`DRAG_END`。此前 `DRAG_START/DRAG_MOVE/WIN_MOVED` 已存在，但缺少「目标 vs 实际」的滞后量，无法区分是坐标算错还是 IPC 滞后。
+- 验证：`vue-tsc --noEmit` 通过（exit=0），`npm run build` 通过。实机复测方式：设置页开启「诊断日志」→ 重启应用 → 拖拽标题栏 → 查看 `%APPDATA%\com.myterm.app\cursor-trace.log`，`DRAG_MOVE` 的 `target` 应随 mouse 单调平移、`lag` 稳定在个位数~几十像素且不来回变号。
+
+## 2026-11-11 标题栏拖拽「拖得越远晃动越剧烈」根治：物理像素 + 浏览器真实 DPR
+
+- 背景/动机：上一轮去掉 mousedown 内 await 后，「拖不动 / 起点闪动」消失，但出现新现象——拖得越远晃动越剧烈。
+- 根因：上一轮用 `w.scaleFactor()` 把 `outerPosition()`（物理）除成逻辑坐标，再用 `setPosition(LogicalPosition)`；而 `setPosition` 内部 DPI 换算因子未必等于 `w.scaleFactor()`（多屏/不同 DPI 时尤其），导致每帧移动量都偏小，误差随拖拽距离**线性累积** → 越远越晃。
+- 改动（`frontend/src/components/TitleBar.vue`）：
+  1. 全程改用**物理像素**：`winPos` 直接存 `outerPosition()` 的物理值，`onMoved` 也存物理值，`dragStartWin` 取物理基准。
+  2. 鼠标位移用**浏览器真实 DPR**（`window.devicePixelRatio`，与 `outerPosition` 同坐标系）换算物理像素，彻底不再使用 `w.scaleFactor()`。
+  3. `setPosition` 改回 `PhysicalPosition`。移除 `scaleFactor` 变量及其在 onMounted/onResized 的赋值。
+- 效果：窗口位移 = 起点物理位置 + 鼠标物理位移，与光标 1:1 跟手，**无累积误差**，远近都平稳。
+- 验证：`vue-tsc --noEmit` 通过（exit=0）。实机请确认：长距离拖拽不再晃动，多屏不同 DPI 下仍跟手。
+
+## 2026-11-11 标题栏拖拽「拖不动 / 起点闪动」根治：移除 mousedown 内 await + 改用 LogicalPosition
+
+- 背景/动机：上一轮用 mouse 事件 + setPosition 自管拖拽后，用户反馈「要么拖拽不动，要么闪动」，体验极差。
+- 根因（同一处）：`onDragStart` 是 async 且在 mousedown 里 `await getCurrentWindow().outerPosition()`——
+  - 该 await 偶发抛错/变慢 → 后续 `addEventListener` 不执行 → 监听器加不上（表现为「拖不动」）；
+  - 即使成功，await 延迟让窗口起点跳变（表现为「闪动」）。
+  - 另：`* scaleFactor` 手动把 CSS 差换算物理像素，易产生亚像素取整抖动。
+- 改动（`frontend/src/components/TitleBar.vue`）：
+  1. 用 `getCurrentWindow().onMoved(...)` 持续缓存窗口逻辑坐标 `winPos`（物理 / scaleFactor），`onUnmounted` 反注册监听。
+  2. `onDragStart` 改为同步：直接取 `winPos` 作基准、同步 `addEventListener`，**彻底去掉 mousedown 内的 await**。
+  3. 全程改用 `LogicalPosition`：CSS px 差直接累加，`setPosition` 由 Tauri 统一做 DPI 取整，消除亚像素抖动。
+  4. 保留 rAF 节流（每帧一次 setPosition）与拖拽时关闭 backdrop-filter（`.titlebar.dragging`）等已有消闪措施。
+- 约束：Tauri 的 `startDragging()` / `data-tauri-drag-region` 在本机环境仍不生效，故维持手动 setPosition 方案；`onMoved` 在拖拽中也会触发，但基准用按下瞬间缓存的 `dragStartWin`，不读 winPos，故无反馈回路。
+- 验证：`vue-tsc --noEmit` 通过（exit=0）。实机请确认：标题栏任意空白处（含命令中心两侧）按下即拖、起点不跳、拖动平滑。
+
+## 2026-11-11 标题栏拖拽闪动修复：拖拽时关闭 backdrop-filter + rAF 节流
+
+- 背景/动机：标题栏改用 mouse 事件 + setPosition 自管拖拽（Tauri 原生 startDragging 在本环境失效）后，拖拽时窗口「闪动」。
+- 根因：`.titlebar` 的 `backdrop-filter: blur(12px)` + 半透明背景；窗口经 setPosition 移动（非系统原生拖拽）时，Chromium 每帧重采样模糊背后的终端内容，叠加每帧发起多次 setPosition（IPC 堆积）导致抖动/闪烁；且 mousedown 未 preventDefault，可能触发原生选区/拖拽 ghost。
+- 改动（`frontend/src/components/TitleBar.vue`）：
+  1. 拖拽期间给 `.titlebar` 加 `.dragging` 类：`backdrop-filter` 置 none、背景改 `var(--bg-panel)` 不透明实底，松手恢复毛玻璃——消除重采样闪烁。
+  2. `onDragMove` 用 `requestAnimationFrame` 合并一帧内多次 mousemove，每帧只发一次 setPosition，减少 IPC 堆积与抖动。
+  3. `onDragStart` 中 `e.preventDefault()`，阻止原生选区/拖拽 ghost。
+  4. 坐标逻辑（物理像素 + scaleFactor）本身正确，保留；新增 `titlebarEl` ref 用于切换类。
+- 验证：`vue-tsc --noEmit` 通过（exit=0）。
+
+## 2026-11-11 诊断日志改为配置项门控（enableDiagnostics，默认关闭）
+
+- 背景/动机：前端 `ct()`（cursorTrace 黑匣子）此前**无条件常开**，每秒 `trace_batch` 推后端，即使不调试也持续产生开销与日志；用户要求诊断日志应由配置项控制——需要时才开、不需要时关闭。
+- 改动：
+  - `frontend/src/cursorTrace.ts`：新增模块级 `enabled` 开关与 `setTraceEnabled(v)`；`ct()` 在 `!enabled` 时直接 return（不入队、不 IPC、零开销）。
+  - `frontend/src/stores/configStore.ts`：`AppConfig` 增加 `enableDiagnostics: boolean`（默认 false）；引入 `setTraceEnabled`，在 `load()` 加载配置时同步，并加独立 watch 让开关改动实时生效。
+  - `frontend/src/components/SettingsPage.vue`：终端设置区新增「诊断日志（光标跟踪黑匣子）」开关，附用途说明与导出提示。
+  - `src/config.rs`：`AppConfig` 增加 `enable_diagnostics: bool`（Default=false）；`to_commented_yaml()` 增加带注释的 `enableDiagnostics` 项，保证配置文件里带该项说明。
+- 约束：开启后行为同前（光标/缩放/快照等事件入队、每秒落盘、终端右键「导出光标诊断日志」可用）；关闭时为纯 no-op。Rust 侧 `#[serde(default)]` 缺字段自动补 false，旧 config.yaml 升级无碍。
+- 验证：`vue-tsc --noEmit` 通过（exit=0）；`cargo check` 通过（exit=0）。
+
+## 2026-11-11 历史提示改 fish 风格半透明幽灵文字（去掉遮挡的浮动弹窗）
+
+- 背景/动机：用户反馈命令历史前缀补全的浮动弹窗（`.term-suggest`）在光标位于底部时会遮挡上方输出，且「弹窗」形态不够像 ctrl+r 的轻量搜索。需求：半透明提示、不弹窗、光标在底部也不遮挡；`Alt+Enter` 直接执行、`Alt+H/J/K/L` 选择、只是不再弹窗。
+- 根因/旧实现：`.term-suggest` 是跟随光标浮在画布上的绝对定位列表（最多 5 条），`updateSuggestPos` 计算框高并翻转到光标上方，但仍在画布坐标系内覆盖输出。
+- 改动（`frontend/src/components/TerminalCanvas.vue`）：
+  1. 删除浮动弹窗与 `updateSuggestPos`/`sugPos`/`SUGGEST_ROW_H`，改为光标后「幽灵文字」：`ghostText` 计算当前候选 `command.slice(lineBuf.length)`（尚未输入的后半段），以半透明叠在光标格右侧（`.term-ghost`，`pointer-events:none`、`color-mix(fg 45%)`），不画框、不占空间、绝不遮挡其它输出。
+  2. 触发条件不变：输入 ≥2 字符即按前缀过滤（`refreshSuggest`），候选保留 5 条供循环切换。
+  3. 键盘：`Alt+J`/`Alt+K`（及 `↑↓`）在候选间循环切换、`Alt+L`/`→` 补全采用、`Alt+Enter` 采用并执行、`Alt+H` 取消当前提示（保留已输入内容）、`Delete` 从历史删除；`Esc`/`Ctrl+C` 原有清空行逻辑仍收起提示。
+  4. 位置随光标/滚动实时更新（`updateGhostPos` 在 `session-output` 快照变化时调用）；alt-screen 或回看历史（`display_offset>0`）时收起。
+  5. 字号/字距响应式镜像 `termFontPx`/`termGlyphSpacing`（cellW/cellH/fontPx 为 let，不触发 Vue 重渲），缩放时幽灵文字与终端对齐；多余 `shellLabel` 引入移除。
+- 约束：仍是「输入即提示」而非显式 Ctrl+R 模式（按用户选择）；半透明续写文字与已输入部分由终端画布自身渲染拼接，宽字符/换行等边界与旧弹窗一致。
+- 验证：`vue-tsc --noEmit` 通过（exit=0）。实机请确认：底部输入时幽灵文字不遮挡、Alt+JK 切换、Alt+L/→ 补全、Alt+Enter 执行、Alt+H 取消。
+
+## 2026-11-11 标题栏空白区无法拖拽：CommandCenter 根容器误拦 mousedown
+
+- 背景/动机：标题栏改为 mouse 事件 + `setPosition` 自管拖拽后，用户反馈命令中心两侧的空白区（红框区域）按住拖不动。
+- 根因：两处空白都落在 `.tb-center`（`flex:1` 占满标题栏中段）内部，其根节点原有 `@mousedown.stop`（当初为防止点搜索框触发拖拽而加），把冒泡到 `.titlebar` 的 mousedown 全部拦掉。
+- 改动（`frontend/src/components/CommandCenter.vue`）：`@mousedown.stop` 从根容器收窄到搜索框 `.cc-box` 本身；根节点只保留 `@dblclick.stop`。搜索框仍不触发拖拽、可正常聚焦，两侧空白放行冒泡 → 拖拽生效。
+- 验证：`vue-tsc --noEmit` 通过。
+
+## 2026-11-11 光标乱跳（日志二次定位）：中间光标小帧提前清掉 just_resized 致重绘漏抑制
+
+- 背景/动机：第一轮按 `just_resized` 标记抑制 resize 重绘后，用户复测仍错乱并又给了 `cursor-trace.log`。日志第二次 resize（1384x892，行 264 `RESIZE_GRID` 设 `just_resized=true`）序列：`265` 先到一帧纯光标切换 `\e[?25l\e[?25h`（非重绘、prompt_n=0），`268` 才到 ls 整屏重绘 `\e[H Downloads...`。旧逻辑「遇到首个非重绘帧即清 `just_resized`」，被 `265` 那帧纯光标小帧过早清掉标记，导致 `268` 重绘帧未受抑制 → `NORM prompt_n=5` → `CUP_REWRITE 43;3H -> 38;3H shift=5`，光标被顶到倒数第 6 行（cy=37）。第一次/第三次 resize 因重绘帧紧跟 `RESIZE_GRID` 到达、无中间帧，所以没触发——这也解释了「时好时坏、偏移量随 resize 次数漂移」。
+- 根因：`just_resized` 的清除条件太宽泛（任意非重绘帧都清），而 resize 与重绘帧之间常夹着光标显示/隐藏（`\e[?25h`）、DSR 应答等无关小帧。
+- 关键改动（`src/terminal/mod.rs` `feed_bytes`）：
+  1. `suppress = self.startup.just_resized && is_repaint;` —— 抑制**只针对整屏重绘帧**，真实新提示符帧（`is_repaint=false`）不被抑制，仍照常归一化（避免「空回车后下移一行」回归）。
+  2. `prompt_n` 不再被 `suppress` 清零（仅 `adjust`/`strip_lf`/`reopen` 受 `suppress` 门控），以便用真实 `prompt_n` 判定。
+  3. 清除 `just_resized` 的条件收紧为「真实新提示符帧」：`if just_resized && prompt_frame && !is_repaint`。纯光标帧、整屏重绘帧都不解除标记，重绘序列结束、首个真实提示符出现才恢复归一化。
+- 验证：`cargo test --no-default-features` **73 passed / 0 failed**。新增回归 `resize_repaint_suppressed_through_intervening_cursor_frame`：先喂纯光标帧（断言标记仍在），再喂 ls 重绘帧，断言 `active` 不激活、CUP 原样渲染（带 shift=5 时仍落在第 10 行而非被减到第 5 行）。原有 `gitbash_empty_enter_keeps_prompts_contiguous` 等仍过，证明真实提示符归一化未回归。`cargo check` 通过。**实机 ConPTY 多次最大化/恢复切换仍建议用户再复测一次**。
+
+## 2026-11-11 光标乱跳（日志定位）：resize 后 ls 重绘被误判为提示符帧、用累计 shift 改写 CUP
+
+- 背景/动机：用户按上一轮方案加了 `cursor-trace.log` 黑匣子并提供了实机日志。日志直接抓到了 bug：切换最大化/恢复（`WINDOW_RESIZE`→`RESIZE_CMD`→`RESIZE_GRID`）后，ConPTY 按新宽度整屏重绘 `ls` 目录列表（`\e[H` 开头 + 绝对 CUP），该帧被 `prompt_leading_lf_positions` 误判为提示符帧（`prompt_n=1`），重新激活归一化窗口，于是 `CUP_REWRITE 38;3H -> 37;3H shift=1` 把列表与光标的绝对行号整体上移。而 `shift` 在多次提示符帧里跨帧累加（日志里 1→2），所以光标会被顶到「倒数第二行、倒数第 4~5 行」，且偏移量不固定——与用户描述完全吻合。前端 `SNAP` 与后端 `AFTER` 每帧一致，证明问题纯在后端 grid 光标被改写，非前后端不同步。
+- 根因：归一化窗口仅靠 `prompt_n>0`（含 `ESC[<SGR>m\r\n` 的程序输出）或 `redraw` 重激活，缺少上下文判别。resize 后 ConPTY 的整屏重绘帧（以 `\e[H` 开头、无 ED、含 SGR+CRLF 前导 + 绝对 CUP）与真实新提示符（空回车后，不以 `\e[H` 开头）形态相似，被同样归一化；但其 CUP 已是 ConPTY 为新布局算好的正确坐标，套用陈旧/累计 shift 必然错位。此前的 `done` 闩锁方案会过度抑制（连 `clear`/空回车重绘也禁掉，5 个既有测试失败），故改用 resize 上下文判别。
+- 关键改动点（`src/terminal/mod.rs`）：
+  1. `StartupStrip` 新增 `just_resized: bool`（默认 false）。`resize()` 里在清零 `shift/active/budget` 的同时置 `just_resized=true`。
+  2. `feed_bytes` 新增 `suppress = self.startup.just_resized`：suppress 时 `prompt_n` 强制为 0、`adjust`/`strip_lf` 强制为 false，**整帧不归一化**，ConPTY 的整屏重绘原样渲染。
+  3. 帧末清理标记：仅当本帧**不是**「以 `\e[H` 开头且无 ED」的整屏重绘帧（`is_repaint`）时才把 `just_resized` 清回 false；即连续多帧重绘都被抑制，直到首个真实提示符/普通输出帧出现再恢复正常归一化。
+  4. 诊断日志 `NORM` 行新增 `repaint`、`AFTER` 行新增 `suppress`，便于后续定位。
+- 约束与权衡：真实新提示符（空回车后）不以 `\e[H` 开头、且未经历 resize（`just_resized=false`），仍照常归一化，故「按回车后往下串 1 行」的旧问题不回归；`clear`/`cls` 重绘（带 ED，走 `redraw` 分支）也不受影响。仅抑制「resize 后紧跟的 `\e[H` 整屏重绘」，正是用户复现路径。
+- 验证：`cargo test --no-default-features` **72 passed / 0 failed**（新增 2 个回归测试：`ls_redraw_after_resize_is_not_normalized` 设 `just_resized` 后断言 CUP 原样渲染不偏移；`resize_repaint_keeps_just_resized_flag_until_normal_frame` 验证多帧重绘抑制与标记清除时机）。`cargo check` 通过。**实机 ConPTY 复测待用户确认**（日志已证明路径，但真机最大化/恢复多次仍建议复测一次）。
+
+## 2026-11-11 诊断日志改为「启动即落盘」（用户反馈 .myterm 下找不到文件）
+
+- 背景/动机：用户反馈 `C:\Users\buxiangkun\.myterm` 下没有 `cursor-trace.log`。排查发现两个叠加原因：① 运行中的 `myterm` 进程启动于 17:35，早于 Rust 诊断代码编译，旧二进制没有 `dump_cursor_trace` 命令与新右键菜单；② 上一版设计**必须手动点「导出光标诊断」才写文件**，用户只发现光标错了、不会额外去点按钮，且应用未重启时连按钮都不存在。
+- 关键改动点：
+  1. `src/cursor_trace.rs`：`State` 从「纯内存缓冲」升级为「内存环形缓冲 + 实时文件句柄」；新增 `init(app)` 在 `main.rs` 的 `setup` 最前面调用，**应用启动即在数据目录创建/清空 `cursor-trace.log` 并写入表头**；`push_raw` 每条事件 `writeln! + flush` 实时追加（write-through）。新增 `cursor_trace_path()` 命令返回绝对路径。
+  2. `frontend/src/cursorTrace.ts`：前端事件除攒本地数组外，每秒最多一次 `trace_batch` 批量同步到后端实时文件；`markCursorIssue()` 改为**自动导出**（不再要求再点一次按钮），并在控制台打印文件路径；导出只推增量避免重复行与并发竞态。
+  3. 移除 `markCursorIssue` 里重复的即时事件与并发 flush；导出/标记都走单一路径。
+- 约束与权衡：实时追加会有极少量文件 IO（只在关键事件，纯文本包不记，正常每秒几十行以内），定位后可随诊断模块一起删除；`dump_cursor_trace` 仍保留，作用改为把前后端合并按时间排序后**重写**同一文件（更便于阅读），不再是唯一落盘途径。
+- 验证：`cargo check` 0 warning；`cargo test --no-default-features` 70 passed / 0 failed；`npm run build`（vue-tsc + vite）通过。**必须重启 `npm run tauri dev`**（Rust 改动需重编译）；启动后无需任何操作即可在 `~/.myterm/cursor-trace.log` 看到含 3 行表头文件，这是判断诊断代码是否生效的最快办法。
+
+## 2026-11-11 新增光标诊断黑匣子（上一轮修复后 Git Bash 仍错乱，改为先取真实字节流证据）
+
+- 背景/动机：上一轮的 3 个根因修复（DSR 应答回写、跨帧 shift 收敛、resize 顺序）单测全绿但**实机仍复现**。停止继续静态推理，改为采集可关联的真实时序证据：用户描述「发现时位置已经错了」，说明需要能标记时刻并向前回溯，而不是事后截图。
+- 关键改动点：
+  1. `src/cursor_trace.rs`（新增）：内存环形缓冲 8000 行，前后端事件统一 `<epoch_ms> <来源> <事件>` 时间线；`escape()` 把 PTY 字节转成可读转义（`\e[3;3H\r\n`）。命令 `trace_batch`（前端批量推）、`trace_event`（即时 USER_MARK）、`dump_cursor_trace`（按时间数值排序写入 `~/.myterm/cursor-trace.log` 并返回路径）。零常态 IPC：前端攒本地数组，导出时才推送。
+  2. 后端埋点：`feed_bytes` 记录 `PTY_IN`（原始包 + 包前光标）、`NORM`（归一化判定/shift/active）、`CUP_REWRITE`（原行→改写行 + shift）、`AFTER`（包后光标/视口/历史）；`resize()` 记 `RESIZE_GRID`；`registry.resize` 记 `RESIZE_CMD`；DSR 应答写回记 `REPLY_WRITE`。**只记含 ESC 或换行的包**，纯文本输出不记。`TermState` 加 `trace_id`（本地/SSH 会话创建时设置）区分多 tab。
+  3. 前端 `frontend/src/cursorTrace.ts`（新增）+ `TerminalCanvas.vue` 埋点：`MOUNT/UNMOUNT`、`WINDOW_RESIZE`、`RO_CALLBACK`、`FIT`（含 w/h/cellH/dpr）、`RESIZE_SCHEDULE` / `RESIZE_SUPPRESSED` / `RESIZE_SENT`、`ZOOM`、`SNAP`（仅光标/视口/行数变化时记）。
+  4. 终端右键菜单新增两项：**「标记光标异常（诊断）」**（写 `USER_MARK` 锚点）、**「导出光标诊断日志」**（合并落盘）。同时移除旧的每秒刷屏 `[term-diag]` / `[term-fit]` 控制台日志。
+- 使用流程：`npm run tauri dev` → 打开 Git Bash → 满屏输出 + 几次回车 → 反复最大化/恢复、切主题页再回来 → **一旦发现光标位置错了立刻点右键「标记光标异常」** → 点「导出光标诊断日志」→ 控制台打印文件路径，把 `cursor-trace.log` 发回分析。日志里 `USER_MARK` 之前几百毫秒的 `PTY_IN/CUP_REWRITE/RESIZE_*/SNAP` 就能还原光标是怎么被搬走的。
+- 约束与权衡：诊断模块是**临时工具**，定位后可整体删除；缓冲上限 8000 行、只在关键事件记录，正常操作几乎无开销；日志含 PTY 原始输出片段（可能有命令内容），仅本地落盘不上传。
+- 验证：`cargo test --no-default-features` 70 passed / 0 failed（新增 3 个诊断模块单测）；`cargo check` 0 warning；`npm run build`（vue-tsc + vite）通过。实机日志待用户采集。
+
+## 2026-11-11 定案：Git Bash 光标随机乱跳（DSR 应答丢失 + 跨帧 shift 污染 + resize 顺序反了）
+
+- 背景/动机：用户长期反馈 Git Bash 光标「一会儿倒数第二行、一会儿倒数第 4~5 行」「没找到触发方式、发现时已经错了」，最大化/恢复、切主题重挂载后必现。翻阅 `AICHANGELOG` 发现此前十余次修复（首行空白、CUP 归一化、回车下串行、clear 重绘、重挂载抑制 resize、位图/行数对齐）**全部集中在前端 resize 时序与字节流归一化本身**，反复打补丁未触及两处架构级根因。
+- 真实根因（3 个，均在后端，互相叠加）：
+  1. **终端应答从未写回 PTY（主因）**：`TermState` 用 `Term::new(..., VoidListener)`，`VoidListener::send_event` 是空实现。alacritty 收到 `ESC[6n` 会把 `\x1b[行;列R` 作为 `Event::PtyWrite` 发出，应由宿主写回 PTY；MyTerm 直接丢弃。Git Bash 的 readline 在换行 / 重绘 / resize 后靠 DSR 查询光标位置，拿不到应答只能按猜测重绘提示符 → 光标随机落在倒数几行，且「发现时位置已经错了」（异步、无固定触发动作）。
+  2. **`StartupStrip.shift` 跨帧累积污染任意 CUP（偏移量不固定的成因）**：`feed_bytes` 旧条件 `adjust = active || shift > 0`，只要 shift 非零，**任意包**（普通彩色输出、用户程序自己的 `ESC[行;列H`、ConPTY 整屏重绘）里的所有 CUP 都被减去这个陈旧偏移；而 shift 只在无参归位 `ESC[H` 时清零，Git Bash 提示符帧用带参 CUP 不清零。整屏重绘会为屏上**每个**历史提示符重发一次前导换行，shift 每次重绘翻倍累积 → 光标被顶到倒数第 2/4/5 行，偏移量随会话时长/重绘次数漂移。`resize()` 也完全没清 shift，窗口尺寸变了旧偏移仍生效。
+  3. **resize 与 PTY 字节解析顺序反了（最大化/恢复必错的确定性成因）**：`registry.resize()` 先 `master.resize()`（shell 收 SIGWINCH 立刻按新尺寸整屏重绘、发出绝对定位 CUP）再投递 `resize_tx`；而 `term_task` 的 tick 里是**先 `feed_bytes` 再 `st.resize()`**，重绘帧按【旧尺寸】grid 解析，光标被 clamp/错位。
+- 关键改动点：
+  1. `src/terminal/mod.rs`：新增 `PtyReplies`（实现 `EventListener`，`Arc<Mutex<Vec<u8>>>` 收集 `Event::PtyWrite`），`TermState` 从 `Term<VoidListener>` 改为 `Term<PtyReplies>` 并暴露 `take_pty_replies()`；`build_full_buffer` 签名同步。
+  2. `src/session/local.rs` / `src/session/ssh.rs`：`term_task` 每 tick 取走应答写回 PTY / SSH channel（DSR、DA 等），本地侧带 `log::debug`；同时把 `st.resize()` 排到 `feed_bytes()` **之前**。
+  3. `src/terminal/mod.rs` 归一化收敛：`resize()` 清零 `shift` / `active` / `budget`；`reset_after_clear()` 清零 `shift`（保留 active，否则 clear 后首行空白回归）；整屏重绘帧（同帧 ≥2 个提示符前导换行）归零 shift；`adjust` 收紧为「仅启动窗口 / 提示符帧 / 清屏重绘帧」，普通帧的 CUP 原样交给 alacritty。
+  4. `frontend/src/components/TerminalCanvas.vue`：移除三处掩盖症状的兜底——`draw()` 里光标越界 clamp 到末行并自动 `scrollToPrompt()`、收到快照时「display_offset 由 0 变正就 `term_scroll_to(0)`」、以及每秒刷屏的 `[term-diag]` / 行数差异诊断日志。这些会在 resize/重绘瞬态主动搬动视口，是二次扰动源。
+- 约束与权衡：shift 仍跨帧累计（ConPTY 的 CUP 行号按「未吞换行」的累计布局递增，不能改成纯帧内），但只在布局重置事件（resize / clear / 整屏重绘）失效，且不再套用到非归一化帧。前端只保留低频 `[term-fit] resize` / `[term-lifecycle]` 日志。DSR 应答写回是标准终端行为，对 CMD/PowerShell/SSH 同样有益（无副作用）。
+- 验证：`cargo test --no-default-features` **67 passed / 0 failed**（新增 5 个回归测试：DSR 光标位置应答、DA 应答、resize 清零 shift、普通 CUP 帧不被陈旧 shift 改写、整屏重绘归零 shift）；顺手修复历史遗留的过期断言 `config::tests::commented_yaml_is_parseable`（paste 默认值改为多组合键后写死单组合）。`cargo check` 与 `npm run build`（vue-tsc 0 错误）通过。`cargo clippy` 因用户正运行 `tauri dev` 占用 `libresource.a` 未能完成（非代码问题）。**实机 ConPTY 复测待用户确认**。
+
+## 2026-11-10 修复独立设置页切主题重挂载后光标错位（重挂载首帧发了毁灭性 resize）
+
+- 背景/动机：用户报告 gitbash 满屏输出 + 2 次回车，在独立设置页切主题、返回后光标「跑到倒数第二个提示符」。关键区分：**通过搜索框（命令面板）快速改主题没问题，只有走独立设置页（卸载+重挂载终端组件）才复现**——直接把根因锁定在前端组件生命周期，而非主题/resize 本身（搜索框切主题同样走 palette 但组件不卸载就正常）。
+- 真实根因：独立设置页使终端组件卸载再重挂载。`onMounted` 首帧 `fitCanvas(bodyEl.getBoundingClientRect())` 在设置页刚关闭、布局未稳时可能测到**异常/偏小尺寸**，`changed=true`；而 `createRequested` 是**模块级变量**（会话已存在仍为 `true`），于是走 `scheduleResize()` 发出 `resize_session`，把后端 grid **临时缩到极小**。alacritty 在缩小时把内容挤入 scrollback（`history` 3→6）、把光标 `clamp` 上移；随后 `ResizeObserver` 用稳定尺寸再 resize 回来，但光标未完全复位。诊断日志证实返回后 `cy=39 off=0 history=6 atBottom=false`（正常应为 `cy=41 off=0`），且 `fRows=bRows=42`——**排除了「前后端行数差 1 行」假设**，确属 resize 扰动后端光标位置。`display_offset` 始终为 0（光标可见只是位置偏上），故搜索框切主题（不发 resize）一切正常。
+- 关键改动点（`frontend/src/components/TerminalCanvas.vue`）：
+  1. `fitCanvas` 增加 `sendResize` 参数（默认 `true`）。`onMounted` **首帧**与**字体加载回调**改传 `sendResize=false`：会话尺寸本就一致，先只建立 canvas 尺寸/行列、重绘，不向后端发 `resize_session`，避免瞬态尺寸触发毁灭性 resize；真正的尺寸变化仍由布局稳定后的 `ResizeObserver` / 窗口缩放判定。首次创建会话不受影响（`changed` 时若 `!createRequested` 仍 `requestCreate()`）。
+  2. 此前已加、保留的辅助修复（仍有益、不与本修复冲突）：
+     - `fitCanvas` 行数 `nr` 优先采用后端真实 `snapshot.rows`，几何估算仅作无快照回退；canvas 位图高度精确为 `rows*cellH*dpr`（消除底部空白）。
+     - `listen("session-output")` 同步 `rows = snapshot.rows`；`display_offset` 被错置为非 0 且重挂载前在底部时自动 `term_scroll_to(0)` 滚回。
+     - `draw()` 光标段 `display_offset===0` 且 `cy` 越界时 clamp 到末行并滚底。
+  3. 临时诊断日志（**确认回归修复后移除**）：`draw()` 每秒打印 `[term-diag]`（`fRows/bRows/cy/off/history/atBottom` 等）；`fitCanvas` 在几何行数与 `snapshot.rows` 差 1 时打印 `[TerminalCanvas] 行数差异`（本次复现未触发，佐证非行数差）。
+- 约束与权衡：仅重挂载首帧与字体回调不发 resize，其它路径（ResizeObserver、窗口缩放、行号宽度变化）仍正常发 resize；`createRequested`/`snapshot`/`cols`/`rows` 等模块级状态在重挂载时保留，保证对齐。本修复从根上避免「重挂载→resize→光标偏移」链路，不再依赖后端 resize 时序或光标兜底。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块、主包 `200.81 kB`）；IDE 诊断 0 条；本轮未改 Rust，`cargo test` / `cargo clippy` 不受影响。
+
+## 2026-11-10 新增 `Alt+L` 切换行号、`Alt+T` 切换时间戳全局快捷键
+
+- 背景/动机：用户要求用 `Alt+L` 开关左侧行号、`Alt+T` 开关时间戳显示（这两个是 `AppConfig` 已有的 `showLineNumbers` / `showTimestamps` 字段，设置页 / 标题栏菜单 / 命令面板都能改，但缺专属快捷键）。
+- 关键改动点（`frontend/src/App.vue` 的 `onGlobalShortcut`）：在 `newTerminal` 分支后新增一块——仅当 `e.altKey && !ctrl && !shift && !meta` 时，按 `e.code` 判断：`KeyL` 切换 `cfg.config.showLineNumbers`、`KeyT` 切换 `cfg.config.showTimestamps`，均 `preventDefault + stopPropagation` 并 `return`。
+- 约束与权衡：用 `e.code`（`KeyL`/`KeyT`）而非 `e.key`，兼容不同键盘布局 / 输入法；限定「仅 Alt」修饰，避免与 `Ctrl+Shift+T`（新建终端）等冲突；放在 typing-target 短路之后，故终端聚焦时生效、命令中心输入框聚焦时不抢键。改动直接写 `cfg.config.xxx`，由 `configStore` 的 `watch(config, {deep:true})` 自动防抖落盘（`set_config`），终端 `TerminalCanvas.vue` 已 watch 这两个字段即时重绘，无需额外接线。这两个快捷键是硬编码、未进 `ShortcutConfig`，因此不可在设置页改键、也不会出现在命令中心轮换提示里——如后续需要可配置，再纳入 `ShortcutConfig` 体系。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块、主包 `200.81 kB` / CSS `34.68 kB`）；IDE 诊断 0 条；本轮未改 Rust，`cargo test` / `cargo clippy` 结果不受影响。
+
+## 2026-11-10 修正：搜索结果仅给「无自身快捷键」的项加 `Alt+N`，命令项不再叠加
+
+- 背景/动机：上一条给搜索框前 9 项无差别加了 `Alt+1..9`，用户指出太粗暴——像 `Alt+N` 新建这种命令项本身已有全局快捷键，不该再叠加 `Alt+1` 之类的序号键（既重复又可能与全局键冲突）。
+- 关键改动点（均 `frontend/src/components/CommandCenter.vue`）：
+  1. `ResultItem` 新增 `isCommand?: boolean`；push 命令项时置 `isCommand: true`。
+  2. 热键分配改为只遍历「非命令项」按顺序给 `Alt+1..9`：命令项（`isCommand`）跳过，继续保留其原有 `hint`（真实全局快捷键）；主机 / 会话 / 历史这些没有自身快捷键的项才拿到 `Alt+N` 徽章与触发能力。
+  3. `onKeydown` 的 `Alt+Digit` 分支改为按「实际分配了 hotkey 的项」取对应项（`results.value.filter(it => it.hotkey)[idx]`），保证按下的 `Alt+N` 与界面上显示的 `Alt+N` 徽章指向同一项，不会错位到未显示徽章的命令项。
+- 约束与权衡：命令项的 `hint`（如 `Alt+N` 新建、`Ctrl+Shift+P` 命令面板）原样显示，不再额外显示列表序号键；无快捷键项（主机/会话/历史）按它们在结果中的出现次序依次获得 `Alt+1..9`，最多 9 个；仍用 `Alt` 修饰避免与查询输入冲突、用 `e.code` 兼容不同键盘布局。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块、主包 `200.52 kB` / CSS `34.68 kB`）；IDE 诊断 0 条；本轮未改 Rust。
+
+## 2026-11-10 命令中心搜索结果每一项加 `Alt+1..9` 快速触发键
+
+- 背景/动机：用户希望搜索框（命令中心）列出来的所有选项都「给加一个快捷键」，而不是只能用 ↑↓ 选中再回车。命令项本就有全局快捷键 hint（如 `Ctrl+Shift+P`），但主机 / 会话 / 历史项没有可触发它们的快捷键。
+- 关键改动点（均在 `frontend/src/components/CommandCenter.vue`）：
+  1. `ResultItem` 接口新增 `hotkey?: string` 字段。
+  2. `results` 计算属性在返回前给前 9 项统一分配 `Alt+1`…`Alt+9`（`list.forEach((it,i)=>{ if(i<9) it.hotkey = \`Alt+${i+1}\` })`），命令项的原有 `hint`（真实全局快捷键）仍保留。
+  3. `onKeydown` 新增分支：`e.altKey && /^Digit[1-9]$/.test(e.code)` 时 `preventDefault` 并直接 `runItem(results.value[idx])`（用 `e.code` 而非 `e.key` 以兼容不同键盘布局 / 输入法）。数字键不裸用，避免与查询输入（如搜 `192.168`）冲突。
+  4. 模板在每项右侧渲染 `<span class="cc-item-hotkey" v-if="it.hotkey">{{ it.hotkey }}</span>`，样式 `.cc-item-hotkey` 复用键帽观感（小号 nerd 字体、描边、面板底色）。
+- 约束与权衡：热键用 `Alt` 修饰（不干扰输入框），故搜索时仍可正常输入含数字的关键字；前 9 项才有 `Alt+N`（与下拉可见区匹配），第 9 项之后仍只能 ↑↓+Enter；`Alt+数字` 在个别桌面环境可能被系统占用（如切换工作区），若冲突可后续改 `Ctrl+` 或 `Alt+Shift+`，但 `Ctrl+数字` 在 WebView 外可能被浏览器/系统强占，当前取 `Alt` 折中；命令项同时显示其真实 hint 与 `Alt+N`，视觉上略多但语义清晰（全局快捷键 + 列表内快速键）。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块、主包 `200.47 kB` / CSS `34.68 kB`）；IDE 诊断 0 条；本轮未改 Rust，`cargo test` / `cargo clippy` 结果不受影响。
+
+## 2026-11-10 修复 `Ctrl+,` 打开设置页不生效、提示里逗号被吞
+
+- 背景/动机：用户发现提示里 `Ctrl+,` 打开设置页的逗号被吃掉（显示成 `Ctrl+`），且真按 `Ctrl+,` 也打不开设置页。
+- 根因：配置 `shortcuts.openSettings` 默认是 `"Ctrl+,"`，而项目把逗号同时用作「多组合分隔符」与「按键本身」——默认配置里 `newTerminal: "Ctrl+Shift+T,Alt+N"` 等多组合也用逗号分隔。`shortcuts.ts` 的 `comboMatches` 与 `statusTips.ts` 的 `buildAppTips` 都直接 `raw.split(",")`，于是 `"Ctrl+,"` 被拆成 `["Ctrl+", ""]`：匹配时只剩 `"Ctrl+"`（与真实按键 `"Ctrl+,"` 永不等），提示渲染则丢失逗号。
+- 关键改动点：
+  1. `frontend/src/shortcuts.ts`：`KEY_NAMES` 增加 `",": "Comma"`，让 `eventCombo` 把物理逗号键归一为 `"Comma"`，与组合分隔逗号区分；新增 `export const splitCombos()`，先 `combo.replace(/\+,/g, "+Comma")` 把「组合内的键逗号」改写占位，再按逗号切分，避免误把 `"Ctrl+,"` 当多组合分隔；`comboMatches` 改用它。
+  2. `frontend/src/statusTips.ts`：`buildAppTips` 改用 `splitCombos` 拆分多组合；新增本地 `displayCombo()`，归一化后再把 `"Comma"` 还原成 `","`，使提示仍显示用户熟悉的 `Ctrl+,`。
+  3. 不动默认值 `openSettings: "Ctrl+,"`：因 `mergeShortcuts` 也用逗号分隔多组合，改默认值为 `"Ctrl+Comma"` 会让旧配置合并时被拼成 `"Ctrl+,,Ctrl+Comma"`；保持原值 + 解析层保护即可兼容新旧配置。
+- 约束与权衡：仅「组合内键逗号」被处理，多组合分隔符仍是逗号（与 `mergeShortcuts`、既有配置一致，无回归）；`Ctrl+,` 现在能正常打开设置页，命令中心/命令面板的快捷键提示也能正确显示逗号；其它含逗号的快捷键（如 `newTerminal` 的 `Alt+N`）解析不受影响。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块、主包 `200.20 kB` / CSS `34.45 kB`）；IDE 诊断 0 条；本轮未改 Rust，`cargo test` / `cargo clippy` 结果不受影响。
+
+## 2026-11-10 提示加「提供方」前导词，按当前 shell 显示专用键位
+
+- 背景/动机：用户觉得去掉前缀后分不清快捷键由谁提供，希望恢复一个前导词：标明这是 shell 给的还是工具给的——工具（MyTerm）提供不写前缀，shell 提供则写明具体 shell（Bash / Zsh / PowerShell / CMD 等）。
+- 关键改动点：
+  1. `frontend/src/statusTips.ts`：把 `StatusTip.source`（`"Bash" | "MyTerm"`）升级为 `provider: string`，语义变为「胶囊前导词」；新增 `ShellKind` 类型与 `normalizeShell()`（把 host 的 `shell` 字段 / `local-` 后缀归一化为 bash / zsh / powershell / cmd / fish / none）。`buildStatusTips()` 改为按 `shellKind` 过滤：只保留 `provider` 与当前会话 shell 匹配的那组提示（bash 会话只看 Bash 提示、PowerShell 会话只看 PowerShell 提示……），无会话时仅 MyTerm。
+  2. 新增 17 条专用提示：`ZSH_TIPS`（4 条，标 `Zsh`，侧重与 bash 行为不同者如 `Ctrl+U` 删整行、`Alt+Q` 暂存当前行）、`POWERSHELL_TIPS`（6 条，标 `PowerShell`，PSReadLine / 控制台键如 `F2/F3/F7/F8/Alt+F7`）、`CMD_TIPS`（7 条，标 `CMD`，DOSKEY 键如 `F1/F2/F3/F7/F8/Esc/Alt+F7`）；与原有 34 条 `Bash` 提示合并进 `ALL_SHELL_TIPS`。`MyTerm` 提示保持 `provider: "MyTerm"`，始终显示。
+  3. `frontend/src/components/CommandCenter.vue`：`bashFriendly` 的布尔判定改为 `shellKind`（`session.allHosts` 读 `host.shell`，回退到 `hostId` 的 `local-` 后缀；远端 SSH 无 shell 字段默认按 bash）；模板在键帽前插入 `<span class="cc-provider" v-if="tip.provider !== 'MyTerm'">{{ tip.provider }}</span>`，即工具提供不显示前缀、shell 提供显名；补 `.cc-provider` 样式（小标签，与键帽区分）；`tipTitle` 与池变更比对改用 `provider`。
+- 约束与权衡：前导词只在 shell 提示出现，MyTerm 提示（如 `Ctrl+Shift+P` 呼出命令面板）胶囊内不加前缀，但 tooltip 仍写 `MyTerm · …`；同一物理键在不同 shell 行为不同（如 `Ctrl+U`：Bash 删到行首、Zsh 删整行）靠 `shellKind` 过滤各自只在本 shell 会话出现，不会混淆；远端 SSH 前端无法获知真实 shell，统一按 bash 显示（如需更准，需后端在 session-list 回传 shell 字段）；`fish` 暂未补专用数据，`normalizeShell` 归到 `fish` 时 `providerOf` 返回空，仅显示 MyTerm 提示。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块、主包 `200.15 kB` / CSS `34.45 kB`）；IDE 诊断 0 条；本轮未改 Rust，`cargo test` / `cargo clippy` 结果不受影响。
+
+## 2026-11-10 提示改为 30 秒切换、长文案自适应填满输入框
+
+- 背景/动机：用户要求提示切换间隔改成 30 秒，文案多说几个字、尽量占满输入框又不要超出，并去掉前面固定的 `MyTerm` / `Bash` 来源词。
+- 关键改动点：
+  1. `frontend/src/components/CommandCenter.vue`：轮换间隔由「2.5~4.5 分钟随机」改为固定 `TIP_HOLD_MS = 30_000`，淡入淡出仍 240ms；移除 `.cc-source` 来源标签及样式，胶囊里只留放大镜 + 键帽 + 说明。
+  2. `frontend/src/statusTips.ts`：每条提示新增 `long` 展开文案（34 条 Bash/Readline + 11 条 MyTerm 全部补齐，约 20 字），保留 `text` 作为窄窗口降级、`detail` 用于 tooltip；新增 `tipTextCandidates()` 输出按长度降序的候选（long → text+detail → text）。
+  3. 宽度自适应：`CommandCenter.vue` 用 `canvas.measureText` 配合文案区 `getComputedStyle` 的字体，按 `.cc-text` 实际可用宽度挑「能完整放下的最长一条」，尽量占满且不溢出；`.cc-text` 改为 `flex:1`，`text-overflow: ellipsis` 只作极端窄宽度兜底。窗口/侧栏变化（`ResizeObserver`）、字体加载完成（`document.fonts.ready`）、提示切换（`watch(tip)`）时重算；首帧先填完整文案，下一帧再按宽度精调，避免空白闪烁。
+  4. tooltip 仍保留 `source · scene | 完整说明`，去掉的只是胶囊内固定前缀；`StatusTip.source` 字段继续用于提示池分组与池变更比对。
+- 约束与权衡：30 秒为固定间隔（不再随机抖动），一轮 43 条约 21.5 分钟；文案是静态三级候选，不是按像素逐字填充，键帽特别长的条目在窄窗口会降级到精简文案（不截断、不溢出）；`canvas.measureText` 依赖 WebView 字体度量，字体加载完成后会重算一次。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块、主包 `196.94 kB` / CSS `34.26 kB`）；IDE 诊断 0 条；本轮未改 Rust，`cargo test` / `cargo clippy` 结果不受影响。
+
+## 2026-11-10 快捷键弱提示从底部状态栏移到标题栏命令中心（可当搜索框）
+
+- 背景/动机：用户反馈提示放在底部状态栏观感不好，希望移到标题栏，做成类似 VS Code Command Center 的控件：平时轮换显示提示内容，点击后还能原地当搜索框使用。
+- 关键改动点：
+  1. 新增 `frontend/src/components/CommandCenter.vue`，挂在 `TitleBar.vue` 中间原本的空位（此前只有一句「标题栏不再放搜索框」注释）：
+     - 静置态：纯 CSS 放大镜 + 来源标签 `Bash`/`MyTerm` + 键帽 + 说明，沿用 `statusTips.ts` 的洗牌轮换、2.5~4.5 分钟随机间隔、240ms 淡入淡出、悬停暂停、配置 hydrate 后同步、`prefers-reduced-motion` 降级；输入态暂停轮换。
+     - 输入态：点击后原地变输入框，placeholder「搜索命令、主机、会话或历史…」；结果下拉 `<Teleport to="body">` + fixed 定位（避开 `.titlebar` 的 `backdrop-filter` 层叠上下文与 `.app-layout` 的 `contain` 裁剪），↑↓ 选择、Enter 执行、Esc / 点击外部收起。
+     - 结果来源：命令（共享 `commands.ts` 的 `useCommandItems()`）、主机（`session.allHosts`，已有 tab 则激活、否则开新终端）、会话（`pane.openSessionTab`）、历史命令（有查询且有活动终端才出现，`write_session` 重执行）；首次打开按需 `history.ensureLoaded()`，启动期不读历史。
+     - 焦点：mousedown 阶段记录打开前焦点（点击非可聚焦控件会先 blur，等到 click 只剩 body），Esc / 点击外部关闭时还给终端；执行结果后若命令未接管焦点再兜底恢复。
+  2. 新增 `frontend/src/commands.ts`：把 `CommandPalette.vue` 内部 20 余条命令与 `run()` 抽成 `useCommandItems()`，命令面板与命令中心共用一份定义；`CommandPalette.vue` 删除本地定义、改用共享模块。
+  3. `frontend/src/shortcuts.ts` 导出 `isTypingTarget()`（原在 App.vue 内定义却从未调用）；`App.vue` 的捕获阶段全局快捷键与 `CommandPalette.vue` 的 `Ctrl+Shift+P` 监听加输入元素短路，避免命令中心输入框里按 `Ctrl+B` / `Ctrl+Shift+F` / `Ctrl+Shift+P` 被抢走。命令面板自身输入框仍可用 `Ctrl+Shift+P` 关闭；终端 `.term-ime` 例外，快捷键照常生效。
+  4. `TitleBar.vue`：中间插入 `<CommandCenter @activated="closeMenu" />`，左右块加 `flex:none` 保证不被挤压；`CommandCenter` 根节点 `@mousedown.stop` / `@dblclick.stop` 阻止 `startDragging()` 与双击最大化，输入框覆写 `user-select:text`。
+  5. `StatusBar.vue` 还原为纯状态信息（编码 / 语言 / 活动会话 / 群发 / 主机数），移除上一版加在中间的提示区与轮换逻辑；`statusTips.ts` 数据源保留并改为标题栏使用。
+- 约束与权衡：胶囊占标题栏中间，左右菜单与窗口按钮仍可拖动；窄窗口（≤600px）隐藏胶囊；搜索为纯 `includes` 匹配（与命令面板一致，未引入模糊搜索）；历史命令点击直接重执行（与命令历史面板一致），仅在有活动终端时出现。原命令面板保留 `Ctrl+Shift+P` 入口，两个入口共用命令定义但浮层独立。副作用：其它输入框（设置页 / 搜索面板等）里现在也不会触发全局快捷键，这是启用既有 `isTypingTarget` 判定后的预期行为。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 128 模块、主包 `193.57 kB` / CSS `34.31 kB`）；IDE 诊断 0 条；本轮未改 Rust，`cargo test` / `cargo clippy` 结果不受影响。
+
+## 2026-11-10 底部状态栏新增定期轮换的快捷键弱提示
+
+- 背景/动机：用户希望在底部状态栏弱提示常用命令/快捷键（Bash/Readline 光标移动、删除剪切粘贴、历史搜索与复用、历史扩展、进程控制、补全，以及 MyTerm 自身快捷键），类似跑马灯或停留一会儿再变换，几分钟换一次且间隔不必固定，体验友好。
+- 方案选择：不用持续滚动的跑马灯——状态栏只有 24px 高，滚动文字更抢注意力且长文本难读。改为「一条静置 + 短促淡入淡出切换」：停留 2.5~4.5 分钟随机（避免整点变化的机械感），切换时淡出/淡入 240ms；提示池洗牌后逐条播放，一轮内每条恰好出现一次，播完重新洗牌，避免连续重复或长期漏看。
+- 关键改动点：
+  1. 新增 `frontend/src/statusTips.ts`：按用户清单整理 34 条 Bash/Readline 提示（精简文案用于单行显示，场景与完整注意事项放 title），并从 `configStore.config.shortcuts` 动态生成 11 条 MyTerm 提示（多组合只显示首个、其余放 title；空串禁用跳过），用户改键后提示立即跟着变。
+  2. 准确性过滤：`occupiedCombos()` 收集应用已占用的组合键，动态过滤掉会被 MyTerm 拦截的 readline 提示——默认隐藏 `Ctrl+W 删光标前一词`（closeTab）与 `Ctrl+L 清屏（保留当前输入行）`（clearScreen 会清空回滚历史），用户把这两个组合从应用快捷键里移除后提示自动恢复。按活动会话 `hostId` 判断 bash 类（Git Bash / WSL / SSH），CMD、PowerShell 与无会话时只显示 MyTerm 提示，避免把 readline 提示用在非 bash 环境。
+  3. `frontend/src/components/StatusBar.vue`：在左右确定信息之间插入 `flex:1` 的提示区（来源标签 `Bash` / `MyTerm` + 键帽 + 说明，长文本省略号）；左右块加 `flex:none` 保证不被挤压；窄窗口（≤640px）隐藏提示，`prefers-reduced-motion` 去掉过渡与淡入淡出。
+  4. 交互与生命周期：悬停暂停轮换并恢复可见（方便读完）、点击手动换一条、页面隐藏时暂停计时；配置从后端 hydrate 完成或切换会话 shell 后重建提示池，失效的当前条立即替换；`onUnmounted` 清理定时器与事件监听。
+- 约束与权衡：提示默认常驻、暂无设置开关（如需可在设置页加开关，需同步改 `AppConfig` / `src/config.rs`）；一行显示的是精简文案，完整注意事项（`stty -ixon`、Zsh 差异、历史扩展说明等）在 hover 的 title 里；一轮 43 条约 1.8~3.2 小时走完，符合「几分钟换一次」的弱提示节奏。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 124 模块、主包 `185.95 kB` / CSS `32.44 kB`）；IDE 诊断 0 条；本轮未改 Rust，`cargo test` / `cargo clippy` 结果不受影响。
+
+## 2026-11-10 修复前端 `vite build` 内联 CSS 代理报错
+
+- 背景/动机：接上一条验证中提到的构建失败——`npm --prefix ./frontend run build` 里 `vue-tsc` 通过后，`vite build` 报 `[vite:html-inline-proxy] Could not load .../index.html?html-proxy&inline-css&index=0.css ... No matching HTML proxy module found`，无法产出 `dist`。
+- 根因：`frontend/index.html` 为「启动底色跟随主题」在 head 里放了一段内联 `<style>`。Vite 7.3.7（`frontend/package-lock.json` 锁定版本，配合原生 Rollup 4.64.0）会把内联 `<style>` 转成 `?html-proxy&inline-css&index=N.css` 代理模块，再在 load 阶段从 `htmlProxyMap` 取回；本环境取不到该模块，构建在 HTML 处理阶段中断。查 Vite 源码确认 `vite-ignore` 只对 `<script>`（`getScriptInfo`）生效，`<style>` 节点无条件走内联 CSS 代理，无法用属性跳过；lock 与实际安装版本一致，不是依赖漂移。
+- 关键改动点（`frontend/index.html`）：去掉静态 `<style>` 标签，把同一段 `html,body{margin:0;padding:0;background:var(--bg-base, #11111b);overflow:hidden;}` 改为由原有内联启动脚本**同步注入**（`document.createElement("style")` + `textContent` + `document.head.appendChild`）。
+  1. 注入放在 IIFE 末尾、`try/catch` 之外，即使 localStorage 读取失败也必定注入首帧样式；`--bg-base`、`colorScheme` 的设置逻辑与默认回退色 `#11111b` 完全不变。
+  2. 样式仍在 head 内同步生效，首帧底色、原生窗口/WebView 底色与 `configStore` 主题 hydrate 的三层一致性不受影响；`tauri.conf.json` 的 `csp: null`，动态注入 `<style>` 不受 CSP 限制。
+  3. 不再产生任何 Vite 内联 CSS 代理模块；未改 `vite.config.ts`、未升降级依赖，构建链路改动最小。
+- 约束与权衡：首帧样式规则现在位于 JS 字符串里（可读性略降），改样式需同步改这段字符串；该写法针对 Vite 7.3.x + 原生 Rollup 的代理问题，后续若升级 Vite 修复可评估改回静态 `<style>`。
+- 验证：`npm --prefix ./frontend run build` 通过（`vue-tsc` 0 错误、`vite build` 123 模块、主包 `179.99 kB` / CSS `31.55 kB`、`✓ built in 3.59s`）；检查 `frontend/dist/index.html` 确认内联启动脚本、`--bg-base`、`#11111b` 回退与动态样式注入均原样保留。本轮未改 Rust，上一条的 `cargo test` / `cargo clippy` 结果不受影响。
+
+## 2026-11-10 修复 Git Bash 首次打开后按回车整体下移一行
+
+- 背景/动机：用户截图反馈「启动后打开 gitbash，输入回车，整体往下串了 1 行」：顶部第 1 行空白、第一个提示符落在第 2/3 行、第 4 行又空白、第二个提示符落在第 5/6 行，光标停在 `(2,5)`，行号 1~6。
+- 根因（临时真实 PTY 探针：`portable-pty` 起本机 `D:\Programs\Git\bin\bash.exe --login -i`，117×42，逐帧 dump 字节流 + 连续两轮空回车；探针跑完已删）：
+  1. ConPTY 给**每个**提示符前都注入一个前导 `ESC[32m\r\n`，即每个提示符上方留 1 行空白；帧尾用带参 CUP 绝对定位光标，行号按「没吞换行」的累计布局递增：`ESC[3;3H` → `ESC[4;1H` / `ESC[6;3H` → `ESC[7;1H` / `ESC[9;3H`。空回车后的整屏重绘帧还会把屏上所有历史提示符各重画一遍（各自再带一个前导换行）。
+  2. 启动归一化窗口在第一个提示符写入第 0 行后就收敛（`active=false`）；这些后续帧不带 `ESC[3J`，`is_conpty_redraw()` 不会重激活窗口，于是每次回车都重新带回 1 行空白。
+  3. 原 CUP 处理末尾无条件 `shift = 0`，即使同帧修正了行号，累计偏移也被丢弃；后续帧的 CUP 无法减掉前面累计吞掉的换行数，内容/光标再次错开。
+- 关键改动点（`src/terminal/mod.rs`）：
+  1. 新增 `prompt_leading_lf_positions()`：收集帧内所有「带参 SGR + `\r\n`」中的 `\n` 下标（定长数组、零堆分配），排除 PS1 内部的无参 `ESC[m\r\n`；新增 `has_param_cup()` 识别带行列参数的绝对定位（区别于 `ESC[H` 无参归位）。
+  2. `feed_bytes` 识别「含前导换行 + 带参 CUP + 非 ED2/ED3 清屏帧」的提示符/整屏重绘帧，逐帧临时重激活窗口并按位置精确吞掉每个 `\n`（不再要求光标在第 0 行、首行空白）；普通彩色输出、CMD/PowerShell 提示符、清屏帧都不命中护栏。
+  3. 带参 CUP 处理后**不再清零** `shift`，只在无参归位 `ESC[H` 时清零；`shift` 语义改为「自最近一次归位以来累计吞掉的换行数」，与 ConPTY 逐帧递增的 CUP 行号对齐。
+  4. 新增 2 个回归测试：`gitbash_empty_enter_keeps_prompts_contiguous`（按探针实测帧构造启动 + 连续两次空回车，断言三组提示符连续排在 0/1、2/3、4/5 行、光标 `(2,5)`、无幻影历史、行号从 1 起）与 `prompt_frame_detector_guards`（无参 SGR、清屏刷屏、普通彩色输出不被误吞）。
+- 约束与权衡：识别依赖实测形态「带参 SGR 后紧跟 CRLF + 同帧带参 CUP」；自定义 PS1 若改成无参 SGR 起头或去掉绝对定位将不命中，此时退回原生 ConPTY 布局（顶部留空行，但内容不丢失）。SSH 会话 `enabled=false` 完全不参与；`shift` 持续累计到下一次 `ESC[H` 归位，清屏重绘帧的归位会清零，与既有 clear/cls 归一化一致。
+- 验证：真实 PTY 探针复测两轮空回车，`cursor=(2,1)` → `(2,3)` → `(2,5)`、画面 1~6 行为提示符/`$`×3 组、`history_rows=0`、`display_offset=0`；`cargo test --no-default-features` 61 passed / 1 failed（唯一失败为既有断言过期 `config::tests::commented_yaml_is_parseable`，`paste` 默认值已改为多组合键，与本轮无关）；终端模块 35 个单测全通过；`cargo clippy --all-targets -- -D warnings` 通过。前端 `npm --prefix ./frontend run build` 报 Vite 7.3.7 `[vite:html-inline-proxy] No matching HTML proxy module found`（`index.html` 内联 CSS），本轮未修改任何前端文件（`git status` 仅 `src/terminal/mod.rs`），属既有构建环境问题，需单独处理。临时探针代码与输出文件已删除。
+
+## 2026-11-10 修复 clear 后回滚历史未清理（视口首行仍显示上限+1 行号）
+
+- 背景/动机：用户配置 `scrollbackLines=10000`，输出超过上限后执行 `clear`，10000 行以前的显示没被清掉，只是当前窗口重绘、光标回到视口顶端，且视口顶端行号仍从 10001 开始。
+- 根因（用 `new_with_history(80,24,20)` 分步实证）：
+  1. `src/terminal/mod.rs` 的字节流唯一入口 `feed_bytes` 把清 scrollback 完全交给 VT 字节里的 `CSI 3 J`；`alacritty_terminal` 的 `ED 2` 只把可见区滚进历史而不清历史，因此不发 ED3 的 `clear` 变体（`clear -x` / `tput clear` / 部分 TERM、远端）会原样保留 10000 行旧内容。
+  2. 即使带 ED3，ConPTY 重绘帧是「`\e[2J\e[3J` + 24 组 `\e[K\r\n` + 归位」在**同一包**里：ED3 先把历史清到 0，随后光标位于屏底的 24 次 `\r\n` 又滚出一屏空白历史；`discard_startup_blank_history()` 只处理 `hist==1`，一整包产生的多行空白清不掉，`history_rows` 又回到上限。
+  3. 历史没清 → `snapshot()` 的 `line_no = window_top + row + history_size + 1` 仍算出 `10000+1`，行号 gutter 显示 10001；`display_offset` 也没归零。
+  4. 附带路径分叉：命令面板「清屏（发送 Ctrl+L）」直接 `write_session("\x0c")`，与终端快捷键/右键的 `clear_session` 不一致，也不清历史。
+- 关键改动点：
+  1. `src/terminal/mod.rs` 新增 `is_clear_redraw()`：识别「ED2/ED3 + ≥8 组 `\e[K\r\n` 逐行刷屏」的清屏重绘帧，不要求 ED3；条件特异，单独 ED2 不命中，标准 ED2 语义（内容滚进历史）不变。
+  2. `feed_bytes` 包末识别到该帧时调用新增的 `reset_after_clear()`：`grid.clear_history()`（清掉 ED2 滚入的旧内容 + 刷屏产生的空白历史）、`line_times.clear()`、`prev_max_line_no=0`、置脏；`clear_screen()` 改为复用同一方法，UI 入口与字节流入口行为统一。
+  3. `frontend/src/components/CommandPalette.vue`：清屏命令由 `sendToActive("\x0c")` 改为 `invoke("clear_session")`，文案改为「清屏（清空回滚历史）」，与 `TerminalCanvas.vue` 的快捷键/右键一致。
+  4. 新增 4 个回归测试（输出超过小上限 20 行 + Git Bash/CMD/PowerShell 三种真实 ConPTY 帧 + 无 ED3 变体 + 单独 ED2 护栏），断言 `history_rows==0`、`display_offset==0`、首行 `line_no==1`。
+- 约束与权衡：只兜底带「逐行刷屏」的清屏帧；纯 `\e[H\e[2J` 且无刷屏的远端 clear 仍按标准终端语义保留历史（护栏测试明确这一点）。`line_no` 仍是相对当前保留窗口的编号（最老历史恒为 1），不是会话累计行号 —— 用户看到「超过 10000 行还能滚到第一行」是编号错觉，scrollback 上限本身生效，本次未改。`clear_session` 路径不复刻 `TerminalCanvas.clearScreen()` 的 `lineBuf` 清理（命令面板打开时通常无未完成输入）。
+- 验证：`cargo test` 59 passed / 1 failed（唯一失败为既有断言过期 `config::tests::commented_yaml_is_parseable`，`paste` 默认值已改为多组合键，与本次无关）；`cargo clippy --all-targets -- -D warnings` 通过；`npm --prefix ./frontend run build` 通过；IDE 诊断 0 条。未做实机 ConPTY 复测，需用 release 包在 10000 行配置下分别执行 `clear` / `cls` 与命令面板清屏复测。
+
+## 2026-11-10 启动底色跟随主题：消除启动期黑/白闪屏
+
+- 背景/动机：启动过程有 4 次互不一致的着色 —— 原生窗口/WebView 静态 `#1e1e1e`（`tauri.conf.json`）→ HTML 首帧回退 `#1e1e1e`（`index.html`）→ Vue 挂载时 `configStore` 同步 `apply()` 默认 mocha `#11111b` → `cfg.load()` 读完 `config.yaml` 才切到用户主题。选浅色 Latte 时会出现明显的黑→白闪，高对比度主题是 → 纯黑。
+- 关键改动点：
+  1. 新增 `frontend/src/bootTheme.ts`：`applyTheme()` 每次把「主题 id + `ui.base` + mode」写入 WebView localStorage（带 hex 校验，存储不可用时静默降级）；缓存只是首帧加速，权威来源仍是 `config.yaml`，`cfg.load()` 会回写校正。
+  2. `frontend/index.html`：head 里加同步内联脚本（位于 Vite 注入的 module script / CSS link 之前），渲染前读取缓存并写 `--bg-base` 与 `color-scheme`；内联 style 回退色统一为默认主题 mocha 的 `#11111b`。
+  3. `frontend/src/stores/configStore.ts`：store 初始 theme 从同一缓存读取，避免 Vue 挂载时的同步 `apply()` 把刚着好的底色覆盖回 mocha。
+  4. `tauri.conf.json`：静态 `backgroundColor` 从 `#1e1e1e` 改为 `#11111b`，首次启动（无缓存）三层一致。
+  5. `src/config.rs` 新增 `ConfigState::theme_id()` 与 `boot_background_color(theme_id)`（6 套主题 id → `ui.base` 映射，注释标明须与 `theme.ts` 同步）；`src/main.rs` 在 setup 读完 `config.yaml` 后用 `WebviewWindow::set_background_color(Some(Color))` 同步 window + webview 两层底色（Tauri 2.12 运行时 API，`Color` 支持 hex `FromStr`），失败只告警不阻断启动。
+- 约束与权衡：Rust 侧 6 个色值是 `theme.ts` 的镜像，新增/改主题时需同步（只影响启动那一瞬，运行期仍以 `theme.ts` 为准）；缓存仅覆盖 WebView localStorage，若清空 WebView 数据或手改 `config.yaml`，首帧会先显示缓存色再被 `cfg.load()` 校正一次；运行时切换主题不同步原生窗口底色（页面不透明、不可见），下次启动生效。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 错误 + vite build）通过、`cargo clippy --all-targets -- -D warnings` 通过、IDE 诊断 0 条；`dist/index.html` 确认内联脚本位于 module script / CSS link 之前；`cargo test` 55 passed / 1 failed，唯一失败是既有断言过期 `config::tests::commented_yaml_is_parseable`（`paste` 默认值已改为多组合键，与本次改动无关）。未做实机启动观感验证，需用 release 包分别以 latte / high-contrast 主题重启复测。
+
+## 2026-11-10 命令历史改延迟加载：启动只读主机/会话数据
+
+- 背景/动机：用户明确「启动时先把主机列表读出来就行，不可能一打开就要补全提示」。此前 `App.vue` 的 onMounted 并行触发 `ensureLoaded()`，即使上一轮已把 5000 条高频集挪到 idle，启动仍会立刻发 `history_list`（500 条）并在随后空闲时段拉 `history_frequent`（5000 条）+ 同步建前缀树；而补全只可能是「用户开了终端并输入」之后的需求，历史面板也要用户主动点开。
+- 关键改动点：
+  1. `frontend/src/App.vue`：移除 `useCommandHistoryStore().ensureLoaded()` 及其 import。启动期保留 `cfg.load()`（主题/默认 shell 必需）、`initSessionSync()`（`host_list` + `list_sessions` + 事件订阅）、`take_open_directory`。
+  2. `frontend/src/stores/commandHistoryStore.ts`：`ensureLoaded()` 改为幂等、返回 Promise、带 in-flight 去重（`loading`）、失败可重试（`loaded` 仅在成功后置位）；`history_list` 结果不再覆盖式赋值，按 `command+shell` 合并保留加载期间 `add` 写入的负 id 乐观条目；失败也用内存已有条目建树，保证补全可用。
+  3. 触发点：`TerminalCanvas.vue` 的 `onMounted`（首个终端出现，与 PTY/字体初始化并行）→ 加载完成后 `refreshSuggest()` 重算候选，避免「用户先输入、历史后到」导致补全弹窗一直不出现；`CommandHistoryPanel.vue` setup（用户主动打开历史面板）；`add` / `suggest` 内部兜底 `void ensureLoaded()`。用户既不打开终端也不打开历史面板时，本进程完全不读历史库。
+  4. `clear` / `remove` 串行化到 `ensureLoaded().then(...)`：延迟加载会放大「清空/删除后，迟到的 `history_list` 把界面回填」的竞态，排在加载之后执行可消除；`history_clear` / `history_remove` 的 IPC 一并排到其后。
+  5. `history_frequent`（5000 条）仍只在首次成功加载后的空闲时段补建，触发点随 `ensureLoaded` 整体后移。
+- 约束与权衡：首个终端刚出现、历史尚未返回时，用户极快输入并触发补全可能得到空候选（加载完成后会自动重算一次）；`clear` / `remove` 从同步执行改为微任务内执行，反馈有极小延迟；历史库读取失败时 `suggest` 每次按键都会重试（异常路径，未做退避）。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 错误 + vite build）通过，IDE 诊断 0 条；启动链路已无 `ensureLoaded()` 调用（仅 store 内部、`TerminalCanvas`、`CommandHistoryPanel` 保留）；Vite 把 `commandHistoryStore` 拆成 3.39 KB 独立 chunk，主 JS `182.59 → 179.55 KB`（gzip `65.50 → 64.24 KB`），启动期不再加载历史 store 代码。未做实机启动计时与交互回归，需用 release 包复测「首次补全 / 历史面板 / 清空删除」。
+
+## 2026-11-09 首屏不可见组件改按需加载（缩小启动期主包）
+
+- 背景/动机：进一步压缩首屏时间。此前 24 个 `.vue` 组件全部静态 import，生产产物是单个 264.36 KB JS + 83.34 KB CSS（CSS 为 render-blocking），启动时无论组件是否可见都要解析执行；而 `panelStore` 默认只有 `sessions` 面板 active、`mainPage=null`、`pane.root=null`，主区终端树、设置/主题页、6 个侧栏面板、群发栏/弹窗首屏根本不会挂载。
+- 关键改动点：
+  1. `frontend/src/components/SidePanel.vue`：`SessionPanel` 保持同步（唯一首屏面板），其余 6 个面板（QuickCommands / Search / SshKeys / Sftp / ResourceMonitor / CommandHistory）改 `defineAsyncComponent(() => import(...))`，模板不动。
+  2. `frontend/src/components/MainArea.vue`：`SettingsPage`、`ThemePage`、`PaneView` 改异步；`PaneView` 的 chunk 连带包含 `TerminalCanvas.vue` / `BroadcastView.vue`（最重的一块终端绘制代码）与其 scoped CSS，首屏完全不加载。
+  3. `frontend/src/App.vue`：`BroadcastBar`、`BroadcastTargetDialog` 改异步（原本就在 `v-if` 分支）。`CommandPalette`（Ctrl+Shift+P 全局 keydown 在自身 `onMounted` 注册）与 `NewHostDialog`（无条件挂载 + watch 预填表单）**保持同步**，避免异步化后快捷键失效 / 首次打开表单不回填；二者体积较小，重构收益不抵风险。
+  4. 首屏 `v-show` 组件（TitleBar / ActivityBar / SidePanel / SplitBar / StatusBar / MainArea）保持同步：`v-show` 不阻止 mount，异步化仍会在首屏触发 loader，且会延迟 dock 拖拽广播与自绘滚动条初始化。
+  5. 新增 `frontend/src/panelFocus.ts`：`selectPanel()` 只改 store，异步组件要等 chunk 解析 + Vue 挂载才存在，原先「打开面板后同步 dispatch `myterm:focus-search` / `myterm:focus-history`」必然早于监听注册而丢焦点。改为 `requestPanelFocus()` 同时 dispatch（已挂载路径）+ 留一条 2s TTL 的 pending 请求，`SearchPanel` / `CommandHistoryPanel` 的 `onMounted` 用 `takePanelFocus()` 补消费；`App.vue` 的 Ctrl+Shift+F 与 `CommandPalette` 的「搜索 / 历史」跳转统一走它。
+  6. Vite 自动分 chunk，未改 `vite.config.ts`（默认 `base:'/'` 与 Tauri `frontendDist` 兼容，无需 manualChunks / CSP 调整）。
+- 约束与权衡：首次切到某面板 / 首次打开终端会有一次本地 chunk 加载（本地协议，通常几十毫秒），未加 loading 占位与空闲预取（避免把解析开销搬回启动期）；`quick-command-triggered` 的 toast 在面板未挂载时仍会丢（现状即如此，命令发送由始终绑定的 `quickCommandStore` 完成，无功能回归）；`myterm:session-cwd` 已有 `setPendingCwdTarget/takePendingCwdTarget` 补偿，`SftpPanel` 首次打开需回归「面板关闭期间 cd」场景。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 0 错误 + vite build）通过，IDE 诊断 0 条。产物：主 JS `264.36 → 182.59 KB`（gzip `91.02 → 65.50 KB`）、阻塞渲染的主 CSS `83.34 → 31.55 KB`（gzip `10.89 → 5.01 KB`），拆出 12 个 JS chunk + 11 个 CSS chunk；`dist/index.html` 仍只引用入口 JS/CSS，无全量 modulepreload。未做实机启动计时，需用 release 包复测。
+
+## 2026-11-09 启动速度优化：消除 setup 期外部进程探测与前端 IPC 瀑布
+
+- 背景/动机：反馈启动偏慢。定位到两类主耗时：① `main.rs` 的 setup 主线程同步执行 `detect_local_shells()`，其中 Git Bash 判定走 `find_git_bash_path()` 全量探测，最坏会 spawn `where.exe`、2 次 `reg`、`powershell.exe Get-PSDrive` 并遍历盘符，PowerShell 冷启动常达数百毫秒～秒级，而 setup 返回前窗口无法显示；② 前端 `onMounted` 把 5+ 次 IPC 串成瀑布，启动期还全量拉 5000 条高频历史并在主线程同步建前缀树，`configStore` 读回配置后又整份写回磁盘。
+- 关键改动点：
+  1. `src/session/local.rs`：拆出 `find_git_bash_path_fast()`（仅 5 个标准安装路径 stat），启动期 `detect_local_shells()` 与 `shell_available("gitbash")` 只走快速版，零 spawn；命中即把绝对路径写入 seed 的 `exec_path`。全量探测改为 `detect_git_bash_path_slow()`，由后台 `detect_local_shells_deep` 触发并用 `OnceLock` 缓存结果，避免 `shell_command` 每次新建 Git Bash 终端都重复探测；`all_drive_roots()` 改为 A-Z 盘符 `Path::exists()`，去掉 PowerShell spawn。
+  2. `src/session/mod.rs`：`seed_local_shells` 由 `or_insert_with` 改为允许后到的深度检测补齐已有条目中为空的 `exec_path`（原先不会覆盖）。
+  3. `src/secrets.rs` 新增 `namespace()`（一次读盘 + AES 解密取出整个命名空间）；`hosts.rs::host_list`、`key_manager.rs::key_list`、`secrets.rs::credential_list` 由「每条记录重新读盘解密」改为一次解密后内存查表；`host_list` 空表直接返回，跳过 secrets 目录与主密钥初始化。
+  4. `src/main.rs`：tokio runtime worker 固定 4（原按 CPU 核数创建十几个 OS 线程）；setup 注释明确「启动期禁止 spawn 外部进程」。
+  5. `frontend/src/App.vue`：配置加载、命令历史加载、主机/会话同步、两个事件订阅并行发出；仅保留「配置就绪 + 订阅完成 → `take_open_directory`」这一必要依赖（默认 shell 影响新建终端），事件订阅不再排在多个 await 之后，同时消除漏事件窗口。
+  6. `frontend/src/stores/configStore.ts`：hydrate 期间跳过 deep watch 触发的多余 `set_config` 写回，用 `await nextTick()` 精确解除标志，用户后续修改仍照常防抖落盘。
+  7. `frontend/src/stores/commandHistoryStore.ts`：先用 `history_list` 500 条建一棵可用的小前缀树，5000 条高频集移到 `requestIdleCallback`（无则 `setTimeout`）补建，并与期间新增命令按 `shell+command` 去重合并，避免启动期大 JSON + 同步建树阻塞输入。
+  8. 顺带按 `cargo clippy --all-targets -- -D warnings` 收敛 4 处 lint（含 `decode_wsl_output` 的 `as_chunks::<2>()`、PEB 读取的 `div_ceil`）。
+- 约束与权衡：非标路径 Git Bash / WSL 发行版仍由后台任务经 `session-list` 补推，`initSessionSync` 保持「先 listen 再拉快照」的竞态保护；`OnceLock` 缓存 `None` 意味着同一进程内新装 Git 需重启才生效；高频补全集在空闲时段补齐前只有最近 500 条候选，最终集合不变；A-Z 盘符枚举不再区分 PSDrive Provider，但本地盘与网络映射盘同样覆盖。
+- 验证：`cargo check`、`cargo clippy --all-targets -- -D warnings`、`npm --prefix ./frontend run build`（vue-tsc + vite build）均通过；未做实机冷启动计时，需在目标机用重新构建的 release 包复测。
+
+## 2026-11-09 浅色主题配套修复：标题栏/根底色/悬停底色去硬编码
+
+- 背景/动机：切到 Latte 后标题栏仍是暗色。
+- 根因：`TitleBar.vue` 标题栏底色硬编码 `rgba(30, 30, 46, 0.85)`；更关键的是 `index.html` 里 `html,body` 写死 `background:#1e1e1e`，而标题栏是半透明的——透出的始终是这层固定深色，只改标题栏本身不够。
+- 关键改动点：
+  1. `index.html`：根底色改 `var(--bg-base, #1e1e1e)`（首帧未应用主题时仍回退深色）；
+  2. `TitleBar.vue`：标题栏底色改 `color-mix(in srgb, var(--bg-panel) 85%, transparent)`，保持原有 85% 不透明度但跟随主题；
+  3. `PaneView.vue` 标签 hover / 拖拽目标、`SearchPanel.vue` 结果行 hover 的硬编码 `#31324466` 统一改 `var(--hover)`。
+- 验证：`npm run build` 通过。
+
+## 2026-11-09 新增浅色主题 Catppuccin Latte
+
+- 背景/动机：此前全部主题均为深色，白天/强光环境下阅读吃力。
+- 关键改动点：
+  1. `theme.ts`：`ThemePreset` 增加 `mode: "dark" | "light"` 与 `ui.hover`（列表行 hover 底色），5 个深色主题补 `mode`/`hover`；
+  2. 新增 `latte` 主题（Catppuccin Latte）：Base `#eff1f5`、Text `#4c4f69`、强调 `#1e66f5`，含 16 色 ANSI 色板（与官方终端移植一致）；
+  3. `applyTheme()` 写入 `--hover` 并设置 `document.documentElement.style.colorScheme = t.mode`，让原生滚动条/输入控件跟随明暗（浅色下不再残留深色滚动条）；
+  4. 三处硬编码 `rgba(255,255,255,0.04~0.05)` 的 hover 底色（`SessionPanel` 分组头、`SftpPanel` 行、`SshKeysPanel` 行）改用 `var(--hover)`，否则浅色主题下 hover 不可见；
+  5. `config.rs` 配置模板注释补充 `latte` 选项。
+- 约束与权衡：主题页卡片预览直接用各主题自身色板绘制，新主题自动出现在主题页，无需改 UI；终端 Canvas 仍按 `term` 色板逐 cell 绘制，浅色背景与 ANSI 配色同步更换。
+- 验证：`npm run build`（vue-tsc 0 错误）通过。
+
+## 2026-11-09 命令补全弹窗限高 5 条并改半透明
+
+- 背景/动机：历史命令多时补全弹窗一次列 8 条，高度过高把上方输出整块遮住，影响边看输出边操作。
+- 关键改动点（`TerminalCanvas.vue`）：
+  1. `SUGGEST_MAX` 8 → 5（前缀树已按匹配度与使用次数排序，取前 5 条即最匹配的）；
+  2. `.term-suggest` 背景改 `color-mix(in srgb, var(--bg-elevated) 78%, transparent)`（纯半透明，不加毛玻璃——模糊会让下方输出不可辨认）；
+  3. `.sug-hint` 与 `.sug-count` 的底色同步改半透明（72%），避免弹窗内出现不透明色块。
+- 约束与权衡：弹窗高度估算（`n * SUGGEST_ROW_H + 24`）随条数自动变矮，上下翻转逻辑不变；继续输入收窄候选的行为不变。
+- 验证：`npm run build` 通过。
+
+## 2026-11-09 修正 cwd 现查方案：MSYS2 不同步 Win32 cwd，Git Bash 仍走命令跟踪
+
+- 背景/动机：上一条把「现查进程 cwd」用在了所有本地 shell，实测 Git Bash 里 `cd /e/Workspace` 后打开文件管理仍显示 `C:/Users/buxiangkun`。
+- 根因（实测结论）：用真实子进程验证——`bash --noprofile --norc -c "cd /e/Workspace && sleep 3"` 运行中读其 PEB `CurrentDirectory`，得到的仍是**启动时的目录**。MSYS2/Cygwin 的 `chdir` 只更新自身的 POSIX cwd，不同步到 Win32 进程 cwd，所以 PEB 方案对 Git Bash 结构性无效（CMD/PowerShell 则正常，见 `process_cwd_reads_child_working_directory`）。
+- 关键改动点：
+  1. 恢复「待处理 cd 目标」注册表（`termRegistry.ts`：`set/take/clearPendingCwdTarget`，`dropSnapshot` 一并清理），`TerminalCanvas` 回车提交 cd 时登记，面板打开时消费一次。
+  2. `SftpPanel.syncWithActiveTab()` 改为两段：先补上关闭期间最后一条 cd 目标（所有 shell 通用）；再仅对 `cmd` / `powershell` 调 `session_cwd` 现查进程 cwd（脚本内 cd 也能跟上），`gitbash` / `wsl` 跳过以免用启动目录覆盖正确结果。
+  3. 保留 `session_cwd` 命令与 PEB 实现（对原生 Windows shell 仍有价值），移除临时探针测试。
+- 约束与权衡：Git Bash 只能感知「用户回车提交的 cd」（脚本/别名内部切换、`pushd` 复合命令不跟随），这是不修改 shell 启动脚本前提下的上限；面板实时跟随时成功即清除待处理记录，避免重复跳转。
+- 验证：`npm run build` 通过；`cargo test` 中 `process_cwd_reads_child_working_directory` 通过；探针测试确认 Git Bash 的 Win32 cwd 不随 cd 变化（据此定案）。
+
+## 2026-11-09 文件管理打开时「现查」终端真实所在目录（替换事件补记方案）
+
+- 背景/动机：上一条用「面板关闭期间补记 cd 目标」兜底，仍依赖命令解析与事件链路；改为打开文件管理时直接问 shell 进程当前在哪个目录，最简单也最准确。
+- 关键改动点：
+  1. `local.rs` 新增 `process_cwd(pid)`：Windows x64 按 PEB 读取（OpenProcess → NtQueryInformationProcess(ProcessBasicInformation) → PEB+0x20 ProcessParameters → +0x38 CURDIR.DosPath，UNICODE_STRING），封装在私有 `win_cwd` 模块；类 Unix 走 `/proc/<pid>/cwd`；其它目标返回 None。
+  2. `session/mod.rs` 新增 `SessionRegistry::process_cwd()` 与 Tauri 命令 `session_cwd(session_id)`（SSH 无本地子进程 → Ok(None)），并在 `main.rs` 注册。
+  3. `SftpPanel.vue`：`syncWithActiveTab()` 在恢复起始目录并刷新后，受 `followTerminalCwd` 开关约束调用 `session_cwd`，命中且与当前不同则 `applyPath()`（列目录成功才切换）。
+  4. 移除上一条新增的「待处理 cd 目标」注册表（`termRegistry.ts` 的 `set/take/clearPendingCwdTarget`、`TerminalCanvas` 的记录调用、面板消费逻辑）——已被现查方案取代，避免两套机制并存。
+- 约束与权衡：提权会话（gsudo）与 WSL 会话读到的仍是外层进程目录，失败时回退到起始目录 / 上次跟随记录；实时 cd 跟随事件保留，面板打开时可见即时切换；PEB 偏移仅对 x64 成立，32 位构建返回 None。
+- 验证：新增 `process_cwd_reads_child_working_directory`（起一个 `cmd.exe` 在 `C:\Windows`，断言读回该目录）通过；`cargo build --no-default-features` 与 `npm run build` 均通过。
+
+## 2026-11-09 修复「先 cd 再打开文件管理」时侧栏不显示当前目录
+
+- 背景/动机：在终端里 `cd` 到目标目录后再打开文件管理侧栏，侧栏仍显示会话起始目录（E 盘项目目录），必须再执行一次 cd 才会跟随。
+- 根因：文件面板由 `SidePanel` 用 `v-else-if` 挂载，切到其他面板即卸载；`cd` 跟随依赖面板自己监听 `SESSION_CWD_EVENT` 并在校验成功后写 `sessionCwd`。面板关闭期间的 cd 没有任何监听者，事件被直接丢弃，重新打开时只能读到起始目录或更早的记录。
+- 关键改动点：
+  1. `termRegistry.ts` 新增「待处理 cd 目标」注册表：`setPendingCwdTarget` / `takePendingCwdTarget` / `clearPendingCwdTarget`（覆盖式只留最近一次），并在 `dropSnapshot` 里一并清理。
+  2. `TerminalCanvas.vue`：Enter 提交时除派发实时事件外，同时把 cd 目标写入注册表——组件常驻，面板关着也不会丢。
+  3. `SftpPanel.vue`：抽出 `applyPath()`（列目录→校验→落盘 `sessionCwd`）供两处复用；`onSessionCwd` 跟随后清除待处理目标，避免下次打开被旧目标再跳一次；`syncWithActiveTab()` 在恢复起始目录 / 上次记录并刷新后，再消费一次待处理目标（解析 + 列目录成功才切换），且受 `followTerminalCwd` 开关约束。
+- 约束与权衡：仍保持「列目录成功才切换、失败保持原目录且不报错」；只保留最近一次 cd 目标（相对路径按面板当时的目录解析），不做长链回放；开关关闭时不消费、不记录。
+- 验证：`npm run build` 通过（120 模块）。
+
+## 2026-11-09 修复 Git Bash `cd` 到 D/E 盘时文件管理不跟随（停在原盘目录）
+
+- 背景/动机：Git Bash 里 `cd /d`、`cd /d/xxx` 后文件管理面板始终停留在 E 盘内容，`cd /e` 同样无效；CMD / PowerShell 正常。
+- 根因：
+  1. `extractCdTarget()` 无条件把目标开头的 `/d` 当成 CMD 的 `cd /d` 开关剥掉——Git Bash 的 `/d` 本身就是 D 盘根，`cd /d` 于是被识别成「`cd` 回家目录」（跳到 E 盘起始目录），`cd /d/foo` 被削成 `/foo` 而落到 E 盘不存在的路径，校验失败后面板静默保持原目录。
+  2. `resolveCdPath()` 只匹配 `/c/...` 这种带尾斜杠的形式，裸盘符 `/d`、`/e` 不映射，Windows 上会按「当前盘根 + d」解析到 `E:\d`，同样列目录失败。
+- 关键改动点：
+  1. `TerminalCanvas.vue`：`extractCdTarget(cmd, shell)` 只在 `shell === "cmd"` 时剥离 `/d`；调用处传入 `currentShell.value`。
+  2. `SftpPanel.vue`：盘符映射正则改为 `/^\/([a-zA-Z])(\/.*)?$/`，`/d` → `D:/`、`/d/foo` → `D:/foo`（裸盘符补尾斜杠，避免变成「D 盘当前目录」的相对路径）；WSL 的 `/mnt/d` 与 `/mnt/d/...` 一并跳过；另补 CMD 裸盘符 `cd d:` → `D:/`。
+- 约束与权衡：未改变「列目录成功才切换、失败保持原目录」的既有语义；`/usr/bin` 这类多字母根目录不会被误判成盘符；SSH 会话路径不经该映射。
+- 验证：映射用例逐条核对（`/d`→`D:/`、`/d/foo/bar`→`D:/foo/bar`、`/e`→`E:/`、`/mnt/d`→跳过、`D:`→`D:/`、`/c/Users/bx`→`C:/Users/bx`）；`npm run build` 通过（120 模块）。
+
+## 2026-11-09 标题栏「向下还原」按钮改用 Windows 通用还原图标
+
+- 背景/动机：最大化后按钮显示的是两个等大方框互相压线的自绘图形，与 Chrome / Edge / Windows 标题栏通用的「还原」图标不一致，观感上像两个叠错的方框。
+- 关键改动点：`TitleBar.vue` 的 `v-else` 分支改为通用画法——前置方框（左下）完整描边，后置方框（右上）只画未被遮挡的三段边（上边、右边、到前置方框右边为止的短边，外加左上到前置方框上边的一段左竖线），`fill="none"` + `stroke-width="1"`，与最大化图标的 1px 线宽、16×16 视图框保持一致。
+- 约束与权衡：只改还原态图标，最大化图标与按钮尺寸 / hover 样式不动；用描边而非填充路径，避免依赖按钮背景色遮挡。
+- 验证：`npm run build` 通过（120 模块，3.65s）。
+
+## 2026-11-09 补全弹窗新增 Alt+Enter：采用当前候选并直接执行
+
+- 背景/动机：用户希望候选提示弹窗打开时可以用一个组合键「一步到位」——等价于先按 → 采用候选、再输入回车执行，省去两次操作。
+- 关键改动点：
+  1. `TerminalCanvas.vue` 新增 `acceptAndSubmitSuggest()`：取当前高亮候选，写入缺失后缀后 `rememberHistoryLine()` + `resetInputTracking()` + `scrollToPrompt()`，再走 `handle_input` 发送 `Enter`（Rust 侧映射为 `\r`）。
+  2. `onKeydown` 的候选弹窗分支最前面拦截 `Enter + Alt`（`preventDefault` / `stopPropagation` 后直接返回），弹窗未打开时不拦截，不影响原有 Alt+Enter 透传语义。
+  3. 弹窗底部提示行补上「Alt+Enter 执行」，与既有的「→ 采用 · ↑↓ 选择 · Del 删除 · Esc 关闭」并列。
+- 约束与权衡：先 `await write_session` 再发回车，避免两个 IPC 并发时回车先到、把补全前的半截命令提交给 shell；历史入库直接用候选文本而不用 `readInputLine()`（此刻终端回显尚未刷新，会读到旧行导致历史留残缺命令）；候选弹窗关闭、无候选时该组合键行为不变。
+- 验证：`npm run build` 通过（vue-tsc 0 错误、vite 120 模块）。顺带修复同一快捷键分支里既有的 `rerender()` 未定义（全选后无重绘、且 vue-tsc 直接报 TS2304），改为标脏 `dirty = true` 由 rAF 循环统一重绘；本轮未改动 Rust。
+
+## 2026-11-09 修复 Git Bash 光标比提示符低一行（启动帧换行吞掉后未补偿绝对定位）
+
+- 背景/动机：Git Bash 会话（保留 `--login -i`，需要 `/etc/profile` 提供的 PATH / 别名 / `user@host MSYSTEM ~` 提示符）在提示符打印完后，光标稳定比 `$ ` 低一行；略过启动脚本虽能让光标归位，但提示符退化成 `bash-5.3$`，不可接受。需要用真实 ConPTY 探针定位根因，而不是继续盲调。
+- 关键改动点：
+  1. 用临时探针（`portable-pty` 真实起 `bash --login -i`，117×42，喂给 `TermState`）拿到实测字节流：`\e[2J…\e[H` + 41×CRLF + `\e[H`，随后若干整屏重绘帧，提示符帧为 `\e[32m\r\n` + `user@host UCRT64 ~` + `\r\n$ ` + `\e[33X\e[33C\e[3;3H`。即 ConPTY 先用真实前导 CRLF 分行，末尾再用**绝对定位** `ESC[3;3H` 摆光标。
+  2. 根因：`terminal/mod.rs` 的启动归一化为了让顶部不留空行，吞掉了第 0 行的那句前导 `\n`，但 ConPTY 的 `ESC[3;3H` 仍按「没吞」的布局算行号 → 内容整体上移一行、光标却停在原第 3 行，正好低一行。
+  3. `StartupStrip` 新增 `shift: u16` 记录「自最近一次绝对定位以来被吞掉的 `\n` 数」；`feed_bytes` 改为按顺序处理包内所有绝对定位（`ESC[H` 无参归位、`ESC[<行>;<列>H/f`），把行号减去 `shift` 并夹紧到 1，合成后送解析器，随后 `shift = 0` 重新对齐。新增 `startup_abs_positions` / `parse_cup` / `write_dec`，仍是定长数组 + 栈缓冲，零堆分配。
+  4. 旧版 ConPTY 用 `ESC[2;nH` 代替前导换行（历史实测常量）时，在「首屏空白且未吞过换行」条件下仍把行 2 归一到行 1，保持既有行为与测试不变；CMD 尾部 `ESC[2;22H` 走同一条「减 shift」路径，结果与原来的 2→1 一致，行为无变化。
+- 约束与权衡：仍保留 `--login -i`，不做跳过启动脚本的规避；窗口收敛后若仍有未消费的 `shift`，继续修正后续绝对定位（提示符与 CUP 可能分帧到达），直到下一次归位清零；SSH 会话不启用该窗口，字节流零干预。
+- 验证：真实 PTY 探针复测——Git Bash `cursor=(2,1)`（提示符在第 0/1 行，光标停在 `$ ` 末尾）、CMD `cursor=(21,0)` 与修复前一致；新增回归测试 `real_gitbash_login_keeps_cursor_on_prompt_line`（按今日实测字节流构造，含尾部 `ESC[3;3H`），`cargo test --no-default-features terminal::` 29 个测试全部通过；临时诊断日志（`pty_read_loop` 前 40 包、`term_task` 前 10 帧 cursor）与探针代码已删除；`cargo build --no-default-features` 通过。
+
+## 2026-11-08 布局按钮选中态改为 dock 图标风格（左侧强调竖条）
+
+- 背景/动机：用户明确标题栏右侧三个布局按钮（≡ / ◧ / ◨）的选中效果要参考 CodeBuddy / VS Code 活动栏 dock 图标——即激活时仅「左侧强调竖条 + 图标高亮」，不要整块背景、也不要底部细条。上一轮的「底部 2px 细条」不是 dock 风格，本轮纠正。
+- 关键改动点：`TitleBar.vue` 的 `.tb-layout-btn.is-on` 把 `box-shadow: inset 0 -2px 0 var(--accent)`（底部条）换成 `border-left-color: var(--accent)`（左侧竖条）；普通态加 `border-left: 2px solid transparent` 占位，保证开关切换时按钮宽度不跳；`transition` 同步由 `box-shadow` 改为 `border-color`。打开态仍只改文字色 + 左竖条，**无背景填充**；hover 由通用规则给淡灰背景（临时交互态，dock 图标也有）。
+- 约束与权衡：仍是同一组按钮、同一套开关逻辑（showActivityBar / showLeftSidebar / showRightSidebar），`aria-pressed`、动态 tooltip、快捷键、菜单项均不变；竖条贴最左边缘、高度贯穿按钮，更贴近 VS Code 活动栏观感；圆角下竖条两端有极轻微弧度，可接受。
+- 验证：`npm run build` 通过（vue-tsc 0 错误、vite 119 模块），改动文件 IDE 诊断 0 条；本轮未改动 Rust。
+
+## 2026-11-08 布局按钮打开态改为克制高亮（去掉整块背景填充）
+
+- 背景/动机：用户反馈侧栏打开时右侧布局按钮整块背景变色（上一轮加的 `background: var(--accent-soft)`），观感过重，希望贴近 CodeBuddy / VS Code 的克制效果（仅高亮、不涂满背景）。
+- 关键改动点：`TitleBar.vue` 的 `.tb-layout-btn.is-on` 删除整块 `background: var(--accent-soft)`，仅保留 `color: var(--accent)`（文字强调色）与 `box-shadow: inset 0 -2px 0 var(--accent)`（底部 2px 细条）；`.tb-layout-btn.is-on:hover` 也去掉背景填充，hover 时由通用 hover 规则提供淡灰背景。关闭态仍为灰字无底。
+- 约束与权衡：只调整打开态的呈现，不改动点击逻辑、快捷键、菜单项与窗口按钮；强调色仍用主题变量，深浅主题一致；底部细条比整块背景更贴近 VS Code 活动栏图标的激活指示。若你指的是别的元素（例如标题栏文字菜单的 hover / 下拉浮层背景），告诉我再调。
+- 验证：`npm run build` 通过（vue-tsc 0 错误、vite 119 模块），改动文件 IDE 诊断 0 条；本轮未改动 Rust。
+
+## 2026-11-08 标题栏右侧按钮放宽并增加布局开关状态反馈
+
+- 背景/动机：用户截图反馈标题栏右侧的布局开关与窗口控制按钮「小气挤巴」，并希望侧栏打开 / 关闭时对应按钮有视觉区别。
+- 关键改动点：
+  1. `TitleBar.vue` 三个布局按钮（≡ / ◧ / ◨）加 `:class="{ 'is-on': store.show* }"`、`aria-pressed` 与动态 title（隐藏 / 显示…），点击逻辑不变；CSS 开启态用 `--accent` 前景 + `--accent-soft` 弱底 + 2px 底部强调条，关闭态用 `--fg-dim` 灰字无底，hover 与过渡统一。
+  2. 间距与热区：`.tb-right` 的 gap 2→4px、右内边距 4→8px；布局按钮去掉 `margin: 0 2px`，高度 32→40px、宽度 42→44px、字号 +5→+6px；窗口按钮宽度 46→48px、图标 12→14px 并加 6px 圆角；分隔线留白加大（高 20→22px、margin 6→8px、色改 `--border-strong`）。
+- 约束与权衡：只改标题栏右侧按钮的视觉与状态呈现，不动布局开关的切换逻辑、快捷键、菜单项与窗口控制行为；窗口按钮仍保留 40px 通高热区，符合 Windows 点击习惯；状态色沿用主题变量，深浅主题一致。
+- 验证：`npm run build` 通过（vue-tsc 0 错误、vite 119 模块），改动文件 IDE 诊断 0 条；本轮未改动 Rust。
+
+## 2026-11-08 下拉菜单与被点击的菜单按钮左对齐
+
+- 背景/动机：菜单栏只用一个 `.tb-dropdown`，固定 `left: 0`（相对整个 nav），点「视图 / 帮助」时下拉仍从第一个菜单下方弹出，体验不自然；应跟随点击的按钮左对齐。
+- 关键改动点：
+  1. `TitleBar.vue`：新增 `menuNavEl` / `dropdownLeft`，`alignDropdown(name, btn?)` 取被点击按钮的 `offsetLeft`（键盘 Alt+C 打开时按 `data-menu-name` 查找对应按钮）；`toggleMenu` 在打开 / 切换前先对齐，点同一项仍关闭；`onMenuClick` 从 `currentTarget` 取按钮元素。
+  2. 模板给按钮加 `:data-menu-name`，下拉加 `:style="{ left: dropdownLeft + 'px' }"`；CSS 的 `left: 0` 保留作为兜底。`.tb-menu` 本就是 `position: relative`，按钮 `offsetLeft` 与下拉的 containing block 同一基准，无需额外换算。
+- 约束与权衡：仍是单个下拉容器（不改成每个按钮各挂一份），菜单数据、快捷键、勾选态、点击外部关闭等逻辑不变；菜单按钮都在标题栏左侧，未额外做右边界钳制（窗口宽度远大于菜单区 + 200px 最小宽度），若以后菜单项变多或出现右侧菜单再按窗口宽度限制 left。
+- 验证：`npm run build` 通过（vue-tsc 0 错误、vite 119 模块），改动文件 IDE 诊断 0 条；本轮未改动 Rust。
+
+## 2026-11-08 中文统一回退到系统 UI 字体，补齐随包字体许可文件
+
+- 背景/动机：上一轮统一字体后，菜单等处的中文由 `--nerd-font` 链尾 `monospace` 回退，观感不再是用户喜欢的「原来标题栏菜单」的系统 UI 中文字体；同时项目随包分发 `AdwaitaMonoNerdFont-Regular.ttf` 却没有附许可证文件，存在合规缺口。用户确认按建议修改。
+- 关键改动点：
+  1. `nerd-font.css`：`--nerd-font` 链尾 `monospace` 之前加 `"Microsoft YaHei UI", "Microsoft YaHei"`，汉字按逐字符回退落到系统 UI 中文字体（与原来标题栏按钮一致）；只引用字体名、不打包任何微软字体文件，西文与 Nerd 图标仍用 AdwaitaMono。`TerminalCanvas.vue` 的 `FONT_FAMILY` 常量同步加同样回退，避免终端与界面中文不一致。
+  2. 读取字体 name table 确认许可：`SIL Open Font License 1.1`（ID 13）、版权 `Copyright 2015-2026, Renzhi Li (aka. Belleve Invis)`（ID 0）、许可链接 `https://openfontlicense.org/`（ID 14）、Nerd Fonts 3.5.1（ID 5）。据此在 `frontend/src/assets/fonts/` 新增 `OFL.txt`（官方许可全文，直接从 openfontlicense.org 下载，未经复述）与 `FONT_NOTICE.txt`（字体名/版本/版权/许可/上游来源说明，并声明系统字体仅按名引用）。`nerd-font.css` 注释指向这两个文件。
+- 约束与权衡：不改字体文件本身、不改字号/字重/布局；中文回退只在 Windows 生效，其它平台仍按系统字体回退，观感可能不同；字体 name table 的描述（ID 10）指向 Iosevka 项目，与文件名中的 AdwaitaMono 不一致，NOTICE 按字体内部声明如实记录，不臆测上游归属；微软雅黑相关名称只是 CSS/Canvas 字体名，不含字体文件再分发。
+- 验证：`npm run build` 通过（vue-tsc 0 错误、vite 119 模块），改动文件 IDE 诊断 0 条；本轮未改动 Rust。
+
+## 2026-11-08 全应用字体统一为 AdwaitaMono Nerd Font
+
+- 背景/动机：用户反馈设置画面、主机列表的命令提示符与菜单栏字体观感不一致，希望全部使用随包分发的 AdwaitaMono Nerd Font。排查发现两类原因：表单控件（button / input / select / textarea）的 UA 样式默认使用系统字体、不继承全局；另有若干组件显式指定 `Consolas, "Cascadia Mono", monospace` 或 `var(--ui-font, system-ui, sans-serif)`（该变量从未定义，实际回退系统无衬线字体）。
+- 关键改动点：
+  1. `nerd-font.css`：`--nerd-font` 扩展为完整回退链（AdwaitaMono → JetBrainsMono / FiraCode Nerd → Cascadia → Consolas → monospace），作为全应用唯一字体族来源；`App.vue` 全局 `font-family` 改为引用该变量。
+  2. `App.vue` 全局样式新增 `button, input, select, textarea, optgroup, option { font-family: inherit; }`，让设置页下拉框 / 输入框、菜单栏按钮、弹窗控件继承同一字体。
+  3. `SettingsPage.vue` / `CommandPalette.vue` / `CommandHistoryPanel.vue` / `TerminalCanvas.vue` 里 4 处 `Consolas, "Cascadia Mono", monospace` 改为 `var(--nerd-font)`；终端启动遮罩标题 / 副标题 2 处 `var(--ui-font, system-ui, sans-serif)` 改为 `var(--nerd-font)`。
+  4. Canvas 终端绘制的 `FONT_FAMILY` 原本已以 AdwaitaMono Nerd Font 开头，与 `--nerd-font` 链保持一致，未改动。
+- 约束与权衡：只统一字体族，不改各处的字号、字重、颜色与布局；`--nerd-font` 仍保留等宽回退链，字体文件加载失败时观感不塌陷；图标类（`.sp-ico` 等）本就用 `var(--nerd-font)`，本次一并纳入单一来源；中文仍按浏览器回退到系统中文字形（字体文件不含中文）。
+- 验证：`npm run build` 通过（vue-tsc 0 错误、vite 119 模块），改动文件 IDE 诊断 0 条；本轮未改动 Rust。
+
 ## 2026-11-08 文件管理工具栏精简：去掉来源标签，路径与按钮同行
 
 - 背景/动机：用户反馈文件管理顶部的「本地 · cmd / SSH · user@host」来源标签不必显示，路径与右侧导航按钮各占一行浪费空间，希望合并到同一行。
@@ -9,14 +2086,12 @@
 - 约束与权衡：只改工具栏呈现，本地 / SSH 分流（`isRemote` / `activeTab`）、cd 目录同步与文件操作逻辑不变；无活动终端时路径留空、按钮仍禁用；路径过长不再换行而是省略，避免工具栏被撑高。
 - 验证：`npm run build` 通过（vue-tsc 0 错误、vite 119 模块），改动文件 IDE 诊断 0 条；本轮未改动 Rust。
 
-
 ## 2026-11-08 下拉菜单宽度按内容自适应，避免短标签换行
 
 - 背景/动机：用户截图指出「视图」下拉菜单被限定宽度，「切换活动栏 / 切换辅助侧栏」等短标签被折成两行、快捷键提示挤在右侧；菜单应根据显示内容适当放宽。
 - 关键改动点：`TitleBar.vue` 的 `.tb-dropdown` 由单纯 `min-width: 200px` 改为 `width: max-content` + `min-width: 200px`，宽度按最长一行（标签 + 快捷键）撑开；`.tb-item` 加 `white-space: nowrap`，标签与快捷键在任何情况下都不折行。
 - 约束与权衡：只改宽度策略与换行行为，菜单数据、快捷键、勾选态与点击逻辑不变；`.tb-shortcut` 的 `margin-left: auto` + `padding-left: 32px` 保留，菜单变宽后快捷键仍右对齐并与标签保持间距；绝对定位下拉的 `left: 0` 对齐方式未调整。
 - 验证：`npm run build` 通过（vue-tsc 0 错误、vite 119 模块），改动文件 IDE 诊断 0 条；本轮未改动 Rust。
-
 
 ## 2026-11-08 文件管理跟随终端 cd 目录（可在设置中开关）
 
@@ -29,7 +2104,6 @@
 - 约束与权衡：不解析终端提示符、不做 OSC 7 注入（需改 shell rc 与后端 VT 字节流，成本高且脆弱）；只覆盖 Enter 提交的整条命令，粘贴/IME 路径与脚本内部 cd、别名/函数、pushd/popd 栈不跟随；Enter 时命令尚未执行，因此以「目录可列出」为落地条件，权限不足/断连也按失败处理；后台 tab 的 cd 不同步，切回时按该会话已记录的目录恢复；SSH 侧按 POSIX 路径处理，远端 Windows OpenSSH 暂不覆盖。
 - 验证：`cargo test` 54 通过（config 模板序列化单测覆盖新字段）、`cargo check`、`cargo clippy --all-targets -- -D warnings` 零告警、`npm run build` 通过（vue-tsc 0 错误、vite 119 模块）；`src/config.rs` 既有 rustfmt 差异不在本次范围，未做全文件格式化。
 
-
 ## 2026-11-08 文件管理列表精简：去掉时间戳/权限，文件名优先完整显示
 
 - 背景/动机：用户反馈文件管理里时间戳和权限不必展示，文件名才是关键，应该直接完整显示；此前四列布局把文件名挤到很窄的空间，超长名称以省略号截断。
@@ -38,7 +2112,6 @@
   2. `.sftp-name` 去掉 `nowrap + ellipsis`，改为 `overflow-wrap: anywhere`，正常文件名单行完整显示、超长文件名换行也不截断；`.sftp-size` 加 `flex-shrink: 0` 保证右侧大小列不被挤压。
 - 约束与权衡：本地 / SSH 两类来源共用同一列表组件，改动对两端一致；后端 `local_fs.rs` / `sftp.rs` 仍返回时间与权限字段，协议与数据结构不变（前端忽略即可），避免无谓改动；图标与文件大小保留，目录不显示大小。
 - 验证：`npm run build` 通过（vue-tsc 0 错误、vite 119 模块），改动文件 IDE 诊断 0 条；本轮未改动 Rust。
-
 
 ## 2026-11-08 搜索侧栏依附主窗体：按会话隔离状态、无终端时自动关闭
 
@@ -50,7 +2123,6 @@
 - 约束与权衡：状态缓存放在搜索面板实例内，切换其它侧栏面板导致组件重建时回到初始态（用户未要求跨关闭保留）；结果列表按会话隔离但 `scope=all` 的跨会话结果仍归属发起搜索的那个 tab；只清理 sidebar 面板，会话管理入口与 page 型面板不受影响；后端与搜索命令协议不变。
 - 验证：`npm run build` 通过（vue-tsc 0 错误、vite 119 模块），改动文件 IDE 诊断 0 条；本轮未改动 Rust。
 
-
 ## 2026-11-08 搜索结果点击后主界面匹配项高亮
 
 - 背景/动机：用户反馈搜索结果点击后主界面能跳转到对应位置，但画布上的匹配文本没有高亮；此前只有结果列表里的 `<mark>` 是黄色，终端画布没有任何搜索高亮链路。
@@ -61,7 +2133,6 @@
   4. `src/terminal/mod.rs`：`build_full_buffer` 跳过 `WIDE_CHAR_SPACER`，与 `snapshot()` 一致，保证后端缓冲行文本与画布游程文本同源，避免 CJK 行索引错位；新增单测覆盖。
 - 约束与权衡：高亮按 1-based 绝对行号定位，滚动时跟随内容；只在搜索面板打开 / 有结果期间存在，重搜、切换查询、面板卸载即清除，切 tab 由 sessionId 隔离，tab 卸载时 `dropSnapshot` 清理；后端只改缓冲文本生成，不动 `term_search_buffer` / `term_scroll_to` 的协议与跳转行为；终端内 `cd` 的实时目录同步仍属另一议题。
 - 验证：`cargo test` 54 通过、`cargo check`、`cargo clippy --all-targets -- -D warnings` 零告警、`npm run build` 通过（vue-tsc 0 错误、vite 119 模块）。
-
 
 ## 2026-11-08 修正本地文件面板起始目录与终端不一致
 
@@ -482,6 +2553,7 @@
 ## 2026-11-07 Phase 7/8/9 实现（配置系统 / 剪贴板 / 命令面板与命令历史）
 
 ### Phase 7：config.json 配置系统 + 主题体系（commit 961a79a）
+
 - 后端新增 `src/config.rs`：config.json 存于 Tauri 应用配置目录，camelCase 字段 + `#[serde(default)]` 缺字段补默认 + 数值收敛（字号/回滚/超时等）+ 临时文件 rename 原子写入；提供 `get_config` / `set_config` / `reset_config`。
 - 回滚行数接入真实会话：`TermState::new_with_history` 按配置创建历史环形区（默认 10000，范围 1000~100000），本地 PTY 与 SSH 均生效；已打开会话需新建后才使用新值。
 - 前端新增 `stores/configStore.ts`：启动加载 → 组件直接 v-model 改字段 → deep watch 统一应用主题/字号 + 250ms 防抖落盘；后端不可用时回退默认值。
@@ -492,12 +2564,14 @@
 - 初版说明（待后续微调）：`connectTimeoutSecs`/`keepaliveSecs` 已持久化但尚未接入 russh 连接参数；`confirmCloseRunning` 已持久化但关闭确认尚未接入；`language` 仅记录，仅少量文案可跟随；部分弹窗/面板内部配色仍为默认深色。
 
 ### Phase 8：剪贴板 + 终端右键菜单（commit f01e4df）
+
 - 终端右键菜单：复制选区 / 粘贴 / 清屏；点击外部、Esc、窗口失焦均关闭；菜单用 fixed 定位在鼠标处。
 - 配置化快捷键：复制 `Ctrl+Shift+C`、粘贴 `Ctrl+Shift+V`、清屏 `Ctrl+Shift+K`（设置页可改；终端内 Ctrl+C 仍是 SIGINT）。
 - 粘贴统一换行为 `\r`（PTY 需回车才执行），多行粘贴逐行执行；IME 承载层拦截原生 paste，避免“浏览器插入 + 我们写 PTY”重复。
 - 复制去行尾空白改为读取 `config.copyTrimTrailing`；新增 `shortcuts.ts` 组合键归一化（大小写/顺序无关），供终端与全局快捷键共用。
 
 ### Phase 9：命令面板 + 命令历史（commit 0a11654、ab53eb7）
+
 - 命令面板（`CommandPalette.vue`）：`Ctrl+Shift+P` 呼出，模糊过滤、↑/↓/Enter/Esc、鼠标点击；内置 15+ 命令（新建终端/关闭标签/清屏/搜索/命令历史/设置/主题页/5 套主题切换/行号/时间戳/恢复默认），命令列表随 store 状态动态生成。
 - 全局快捷键（App.vue 捕获阶段）：`Ctrl+Shift+F` 打开搜索面板并聚焦输入框；`Ctrl+Shift+T` 新建终端；输入框内不触发，终端 IME 承载层例外（终端聚焦时快捷键仍可用）。
 - 命令历史（`commandHistoryStore.ts` + `CommandHistoryPanel.vue`）：TerminalCanvas 采集输入行（含 IME 上屏、多行粘贴；Enter 提交，Esc/Ctrl+C 丢弃），跨 pane 汇总、localStorage 持久化、上限 500 条、同命令去重保留最新；面板支持跨 pane 关键字搜索、来源 tab 与时间展示、点击即写入活动会话并回车重执行，可一键清空。
@@ -580,6 +2654,7 @@
 - 验证：`npm run build` 通过。实机刷新后侧栏点选主机/会话确认新选中态。
 
 ## 2026-11-07 侧边栏：「已连接主机」与「连接」整合为可展开连接树
+
 - 背景/动机：用户要求把侧边栏里平级的「已连接主机」和「连接」两段整合到一起，形成可展开的 tree。原来两段是 `SessionPanel.vue` 内两个平级 `<section>`：第二段平铺 `session.connectedHostList`（点击只 `selectHost`），第三段平铺 `session.selectedHostSessions`（依赖 `selectedHostId` 单向联动），不是父子关系；`panelStore` 里与之相关的面板 id 只有 `sessions`，并非两个独立面板。
 - 关键改动点：
   1. `frontend/src/stores/sessionStore.ts`：把 `selectedHostSessions` 内联的「按主机取会话」逻辑抽成通用函数 `hostSessions(hostId)`（本地 shell 主机会话动态取自主区 tab 并按 `hostId` 汇总、其余取 Rust 会话列表），并导出；`selectedHostSessions` 改为委托它的 computed，**保留原有导出**（`selectedSession` / `MainArea`、`connectedHostList` / `StatusBar` 均依赖，不能删）。`connectedHostList` 保留为树的父节点列表。同步更新顶部「三段式 + 数据 100% 前端占位」的过时注释。
@@ -589,6 +2664,7 @@
 - 验证：`npm run build`（`vue-tsc` 类型检查 + vite，103 模块）通过、IDE lint 0 条；`cargo fmt --all --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo clippy --release -- -D warnings`、`cargo test` 均通过（后端未改动，确认无回归）。实机效果建议 `npm run tauri dev` 打开多个本地终端后展开/折叠主机节点、点会话子节点切换、试折叠所有/展开所有。
 
 ## 2026-11-07 本地环境：管理员 CMD 改名 + 固定展示顺序
+
 - 背景/动机：用户要求把「管理员 CMD」改名为「命令提示符（管理员CMD）」，并把「本地环境」分组顺序调整为 CMD → PowerShell → Git Bash → WSL。此前顺序由 `SessionManager::snapshot()` 的 `group → display_name` 字典序决定（中文名按 Unicode 码点排，CMD/管理员 CMD 落到末尾），与用户期望不符。
 - 关键改动点：
   1. `src/session/local.rs`：`detect_local_shells()` 的候选项展示名 `("admincmd", "管理员 CMD")` 改为 `("admincmd", "命令提示符（管理员CMD）")`。**只改展示名**，`id` 仍为 `admincmd`（前端按 `host_id` 的 `local-` 后缀推导 shell 种类、后端 `create_session` 也据此解析，图标/启动逻辑零影响）。
@@ -598,6 +2674,7 @@
 - 验证：`cargo test` 31/31 通过（含新增 2 个）、`cargo fmt --all --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo clippy --release -- -D warnings`、`npm run build` 均通过。
 
 ## 2026-11-07 从「本地环境」移除 Docker Desktop 内部 WSL 发行版
+
 - 背景/动机：用户反馈 `docker-desktop` 不好用，决定先移除。报错 `无法将磁盘 "\\?\D:\dockerData\DockerDesktopWSL\main\ext4.vhdx" 附加到 WSL2 … MountVhd/HCS/ERROR_PATH_NOT_FOUND`。该条目不是前端硬编码，而是 `detect_local_shells_deep()` 通过 `wsl.exe -l -q` 枚举发行版后，经 `SessionManager::seed_local_shells*` 生成 `local-wsl-docker-desktop` 主机并随 `session-list` 推送到左侧「本地环境」。本机实测输出为 `Ubuntu-22.04` / `docker-desktop` / `docker-desktop-data`。
 - 判断依据：`docker-desktop` 与 `docker-desktop-data` 是 Docker Desktop 自行管理的 WSL2 后端**内部发行版**——没有可交互登录 shell、不提供用户环境，且依赖 `ext4.vhdx` 数据盘；数据盘缺失时 `wsl -d` 必然挂载失败。把它们当成普通发行版列成可双击终端，是一条点开就失败的死条目。故从「可交互 shell 枚举」中排除，而非修补启动命令。
 - 关键改动点（仅 `src/session/local.rs`）：
@@ -609,6 +2686,7 @@
 - 验证：`cargo test` 29/29 通过（含新增 3 个）、`cargo fmt --all --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo clippy --release -- -D warnings`、`npm run build` 均通过。
 
 ## 2026-11-07 光标偏右：Canvas 文字绘制与网格用了两套宽度基准（全局修复）
+
 - 背景/动机：用户截图反馈 CMD **和** PowerShell 的光标都偏右两格、Git Bash 不偏。关键判据：PowerShell 本次完全未改动（上一轮 PROMPT 只动了 CMD），却同样偏右 → 与 PROMPT / 后端光标列 / ConPTY 定位序列都无关，是前端渲染的共性问题；Git Bash 输入行只有 `$ x`（col 2）看不出，CMD/PowerShell 提示符 16~21 列才明显，说明偏差**随列号累积**。
 - 定量诊断（两个临时实证，跑完即删）：
   1. 解析打包的 `AdwaitaMonoNerdFont-Regular.ttf`（`hmtx`/`cmap`）：unitsPerEm=1000，所有 ASCII glyph advance=600 → 14px 下真实字宽 **8.400px**；而 `updateMetrics()` 用 `cellW = Math.ceil(measureText("W").width) = 9`。
@@ -616,12 +2694,13 @@
   3. headless Chromium 实测（`spacing_probe.html`）：设 `letterSpacing = cellW - realW = 0.599px` 后，整串文字 n=1/8/16/17/18/21 的 measured 与 `n*cellW` 偏差全部 **0.000px**；不补齐时 n=21 偏差 **-12.571px ≈ 1.4 格**。
 - 关键改动点（仅 `frontend/src/components/TerminalCanvas.vue`）：
   1. `updateMetrics()`：先清 `letterSpacing="0px"` 量出字体真实 advance width `realW`；保留整数 `cellW = Math.ceil(realW)`（保证 `cols` 不变、不触发 PTY resize、像素仍对齐），把差值存入新增的 `glyphSpacing = cellW - realW`。浏览器不支持 `letterSpacing` 时回退为 `cellW = realW`（浮点但仍自洽）。
-  2. `draw()` 每帧设置 `ctx.letterSpacing = \`${glyphSpacing}px\``：canvas 位图重设会清空 context 状态、`drawRun` 重设 font 后也需保持，故每帧应用；同时显式归位 `ctx.textAlign = "left"`（gutter 行号绘制会临时改成 right）。整串 fillText 由此严格按 `col*cellW` 网格推进，与光标/gutter/选区统一基准。
+  2. `draw()` 每帧设置 `ctx.letterSpacing = \`${glyphSpacing}px\``：canvas 位图重设会清空 context 状态、`drawRun`重设 font 后也需保持，故每帧应用；同时显式归位`ctx.textAlign = "left"`（gutter 行号绘制会临时改成 right）。整串 fillText 由此严格按 `col*cellW` 网格推进，与光标/gutter/选区统一基准。
   3. `onMounted()`：打包字体用 `font-display: swap`，首帧 `measureText` 可能量到 fallback 字体；显式 `document.fonts.load(FONT, "W")` 后重算度量 + `fitCanvas` + 置脏重绘（失败则沿用当前度量）。
 - 约束与权衡：不改后端、不动 `cols/rows`、不新增依赖；`letterSpacing` 依赖 WebView2/Chromium（TS 5.7 的 `lib.dom.d.ts` 已含该属性，headless Edge 实测 `supported: true`），不支持时浮点回退仍消除漂移。宽字符分支仍逐字符按 `cellW*2` 推进，不受字距影响。临时脚本/实证页已删除。
 - 验证：`npm run build`（`vue-tsc` 类型检查 + vite，103 模块）通过；`cargo fmt --all --check` / `cargo check` / `cargo clippy --all-targets --all-features -- -D warnings` / `cargo clippy --release -- -D warnings` / `cargo test` 均通过（后端未改动，确认无回归）。实机需 `npm run tauri dev` 开 CMD/PowerShell 输入字符，确认光标紧贴输入内容、gutter 与选区不再错位。
 
 ## 2026-11-07 CMD 提示符与输入间统一留一格空格（PROMPT 加 $S）
+
 - 背景/动机：用户反馈 Git Bash 的 `$ `、PowerShell 的 `> ` 都让「提示引导箭头」与输入内容隔一格，输入内容落在光标位置；CMD 原生 `PROMPT=$P$G` 让输入紧贴 `>`，而光标看起来隔了一格，视觉不一致。用户选择「统一留一格空格」，要求由 CMD 启动设带尾随空格的 PROMPT、让 ConPTY 自行算列号，不破坏退格/Tab 补全。
 - 诊断（第三次临时探针 `examples/prompt_probe.rs`，跑完即删）：把真实字节流喂进 `TermState` dump 光标列与行文本，确认后端**没有列偏移**——三种 shell 输入字符都精确落在「输入前光标所在列」；差异来自 ConPTY 定位序列：Git Bash / PowerShell 提示符后发 `\e[1C`（右移一格），CMD 用 `\e[2;17H` 绝对定位到提示符紧后。前端 `drawRun` 与光标块同用 `gw + col*cellW`，坐标一致。故这不是渲染错位，而是 CMD 提示符本身缺那一格。
 - 探针实测四种设 `PROMPT` 的方式（基线 / `cmd.env("PROMPT", "$P$G$S")` / `/K ... & prompt $P$G$S` / 两者都设）：`$S` 均生效，启动帧 CUP 由 `\e[2;17H` 变为 `\e[2;18H`，输入回显仍是纯 `x`（无额外定位序列），vte 写在 col 17 → 显示 `C:\Users\kermit> x`。另抓「设 PROMPT 后执行 `cls`」的字节流：`\e[3J` + 24 组 `\e[K\r\n` 刷屏、CUP 行号 2 等上一轮清屏修复依赖的特征**全部不变**，仅 `\e[2;1H` 后的提示符多输出一个空格（`3e 20`），故 clear/cls 修复不被破坏。
@@ -633,6 +2712,7 @@
 - 验证：`cargo test` 26/26 通过（含新增验收用例）、`cargo fmt --all --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo clippy --release -- -D warnings`、`npm run build` 均通过。实机效果需 `npm run tauri dev` 开 CMD 输入一个字符确认 `> x`、退格与 Tab 补全正常。
 
 ## 2026-11-07 清屏后首行空白：clear/cls 触发第二次 ConPTY 重绘，需重激活归一化窗口
+
 - 背景/动机：启动首行空白已修复，但执行 `clear` / `cls` 后空行复现。用临时探针（`examples/clear_probe.rs`，跑完即删）启动真实 shell、等启动帧收敛后写入 `clear`/`cls`，抓取清屏后分帧字节流，确认这是**另一次 ConPTY 屏幕重绘**，会重新发送「第 2 行」定位，而启动窗口早已收敛，归一化未覆盖。
 - 探针实测结论（第二次，Windows 11 / portable-pty 0.8）：
   - CMD `cls`：`\e[?25l\e[?25l\e[H` + 24 组 `\e[K\r\n` + `\e[3;1H` + OSC 标题 + `\e[3J` + **`\e[2;1H`** + 提示符。仍是 CUP 定位到第 2 行。
@@ -648,6 +2728,7 @@
 - 验证：`cargo test` 24/24 通过；`cargo fmt --all --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo clippy --release -- -D warnings`、`npm run build` 均通过。
 
 ## 2026-11-07 本地终端首行空白（定案）：真实 ConPTY 探针定位为 CUP 绝对定位，归一化行号 2→1
+
 - 背景/动机：前两版连续实机失败（CMD 空行消失但光标错位、Git Bash 仍有空行）。停止猜测，用项目已有的 `portable-pty` 写**临时探针**（`examples/pty_probe.rs`，跑完即删）在本机启动真实 CMD / Git Bash / PowerShell，抓取启动分帧字节流并对照「带/不带 ConPTY 防冻结 resize」。此前所有假设（前导 CRLF、PS1 带 `\n`、`ESC[2J` 幻影历史行）均被证伪。
 - 探针实测结论（Windows 11 / portable-pty 0.8）：
   - Git Bash 第 2 帧：`\e[?25l\e[?2004h\e[2J\e[m\e[32m` **`\e[2;1H`** `kermit@… MINGW64 ~\e[m\r\n$\e[1C…`——ConPTY 用 CUP 把提示符绝对定位到**第 2 行**，第 1 行因此留空。这就是首行空白的真正成因，与 `\n`/CRLF 无关，故「吞前导换行」对 Git Bash 永不生效。
@@ -663,6 +2744,7 @@
 - 验证：`cargo test` 18/18 通过（含 4 个真实字节流用例）；`cargo fmt --all --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo clippy --release -- -D warnings`、`npm run build` 均通过。实机效果仍建议 `npm run tauri dev` 双击三种 shell 各确认一次。
 
 ## 2026-11-07 本地终端首行空白（修正）：判据改为 grid 状态 + 分帧单测 + 临时 hex 诊断
+
 - 背景/动机：上一版「启动期前导换行归一化」实机验证**未修复**——双击 Git Bash 后仍逐帧出现第一行、第二行 `kermit@... MINGW64 ~`、第三行提示符。根因是上一版把「窗口关闭」判据建立在**字节流前缀**上（首个可打印字节即关闭窗口），默认启动输出在单个包内、且前导 CRLF 位于最前面；真实 ConPTY 输出分帧到达、帧间夹任意控制序列 / 裸 C0 控制字节，窗口被这些字节提前关闭，后续帧的前导换行便未被吞掉。上一版 4 个单测**全部是单包喂入**，恰好漏掉这个场景。
 - 关键改动点：
   1. `src/terminal/mod.rs`：删除脆弱的 `StartupVt` 极简 VT 状态机与 `startup_vt_advance`；判据改为 **grid 状态**——`feed_bytes` 在窗口内只吞「光标仍在第 0 行、且可见区第 0 行尚无任何可见字符」时到来的 `\n`；`\r` 只归列不换行，始终原样透传。窗口在**每包末尾**检查第 0 行是否已有内容（不是逐字节），有则收敛关闭，避免热路径每行扫 grid。绝对光标定位（如 `ESC[4;1H`）使光标离开第 0 行后不再吞，CMD banner 不受影响。`startup_line0_has_content` 只判断字符、忽略空格 cell 的 SGR 颜色属性，避免 ConPTY 启动设色导致误判收敛。保留 4096 字节预算护栏。
@@ -672,6 +2754,7 @@
 - 验证：`cargo test` 14/14 通过（含分帧新增用例）、`cargo fmt --all --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo clippy --release -- -D warnings`、`npm run build` 均通过。
 
 ## 2026-11-07 本地终端首行空白：启动期前导换行归一化
+
 - 背景/动机：双击打开 Git Bash / CMD 会话，可见区第一行是空白，提示符整体下移一行；PowerShell 无此现象；且一直存在（非本轮编码改动引入）。用户明确要求不丢 banner、不改 shell 启动命令，判定为渲染侧问题。诊断依据：截图里行号 1/2/3 连续、三行时间戳相同，说明是启动同一 tick 的可见区内容（不是滚动后露出的 scrollback 行）；`printf '%q\n' "$PS1"` 显示 PS1 的 `\n` 在末尾（提示符第二行换行）、开头没有前导换行，且命令输出结束后的新提示符前无空行——故空行来自启动字节流的前导 CRLF（ConPTY / login profile 注入），而非 shell 提示符格式。
 - 关键改动点：
   1. `src/terminal/mod.rs`：`TermState` 新增「启动期前导换行归一化窗口」（`StartupStrip`），默认关闭；新增 `enable_startup_crlf_strip()`。`feed_bytes` 在窗口内吞掉前导 `\r`/`\n`，遇到首个真正要显示的内容字节立即关闭窗口，此后所有字节原样透传。为不误吞 ESC 控制序列内的可打印字节，配套极简 VT 状态机（`StartupVt`：Ground/Esc/Csi/Osc/OscEsc，只覆盖启动序列常见形态，不承担完整 VT 解析）；控制序列字节原样喂给 vte。加 `STARTUP_STRIP_BUDGET = 4096` 字节预算护栏，异常 PTY 长期不输出内容时窗口强制关闭，避免后续换行被持续吞掉。窗口跨 `feed_bytes` 分包保持状态；未启用时热路径只有一个 `bool` 判断。
@@ -681,6 +2764,7 @@
 - 验证：`cargo test startup_strip` 4/4 通过；`cargo fmt --all --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`npm run build` 均通过。实机效果需 `npm run tauri dev` 双击 Git Bash / CMD 确认首行不再空白、banner 仍在。
 
 ## 2026-11-07 本地 CMD 编码与中文（第一刀）：启动切 UTF-8 + 状态栏显示真实编码
+
 - 背景/动机：按开发节奏先着重本地 cmd、远程 SSH 后置。中文 Windows 下 `cmd.exe` 默认 OEM 代码页 CP936，中文输出为 GBK 字节，而 `TermState::feed_bytes` 交给 vte 按 UTF-8 解析 → 中文乱码；同时 `StatusBar.vue` 把编码写死为 `UTF-8`，无论当前会话实际编码。本次只解决「编码与中文」这一件事。
 - 关键改动点：
   1. `src/session/local.rs`：`ShellKind::Cmd` 启动命令由裸 `cmd.exe` 改为 `cmd.exe /D /K "chcp 65001 >nul"`——`/D` 跳过 AutoRun 注册表脚本、`/K` 执行后保持交互会话、`>nul` 抑制 "Active code page" 提示行。让 cmd 输出/输入字节统一为 UTF-8，vte 零改动即正常显示中文，IME 中文输入（`write_session` 发 UTF-8）也被正确接收。新增 `ShellKind::encoding()` 返回 `(编码名, 代码页)`，CMD/AdminCmd 为 `("UTF-8", 65001)`，其余为 `("UTF-8", 0)`。
@@ -692,6 +2776,7 @@
 - 验证：`cargo fmt --all`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`npm run build`（vue-tsc + vite）均通过。中文显示需 `npm run tauri dev` 实机确认（如 `dir` 中文目录名、IME 输入中文）。
 
 ## 2026-10-24 Phase6 开工：M0 安全加密存储 + M1(部分) known_hosts 主机密钥钉固
+
 - 背景/动机：开始实现 Phase 6（拆解见 `PHASE6-PLAN.md`）。采用默认决策：加密用 `ring`（russh 已在用，尽量零新增下载）、主机密钥 TOFU 钉固、SFTP/监控后续复用当前活动具体会话连接。
 - 关键改动点：
   1. M0 `src/secrets.rs`（新增）：`SecretsStore`（AES-256-GCM 整体加密单文件 `secrets.bin` + 32 字节随机主密钥 `master.key`，位于 app_config_dir/secrets）；命名空间 KV API；tauri commands `secret_kv_get/set/remove/list`。`Cargo.toml` 显式加 `ring 0.17`；`main.rs` 注册模块与命令。已知取舍：主密钥与密文同机存放（后续可升级 OS keyring）。
@@ -699,6 +2784,7 @@
 - 验证：`cargo check` 通过。M1 剩余（密钥登录 `authenticate_publickey`）与 M1b/M2–M6 待续。
 
 ## 2026-10-25 Phase6 M1 密钥登录 + M1b 暴露底层 SSH Handle
+
 - 背景/动机：继续 Phase6。M1 补齐 SSH 公钥（密钥）登录，保留现有 password 方案；M1b 暴露底层 russh Handle 供 SFTP/资源监控在同一连接开额外 channel（不影响交互式 PTY）。
 - 关键改动点（`src/session/ssh.rs`、`src/session/mod.rs`）：
   1. `SshConnectParams` 新增 `public_key: Option<PublicKeyRef>`（公钥认证引用：私钥可来自加密存储 `keys` 命名空间的 `key_id`，或内联 `key_data`，可选 `passphrase`）；为 None 时退回密码登录——**现有 password 方案完全保留**。
@@ -709,6 +2795,7 @@
 - 依赖说明：未新增 crate（私钥解析复用 russh 自带 `russh::keys`，加密沿用 `ring`）。
 
 ## 2026-10-25 Phase6 M4 新建主机弹窗认证改造（密钥/私钥替代明文 password + bindings 维护）
+
 - 背景/动机：M1 公钥登录已就绪但前端无法触发；M3 密钥管理面板已可生成/导入密钥。M4 把认证从「仅明文 password」升级为「密码 / 密钥库引用 / 内联私钥」三选一，并维护 主机→密钥 绑定。
 - 关键改动点：
   1. 后端 `create_ssh_session`（`src/session/mod.rs`）新增 `public_key: Option<ssh::PublicKeyRef>` 参数；构造 `SshConnectParams` 时填入（原 `public_key: None` → 用参数）。认证逻辑（M1 的 `authenticate`）优先公钥、回退密码。新增公钥引用护栏（内联私钥 ≤16KB、key_id 长度护栏）。
@@ -720,6 +2807,7 @@
 - 下一步：M5 SFTP 文件管理器（复用 M1b 的 russh Handle 开 sftp channel）、M6 资源监控。
 
 ## 2026-10-27 Phase6 M5 SFTP 文件管理器（复用 M1b Handle 开独立 SFTP channel）
+
 - 背景/动机：M1b 已暴露 SSH 会话底层 russh Handle 供复用；M4 让前端可触发公钥登录。M5 在同一连接上开独立的 SFTP subsystem channel，提供远程文件浏览/上传下载/新建目录/删除/重命名，与 PTY 交互式会话互不干扰。
 - 关键改动点：
   1. 依赖：`Cargo.toml` 新增纯 Rust 的 `russh-sftp = "3.0.1"`（与 russh 0.62 兼容，未冲突；传递引入 dashmap/tokio-util/serde_bytes 等）。
@@ -730,6 +2818,7 @@
 - 下一步：M6 资源监控（复用 M1b Handle 开 exec channel 采集 CPU/内存/磁盘）。
 
 ## 2026-10-27 Phase6 M6 资源监控（复用 M1b Handle 开 exec channel 采集 CPU/内存/磁盘）
+
 - 背景/动机：M1b 已暴露 SSH 会话底层 russh Handle 供复用；M5 已用其开 SFTP channel。M6 在同一连接上开独立的 exec channel，执行只读采集命令解析 `/proc` 与 `df`，提供远端 CPU/内存/磁盘/负载/开机时长的实时概览，与 PTY 交互式会话互不干扰。
 - 关键改动点：
   1. 后端 `src/monitor.rs` 新建：命令 `monitor_snapshot`（async）；`run_exec` 复用 M3 `key_push` 的 exec 模式（`channel_open_session` + `exec(true, cmd)` + 读 `ChannelMsg::Data`）；采集脚本纯只读（awk 解析 `/proc/stat`、`/proc/loadavg`、`/proc/meminfo`、`/proc/uptime` 与 `df -B1 /`），按前缀分段解析；CPU 使用率基于两次采样的节拍增量（用 `OnceLock<Mutex<HashMap<session_id,(busy,total)>>>` 存基线，首帧为 0）；解析处对缺失字段降级为 0（安全护栏）。
@@ -740,6 +2829,7 @@
 - 下一步：Phase6 收尾（资源监控 NET 曲线、递归删目录等增强可后续补）。
 
 ## 2026-10-25 Phase6 M2 凭据对库 + M3 SSH 密钥管理面板
+
 - 背景/动机：继续 Phase6。M2 提供凭据对 CRUD（加密落盘 + 脱敏）；M3 提供密钥生成/导入/列表/详情/删除/推送公钥，并接前端面板。
 - 关键改动点：
   1. M2 凭据对（`src/secrets.rs`）：新增 `credential_list/create/delete/get`，存于加密存储 `credentials` 命名空间；列表脱敏（只回传 `has_password`，不回传明文密码）；`credential_get` 回传明文仅用于连接（Rust 内存，前端不常驻）。
@@ -749,24 +2839,28 @@
 - 取舍/待续：RSA 生成暂未实现（`key_generate` 对非 ed25519 返回提示改用「导入」）；主机→密钥/凭据的 `bindings` 维护留待 M4（新建主机弹窗引用时填充）。
 
 ## 2026-10-24 修复：管理员 CMD 项不显示（available 判定疏漏）
+
 - 背景/动机：用户本地环境列表看不到「管理员 CMD」。
 - 根因：① `detect_local_shells` 新增了 admincmd 候选，但 `shell_available("admincmd")` 无分支、落 `_ => false`，启动 seed 时被 `if !s.available { continue; }` 跳过；② 属 Rust 改动，`tauri dev` 需重启重新编译才生效（前端 HMR 不重编 Rust）。
 - 关键改动点（`src/session/local.rs`）：`shell_available` 增加 `"admincmd" => path_exists("C:\\Windows\\System32\\cmd.exe")`（与 cmd 同源；gsudo 是否存在运行时再校验）。
 - 验证：`cargo check` 通过；需重启 `tauri dev` 重新编译后生效。
 
 ## 2026-10-24 修复：回看历史时行号/时间只显示顶部一小段（gutter 下界量纲错误）
+
 - 背景/动机：连接后多行回车超过一屏，向上滚动回看历史，行号/时间只出现在视口顶部一部分、下方全空（截图 1–28 行有、下面没有）。
 - 根因：`TerminalCanvas.vue` gutter 下界用 `inputRow = cursor_y - display_offset`（这是「内容行 lid」量纲），却与屏上行 `line.row` 比较。仅 `display_offset=0` 时两者相等；向上回看时 `display_offset` 增大使 `inputRow` 变小，导致只有顶部 `row<=inputRow` 的行被标注。
 - 关键改动点：下界改为按屏上行判断——`display_offset>0`（回看历史）时 `inputRow = rows-1`（可见行都是真实历史内容，整屏标注）；`display_offset=0`（实时底部）时 `inputRow = cursor_y`（只标到输入行，下方屏幕留白不标）。
 - 验证：`vue-tsc` + `vite build` 通过，lint 零错误；纯前端绘制修正。
 
 ## 2026-10-24 全局所有"手指"光标统一为默认箭头（pointer/not-allowed→default，不做特殊处理）
+
 - 背景/动机：用户要求所有出现手指（pointer）的地方一律换成箭头，禁用态也不做特殊（not-allowed 一并换）。
 - 关键改动点：全局（`frontend/src`）把 `cursor: pointer` 与 `cursor: not-allowed` 全部改为 `cursor: default`（grab/grabbing 此前已改）。覆盖 BroadcastTargetDialog / BroadcastBar / TitleBar / PaneView / NewHostDialog / SettingsPage / SearchPanel / QuickCommandsPanel 及侧栏 shared / GroupTree / SessionPanel。
 - 保留：`cursor: text`（终端/输入框文本光标）与 `col-resize`/`row-resize`（分隔条调整）——非手指且有功能意义。
 - 验证：全局搜索无 pointer/not-allowed/grab/grabbing 残留；`vue-tsc` + `vite build` 通过，lint 零错误。
 
 ## 2026-10-24 侧栏列表"手指"光标统一改为默认箭头（pointer→default）
+
 - 背景/动机：鼠标移到侧栏连接管理等列表上时光标变手指（pointer），用户使用大光标时希望一律箭头、避免误判/误触。
 - 关键改动点：
   1. `side-panel-shared.css`：`.sp-head`/`.sp-item`/`.sp-tool`/`.modal-actions .btn`/`.group-pop div` 的 `cursor: pointer` → `default`（弹窗禁用态 `not-allowed` 保留）。
@@ -775,12 +2869,14 @@
 - 验证：`vue-tsc` + `vite build` 通过，lint 零错误；纯 CSS 光标调整。
 
 ## 2026-10-24 去掉侧栏面板标题栏抓手光标（grab→default）
+
 - 背景/动机：鼠标放到「连接管理」等侧栏面板标题上时光标变成抓手（grab/grabbing），用户使用大光标时抓手非常显眼，想点菜单栏菜单时易被误判/误触。
 - 根因：`SidePanel.vue` 的 `.panel-header`（dock 拖拽入口）设了 `cursor: grab`，`:active` 设 `cursor: grabbing`。
 - 关键改动点：`.panel-header` 与 `.panel-header:active` 的 `cursor` 均由 grab/grabbing 改为 `default`；dock 拖拽功能保留（由 pointer events 驱动，不依赖光标样式）。
 - 验证：`vue-tsc` + `vite build` 通过，lint 零错误；纯 CSS 光标调整。
 
 ## 2026-10-24 新增「管理员 CMD」本地项（gsudo 内嵌提权）
+
 - 背景/动机：用户希望在本地环境列表增加「管理员 CMD」，点击后像 WindTerm 那样弹提权确认，确认后在 MyTerm 内嵌打开管理员权限的 CMD（而非弹独立窗口）。Windows 内嵌 ConPTY 无法让子进程比父进程权限更高，须借 gsudo 桥接（普通权限 MyTerm 跑 `gsudo cmd.exe`，gsudo 弹 UAC 并把提权后 CMD 的 I/O 转回当前终端）。
 - 关键改动点：
   1. `src/session/local.rs`：`ShellKind` 增加 `AdminCmd`（derive 补 `PartialEq`）；`parse("admincmd")`；`detect_local_shells`（Windows）新增候选 `("admincmd","管理员 CMD")`（仅 Windows 显示）；`shell_command(AdminCmd)` 兜底分支；新增 `find_gsudo(app)`（优先 `resource_dir/gsudo.exe`，回退系统 PATH）；`resolve_command` 改用引号感知的 `split_cmd`，支持 gsudo 绝对路径含空格（Program Files 下）。
@@ -791,6 +2887,7 @@
 - 验证：`cargo check` 通过；前端 `npm run build` 此前已通过。运行时需 gsudo 存在方可内嵌提权。
 
 ## 2026-10-24 修正：会话序号统一由会话名自带，并给远程 SSH 补序号
+
 - 背景/动机：第三段"连接"列表需区分同一主机的多个会话；本地会话名本带序号（`1. CMD`，内容色）而远程 SSH 会话名缺序号；上版误加浅色 `.sp-idx` 导致本地出现双序号且颜色不一。
 - 根因：本地会话 display_name 走 `sessionName`(=tab 标题，带 `N. ` 前缀)，SSH 走 `ssh.displayName`(=主机名，无前缀)，两者不一致。
 - 关键改动点：
@@ -799,6 +2896,7 @@
 - 验证：`vue-tsc` + `vite build` 通过，lint 零错误。
 
 ## 2026-10-24 活动栏统一鼠标光标（撤销去放大）
+
 - 背景/动机：用户反馈鼠标在活动栏图标间移动时"鼠标光标变化"（pointer/not-allowed 切换），希望始终一种光标；上版误改为"去掉 hover 放大"并非所要。
 - 关键改动点（`frontend/src/components/ActivityBar.vue`）：
   1. 撤销去放大：恢复 `.activity-icon:hover .icon-emoji { transform: scale(1.12) }`。
@@ -806,6 +2904,7 @@
 - 验证：`vue-tsc` + `vite build` 通过，lint 零错误；纯 CSS 交互调整。
 
 ## 2026-10-24 列表图标改用品牌色 + 新建连接默认色取列表文字色
+
 - 背景/动机：侧栏分组树、已连接主机、标签页的 Nerd Font 图标统一主题蓝(#89b4fa)，单调；新建/编辑连接弹窗默认色也是蓝色，与列表文字色不符。
 - 关键改动点：
   1. `frontend/src/nerdIcons.ts` 新增 `GLYPH_COLORS` 品牌色映射（Ubuntu 橙 #e95420、Debian #d70a53、Docker #2496ed、Git Bash #f05032、PowerShell #5391fe、Windows #0078d4、macOS #a2aaad、Arch/Fedora/CentOS/NixOS 等各发行版）、`glyphColor(cp)` 与 `hostGlyphColor(h)`（用户显式 iconColor 优先；旧默认蓝 #89b4fa 视为未选色回退品牌色；未收录回退列表文字色 #cdd6f4）。
@@ -815,12 +2914,14 @@
 - 验证：`vue-tsc` + `vite build` 通过（修复 GLYPH_COLORS 中 NERD.windows 与显式 0xf17a 重复键的 TS1117）。
 
 ## 2026-10-24 修复：开启行号/时间后文本选区/光标整体右偏（漏减 gutter 偏移）
+
 - 背景/动机：选中某行 `https://www` 时实际高亮到其后约一个 gutter 宽度的字符（如 `depin.org/`），选区与点击位置错位。
 - 根因：终端内容因 gutter（时间 `[HH:MM:SS]` + 行号）整体右移 `gw = gutterChars(...) * cellW`，但鼠标事件换算内容列的 `cellFromEvent` 仅用 `(clientX - rect.left) / cellW`，未减去 gutter 字符数，导致列号整体偏大一个 gutter 宽度（时间10 + 分隔1 + 行号2 + 右留白1 = 14 字符）。
 - 关键改动点（`frontend/src/components/TerminalCanvas.vue` 的 `cellFromEvent`）：`col = Math.floor((clientX - rect.left) / cellW) - gutterChars(showLineNumbers, showTimestamps, lineNoWidth)`，再 clamp 到 `[0, cols]`。绘制侧（选区/光标）本就按 `gw + col*cellW` 反算，坐标修正后两侧一致。
 - 验证：`vue-tsc` + `vite build` 通过，lint 零错误；纯前端坐标修正，后端无改动。
 
 ## 2026-10-24 gutter 优化：显示范围以输入行(光标)为下界(含空格行) + 行号时间差异化配色 + 行号精确右对齐
+
 - 背景/动机：内容不足一屏时，屏幕下方空白行不应标注（噪点）；但输入行及其之上的空格/空行应完整标注。且行号/时间同色、行号疑似未右对齐。
 - 关键改动点（`frontend/src/components/TerminalCanvas.vue`）：
   1. （修订）显示下界改为「当前输入行（光标）」：`inputRow = snapshot.cursor_y - snapshot.display_offset`（与光标绘制同源）。只绘制 `line.row <= inputRow` 的行——输入行及其上方的每一行（**含空格/空行**）都显示行号/时间，输入行下方屏幕空白不画。撤销了此前「按是否有非空白内容过滤」的逻辑：终端空白行是空格填充，按空白过滤会误伤应显示的空格行；现统一以光标行为界，既保证输入行上方（含空格）完整标注，又避免底部无内容的屏幕留白被标注。回看历史（display_offset>0）时光标落在视口底行，故所有可见历史行均显示。
@@ -829,6 +2930,7 @@
 - 验证：`vue-tsc` + `vite build` 通过，lint 零错误；纯前端绘制调整，后端无改动。
 
 ## 2026-10-24 主屏显示缩放：Ctrl+滚轮 / Ctrl+±（含 Ctrl+0 复位）
+
 - 背景/动机：用户希望主屏终端内容可缩放查看（放大排障、缩小看更多）。要求两种入口：Ctrl+滚轮连续缩放、Ctrl+加减号单步缩放。
 - 关键改动点（`frontend/src/components/TerminalCanvas.vue`）：
   1. 固定的 `FONT_PX`/`FONT` 常量改为可变 `fontPx`/`FONT`（`let`），新增 `FONT_DEFAULT=14`/`FONT_MIN=8`/`FONT_MAX=40`/`ZOOM_STEP=1`；抽出 `updateMetrics()` 按 `fontPx` 重算 `cellW`/`cellH` 与 `FONT`（供文本/光标/选区/gutter/滚动条统一使用），`applyZoom(px)` 做范围 clamp 后调 `updateMetrics()` 并 `fitCanvas()` 重测 `cols/rows`。
@@ -838,12 +2940,14 @@
 - 验证：`vue-tsc` + `vite build` 通过，无 lint 错误。
 
 ## 2026-10-24 行号/时间功能修复：一次性大量输出时历史行漏时间（取巧批次时间）
+
 - 背景/动机：行号/时间功能上线后，跑 `ss` 等一次性超量输出时，只有最后停在屏幕上的几十行有时间，向上滚动看历史「有的行有时间、有的没有」。根因：原实现只对「当前可见窗口内的行」打时间戳；而一次性大量输出时中间数百行在到达瞬间已滚入历史区、从未进入任一帧的可见窗口，故 time 始终是 0，滚动查看即缺失。
 - 关键改动点（`src/terminal/mod.rs` 的 `TermState::snapshot`）：采用用户提议的取巧方案——不逐行记时，只在「确有新输出的 dirty tick」取一次 `now`（批次时间，同一 tick 产生的多行时间一致，即「一样就都一样」）；并把时间戳赋给「本次产生的所有行」，范围 `[prev_max_line_no+1, 实时底行(history_size+rows)]`，**含已滚入历史区、当前不可见的行**。后续滚动到这些行时从 `line_times` 取回，时间不再缺失。`line_times` 索引基于稳定的绝对内容行号（与搜索一致），scrollback 淘汰时头部 drain 同步，新增时尾部 resize。
 - 约束与权衡：同批次（同一 tick 瞬间到达）的多行时间相同，不做逐行精确时间（性能更优、实现更简）；若某批次跨多个 tick 缓慢产生，不同 tick 的 `now` 自然不同，行间时间呈现批次级差异。时间精度为「输出批次」级（≤16ms 窗口），满足排障，不引入每字符系统调用。
 - 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零警告通过；前端无改动（时间戳字段与绘制已就位）。
 
 ## 2026-10-24 主窗体显示绝对行号 + 逐行时间戳（alt-screen 自动隐藏，配置/视图菜单开关）
+
 - 背景/动机：用户希望主窗体输出带行号与每行时间便于排障，但 top/vim/less 等全屏程序（alt-screen）不显示；并要求可在配置/视图菜单开启。经确认：行号=绝对内容行号（与搜索一致）、时间=逐行精确输出时间、配置用前端本地持久化（暂不建 config.json）。
 - 后端（`src/terminal/mod.rs`）：
   - `LineSnapshot` 增 `line_no: u32`（绝对内容行号，算法与 `build_full_buffer` 一致：`(window_top+row)+history_size+1`，滚动时稳定）与 `timestamp: i64`（毫秒，0=无）；`TermSnapshot` 增 `is_alt: bool`。
@@ -858,12 +2962,14 @@
 - 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零警告通过；`npm run build` 通过。
 
 ## 2026-10-24 超屏回看历史时隐藏提示符光标（修复滚动「光标上跳」）
+
 - 背景/动机：连接终端、`ss` 等输出超屏后向上滚动（scrollback）查看历史时，实心光标块粘着它的 grid 绝对行随视口上移，从屏幕底部「向上跳」进历史内容里，影响阅读且不符合主流终端（WindTerm/Windows Terminal）在回看历史时隐藏提示符光标的习惯。
 - 关键改动点（`frontend/src/components/TerminalCanvas.vue` 绘制循环）：光标绘制条件由「`cy` 落在视口内即画」收紧为「`cy` 落在视口内 **且 `display_offset === 0`（实时底部）**」。回看历史（`display_offset > 0`）时提示符在视口外/历史区，不再绘制光标；滚回实时底部时光标重现并停在提示符处。
 - 约束与权衡：仅影响渲染（光标绘制），未改动滚动逻辑、快照结构或 Rust 后端；`term_scroll_to`/`term_scroll` 等滚动命令行为不变，搜索跳转高亮等逻辑不受影响。
 - 验证：`vue-tsc` + `vite build` 通过，无 lint 错误。
 
 ## 2026-10-24 连接管理底部分组改名为「会话」并为会话项加顺序号
+
 - 背景/动机：连接管理（SessionPanel）最底部第三段原本显示标题「连接」且无序号；用户要求该分组名为「会话」，且每个会话项按列表顺序显示序号（1/2/3…）。
 - 关键改动点（`frontend/src/components/SessionPanel.vue`）：
   1. 第三段分区标题文字「连接」→「会话」。
@@ -872,12 +2978,14 @@
 - 验证：`vue-tsc` + `vite build` 通过，无 lint 错误。
 
 ## 2026-10-24 内容超屏回看历史时敲回车自动滚回光标（提示符）处
+
 - 背景/动机：终端内容超过一屏、视口因回看历史（或搜索跳转）停在历史上方时，用户敲回车期望「回到光标/提示符处」执行，而不是让回车看似作用于历史高亮块、且后续因后端 auto-scroll 导致高亮块错位下移一行。
 - 关键改动点（`frontend/src/components/TerminalCanvas.vue`）：新增 `scrollToPrompt()`——`onKeydown` 捕获到 `Enter` 时，先读 `getSnapshot(sessionId).display_offset`，若 `>0`（停在历史上方）则 `invoke("term_scroll_to", { offset: 0 })` 把视口滚回实时底部（光标/提示符处），再发送回车。后端 `term_scroll_to` 的 `offset=0` 即实时底部，已在该位置时不重复发滚动命令，无副作用。
 - 约束与权衡：仅针对回车键（用户明确要求「敲回车」），未对所有输入键铺开；复用既有 `getSnapshot` 与 `term_scroll_to` 接口，未改动任何 Rust 后端。普通字符输入仍走原有逻辑（聚焦/搜索跳转行为不受影响）。
 - 验证：`vue-tsc` + `vite build` 通过，无 lint 错误。
 
 ## 2026-10-13 WSL 主机图标改为对应 Linux 发行版图标（取自新建窗口图标列表）
+
 - 背景/动机：WSL 主机此前在侧栏/标签页前显示通用「终端」图标（0xf120），与真实发行版不符。用户要求换成具体的 Linux 图标，且从「新建连接」弹窗的图标列表里挑一个合适的。
 - 关键改动点（`frontend/src/nerdIcons.ts`，纯前端、后端无改动）：
   1. 新增 `wslGlyph(distro)`：依据 WSL 发行版名匹配 `nf-linux-*` 图标（Ubuntu→0xf31b、Debian→0xf306、Fedora→0xf30a 等共 21 个常见发行版），未匹配到时回退「Linux (Tux)」企鹅（0xf31a，即新建窗口图标列表第一项/默认项）。
@@ -887,6 +2995,7 @@
 - 验证：`npx vue-tsc --noEmit` 零 error。建议 `npm run tauri dev` 实机确认「本地环境」下 WSL 发行版（如 Ubuntu）显示对应企鹅/发行版图标，而非通用终端图标。
 
 ## 2026-10-13 增设 WSL / SSH 启动遮罩提示（缓解冷启动数秒黑屏误判「不好用」）
+
 - 背景/动机：WSL 首次打开需数秒启动子系统，期间 PTY 无输出，终端画布纯黑，用户误以为程序坏掉。用户要求给出明确提示，告知「正在启动」而非静默黑屏。
 - 关键改动点（`frontend/src/components/TerminalCanvas.vue`，纯前端、后端无改动）：
   1. 新增 `@term-starting` 遮罩层：仅对「启动慢」的会话展示——`shell` 以 `wsl-` 开头（WSL 发行版，如 `wsl-ubuntu-24-04`）或存在 `ssh` 对象（远程连接）；本地 PowerShell/CMD/GitBash 瞬时启动，`shouldShowStarting()` 为 false，不展示。
@@ -896,6 +3005,7 @@
 - 约束与权衡：判定依据复用既有 `TermSnapshot` 流式字段（lines/runs/text），不新增后端 IPC；暖启动（已运行的 WSL 发行版）首个内容帧秒到，遮罩几乎不可见；本地瞬时 shell 完全不展示，避免无谓遮挡。`npx vue-tsc --noEmit` 零 error。建议 `npm run tauri dev` 实机确认：冷启动 WSL 时显示「正在启动 WSL 子系统…」，数秒后自动消失进入终端。
 
 ## 2026-10-13 修复 WSL 发行版名乱码（字间多空格）+ 无名空条目 + 双击打不开会话
+
 - 背景/动机：用户反馈截图——「本地环境」下除 `Ubuntu` 外多出一个无名条目；`Ubuntu` 名字每个字符间像是多了空格、风格与其它项不一致；双击该条目只开出空 tab，未建立会话。
 - 根因（探针实证）：`wsl.exe -l -q` **仅在进程环境含 `WSL_UTF8` 时输出 UTF-8，否则在管道下输出 UTF-16LE**。本机 shell 恰好设了 `WSL_UTF8=1`，但 Tauri 应用进程的环境没有它 → wsl 返回 UTF-16LE（实测无 `WSL_UTF8` 时字节为 `55 00 62 00 …`）。`enumerate_wsl_distros` 原先用 `String::from_utf8_lossy` 解码 UTF-16LE，导致：(a) 每个 ASCII 字符后夹一个 NUL（U+0000），前端渲染为「字与字之间多出空格」；(b) 末尾 `\r\0\n\0` 之后残留一个只剩 NUL 的片段，而 `trim()` 不把 U+0000 当空白 → 通过空行过滤 → 生成 `display_name` 为空、`exec_path = "wsl.exe -d \0"` 的伪主机（列表里的无名条目），双击时 `wsl -d <乱码>` 找不到发行版 → 会话立即失败，前端 `.catch` 吞错后只留空 tab（默认发行版的 `*` 标记也因尾随 NUL 未被正确去除）。
 - 关键改动点：`local.rs` `enumerate_wsl_distros` 给 `wsl.exe` **显式注入 `WSL_UTF8=1`** 强制 UTF-8 输出（确定性修复）；同时新增 `decode_wsl_output` 兜底——检测字节流是否含 NUL（ASCII 文本每两字节夹一个 0x00；合法 UTF-8 不会出现 NUL，故不误判），是则按 UTF-16LE 逐 u16 解码，否则按 UTF-8，兼容不支持 `WSL_UTF8` 的旧版 wsl；并逐行去 BOM、去默认发行版 `*` 后缀、去空行。
@@ -903,6 +3013,7 @@
 - 验证：探针实证 `WSL_UTF8` 有无时的字节差异；`wsl -d Ubuntu-24.04 -e echo WSL_OK` 输出正常；`cargo clippy --all-targets --all-features -- -D warnings` 零错误零警告；`cargo fmt --all` 已执行。待 `npm run tauri dev` 实机确认发行版名正常、无无名条目、双击可正常进入 WSL 会话。
 
 ## 2026-10-13 启动期旁路检测 Git Bash / WSL（WSL 按具体发行版名逐行展示）
+
 - 背景/动机：不是每台机器都装了 Git Bash / WSL，且可能装多个 WSL 子系统。原实现统一枚举并把 WSL 笼统显示成「WSL」。按用户要求改为启动期旁路检测：固定位置快速显示，未命中再后台搜索；WSL 不再显示「WSL」，而是以具体发行版名（如 Ubuntu / Debian）逐行展示，支持一台机器多个子系统。
 - 关键改动点：
   1. `local.rs` `detect_local_shells`（同步、固定位置、不 spawn 进程）：只 seed PowerShell / PowerShell 7 / CMD / 标准路径 Git Bash，移除笼统的「WSL」候选，启动瞬时、不阻塞 UI。
@@ -916,6 +3027,7 @@
 - 验证：`cargo check` 通过；`cargo clippy --all-targets --all-features -- -D warnings` 零错误零警告；`cargo fmt --all` 已执行；`npx vue-tsc --noEmit` 零 error。建议 `npm run tauri dev` 实机验证多 WSL 发行版是否逐行展示、非标 Git Bash 路径是否被搜到。
 
 ## 2026-10-13 修复「输出超一屏后滚动看不到最前面内容」（滚动条误隐）并补完审计余项
+
 - 背景/动机：用户反馈「cmd 输入 ls（msys64 ls.exe）输出超过一屏后，滚动时最前面的 Windows 版本 banner 不显示了」。用真实 ConPTY 探针（spawn 真 cmd.exe + PTY 抖动 + 输入真 `ls` + 按真实应用方式逐块喂 TermState）复现并定位。
 - 探针结论（后端无缺陷，已实证）：真实启动字节为 `ESC[?9001h ESC[?1004h ESC[?25l ESC[2J ESC[m ESC[H` + banner + `ESC]0;…BEL` + `ESC[4;1H` + 提示符；msys64 `ls` 在 PTY 下输出为逐行纯文本（`\r\n` 结尾，无 ESC[2J/3J/2K）。逐块喂入后 hist 单调增长（0→1→7→17→21），**banner 始终在缓冲区最老行（buf[0]）**，`scroll(100000)` 滚顶后快照首行即 banner；`ESC[2J` 只把可见区推进历史不清历史，`ESC[3J` 才会清 scrollback（msys ls 不发）。即内容不丢、滚轮链路（wheel→pendingScroll→rAF 合并→term_scroll→scroll_display→dirty→tick 快照）健康。
 - 根因（前端，可滚但不可发现）：实测 hist=21 而 rows=30——`scrollbarThumb` 的隐藏条件写的是 `history <= rows`（应为「仅无历史」），`onMouseDown` 滚动条命中带同样是 `history_rows > snapshot.rows`。于是有 21 行历史可滚时**滚动条不显示、右缘拖拽无响应**，用户只剩滚轮每格 3 行一条慢路，体感就是「最前面的内容不显示了/无法滚动」。放大窗口后 alacritty `grow_lines` 把 scrollback 拉回可见区使 hist 坍缩（21→0 或 77→6），该误判同样触发——与上一条「放大后无法滚动」同源。
@@ -928,6 +3040,7 @@
 - 验证：真实 cmd + msys64 ls 探针逐块复现（hist 0→21、banner 留存、滚顶可见）后探针已移除；`cargo check`/`cargo test`（9 passed）通过；`npx vue-tsc --noEmit` 零 error。
 
 ## 2026-10-13 审计并修复多 tab / 放大 / 页面切换下的无法输入与无法滚动问题
+
 - 背景/动机：用户反馈「启动 cmd → 输出超出一屏 → 双击标题栏放大 → 内容无法滚动」，并要求整体排查多 tab、放大、页面切换等操作下可能的无法输入/无法滚动。对 `TerminalCanvas.vue`/`PaneView.vue`/`paneStore`/`App.vue` 与 Rust session 侧做了全链路审计，并用 alacritty `Term` 探针实证放大后的历史/滚动行为。
 - 审计结论（探针实证，非缺陷）：放大窗口时 alacritty `Grid::grow_lines` 会把 `min(新增行数, history)` 行历史拉回可见区并同步裁剪，`display_offset` 下移；内容远超一屏时放大后历史仍在、滚动正常（100 行输出 24→60 行：history 77→41，offset 3→41 可到顶，快照字段一致）；内容仅略超一屏时放大后 history=0、无历史可滚——属终端正确行为（内容已全部可见）。后端滚动链路（wheel→pendingScroll→rAF 合并→term_scroll→scroll_display→dirty→tick 快照）本身健康，「放大后无法滚动」在该场景下不是代码缺陷。
 - 关键改动点（4 处真实缺陷）：
@@ -941,6 +3054,7 @@
 - 验证：`cargo check` 通过；`cargo fmt --check` 中本次改动区域干净（存量 diff 位于未改动代码与探针 WIP，未一并重排）；`npx vue-tsc --noEmit` 零 error；IDE 诊断零新增。放大/滚动行为经探针实证（见上）。
 
 ## 2026-10-12 修复 SSH 会话放大窗口后终端不重排 / 不扩容（ISSUE-001）
+
 - 背景/动机：KNOWN_ISSUES ISSUE-001——SSH 会话放大窗口后已有内容维持旧尺寸、后续输出仍按旧宽度排版；本地 shell 会话正常。根因已定位：`ssh_session_task` 的 `resize_rx` 被两处消费且各只更新一侧——select 的 resize 分支只调 `window_change` 通知远端 PTY，不重设本地 `TermState`、不置 dirty；而 `resize_session` 到达时 task 通常正阻塞在 select 上，消息几乎总被 resize 分支取走，本地 grid 尺寸不变、下一 tick `take_dirty()` 为 false 不推快照，前端停留在旧网格（本地网格宽度决定显示换行宽度，故「不重排」与「新输出按旧宽度」同源）。
 - 关键改动点：
   - `src/session/ssh.rs` → `ssh_session_task` resize 分支：`window_change` 之后同一分支内 `term_state.lock().expect("term state poisoned").resize(cols, rows)`，本地与远端两侧在同一路径一起更新（resize 内部置 dirty，快照仍由下一 tick 统一 emit）；tick 分支 `try_recv` 排空保留作兜底并补注释说明（`TermState::resize` 幂等）。
@@ -950,13 +3064,14 @@
 - 验证：`cargo check` 通过；`npx vue-tsc --noEmit` 零 error。
 
 ## 2026-10-12 修复「连接管理」列表双击出现文字选择高亮
+
 - 现象：在左侧「连接管理」面板双击主机/会话列表项时，会选中条目文字并出现蓝色高亮。
 - 根因：列表条目样式 `.sp-item` 未设置 `user-select: none`（仅分区头 `.sp-head`/`.sp-group-title` 设了），双击即触发浏览器默认文本选择。
 - 关键改动点：为 `.sp-item` 补 `user-select: none`——`side-panel-shared.css`（覆盖「已连接主机」「连接」列表，QuickCommandsPanel 共用同样式）与 `GroupTree.vue`（覆盖「主机分组」树内主机条目）各一处；同时给内联改名输入框 `.sp-rename-input` 补 `user-select: text`，避免被父级 none 影响改名时选字。
 - 验证：`npx vue-tsc --noEmit` 通过。
 
-
 ## 2026-10-12 修复新开本地会话天生多 1 行空白 scrollback（滚动后内容整体下移一行、光标相对错位）
+
 - 现象：打开本地 cmd tab 后，在终端区向上滚动（或单击/滚动），可见内容整体下移约一行，光标相对提示符往上串了一行（其绝对位置未变），滚轮向下可滚回；「Microsoft Windows [版本 …]」横幅上方露出一行空白。
 - 根因：cmd/ConPTY 启动固定发 `ESC[2J`（= alacritty `ClearMode::All`），而 alacritty `Grid::clear_viewport` 即便在空屏上也会「至少向上滚 1 行」，把 1 行空白推进 scrollback。于是每个新建本地 cmd 会话天生带 1 行空白历史（`history_size()==1`）；此后任意正向滚动都会把这行空白露出并让可见内容整体下移一行（`display_offset` 0→1，光标 `cursor_y - display_offset` 同步上串）。用临时探针以真实 ConPTY + alacritty `Term` 逐字节重放定位：history 0→1 精确发生在 `ESC[2J` 的 `J` 字节；与 ConPTY 的「先缩后放」两次 resize 无关（不做 dance 结果一致）。
 - 关键改动点：`src/terminal/mod.rs` 的 `TermState` 新增 `discard_startup_blank_history()`，在 `feed_bytes` 每次喂入后调用；当且仅当「处于实时底部（offset==0）、历史恰好只有 1 行、且该行全为空白（空格且无属性修饰）」时调用 `grid.clear_history()` 丢弃这行幻影空白。真实输出产生的历史会使行数 > 1，条件自然不再命中，用户真实 scrollback 不会被误删。探针验证：清历史后 `hr 1→0`、可见区首行仍为启动横幅。
@@ -964,18 +3079,21 @@
 - 验证：`cargo check` 通过；`npx vue-tsc --noEmit` 通过。
 
 ## 2026-10-11 搜索覆盖整个会话缓冲区（含滚动历史）
+
 - 背景/动机：用户反馈搜索不好用——搜半天没反应、反复试才搜到，且「就是超长不好找才搜索」。根因：原搜索只遍历前端持有的「可见快照」（`getSnapshot` 仅含当前屏幕 rows 行），而快照只在后端有输出时经 `session-output` 推送，滚动查看的历史行本就不在快照里；能否命中取决于快照恰巧包含目标内容。
 - 关键改动点：后端 `terminal/mod.rs` 新增 `build_full_buffer`（遍历历史区 `Line(-history_size)` 至可见区，`abs_line = -L` 与既有 `scrollCoord` 约定一致）+ 序列化结构 `TermBuffer`/`BufferLine`；`session/mod.rs` 新增 `search_buffer` 方法与 `term_search_buffer` 命令，`main.rs` 注册。前端 `SearchPanel.runSearch` 改为对每个目标会话 `invoke("term_search_buffer")` 拉完整缓冲区后全量匹配（不再依赖 `getSnapshot` 的可见行）。
 - 约束与权衡：完整缓冲区上限由 `SCROLLBACK_LINES`（1 万行）决定，单次搜索经 IPC 传入前端全量文本匹配；超长输出命中可能很多，沿用既有 `limit`（默认 500）截断。命中后 `term_scroll_to` 跳转回对应行（`TermState::scroll` 已置脏，画面会刷新）。每行仅传文本不带颜色，搜索与结果高亮不受影响。范围仍受「全部/当前」开关控制（默认当前激活终端）。
 - 验证：cargo check 通过；vue-tsc + vite build 通过（前端 92 modules，无 lint 错误）。
 
 ## 2026-10-11 搜索默认范围改为「仅当前激活终端」
+
 - 背景/动机：搜索面板的搜索范围默认是「全部打开的终端」，但用户多数时候只想在当前正看的这个终端里找内容，默认全量反而干扰。
 - 关键改动点：`SearchPanel.vue` 的 `scope` 默认值由 `"all"` 改为 `"active"`（仅当前活动终端）；下拉项「全部打开的终端 / 仅当前终端」仍保留，需要时可手动切回全量。
 - 约束与权衡：默认收窄到当前激活会话（`pane.activeSessionId`），其余多开终端不再参与匹配，结果更聚焦；跨终端搜索仍是同一选项切换即得，无功能损失。
 - 验证：vue-tsc + vite build 通过（前端 92 modules，无 lint 错误）。
 
 ## 2026-10-11 终端窗口最大化后无法输入（失焦修复）
+
 - 背景/动机：连接终端后正常输入（如 `ls` 可执行），但点击窗口最大化/还原后立刻收不到键盘输入。后端 `create_session`/`resize_session`/`handle_input` 均为幂等（仅调整 PTY 尺寸、不关闭会话），排除后端挂掉；定位为前端焦点问题。
 - 根因：`onKeydown` 绑定在 canvas 上，靠 canvas 持有 DOM 焦点才捕获键盘事件；初始聚焦由 `props.active` 的 watch 触发 `focus()`。窗口最大化是系统级操作，会让 WebView2 失焦，而 `active` 状态未改变，focus watch 不触发，canvas 拿不回焦点，故 keydown 不再派发到终端。
 - 关键改动点：`TerminalCanvas.vue` 的 `onWindowResize`（window resize 兜底）在重算 canvas 位图后，若 `props.active` 为真且当前未在输入框/文本域/可编辑区打字（`document.activeElement` 判定），则调用 `canvasEl.value?.focus({ preventScroll: true })` 主动夺回焦点。
@@ -983,6 +3101,7 @@
 - 验证：vue-tsc + vite build 通过（前端 92 modules，无 lint 错误）。
 
 ## 2026-10-11 连接图标选择：默认选企鹅 + 区分 hover 与选中 + Linux 为主
+
 - 结论（用户澄清）：默认**应当**选中第一个图标（Linux 企鹅），真正的问题是——鼠标划过网格时，hover 高亮与「已选中」用了同款蓝色，导致划到哪个（尤其第一个）看起来都像被选中。
 - 修复① 默认选第一个：`hostIcon` 默认恢复为 `0xf31a`（企鹅）；新建/编辑预填未选时均回退 `0xf31a`；`confirmHost` 直接存 `hostIcon.value`（不再改 undefined）。
 - 修复② 区分 hover 与选中（关键）：`.icon-cell:hover` 改为中性灰边框(#585b70)+深灰底(#313244)，与 `.sel` 的蓝色边框(#89b4fa)+浅蓝底明显不同；并加 `.icon-cell.sel:hover` 让已选中项悬停仍保持蓝色。这样鼠标划过网格不再产生「被选中」的错觉。
@@ -990,6 +3109,7 @@
 - 验证：vue-tsc + vite build 通过（无 lint 错误）。
 
 ## 2026-10-11 连接管理新增「删除连接」选项
+
 - 需求：侧栏连接树（GroupTree）右键菜单原只有「编辑/打开」，现增加「删除」。
 - Rust：`session/mod.rs` 新增 `SessionManager::remove_host`（从注册表 `inner.hosts` 移除并 `emit_list`），并加对称 Tauri 命令 `#[tauri::command] remove_host`；`src/main.rs` 的 `generate_handler` 注册该命令（与 `add_host` 配对）。
 - `paneStore.ts`：新增 `closeHostTabs(hostId)`，整树收集该主机下所有 tab 后逐个 `closeTab`（同 leaf 多 tab 按序关、最后一个才收缩空 leaf），删除连接时清理其运行中会话视图。
@@ -1001,6 +3121,7 @@
 > 每次非平凡改动必须追加一条。格式与意图复用机制见 CODING_STANDARD.md 第 14 节。
 
 ## 2026-10-11 连接弹窗加宽 + 图标支持自定义颜色
+
 - 弹窗加宽：`NewHostDialog` 专属 scoped 样式把 `.modal` 宽度由 320px 提到 440px（仅影响新建/编辑连接弹窗，不改共享文件以免波及其它弹窗）。
 - 图标自定义颜色：新增 `Host.iconColor?: string`。`createHost`/`updateHost` payload 增加 `iconColor`。
   - `NewHostDialog.vue`：图标行下方新增「颜色」行——原生取色器 `<input type="color">` + 8 个 Catppuccin 预设色板（点击即填）；右侧 `×` 清除恢复默认色。所选颜色实时预览到上方图标网格（`:style` 绑定 `hostColor`）。默认空 = 沿用默认色。
@@ -1009,20 +3130,24 @@
 - 验证：vue-tsc + vite build 通过（92 modules）。
 
 ## 2026-10-11 新建/编辑连接弹窗增加 nf-linux-* 图标选择
+
 - `nerdIcons.ts`：新增 `LINUX_ICONS`（15 个 nf-linux-* 发行版/系统字形：Tux/Arch/Debian/Fedora/Gentoo/Mint/Manjaro/Raspberry Pi/Red Hat/SUSE/Ubuntu/openSUSE/Void/Slackware/CentOS/FreeBSD），codepoint 取自 Nerd Fonts Seti-UI「linux」集，随打包的 AdwaitaMono Nerd Font 分发无需本机安装。`hostGlyph` 改为优先返回主机自带 `icon` 字段，否则回退原 ssh/local 默认逻辑。
 - `sessionStore.ts`：`Host` 接口加可选 `icon?: number`；`createHost` / `updateHost` 的 payload 增加 `icon`，写入并随连接保存。
 - `NewHostDialog.vue`：在「分组」行上方新增「图标」行——一排自动换行的 Nerd Font 字形按钮组成的网格，选中项蓝色高亮（`rgba(137,180,250,0.18)` + `#89b4fa`）；新建默认 Tux(0xf312)，编辑时预填主机已有 `icon`。提交时把 `icon` 一并传给 store。
 - 图标在侧栏分组树（GroupTree）与主区 tab（PaneView）均经 `hostGlyph` 渲染，故用户所选图标自动同步到两处，无需额外改动。
 - 验证：vue-tsc + vite build 通过（92 modules）。
+
 > 新条目置顶，条目之间仅空一行，不使用 `---` 分隔线。
 > 预开发阶段（一行代码没写之前）的所有规范/架构/提示词调整汇总成一条。Phase 0（代码迭代开始）后每 Phase 一条。
 
 ## 2026-10-10 快速命令提示改为真实结果 + 显示目标终端
+
 **性质**：缺陷修复（诊断 + UX）。需求：用户反馈点快速命令显示"已发送"但 WSL 无反应，需定位。
 
 **背景/动机**：上一轮已补 CR 修复"不执行"，但用户仍报无反应。排查 `putTab` 会激活新 tab、`activeSessionId` 取活动 tab sessionId、Enter 键发送 `b"\r"`（keys.rs）与快速命令补的 `\r` 一致——链路正确。仍可能：① 命令发到了非 WSL 的活动终端（提示未告知目标）；② `write_session` 实际失败被 `.catch` 吞掉、提示却乐观显示"已发送"。原 tip 是误导式乐观提示（违反诚实反馈）。
 
 **关键改动点**：
+
 - `paneStore.ts`：新增 `activeTabTitle` computed（活动 tab 标题），导出供发送提示展示目标终端。
 - `quickCommandStore.ts`：`sendCommand` 改 `async` 返回真实结果 `{ ok, name, target, error? }`，`await invoke` 后如实返回；快捷键触发把结果带入 `quick-command-triggered` 事件。
 - `QuickCommandsPanel.vue`：`onSend`/`onShortcutTriggered` 按真实结果提示——成功显示「已发送「X」到 <终端名>」；无终端显示「请先打开终端」；失败显示「发送失败（<终端>）：<原因>」。
@@ -1032,11 +3157,13 @@
 **验证**：`npx vue-tsc --noEmit` 零 error；lint 零诊断。待用户复测确认 tip 指向与成败。
 
 ## 2026-10-10 修复快速命令发送不生效（缺 CR 不执行）
+
 **性质**：缺陷修复。需求：快速命令 ▶ / 全局快捷键点击后终端无响应。
 
 **背景/动机**：用户反馈快速命令不起作用、疑问是否 Phase 4 未实现。排查确认 Phase 4 的真实发送已接通（`sendCommand` 调 `write_session`），但命令缺换行符——ConPTY 行模式需 `CR(\r)` 才执行，`LF` 仅回显不执行；后端 `broadcast_command` 已正确补 `b'\r'`，快速命令路径漏补，故命令写入 PTY 却不回车、shell 无响应。面板 tip 仍写「Phase 4 接真实终端后生效」误导。
 
 **关键改动点**：
+
 - `quickCommandStore.ts`：`sendCommand` 发送前补 `CR`（已含 `\r`/`\n` 行尾则不重复补），与 `broadcast_command` 一致；无活动终端返回 `null` 由调用方提示先开终端。
 - `QuickCommandsPanel.vue`：`onSend`/`onShortcutTriggered` 提示区分「已发送当前终端」与「请先打开终端」；清理 3 处 `（Phase 4）` 占位文字；组件头注释改为「发送已接通，持久化/快捷键冲突收编待做」。
 
@@ -1045,11 +3172,13 @@
 **验证**：`npx vue-tsc --noEmit` 零 error；lint 零诊断。
 
 ## 2026-10-10 对照修订后 TS 规约审查并修复前端代码
+
 **性质**：代码审查 + 缺陷修复。需求：按修订后的 TS_CODING_STANDARD.md 复查 `frontend/src` 合规性。
 
 **背景/动机**：刚据豆包评审修订完前端规约（区分 error/warning、Canvas `will-change` 标准化、rAF 禁大对象分配、triggerRef 同模块等），需回查既有代码是否仍合规、有无真实缺陷。
 
 **关键改动点（4 处明确违规/bug 已修）**：
+
 - `TerminalCanvas.vue`：Canvas CSS `will-change: contents`（非标准）→ 改 `contain: paint layout; will-change: transform;`（对齐 1.4.2）。
 - `TerminalCanvas.vue`：绘制热路径每 run 做 `[...run.text].some` 分配数组 → 改 `for...of` 按码点迭代，零分配（对齐 1.2.3）。
 - `quickCommandStore.ts`：`bindShortcutTrigger` 匿名监听、无幂等保护（重复调用会重复发命令且不可移除）→ 加 `shortcutListenerBound` 锁 + 命名句柄（对齐 1.5）。
@@ -1062,11 +3191,13 @@
 **验证**：`npx vue-tsc --noEmit` 零 error；lint 零诊断。
 
 ## 2026-10-10 修订 TS_CODING_STANDARD.md（据豆包评审逐条修正）
+
 **性质**：流程/规范修订。需求：按豆包评审修正前端规约中理想化/有张力/技术偏差/缺失项。
 
 **背景/动机**：豆包评审指出硬门槛理想化（warning 一刀切、noUnusedLocals 误伤 SFC）、规则张力（一次只做一件事 vs 性能 checklist）、技术偏差（Canvas will-change 非标准、rAF 零分配绝对化、markRaw 副作用、IPC 阈值写死、triggerRef 跨模块）、缺失（版本声明/a11y/包体积）、表述重复（DoD 与正例重列）。
 
 **关键改动点**：
+
 - 区分 error/warning：零 error 为硬门槛，warning 允许但须 PR/AICHANGELOG 逐条说明或登 `.vue-tsc-ignore`，禁 `@ts-ignore`/`const _unused` 垃圾代码。
 - Vue SFC 未用变量：由 vue-tsc 识别模板引用，ESLint 待引入（`@vue/eslint-config-typescript`）；明确禁为消报错写 hack。
 - 「一次只做一件事」粒度=功能/bug 级，commit 按关注点拆分，不要求拆 PR。
@@ -1082,11 +3213,13 @@
 **验证**：文档评审；对应前端代码尚未因此改动。
 
 ## 2026-10-10 新增 TS_CODING_STANDARD.md 前端专属规约
+
 **性质**：流程/规范建设。需求：工程 TS 代码占比大，需与 Rust 母规约同样严格的 TS/Vue 专属代码规约，聚焦性能与可维护性。
 
 **背景/动机**：现有 `CODING_STANDARD.md` 以 Rust 为核心，前端规则分散在 9.7/9.8 等节；缺少成体系的前端性能红线（响应式/rAF/监听清理/克隆决策）与可维护性条款（类型纪律、store 边界、测试、DoD）。
 
 **关键改动点**：
+
 - 新建 `TS_CODING_STANDARD.md`（母规约为 `CODING_STANDARD.md`），对齐总则并细化：性能硬约束（大对象 `markRaw`/`shallowRef`、rAF 合并与零分配、IPC 聊天抑制、Canvas 禁抗锯齿+`contain`+`v-show`、监听清理、克隆决策、v-if/v-show、key/虚拟滚动、重排）、类型纪律（strict/零 any/显式 props-emits/store 返回显式）、状态边界（App.vue 只装配、单一数据源、action 单一职责）、组件/异步/IPC/错误/命名/注释/测试/lint 规范，以及前端 DoD 与反例正例。
 
 **约束与权衡**：母规约 9.6/9.7/9.8 性能红线在本文件直接复用并扩展，冲突以母规约为准；本文件为母规约的前端补充，不自成体系重复。
@@ -1094,11 +3227,13 @@
 **验证**：文档评审；后续前端迭代按本文件第 12 节 DoD 执行。
 
 ## 2026-10-10 设置页退出时切换 dock 功能应先关闭设置页
+
 **性质**：Bug 修复 + 行为修正。需求：进入设置后点击其它 dock 功能，应先关闭设置画面、主区回到进入设置前的终端 tab 页，再切换到所点功能。
 
 **背景/动机**：原 `selectPanel` 的侧栏分支未处理「当前正处于设置页」的情况——在设置页点 资源监控/会话管理 时 `mainPage` 仍停在 `'settings'`，设置页持续渲染不关闭，被点面板只挂到侧栏，表现为「设置画面没关掉、资源监控显示不对」。
 
 **关键改动点**：
+
 - `panelStore.ts` `selectPanel` 侧栏分支开头新增：若 `mainPage.value` 非零（处于设置页），先 `getPanel("settings").active=false`、`mainPage.value=null`，并把 `showLeftSidebar/showRightSidebar` 恢复为 `sidebarVisibleBeforePage` 快照，再继续按原规则激活所点面板。页面型分支维持「进设置收起两侧栏 + 记录快照、退出恢复」不变。
 
 **约束与权衡**：仅修正「设置页 + 侧栏并存」这一状态，未改动「点已激活图标=收起该栏」的 VSCode 独占交互；返回后若某侧栏仍激活，再次点它在展开/收起间切换（同 VSCode）。
@@ -1106,11 +3241,13 @@
 **验证**：`vue-tsc` 零类型错误。手动：设置→资源监控→会话管理，设置页关闭、主区回到终端 tab、所点面板在对应侧栏展开。
 
 ## 2026-10-10 标题栏双击最大化：空白区可最大化、控件不触发
+
 **性质**：Bug 修复。需求：双击标题栏空白处应最大化/还原窗口；部分区域无响应让用户怀疑受搜索框影响。
 
 **背景/动机**：`.tb-left`/`.tb-center`/`.tb-right` 三个大容器都挂了 `@dblclick.stop`，而 `.tb-center` 是 `flex:1` 占满中间，导致整块中间（含搜索框）与左右区双击都被吞掉，只有极少数缝隙能响应，表现「有些能有些不能」。
 
 **关键改动点**：
+
 - `TitleBar.vue`：把 `@dblclick.stop` 从 `.tb-left`/`.tb-center`/`.tb-right` 三个容器移除；改为加在真正的交互控件上——菜单按钮、下拉项、布局按钮、最小化/关闭按钮、搜索 `<input>`（控件本身双击不触发最大化）。最大化按钮故意不加 `.stop`，双击它同样最大化/还原（与单击切换一致）。
 
 **约束与权衡**：单点标题栏空白仍可拖拽移动（`onDragStart` 在 mousedown 同步调 `startDragging`）；双击序列由 `onDragStart` 的 300ms 同位移判定跳过拖拽、交给 `@dblclick`。
@@ -1118,11 +3255,13 @@
 **验证**：`vue-tsc` 零类型错误。手动：双击标题栏各处空白区均最大化/还原；双击搜索框/按钮不触发窗口缩放。
 
 ## 2026-10-10 dock 面板默认左右栏归属调整
+
 **性质**：结构调整。需求：会话管理/文件管理/搜索/SSH 密钥 默认在左栏；快速命令/命令历史/资源监控 默认在右栏；设置仍为主区页面。
 
 **背景/动机**：原默认列归属不符合用户心智（搜索曾被放在 dock 底部、快速命令在左），按用户要求重排固定面板的默认 `dockSide`。
 
 **关键改动点**：
+
 - `panelStore.ts` `INITIAL_PANELS` 重排：左栏 = sessions/file-tree/search/ssh-keys，右栏 = quick-commands/command-history/resource-monitor，settings 仍 `openIn:"page"` 置底；`defaultSide` 与 `dockSide` 同步。`PanelId` 新增 `search`（先于 command-history）。
 - `icons.ts` `ICON_PATHS` 补 `search` 放大镜 SVG（否则 `Record<PanelId,string>` 缺键编译失败）。
 
@@ -1131,11 +3270,13 @@
 **验证**：`vue-tsc` 零类型错误。
 
 ## 2026-10-10 搜索改回常规 dock 面板（搜索主窗体终端文本），移除命令面板
+
 **性质**：结构调整 + 功能澄清。需求：dock 搜索应是常规 dock 图标（与上方功能一致、可独占切换），放在命令历史上方，功能是搜索主窗体终端文本（VSCode 风格），而非底部按钮 + 命令面板。
 
 **背景/动机**：之前误把 dock 搜索做成底部独立按钮 + 全局命令面板（搜索命令/功能），与用户期望「搜索主窗体文本」不符。
 
 **关键改动点**：
+
 - `panelStore.ts`：新增面板 `search`（dockSide 右、openIn 侧栏），置于 `command-history` 之前；移除 `showCommandPalette/openCommandPalette/closeCommandPalette` 状态与导出。
 - `ActivityBar.vue`：删除底部 `.activity-extra` 搜索按钮及其样式；图标统一走 `getPanelIconSvg`。
 - `SidePanel.vue`：新增 `search` 分支，渲染搜索输入框 + Phase 9 占位（检索终端滚动缓冲）。
@@ -1148,11 +3289,13 @@
 **验证**：`vue-tsc` 零类型错误；`cargo check` 不受影响（纯前端改动）。
 
 ## 2026-10-10 群发后端数据模型：单一群发会话关联多个已连接主机（仅数据模型层）
+
 **性质**：功能实现（数据模型层）。需求：群发在后端建模为「一个会话对象关联多个已连接主机」，左侧面板/网格展示不变（用户确认仅数据模型层）。
 
 **背景/动机**：原 `broadcast_command` 直接吃一串 `session_ids`，没有「群发=一个会话」的概念；为与前端 `broadcastTargets` 对齐，引入 `BroadcastSession`。
 
 **关键改动点**：
+
 - `session/mod.rs`：新增 `BroadcastMember{ host_id, session_id }` 与 `BroadcastSession{ id, members }`；`SessionManagerInner` 新增 `broadcasts` 表；新增 `create_broadcast(members)->id`、`broadcast_members(id)`、`close_broadcast(registry, id)`（回收专属 `bc_` 成员会话，已开会话保留）。
 - `session/mod.rs` 命令：`create_broadcast`/`close_broadcast` 注册到 `main.rs`；`broadcast_command` 签名由 `session_ids: Vec<String>` 改为 `broadcast_id: String`，内部按 `broadcast_members` 扇出到各 `session_id`（仍追加 CR 执行、4KB 上限、丢新策略）。
 - 前端 `sessionStore.ts`：新增 `broadcastSessionId`；`setBroadcastTargets` 调 `create_broadcast`（失败兜底仍按本地目标）；`clearBroadcastTargets` 调 `close_broadcast`；`broadcastCommand` 按 `broadcast_id` 扇出。
@@ -1166,6 +3309,7 @@
 **性质**：功能实现。需求：群发分块输出超长时应有纵向滚动条方便查看结果（终端 tab 同样受益）。
 
 **关键改动点**：
+
 - `terminal/mod.rs`：scrollback 从 0 开到 10k 行（`SCROLLBACK_LINES`）；`TermState` 新增 `scroll/scroll_to/take_dirty`（dirty 收进结构体）；`build_snapshot` 改为按 `display_offset` 平移的显示窗口遍历（`Line(window_top + row)`，负 Line 直接索引 grid 历史区）；快照新增 `display_offset`/`history_rows` 字段。
 - `local.rs`：`TermState` 装入 `Arc<Mutex<>>`（SessionHandle.term 共享给滚动 command 短锁访问；term_task 锁段内纯同步不跨 await），dirty 标志从 task 局部变量移入 TermState。
 - `session/mod.rs`：`SessionHandle` 新增 `term` 字段；registry 新增 `term_scroll/term_scroll_to`；两个 command `term_scroll`（相对 ±N 行，滚轮/Shift+PageUp）、`term_scroll_to`（绝对 offset，滚动条拖拽）已注册 main.rs。
@@ -1182,6 +3326,7 @@
 **现象**：(1) 勾选主机后「已连接主机」凭空多出条目，反复勾选持续增长；(2) 群发命令回显在分块画布上但 shell 不执行。
 
 **根因与修复**：
+
 - `TerminalCanvas` 的 `hostId` 缺省回落到 `sessionId`，BroadcastView 分块未传 → `create_session("bc_h1", host_id="bc_h1")` 把群发会话注册成新主机并推送 session-list，前端 `applySessionList` 按新主机合并进分组树。修复：BroadcastView 补传真实 `hostId`/`sessionName`；后端 `create_session` 对 `bc_` 前缀会话跳过 `manager.register_session`（群发会话是执行容器而非用户资产，不进 session-list、不涨主机 session_count）。已长出的脏数据是内存态，重启即清。
 - 群发命令追加 `\n`（LF）：ConPTY 输入按行模式处理，仅 CR 触发执行，LF 只回显不执行。修复：`broadcast_command` 改追加 `\r`——与按键路径 Enter 编码（keys.rs `"Enter" => \r`）一致，即群发模拟的正是「按下回车键」。CR 为终端标准 Enter 编码，Linux 侧 tty 行规程 ICRNL 默认转换处理，无需按会话类型区分。
 - 补充：分块未传 `shell` → `bc_` 会话按平台默认起 PowerShell，与主机所选 bash 不符。修复：BroadcastView 透传 `h.shell`（"gitbash"/"wsl" 等，ShellKind::parse 直接支持）。
@@ -1195,6 +3340,7 @@
 **需求**：用户要求实现群发分块「（Phase 4 接真实执行，此处实时显示 test-app-01 的输出）」占位对应的真实执行与实时回显。
 
 **关键改动点**：
+
 - 后端 `broadcast_command` 参数从 `host_ids`（写入主机的全部活跃会话）改为 `session_ids`（精确写入指定会话），并移除 `SessionManager` 依赖。原「写主机全部会话」会把群发命令塞进用户正在交互的 tab（vim/top 被污染），改为前端显式指定会话集合。
 - 群发会话语义：每台目标主机一个**专用群发会话** `bc_<hostId>`，由分块内终端画布挂载时幂等 `create_session` 创建（复用 Phase 3 幂等设计，重复勾选不重复建会话）。
 - `sessionStore`：`broadcastCommand` 重写为 async（`invoke("broadcast_command", { sessionIds, input })`，返回后端实际送达数）；新增 `broadcastSessionIdOf(hostId)`；删除 `lastBroadcast`（唯一消费者是占位渲染）与 `ensureHostTab` 依赖（群发不再往 pane 塞 tab）；`paneStore.ensureHostTab` 连同导出一并删除（死代码）。
@@ -1212,6 +3358,7 @@
 **需求**：用户希望 (1) 关掉「群发」tab 时自动取消所有勾选、终止当前群发；(2) 群发命令输入框放到主窗口底部，而非左侧会话面板。
 
 **关键改动点**：
+
 - `sessionStore` 新增 `clearBroadcastTargets()`：清空 `broadcastTargetIds` 并关闭群发视图 tab（幂等）。
 - `paneStore.closeTab`：被关闭的 tab 为 `kind === "broadcast"` 时调用 `clearBroadcastTargets()`，即关 tab = 取消勾选（与取消最后一个勾选的链路一致，无递归风险——tab 已先移除，二次 close 走早退）。
 - 左侧 `SessionPanel` 移除「命令群发」分区（输入框、吸底样式、第四段折叠状态）；命令输入框逻辑迁至新建的 `BroadcastBar.vue`。
@@ -1227,6 +3374,7 @@
 **背景 / 动机**：用户反馈「一勾选群发所有 tab 页都看不到了」。根因：原 `MainArea` 在 `broadcastTargetHosts.length > 0` 时用 overlay 把整个 `pane-workspace` 替换成群发网格，导致用户已开的终端 tab 全部被遮住；且发送时 `arrangeBroadcastGrid` 又会把整棵 pane 树重排，进一步打乱布局。
 
 **关键改动点**：
+
 - 群发改为「在 pane 系统内新开一个 `群发` tab，tab 内按主机分块」：`TermTab` 增加 `kind: "terminal" | "broadcast"`；`paneStore` 新增 `openBroadcastTab`/`closeBroadcastTab`（已有则激活，否则在活动 leaf 新建）。
 - `sessionStore.toggleBroadcastTarget`：勾选后自动开/激活群发 tab，全部取消则关闭之；原有终端 tab 全程不受影响。
 - 新增 `BroadcastView.vue` 承载分块网格（从 `MainArea` 迁出），`PaneView` 对 broadcast tab 渲染该组件、且不对其调 `close_session`；终端 tab 仍用 `TerminalCanvas` 且保持全部挂载 + `v-show`（后台输出订阅不变）。
@@ -1251,6 +3399,7 @@
 **背景 / 动机**：用户反馈「已连接的主机，关闭后列表不更新，只要打开就一直保留」。根因：`unregister_session` 只把 `session_count -1`，未改 `host.status`；前端「已连接」列表按 `status !== "disconnected"` 过滤，故关闭后仍判定为已连接，永久滞留。
 
 **关键改动点**：
+
 - `src/session/mod.rs` 新增 `derive_status(host_type, session_count)`：状态由「活跃会话数」单一事实来源推导——preset 主机固定 `preset`；其余有会话=`connected`、会话归零=`disconnected`。
 - `register_session` / `unregister_session` 据此设置 `host.status`；`seed_local_shells` 初始状态改为 `disconnected`（尚未开终端）。
 - 由此「已连接主机」列表随会话开关实时刷新：开终端→出现，关会话→移除。
@@ -1264,6 +3413,7 @@
 **背景 / 动机**：Phase 1~3 的会话管理面板是前端占位数据，主机/会话均不真实。Phase 4 按 PROMPT_TEMPLATE 把会话面板接到 Rust 推送的真实数据，支持多会话管理、命令群发到多台主机会话、快速命令真实写入活动终端。经与用户确认采用「真实数据优先 + 分组作视图层」（主机/状态来自 Rust，前端分组仅作展示归类、拖拽归类持久化回 Rust），本次实现「核心优先」（真实列表、双击激活、群发分块网格；快速命令配置持久化留待下一轮）。
 
 **关键改动点**：
+
 - 后端 `src/session/mod.rs` 新增 `SessionManager`（`std::sync::Mutex` 保护 HostEntry/SessionInfo 表；持有 AppHandle，状态变更经 Tauri 事件 `session.list` 推送全量快照）。新增 `HostEntry/SessionInfo/SessionList` 模型，字段对齐前端。
 - 新增 Tauri 命令：`list_sessions`（拉取快照）、`set_host_group`（拖拽归类持久化）、`add_host`（新建预设主机占位）、`broadcast_command`（把命令写入多台主机活跃会话 PTY，末尾补换行使其执行；返回送达会话数）。
 - `create_session` 增加 `host_id`/`display_name` 参数，创建会话后调用 `register_session` 登记到归属主机（会话数 +1）；`close_session` 增加 `unregister_session`（会话数 -1）。`main.rs` 在 `setup` 注入 AppHandle 并种子本机可用 shell 主机（归入「本地环境」分组）。
@@ -1274,6 +3424,7 @@
 - 主机项新增会话数 badge。
 
 **约束与权衡**：
+
 - Tauri 命令内禁 `.await`，`SessionManager` 全同步（cold path 短锁），AppHandle 存独立 Mutex、emit 时克隆后释放，不与状态锁形成嵌套竞争（打破死锁）。
 - 事件 `session.list` 为全量快照（仅状态变更时推送，非逐字符输出流），符合 CODING_STANDARD「批量事件」约束；输出流仍走既有 `session-output`（每会话 per-char）。
 - 前端分组树为客户端结构、按 Rust 主机 id 合并；仅拖拽归类/新建主机会回写 Rust，其余分组操作（建空组、排序）为前端本地态，重载不持久化（持久化留待后续 Phase）。
@@ -1287,6 +3438,7 @@
 **动机**：用户要求分组也能拖动——A 分组拖到 B 分组里成为其子分组；并且分组/主机项都可通过拖拽调整上下摆放顺序。
 
 **改动点**：
+
 - `sessionStore`：
   - 拖拽高亮状态由单一 `dragOverGroupId` 升级为带位置的 `dragOver: { id, position: 'into'|'before'|'after' }`（新增 `DropPosition` 导出类型）。
   - 新增通用 `moveNode(dragId, dragType, targetId, targetType, position)`：递归 `findLocation` 定位节点所在数组与下标；`isDescendant` 阻止把分组拖入自身子树；`into`=作为目标分组子级（host→hosts / group→children 末尾追加），`before/after`=同级前/后插入（上下重排）。非法组合按直觉回退：host 落 group 上→归入该 group；group 落 host 上→作为该 host 所在分组的子分组（前→首/后→尾）。移除旧的 `moveHost`/`dragOverGroupId`/`setDragOverGroup`。
@@ -1303,6 +3455,7 @@
 **动机**：用户指出段1 主机分组里的绿点（已连接标识）与段2「已连接主机」列表重复，可移除。
 
 **改动点**：
+
 - `GroupTree.vue`：移除主机项 `<span class="sp-dot" :class="h.connected ? 'on' : 'off'">` 的 DOM 与配套 `.sp-dot / .sp-dot.on / .sp-dot.off` 样式（仅 GroupTree 作用域使用，段2 在 `ConnectedHosts.vue` 独立样式不受影响）。主机名 `<span class="sp-name">` 直接顶到项内边距，无对齐依赖。
 
 **约束与权衡**：主机分组保留完整的增删/拖拽/双击开终端等能力，仅去掉视觉冗余的连通性标识；连通性信息仍由段2 列表承载。Host.connected 字段保留（数据语义未变）。
@@ -1316,6 +3469,7 @@
 **动机**：用户要求左侧 dock 不显示选中（高亮/指示条）状态，改为 hover 有动作、点击有动作。
 
 **改动点**：
+
 - `ActivityBar.vue`：移除 `.activity-icon.active` 背景高亮与左边缘 `.icon-indicator`（2px 蓝条）及其 DOM 元素；模板 `:class` 去掉 `active`，新增 `pulsing`。
 - 新增 `pulseId` ref：点击 `onIconClick` 切换面板后给该 icon 打 `pulsing` 类，`setTimeout(220ms)` 清除；CSS `@keyframes icon-pop`（scale 1→0.82→1）作点击回弹反馈。
 - hover：`.icon-emoji` 加 `transition: transform` 与 `.activity-icon:hover .icon-emoji { transform: scale(1.12) }` 轻微放大反馈。
@@ -1333,6 +3487,7 @@
 **动机**：用户建议标题栏再稍窄 2~4px 更协调。
 
 **改动点**：
+
 - `TitleBar.vue`：`.titlebar` 高度 `44px → 40px`；联动 `.tb-dropdown` 的 `top: 44px → 40px`（菜单对齐标题栏下沿）、`.tb-win-btn` 高度 `44px → 40px`（避免按钮溢出标题栏）。
 
 **约束与权衡**：菜单按钮 `.tb-menu-btn`（30px）、布局按钮 `.tb-layout-btn`（32px）均低于 40px，不受高度缩减影响；下拉菜单位置仅依赖 titlebar 高度，已同步。
@@ -1346,6 +3501,7 @@
 **动机**：(1) 用户指出右上角最大化按钮在「已最大化/未最大化」时图标无区别，应可区分；(2) 后续用户认为 `▢/▣` Unicode 字形「有些怪」，要求与 VS Code 风格一致。
 
 **改动点**：
+
 - `TitleBar.vue`：窗口控制三个按钮（最小/最大/关闭）整体改为内联 SVG，路径取自 VS Code `codicon`（`chrome-minimize`/`chrome-maximize`/`chrome-restore`/`chrome-close`），`viewBox=0 0 16 16`、`fill: currentColor`，尺寸 12px，与 VS Code 标题栏一致。
 - 最大化按钮按 `isMaximized` 切换图标：未最大化显方框（maximize），已最大化显「叠放双框」（restore）；提示文案同步「最大化 / 向下还原」。
 - 移除此前为区分态加的 `.is-max` 蓝字高亮——VS Code 仅靠图标形状区分，不额外染色（避免「怪」观感）；`isMaximized` 状态仍由挂载时 `isMaximized()` 初值 + `onResized` 订阅同步。
@@ -1361,6 +3517,7 @@
 **动机**：用户指出标题较窄的 tab 进入改名时，输入框因 `flex: 1` 撑满整条 tab（最宽 180px），窄标题也被拉宽，不合适。
 
 **改动点**：
+
 - `PaneView.vue`：`.t-rename` 去掉 `flex: 1`，改为 `flex: 0 1 auto; width: auto;`，并给 input 绑 `:size="Math.max(4, editingName.length || 4)"`，宽度随文字长度自适应（最小 40px）。
 - `SessionPanel.vue`：段3 改名框 `.sp-rename-input` 从无样式（默认 20 字符宽）补为 `flex: 0 1 auto; width: auto;`，同样绑 `:size` 按内容自适应（最小 60px），保持两侧一致。
 
@@ -1375,6 +3532,7 @@
 **动机**：用户实测发现「把测试环境拖到生产环境里作为二级目录」做不到——原实现把分组标题（及仅含标题的空分组整块）判成 `before/after` 同级重排，导致分组拖到分组上永远被当重排、无法嵌套。
 
 **改动点**：
+
 - `GroupTree.vue` 新增 `computeGroupPosition(e)`：落到分组**标题区**（含空分组，整块即标题）一律 `into`（嵌套）；仅落在分组**体的上/下边缘 15% 带**才返回 `before`/`after`（同级重排）；分组体内部其余区域也 `into`。
 - 分组容器 `.sp-group` 的 `dragover`/`drop` 改走 `onDragOverGroup`/`onDropGroup`（内部用 `computeGroupPosition`），不再由标题单独拦截；标题移除自身 `dragover`/`drop` 与 `drop-before/after` 类，事件冒泡到容器统一判定。
 - 新增 `.sp-group.drop-before`/`.drop-after` 蓝色上下横条（拖到分组顶/底边缘重排时），`into` 维持 `.drag-over` 左蓝条+底色高亮。
@@ -1391,6 +3549,7 @@
 **动机**：用户要求 tab 的顺序可拖拽调换（同一条 TabBar 内调整先后）。
 
 **改动点**：
+
 - `paneStore.dropOnTab(targetPaneId, targetTabId)`：新增同 leaf 内重排——读取模块变量 `dragPayload`（拖拽源），仅当 `fromPaneId === targetPaneId` 时，从 `leaf.tabs` 取出源 tab 插入到目标 tab 之前/位置（splice 重排后整体赋值触发响应式），其余情况忽略（跨 pane 移动仍由 pane 显示区 drop 负责）。
 - `PaneView.vue`：`.t-tab` 增加 `@dragover.prevent="onTabDragOver(t)"`、`@dragleave="clearDropTarget"`、`@drop.stop="onTabDrop(t)"`；新增 `dropTargetTabId` 状态与 `onTabDragOver/onTabDrop/clearDropTarget`，拖拽悬停目标 tab 高亮（`.t-tab.is-drop-target` 蓝色描边），`dragend` 一并清除高亮。tab 上的 `dragover` 仅 `preventDefault`（允许 drop），不复用 `dragOverPane`，避免误显分屏指示。
 
@@ -1405,6 +3564,7 @@
 **动机**：用户要求双击主区 tab 的「标题」即可为该 tab 所属主机再开一个会话（新 tab），免去回到段1 双击主机；改名入口是「两次有间隔单击」，与双击不冲突。
 
 **改动点**：
+
 - `PaneView.vue`：标题 `<span class="t-title">` 增加 `@dblclick="onTabTitleDblClick(t)"`；新增 `onTabTitleDblClick`（取 `t.hostId` → `session.allHosts` 反查 Host → `store.openTerminalForHost(host)` 开新 tab，沿用 `hostSeq` 编号与「再开一个终端」语义）；新建后若 `activePaneId` 存在则 `activateTab` 自动激活并联动段2/段3 高亮。无 `hostId` 或查不到主机则忽略。
 
 **约束与权衡**：复用 `openTerminalForHost`（与段1 双击/右键「打开」完全一致），故本地 shell 主机（PowerShell/CMD）双击标题即多开带编号 tab、段3 动态聚合；SSH 占位主机复用时亦开新 tab，但其段3 列表依赖静态 `sessions`（本函数不额外登记会话条目，属既有架构取舍，用户当前场景为本地环境）。
@@ -1418,6 +3578,7 @@
 **动机**：用户要求点击主区某个 tab 时，左栏「已连接主机」（段2，selectedHostId）与「会话」（段3，selectedSessionId）应自动跟随高亮到该 tab 对应的主机与会话，形成双向一致。
 
 **改动点**：
+
 - `paneStore.activateTab`：激活 tab 后，调用 `useSessionStore()` 同步 `selectedHostId` / `selectedSessionId`。hostId 取 `tab.hostId`（本地 shell tab 直接有）；SSH 占位 tab 无 `hostId` 时，从 `sessionStore.sessions` 按 `tab.sessionId` 反查 hostId；查不到则置 null。
 - `sessionStore.selectSession`：补全 `selectedHostId` 设置（原先只设 `selectedSessionId`），与文件头注释一致——按 sessionId 在 `sessions` 中反查 hostId 后写入；查不到则保持原值不覆盖。
 
@@ -1432,6 +3593,7 @@
 **动机**：用户要求会话可改名，且改名入口两处都有——左侧「会话」列表（段3）与主区 tab 标签，任一处改完另一处即时同步。序号前缀（如 `1. PowerShell`）为默认行为，改名后覆盖默认名。改名触发遵循 Windows 资源管理器习惯：对**同一项两次有间隔的单击**才进入改名——间隔太短（< 500ms，等同双击）不改名，间隔太长（> 2000ms，视为两次独立选中）也不改名，仅落在区间 [500ms, 2000ms] 才改名。
 
 **改动点**：
+
 - `paneStore`：新增 `renameTab(tabId, name)`，遍历整棵树定位 tab 并改 `TermTab.title`（唯一数据源）。
 - `sessionStore`：新增 `renameSession(id, name)`——shell 会话优先改主区 tab 标题（段3 动态读取它），静态 SSH 会话无 tab 则改静态会话列表；空名忽略。
 - `SessionPanel`：段3 会话项单击首先选中（`selectSession`），再次单击同一已选中项进入内联 `input` 编辑（`onSessionClick`），回车/失焦提交、`Esc` 取消，调用 `renameSession`；编辑态自动全选文字，`v-focus` 改为 `focus()+select()`。
@@ -1450,6 +3612,7 @@
 **动机**：用户纠正——段1「主机分组」里双击「本地环境」开新 tab 时：① 若是首次打开，应把该主机加入段2「已连接主机」；② 同时在段3「会话」增加一条带编号项；③ 段2 选中某主机时，段3 列出该主机所有已开会话供点击切换。上一条「双击不联动」理解有误，本条补正。
 
 **改动点**：
+
 - `sessionStore`：新增 `connectedHostList`（段2 展示用）= 已连接非 shell 主机（始终在列）∪ 主区有 ≥1 个 tab 的本地 shell 主机（首次打开后自动出现）；保留原 `connectedHosts`（剔除 shell）给群发等 SSH 语义使用。
 - `SessionPanel`：段2 的 `v-for` 与空态改读 `session.connectedHostList`。
 - `GroupTree.openHost`（双击/右键「打开」）：开 tab 后调用 `session.selectHost(h.id)` + `session.selectSession(id)`，使主机进入段2 选中态、段3 立即列出其带编号会话并高亮新项。
@@ -1466,6 +3629,7 @@
 **动机**：用户纠正上一条实现——(1) 第一段「主机分组」列表双击应只开新 tab，**不做会话面板联动切换**（不抢占选中态、不自动聚焦/切换）；会话切换只由第二段「已连接主机」选中后在第三段会话里点击触发。(2) 新开终端都叫同名（如 PowerShell）无法区分，需带编号。
 
 **改动点**：
+
 - `paneStore.openTerminalForHost`：新增 `hostSeq: Map<hostId, number>`，同主机内按自增序号给 tab 标题编号（`1. PowerShell` / `2. PowerShell`…），关闭后计数继续递增以便区分；函数不再写入任何会话面板选中态。
 - `GroupTree.openHost`（双击/右键「打开」）：仅调用 `pane.openTerminalForHost(h)` 开新 tab，去掉原先的 `session.selectSession(id)` 联动切换。
 - `GroupTree.onHostClick`（第一段「主机分组」单击）：**改为不再调用 `selectHost`**，即第一段单击/双击/右键都不触发会话面板切换；`onHostContextMenu` 同样去掉 `selectHost`。会话切换仅由第二段「已连接主机」单击 `selectHost` 触发。
@@ -1481,6 +3645,7 @@
 **动机**：用户要求本地环境/已连接主机都能像 SSH 一样「开多个终端」——双击 cmd 应每次都开一个新 tab（而非聚焦已有），且第三段「会话」列表应动态反映该主机已开的终端（一个主机可显示多个 cmd）。此前 `openSessionTab` 按 sessionId 去重，重复双击同一 shell 只是聚焦旧 tab，开不出多个；shell 也仅靠 sessionId 前缀 `local-<kind>` 推导，未显式传递。
 
 **改动点**：
+
 - `paneStore`：`TermTab` 增加 `hostId?` / `shell?`；新增 `openTerminalForHost(host)`——永远新建全局唯一 sessionId 的独立 tab（不复用），并记录 hostId + shell；`openSessionTab` 维持「选中即切换、去重」语义，供会话列表点击复用。
 - `TerminalCanvas`：新增 `shell?` prop，调 `create_session` 时显式透传 `shell`（替代原先恒为 `null`），后端据此启动正确 shell；`PaneView` 向 `TerminalCanvas` 传 `:shell="t.shell"`。
 - `GroupTree`：`openHost`（双击/右键「打开」）改为 `pane.openTerminalForHost(h)` + `session.selectSession(id)`；单击仍只 `selectHost`（不误开窗口）。
@@ -1497,12 +3662,14 @@
 **动机**：用户要求 Windows 下会话管理支持 PowerShell / CMD / Git Bash / WSL，检测环境中真实存在的才提供，并在主机分组下新增「本地环境」子分组。
 
 **后端改动（`src/session/local.rs` + `mod.rs` + `main.rs`）**：
+
 - 新增 `ShellKind` 枚举（Powershell / Pwsh / Cmd / GitBash / Wsl / UnixShell）与 `parse`、平台 `default`（Win→PowerShell，类 Unix→$SHELL）。
 - 新增 Tauri 命令 `detect_local_shells`：按平台候选清单逐个探测可用性——Windows 走 `cmd /c where` + 已知安装路径（Git Bash `C:\Program Files\Git\bin\bash.exe`、PowerShell 7 `C:\Program Files\PowerShell\7\pwsh.exe`、`wsl.exe` 等）；类 Unix 走 `sh -c command -v`。只回传 `available:true` 的。
 - `shell_command(shell)` 按种类选可执行与启动参数（Git Bash 用 `bash.exe --login -i`；WSL 用 `wsl.exe`；其余 Windows 默认带 `-NoLogo`）。
 - `create_session` 增加 `shell: Option<String>` 参数，shell 种类推导优先级：**显式参数 > session_id 前缀 `local-<kind>` > 平台默认**。这样 `TerminalCanvas` 只需传 sessionId（`local-powershell` 等）即可让后端重启对应 shell，无需改动 tab 模型。
 
 **前端改动（`sessionStore.ts` / `GroupTree.vue` / `TerminalCanvas.vue` / `App.vue`）**：
+
 - `Host` 增加 `shell?: string`；`connectedHosts`（已连接主机段）排除本地 shell 主机（避免进 SSH 会话/群发目标死路）。
 - 新增 `initLocalShells`：调用 `detect_local_shells`，仅把环境中存在的 shell 作为主机归入「本地环境」分组（`id=local-<kind>`、`shell=<kind>`、`connected:true`）。`App.vue` `onMounted` 触发，Tauri 未就绪时静默跳过。
 - `GroupTree` 点击本地 shell 主机：`pane.openSessionTab({ id: 'local-<kind>', name })` 直接开本地终端；本地 shell 主机 `draggable=false`（不可拖入其它分组）。
@@ -1539,11 +3706,12 @@
 **动机**：落实 PROMPT_TEMPLATE 阶段表 Phase 3——每个终端 tab 接一个真实本地 PTY，Rust 侧 VT 解析 + grid 快照批量推送，前端 Canvas 2D 真实字符渲染，验收「敲命令出输出、Ctrl+C/D 生效」。
 
 **改动**：
+
 1. `src/terminal/keys.rs`（新增）：key_event_to_bytes 纯函数——Ctrl+字母/散点控制字符、方向键/编辑键 CSI 序列（含 1;mod 修饰编码）、F1-F12（SS3/CSI）、Alt 前缀 ESC 组合、UTF-8 可打印字符；附 8 个单测（cargo test 全过）。
-2. `src/terminal/mod.rs`（新增）：TermState 封装（Term<VoidListener> + vte Processor + 自定义 GridSize 实现 Dimensions，scrolling_history=0 留 Phase 8）；build_snapshot 按连续同色 cell 游程编码生成可见区快照（颜色 id 约定：0/1=默认 fg/bg、2..257=调色板、≥0xFF000000=真彩 RGB；flags bit0 bold/bit1 italic/bit2 dim），宽字符 spacer 跳过由前端按字符 advance 渲染。
+2. `src/terminal/mod.rs`（新增）：TermState 封装（Term<VoidListener></voidlistener> + vte Processor + 自定义 GridSize 实现 Dimensions，scrolling_history=0 留 Phase 8）；build_snapshot 按连续同色 cell 游程编码生成可见区快照（颜色 id 约定：0/1=默认 fg/bg、2..257=调色板、≥0xFF000000=真彩 RGB；flags bit0 bold/bit1 italic/bit2 dim），宽字符 spacer 跳过由前端按字符 advance 渲染。
 3. `src/channel.rs`（新增）：PTY 输出→Term 用有界丢旧队列 DropOldQueue（容量 256；std mpsc 的 SyncSender 无 receiver 访问权做不到丢旧，故以 Mutex+VecDeque 实现 push 满丢旧/drain mem::take 零分配排空）；前端输入→PTY stdin 走 tokio mpsc(256) try_send 丢新。
 4. `src/session/local.rs`（新增）：spawn_local_session 每会话恰好 2 个后台任务——spawn_blocking PTY 读循环（栈上 4KB 缓冲，EOF 断连）+ tokio Term task（16ms tick 排空队列→parser.advance 攒包→快照 emit `session.output`；select 即时消费键盘输入写 writer / resize 改 grid）。
-5. `src/session/mod.rs`（新增）：SessionHandle（input_tx/resize_tx/master/child）+ SessionRegistry（Mutex<HashMap>，闭包式短锁访问，command 全同步无跨 await 持锁）；5 个 command：create_session（幂等，存在即 resize）/handle_input/write_session（4KB 上限，IME/群发预留）/resize_session/close_session（先 kill 后 remove）。
+5. `src/session/mod.rs`（新增）：SessionHandle（input_tx/resize_tx/master/child）+ SessionRegistry（Mutex<HashMap></hashmap>，闭包式短锁访问，command 全同步无跨 await 持锁）；5 个 command：create_session（幂等，存在即 resize）/handle_input/write_session（4KB 上限，IME/群发预留）/resize_session/close_session（先 kill 后 remove）。
 6. `src/main.rs`：装配三模块 + 注册 commands（业务不进 main）。
 7. `frontend/src/components/TerminalCanvas.vue`（新增）：纯渲染组件——订阅 session.output 过滤 sessionId，快照存普通变量（禁入 reactive）；rAF 脏检查（无新快照直接 return）；游程绘制（纯 ASCII 整串 fillText 合并调用、混排逐字符网格 advance、bold 0-7 色提升亮色、dim 降透明度、block 光标）；DPR 适配 + imageSmoothingEnabled=false + contain:paint；keydown 保留组合（F5/F11/F12/Ctrl+Shift+I/J/C/R）放行、其余 preventDefault 后 invoke handle_input；compositionend→write_session；ResizeObserver→行列变化才 debounce 80ms resize；挂载即 create_session（幂等），v-show 保持后台 tab 会话持续输出。
 8. `components/PaneView.vue`：灰框占位替换为 TerminalCanvas（每 tab 一个，v-show 显隐）；× 关闭按钮 → closeTabAndSession（显式 close_session；组件卸载不关会话——拖拽分屏也会销毁重建组件）。
@@ -1564,6 +3732,7 @@
 **动机**：落实 PROMPT_TEMPLATE 阶段表 Phase 2——把主区从 Phase 1 占位升级为 VSCode 式 pane/tab 工作区，并预置 Phase 3 起所有异步任务依赖的 tokio runtime，为接 PTY 留好装配位。
 
 **改动**：
+
 1. `stores/paneStore.ts`（新增）：pane 二叉树模型（PaneLeaf=容器+tabs / PaneSplit=方向+ratio+双子）；actions 覆盖 openSessionTab（会话选中联动，已有 tab 激活不重复开）、activatePane/activateTab、closeTab（空 leaf 自动收缩树）、splitTab（右键拆分）、setSplitRatio（分割条拖拽）、tab 拖拽分屏（beginTabDrag/dragOverPane/dropOnPane：中心=移动 tab，四边 25% 区域=边缘分屏）。树形变化用不可变重建（节点数小，成本可忽略），单 leaf 内 tab 增删用就地 mutate；dropHint 为跨 pane 实例的单一放置指示状态。
 2. `components/PaneView.vue`（新增）：递归渲染 pane 树——split 分支输出双子树 + 可拖拽分割条（pointer capture，按方向换算占比，clamp 0.15~0.85）；leaf 分支输出 TabBar（点击激活 / × 关闭 / HTML5 拖拽 / 右键「向右拆分/向下拆分」菜单）+ Canvas 2D 灰框占位（contain: paint，居中提示文案，Phase 3 替换真实绘制）+ 放置指示遮罩。右键菜单 Teleport 到 body，全局关闭监听随实例卸载清理。
 3. `components/MainArea.vue`：占位分支替换为 pane 工作区（优先级保持 设置页 > 群发分块 > pane）；watch 会话选中 → `paneStore.openSessionTab`（immediate，启动即开 s1 的 tab）；树空显示空态占位。
@@ -1580,6 +3749,7 @@
 **动机**：讨论 SSH 密钥面板是否需要会话式分组折叠——结论是不需要（密钥数量级小，业界均为平铺，信息密度优先）；用户进一步提出参照 WindTerm OneKey，把面板分为上（密钥）/下（凭据对）两块。
 
 **定稿内容**（写入 Phase 6 行与验收标准）：
+
 1. 密钥列表（上块）：生成 ed25519/RSA / 导入 / 删除（提示绑定主机数）/ 行内算法徽标 + 指纹 + 绑定计数 / ⬆ 一键推送公钥到 authorized_keys。
 2. 凭据对库（下块）：用户名+密码 独立成库（OneKey 模式），新建主机时选用、连接时未配置认证自动提示选择；落盘加密存储。
 3. 新建主机弹窗认证方式改为「凭据对 / 密钥」引用，替换 Phase 1 占位的明文密码字段。
@@ -1592,6 +3762,7 @@
 **动机**：用户要求新建命令时可设置快捷键、已有命令可二次编辑、列表中在名称前显示快捷键方便直用。
 
 **改动**：
+
 1. `quickCommandStore.ts`：`QuickCommand` 增加 `shortcut` 字段；导出 `normalizeShortcutEvent`（修饰键顺序固定 Ctrl+Alt+Shift+Meta，录制与全局匹配共用同一规则）；`ensureGroup` 抽出供新建/编辑共用；新增 `updateCommand`（编辑）；新增 `bindShortcutTrigger`（全局 keydown 匹配 → 占位发送 + 广播 `quick-command-triggered` 事件；输入框聚焦时不拦截；TODO Phase 9 收编统一快捷键管理并处理与标题栏快捷键冲突）。
 2. `QuickCommandsPanel.vue`：命令行名称前显示快捷键徽标（等宽字体蓝描边）；hover 操作加「编辑」（铅笔），弹窗改为新建/编辑二合一（标题/按钮文案随 editingId 切换）；快捷键录制输入（点击聚焦后按组合键即录制，Esc 清除，× 清空按钮）；监听全局触发事件显示提示。
 3. `App.vue`：挂载时调用 `bindShortcutTrigger()` 一次（面板开合不影响快捷键生效）。
@@ -1606,6 +3777,7 @@
 **动机**：用户要求快速命令面板像会话面板一样支持新建、分组、折叠。
 
 **改动**：
+
 1. 重构：抽取 `side-panel-shared.css`（分区头/折叠箭头/条目/工具按钮/弹窗/分组下拉），SessionPanel 与 QuickCommandsPanel 通过 `<style scoped src>` 共享，SessionPanel 样式块瘦身约 200 行（视觉零变化）。
 2. 新增 `quickCommandStore.ts`：单级分组 + 折叠 + 命令 CRUD；新建命令时分组可填可选（填新名自动建组、名称缺省取命令首词）；删除分组时组内命令上移到未分组（不丢数据）；▶ 发送为 Phase 4 占位（TODO 标注写入活动 pane PTY）。
 3. 新增 `QuickCommandsPanel.vue`：分组行（点击折叠 + 计数 + hover 删除）、命令行（名称 + 等宽字体命令预览 + hover 发送/删除，depth 缩进）、折叠所有与分组折叠联动、新建命令/分组弹窗复用共享样式；展示行在 computed 中扁平化（分组行 + 命令行单循环渲染，避免模板重复）。
@@ -1621,6 +3793,7 @@
 **动机**：群发后各主机执行结果不同，需要并排直接对比。用户要求勾选目标后主区自动分块（2→左右、3→左中右、4→田字），不复用现有会话 pane。
 
 **改动**：
+
 1. `sessionStore.ts`：新增 `broadcastTargetHosts`（目标主机列表计算属性，主区按此渲染）、`lastBroadcast`（最近群发命令）；`broadcastCommand` 群发时回填 `lastBroadcast`，TODO 标注 Phase 4 改为订阅各主机输出事件回填。
 2. `MainArea.vue`：新增群发分块视图（优先级：设置页 > 群发视图 > 会话占位）——CSS Grid 布局，`≤3 台单行铺开（2→左右、3→左中右），≥4 台按 ceil(√n) 列折行（4→田字）`；每块 = 主机头部（绿点 + 名称 + 「群发目标」徽标）+ 独立滚动输出区，未群发显示「等待群发命令…」，群发后回显 `$ 命令` + 占位说明；勾选变动实时增减分块，全部取消自动退出视图。
 3. `SessionPanel.vue`：群发提示文案改为「结果见主区分块（Phase 4 接实时输出）」。
@@ -1645,6 +3818,7 @@
 **动机**：用户需要同时向多个窗口会话执行相同命令。经讨论定名「命令群发」，位置集成在会话管理面板（不新增活动栏 icon），真实执行依赖 PTY 故写入 PROMPT_TEMPLATE Phase 4 任务行。
 
 **改动**：
+
 1. `sessionStore.ts`：新增 `broadcastTargetIds`（目标主机 Set，整体替换赋值保证响应式）、`toggleBroadcastTarget`、`broadcastTargetCount`（勾选中且仍已连接的主机数，掉线自动剔除）、`broadcastCommand`（Phase 1 占位，返回送达数，TODO 标注 Phase 4 invoke broadcast_command）。
 2. `SessionPanel.vue`：第二段「已连接主机」每行新增群发勾选框（独立于行选中，@click.stop）；面板底部新增吸底「命令群发」分区——标题行右侧显示目标计数、输入框（回车群发）+ ▶ 发送按钮，未选目标时禁用；群发后绿色提示 2.5s（计时器随组件卸载清理）；该分区纳入「折叠所有」联动。
 
@@ -1689,6 +3863,7 @@
 **动机**：用户反馈菜单（文件/编辑/视图/帮助）hover/选中态上下贴边太满，希望圆角括住文字即可；并要求下拉菜单项增加快捷键提示。
 
 **改动**（TitleBar.vue）：
+
 1. `.tb-menu-btn` 从 44px 通高改为 30px 胶囊（border-radius 6px + 垂直居中留白），hover/active 括住文字不再贴边。
 2. `MenuItem` 新增 `shortcut` 字段，下拉项右侧置灰右对齐显示快捷键提示；新增全局 keydown（Phase 9 快捷键体系前的最小实现）：Ctrl+B 主侧栏 / Ctrl+Alt+B 辅助侧栏 / Ctrl+Shift+B 活动栏 / Ctrl+, 首选项（先匹配 Alt/Shift 组合避免 Ctrl+B 截胡）。
 3. 「首选项」从 Phase 7 占位改为真实动作——打开主区设置页。
@@ -1742,6 +3917,7 @@
 **动机**：连接状态面板移除后总纲未更新；且设置改为主区独立页面后总纲的 Panel 接口描述也已过时。
 
 **改动**（PROMPT_TEMPLATE.md）：
+
 1. 布局图 Activity Bar 列移除 🔌 图标（保留行位置避免破坏对齐），「8 个 icon」→「7 个 icon」。
 2. 面板数据结构：Panel 接口改为 7 个面板并补充 `openIn` 字段说明（settings 为 page 型）；全局状态补 `mainPage`；显示逻辑与动作描述对齐 store 现实现（selectPanel page 分支、dockPanel 命名、page 型不可 dock）。
 3. Phase 6 任务行：移除「连接状态面板」及验收标准中的「SSH 延迟/带宽」（其载体面板已删）。
@@ -1785,6 +3961,7 @@
 **动机**：用户提出设置不应打开侧栏，应像 VSCode 一样在主区打开独立 Tab 页，空间更全，能容纳每个设置项的说明文字。
 
 **改动**：
+
 1. `panelStore.ts`：`Panel` 接口新增 `openIn: "sidebar" | "page"`，仅 `settings` 为 `"page"`；新增 state `mainPage`（当前打开的主区页面，Phase 2 由正式 Tab 系统替代）。`selectPanel` 对 page 型面板改为切换 `mainPage` 开合并同步图标高亮，不触碰侧栏；`activeLeftPanel/activeRightPanel` 过滤掉 page 型面板（防止 settings.active 时被侧栏渲染）；`dockPanel` 对 page 型早退（设置不可拖拽 dock）。导出 `mainPage`。
 2. 新建 `SettingsPage.vue`：标题行（设置 + × 关闭）+ 分组设置列表（外观/终端/连接），每项含名称、控件、一行灰色说明；值存组件内 reactive（Phase 7 接真实配置）；Esc 键与再次点击活动栏图标也可关闭。
 3. `MainArea.vue`：`mainPage === 'settings'` 时整页渲染 `<SettingsPage />`，否则维持原会话占位。
@@ -1830,6 +4007,7 @@
 **动机**：用户反馈拖拽主机到分组后结果不对。分析定位两处缺陷：①拖拽高亮 `dragOverId` 是递归组件各实例私有 `ref`，悬停嵌套子分组时父分组高亮残留（父子同时高亮），落点在子分组后 `onDrop` 只清子实例、`dragend` 只清源实例，父实例蓝色高亮拖完仍挂在错误分组上，Esc 取消同样残留；②`moveHost` 无条件「先移除再追加」，把主机拖回自己所在分组会被重排到列表末尾。
 
 **改动**：
+
 1. `sessionStore.ts` 新增共享拖拽悬停状态 `dragOverGroupId` 与 `setDragOverGroup(id|null)`（单一数据源，所有递归实例读写同一份，进入子分组自动覆盖父高亮）；`moveHost` 开头增加判断——主机已直属于目标分组时直接返回（保留原位，跨层移入子孙分组不受影响）；导出二者。
 2. `GroupTree.vue` 移除本地 `dragOverId`，高亮判断与读写全部改走 store；`@dragend` 改为 `session.setDragOverGroup(null)`，任意实例都能清干净全局高亮。
 
@@ -1842,6 +4020,7 @@
 **动机**：用户指出「折叠」与「展开」应算作同一操作的两种状态。原「折叠所有」按钮改为切换按钮：未全折叠时点击收起所有（三段分区 + 树内全部分组），已全折叠时点击展开所有；图标随状态在双 chevron-up / 双 chevron-down 间切换，`title` 同步「折叠所有 / 展开所有」。
 
 **改动**：
+
 1. `sessionStore.ts` 新增 `expandAllGroups()`（递归展开全部分组）与 `areAllGroupsCollapsed()`（仅判断树内分组是否全折叠，三段分区的折叠态在组件内合并）；导出二者。
 2. `SessionPanel.vue` 以 `computed` 合并三段本地折叠态与 `session.areAllGroupsCollapsed()` 得到 `allCollapsed`，`toggleAll` 按状态调用展开/折叠；按钮 `v-if` 切换两种图标与提示文案。
 
@@ -1854,6 +4033,7 @@
 **动机**：用户希望新建分组可直接用 `abc/def/hjk` 这样的「/」分隔路径一次性定义多级嵌套分组；新建主机的分组字段也沿用同一语法，主机归入路径最深处分组。
 
 **改动**：
+
 1. `sessionStore.ts` 新增 `ensureGroupPath(path)`：按 `/` 切分逐级在父级 `children` 中按名查找，缺失则新建，返回最深一层 `HostGroup`；同级重名归并、跨层允许同名。`createGroup(name)` 改为走 `ensureGroupPath`（整条路径已存在则无操作）。`createHost` 的分组定位改为 `ensureGroupPath(groupName)`，主机 push 进最深分组。移除不再使用的 `findGroup`（全局递归查找）。
 2. `SessionPanel.vue` 新建分组弹窗标签改为「路径」、占位与说明提示支持 `/` 多级；新建主机弹窗分组输入框占位提示可用 `/` 多级；`modal-desc` 内 `code` 增加深色样式。
 
@@ -1866,6 +4046,7 @@
 **动机**：用户希望在分组树里直接把主机拖到其它分组（含嵌套分组）中重新归类。
 
 **改动**：
+
 1. `sessionStore.ts` 新增 `findGroupById(groups, id)`（递归按 id 查分组）与 `moveHost(hostId, targetGroupId)`：先从原位置递归移除主机，再 push 进目标分组（跨层/嵌套均可）。导出 `moveHost`。
 2. `GroupTree.vue` 主机项加 `draggable="true"` + `@dragstart`（写入 `text/host-id`、effectAllowed=move）；分组标题加 `@dragover`（preventDefault + dropEffect=move + 高亮）、`@dragleave`、`@drop`（读取 hostId 调 `moveHost`）。脚本引入 `ref` 管理 `dragOverId` 高亮态。
 3. 样式：`.sp-group-title.drag-over` 高亮背景 + 左侧蓝条；`.sp-item[draggable]` 抓取/抓取中光标。
@@ -1899,6 +4080,7 @@
 **动机**：用户反馈拖拽到其它目录时光标变禁止、无法放置。为确认真实行为，用 Playwright + 真实 Chromium 加载构建产物，以原生 `DragEvent` 模拟「把 prod-web-01 从『生产环境』拖到『测试环境』」。
 
 **结论**：
+
 1. 光标问题已解决——`dragover` 的 `defaultPrevented === true`，说明放置目标正确 `preventDefault`，浏览器不会显示禁止图标。
 2. 移动逻辑正确——`drop` 触发 `onDrop` → `moveHost`，等待 Vue 异步刷新后，目标分组确实包含该主机、源分组不再包含（`targetHasMoved=true / sourceStillHas=false`）。
 
@@ -1933,6 +4115,7 @@
 **动机**：用户要求在「主机分组」标题栏，除已有的「新建主机」外，再增加「新建分组」与「折叠所有」两个操作，便于批量整理与收起。
 
 **改动**：
+
 1. `sessionStore.ts` 新增 `createGroup(name)`：新建顶层分组，重名忽略；新增 `collapseAllGroups()`：递归把树内所有分组标记折叠。均导出。
 2. `SessionPanel.vue` 标题栏按钮由单个「+」改为图标按钮组：新建分组（folder-plus）、折叠所有（双 chevron-up）、新建主机（plus），常驻显示且带 `title` 提示。
 3. 新增「新建分组」弹窗（复用 modal 样式，仅一个名称输入，回车确认）；`collapseAll` 同时收起三段分区与树内所有分组。
@@ -1947,6 +4130,7 @@
 **动机**：用户要求"会话管理"面板像 VSCode 资源管理器分三段——第一段主机分组、第二段已连接主机、第三段选中主机的会话（二级），且第三段选中后主窗体切换到该会话。
 
 **改动**：
+
 1. 新增 `frontend/src/stores/sessionStore.ts`：占位数据 `hostGroups`（环境分组→主机，含 `connected`）、`sessions`（hostId→会话）；选中态 `selectedHostId`（决定第三段）、`selectedSessionId`（主窗体跟随）；computed `connectedHosts / selectedHostSessions / selectedSession`；actions `selectHost / selectSession`。
 2. 新增 `frontend/src/components/SessionPanel.vue`：三段式渲染——① 主机分组（可折叠，连接状态绿点）② 已连接主机列表 ③ 选中主机的会话列表（二级），点击高亮并联动 store。
 3. `SidePanel.vue` 的 `sessions` 分支由双层占位改为 `<SessionPanel />`。
@@ -1963,6 +4147,7 @@
 **动机**：用户要求 Activity Bar / 面板标题 / 拖拽预览的图标换成类似 VSCode 的线描图标，不使用 emoji。
 
 **改动**：
+
 1. 新增 `frontend/src/components/icons.ts`：8 个面板各对应一组 24x24 viewBox 描边 SVG 路径（`stroke="currentColor"`，颜色继承文字色），导出 `getPanelIconSvg(id)`。
 2. `ActivityBar` / `SidePanel` / `App.vue（拖拽 ghost）` 的图标渲染由 `{{ panel.icon }}`（emoji）改为 `v-html="getPanelIconSvg(...)"`，并调整尺寸样式为 SVG（`:deep(.codicon)` 设 20/16/14px）。
 3. 各图标近似：会话=终端窗、文件=文件夹、快速命令=闪电、历史=时钟、设置=齿轮、SSH 密钥=钥匙、连接状态=插头、资源监控=折线图。
@@ -1998,6 +4183,7 @@
 **动机**：用户希望像文件夹一样看出层次关系、并支持多层嵌套。
 
 **改动**：
+
 1. `sessionStore.ts`：`HostGroup` 加 `children?: HostGroup[]`（递归）；分组折叠状态 `collapsedGroups` + `toggleGroup` + 递归 `findGroup` 下沉到 store；`createHost` 用 `findGroup` 按名归类（兼容多层）。
 2. 新增 `GroupTree.vue`：递归组件，渲染任意层级分组树；分组标题带 chevron 可折叠，主机与子分组按 `depth` 递增 `paddingLeft`（每层 +14px）形成缩进层次；`defineOptions({ name: "GroupTree" })` 支持自引用。
 3. `SessionPanel.vue`：第一段列表改用 `<GroupTree :groups="hostGroups" :depth="0" />`；移除组件内分组折叠逻辑（已在 store）。
@@ -2012,7 +4198,7 @@
 
 **动机**：用户希望「主机分组」下的多个分组（如生产环境/测试环境）能各自独立折叠，而非只能整体折叠整个「主机分组」段。类 VSCode 每个文件夹单独收起。
 
-**改动**：`SessionPanel.vue` 新增 `collapsedGroups`（按 group id 记录）与 `toggleGroup(id)`；每个 `.sp-group-title` 变为可点击行，左侧带 chevron（复用 `.sp-caret`，折叠 `rotate(90deg)`），点击 `toggleGroup` 切换该组主机列表 `v-show`；`.sp-group-title` 样式改为 flex 可点击行（hover 高亮标题与 caret）。
+**改动**：`SessionPanel.vue` 新增 `collapsedGroups`（按 group id 记录）与 `toggleGroup(id)`；每个 `.sp-group-title` 变为可点击行，左侧带 chevron（复用 `.sp-caret`，折叠 `rotate(-90deg)`），点击 `toggleGroup` 切换该组主机列表 `v-show`；`.sp-group-title` 样式改为 flex 可点击行（hover 高亮标题与 caret）。
 
 **验证**：`npm run build` 通过。
 
@@ -2033,6 +4219,7 @@
 **动机**：用户希望弹窗加描述说明，且字段顺序按重要性排——IP 置顶、主机名沉底，并补上"密码"字段（"填 IP 和密码就能登录"）。
 
 **改动**：
+
 1. `SessionPanel.vue` 弹窗：标题下加 `.modal-desc` 说明文字；字段重排为 **IP → 用户 → 密码 → 端口 → 分组 → 主机名**（IP 最上、主机名最下，placeholder 标注可空）；新增密码行 `type="password"`。
 2. `sessionStore.ts`：`Host` 接口加 `password?`；`createHost` 接收并存储 `password`（Phase 4 接入真实 SSH 时使用）。
 
@@ -2055,6 +4242,7 @@
 **动机**：用户反馈分组不应限定为只能选已有分组，应既能选也能直接填新分组名。
 
 **改动**：
+
 1. `SessionPanel.vue` 弹窗「分组」由 `<select>` 改为 `<input list="host-group-list">` + `<datalist>`（原生 combobox）：可下拉选已有分组名，也可直接输入新名；状态 `hostGroupId` 改名 `hostGroupName`。
 2. `sessionStore.ts` `createHost` 参数 `groupId` 改为 `groupName`：按分组名查找已有分组，命中则归入，未命中则新建分组（空名回落「默认分组」）。
 
@@ -2067,6 +4255,7 @@
 **动机**：用户反馈点击「+」后弹出框体验更好，内联表单不够聚焦。
 
 **改动**：`SessionPanel.vue`
+
 - 移除列表内的 `.sp-create` 内联表单；状态 `creatingHost` 改名 `showHostDialog`，`startCreateHost` 改名 `openHostDialog`。
 - 模板末尾用 `<Teleport to="body">` 渲染居中弹窗：半透明遮罩（点击遮罩关闭）+ 卡片「新建主机」，含主机名/分组(select)/地址/用户/端口 字段，回车确认、取消/确定按钮。
 - 样式：删除 `.sp-create*` 系列，新增 `.modal-mask / .modal / .modal-title / .modal-body / .modal-row / .modal-actions .btn(.ok)`（VSCode 深色风格，确定按钮高亮蓝）。
@@ -2090,6 +4279,7 @@
 **动机**：用户澄清本意是"新建主机"——多数终端软件里连接一台主机即等于创建一个会话；"已连接主机""活动会话"应由连接状态自动派生，不该手动新建会话。故把上轮的「+ 新建会话」入口改为「+ 新建主机」。
 
 **改动**：
+
 1. `sessionStore.ts`：`Host` 接口加 `address / user / port` 字段（为 Phase 4 真实连接预留）；`createSession` 改为 `createHost(payload)`，新建即 `connected: true`，并自动 push 一个默认 `bash` 会话（`sessions`），随即 `selectHost`+`selectSession` 切到该主机/会话——即"已连接主机"与"活动会话"自动出现。
 2. `SessionPanel.vue`：「主机分组」段标题右侧加 VSCode 风格 `+`（新建主机），点击展开内联多行表单（主机名 / 分组选择 / 地址 / 用户 / 端口）；「会话」段原 `+` 与内联表单移除（会话不再手动新建）。
 
@@ -2102,6 +4292,7 @@
 **动机**：用户反馈没有新建会话入口。当前项目为 Phase 1 纯前端占位（`main.rs` 无 PTY/Session/连接命令，`sessionStore` 全为占位数据），尚无真实 SSH 连接后端。
 
 **改动**：
+
 1. `sessionStore.ts` 新增 `createSession(name, hostId)`：在 `sessions` 生成一项（id 含时间戳+自增），并自动 `selectHost`+`selectSession` 切到新会话。
 2. `SessionPanel.vue`「会话」段标题右侧加 VSCode 风格 `+` 按钮（hover 显示，`.sp-head:hover .sp-add`）；点击在列表顶部展开内联表单（会话名输入 + 已连接主机选择 + 确定/取消），回车或 ✓ 确认、✕ 取消。默认主机取当前选中的已连接主机，无则取首个。
 
@@ -2115,7 +4306,7 @@
 
 **动机**：用户认为展开/折叠指示用 VSCode 的下箭头/右箭头 chevron 比实心三角（▾/▸）更精致。
 
-**改动**：`SessionPanel.vue` 三段 caret 由字符 `▾/▸` 换成内联 SVG chevron（线条 `stroke`）；`.sp-caret` 样式为 16px 方块居中，`.sp-caret .chev` 加 `transform` 过渡，`.sp-caret.is-collapsed .chev` 折叠时 `rotate(90deg)`（朝下→朝右），并加 `.sp-head:hover .sp-caret` 高亮。
+**改动**：`SessionPanel.vue` 三段 caret 由字符 `▾/▸` 换成内联 SVG chevron（线条 `stroke`）；`.sp-caret` 样式为 16px 方块居中，`.sp-caret .chev` 加 `transform` 过渡，`.sp-caret.is-collapsed .chev` 折叠时 `rotate(-90deg)`（朝下→朝右），并加 `.sp-head:hover .sp-caret` 高亮。
 
 **验证**：`npm run build` 通过。
 
@@ -2150,6 +4341,7 @@
 **根因**：项目从未创建 Tauri 2 的 capabilities 文件。Tauri 2 默认拒绝所有 IPC 命令，`getCurrentWindow().minimize / toggleMaximize / close / startDragging` 的调用被静默 reject（Promise 不抛到 UI），故按钮全无反应；而纯前端布局按钮（改 store）正常。上一轮移除 `data-tauri-drag-region` 后，双击最大化从未自行实现。
 
 **改动**：
+
 1. 新增 `capabilities/default.json`：授权 `core:default` 及窗口 `allow-start-dragging / minimize / maximize / unmaximize / toggle-maximize / set-fullscreen / close`。
 2. `tauri.conf.json` 主窗口显式 `label: "main"`，与 capability 的 `windows: ["main"]` 匹配。
 3. `TitleBar.vue`：容器加 `@dblclick="toggleMax"` 实现双击最大化；`.tb-left` / `.tb-right` 加 `@dblclick.stop` 避免双击按钮时误触发最大化。
@@ -2163,6 +4355,7 @@
 **动机**：用户复现——① 点击"快速命令"首次无反应、再点才生效；② 点击"设置"后该面板被 dock 到左侧、右侧栏整栏关闭。
 
 **根因**：`didDrag` 在 `pointermove` 中**任意微小移动**即置 `true`（无阈值），且 `pointerdown` 立即广播 `dock-drag-start`。点击图标时鼠标轻微抖动也会让 `didDrag=true`：
+
 - `onIconPointerUp` / `onHeaderPointerUp` 据此误调 `dockPanelByX(panel, clientX≈ActivityBar 左区)` → `dockSideFromX` 判 `left`，把右侧面板误 dock 到左侧并关掉原右栏（现象②）；
 - `onIconClick` / `onHeaderClick` 因 `didDrag=true` 跳过 `selectPanel`（现象①"无反应"），下次点击才因 `didDrag` 已复位而生效。
 
@@ -2191,6 +4384,7 @@
 **根因**：tauri 与 tauri-build 的版本号已解耦。本工程 `tauri = "=2.12.1"`，而 crates.io / rsproxy 镜像中 `tauri-build` 最高仅 **2.7.1**（之后直接 `3.0.0-alpha.3`）；原 `tauri-build = "2"` 解析到 2.6.3，其 codegen 生成的函数名与 tauri 2.12.1 宏期望的不符。另：`bundle.icon` 必须含 `.ico`（Windows 上 `generate_context!` 需要嵌入图标资源），已补 `icons/icon.ico`。
 
 **改动**：
+
 - `tauri.conf.json` 的 `bundle.icon` 加入 `icons/icon.ico`。
 - `Cargo.toml` 的 `tauri-build` 锁定为 `=2.7.1`（tauri 2.12.1 的配套 build 版本），镜像可获取。
 
@@ -2205,6 +4399,7 @@
 **动机**：上轮 VSCode 风格改完后用户反馈两点——① 自定义标题栏点击无法拖拽移动窗口；② 面板拖到右侧后左侧 dock 未隐藏。
 
 **根因与改动**：
+
 1. **标题栏拖不动**：`data-tauri-drag-region` 在当前 Tauri 2 / Windows 环境下未触发窗口拖拽。改为在 `TitleBar.vue` 标题栏容器 `@mousedown="onDragStart"`，主动调用 `@tauri-apps/api` 的 `getCurrentWindow().startDragging()`（仅 Tauri 环境生效）；所有按钮 / 下拉项保持 `@mousedown.stop` 阻止冒泡到标题栏，避免误触拖拽；移除失效的 `data-tauri-drag-region` 属性。
 2. **拖走后原栏不隐藏**：拖拽释放时 `ActivityBar` / `SidePanel` 早已调用 `store.dockPanelByX`，但 `dockSideFromX` 要求指针必须落在"对侧侧栏像素区域"内才算 dock，落点在中部主区即返回 `null`（整次拖拽取消），导致 `dockPanel` 从未执行、原栏不隐藏。放宽判定：落点在中线右侧即判为 `right`（左侧同理），贴合"拖到右边"的直觉。
 
@@ -2219,12 +4414,14 @@
 **动机**：用户要求更贴近 VSCode 的三项改进。
 
 **关键改动**：
+
 1. **拖走后原栏隐藏（需求1）**：`panelStore` 新增 `showActivityBar` / `showLeftSidebar` / `showRightSidebar` 栏显隐状态；`activeLeftPanel` / `activeRightPanel` 由"自动激活第一个未隐藏面板"改为纯 computed（不再写 side effect）；`dockPanel` 拖到新栏后把旧栏 `showXSidebar=false`（收起）、新栏 `true`（展开）；`selectPanel` 点击已 active 且栏可见时收起该栏（VSCode：再点折叠侧栏）。
 2. **统一半透明 dock 风格（需求2）**：`ActivityBar` 与 `SidePanel` 背景由 `#1e1e2e` 改为 `rgba(30,30,46,0.72)` + `backdrop-filter: blur(12px)`（VSCode 毛玻璃侧栏观感）。
 3. **自定义标题栏（需求3）**：新增 `TitleBar.vue`——左侧 logo+标题+菜单栏（文件/编辑/视图/帮助），"视图"菜单含"切换活动栏/主侧栏/辅助侧栏"布局开关；右侧布局开关按钮（≡ ◧ ◨）+ 窗口控制（最小化/最大化/关闭，用 `@tauri-apps/api` 的 `getCurrentWindow`）。`App.vue` 布局改为 column（TitleBar 在上 + `.workbench` 横向容器在下），侧栏/活动栏 `v-show` 接入 `show*` 状态，splitter 的 `v-if` 同步。`tauri.conf.json` `decorations: true → false` 启用自定义标题栏（标题栏 `data-tauri-drag-region` 提供拖拽）。
 4. **依赖**：`frontend` 安装 `@tauri-apps/api@2` 供窗口控制；标题栏按钮在浏览器 vite 预览（无 `__TAURI_INTERNALS__`）自动忽略窗口控制，避免报错。
 
 **约束与权衡**：
+
 - 窗口控制仅在 Tauri 运行时生效；`decorations=false` 后窗口边框/拖拽完全由自定义标题栏负责。
 - `activeLeftPanel`/`activeRightPanel` 去掉 auto-activate 后，某栏无 active 面板即返回 `null` → 侧栏隐藏；点活动栏对应 icon 可重新展开（栏 `show*` 置 true）。
 - 验证：`npm run build` 通过（`vue-tsc` + `vite build`）；`cargo build` 在 `decorations=false` 下重编成功（`Finished dev profile in 2.99s`）。
@@ -2236,6 +4433,7 @@
 **现象**：拖拽面板 dock 时只有到达目标栏才显示蓝色高亮，拖拽过程中看不到"拿起了什么"，缺少实时反馈。
 
 **关键改动**：
+
 1. 新增 `dock-drag-start` 事件：`ActivityBar` 的 icon `pointerdown`、`SidePanel` 的标题区 `pointerdown` 各广播一次（detail 含 `x, y, panelId`）；`dock-drag-move` 事件补充 `y` 坐标。
 2. `App.vue` 维护 `draggingGhost`（panelId/x/y）+ `ghostPanel` computed；监听 `dock-drag-start/move/end`，渲染一个 `position: fixed`、`pointer-events: none` 的 `.drag-ghost` 预览卡片，跟随指针并偏移 14px 避免遮挡；落点蓝色高亮（`dockHint`）保留。
 3. 源元素拖拽中半透明反馈：`.activity-icon.dragging`（opacity 0.35）、`.panel-header.dragging`（opacity 0.5 + 底色）。
@@ -2263,6 +4461,7 @@
 **背景/动机**：本工程 `tauri.conf.json` 位于根目录（非 Tauri 标准 `src-tauri/` 子目录），`@tauri-apps/cli` 的 `tauri dev` 因目录探测（`must contain a tauri.conf.json ... in any subfolder`）不可用；`cargo run` 也只编译运行 Rust，不会自动拉起 Vite。用户希望一条命令启动前后端。
 
 **关键改动点**（`frontend/package.json`）：
+
 1. 新增 devDependency `concurrently`。
 2. scripts 新增：
    - `"rust": "cd .. && cargo run"`（切到工程根启动 Rust 后端）
@@ -2270,12 +4469,14 @@
 3. 移除在非标准结构下不可用的 `"tauri"` 脚本（其 `tauri dev`/`tauri build` 均会因子目录探测失败）。
 
 **用法**：
+
 ```bash
 cd d:\RustWork\myterm\frontend
 npm run dev:all
 ```
 
 **约束与权衡**：
+
 - `concurrently` 并行拉起 Vite 与 `cargo run`；因 `target/` 已缓存，Rust 端增量启动约秒级，窗口打开时 Vite（默认 52173）通常已就绪。
 - 官方 `tauri dev` 会先等待 `beforeDevCommand`（前端）完成再启动 Rust，体验更稳；实现该体验需把工程迁移到标准 `src-tauri/` 结构（移动 Cargo.toml/build.rs/src/capabilities/icons/tauri.conf.json 到 `src-tauri/`，届时 conf 中既有的 `../frontend` 路径即正确）。属较大改动，按需另做。
 
@@ -2286,12 +4487,14 @@ npm run dev:all
 **背景/动机**：上一轮补齐 Tauri CLI 后，运行 `cargo build` 验证完整工具链，暴露两处阻断（均非工具链缺失，而是工程自身问题）。
 
 **关键改动点**：
+
 1. **缺失 `icons/icon.ico`**：`tauri-build` 生成 Windows 资源文件需 BMP 编码（3.00 格式）的 `icon.ico`，但 `icons/` 仅有 `icon.png`。先后用 `png-to-ico`、`to-ico` 生成的均为 PNG 压缩型 ICO，`rc.exe` 报 `RC2175 : not in 3.00 format`；最终用 Pillow（`python -c` 调 `PIL`）从 `icon.png` 生成标准 BMP 多尺寸 `icon.ico`（16/24/32/48/64/128/256），`rc.exe` 通过。
 2. **传递依赖版本错配（无 `Cargo.lock`）**：`Cargo.toml` 精确锁 `tauri = "=2.11.0"`，但工程无 `Cargo.lock`，cargo 把传递依赖浮动到最新（codegen 2.7.1 / runtime-wry 2.11.3）。`generate_context!` 宏自 2.11.x 起生成对 `tauri::image::default_window_icon_from_app_icon_resource` 的调用，而该函数直到 **Tauri 2.12.x** 才在主 crate 的 `image` 模块引入，故 `tauri 2.11.x` 系列根本无法编译（`E0425`）。
    - 修复：`Cargo.toml` 中 `tauri = "=2.11.0"` → `"=2.12.1"`；`tauri-build = "=2.6.3"` → `"2"`（放开约束，cargo 选中兼容的 2.7.1）。`2.12.1` 为最新稳定 2.x 且含该函数。
 3. **CLI 对齐**：`@tauri-apps/cli` 由 `2.11.0` 升到 `2.12.1`，与运行时版本一致。
 
 **约束与权衡**：
+
 - 升级 `tauri` 主依赖到 `2.12.1` 是使工程可编译的必要修复：原 `=2.11.0` 组合（缺 `Cargo.lock`）本身不可编译。若需严格回到 2.11.x，必须恢复与之兼容的旧 `Cargo.lock`（精确锁定 codegen/macros 旧版本），而非仅靠 `=2.11.0` 主 crate。
 - `cargo build` 已生成并提交 `Cargo.lock`，建议保留以保证可复现构建。
 - 验证结果：`cargo build` 成功（`Finished dev profile [unoptimized + debuginfo] target(s) in 1m 00s`）。
@@ -2303,10 +4506,12 @@ npm run dev:all
 **背景/动机**：检查 Phase 1 运行环境时确认 `cargo tauri` CLI 缺失（执行 `cargo tauri dev` 报错 `no such command: tauri`），其余系统依赖齐全。
 
 **关键改动点**：
+
 1. 安装官方 npm 版 Tauri CLI `@tauri-apps/cli@2.11.0`（与工程锁定的 `tauri` 2.11.0 版本一致），为预编译二进制，比 `cargo install tauri-cli` 源码编译更快更稳。
 2. `frontend/package.json` 新增该 CLI 为 devDependency，并在 scripts 增加 `"tauri": "tauri"`。此后 `npm run tauri dev` / `npm run tauri build` 等价 `cargo tauri dev` / `cargo tauri build`。
 
 **约束与权衡**：
+
 - 系统依赖已核验齐全，无需安装：MSVC 链接器（`C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64\link.exe`）、WebView2 Runtime（`C:\Program Files (x86)\Microsoft\EdgeWebView\Application\154.0.4258.53`）。
 - 前端依赖此前已 `npm install`（`esbuild` postinstall 被 allowScripts 策略拦截，但二进制已随包自带，`npm run build` 实测通过）；`vue-tsc` 类型检查与 `vite build` 均成功。
 - 验证：`node_modules/.bin/tauri --version` 输出 `tauri-cli 2.11.0`。
@@ -2319,12 +4524,14 @@ npm run dev:all
 **背景/动机**：检查 Phase 1 验收时发现 4 处 dock 拖拽相关缺陷：① 侧边面板标题区只绑定 `selectPanel`，未实现「拖拽 dock 到另一栏」（验收明确要求「面板标题区可拖」）；② ActivityBar 拖拽结束仍会触发 `@click` 导致 `selectPanel` 误选中、状态反复；③ `dock-drag-move` 事件广播后无人消费，状态 B 要求的「目标栏高亮提示」未实现；④ 拖拽坐标只用窗口中线硬判，鼠标落在主区也强制归边，未实现「主区松手取消」。
 
 **关键改动点**：
+
 1. `panelStore.ts` 新增 `dockSideFromX(clientX)`（唯一坐标判定来源：左栏右边界 = Activity Bar 48px + leftWidth；右栏左边界 = innerWidth - rightWidth；中间主区返回 null 表示取消）与 `dockPanelByX(id, clientX)`（复用判定，主区不调用 dockPanel）。ActivityBar 与 SidePanel 标题区共用同一判定，行为一致。
 2. `ActivityBar.vue` 改用 `store.dockPanelByX`；新增 `didDrag` 标志，拖拽中发生过移动则 `onIconClick` 跳过，避免拖拽结束误触 `selectPanel`；`pointerup` 广播 `dock-drag-end`。
 3. `SidePanel.vue` 标题区从 `@pointerdown.capture="store.selectPanel(...)"` 改为完整 Pointer Events 拖拽（down/move/up + click 区分），复用 `store.dockPanelByX`；新增 `highlight` prop 接收高亮状态；根元素与标题区加 `dock-hint` 蓝色高亮（box-shadow 不影响布局）。
 4. `App.vue` 监听 `dock-drag-move`（用 `store.dockSideFromX` 实时高亮目标栏）与 `dock-drag-end`（清高亮）；分割条 `pointerup` 顺带清高亮兜底；两处 `SidePanel` 传入 `:highlight`。
 
 **约束与权衡**：
+
 - 坐标判定放 store 而非组件内，保证 Activity Bar 与侧栏标题区两处拖拽行为一致，且主区取消逻辑只有一份事实来源。
 - 高亮用 `box-shadow` 而非 `outline`/`border`，避免改变布局盒尺寸触发重排。
 - `didDrag` 区分点击与拖拽是 Pointer Events 拖拽的常见去重手段，比单纯依赖 `click` 更稳（拖拽后浏览器仍会派发 click）。
@@ -2392,12 +4599,14 @@ npm run dev:all
 <summary>汇总前的完整历史（15 条）</summary>
 
 ## 2026-10-11 嵌入 Adwaita Mono Nerd Font（图标免安装，随 exe 分发）
+
 - 用户把字体放在 `C:\Users\kermit\Downloads\AdwaitaMono (1)`，复制 `AdwaitaMonoNerdFont-Regular.ttf`（默认等宽版，family 名即 `AdwaitaMono Nerd Font`）到 `frontend/src/assets/fonts/`。
 - `nerd-font.css` 加 `@font-face`（normal/normal，`font-display: swap`）引用该本地文件；`--nerd-font` 变量首项仍为 `AdwaitaMono Nerd Font`。浏览器直接加载打包字体，不再依赖用户系统安装（之前显示方框 = 系统无该字体回退 tofu）。
 - 验证：vite build 通过（91 modules），`dist/assets/AdwaitaMonoNerdFont-Regular-*.ttf`（4.07MB）已随前端资源产出；Tauri 打包时 dist 进 exe，图标字体随应用分发。
 - 说明：终端本体字体仍是 JetBrains Mono Nerd Font（lazyvim 风格，见上条），仍依赖系统安装 JetBrains Mono Nerd Font；如需也嵌入，同理复制并加 @font-face。src/assets 下 ttf 为二进制，建议加 .gitignore 避免提交仓库。
 
 ## 2026-10-11 主机 / 终端 tab 前加 Nerd Fonts 图标（nf-linux- 风格）
+
 - 新建 `frontend/src/nerdIcons.ts`：导出 NERD codepoint 映射 + `nf()` + `hostGlyph()`（按主机类型选图标）。图标取 Font Awesome 集：ssh 主机→`nf-fa-linux`（企鹅 0xf17c，对齐用户说的「nf-linux-」）、本地 powershell/cmd→`nf-fa-windows`、本地其它→`nf-fa-terminal`、群发→`nf-fa-bullhorn`。
 - 三处加入图标（淡蓝 #89b4fa，需本机装有 Nerd Font 才能渲染，否则豆腐块）：
   - `GroupTree.vue` 分组树主机项（连接管理主列表）
@@ -2406,12 +4615,14 @@ npm run dev:all
 - 验证：vue-tsc + vite build 通过（90 modules）。
 
 ## 2026-10-11 终端字体改为 LazyVim 风格（JetBrains Mono Nerd Font）
+
 - 用户偏好 LazyVim 观感。终端为 Canvas 自绘，字体由 `TerminalCanvas.vue` 的 `FONT` 常量控制。
 - 改为 LazyVim 标志字体 `JetBrains Mono Nerd Font`（带图标字形），逐级回退：`JetBrains Mono → FiraCode Nerd Font → Cascadia Code → Cascadia Mono → Consolas → Courier New → monospace`；字号 13→14px。
 - 说明：需在本机安装 **JetBrains Mono Nerd Font**（nerd-fonts）才能看到图标字形，否则按 fallback 串回退到 Consolas 等宽。LazyVim 默认 `guifont=monospace:h17`，想要完全一致可把 `FONT_PX` 调到 17。
 - 验证：vue-tsc + vite build 通过（89 modules）。
 
 ## 2026-10-11 全量统一为本地打包字体（换机器一致，无需安装）
+
 - 你打包的 `AdwaitaMonoNerdFont-Regular.ttf`（Nerd Font，含图标字形）已在 `src/nerd-font.css` 通过 `@font-face` 定义，并随前端资源分发（构建后位于 `dist/assets/*.ttf`，打到 exe 后不依赖系统字体）。
 - 本次把所有写死系统字体/未打包字体的地方统一首选该打包字体：
   - `TerminalCanvas.vue`：`FONT_FAMILY` 首选由 `JetBrainsMono Nerd Font`（未打包）改为 `"AdwaitaMono Nerd Font"`，终端渲染不再依赖本机是否装 JetBrains Mono 即可看到图标字形与一致字形。
@@ -2421,6 +4632,7 @@ npm run dev:all
 - 验证：vue-tsc + vite build 通过（91 modules，ttf 资源 4.07 MB 进包）。
 
 ## 2026-10-11 搜索框对齐 VSCode 截图（左侧箭头 + 框内右侧图标 + 右下角 …）
+
 - 参考用户提供的 VSCode 搜索面板截图，搜索面板布局改为：左侧 `›` 展开箭头（点击旋转 90° 展开/收起搜索选项）、输入框**内部**右侧嵌 `Aa`（区分大小写）/ `ab`（全词匹配，带下划线，对齐 codicon-whole-word）/ `.*`（正则）三个切换按钮，输入框右下角 `…` 展开更多选项。
 - 新增「搜索选项」区（`›` 与 `…` 共用展开态）：范围（全部打开的终端 / 仅当前终端）、结果上限（默认 500，防海量输出卡顿）、↻ 重新搜索。
 - `runSearch` 支持 `scope`/`limit`；watch 依赖同步加入；命中达上限显示 "N+ 个结果"。
@@ -2428,21 +4640,24 @@ npm run dev:all
 - 验证：vue-tsc + vite build 通过（89 modules）。
 
 ## 2026-10-11 搜索面板改为 VSCode 风格（切换按钮移到输入框右侧）
+
 - 按用户要求把搜索框视觉对齐 VSCode：输入框右侧一排 toggle 按钮 **Aa（区分大小写）/ ab（全词匹配）/ .*（正则）**，激活态蓝色高亮（rgba(137,180,250,0.16) + #89b4fa）；最右侧保留 ↻ 重新搜索。原本输入框下方的复选横排（.opts）移除。输入框 padding-right 预留 104px 给右侧按钮区，避免文字被遮挡。
 - 验证：vue-tsc + vite build 通过（89 modules）。
 
 ## 2026-10-11 实现搜索面板（dock 搜索主窗体终端文本，VSCode 风格）
+
 - 动机：Activity Bar 已有 search 面板（panelStore PanelId "search"，注释标记「真实匹配 Phase 9 落地」），此前是占位。用户要求像 VSCode 一样搜索主面板显示的内容，支持大小写/全词/正则，结果列表显示、点击跳转到对应位置。
 - 架构约束：终端是 Canvas 2D 自绘（TerminalCanvas），文本来自后端 `session-output` 推送的 `TermSnapshot.lines[].runs[].text`，无 xterm.js、无 scrollToLine；但后端已有 `term_scroll_to({sessionId, offset})`（TerminalCanvas:532）可用于跳转。
 - 关键改动：
   1. 新增 `stores/termRegistry.ts`：非响应式 `Map<sessionId, TermSnap>`，TerminalCanvas 收到 `session-output` 时 `registerSnapshot` 登记最新快照、`onUnmounted` 时 `dropSnapshot`（避免进响应式系统导致每帧重渲）。
   2. `paneStore.collectTabs()`：深度遍历 pane 树收集所有 `{paneId, tab}`（broadcast tab 无会话，搜索时跳过）。
-  3. 新增 `components/SearchPanel.vue`：输入框 + 区分大小写/全词/正则 三复选 + 实时防抖(150ms)搜索；遍历 collectTabs 对每个 tab 取快照、逐行拼接文本、正则匹配收集命中（行号=display_offset+row、命中列用于高亮）；结果按匹配列出（tab 标题·行号·整行文本，命中片段 <mark> 黄底高亮）；点击 → `activateTab` + `invoke term_scroll_to` 把匹配行居中（offset=max(0, absLine-floor(rows/2))）。
+  3. 新增 `components/SearchPanel.vue`：输入框 + 区分大小写/全词/正则 三复选 + 实时防抖(150ms)搜索；遍历 collectTabs 对每个 tab 取快照、逐行拼接文本、正则匹配收集命中（行号=display_offset+row、命中列用于高亮）；结果按匹配列出（tab 标题·行号·整行文本，命中片段 <mark></mark> 黄底高亮）；点击 → `activateTab` + `invoke term_scroll_to` 把匹配行居中（offset=max(0, absLine-floor(rows/2))）。
   4. `SidePanel` 的 search 占位区替换为 `<SearchPanel />`。
 - 范围说明：前端仅持有**屏幕可见**快照，故当前搜索范围是各打开终端的可见内容；完整滚动历史搜索需后端配合（序列化 scrollback 或新增 search command），后续可扩展。
 - 验证：vue-tsc + vite build 通过（89 modules）。
 
 ## 2026-10-11 修复分组乱跑 + 二次打开 SSH 报 "不知道这样的主机" (os error 11001)
+
 - 现象：打开【测试机137】时主机从「测试」分组跑到「本地环境」；再次打开（term-2）后端报 `ssh connect failed: 不知道这样的主机 (os error 11001)`。
 - 根因（两个叠加 bug）：
   1. `applySessionList` 把后端回推的 `rh.host_addr`（后端 `ensure_ssh_host` 存为 `format!("{addr}:{port}")` = `"192.168.100.137:22"`，见 src/session/mod.rs:432）**原样赋给 `c.host.address`**。第 1 次打开时 `address` 还是纯净 IP、连接正常发起；后端回推把 `address` 污染成 `192.168.100.137:22`；第 2 次打开把整串当主机名传给 russh → 解析失败 11001。
@@ -2451,12 +4666,14 @@ npm run dev:all
 - 验证：vue-tsc + vite build 通过（85 modules）。重启后：137 留在「测试」分组、多次双击均用纯净 IP 连接。
 
 ## 2026-10-11 防御 SSH 连接 "不知道这样的主机" (os error 11001) + 诊断日志
+
 - 现象：双击已打开的 137 再开一个 tab，后端报 `ssh connect failed: 不知道这样的主机 (os error 11001)`。
 - 分析：11001 = WSAHOST_NOT_FOUND，host 字符串非空但无法解析；已核对前后端字段映射正确（`TerminalCanvas` 传 `host=s.host` → 后端 `create_ssh_session(host: String)`），故问题在传过去的 host 串本身——多为首尾空格 / 带 `:端口` / `ssh://` 前缀 / 填成了主机名（后端 `host.is_empty()` 校验通过，所以不是空串）。保存与开 tab 两处此前均未 trim。
 - 改动：`NewHostDialog.confirmHost` 对 address/user/groupName/name 做 trim（密码不 trim，避免误删有意空格）；`sessionStore.openHostNewTab` 构造 ssh 时对 address/user 再 trim（双保险）；`TerminalCanvas` 发起 `create_ssh_session` 前 `console.log` 打印实际 host/port/user，便于定位。
 - 验证：vue-tsc + vite build 通过（85 modules）。待用户在 DevTools 看 `[ssh] create_ssh_session →` 实际 host 值，并确认左侧 137 编辑框 IP 为纯 `192.168.100.137` 且 `Test-NetConnection 192.168.100.137 -Port 22` 可达。
 
 ## 2026-10-11 修复双击主区 tab「再开一个」也回退 PowerShell（统一开主机入口）
+
 - 背景/动机：上一轮修了分组树双击/右键「打开」后，用户反馈双击主区已存在的 137 tab 标题想「再开一个」，新 tab 仍是 PowerShell——同一类 bug 的第二个入口。
 - 根因：`PaneView.onTabTitleDblClick`（`PaneView.vue:73`）调 `store.openTerminalForHost(host)`，直接把 `Host` 透传进去（与之前 GroupTree 的错法一致），`tab.ssh` 为空 → 后端回退本地 shell。
 - 关键改动点：把「构造 ssh 对象并开新 tab」抽成 `sessionStore.openHostNewTab(h)`，作为分组树与主区 tab 双击的**单一来源**（SSH 构造 `ssh:{host,port,user,password,group,displayName}`，本地传 `shell`，内部顺带 `selectHost`/`selectSession`）；`GroupTree.openHost` 与 `PaneView.onTabTitleDblClick` 均改调它，删掉各自内联的透传/构造；并清理 `GroupTree` 因不再使用而残留的 `usePaneStore` 导入与声明。
@@ -2464,6 +4681,7 @@ npm run dev:all
 - 验证：vue-tsc + vite build 通过（85 modules），零 lint 错误。
 
 ## 2026-10-11 修复测试机打开变成 PowerShell + 种子填入真实 SSH 凭证
+
 - 背景/动机：用户点击预置「测试机 137」打开的竟是本地 PowerShell，而非远程 SSH；并补齐凭证（用户 kermit / 密码 Dfitc@123456 / 端口 22）。
 - 根因：`GroupTree.openHost` 直接把 `Host` 实例透传给 `pane.openTerminalForHost(h)`；但该函数需要显式 `ssh` 连接对象（`Host` 类型刻意不含 `ssh` 字段），导致 `tab.ssh` 为空，后端 `create_ssh_session` 收不到连接参数而回退本地 shell（PowerShell/cmd）。手动新建的连接之所以正常，是因为 `createHost` 在调 `openTerminalForHost` 时显式构造了 `ssh` 对象——分组树打开这条路径漏了。
 - 关键改动点：`GroupTree.openHost` 改为按 `hostType` 显式构造入参——SSH 主机传 `ssh:{host,port,user,password,group,displayName}`（缺省 port 22、空 user/password 转空串、group 取 `h.group`）；本地主机传 `shell`。`sessionStore.seedTestHost` 把测试机凭证从空改为 `user:"kermit"`、`password:"Dfitc@123456"`、`port:22`。
@@ -2472,6 +4690,7 @@ npm run dev:all
 - 验证：vue-tsc + vite build 通过（85 modules），零 lint 错误。
 
 ## 2026-10-11 修复「新建连接」与侧栏联动 + 弹窗提升为全局
+
 - 背景/动机：用户反馈标题栏「新建连接」会先关闭左侧「连接管理」侧栏，再点又打开侧栏+弹窗——二者不应联动，新建后只要侧栏开着能看到即可。
 - 根因：新建/编辑连接弹窗 DOM 写在 SessionPanel 内，而 SessionPanel 仅在侧栏可见时挂载；标题栏菜单项为让弹窗能渲染，被迫 `store.showLeftSidebar=true; store.selectPanel("sessions")` 先开侧栏。
 - 关键改动点：新增全局组件 `NewHostDialog.vue`（`<Teleport to="body">`，由 `App.vue` 挂载一次），承载新建/编辑连接表单（从 SessionPanel 迁出，复用 `side-panel-shared.css` 弹窗样式）；`sessionStore.requestCreateHost()` 仅置 `showNewHostDialog=true` + 清编辑态（不再要求调用方联动侧栏），`openEditHost()` 同时置 `showNewHostDialog=true`；`TitleBar.vue`「新建连接…」菜单项改为只 `session.requestCreateHost()`；`SessionPanel` 删除新建/编辑弹窗的 script 与模板块、移除仅弹窗使用的 `watch` 导入，分区头「新建连接」按钮改调 `session.requestCreateHost()`。
@@ -2479,122 +4698,146 @@ npm run dev:all
 - 验证：vue-tsc + vite build 通过（85 modules），零 lint 错误。
 
 ## 2026-10-11 预置测试连接（免重启重复添加）
+
 - 背景/动机：用户要求每次重启（前端内存态重置）不必手动重新添加 ssh 192.168.100.137，需一个常驻「测试连接」。
 - 关键改动点：sessionStore 新增 `seedTestHost()`，在 `initSessionSync`（无论后端 list_sessions 拉取成败）末尾调用——向分组树加一条 SSH 主机（id 固定 `h_seed_test_137`、address `192.168.100.137`、port 22、name「测试机 137」、分组「测试」、user/password 留空、status disconnected）。同地址已存在（含后端 session-list 推送）则跳过，避免重复；仅加 Host 条目，不自动开 tab、不调后端 add_host（SSH 连接参数本就不落盘，符合现有约束）。利用 `applySessionList` 只增不减的特性：种子先入树，后端空拉取不会清掉它。
 - 约束与权衡：固定 id 便于与后端推送按 id 对齐；user/password 留空需「打开」前先右键「编辑」填凭证（上一轮已支持编辑）；若用户手动删了该条目，重启仍会重新种子（符合「不用每次加」诉求）。
 - 验证：vue-tsc + vite build 通过，零 lint 错误。
 
 ## 2026-10-11 会话管理更名连接管理 + 分区按钮 hover 显示 + 标题栏新建连接
+
 - 背景/动机：用户反馈 (1)「会话管理」概念改为「连接管理」更贴切；(2) 主机分组头部的工具按钮应像 VSCode 那样鼠标移上去才显示；(3) 标题栏「会话」菜单加「新建连接」，与侧栏新建按钮同一弹窗。
 - 关键改动点：UI 文案「会话」→「连接」——侧栏第三段标题「会话」→「连接」、弹窗标题「新建/编辑主机」→「新建/编辑连接」、侧栏按钮 tooltip「新建主机」→「新建连接」、活动栏面板标题「会话管理」→「连接管理」（panelStore）、标题栏菜单「会话(S)」→「连接(C)」且访问键 Alt+S→Alt+C。VSCode 风格：SessionPanel 分区头工具按钮（新建连接/新建分组/折叠所有）默认 `opacity:0`，`.sp-head:hover .sp-tools` 时淡入。跨组件新建连接：sessionStore 新增 `showNewHostDialog` 布尔与 `requestCreateHost()`；侧栏按钮与标题栏菜单共用同一弹窗（弹窗 DOM 在 SessionPanel 内 Teleport，由 store 布尔驱动 v-if）；标题栏菜单项 action 先 `store.showLeftSidebar=true` + `store.selectPanel("sessions")` 确保面板可见再 `requestCreateHost()`（因侧栏用 v-if 卸载，布尔驱动可避免 watch 信号错过挂载时机）。
 - 约束与权衡：仅改面向用户的 UI 文案，不批量重命名内部 store/类型名（sessionStore/paneStore 字段保留，避免大范围重构与回归）；`activeLeftPanel` 是只读属性，设置面板走 `selectPanel()` 而非直接赋值。按钮 hover 隐藏后用户需悬停分区头才发现工具，与 VSCode 行为一致（可发现性靠 hover 提示）。
 - 验证：vue-tsc + vite build 通过，零 lint 错误。
 
 ## 2026-10-11 会话（主机连接）二次编辑
+
 - 背景/动机：用户反馈已添加的主机（SSH 连接配置：IP/用户/密码/端口/分组/显示名）无法二次修改——此前 SessionPanel 只有「新建主机」弹窗，右键菜单仅有「打开」。
 - 关键改动点：复用新建主机弹窗做「编辑模式」。sessionStore 新增 `editingHostId`/`openEditHost`/`updateHost`/`findHostById`；SessionPanel 用 `watch(editingHostId)` 预填表单并弹窗（密码不回显、留空=保留原值），确认时按 editingHostId 分流新建/更新；GroupTree 右键菜单新增「编辑」项。updateHost 改前端 Host 对象、分组变化时 `moveHostToPath`+`setHostGroup` 持久化，并调用 paneStore 新增的 `updateHostConnection` 同步所有该 hostId 已开 tab 的 ssh 配置与 title（保留编号前缀）。已建立 PTY 连接不自动重连，下次「打开」该主机用新参数建连。
 - 约束与权衡：后端无 update_host 命令（SSH 连接参数本就不落盘，仅 group/status 持久化），故编辑仅更新前端状态与已开 tab；符合终端工具「改连接信息需重开终端」常理。密码安全：编辑弹窗不回显原密码，留空即保留——避免明文暴露与误清空。本地 shell 主机 display_name 由 tab 标题权威，编辑 SSH 主机则同步 ssh.displayName。
 - 验证：vue-tsc + vite build 通过，零 lint 错误。
 
 ## 2026-10-03 全面性能硬约束（4 个子节 + 17 条红线 + 6 项基准测试）
+
 - 背景/动机：用户明确要求"要性能尽可能好"，当前规范里的性能约束只有 clone 决策顺序、Canvas 两层优化、IPC 批量攒包这几块，不成体系且不够硬。需要补齐 Rust 后端、Tauri/WebView2、Vue/Pinia、构建四个维度的可执行硬约束。
 - 关键改动点：CODING_STANDARD 新增 9.6 Rust 后端硬约束（channel 硬容量 256、Vec 预分配、热路径禁 format!/Box、spawn 数量上限、Mutex try_lock）；9.7 Tauri/WebView2 硬约束（GPU 强制加速、禁透明/毛玻璃、rAF 无脏数据跳过、Canvas 禁抗锯齿）；9.8 Vue/Pinia 硬约束（markRaw snapshot、v-show 替 v-if、禁深度 watch、CSS containment）；9.9 构建硬约束（release profile 4 项参数、log max_level_warn、vite esbuild 压缩 + 关 source map、包体积目标）。总则新增第 13 条"性能硬约束优先级最高"。检查清单新增两组：性能硬约束红线（17 条逐项验证）+ 性能基准测试（6 项每 Phase DoD 必须跑）。
 - 约束与权衡：channel 硬容量 256 的值怎么定？256 对应 16ms × 16KB/s 终端输出（极端 burst），满了丢消息比撑爆内存好 — 终端输出是实时流，丢几行比程序崩溃可接受；spawn 数量上限"活跃 pane × 2 + 3"的 +3 是给 SessionManager、Config watcher、flush timer，严格限制防止 flush 循环里偷偷 spawn 导致线程爆炸；性能基准测试的 fps 目标 45fps 是因为 60fps 是理想但弱机器达不到，45fps 是兼顾强弱机器的底线；弱机器 fallback 到 30fps 但不允许低于这个值。
 
 ## 2026-10-03 新增 Canvas 批量绘制优化 + 架构扩展原则
+
 - 背景/动机：用户明确要求两点：① cat 大文件刷屏也要快，不能逐 cell 渲染；② 架构要利于扩展（加新后端/新面板不修改现有模块）。
 - 关键改动点：PROMPT_TEMPLATE 架构铁律第 2 条加行级脏标记（dirty_rows: BitSet）+ bincode 二进制序列化；第 3 条加两层 Canvas 前端优化（连续同色分块绘制：100 cell 从 200 次 API 降到 ≤6 次；离屏滚动：ctx.drawImage 整体上移，60fps 连续刷大文件零丢帧）；新增第 9 条架构扩展原则 7 条（Session trait 统一抽象 + Renderer/Source 解耦 + TerminalCanvas 纯渲染 + Tauri event 按 event_name 分类型 + 后端模块独立 + command 单功能 + Config 统一反序列化）。CODING_STANDARD 新增第 1 节「架构扩展原则」7 个子节；第 14 节 Canvas 2D 绘制约定全文重写（两层优化 + 分块绘制示例 + 7 条性能约束）；后续章节编号全部后移一位（2→3, ..., 19→20）。
 - 约束与权衡：连续同色分块绘制在 Rust 后端 snapshot 编码阶段做还是 Canvas 前端 draw 阶段做？选前端 draw 阶段做 — Rust 后端只负责输出 grid snapshot，分块逻辑在 CanvasRenderer 里统一处理，后端更简单；离屏滚动只在高频滚动检测触发时启用（避免平常小量输出时多一次 drawImage 开销）；bincode 作为 IPC 序列化格式的前提是前端能解 bincode（Phase 3 实现时需要 `@dao-xyz/borsh` 或类似库）。
 
 ## 2026-10-03 删除 PROMPT_TEMPLATE "已完成阶段摘要"重复表格
+
 - 背景/动机：项目根目录已有 AICHANGELOG.md 作为唯一变更记录，PROMPT_TEMPLATE 里的"五、已完成阶段摘要"表格和 AICHANGELOG 重复维护，容易不同步。
 - 关键改动点：删除 PROMPT_TEMPLATE.md 里的"五、已完成阶段摘要"整个章节（含 Phase/内容/验证方式/状态四列表格）；在 Phase 路线图章节末尾加一行说明（变更记录统一写 AICHANGELOG.md，PROMPT_TEMPLATE 不重复）；后续章节编号前移（原六→五、七→六、八→七）。
 - 约束与权衡：AICHANGELOG.md 是唯一权威变更记录源，PROMPT_TEMPLATE.md 只保留 Phase 路线图（未来规划）和本次迭代目标，不记录历史完成情况；两边各司其职。
 
 ## 2026-10-03 Phase 路线图重排为前端驱动顺序
+
 - 背景/动机：用户指出旧路线是后端驱动（Phase 1-2 先写 Tauri 壳 + 本地 PTY，Phase 4 才搭 Activity Bar + dock 布局），但 Canvas 2D 要画在 Vue 模板里的 `<canvas>` 元素上，后端先写一堆代码时前端还没容器放，会导致返工。
 - 关键改动点：Phase 1 从"空壳 + tokio runtime"改为"完整 VSCode 布局骨架"（左中右三栏 + Activity Bar 8 icon + Panel store + 拖拽 dock + 分割条可拖拽），新增 pinia / @tauri-apps/api 依赖；Phase 2 从"本地 PTY + Term"改为"主区 Pane + Tab Bar + Canvas 2D 占位灰框 + 分屏 + tab 拖拽"（纯前端 Vue DOM 组件，零业务后端，tokio runtime 才初始化）；Phase 3 才开始写第一个终端功能（本地 PTY + Term + Canvas 真实绘制 + key_event_to_bytes + 批量攒包）；Phase 4 从"多 pane"改为"SessionManager + 会话面板接真实数据"；SSH 仍 Phase 5、Config Phase 7 不变。
 - 约束与权衡：Phase 1-2 零业务后端（只有 Tauri 空壳和 Vue 布局骨架），Phase 3 才接第一个 Rust 功能；这样 Phase 1 结束就能看到完整 VSCode 级布局并快速调整，避免后端写一堆代码后布局改了又要返工；Tauri 的 Rust 后端在 Phase 1 只起空壳作用，Phase 2 才初始化 tokio runtime，Phase 3 才开始 invoke。
 
 ## 2026-10-03 会话管理改为双层面板（VSCode 文件+语法树样式）
+
 - 背景/动机：用户之前要的"主机分组折叠树"（一个主机展开下面有会话）不符合预期，用户说类似 VSCode "文件树 + 语法树"的双层结构 — 上层紧凑主机列表、下层选中主机的会话详情。
 - 关键改动点：状态 A 左栏从折叠树改双层面板（上层主机列表：✓●✕⚙ 状态 icon + 主机名 + 地址 + badge(会话数)；下层会话详情：选中主机的会话列表）；状态 C 左栏同步改双层；会话存储结构从 HostGroup（三层嵌套）改为 HostEntry（主机列表行）+ SessionInfo（会话行）双层；新增主机列表状态（●正在连接/✕已断开/⚙预设未连）、sessionCount badge、lastConnectedAt 字段。
 - 约束与权衡：双层之间有可拖拽分割条（纯前端实现）；主机列表支持预设 SSH 配置（⚙ 未连状态，点击可快速连接）；HostEntry.status 的 sessionCount 是 Rust 后端实时计算的，前端只负责渲染；点击主机行切换下层会话列表（前端 Pinia 状态，不 invoke Rust），点击会话项才 invoke Rust 激活对应 Pane tab。
 
 ## 2026-10-03 修正 Pane / Canvas 2D 层级绘制
+
 - 背景/动机：用户指出之前状态 A/D/E 里 Pane 和 Canvas 2D 的绘制不对 — Tab Bar 画在主区外面、Canvas 2D 画成一个独立小框嵌在 Pane 里但同时还有 DOM 终端文字，实际应该是 Canvas 2D 占满 Pane 内部终端显示区域、所有终端字符都画在 Canvas 上、没有 DOM 终端文字。
 - 关键改动点：状态 A 主区 Pane 1 重构 — Tab Bar 画在 Pane 顶部（属于 Pane 内部）、Canvas 2D 画在 Tab Bar 下方占满整个 Pane 终端显示区域、删除了 Pane 里的 DOM 终端文字；新增「Pane 层级」列表（Pane 容器 > Tab Bar Vue DOM + Canvas 2D 元素 + 可选状态条）；状态 D 两个 Pane 各自加 Tab Bar + Canvas 2D 子结构；状态 E 三个 Pane 各自加 Tab Bar + Canvas 2D 子结构；每个 Pane 独立 Tab Bar（Vue DOM 组件）+ Canvas 2D（终端显示）+ Rust Term 实例。
 - 约束与权衡：Canvas 2D 是 `<canvas>` 元素，和 Tab Bar 的 Vue DOM 并存；Canvas 2D 占满 Pane 内部终端显示区域（Tab Bar 以下、边框以内）；所有终端字符（$ echo hello 等）都画在 Canvas 上，不存在 DOM 终端文字；这个层级结构和 VSCode 的终端 panel 一致（Tab Bar 在顶部、终端内容区域占满剩余空间）。
 
 ## 2026-10-03 PROMPT_TEMPLATE 改为 VSCode 独占侧栏模式
+
 - 关键改动点：状态 A 重画为 VSCode 独占模式（左栏当前选中 dockSide='left' 的那个面板、右栏当前选中 dockSide='right' 的那个面板、Activity Bar 上可以同时有两个高亮 icon）；状态 B（拖拽 dock 过程）重画（Activity Bar 上 icon 也可以作为拖拽起点、目标栏高亮提示、拖拽只改 dockSide 不改当前选中）；状态 C（拖拽完成）重画（📁 从 dockSide='left' 变 'right' 后右栏自动显示它、原来的 💻 被切走）；状态 D/E（分屏）同步加上左中右三栏背景，侧栏保持独占；面板数据结构：计算属性从 leftPanels/rightPanels（tab 列表）改为 activeLeftPanel/activeRightPanel（各自最多 1 个），active 字段语义改为"当前是否被点击选中、选中后该栏独占显示"；selectPanel 动作改为"把同 dockSide 的其他面板设为 inactive"。
 - 约束与权衡：独占模式是 VSCode 的标准交互（Explorer/Search/Git/Debug 每个 icon 对应左栏一个面板，Extensions/Settings 等对应右栏），独占比多 tab 更清晰；Activity Bar 可以同时有两个高亮 icon（一个 dock 在左、一个 dock 在右），这是独占模式的自然结果；面板内容 invoke Rust 的逻辑不变，纯前端管理 dockSide/active/width/hidden。
 
 ## 2026-10-03 PROMPT_TEMPLATE 清除所有代码片段，改为纯文字描述
+
 - 关键改动点：Pinia store TypeScript interface 代码块 → 纯文字描述（Panel 接口字段列表 + 全局状态 + 计算属性 + 动作）；删除状态 C 后面重复的旧 Pinia store 代码块；数据流图里 16ms flush task 的伪代码（`while interval.tick().await:`）→ 定时器触发描述；前端 TerminalCanvas.vue 的伪代码（`listen()` / `invoke('handle_input', ...)`）→ 组件生命周期 + requestAnimationFrame + 键盘输入描述；架构分层图和约束里的技术名词（`Vec<u8>`、`invoke`、`Canvas 2D API`）保留作为概念标识，不算代码。
 - 约束与权衡：PROMPT_TEMPLATE 定位为「团队开发指令模板」，面向产品迭代阶段说明和 AI 助手的上下文输入，不应含具体实现代码；代码规范（CODING_STANDARD.md）和迭代目标（每次 Phase 开始时的详细 spec）才放代码示例；产品形态 ASCII 图、数据流 ASCII 图、面板清单表格、Pinia store 纯文字描述全部保留。
 
 ## 2026-10-03 PROMPT_TEMPLATE 补 8 个 Dock 面板清单 + 资源监控
+
 - 背景/动机：用户明确了真正的 VSCode 级布局需求 — 不是"整个侧边面板从左拖到右"的两栏切换，而是每个面板独立维护 dockSide，形成左中右三栏并存。Activity Bar 上 📁→左栏、🐚→左栏、🌐→右栏、⚙️→右栏，随时可拖拽切换 dock 边。
 - 关键改动点：状态 A 重写为左中右三栏布局（每个面板独立 dockSide，左栏 📁🐚、右栏 🌐⚙️ 各自 tab 切换）；新增状态 B（面板拖拽 dock 过程 — 半透明副本跟随鼠标、Pointer Events、setPointerCapture、松手时判断鼠标位置自动吸附）；新增状态 C（拖拽完成后对比状态 A，📁 从左栏 dock 到右栏）；新增面板数据结构（Vue Pinia store：Panel 接口含 dockSide: 'left'|'right'，leftPanels/rightPanels 计算属性过滤，纯前端零 Rust 依赖）；原分屏状态 C/D/E 重新编号为 D/E/F，且都加上左中右三栏背景（侧栏完全不受主区分屏影响）；docking 规则从 ExperienceRecall 提炼（维护 dockSide 状态 + Pointer Events + 松手吸附判断）。
 - 约束与权衡：docking 机制用 Pointer Events（pointerdown/move/up + setPointerCapture）而不是 mousedown，因为 Pointer Events 统一鼠标/触控板/触屏输入，pointercapture 保证拖拽过程中不会因指针移出面板而丢事件；dockSide 判断逻辑：鼠标 x 坐标与窗口中线比较 + 边界阈值（面板宽度一半），主区范围内松手则取消拖拽面板回原位；侧栏宽度也是 Vue reactive（leftWidth/rightWidth），拖拽分割条实时更新，零 Rust 参与。
 
 ## 2026-10-03 技术栈切换 - eframe/egui → Tauri + Vue 3 + Canvas 2D
+
 - 背景/动机：用户明确产品目标是 VSCode 级完整 IDE（activity bar + 可拖拽侧边面板 + 多 tab + 拖拽分屏），而非纯终端。eframe/egui 生态无法现成支撑 activity bar、侧边面板拖拽、VSCode 级 dock 布局，且弱机器上终端渲染性能差距明显。Tauri + Vue 前端 DOM 布局可直接复用成熟组件生态，Canvas 2D 直接绘制终端比 xterm.js DOM 渲染快 2-3 倍，后端 Rust 核心（alacritty_terminal + russh + portable-pty + tokio）100% 保留。
 - 关键改动点：PROMPT_TEMPLATE.md 全文重写 — 技术栈行改为 Tauri 2.x + Vue 3 + Canvas 2D；产品形态图改为 VSCode 级布局（activity bar + 侧边面板可拖拽 + 主区 tab + 拖拽分屏 + Canvas 终端绘制区）；架构分层图重写为三层（Vue 前端 DOM + Tauri IPC + Rust 后端模块）；架构铁律 8 条重写（每 pane 独立 Term 在 Rust tokio 线程池、终端输出批量攒 16ms 后一次性推送前端、Canvas 2D 直接绘制不走 DOM、key_event_to_bytes 纯函数在 Rust 做映射、activity bar/dock/tab 纯前端实现）；Phase 路线图重写为 9 个 Phase（Tauri 壳 → 本地 PTY + Canvas → 多 pane 分屏 → activity bar + dock → SSH → 文件树 → Config → 滚动/选择 → 快捷键/命令面板）。CODING_STANDARD.md 全文重写 — 新增前端依赖清单（package.json）、前端命名规范、Canvas 2D 绘制约定取代原 egui Painter 约定、IPC 性能约束（9.5 节批量攒包规则）、Tauri command 规范、新增前端代码规范检查清单。
 - 约束与权衡：Canvas 2D 终端渲染比 xterm.js DOM 快 2-3 倍，但比 egui OpenGL 光栅化慢约 1.5 倍（弱机器上差距略大），折中后 Canvas 批量攒包策略可缩小差距到 egui 的 80-90%；IPC 批量攒包是性能关键约束（每 16ms 或 ≥ 4KB 一次性推送），禁止每字符单独 invoke；Term 在 Rust tokio 线程池里不需要 Send（每个 pane 独立后台 task），简化了 Term 所有权管理；activity bar / dock / tab bar 纯前端实现，前端和 Rust 的唯一接口是 invoke（键盘输入）+ event（终端输出），职责边界清晰。
 
 ## 2026-10-03 PROMPT_TEMPLATE 重构 - 补产品形态 + Phase 路线图
+
 - 背景/动机：产品定位之前模糊（"类似 WindTerm 的 Rust 实现"），用户明确了三个核心特性：VSCode 风格 dock（可拖拽到左右侧）、多 tab、拖拽分屏。需要让 AI 理解清楚形态和架构影响。
 - 关键改动点：项目身份表新增产品定位三要素（dock + tab + 分屏）、新增「产品形态说明」ASCII 布局图 + 核心架构约束（每 pane 独立 Term + SessionHandle + channel）；架构分层图更新为 app + egui_dock + PaneManager 三层架构；约束 1/3/5/7 重写为多 pane 版本（channel 标注丢旧/丢新策略）；新增第 4 节「预计 Phase 路线图」共 9 个 Phase，明确每个 Phase 新增哪些依赖；后续章节编号同步。
 - 约束与权衡：Phase 顺序设计 — Phase 3 多 tab 零新增依赖（Phase 2 已有 alacritty_terminal），Phase 4 分屏才引 egui_dock；SSH 延后到 Phase 6（核心功能稳定后再加网络层）；路线图不是承诺，实际迭代时可调整，但每次只做一个 Phase。
 
 ## 2026-10-03 规范审查 - 6 项修复 + 4 项增强
+
 - 背景/动机：对 CODING_STANDARD.md 做完整审查，发现笔误、版本号矛盾、channel 丢弃策略未定义等问题，以及 Session trait 示例、快捷键映射、Config 规则等缺失。
-- 关键改动点：🔴 修复 tauri_panic 笔误 → catch_unwind、修复「最新 stable」→ `^x.y.z` 版本号规则、明确 channel 满丢弃策略（backend_to_ui 丢旧 / ui_to_backend 丢新）；🟡 收窄 .to_owned() 禁止范围、标注 strip = true 平台限制、模块注释节改为引用第 11.3 节；🟢 新增第 6.4 节 Session trait 完整示例 + LocalSessionHandle impl、新增第 13.3 节快捷键与输入映射规则（Ctrl/方向键/Enter 等标准映射表 + 纯函数约束）、新增第 10.5 节 Config 模块规则（Arc<Config> + 禁止热更 + 禁止存敏感信息）、Painter 代码块补 Phase 4 优化路线图。
+- 关键改动点：🔴 修复 tauri_panic 笔误 → catch_unwind、修复「最新 stable」→ `^x.y.z` 版本号规则、明确 channel 满丢弃策略（backend_to_ui 丢旧 / ui_to_backend 丢新）；🟡 收窄 .to_owned() 禁止范围、标注 strip = true 平台限制、模块注释节改为引用第 11.3 节；🟢 新增第 6.4 节 Session trait 完整示例 + LocalSessionHandle impl、新增第 13.3 节快捷键与输入映射规则（Ctrl/方向键/Enter 等标准映射表 + 纯函数约束）、新增第 10.5 节 Config 模块规则（Arc<Config></config> + 禁止热更 + 禁止存敏感信息）、Painter 代码块补 Phase 4 优化路线图。
 - 约束与权衡：channel 丢弃策略的选择依据终端语义 — 终端输出是时间序列（丢旧保新），用户输入是顺序敏感（丢新保旧）；Config 热更新延后到 Phase 2 之后，避免初始化阶段过度设计；快捷键映射 Phase 1-3 只覆盖可打印字符 + Ctrl + 方向键，F1-F12 等 F 键后续加。
 
 ## 2026-10-03 规范调整 - 删除 emoji 禁止 + 注释尽可能详细
+
 - 背景/动机：用户反馈 Rust 规范不应限制 emoji（与 shell 脚本不同，Rust 代码注释里 emoji 不影响编译和渲染），同时要求注释尽可能详细（公共 API 文档要包含意图、参数、返回值、边界条件、线程安全、性能、示例）。
 - 关键改动点：总则删除原第 7 条「禁止 emoji」，新增第 5 条「注释尽可能详细」并引用第 11 节；第 11 节重写为 5 个子节（公共 API 文档模板 + 私有函数注释 + 模块注释 + 代码旁注释强制点 + 纪律），附好/差对比示例；日志章节删除 emoji 禁止；检查清单 emoji 条目删除，注释条目扩展为 6 条；第 4.2 节改为引用第 11 节避免重复。
 - 约束与权衡：emoji 限制从项目级规则中移除，不与 shell 脚本规范对齐（两者终端渲染场景不同）；注释详细度是硬约束，后续 AI 写公共函数必须按第 11.1 节模板输出文档注释。
 
 ## 2026-10-03 性能规范重构 - clone 约束从原则改为决策算法
+
 - 背景/动机：用户反馈原 clone 约束（「热路径零 clone，冷路径能省则省」）是口号而非可执行规则，AI 在冷路径上仍可能无脑使用 clone。需要给出硬性决策顺序、禁止场景、成本参照和审查 checklist。
 - 关键改动点：CODING_STANDARD.md 总则第 2 条改写为「clone 有成本，禁止无脑使用」并引用第 9 节；第 9 节全文重写，新增 4 步决策顺序（引用 → move → Arc → clone）、硬性禁止场景清单、成本速查表、Arc 适用边界（>1KB + 共享 ≥2 次才推荐）、clone 审查 checklist（grep `.clone()` 逐条验证）；检查清单新增「clone 审查」分组 4 条。
 - 约束与权衡：Arc 原子引用计数有开销，设置了「>1KB + 共享 ≥2 次」阈值，避免小数据过度工程化；Copy 类型 clone 直接禁止（clippy 也会警告）；热路径零 clone 是硬红线，冷路径决策顺序是强约束但允许合理例外（需注释说明）。
 
 ## 2026-10-03 规范重构 - AICHANGELOG 格式从表格迁移到语义化条目
+
 - 背景/动机：参考 shell-scripting-rules.md 规范风格，旧版简单表格只罗列文件，无法让后续模型理解「为什么改」。语义化条目格式要求写出背景/动机、关键改动点、约束与权衡，可被直接读取复用。
 - 关键改动点：CODING_STANDARD.md 全文重写为总则置顶 + 技术规范 + AI 工作流 + 检查清单的结构；AICHANGELOG.md 格式从表格改为语义化条目；两条记录同步迁移。
 - 约束与权衡：同时迁移了 Phase 0（文档创建）和本次重构两条记录，确保历史完整可追溯。
 
 ## 2026-10-03 Phase 0 新增项目文档三件套
+
 - 背景/动机：项目从零开始，必须先确立团队开发指令、编码规范、变更记录机制，后续迭代遵循既定规则而不是每轮重新讨论。
 - 关键改动点：创建 PROMPT_TEMPLATE.md（团队迭代指令模板）、CODING_STANDARD.md（Rust 编码规范）、AICHANGELOG.md（变更记录初始化）。
 - 约束与权衡：最初版 CODING_STANDARD 写了硬编码文件树，后续用户指出不应限制文件结构，改为只约束行为和质量。
 
 ## 2026-10-10 Phase 5 - SSH 会话（russh + 密码登录）+ 清理占位假会话
+
 - 背景/动机：Phase 4 已接 Rust 真实会话数据，但新建主机仍是空壳、缺少远程连接能力。Phase 5 目标：新增 SSH tab，密码登录远程服务器，会话面板显示 SSH 主机并联动 ●/✕ 状态。同时清理 Phase 1 遗留的占位假会话（prod-web-01 等无真实连接的伪主机/伪会话），避免面板出现无法连接的幽灵条目。
 - 关键改动点：后端新增 src/session/ssh.rs（russh 0.51 客户端，TCP 连接 → 密码认证 → 开 shell 通道 → 单 task 合并读/写/攒包/关闭；channel.split 为 read/write 半端，读端 wait() 入丢旧队列、写端 data/window_change 走 AsyncRead）；SessionHandle 改造为 master/child 改为 Option、新增 ssh_close_tx 关闭信号（kill_then_remove 兼容 SSH 关闭）；SessionManager 新增 ensure_ssh_host（status=connecting）/set_host_status；新增 create_ssh_session command（同步 handler，runtime.spawn 异步连接 task，立即返回，连接结果经 session-list 事件联动 connected/disconnected）。前端：TermTab 增 ssh 字段、TerminalCanvas 挂载时按 ssh 是否存在分流调 create_ssh_session/create_session、PaneView 透传 :ssh、SessionPanel 新建主机弹窗已含 IP/用户/密码/端口、sessionStore.createHost 按地址分流（SSH 开真实连接 tab、不再预置假 bash 会话）、applySessionList 同步 hostType/address/status。Cargo.toml 新增 russh = "^0.51"（依赖清单 CODING_STANDARD 2.3 预声明版本）。
 - 约束与权衡：command handler 不 .await，异步连接 spawn 到注入的 tokio runtime，状态靠 session-list 事件驱动（符合 CODING_STANDARD 5.3）；SSH 复用与本地一致的 SessionHandle 抽象 + DropOldQueue（容量 256）+ TermState 批量攒包 16ms，前端 TerminalCanvas 零感知来源差异；密码仅本次连接使用、不落盘、日志禁止打印（安全第 11 条）；russh handler 接受所有主机密钥（开发态不做 known_hosts 校验，Phase 6 密钥管理再加钉固）；新增依赖按 CODING_STANDARD 2.4 在迭代说明点明（russh ^0.51，SSH 客户端唯一可行选择，活跃维护）。
 
 ## 2026-10-10 依赖升级：russh 0.62.4 + vite 7
+
 - 背景/动机：用户询问 russh 能否升到 0.62.4、vite 能否升到 7。实测验证可行性并落地。
 - 关键改动点：russh 0.51 → 0.62.4（Cargo.toml）；vite 5.3 → 7、@vitejs/plugin-vue 5 → 6（package.json）。russh 0.62 默认加密后端 aws-lc-rs 的 aws-lc-sys 需要 NASM（本机未装）→ 构建硬失败；改用 ring 后端（default-features=false, features=["flate2","ring","rsa"]），与 0.51 一致、纯编译无 NASM 依赖，ssh.rs 无需改动（现有 API 写法恰好兼容 0.62）。vite 7 需 Node ≥20.19，本机 Node v24.15.0 满足；plugin-vue 同步升 6。
 - 约束与权衡：russh 改用 ring 而非上游默认 aws-lc-rs（取舍：放弃 aws-lc-rs 的 FIPS/性能特性，换取免 NASM 的构建环境兼容性；ring 覆盖 SSH 所需的 AES-GCM/ChaCha20-Poly1305 与 ECDSA/Ed25519/RSA 校验，功能完整）。若日后环境装了 NASM，可切回默认 aws-lc-rs 后端以贴近上游推荐。vite 7 升级未改任何源码/配置语义，仅依赖版本联动。
 
 ## 2026-10-10 终端文本选择（流式选区 + 选择即复制）
+
 - 背景/动机：主窗体此前只能输入并显示执行结果，无法框选复制输出——这是终端基本能力。用户要求实现选择功能且性能尽可能好。
 - 关键改动点：仅前端 `TerminalCanvas.vue`（纯 canvas 渲染，后端 TermSnapshot 已含完整 runs 文本，无需改 Rust）。选区状态存普通变量 `selection`（屏上行/列，禁入响应式）；高亮在 `draw()` 末尾叠加半透明矩形，**复用既有 rAF 绘制通道，零额外重绘**——拖拽时只 `dirty=true`，每帧至多一次重绘。复制仅在 `mouseup` 写一次剪贴板（「选择即复制」）。支持：拖拽区域选择、双击选词（按空白/制表符边界扩展）、三击选整行；行尾空白在复制时剔除；宽字符按 2 列正确换算。canvas 加 `user-select:none` 避免与浏览器原生选择冲突。
 - 约束与权衡：复制文本直接拼接 runs（含空格），行内/行尾语义与常见终端一致。未引入鼠标自动滚屏（拖出视口边界不自动翻页），如需可后续补充。
 
 ## 2026-10-10 修复：选区随滚动粘内容（line_id 而非屏上行）
+
 - 背景/动机：初版选区用屏上行/列，滚轮滚回看历史时高亮停在原屏幕位置、内容已变——用户反馈「选择完全不是同一内容」。需让高亮随内容移动。
 - 关键改动点：`TerminalCanvas.vue` 选区锚点/焦点改用语义稳定的**内容行 line_id = 屏上行 - display_offset**（对齐后端 `build_snapshot` 的 `Line(window_top + row)`、`window_top = -display_offset`）。mousedown/mousemove/selectWord 记录 line_id；draw 高亮与 copySelection 均按 `line.row - display_offset` 反查当前可见行。手动滚动只滑动窗口、内容 line_id 恒定，故高亮与复制文本恒定粘在原内容上。
 - 约束与权衡：line_id 基于 alacritty 的 Line 索引，对「手动滚回归看历史」完全稳定（已解决主诉）；对「终端持续输出自动下移」场景，Line 索引会随内容推入历史而整体偏移（与 xterm 在输出写入选区时清选区的边界一致），本实现不额外处理，仍由下次点击清除。性能 unaffected：仍复用 rAF + 仅标脏，零额外重绘。
 
 ## 2026-10-10 拖拽选择自动滚屏（出界翻页）
+
 - 背景/动机：用户要求拖拽选择到视口顶/底边界外、屏幕外还有内容时，需自动滚动以延伸选区。
 - 关键改动点：`TerminalCanvas.vue`：新增 `dragClientY` 记录拖拽中鼠标 clientY（window 级 mousemove 监听，可超出画布）；在既有 `loop()`（每帧 rAF）中，若 `selecting` 且鼠标在视口顶/底外，按出界像素算速度（1~8 行/帧，越远越快）累积 `pendingScroll` 并复用现有 `invoke("term_scroll")` IPC 合并通道（每帧至多一次），同时把选区焦点 `er` 设为滚动后视口边界行的 `line_id`（顶外=0-newOff，底外=rows-1-newOff），选区随内容自动延伸。滚动量基于当前 `snapshot.display_offset` 预测并 clamp 到 `[0, history_rows]`，到边界则停止滚动。
 - 约束与权衡：自动滚屏仅在选择拖拽进行中生效（selecting=false 即停，不干扰普通滚动条/滚轮）；焦点用预测 offset 的边界行 line_id，与后端实际滚动量一致（边界 clamp 时 actual=0 不滚、焦点保持）。性能最优：滚动走既有 pendingScroll 合并（一帧一次 IPC），绘制仍由 dirty 驱动、零额外重绘循环。

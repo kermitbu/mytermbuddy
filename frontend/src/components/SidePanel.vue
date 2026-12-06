@@ -6,29 +6,39 @@
  * - 根据 dockSide（'left' | 'right'）显示 store 里 active 的那个面板
  * - 标题区可拖拽到另一栏（改变 dockSide，坐标判定复用 store.dockSideFromX）
  * - 标题区纯点击无操作（收起/展开侧栏只经 Activity Bar 图标切换）
+ * - 快速命令面板的「新建命令 / 新建分组 / 折叠所有」按钮挂在标题栏右侧（按钮 pointerdown 阻止拖拽）
  * - 拖拽 dock 时整栏蓝色高亮（highlight prop，由 App.vue 根据鼠标位置下发）
- * - 面板内容是纯占位（Phase 1 零业务后端，Phase 4+ 接真实数据）
+ * - 面板内容均为真实组件，数据由各 store / Rust event 驱动
  *
- * Phase 1 内容：会话面板显示双层占位（主机列表 + 会话详情），
- * 其他面板显示标题 + 说明文字 + 占位矩形。
  */
-import { computed, ref, watch, onBeforeUnmount } from "vue";
+import { computed, ref, watch, onBeforeUnmount, defineAsyncComponent } from "vue";
 import { usePanelStore, type DockSide } from "../stores/panelStore";
 import { usePaneStore } from "../stores/paneStore";
-import { attachOverlayScrollbar } from "../overlayScrollbar";
+import { useQuickCommandStore } from "../stores/quickCommandStore";
+import { attachOverlayScrollbar } from "../lib/overlayScrollbar";
+// 会话面板是首屏默认显示的唯一面板，保持同步加载。
 import SessionPanel from "./SessionPanel.vue";
-import QuickCommandsPanel from "./QuickCommandsPanel.vue";
-import SearchPanel from "./SearchPanel.vue";
-import SshKeysPanel from "./SshKeysPanel.vue";
-import SftpPanel from "./SftpPanel.vue";
-import ResourceMonitorPanel from "./ResourceMonitorPanel.vue";
-import CommandHistoryPanel from "./CommandHistoryPanel.vue";
 import { getPanelIconSvg } from "./icons";
+// 其余面板都在 v-if / v-else-if 分支里（首屏不渲染），改为按需加载：
+// 代码与 scoped CSS 拆到独立 chunk，启动期不再解析执行，首次切到该面板时才加载。
+// 常量名与原静态 import 一致，模板无需改动。
+const QuickCommandsPanel = defineAsyncComponent(() => import("./QuickCommandsPanel.vue"));
+const SearchPanel = defineAsyncComponent(() => import("./SearchPanel.vue"));
+const SshKeysPanel = defineAsyncComponent(() => import("./SshKeysPanel.vue"));
+const SftpPanel = defineAsyncComponent(() => import("./SftpPanel.vue"));
+const ResourceMonitorPanel = defineAsyncComponent(() => import("./ResourceMonitorPanel.vue"));
+const CommandHistoryPanel = defineAsyncComponent(() => import("./CommandHistoryPanel.vue"));
 
 const props = defineProps<{ dockSide: DockSide; highlight?: boolean }>();
 
 const store = usePanelStore();
 const pane = usePaneStore();
+const qc = useQuickCommandStore();
+
+/** 快速命令标题栏工具：把按钮动作转发给面板内部处理（面板按需加载，避免直接持有其方法） */
+const emitQuickAction = (action: "new-command" | "new-group" | "toggle-all") => {
+  window.dispatchEvent(new CustomEvent("myterm:quick-command-action", { detail: action }));
+};
 
 /** 本栏当前独占显示的面板 */
 const panel = computed(() =>
@@ -165,26 +175,57 @@ onBeforeUnmount(() => {
     >
       <span class="panel-icon" v-html="getPanelIconSvg(panel.id)" />
       <span class="panel-title">{{ panel.title }}</span>
+      <!-- 快速命令面板的工具按钮提到标题栏；pointerdown 阻止拖拽，避免按钮误触 dock -->
+      <div v-if="panel.id === 'quick-commands'" class="panel-tools">
+        <button
+          class="panel-tool"
+          title="新建命令"
+          @pointerdown.stop
+          @click.stop="emitQuickAction('new-command')"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
+        </button>
+        <button
+          class="panel-tool"
+          title="新建分组"
+          @pointerdown.stop
+          @click.stop="emitQuickAction('new-group')"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3.5h4L7 5h7v7.5H1.5z" /><path d="M8 7v4M6 9h4" /></svg>
+        </button>
+        <button
+          class="panel-tool"
+          :title="qc.areAllGroupsCollapsed ? '展开所有' : '折叠所有'"
+          @pointerdown.stop
+          @click.stop="emitQuickAction('toggle-all')"
+        >
+          <svg v-if="qc.areAllGroupsCollapsed" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4l5 5 5-5" /><path d="M3 8l5 5 5-5" /></svg>
+          <svg v-else viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8l5-5 5 5" /><path d="M3 12l5-5 5 5" /></svg>
+        </button>
+      </div>
     </header>
 
-    <!-- 面板内容（Phase 1 占位，Phase 4+ 接真实数据） -->
-    <div class="panel-content" :class="{ 'panel-content--flush': panel.id === 'sessions' }">
+    <!-- 面板内容 -->
+    <div
+      class="panel-content"
+      :class="{ 'panel-content--flush': panel.id === 'sessions' || panel.id === 'file-tree' || panel.id === 'quick-commands' || panel.id === 'command-history' || panel.id === 'resource-monitor' }"
+    >
       <!-- 会话面板：两段式（主机分组 / 连接树：主机为父、会话为子） -->
       <template v-if="panel.id === 'sessions'">
         <SessionPanel />
       </template>
 
-      <!-- 快速命令面板：单级分组 + 折叠 + 新建/删除（Phase 4 接真实发送） -->
+      <!-- 快速命令面板：单级分组 + 折叠 + 新建/删除 + 真实发送 -->
       <template v-else-if="panel.id === 'quick-commands'">
         <QuickCommandsPanel />
       </template>
 
-      <!-- 文件管理面板（Phase 6 M5）：SFTP 远程文件管理器 -->
+      <!-- 文件管理面板：SFTP 远程文件管理器 -->
       <template v-else-if="panel.id === 'file-tree'">
         <SftpPanel />
       </template>
 
-      <!-- 资源监控面板（Phase 6 M6）：复用 M1b Handle 开 exec channel 采集远端 CPU/内存/磁盘 -->
+      <!-- 资源监控面板：复用 M1b Handle 开 exec channel 采集远端 CPU/内存/磁盘 -->
       <template v-else-if="panel.id === 'resource-monitor'">
         <ResourceMonitorPanel />
       </template>
@@ -194,21 +235,21 @@ onBeforeUnmount(() => {
         <SearchPanel />
       </template>
 
-      <!-- SSH 密钥管理面板（Phase 6 M3）：密钥生成/导入/推送 + 凭据对库 -->
+      <!-- SSH 密钥管理面板：密钥生成/导入/推送 + 凭据对库 -->
       <template v-else-if="panel.id === 'ssh-keys'">
         <SshKeysPanel />
       </template>
 
-      <!-- 命令历史（Phase 9）：跨 pane 搜索 + 一键重执行 -->
+      <!-- 命令历史：跨 pane 搜索 + 一键重执行 -->
       <template v-else-if="panel.id === 'command-history'">
         <CommandHistoryPanel />
       </template>
 
-      <!-- 其他面板兜底：当前已无未实现面板，保留占位以防未来新增 -->
+      <!-- 未知面板兜底：正常配置下不可达 -->
       <template v-else>
         <section class="generic-section">
           <h4>{{ panel.title }}</h4>
-          <p class="placeholder">该面板尚未实现</p>
+          <p class="placeholder">未知面板</p>
         </section>
       </template>
     </div>
@@ -282,6 +323,40 @@ onBeforeUnmount(() => {
   color: var(--fg-muted);
 }
 
+/* 标题栏右侧工具按钮（快速命令面板）：常驻显示，hover 高亮 */
+.panel-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+.panel-tool {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-dim);
+  cursor: default;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.panel-tool:hover {
+  background: var(--border-strong);
+  color: var(--fg);
+}
+.panel-tool svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .panel-content {
   flex: 1;
   overflow: auto;
@@ -289,7 +364,8 @@ onBeforeUnmount(() => {
 }
 
 /* 会话面板首行就是「主机列表」分区头，本身已是标题条：
-   去掉顶部留白，让它紧贴上面的「会话管理」面板标题栏 */
+   去掉顶部留白，让它紧贴上面的「会话管理」面板标题栏。
+   文件管理面板同理：首行已是路径输入框工具条，不再留顶部空隙 */
 .panel-content--flush {
   padding-top: 0;
 }
@@ -359,20 +435,20 @@ onBeforeUnmount(() => {
 <style>
 .side-panel {
   /* 原生滚动条一律常透明：渐变显隐由 overlayScrollbar 自绘层负责（原生伪元素无法 transition） */
-  scrollbar-width: thin;
+  scrollbar-width: auto;
   scrollbar-color: transparent transparent;
 }
-/* Chromium/WebView2：8px 滚动条仅作占位与拖拽区域，视觉完全透明 */
+/* Chromium/WebView2：加宽到 14px（匹配 THICKNESS=10 + 留出拖拽命中区），视觉完全透明 */
 .side-panel *::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 14px;
+  height: 14px;
 }
 .side-panel *::-webkit-scrollbar-track {
   background: transparent;
 }
 .side-panel *::-webkit-scrollbar-thumb {
   background: transparent;
-  border-radius: 4px;
+  border-radius: 6px;
 }
 .side-panel *::-webkit-scrollbar-button {
   display: none;
