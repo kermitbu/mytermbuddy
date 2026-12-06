@@ -1,5 +1,11 @@
 # AI 变更记录
 
+## 2026-12-06 版本号升级到 0.8.2
+
+- 背景/动机：按用户要求将应用版本从 0.8.1 提升到 0.8.2（修订号），并发布正式版本。
+- 关键改动点：统一更新全仓版本声明——`Cargo.toml`、`Cargo.lock`（myterm 包条目）、`tauri.conf.json`、`package.json`、`package-lock.json`、`frontend/package.json`、`frontend/package-lock.json`、`README.md` 当前版本表格；重写 `RELEASE.md` 为 v0.8.2 发布说明。
+- 验证：构建前端并通过 Tauri 打包，生成 MSI 与 NSIS 安装包并上传 Gitee Release。
+
 ## 2026-12-02 版本号升级到 0.8.1
 
 - 背景/动机：按用户要求将应用版本从 0.8.0 提升到 0.8.1（修订号）。
