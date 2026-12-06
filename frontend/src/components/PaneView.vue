@@ -727,8 +727,8 @@ onUnmounted(() => {
   display: flex;
   align-items: stretch;
   gap: 1px;
-  /* 底部不留额外内边距，标签下沿直接贴栏底分隔线；顶部留 2px 让圆角不贴边 */
-  padding: 2px 6px 0;
+  /* 顶部不留内边距：子标签直接贴住标题栏底边，避免交界处出现一条背景色缝隙 */
+  padding: 0 6px;
   background: var(--bg-elevated);
   overflow-x: auto;
   /* tab 栏不显示滚动条：横向滚动由滚轮 onTabWheel / 左右箭头驱动，无需拖拽滚动条 */
