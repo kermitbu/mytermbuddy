@@ -164,6 +164,24 @@ const onTabTitleDblClick = (t: TermTab) => {
   if (newId && store.activePaneId) store.activateTab(store.activePaneId, newId);
 };
 
+/**
+ * 双击子标签栏空白处：为本 pane 活动标签所属主机再开一个会话（等同右键「复制」），
+ * 新标签插在原标签右侧并激活，落在当前 pane，而不是 activePane（多分屏时更直觉）。
+ * - 空 pane：新建默认终端；
+ * - 群发视图：没有对应主机，忽略。
+ */
+const onTabbarBlankDblClick = () => {
+  const n = props.node;
+  if (n.kind !== "leaf") return;
+  const active = n.tabs.find((t) => t.id === n.activeTabId) ?? n.tabs[0];
+  if (!active) {
+    store.openDefaultTerminal();
+    return;
+  }
+  if (active.kind === "broadcast" || !active.hostId) return;
+  store.duplicateTab(n.id, active.id);
+};
+
 // ========== tab 同 pane 内拖拽重排（视觉指示） ==========
 /** 当前作为放置目标的 tab id（null = 无） */
 const dropTargetTabId = ref<string | null>(null);
@@ -465,7 +483,13 @@ onUnmounted(() => {
           </svg>
         </button>
       </template>
-      <div ref="tabbarEl" class="pane-tabbar" @scroll="updateTabScrollHints" @wheel="onTabWheel">
+      <div
+        ref="tabbarEl"
+        class="pane-tabbar"
+        @scroll="updateTabScrollHints"
+        @wheel="onTabWheel"
+        @dblclick.self="onTabbarBlankDblClick"
+      >
         <!-- barTabs：过滤被隐藏主机的 tab（激活中的例外），见 script 内 barTabs 注释 -->
         <div
           v-for="t in barTabs"
