@@ -11,7 +11,7 @@ import { ref, watch, computed } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
 import { useSshKeysStore } from "../stores/sshKeysStore";
 import { usePanelStore } from "../stores/panelStore";
-import { hostGlyphColor, LINUX_ICONS, nf } from "../theme/nerdIcons";
+import { hostGlyphHexColor, LINUX_ICONS, nf } from "../theme/nerdIcons";
 
 /** 主机图标颜色预设：改用高饱和色，保证在深/浅主题下都醒目；
  *  有意与终端 tab 的柔和强调色板分开，避免随机默认色发灰看不清 */
@@ -168,7 +168,7 @@ watch(
       hostPort.value = h.port ?? 22;
       hostIcon.value = typeof h.icon === "number" ? h.icon : 0xf31a;
       // 无显式颜色（或旧版默认蓝）时，取列表实际展示的品牌色，保证预览与列表一致
-      hostColor.value = h.iconColor && h.iconColor.toLowerCase() !== "#89b4fa" ? h.iconColor : hostGlyphColor(h);
+      hostColor.value = h.iconColor && h.iconColor.toLowerCase() !== "#89b4fa" ? h.iconColor : hostGlyphHexColor(h);
       authMethod.value = h.authMethod || "password";
       selectedKeyId.value = h.keyId ?? "";
       selectedCredentialId.value = h.credentialId ?? "";

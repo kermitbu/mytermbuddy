@@ -17,7 +17,7 @@
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore, type PaneNode, type TermTab } from "../stores/paneStore";
-import { useSessionStore } from "../stores/sessionStore";
+import { sessionTabLabel, useSessionStore } from "../stores/sessionStore";
 import { useConfigStore } from "../stores/configStore";
 import { ACCENT_SWATCHES } from "../theme/theme";
 import TerminalCanvas from "./TerminalCanvas.vue";
@@ -104,10 +104,8 @@ const tabColor = (t: TermTab): string =>
 const subTabTitle = (t: TermTab): string => {
   if (!cfg.config.hostSubTabs || t.kind === "broadcast") return t.title;
   const host = t.hostId ? session.findHostById(t.hostId) : null;
-  const m = /^(\d+)\.\s+(.+)$/.exec(t.title);
-  // 仅改写「序号. 主机名」这种自动标题；改名后的自定义名称原样展示
-  if (!m || !host?.name || m[2] !== host.name) return t.title;
-  return `${t.ssh ? "连接" : "会话"} ${m[1]}`;
+  // 与连接列表共用同一套命名规则，保证两处显示一致
+  return sessionTabLabel(t.title, host?.name, !!t.ssh, true);
 };
 
 defineOptions({ name: "PaneView" });

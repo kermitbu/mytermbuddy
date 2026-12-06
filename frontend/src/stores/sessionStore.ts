@@ -157,6 +157,28 @@ export interface Session {
 /** 拖拽放置位置：into=嵌套进目标分组；before/after=作为目标节点的同级前/后插入 */
 export type DropPosition = "into" | "before" | "after";
 
+/**
+ * 会话显示名（主区子标签与连接列表共用）：
+ * 开启「主机子标签栏」时，自动生成的「序号. 主机名」去掉与父级重复的主机名，
+ * 只保留「会话 N / 连接 N」；自定义改名或未开启时原样返回。
+ * @param name 会话标题（tab.title / s.name）
+ * @param hostName 所属主机名，用于判断原标题是否只是「序号. 主机名」
+ * @param isSsh 是否 SSH 连接（决定前缀用「连接」还是「会话」）
+ * @param hostSubTabs 是否开启主机子标签栏
+ */
+export const sessionTabLabel = (
+  name: string,
+  hostName: string | undefined,
+  isSsh: boolean,
+  hostSubTabs: boolean,
+): string => {
+  if (!hostSubTabs) return name;
+  const m = /^(\d+)\.\s+(.+)$/.exec(name);
+  // 仅改写「序号. 主机名」这种自动标题；改名后的自定义名称原样展示
+  if (!m || !hostName || m[2] !== hostName) return name;
+  return `${isSsh ? "连接" : "会话"} ${m[1]}`;
+};
+
 /** 无分组主机的承载容器 id：name 为空、不渲染分组标题，仅作为根级主机列表 */
 export const ROOT_GROUP_ID = "__root__";
 

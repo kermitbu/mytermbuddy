@@ -8,7 +8,7 @@
  */
 import { computed, reactive, ref, watch, nextTick, onMounted, onUnmounted } from "vue";
 import { usePaneStore } from "../stores/paneStore";
-import { useSessionStore, type Host, type Session } from "../stores/sessionStore";
+import { sessionTabLabel, useSessionStore, type Host, type Session } from "../stores/sessionStore";
 import { useConfigStore } from "../stores/configStore";
 import { usePinnedStore } from "../stores/pinnedStore";
 import GroupTree from "./GroupTree.vue";
@@ -18,6 +18,10 @@ const session = useSessionStore();
 const pane = usePaneStore();
 const cfg = useConfigStore();
 const pinnedStore = usePinnedStore();
+
+/** 连接列表会话名：复用主区子标签命名规则（会话 N / 连接 N），保证两处显示一致 */
+const sessionLabel = (s: Session, host: Host) =>
+  sessionTabLabel(s.name, host.name, host.hostType === "ssh", cfg.config.hostSubTabs);
 
 /**
  * 点击主机项以外的位置（分组标题、空白、连接树、其他面板）时取消主机列表选中态。
@@ -426,7 +430,7 @@ const onLeaveRoot = () => {
                 @keydown.esc="cancelEdit"
                 @blur="commitEdit(s)"
               />
-              <span v-else class="sp-name">{{ s.name }}</span>
+              <span v-else class="sp-name">{{ sessionLabel(s, node.host) }}</span>
               <!-- 断开标记：远程断线后会话保留在列表（红点），点击激活既有 tab 自动重连 -->
               <span
                 v-if="editingId !== s.id && s.dead"

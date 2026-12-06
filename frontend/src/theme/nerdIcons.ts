@@ -173,20 +173,84 @@ const GLYPH_COLORS: Record<number, string> = {
   0xf302: "#a2aaad", // macOS
 };
 
-/** 取字形品牌色；未收录回退列表文字色（不抢眼） */
-export const glyphColor = (cp: number): string => GLYPH_COLORS[cp] ?? "#cdd6f4";
+/**
+ * 浅色主题下的加深变体：深色主题里为浅底调的浅黄 / 亮灰 / 淡绿在浅色主题几乎不可辨，
+ * 这里统一取同色相更深的值；CMD 直接取近黑色，避免「灰色半透明」的观感。
+ * 未列出的字形沿用 GLYPH_COLORS（本身足够深）。
+ */
+const GLYPH_LIGHT_COLORS: Record<number, string> = {
+  [NERD.linux]: "#9a6b00",
+  [NERD.server]: "#0f766e",
+  [NERD.terminal]: "#2f7a3d",
+  [NERD.windows]: "#005a9e",
+  [NERD.powershell]: "#1d4ed8",
+  [NERD.cmd]: "#1f2328", // 命令提示符：浅色主题下用近黑，彻底解决发灰问题
+  [NERD.gitbash]: "#c2410c",
+  [NERD.bullhorn]: "#9a6b00",
+  0xf31a: "#9a6b00", // Linux Tux
+  0xf301: "#1d4ed8", // AOSC
+  0xf302: "#4b5563", // macOS
+  0xf303: "#0369a1", // Arch
+  0xf305: "#1d6fa5", // CoreOS
+  0xf307: "#6d28d9", // Devuan
+  0xf308: "#0369a1", // Docker
+  0xf309: "#1d6fd0", // Elementary
+  0xf30a: "#1d6fa5", // Fedora
+  0xf30e: "#4d7c0f", // Mint
+  0xf310: "#1d6fa5", // Mageia
+  0xf311: "#9a6b00", // Mandriva
+  0xf312: "#0f766e", // Manjaro
+  0xf313: "#3451a3", // NixOS
+  0xf314: "#4d7c0f", // openSUSE
+  0xf318: "#475569", // Slackware
+};
 
-/** 主机图标显示色：用户显式选色优先；旧版本默认蓝(#89b4fa)视为未选色，回退到图标品牌色 */
-export const hostGlyphColor = (h: {
+/** 供 theme.applyTheme 按明暗模式写入 `--glyph-<codepoint>` 的一套颜色 */
+export const GLYPH_COLOR_VARS: { cp: number; dark: string; light: string }[] = Object.entries(
+  GLYPH_COLORS,
+).map(([cp, dark]) => ({
+  cp: Number(cp),
+  dark,
+  light: GLYPH_LIGHT_COLORS[Number(cp)] ?? dark,
+}));
+
+/** codepoint → CSS 变量名（由 theme.applyTheme 按当前主题模式写入 :root） */
+const GLYPH_VAR: Record<number, string> = Object.fromEntries(
+  Object.keys(GLYPH_COLORS).map((k) => [Number(k), `--glyph-${Number(k).toString(16)}`]),
+);
+
+/**
+ * 取字形品牌色：返回 CSS 变量引用（切换主题零重渲染），
+ * 变量缺失时回退深色主题基准值；未收录的字形回退次要文字色。
+ */
+export const glyphColor = (cp: number): string => {
+  const v = GLYPH_VAR[cp];
+  return v ? `var(${v}, ${GLYPH_COLORS[cp]})` : "var(--fg-muted)";
+};
+
+/** 主机信息（图标 + 可选自定义色） */
+interface HostGlyphSource {
   iconColor?: string;
   hostType?: string;
   shell?: string;
   ssh?: unknown;
   icon?: number;
-}): string => {
+}
+
+/** 主机图标显示色：用户显式选色优先；旧版本默认蓝(#89b4fa)视为未选色，回退到图标品牌色 */
+export const hostGlyphColor = (h: HostGlyphSource): string => {
   const c = h.iconColor?.trim();
   if (c && c.toLowerCase() !== "#89b4fa") return c;
   return glyphColor(hostGlyph(h));
+};
+
+/** 主机图标的具体色值：用于颜色选择器等不能消费 CSS 变量的场景，浅色主题返回加深变体 */
+export const hostGlyphHexColor = (h: HostGlyphSource): string => {
+  const c = h.iconColor?.trim();
+  if (c && c.toLowerCase() !== "#89b4fa") return c;
+  const cp = hostGlyph(h);
+  const isLight = document.documentElement.style.colorScheme === "light";
+  return (isLight ? GLYPH_LIGHT_COLORS[cp] : undefined) ?? GLYPH_COLORS[cp] ?? "#cdd6f4";
 };
 
 // ============ 文件类型图标（文件面板列表） ============

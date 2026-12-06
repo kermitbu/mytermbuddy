@@ -11,7 +11,7 @@
  */
 
 import { writeBootTheme } from "./bootTheme";
-import { FILE_ICON_COLORS } from "./nerdIcons";
+import { FILE_ICON_COLORS, GLYPH_COLOR_VARS } from "./nerdIcons";
 
 /** 终端色板（Canvas 绘制专用） */
 export interface TermTheme {
@@ -411,6 +411,11 @@ export const applyTheme = (themeId: string): ThemePreset => {
   // 如 Gruvbox Light 下目录图标发白）：写入 `--ficon-<codepoint>`，切主题零重渲染
   for (const c of FILE_ICON_COLORS) {
     style.setProperty(`--ficon-${c.cp.toString(16)}`, t.mode === "light" ? (c.light ?? c.dark) : c.dark);
+  }
+  // 主机 / Shell 图标品牌色同理：浅色主题取加深变体（CMD 为近黑），
+  // 解决浅底上「灰色半透明、看不清」的问题；组件 inline style 只引用变量，切主题零重渲染
+  for (const c of GLYPH_COLOR_VARS) {
+    style.setProperty(`--glyph-${c.cp.toString(16)}`, t.mode === "light" ? c.light : c.dark);
   }
   document.documentElement.dataset.theme = t.id;
   // 原生滚动条 / 输入框等内置控件跟随明暗（浅色主题下不改会残留深色滚动条）
