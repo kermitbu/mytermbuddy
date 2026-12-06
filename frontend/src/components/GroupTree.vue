@@ -35,9 +35,25 @@ const CARET_CENTER = 8;
 /**
  * 第一段「主机列表」单击主机：仅更新选中态（高亮），不联动切换主区会话。
  * 开终端仍用双击 / 右键「打开」。
+ * 这里手写双击识别而不用 @dblclick：浏览器在「快速连续多次点击」时只在第二下派发
+ * dblclick，连续双击同一主机时后一组点击拿不到 dblclick，表现为只能建出一个会话。
+ * 以 500ms 内的同主机两次点击为一组，每组都触发一次新建，即可连续开多个会话。
  */
+const DOUBLE_CLICK_MS = 500;
+let lastClickHostId = "";
+let lastClickAt = 0;
 const onHostClick = (h: Host) => {
   session.selectHost(h.id);
+  const now = performance.now();
+  if (lastClickHostId === h.id && now - lastClickAt <= DOUBLE_CLICK_MS) {
+    // 成对消费后重置，下一次点击重新计一组（连续三次以上点击也能稳定两两触发）
+    lastClickHostId = "";
+    lastClickAt = 0;
+    openHost(h);
+    return;
+  }
+  lastClickHostId = h.id;
+  lastClickAt = now;
 };
 
 /**
@@ -305,7 +321,6 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
         :style="{ paddingLeft: (isRootGroup(g) ? ROOT_HOST_INDENT : HOST_INDENT + depth * INDENT_STEP) + 'px' }"
         :draggable="!h.shell"
         @click="onHostClick(h)"
-        @dblclick="openHost(h)"
         @contextmenu="onHostContextMenu($event, h)"
         @dragstart="onDragStart($event, h.id, 'host')"
         @dragend="onDragEnd"
