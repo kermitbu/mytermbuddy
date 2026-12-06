@@ -909,6 +909,15 @@ async fn term_task(
                         target = Some(size);
                     }
                     if let Some((cols, rows)) = target {
+                        // 关键：真正 resize 前再排空一次队列。PTY 读线程与本任务并行，
+                        // 首次 drain 之后仍可能塞入「旧尺寸下产生」的输出（高频输出时必然出现）；
+                        // 若不先解析，这批字节会等到下一 tick 才被按【新尺寸】解析，折行与光标
+                        // 随即错位。错位后 Git Bash 的 readline 会拿错误的 DSR 回执重画提示符，
+                        // 且静置不再有输出纠正，表现为「切 tab + 频繁输出后光标停在错误行」。
+                        for bytes in pty_out.drain() {
+                            had_output = true;
+                            st.feed_bytes(&bytes);
+                        }
                         if let Err(e) = master.resize(portable_pty::PtySize {
                             rows,
                             cols,

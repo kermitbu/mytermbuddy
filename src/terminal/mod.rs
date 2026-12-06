@@ -15,9 +15,9 @@
 pub mod keys;
 
 use alacritty_terminal::event::{Event, EventListener};
-use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::grid::{Dimensions, Grid, Scroll};
 use alacritty_terminal::index::{Column, Line};
-use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use serde::Serialize;
@@ -40,6 +40,26 @@ const RESIZE_HEAL_MAX_LINE_ROWS: usize = 8;
 /// 见 `TermState::new_with_history`
 #[cfg(test)]
 const SCROLLBACK_LINES: usize = 10_000;
+
+/// 读取屏幕某一行的可见文本（跳过双宽字符占位格，去掉行尾空白）。
+/// 仅用于 resize 自愈的局部判定，不参与快照生成。
+fn screen_row_text(grid: &Grid<Cell>, line: Line) -> String {
+    let cols = grid.columns();
+    let mut s = String::with_capacity(cols);
+    for col in 0..cols {
+        let cell = &grid[line][Column(col)];
+        if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+            continue;
+        }
+        s.push(cell.c);
+    }
+    s.trim_end().to_string()
+}
+
+/// 是否是「输入行」常见的提示符尾字符（Git Bash `$`、root `#`、PowerShell/CMD `>` 等）
+fn is_prompt_tail(s: &str) -> bool {
+    matches!(s, "$" | "#" | "%" | ">")
+}
 
 /// 收集 alacritty 需要**写回 PTY** 的应答字节（DSR 光标位置报告 `ESC[行;列R`、
 /// 主/次设备属性等）。
@@ -397,6 +417,116 @@ impl TermState {
                 }
             }
         }
+        // 场景 2：readline 收到 SIGWINCH 后，先把输入行的 `$` 画在原位置，再按 DSR 回执
+        // 把整段提示符重画到下方；旧位置只剩单独一行提示符尾字符（Git Bash 的 `$`），
+        // 与下方新提示符之间隔着一行被清空的空白。此时残影是下方内容的【尾部】而非
+        // 头部，上面的前缀判定清不掉，实测切 tab 后会多出一行 `$`。
+        // 规则从严：残影行必须只含一个提示符尾字符、紧邻其下是空行、再往下存在真正的
+        // 提示符文本（长度 > 1），且仅在 resize 后 800ms 窗口内生效，避免误删正常输出。
+        let last_text = texts.last().map(|s| s.trim()).unwrap_or("");
+        if matches!(last_text, "$" | "#" | "%" | ">") {
+            for r in (0..texts.len().saturating_sub(1)).rev() {
+                if texts[r].trim() != last_text {
+                    continue;
+                }
+                // 残影下方必须紧跟一个空行（被清空的旧提示符文本行）
+                if !texts.get(r + 1).map(|s| s.is_empty()).unwrap_or(false) {
+                    continue;
+                }
+                // 空行之后必须还有真实提示符文本，否则可能只是正常的多行提示符
+                let has_prompt_text = texts
+                    .get(r + 2..)
+                    .map(|rest| rest.iter().any(|s| s.trim().len() > 1))
+                    .unwrap_or(false);
+                if !has_prompt_text {
+                    continue;
+                }
+                let start = (base + r) as i32;
+                self.term
+                    .grid_mut()
+                    .reset_region::<Color, _>(Line(start)..Line(start + 1));
+                self.resize_heal_until = None;
+                self.dirty = true;
+                self.trace(format!("RESIZE_HEAL_PROMPT_TAIL row={start}"));
+                return;
+            }
+        }
+        // 场景 3：光标没跟上内容。ConPTY 重排 + readline 按 DSR 重画后，可能出现
+        // 「提示符已画在光标下方的两行里，光标却停在上面一行孤立的 `$` 后面」。
+        // 光标位置是本地 grid 推算的，此时它比真实内容落后，静置后不会自愈。
+        self.heal_cursor_desync();
+    }
+
+    /// resize 后修复「光标停在内容上方」的脱节（见场景 3）。
+    /// 只在 resize 自愈窗口内调用，规则从严，避免干扰正常命令输出：
+    ///
+    /// - 光标行必须是空行或单个提示符尾字符；
+    /// - 光标下方最近的可见行必须是同样的提示符尾字符；
+    /// - 两者相距不超过 4 行，中间有且仅有一条非空行（提示符文本）+ 至少一行空白；
+    /// - 非滚动状态（滚动查看历史时不动光标）。
+    ///
+    /// 命中后清掉光标行残影，并把光标移到末行末尾。
+    fn heal_cursor_desync(&mut self) {
+        if self.term.grid().display_offset() != 0 {
+            return;
+        }
+        let rows = self.term.grid().screen_lines() as i32;
+        let cur_row = self.term.grid().cursor.point.line.0;
+        let cur_text = screen_row_text(self.term.grid(), Line(cur_row));
+        if !cur_text.is_empty() && !is_prompt_tail(&cur_text) {
+            return;
+        }
+        // 光标下方最近的可见行
+        let mut below: Option<(i32, String)> = None;
+        for r in (cur_row + 1..rows).rev() {
+            let text = screen_row_text(self.term.grid(), Line(r));
+            if !text.is_empty() {
+                below = Some((r, text));
+                break;
+            }
+        }
+        let Some((tail_row, tail_text)) = below else {
+            return;
+        };
+        if !is_prompt_tail(&tail_text) {
+            return;
+        }
+        if !cur_text.is_empty() && cur_text != tail_text {
+            return;
+        }
+        if tail_row - cur_row > 4 {
+            return;
+        }
+        // 中间必须「至少一行空白 + 最多一条提示符文本」，否则可能是正常的多行输出
+        let (mut nonempty, mut blank) = (0, 0);
+        for r in cur_row + 1..tail_row {
+            if screen_row_text(self.term.grid(), Line(r)).is_empty() {
+                blank += 1;
+            } else {
+                nonempty += 1;
+            }
+        }
+        if blank == 0 || nonempty > 1 {
+            return;
+        }
+        // 清掉光标行残留的 `$`（内容已在下方的重画结果里）
+        if !cur_text.is_empty() {
+            self.term
+                .grid_mut()
+                .reset_region::<Color, _>(Line(cur_row)..Line(cur_row + 1));
+        }
+        // 光标移到末行末尾：馈入 CUP，让本地 grid 与内容重新对齐
+        let col = tail_text.chars().count();
+        let seq = format!("\x1b[{};{}H", tail_row + 1, col + 1);
+        for byte in seq.bytes() {
+            self.parser.advance(&mut self.term, byte);
+        }
+        self.resize_heal_until = None;
+        self.dirty = true;
+        self.trace(format!(
+            "RESIZE_HEAL_CURSOR from={} to={} col={}",
+            cur_row, tail_row, col,
+        ));
     }
 
     /// 喂入 PTY 输出字节（vte 的 advance 整包处理，终端 VT 解析的标准路径）。

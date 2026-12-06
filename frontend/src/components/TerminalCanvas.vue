@@ -289,6 +289,11 @@ const snapshotHasContent = (s: TermSnapshot): boolean => {
   return false;
 };
 let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+/** 已下发、等待后端生效的 resize 尺寸：后端快照追平前同尺寸不重复下发。
+ *  ConPTY 重绘较慢时，若每 80ms 都因快照尺寸尚未更新而重发 resize_session，
+ *  Git Bash 会被连续 SIGWINCH 反复重排，正是光标错位的高危来源。
+ *  `at` 为下发时间：超过 1s 仍未追平则允许重发，避免请求丢失后永久卡在旧尺寸。 */
+let pendingResize: { cols: number; rows: number; at: number } | null = null;
 let resizeObserver: ResizeObserver | null = null;
 /** 文本选择：sr/er 为内容行 line_id（= 屏上行 - display_offset，手动滚动时恒定，高亮粘内容）；
  * sc/ec 为显示列。null=无选区。普通变量，禁入响应式 */
@@ -419,11 +424,33 @@ const scheduleResize = () => {
     if (cols < 2 || rows < 2) return;
     // SSH 断开态：会话已不存在，resize 只会对死会话刷错误日志；重连后会按新行列 create
     if (props.disconnected) return;
+    // 后端快照已与当前几何一致：无需再发，顺手清掉等待标记
+    if (snapshot && snapshot.cols === cols && snapshot.rows === rows) {
+      pendingResize = null;
+      return;
+    }
+    // 同一尺寸已下发、后端尚未追平：1s 内不重复发，避免 SIGWINCH 风暴；
+    // 超时则视为请求丢失，允许重发，防止终端永久停在旧尺寸。
+    if (
+      pendingResize &&
+      pendingResize.cols === cols &&
+      pendingResize.rows === rows &&
+      performance.now() - pendingResize.at < 1000
+    ) {
+      return;
+    }
     ct(`RESIZE_SENT cols=${cols} rows=${rows} sessionId=${props.sessionId}`);
-    createRequested
-      ? invoke("resize_session", { sessionId: props.sessionId, cols, rows })
-          .catch((err) => console.warn(`resize_session failed for ${props.sessionId}:`, err))
-      : requestCreate();
+    if (createRequested) {
+      pendingResize = { cols, rows, at: performance.now() };
+      invoke("resize_session", { sessionId: props.sessionId, cols, rows }).catch((err) => {
+        // 请求失败要放开标记，否则后续尺寸变化会被误判为「已在处理」
+        pendingResize = null;
+        console.warn(`resize_session failed for ${props.sessionId}:`, err);
+      });
+    } else {
+      pendingResize = null;
+      requestCreate();
+    }
   }, 80);
 };
 
@@ -441,11 +468,14 @@ const fitCanvas = (rect: DOMRect, sendResize = true) => {
   if (w < 20 || h < 20) return; // display:none（后台 tab）跳过
   // gutter（行号/时间）预留空间：开启增强时终端内容右移，cols 相应缩小，保证终端逻辑宽度稳定
   const gw = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) * cellW;
-  const nc = Math.max(2, Math.floor((w - gw) / cellW));
+  // 与后端 resize_session 的 clamp 上限保持一致（session/mod.rs：cols 2..=500、rows 2..=200）。
+  // 前端若算出更大的行列，后端会被静默截断，两边永远对不上 → 每 80ms 反复补发 resize，
+  // ConPTY 持续重排，光标随之漂移。这里提前收敛，保证前后端计算同一组尺寸。
+  const nc = Math.min(500, Math.max(2, Math.floor((w - gw) / cellW)));
   // 可见行数按几何估算：Ctrl+滚轮缩放改变 cellH，行数必须随之变化并经 resize_session
   // 同步给后端（若取后端快照的旧 rows，缩放后行数永远不变、底部内容被裁或留白）。
   // 位图与 CSS 严格 1:1（见下），几何估算的亚行误差只表现为底部 <1 行留白，不会拉伸失真。
-  const nr = Math.max(2, Math.floor(h / cellH));
+  const nr = Math.min(200, Math.max(2, Math.floor(h / cellH)));
   const changed = nc !== cols || nr !== rows;
   cols = nc;
   rows = nr;
@@ -2569,6 +2599,8 @@ onMounted(async () => {
       if (e.payload.session_id !== props.sessionId) return;
       const prevSnap = snapshot;
       snapshot = e.payload;
+      // 后端已追平当前几何：解除「等待中的 resize」标记，后续尺寸变化才会再下发
+      if (e.payload.cols === cols && e.payload.rows === rows) pendingResize = null;
       // 诊断：只在光标/视口/行数变化时记录，避免每 16ms 刷屏
       if (
         !prevSnap ||
@@ -2659,7 +2691,16 @@ watch(
       hideSuggest();
       return;
     }
-    nextTick(() => imeEl.value?.focus({ preventScroll: true }));
+    // 激活时重新测量一次：隐藏期间若窗口/侧栏尺寸或字号变化，cols/rows 可能已过期，
+    // 不重测会让光标继续按旧网格定位（表现为切回来光标偏在错误格子）。
+    // 尺寸未变时 fitCanvas 内部按 changed 判断，不会产生多余的 resize。
+    // 必须等 nextTick：v-show 的 display 由父级 patch 的指令 updated 钩子写入，
+    // 同步测量时元素可能仍是 display:none（rect 为 0）而被跳过。
+    nextTick(() => {
+      const body = bodyEl.value;
+      if (body) fitCanvas(body.getBoundingClientRect());
+      imeEl.value?.focus({ preventScroll: true });
+    });
   },
   { immediate: true },
 );
@@ -2735,7 +2776,7 @@ const onImeBlur = () => {
         <span v-if="shellLabel(currentShell)" class="sug-hint-shell">
           {{ shellLabel(currentShell) }} 历史
         </span>
-        <span class="sug-hint-keys" title="Alt+1..8 直接采用并立即执行对应编号的候选；→/Alt+L 只采用当前候选（补到输入行，不执行）；↑↓ 或 Alt+K（上）/Alt+J（下）移动选中；Enter 只提交已输入内容（不执行候选）；Alt+Enter 采用并立即执行选中候选；Alt+H 或 Esc 关闭列表；Tab 始终透传给 shell 原生补全，不采用候选；Del 从历史上删除这条">Alt+1..5 执行 · →/Alt+L 采用 · Enter 提交 · ↑↓/Alt+K·J 选择 · Alt+H/Esc 关闭 · Del 删除</span>
+        <span class="sug-hint-keys" title="→/Alt+L 只采用当前候选（补到输入行，不执行）；↑↓ 或 Alt+K（上）/Alt+J（下）移动选中；Alt+Enter 采用并立即执行选中候选；Alt+H 或 Esc 关闭列表；Tab 始终透传给 shell 原生补全，不采用候选；Del 从历史上删除这条">→/Alt+L 采用 · ↑↓/Alt+K·J 选择 · Alt+H/Esc 关闭 · Del 删除</span>
       </div>
     </div>
     <div
