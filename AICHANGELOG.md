@@ -1,5 +1,11 @@
 # AI 变更记录
 
+## 2026-12-08 版本号升级到 0.8.3
+
+- 背景/动机：按用户要求将应用版本从 0.8.2 提升到 0.8.3（修订号），汇总 v0.8.2 以来的终端渲染稳定性修复与旧版 WebView2 兼容改动后发布正式版本。
+- 关键改动点：统一更新全仓版本声明——`Cargo.toml`、`Cargo.lock`（myterm 包条目）、`tauri.conf.json`、`package.json`、`package-lock.json`、`frontend/package.json`、`frontend/package-lock.json`、`README.md` 当前版本表格；重写 `RELEASE.md` 为 v0.8.3 发布说明（新增 WebView2 运行时检测、标签序号复用、启动期 resize 消除、行号 gutter 固定宽度、Git Bash 光标漂移与空红点主机节点修复）。
+- 验证：构建前端并通过 Tauri 打包，生成 MSI 与 NSIS 安装包并上传 Gitee Release。
+
 ## 2026-12-08 修复开启行号后输出期间 gutter 加宽触发的 resize（丢行/多出 `$`）
 
 - 背景/动机：用户截图复现「第二次输入 dir 时」出现列表中间多一行空白、底部多出一个 `$`。截图中行号从 93 排到 128，正好在第二次 dir 输出时越过 100：旧逻辑在 `draw()` 里发现行号位数从 2 变 3，就改宽 `lineNoWidth` 并调用 `fitCanvas()` → 缩小 cols → `resize_session`。这次 SIGWINCH 落在命令输出中途，ConPTY reflow 与 Git Bash readline 重画叠加，留下空白残行/重复提示符。与「偶发」一致：只有行号跨 100/1000/10000 的那一帧才触发，通常正好发生在第二条命令输出时。
