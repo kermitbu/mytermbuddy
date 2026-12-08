@@ -10,8 +10,8 @@
  *   鼠标上报模式下点击/拖拽/滚轮 → 编码 SGR 1006（无 SGR 时 X10）经 write_session 写入 PTY
  * - 尺寸：ResizeObserver → 行列重算（变化才 debounce invoke resize_session）
  *
- * 生命周期：挂载即 create_session（幂等，后端已存在则只 resize），后台 tab 的
- * 会话持续存活（v-show 不销毁），符合终端 IDE「后台会话继续输出」语义。
+ * 生命周期：挂载即 create_session（幂等，后端已存在则只请求重推快照、不改尺寸），
+ * 后台 tab 的会话持续存活（v-show 不销毁），符合终端 IDE「后台会话继续输出」语义。
  */
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
@@ -313,8 +313,16 @@ let suppressContextMenu = false;
 
 // ===== 会话创建 / 尺寸同步 =====
 
-const requestCreate = () => {
-  if (createRequested || cols < 2 || rows < 2) return;
+/**
+ * 创建/重挂载会话。
+ * `sizeOverride` 用于隐藏 tab：此时量不到真实几何，用通行默认 80x24 先把会话建起来
+ * （后端 register 后侧栏才能显示该主机），**但不写入本地 cols/rows**——否则切到该 tab
+ * 时会把占位几何当成真值，触发一次无意义的 resize（Git Bash 会因 SIGWINCH 重排光标）。
+ */
+const requestCreate = (sizeOverride?: { cols: number; rows: number }) => {
+  const c = sizeOverride?.cols ?? cols;
+  const r = sizeOverride?.rows ?? rows;
+  if (createRequested || c < 2 || r < 2) return;
   if (!props.sessionId) return;
   createRequested = true;
   // WSL 冷启动 / SSH 连接会有数秒无输出窗口，先弹「正在启动」提示；收到首个真实输出即隐藏（见 session-output 监听）
@@ -324,7 +332,7 @@ const requestCreate = () => {
     startHideTimer = setTimeout(hideStarting, 30000); // 兜底：30s 后无论如何收起，避免卡死
   }
   if (props.ssh) {
-    // SSH 会话：密码或公钥登录远程主机。同 session_id 已存在则后端只 resize，天然幂等。
+    // SSH 会话：密码或公钥登录远程主机。同 session_id 已存在则后端只重推快照、不改尺寸。
     const s = props.ssh;
     // 公钥认证引用（密钥库 key_id 或内联 key_data）；密码方式传 null，后端退回 password
     const publicKey = s.keyData
@@ -343,8 +351,8 @@ const requestCreate = () => {
       password: s.password,
       // 凭据对引用（秘钥库 credentials）：非空时后端从加密存储取密码，前端不持明文
       credentialId: s.credentialId ?? null,
-      cols,
-      rows,
+      cols: c,
+      rows: r,
       displayName: s.displayName,
       group: s.group,
       publicKey,
@@ -356,12 +364,12 @@ const requestCreate = () => {
       x11Cookie: s.x11Cookie ?? null,
     }).catch((err) => console.error("create_ssh_session failed:", err));
   } else {
-    // 本地 PTY 会话。同 session_id 已存在则后端只 resize，天然幂等。
+    // 本地 PTY 会话。同 session_id 已存在则后端只重推快照、不改尺寸。
     invoke("create_session", {
       sessionId: props.sessionId,
       hostId: props.hostId ?? props.sessionId,
-      cols,
-      rows,
+      cols: c,
+      rows: r,
       shell: props.shell ?? null,
       displayName: props.sessionName ?? props.sessionId,
       cwd: props.cwd ?? null,
@@ -657,7 +665,8 @@ const draw = () => {
   // 追上窗口尺寸：此时画面只占画布左上角一块（看着像「终端缩在一角」）。
   // 这里主动补发一次 resize 让后端尽快追上来——`resizeTimer` 非空表示已有待发请求，
   // 不重复触发（否则每帧重置防抖定时器，请求永远发不出去）。
-  if (snapshot.cols !== cols || snapshot.rows !== rows) {
+  // 隐藏 tab 尚未量到真实几何（cols=0）时不触发：避免用占位/未知尺寸反复下发 resize
+  if (cols >= 2 && (snapshot.cols !== cols || snapshot.rows !== rows)) {
     if (!resizeTimer) scheduleResize();
   }
   const viewW = canvas.width / dpr;
@@ -2580,13 +2589,12 @@ onMounted(async () => {
   if (bodyEl.value) resizeObserver.observe(bodyEl.value);
   // 隐藏 tab（v-show=false，如启动恢复出的非激活 tab）canvas 尺寸为 0，fitCanvas 跳过 →
   // createRequested 仍为 false → 后端没有会话、主机停在 disconnected，侧栏连接树不显示该主机。
-  // 这里用默认行列先把会话建起来（后端 register_session 推 session-list，侧栏立即显示）；
-  // tab 真正可见后 ResizeObserver 拿到真实尺寸会发 resize_session 修正，用户无感知。
-  // 440x240 对应约 80x24，是终端通行默认尺寸；只在确实没建过会话时触发，不影响可见 tab。
+  // 这里用默认行列先把会话建起来（后端 register_session 推 session-list，侧栏立即显示）。
+  // 注意：只把占位尺寸传给 create，**不改本地 cols/rows**；tab 真正可见后由 ResizeObserver
+  // 拿到真实尺寸再显式 resize_session 校准。若本地也写成 80x24，切到该 tab 时会被当成
+  // 真实几何变化，对本来尺寸就正确的 PTY 多发一次 resize（SIGWINCH → Git Bash 光标漂移）。
   if (!createRequested && props.sessionId) {
-    cols = 80;
-    rows = 24;
-    requestCreate();
+    requestCreate({ cols: 80, rows: 24 });
   }
   // 兜底：Tauri 窗口最大化/还原时子元素 ResizeObserver 可能不触发或拿到动画中间尺寸，
   // 监听 window resize 主动重算 canvas 位图与行列，保证底部正确渲染。
@@ -2620,7 +2628,7 @@ onMounted(async () => {
       //    极小导致测量被跳过、或缩放防抖期间被丢弃），后端 grid 会一直停在小尺寸，画布却
       //    按新尺寸渲染——内容只占上半屏、光标停在半空，看起来就是「光标位置乱掉」。
       //    改为重新下发 resize_session（防抖 80ms、幂等），让后端追上窗口。
-      if (!resizeTimer && (e.payload.rows !== rows || e.payload.cols !== cols)) {
+      if (cols >= 2 && !resizeTimer && (e.payload.rows !== rows || e.payload.cols !== cols)) {
         ct(
           `SNAP_SIZE_MISMATCH be=${e.payload.cols}x${e.payload.rows} fe=${cols}x${rows}`,
         );
@@ -2888,7 +2896,8 @@ const onImeBlur = () => {
   position: absolute;
   z-index: 6;
   padding: 3px 0;
-  /* 兜底：环境不支持 backdrop-filter 时用实底，保证候选项始终可读 */
+  /* 兜底：环境不支持 backdrop-filter / color-mix（旧版 WebView2，Chromium <111）时用实底，保证候选项可读 */
+  background: var(--bg-elevated);
   background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
   border: 1px solid var(--border-strong);
   border-radius: 6px;
@@ -2903,6 +2912,8 @@ const onImeBlur = () => {
    18px 模糊已把下方等宽字符糊成均匀色块，不会抢候选项文字的可读性 */
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
   .term-suggest {
+    /* 支持毛玻璃但可能不支持 color-mix 的旧版 WebView2：先给实底，避免整条声明被丢弃后变透明 */
+    background: var(--bg-elevated);
     background: color-mix(in srgb, var(--bg-elevated) 70%, transparent);
     backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
@@ -2958,6 +2969,8 @@ const onImeBlur = () => {
   flex-shrink: 0;
   padding: 0 4px;
   border-radius: 3px;
+  /* 旧版 WebView2 回退：color-mix 不支持时用实底 */
+  background: var(--bg-base);
   background: color-mix(in srgb, var(--bg-base) 72%, transparent);
   color: var(--fg-dim);
   font-size: calc(var(--ui-font-size) - 3px);
@@ -2978,6 +2991,7 @@ const onImeBlur = () => {
   padding: 0 8px;
   color: var(--fg-dim);
   border-top: 1px solid var(--border);
+  background: var(--bg-base);
   background: color-mix(in srgb, var(--bg-base) 72%, transparent);
   font-size: calc(var(--ui-font-size) - 3px);
 }
@@ -3017,6 +3031,8 @@ const onImeBlur = () => {
 .term-ghost-text {
   /* 已输入内容由终端画布按主题前景色渲染；续写部分改用主题强调色（掺入背景降饱和），
      色相与前景色明显不同，不再只是把同一个前景色调淡 */
+  /* 旧版 WebView2 回退：color-mix 不支持时直接用强调色，保证幽灵文字可辨 */
+  color: var(--accent);
   color: color-mix(in srgb, var(--accent) 75%, var(--bg-base));
 }
 /* 启动/连接提示遮罩：覆盖在画布上，纯展示、不拦截输入（pointer-events:none） */
@@ -3041,6 +3057,8 @@ const onImeBlur = () => {
   display: flex;
   align-items: center;
   justify-content: center;
+  /* 旧版 WebView2 回退：用主题预置的半透明面板色，仍能隐约看到断线前的画面 */
+  background: var(--bg-panel-translucent);
   background: color-mix(in srgb, var(--bg-base) 72%, transparent);
   cursor: pointer;
 }

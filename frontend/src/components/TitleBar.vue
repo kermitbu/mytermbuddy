@@ -265,7 +265,9 @@ const onDragEnd = () => {
      必须整体提升标题栏层级，否则 DOM 靠后的侧栏（同样有 backdrop-filter）会盖住下拉菜单 */
   position: relative;
   z-index: 100;
-  /* 跟随主题（浅色主题下不能沿用深色固定值） */
+  /* 跟随主题（浅色主题下不能沿用深色固定值）；
+     旧版 WebView2（Chromium <111）不支持 color-mix 会整条丢弃，这里先回退到主题预置的半透明面板色 */
+  background: var(--bg-panel-translucent);
   background: color-mix(in srgb, var(--bg-panel) 85%, transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -312,6 +314,8 @@ const onDragEnd = () => {
 }
 
 .tb-logo-btn:hover {
+  /* 旧版 WebView2 回退：主题预置的半透明 hover 色 */
+  background: var(--hover);
   background: color-mix(in srgb, var(--fg) 8%, transparent);
 }
 

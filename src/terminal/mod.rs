@@ -30,6 +30,10 @@ const RESIZE_REPAINT_WAIT: Duration = Duration::from_millis(200);
 /// resize 后「重复残行」自愈窗口：ConPTY 的重绘帧与 shell 的重画帧通常在几十毫秒内到达
 const RESIZE_HEAL_WINDOW: Duration = Duration::from_millis(800);
 
+/// 自愈判定前的「输出静默」门槛：ConPTY 整屏重绘常拆成多个包到达，
+/// 必须等最后一包落定再判定，否则会把中间态当最终画面（误删内容 / 挪错光标）。
+const RESIZE_HEAL_SETTLE: Duration = Duration::from_millis(48);
+
 /// 自愈时向上检查的最大行数（残影行数 = 折行数变化量，几行足够）
 const RESIZE_HEAL_MAX_ROWS: usize = 4;
 
@@ -239,6 +243,10 @@ pub struct TermState {
     /// 而宽泛的前缀匹配会把相似的正常输出行（重复 ls 目录列表）误判为残影清空，
     /// 造成空行位置随机（用户实测）。
     resize_heal_enabled: bool,
+    /// 最近一次收到 PTY 输出的时刻：自愈需等输出静默后判定（见 RESIZE_HEAL_SETTLE）
+    last_output_at: Option<Instant>,
+    /// 本次 resize 窗口内是否已在静默后做过一次自愈判定（一次性，避免反复强制重推快照）
+    heal_checked: bool,
 }
 
 impl TermState {
@@ -273,6 +281,8 @@ impl TermState {
             await_repaint_until: None,
             resize_heal_until: None,
             resize_heal_enabled: true,
+            last_output_at: None,
+            heal_checked: false,
         }
     }
 
@@ -285,6 +295,21 @@ impl TermState {
     /// 设置诊断会话标识（创建会话时调用，仅影响日志）
     pub fn set_trace_id(&mut self, id: &str) {
         self.trace_id = id.to_string();
+    }
+
+    /// 当前 grid 尺寸（列, 行）：供注册表在 resize 前判断尺寸是否真的变化。
+    pub fn size(&self) -> (u16, u16) {
+        let grid = self.term.grid();
+        (grid.columns() as u16, grid.screen_lines() as u16)
+    }
+
+    /// 请求重推一帧快照（前端组件重挂载后本地没有快照，需要后端主动推一次重绘）。
+    ///
+    /// 只置脏，不改尺寸、不动 grid：组件重新挂载（如从设置页返回）会再次 create_session，
+    /// 此时后台 tab 量不到真实几何、带的是占位尺寸；若借 create 顺带 resize，会把活动 PTY
+    /// 缩到占位尺寸、切回时再放大，两次 SIGWINCH 正是 Git Bash 光标漂移的高危来源。
+    pub fn request_refresh(&mut self) {
+        self.dirty = true;
     }
 
     /// 诊断日志：带会话标识的 Rust 侧事件
@@ -332,6 +357,8 @@ impl TermState {
         // 群发会话（一次性命令输出）已禁用自愈，不打开窗口，避免误删正常输出行。
         if self.resize_heal_enabled {
             self.resize_heal_until = Some(Instant::now() + RESIZE_HEAL_WINDOW);
+            // 新的 resize 窗口：允许（也要求）在输出静默后重新做一次自愈判定
+            self.heal_checked = false;
         }
         self.dirty = true;
     }
@@ -364,6 +391,14 @@ impl TermState {
             self.resize_heal_until = None;
             return;
         }
+        // 重绘输出必须已静默：ConPTY 整屏重绘分多包到达，在中间态判定会误删内容、挪错光标
+        if let Some(t) = self.last_output_at {
+            if Instant::now().duration_since(t) < RESIZE_HEAL_SETTLE {
+                return;
+            }
+        }
+        // 标记「本窗口已判定过」：即使没命中也不再强制重推快照
+        self.heal_checked = true;
         // 取光标行及其上方一个小窗口内的文本（0-based 屏幕行）
         let (cursor_row, texts) = {
             let grid = self.term.grid();
@@ -534,6 +569,8 @@ impl TermState {
     /// ConPTY 的输出原样交给 alacritty：Git Bash 提示符前的换行是 PS1 自带的真实输出，
     /// 无需也不应在字节层做任何归一化。
     pub fn feed_bytes(&mut self, bytes: &[u8]) {
+        // 记录最近输出时刻：resize 自愈要等重绘输出静默后再判定（见 RESIZE_HEAL_SETTLE）
+        self.last_output_at = Some(Instant::now());
         // 诊断：只记录含 ESC/换行的「有趣」包，纯文本输出不记（避免刷屏）。
         let interesting = crate::cursor_trace::interesting(bytes);
         let before = self.term.grid().cursor.point;
@@ -702,6 +739,22 @@ impl TermState {
             }
             // 超时（shell 恰好无输出）：照常推，避免画面冻结
             self.await_repaint_until = None;
+        }
+        // resize 自愈：重绘输出静默后**强制**再推一帧，让 heal 在稳定画面上判定一次。
+        // 否则最后一包重绘与本判定同 tick（未静默而跳过），之后无新输出、dirty 已清，
+        // 自愈永远不会真正执行。
+        if !self.heal_checked {
+            if let Some(until) = self.resize_heal_until {
+                if Instant::now() < until {
+                    let settled = self
+                        .last_output_at
+                        .map(|t| Instant::now().duration_since(t) >= RESIZE_HEAL_SETTLE)
+                        .unwrap_or(false);
+                    if settled {
+                        self.dirty = true;
+                    }
+                }
+            }
         }
         std::mem::take(&mut self.dirty)
     }

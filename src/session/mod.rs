@@ -64,7 +64,7 @@ impl SessionRegistry {
         Self::default()
     }
 
-    /// 注册新会话；同 id 已存在则由调用方决定走 resize（幂等）
+    /// 注册新会话；同 id 已存在时由调用方决定（现为 refresh 重推快照，不再 resize）
     pub fn insert(&self, session_id: String, handle: SessionHandle) {
         self.sessions
             .lock()
@@ -160,10 +160,37 @@ impl SessionRegistry {
             format!("[{}] RESIZE_CMD cols={} rows={}", session_id, cols, rows),
         );
         self.with_handle(session_id, |h| {
+            // 尺寸与当前 grid 完全一致：直接忽略。即使不改变行列，ConPTY 也会因 resize
+            // 触发整屏重绘、shell 收到 SIGWINCH 重排提示符；重复下发就是「切 tab / 打开
+            // 设置返回后 Git Bash 光标漂移」的高危来源。真正变化才继续往下走。
+            {
+                let st = h.term.lock().expect("term state poisoned");
+                let (cur_cols, cur_rows) = st.size();
+                if cur_cols == cols && cur_rows == rows {
+                    crate::cursor_trace::log(
+                        "rust",
+                        format!("[{}] RESIZE_NOOP cols={} rows={}", session_id, cols, rows),
+                    );
+                    return;
+                }
+            }
             // 满则丢新：resize 低频，窗口拖动中丢中间帧无影响
             let _ = h.resize_tx.try_send((cols, rows));
         })
         .ok_or_else(|| format!("session not found: {session_id}"))
+    }
+
+    /// 请求重推一帧快照（不改变尺寸）。供 `create_session` / `create_ssh_session`
+    /// 对「已存在会话」的重复创建使用：组件重挂载后需要一次快照重绘，但绝不能借此
+    /// 把活动 PTY 缩到前端传入的占位尺寸。返回会话是否存在。
+    pub fn refresh(&self, session_id: &str) -> bool {
+        self.with_handle(session_id, |h| {
+            h.term
+                .lock()
+                .expect("term state poisoned")
+                .request_refresh();
+        })
+        .is_some()
     }
 
     /// 终端滚动（相对）：正 delta 回看历史，负 delta 向实时区；置脏由 term_task 快照重推
@@ -810,8 +837,14 @@ pub fn create_session(
         return Err("invalid host_id".into());
     }
     if registry.contains(&session_id) {
-        log::debug!("create_session: {session_id} already exists, resize to {cols}x{rows}");
-        return registry.resize(&session_id, cols, rows);
+        // 组件重挂载（如从设置页 / 主题页返回）会再次 create；此时后台 tab 处于
+        // display:none，量不到真实几何，传进来的往往是 80x24 占位尺寸。若照旧 resize，
+        // 活动 PTY 会被缩到占位尺寸，切回该 tab 再放大 → 两次 SIGWINCH 触发 Git Bash
+        // 重排提示符，正是「切 tab 后光标跑位」的高危路径。这里只请求重推一帧快照
+        // 供前端重绘，真实尺寸统一由可见后的 resize_session 显式校准。
+        log::debug!("create_session: {session_id} already exists, refresh only");
+        registry.refresh(&session_id);
+        return Ok(());
     }
     // shell 种类推导：显式 > session id 前缀 > 平台默认
     let shell_kind = match shell.as_deref() {
@@ -998,9 +1031,11 @@ pub fn create_ssh_session(
     // X11 是附加能力：勾选转发但 DISPLAY 留空时按「不启用 X11」降级处理，不阻断 SSH 连接。
     // 下方 build_x11_config 对空/非法 DISPLAY 返回 None，语义与此一致；
     // 不再因 DISPLAY 为空直接 Err（否则前端已允许留空保存、点开连接却报 "正在建立连接" 后无会话）。
-    // 幂等：已存在的会话只调整尺寸（与 create_session 一致），避免重复连接
+    // 幂等：已存在的会话只请求重推快照（原因同 create_session：重挂载传入的尺寸
+    // 可能是占位值，不能据此 resize 活动 PTY，避免切 tab 时多一次 SIGWINCH）
     if registry.contains(&session_id) {
-        return registry.resize(&session_id, cols, rows);
+        registry.refresh(&session_id);
+        return Ok(());
     }
     // 先置主机状态 connecting（面板即时显示 ●），连接结果由后台 task 覆盖
     manager.ensure_ssh_host(&host_id, &display_name, &host, port, &group);
