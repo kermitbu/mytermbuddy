@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-12-08 Win10 1809 / 旧版 WebView2 兼容性补齐
+
+- 背景/动机：主力验证机为 Win10 1809，其 WebView2/Chromium 版本可能落后（`color-mix()` 需 Chromium 111+）。不支持时整条声明被 CSS 解析器丢弃，标题栏、命令历史补全弹窗、SSH 断线遮罩等会失去底色变透明，文字直接叠在终端画面/侧栏上不可读。
+- 关键改动点：为剩余 8 处 `color-mix()` 补前置换色回退——`TitleBar.vue`（标题栏底色、logo 悬停）2 处、`TerminalCanvas.vue`（补全弹窗、弹窗毛玻璃态、快捷键徽标、底部提示、幽灵文字、断线遮罩）6 处；回退值统一用主题预置变量（`--bg-panel-translucent` / `--bg-elevated` / `--bg-base` / `--hover` / `--accent`）。现代内核仍命中末尾的 `color-mix` 声明，观感不变。
+- 约束与权衡：不引入 JS 版本探测或独立构建分支，纯 CSS 双声明，新旧 WebView2 共用同一份产物；仅做可读性兜底，旧内核下会失去部分半透明/降饱和效果。其余现代特性（`:has()`、`@container`、`dvh`、`toSorted`、`structuredClone` 等）全仓检索未使用，无需处理；`letterSpacing`、`requestIdleCallback` 均已有能力检测。
+- 验证：全仓检索确认无未加回退的 `color-mix()`；`npm run build`（vue-tsc + vite）零 error。
+
 ## 2026-12-06 版本号升级到 0.8.2
 
 - 背景/动机：按用户要求将应用版本从 0.8.1 提升到 0.8.2（修订号），并发布正式版本。
