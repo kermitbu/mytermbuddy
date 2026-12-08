@@ -216,10 +216,20 @@ const canvasEl = ref<HTMLCanvasElement | null>(null);
 /** IME 承载层：Canvas 不可编辑，输入法（中文/日文）无法在画布上启动组字，
  *  用一个透明 textarea 持有键盘焦点并接收 composition 事件 */
 const imeEl = ref<HTMLTextAreaElement | null>(null);
-/** 行号最小宽度（默认 2 字符，右对齐；≥100 行自动加宽到 3，≥1000 到 4…） */
+/** 行号最小宽度（右对齐） */
 const LINE_NO_MIN = 2;
-/** 当前行号显示宽度（随最大行号位数单调只增：1000+→4，10000+→5…），避免滚动时 gutter 抖动 */
+/** 后端 rows 的 clamp 上限（session/mod.rs：rows 2..=200），用于估算行号上界 */
+const LINE_NO_MAX_ROWS = 200;
+/** 当前行号显示宽度：会话创建时按「回滚上限 + 最大可见行数」一次性预留，会话内不再变化。
+ *  不能在输出过程中随最大行号变宽：gutter 变宽会缩小 cols 并触发 resize_session，
+ *  ConPTY reflow + readline 重画会在命令输出中途留下空白行/重复提示符
+ *  （实测：开启行号后，行号从 99 跨到 100 的那一帧必现）。 */
 let lineNoWidth = LINE_NO_MIN;
+/** 按当前会话的回滚上限计算行号宽度（line_no 最大 ≈ history_rows + rows） */
+const computeLineNoWidth = () => {
+  const maxLines = Math.max(0, cfg.config.scrollbackLines) + LINE_NO_MAX_ROWS;
+  return Math.max(LINE_NO_MIN, String(maxLines).length);
+};
 const bodyEl = ref<HTMLElement | null>(null);
 const focused = ref(false);
 
@@ -680,14 +690,17 @@ const draw = () => {
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
 
-  // 行号宽度按当前最大行号位数自适应（下限 3，单调只增，避免滚动抖动）；跨千位时整体加宽并触发一次 resize
-  let maxLn = 0;
-  for (const l of snapshot.lines) if (l.line_no > maxLn) maxLn = l.line_no;
-  const needLn = Math.max(LINE_NO_MIN, String(maxLn).length);
-  if (needLn > lineNoWidth) {
-    lineNoWidth = needLn;
-    const c = canvasEl.value;
-    if (c) fitCanvas(c.getBoundingClientRect()); // 重新测量 → 后端 resize，下一帧生效
+  // 行号宽度已在会话创建时按「回滚上限 + 最大行数」一次性预留（见 computeLineNoWidth），
+  // 会话内不再随最大行号增长而改宽：中途加宽会缩小 cols → resize_session → ConPTY reflow
+  // 与 readline 重画，导致命令输出中途出现空白行、重复提示符（行号 99→100 时必现）。
+  // 这里仅做兜底诊断：理论上不会超出预留宽度。
+  if (panel.showLineNumbers) {
+    let maxLn = 0;
+    for (const l of snapshot.lines) if (l.line_no > maxLn) maxLn = l.line_no;
+    const needLn = Math.max(LINE_NO_MIN, String(maxLn).length);
+    if (needLn > lineNoWidth) {
+      ct(`LINE_NO_WIDTH_OVER need=${needLn} width=${lineNoWidth} max=${maxLn}`);
+    }
   }
   // gutter（行号/时间）宽度：开启增强时终端内容右移；alt-screen 不绘制但空间仍预留，避免终端宽度抖动
   const gw = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) * cellW;
@@ -2551,6 +2564,9 @@ onMounted(async () => {
     new Promise<void>((resolve) => setTimeout(resolve, 3000)),
   ]);
   if (disposed || !ctx) return;
+  // 行号宽度必须在首次 fitCanvas / 创建会话前定好：会话内再次改宽会缩 cols 并触发
+  // resize_session，ConPTY reflow + readline 重画会在输出中途留下空白行/重复提示符。
+  lineNoWidth = computeLineNoWidth();
   updateMetrics();
 
   // 字体度量兜底：若上面是「超时先返回、字体随后才就绪」，这里再校正一次；

@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-12-08 修复开启行号后输出期间 gutter 加宽触发的 resize（丢行/多出 `$`）
+
+- 背景/动机：用户截图复现「第二次输入 dir 时」出现列表中间多一行空白、底部多出一个 `$`。截图中行号从 93 排到 128，正好在第二次 dir 输出时越过 100：旧逻辑在 `draw()` 里发现行号位数从 2 变 3，就改宽 `lineNoWidth` 并调用 `fitCanvas()` → 缩小 cols → `resize_session`。这次 SIGWINCH 落在命令输出中途，ConPTY reflow 与 Git Bash readline 重画叠加，留下空白残行/重复提示符。与「偶发」一致：只有行号跨 100/1000/10000 的那一帧才触发，通常正好发生在第二条命令输出时。
+- 关键改动点：`TerminalCanvas.vue` 新增 `computeLineNoWidth()`，在首次 `fitCanvas`/创建会话前按「`scrollbackLines` + rows 上限 200」一次性预留行号宽度（默认 10000 回滚 → 5 位），会话内不再变化；删除 `draw()` 中「行号位数增加 → fitCanvas → resize_session」的逻辑，仅保留超限诊断日志 `LINE_NO_WIDTH_OVER`。
+- 约束与权衡：行号 gutter 从会话开始即为固定宽度（默认配置下为 5 位，比原先按需加宽略宽），换来会话内没有任何 gutter 驱动的 SIGWINCH；关闭行号/时间戳或修改回滚上限仍按用户操作触发一次正常 resize。
+- 验证：`npm run build`（vue-tsc + vite）零 error。
+
 ## 2026-12-08 消除启动期第二条多余 resize（配置晚到）
 
 - 背景/动机：核查启动期 resize 调用时发现，除字体加载外还有一条路径：主区在 `get_config` 返回前就挂载，终端先按默认 `terminalFontSize`/行号/时间戳设置创建 PTY；配置到达后 `watch` 触发 `applyZoom` / `fitCanvas`，再补发一次真实 `resize_session`，启动期多出一次 SIGWINCH。
