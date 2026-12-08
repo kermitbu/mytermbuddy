@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-12-08 消除启动期第二条多余 resize（配置晚到）
+
+- 背景/动机：核查启动期 resize 调用时发现，除字体加载外还有一条路径：主区在 `get_config` 返回前就挂载，终端先按默认 `terminalFontSize`/行号/时间戳设置创建 PTY；配置到达后 `watch` 触发 `applyZoom` / `fitCanvas`，再补发一次真实 `resize_session`，启动期多出一次 SIGWINCH。
+- 关键改动点：`App.vue` 的主区改为 `v-if="cfg.loaded"`，等 `configStore.load()` 应用完配置（`apply()` 已在 `loaded=true` 之前执行）后再挂载 PaneView/TerminalCanvas；配合上一版「先等字体再量行列建会话」，正常启动序列从 spawn 到首个提示符之间不再产生任何 resize。
+- 约束与权衡：主区挂载最多延后一次 `get_config` IPC（毫秒级），活动栏/侧栏/标题栏仍即时渲染；配置读取失败时 `load` 回退默认值并照常置 `loaded`，不会卡住界面。
+- 其余路径核查结论：ResizeObserver 首回调 `sendResize=false`、同尺寸不 invoke；window resize 仅在几何真变时生效；后端 create 以传入 cols/rows 直接 spawn，已存在会话只 refresh 不 resize；后端 resize 同尺寸直接丢弃（`RESIZE_NOOP`）；行号 gutter 仅在突破 999/9999 行时变化；Ctrl+滚轮缩放不持久化、不会在启动时重放。
+- 验证：`npm run build`（vue-tsc + vite）零 error。
+
 ## 2026-12-08 修复新开 Git Bash 输入 dir 偶发丢行/缺空行
 
 - 背景/动机：启动程序后新开 Git Bash，输入 `dir` 偶发内容丢失、排版里莫名少一行空行。根因是启动期多了一次不必要的 PTY resize：组件挂载时会话已用 fallback 字体度量出的 cols 创建，打包字体就绪后 cell 宽度变化 → 补发 `resize_session` → ConPTY 1809 重排 + Git Bash readline 重画，若恰好撞上 `dir` 输出就会丢行/错位。字体加载越慢（冷启动、杀软扫描字体文件）越容易命中，故表现为偶发。

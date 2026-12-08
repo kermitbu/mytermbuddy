@@ -348,8 +348,11 @@ if (typeof window !== "undefined") {
         </div>
 
         <!-- 中间主区：纵向容器（主区 + 底部群发栏），与活动栏/侧栏同列 -->
+        <!-- 等 config 加载完成再挂主区：否则终端会先用默认字号/行号设置挂载、创建 PTY，
+             config 到达后触发 fitCanvas → resize_session，启动期多一次 SIGWINCH
+             （Git Bash 会在提示符/输出中途重排，表现为偶发丢行、空行错位）。 -->
         <div class="main-wrap">
-          <MainArea />
+          <MainArea v-if="cfg.loaded" />
           <BroadcastBar v-if="session.broadcastTargetCount > 0 && pane.activeTabIsBroadcast" />
         </div>
 
