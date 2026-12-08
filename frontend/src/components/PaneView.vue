@@ -826,7 +826,10 @@ onUnmounted(() => {
 .t-tab.is-active {
   color: var(--fg);
   /* 激活时整条 tab 背景染色：设了 tag color 就用它，没设就用 accent（强调色），
-     40% 透明度叠加在 panel 底色上，既能明显区分又不刺眼 */
+     40% 透明度叠加在 panel 底色上，既能明显区分又不刺眼。
+     旧版 WebView2（Chromium <111）不支持 color-mix，回退到主题的 accent-soft；
+     此时自定义 tag color 只体现在左侧竖条上。 */
+  background: var(--accent-soft);
   background: color-mix(
     in srgb,
     var(--tab-tag-color, var(--accent)) 40%,

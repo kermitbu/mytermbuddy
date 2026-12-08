@@ -263,7 +263,13 @@ export const useSessionStore = defineStore("session", () => {
       (h) =>
         h.connected ||
         hostIdsWithOpenTabs.value.has(h.id) ||
-        (h.everConnected === true && !!h.address && h.status === "disconnected"),
+        // 断线保留只针对「还有会话/标签可重连」的主机：
+        // 用户主动关闭最后一个 tab 后，会话已注销、hostSessions 为空，不再保留空主机节点；
+        // 远程意外断线时 tab 仍保留为断开态，hostSessions 能查到它，红点节点继续显示。
+        (h.everConnected === true &&
+          !!h.address &&
+          h.status === "disconnected" &&
+          hostSessions(h.id).length > 0),
     ),
   );
   const selectedHost = computed(
@@ -297,17 +303,22 @@ export const useSessionStore = defineStore("session", () => {
     // SSH 主机：Rust 会话列表为主；已断开但 tab 保留的会话（远程断线，后端注册表已
     // 清理、session-list 不再包含）从主区 tab 派生补齐，保证连接列表不清除该连接，
     // 点击树中条目 → openSessionTab 激活既有 tab → 自动重连。与本地 shell 主机同机制。
-    const live = sessions.value.filter((s) => s.hostId === hostId);
-    const seen = new Set(live.map((s) => s.id));
-    const out = [...live];
+    // 主区 tab 是标题的权威来源：用户改名后后端会话名不会回传，这里用同 sessionId 的
+    // tab 标题覆盖显示名，保证连接列表与窗格子标签始终一致（也避免改名释放序号后出现重名）。
+    const tabTitles = new Map<string, string>();
+    const tabSessions: Session[] = [];
     const walk = (node: PaneNode | null) => {
       if (!node) return;
       if (node.kind === "leaf") {
         for (const t of node.tabs) {
-          if (t.ssh && t.hostId === hostId && t.sessionId && !seen.has(t.sessionId)) {
-            seen.add(t.sessionId);
-            out.push({ id: t.sessionId, hostId, name: t.title, dead: t.disconnected === true });
-          }
+          if (!t.ssh || t.hostId !== hostId || !t.sessionId) continue;
+          if (!tabTitles.has(t.sessionId)) tabTitles.set(t.sessionId, t.title);
+          tabSessions.push({
+            id: t.sessionId,
+            hostId,
+            name: t.title,
+            dead: t.disconnected === true,
+          });
         }
       } else {
         walk(node.children[0]);
@@ -315,6 +326,19 @@ export const useSessionStore = defineStore("session", () => {
       }
     };
     walk(pane.root);
+    const live = sessions.value
+      .filter((s) => s.hostId === hostId)
+      .map((s) => {
+        const title = tabTitles.get(s.id);
+        return title ? { ...s, name: title } : s;
+      });
+    const seen = new Set(live.map((s) => s.id));
+    const out = [...live];
+    for (const t of tabSessions) {
+      if (seen.has(t.id)) continue;
+      seen.add(t.id);
+      out.push(t);
+    }
     return out;
   };
   /** 选中主机的会话列表：保留给 `selectedSession` / MainArea 联动，委托给通用查询 */

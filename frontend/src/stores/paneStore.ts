@@ -125,8 +125,6 @@ const RATIO_MAX = 0.85;
 /** 生成自增 id（pane/tab 共用计数器，避免 Date.now() 同毫秒碰撞） */
 let seq = 0;
 const nextId = (prefix: string) => `${prefix}_${seq++}`;
-/** 每个主机已开终端的计数（用于 tab 标题编号，便于区分同一主机的多个同名 shell） */
-const hostSeq = new Map<string, number>();
 
 /** 构造一个只含指定 tabs 的叶子 */
 const makeLeaf = (tabs: TermTab[]): PaneLeaf => ({
@@ -454,6 +452,33 @@ export const usePaneStore = defineStore("pane", () => {
   };
 
   /**
+   * 为主机分配下一个可复用的标签序号：
+   * 扫描所有 pane 中属于该主机的 tab，已带「N. 」标题的序号视为占用，
+   * 返回最小可用正整数。用户把 tab 改成不带序号的标题后，原序号自动释放，
+   * 后续新建 / 复制的会话会优先复用它。
+   */
+  const allocHostTabNumber = (hostId: string): number => {
+    const used = new Set<number>();
+    const walk = (node: PaneNode | null) => {
+      if (!node) return;
+      if (node.kind === "leaf") {
+        for (const t of node.tabs) {
+          if (t.hostId !== hostId) continue;
+          const m = /^(\d+)\.\s+/.exec(t.title);
+          if (m) used.add(Number(m[1]));
+        }
+        return;
+      }
+      walk(node.children[0]);
+      walk(node.children[1]);
+    };
+    walk(root.value);
+    let n = 1;
+    while (used.has(n)) n++;
+    return n;
+  };
+
+  /**
    * 为主机开一个「新终端」：永远新建独立 tab（全局唯一 sessionId），**不复用**已有 tab。
    *
    * 与 `openSessionTab`（选中已有会话时切换，不新建）的区别：本函数用于双击/右键「打开」主机，
@@ -475,9 +500,8 @@ export const usePaneStore = defineStore("pane", () => {
     cwd?: string;
   }): string => {
     const sessionId = `term-${seq++}`;
-    // 同主机内按顺序编号（如 "1. PowerShell" / "2. PowerShell"），关闭后计数继续递增以便区分
-    const n = (hostSeq.get(host.id) ?? 0) + 1;
-    hostSeq.set(host.id, n);
+    // 序号取该主机当前最小可用值：关闭后空出的号、改名后释放的号都会被复用
+    const n = allocHostTabNumber(host.id);
     // 统一带序号标题：本地 shell 走 sessionName(=title)，SSH 走 ssh.displayName；两者用同一带编号
     // 标题，保证「连接」列表里本地/远程会话都显示一致的内容色序号（此前 SSH 会话名缺序号）。
     const title = `${n}. ${host.name}`;
@@ -560,8 +584,8 @@ export const usePaneStore = defineStore("pane", () => {
     const tab = leaf?.tabs.find((t) => t.id === tabId);
     if (!leaf || !tab || tab.kind === "broadcast" || !tab.hostId) return null;
     const sessionId = `term-${seq++}`;
-    const n = (hostSeq.get(tab.hostId) ?? 1) + 1;
-    hostSeq.set(tab.hostId, n);
+    // 复制同样走最小可用序号，避免关闭 2 后复制出 4 这类跳号
+    const n = allocHostTabNumber(tab.hostId);
     const title = `${n}. ${tabBaseName(tab)}`;
     const copy: TermTab = {
       id: sessionId,

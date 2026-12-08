@@ -124,12 +124,16 @@ const groupTitle = (g: HostTabGroup): string =>
   transition: background-color 0.12s ease, color 0.12s ease;
 }
 .ht-tab:hover {
+  /* 旧版 WebView2（Chromium <111）不支持 color-mix，回退到主题预置的半透明 hover 色 */
+  background: var(--hover);
   background: color-mix(in srgb, var(--fg) 8%, transparent);
   color: var(--fg);
 }
 /* 激活标签：整块填充主题强调色（叠加在底色上，深浅主题都可辨识），
    不再只靠底部横杠提示当前主机 */
 .ht-tab.is-active {
+  /* 旧版 WebView2 回退：accent-soft 即 18% 强调色，和混色结果观感接近 */
+  background: var(--accent-soft);
   background: color-mix(in srgb, var(--accent) 18%, var(--bg-base));
   color: var(--fg);
 }
@@ -166,6 +170,7 @@ const groupTitle = (g: HostTabGroup): string =>
   min-width: 15px;
   padding: 0 4px;
   border-radius: 8px;
+  background: var(--hover);
   background: color-mix(in srgb, var(--fg) 12%, transparent);
   color: var(--fg-muted);
   font-size: calc(var(--ui-font-size) - 4px);
@@ -174,6 +179,7 @@ const groupTitle = (g: HostTabGroup): string =>
 }
 /* 激活标签的徽标同步用强调色，避免在填色背景上对比度不足 */
 .ht-tab.is-active .ht-count {
+  background: var(--accent-soft);
   background: color-mix(in srgb, var(--accent) 26%, transparent);
   color: var(--fg);
 }
