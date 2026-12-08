@@ -2541,9 +2541,20 @@ onMounted(async () => {
   // 字体度量：以 'W' 为基准 cell，行高 1.25 倍（随缩放重算）
   updateMetrics();
 
-  // 打包字体用 font-display: swap，首帧 measureText 可能量到 fallback 字体；
-  // 真字体就绪后必须重算 cellW/glyphSpacing 并重测行列，否则文字与光标仍会错开。
-  // canvas 设置 font 不会自动触发 webfont 加载，故显式 load。
+  // 打包字体用 font-display: swap：必须**先等字体就绪再量行列、创建会话**。
+  // 否则会先用 fallback 字宽度量出偏大的 cols 去 spawn PTY，字体就绪后再补一次 resize，
+  // 启动期凭空多出一次 SIGWINCH：Git Bash 会在输出中途重排/重画，表现为「刚打开 tab
+  // 输入 dir 时偶发丢一行、空行缺失」。留 3s 上限兜底（冷启动时杀毒软件扫描字体文件
+  // 可能拖到 1s 以上），避免字体异常时永远不建会话。
+  await Promise.race([
+    document.fonts.load(FONT, "W").catch(() => {}),
+    new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+  ]);
+  if (disposed || !ctx) return;
+  updateMetrics();
+
+  // 字体度量兜底：若上面是「超时先返回、字体随后才就绪」，这里再校正一次；
+  // 正常路径此时字体已就绪，尺寸不会变化，不会触发 resize。
   void document.fonts
     .load(FONT, "W")
     .then(() => {
@@ -2559,7 +2570,7 @@ onMounted(async () => {
         // 若不在此主动对齐，首份快照到达时会命中 mismatch 补发（session-output / draw
         // 两处无 mountedAt 抑制窗），在 shell 输出期间才发 resize_session → 后端 reflow
         // 重排已显示内容，表现为「群发执行命令后整屏刷新、空行位置漂移」。
-        // 字体加载处于启动早期（至多一行提示符），此时 resize 代价最小。
+        // 仅超时兜底路径会走到这里的 scheduleResize；正常路径字体已提前加载，尺寸不变。
         if (createRequested && !disposed && (cols !== prevCols || rows !== prevRows)) {
           ct(`FONT_RESIZE cols=${cols} rows=${rows} prev=${prevCols}x${prevRows}`);
           scheduleResize();
