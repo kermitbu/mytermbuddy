@@ -1,5 +1,19 @@
 # AI 变更记录
 
+## 2026-12-08 修复连接列表展开动画顶端先出现静止横线
+
+- 背景/动机：连接列表从收起状态展开时，动画向上移动过程中顶端先出现一条横线，标题与内容随后才滑到位，观感突兀。
+- 关键改动点：`SessionPanel.vue` 调整分区分隔线的归属——连接区展开时改由 `.sp-section--connections` 的 `border-top` 画线（跟随 FLIP 位移动画一起上移），收起时才交回 `.sp-section--groups` 的 `border-bottom`。原先线固定在主机分组底边，展开瞬间分组先把线画在最终位置，连接区再从底部滑上来，形成「静止横线 + 迟到标题」的割裂。
+- 约束与权衡：仅切换 1px 分隔线的归属，不改变分区高度、折叠动画与两种收起组合下的静态观感。
+- 验证：`npm run build`（vue-tsc + vite）零 error。
+
+## 2026-12-08 启动前检测 WebView2 运行时并提示安装
+
+- 背景/动机：Win10 1809 等老系统或离线机器可能没有 WebView2 运行时；Tauri 窗口创建失败时 GUI 进程没有控制台，用户只能看到程序「闪一下就消失」，无法判断原因。
+- 关键改动点：新增 `src/webview2_check.rs`，在 `main()` 最先执行 `ensure_runtime_or_exit()`——读取 EdgeUpdate 客户端固定 GUID 的 `pv` 版本值（依次查 HKLM WOW6432Node、HKLM、HKCU，覆盖不同安装方式）；缺失时弹原生 MessageBox，用户可选择用默认浏览器打开 WebView2 官方下载页，随后退出进程。`Cargo.toml` 的 `windows` 依赖新增 `Win32_System_Registry` feature。
+- 约束与权衡：只在启动最早期做一次注册表探测，不引入子进程或新依赖；只判断「是否存在」（版本非空且非 `0.0.0.0`），不设最低版本门槛，避免误拦可运行环境。安装包场景下的 WebView2 下载/安装仍由 Tauri 安装器负责，本提示用于直接运行 exe 的兜底。
+- 验证：`cargo check`、`cargo clippy -- -D warnings` 均零 error / warning。
+
 ## 2026-12-08 Win10 1809 / 旧版 WebView2 兼容性补齐
 
 - 背景/动机：主力验证机为 Win10 1809，其 WebView2/Chromium 版本可能落后（`color-mix()` 需 Chromium 111+）。不支持时整条声明被 CSS 解析器丢弃，标题栏、命令历史补全弹窗、SSH 断线遮罩等会失去底色变透明，文字直接叠在终端画面/侧栏上不可读。

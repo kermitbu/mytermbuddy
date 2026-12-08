@@ -24,12 +24,17 @@ mod session;
 mod sftp;
 mod shell_integration;
 mod terminal;
+mod webview2_check;
 
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
 use tokio::runtime::Runtime;
 
 fn main() {
+    // 启动前兜底：未安装 WebView2 运行时直接提示并退出。
+    // 否则窗口创建会失败，而 GUI 进程无控制台，用户只能看到程序「闪一下消失」。
+    webview2_check::ensure_runtime_or_exit();
+
     // 日志初始化（debug 构建 Debug+，release 仅 Warn+）
     #[cfg(debug_assertions)]
     env_logger::builder()
