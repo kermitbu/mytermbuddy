@@ -12,6 +12,7 @@ mod channel;
 mod clipboard;
 mod config;
 mod cursor_trace;
+mod ferry;
 mod history;
 mod hosts;
 mod key_manager;
@@ -135,6 +136,8 @@ fn main() {
         .manage(session::SessionManager::new())
         // 「编辑中」远程文件的自动同步任务注册表（文件管理右键编辑入口）
         .manage(sftp::EditWatchRegistry::new())
+        // 数据摆渡任务注册表：下发取消/冲突决策，任务结束自摘除
+        .manage(ferry::FerryRegistry::new())
         // 本机 X Server 生命周期（X11 转发需要时按需拉起用户已安装的 VcXsrv，进程退出时 Drop 回收）
         .manage(session::ssh::XServerManager::new())
         .manage(shell_integration::PendingOpenDirectory::new(
@@ -295,6 +298,11 @@ fn main() {
             sftp::sftp_edit_resolve,
             sftp::sftp_edit_close,
             sftp::sftp_edit_list,
+            ferry::ferry_prepare,
+            ferry::ferry_start,
+            ferry::ferry_resolve,
+            ferry::ferry_cancel,
+            ferry::ferry_release,
             local_fs::local_cwd,
             local_fs::local_list,
             local_fs::local_read,

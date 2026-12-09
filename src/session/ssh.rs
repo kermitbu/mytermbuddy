@@ -465,7 +465,8 @@ fn persist_known_hosts(app: &AppHandle, map: &HashMap<String, String>) {
 }
 
 /// SSH 认证：优先公钥（public_key 引用），否则密码（保留现有方案）。
-async fn authenticate(
+/// `pub(crate)` 供 ferry 的无 PTY 连接复用同一套认证逻辑。
+pub(crate) async fn authenticate(
     session: &mut client::Handle<SshHandler>,
     params: &SshConnectParams,
     app: &AppHandle,
@@ -588,6 +589,39 @@ async fn ssh_connect_task(
         mgr.unregister_session(&session_id);
         let _ = app.emit("session-ended", session_id);
     }
+}
+
+/// 数据摆渡专用连接：只完成 TCP + 认证，不开 PTY、不登记会话、不推 session-ended。
+///
+/// 与 `connect_and_run` 共用 Config/SshHandler/认证逻辑，但返回的 Handle 仅用于开 SFTP
+/// channel。russh 的 `client::connect` 内部已 spawn `session.run`，拿到 Handle 即可直接使用；
+/// 调用方把 Handle 登记到 `SessionRegistry::ssh_handles`，用完由 `ferry_release` 摘除并 drop。
+///
+/// # 参数
+/// - `params`：由 ferry 端点构造（cols/rows/cwd 对无 PTY 连接无意义）。
+///
+/// # 返回
+/// 底层 russh Handle 的 Arc（便宜的引用计数 clone，可被多处持有）。
+pub(crate) async fn ferry_connect(
+    app: &AppHandle,
+    params: &SshConnectParams,
+) -> Result<Arc<client::Handle<SshHandler>>, String> {
+    let config = Arc::new(Config::default());
+    let handler = SshHandler {
+        host: params.host.clone(),
+        port: params.port,
+        app: app.clone(),
+        known: Arc::new(std::sync::Mutex::new(load_known_hosts(app))),
+        x11: params.x11.clone(),
+    };
+    let mut session = client::connect(config, (params.host.as_str(), params.port), handler)
+        .await
+        .map_err(|e| format!("ssh 连接失败: {e}"))?;
+    let auth = authenticate(&mut session, params, app).await?;
+    if !auth.success() {
+        return Err("ssh 认证失败：凭证错误或认证方式不支持".into());
+    }
+    Ok(Arc::new(session))
 }
 
 /// 完成 TCP 连接 → 密码认证 → 开 shell 通道 → 启动读/写/攒包 task。

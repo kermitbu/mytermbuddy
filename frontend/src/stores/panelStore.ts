@@ -1,7 +1,7 @@
 /**
- * Panel Store —— 管理 8 个 Dock 面板的状态
+ * Panel Store —— 管理固定 Dock 面板的状态
  *
- * - 维护 8 个固定面板（会话/文件/快速命令/搜索/历史/设置/密钥/资源监控）
+ * - 维护全部固定面板（会话/文件/快速命令/搜索/历史/设置/密钥/资源监控/数据摆渡/主题）
  * - 每个面板独立维护 dockSide（'left' | 'right'）和 active（是否独占显示）
  * - 左栏/右栏各最多显示一个面板（VSCode 独占模式）
  * - 左/右栏宽度可拖拽调整
@@ -32,7 +32,8 @@ export type PanelId =
   | "settings"
   | "theme"
   | "ssh-keys"
-  | "resource-monitor";
+  | "resource-monitor"
+  | "data-ferry";
 
 /** 单个面板的状态 */
 export interface Panel {
@@ -66,6 +67,7 @@ export const PANEL_SHORTCUTS: Partial<Record<PanelId, string>> = {
   "quick-commands": "Alt+Shift+C",
   "command-history": "Alt+Shift+H",
   "resource-monitor": "Alt+Shift+M",
+  "data-ferry": "Alt+Shift+V",
   theme: "Alt+Shift+T",
 };
 // 注：设置面板的快捷键沿用可配置项 config.shortcuts.openSettings（默认 Ctrl+,），
@@ -82,6 +84,7 @@ const INITIAL_PANELS: Panel[] = [
   { id: "quick-commands",   icon: "⚡", title: "快速命令",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "command-history", icon: "🐚", title: "命令历史",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "resource-monitor", icon: "💻", title: "资源监控",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
+  { id: "data-ferry",       icon: "🚢", title: "数据摆渡",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "theme",            icon: "🎨", title: "主题",       defaultSide: "right", dockSide: "right", active: false, openIn: "page" },
   { id: "settings",         icon: "⚙️", title: "设置",       defaultSide: "right", dockSide: "right", active: false, openIn: "page" },
 ];
@@ -182,7 +185,14 @@ export const usePanelStore = defineStore("panel", () => {
    *  因此这五者始终可用（快捷键能打开并有反馈）；资源监控仅跟随活动 SSH 会话；
    *  其余面板（文件管理、命令历史、快速命令）都需要主区有终端内容，
    *  无 tab 时 Activity Bar 图标禁用，已打开的面板在最后一个会话关闭时自动收起。 */
-  const ALWAYS_AVAILABLE: PanelId[] = ["sessions", "theme", "settings", "search", "ssh-keys"];
+  const ALWAYS_AVAILABLE: PanelId[] = [
+    "sessions",
+    "theme",
+    "settings",
+    "search",
+    "ssh-keys",
+    "data-ferry",
+  ];
   const isPanelEnabled = (id: PanelId): boolean => {
     if (ALWAYS_AVAILABLE.includes(id)) return true;
     if (id === "resource-monitor") return activeSshSessionId.value !== null;

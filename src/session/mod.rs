@@ -921,6 +921,36 @@ pub fn create_session(
     Ok(())
 }
 
+/// 凭据对 → 明文密码：id 长度校验后从加密 KV 取回，明文只在本函数内存存在。
+///
+/// `credential_id` 为空 / None 时原样返回传入密码；非空但凭据缺失 / 未设密码直接报错，
+/// 避免拿着空密码去触发服务端认证失败。SSH 会话与 ferry 按需连接共用此护栏。
+pub(crate) fn resolve_credential_password(
+    app: &tauri::AppHandle,
+    password: String,
+    credential_id: Option<&str>,
+) -> Result<String, String> {
+    let Some(cid) = credential_id.filter(|s| !s.is_empty()) else {
+        return Ok(password);
+    };
+    if cid.len() > 128 {
+        return Err("invalid credential id".into());
+    }
+    let store = crate::secrets::open(app)?;
+    let v = store
+        .get("credentials", cid)
+        .ok_or_else(|| format!("凭据 {cid} 不存在"))?;
+    let resolved = v
+        .get("password")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    if resolved.is_empty() {
+        return Err(format!("凭据 {cid} 未设置密码"));
+    }
+    Ok(resolved)
+}
+
 /// 创建 SSH 会话（密码登录）：幂等——同 session_id 已存在则只调整尺寸。
 ///
 /// 连接为异步，command handler 仅做参数校验 + 占位主机状态（connecting）+ 装配后台 task，
@@ -976,26 +1006,8 @@ pub fn create_ssh_session(
     if password.len() > 256 {
         return Err("password too long".into());
     }
-    // 凭据对引用护栏 + 密码解析：id 长度校验后从加密 KV 取回明文（仅本函数内存使用）。
-    // 凭据对缺失 / 未设密码都直接报错，避免拿着空密码去触发服务端认证失败。
-    let mut password = password;
-    if let Some(cid) = credential_id.as_deref().filter(|s| !s.is_empty()) {
-        if cid.len() > 128 {
-            return Err("invalid credential id".into());
-        }
-        let store = crate::secrets::open(&app)?;
-        let v = store
-            .get("credentials", cid)
-            .ok_or_else(|| format!("凭据 {cid} 不存在"))?;
-        password = v
-            .get("password")
-            .and_then(|x| x.as_str())
-            .unwrap_or("")
-            .to_string();
-        if password.is_empty() {
-            return Err(format!("凭据 {cid} 未设置密码"));
-        }
-    }
+    // 凭据对解析抽成 helper，供 ferry 按需连接复用同一套护栏与解密流程。
+    let password = resolve_credential_password(&app, password, credential_id.as_deref())?;
     // 公钥引用护栏：内联私钥长度上限、key_id 长度（过大直接拒绝，避免异常内存占用）
     if let Some(pk) = &public_key {
         if let Some(d) = &pk.key_data {

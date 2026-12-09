@@ -48,7 +48,8 @@ fn ssh_handle(
 }
 
 /// 开一个独立 SFTP channel 并初始化（与 PTY / exec 互不干扰），返回高层 SftpSession。
-async fn open_sftp(handle: &Handle<SshHandler>) -> Result<SftpSession, String> {
+/// 供 `ferry` 模块复用：摆渡两端各开一个 SFTP channel，不经过本地磁盘。
+pub(crate) async fn open_sftp(handle: &Handle<SshHandler>) -> Result<SftpSession, String> {
     let chan = handle
         .channel_open_session()
         .await

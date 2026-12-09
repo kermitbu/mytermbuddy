@@ -480,7 +480,7 @@ async function syncWithActiveTab() {
   closeCtxMenu(); // 切换活动会话时收起右键菜单，避免菜单项作用于旧会话
   closeMoreMenu(); // 同时收起「更多操作」菜单
   cancelRename(); // 取消未完成的行内重命名，避免输入框悬空到别的会话
-  notice.value = ""; // 切换会话时清掉上一会话的同步提示
+  clearNotice(); // 切换会话时清掉上一会话的同步提示与计时器
   if (!tab) {
     entries.value = [];
     currentPath.value = "";
@@ -547,6 +547,7 @@ onMounted(() => {
   window.addEventListener("keydown", onCtxGlobalKeyDown);
 });
 onBeforeUnmount(() => {
+  clearNotice();
   unlistenEdit?.();
   unlistenEdit = null;
   window.removeEventListener(SESSION_CWD_EVENT, onSessionCwd);
@@ -857,6 +858,25 @@ interface EditInfo {
 const editingFiles = ref(new Map<number, { sessionId: string; remotePath: string; fileName: string }>());
 /** 非阻塞提示（同步成功 / 远端被外部修改 / 停止等），与红色错误行并列的黄色提示条 */
 const notice = ref("");
+let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+/** 提示统一入口：6 秒后自动消失，避免「已同步」/「同步已停止」一直挂在面板上。 */
+function setNotice(message: string) {
+  notice.value = message;
+  if (noticeTimer !== null) clearTimeout(noticeTimer);
+  noticeTimer = null;
+  if (message) {
+    noticeTimer = setTimeout(() => {
+      notice.value = "";
+      noticeTimer = null;
+    }, 6000);
+  }
+}
+/** 切换会话 / 面板卸载时清提示与计时器。 */
+function clearNotice() {
+  if (noticeTimer !== null) clearTimeout(noticeTimer);
+  noticeTimer = null;
+  notice.value = "";
+}
 let unlistenEdit: UnlistenFn | null = null;
 
 /** 找到某条目对应的编辑同步条目（sessionId + 远端完整路径匹配）；无则 null */
@@ -903,7 +923,7 @@ function onEditEvent(ev: { payload: EditEventPayload }) {
     const next = new Map(editingFiles.value);
     next.delete(p.watchId);
     editingFiles.value = next;
-    notice.value = `「${p.fileName}」同步已停止${p.message ? `：${p.message}` : ""}`;
+    setNotice(`「${p.fileName}」同步已停止${p.message ? `：${p.message}` : ""}`);
     return;
   }
   if (p.kind === "conflict") {
@@ -912,15 +932,15 @@ function onEditEvent(ev: { payload: EditEventPayload }) {
     );
     if (!ok) return;
     invoke("sftp_edit_resolve", { watchId: p.watchId })
-      .then(() => { notice.value = `「${p.fileName}」已覆盖同步到远端`; })
+      .then(() => { setNotice(`「${p.fileName}」已覆盖同步到远端`); })
       .catch((err) => { error.value = String(err); });
     return;
   }
   if (p.kind === "synced") {
-    notice.value = `「${p.fileName}」已同步到远端`;
+    setNotice(`「${p.fileName}」已同步到远端`);
     return;
   }
-  notice.value = `「${p.fileName}」${p.message ?? "同步异常"}`;
+  setNotice(`「${p.fileName}」${p.message ?? "同步异常"}`);
 }
 
 /** 右键菜单「编辑此文件 / 停止编辑同步」：按当前同步状态分派 */
@@ -943,7 +963,7 @@ function editRemoteFromMenu() {
       const next = new Map(editingFiles.value);
       next.set(info.watch_id, { sessionId: info.session_id, remotePath: info.remote_path, fileName: info.file_name });
       editingFiles.value = next;
-      notice.value = `已用系统默认程序打开「${info.file_name}」，保存后自动同步到远端`;
+      setNotice(`已用系统默认程序打开「${info.file_name}」，保存后自动同步到远端`);
     })
     .catch((err) => { error.value = String(err); })
     .finally(() => { loading.value = false; });

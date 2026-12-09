@@ -40,6 +40,7 @@ import { getPanelIconSvg } from "./components/icons";
 import { useQuickCommandStore } from "./stores/quickCommandStore";
 import { useConfigStore } from "./stores/configStore";
 import { usePinnedStore } from "./stores/pinnedStore";
+import { useFerryStore } from "./stores/ferryStore";
 import { requestPanelFocus } from "./lib/panelFocus";
 
 // 群发栏 / 群发目标弹窗只在 v-if 为真时渲染，首屏不加载。
@@ -49,11 +50,16 @@ const BroadcastBar = defineAsyncComponent(() => import("./components/BroadcastBa
 const BroadcastTargetDialog = defineAsyncComponent(() =>
   import("./components/BroadcastTargetDialog.vue"),
 );
+// 数据摆渡的两个弹窗全局挂载（Teleport 到 body），显隐由 ferryStore 布尔控制，
+// 不寄生在侧栏面板内，面板收起时冲突确认仍可见。
+const FerryBrowseDialog = defineAsyncComponent(() => import("./components/FerryBrowseDialog.vue"));
+const FerryConflictDialog = defineAsyncComponent(() => import("./components/FerryConflictDialog.vue"));
 
 const store = usePanelStore();
 const pane = usePaneStore();
 const session = useSessionStore();
 const cfg = useConfigStore();
+const ferry = useFerryStore();
 
 // 启动后检测本机可用 shell，在「会话管理」生成「本地环境」子分组；
 // 并订阅后端「会话结束」事件（本地 shell 退出 / SSH 断连 / 连接失败）：按 sessionId
@@ -112,6 +118,10 @@ onMounted(async () => {
     openDir(coldStartDir);
   }
 });
+
+// 数据摆渡事件监听：进度/冲突/完成/错误统一由 ferryStore 接收，onUnmounted 对称注销。
+onMounted(() => ferry.bindEvents());
+onUnmounted(() => ferry.unbindEvents());
 
 // 快速命令全局快捷键触发（store 内匹配 → 命中即发送真实命令 + 广播事件给面板提示；Phase 9 收编统一快捷键管理）
 useQuickCommandStore().bindShortcutTrigger();
@@ -388,6 +398,10 @@ if (typeof window !== "undefined") {
   </div>
   <!-- 群发目标选择弹窗（全局挂载，由顶部「会话」菜单触发，挂载点无关，内部 Teleport 到 body） -->
   <BroadcastTargetDialog v-if="session.showBroadcastDialog" @close="session.showBroadcastDialog = false" />
+  <!-- 数据摆渡：远端路径浏览弹窗（点击面板「浏览…」打开） -->
+  <FerryBrowseDialog v-if="ferry.showBrowseDialog" />
+  <!-- 数据摆渡：同名文件冲突确认弹窗（后端 ferry.conflict 事件驱动） -->
+  <FerryConflictDialog v-if="ferry.showConflictDialog" />
   <!-- 添加/编辑主机弹窗（全局挂载，独立于侧栏显隐；标题栏与侧栏按钮共用） -->
   <NewHostDialog />
   <!-- 命令中心：Ctrl+Shift+P / 点击状态栏提示时以浮层出现（Teleport 到 body） -->
