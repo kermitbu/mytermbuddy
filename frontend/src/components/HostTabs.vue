@@ -103,8 +103,8 @@ const groupTitle = (g: HostTabGroup): string =>
   gap: 2px;
   /* 浏览器式：不滚动、不出箭头，标签多时靠收缩宽度容纳 */
   overflow: hidden;
-  /* 标签栏底色与凹角填充色：继承标题栏根元素上的 --tabbar-bg，
-     保证整条标题栏（含左右图标/按钮区）与未选中标签同色，不再各自定义 */
+  /* 标签栏底色与凹角填充色：继承标题栏根元素上的 --tabbar-bg，整条标题栏统一底色，
+     未选中标签在其上叠加过渡色，不再各自定义 */
   background: var(--tabbar-bg);
 }
 
@@ -120,6 +120,8 @@ const groupTitle = (g: HostTabGroup): string =>
   padding: 0 6px 0 10px;
   overflow: hidden;
   color: var(--fg-muted);
+  /* 未选中标签：介于标签栏与选中色之间的过渡色，与子标签栏共用同一组主题变量 */
+  background: var(--tab-inactive-bg, var(--bg-elevated));
   border-radius: 6px 6px 0 0;
   cursor: default;
   user-select: none;
@@ -128,16 +130,16 @@ const groupTitle = (g: HostTabGroup): string =>
   transition: background-color 0.16s ease, color 0.12s ease, border-radius 0.16s ease;
 }
 .ht-tab:hover {
-  /* 旧版 WebView2（Chromium <111）不支持 color-mix，回退到主题预置的半透明 hover 色 */
+  /* 悬停再向选中色靠近一步，反馈比未选中态更亮 */
   background: var(--hover);
-  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  background: var(--tab-hover-bg, var(--hover));
   color: var(--fg);
 }
-/* 激活标签：与终端内容区同色，视觉上"长"进下方内容区；
-   未激活标签保持透明，露出标签栏底色，形成浏览器标签页的层次。
+/* 激活标签：与主窗体/终端背景同色（深色主题更暗、浅色主题更亮），
+   视觉上"长"进下方内容区；未激活标签使用标签栏与选中色之间的过渡色。
    选中标签凌驾于相邻标签之上，并允许左右下角的凸出块伸到相邻区域。 */
 .ht-tab.is-active {
-  background: var(--bg-panel);
+  background: var(--bg-base);
   color: var(--fg);
   border-radius: 8px 8px 0 0;
   z-index: 2;
@@ -159,12 +161,12 @@ const groupTitle = (g: HostTabGroup): string =>
 /* 左下凸出块：圆心在伪元素左上角（外侧），刨掉扇形后右下剩余块贴着标签左边与底边 */
 .ht-tab.is-active::before {
   left: -12px;
-  background: radial-gradient(circle at 0 0, transparent 12px, var(--bg-panel) 12px);
+  background: radial-gradient(circle at 0 0, transparent 12px, var(--bg-base) 12px);
 }
 /* 右下凸出块：圆心在伪元素右上角（外侧） */
 .ht-tab.is-active::after {
   right: -12px;
-  background: radial-gradient(circle at 100% 0, transparent 12px, var(--bg-panel) 12px);
+  background: radial-gradient(circle at 100% 0, transparent 12px, var(--bg-base) 12px);
 }
 
 .ht-ico {
