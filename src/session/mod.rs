@@ -708,12 +708,27 @@ impl SessionManager {
         self.emit_list();
     }
 
-    /// 直接设置主机连接状态（SSH 连接失败 / 远端断开时调用，绕过 session_count 推导）。
+    /// 直接设置主机连接状态（会话数为零时关 tab / 连接中取消，绕过 session_count 推导）。
     pub fn set_host_status(&self, host_id: &str, status: &str) {
         {
             let mut inner = self.inner.lock().expect("session manager poisoned");
             if let Some(host) = inner.hosts.get_mut(host_id) {
                 host.status = status.to_string();
+            }
+        }
+        self.emit_list();
+    }
+
+    /// 按当前会话数重新推导主机连接状态，并推送列表。
+    ///
+    /// 同一 SSH 主机可同时存在多个会话（如多个 opencode tab）。任一会话连接失败或远端断开时，
+    /// 不能把整台主机硬置为 `disconnected`——其余会话仍在工作，连接列表的点应保持绿色。
+    /// 有活跃会话 → `connected`，会话归零 → `disconnected`（preset 主机固定 `preset`）。
+    pub fn recompute_host_status(&self, host_id: &str) {
+        {
+            let mut inner = self.inner.lock().expect("session manager poisoned");
+            if let Some(host) = inner.hosts.get_mut(host_id) {
+                host.status = derive_status(&host.host_type, host.session_count);
             }
         }
         self.emit_list();

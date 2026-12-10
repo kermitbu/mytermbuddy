@@ -1,5 +1,10 @@
 # AI 变更记录
 
+## 2026-12-10 修复连接列表红绿点与会话名错位
+- 背景/动机：同一 SSH 主机开多个会话时，打开/关闭其它 tab 后主机状态点误变红；连接列表显示已关闭会话的旧名，点击却跳到改名后的 opencode 会话。
+- 关键改动点：`SessionManager` 新增 `recompute_host_status`，SSH 连接失败与会话退出路径由无条件 `set_host_status(disconnected)` 改为按剩余会话数推导；`hostSessions` 收集 tab 标题时去掉 `!t.ssh` 限制，使 `openSessionTab` 创建的无 ssh tab 标题也能覆盖 Rust 旧 `display_name`；`renameTab` 同时按 `tab.id` / `sessionId` 定位，修复从连接列表用 session id 改名只改 store 不改 tab 标题。
+- 约束与权衡：状态推导沿用既有 `derive_status`（会话数为单一事实来源），不改变 preset / connecting 语义；`close_session` 的零会话保护保持原样；仅修展示与状态同步，无 IPC 协议或数据结构变更。
+
 ## 2026-12-09 数据摆渡：多目标同步浏览与逐目标路径
 - 背景/动机：多目标摆渡时目标路径只有一份共享输入，浏览按钮只看第一个目标，无法适配各主机不同的主目录/文件系统。
 - 关键改动点：`ferryStore` 新增 `targetPaths`（按目标 key 覆盖默认路径）、`effectiveTargetPath`、`applyBrowsePaths`、`applyTargetPathToAll`、`clearTargetPathOverrides`，`start` 改为逐目标构造 path；`FerryBrowseDialog` 在 target 模式按目标 key 分列，同步并行列目录、逐列选择、列内「应用到全部」与一次性确定；`DataFerryPanel` 目标项显示有效路径/自定义标记，默认路径行提供「应用到全部目标」回退入口。

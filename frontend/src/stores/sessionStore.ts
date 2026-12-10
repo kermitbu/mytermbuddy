@@ -311,7 +311,10 @@ export const useSessionStore = defineStore("session", () => {
       if (!node) return;
       if (node.kind === "leaf") {
         for (const t of node.tabs) {
-          if (!t.ssh || t.hostId !== hostId || !t.sessionId) continue;
+          // 不能要求 t.ssh：从连接列表 / 命令中心按已有 sessionId 激活（openSessionTab）
+          // 创建的 tab 不带 ssh 字段，若排除它们，标题就无法覆盖 Rust 推送的旧 display_name，
+          // 连接列表会显示已关闭会话的旧名，点击却仍按 sessionId 跳到改名后的 tab。
+          if (t.hostId !== hostId || !t.sessionId) continue;
           if (!tabTitles.has(t.sessionId)) tabTitles.set(t.sessionId, t.title);
           tabSessions.push({
             id: t.sessionId,

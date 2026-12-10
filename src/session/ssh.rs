@@ -557,7 +557,7 @@ pub fn spawn_ssh_session(
 }
 
 /// 异步连接 + 装配 SSH 会话后台 task（读/写/攒包三合一）。连接失败仅记日志，
-/// 主机状态由调用方在 ensure_ssh_host 置 connecting，失败路径在此转 disconnected。
+/// 主机状态由调用方在 ensure_ssh_host 置 connecting，失败路径按剩余会话数重新推导。
 async fn ssh_connect_task(
     app: AppHandle,
     session_id: String,
@@ -585,8 +585,9 @@ async fn ssh_connect_task(
         let mgr = app.state::<crate::session::SessionManager>();
         let registry = app.state::<crate::session::SessionRegistry>();
         registry.kill_then_remove(&session_id);
-        mgr.set_host_status(&params.host_id, "disconnected");
         mgr.unregister_session(&session_id);
+        // 同主机可能还有其它会话在工作：按剩余会话数推导，不能把整台主机硬置为 disconnected
+        mgr.recompute_host_status(&params.host_id);
         let _ = app.emit("session-ended", session_id);
     }
 }
@@ -841,7 +842,7 @@ async fn ssh_session_task(
         }
     }
 
-    // 退出：远端断开或用户关闭 → 移出注册表 + 注销会话 + 主机状态转 disconnected，
+    // 退出：远端断开或用户关闭 → 移出注册表 + 注销会话 + 按剩余会话数重算主机状态，
     // 并通知前端关闭对应 tab。不同步移出注册表会残留僵尸 handle（Term 常驻内存）；
     // 前端保留 tab 也只会得到无法输入/滚动的死视图，故按 id 幂等关闭。
     let registry = app.state::<crate::session::SessionRegistry>();
@@ -849,7 +850,8 @@ async fn ssh_session_task(
     registry.kill_then_remove(&session_id);
     registry.detach_ssh_handle(&session_id);
     mgr.unregister_session(&session_id);
-    mgr.set_host_status(&host_id, "disconnected");
+    // 同主机其它会话仍在工作时保持 connected，只有会话归零才置 disconnected
+    mgr.recompute_host_status(&host_id);
     let _ = app.emit("session-ended", session_id.clone());
     log::info!("ssh session ended: {session_id}");
 }

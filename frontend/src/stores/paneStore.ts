@@ -757,13 +757,16 @@ export const usePaneStore = defineStore("pane", () => {
   /**
    * 重命名 tab：遍历整棵树定位 tab 并改标题。主区 tab 与左侧「会话」列表（shell 主机动态读取
    * 此标题）共用同一字段，故改名一处即两处联动。
+   * 定位同时匹配 tab.id 与 sessionId：主区右键改名传 tab.id，而连接列表改名按 sessionId 调用
+   * （renameSession），两类 tab 的 id 与 sessionId 未必相同（openSessionTab 创建的 tab 二者不同），
+   * 只认 tab.id 会导致后者改不到标题、连接列表仍显示旧名。
    * 改名后派发 SESSION_META_EVENT：钉住快照等订阅方据此实时同步（事件驱动，不再靠周期扫描）。
    */
   const renameTab = (tabId: string, name: string) => {
     const walk = (node: PaneNode | null): boolean => {
       if (!node) return false;
       if (node.kind === "leaf") {
-        const t = node.tabs.find((x) => x.id === tabId);
+        const t = node.tabs.find((x) => x.id === tabId || x.sessionId === tabId);
         if (t) {
           t.title = name;
           emitSessionMeta({ sessionId: t.sessionId ?? t.id, title: name });
