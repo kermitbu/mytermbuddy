@@ -265,24 +265,29 @@ const onDragEnd = () => {
      必须整体提升标题栏层级，否则 DOM 靠后的侧栏（同样有 backdrop-filter）会盖住下拉菜单 */
   position: relative;
   z-index: 100;
-  /* 跟随主题（浅色主题下不能沿用深色固定值）；
-     旧版 WebView2（Chromium <111）不支持 color-mix 会整条丢弃，这里先回退到主题预置的半透明面板色 */
-  background: var(--bg-panel-translucent);
-  background: color-mix(in srgb, var(--bg-panel) 85%, transparent);
+  /* 标签栏底色：整条标题栏（左图标 / 中标签 / 右按钮）统一用它，与 HostTabs 未选中标签同色。
+     变量提升到标题栏根，HostTabs 的 .ht-strip 继承同一份，避免左右与中间底色不一致。
+     旧版 WebView2（Chromium <111）不支持 color-mix 时回退到主题 accent-soft。 */
+  --tabbar-bg: var(--accent-soft);
+  --tabbar-bg: color-mix(in srgb, var(--accent) 12%, var(--bg-base));
+  background: var(--tabbar-bg);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--border);
+  /* 标题栏底线用选中标签的填充色（= 终端内容区色），贯穿整个窗体宽度，
+     与 HostTabs 选中标签、下方内容区连成一体，形成浏览器式 seamless 视觉 */
+  border-bottom: 2px solid var(--bg-panel);
+  transition: border-color 180ms ease;
   color: var(--fg);
   /* 标题栏整体字号比全局小一级，收窄后更紧凑；下拉项继承此字号 */
   font-size: calc(var(--ui-font-size) - 1px);
   user-select: none;
 }
 /* 拖拽中：关闭 backdrop-filter（移动非原生窗口时 Chromium 每帧重采样模糊会闪烁），
-   背景改为不透明白色实底，彻底消除闪烁；松手即恢复毛玻璃 */
+   背景改用不透明实底且必须与常态 --tabbar-bg 同色，否则拖动瞬间标题栏整体变色 */
 .titlebar.dragging {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  background: var(--bg-panel);
+  background: var(--tabbar-bg);
 }
 
 /* 中间命令中心占剩余空间，左右菜单 / 窗口按钮保持固定宽度不被挤压 */

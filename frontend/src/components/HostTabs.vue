@@ -103,6 +103,9 @@ const groupTitle = (g: HostTabGroup): string =>
   gap: 2px;
   /* 浏览器式：不滚动、不出箭头，标签多时靠收缩宽度容纳 */
   overflow: hidden;
+  /* 标签栏底色与凹角填充色：继承标题栏根元素上的 --tabbar-bg，
+     保证整条标题栏（含左右图标/按钮区）与未选中标签同色，不再各自定义 */
+  background: var(--tabbar-bg);
 }
 
 /* 单个主机标签：等宽平分空间，最大 190px；数量多时自动变窄、文案省略 */
@@ -121,7 +124,8 @@ const groupTitle = (g: HostTabGroup): string =>
   cursor: default;
   user-select: none;
   white-space: nowrap;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  /* 激活/取消激活时下角圆角平滑过渡，避免生硬跳变 */
+  transition: background-color 0.16s ease, color 0.12s ease, border-radius 0.16s ease;
 }
 .ht-tab:hover {
   /* 旧版 WebView2（Chromium <111）不支持 color-mix，回退到主题预置的半透明 hover 色 */
@@ -129,24 +133,38 @@ const groupTitle = (g: HostTabGroup): string =>
   background: color-mix(in srgb, var(--fg) 8%, transparent);
   color: var(--fg);
 }
-/* 激活标签：整块填充主题强调色（叠加在底色上，深浅主题都可辨识），
-   不再只靠底部横杠提示当前主机 */
+/* 激活标签：与终端内容区同色，视觉上"长"进下方内容区；
+   未激活标签保持透明，露出标签栏底色，形成浏览器标签页的层次。
+   选中标签凌驾于相邻标签之上，并允许左右下角的凸出块伸到相邻区域。 */
 .ht-tab.is-active {
-  /* 旧版 WebView2 回退：accent-soft 即 18% 强调色，和混色结果观感接近 */
-  background: var(--accent-soft);
-  background: color-mix(in srgb, var(--accent) 18%, var(--bg-base));
+  background: var(--bg-panel);
   color: var(--fg);
+  border-radius: 8px 8px 0 0;
+  z-index: 2;
+  overflow: visible;
 }
-/* 激活态底部强调线（贴标题栏底边） */
+/* 浏览器式反向圆角（inverted border radius）：选中标签向相邻区域凸出一块，
+   但这块是"矩形刨掉一个扇形后剩余的部分"——边缘是一条向内收的凹弧，不是向外鼓的圆。
+   用径向渐变：圆心落在伪元素【外侧】的角，圆内透明（被刨掉的扇形，露出相邻区域底色），
+   圆外为内容区色（剩余的凸出块）。单个标签时两侧同样有此过渡。 */
+.ht-tab.is-active::before,
 .ht-tab.is-active::after {
   content: "";
   position: absolute;
-  left: 8px;
-  right: 8px;
   bottom: 0;
-  height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: var(--accent);
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+}
+/* 左下凸出块：圆心在伪元素左上角（外侧），刨掉扇形后右下剩余块贴着标签左边与底边 */
+.ht-tab.is-active::before {
+  left: -12px;
+  background: radial-gradient(circle at 0 0, transparent 12px, var(--bg-panel) 12px);
+}
+/* 右下凸出块：圆心在伪元素右上角（外侧） */
+.ht-tab.is-active::after {
+  right: -12px;
+  background: radial-gradient(circle at 100% 0, transparent 12px, var(--bg-panel) 12px);
 }
 
 .ht-ico {
