@@ -3016,6 +3016,7 @@ dependencies = [
  "log",
  "portable-pty",
  "rand",
+ "raw-window-handle",
  "ring",
  "rusqlite",
  "russh",
@@ -3031,6 +3032,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tokio",
  "windows",
+ "x11-dl",
 ]
 
 [[package]]

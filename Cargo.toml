@@ -49,6 +49,13 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# Linux 任务栏/坞图标：deepin 等定制 GTK 的 gtk_window_set_icon 不会同步到 _NET_WM_ICON，
+# 无 .desktop 时桌面会显示占位图标；直接写 X11 属性兜底。
+# 两个 crate 均已由 tao 引入（见 Cargo.lock），这里只是声明为直接依赖，不新增 lock 包。
+[target.'cfg(target_os = "linux")'.dependencies]
+raw-window-handle = "0.6"
+x11-dl = "2"
+
 [build-dependencies]
 tauri-build = { version = "=2.7.1", features = [] }
 
