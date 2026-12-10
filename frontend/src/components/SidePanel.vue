@@ -266,9 +266,8 @@ onBeforeUnmount(() => {
 .side-panel {
   display: flex;
   flex-direction: column;
-  background: var(--bg-panel-translucent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  /* 与主窗体同底色，仅靠右侧分隔线划分区域 */
+  background: var(--bg-base);
   border-right: 1px solid var(--border);
   flex-shrink: 0;
   overflow: hidden;
