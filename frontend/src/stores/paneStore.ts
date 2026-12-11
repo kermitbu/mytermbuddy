@@ -285,6 +285,17 @@ export const usePaneStore = defineStore("pane", () => {
     return tab ? hostKeyOf(tab) : null;
   });
 
+  /** 当前活动会话所属的真实主机 id（用于 Alt+N「在当前主机会话下再开一个」）。
+   *  与 activeHostKey 不同：这里排除 broadcast/other 哨兵值，并校验主机确实存在于主机库，
+   *  避免选中已移除主机时误建无效会话；无 tab / 无 hostId / 反查不到时返回 null。 */
+  const activeHostId = computed<string | null>(() => {
+    const key = activeHostKey.value;
+    if (!key || key === BROADCAST_HOST_KEY || key === OTHER_HOST_KEY) return null;
+    // activeHostKey 即 hostKeyOf(tab)：优先 tab.hostId、否则经 session 反查，已是真实主机 id
+    const exists = useSessionStore().allHosts.some((h) => h.id === key);
+    return exists ? key : null;
+  });
+
   /** 点击标题栏主机标签：优先回到该主机上次激活的标签，其次活动 pane 内它的标签，最后首个 */
   const activateHost = (key: string) => {
     const group = hostTabGroups.value.find((g) => g.key === key);
@@ -554,6 +565,20 @@ export const usePaneStore = defineStore("pane", () => {
       name: shell.name,
       shell: shell.id,
     });
+  };
+
+  /** 智能新建终端（Alt+N / Ctrl+Shift+T）：当前有活动主机会话时，在该主机下再开一个会话
+   *  （复用 sessionStore.openHostNewTab，SSH 参数构造 / 缺凭据引导 / 选中态联动均在其内完成）；
+   *  没有任何主机连接（活动 tab 解析不出真实 hostId）时才回退到默认配置的本地终端。
+   *  仅改快捷键入口语义；命令面板「新建终端」与空 pane 双击仍走 openDefaultTerminal 保持不变。 */
+  const newTerminalSmart = (): string => {
+    const hid = activeHostId.value;
+    if (hid) {
+      const store = useSessionStore();
+      const host = store.allHosts.find((h) => h.id === hid);
+      if (host) return store.openHostNewTab(host);
+    }
+    return openDefaultTerminal();
   };
 
   /** 资源管理器右键「用 MyTerm 打开」：在活动 pane 新建本地 tab，并以指定目录为起始工作目录。
@@ -1115,12 +1140,14 @@ export const usePaneStore = defineStore("pane", () => {
     hostKeyOf,
     hostTabGroups,
     activeHostKey,
+    activeHostId,
     activateHost,
     closeHostGroup,
     openSessionTab,
     openTerminalForHost,
     openDirectoryTab,
     openDefaultTerminal,
+    newTerminalSmart,
     duplicateTab,
     openBroadcastTab,
     closeBroadcastTab,

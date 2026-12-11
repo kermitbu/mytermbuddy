@@ -178,7 +178,7 @@ const onGlobalShortcut = (e: KeyboardEvent) => {
   if (comboMatches(e, cfg.config.shortcuts.newTerminal)) {
     e.preventDefault();
     e.stopPropagation();
-    pane.openDefaultTerminal();
+    pane.newTerminalSmart();
     return;
   }
   // Dock 图标快捷键（Alt+Shift+字母）：按固定映射切换对应面板。

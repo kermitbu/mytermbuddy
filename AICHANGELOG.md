@@ -1,5 +1,10 @@
 # AI 变更记录
 
+## 2026-12-11 Alt+N 新建会话改为「当前主机优先」
+- 背景/动机：用户希望 Alt+N 不再固定新建默认本地终端——当前已在某主机会话里时，应在**该主机下再开一个会话**；只有当没有任何主机连接时才回退到默认配置（gitbash/pwsh/cmd）新建本地终端。
+- 关键改动点：`paneStore.ts` 新增 `activeHostId` computed（基于 activeHostKey 排除 broadcast/other 哨兵、并校验主机存在于 allHosts）与 `newTerminalSmart()` action（有活动主机则复用 `sessionStore.openHostNewTab` 构造 SSH 参数 + 缺凭据引导 + 选中态联动，否则回退 `openDefaultTerminal`）；`App.vue` 全局快捷键 newTerminal 分支改调 `newTerminalSmart`。
+- 约束与权衡：仅改快捷键入口语义——命令面板「新建终端」(`commands.ts`) 与空 pane 双击 (`PaneView.vue`) 仍走 `openDefaultTerminal` 保持原样；不改键位（Ctrl+Shift+T 与 Alt+N 同为 newTerminal，行为一并变化）；`selectedHostId` 因可被 clearHostSelection 置空、不与活动 tab 同步，故不用它判当前主机，改以活动 tab 解析为准。
+
 ## 2026-12-11 修复右键/快捷键清屏后不出现新提示符
 - 背景/动机：用户反馈右键菜单「清屏」后屏幕空了但光标悬着，不出现新提示符，需敲回车才有——感觉不对。
 - 根因：`clearScreen` / `clearActiveScreen` 只调用 `clear_session` 把 `ESC[2J/ESC[3J/ESC[H` 喂给本地 Term，不写 PTY；shell 完全不知情，故不会输出新提示符。此前为规避 PSReadLine 补空行而移除 Ctrl+L，但丢失了「触发 shell 重绘」这一关键副作用。
