@@ -1,5 +1,10 @@
 # AI 变更记录
 
+## 2026-12-11 右键菜单新增字符高亮色板与按色清除
+- 背景/动机：用户希望选中字符后右键可以用多种颜色高亮，且标记多色后能按颜色分类单独清除某一种。
+- 关键改动点：`TerminalCanvas.vue` 右键打开时一次性冻结选区输入到 `pendingMarkInputs`（selection 是非响应式 let、且快照可能漂移，模板不能现算），驱动 `ctxCanHighlight` / `ctxMarkColors` 两个 ref；菜单新增「字符高亮」段——9 色平铺色板（无选区/alt-screen 置灰、title 引导先选字符）、已用颜色芯片（色点 + 名称 + ×，点 × 只清该色）、清除全部高亮按钮；`onContextMenu` 在 `nextTick` 后量菜单尺寸 clamp 到视口防右下角溢出，`.term-ctx` 加 max-width/height + 滚动；`onMounted`/`onUnmounted` 对称注册/注销 `CHAR_MARK_EVENT`。
+- 约束与权衡：不引二级菜单、不引 localStorage 最近使用色（标记是内存态、色域固定 9 色）；alt-screen（vim/top）下内容指纹持续失配，色板置灰避免点了没反应；清除某色后菜单保持打开并刷新芯片列表，其余动作关闭菜单。
+
 ## 2026-12-11 字符高亮标记：注册表与画布叠加渲染
 - 背景/动机：用户希望通过右键把选中的字符用多种颜色高亮标记，并能按颜色分类单独清除。本条先落地底层能力（注册表 + 渲染），右键 UI 见下一条。
 - 关键改动点：`termRegistry.ts` 新增非响应式 `charMarks`（sessionId → hex → line_no → 行标记）与 `lineFingerprint`（逐码元 FNV-1a、零分配）、`CHAR_MARK_EVENT`、`addCharMarks`/`clearCharMarkColor`/`clearAllCharMarks`/`getCharMarks`/`getMarkedColors`，`dropSnapshot` 同步清理；`TerminalCanvas.vue` 在 draw 文本之后、选区之前叠加渲染标记（`MARK_FILL` 模块级预转 rgba、零分配），注册 `CHAR_MARK_EVENT` 标脏；`clearScreen` 与 `commands.ts` 的 `clearActiveScreen` 在清屏前清本会话标记（行号会重排）。

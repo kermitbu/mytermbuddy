@@ -2299,6 +2299,12 @@ const clearScreen = async () => {
 const ctxMenu = ref<{ x: number; y: number } | null>(null);
 const ctxMenuEl = ref<HTMLElement | null>(null);
 
+/** 右键打开时一次性冻结的高亮输入。selection 是非响应式 let，模板读不到；且点击色块时
+ * 快照可能已漂移，必须提前算好，否则高亮贴错行。 */
+let pendingMarkInputs: CharMarkInput[] | null = null;
+const ctxCanHighlight = ref(false);
+const ctxMarkColors = ref<string[]>([]);
+
 /** 右键：阻止浏览器默认菜单，在鼠标处弹出终端菜单；无选区时「复制」置灰。
  * 鼠标上报模式下右键已作为按钮 2 发给应用，这里只吞掉菜单；Shift+右键保留菜单作为逃逸口。 */
 const onContextMenu = (e: MouseEvent) => {
@@ -2310,12 +2316,31 @@ const onContextMenu = (e: MouseEvent) => {
   // 1003 等模式下右键已上报；Shift+右键保留本地菜单作为逃逸口
   if (mouseReporting() && !e.shiftKey) return;
   if (!props.sessionId) return;
+  // 冻结高亮输入 + 已用色列表（冷路径，仅右键打开时算一次）
+  pendingMarkInputs = buildMarkInputs();
+  ctxCanHighlight.value = pendingMarkInputs !== null;
+  ctxMarkColors.value = getMarkedColors(props.sessionId);
   ctxMenu.value = { x: e.clientX, y: e.clientY };
   imeEl.value?.focus({ preventScroll: true });
+  // 菜单加高后做边界收敛：量一次真实尺寸，clamp 到视口内，避免右下角右键菜单溢出被截断
+  void nextTick(() => {
+    const el = ctxMenuEl.value;
+    if (!el || !ctxMenu.value) return;
+    const r = el.getBoundingClientRect();
+    const pad = 8;
+    const x = Math.min(ctxMenu.value.x, window.innerWidth - r.width - pad);
+    const y = Math.min(ctxMenu.value.y, window.innerHeight - r.height - pad);
+    if (x !== ctxMenu.value.x || y !== ctxMenu.value.y) {
+      ctxMenu.value = { x: Math.max(pad, x), y: Math.max(pad, y) };
+    }
+  });
 };
 
-/** 菜单外任意按下 / Esc / 窗口失焦都关闭菜单，避免悬浮残留 */
-const closeCtxMenu = () => (ctxMenu.value = null);
+/** 菜单外任意按下 / Esc / 窗口失焦都关闭菜单，避免悬浮残留；同时丢弃冻结的高亮输入 */
+const closeCtxMenu = () => {
+  ctxMenu.value = null;
+  pendingMarkInputs = null;
+};
 const onGlobalPointerDown = (e: PointerEvent) => {
   if (!ctxMenu.value) return;
   const el = ctxMenuEl.value;
@@ -2370,6 +2395,28 @@ const ctxPaste = () => {
 const ctxClear = () => {
   clearScreen();
   closeCtxMenu();
+};
+
+/** 用冻结的选区输入 + 指定颜色打标；无有效输入（无选区/alt-screen）时不操作 */
+const ctxApplyMark = (hex: string) => {
+  if (props.sessionId && pendingMarkInputs) {
+    addCharMarks(props.sessionId, hex, pendingMarkInputs);
+  }
+  closeCtxMenu();
+};
+/** 按颜色清除某一类高亮；清除后刷新菜单里的已用色列表但保持菜单打开 */
+const ctxClearMarkColor = (hex: string) => {
+  if (props.sessionId) {
+    clearCharMarkColor(props.sessionId, hex);
+    ctxMarkColors.value = getMarkedColors(props.sessionId);
+  }
+};
+/** 清除本会话全部高亮 */
+const ctxClearAllMarks = () => {
+  if (props.sessionId) {
+    clearAllCharMarks(props.sessionId);
+    ctxMarkColors.value = [];
+  }
 };
 /**
  * 右键菜单三个开关的统一收尾：v-model 已写入配置（行号/时间经 panelStore 的 computed setter
@@ -2941,6 +2988,40 @@ const onImeBlur = () => {
         <input type="checkbox" v-model="cfg.config.shellEnhancement" @change="ctxOnEnhance" />
         启用 Shell 增强 (ble.sh)
       </label>
+      <!-- 字符高亮：色板平铺（无二级菜单），无选区/alt-screen 时置灰；已用色可单独清除 -->
+      <div class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
+      <div class="ctx-label">字符高亮</div>
+      <div class="ctx-swatches">
+        <button
+          v-for="c in ACCENT_SWATCHES"
+          :key="c.hex"
+          type="button"
+          class="ctx-swatch"
+          :class="{ sel: false }"
+          :style="{ background: c.hex }"
+          :title="ctxCanHighlight ? `用${c.label}高亮选中字符` : '先选中字符再高亮'"
+          :aria-label="`高亮：${c.label}`"
+          :disabled="!ctxCanHighlight"
+          @click="ctxApplyMark(c.hex)"
+        />
+      </div>
+      <template v-if="ctxMarkColors.length">
+        <div class="ctx-label ctx-label-sub">清除某色</div>
+        <div class="ctx-marked-colors">
+          <span v-for="hex in ctxMarkColors" :key="hex" class="ctx-color-chip">
+            <span class="ctx-color-dot" :style="{ background: hex }" />
+            <span class="ctx-color-name">{{ markLabel(hex) }}</span>
+            <button
+              type="button"
+              class="ctx-color-clear"
+              :title="`清除${markLabel(hex)}高亮`"
+              :aria-label="`清除${markLabel(hex)}高亮`"
+              @click="ctxClearMarkColor(hex)"
+            >×</button>
+          </span>
+        </div>
+        <button class="ctx-item ctx-clear-all" @click="ctxClearAllMarks">清除全部高亮</button>
+      </template>
       <div class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
       <button class="ctx-item" @click="ctxMarkCursor">标记光标异常（诊断）</button>
       <button class="ctx-item" @click="ctxDumpTrace">导出光标诊断日志</button>
@@ -3246,6 +3327,10 @@ const onImeBlur = () => {
   position: fixed;
   z-index: 100;
   min-width: 128px;
+  /* 加了高亮色板后菜单变高：限制最大尺寸并允许滚动，配合 onContextMenu 的视口 clamp */
+  max-width: 260px;
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
   padding: 4px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
@@ -3290,5 +3375,80 @@ const onImeBlur = () => {
 .ctx-check input {
   margin: 0;
   cursor: pointer;
+}
+/* ===== 字符高亮菜单段 ===== */
+.ctx-label {
+  padding: 3px 10px 2px;
+  font-size: calc(var(--ui-font-size) - 2px);
+  color: var(--fg-dim);
+  user-select: none;
+}
+.ctx-label-sub {
+  padding-top: 6px;
+}
+/* 色板平铺：固定列宽，9 色两行即可放下，整体宽度可控 */
+.ctx-swatches {
+  display: grid;
+  grid-template-columns: repeat(5, 20px);
+  gap: 5px;
+  padding: 2px 10px 4px;
+}
+.ctx-swatch {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.ctx-swatch:hover:not(:disabled) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.ctx-swatch:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+/* 已用颜色芯片：色点 + 名称 + 单独清除按钮 */
+.ctx-marked-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 10px 4px;
+}
+.ctx-color-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: calc(var(--ui-font-size) - 2px);
+  color: var(--fg-muted);
+}
+.ctx-color-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+}
+.ctx-color-clear {
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: var(--fg-dim);
+  font-size: calc(var(--ui-font-size) - 1px);
+  line-height: 1;
+  cursor: pointer;
+}
+.ctx-color-clear:hover {
+  color: var(--danger);
+}
+.ctx-clear-all {
+  color: var(--fg-muted);
+}
+.ctx-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 </style>
