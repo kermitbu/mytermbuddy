@@ -295,19 +295,11 @@ const onLeaveRoot = () => {
         </span>
         <span class="sp-head-title">主机列表</span>
         <div class="sp-tools">
-          <button class="sp-tool sp-tool-add" title="添加主机" @click.stop="session.requestCreateHost()">
+          <button class="sp-tool" title="添加主机" @click.stop="session.requestCreateHost()">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
           </button>
           <button class="sp-tool" title="新建分组" @click.stop="openGroupDialog">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3.5h4L7 5h7v7.5H1.5z" /><path d="M8 7v4M6 9h4" /></svg>
-          </button>
-          <button
-            class="sp-tool"
-            :title="allCollapsed ? '展开所有' : '折叠所有'"
-            @click.stop="toggleAll"
-          >
-            <svg v-if="allCollapsed" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4l5 5 5-5" /><path d="M3 8l5 5 5-5" /></svg>
-            <svg v-else viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8l5-5 5 5" /><path d="M3 12l5-5 5 5" /></svg>
           </button>
         </div>
       </div>
@@ -482,12 +474,12 @@ const onLeaveRoot = () => {
       <div class="modal">
         <div class="modal-title">新建分组</div>
         <div class="modal-body">
-          <p class="modal-desc">新建一个主机分组（如按环境、按业务划分），用于归类主机。支持用「/」定义多级分组，例如 <code>环境/区域/集群</code>。</p>
+          <p class="modal-desc">新建主机分组, 支持用「/」多级分组。</p>
           <label class="modal-row">
             <span>路径</span>
             <input
               v-model="groupNameInput"
-              placeholder="如 生产环境/华东/Web 或 测试环境"
+              placeholder="如：生产环境/华东/Web"
               @keyup.enter="confirmCreateGroup"
             />
           </label>
@@ -683,16 +675,13 @@ const onLeaveRoot = () => {
   margin-bottom: 4px;
 }
 
-/* 分区头部工具按钮：容器常显，「添加主机」(.sp-tool-add) 高频入口始终可见；
-   其余（新建分组/折叠所有/新建群发）保持 VSCode 风格——鼠标进入分区才淡入 */
+-/* VSCode 风格：分区头部工具按钮（添加主机/新建分组/折叠所有/新建群发）默认隐藏，
+-   鼠标进入整个分区（标题或列表区域）时淡入，避免入口只在标题上悬停才出现、过于隐蔽 */
 .sp-tools {
-  opacity: 1;
-}
-.sp-tools .sp-tool:not(.sp-tool-add) {
   opacity: 0;
   transition: opacity 0.12s ease;
 }
-.sp-section:hover .sp-tools .sp-tool:not(.sp-tool-add) {
+.sp-section:hover .sp-tools {
   opacity: 1;
 }
 
