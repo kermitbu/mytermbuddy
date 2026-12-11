@@ -65,13 +65,17 @@ const welcomeItems = computed<WelcomeItem[]>(() => {
     ...splitShortcut(combos, preferred),
   });
   return [
-    fromConfig("新建默认会话", sc.newTerminal, "Alt+N"),
+    fromConfig("新建本地终端", sc.newTerminal, "Alt+N"),
     fromConfig("命令中心", sc.commandPalette),
     fromConfig("搜索终端内容", sc.search),
     fromConfig("打开设置", sc.openSettings),
     { label: "切换主侧栏", keys: ["Ctrl", "B"], title: "Ctrl+B：显示 / 隐藏主侧栏" },
   ];
 });
+
+/** 空态主操作：添加主机（SSH 连接）走全局 NewHostDialog；新建本地终端走默认 shell */
+const addHost = () => session.requestCreateHost();
+const newLocalTerminal = () => pane.openDefaultTerminal();
 </script>
 
 <template>
@@ -88,8 +92,16 @@ const welcomeItems = computed<WelcomeItem[]>(() => {
           <img class="welcome-logo" src="/app-icon.png" alt="MyTerm" />
           <div class="welcome-intro">
             <h1>MyTerm</h1>
-            <p class="welcome-desc">从左侧「会话管理」打开会话，或用快捷键开始</p>
+            <p class="welcome-desc">连接远程主机，或新建一个本地终端开始使用</p>
           </div>
+        </div>
+        <!-- 空态主操作：把「添加主机」提到最显眼处，避免入口藏在侧栏 hover 里 -->
+        <div class="welcome-actions">
+          <button class="welcome-primary" @click="addHost">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
+            添加主机（SSH）
+          </button>
+          <button class="welcome-secondary" @click="newLocalTerminal">新建本地终端</button>
         </div>
         <div class="welcome-shortcuts">
           <div v-for="it in welcomeItems" :key="it.label" class="welcome-row" :title="it.title">
@@ -170,6 +182,54 @@ const welcomeItems = computed<WelcomeItem[]>(() => {
   margin-top: 10px;
   font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg-dim);
+}
+
+/* 空态主操作：主按钮填强调色、次按钮描边，紧挨引导语下方，第一时间可见 */
+.welcome-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  width: min(280px, 100%);
+}
+.welcome-primary,
+.welcome-secondary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 16px;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: calc(var(--ui-font-size) + 1px);
+  cursor: pointer;
+  transition: filter 0.12s ease, background 0.12s ease;
+}
+.welcome-primary svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+.welcome-primary {
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+.welcome-primary:hover {
+  filter: brightness(1.12);
+}
+.welcome-secondary {
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--fg);
+}
+.welcome-secondary:hover {
+  background: var(--bg-hover, var(--bg-elevated));
 }
 
 .welcome-shortcuts {

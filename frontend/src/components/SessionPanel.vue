@@ -295,7 +295,7 @@ const onLeaveRoot = () => {
         </span>
         <span class="sp-head-title">主机列表</span>
         <div class="sp-tools">
-          <button class="sp-tool" title="添加主机" @click.stop="session.requestCreateHost()">
+          <button class="sp-tool sp-tool-add" title="添加主机" @click.stop="session.requestCreateHost()">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
           </button>
           <button class="sp-tool" title="新建分组" @click.stop="openGroupDialog">
@@ -697,13 +697,16 @@ const onLeaveRoot = () => {
   margin-bottom: 4px;
 }
 
-/* VSCode 风格：分区头部工具按钮（添加主机/新建分组/折叠所有/新建群发）默认隐藏，
-   鼠标进入整个分区（标题或列表区域）时淡入，避免入口只在标题上悬停才出现、过于隐蔽 */
+/* 分区头部工具按钮：容器常显，「添加主机」(.sp-tool-add) 高频入口始终可见；
+   其余（新建分组/折叠所有/新建群发）保持 VSCode 风格——鼠标进入分区才淡入 */
 .sp-tools {
+  opacity: 1;
+}
+.sp-tools .sp-tool:not(.sp-tool-add) {
   opacity: 0;
   transition: opacity 0.12s ease;
 }
-.sp-section:hover .sp-tools {
+.sp-section:hover .sp-tools .sp-tool:not(.sp-tool-add) {
   opacity: 1;
 }
 

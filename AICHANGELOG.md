@@ -1,5 +1,10 @@
 # AI 变更记录
 
+## 2026-12-11 凸显添加主机入口并引导空态用户
+- 背景/动机：用户反馈「添加主机」入口隐晦（侧栏 + 按钮 hover 才显示），且新打开时空主窗体提示没有引导如何新建主机。
+- 关键改动点：`MainArea.vue` 空态欢迎页在引导语下新增醒目的「添加主机（SSH）」主按钮 + 「新建本地终端」次按钮（分别走 `session.requestCreateHost()` / `pane.openDefaultTerminal()`），引导文案改为「连接远程主机，或新建一个本地终端开始使用」，并把「新建默认会话」键位文案改为「新建本地终端」以契合 Alt+N 新语义；`SessionPanel.vue` 给「添加主机」按钮加 `sp-tool-add` 类并调整 `.sp-tools` CSS——容器常显、仅该按钮常驻可见，其余工具按钮仍按 VSCode 风格 hover 淡入。
+- 约束与权衡：不改快捷键与弹窗逻辑，复用全局 NewHostDialog 与默认 shell 解析；空态按钮用主题 `--accent`/`--border-strong` 等现有变量，无新增主题项；未改 Rust。
+
 ## 2026-12-11 Alt+N 新建会话改为「当前主机优先」
 - 背景/动机：用户希望 Alt+N 不再固定新建默认本地终端——当前已在某主机会话里时，应在**该主机下再开一个会话**；只有当没有任何主机连接时才回退到默认配置（gitbash/pwsh/cmd）新建本地终端。
 - 关键改动点：`paneStore.ts` 新增 `activeHostId` computed（基于 activeHostKey 排除 broadcast/other 哨兵、并校验主机存在于 allHosts）与 `newTerminalSmart()` action（有活动主机则复用 `sessionStore.openHostNewTab` 构造 SSH 参数 + 缺凭据引导 + 选中态联动，否则回退 `openDefaultTerminal`）；`App.vue` 全局快捷键 newTerminal 分支改调 `newTerminalSmart`。
