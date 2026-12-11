@@ -691,7 +691,7 @@ impl OscScanner {
                 }
                 1..=4 => {
                     // 依次匹配 `]` `7` `7` `7`（state 1..=4 对应索引 0..=3）
-                    const TAIL: [u8; 4] = [b']', b'7', b'7', b'7'];
+                    const TAIL: &[u8; 4] = b"]777";
                     if b == TAIL[(self.state - 1) as usize] {
                         self.state += 1;
                     } else if b == 0x1b {
