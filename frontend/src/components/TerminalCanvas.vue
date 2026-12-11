@@ -2200,14 +2200,28 @@ const onImePaste = (e: ClipboardEvent) => {
   writePastedText(e.clipboardData?.getData("text") ?? "");
 };
 
-/** 清屏：后端直接清可见区+回滚历史（等价 shell clear 的屏幕结果）。
- *  不走发送 Ctrl+L：那会让 PSReadLine 自己在顶部补一行空行，且不清回滚历史。 */
-const clearScreen = () => {
+/** 清屏：本地清可见区 + 回滚历史，再让 shell 重绘提示符。
+ *
+ * 为什么两段式：本地 clear_session 只喂 ESC[2J/ESC[3J/ESC[H 给本地 Term，不写 PTY，
+ * shell 完全不知情、不会输出新提示符——表现为「屏幕空了但光标悬着、要敲回车才出提示符」。
+ * 因此本地清完后必须给 PTY 发 Ctrl+L（readline/PSReadLine 的 clear-screen 绑定）：它重绘
+ * 提示符与当前输入行、但**不执行**输入（比发 \r 安全），且 shell 自带的重绘让双方光标模型
+ * 重新对齐。代价是 PSReadLine 可能在顶部多补一空行——相比「无提示符」这是可接受的取舍。
+ *
+ * 顺序关键：必须 await 本地清完成再发 Ctrl+L，否则 shell 的重绘先到会被随后的本地清抹掉。
+ */
+const clearScreen = async () => {
   if (!props.sessionId) return;
+  const sid = props.sessionId;
   lineBuf = "";
   resetInputTracking();
   hideSuggest();
-  invoke("clear_session", { sessionId: props.sessionId }).catch(() => {});
+  try {
+    await invoke("clear_session", { sessionId: sid });
+    await invoke("write_session", { sessionId: sid, text: "\u000c" });
+  } catch {
+    // 清屏失败静默：会话可能已断开，调用方无需感知
+  }
 };
 
 // ===== 右键菜单（复制 / 粘贴 / 清屏） =====

@@ -1,5 +1,11 @@
 # AI 变更记录
 
+## 2026-12-11 修复右键/快捷键清屏后不出现新提示符
+- 背景/动机：用户反馈右键菜单「清屏」后屏幕空了但光标悬着，不出现新提示符，需敲回车才有——感觉不对。
+- 根因：`clearScreen` / `clearActiveScreen` 只调用 `clear_session` 把 `ESC[2J/ESC[3J/ESC[H` 喂给本地 Term，不写 PTY；shell 完全不知情，故不会输出新提示符。此前为规避 PSReadLine 补空行而移除 Ctrl+L，但丢失了「触发 shell 重绘」这一关键副作用。
+- 关键改动点：`TerminalCanvas.vue` 的 `clearScreen` 与 `commands.ts` 的 `clearActiveScreen` 改为 async 两段式——先 `await invoke("clear_session")` 本地清可见区+回滚历史，再 `await invoke("write_session", { text: "\u000c" })` 发 Ctrl+L（readline/PSReadLine 的 clear-screen 绑定，重绘提示符与当前输入行但**不执行**输入，比 `\r` 安全）。顺序上 await 本地清完成再发，避免重绘被随后本地清抹掉；两端失败均静默/告警不阻断。
+- 约束与权衡：本地清保留「不清回滚历史残留、无命令回显」的既有语义；Ctrl+L 让 shell 自带重绘使双方光标模型重新对齐，代价是 PSReadLine 可能在顶部多补一空行——相比「无提示符」可接受。CMD 无 readline 绑定时 Ctrl+L 无效，仅本地清生效（与旧行为一致，不回退）。未改 Rust。
+
 ## 2026-12-11 跑马灯提示按 shell 权重分配频率，弱化 CMD / PowerShell
 - 背景/动机：用户希望状态栏跑马灯主要提示 bash 键位与 MyTerm 自定义快捷键，CMD / PowerShell 的键位弱化、降低出现频率。
 - 关键改动点：`statusTips.ts` 新增 `tipWeight` / `isSecondaryTip` / `buildTipQueue`，替换原 `shuffleTips`：MyTerm 权重 3、Bash/Zsh 权重 2、PowerShell/CMD 权重 1，按权重展开队列后洗牌并相邻去重（避免同一条连续出现）；`StatusTips.vue` 改用 `buildTipQueue`，并对次要提示（`isSecondaryTip`）加 `is-secondary` 类做视觉降色阶/降透明度。

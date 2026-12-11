@@ -35,14 +35,18 @@ export const useCommandItems = (): ComputedRef<CommandItem[]> => {
     if (!p?.active || !sideVisible) panel.selectPanel(id);
   };
 
-  /** 清屏：与终端快捷键/右键一致，走 clear_session 清可见区 + 回滚历史。
-   *  不再发送 Ctrl+L：PSReadLine 会补一行空白，且滚动历史会被原样保留。 */
-  const clearActiveScreen = () => {
+  /** 清屏：与终端快捷键/右键一致——本地清可见区 + 回滚历史，再发 Ctrl+L 让 shell 重绘提示符。
+   *  本地清不写 PTY，shell 不知情就不会输出新提示符，故必须补一段 Ctrl+L（不清输入行）。
+   *  顺序：await 本地清完成再发，避免重绘被随后的本地清抹掉。 */
+  const clearActiveScreen = async () => {
     const sid = pane.activeSessionId;
     if (!sid) return;
-    invoke("clear_session", { sessionId: sid }).catch((err) =>
-      console.warn("clear_session failed:", err),
-    );
+    try {
+      await invoke("clear_session", { sessionId: sid });
+      await invoke("write_session", { sessionId: sid, text: "\u000c" });
+    } catch (err) {
+      console.warn("clear_screen failed:", err);
+    }
   };
 
   /** 关闭活动 tab：从 sessionId 反查 pane + tab；与 × 按钮 / Alt+Q 一样同步关后端会话 */
