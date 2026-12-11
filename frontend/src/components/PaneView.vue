@@ -508,6 +508,7 @@ onUnmounted(() => {
       <div
         ref="tabbarEl"
         class="pane-tabbar"
+        :class="{ 'has-overflow': hasTabOverflow }"
         @scroll="updateTabScrollHints"
         @wheel="onTabWheel"
         @dblclick.self="onNewSubTab"
@@ -834,11 +835,16 @@ onUnmounted(() => {
   display: flex;
   align-items: stretch;
   gap: 1px;
-  /* 顶部不留内边距：子标签直接贴住标题栏底边，避免交界处出现一条背景色缝隙 */
-  padding: 0 6px;
+  /* 顶部不留内边距：子标签直接贴住标题栏底边，避免交界处出现一条背景色缝隙；
+     左侧默认不留白，首个子标签与容器左缘齐平 */
+  padding: 0 6px 0 0;
   background: var(--tabbar-bg, var(--bg-elevated));
   overflow-x: auto;
   /* tab 栏不显示滚动条：横向滚动由滚轮 onTabWheel / 左右箭头驱动，无需拖拽滚动条 */
+}
+/* 溢出出现左右箭头时，首个子标签与左侧箭头之间留出呼吸间距 */
+.pane-tabbar.has-overflow {
+  padding-left: 6px;
 }
 /* Chromium/WebView2：原生条压成 0 高，完全隐藏 */
 .pane-tabbar::-webkit-scrollbar {
