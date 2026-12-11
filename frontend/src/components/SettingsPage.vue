@@ -373,6 +373,22 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
+            <div class="setting-name">root 权限预警</div>
+            <div class="setting-desc">
+              SSH 会话处于 root 时主界面四周显示红色光晕。可可靠识别「以 root 登录」；会话内 su -
+              / sudo -i 因环境重置无法可靠感知。关闭后不探测、不注入钩子，光晕也不显示（仅影响新连接）。
+            </div>
+          </div>
+          <div class="setting-control">
+            <label class="sp-switch">
+              <input type="checkbox" v-model="cfg.config.warnRoot" />
+              <span class="sp-switch-track" />
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
             <div class="setting-name">默认 Shell</div>
             <div class="setting-desc">新建本地终端时使用的 shell，只列本机已安装项（资源管理器右键打开时同样使用）。</div>
           </div>

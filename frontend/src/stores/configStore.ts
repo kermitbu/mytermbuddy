@@ -60,6 +60,8 @@ export interface AppConfig {
   hostSubTabs: boolean;
   /** 本机 X Server（vcxsrv.exe）完整路径；留空时不指定固定路径，真需要时未找到会提示安装 */
   x11XserverPath: string;
+  /** SSH 会话处于 root 时显示红色光晕预警（默认开启）；关闭后不探测、不注入钩子、不渲染光晕 */
+  warnRoot: boolean;
   shortcuts: ShortcutConfig;
 }
 
@@ -87,6 +89,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   tabDoubleClickAction: "duplicate",
   hostSubTabs: true,
   x11XserverPath: "",
+  warnRoot: true,
   shortcuts: {
     commandPalette: "Ctrl+Shift+P",
     search: "Ctrl+Shift+F,Alt+F",

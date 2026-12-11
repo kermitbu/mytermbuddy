@@ -131,6 +131,9 @@ pub struct AppConfig {
     /// X11 转发用的本机 X Server（vcxsrv.exe）完整路径；空串表示启动时自动探测、
     /// 未找到则留空并由 X11 运行时提示用户安装。MyTerm 不随包分发该 GPL 二进制。
     pub x11_xserver_path: String,
+    /// SSH 会话处于 root 时在界面四周显示红色光晕预警（默认开启）。
+    /// 关闭后不探测远端身份、不注入 shell 钩子，前端也不渲染光晕。
+    pub warn_root: bool,
     /// 快捷键配置
     pub shortcuts: ShortcutConfig,
 }
@@ -160,6 +163,7 @@ impl Default for AppConfig {
             tab_double_click_action: "duplicate".into(),
             host_sub_tabs: true,
             x11_xserver_path: String::new(),
+            warn_root: true,
             shortcuts: ShortcutConfig::default(),
         }
     }
@@ -282,6 +286,11 @@ hostSubTabs: {host_sub_tabs}
 # 可在设置页「X11 转发」分组填写。
 x11XserverPath: {x11_xserver_path}
 
+# SSH 会话处于 root 时在界面四周显示红色光晕预警（默认 true）。
+# 关闭后不探测远端身份、不注入 shell 钩子，预警光晕也不显示。
+# 仅影响新建立的连接；会话内 su - / sudo -i 无法可靠感知。
+warnRoot: {warn_root}
+
 # 快捷键：格式为「修饰键+键」，修饰键 Ctrl/Shift/Alt，键名可为字母、F1-F12 等；
 # 空字符串 "" 表示禁用该快捷键（终端内 Ctrl+C 是中断信号，故复制默认 Ctrl+Shift+C）
 shortcuts:
@@ -330,6 +339,7 @@ shortcuts:
             tab_double_click_action = yaml_quoted(&self.tab_double_click_action),
             host_sub_tabs = self.host_sub_tabs,
             x11_xserver_path = yaml_quoted(&self.x11_xserver_path),
+            warn_root = self.warn_root,
             sc_command_palette = yaml_quoted(&self.shortcuts.command_palette),
             sc_search = yaml_quoted(&self.shortcuts.search),
             sc_new_terminal = yaml_quoted(&self.shortcuts.new_terminal),
@@ -476,6 +486,12 @@ impl ConfigState {
             .unwrap_or_default()
     }
 
+    /// 当前是否启用 root 权限预警（光晕 + 远端身份探测）。
+    /// 只在新建 SSH 连接时读取；缺失/锁异常时回退到默认值 true（与 AppConfig::default 一致）。
+    pub fn warn_root(&self) -> bool {
+        self.config.lock().map(|c| c.warn_root).unwrap_or(true)
+    }
+
     /// 启动时后台探测到本机 VcXsrv 后自动填入配置：仅当当前为空时写入并落盘，
     /// 不覆盖用户在设置页的显式配置（含特意留空的情形之外的普通空值）。
     pub fn fill_x11_xserver_path(&self, path: &str) {
@@ -598,6 +614,10 @@ mod tests {
         assert_eq!(cfg.terminal_font_size, 14);
         assert_eq!(cfg.shortcuts.command_palette, "Ctrl+Shift+P");
         assert_eq!(cfg.history_hint_mode, "list");
+        assert!(
+            cfg.warn_root,
+            "root 预警默认开启，旧配置缺字段时应补默认值 true"
+        );
     }
 
     #[test]
@@ -612,11 +632,13 @@ mod tests {
         assert!(text.contains("shellEnhancement: false"));
         assert!(text.contains("cdFuzzyMatch: false"));
         assert!(text.contains("historyHintMode: \"list\""));
+        assert!(text.contains("warnRoot: true"));
         let back: AppConfig = serde_yaml::from_str(&text).unwrap();
         assert_eq!(back.theme, cfg.theme);
         assert_eq!(back.terminal_font_size, cfg.terminal_font_size);
         assert_eq!(back.history_hint_mode, cfg.history_hint_mode);
         assert_eq!(back.shortcuts.paste, cfg.shortcuts.paste);
+        assert_eq!(back.warn_root, cfg.warn_root);
     }
 
     #[test]

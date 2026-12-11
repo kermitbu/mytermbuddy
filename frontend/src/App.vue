@@ -34,6 +34,7 @@ import TitleBar from "./components/TitleBar.vue";
 import NewHostDialog from "./components/NewHostDialog.vue";
 import AboutDialog from "./components/AboutDialog.vue";
 import X11MissingDialog from "./components/X11MissingDialog.vue";
+import RootWarningOverlay from "./components/RootWarningOverlay.vue";
 import StatusBar from "./components/StatusBar.vue";
 import CommandCenter from "./components/CommandCenter.vue";
 import { getPanelIconSvg } from "./components/icons";
@@ -410,6 +411,8 @@ if (typeof window !== "undefined") {
   <AboutDialog />
   <!-- X11 转发缺少本机 X Server 时的安装指引（全局挂载，监听后端 x11-server-missing 事件） -->
   <X11MissingDialog />
+  <!-- root 权限预警：当前活动 SSH 会话为 root 时显示静态红色光晕（全局挂载，事件驱动） -->
+  <RootWarningOverlay />
 </template>
 
 <style>

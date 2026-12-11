@@ -1,5 +1,10 @@
 # AI 变更记录
 
+## 2026-12-11 新增 root 权限预警（静态红色光晕 + 多信号检测 + 配置开关）
+- 背景/动机：用户希望在 SSH 会话处于 root 时得到醒目的视觉预警，避免误在特权会话里操作；预警要静态红色光晕（无动画、不拦截输入），并可用设置开关控制，默认开启；同时按讨论结果做「登录身份 + best-effort shell 钩子」的多信号融合。
+- 关键改动点：`AppConfig` 新增 `warnRoot`（默认 true，旧配置缺字段时 serde 自动补默认）；`ssh::connect_and_run` 认证后用独立 exec channel 跑只读 `id -u` 探测登录 uid（失败回退用户名），shell 就绪后注入固定串的 bash `PROMPT_COMMAND` / zsh `precmd` 钩子在每个提示符前打印 `OSC 777;R|U BEL`；`ssh_session_task` 用零分配字节状态机 `OscScanner` 在攒包循环里扫描该序列、仅状态翻转时 emit `root-alert`；前端新增 `RootWarningOverlay.vue`（全局挂载、Teleport、pointer-events:none、静态 inset 红光），按 `session_id` 表 + `pane.activeSessionId` 只highlight 当前活动会话，监听 `session-ended` 清残留；设置页「终端」分组加 `warnRoot` 开关。
+- 约束与权衡：架构上 exec channel 永远以登录用户运行、`su -`/`sudo -i` 会重置环境丢失钩子，故这两种会话内切换**无法可靠感知**（设置页与组件注释已写明）；OSC 信号可被用户伪造，仅为 UI 提示、非安全边界。关闭开关后不探测/不注入/不渲染，但只对新建连接生效（已连接会话的钩子保留）。事件名用横线 `root-alert` 而非规约 §1.4 的点号——Tauri v2 限制事件名仅字母数字与 `-/:_`，与 `session-output`、`ferry-*` 现状一致。未改 `main.rs`（不新增模块/State，逻辑落在 ssh.rs，符合「main.rs 只装配」「非必要不新建文件」）；未动本地会话（无 root 概念）与终端热路径封装。验证：`cargo check`/`clippy -D warnings`/`cargo test` + `npm run build`。
+
 ## 2026-12-10 标题栏主机标签改为浏览器式视觉
 - 背景/动机：用户希望顶部「主 tab」（标题栏主机标签）更像浏览器——选中标签左右下角以「部分圆/弓形」嵌入相邻标签、与内容区同色融合，标签栏底部整条线与选中标签同色，且整条标题栏底色统一。
 - 关键改动点：`TitleBar` 把标签栏底色变量 `--tabbar-bg` 提升到标题栏根并让整条标题栏（左图标/中标签/右按钮）统一使用它（原左右半透明面板色与中间带色标签栏存在色差）；标题栏底线由 1px 灰色改为 2px 内容区色 `--bg-panel`，贯穿窗体宽度与选中标签、内容区连成一体；拖拽态背景改用同色 `--tabbar-bg` 避免变色。`HostTabs` 的 `.ht-strip` 改为继承标题栏的 `--tabbar-bg` 不再自定义；未激活标签透明融入底色，激活标签用内容区色 `--bg-panel`、`z-index:2` 凌驾相邻标签、`overflow:visible` 允许凸出块伸出，并由它自身左右下角的径向渐变伪元素画出**反向圆角凸出块**（圆心落在伪元素外侧角，圆内透明=刨掉的扇形露出相邻底色、圆外内容区色=矩形刨掉扇形剩余的凸出块）——凸出部分的边缘是向内收的凹弧而非向外鼓的圆；不依赖相邻标签，故只剩一个标签时右侧与「+」按钮区同样有过渡。
