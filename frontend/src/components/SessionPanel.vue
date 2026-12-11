@@ -658,23 +658,10 @@ const onLeaveRoot = () => {
   flex: 0 1 auto;
   min-height: 0;
   overflow: hidden;
-  border-bottom: none;
 }
 
-/* 分区之间的分隔线归属「连接列表」：
-   连接区展开时由它自己的顶边画线，线会跟着 FLIP 位移动画一起上移；
-   收起时再交回主机分组的底边。
-   若始终画在主机分组底边，展开瞬间分组先把线画在最终位置（静止不动），
-   连接区再从侧栏底部滑上来，看上去就是「顶端先出现一条横线，标题随后才到」。 */
-.session-panel .sp-section--connections {
-  border-top: none;
-}
-.session-panel:not(.is-connections-collapsed) .sp-section--groups {
-  border-bottom: none;
-}
-.session-panel:not(.is-connections-collapsed) .sp-section--connections {
-  border-top: 1px solid var(--border);
-}
+/* 分区标题之间不画分隔线：左右侧栏已是圆角卡片，标题用自身弱底色和留白区分即可；
+   去掉线条后 FLIP 展开动画也不会再出现「静止横线先到位」的割裂感。 */
 
 .session-panel .sp-section--connections .sp-list {
   flex: 1 1 auto;

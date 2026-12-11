@@ -611,7 +611,6 @@ onBeforeUnmount(() => {
   color: var(--fg-muted);
   background: var(--bg-panel);
   border: 0;
-  border-bottom: 1px solid var(--border);
   cursor: pointer;
 }
 .ch-date-sep:hover .ch-date-label { color: var(--fg); }

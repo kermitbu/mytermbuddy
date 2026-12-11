@@ -6,7 +6,7 @@
 
 /* ========== 分区与折叠头 ========== */
 .sp-section {
-  border-bottom: 1px solid var(--border);
+  /* 分区之间不画分隔线：卡片式侧栏里标题用弱底色和留白区分，横线会显得割裂 */
   flex-shrink: 0;
 }
 

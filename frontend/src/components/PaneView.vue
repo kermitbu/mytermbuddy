@@ -750,7 +750,7 @@ onUnmounted(() => {
   width: 20px;
   padding: 0;
   border: none;
-  background: var(--tabbar-bg, var(--bg-elevated));
+  background: var(--bg-panel);
   color: var(--fg-muted);
   line-height: 1;
   display: flex;
@@ -781,7 +781,7 @@ onUnmounted(() => {
   width: 26px;
   padding: 0;
   border: none;
-  background: var(--tabbar-bg, var(--bg-elevated));
+  background: var(--bg-panel);
   color: var(--fg-muted);
   line-height: 1;
   display: flex;
@@ -820,7 +820,7 @@ onUnmounted(() => {
   color: var(--fg-subtle);
 }
 .tab-new:disabled:hover {
-  background: var(--tabbar-bg, var(--bg-elevated));
+  background: var(--bg-panel);
   color: var(--fg-subtle);
 }
 /* 滚到边界：按钮保留占位但禁用，避免箭头消失后连点误触最右 tab 的 × 关闭 */
@@ -828,17 +828,19 @@ onUnmounted(() => {
   color: var(--fg-subtle);
 }
 .tab-arrow:disabled:hover {
-  background: var(--tabbar-bg, var(--bg-elevated));
+  background: var(--bg-panel);
   color: var(--fg-subtle);
 }
 .pane-tabbar {
   display: flex;
   align-items: stretch;
   gap: 1px;
-  /* 顶部不留内边距：子标签直接贴住标题栏底边，避免交界处出现一条背景色缝隙；
-     左侧默认不留白，首个子标签与容器左缘齐平 */
+  /* 顶部不留内边距：子标签直接贴住卡片上沿；左侧默认不留白，首个子标签与容器左缘齐平 */
   padding: 0 6px 0 0;
-  background: var(--tabbar-bg, var(--bg-elevated));
+  /* 不用 --tabbar-bg（标题栏色）：主区是一张与标题栏之间留 2px 间隙的圆角卡片，
+     若标签栏也用标题栏色，间隙和标签栏会连成一片，卡片上沿就看不出来。
+     取 --bg-panel 对应 VSCode 的「编辑器组标签栏底色」，与标题栏和编辑区都不同。 */
+  background: var(--bg-panel);
   overflow-x: auto;
   /* tab 栏不显示滚动条：横向滚动由滚轮 onTabWheel / 左右箭头驱动，无需拖拽滚动条 */
 }

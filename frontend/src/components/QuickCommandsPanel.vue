@@ -441,7 +441,6 @@ onUnmounted(() => {
   font-size: calc(var(--ui-font-size) - 2px);
   color: var(--fg-muted);
   background: var(--bg-panel);
-  border-bottom: 1px solid var(--border);
   cursor: pointer;
   user-select: none;
 }
