@@ -653,15 +653,14 @@ const onLeaveRoot = () => {
 }
 
 /* 连接区：按内容高度、不主动撑满（连接少时列表紧贴分组区下方）；
-   空间不足时只收缩自己（flex-shrink: 1），在自身列表内滚动，且不影响分组区高度 */
+   空间不足时只收缩自己（flex-shrink: 1），在自身列表内滚动，且不影响分组区高度。
+   分区标题之间不再画分隔线：左右侧栏已是圆角卡片，标题用自身弱底色和留白区分即可；
+   去掉线条后 FLIP 展开动画也不会再出现「静止横线先到位」的割裂感。 */
 .session-panel .sp-section--connections {
   flex: 0 1 auto;
   min-height: 0;
   overflow: hidden;
 }
-
-/* 分区标题之间不画分隔线：左右侧栏已是圆角卡片，标题用自身弱底色和留白区分即可；
-   去掉线条后 FLIP 展开动画也不会再出现「静止横线先到位」的割裂感。 */
 
 .session-panel .sp-section--connections .sp-list {
   flex: 1 1 auto;

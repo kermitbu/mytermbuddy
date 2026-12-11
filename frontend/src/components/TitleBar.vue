@@ -266,13 +266,14 @@ const onDragEnd = () => {
   position: relative;
   z-index: 100;
   /* 标题栏底色：整条标题栏（左图标 / 中标签 / 右按钮）统一用它；未选中标签在其上加一层过渡色。
-     变量在 applyTheme 中按「accent 25% + base」写入 :root，主标签栏与子标签栏共用，
-     保证两层标签栏视觉一致；主题未就绪时回退到 accent-soft。 */
+     变量在 applyTheme 中按「accent 25% + base」写入 :root，标题栏与工作区卡片间隙共用，
+     使标题栏与三块卡片之间的留白连成同一层底色。 */
   background: var(--tabbar-bg, var(--accent-soft));
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  /* 不再给标题栏画底部分隔线：标题栏底色就是工作区卡片间隙的底色，去掉这条线后
-     标题栏与卡片之间的留白连成同一层背景，选中标签仍用 --bg-base 直接与下方主区相接。 */
+  /* 不再给标题栏画底部分隔线：卡片之间已经用标题栏底色留出 2px/4px 间隙，
+     这条线会变成与卡片间隙重复的第二条边。选中标签仍用 --bg-base 作为自身填充，
+     与下方主区卡片之间保留卡片间隙。 */
   color: var(--fg);
   /* 标题栏整体字号比全局小一级，收窄后更紧凑；下拉项继承此字号 */
   font-size: calc(var(--ui-font-size) - 1px);

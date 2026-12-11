@@ -1,5 +1,17 @@
 # AI 变更记录
 
+## 2026-12-11 分割条与圆角卡片上下边界对齐
+- 背景/动机：三张卡片顶部留 2px、底部留 4px，而左右分割条通高，hover/拖拽时的 accent 高亮线会伸出卡片上下边，与卡片轮廓对不齐；同时左右分割条模板上还挂着只用于区分的重复 class。
+- 关键改动点：`App.vue` 的 `.splitter-zone` 统一加 `margin: 2px 0 4px`，让拖拽高亮线止于卡片上/下边；左右两处模板去掉无样式作用的 `splitter-zone--left` / `splitter-zone--right` 修饰类。同步订正三处与现状不符的注释：`App.vue` 左侧卡片与分割条留白说明、`TitleBar.vue` 标题栏底色变量用途（已供卡片间隙共用，不再与子标签栏共用）、`SessionPanel.vue` 连接区去线说明（并入分区样式注释，不再单列成段）。
+- 约束与权衡：只改分割条自身 4px 宽区域的垂直外边距，卡片宽度、拖拽命中区与主区布局不变；左侧仅有活动栏（`.is-static`）时同样保留上下留白，与卡片右侧留白一致。
+- 验证：`cd frontend && npm run build`（vue-tsc + vite）零 error。
+
+## 2026-12-11 活动栏/侧栏/主区改为 VSCode Modern UI 圆角卡片
+- 背景/动机：用户希望参照 VS Code Modern UI，把活动栏与左侧栏合并到同一个圆角矩形内；随后要求右侧栏采用同样外观、卡片之间的分隔带与标题栏同色，并让左中右三块整体下移原标题栏分隔线的高度，使中间主区标签栏上方也能看到分隔线，形成三张独立的圆角卡片。
+- 关键改动点：`App.vue` 新增 `.left-cluster`（包裹 ActivityBar + 左侧 SidePanel）、`.right-cluster`（包裹右侧 SidePanel）与 `.main-wrap` 三张卡片，统一 8px 圆角、顶部 2px、左右/底部 4px 留白；`.workbench` 底色改为 `--tabbar-bg`，卡片间隙即标题栏同色分隔带；新增 `leftSidebarVisible` / `showLeftCluster` / `rightSidebarVisible` computed 与左分割条的按需拖拽入口。`ActivityBar` 改为透明并去掉 `backdrop-filter` / 右边框；`SidePanel` 新增 `embedded` 属性，嵌入卡片时由外层提供表面与轮廓，并移除已被卡片级高亮取代的 `highlight` 属性。`SplitBar` 由 4px 实心灰条改为等宽透明拖拽区，hover/active 才显示 1px accent 线。`TitleBar` 去掉底部 2px 分隔线；`PaneView` 子标签栏底色由 `--tabbar-bg` 改为 `--bg-panel`，让主区卡片上沿与标题栏色间隙形成可见分隔线。同时去掉侧栏标题、分区头、命令历史/快速命令分组头的多条 1px 横线，改用留白与弱底色分区。
+- 约束与权衡：卡片容器只使用 `border-radius` + `overflow:hidden`，不添加 `backdrop-filter` / `transform` / `contain`，避免把 SessionPanel 等面板中未 Teleport 的 `position:fixed` 右键菜单变成卡片子元素而被裁剪或错位。左侧只有活动栏时，分割条区域保留 4px 留白但设为不可拖拽；dock 拖拽高亮改由卡片外层 `box-shadow` 承担，避免被自身圆角裁掉。
+- 验证：`cd frontend && npm run build`（vue-tsc + vite）零 error。
+
 ## 2026-12-10 标题栏主机标签改为浏览器式视觉
 - 背景/动机：用户希望顶部「主 tab」（标题栏主机标签）更像浏览器——选中标签左右下角以「部分圆/弓形」嵌入相邻标签、与内容区同色融合，标签栏底部整条线与选中标签同色，且整条标题栏底色统一。
 - 关键改动点：`TitleBar` 把标签栏底色变量 `--tabbar-bg` 提升到标题栏根并让整条标题栏（左图标/中标签/右按钮）统一使用它（原左右半透明面板色与中间带色标签栏存在色差）；标题栏底线由 1px 灰色改为 2px 内容区色 `--bg-panel`，贯穿窗体宽度与选中标签、内容区连成一体；拖拽态背景改用同色 `--tabbar-bg` 避免变色。`HostTabs` 的 `.ht-strip` 改为继承标题栏的 `--tabbar-bg` 不再自定义；未激活标签透明融入底色，激活标签用内容区色 `--bg-panel`、`z-index:2` 凌驾相邻标签、`overflow:visible` 允许凸出块伸出，并由它自身左右下角的径向渐变伪元素画出**反向圆角凸出块**（圆心落在伪元素外侧角，圆内透明=刨掉的扇形露出相邻底色、圆外内容区色=矩形刨掉扇形剩余的凸出块）——凸出部分的边缘是向内收的凹弧而非向外鼓的圆；不依赖相邻标签，故只剩一个标签时右侧与「+」按钮区同样有过渡。

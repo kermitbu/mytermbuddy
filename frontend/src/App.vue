@@ -301,8 +301,8 @@ const ghostPanel = computed(() =>
 );
 
 // ========== 左侧工作区卡片（Modern UI） ==========
-// 活动栏与主侧栏合并为同一张圆角卡片，共用一层表面与一条外边框；仅在两栏之间保留
-// 1px 接缝。卡片整体位移由左右两侧的留白体现：左侧/底部向外留白，右侧接分割条留白。
+// 活动栏与主侧栏合并为同一张圆角卡片，共用同一层表面；仅在两栏之间保留 1px 接缝。
+// 卡片与标题栏、主区之间的间隔由外边距和分割条留白体现。
 // 计算为普通 computed，避免在模板里重复写两段相同的可见性条件。
 const leftSidebarVisible = computed(
   () => !!store.activeLeftPanel && store.showLeftSidebar,
@@ -384,7 +384,7 @@ if (typeof window !== "undefined") {
         <!-- 左分割条同时承担卡片与主区之间的留白；仅活动栏可见时保留留白但不可拖拽 -->
         <div
           v-if="showLeftCluster"
-          class="splitter-zone splitter-zone--left"
+          class="splitter-zone"
           :class="{ 'is-static': !leftSidebarVisible }"
           @pointerdown="onLeftSplitterPointerDown"
         >
@@ -406,7 +406,7 @@ if (typeof window !== "undefined") {
         <!-- 右分割条 + 右栏：与左侧卡片同款圆角浮层，右侧/底部留白，分割条即两卡之间的间隙 -->
         <div
           v-if="rightSidebarVisible"
-          class="splitter-zone splitter-zone--right"
+          class="splitter-zone"
           @pointerdown="onSplitterPointerDown('right', $event)"
         >
           <SplitBar />
@@ -571,6 +571,8 @@ button, input, select, textarea, optgroup, option {
   align-items: stretch;
   cursor: col-resize;
   flex-shrink: 0;
+  /* 与卡片上下边对齐：拖拽高亮线不跨过卡片顶部 2px / 底部 4px 的间隙 */
+  margin: 2px 0 4px;
 }
 
 /* 仅活动栏可见时左分割条只作为卡片右侧留白，不参与拖拽 */
