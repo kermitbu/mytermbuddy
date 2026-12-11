@@ -387,11 +387,38 @@ export const getTheme = (id: string): ThemePreset =>
 export const applyTheme = (themeId: string): ThemePreset => {
   const t = getTheme(themeId);
   const style = document.documentElement.style;
+  // 标签栏底色 = accent 按比例叠加在 base 上：主/子标签栏共用同一变量；
+  // 选中标签统一用 --bg-base，与主窗体/终端背景连成一体。
+  const mixHex = (fg: string, bg: string, ratio: number) => {
+    const ch = (i: number) => {
+      const f = parseInt(fg.slice(i, i + 2), 16);
+      const b = parseInt(bg.slice(i, i + 2), 16);
+      return Math.round(f * ratio + b * (1 - ratio))
+        .toString(16)
+        .padStart(2, "0");
+    };
+    return `#${ch(1)}${ch(3)}${ch(5)}`;
+  };
+  const tabbarBg = mixHex(t.ui.accent, t.ui.base, 0.25);
+  // 选中标签与主窗体/终端背景一致（--bg-base）：深色主题更暗、浅色主题更亮；
+  // 未选中标签在标签栏与选中色之间取过渡色，既不同与标签栏底色，也能看出是独立标签。
+  // 深色主题往标签栏方向混（base 比 panel 更暗），浅色主题取面板与标签栏的中间色。
+  const tabInactiveBg =
+    t.mode === "dark"
+      ? mixHex(t.ui.base, tabbarBg, 0.5)
+      : mixHex(t.ui.panel, tabbarBg, 0.55);
+  const tabHoverBg =
+    t.mode === "dark"
+      ? mixHex(t.ui.base, tabbarBg, 0.78)
+      : mixHex(t.ui.panel, tabbarBg, 0.75);
   const vars: Record<string, string> = {
     "--bg-base": t.ui.base,
     "--bg-panel": t.ui.panel,
     "--bg-panel-translucent": t.ui.panelTranslucent,
     "--bg-elevated": t.ui.elevated,
+    "--tabbar-bg": tabbarBg,
+    "--tab-inactive-bg": tabInactiveBg,
+    "--tab-hover-bg": tabHoverBg,
     "--border": t.ui.border,
     "--border-strong": t.ui.borderStrong,
     "--fg": t.ui.fg,

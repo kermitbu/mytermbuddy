@@ -265,18 +265,15 @@ const onDragEnd = () => {
      必须整体提升标题栏层级，否则 DOM 靠后的侧栏（同样有 backdrop-filter）会盖住下拉菜单 */
   position: relative;
   z-index: 100;
-  /* 标签栏底色：整条标题栏（左图标 / 中标签 / 右按钮）统一用它，与 HostTabs 未选中标签同色。
-     变量提升到标题栏根，HostTabs 的 .ht-strip 继承同一份，避免左右与中间底色不一致。
-     旧版 WebView2（Chromium <111）不支持 color-mix 时回退到主题 accent-soft。 */
-  --tabbar-bg: var(--accent-soft);
-  --tabbar-bg: color-mix(in srgb, var(--accent) 12%, var(--bg-base));
-  background: var(--tabbar-bg);
+  /* 标题栏底色：整条标题栏（左图标 / 中标签 / 右按钮）统一用它；未选中标签在其上加一层过渡色。
+     变量在 applyTheme 中按「accent 25% + base」写入 :root，标题栏与工作区卡片间隙共用，
+     使标题栏与三块卡片之间的留白连成同一层底色。 */
+  background: var(--tabbar-bg, var(--accent-soft));
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  /* 标题栏底线用选中标签的填充色（= 终端内容区色），贯穿整个窗体宽度，
-     与 HostTabs 选中标签、下方内容区连成一体，形成浏览器式 seamless 视觉 */
-  border-bottom: 2px solid var(--bg-panel);
-  transition: border-color 180ms ease;
+  /* 不再给标题栏画底部分隔线：卡片之间已经用标题栏底色留出 2px/4px 间隙，
+     这条线会变成与卡片间隙重复的第二条边。选中标签仍用 --bg-base 作为自身填充，
+     与下方主区卡片之间保留卡片间隙。 */
   color: var(--fg);
   /* 标题栏整体字号比全局小一级，收窄后更紧凑；下拉项继承此字号 */
   font-size: calc(var(--ui-font-size) - 1px);

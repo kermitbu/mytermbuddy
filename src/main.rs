@@ -64,6 +64,21 @@ fn main() {
             if window.label() != "main" {
                 return;
             }
+            // Linux 任务栏/坞图标：窗口首次完成映射（Resized/Focused）后把应用图标写入
+            // _NET_WM_ICON。deepin 等定制 GTK 的 gtk_window_set_icon 不会同步该属性，
+            // 开发模式又没有 .desktop 文件可用，否则任务栏会显示默认占位图标。
+            #[cfg(target_os = "linux")]
+            {
+                static ICON_SET: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
+                if matches!(
+                    event,
+                    tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(_)
+                ) && !ICON_SET.swap(true, std::sync::atomic::Ordering::Relaxed)
+                {
+                    set_x11_window_icon(window);
+                }
+            }
             match event {
                 tauri::WindowEvent::Resized(size) => {
                     let scale = window.scale_factor().unwrap_or(1.0);
@@ -341,4 +356,81 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+/// 将应用图标写入 Linux/X11 窗口的 `_NET_WM_ICON` 属性。
+///
+/// 部分桌面（如 deepin 的定制 GTK）中 `gtk_window_set_icon` 不会同步该属性，
+/// 而开发模式没有 .desktop 文件供任务栏按 WM_CLASS 匹配，任务栏只能显示占位图标。
+/// 这里按 ICCCM 规范直接写属性（宽高 + 每像素 0xAARRGGBB），供任务栏读取。
+#[cfg(target_os = "linux")]
+fn set_x11_window_icon(window: &tauri::Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use x11_dl::xlib;
+
+    // 只有 X11 后端有该属性；Wayland 下窗口图标由 .desktop 的 Icon 决定
+    let Ok(window_handle) = window.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Xlib(x11_window) = window_handle.as_raw() else {
+        return;
+    };
+    if x11_window.window == 0 {
+        return;
+    }
+    let Some(icon) = window.app_handle().default_window_icon() else {
+        return;
+    };
+    let (width, height) = (icon.width(), icon.height());
+    if width == 0 || height == 0 {
+        return;
+    }
+
+    // ICCCM：前两个 CARDINAL 为宽高，其后为每个像素的 ARGB（Xlib 按 C long 读取 format=32 数据）
+    let mut properties: Vec<u64> = Vec::with_capacity(2 + (width * height) as usize);
+    properties.push(u64::from(width));
+    properties.push(u64::from(height));
+    properties.extend(icon.rgba().chunks_exact(4).map(|pixel| {
+        (u64::from(pixel[3]) << 24)
+            | (u64::from(pixel[0]) << 16)
+            | (u64::from(pixel[1]) << 8)
+            | u64::from(pixel[2])
+    }));
+
+    let Ok(xlib) = xlib::Xlib::open() else {
+        return;
+    };
+    // Xlib 的错误处理器是进程级的：写属性期间临时忽略错误（窗口可能刚好销毁），
+    // XSync 确认请求处理完再恢复，避免影响后续 GTK 的 X 错误处理。
+    unsafe extern "C" fn ignore_x_error(
+        _: *mut xlib::Display,
+        _: *mut xlib::XErrorEvent,
+    ) -> std::os::raw::c_int {
+        0
+    }
+    unsafe {
+        let display = (xlib.XOpenDisplay)(std::ptr::null());
+        if display.is_null() {
+            return;
+        }
+        let atom = (xlib.XInternAtom)(display, c"_NET_WM_ICON".as_ptr(), 0);
+        if atom != 0 {
+            const XA_CARDINAL: std::os::raw::c_ulong = 6;
+            const PROP_MODE_REPLACE: std::os::raw::c_int = 0;
+            let previous = (xlib.XSetErrorHandler)(Some(ignore_x_error));
+            (xlib.XChangeProperty)(
+                display,
+                x11_window.window,
+                atom,
+                XA_CARDINAL,
+                32,
+                PROP_MODE_REPLACE,
+                properties.as_ptr().cast(),
+                properties.len() as std::os::raw::c_int,
+            );
+            (xlib.XSync)(display, 0);
+            (xlib.XSetErrorHandler)(previous);
+        }
+        (xlib.XCloseDisplay)(display);
+    }
 }

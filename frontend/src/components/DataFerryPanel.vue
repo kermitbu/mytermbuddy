@@ -224,7 +224,7 @@ onBeforeUnmount(() => {
         <input
           v-model="ferry.sourcePath"
           class="ferry-input"
-          placeholder="/data/source 或 /data/file.tar"
+          placeholder="/data/source"
           spellcheck="false"
         />
         <button class="ferry-btn small" :disabled="!ferry.sourceKey" @click="openBrowseSource">浏览…</button>

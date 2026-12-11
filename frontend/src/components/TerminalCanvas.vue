@@ -238,7 +238,6 @@ const computeLineNoWidth = () => {
   return Math.max(LINE_NO_MIN, String(maxLines).length);
 };
 const bodyEl = ref<HTMLElement | null>(null);
-const focused = ref(false);
 
 let unlisten: UnlistenFn | null = null;
 let disposed = false;
@@ -274,26 +273,74 @@ let createRequested = false;
  * （见 src/session/local.rs 注释）。真实拖拽 / 窗口缩放发生在该窗口之后，正常发。 */
 let mountedAt = 0;
 
-// ===== 启动/连接提示遮罩（WSL 冷启动 / SSH 连接可能数秒无输出，避免黑屏误判「不好用」） =====
+// ===== 启动/连接提示遮罩 =====
+// WSL 冷启动 / SSH 连接：立即显示，避免数秒无输出的黑屏被误判「不好用」；
+// 本地 shell 通常瞬时启动：延迟 300ms 仍无输出才显示，避免每次开 tab 闪一下遮罩；
+// 超过 2s 仍无提示符时追加排查提示（常见原因：shell rc 里的 conda/nvm 等初始化脚本耗时）。
 const showStarting = ref(false);
+/** 本地 shell 启动慢：把提示文案切换为「检查 rc 初始化脚本」 */
+const slowShell = ref(false);
 let startHideTimer: ReturnType<typeof setTimeout> | null = null;
-/** 仅 WSL / SSH 这类「启动慢」场景展示提示；本地 PowerShell/CMD/GitBash 瞬时启动，不挡视线 */
+let localStartTimer: ReturnType<typeof setTimeout> | null = null;
+let slowHintTimer: ReturnType<typeof setTimeout> | null = null;
+/** 本次会话是否已收到含真实文本的输出（shell 提示符等）；收到后不再弹启动提示 */
+let gotFirstContent = false;
 const isWslShell = () => !!props.shell && props.shell.startsWith("wsl-");
+/** WSL / SSH：启动即需要提示（可能数秒无输出）；本地 shell 交给延迟定时器判断 */
 const shouldShowStarting = () => isWslShell() || !!props.ssh;
-const startingTitle = computed(() =>
-  isWslShell() ? "正在启动 WSL 子系统…" : "正在连接远程主机…",
-);
-const startingSub = computed(() =>
-  isWslShell() ? "首次启动需要几秒钟，请稍候" : "建立连接中，请稍候",
-);
-/** 收起提示（收到首个真实输出 / 兜底超时都会调用） */
-const hideStarting = () => {
-  if (!showStarting.value) return;
-  showStarting.value = false;
+const startingTitle = computed(() => {
+  if (isWslShell()) return "正在启动 WSL 子系统…";
+  if (props.ssh) return "正在连接远程主机…";
+  return "正在启动 shell…";
+});
+const startingSub = computed(() => {
+  if (isWslShell()) return "首次启动需要几秒钟，请稍候";
+  if (props.ssh) return "建立连接中，请稍候";
+  return slowShell.value
+    ? "启动较慢：可能是 shell 配置文件（~/.bashrc / ~/.zshrc）中的初始化脚本（如 conda、nvm）耗时较长"
+    : "等待首个提示符…";
+});
+/** 清掉全部启动提示定时器（收到输出 / 断开 / 卸载时调用） */
+const clearStartTimers = () => {
   if (startHideTimer) {
     clearTimeout(startHideTimer);
     startHideTimer = null;
   }
+  if (localStartTimer) {
+    clearTimeout(localStartTimer);
+    localStartTimer = null;
+  }
+  if (slowHintTimer) {
+    clearTimeout(slowHintTimer);
+    slowHintTimer = null;
+  }
+};
+/** 收起提示（收到首个真实输出 / 兜底超时都会调用） */
+const hideStarting = () => {
+  clearStartTimers();
+  slowShell.value = false;
+  showStarting.value = false;
+};
+/** 立即显示启动提示，并挂 30s 兜底，避免任何异常下遮罩永久残留 */
+const showStartingNow = () => {
+  if (showStarting.value) return;
+  showStarting.value = true;
+  if (startHideTimer) clearTimeout(startHideTimer);
+  startHideTimer = setTimeout(hideStarting, 30000);
+};
+/** 本地 shell 的延迟提示：300ms 仍无输出才显示；再过 2s 仍无输出则切换为 rc 排查提示 */
+const armLocalStartHint = () => {
+  if (localStartTimer || showStarting.value) return;
+  localStartTimer = setTimeout(() => {
+    localStartTimer = null;
+    if (disposed || gotFirstContent) return; // 已出提示符：不打扰
+    slowShell.value = false;
+    showStartingNow();
+    slowHintTimer = setTimeout(() => {
+      slowHintTimer = null;
+      if (!gotFirstContent && showStarting.value) slowShell.value = true;
+    }, 2000);
+  }, 300);
 };
 /** 快照是否含任意可见文本：PTY 真正开始出内容（如 shell 提示符）才算「启动完成」，
  * 而非 term_task 每 16ms 推送的空 grid 首帧。 */
@@ -342,12 +389,10 @@ const requestCreate = (sizeOverride?: { cols: number; rows: number }) => {
   if (createRequested || c < 2 || r < 2) return;
   if (!props.sessionId) return;
   createRequested = true;
-  // WSL 冷启动 / SSH 连接会有数秒无输出窗口，先弹「正在启动」提示；收到首个真实输出即隐藏（见 session-output 监听）
-  if (shouldShowStarting() && !showStarting.value) {
-    showStarting.value = true;
-    if (startHideTimer) clearTimeout(startHideTimer);
-    startHideTimer = setTimeout(hideStarting, 30000); // 兜底：30s 后无论如何收起，避免卡死
-  }
+  gotFirstContent = false;
+  // WSL / SSH 立即弹提示；本地 shell 延迟 300ms，仅在迟迟没有输出时才提示
+  if (shouldShowStarting()) showStartingNow();
+  else armLocalStartHint();
   if (props.ssh) {
     // SSH 会话：密码或公钥登录远程主机。同 session_id 已存在则后端只重推快照、不改尺寸。
     const s = props.ssh;
@@ -417,11 +462,7 @@ const reconnect = async () => {
     // 清 createRequested 让 requestCreate 走「建会话」分支（用新 id + 当前行列）
     createRequested = false;
     hideSuggest();
-    if (shouldShowStarting() && !showStarting.value) {
-      showStarting.value = true;
-      if (startHideTimer) clearTimeout(startHideTimer);
-      startHideTimer = setTimeout(hideStarting, 30000); // 兜底同首次连接：30s 必收起
-    }
+    showStartingNow();
     requestCreate();
   } finally {
     reconnecting = false;
@@ -851,8 +892,8 @@ const draw = () => {
   const cy = snapshot.cursor_y - snapshot.display_offset;
   if (cx >= 0 && cx < snapshot.cols && cy >= 0 && cy < snapshot.rows && snapshot.display_offset === 0) {
     // 光标显示条件：普通 tab 靠 props.active；群发分块 active 恒 false（避免挂载抢焦点），
-    // 改为实时读 DOM 焦点（document.activeElement），不依赖 focused ref——后者在群发分块间
-    // 切换时 blur 可能丢失导致多个分块同时 focused=true、同时闪光标。
+    // 改为实时读 DOM 焦点（document.activeElement），不依赖组件自己维护的焦点状态——后者在群发分块间
+    // 切换时 blur 可能丢失导致多个分块同时判定为聚焦、同时闪光标。
     // 实时判断保证任何时刻至多一个分块画光标（DOM 焦点唯一）。
     const hasImeFocus = !!imeEl.value && document.activeElement === imeEl.value;
     if (blinkOn && (props.active || hasImeFocus)) {
@@ -2805,7 +2846,10 @@ onMounted(async () => {
       // 登记到全局快照表：供搜索面板遍历主窗体各终端的可见文本（非响应式，避免重渲）
       if (props.sessionId) registerSnapshot(props.sessionId, snapshot);
       // 收到首个含真实文本的输出（shell 提示符等）即收起「正在启动」遮罩
-      if (snapshotHasContent(e.payload)) hideStarting();
+      if (snapshotHasContent(e.payload)) {
+        gotFirstContent = true;
+        hideStarting();
+      }
       // shell 侧补全回显后同步命令行缓冲（只追加），保证建议与提交都用完整命令
       syncLineBufFromGrid(e.payload);
       // 历史提示跟随光标与滚动状态：进入全屏程序/回看历史时收起，否则重新定位
@@ -2833,7 +2877,7 @@ onMounted(async () => {
 onUnmounted(() => {
   disposed = true;
   ct(`UNMOUNT createReq=${createRequested} rows=${rows} cols=${cols}`);
-  if (startHideTimer) clearTimeout(startHideTimer);
+  clearStartTimers();
   unlisten?.();
   unlisten = null;
   cancelAnimationFrame(raf);
@@ -2881,14 +2925,12 @@ watch(
 const focus = () => imeEl.value?.focus({ preventScroll: true });
 defineExpose({ focus });
 
-/** IME 承载层焦点变化：群发分块靠 focused 决定是否画光标，变化时标脏即时重绘
- *  （否则要等下一次 530ms 闪烁翻转才补画）。普通 tab 同理避免失焦后残留光标。 */
+/** IME 承载层焦点变化：光标按 DOM 焦点实时判断是否可见（见 draw），
+ *  这里只需标脏即时重绘，避免失焦后残留光标或要等下一次 530ms 闪烁翻转才补画。 */
 const onImeFocus = () => {
-  focused.value = true;
   dirty = true;
 };
 const onImeBlur = () => {
-  focused.value = false;
   dirty = true;
 };
 </script>
@@ -2898,7 +2940,6 @@ const onImeBlur = () => {
     <canvas
       ref="canvasEl"
       class="term-canvas"
-      :class="{ 'is-focused': focused }"
       @contextmenu="onContextMenu"
     />
     <!-- IME 承载层：Canvas 不可编辑，输入法无法在画布上组字。
@@ -3036,7 +3077,8 @@ const onImeBlur = () => {
         <div class="term-dead-hint">重新激活此标签页时也会自动重连</div>
       </div>
     </div>
-    <!-- 启动/连接提示：WSL 冷启动 / SSH 连接数秒无输出时覆盖显示，收到首个真实输出后由监听器隐藏 -->
+    <!-- 启动/连接提示：WSL / SSH 无输出时立即显示；本地 shell 延迟 300ms 仍无输出才显示，
+         超过 2s 追加 rc 初始化脚本排查提示；收到首个真实输出后由监听器隐藏 -->
     <div v-if="showStarting" class="term-starting">
       <div class="spin-ring" />
       <div class="start-title">{{ startingTitle }}</div>
@@ -3066,9 +3108,6 @@ const onImeBlur = () => {
   -webkit-user-drag: none;
   contain: paint layout;
   will-change: transform;
-}
-.term-canvas.is-focused {
-  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 /* IME 承载层：1px 透明 textarea，绝对定位到光标格。
  * 只承接键盘与输入法组字（Canvas 不可编辑，IME 只能在可编辑元素上启动），不参与视觉呈现 */
@@ -3321,6 +3360,9 @@ const onImeBlur = () => {
   color: var(--fg-dim);
   font-size: calc(var(--ui-font-size) - 2px);
   font-family: var(--nerd-font);
+  max-width: min(80%, 560px);
+  text-align: center;
+  line-height: 1.5;
 }
 /* ===== 终端右键菜单 ===== */
 .term-ctx {

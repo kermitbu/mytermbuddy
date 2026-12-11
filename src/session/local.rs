@@ -170,6 +170,8 @@ pub fn detect_local_shells() -> Vec<LocalShell> {
 /// 返回条目 `available` 均为 true，由调用方（setup 后台线程）seed 进「本地环境」分组并推送 `session-list`。
 #[tauri::command]
 pub fn detect_local_shells_deep() -> Vec<LocalShell> {
+    // Linux/macOS 无 WSL/Git Bash 深度探测分支：out 不会被修改
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut out: Vec<LocalShell> = Vec::new();
     // Git Bash：启动期快速 seed 只覆盖标准安装路径，这里补齐非标路径（结果进程内缓存）；
     // 提前存入可让 create_session 的 host_exec 直接命中，无需每次新建终端重新探测
@@ -390,9 +392,11 @@ fn all_drive_roots() -> Result<Vec<String>, String> {
 /// 且依赖 `ext4.vhdx` 数据盘；数据盘缺失/移动时 `wsl -d` 直接报
 /// `MountVhd/HCS/ERROR_PATH_NOT_FOUND`，在终端里表现为一条点开就失败的死条目。
 /// 故枚举 WSL 发行版时跳过，不生成「本地环境」主机。
+#[cfg(any(windows, test))]
 const DOCKER_INTERNAL_DISTROS: [&str; 2] = ["docker-desktop", "docker-desktop-data"];
 
 /// 是否为 Docker Desktop 内部发行版（应从可交互 shell 列表中排除）。
+#[cfg(any(windows, test))]
 fn is_docker_internal_distro(name: &str) -> bool {
     DOCKER_INTERNAL_DISTROS
         .iter()
@@ -402,6 +406,7 @@ fn is_docker_internal_distro(name: &str) -> bool {
 /// 从 `wsl -l -q` 的解码文本提取可交互发行版名（纯函数，便于单测）。
 ///
 /// 逐行去掉 BOM、默认发行版 `*` 标记与首尾空白，丢弃空行与 Docker Desktop 内部发行版。
+#[cfg(any(windows, test))]
 fn parse_wsl_distro_list(text: &str) -> Vec<String> {
     text.lines()
         .map(|l| {
@@ -424,6 +429,7 @@ fn parse_wsl_distro_list(text: &str) -> Vec<String> {
 /// 因此这里**显式注入 `WSL_UTF8=1`** 强制 UTF-8；对不支持该变量的旧版 wsl 仍可能输出
 /// UTF-16LE，交由 `decode_wsl_output` 兜底解码。最后逐行去掉默认发行版 `*` 标记、BOM 与空行，
 /// 并过滤 Docker Desktop 内部发行版（见 `is_docker_internal_distro`）。
+#[cfg(windows)]
 fn enumerate_wsl_distros() -> Vec<String> {
     let Ok(out) = std::process::Command::new("wsl.exe")
         .env("WSL_UTF8", "1")
@@ -441,6 +447,7 @@ fn enumerate_wsl_distros() -> Vec<String> {
 
 /// 解码 `wsl.exe` 的输出：含 NUL 字节（UTF-16LE 特征，ASCII 文本每两个字节夹一个 0x00）时按
 /// UTF-16LE 解码，否则按 UTF-8 处理。合法 UTF-8 文本不会出现 NUL 字节，故该启发式不会误判。
+#[cfg(windows)]
 fn decode_wsl_output(raw: &[u8]) -> String {
     let looks_utf16 = raw.len().is_multiple_of(2) && raw.iter().skip(1).step_by(2).any(|&b| b == 0);
     if looks_utf16 {
@@ -508,6 +515,7 @@ fn exe_in_path(name: &str) -> bool {
 }
 
 /// 文件/目录是否存在（探测已知安装路径，避免依赖 PATH）
+#[cfg(windows)]
 fn path_exists(p: &str) -> bool {
     std::path::Path::new(p).exists()
 }
@@ -572,6 +580,7 @@ fn split_cmd(s: &str) -> Vec<String> {
 /// `split_cmd` 只认双引号，未加引号的路径会被拆成两个参数，导致 `spawn_command` 失败。
 /// 因此凡是写入 exec_path 的 Git Bash 路径统一加引号；`find_git_bash_path()` 返回的
 /// 原始路径仍供 `CommandBuilder::new` 直接使用，默认启动命令语义不变。
+#[cfg(any(windows, test))]
 fn exec_path_for_command_line(path: &str) -> String {
     if path.contains('"') || !path.chars().any(char::is_whitespace) {
         path.to_string()

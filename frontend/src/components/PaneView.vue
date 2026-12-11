@@ -179,12 +179,13 @@ const onTabTitleDblClick = (t: TermTab) => {
 };
 
 /**
- * 双击子标签栏空白处：为本 pane 活动标签所属主机再开一个会话（等同右键「复制」），
+ * 新建子标签：双标签栏空白处双击 / 右侧加号按钮共用。
+ * 为本 pane 活动标签所属主机再开一个会话（等同右键「复制」），
  * 新标签插在原标签右侧并激活，落在当前 pane，而不是 activePane（多分屏时更直觉）。
  * - 空 pane：新建默认终端；
  * - 群发视图：没有对应主机，忽略。
  */
-const onTabbarBlankDblClick = () => {
+const onNewSubTab = () => {
   const n = props.node;
   if (n.kind !== "leaf") return;
   const active = n.tabs.find((t) => t.id === n.activeTabId) ?? n.tabs[0];
@@ -195,6 +196,13 @@ const onTabbarBlankDblClick = () => {
   if (active.kind === "broadcast" || !active.hostId) return;
   store.duplicateTab(n.id, active.id);
 };
+/** 群发视图没有对应主机，加号置灰提示不可用；空 pane 允许新建默认终端 */
+const canNewSubTab = computed(() => {
+  const n = props.node;
+  if (n.kind !== "leaf") return false;
+  const active = n.tabs.find((t) => t.id === n.activeTabId) ?? n.tabs[0];
+  return !active || active.kind !== "broadcast";
+});
 
 // ========== tab 同 pane 内拖拽重排（视觉指示） ==========
 /** 当前作为放置目标的 tab id（null = 无） */
@@ -500,9 +508,10 @@ onUnmounted(() => {
       <div
         ref="tabbarEl"
         class="pane-tabbar"
+        :class="{ 'has-overflow': hasTabOverflow }"
         @scroll="updateTabScrollHints"
         @wheel="onTabWheel"
-        @dblclick.self="onTabbarBlankDblClick"
+        @dblclick.self="onNewSubTab"
       >
         <!-- barTabs：过滤被隐藏主机的 tab（激活中的例外），见 script 内 barTabs 注释 -->
         <div
@@ -540,6 +549,17 @@ onUnmounted(() => {
           </template>
           <span class="t-close" title="关闭" @click.stop="closeTabAndSession(t)">×</span>
         </div>
+        <!-- 新建子标签：紧跟最后一个标签（浏览器式），标签溢出时随标签条一起滚动 -->
+        <button
+          class="tab-new"
+          :disabled="!canNewSubTab"
+          :title="canNewSubTab ? '新建子标签页' : '群发视图不支持新建标签页'"
+          @click="onNewSubTab"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 3 V13 M3 8 H13" />
+          </svg>
+        </button>
       </div>
       <template v-if="hasTabOverflow">
         <button
@@ -716,8 +736,9 @@ onUnmounted(() => {
   display: flex;
   align-items: stretch;
   flex-shrink: 0;
-  /* 栏底分隔线放包裹层：tabbar 自身不带 border，标签下沿直接贴这条线 */
-  border-bottom: 1px solid var(--border);
+  /* 栏底分隔线放包裹层：tabbar 自身不带 border，标签下沿直接贴这条线；
+     颜色用 --bg-base，让选中子标签和下方终端内容连成一体 */
+  border-bottom: 1px solid var(--bg-base);
 }
 .tabbar-wrap .pane-tabbar {
   flex: 1 1 auto;
@@ -729,7 +750,7 @@ onUnmounted(() => {
   width: 20px;
   padding: 0;
   border: none;
-  background: var(--bg-elevated);
+  background: var(--bg-panel);
   color: var(--fg-muted);
   line-height: 1;
   display: flex;
@@ -754,23 +775,78 @@ onUnmounted(() => {
   background: var(--bg-panel);
   color: var(--fg);
 }
+/* 新建子标签按钮：紧跟最后一个标签（浏览器式），与滚动箭头同高同底色 */
+.tab-new {
+  flex-shrink: 0;
+  width: 26px;
+  padding: 0;
+  border: none;
+  background: var(--bg-panel);
+  color: var(--fg-muted);
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  cursor: default;
+  user-select: none;
+}
+.tab-new svg {
+  width: 12px;
+  height: 12px;
+  transition: transform 0.12s ease;
+}
+.tab-new:active svg {
+  /* 点击时加号直接放大，松手回弹 */
+  transform: scale(1.4);
+}
+.tab-new svg path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.tab-new:hover {
+  /* 与普通标签的悬停色一致 */
+  background: var(--tab-hover-bg, var(--hover));
+  color: var(--fg);
+}
+.tab-new:active:not(:disabled) {
+  /* 按下时与选中标签同色，形成"按进去"的反馈 */
+  background: var(--bg-base);
+  color: var(--fg);
+}
+.tab-new:disabled {
+  color: var(--fg-subtle);
+}
+.tab-new:disabled:hover {
+  background: var(--bg-panel);
+  color: var(--fg-subtle);
+}
 /* 滚到边界：按钮保留占位但禁用，避免箭头消失后连点误触最右 tab 的 × 关闭 */
 .tab-arrow:disabled {
   color: var(--fg-subtle);
 }
 .tab-arrow:disabled:hover {
-  background: var(--bg-elevated);
+  background: var(--bg-panel);
   color: var(--fg-subtle);
 }
 .pane-tabbar {
   display: flex;
   align-items: stretch;
   gap: 1px;
-  /* 顶部不留内边距：子标签直接贴住标题栏底边，避免交界处出现一条背景色缝隙 */
-  padding: 0 6px;
-  background: var(--bg-elevated);
+  /* 顶部不留内边距：子标签直接贴住卡片上沿；左侧默认不留白，首个子标签与容器左缘齐平 */
+  padding: 0 6px 0 0;
+  /* 不用 --tabbar-bg（标题栏色）：主区是一张与标题栏之间留 2px 间隙的圆角卡片，
+     若标签栏也用标题栏色，间隙和标签栏会连成一片，卡片上沿就看不出来。
+     取 --bg-panel 对应 VSCode 的「编辑器组标签栏底色」，与标题栏和编辑区都不同。 */
+  background: var(--bg-panel);
   overflow-x: auto;
   /* tab 栏不显示滚动条：横向滚动由滚轮 onTabWheel / 左右箭头驱动，无需拖拽滚动条 */
+}
+/* 溢出出现左右箭头时，首个子标签与左侧箭头之间留出呼吸间距 */
+.pane-tabbar.has-overflow {
+  padding-left: 6px;
 }
 /* Chromium/WebView2：原生条压成 0 高，完全隐藏 */
 .pane-tabbar::-webkit-scrollbar {
@@ -800,7 +876,8 @@ onUnmounted(() => {
   font-size: calc(var(--ui-font-size) - 1px);
   line-height: 1.3;
   color: var(--fg-muted);
-  background: transparent;
+  /* 未选中标签：介于标签栏与选中色之间的过渡色，与主标签栏共用同一组主题变量 */
+  background: var(--tab-inactive-bg, var(--bg-elevated));
   border: 1px solid transparent;
   border-bottom: none;
   border-radius: 6px 6px 0 0;
@@ -808,42 +885,17 @@ onUnmounted(() => {
   user-select: none;
   white-space: nowrap;
 }
-/* 标签色：未激活时左侧一条 3px 竖条作弱标识；激活态整条 tab 背景染色。
-   未设色时不绑定 --tab-tag-color，回退透明 / accent，两种状态都不被干扰 */
-.t-tab::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 3px;
-  bottom: 3px;
-  width: 3px;
-  border-radius: 0 2px 2px 0;
-  background: var(--tab-tag-color, transparent);
-}
 .t-tab:hover {
+  /* 悬停再向选中色靠近一步，反馈比未选中态更亮 */
   background: var(--hover);
+  background: var(--tab-hover-bg, var(--hover));
 }
 .t-tab.is-active {
   color: var(--fg);
-  /* 激活时整条 tab 背景染色：设了 tag color 就用它，没设就用 accent（强调色），
-     40% 透明度叠加在 panel 底色上，既能明显区分又不刺眼。
-     旧版 WebView2（Chromium <111）不支持 color-mix，回退到主题的 accent-soft；
-     此时自定义 tag color 只体现在左侧竖条上。 */
-  background: var(--accent-soft);
-  background: color-mix(
-    in srgb,
-    var(--tab-tag-color, var(--accent)) 40%,
-    var(--bg-panel)
-  );
-  border-color: var(--border);
-}
-/* 激活态的 ::before 竖条撑满高度（没设 tag color 时用 accent 代替，视觉锚点始终存在） */
-.t-tab.is-active::before {
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  border-radius: 0;
-  background: var(--tab-tag-color, var(--accent));
+  /* 与主窗体/终端背景同色（深色主题更暗、浅色主题更亮），未选中标签用过渡色 */
+  background: var(--bg-base);
+  border-color: transparent;
+  border-radius: 8px 8px 0 0;
 }
 .t-tab.is-drop-target {
   outline: 2px solid var(--accent);

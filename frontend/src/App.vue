@@ -301,6 +301,27 @@ const ghostPanel = computed(() =>
   store.panels.find((p) => p.id === draggingGhost.value?.panelId) ?? null,
 );
 
+// ========== 左侧工作区卡片（Modern UI） ==========
+// 活动栏与主侧栏合并为同一张圆角卡片，共用同一层表面；仅在两栏之间保留 1px 接缝。
+// 卡片与标题栏、主区之间的间隔由外边距和分割条留白体现。
+// 计算为普通 computed，避免在模板里重复写两段相同的可见性条件。
+const leftSidebarVisible = computed(
+  () => !!store.activeLeftPanel && store.showLeftSidebar,
+);
+const showLeftCluster = computed(
+  () => store.showActivityBar || leftSidebarVisible.value,
+);
+/** 右栏是否可见；右侧没有活动栏，辅助侧栏单独构成一张圆角卡片 */
+const rightSidebarVisible = computed(
+  () => !!store.activeRightPanel && store.showRightSidebar,
+);
+
+/** 左侧分割条 pointerdown：只有主侧栏可见时才允许拖拽调宽；仅活动栏时该区域只作留白 */
+const onLeftSplitterPointerDown = (e: PointerEvent) => {
+  if (!leftSidebarVisible.value) return;
+  onSplitterPointerDown("left", e);
+};
+
 /** 拖拽起点：记录被拖拽面板 + 初始指针位置，立即出现 ghost 预览 */
 const onDockDragStart = (e: Event) => {
   const detail = (e as CustomEvent<{ x: number; y: number; panelId: string }>).detail;
@@ -340,20 +361,33 @@ if (typeof window !== "undefined") {
       <!-- 顶部自定义标题栏（VSCode 风格，需 tauri.conf decorations=false） -->
       <TitleBar />
 
-      <!-- 工作区：活动栏 + 左栏 + 主区 + 右栏 -->
+      <!-- 工作区：左侧卡片（活动栏 + 左栏）+ 主区 + 右栏 -->
       <div class="workbench">
-        <ActivityBar v-show="store.showActivityBar" />
-
-        <SidePanel
-          v-show="store.activeLeftPanel && store.showLeftSidebar"
-          dock-side="left"
-          :highlight="dockHint === 'left'"
-          :style="{ width: `${store.leftWidth}px` }"
-        />
+        <!-- 活动栏与主侧栏同属一张圆角卡片：外圈一条边框，两栏之间仅 1px 接缝。
+             任一栏可见时卡片存在；两栏都隐藏时整卡消失，主区占满剩余空间。 -->
         <div
-          v-if="store.activeLeftPanel && store.showLeftSidebar"
+          v-show="showLeftCluster"
+          class="left-cluster"
+          :class="{ 'dock-hint': dockHint === 'left' }"
+        >
+          <ActivityBar v-show="store.showActivityBar" />
+          <span
+            v-if="store.showActivityBar && leftSidebarVisible"
+            class="dock-seam"
+          />
+          <SidePanel
+            v-show="leftSidebarVisible"
+            dock-side="left"
+            embedded
+            :style="{ width: `${store.leftWidth}px` }"
+          />
+        </div>
+        <!-- 左分割条同时承担卡片与主区之间的留白；仅活动栏可见时保留留白但不可拖拽 -->
+        <div
+          v-if="showLeftCluster"
           class="splitter-zone"
-          @pointerdown="onSplitterPointerDown('left', $event)"
+          :class="{ 'is-static': !leftSidebarVisible }"
+          @pointerdown="onLeftSplitterPointerDown"
         >
           <SplitBar />
         </div>
@@ -362,25 +396,33 @@ if (typeof window !== "undefined") {
         <!-- 等 config 加载完成再挂主区：否则终端会先用默认字号/行号设置挂载、创建 PTY，
              config 到达后触发 fitCanvas → resize_session，启动期多一次 SIGWINCH
              （Git Bash 会在提示符/输出中途重排，表现为偶发丢行、空行错位）。 -->
-        <div class="main-wrap">
+        <div
+          class="main-wrap"
+          :class="{ 'flush-left': !showLeftCluster, 'flush-right': !rightSidebarVisible }"
+        >
           <MainArea v-if="cfg.loaded" />
           <BroadcastBar v-if="session.broadcastTargetCount > 0 && pane.activeTabIsBroadcast" />
         </div>
 
-        <!-- 右分割条 + 右栏 -->
+        <!-- 右分割条 + 右栏：与左侧卡片同款圆角浮层，右侧/底部留白，分割条即两卡之间的间隙 -->
         <div
-          v-if="store.activeRightPanel && store.showRightSidebar"
+          v-if="rightSidebarVisible"
           class="splitter-zone"
           @pointerdown="onSplitterPointerDown('right', $event)"
         >
           <SplitBar />
         </div>
-        <SidePanel
-          v-show="store.activeRightPanel && store.showRightSidebar"
-          dock-side="right"
-          :highlight="dockHint === 'right'"
-          :style="{ width: `${store.rightWidth}px` }"
-        />
+        <div
+          v-show="rightSidebarVisible"
+          class="right-cluster"
+          :class="{ 'dock-hint': dockHint === 'right' }"
+        >
+          <SidePanel
+            dock-side="right"
+            embedded
+            :style="{ width: `${store.rightWidth}px` }"
+          />
+        </div>
 
         <!-- 拖拽 dock 时跟随鼠标的预览（pointer-events:none，不拦截指针事件） -->
         <div
@@ -458,15 +500,73 @@ button, input, select, textarea, optgroup, option {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  /* 卡片之间的间隙直接露出标题栏底色：左右侧栏与主区之间形成一条与标题栏同色的
+     分隔带，视觉上把三块内容分成浮在窗口底色上的独立卡片 */
+  background: var(--tabbar-bg, var(--accent-soft));
 }
 
-/* 主区纵向容器：主区 + 底部群发栏（在 row 布局的工作区里作为单列子项） */
+/* 左侧工作区卡片：活动栏 + 主侧栏合并为一个圆角表面。
+   不在此处使用 backdrop-filter / transform / contain：它们会把 position: fixed 的
+   右键菜单变成该容器的定位子元素并被 overflow:hidden 裁掉（SessionPanel 等面板的
+   固定菜单需要相对视口定位）。 */
+.left-cluster {
+  display: flex;
+  flex-direction: row;
+  flex-shrink: 0;
+  min-width: 0;
+  /* 顶部 2px 留白 = 原先标题栏底部分隔线的高度，让三块卡片整体从标题栏下方让出同一距离 */
+  margin: 2px 0 4px 4px;
+  background: var(--bg-base);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+/* 右侧辅助侧栏卡片：与左侧卡片同一套表面与圆角，右侧/底部留白 */
+.right-cluster {
+  display: flex;
+  flex-direction: row;
+  flex-shrink: 0;
+  min-width: 0;
+  margin: 2px 4px 4px 0;
+  background: var(--bg-base);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+/* 活动栏与主侧栏之间的接缝：两栏合并成一张卡片后，只保留这条 1px 内部分隔线 */
+.dock-seam {
+  flex-shrink: 0;
+  width: 1px;
+  background: var(--border);
+}
+
+/* 拖拽 dock 时整张侧栏卡片高亮：SidePanel 自身的 box-shadow 会被卡片圆角裁掉，
+   因此高亮改由卡片外层承担（外阴影不受自身 overflow 影响） */
+.left-cluster.dock-hint,
+.right-cluster.dock-hint {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* 主区纵向容器：主区 + 底部群发栏（在 row 布局的工作区里作为单列子项）。
+   与左右侧栏一样是一张圆角卡片：四角圆角 + 顶部 2px / 底部 4px 留白；
+   左右两侧的留白由分割条（有侧栏时）或自身外边距（无侧栏时）补上。 */
 .main-wrap {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  margin: 2px 0 4px;
+  background: var(--bg-base);
+  border-radius: 8px;
+}
+
+/* 对应一侧没有卡片时，主区自己留出与窗口边缘的 4px 间隙，避免圆角贴边 */
+.main-wrap.flush-left {
+  margin-left: 4px;
+}
+.main-wrap.flush-right {
+  margin-right: 4px;
 }
 
 .splitter-zone {
@@ -474,6 +574,14 @@ button, input, select, textarea, optgroup, option {
   align-items: stretch;
   cursor: col-resize;
   flex-shrink: 0;
+  /* 与卡片上下边对齐：拖拽高亮线不跨过卡片顶部 2px / 底部 4px 的间隙 */
+  margin: 2px 0 4px;
+}
+
+/* 仅活动栏可见时左分割条只作为卡片右侧留白，不参与拖拽 */
+.splitter-zone.is-static {
+  cursor: default;
+  pointer-events: none;
 }
 
 /* 拖拽 dock 时跟随鼠标的预览卡片 */

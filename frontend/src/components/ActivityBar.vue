@@ -148,10 +148,9 @@ const pulseId = ref<string | null>(null);
   display: flex;
   flex-direction: column;
   width: 48px;
-  background: var(--bg-panel-translucent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border-right: 1px solid var(--border);
+  /* 活动栏是左侧圆角卡片的一部分：表面与边框由 App.vue 的 .left-cluster 提供，
+     这里保持透明，两栏合并后不会出现上下两块不同的底色或内外两条边线 */
+  background: transparent;
   flex-shrink: 0;
   user-select: none;
   padding: 0;

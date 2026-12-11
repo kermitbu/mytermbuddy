@@ -7,7 +7,7 @@
  * - 标题区可拖拽到另一栏（改变 dockSide，坐标判定复用 store.dockSideFromX）
  * - 标题区纯点击无操作（收起/展开侧栏只经 Activity Bar 图标切换）
  * - 快速命令面板的「新建命令 / 新建分组 / 折叠所有」按钮挂在标题栏右侧（按钮 pointerdown 阻止拖拽）
- * - 拖拽 dock 时整栏蓝色高亮（highlight prop，由 App.vue 根据鼠标位置下发）
+ * - 拖拽 dock 时整张侧栏卡片蓝色高亮（App.vue 在外层卡片上绘制，见 .left-cluster/.right-cluster）
  * - 面板内容均为真实组件，数据由各 store / Rust event 驱动
  *
  */
@@ -30,7 +30,11 @@ const ResourceMonitorPanel = defineAsyncComponent(() => import("./ResourceMonito
 const CommandHistoryPanel = defineAsyncComponent(() => import("./CommandHistoryPanel.vue"));
 const DataFerryPanel = defineAsyncComponent(() => import("./DataFerryPanel.vue"));
 
-const props = defineProps<{ dockSide: DockSide; highlight?: boolean }>();
+const props = defineProps<{
+  dockSide: DockSide;
+  /** 是否嵌入圆角卡片：嵌入时去掉自身底色与左右边框，由父级卡片统一提供表面与轮廓 */
+  embedded?: boolean;
+}>();
 
 const store = usePanelStore();
 const pane = usePaneStore();
@@ -163,13 +167,16 @@ onBeforeUnmount(() => {
     v-if="panel"
     ref="panelEl"
     class="side-panel"
-    :class="[`side-${dockSide}`, { 'dock-hint': highlight }]"
+    :class="[
+      `side-${dockSide}`,
+      { 'is-embedded': embedded },
+    ]"
     :style="{ width: `${dockSide === 'left' ? store.leftWidth : store.rightWidth}px` }"
   >
     <!-- 面板标题区（可拖拽 dock 到另一边；纯点击无操作，不会收起侧栏） -->
     <header
       class="panel-header"
-      :class="{ 'dock-hint': highlight, dragging }"
+      :class="{ dragging }"
       @pointerdown="onHeaderPointerDown"
       @pointermove="onHeaderPointerMove"
       @pointerup="onHeaderPointerUp"
@@ -266,9 +273,8 @@ onBeforeUnmount(() => {
 .side-panel {
   display: flex;
   flex-direction: column;
-  background: var(--bg-panel-translucent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  /* 与主窗体同底色，仅靠右侧分隔线划分区域 */
+  background: var(--bg-base);
   border-right: 1px solid var(--border);
   flex-shrink: 0;
   overflow: hidden;
@@ -279,13 +285,17 @@ onBeforeUnmount(() => {
   border-left: 1px solid var(--border);
 }
 
-/* 拖拽 dock 时整栏蓝色高亮（App.vue 根据鼠标位置下发 highlight prop） */
-.side-panel.dock-hint {
-  box-shadow: 0 0 0 2px var(--accent);
+/* 嵌入圆角卡片时：表面与轮廓交给外层 .left-cluster / .right-cluster，
+   自身不再画底色/边框，避免卡片内出现第二种底色以及和外轮廓重复的线 */
+.side-panel.is-embedded {
+  background: transparent;
+  border-right: none;
+  border-left: none;
 }
 
 /* 面板标题栏：不再铺一整块亮灰底（var(--border) 在深底上偏亮、与内容区割裂），
-   改为与侧栏同底 + 一条弱分隔线；文字/图标降为次级前景，只做标识不做视觉焦点 */
+   改为与侧栏同底；顶部/底部也不画分隔线——活动栏与侧栏合并成一张卡片后，
+   标题、分区标题之间用留白和分组底色区分，线条越少越接近 VSCode 的浮层观感 */
 .panel-header {
   display: flex;
   align-items: center;
@@ -293,7 +303,6 @@ onBeforeUnmount(() => {
   height: 36px;
   padding: 0 12px;
   background: transparent;
-  border-bottom: 1px solid var(--border);
   color: var(--fg-muted);
   cursor: default;
   user-select: none;
