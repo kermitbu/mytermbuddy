@@ -82,20 +82,6 @@ const MOCHA_ANSI = [
   "#89b4fa", "#f5c2e7", "#94e2d5", "#a6adc8",
 ];
 
-const MACCHIATO_ANSI = [
-  "#494d64", "#ed8796", "#a6da95", "#eed49f",
-  "#8aadf4", "#f5bde6", "#8bd5ca", "#b8c0e0",
-  "#5b6078", "#ed8796", "#a6da95", "#eed49f",
-  "#8aadf4", "#f5bde6", "#8bd5ca", "#a5adcb",
-];
-
-const FRAPPE_ANSI = [
-  "#51576d", "#e78284", "#a6d189", "#e5c890",
-  "#8caaee", "#f4b8e4", "#81c8be", "#b5bfe2",
-  "#626880", "#e78284", "#a6d189", "#e5c890",
-  "#8caaee", "#f4b8e4", "#81c8be", "#a5adce",
-];
-
 const DRACULA_ANSI = [
   "#21222c", "#ff5555", "#50fa7b", "#f1fa8c",
   "#bd93f9", "#ff79c6", "#8be9fd", "#f8f8f2",
@@ -146,18 +132,36 @@ const GRUVBOX_LIGHT_ANSI = [
   "#076678", "#8f3f71", "#427b58", "#3c3836",
 ];
 
-const ONE_LIGHT_ANSI = [
-  "#383a42", "#e45649", "#50a14f", "#c18401",
-  "#4078f2", "#a626a4", "#0184bc", "#a0a1a7",
-  "#4f525e", "#e45649", "#50a14f", "#c18401",
-  "#4078f2", "#a626a4", "#0184bc", "#f4f4f5",
+/** 青花瓷（浅色）：瓷白底 + 钴蓝，红绿黄取传统矿物色，保证浅底可读 */
+const PORCELAIN_ANSI = [
+  "#2b3a4a", "#b03a48", "#3f7f6f", "#a97b2f",
+  "#1f5fa8", "#7a5c9e", "#2f8a97", "#7e93a6",
+  "#5a6f83", "#c94f5c", "#4f9a86", "#bf8f3a",
+  "#3a7cc4", "#9377b5", "#46a3b0", "#c9d6e2",
 ];
 
-const TOKYO_DAY_ANSI = [
-  "#343b58", "#b0414e", "#4f6c4b", "#a4662a",
-  "#34548a", "#8a68aa", "#3b6c98", "#6f7b9e",
-  "#5a6489", "#b0414e", "#4f6c4b", "#a4662a",
-  "#34548a", "#8a68aa", "#3b6c98", "#e1e2e7",
+/** 水墨（浅色）：宣纸底 + 墨色 + 朱砂印 */
+const INK_WASH_ANSI = [
+  "#3a3630", "#a3322b", "#4a6b4f", "#a97b2f",
+  "#3d5a70", "#6f5068", "#3f6b6a", "#8d867a",
+  "#6b655b", "#b84a40", "#5c8060", "#bf9448",
+  "#4f7088", "#86627e", "#518280", "#d6d0c2",
+];
+
+/** 玄青（深色）：墨黑底 + 青瓷绿 */
+const INK_NIGHT_ANSI = [
+  "#2b3037", "#d1615a", "#86b89c", "#d6a95f",
+  "#6e93b8", "#a98bbd", "#6fb3ad", "#b4bac1",
+  "#454c55", "#e07b72", "#9cc9ae", "#e3bd7c",
+  "#85a9cc", "#b9a0cb", "#86c5bf", "#eef0f2",
+];
+
+/** 宫墙（深色）：深褐底 + 琉璃金 + 宫墙红 */
+const FORBIDDEN_ANSI = [
+  "#3d2823", "#c8443b", "#7f9e6a", "#d4a24c",
+  "#6f8fae", "#a8788f", "#6ea3a0", "#cbb9a4",
+  "#57392f", "#e06a5f", "#96b381", "#e6bb6f",
+  "#87a7c4", "#c094a9", "#85b8b4", "#f0e2d0",
 ];
 
 export const THEMES: ThemePreset[] = [
@@ -177,42 +181,6 @@ export const THEMES: ThemePreset[] = [
     term: {
       fg: "#cdd6f4", bg: "#11111b", cursor: "#89b4fa",
       selection: "rgba(137, 180, 250, 0.35)", ansi16: MOCHA_ANSI,
-    },
-  },
-  {
-    id: "macchiato",
-    label: "Catppuccin Macchiato",
-    desc: "偏冷的深色，蓝色更清透",
-    mode: "dark",
-    ui: {
-      base: "#181926", panel: "#1e2030", panelTranslucent: "rgba(30, 32, 48, 0.72)",
-      elevated: "#24273a", border: "#363a4f", borderStrong: "#494d64",
-      fg: "#cad3f5", fgMuted: "#a5adcb", fgDim: "#8087a2", fgSubtle: "#6e738d",
-      accent: "#8aadf4", accentSoft: "rgba(138, 173, 244, 0.18)",
-      danger: "#ed8796", warning: "#eed49f", success: "#a6da95",
-      selection: "rgba(138, 173, 244, 0.35)", hover: "rgba(255, 255, 255, 0.05)",
-    },
-    term: {
-      fg: "#cad3f5", bg: "#181926", cursor: "#8aadf4",
-      selection: "rgba(138, 173, 244, 0.35)", ansi16: MACCHIATO_ANSI,
-    },
-  },
-  {
-    id: "frappe",
-    label: "Catppuccin Frappé",
-    desc: "灰调深色，长时间阅读更省眼",
-    mode: "dark",
-    ui: {
-      base: "#232634", panel: "#292c3c", panelTranslucent: "rgba(41, 44, 60, 0.72)",
-      elevated: "#303446", border: "#414559", borderStrong: "#51576d",
-      fg: "#c6d0f5", fgMuted: "#b5bfe2", fgDim: "#838ba7", fgSubtle: "#737994",
-      accent: "#8caaee", accentSoft: "rgba(140, 170, 238, 0.18)",
-      danger: "#e78284", warning: "#e5c890", success: "#a6d189",
-      selection: "rgba(140, 170, 238, 0.35)", hover: "rgba(255, 255, 255, 0.05)",
-    },
-    term: {
-      fg: "#c6d0f5", bg: "#232634", cursor: "#8caaee",
-      selection: "rgba(140, 170, 238, 0.35)", ansi16: FRAPPE_ANSI,
     },
   },
   {
@@ -267,6 +235,42 @@ export const THEMES: ThemePreset[] = [
     term: {
       fg: "#ffffff", bg: "#000000", cursor: "#4fc3f7",
       selection: "rgba(79, 195, 247, 0.4)", ansi16: HC_ANSI,
+    },
+  },
+  {
+    id: "ink-night",
+    label: "玄青",
+    desc: "墨黑底配青瓷绿，静谧中国风深色",
+    mode: "dark",
+    ui: {
+      base: "#121417", panel: "#191c20", panelTranslucent: "rgba(25, 28, 32, 0.78)",
+      elevated: "#20242a", border: "#2b3037", borderStrong: "#3d444d",
+      fg: "#e2e5e8", fgMuted: "#b4bac1", fgDim: "#7f8790", fgSubtle: "#5c646d",
+      accent: "#7fae9a", accentSoft: "rgba(127, 174, 154, 0.16)",
+      danger: "#d1615a", warning: "#d6a95f", success: "#86b89c",
+      selection: "rgba(127, 174, 154, 0.3)", hover: "rgba(255, 255, 255, 0.05)",
+    },
+    term: {
+      fg: "#e2e5e8", bg: "#121417", cursor: "#7fae9a",
+      selection: "rgba(127, 174, 154, 0.3)", ansi16: INK_NIGHT_ANSI,
+    },
+  },
+  {
+    id: "forbidden-city",
+    label: "宫墙",
+    desc: "深褐宫墙配琉璃金，沉厚中国风深色",
+    mode: "dark",
+    ui: {
+      base: "#1b1210", panel: "#241814", panelTranslucent: "rgba(36, 24, 20, 0.78)",
+      elevated: "#2e1d18", border: "#3d2823", borderStrong: "#57392f",
+      fg: "#f0e2d0", fgMuted: "#cbb9a4", fgDim: "#9a8472", fgSubtle: "#6f5b4c",
+      accent: "#d4a24c", accentSoft: "rgba(212, 162, 76, 0.16)",
+      danger: "#c8443b", warning: "#d4a24c", success: "#7f9e6a",
+      selection: "rgba(212, 162, 76, 0.28)", hover: "rgba(255, 255, 255, 0.05)",
+    },
+    term: {
+      fg: "#f0e2d0", bg: "#1b1210", cursor: "#d4a24c",
+      selection: "rgba(212, 162, 76, 0.28)", ansi16: FORBIDDEN_ANSI,
     },
   },
   {
@@ -342,39 +346,39 @@ export const THEMES: ThemePreset[] = [
     },
   },
   {
-    id: "one-light",
-    label: "One Light",
-    desc: "明亮简洁，高对比白底",
+    id: "porcelain",
+    label: "青花瓷",
+    desc: "瓷白底配钴蓝，清爽中国风浅色",
     mode: "light",
     ui: {
-      base: "#ffffff", panel: "#fafafa", panelTranslucent: "rgba(250, 250, 250, 0.78)",
-      elevated: "#ffffff", border: "#e5e5e5", borderStrong: "#d3d3d3",
-      fg: "#383a42", fgMuted: "#4f525e", fgDim: "#696c77", fgSubtle: "#a0a1a7",
-      accent: "#4078f2", accentSoft: "rgba(64, 120, 242, 0.13)",
-      danger: "#e45649", warning: "#c18401", success: "#50a14f",
-      selection: "rgba(64, 120, 242, 0.18)", hover: "rgba(56, 58, 66, 0.05)",
+      base: "#f2f6f9", panel: "#e7eef5", panelTranslucent: "rgba(231, 238, 245, 0.78)",
+      elevated: "#fbfdfe", border: "#cddbe7", borderStrong: "#b0c6d8",
+      fg: "#1c3348", fgMuted: "#3a5877", fgDim: "#6b87a2", fgSubtle: "#93aabe",
+      accent: "#1f5fa8", accentSoft: "rgba(31, 95, 168, 0.14)",
+      danger: "#b03a48", warning: "#a97b2f", success: "#3f7f6f",
+      selection: "rgba(31, 95, 168, 0.18)", hover: "rgba(28, 51, 72, 0.06)",
     },
     term: {
-      fg: "#383a42", bg: "#ffffff", cursor: "#4078f2",
-      selection: "rgba(64, 120, 242, 0.18)", ansi16: ONE_LIGHT_ANSI,
+      fg: "#1c3348", bg: "#f2f6f9", cursor: "#1f5fa8",
+      selection: "rgba(31, 95, 168, 0.18)", ansi16: PORCELAIN_ANSI,
     },
   },
   {
-    id: "tokyo-day",
-    label: "Tokyo Night Day",
-    desc: "冷蓝灰浅色，Tokyo Night 日间版",
+    id: "ink-wash",
+    label: "水墨",
+    desc: "宣纸底配墨色朱砂，素雅中国风浅色",
     mode: "light",
     ui: {
-      base: "#e1e2e7", panel: "#d5d8e0", panelTranslucent: "rgba(213, 216, 224, 0.78)",
-      elevated: "#f0f1f5", border: "#c8ccd9", borderStrong: "#b4bacb",
-      fg: "#343b58", fgMuted: "#4d5474", fgDim: "#6f7b9e", fgSubtle: "#8a93ad",
-      accent: "#34548a", accentSoft: "rgba(52, 84, 138, 0.14)",
-      danger: "#b0414e", warning: "#a4662a", success: "#4f6c4b",
-      selection: "rgba(52, 84, 138, 0.18)", hover: "rgba(52, 59, 88, 0.06)",
+      base: "#f4f1ea", panel: "#eae6dc", panelTranslucent: "rgba(234, 230, 220, 0.78)",
+      elevated: "#fbf9f4", border: "#d8d2c4", borderStrong: "#bdb5a3",
+      fg: "#262421", fgMuted: "#4a4640", fgDim: "#777065", fgSubtle: "#9a9386",
+      accent: "#8c2f28", accentSoft: "rgba(140, 47, 40, 0.12)",
+      danger: "#a3322b", warning: "#a97b2f", success: "#4a6b4f",
+      selection: "rgba(140, 47, 40, 0.16)", hover: "rgba(38, 36, 33, 0.05)",
     },
     term: {
-      fg: "#343b58", bg: "#e1e2e7", cursor: "#34548a",
-      selection: "rgba(52, 84, 138, 0.18)", ansi16: TOKYO_DAY_ANSI,
+      fg: "#262421", bg: "#f4f1ea", cursor: "#8c2f28",
+      selection: "rgba(140, 47, 40, 0.16)", ansi16: INK_WASH_ANSI,
     },
   },
 ];

@@ -609,11 +609,13 @@ impl ConfigState {
 /// 先闪一段默认深色。新增主题或修改 `ui.base` 时必须同步这里（运行期仍以 theme.ts 为准）。
 pub fn boot_background_color(theme_id: &str) -> &'static str {
     match theme_id {
-        "macchiato" => "#181926",
-        "frappe" => "#232634",
         "dracula" => "#282a36",
         "high-contrast" => "#000000",
+        "ink-night" => "#121417",
+        "forbidden-city" => "#1b1210",
         "latte" => "#eff1f5",
+        "porcelain" => "#f2f6f9",
+        "ink-wash" => "#f4f1ea",
         _ => "#11111b", // mocha / 未知 id（与前端 getTheme 的回退一致）
     }
 }
