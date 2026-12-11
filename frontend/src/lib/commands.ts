@@ -11,6 +11,7 @@ import { usePaneStore } from "../stores/paneStore";
 import { useConfigStore } from "../stores/configStore";
 import { THEMES } from "../theme/theme";
 import { requestPanelFocus } from "./panelFocus";
+import { clearAllCharMarks } from "../stores/termRegistry";
 
 export interface CommandItem {
   id: string;
@@ -41,6 +42,8 @@ export const useCommandItems = (): ComputedRef<CommandItem[]> => {
   const clearActiveScreen = async () => {
     const sid = pane.activeSessionId;
     if (!sid) return;
+    // 行号重排前清掉该会话字符高亮，避免旧标记贴到无关新行
+    clearAllCharMarks(sid);
     try {
       await invoke("clear_session", { sessionId: sid });
       await invoke("write_session", { sessionId: sid, text: "\u000c" });

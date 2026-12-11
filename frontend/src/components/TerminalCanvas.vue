@@ -16,12 +16,12 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget } from "../stores/termRegistry";
+import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget, CHAR_MARK_EVENT, addCharMarks, clearCharMarkColor, clearAllCharMarks, getCharMarks, getMarkedColors, lineFingerprint, type CharMarkInput } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { usePaneStore } from "../stores/paneStore";
 import { useCommandHistoryStore, shellClass, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
-import { getTheme } from "../theme/theme";
+import { getTheme, ACCENT_SWATCHES } from "../theme/theme";
 import { comboMatches } from "../lib/shortcuts";
 import { ct, setTraceSession, markCursorIssue, dumpCursorTrace } from "../lib/cursorTrace";
 
@@ -197,6 +197,13 @@ const hexToRgba = (hex: string, alpha: number): string => {
 /** 搜索命中色：淡色画全部匹配、更亮画当前跳转项；随主题刷新（Canvas 读不到 CSS 变量） */
 let SEARCH_MATCH_COLOR = hexToRgba(getTheme(cfg.config.theme).ui.warning, 0.32);
 let SEARCH_ACTIVE_COLOR = hexToRgba(getTheme(cfg.config.theme).ui.warning, 0.72);
+/** 字符高亮色：ACCENT_SWATCHES 是固定 hex 不随主题变，模块加载时转一次 rgba，draw 热路径零字符串分配 */
+const MARK_FILL: ReadonlyMap<string, string> = new Map(
+  ACCENT_SWATCHES.map((c) => [c.hex.toLowerCase(), hexToRgba(c.hex, 0.32)]),
+);
+/** 颜色 hex → 中文标签（右键已用色芯片展示用） */
+const markLabel = (hex: string): string =>
+  ACCENT_SWATCHES.find((c) => c.hex.toLowerCase() === hex.toLowerCase())?.label ?? "高亮";
 
 /** 字符索引 → 显示列：宽字符占 2 列，与 drawRun 的 advance 规则一致 */
 const charIndexToCol = (text: string, index: number): number => {
@@ -740,6 +747,27 @@ const draw = () => {
     let x = gw;
     for (const run of line.runs) {
       x = drawRun(run, rowY, x);
+    }
+  }
+
+  // 字符高亮标记：垫在文本之上、瞬时选区之下。只画内容身份（指纹+时间戳）仍一致的行，
+  // 防止 line_no 在 scrollback 满后被复用于别的内容时高亮贴错行。零分配：指纹逐码元算。
+  const marks = getCharMarks(props.sessionId ?? "");
+  if (marks) {
+    for (const line of snapshot.lines) {
+      const fp = lineFingerprint(line);
+      for (const [hex, byLine] of marks) {
+        const mark = byLine.get(line.line_no);
+        if (!mark || mark.fingerprint !== fp || mark.ts !== line.timestamp) continue;
+        const fill = MARK_FILL.get(hex);
+        if (!fill) continue;
+        ctx.fillStyle = fill;
+        for (const r of mark.ranges) {
+          if (r.c1 > r.c0) {
+            ctx.fillRect(gw + r.c0 * cellW, line.row * cellH, (r.c1 - r.c0) * cellW, cellH);
+          }
+        }
+      }
     }
   }
 
@@ -1814,6 +1842,46 @@ const copySelection = () => {
   if (text) invoke("write_clipboard_text", { text }).catch(() => {});
 };
 
+/**
+ * 从当前冻结的选区 + 快照生成高亮输入（右键打开时调用一次）。
+ * 复制 copySelection 的跨行切分规则（单行 / 首行 c0→cols / 中间整行 / 末行 0→c1），
+ * 存显示列范围（宽字符占 2 列），并为每行附内容身份。alt-screen 内容每帧重绘、指纹持续失配，
+ * 直接返回 null 让色板置灰，避免用户点了没反应。只覆盖当前可见行。
+ */
+const buildMarkInputs = (): CharMarkInput[] | null => {
+  const n = normSelection();
+  if (!n || !snapshot || snapshot.is_alt) return null;
+  const snap = snapshot;
+  const out: CharMarkInput[] = [];
+  for (const line of snap.lines) {
+    const lid = line.row - snap.display_offset;
+    if (lid < n.r0 || lid > n.r1) continue;
+    let c0: number, c1: number;
+    if (n.r0 === n.r1) {
+      c0 = n.c0;
+      c1 = n.c1;
+    } else if (lid === n.r0) {
+      c0 = n.c0;
+      c1 = snap.cols;
+    } else if (lid === n.r1) {
+      c0 = 0;
+      c1 = n.c1;
+    } else {
+      c0 = 0;
+      c1 = snap.cols;
+    }
+    if (c1 <= c0) continue;
+    out.push({
+      lineNo: line.line_no,
+      fingerprint: lineFingerprint(line),
+      ts: line.timestamp,
+      c0,
+      c1,
+    });
+  }
+  return out.length ? out : null;
+};
+
 /** 把输入文本按换行切分：完整行立即入库，最后一段留在缓冲区继续累积 */
 const rememberTypedText = (text: string) => {
   // IME 上屏 / 粘贴都是用户真实输入：解除关闭态，让候选可以重新计算
@@ -2216,6 +2284,8 @@ const clearScreen = async () => {
   lineBuf = "";
   resetInputTracking();
   hideSuggest();
+  // 清屏后行号重排，旧标记会贴到无关新行；先清掉本会话的字符高亮
+  clearAllCharMarks(sid);
   try {
     await invoke("clear_session", { sessionId: sid });
     await invoke("write_session", { sessionId: sid, text: "\u000c" });
@@ -2269,17 +2339,23 @@ const onGlobalKeydown = (e: KeyboardEvent) => {
 const onSearchHighlight = () => {
   dirty = true;
 };
+/** 字符高亮增删 / 清除：同样靠事件标脏（不区分会话，画布取标记时自行按 sessionId 过滤） */
+const onCharMark = () => {
+  dirty = true;
+};
 onMounted(() => {
   window.addEventListener("pointerdown", onGlobalPointerDown, true);
   window.addEventListener("keydown", onGlobalKeydown, true);
   window.addEventListener("blur", closeCtxMenu);
   window.addEventListener(SEARCH_HIGHLIGHT_EVENT, onSearchHighlight);
+  window.addEventListener(CHAR_MARK_EVENT, onCharMark);
 });
 onUnmounted(() => {
   window.removeEventListener("pointerdown", onGlobalPointerDown, true);
   window.removeEventListener("keydown", onGlobalKeydown, true);
   window.removeEventListener("blur", closeCtxMenu);
   window.removeEventListener(SEARCH_HIGHLIGHT_EVENT, onSearchHighlight);
+  window.removeEventListener(CHAR_MARK_EVENT, onCharMark);
 });
 
 /** 菜单动作：复制选区 / 粘贴 / 清屏 */

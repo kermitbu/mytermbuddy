@@ -1,5 +1,10 @@
 # AI 变更记录
 
+## 2026-12-11 字符高亮标记：注册表与画布叠加渲染
+- 背景/动机：用户希望通过右键把选中的字符用多种颜色高亮标记，并能按颜色分类单独清除。本条先落地底层能力（注册表 + 渲染），右键 UI 见下一条。
+- 关键改动点：`termRegistry.ts` 新增非响应式 `charMarks`（sessionId → hex → line_no → 行标记）与 `lineFingerprint`（逐码元 FNV-1a、零分配）、`CHAR_MARK_EVENT`、`addCharMarks`/`clearCharMarkColor`/`clearAllCharMarks`/`getCharMarks`/`getMarkedColors`，`dropSnapshot` 同步清理；`TerminalCanvas.vue` 在 draw 文本之后、选区之前叠加渲染标记（`MARK_FILL` 模块级预转 rgba、零分配），注册 `CHAR_MARK_EVENT` 标脏；`clearScreen` 与 `commands.ts` 的 `clearActiveScreen` 在清屏前清本会话标记（行号会重排）。
+- 约束与权衡：标记键用 `line_no` 但必须带内容身份（指纹+timestamp）校验——`line_no` 在 scrollback 满后退化为槽位号、新输出会复用同一批行号，单用行号会让高亮贴到无关新行；指纹失配即不画（不做反向重锚定，被挤出的行本就该丢弃）。只覆盖当前可见 snapshot 行，视口外行无内容可校验。固定 9 色不随主题变故色缓存不进 applyTermPalette。纯前端实现，不改 Rust/command/IPC 协议。
+
 ## 2026-12-11 凸显添加主机入口并引导空态用户
 - 背景/动机：用户反馈「添加主机」入口隐晦（侧栏 + 按钮 hover 才显示），且新打开时空主窗体提示没有引导如何新建主机。
 - 关键改动点：`MainArea.vue` 空态欢迎页在引导语下新增醒目的「添加主机（SSH）」主按钮 + 「新建本地终端」次按钮（分别走 `session.requestCreateHost()` / `pane.openDefaultTerminal()`），引导文案改为「连接远程主机，或新建一个本地终端开始使用」，并把「新建默认会话」键位文案改为「新建本地终端」以契合 Alt+N 新语义；`SessionPanel.vue` 给「添加主机」按钮加 `sp-tool-add` 类并调整 `.sp-tools` CSS——容器常显、仅该按钮常驻可见，其余工具按钮仍按 VSCode 风格 hover 淡入。

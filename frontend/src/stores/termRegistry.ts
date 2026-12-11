@@ -44,6 +44,9 @@ export interface TermSnap {
 /** 搜索结果变化时通知所有终端画布重绘（画布自行按 sessionId 过滤） */
 export const SEARCH_HIGHLIGHT_EVENT = "myterm:search-highlight";
 
+/** 字符高亮标记变化时通知画布重绘（与搜索高亮同构，画布自行按 sessionId 过滤） */
+export const CHAR_MARK_EVENT = "myterm:char-mark";
+
 /** 一条搜索命中：列索引基于后端缓冲行文本的 JS 字符串（与画布游程文本同源） */
 export interface SearchMatch {
   /** 1-based 绝对内容行号，滚动时稳定 */
@@ -61,8 +64,36 @@ export interface SearchHighlights {
   active: SearchMatch | null;
 }
 
+/** 一段字符高亮：显示列范围 [c0,c1)，宽字符占 2 列（与 selection.sc/ec 同量纲） */
+export interface CharMarkRange {
+  c0: number;
+  c1: number;
+}
+
+/** 单行标记：附带打标瞬间的「内容身份」，绘制时校验失败即不画，防行号被复用后贴到无关新行 */
+export interface CharLineMark {
+  ranges: CharMarkRange[];
+  /** 可见文本 FNV-1a 指纹（不含颜色/游程切分） */
+  fingerprint: number;
+  /** 打标时该行 timestamp（0=无），与指纹共同构成内容身份 */
+  ts: number;
+}
+
+/** sessionId → (颜色 hex 小写 → (line_no → 行标记))；按颜色分桶使「按色清除」O(1) */
+export type CharMarkTable = Map<string, Map<number, CharLineMark>>;
+
+/** 打标输入：由 TerminalCanvas 在右键打开时从当前快照算好 */
+export interface CharMarkInput {
+  lineNo: number;
+  fingerprint: number;
+  ts: number;
+  c0: number;
+  c1: number;
+}
+
 const registry = new Map<string, TermSnap>();
 const searchHighlights = new Map<string, SearchHighlights>();
+const charMarks = new Map<string, CharMarkTable>();
 
 /** TerminalCanvas 收到 session-output 时登记最新快照（sessionId 为空则忽略） */
 export const registerSnapshot = (sessionId: string, snap: TermSnap): void => {
@@ -101,6 +132,82 @@ export const clearSearchHighlights = (sessionId?: string): void => {
 /** 画布按会话读取命中（无搜索时返回 null） */
 export const getSearchHighlights = (sessionId: string): SearchHighlights | null =>
   searchHighlights.get(sessionId) ?? null;
+
+/**
+ * 行可见文本指纹：逐 UTF-16 码元 FNV-1a，零字符串分配，可在 draw 热路径对每行调用。
+ * 注意：只基于文本字符，不含颜色/游程切分，故主题/高亮色变化不影响指纹。
+ */
+export const lineFingerprint = (line: SnapLine): number => {
+  let h = 2166136261;
+  for (const run of line.runs) {
+    const t = run.text;
+    for (let i = 0; i < t.length; i++) {
+      h = Math.imul(h ^ t.charCodeAt(i), 16777619);
+    }
+  }
+  return h >>> 0;
+};
+
+/** 通知画布重绘字符高亮（无订阅者无害；画布按 sessionId 自行取标记） */
+const notifyCharMarks = (): void => {
+  window.dispatchEvent(new CustomEvent(CHAR_MARK_EVENT));
+};
+
+/** 新增/合并标记：同色同行且内容身份一致时追加 ranges；每条写操作后通知重绘 */
+export const addCharMarks = (sessionId: string, hex: string, inputs: CharMarkInput[]): void => {
+  if (!sessionId || !hex || inputs.length === 0) return;
+  let table = charMarks.get(sessionId);
+  if (!table) {
+    table = new Map();
+    charMarks.set(sessionId, table);
+  }
+  const key = hex.toLowerCase();
+  let byLine = table.get(key);
+  if (!byLine) {
+    byLine = new Map();
+    table.set(key, byLine);
+  }
+  for (const m of inputs) {
+    if (m.c1 <= m.c0) continue;
+    const cur = byLine.get(m.lineNo);
+    if (cur && cur.fingerprint === m.fingerprint && cur.ts === m.ts) {
+      cur.ranges.push({ c0: m.c0, c1: m.c1 });
+    } else {
+      byLine.set(m.lineNo, {
+        ranges: [{ c0: m.c0, c1: m.c1 }],
+        fingerprint: m.fingerprint,
+        ts: m.ts,
+      });
+    }
+  }
+  notifyCharMarks();
+};
+
+/** 按颜色清除：删一个颜色桶；桶空了顺带删会话项，避免空 Map 残留 */
+export const clearCharMarkColor = (sessionId: string, hex: string): void => {
+  const table = charMarks.get(sessionId);
+  if (!table) return;
+  table.delete(hex.toLowerCase());
+  if (table.size === 0) charMarks.delete(sessionId);
+  notifyCharMarks();
+};
+
+/** 清空标记：不传 sessionId 清全部会话，传则只清该会话 */
+export const clearAllCharMarks = (sessionId?: string): void => {
+  if (sessionId) charMarks.delete(sessionId);
+  else charMarks.clear();
+  notifyCharMarks();
+};
+
+/** 画布每帧读取（返回内部 Map 引用，仅只读遍历，勿在外部改） */
+export const getCharMarks = (sessionId: string): CharMarkTable | null =>
+  charMarks.get(sessionId) ?? null;
+
+/** 菜单「已用颜色」列表：冷路径，右键打开时算一次 */
+export const getMarkedColors = (sessionId: string): string[] => {
+  const t = charMarks.get(sessionId);
+  return t ? Array.from(t.keys()) : [];
+};
 
 /** 终端提交 cd 类命令时通知文件面板（detail: { sessionId, target }） */
 export const SESSION_CWD_EVENT = "myterm:session-cwd";
@@ -167,6 +274,7 @@ export const dropSnapshot = (sessionId: string): void => {
   if (!sessionId) return;
   registry.delete(sessionId);
   searchHighlights.delete(sessionId);
+  charMarks.delete(sessionId);
   sessionCwd.delete(sessionId);
   pendingCwdTarget.delete(sessionId);
 };
