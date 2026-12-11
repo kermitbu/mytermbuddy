@@ -26,6 +26,20 @@ export interface ShortcutConfig {
   prevTab: string;
   selectAll: string;
   openSettings: string;
+  /** 唤起 / 退出 AI 模式输入栏 */
+  aiMode: string;
+}
+
+/** AI 助手配置（OpenAI 兼容协议）；API Key 不在这里，单独存加密 secrets */
+export interface AiConfig {
+  /** 接口根地址：填到 /v1 即可，调用时自动追加 /chat/completions */
+  baseUrl: string;
+  /** 模型名 */
+  model: string;
+  /** 采样温度 0-2 */
+  temperature: number;
+  /** 单次回复最大 token，0=不传 */
+  maxTokens: number;
 }
 
 /** 与 Rust `config::AppConfig` 字段一一对应（camelCase） */
@@ -62,6 +76,8 @@ export interface AppConfig {
   x11XserverPath: string;
   /** SSH 会话处于 root 时显示红色光晕预警（默认开启）；关闭后不探测、不注入钩子、不渲染光晕 */
   warnRoot: boolean;
+  /** AI 助手（OpenAI 兼容协议） */
+  ai: AiConfig;
   shortcuts: ShortcutConfig;
 }
 
@@ -90,6 +106,12 @@ export const DEFAULT_CONFIG: AppConfig = {
   hostSubTabs: true,
   x11XserverPath: "",
   warnRoot: true,
+  ai: {
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-4o-mini",
+    temperature: 0.2,
+    maxTokens: 1024,
+  },
   shortcuts: {
     commandPalette: "Ctrl+Shift+P",
     search: "Ctrl+Shift+F,Alt+F",
@@ -102,6 +124,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     prevTab: "Ctrl+Shift+Tab,Ctrl+PgUp",
     selectAll: "Ctrl+Shift+A",
     openSettings: "Ctrl+,",
+    aiMode: "Alt+I",
   },
 };
 
@@ -133,6 +156,7 @@ function mergeShortcuts(
 const normalize = (raw: Partial<AppConfig>): AppConfig => ({
   ...DEFAULT_CONFIG,
   ...raw,
+  ai: { ...DEFAULT_CONFIG.ai, ...(raw.ai ?? {}) },
   shortcuts: mergeShortcuts(raw.shortcuts),
 });
 

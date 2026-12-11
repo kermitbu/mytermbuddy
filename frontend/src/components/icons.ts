@@ -24,6 +24,8 @@ const ICON_PATHS: Record<PanelId, string> = {
   "resource-monitor": '<path d="M3 12h4l3 8 4-16 3 8h4"/>',
   // 数据摆渡：双向箭头（跨主机中转）
   "data-ferry": '<path d="M3 8h15l-4-4M21 16H6l4 4"/>',
+  // AI 设置 / AI 模式：机器人头部（天线 + 眼睛 + 侧边接口）
+  ai: '<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4"/><circle cx="9" cy="13" r="1.2"/><circle cx="15" cy="13" r="1.2"/><path d="M9 17h6M2 12v3M22 12v3"/>',
   // 主题：调色板（圆 + 三个挖孔色块，直观表达配色选择）
   theme: '<circle cx="12" cy="12" r="9"/><circle cx="9" cy="9" r="1.6"/><circle cx="15" cy="9" r="1.6"/><circle cx="9" cy="15" r="1.6"/><path d="M15 15c0-1.5 2-1.5 2 0s-1 3-3 3"/>',
 };

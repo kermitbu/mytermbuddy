@@ -60,6 +60,8 @@ pub struct ShortcutConfig {
     pub select_all: String,
     /// 打开设置
     pub open_settings: String,
+    /// 唤起 AI 模式输入栏
+    pub ai_mode: String,
 }
 
 impl Default for ShortcutConfig {
@@ -76,6 +78,36 @@ impl Default for ShortcutConfig {
             prev_tab: "Ctrl+Shift+Tab,Ctrl+PgUp".into(),
             select_all: "Ctrl+Shift+A".into(),
             open_settings: "Ctrl+,".into(),
+            ai_mode: "Alt+I".into(),
+        }
+    }
+}
+
+/// AI 助手配置（OpenAI 兼容协议）。
+///
+/// API Key 属于敏感信息，单独存放在加密的 secrets 存储（命名空间 `ai`），
+/// 不写入 config.yaml，避免配置文件被同步/备份时泄露。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AiConfig {
+    /// 接口根地址：填到 `/v1` 即可，调用时自动追加 `/chat/completions`；
+    /// 本地服务（Ollama / LM Studio 等）也可填 `http://127.0.0.1:11434/v1`。
+    pub base_url: String,
+    /// 模型名（如 gpt-4o-mini、qwen2.5-coder、llama3.1 等）
+    pub model: String,
+    /// 采样温度，范围 0-2（越低越稳定）
+    pub temperature: f32,
+    /// 单次回复最大 token，0 表示不传该字段（部分本地服务要求必填）
+    pub max_tokens: u32,
+}
+
+impl Default for AiConfig {
+    fn default() -> Self {
+        Self {
+            base_url: "https://api.openai.com/v1".into(),
+            model: "gpt-4o-mini".into(),
+            temperature: 0.2,
+            max_tokens: 1024,
         }
     }
 }
@@ -134,6 +166,8 @@ pub struct AppConfig {
     /// SSH 会话处于 root 时在界面四周显示红色光晕预警（默认开启）。
     /// 关闭后不探测远端身份、不注入 shell 钩子，前端也不渲染光晕。
     pub warn_root: bool,
+    /// AI 助手（OpenAI 兼容协议）
+    pub ai: AiConfig,
     /// 快捷键配置
     pub shortcuts: ShortcutConfig,
 }
@@ -164,6 +198,7 @@ impl Default for AppConfig {
             host_sub_tabs: true,
             x11_xserver_path: String::new(),
             warn_root: true,
+            ai: AiConfig::default(),
             shortcuts: ShortcutConfig::default(),
         }
     }
@@ -196,6 +231,21 @@ impl AppConfig {
         if self.x11_xserver_path.trim().len() > 1024 {
             self.x11_xserver_path.clear();
         }
+        // AI 配置：去空白；空值/超长值回落默认，温度与 token 收敛到安全范围
+        self.ai.base_url = self.ai.base_url.trim().to_string();
+        self.ai.model = self.ai.model.trim().to_string();
+        let ai_default = AiConfig::default();
+        if self.ai.base_url.is_empty() || self.ai.base_url.chars().count() > 1024 {
+            self.ai.base_url = ai_default.base_url;
+        }
+        if self.ai.model.is_empty() || self.ai.model.chars().count() > 128 {
+            self.ai.model = ai_default.model;
+        }
+        if !self.ai.temperature.is_finite() {
+            self.ai.temperature = ai_default.temperature;
+        }
+        self.ai.temperature = self.ai.temperature.clamp(0.0, 2.0);
+        self.ai.max_tokens = self.ai.max_tokens.min(32_768);
     }
 
     /// 生成带详细注释的 YAML 文本（首次创建与每次保存都用它，保证配置文件始终可自解释）。
@@ -291,6 +341,20 @@ x11XserverPath: {x11_xserver_path}
 # 仅影响新建立的连接；会话内 su - / sudo -i 无法可靠感知。
 warnRoot: {warn_root}
 
+# AI 助手（OpenAI 兼容协议）：按 AI 快捷键（默认 Alt+I）唤起底部输入栏，
+# 用自然语言描述需求，AI 返回命令后可选择执行或插入到终端。
+# API Key 不写入本文件，请在应用内「AI 设置」页填写（加密保存在本机）。
+ai:
+  # 接口根地址：填到 /v1 即可，调用时自动追加 /chat/completions；
+  # 本地服务可填 http://127.0.0.1:11434/v1（Ollama）等
+  baseUrl: {ai_base_url}
+  # 模型名
+  model: {ai_model}
+  # 采样温度，范围 0-2（越低越稳定）
+  temperature: {ai_temperature}
+  # 单次回复最大 token，0 = 不传该字段（部分本地服务要求必填）
+  maxTokens: {ai_max_tokens}
+
 # 快捷键：格式为「修饰键+键」，修饰键 Ctrl/Shift/Alt，键名可为字母、F1-F12 等；
 # 空字符串 "" 表示禁用该快捷键（终端内 Ctrl+C 是中断信号，故复制默认 Ctrl+Shift+C）
 shortcuts:
@@ -316,6 +380,8 @@ shortcuts:
   selectAll: {sc_select_all}
   # 打开设置面板
   openSettings: {sc_open_settings}
+  # 唤起 / 退出 AI 模式输入栏
+  aiMode: {sc_ai_mode}
 "#,
             theme = yaml_quoted(&self.theme),
             language = yaml_quoted(&self.language),
@@ -340,6 +406,10 @@ shortcuts:
             host_sub_tabs = self.host_sub_tabs,
             x11_xserver_path = yaml_quoted(&self.x11_xserver_path),
             warn_root = self.warn_root,
+            ai_base_url = yaml_quoted(&self.ai.base_url),
+            ai_model = yaml_quoted(&self.ai.model),
+            ai_temperature = self.ai.temperature,
+            ai_max_tokens = self.ai.max_tokens,
             sc_command_palette = yaml_quoted(&self.shortcuts.command_palette),
             sc_search = yaml_quoted(&self.shortcuts.search),
             sc_new_terminal = yaml_quoted(&self.shortcuts.new_terminal),
@@ -351,6 +421,7 @@ shortcuts:
             sc_prev_tab = yaml_quoted(&self.shortcuts.prev_tab),
             sc_select_all = yaml_quoted(&self.shortcuts.select_all),
             sc_open_settings = yaml_quoted(&self.shortcuts.open_settings),
+            sc_ai_mode = yaml_quoted(&self.shortcuts.ai_mode),
         )
     }
 }
@@ -486,6 +557,11 @@ impl ConfigState {
             .unwrap_or_default()
     }
 
+    /// 当前 AI 配置快照（HTTP 请求前复制，避免在 await 期间持有锁）
+    pub fn ai_config(&self) -> AiConfig {
+        self.config.lock().map(|c| c.ai.clone()).unwrap_or_default()
+    }
+
     /// 当前是否启用 root 权限预警（光晕 + 远端身份探测）。
     /// 只在新建 SSH 连接时读取；缺失/锁异常时回退到默认值 true（与 AppConfig::default 一致）。
     pub fn warn_root(&self) -> bool {
@@ -607,6 +683,32 @@ mod tests {
     }
 
     #[test]
+    fn sanitize_ai_config_fills_defaults_and_clamps() {
+        // 空地址/空模型回落默认；温度与 token 收敛到安全范围
+        let mut c = AppConfig {
+            ai: AiConfig {
+                base_url: "   ".into(),
+                model: String::new(),
+                temperature: 9.0,
+                max_tokens: 1_000_000,
+            },
+            ..Default::default()
+        };
+        c.sanitize();
+        assert_eq!(c.ai.base_url, "https://api.openai.com/v1");
+        assert_eq!(c.ai.model, "gpt-4o-mini");
+        assert_eq!(c.ai.temperature, 2.0);
+        assert_eq!(c.ai.max_tokens, 32_768);
+
+        // NaN 温度不能进入请求体；超长地址回落默认
+        c.ai.temperature = f32::NAN;
+        c.ai.base_url = "x".repeat(1025);
+        c.sanitize();
+        assert!(c.ai.temperature.is_finite());
+        assert_eq!(c.ai.base_url, "https://api.openai.com/v1");
+    }
+
+    #[test]
     fn partial_yaml_fills_defaults() {
         // 只写主题字段：其余字段应自动补默认值（serde default）
         let cfg: AppConfig = serde_yaml::from_str("theme: latte\n").unwrap();
@@ -633,12 +735,17 @@ mod tests {
         assert!(text.contains("cdFuzzyMatch: false"));
         assert!(text.contains("historyHintMode: \"list\""));
         assert!(text.contains("warnRoot: true"));
+        assert!(text.contains("baseUrl: \"https://api.openai.com/v1\""));
+        assert!(text.contains(&format!("  aiMode: \"{}\"", cfg.shortcuts.ai_mode)));
         let back: AppConfig = serde_yaml::from_str(&text).unwrap();
         assert_eq!(back.theme, cfg.theme);
         assert_eq!(back.terminal_font_size, cfg.terminal_font_size);
         assert_eq!(back.history_hint_mode, cfg.history_hint_mode);
         assert_eq!(back.shortcuts.paste, cfg.shortcuts.paste);
+        assert_eq!(back.shortcuts.ai_mode, cfg.shortcuts.ai_mode);
         assert_eq!(back.warn_root, cfg.warn_root);
+        assert_eq!(back.ai.base_url, cfg.ai.base_url);
+        assert_eq!(back.ai.model, cfg.ai.model);
     }
 
     #[test]

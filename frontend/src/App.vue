@@ -42,6 +42,7 @@ import { useQuickCommandStore } from "./stores/quickCommandStore";
 import { useConfigStore } from "./stores/configStore";
 import { usePinnedStore } from "./stores/pinnedStore";
 import { useFerryStore } from "./stores/ferryStore";
+import { useAiStore } from "./stores/aiStore";
 import { requestPanelFocus } from "./lib/panelFocus";
 
 // 群发栏 / 群发目标弹窗只在 v-if 为真时渲染，首屏不加载。
@@ -61,6 +62,7 @@ const pane = usePaneStore();
 const session = useSessionStore();
 const cfg = useConfigStore();
 const ferry = useFerryStore();
+const ai = useAiStore();
 
 // 启动后检测本机可用 shell，在「会话管理」生成「本地环境」子分组；
 // 并订阅后端「会话结束」事件（本地 shell 退出 / SSH 断连 / 连接失败）：按 sessionId
@@ -167,6 +169,16 @@ const onGlobalShortcut = (e: KeyboardEvent) => {
     e.preventDefault();
     e.stopPropagation();
     store.selectPanel("settings");
+    return;
+  }
+  // AI 模式：在当前终端提示符行进入 / 退出 AI 辅助（终端 IME 不在 isTypingTarget 内，
+  // 所以此处能先于终端拿到按键；AI 输入框自身也会处理 Esc / 再次触发）
+  if (comboMatches(e, cfg.config.shortcuts.aiMode)) {
+    // 主区页面（设置 / 主题 / AI 设置）覆盖了终端，此时不进入 AI 模式
+    if (store.mainPage) return;
+    e.preventDefault();
+    e.stopPropagation();
+    ai.toggle(pane.activeSessionId ?? undefined);
     return;
   }
   if (comboMatches(e, cfg.config.shortcuts.search)) {

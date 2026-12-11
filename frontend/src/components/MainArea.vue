@@ -20,6 +20,7 @@ import { normalizeCombo, splitCombos } from "../lib/shortcuts";
 // mainPage 默认 null、pane.root 默认 null，改为按需加载可显著缩小启动期主 bundle。
 const SettingsPage = defineAsyncComponent(() => import("./SettingsPage.vue"));
 const ThemePage = defineAsyncComponent(() => import("./ThemePage.vue"));
+const AiSettingsPage = defineAsyncComponent(() => import("./AiSettingsPage.vue"));
 const PaneView = defineAsyncComponent(() => import("./PaneView.vue"));
 const session = useSessionStore();
 const panel = usePanelStore();
@@ -69,6 +70,7 @@ const welcomeItems = computed<WelcomeItem[]>(() => {
     fromConfig("命令中心", sc.commandPalette),
     fromConfig("搜索终端内容", sc.search),
     fromConfig("打开设置", sc.openSettings),
+    fromConfig("AI 模式", sc.aiMode, "Alt+I"),
     { label: "切换主侧栏", keys: ["Ctrl", "B"], title: "Ctrl+B：显示 / 隐藏主侧栏" },
   ];
 });
@@ -83,6 +85,7 @@ const newLocalTerminal = () => pane.openDefaultTerminal();
     <!-- 主区独立页面（VSCode 风格，如设置/主题） -->
     <SettingsPage v-if="panel.mainPage === 'settings'" />
     <ThemePage v-else-if="panel.mainPage === 'theme'" />
+    <AiSettingsPage v-else-if="panel.mainPage === 'ai'" />
     <!-- pane 工作区：递归渲染 pane 树（含普通终端 tab 与「群发」视图 tab，二者共存互不覆盖）；
     树空（启动未连会话 / 最后一个 tab 关闭）显示欢迎页与快捷键速查 -->
     <div v-else class="pane-workspace">

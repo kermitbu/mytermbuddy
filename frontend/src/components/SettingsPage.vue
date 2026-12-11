@@ -457,7 +457,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
       <section class="settings-group">
         <h2 class="group-title">快捷键</h2>
         <p class="group-note">格式为修饰键 + 主键，如 <code>Ctrl+Shift+P</code>；留空表示禁用该快捷键。</p>
-        <p class="group-note">左侧 Dock 图标固定快捷键（不可配置）：<code>Alt+Shift+S</code> 会话管理、<code>Alt+Shift+F</code> 文件管理、<code>Alt+Shift+Q</code> 搜索、<code>Alt+Shift+D</code> SSH 密钥、<code>Alt+Shift+C</code> 快速命令、<code>Alt+Shift+H</code> 命令历史、<code>Alt+Shift+M</code> 资源监控、<code>Alt+Shift+T</code> 主题；「打开设置」在下方单独配置（默认 <code>Ctrl+,</code>）。</p>
+        <p class="group-note">左侧 Dock 图标固定快捷键（不可配置）：<code>Alt+Shift+S</code> 会话管理、<code>Alt+Shift+F</code> 文件管理、<code>Alt+Shift+Q</code> 搜索、<code>Alt+Shift+D</code> SSH 密钥、<code>Alt+Shift+C</code> 快速命令、<code>Alt+Shift+H</code> 命令历史、<code>Alt+Shift+M</code> 资源监控、<code>Alt+Shift+V</code> 数据摆渡、<code>Alt+Shift+T</code> 主题、<code>Alt+Shift+A</code> AI 设置；「打开设置」在下方单独配置（默认 <code>Ctrl+,</code>）。</p>
 
         <div class="setting-row">
           <div class="setting-info">

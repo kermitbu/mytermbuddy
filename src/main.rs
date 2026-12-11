@@ -8,6 +8,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ai;
 mod channel;
 mod clipboard;
 mod config;
@@ -262,6 +263,8 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            ai::ai_chat,
+            ai::ai_test,
             session::create_session,
             session::create_ssh_session,
             session::local::detect_local_shells,
