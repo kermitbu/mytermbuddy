@@ -230,14 +230,51 @@ export const tipTextCandidates = (t: StatusTip): string[] => {
   return out.filter((s, i) => !!s && out.indexOf(s) === i);
 };
 
-/** Fisher–Yates 洗牌：一轮内每条恰好出现一次，播完再洗，避免随机导致连续重复或长期漏看 */
-export const shuffleTips = (items: StatusTip[]): StatusTip[] => {
-  const out = items.slice();
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = out[i]!;
-    out[i] = out[j]!;
-    out[j] = tmp;
+/**
+ * 提示出现权重：Bash / Zsh 行编辑键位与 MyTerm 自定义快捷键为主（用户日常高频）；
+ * PowerShell / CMD 的专属键位弱化、降低出现频率。权重只在「当前会话的提示池」内起作用，
+ * 不会把 bash 键位误显示到 PowerShell 会话里（避免给出错误提示）。
+ */
+export const tipWeight = (t: StatusTip): number => {
+  if (t.provider === "MyTerm") return 3;
+  if (t.provider === "Bash" || t.provider === "Zsh") return 2;
+  return 1; // PowerShell / CMD
+};
+
+/** 次要提示（PowerShell / CMD）：UI 上进一步弱化显示 */
+export const isSecondaryTip = (t: StatusTip): boolean =>
+  t.provider === "PowerShell" || t.provider === "CMD";
+
+/**
+ * 按权重构造播放队列：权重高的提示一轮内出现多次，播完再重建，兼顾分散与频次。
+ * 例：bash 会话中 bash×2、MyTerm×3；PowerShell 会话中 MyTerm×3、PowerShell×1，
+ * 从而使 cmd / powershell 键位明显少于 bash 与工具自定义提示。
+ * 洗牌后做一次相邻去重，避免同一条连续出现；全程只处理引用，不复制大对象。
+ */
+export const buildTipQueue = (items: StatusTip[]): StatusTip[] => {
+  const weighted: StatusTip[] = [];
+  for (const t of items) {
+    const n = tipWeight(t);
+    for (let i = 0; i < n; i++) weighted.push(t);
   }
-  return out;
+  // Fisher–Yates 洗牌
+  for (let i = weighted.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = weighted[i]!;
+    weighted[i] = weighted[j]!;
+    weighted[j] = tmp;
+  }
+  // 相邻去重：若与上一条同引用，向后找第一条不同的交换，避免同一提示连着播
+  for (let i = 1; i < weighted.length; i++) {
+    if (weighted[i] === weighted[i - 1]) {
+      let k = i + 1;
+      while (k < weighted.length && weighted[k] === weighted[i - 1]) k++;
+      if (k < weighted.length) {
+        const tmp = weighted[i]!;
+        weighted[i] = weighted[k]!;
+        weighted[k] = tmp;
+      }
+    }
+  }
+  return weighted;
 };

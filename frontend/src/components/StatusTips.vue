@@ -13,8 +13,9 @@ import { usePaneStore } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
 import {
   buildStatusTips,
+  buildTipQueue,
+  isSecondaryTip,
   normalizeShell,
-  shuffleTips,
   tipTextCandidates,
   type ShellKind,
   type StatusTip,
@@ -108,11 +109,11 @@ function stopTimers() {
   }
 }
 
-/** 洗牌后逐条播放，一轮内每条恰好出现一次，播完重新洗牌 */
+/** 按权重构造队列后逐条播放：bash / MyTerm 为主，cmd / powershell 频率更低，播完重建 */
 function nextTip(): StatusTip | null {
   if (!pool.value.length) return null;
   if (!queue.length || queueIndex >= queue.length) {
-    queue = shuffleTips(pool.value);
+    queue = buildTipQueue(pool.value);
     queueIndex = 0;
   }
   return queue[queueIndex++] ?? null;
@@ -198,9 +199,23 @@ onUnmounted(() => {
     @click="openCommandCenter"
   >
     <template v-if="tip">
-      <span v-if="tip.provider !== 'MyTerm'" class="sb-tip-provider">{{ tip.provider }}</span>
-      <kbd class="sb-tip-key" :class="{ 'is-faded': !tipVisible }">{{ tip.keys }}</kbd>
-      <span ref="tipTextEl" class="sb-tip-text" :class="{ 'is-faded': !tipVisible }">{{ shownText }}</span>
+      <span
+        v-if="tip.provider !== 'MyTerm'"
+        class="sb-tip-provider"
+        :class="{ 'is-secondary': isSecondaryTip(tip) }"
+        >{{ tip.provider }}</span
+      >
+      <kbd
+        class="sb-tip-key"
+        :class="{ 'is-faded': !tipVisible, 'is-secondary': isSecondaryTip(tip) }"
+        >{{ tip.keys }}</kbd
+      >
+      <span
+        ref="tipTextEl"
+        class="sb-tip-text"
+        :class="{ 'is-faded': !tipVisible, 'is-secondary': isSecondaryTip(tip) }"
+        >{{ shownText }}</span
+      >
     </template>
   </div>
 </template>
@@ -259,6 +274,19 @@ onUnmounted(() => {
 .sb-tip-key.is-faded,
 .sb-tip-text.is-faded {
   opacity: 0;
+}
+
+/* 次要提示（PowerShell / CMD）视觉弱化：降低色阶，与 bash / MyTerm 主提示拉开层次 */
+.sb-tip-provider.is-secondary {
+  color: var(--fg-dim);
+  border-color: var(--border);
+}
+.sb-tip-key.is-secondary,
+.sb-tip-text.is-secondary {
+  color: var(--fg-dim);
+}
+.sb-tip-text.is-secondary {
+  opacity: 0.72;
 }
 
 @media (prefers-reduced-motion: reduce) {

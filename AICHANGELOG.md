@@ -1,5 +1,10 @@
 # AI 变更记录
 
+## 2026-12-11 跑马灯提示按 shell 权重分配频率，弱化 CMD / PowerShell
+- 背景/动机：用户希望状态栏跑马灯主要提示 bash 键位与 MyTerm 自定义快捷键，CMD / PowerShell 的键位弱化、降低出现频率。
+- 关键改动点：`statusTips.ts` 新增 `tipWeight` / `isSecondaryTip` / `buildTipQueue`，替换原 `shuffleTips`：MyTerm 权重 3、Bash/Zsh 权重 2、PowerShell/CMD 权重 1，按权重展开队列后洗牌并相邻去重（避免同一条连续出现）；`StatusTips.vue` 改用 `buildTipQueue`，并对次要提示（`isSecondaryTip`）加 `is-secondary` 类做视觉降色阶/降透明度。
+- 约束与权衡：权重只在当前会话的提示池内生效（池仍按 shell 种类过滤），不把 bash 键位误显示到 PowerShell/CMD 会话；轮次长度随权重增长（bash 会话约 120+ 条/轮），30s 一条的节奏不变，故整体轮换周期变长但每条提示频次比例符合预期；无新增配置/依赖，未改快捷键映射。
+
 ## 2026-12-11 新增 root 权限预警（静态红色光晕 + 多信号检测 + 配置开关）
 - 背景/动机：用户希望在 SSH 会话处于 root 时得到醒目的视觉预警，避免误在特权会话里操作；预警要静态红色光晕（无动画、不拦截输入），并可用设置开关控制，默认开启；同时按讨论结果做「登录身份 + best-effort shell 钩子」的多信号融合。
 - 关键改动点：`AppConfig` 新增 `warnRoot`（默认 true，旧配置缺字段时 serde 自动补默认）；`ssh::connect_and_run` 认证后用独立 exec channel 跑只读 `id -u` 探测登录 uid（失败回退用户名），shell 就绪后注入固定串的 bash `PROMPT_COMMAND` / zsh `precmd` 钩子在每个提示符前打印 `OSC 777;R|U BEL`；`ssh_session_task` 用零分配字节状态机 `OscScanner` 在攒包循环里扫描该序列、仅状态翻转时 emit `root-alert`；前端新增 `RootWarningOverlay.vue`（全局挂载、Teleport、pointer-events:none、静态 inset 红光），按 `session_id` 表 + `pane.activeSessionId` 只highlight 当前活动会话，监听 `session-ended` 清残留；设置页「终端」分组加 `warnRoot` 开关。
