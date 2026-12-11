@@ -271,9 +271,8 @@ const onDragEnd = () => {
   background: var(--tabbar-bg, var(--accent-soft));
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  /* 不再给标题栏画底部分隔线：卡片之间已经用标题栏底色留出 2px/4px 间隙，
-     这条线会变成与卡片间隙重复的第二条边。选中标签仍用 --bg-base 作为自身填充，
-     与下方主区卡片之间保留卡片间隙。 */
+  /* 底部横线由下方 .window-frame 的顶边绘制（随整圈圆角收口），这里不再重复画线；
+     选中标签用 --bg-base 填充，与那条顶边同色相连。 */
   color: var(--fg);
   /* 标题栏整体字号比全局小一级，收窄后更紧凑；下拉项继承此字号 */
   font-size: calc(var(--ui-font-size) - 1px);

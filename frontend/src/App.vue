@@ -373,82 +373,86 @@ if (typeof window !== "undefined") {
       <!-- 顶部自定义标题栏（VSCode 风格，需 tauri.conf decorations=false） -->
       <TitleBar />
 
-      <!-- 工作区：左侧卡片（活动栏 + 左栏）+ 主区 + 右栏 -->
-      <div class="workbench">
-        <!-- 活动栏与主侧栏同属一张圆角卡片：外圈一条边框，两栏之间仅 1px 接缝。
-             任一栏可见时卡片存在；两栏都隐藏时整卡消失，主区占满剩余空间。 -->
-        <div
-          v-show="showLeftCluster"
-          class="left-cluster"
-          :class="{ 'dock-hint': dockHint === 'left' }"
-        >
-          <ActivityBar v-show="store.showActivityBar" />
-          <span
-            v-if="store.showActivityBar && leftSidebarVisible"
-            class="dock-seam"
-          />
-          <SidePanel
-            v-show="leftSidebarVisible"
-            dock-side="left"
-            embedded
-            :style="{ width: `${store.leftWidth}px` }"
-          />
-        </div>
-        <!-- 左分割条同时承担卡片与主区之间的留白；仅活动栏可见时保留留白但不可拖拽 -->
-        <div
-          v-if="showLeftCluster"
-          class="splitter-zone"
-          :class="{ 'is-static': !leftSidebarVisible }"
-          @pointerdown="onLeftSplitterPointerDown"
-        >
-          <SplitBar />
+      <!-- 主体外框：顶边由标题栏底部横线充当，左右下三边贴住窗口边缘，
+           把工作区与状态栏一起包成一个大矩形。 -->
+      <div class="window-frame">
+        <!-- 工作区：左侧卡片（活动栏 + 左栏）+ 主区 + 右栏 -->
+        <div class="workbench">
+          <!-- 活动栏与主侧栏同属一张圆角卡片：外圈一条边框，两栏之间仅 1px 接缝。
+               任一栏可见时卡片存在；两栏都隐藏时整卡消失，主区占满剩余空间。 -->
+          <div
+            v-show="showLeftCluster"
+            class="left-cluster"
+            :class="{ 'dock-hint': dockHint === 'left' }"
+          >
+            <ActivityBar v-show="store.showActivityBar" />
+            <span
+              v-if="store.showActivityBar && leftSidebarVisible"
+              class="dock-seam"
+            />
+            <SidePanel
+              v-show="leftSidebarVisible"
+              dock-side="left"
+              embedded
+              :style="{ width: `${store.leftWidth}px` }"
+            />
+          </div>
+          <!-- 左分割条同时承担卡片与主区之间的留白；仅活动栏可见时保留留白但不可拖拽 -->
+          <div
+            v-if="showLeftCluster"
+            class="splitter-zone"
+            :class="{ 'is-static': !leftSidebarVisible }"
+            @pointerdown="onLeftSplitterPointerDown"
+          >
+            <SplitBar />
+          </div>
+
+          <!-- 中间主区：纵向容器（主区 + 底部群发栏），与活动栏/侧栏同列 -->
+          <!-- 等 config 加载完成再挂主区：否则终端会先用默认字号/行号设置挂载、创建 PTY，
+               config 到达后触发 fitCanvas → resize_session，启动期多一次 SIGWINCH
+               （Git Bash 会在提示符/输出中途重排，表现为偶发丢行、空行错位）。 -->
+          <div
+            class="main-wrap"
+            :class="{ 'flush-left': !showLeftCluster, 'flush-right': !rightSidebarVisible }"
+          >
+            <MainArea v-if="cfg.loaded" />
+            <BroadcastBar v-if="session.broadcastTargetCount > 0 && pane.activeTabIsBroadcast" />
+          </div>
+
+          <!-- 右分割条 + 右栏：与左侧卡片同款圆角浮层，右侧/底部留白，分割条即两卡之间的间隙 -->
+          <div
+            v-if="rightSidebarVisible"
+            class="splitter-zone"
+            @pointerdown="onSplitterPointerDown('right', $event)"
+          >
+            <SplitBar />
+          </div>
+          <div
+            v-show="rightSidebarVisible"
+            class="right-cluster"
+            :class="{ 'dock-hint': dockHint === 'right' }"
+          >
+            <SidePanel
+              dock-side="right"
+              embedded
+              :style="{ width: `${store.rightWidth}px` }"
+            />
+          </div>
+
+          <!-- 拖拽 dock 时跟随鼠标的预览（pointer-events:none，不拦截指针事件） -->
+          <div
+            v-if="draggingGhost"
+            class="drag-ghost"
+            :style="{ left: draggingGhost?.x + 'px', top: draggingGhost?.y + 'px' }"
+          >
+            <span class="ghost-icon" v-html="ghostPanel ? getPanelIconSvg(ghostPanel.id) : ''" />
+            <span class="ghost-title">{{ ghostPanel?.title }}</span>
+          </div>
         </div>
 
-        <!-- 中间主区：纵向容器（主区 + 底部群发栏），与活动栏/侧栏同列 -->
-        <!-- 等 config 加载完成再挂主区：否则终端会先用默认字号/行号设置挂载、创建 PTY，
-             config 到达后触发 fitCanvas → resize_session，启动期多一次 SIGWINCH
-             （Git Bash 会在提示符/输出中途重排，表现为偶发丢行、空行错位）。 -->
-        <div
-          class="main-wrap"
-          :class="{ 'flush-left': !showLeftCluster, 'flush-right': !rightSidebarVisible }"
-        >
-          <MainArea v-if="cfg.loaded" />
-          <BroadcastBar v-if="session.broadcastTargetCount > 0 && pane.activeTabIsBroadcast" />
-        </div>
-
-        <!-- 右分割条 + 右栏：与左侧卡片同款圆角浮层，右侧/底部留白，分割条即两卡之间的间隙 -->
-        <div
-          v-if="rightSidebarVisible"
-          class="splitter-zone"
-          @pointerdown="onSplitterPointerDown('right', $event)"
-        >
-          <SplitBar />
-        </div>
-        <div
-          v-show="rightSidebarVisible"
-          class="right-cluster"
-          :class="{ 'dock-hint': dockHint === 'right' }"
-        >
-          <SidePanel
-            dock-side="right"
-            embedded
-            :style="{ width: `${store.rightWidth}px` }"
-          />
-        </div>
-
-        <!-- 拖拽 dock 时跟随鼠标的预览（pointer-events:none，不拦截指针事件） -->
-        <div
-          v-if="draggingGhost"
-          class="drag-ghost"
-          :style="{ left: draggingGhost?.x + 'px', top: draggingGhost?.y + 'px' }"
-        >
-          <span class="ghost-icon" v-html="ghostPanel ? getPanelIconSvg(ghostPanel.id) : ''" />
-          <span class="ghost-title">{{ ghostPanel?.title }}</span>
-        </div>
+        <!-- 底部状态栏（编码 / 语言 / 活动会话 / 连接信息） -->
+        <StatusBar />
       </div>
-
-      <!-- 底部状态栏（编码 / 语言 / 活动会话 / 连接信息） -->
-      <StatusBar />
     </div>
   </div>
   <!-- 群发目标选择弹窗（全局挂载，由顶部「会话」菜单触发，挂载点无关，内部 Teleport 到 body） -->
@@ -506,11 +510,23 @@ button, input, select, textarea, optgroup, option {
   contain: layout paint style;
 }
 
+/* 主体外框：完整的一圈边框（四边 + 四角圆角），把工作区与状态栏包成一张大圆角面板。
+   顶边即标签下方那条横线，颜色取 --bg-base（选中标签填充色），与选中标签连成一体。 */
+.window-frame {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 2px solid var(--bg-base);
+  border-radius: 8px;
+}
+
 .workbench {
   flex: 1;
   display: flex;
   width: 100%;
-  height: 100%;
+  min-height: 0;
   overflow: hidden;
   /* 卡片之间的间隙直接露出标题栏底色：左右侧栏与主区之间形成一条与标题栏同色的
      分隔带，视觉上把三块内容分成浮在窗口底色上的独立卡片 */
@@ -526,7 +542,7 @@ button, input, select, textarea, optgroup, option {
   flex-direction: row;
   flex-shrink: 0;
   min-width: 0;
-  /* 顶部 2px 留白 = 原先标题栏底部分隔线的高度，让三块卡片整体从标题栏下方让出同一距离 */
+  /* 顶部 2px 留白：与标题栏底部 2px 分隔线之间保留一丝间隙，三块卡片从同一基线开始 */
   margin: 2px 0 4px 4px;
   background: var(--bg-base);
   border-radius: 8px;
