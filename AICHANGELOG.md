@@ -1,5 +1,23 @@
 # AI 变更记录
 
+## 2026-12-12 AI 模式改为提示符行内交互，AI 设置并入设置页
+- 背景/动机：AI 辅助要像 opencode TUI 一样直接在终端当前提示符处输入，而不是底部独立输入栏；dock 上单独的「AI 设置」入口与设置页重复。
+- 关键改动点：`aiStore` 改为 `targetSessionId` 绑定，收集活动会话最近输出与 cwd 调 `ai_chat`；`TerminalCanvas` 按快照光标行（`cursor_y - display_offset` 与 gutter 宽度）绝对定位覆盖层，渲染「机器人 + ❯ + 输入框」，输入直接发模型、不进 PTY；返回后在提示符上方（空间不足翻到下方）展开浮层，Enter 执行 / Tab 插入 / Esc 取消，执行前按当前命令行内容发等量 `\x7f` 清空；切 tab、断线、进入 alt-screen、回看历史、组件卸载时自动退出；删除 `AiBar.vue`；`AiSettingsPage.vue` 并入 `SettingsPage.vue` 的「AI 助手」分组，`panelStore` 移除 `ai` 面板与 `Alt+Shift+A`，机器人图标仅保留给覆盖层。
+- 约束与权衡：用 HTML 覆盖层而非改写 shell PS1，规避 zsh/bash/fish/PowerShell 提示符定制差异；输入框持有焦点，键盘事件不会写入 PTY；`aiStore` 由「底部栏」重写为「内嵌」后，dev 模式旧实例不会随 HMR 替换（Pinia setup store 未注册 `acceptHMRUpdate`），需整页刷新，曾据此排查「Alt+I 无效」的假象。
+- 验证：`vue-tsc --noEmit`、`vite build` 通过。
+
+## 2026-12-12 新增中国风主题并精简主题列表到 12 套
+- 背景/动机：用户希望补充中国风配色，并把主题总数收敛到 12 个、删除色系相近的。
+- 关键改动点：`theme.ts` 新增玄青（深）、宫墙（深）、青花瓷（浅）、水墨（浅）四套，各带 ANSI 16 色板；删除 Catppuccin Macchiato / Frappé 与 One Light / Tokyo Night Day；`config.rs` 的 `boot_background_color` 同步补四套启动底色并清理已删主题。
+- 约束与权衡：浅色主题的 ANSI 颜色统一压深，保证白底可读；被删主题若仍写在配置里会回退 Mocha 显示，需在主题页重选。
+- 验证：`vue-tsc --noEmit`、`cargo check` 通过。
+
+## 2026-12-12 标题栏标签下横线与主体大圆角外框
+- 背景/动机：希望标签下方有一条与选中标签同色相连的横线，并延伸成包住标签线以下整个主体的圆角矩形。
+- 关键改动点：`TitleBar` 移除自身 `border-bottom`，横线改由 `App.vue` 新增的 `.window-frame` 统一绘制；`.window-frame` 包住 `.workbench` 与 `StatusBar`，`border: 2px solid var(--bg-base)` + `border-radius: 8px` + `overflow: hidden`，颜色取选中标签填充色，横线两端随圆角收口；`.workbench` 去掉 `height: 100%`、改用 `min-height: 0` 适配新的 flex 列容器。
+- 约束与权衡：边框色与窗口底色相同，左右下三边主要靠内侧标签色带衬出轮廓；Linux 窗口不透明、未启用 `transparent`，因此这是窗口内部的圆角框，不是操作系统窗口本身的圆角。
+- 验证：`vite build` 通过。
+
 ## 2026-12-11 右键菜单新增字符高亮色板与按色清除
 - 背景/动机：用户希望选中字符后右键可以用多种颜色高亮，且标记多色后能按颜色分类单独清除某一种。
 - 关键改动点：`TerminalCanvas.vue` 右键打开时一次性冻结选区输入到 `pendingMarkInputs`（selection 是非响应式 let、且快照可能漂移，模板不能现算），驱动 `ctxCanHighlight` / `ctxMarkColors` 两个 ref；菜单新增「字符高亮」段——9 色平铺色板（无选区/alt-screen 置灰、title 引导先选字符）、已用颜色芯片（色点 + 名称 + ×，点 × 只清该色）、清除全部高亮按钮；`onContextMenu` 在 `nextTick` 后量菜单尺寸 clamp 到视口防右下角溢出，`.term-ctx` 加 max-width/height + 滚动；`onMounted`/`onUnmounted` 对称注册/注销 `CHAR_MARK_EVENT`。

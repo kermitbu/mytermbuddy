@@ -33,8 +33,7 @@ export type PanelId =
   | "theme"
   | "ssh-keys"
   | "resource-monitor"
-  | "data-ferry"
-  | "ai";
+  | "data-ferry";
 
 /** 单个面板的状态 */
 export interface Panel {
@@ -70,7 +69,6 @@ export const PANEL_SHORTCUTS: Partial<Record<PanelId, string>> = {
   "resource-monitor": "Alt+Shift+M",
   "data-ferry": "Alt+Shift+V",
   theme: "Alt+Shift+T",
-  ai: "Alt+Shift+A",
 };
 // 注：设置面板的快捷键沿用可配置项 config.shortcuts.openSettings（默认 Ctrl+,），
 // 走 App.vue 既有 openSettings 分支，不在此固定映射中重复绑定。
@@ -87,7 +85,6 @@ const INITIAL_PANELS: Panel[] = [
   { id: "command-history", icon: "🐚", title: "命令历史",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "resource-monitor", icon: "💻", title: "资源监控",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "data-ferry",       icon: "🚢", title: "数据摆渡",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
-  { id: "ai",               icon: "🤖", title: "AI 设置",    defaultSide: "right", dockSide: "right", active: false, openIn: "page" },
   { id: "theme",            icon: "🎨", title: "主题",       defaultSide: "right", dockSide: "right", active: false, openIn: "page" },
   { id: "settings",         icon: "⚙️", title: "设置",       defaultSide: "right", dockSide: "right", active: false, openIn: "page" },
 ];
@@ -195,7 +192,6 @@ export const usePanelStore = defineStore("panel", () => {
     "search",
     "ssh-keys",
     "data-ferry",
-    "ai",
   ];
   const isPanelEnabled = (id: PanelId): boolean => {
     if (ALWAYS_AVAILABLE.includes(id)) return true;

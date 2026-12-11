@@ -7,6 +7,7 @@
  * - 终端：回滚行数 / 复制去尾随空白 / 关闭运行中会话二次确认 / 默认 shell
  * - 连接：SSH 超时 / 保活间隔
  * - 快捷键：命令面板 / 打开设置 / 搜索 / 新建终端 / 复制 / 粘贴 / 清屏 / 关闭 tab / 切换 tab / 全选
+ * - AI 助手：OpenAI 兼容接口地址 / 模型 / API Key（加密存储）/ 采样参数 / 连接测试 / 唤起快捷键
  * - 系统集成：资源管理器右键菜单（写 HKCU 注册表，实时读取状态）
  *
  * 关闭方式：右上角 × 按钮、Esc 键、再次点击活动栏设置图标。
@@ -95,6 +96,77 @@ const toggleShellIntegration = async () => {
   }
 };
 
+// ===== AI 助手 =====
+
+/** AES 加密存储中的命名空间 / 键（与后端 ai.rs 保持一致） */
+const SECRET_NS = "ai";
+const SECRET_KEY = "apiKey";
+
+const apiKey = ref("");
+const keyLoaded = ref(false);
+const keyStatus = ref("");
+const testing = ref(false);
+const testStatus = ref("");
+const testError = ref("");
+
+/** 读取已保存的 API Key（password 输入框，用户可修改后重新保存） */
+const loadApiKey = async () => {
+  try {
+    const value = await invoke<string | null>("secret_kv_get", {
+      ns: SECRET_NS,
+      k: SECRET_KEY,
+    });
+    apiKey.value = value ?? "";
+    keyLoaded.value = true;
+  } catch (err) {
+    keyStatus.value = `读取密钥失败：${String(err)}`;
+  }
+};
+
+/** 保存密钥：留空时删除，避免加密存储里残留空串 */
+const saveApiKey = async () => {
+  const key = apiKey.value.trim();
+  try {
+    if (key) {
+      await invoke("secret_kv_set", { ns: SECRET_NS, k: SECRET_KEY, v: key });
+      keyStatus.value = "已保存到本机加密存储";
+    } else {
+      await invoke("secret_kv_remove", { ns: SECRET_NS, k: SECRET_KEY });
+      keyStatus.value = "已清除密钥（本地服务通常无需鉴权）";
+    }
+    apiKey.value = key;
+  } catch (err) {
+    keyStatus.value = `保存失败：${String(err)}`;
+  }
+};
+
+/** AI 配置由 configStore 防抖落盘；测试前先同步写一次，保证后端读到的是最新值 */
+const flushAiConfig = async () => {
+  // 数字输入框被清空时 v-model.number 会得到空串，先收敛成合法数值再落盘
+  const ai = cfg.config.ai;
+  const temperature = Number(ai.temperature);
+  const maxTokens = Number(ai.maxTokens);
+  ai.temperature = Number.isFinite(temperature) ? Math.min(2, Math.max(0, temperature)) : 0.2;
+  ai.maxTokens = Number.isFinite(maxTokens) ? Math.min(32768, Math.max(0, Math.trunc(maxTokens))) : 1024;
+  await invoke("set_config", { config: cfg.config });
+};
+
+const testAiConnection = async () => {
+  if (testing.value) return;
+  testing.value = true;
+  testStatus.value = "";
+  testError.value = "";
+  try {
+    await saveApiKey();
+    await flushAiConfig();
+    testStatus.value = await invoke<string>("ai_test");
+  } catch (err) {
+    testError.value = String(err);
+  } finally {
+    testing.value = false;
+  }
+};
+
 /** 关闭设置页：复用 selectPanel 的切换语义（当前已开 → 关闭并取消图标高亮） */
 const close = () => panel.selectPanel("settings");
 
@@ -120,6 +192,7 @@ const onKeydown = (e: KeyboardEvent) => {
 onMounted(() => {
   window.addEventListener("keydown", onKeydown);
   void loadShellIntegration();
+  void loadApiKey();
 });
 onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 </script>
@@ -457,7 +530,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
       <section class="settings-group">
         <h2 class="group-title">快捷键</h2>
         <p class="group-note">格式为修饰键 + 主键，如 <code>Ctrl+Shift+P</code>；留空表示禁用该快捷键。</p>
-        <p class="group-note">左侧 Dock 图标固定快捷键（不可配置）：<code>Alt+Shift+S</code> 会话管理、<code>Alt+Shift+F</code> 文件管理、<code>Alt+Shift+Q</code> 搜索、<code>Alt+Shift+D</code> SSH 密钥、<code>Alt+Shift+C</code> 快速命令、<code>Alt+Shift+H</code> 命令历史、<code>Alt+Shift+M</code> 资源监控、<code>Alt+Shift+V</code> 数据摆渡、<code>Alt+Shift+T</code> 主题、<code>Alt+Shift+A</code> AI 设置；「打开设置」在下方单独配置（默认 <code>Ctrl+,</code>）。</p>
+        <p class="group-note">左侧 Dock 图标固定快捷键（不可配置）：<code>Alt+Shift+S</code> 会话管理、<code>Alt+Shift+F</code> 文件管理、<code>Alt+Shift+Q</code> 搜索、<code>Alt+Shift+D</code> SSH 密钥、<code>Alt+Shift+C</code> 快速命令、<code>Alt+Shift+H</code> 命令历史、<code>Alt+Shift+M</code> 资源监控、<code>Alt+Shift+V</code> 数据摆渡、<code>Alt+Shift+T</code> 主题；「打开设置」在下方单独配置（默认 <code>Ctrl+,</code>）。</p>
 
         <div class="setting-row">
           <div class="setting-info">
@@ -566,6 +639,117 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
           </div>
           <div class="setting-control">
             <input v-model="cfg.config.shortcuts.selectAll" class="key-input" type="text" />
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== AI 助手 ===== -->
+      <section class="settings-group">
+        <h2 class="group-title">AI 助手（OpenAI 兼容）</h2>
+        <p class="group-note">
+          在终端中按唤起快捷键进入 AI 模式：当前提示符行显示机器人图标，输入内容直接发送给大模型，
+          返回的命令需确认后才会写入终端。内置提示词参考 opencode 的终端助手风格。
+        </p>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">接口地址</div>
+            <div class="setting-desc">
+              填到 <code>/v1</code> 即可，调用时会自动追加
+              <code>/chat/completions</code>。例如 OpenAI：
+              <code>https://api.openai.com/v1</code>；Ollama：
+              <code>http://127.0.0.1:11434/v1</code>。
+            </div>
+          </div>
+          <div class="setting-control wide-control">
+            <input
+              v-model="cfg.config.ai.baseUrl"
+              type="text"
+              spellcheck="false"
+              placeholder="https://api.openai.com/v1"
+            />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">模型</div>
+            <div class="setting-desc">模型名需与服务端一致，如 <code>gpt-4o-mini</code>、<code>qwen2.5-coder</code>。</div>
+          </div>
+          <div class="setting-control wide-control">
+            <input
+              v-model="cfg.config.ai.model"
+              type="text"
+              spellcheck="false"
+              placeholder="gpt-4o-mini"
+            />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">API Key</div>
+            <div class="setting-desc">
+              加密保存在本机，不写入 <code>config.yaml</code>；本地无鉴权服务可留空。
+            </div>
+          </div>
+          <div class="setting-control wide-control">
+            <input
+              v-model="apiKey"
+              type="password"
+              autocomplete="new-password"
+              spellcheck="false"
+              :placeholder="keyLoaded ? '未设置（本地服务可留空）' : '读取中…'"
+            />
+            <button class="mini-btn" @click="saveApiKey">保存密钥</button>
+          </div>
+        </div>
+        <div v-if="keyStatus" class="status-line">{{ keyStatus }}</div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">采样温度</div>
+            <div class="setting-desc">0-2，越低越稳定；生成命令建议 0-0.3。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model.number="cfg.config.ai.temperature" type="number" min="0" max="2" step="0.1" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">最大输出 token</div>
+            <div class="setting-desc">0 表示不传该字段；部分本地服务要求必填。</div>
+          </div>
+          <div class="setting-control">
+            <input v-model.number="cfg.config.ai.maxTokens" type="number" min="0" max="32768" step="128" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">连接测试</div>
+            <div class="setting-desc">发送一条极短请求，验证地址、密钥与模型是否可用。</div>
+          </div>
+          <div class="setting-control wide-control">
+            <button class="mini-btn" :disabled="testing" @click="testAiConnection">
+              {{ testing ? "测试中…" : "测试连接" }}
+            </button>
+          </div>
+        </div>
+        <div v-if="testStatus" class="status-line ok">{{ testStatus }}</div>
+        <div v-if="testError" class="status-line error">{{ testError }}</div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">AI 模式快捷键</div>
+            <div class="setting-desc">
+              在终端中按下该组合键，会在当前提示符行进入 AI 模式；输入内容发给大模型而非 shell。
+              返回命令后 <code>Enter</code> 执行、<code>Tab</code> 插入到命令行、<code>Esc</code> 取消。
+            </div>
+          </div>
+          <div class="setting-control">
+            <input v-model="cfg.config.shortcuts.aiMode" class="key-input" type="text" spellcheck="false" placeholder="Alt+I" />
           </div>
         </div>
       </section>
@@ -792,9 +976,29 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
   font-size: calc(var(--ui-font-size) - 1px);
   cursor: pointer;
 }
-.mini-btn:hover {
+.mini-btn:hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--fg);
+}
+.mini-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* AI 密钥 / 连接测试的提示行 */
+.status-line {
+  margin-top: 6px;
+  font-size: calc(var(--ui-font-size) - 2px);
+  line-height: 1.5;
+  color: var(--fg-dim);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.status-line.ok {
+  color: var(--success);
+}
+.status-line.error {
+  color: var(--danger);
 }
 
 /* 数字输入框隐藏 spinner，与弹窗风格一致 */
