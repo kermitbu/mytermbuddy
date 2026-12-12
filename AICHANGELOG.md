@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-12-12 主题设置并入设置页独立「主题」分区，移除独立主题页
+- 背景/动机：主题原先在设置页「外观」里只有一个下拉框 + 「预览」按钮跳独立主题页（Dock 🎨 / `Alt+Shift+T`），入口分散、体验割裂。要求把主题卡片直接放进设置页作为一个独立分类区块，并不再保留独立主题页。
+- 关键改动点：
+  1. `SettingsPage.vue` 新增 `data-section="theme"` 的「主题」区块：复用原主题页的卡片网格（主题自身色板画的界面预览 + 16 色 ANSI 色条 + 选中打勾），点击 `chooseTheme` 写 `cfg.config.theme`，由 configStore 的 watch 即时应用并防抖落盘；`SECTIONS` 增加「主题」导航项；移除「外观」里的主题下拉框、「预览」按钮与 `openThemePage`；快捷键说明去掉 `Alt+Shift+T`。
+  2. `panelStore.ts` 删除 `theme` 面板（`PanelId`、`INITIAL_PANELS`、`ALWAYS_AVAILABLE`、`PANEL_SHORTCUTS` 的 `Alt+Shift+T`），相关注释同步为「设置页」；`icons.ts` 删除调色板图标；`MainArea.vue` 删除 `ThemePage` 异步组件与模板分支；`commands.ts` 删除「打开主题页」命令；删除 `ThemePage.vue`；`ActivityBar.vue` 禁用提示文案改为「当前显示设置页面」。
+- 约束与权衡：命令中心保留 5 条「切换主题：xxx」，主题切换不依赖设置页；卡片预览用各主题自带色板，不受当前主题影响；独立页移除后 `Alt+Shift+T` 释放，未再分配给其他面板；设置页主题区块放在「外观」之后，外观区只留字号/光标等非配色项。
+- 验证：当前环境无 node/npm 运行时，`vue-tsc --noEmit`、`vite build` 未执行；改动为模板/样式与面板注册表删除，需实机确认主题卡片选中态与切换即时生效。
+
 ## 2026-12-12 设置页改为「左侧分类栏 + 圆角卡片分块」
 - 背景/动机：设置页原先是单列长滚动（各分类只有一条下划线标题），项多了以后找不到位置、观感松散。要求改成侧栏式导航，各设置类型独立成块，每块放进圆角矩形。
 - 关键改动点：`SettingsPage.vue` 模板拆成 `.sp-layout` 两列——左侧 `.sp-nav` 分类栏（外观/终端/连接/X11 转发/快捷键/AI 助手/系统集成，`SECTIONS` 常量定义），右侧 `.settings-body` 滚动区；每个 `<section class="settings-group">` 加 `data-section` 锚点并改为卡片样式（`--bg-elevated` 底 + `--border` 描边 + 12px 圆角 + 内边距），分组标题去掉下划线、改为常规前景色加粗；导航项选中态用 `--accent-soft` 底 + 左侧 2px 指示条；滚动联动以视口 35% 处为探测线（`onScroll`），点导航用 `scrollIntoView({ behavior: "smooth" })` 跳转并立即高亮，滚到底部时强制高亮最后一节；窗口宽度 < 880px 时收起分类栏。

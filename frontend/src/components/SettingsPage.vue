@@ -3,7 +3,8 @@
  * SettingsPage —— 主区设置页面（VSCode 风格独立 Tab 页）
  *
  * 所有设置项直连 configStore（~/.myterm/config.yaml），改动即生效并防抖落盘：
- * - 外观：主题 / 界面语言 / 界面字号 / 终端字号 / 光标样式 / 光标闪烁 / 行号 / 时间戳
+ * - 外观：界面语言 / 界面字号 / 终端字号 / 光标样式 / 光标闪烁 / 行号 / 时间戳
+ * - 主题：配色卡片网格（界面色板 + 终端 ANSI 色条），点击即生效
  * - 终端：回滚行数 / 复制去尾随空白 / 关闭运行中会话二次确认 / 默认 shell
  * - 连接：SSH 超时 / 保活间隔
  * - 快捷键：命令面板 / 打开设置 / 搜索 / 新建终端 / 复制 / 粘贴 / 清屏 / 关闭 tab / 切换 tab / 全选
@@ -170,8 +171,10 @@ const testAiConnection = async () => {
 /** 关闭设置页：复用 selectPanel 的切换语义（当前已开 → 关闭并取消图标高亮） */
 const close = () => panel.selectPanel("settings");
 
-/** 打开主题页（主题卡片预览比下拉框更直观） */
-const openThemePage = () => panel.selectPanel("theme");
+/** 选择主题（写配置 → configStore 的 watch 自动 apply + 落盘） */
+const chooseTheme = (id: string) => {
+  if (cfg.config.theme !== id) cfg.config.theme = id;
+};
 
 /** 恢复默认（后端 reset_config → 前端同步） */
 const resetting = ref(false);
@@ -188,6 +191,7 @@ const resetAll = async () => {
 /** 左侧分类导航：id 与各 `<section data-section="…">` 一一对应 */
 const SECTIONS = [
   { id: "appearance", label: "外观" },
+  { id: "theme", label: "主题" },
   { id: "terminal", label: "终端" },
   { id: "connection", label: "连接" },
   { id: "x11", label: "X11 转发" },
@@ -263,19 +267,6 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
       <!-- ===== 外观 ===== -->
       <section class="settings-group" data-section="appearance">
         <h2 class="group-title">外观</h2>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">主题</div>
-            <div class="setting-desc">界面与终端的配色风格，点击右侧按钮可在主题页预览全部配色。</div>
-          </div>
-          <div class="setting-control wide-control">
-            <select v-model="cfg.config.theme">
-              <option v-for="t in THEMES" :key="t.id" :value="t.id">{{ t.label }}</option>
-            </select>
-            <button class="mini-btn" @click="openThemePage">预览</button>
-          </div>
-        </div>
 
         <div class="setting-row">
           <div class="setting-info">
@@ -361,6 +352,45 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
               <span class="sp-switch-track" />
             </label>
           </div>
+        </div>
+      </section>
+
+      <!-- ===== 主题 ===== -->
+      <section class="settings-group" data-section="theme">
+        <h2 class="group-title">主题</h2>
+        <p class="group-note">配色风格立即应用到界面与终端，保存在 config.yaml 中，重启后保持。</p>
+
+        <div class="theme-grid">
+          <button
+            v-for="t in THEMES"
+            :key="t.id"
+            class="theme-card"
+            :class="{ selected: cfg.config.theme === t.id }"
+            :title="`使用 ${t.label}`"
+            @click="chooseTheme(t.id)"
+          >
+            <!-- 预览：用主题自身色板绘制，不依赖当前全局变量 -->
+            <div class="card-preview" :style="{ background: t.ui.base }">
+              <div class="preview-panel" :style="{ background: t.ui.panel, borderColor: t.ui.border }">
+                <span class="dot" :style="{ background: t.ui.accent }" />
+                <span class="dot" :style="{ background: t.ui.danger }" />
+                <span class="dot" :style="{ background: t.ui.success }" />
+                <span class="preview-fg" :style="{ color: t.ui.fg }">Aa</span>
+                <span class="preview-muted" :style="{ color: t.ui.fgDim }">终端</span>
+              </div>
+              <!-- 终端 16 色板，直观看出 ANSI 配色差异 -->
+              <div class="ansi-strip">
+                <span v-for="(c, i) in t.term.ansi16" :key="i" :style="{ background: c }" />
+              </div>
+            </div>
+            <div class="card-meta">
+              <div class="card-title-row">
+                <span class="card-title">{{ t.label }}</span>
+                <span v-if="cfg.config.theme === t.id" class="card-check">✓</span>
+              </div>
+              <div class="card-desc">{{ t.desc }}</div>
+            </div>
+          </button>
         </div>
       </section>
 
@@ -583,7 +613,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
       <section class="settings-group" data-section="shortcuts">
         <h2 class="group-title">快捷键</h2>
         <p class="group-note">格式为修饰键 + 主键，如 <code>Ctrl+Shift+P</code>；留空表示禁用该快捷键。</p>
-        <p class="group-note">左侧 Dock 图标固定快捷键（不可配置）：<code>Alt+Shift+S</code> 会话管理、<code>Alt+Shift+F</code> 文件管理、<code>Alt+Shift+Q</code> 搜索、<code>Alt+Shift+D</code> SSH 密钥、<code>Alt+Shift+C</code> 快速命令、<code>Alt+Shift+H</code> 命令历史、<code>Alt+Shift+M</code> 资源监控、<code>Alt+Shift+V</code> 数据摆渡、<code>Alt+Shift+T</code> 主题；「打开设置」在下方单独配置（默认 <code>Ctrl+,</code>）。</p>
+        <p class="group-note">左侧 Dock 图标固定快捷键（不可配置）：<code>Alt+Shift+S</code> 会话管理、<code>Alt+Shift+F</code> 文件管理、<code>Alt+Shift+Q</code> 搜索、<code>Alt+Shift+D</code> SSH 密钥、<code>Alt+Shift+C</code> 快速命令、<code>Alt+Shift+H</code> 命令历史、<code>Alt+Shift+M</code> 资源监控、<code>Alt+Shift+V</code> 数据摆渡；「打开设置」在下方单独配置（默认 <code>Ctrl+,</code>）。</p>
 
         <div class="setting-row">
           <div class="setting-info">
@@ -1050,7 +1080,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
   width: 150px;
 }
 
-/* 主题项：下拉框 + 预览按钮并排 */
+/* 宽控件：输入框/下拉框 + 按钮并排 */
 .wide-control {
   width: 200px;
   display: flex;
@@ -1059,6 +1089,102 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 .wide-control select {
   flex: 1;
   min-width: 0;
+}
+
+/* ===== 主题卡片：用主题自身色板预览，不依赖当前全局变量 ===== */
+.theme-grid {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+.theme-card {
+  display: flex;
+  flex-direction: column;
+  /* 显式 stretch + 子项 100% 宽：个别 WebView 内核对 <button> 上的 flex 子项默认收缩为内容宽，
+     会导致预览区只占卡片一半宽度 */
+  align-items: stretch;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-panel);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s, transform 0.12s;
+}
+.theme-card:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+.theme-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+
+.card-preview {
+  width: 100%;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.preview-panel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 9px;
+  border: 1px solid;
+  border-radius: 5px;
+}
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.preview-fg {
+  margin-left: 4px;
+  font-size: var(--ui-font-size);
+  font-weight: 600;
+}
+.preview-muted {
+  margin-left: auto;
+  font-size: calc(var(--ui-font-size) - 2px);
+}
+.ansi-strip {
+  display: flex;
+  gap: 3px;
+}
+.ansi-strip span {
+  flex: 1;
+  height: 6px;
+  border-radius: 2px;
+}
+.card-meta {
+  width: 100%;
+  padding: 9px 12px 11px;
+  border-top: 1px solid var(--border);
+}
+.card-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.card-title {
+  font-size: var(--ui-font-size);
+  font-weight: 600;
+  color: var(--fg);
+}
+.card-check {
+  font-size: calc(var(--ui-font-size) - 1px);
+  color: var(--accent);
+}
+.card-desc {
+  margin-top: 3px;
+  font-size: calc(var(--ui-font-size) - 1px);
+  line-height: 1.5;
+  color: var(--fg-dim);
 }
 
 .setting-control select,

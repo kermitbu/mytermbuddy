@@ -1,7 +1,7 @@
 /**
  * Panel Store —— 管理固定 Dock 面板的状态
  *
- * - 维护全部固定面板（会话/文件/快速命令/搜索/历史/设置/密钥/资源监控/数据摆渡/主题）
+ * - 维护全部固定面板（会话/文件/快速命令/搜索/历史/设置/密钥/资源监控/数据摆渡）
  * - 每个面板独立维护 dockSide（'left' | 'right'）和 active（是否独占显示）
  * - 左栏/右栏各最多显示一个面板（VSCode 独占模式）
  * - 左/右栏宽度可拖拽调整
@@ -22,7 +22,7 @@ import { usePaneStore } from "./paneStore";
 
 export type DockSide = "left" | "right";
 
-/** 面板 ID（固定 7 个，不允许动态增减） */
+/** 面板 ID（固定，不允许动态增减） */
 export type PanelId =
   | "sessions"
   | "file-tree"
@@ -30,7 +30,6 @@ export type PanelId =
   | "search"
   | "command-history"
   | "settings"
-  | "theme"
   | "ssh-keys"
   | "resource-monitor"
   | "data-ferry";
@@ -55,8 +54,7 @@ export interface Panel {
 
 /** Dock 图标快捷键（固定映射，按用户指定键位）。
  *  采用 Alt+Shift+字母：避开现有不带 Shift 的 Alt+字母（复制/搜索/新建/关标签）
- *  及 Ctrl+Shift+字母（命令面板/清屏等）；Alt+Shift+T 也与 Alt+T 时间戳互不干扰
- *  （时间戳 handler 要求 !shiftKey）。settings 用 Ctrl+, 与既有 openSettings 一致。
+ *  及 Ctrl+Shift+字母（命令面板/清屏等）；settings 用 Ctrl+, 与既有 openSettings 一致。
  *  固定映射而非 config 项：与布局开关（Ctrl+B 系列）一致，属导航类固定键。
  *  由 App.vue 全局捕获阶段匹配后调 selectPanel（其内统一拦截禁用规则）。 */
 export const PANEL_SHORTCUTS: Partial<Record<PanelId, string>> = {
@@ -68,12 +66,11 @@ export const PANEL_SHORTCUTS: Partial<Record<PanelId, string>> = {
   "command-history": "Alt+Shift+H",
   "resource-monitor": "Alt+Shift+M",
   "data-ferry": "Alt+Shift+V",
-  theme: "Alt+Shift+T",
 };
 // 注：设置面板的快捷键沿用可配置项 config.shortcuts.openSettings（默认 Ctrl+,），
 // 走 App.vue 既有 openSettings 分支，不在此固定映射中重复绑定。
 
-/** 8 个面板的初始定义（固定，不允许动态增减；settings 为主区页面固定最底部，其余按 dockSide 归左右栏）。
+/** 固定面板的初始定义（不允许动态增减；settings 为主区页面固定最底部，其余按 dockSide 归左右栏）。
  *  默认列归属：左栏 = 会话管理 / 文件管理 / 搜索 / SSH 密钥；右栏 = 快速命令 / 命令历史 / 资源监控。
  *  搜索面板（search）功能为搜索主窗体终端文本（VSCode 风格），已接 Rust 全缓冲区搜索。 */
 const INITIAL_PANELS: Panel[] = [
@@ -85,14 +82,13 @@ const INITIAL_PANELS: Panel[] = [
   { id: "command-history", icon: "🐚", title: "命令历史",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "resource-monitor", icon: "💻", title: "资源监控",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "data-ferry",       icon: "🚢", title: "数据摆渡",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
-  { id: "theme",            icon: "🎨", title: "主题",       defaultSide: "right", dockSide: "right", active: false, openIn: "page" },
   { id: "settings",         icon: "⚙️", title: "设置",       defaultSide: "right", dockSide: "right", active: false, openIn: "page" },
 ];
 
 export const usePanelStore = defineStore("panel", () => {
   // --- state ---
 
-  /** 7 个固定面板（ref 包裹数组，数组元素的 dockSide/active 会响应式变化） */
+  /** 默认面板列表（ref 包裹数组，数组元素的 dockSide/active 会响应式变化） */
   const panels = ref<Panel[]>(INITIAL_PANELS.map((p) => ({ ...p })));
 
   /** 左栏宽度（px，可拖拽调整） */
@@ -165,14 +161,14 @@ export const usePanelStore = defineStore("panel", () => {
 
   /**
    * 主区当前是否有可交互的终端内容：存在具体会话（activeSessionId），
-   * 且主区未被设置/主题整页替换（mainPage）。搜索、快速命令等以此为前提。
+   * 且主区未被设置整页替换（mainPage）。搜索、快速命令等以此为前提。
    */
   const hasTerminalContent = computed(
     () => !!pane.activeSessionId && mainPage.value === null,
   );
 
   /** 资源监控目标：活动终端是 SSH 会话时采远端（exec 读 /proc），
-   *  本地会话时采本机（Rust 端 sysinfo）。无终端或主区被设置/主题页替换时为 null。 */
+   *  本地会话时采本机（Rust 端 sysinfo）。无终端或主区被设置页替换时为 null。 */
   const monitorTarget = computed<{ kind: "local" | "ssh"; sessionId: string } | null>(() => {
     const sid = pane.activeSessionId;
     if (!sid || mainPage.value !== null) return null;
@@ -181,14 +177,13 @@ export const usePanelStore = defineStore("panel", () => {
     return { kind: tab.ssh ? "ssh" : "local", sessionId: sid };
   });
 
-  /** 面板启用规则：会话管理是打开终端的入口，主题/设置是主区页面，搜索面板在无终端时
+  /** 面板启用规则：会话管理是打开终端的入口，设置是主区页面，搜索面板在无终端时
    *  也会显示「请先打开终端会话」占位，SSH 密钥管理（生成/导入密钥）也不依赖终端，
-   *  因此这五者始终可用（快捷键能打开并有反馈）；资源监控跟随活动终端（本地/SSH 均可）；
+   *  因此这些面板始终可用（快捷键能打开并有反馈）；资源监控跟随活动终端（本地/SSH 均可）；
    *  其余面板（文件管理、命令历史、快速命令）都需要主区有终端内容，
    *  无 tab 时 Activity Bar 图标禁用，已打开的面板在最后一个会话关闭时自动收起。 */
   const ALWAYS_AVAILABLE: PanelId[] = [
     "sessions",
-    "theme",
     "settings",
     "search",
     "ssh-keys",
@@ -202,7 +197,7 @@ export const usePanelStore = defineStore("panel", () => {
 
   /** 所有终端会话关闭时，依附主窗体的 sidebar 面板随之关闭（dock 图标此时也已禁用）：
    *  active 置空后 activeLeft/RightPanel 变 null，SidePanel 与分隔条一起消失。
-   *  只看活动会话 id：设置/主题页仅替换主区显示，终端仍在，不因此关闭侧栏。 */
+   *  只看活动会话 id：设置页仅替换主区显示，终端仍在，不因此关闭侧栏。 */
   watch(
     () => pane.activeSessionId,
     (sid) => {
@@ -242,7 +237,7 @@ export const usePanelStore = defineStore("panel", () => {
     if (target.openIn === "page") {
       const opening = mainPage.value !== target.id;
       mainPage.value = opening ? target.id : null;
-      // 主区页面互斥：同一时间只高亮一个页面型面板（设置 / 主题 / AI）
+      // 主区页面互斥：同一时间只高亮一个页面型面板（当前只有设置）
       if (opening) {
         for (const p of panels.value) {
           if (p.openIn === "page" && p.id !== target.id) p.active = false;

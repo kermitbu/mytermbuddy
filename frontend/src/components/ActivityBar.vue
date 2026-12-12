@@ -30,7 +30,7 @@ const panelDisabledReason = (id: PanelId): string | null => {
     return "资源监控跟随活动终端，请先打开本地或 SSH 终端";
   }
   return store.mainPage
-    ? "当前显示设置/主题页面，请先回到终端"
+    ? "当前显示设置页面，请先回到终端"
     : "请先打开一个终端会话";
 };
 

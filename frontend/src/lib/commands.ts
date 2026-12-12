@@ -86,7 +86,6 @@ export const useCommandItems = (): ComputedRef<CommandItem[]> => {
     { id: "search", label: "搜索终端内容", group: "导航", hint: cfg.config.shortcuts.search, run: openSearch },
     { id: "history", label: "打开命令历史", group: "导航", run: openHistory },
     { id: "settings", label: "打开设置", group: "导航", run: () => panel.selectPanel("settings") },
-    { id: "theme-page", label: "打开主题页", group: "导航", run: () => panel.selectPanel("theme") },
     ...THEMES.map<CommandItem>((t) => ({
       id: `theme-${t.id}`,
       label: `切换主题：${t.label}`,
