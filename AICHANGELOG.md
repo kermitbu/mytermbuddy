@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-12-12 校正设置页 / 开始界面与实际行为不符的描述
+- 背景/动机：Alt+N 文案已改为「新建会话」，顺带把周边用户可见文案与实现逐条对照，发现四处描述与代码行为不一致或过时。
+- 关键改动点：
+  - `settings.shortcut.selectAll.desc`：原文「选中当前终端的全部回滚内容」，实际 `TerminalCanvas` 的全选只把选区设成 `{0,0}~{rows-1,cols-1}`（仅可见区、不含回滚），改为「可见区域的全部内容（不含回滚历史）」，与 `tips.app.selectAll.long` 已有的「可见文本内容」口径统一。
+  - `settings.shortcut.clearScreen.desc`：原文只说「发送 Ctrl+L」，实际先 `clear_session` 清可见区与回滚、再发 Ctrl+L 重绘提示符，描述补全为两段式行为。
+  - `settings.timeout.desc` / `settings.keepalive.desc`：URL 里原写「接入 russh 待后续微调」「待后续接入」，但 russh 早已接入（`ssh.rs` 用 `Config::default()`），且这两个配置项在 backend 无任何读取点（grep 仅命中 config 定义），改成「当前版本暂未生效，预留给后续接入」。
+  - `welcome.foot`：原文「快捷键可在「设置」中修改」，但同一列表里的 Ctrl+B（主侧栏）是固定键位，补注「（Ctrl+B 为固定键位）」。
+  - `src/config.rs` 的 `clear_screen` / `select_all` 字段注释与 YAML 模板注释同步同一口径。
+- 约束与权衡：只改文案与注释，不动实现；「全选是否应包含回滚」这类行为问题不在此次范围，按现状（可见区）描述；keepalive / timeout 未接线属既有功能缺口，本次只在描述上如实标注，未擅自实现。
+- 验证：四个 i18n 分片中英键集合仍完全对齐（294/306/62/23）；`cargo test config::` 10 项通过（含 `commented_yaml_is_parseable`）；环境无 node/npm，未跑 `vue-tsc`。
+
 ## 2026-12-12 Alt+N 文案由「新建本地终端」改为「新建会话」
 - 背景/动机：`newTerminalSmart` 的实际行为是「有活动主机就在该主机下再开一个会话（本地或 SSH），没有主机才开默认本地终端」，但欢迎页快捷键表、设置页快捷键区、状态栏跑马灯提示都写作「新建本地终端」，与实际行为不符。
 - 关键改动点：`i18n.ts` 中 `welcome.item.newTerminal` 中文改「新建会话」、英文 `New session`；`settings.shortcut.newTerminal.name` 同步改名、`desc` 改为「在当前主机下新建一个会话；没有活动主机时新建本地终端」；`zh-dialogs.ts` / `en-dialogs.ts` 的 `tips.app.newTerminal.text` 与 `.long` 同步；命令中心新增 `palette.newSession`（中英）并把 Alt+N 提示挂到新条目上，原「新建终端」条目保留（仍走 `openDefaultTerminal`，只是不再标 Alt+N，避免提示与实际按键行为不一致）；`config.rs` 模板里 `newTerminal` 的注释、`README.md` 键位表同步。

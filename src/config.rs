@@ -68,7 +68,7 @@ pub struct ShortcutConfig {
     pub copy: String,
     /// 粘贴
     pub paste: String,
-    /// 清屏（发送 Ctrl+L）
+    /// 清屏（清空可见区与回滚历史后向 shell 发送 Ctrl+L 重绘提示符）
     pub clear_screen: String,
     /// 关闭当前标签
     pub close_tab: String,
@@ -80,7 +80,7 @@ pub struct ShortcutConfig {
     pub next_tab: String,
     /// 上一个子标签（当前主机内的会话标签）
     pub prev_tab: String,
-    /// 全选终端内容
+    /// 全选当前终端可见区域
     pub select_all: String,
     /// 打开设置
     pub open_settings: String,
@@ -434,7 +434,7 @@ shortcuts:
   copy: {sc_copy}
   # 粘贴到终端
   paste: {sc_paste}
-  # 清屏（向 shell 发送 Ctrl+L）
+  # 清屏（清空可见区与回滚历史后向 shell 发送 Ctrl+L 重绘提示符）
   clearScreen: {sc_clear_screen}
   # 关闭当前终端标签
   closeTab: {sc_close_tab}
@@ -446,7 +446,7 @@ shortcuts:
   nextTab: {sc_next_tab}
   # 切换到当前主机的上一个子标签
   prevTab: {sc_prev_tab}
-  # 全选终端内容
+  # 全选当前终端可见区域
   selectAll: {sc_select_all}
   # 打开设置面板
   openSettings: {sc_open_settings}

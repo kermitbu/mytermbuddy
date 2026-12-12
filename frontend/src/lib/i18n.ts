@@ -104,7 +104,7 @@ const baseZh: Record<string, string> = {
   "welcome.item.toggleSidebar": "切换主侧栏",
   "welcome.item.toggleSidebarTitle": "Ctrl+B：显示 / 隐藏主侧栏",
   "welcome.combos": "可用组合：{list}",
-  "welcome.foot": "快捷键可在「设置」中修改",
+  "welcome.foot": "快捷键可在「设置」中修改（Ctrl+B 为固定键位）",
 
   // ===== 设置页：框架 =====
   "settings.title": "设置",
@@ -196,9 +196,9 @@ const baseZh: Record<string, string> = {
 
   // ===== 设置页：连接 =====
   "settings.timeout.name": "连接超时（秒）",
-  "settings.timeout.desc": "建立 SSH 连接的最长等待时间，超时视为连接失败（初版已记录，接入 russh 待后续微调）。",
+  "settings.timeout.desc": "建立 SSH 连接的最长等待时间，超时视为连接失败（当前版本暂未生效，预留给后续接入）。",
   "settings.keepalive.name": "保活间隔（秒）",
-  "settings.keepalive.desc": "定期发送心跳防止空闲连接被断开，0 表示禁用（初版已记录，待后续接入）。",
+  "settings.keepalive.desc": "定期发送心跳防止空闲连接被断开，0 表示禁用（当前版本暂未生效，预留给后续接入）。",
 
   // ===== 设置页：X11 转发 =====
   "settings.x11.notePrefix": "MyTerm 不内置 X Server（GPL，需自行下载安装：",
@@ -229,7 +229,7 @@ const baseZh: Record<string, string> = {
   "settings.shortcut.paste.name": "粘贴",
   "settings.shortcut.paste.desc": "粘贴剪贴板内容到终端（多行粘贴按行发送）。",
   "settings.shortcut.clearScreen.name": "清屏",
-  "settings.shortcut.clearScreen.desc": "向活动会话发送 Ctrl+L 清屏。",
+  "settings.shortcut.clearScreen.desc": "清空当前终端的可见区与回滚历史，并向 shell 发送 Ctrl+L 重绘提示符。",
   "settings.shortcut.closeTab.name": "关闭当前 tab",
   "settings.shortcut.closeTab.desc": "关闭终端 tab 并清理对应会话（默认 Ctrl+W、Alt+Q）。",
   "settings.shortcut.nextMainTab.name": "下一个主标签",
@@ -243,7 +243,7 @@ const baseZh: Record<string, string> = {
   "settings.shortcut.prevTab.name": "上一个子标签",
   "settings.shortcut.prevTab.desc": "在当前主机内切换到上一个会话标签。",
   "settings.shortcut.selectAll.name": "全选",
-  "settings.shortcut.selectAll.desc": "选中当前终端的全部回滚内容。",
+  "settings.shortcut.selectAll.desc": "选中当前终端可见区域的全部内容（不含回滚历史）。",
   "settings.shortcut.conflict": "{combo} 已被「{others}」占用",
   "settings.shortcut.conflictOthersSep": "、",
   "settings.shortcut.conflictSummary": "检测到 {count} 处快捷键冲突：{list}",
@@ -390,7 +390,7 @@ const baseEn: Record<string, string> = {
   "welcome.item.toggleSidebar": "Toggle primary sidebar",
   "welcome.item.toggleSidebarTitle": "Ctrl+B: show/hide the primary sidebar",
   "welcome.combos": "Available combos: {list}",
-  "welcome.foot": "Shortcuts can be changed in Settings",
+  "welcome.foot": "Shortcuts can be changed in Settings (Ctrl+B is fixed)",
 
   // ===== Settings: shell =====
   "settings.title": "Settings",
@@ -492,10 +492,10 @@ const baseEn: Record<string, string> = {
   // ===== Settings: connection =====
   "settings.timeout.name": "Connection timeout (s)",
   "settings.timeout.desc":
-    "Maximum time to establish an SSH connection before it counts as failed (recorded in this initial version; fine-tuning comes with the russh integration).",
+    "Maximum time to establish an SSH connection before it counts as failed (not applied yet; reserved for a later integration).",
   "settings.keepalive.name": "Keepalive interval (s)",
   "settings.keepalive.desc":
-    "Send a heartbeat periodically so idle connections stay open; 0 disables it (recorded in this initial version, wiring comes later).",
+    "Send a heartbeat periodically so idle connections stay open; 0 disables it (not applied yet; reserved for a later integration).",
 
   // ===== Settings: X11 forwarding =====
   "settings.x11.notePrefix": "MyTerm does not bundle an X server (GPL — install it yourself: ",
@@ -532,7 +532,8 @@ const baseEn: Record<string, string> = {
   "settings.shortcut.paste.desc":
     "Paste clipboard content into the terminal (multi-line text is sent line by line).",
   "settings.shortcut.clearScreen.name": "Clear screen",
-  "settings.shortcut.clearScreen.desc": "Send Ctrl+L to the active session to clear the screen.",
+  "settings.shortcut.clearScreen.desc":
+    "Clear the visible screen and scrollback of the terminal, then send Ctrl+L so the shell repaints the prompt.",
   "settings.shortcut.closeTab.name": "Close current tab",
   "settings.shortcut.closeTab.desc":
     "Close the terminal tab and clean up its session (default Ctrl+W, Alt+Q).",
@@ -547,7 +548,8 @@ const baseEn: Record<string, string> = {
   "settings.shortcut.prevTab.name": "Previous sub tab",
   "settings.shortcut.prevTab.desc": "Switch to the previous session tab of the current host.",
   "settings.shortcut.selectAll.name": "Select all",
-  "settings.shortcut.selectAll.desc": "Select the whole scrollback of the current terminal.",
+  "settings.shortcut.selectAll.desc":
+    "Select everything in the visible terminal area (scrollback not included).",
   "settings.shortcut.conflict": "{combo} is already used by {others}",
   "settings.shortcut.conflictOthersSep": ", ",
   "settings.shortcut.conflictSummary": "Found {count} shortcut conflict(s): {list}",
