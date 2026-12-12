@@ -14,6 +14,7 @@ mod clipboard;
 mod config;
 mod cursor_trace;
 mod ferry;
+mod git_ai;
 mod history;
 mod hosts;
 mod key_manager;
@@ -268,6 +269,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             ai::ai_chat,
             ai::ai_test,
+            git_ai::ai_git_commit_message,
             session::create_session,
             session::create_ssh_session,
             session::local::detect_local_shells,

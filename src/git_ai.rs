@@ -7,10 +7,9 @@
 //! 3. 只返回纯文本，由前端写回终端执行 `git commit -m "..."`，保证提交过程与输出
 //!    仍然发生在用户正在看的那个 shell 里（保留 git 配置、别名与交互输出）。
 //!
-//! 约束：只读暂存区（`git diff --staged`），不执行任何写操作；diff 限长，避免
-//! 超大改动撑爆模型上下文；远端输出按字节上限收集，防止异常仓库刷爆内存。
-
-use std::time::Duration;
+//! 约束：只读取改动（`git diff --staged`；命令带 `-a/--all` 时读 `git diff HEAD`），
+//! 不执行任何写操作；diff 限长，避免超大改动撑爆模型上下文；远端输出按字节上限收集，
+//! 防止异常仓库刷爆内存。
 
 use serde_json::json;
 use tauri::{AppHandle, State};
@@ -23,8 +22,6 @@ use crate::session::SessionRegistry;
 const MAX_DIFF_CHARS: usize = 12_000;
 /// 远端 exec 通道 stdout 的字节收集上限（超限即停止读取）
 const MAX_REMOTE_BYTES: usize = 512 * 1024;
-/// 本地 git 进程超时时间
-const LOCAL_GIT_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// 生成提交信息的系统提示词：只输出一行纯文本，方便前端直接作为 `-m` 参数。
 const COMMIT_SYSTEM_PROMPT: &str = r#"你是 git 提交信息助手。用户会提供暂存区 diff（可能被截断），请据此生成一条提交信息。
@@ -76,16 +73,12 @@ fn sh_quote(value: &str) -> String {
 }
 
 /// 本地执行 git 并回收输出（阻塞调用放在 spawn_blocking 里，避免卡住异步运行时）。
-fn run_local_git(cwd: &str) -> Result<(String, String), String> {
+/// `all` = 命令带 `-a/--all`：此时改动还没进暂存区，用 `git diff HEAD` 覆盖已跟踪文件的全部改动。
+fn run_local_git(cwd: &str, all: bool) -> Result<(String, String), String> {
     let mut cmd = std::process::Command::new("git");
-    cmd.args([
-        "-c",
-        "core.quotepath=false",
-        "diff",
-        "--staged",
-        "--no-color",
-        "--no-ext-diff",
-    ]);
+    cmd.args(["-c", "core.quotepath=false", "diff"]);
+    cmd.arg(if all { "HEAD" } else { "--staged" });
+    cmd.args(["--no-color", "--no-ext-diff"]);
     if !cwd.trim().is_empty() {
         cmd.current_dir(cwd.trim());
     }
@@ -132,7 +125,7 @@ fn sanitize_message(raw: &str) -> String {
 /// 根据暂存区 diff 生成一条 git 提交信息。
 ///
 /// `cwd`：会话当前目录（前端按 cd 记录/文件面板推算；为空时本地回退到 shell 进程目录）；
-/// `hint`：可选的用户补充说明（如「只提这次 UI 改动」），会一并交给模型。
+/// `all`：命令带 `-a/--all`，改动尚未进暂存区，改读 `git diff HEAD`。
 #[tauri::command]
 pub async fn ai_git_commit_message(
     app: AppHandle,
@@ -140,7 +133,7 @@ pub async fn ai_git_commit_message(
     registry: State<'_, SessionRegistry>,
     session_id: String,
     cwd: String,
-    hint: String,
+    all: bool,
 ) -> Result<String, String> {
     let ssh_handle = registry.get_ssh_handle(&session_id);
     let local_cwd = if ssh_handle.is_some() {
@@ -160,7 +153,9 @@ pub async fn ai_git_commit_message(
     };
 
     let (stdout, stderr) = if let Some(handle) = ssh_handle {
-        let mut cmd = String::from("git -c core.quotepath=false diff --staged --no-color --no-ext-diff");
+        let range = if all { "HEAD" } else { "--staged" };
+        let mut cmd =
+            format!("git -c core.quotepath=false diff {range} --no-color --no-ext-diff");
         if !cwd.trim().is_empty() {
             cmd = format!("cd -- {} && {cmd}", sh_quote(cwd.trim()));
         }
@@ -170,7 +165,7 @@ pub async fn ai_git_commit_message(
         if !registry.contains(&session_id) {
             return Err("目标会话不存在或已结束".into());
         }
-        tauri::async_runtime::spawn_blocking(move || run_local_git(&local_cwd))
+        tauri::async_runtime::spawn_blocking(move || run_local_git(&local_cwd, all))
             .await
             .map_err(|e| format!("git 执行任务失败：{e}"))??
     };
@@ -179,22 +174,21 @@ pub async fn ai_git_commit_message(
     if diff.is_empty() {
         let detail = stderr.trim();
         if detail.is_empty() {
-            return Err("暂存区没有改动：请先 git add 再提交".into());
+            return Err(if all {
+                "没有可提交的改动（git diff HEAD 为空）".into()
+            } else {
+                "暂存区没有改动：请先 git add 再提交".into()
+            });
         }
         return Err(format!("读取暂存区失败：{}", truncate_chars(detail, 300)));
     }
 
     let cfg = config.ai_config();
     let key = crate::ai::api_key(&app);
-    let hint = hint.trim();
-    let mut user = String::new();
-    if !hint.is_empty() {
-        user.push_str("[用户补充说明]\n");
-        user.push_str(&truncate_chars(hint, 500));
-        user.push_str("\n\n");
-    }
-    user.push_str("[暂存区 diff]\n");
-    user.push_str(&truncate_chars(diff, MAX_DIFF_CHARS));
+    let user = format!(
+        "[待提交改动 diff]\n{}",
+        truncate_chars(diff, MAX_DIFF_CHARS)
+    );
     let messages = vec![
         json!({ "role": "system", "content": COMMIT_SYSTEM_PROMPT }),
         json!({ "role": "user", "content": user }),
