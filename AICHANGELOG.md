@@ -1,5 +1,17 @@
 # AI 变更记录
 
+## 2026-12-12 搜索面板样式对齐文件管理面板
+- 背景/动机：搜索侧栏与文件管理侧栏同处右侧卡片，但视觉语言不同——搜索用方正描边输入框（30px / 6px 圆角 / `--bg-panel` 底）+ 带分隔线的结果行 + 灰色 hover；文件管理用底横线输入框（26px）+ 无分隔线列表 + `--border` hover + accent 弱填充选中，切换两个面板时观感割裂。
+- 关键改动点（仅动 `SearchPanel.vue` 的 scoped 样式，模板与逻辑不变）：
+  - `.search-bar` 内边距 `8px 12px` → `4px 8px 4px 10px`，与 `.sftp-toolbar` 同留白；
+  - `.q` 改为 `.sftp-path-input` 同款底横线风格：高 26px、透明底、`border-bottom: 1px var(--border)`、聚焦 2px accent 并补偿 `padding-bottom` 防文字上跳、禁用态虚线；展开箭头高度同步 30→26；
+  - `.tg`（Aa / ab / .*）与 `.more`（…）由 22px 收到 20px，对齐共享的 `.sp-tool` 尺寸，字号取 `-2px`；
+  - 结果行去掉 `border-bottom` 分隔线，padding `6px 12px` → `4px 12px`，hover 由 `var(--hover)` 改为 `var(--border)`；选中态由「warning 左条 + accent-soft」改为 `.sp-item.sel` 同款「accent 14% 填充 + 2px accent 左条」；
+  - 空态 / 引导文案对齐 `.sp-empty`（`4px 12px`、`--fg-dim`、`-1px` 斜体）；
+  - 结果计数与行号等次要信息降到 `-2px`，与文件列表的 size / mtime 列口径一致。
+- 约束与权衡：只做视觉对齐，不改搜索的交互结构（VSCode 式的展开箭头、框内 Aa/ab/.* 开关、底部 … 选项区都保留）；选中态从 warning 改为 accent 是有意取舍——牺牲「与画布高亮同色」的暗示，换取与所有侧栏列表统一的选中语义（画布命中仍由终端内高亮承担）。
+- 验证：样式块花括号平衡（37/37），无残留 `var(--hover)` 与 `border-radius: 6px`；当前环境无 node/npm，未跑 `vue-tsc` 与构建，需实机确认两个面板切换时的观感一致性与窄宽度下的输入框布局。
+
 ## 2026-12-12 校正设置页 / 开始界面与实际行为不符的描述
 - 背景/动机：Alt+N 文案已改为「新建会话」，顺带把周边用户可见文案与实现逐条对照，发现四处描述与代码行为不一致或过时。
 - 关键改动点：
