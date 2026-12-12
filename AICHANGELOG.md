@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-12 状态栏新增「AI 模式」点击入口（快捷键之外的显式按钮）
+- 背景/动机：进入 AI 模式原先只有快捷键（默认 `Alt+I`），入口隐蔽、新用户发现不了，需要一个常驻可点的按钮。
+- 关键改动点：
+  1. `StatusBar.vue` 右侧新增 AI 模式按钮：常驻显示，开启时用 accent 描边并显示「AI 模式 · 已开启」；点击 `ai.toggle(pane.activeSessionId)`，同一会话再点即退出，切到别的会话点击则切到该会话。
+  2. 可用性守卫与快捷键一致：`activeTabKind === "terminal"` 且有会话才可点（设置页 / 群发视图禁用，tooltip 说明原因）。
+  3. 焦点：进入后 `TerminalCanvas` 的 `watch(aiActive)` 会把焦点交还终端 IME 承载层，点完按钮可直接打字，不需要再点回终端。
+  4. i18n 中英新增 `statusBar.aiMode|aiModeOn|aiModeTip|aiModeDisabled`。
+- 约束与权衡：按钮放在全局状态栏（作用于当前活动会话），与快捷键共用同一个 `ai.toggle` 入口，不引入「只在某个 pane 生效」的新状态；快捷键默认值不变，仍在设置页可改。
+- 验证：改动的前端 Vue `<script setup>` 经 esbuild 语法校验通过；i18n 中英键对齐（216/216，无单边缺失）。实机确认：点按钮进入 AI 模式后可直接输入、再点一次退出、设置页与群发视图下按钮置灰。
+
 ## 2026-12-12 子标签快捷键改为 Ctrl+←/→（修复 Ctrl+PgDn/PgUp 不生效）
 - 背景/动机：上一版子标签默认绑定 `Ctrl+PgDn` / `Ctrl+PgUp` 实测不生效；按用户要求改成 `Ctrl+Right` / `Ctrl+Left`。
 - 根因：配置里写的是 `PgDn` / `PgUp`，而键盘事件的 `e.key` 归一化结果是 `PageDown` / `PageUp`，`comboMatches` 按归一化串比较时永远不相等——上一版默认值里还有 `Ctrl+Tab`（主标签改绑后仍匹配）把问题掩盖了。

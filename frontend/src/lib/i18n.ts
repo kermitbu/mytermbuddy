@@ -35,6 +35,10 @@ const baseZh: Record<string, string> = {
   "statusBar.broadcast": "群发",
   "statusBar.broadcastOn": "进行中",
   "statusBar.broadcastOff": "未启用",
+  "statusBar.aiMode": "AI 模式",
+  "statusBar.aiModeOn": "AI 模式 · 已开启",
+  "statusBar.aiModeTip": "进入 / 退出 AI 模式：在当前终端用自然语言生成命令（快捷键可自定义）",
+  "statusBar.aiModeDisabled": "当前没有可用的终端会话，请先打开一个终端",
   "statusBar.connectedHosts": "已连接主机",
   "statusBar.none": "无",
 
@@ -303,6 +307,11 @@ const baseEn: Record<string, string> = {
   "statusBar.broadcast": "Broadcast",
   "statusBar.broadcastOn": "On",
   "statusBar.broadcastOff": "Off",
+  "statusBar.aiMode": "AI mode",
+  "statusBar.aiModeOn": "AI mode · on",
+  "statusBar.aiModeTip":
+    "Enter / leave AI mode: describe a command in natural language in the current terminal (shortcut is configurable)",
+  "statusBar.aiModeDisabled": "No terminal session available — open a terminal first",
   "statusBar.connectedHosts": "Connected hosts",
   "statusBar.none": "None",
 
