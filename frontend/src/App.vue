@@ -44,6 +44,7 @@ import { usePinnedStore } from "./stores/pinnedStore";
 import { useFerryStore } from "./stores/ferryStore";
 import { useAiStore } from "./stores/aiStore";
 import { requestPanelFocus } from "./lib/panelFocus";
+import { t } from "./lib/i18n";
 
 // 群发栏 / 群发目标弹窗只在 v-if 为真时渲染，首屏不加载。
 // 命令中心（Ctrl+Shift+P 浮层）与添加主机弹窗保持同步：前者在自身 onMounted 注册全局快捷键，
@@ -453,7 +454,7 @@ if (typeof window !== "undefined") {
             :style="{ left: draggingGhost?.x + 'px', top: draggingGhost?.y + 'px' }"
           >
             <span class="ghost-icon" v-html="ghostPanel ? getPanelIconSvg(ghostPanel.id) : ''" />
-            <span class="ghost-title">{{ ghostPanel?.title }}</span>
+            <span class="ghost-title">{{ ghostPanel ? t(`panel.${ghostPanel.id}.title`) : "" }}</span>
           </div>
         </div>
 

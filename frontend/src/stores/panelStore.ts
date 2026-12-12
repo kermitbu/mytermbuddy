@@ -40,8 +40,6 @@ export interface Panel {
   id: PanelId;
   /** Activity Bar 上显示的 icon（SVG，见 getPanelIconSvg） */
   icon: string;
-  /** 面板标题 */
-  title: string;
   /** 默认 dock 边 */
   defaultSide: DockSide;
   /** 当前 dock 边（可被拖拽改变） */
@@ -72,17 +70,18 @@ export const PANEL_SHORTCUTS: Partial<Record<PanelId, string>> = {
 
 /** 固定面板的初始定义（不允许动态增减；settings 为主区页面固定最底部，其余按 dockSide 归左右栏）。
  *  默认列归属：左栏 = 会话管理 / 文件管理 / 搜索 / SSH 密钥；右栏 = 快速命令 / 命令历史 / 资源监控。
- *  搜索面板（search）功能为搜索主窗体终端文本（VSCode 风格），已接 Rust 全缓冲区搜索。 */
+ *  搜索面板（search）功能为搜索主窗体终端文本（VSCode 风格），已接 Rust 全缓冲区搜索。
+ *  面板标题不在此定义：随界面语言变化，统一用 `t("panel.<id>.title")` 取（见 lib/i18n.ts）。 */
 const INITIAL_PANELS: Panel[] = [
-  { id: "sessions",         icon: "📂", title: "会话管理",   defaultSide: "left",  dockSide: "left",  active: true,  openIn: "sidebar" },
-  { id: "file-tree",        icon: "📁", title: "文件管理",   defaultSide: "left",  dockSide: "left",  active: false, openIn: "sidebar" },
-  { id: "search",           icon: "🔍", title: "搜索",       defaultSide: "left",  dockSide: "left",  active: false, openIn: "sidebar" },
-  { id: "ssh-keys",         icon: "🔑", title: "SSH 密钥",   defaultSide: "left",  dockSide: "left",  active: false, openIn: "sidebar" },
-  { id: "quick-commands",   icon: "⚡", title: "快速命令",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
-  { id: "command-history", icon: "🐚", title: "命令历史",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
-  { id: "resource-monitor", icon: "💻", title: "资源监控",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
-  { id: "data-ferry",       icon: "🚢", title: "数据摆渡",   defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
-  { id: "settings",         icon: "⚙️", title: "设置",       defaultSide: "right", dockSide: "right", active: false, openIn: "page" },
+  { id: "sessions",         icon: "📂", defaultSide: "left",  dockSide: "left",  active: true,  openIn: "sidebar" },
+  { id: "file-tree",        icon: "📁", defaultSide: "left",  dockSide: "left",  active: false, openIn: "sidebar" },
+  { id: "search",           icon: "🔍", defaultSide: "left",  dockSide: "left",  active: false, openIn: "sidebar" },
+  { id: "ssh-keys",         icon: "🔑", defaultSide: "left",  dockSide: "left",  active: false, openIn: "sidebar" },
+  { id: "quick-commands",   icon: "⚡", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
+  { id: "command-history", icon: "🐚", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
+  { id: "resource-monitor", icon: "💻", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
+  { id: "data-ferry",       icon: "🚢", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
+  { id: "settings",         icon: "⚙️", defaultSide: "right", dockSide: "right", active: false, openIn: "page" },
 ];
 
 export const usePanelStore = defineStore("panel", () => {

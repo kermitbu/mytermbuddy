@@ -29,6 +29,8 @@ export interface ThemePreset {
   label: string;
   /** 预览卡片用的一句描述 */
   desc: string;
+  /** 英文描述（界面语言为 en-US 时使用；缺省回退 desc） */
+  descEn?: string;
   /** 明暗模式：写入 `color-scheme`，影响原生滚动条与内置控件 */
   mode: "dark" | "light";
   /** 界面语义色 */
@@ -169,6 +171,7 @@ export const THEMES: ThemePreset[] = [
     id: "mocha",
     label: "Catppuccin Mocha",
     desc: "经典深色，低饱和柔和",
+    descEn: "Classic dark, soft and low saturation",
     mode: "dark",
     ui: {
       base: "#11111b", panel: "#181825", panelTranslucent: "rgba(30, 30, 46, 0.72)",
@@ -187,6 +190,7 @@ export const THEMES: ThemePreset[] = [
     id: "dracula",
     label: "Dracula",
     desc: "高饱和紫调，对比鲜明",
+    descEn: "Vivid purple with strong contrast",
     mode: "dark",
     ui: {
       base: "#282a36", panel: "#44475a", panelTranslucent: "rgba(68, 71, 90, 0.72)",
@@ -205,6 +209,7 @@ export const THEMES: ThemePreset[] = [
     id: "lazyvim",
     label: "LazyVim (Tokyo Night)",
     desc: "深蓝霓虹风，LazyVim 默认主题",
+    descEn: "Neon dark blue, the default LazyVim theme",
     mode: "dark",
     ui: {
       base: "#1a1b26", panel: "#1f2335", panelTranslucent: "rgba(31, 35, 53, 0.72)",
@@ -223,6 +228,7 @@ export const THEMES: ThemePreset[] = [
     id: "high-contrast",
     label: "高对比度",
     desc: "纯黑背景，弱视/强光环境友好",
+    descEn: "Pure black background for low vision or bright light",
     mode: "dark",
     ui: {
       base: "#000000", panel: "#0d0d0d", panelTranslucent: "rgba(13, 13, 13, 0.88)",
@@ -241,6 +247,7 @@ export const THEMES: ThemePreset[] = [
     id: "ink-night",
     label: "玄青",
     desc: "墨黑底配青瓷绿，静谧中国风深色",
+    descEn: "Ink black with celadon green — a quiet Chinese-style dark theme",
     mode: "dark",
     ui: {
       base: "#121417", panel: "#191c20", panelTranslucent: "rgba(25, 28, 32, 0.78)",
@@ -259,6 +266,7 @@ export const THEMES: ThemePreset[] = [
     id: "forbidden-city",
     label: "宫墙",
     desc: "深褐宫墙配琉璃金，沉厚中国风深色",
+    descEn: "Deep brown walls with glazed gold — a solid Chinese-style dark theme",
     mode: "dark",
     ui: {
       base: "#1b1210", panel: "#241814", panelTranslucent: "rgba(36, 24, 20, 0.78)",
@@ -277,6 +285,7 @@ export const THEMES: ThemePreset[] = [
     id: "latte",
     label: "Catppuccin Latte",
     desc: "浅色柔和，白天/强光环境阅读舒适",
+    descEn: "Soft light theme, comfortable by day or in bright light",
     mode: "light",
     ui: {
       base: "#eff1f5", panel: "#e6e9ef", panelTranslucent: "rgba(230, 233, 239, 0.72)",
@@ -295,6 +304,7 @@ export const THEMES: ThemePreset[] = [
     id: "github-light",
     label: "GitHub Light",
     desc: "干净白底，代码阅读清晰",
+    descEn: "Clean white background for clear code reading",
     mode: "light",
     ui: {
       base: "#ffffff", panel: "#f6f8fa", panelTranslucent: "rgba(246, 248, 250, 0.78)",
@@ -313,6 +323,7 @@ export const THEMES: ThemePreset[] = [
     id: "solarized-light",
     label: "Solarized Light",
     desc: "低对比暖色，长时间阅读柔和",
+    descEn: "Low-contrast warm tones, gentle for long reading",
     mode: "light",
     ui: {
       base: "#fdf6e3", panel: "#eee8d5", panelTranslucent: "rgba(238, 232, 213, 0.78)",
@@ -331,6 +342,7 @@ export const THEMES: ThemePreset[] = [
     id: "gruvbox-light",
     label: "Gruvbox Light",
     desc: "复古暖黄，护眼低疲劳",
+    descEn: "Retro warm yellow, easy on the eyes",
     mode: "light",
     ui: {
       base: "#fbf1c7", panel: "#ebdbb2", panelTranslucent: "rgba(235, 219, 178, 0.78)",
@@ -349,6 +361,7 @@ export const THEMES: ThemePreset[] = [
     id: "porcelain",
     label: "青花瓷",
     desc: "瓷白底配钴蓝，清爽中国风浅色",
+    descEn: "Porcelain white with cobalt blue — a crisp Chinese-style light theme",
     mode: "light",
     ui: {
       base: "#f2f6f9", panel: "#e7eef5", panelTranslucent: "rgba(231, 238, 245, 0.78)",
@@ -367,6 +380,7 @@ export const THEMES: ThemePreset[] = [
     id: "ink-wash",
     label: "水墨",
     desc: "宣纸底配墨色朱砂，素雅中国风浅色",
+    descEn: "Rice paper with ink and vermilion — an elegant Chinese-style light theme",
     mode: "light",
     ui: {
       base: "#f4f1ea", panel: "#eae6dc", panelTranslucent: "rgba(234, 230, 220, 0.78)",

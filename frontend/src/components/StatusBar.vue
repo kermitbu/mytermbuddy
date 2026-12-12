@@ -5,11 +5,12 @@
  * 显示辅助信息：字符编码、界面语言、当前活动会话、已连接主机数、群发状态等；
  * 中间承载从标题栏迁移来的轮换快捷键提示（StatusTips，点击可打开命令中心）。
  * 字符编码取自 Rust `session-list` 推送的会话元数据（后端按 shell 启动参数确定），
- * 不是前端写死的默认值；界面语言为当前固定显示值。
+ * 不是前端写死的默认值；界面语言取自当前 locale（见 lib/i18n.ts）。
  */
 import { computed } from "vue";
 import { usePaneStore } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
+import { t } from "../lib/i18n";
 import StatusTips from "./StatusTips.vue";
 
 const pane = usePaneStore();
@@ -18,7 +19,7 @@ const session = useSessionStore();
 /** 当前活动具体会话的展示名（群发会话 / 无会话时为「无」） */
 const activeSessionName = computed(() => {
   const id = pane.activeSessionId;
-  if (!id) return "无";
+  if (!id) return t("statusBar.none");
   return session.sessions.find((s) => s.id === id)?.name ?? id;
 });
 
@@ -42,20 +43,23 @@ const inBroadcast = computed(() => pane.activeTabIsBroadcast);
 <template>
   <footer class="status-bar">
     <div class="sb-left">
-      <span class="sb-item">编码 <b>{{ activeEncoding }}</b></span>
+      <span class="sb-item">{{ t("statusBar.encoding") }} <b>{{ activeEncoding }}</b></span>
       <span class="sb-sep" />
-      <span class="sb-item">语言 <b>简体中文</b></span>
+      <span class="sb-item">{{ t("statusBar.language") }} <b>{{ t("statusBar.localeName") }}</b></span>
       <span class="sb-sep" />
-      <span class="sb-item">活动会话 <b>{{ activeSessionName }}</b></span>
+      <span class="sb-item">{{ t("statusBar.activeSession") }} <b>{{ activeSessionName }}</b></span>
     </div>
     <!-- 中间：轮换快捷键提示（原标题栏命令中心的静置提示） -->
     <StatusTips />
     <div class="sb-right">
       <span class="sb-item" :class="{ 'sb-on': inBroadcast }">
-        群发 {{ inBroadcast ? "进行中" : "未启用" }}
+        {{ t("statusBar.broadcast") }}
+        {{ inBroadcast ? t("statusBar.broadcastOn") : t("statusBar.broadcastOff") }}
       </span>
       <span class="sb-sep" />
-      <span class="sb-item">已连接主机 <b>{{ session.connectedHostList.length }}</b></span>
+      <span class="sb-item">
+        {{ t("statusBar.connectedHosts") }} <b>{{ session.connectedHostList.length }}</b>
+      </span>
     </div>
   </footer>
 </template>

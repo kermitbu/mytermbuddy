@@ -1,0 +1,551 @@
+/**
+ * i18n.ts —— 轻量界面文案字典（不引入第三方依赖）
+ *
+ * 设计：
+ * - 两张扁平字典（`zhCN` 为源语言，`enUS` 与之一一对应），键为点分字符串，缺键时回退中文再回退键名；
+ * - `locale` 是 ref，`t()` 在渲染期读取它，因此模板里的 `{{ t("…") }}` 会随语言切换自动重渲染；
+ * - `setLocale()` 由 configStore.apply() 在启动 hydrate 与用户改动时调用，保证「设置页切换即时生效」；
+ * - 支持 `{name}` 占位替换，用于带变量的文案。
+ *
+ * 覆盖范围（本期）：主界面外壳（状态栏 / 标题栏 / 活动栏 / 侧栏标题 / 欢迎页）与设置页。
+ * 终端输出、后端错误信息、各功能面板内部（SFTP、命令历史、数据摆渡等）仍以中文为主。
+ */
+import { ref } from "vue";
+
+/** 支持的语言标识（与 config.yaml 的 language 字段一致） */
+export type Locale = "zh-CN" | "en-US";
+
+/** 中文（源语言）文案 */
+const zhCN: Record<string, string> = {
+  // ===== 状态栏 =====
+  "statusBar.encoding": "编码",
+  "statusBar.language": "语言",
+  "statusBar.localeName": "简体中文",
+  "statusBar.activeSession": "活动会话",
+  "statusBar.broadcast": "群发",
+  "statusBar.broadcastOn": "进行中",
+  "statusBar.broadcastOff": "未启用",
+  "statusBar.connectedHosts": "已连接主机",
+  "statusBar.none": "无",
+
+  // ===== 标题栏 =====
+  "titleBar.about": "关于 MyTerm",
+  "titleBar.showActivityBar": "显示活动栏",
+  "titleBar.hideActivityBar": "隐藏活动栏",
+  "titleBar.showLeftSidebar": "显示主侧栏",
+  "titleBar.hideLeftSidebar": "隐藏主侧栏",
+  "titleBar.showRightSidebar": "显示辅助侧栏",
+  "titleBar.hideRightSidebar": "隐藏辅助侧栏",
+  "titleBar.minimize": "最小化",
+  "titleBar.maximize": "最大化",
+  "titleBar.restore": "向下还原",
+  "titleBar.close": "关闭",
+
+  // ===== 面板标题（活动栏 tooltip / 侧栏标题 / 拖拽 ghost 共用） =====
+  "panel.sessions.title": "会话管理",
+  "panel.file-tree.title": "文件管理",
+  "panel.quick-commands.title": "快速命令",
+  "panel.search.title": "搜索",
+  "panel.command-history.title": "命令历史",
+  "panel.settings.title": "设置",
+  "panel.ssh-keys.title": "SSH 密钥",
+  "panel.resource-monitor.title": "资源监控",
+  "panel.data-ferry.title": "数据摆渡",
+  "activityBar.tooltip": "{name}（{shortcut}）",
+  "activityBar.needTerminal": "请先打开一个终端会话",
+  "activityBar.needTerminalFromSettings": "当前显示设置页面，请先回到终端",
+  "activityBar.needTerminalForMonitor": "资源监控跟随活动终端，请先打开本地或 SSH 终端",
+
+  // ===== 侧栏 =====
+  "sidePanel.newCommand": "新建命令",
+  "sidePanel.newGroup": "新建分组",
+  "sidePanel.collapseAll": "折叠所有",
+  "sidePanel.expandAll": "展开所有",
+  "sidePanel.unknown": "未知面板",
+
+  // ===== 欢迎页（主区空态） =====
+  "welcome.desc": "连接远程主机，或新建一个本地终端开始使用",
+  "welcome.addHost": "添加主机（SSH）",
+  "welcome.newTerminal": "新建本地终端",
+  "welcome.item.newTerminal": "新建本地终端",
+  "welcome.item.commandPalette": "命令中心",
+  "welcome.item.search": "搜索终端内容",
+  "welcome.item.settings": "打开设置",
+  "welcome.item.aiMode": "AI 模式",
+  "welcome.item.toggleSidebar": "切换主侧栏",
+  "welcome.item.toggleSidebarTitle": "Ctrl+B：显示 / 隐藏主侧栏",
+  "welcome.combos": "可用组合：{list}",
+  "welcome.foot": "快捷键可在「设置」中修改",
+
+  // ===== 设置页：框架 =====
+  "settings.title": "设置",
+  "settings.close": "关闭 (Esc)",
+  "settings.navAria": "设置分类",
+  "settings.reset": "恢复默认设置",
+  "settings.saveError": "保存失败：{msg}",
+  "settings.saveHint": "配置自动保存到 ~/.myterm/config.yaml",
+  "settings.section.appearance": "外观",
+  "settings.section.theme": "主题",
+  "settings.section.terminal": "终端",
+  "settings.section.connection": "连接",
+  "settings.section.x11": "X11 转发",
+  "settings.section.shortcuts": "快捷键",
+  "settings.section.ai": "AI 助手",
+  "settings.section.system": "系统集成",
+
+  // ===== 设置页：外观 =====
+  "settings.language.name": "界面语言",
+  "settings.language.desc": "界面文案语言，切换后立即生效并保存到 config.yaml；终端输出与后端信息不受影响。",
+  "settings.language.zh": "简体中文",
+  "settings.language.en": "English",
+  "settings.uiFont.name": "界面字号（px）",
+  "settings.uiFont.desc": "侧栏、标签页等界面文字大小，范围 10-24；终端字号在下一项单独设置。",
+  "settings.termFont.name": "终端字号（px）",
+  "settings.termFont.desc": "终端字符大小，修改后 grid 自动重测并通知 PTY resize（会话内即时生效）。",
+  "settings.cursorStyle.name": "光标样式",
+  "settings.cursorStyle.desc": "终端光标外观：块状 / 竖线 / 下划线。",
+  "settings.cursorStyle.block": "块状",
+  "settings.cursorStyle.bar": "竖线",
+  "settings.cursorStyle.underline": "下划线",
+  "settings.cursorBlink.name": "光标闪烁",
+  "settings.cursorBlink.desc": "实时区光标按 530ms 周期闪烁；关闭后保持常亮。",
+  "settings.cursorBlink.toggle": "切换光标闪烁",
+  "settings.lineNumbers.name": "显示行号",
+  "settings.lineNumbers.desc": "终端左侧显示绝对行号（含历史行），占用少量横向空间。",
+  "settings.lineNumbers.toggle": "切换行号显示",
+  "settings.timestamps.name": "显示时间戳",
+  "settings.timestamps.desc": "每行左侧显示该行内容到达的时间，便于排查长时间任务。",
+  "settings.timestamps.toggle": "切换时间戳显示",
+
+  // ===== 设置页：主题 =====
+  "settings.theme.note": "配色风格立即应用到界面与终端，保存在 config.yaml 中，重启后保持。",
+  "settings.theme.use": "使用 {name}",
+  "settings.theme.previewText": "终端",
+
+  // ===== 设置页：终端 =====
+  "settings.historyHint.name": "命令历史提示方式",
+  "settings.historyHint.desc":
+    "输入命令时如何展示历史候选：列表弹窗一次列出最多 5 条并按使用频度从高到低排序；幽灵文字只在光标后叠半透明续写文本，不遮挡输出；也可选择「无提示」完全关闭候选。有提示的两种方式共用同一套选择 / 采用 / 删除键位。",
+  "settings.historyHint.list": "候选列表（按频度列 5 条）",
+  "settings.historyHint.ghost": "幽灵文字（不遮挡）",
+  "settings.historyHint.off": "无提示（关闭候选）",
+  "settings.tabDoubleClick.name": "双击 tab / 会话节点行为",
+  "settings.tabDoubleClick.desc":
+    "双击主区 tab 标题或连接树里的会话条目时执行什么操作。重命名入口始终保留在右键菜单，不受此项影响。",
+  "settings.tabDoubleClick.duplicate": "复制开新 tab（默认）",
+  "settings.tabDoubleClick.rename": "进入重命名",
+  "settings.tabDoubleClick.none": "无动作",
+  "settings.hostSubTabs.name": "主机子标签栏",
+  "settings.hostSubTabs.desc":
+    "默认开启：每个分屏窗格的标签栏只显示「当前主机」（该窗格活动标签所属主机）的会话；关闭后显示该窗格内的全部标签。标题栏始终按主机分组展示标签，不受此项影响。",
+  "settings.hostSubTabs.toggle": "切换主机子标签栏",
+  "settings.scrollback.name": "回滚行数",
+  "settings.scrollback.desc":
+    "每个会话保留的历史行数（1000 ~ 100000），超出后丢弃最旧的行。对已打开会话不生效，新会话才使用新值。",
+  "settings.followCwd.name": "文件管理跟随终端目录",
+  "settings.followCwd.desc":
+    "终端执行 cd / Set-Location 后，文件管理自动切到新目录（目录可访问才切换）。仅识别单条目录命令，不跟随脚本内部切换；WSL 的 /mnt 路径暂不支持。",
+  "settings.cdFuzzy.name": "cd 模糊跳转",
+  "settings.cdFuzzy.desc":
+    "开启后输入 `cd action` 回车，若当前目录没有名为 action 的子目录，会按 ble.sh 模糊补全规则（前缀 → 子串 → 首字符锚定子序列 → 子序列）匹配并进入，例如 dev_action。只处理单条 cd / Set-Location 的单段相对目录名，多个候选同等匹配时不改写；关闭时终端保持原生 cd 语义。",
+  "settings.shellEnhancement.name": "Shell 增强 (ble.sh)",
+  "settings.shellEnhancement.desc":
+    "为新建的 Git Bash 会话自动 source ble.sh，提供语法高亮、补全增强等体验。需将 blesh 放到内置资源 resources/blesh 或 ~/.local/share/blesh 等常见路径。",
+  "settings.diagnostics.name": "诊断日志（黑匣子）",
+  "settings.diagnostics.desc":
+    "开启后才记录诊断事件（前端光标/缩放/快照 + 后端窗口缩放、终端数据流等埋点），用于排查光标错位、换屏渲染等问题；默认关闭，零开销。开启并复现问题后，在终端右键菜单「导出光标诊断日志」获取文件。",
+  "settings.copyTrim.name": "复制时去掉行尾空白",
+  "settings.copyTrim.desc": "复制选中文本时裁剪每行行尾空格，避免粘贴后带出多余空白。",
+  "settings.confirmClose.name": "关闭运行中会话时确认",
+  "settings.confirmClose.desc": "关闭仍在运行命令的终端 tab 时弹出确认，防止误关导致任务中断。",
+  "settings.warnRoot.name": "root 权限预警",
+  "settings.warnRoot.desc":
+    "SSH 会话处于 root 时主界面四周显示红色光晕。可可靠识别「以 root 登录」；会话内 su - / sudo -i 因环境重置无法可靠感知。关闭后不探测、不注入钩子，光晕也不显示（仅影响新连接）。",
+  "settings.defaultShell.name": "默认 Shell",
+  "settings.defaultShell.desc":
+    "新建本地终端时使用的 shell，只列本机已安装项（资源管理器右键打开时同样使用）。",
+
+  // ===== 设置页：连接 =====
+  "settings.timeout.name": "连接超时（秒）",
+  "settings.timeout.desc": "建立 SSH 连接的最长等待时间，超时视为连接失败（初版已记录，接入 russh 待后续微调）。",
+  "settings.keepalive.name": "保活间隔（秒）",
+  "settings.keepalive.desc": "定期发送心跳防止空闲连接被断开，0 表示禁用（初版已记录，待后续接入）。",
+
+  // ===== 设置页：X11 转发 =====
+  "settings.x11.notePrefix": "MyTerm 不内置 X Server（GPL，需自行下载安装：",
+  "settings.x11.download": "下载 VcXsrv 21.1.16.1（noadmin）",
+  "settings.x11.noteSuffix": "）。填入 vcxsrv.exe 路径后即可使用 X11 转发。",
+  "settings.x11.path.name": "X Server 路径（vcxsrv.exe）",
+  "settings.x11.path.desc": "本机 VcXsrv 可执行文件的完整路径，也可点「浏览…」选择。",
+  "settings.x11.placeholder": "如 C:\\Program Files\\VcXsrv\\vcxsrv.exe",
+  "settings.x11.browse": "浏览…",
+  "settings.x11.exeFilter": "可执行文件",
+
+  // ===== 设置页：快捷键 =====
+  "settings.shortcuts.noteFormat":
+    "格式为修饰键 + 主键，如 <code>Ctrl+Shift+P</code>；留空表示禁用该快捷键。",
+  "settings.shortcuts.noteFixed":
+    "左侧 Dock 图标固定快捷键（不可配置）：<code>Alt+Shift+S</code> 会话管理、<code>Alt+Shift+F</code> 文件管理、<code>Alt+Shift+Q</code> 搜索、<code>Alt+Shift+D</code> SSH 密钥、<code>Alt+Shift+C</code> 快速命令、<code>Alt+Shift+H</code> 命令历史、<code>Alt+Shift+M</code> 资源监控、<code>Alt+Shift+V</code> 数据摆渡；「打开设置」在下方单独配置（默认 <code>Ctrl+,</code>）。",
+  "settings.shortcut.commandPalette.name": "命令中心",
+  "settings.shortcut.commandPalette.desc":
+    "呼出命令中心（搜索命令 / 主机 / 会话 / 历史命令；Ctrl+Shift+P 或点击标题栏搜索框）。",
+  "settings.shortcut.openSettings.name": "打开设置",
+  "settings.shortcut.openSettings.desc": "打开本设置页（默认 Ctrl+,，主键是逗号时按此处格式写）。",
+  "settings.shortcut.search.name": "搜索",
+  "settings.shortcut.search.desc": "打开搜索面板并聚焦搜索框；无终端时面板显示占位提示。",
+  "settings.shortcut.newTerminal.name": "新建终端",
+  "settings.shortcut.newTerminal.desc": "在活动 pane 新建本地终端 tab。",
+  "settings.shortcut.copy.name": "复制",
+  "settings.shortcut.copy.desc": "复制终端选区（终端内 Ctrl+C 是中断信号，故默认 Ctrl+Shift+C）。",
+  "settings.shortcut.paste.name": "粘贴",
+  "settings.shortcut.paste.desc": "粘贴剪贴板内容到终端（多行粘贴按行发送）。",
+  "settings.shortcut.clearScreen.name": "清屏",
+  "settings.shortcut.clearScreen.desc": "向活动会话发送 Ctrl+L 清屏。",
+  "settings.shortcut.closeTab.name": "关闭当前 tab",
+  "settings.shortcut.closeTab.desc": "关闭终端 tab 并清理对应会话（默认 Ctrl+W、Alt+Q）。",
+  "settings.shortcut.nextTab.name": "下一个 tab",
+  "settings.shortcut.nextTab.desc": "切换到当前 pane 的下一个终端 tab。",
+  "settings.shortcut.prevTab.name": "上一个 tab",
+  "settings.shortcut.prevTab.desc": "切换到当前 pane 的上一个终端 tab。",
+  "settings.shortcut.selectAll.name": "全选",
+  "settings.shortcut.selectAll.desc": "选中当前终端的全部回滚内容。",
+
+  // ===== 设置页：AI 助手 =====
+  "settings.ai.title": "AI 助手（OpenAI 兼容）",
+  "settings.ai.note":
+    "在终端中按唤起快捷键进入 AI 模式：当前提示符行显示机器人图标，输入内容直接发送给大模型，返回的命令需确认后才会写入终端。内置提示词参考 opencode 的终端助手风格。",
+  "settings.ai.baseUrl.name": "接口地址",
+  "settings.ai.baseUrl.desc":
+    "填到 <code>/v1</code> 即可，调用时会自动追加 <code>/chat/completions</code>。例如 OpenAI：<code>https://api.openai.com/v1</code>；Ollama：<code>http://127.0.0.1:11434/v1</code>。",
+  "settings.ai.model.name": "模型",
+  "settings.ai.model.desc":
+    "模型名需与服务端一致，如 <code>gpt-4o-mini</code>、<code>qwen2.5-coder</code>。",
+  "settings.ai.apiKey.name": "API Key",
+  "settings.ai.apiKey.desc": "加密保存在本机，不写入 <code>config.yaml</code>；本地无鉴权服务可留空。",
+  "settings.ai.apiKey.empty": "未设置（本地服务可留空）",
+  "settings.ai.apiKey.loading": "读取中…",
+  "settings.ai.apiKey.save": "保存密钥",
+  "settings.ai.apiKey.saved": "已保存到本机加密存储",
+  "settings.ai.apiKey.cleared": "已清除密钥（本地服务通常无需鉴权）",
+  "settings.ai.apiKey.loadFailed": "读取密钥失败：{msg}",
+  "settings.ai.apiKey.saveFailed": "保存失败：{msg}",
+  "settings.ai.temperature.name": "采样温度",
+  "settings.ai.temperature.desc": "0-2，越低越稳定；生成命令建议 0-0.3。",
+  "settings.ai.maxTokens.name": "最大输出 token",
+  "settings.ai.maxTokens.desc": "0 表示不传该字段；部分本地服务要求必填。",
+  "settings.ai.test.name": "连接测试",
+  "settings.ai.test.desc": "发送一条极短请求，验证地址、密钥与模型是否可用。",
+  "settings.ai.test.run": "测试连接",
+  "settings.ai.test.running": "测试中…",
+  "settings.ai.shortcut.name": "AI 模式快捷键",
+  "settings.ai.shortcut.desc":
+    "在终端中按下该组合键，会在当前提示符行进入 AI 模式；输入内容发给大模型而非 shell。返回命令后 <code>Enter</code> 执行、<code>Tab</code> 插入到命令行、<code>Esc</code> 取消。",
+
+  // ===== 设置页：系统集成 =====
+  "settings.system.rightMenu.name": "资源管理器右键菜单",
+  "settings.system.rightMenu.desc":
+    "在文件夹或其空白处右键显示「在此目录打开 MyTerm」；点击后在当前窗口新建终端 tab，并直接以该目录为起始工作目录。",
+  "settings.system.rightMenu.toggle": "启用/禁用右键菜单",
+};
+
+/** 英文文案：键与中文一一对应（缺键时回退中文） */
+const enUS: Record<string, string> = {
+  // ===== Status bar =====
+  "statusBar.encoding": "Encoding",
+  "statusBar.language": "Language",
+  "statusBar.localeName": "English",
+  "statusBar.activeSession": "Active session",
+  "statusBar.broadcast": "Broadcast",
+  "statusBar.broadcastOn": "On",
+  "statusBar.broadcastOff": "Off",
+  "statusBar.connectedHosts": "Connected hosts",
+  "statusBar.none": "None",
+
+  // ===== Title bar =====
+  "titleBar.about": "About MyTerm",
+  "titleBar.showActivityBar": "Show activity bar",
+  "titleBar.hideActivityBar": "Hide activity bar",
+  "titleBar.showLeftSidebar": "Show primary sidebar",
+  "titleBar.hideLeftSidebar": "Hide primary sidebar",
+  "titleBar.showRightSidebar": "Show secondary sidebar",
+  "titleBar.hideRightSidebar": "Hide secondary sidebar",
+  "titleBar.minimize": "Minimize",
+  "titleBar.maximize": "Maximize",
+  "titleBar.restore": "Restore",
+  "titleBar.close": "Close",
+
+  // ===== Panel titles =====
+  "panel.sessions.title": "Sessions",
+  "panel.file-tree.title": "File Manager",
+  "panel.quick-commands.title": "Quick Commands",
+  "panel.search.title": "Search",
+  "panel.command-history.title": "Command History",
+  "panel.settings.title": "Settings",
+  "panel.ssh-keys.title": "SSH Keys",
+  "panel.resource-monitor.title": "Resource Monitor",
+  "panel.data-ferry.title": "Data Ferry",
+  "activityBar.tooltip": "{name} ({shortcut})",
+  "activityBar.needTerminal": "Open a terminal session first",
+  "activityBar.needTerminalFromSettings": "The settings page is open — return to the terminal first",
+  "activityBar.needTerminalForMonitor":
+    "The resource monitor follows the active terminal — open a local or SSH terminal first",
+
+  // ===== Side panel =====
+  "sidePanel.newCommand": "New command",
+  "sidePanel.newGroup": "New group",
+  "sidePanel.collapseAll": "Collapse all",
+  "sidePanel.expandAll": "Expand all",
+  "sidePanel.unknown": "Unknown panel",
+
+  // ===== Welcome page =====
+  "welcome.desc": "Connect to a remote host, or open a local terminal to get started",
+  "welcome.addHost": "Add host (SSH)",
+  "welcome.newTerminal": "New local terminal",
+  "welcome.item.newTerminal": "New local terminal",
+  "welcome.item.commandPalette": "Command palette",
+  "welcome.item.search": "Search terminal",
+  "welcome.item.settings": "Open settings",
+  "welcome.item.aiMode": "AI mode",
+  "welcome.item.toggleSidebar": "Toggle primary sidebar",
+  "welcome.item.toggleSidebarTitle": "Ctrl+B: show/hide the primary sidebar",
+  "welcome.combos": "Available combos: {list}",
+  "welcome.foot": "Shortcuts can be changed in Settings",
+
+  // ===== Settings: shell =====
+  "settings.title": "Settings",
+  "settings.close": "Close (Esc)",
+  "settings.navAria": "Settings categories",
+  "settings.reset": "Restore defaults",
+  "settings.saveError": "Save failed: {msg}",
+  "settings.saveHint": "Settings are saved automatically to ~/.myterm/config.yaml",
+  "settings.section.appearance": "Appearance",
+  "settings.section.theme": "Themes",
+  "settings.section.terminal": "Terminal",
+  "settings.section.connection": "Connection",
+  "settings.section.x11": "X11 Forwarding",
+  "settings.section.shortcuts": "Shortcuts",
+  "settings.section.ai": "AI Assistant",
+  "settings.section.system": "System Integration",
+
+  // ===== Settings: appearance =====
+  "settings.language.name": "Interface language",
+  "settings.language.desc":
+    "Language of the interface text. Applies immediately and is saved to config.yaml; terminal output and backend messages are unaffected.",
+  "settings.language.zh": "Simplified Chinese",
+  "settings.language.en": "English",
+  "settings.uiFont.name": "UI font size (px)",
+  "settings.uiFont.desc":
+    "Text size for the sidebar, tabs and other UI chrome, 10-24. The terminal font size is set separately below.",
+  "settings.termFont.name": "Terminal font size (px)",
+  "settings.termFont.desc":
+    "Character size in the terminal. The grid is re-measured and the PTY is resized immediately, even inside a running session.",
+  "settings.cursorStyle.name": "Cursor style",
+  "settings.cursorStyle.desc": "Terminal cursor shape: block, bar or underline.",
+  "settings.cursorStyle.block": "Block",
+  "settings.cursorStyle.bar": "Bar",
+  "settings.cursorStyle.underline": "Underline",
+  "settings.cursorBlink.name": "Blinking cursor",
+  "settings.cursorBlink.desc":
+    "The cursor in the live area blinks every 530 ms; disable to keep it solid.",
+  "settings.cursorBlink.toggle": "Toggle cursor blinking",
+  "settings.lineNumbers.name": "Line numbers",
+  "settings.lineNumbers.desc":
+    "Show absolute line numbers (including scrollback) on the left of the terminal; uses a little horizontal space.",
+  "settings.lineNumbers.toggle": "Toggle line numbers",
+  "settings.timestamps.name": "Timestamps",
+  "settings.timestamps.desc":
+    "Show when each line arrived on its left, useful for long-running tasks.",
+  "settings.timestamps.toggle": "Toggle timestamps",
+
+  // ===== Settings: theme =====
+  "settings.theme.note":
+    "The color scheme is applied to the UI and the terminal immediately and saved to config.yaml, so it persists across restarts.",
+  "settings.theme.use": "Use {name}",
+  "settings.theme.previewText": "Term",
+
+  // ===== Settings: terminal =====
+  "settings.historyHint.name": "Command history hints",
+  "settings.historyHint.desc":
+    "How history candidates are shown while typing: a popup listing up to five entries ordered by usage frequency, ghost text that appends a translucent completion after the cursor without covering output, or no hints at all. Both hint modes share the same keys for selecting, accepting and deleting.",
+  "settings.historyHint.list": "Candidate list (top 5 by frequency)",
+  "settings.historyHint.ghost": "Ghost text (non-overlapping)",
+  "settings.historyHint.off": "No hints (disable candidates)",
+  "settings.tabDoubleClick.name": "Double-click on tab / session",
+  "settings.tabDoubleClick.desc":
+    "What happens when you double-click a tab in the main area or a session in the connection tree. Rename stays available in the context menu regardless of this setting.",
+  "settings.tabDoubleClick.duplicate": "Duplicate in a new tab (default)",
+  "settings.tabDoubleClick.rename": "Start renaming",
+  "settings.tabDoubleClick.none": "Do nothing",
+  "settings.hostSubTabs.name": "Host sub-tab bar",
+  "settings.hostSubTabs.desc":
+    "Enabled by default: each split pane only lists sessions of the current host (the host of its active tab). Disable to list every tab in the pane. The title bar always groups tabs by host and is unaffected.",
+  "settings.hostSubTabs.toggle": "Toggle host sub-tab bar",
+  "settings.scrollback.name": "Scrollback lines",
+  "settings.scrollback.desc":
+    "History lines kept per session (1000-100000); the oldest lines are dropped beyond that. Only new sessions pick up the change.",
+  "settings.followCwd.name": "File manager follows terminal directory",
+  "settings.followCwd.desc":
+    "After cd / Set-Location in the terminal, the file manager switches to the new directory (only when it is accessible). Only single directory commands are detected and script-internal changes are ignored; WSL /mnt paths are not supported yet.",
+  "settings.cdFuzzy.name": "Fuzzy cd",
+  "settings.cdFuzzy.desc":
+    "When enabled, `cd action` falls back to ble.sh style fuzzy matching (prefix, substring, initial-anchored subsequence, subsequence) if no child directory named action exists, e.g. dev_action. Only single-segment relative names in a single cd / Set-Location are handled and ambiguous matches are left untouched. When disabled, the terminal keeps native cd semantics.",
+  "settings.shellEnhancement.name": "Shell enhancement (ble.sh)",
+  "settings.shellEnhancement.desc":
+    "Automatically source ble.sh for new Git Bash sessions to get syntax highlighting and enhanced completion. Requires blesh in a common location such as the bundled resources/blesh or ~/.local/share/blesh.",
+  "settings.diagnostics.name": "Diagnostics log (black box)",
+  "settings.diagnostics.desc":
+    "Records diagnostic events (frontend cursor/zoom/snapshot and backend window resize, terminal data flow) to investigate cursor misalignment and screen rendering issues. Off by default and zero-cost. After reproducing a problem, use \"Export cursor diagnostics\" in the terminal context menu to get the file.",
+  "settings.copyTrim.name": "Trim trailing whitespace on copy",
+  "settings.copyTrim.desc":
+    "Trim trailing spaces on each copied line so pasted text carries no extra whitespace.",
+  "settings.confirmClose.name": "Confirm closing running sessions",
+  "settings.confirmClose.desc":
+    "Ask before closing a terminal tab that is still running a command, so a task is not interrupted by accident.",
+  "settings.warnRoot.name": "Root privilege warning",
+  "settings.warnRoot.desc":
+    "Shows a red glow around the main window when an SSH session runs as root. Logging in as root is detected reliably; su - / sudo -i inside a session cannot be detected because the environment is reset. When disabled, nothing is probed or injected and no glow is shown (new connections only).",
+  "settings.defaultShell.name": "Default shell",
+  "settings.defaultShell.desc":
+    "Shell used for new local terminals; only installed shells are listed (also used when opening from the Explorer context menu).",
+
+  // ===== Settings: connection =====
+  "settings.timeout.name": "Connection timeout (s)",
+  "settings.timeout.desc":
+    "Maximum time to establish an SSH connection before it counts as failed (recorded in this initial version; fine-tuning comes with the russh integration).",
+  "settings.keepalive.name": "Keepalive interval (s)",
+  "settings.keepalive.desc":
+    "Send a heartbeat periodically so idle connections stay open; 0 disables it (recorded in this initial version, wiring comes later).",
+
+  // ===== Settings: X11 forwarding =====
+  "settings.x11.notePrefix": "MyTerm does not bundle an X server (GPL — install it yourself: ",
+  "settings.x11.download": "Download VcXsrv 21.1.16.1 (noadmin)",
+  "settings.x11.noteSuffix": "). Fill in the vcxsrv.exe path to enable X11 forwarding.",
+  "settings.x11.path.name": "X server path (vcxsrv.exe)",
+  "settings.x11.path.desc":
+    "Full path to the local VcXsrv executable, or pick it with \"Browse…\".",
+  "settings.x11.placeholder": "e.g. C:\\Program Files\\VcXsrv\\vcxsrv.exe",
+  "settings.x11.browse": "Browse…",
+  "settings.x11.exeFilter": "Executables",
+
+  // ===== Settings: shortcuts =====
+  "settings.shortcuts.noteFormat":
+    "Format is modifiers + key, e.g. <code>Ctrl+Shift+P</code>; leave empty to disable the shortcut.",
+  "settings.shortcuts.noteFixed":
+    "Fixed shortcuts of the left dock icons (not configurable): <code>Alt+Shift+S</code> Sessions, <code>Alt+Shift+F</code> File Manager, <code>Alt+Shift+Q</code> Search, <code>Alt+Shift+D</code> SSH Keys, <code>Alt+Shift+C</code> Quick Commands, <code>Alt+Shift+H</code> Command History, <code>Alt+Shift+M</code> Resource Monitor, <code>Alt+Shift+V</code> Data Ferry. \"Open settings\" is configured separately below (default <code>Ctrl+,</code>).",
+  "settings.shortcut.commandPalette.name": "Command palette",
+  "settings.shortcut.commandPalette.desc":
+    "Open the command palette (commands / hosts / sessions / command history; Ctrl+Shift+P or click the search box in the title bar).",
+  "settings.shortcut.openSettings.name": "Open settings",
+  "settings.shortcut.openSettings.desc":
+    "Open this settings page (default Ctrl+,; write a comma key as shown here).",
+  "settings.shortcut.search.name": "Search",
+  "settings.shortcut.search.desc":
+    "Open the search panel and focus its input; without a terminal the panel shows a placeholder.",
+  "settings.shortcut.newTerminal.name": "New terminal",
+  "settings.shortcut.newTerminal.desc": "Create a local terminal tab in the active pane.",
+  "settings.shortcut.copy.name": "Copy",
+  "settings.shortcut.copy.desc":
+    "Copy the terminal selection (Ctrl+C is the interrupt signal in a terminal, hence Ctrl+Shift+C).",
+  "settings.shortcut.paste.name": "Paste",
+  "settings.shortcut.paste.desc":
+    "Paste clipboard content into the terminal (multi-line text is sent line by line).",
+  "settings.shortcut.clearScreen.name": "Clear screen",
+  "settings.shortcut.clearScreen.desc": "Send Ctrl+L to the active session to clear the screen.",
+  "settings.shortcut.closeTab.name": "Close current tab",
+  "settings.shortcut.closeTab.desc":
+    "Close the terminal tab and clean up its session (default Ctrl+W, Alt+Q).",
+  "settings.shortcut.nextTab.name": "Next tab",
+  "settings.shortcut.nextTab.desc": "Switch to the next terminal tab in the current pane.",
+  "settings.shortcut.prevTab.name": "Previous tab",
+  "settings.shortcut.prevTab.desc": "Switch to the previous terminal tab in the current pane.",
+  "settings.shortcut.selectAll.name": "Select all",
+  "settings.shortcut.selectAll.desc": "Select the whole scrollback of the current terminal.",
+
+  // ===== Settings: AI assistant =====
+  "settings.ai.title": "AI assistant (OpenAI compatible)",
+  "settings.ai.note":
+    "Press the AI shortcut in a terminal to enter AI mode: the prompt line shows a robot icon, your input goes straight to the model, and returned commands are only written to the terminal after you confirm. The built-in prompt follows the opencode terminal assistant style.",
+  "settings.ai.baseUrl.name": "Endpoint",
+  "settings.ai.baseUrl.desc":
+    "Fill in up to <code>/v1</code>; <code>/chat/completions</code> is appended automatically. For example OpenAI: <code>https://api.openai.com/v1</code>, Ollama: <code>http://127.0.0.1:11434/v1</code>.",
+  "settings.ai.model.name": "Model",
+  "settings.ai.model.desc":
+    "The model name must match the server, e.g. <code>gpt-4o-mini</code> or <code>qwen2.5-coder</code>.",
+  "settings.ai.apiKey.name": "API key",
+  "settings.ai.apiKey.desc":
+    "Encrypted on this machine and never written to <code>config.yaml</code>; leave empty for local services without auth.",
+  "settings.ai.apiKey.empty": "Not set (optional for local services)",
+  "settings.ai.apiKey.loading": "Loading…",
+  "settings.ai.apiKey.save": "Save key",
+  "settings.ai.apiKey.saved": "Saved to the local encrypted store",
+  "settings.ai.apiKey.cleared": "Key cleared (local services usually need no auth)",
+  "settings.ai.apiKey.loadFailed": "Failed to load the key: {msg}",
+  "settings.ai.apiKey.saveFailed": "Failed to save: {msg}",
+  "settings.ai.temperature.name": "Temperature",
+  "settings.ai.temperature.desc":
+    "0-2; lower is more deterministic. 0-0.3 is recommended for command generation.",
+  "settings.ai.maxTokens.name": "Max output tokens",
+  "settings.ai.maxTokens.desc": "0 omits this field; some local services require it.",
+  "settings.ai.test.name": "Connection test",
+  "settings.ai.test.desc":
+    "Send a very short request to verify the endpoint, key and model.",
+  "settings.ai.test.run": "Test connection",
+  "settings.ai.test.running": "Testing…",
+  "settings.ai.shortcut.name": "AI mode shortcut",
+  "settings.ai.shortcut.desc":
+    "Pressing this shortcut in a terminal enters AI mode on the current prompt line, sending input to the model instead of the shell. After a command is returned, <code>Enter</code> runs it, <code>Tab</code> inserts it into the command line and <code>Esc</code> cancels.",
+
+  // ===== Settings: system integration =====
+  "settings.system.rightMenu.name": "Explorer context menu",
+  "settings.system.rightMenu.desc":
+    "Right-click a folder or its background to see \"Open MyTerm here\"; clicking it creates a terminal tab in the current window starting in that directory.",
+  "settings.system.rightMenu.toggle": "Enable/disable the context menu",
+};
+
+/** 语言缓存键：config.yaml 是权威来源，但首帧 IPC 不可用，这里同步读上次的语言避免中文闪一下 */
+const LOCALE_CACHE_KEY = "myterm:locale";
+
+/**
+ * 上次使用的界面语言（同步读 localStorage）。
+ * configStore 用它作为首帧的初始值——此时 get_config 还没返回，否则英文界面会先闪一帧中文。
+ */
+export const readCachedLocale = (): Locale => {
+  try {
+    return localStorage.getItem(LOCALE_CACHE_KEY) === "en-US" ? "en-US" : "zh-CN";
+  } catch {
+    return "zh-CN";
+  }
+};
+
+/** 当前界面语言（响应式；由 setLocale 写入） */
+export const locale = ref<Locale>(readCachedLocale());
+
+/**
+ * 切换界面语言。非法值按中文处理（config.yaml 里可能出现旧值 / 手写值）。
+ * 同时同步 <html lang>（字体回退与无障碍读屏）与 localStorage 缓存（下次启动首帧即为该语言）。
+ */
+export const setLocale = (lang: string) => {
+  locale.value = lang === "en-US" ? "en-US" : "zh-CN";
+  if (typeof document !== "undefined") document.documentElement.lang = locale.value;
+  try {
+    localStorage.setItem(LOCALE_CACHE_KEY, locale.value);
+  } catch {
+    // WebView 禁用存储时静默降级：只是首帧可能按中文渲染，功能不受影响
+  }
+};
+
+/**
+ * 取文案：读 `locale.value` 建立响应式依赖（在 computed / 模板里调用会随语言切换刷新）。
+ * 缺键时先回退中文（保证不出现空文案），再回退键名本身（便于发现漏配的键）。
+ * `params` 用于替换文案里的 `{name}` 占位符。
+ */
+export function t(key: string, params?: Record<string, string | number>): string {
+  const table = locale.value === "en-US" ? enUS : zhCN;
+  let text = table[key] ?? zhCN[key] ?? key;
+  if (params) {
+    for (const name of Object.keys(params)) {
+      text = text.split(`{${name}}`).join(String(params[name]));
+    }
+  }
+  return text;
+}

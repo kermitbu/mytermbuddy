@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-12 界面语言支持英文（自建 i18n + 主界面/设置页双语）
+- 背景/动机：设置页「外观 → 界面语言」有「简体中文 / English」两项，但 `config.language` 从未被任何界面读取，选 English 没有任何效果。本期先建轻量 i18n 框架，并让主界面外壳与设置页跟随语言切换，其余功能面板后续按同一字典补齐。
+- 关键改动点：
+  1. 新增 `frontend/src/lib/i18n.ts`：`zhCN` / `enUS` 两张扁平点分字典（184 键一一对应）、`locale` ref、`setLocale()`（同步 `<html lang>` 与 localStorage `myterm:locale` 首帧缓存）、`t(key, params?)`（在渲染期读 `locale.value`，模板与 computed 都会随语言切换重渲染；缺键先回退中文再回退键名；支持 `{name}` 占位替换）。
+  2. `configStore.apply()` 增加 `setLocale(config.value.language)`：启动 hydrate、设置页改动、恢复默认都即时生效并随 `set_config` 落盘。
+  3. 主界面接入 `t()`：`StatusBar`（编码/语言/活动会话/群发/已连接主机，「语言」值随 locale 显示）、`TitleBar`（关于、布局开关与窗口按钮 tooltip）、`ActivityBar`（面板标题、禁用原因、「标题（快捷键）」）、`SidePanel`（面板标题、快速命令工具按钮、未知面板）、`MainArea` 欢迎页（引导语/主按钮/快捷键速查/页脚）、`App.vue` 拖拽 ghost 标题。`panelStore` 的 `Panel.title` 删除，改由 `t("panel.<id>.title")` 统一取，避免标题出现两份来源。
+  4. `SettingsPage.vue` 全量接入（导航、分组标题、每项名称与说明、下拉选项、开关 tooltip、AI 密钥状态提示、主题区说明与卡片描述）；「界面语言」的说明文案改为与真实能力一致；主题卡片英文描述由 `theme.ts` 新增 `descEn` 字段提供；说明段落内含 `<code>` 强调的用 `v-html` 保持单条语句（内容为本文件静态文案）。
+- 约束与权衡：本期只覆盖主界面外壳与设置页——终端输出、后端报错、命令中心（`commands.ts`）、状态栏轮播提示（`StatusTips.vue`）与各功能面板内部（会话/文件/SFTP/搜索/命令历史/快速命令/资源监控/SSH 密钥/数据摆渡）仍以中文为主；主题名（如「玄青」「宫墙」）作为专有名词保留中文，仅描述双语；不引入第三方 i18n 依赖；`locale` 额外写 localStorage，并由 `configStore` 首帧初始值读取（`readCachedLocale()`），避免英文用户在 `cfg.load()` 返回前先看到一帧中文。
+- 验证：当前环境无 node/npm 运行时，`vue-tsc --noEmit`、`vite build` 未执行；已用脚本校验两份字典键数量一致（184/184）、无重复键、模板中所有静态键均存在；切换语言后的即时刷新与重启保持需实机确认。
+
 ## 2026-12-12 主题设置并入设置页独立「主题」分区，移除独立主题页
 - 背景/动机：主题原先在设置页「外观」里只有一个下拉框 + 「预览」按钮跳独立主题页（Dock 🎨 / `Alt+Shift+T`），入口分散、体验割裂。要求把主题卡片直接放进设置页作为一个独立分类区块，并不再保留独立主题页。
 - 关键改动点：

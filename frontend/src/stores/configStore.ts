@@ -12,6 +12,7 @@ import { applyTheme, applyUiFontSize } from "../theme/theme";
 import { readBootTheme } from "../theme/bootTheme";
 import { setTraceEnabled } from "../lib/cursorTrace";
 import { splitCombos } from "../lib/shortcuts";
+import { readCachedLocale, setLocale } from "../lib/i18n";
 
 /** 快捷键（字符串格式如 `Ctrl+Shift+P`，支持逗号分隔多组合键；空串=禁用） */
 export interface ShortcutConfig {
@@ -163,8 +164,12 @@ const normalize = (raw: Partial<AppConfig>): AppConfig => ({
 export const useConfigStore = defineStore("config", () => {
   // 首帧先采用上次主题（与 index.html 内联脚本同源），避免 store 创建时同步 apply()
   // 把刚着好的启动底色覆盖回默认主题（当前为 Latte）；cfg.load() 随后用 config.yaml 校正并回写缓存。
+  // 界面语言同理取上次的缓存值，避免英文用户先看到一帧中文。
   const config = ref<AppConfig>(
-    normalize({ theme: readBootTheme()?.id ?? DEFAULT_CONFIG.theme }),
+    normalize({
+      theme: readBootTheme()?.id ?? DEFAULT_CONFIG.theme,
+      language: readCachedLocale(),
+    }),
   );
   /** 配置是否已从后端加载（加载前的修改也会落盘，但可能被覆盖，UI 可据此禁用） */
   const loaded = ref(false);
@@ -174,6 +179,8 @@ export const useConfigStore = defineStore("config", () => {
   const apply = () => {
     applyTheme(config.value.theme);
     applyUiFontSize(config.value.uiFontSize);
+    // 界面语言：启动 hydrate 与设置页切换都走这里，切换即时生效
+    setLocale(config.value.language);
   };
 
   /** 启动 hydrate 期间为 true：读回配置触发的 watch 只应用主题，不做「读后立即写回」 */

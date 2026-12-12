@@ -16,6 +16,7 @@ import { usePanelStore } from "../stores/panelStore";
 import { usePaneStore } from "../stores/paneStore";
 import { useConfigStore } from "../stores/configStore";
 import { normalizeCombo, splitCombos } from "../lib/shortcuts";
+import { t } from "../lib/i18n";
 // 设置页 / pane 树（含最重的 TerminalCanvas）首屏都不渲染：
 // mainPage 默认 null、pane.root 默认 null，改为按需加载可显著缩小启动期主 bundle。
 const SettingsPage = defineAsyncComponent(() => import("./SettingsPage.vue"));
@@ -53,7 +54,10 @@ const splitShortcut = (combos: string, preferred?: string) => {
   const shown = hit ?? list[0] ?? "";
   return {
     keys: shown.split("+").map((k) => displayKey(k.trim())).filter(Boolean),
-    title: list.length > 1 ? `可用组合：${list.map(displayCombo).join(" / ")}` : displayCombo(shown),
+    title:
+      list.length > 1
+        ? t("welcome.combos", { list: list.map(displayCombo).join(" / ") })
+        : displayCombo(shown),
   };
 };
 /** 空态快捷键速查：前四项读真实配置（改键后自动刷新），第五项是固定的主侧栏开关键（Ctrl+B） */
@@ -64,12 +68,16 @@ const welcomeItems = computed<WelcomeItem[]>(() => {
     ...splitShortcut(combos, preferred),
   });
   return [
-    fromConfig("新建本地终端", sc.newTerminal, "Alt+N"),
-    fromConfig("命令中心", sc.commandPalette),
-    fromConfig("搜索终端内容", sc.search),
-    fromConfig("打开设置", sc.openSettings),
-    fromConfig("AI 模式", sc.aiMode, "Alt+I"),
-    { label: "切换主侧栏", keys: ["Ctrl", "B"], title: "Ctrl+B：显示 / 隐藏主侧栏" },
+    fromConfig(t("welcome.item.newTerminal"), sc.newTerminal, "Alt+N"),
+    fromConfig(t("welcome.item.commandPalette"), sc.commandPalette),
+    fromConfig(t("welcome.item.search"), sc.search),
+    fromConfig(t("welcome.item.settings"), sc.openSettings),
+    fromConfig(t("welcome.item.aiMode"), sc.aiMode, "Alt+I"),
+    {
+      label: t("welcome.item.toggleSidebar"),
+      keys: ["Ctrl", "B"],
+      title: t("welcome.item.toggleSidebarTitle"),
+    },
   ];
 });
 
@@ -91,16 +99,16 @@ const newLocalTerminal = () => pane.openDefaultTerminal();
           <img class="welcome-logo" src="/app-icon.png" alt="MyTerm" />
           <div class="welcome-intro">
             <h1>MyTerm</h1>
-            <p class="welcome-desc">连接远程主机，或新建一个本地终端开始使用</p>
+            <p class="welcome-desc">{{ t("welcome.desc") }}</p>
           </div>
         </div>
         <!-- 空态主操作：把「添加主机」提到最显眼处，避免入口藏在侧栏 hover 里 -->
         <div class="welcome-actions">
           <button class="welcome-primary" @click="addHost">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
-            添加主机（SSH）
+            {{ t("welcome.addHost") }}
           </button>
-          <button class="welcome-secondary" @click="newLocalTerminal">新建本地终端</button>
+          <button class="welcome-secondary" @click="newLocalTerminal">{{ t("welcome.newTerminal") }}</button>
         </div>
         <div class="welcome-shortcuts">
           <div v-for="it in welcomeItems" :key="it.label" class="welcome-row" :title="it.title">
@@ -113,7 +121,7 @@ const newLocalTerminal = () => pane.openDefaultTerminal();
             </span>
           </div>
         </div>
-        <p class="welcome-foot">快捷键可在「设置」中修改</p>
+        <p class="welcome-foot">{{ t("welcome.foot") }}</p>
       </div>
     </div>
   </div>

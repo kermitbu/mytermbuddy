@@ -19,6 +19,7 @@ import { attachOverlayScrollbar } from "../lib/overlayScrollbar";
 // 会话面板是首屏默认显示的唯一面板，保持同步加载。
 import SessionPanel from "./SessionPanel.vue";
 import { getPanelIconSvg } from "./icons";
+import { t } from "../lib/i18n";
 // 其余面板都在 v-if / v-else-if 分支里（首屏不渲染），改为按需加载：
 // 代码与 scoped CSS 拆到独立 chunk，启动期不再解析执行，首次切到该面板时才加载。
 // 常量名与原静态 import 一致，模板无需改动。
@@ -182,12 +183,12 @@ onBeforeUnmount(() => {
       @pointerup="onHeaderPointerUp"
     >
       <span class="panel-icon" v-html="getPanelIconSvg(panel.id)" />
-      <span class="panel-title">{{ panel.title }}</span>
+      <span class="panel-title">{{ t(`panel.${panel.id}.title`) }}</span>
       <!-- 快速命令面板的工具按钮提到标题栏；pointerdown 阻止拖拽，避免按钮误触 dock -->
       <div v-if="panel.id === 'quick-commands'" class="panel-tools">
         <button
           class="panel-tool"
-          title="新建命令"
+          :title="t('sidePanel.newCommand')"
           @pointerdown.stop
           @click.stop="emitQuickAction('new-command')"
         >
@@ -195,7 +196,7 @@ onBeforeUnmount(() => {
         </button>
         <button
           class="panel-tool"
-          title="新建分组"
+          :title="t('sidePanel.newGroup')"
           @pointerdown.stop
           @click.stop="emitQuickAction('new-group')"
         >
@@ -203,7 +204,7 @@ onBeforeUnmount(() => {
         </button>
         <button
           class="panel-tool"
-          :title="qc.areAllGroupsCollapsed ? '展开所有' : '折叠所有'"
+          :title="qc.areAllGroupsCollapsed ? t('sidePanel.expandAll') : t('sidePanel.collapseAll')"
           @pointerdown.stop
           @click.stop="emitQuickAction('toggle-all')"
         >
@@ -261,8 +262,8 @@ onBeforeUnmount(() => {
       <!-- 未知面板兜底：正常配置下不可达 -->
       <template v-else>
         <section class="generic-section">
-          <h4>{{ panel.title }}</h4>
-          <p class="placeholder">未知面板</p>
+          <h4>{{ t(`panel.${panel.id}.title`) }}</h4>
+          <p class="placeholder">{{ t("sidePanel.unknown") }}</p>
         </section>
       </template>
     </div>

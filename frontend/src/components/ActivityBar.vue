@@ -16,6 +16,7 @@ import { ref } from "vue";
 import { usePanelStore, PANEL_SHORTCUTS, type Panel, type PanelId } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { getPanelIconSvg } from "./icons";
+import { t } from "../lib/i18n";
 
 const store = usePanelStore();
 const cfg = useConfigStore();
@@ -27,11 +28,11 @@ const isPanelDisabled = (id: PanelId): boolean => !store.isPanelEnabled(id);
 const panelDisabledReason = (id: PanelId): string | null => {
   if (!isPanelDisabled(id)) return null;
   if (id === "resource-monitor") {
-    return "资源监控跟随活动终端，请先打开本地或 SSH 终端";
+    return t("activityBar.needTerminalForMonitor");
   }
   return store.mainPage
-    ? "当前显示设置页面，请先回到终端"
-    : "请先打开一个终端会话";
+    ? t("activityBar.needTerminalFromSettings")
+    : t("activityBar.needTerminal");
 };
 
 /** 面板快捷键提示：settings 走可配置 openSettings，其余为固定映射 */
@@ -41,9 +42,9 @@ const panelShortcut = (id: PanelId): string | undefined =>
 /** tooltip 文案：禁用时显示原因，否则显示「标题（快捷键）」，让用户能发现快捷键绑定 */
 const panelTitle = (panel: Panel): string => {
   const reason = panelDisabledReason(panel.id);
-  const base = reason ?? panel.title;
+  const base = reason ?? t(`panel.${panel.id}.title`);
   const shortcut = panelShortcut(panel.id);
-  return shortcut ? `${base}（${shortcut}）` : base;
+  return shortcut ? t("activityBar.tooltip", { name: base, shortcut }) : base;
 };
 
 /** 拖拽状态：dragging 表示正在拖，didDrag 表示拖拽中发生过移动（用于区分点击） */

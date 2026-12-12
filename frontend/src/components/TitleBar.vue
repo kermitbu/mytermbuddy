@@ -18,6 +18,7 @@ import { usePanelStore } from "../stores/panelStore";
 import { getCurrentWindow, PhysicalPosition } from "@tauri-apps/api/window";
 import HostTabs from "./HostTabs.vue";
 import { ct } from "../lib/cursorTrace";
+import { t } from "../lib/i18n";
 
 const store = usePanelStore();
 
@@ -190,8 +191,8 @@ const onDragEnd = () => {
       <!-- 应用 logo：点击打开「关于」弹窗（原三横线统一菜单已移除，各功能均有独立入口） -->
       <button
         class="tb-logo-btn"
-        title="关于 MyTerm"
-        aria-label="关于 MyTerm"
+        :title="t('titleBar.about')"
+        :aria-label="t('titleBar.about')"
         @mousedown.stop
         @click.stop="store.showAboutDialog = true"
         @dblclick.stop
@@ -208,7 +209,7 @@ const onDragEnd = () => {
         class="tb-layout-btn"
         :class="{ 'is-on': store.showActivityBar }"
         :aria-pressed="store.showActivityBar"
-        :title="store.showActivityBar ? '隐藏活动栏' : '显示活动栏'"
+        :title="store.showActivityBar ? t('titleBar.hideActivityBar') : t('titleBar.showActivityBar')"
         @mousedown.stop
         @click="store.showActivityBar = !store.showActivityBar"
         @dblclick.stop
@@ -217,7 +218,7 @@ const onDragEnd = () => {
         class="tb-layout-btn"
         :class="{ 'is-on': store.showLeftSidebar }"
         :aria-pressed="store.showLeftSidebar"
-        :title="store.showLeftSidebar ? '隐藏主侧栏' : '显示主侧栏'"
+        :title="store.showLeftSidebar ? t('titleBar.hideLeftSidebar') : t('titleBar.showLeftSidebar')"
         @mousedown.stop
         @click="store.showLeftSidebar = !store.showLeftSidebar"
         @dblclick.stop
@@ -226,17 +227,17 @@ const onDragEnd = () => {
         class="tb-layout-btn"
         :class="{ 'is-on': store.showRightSidebar }"
         :aria-pressed="store.showRightSidebar"
-        :title="store.showRightSidebar ? '隐藏辅助侧栏' : '显示辅助侧栏'"
+        :title="store.showRightSidebar ? t('titleBar.hideRightSidebar') : t('titleBar.showRightSidebar')"
         @mousedown.stop
         @click="store.toggleRightSidebar()"
         @dblclick.stop
       >◨</button>
-      <button class="tb-win-btn" title="最小化" @mousedown.stop @click="minimize" @dblclick.stop>
+      <button class="tb-win-btn" :title="t('titleBar.minimize')" @mousedown.stop @click="minimize" @dblclick.stop>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12v1H2z" /></svg>
       </button>
       <button
         class="tb-win-btn"
-        :title="isMaximized ? '向下还原' : '最大化'"
+        :title="isMaximized ? t('titleBar.restore') : t('titleBar.maximize')"
         @mousedown.stop
         @click="toggleMax"
       >
@@ -247,7 +248,7 @@ const onDragEnd = () => {
           <rect x="2.5" y="5.5" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1" />
         </svg>
       </button>
-      <button class="tb-win-btn tb-close" title="关闭" @mousedown.stop @click="close" @dblclick.stop>
+      <button class="tb-win-btn tb-close" :title="t('titleBar.close')" @mousedown.stop @click="close" @dblclick.stop>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 6.6L4.4 3l-1.4 1.4L6.6 8 3 11.6 4.4 13 8 9.4l3.6 3.6 1.4-1.4L9.4 8 13 4.4 11.6 3z" /></svg>
       </button>
     </div>
