@@ -29,6 +29,8 @@ export interface HistoryEntry {
   time: number;
   /** 该命令累计执行次数（1=首次；面板据此标记高频命令） */
   useCount: number;
+  /** 是否为 AI 模式输入的提示词（面板显示机器人图标，且不进入 shell 补全） */
+  ai?: boolean;
 }
 
 /** 历史面板展示上限（与后端 LIST_LIMIT 保持一致） */
@@ -86,7 +88,8 @@ export const useCommandHistoryStore = defineStore("commandHistory", () => {
   /** 重建前缀树；传入顺序无关，节点内会按使用次数归位 */
   const buildTrie = (list: HistoryEntry[]) => {
     trie = new HistoryTrie();
-    trie.build(list);
+    // AI 提示词不是 shell 命令，不参与输入补全
+    trie.build(list.filter((e) => !e.ai));
   };
 
   /**
@@ -167,7 +170,7 @@ export const useCommandHistoryStore = defineStore("commandHistory", () => {
   };
 
   /** 新增一条：本地乐观占位（唯一负 id）立即置顶，后端每次 INSERT 新记录返回唯一真实 id，落库后精确替换 */
-  const add = (command: string, sessionId?: string, shell?: string) => {
+  const add = (command: string, sessionId?: string, shell?: string, ai = false) => {
     const cmd = command.trim();
     if (!cmd) return;
     void ensureLoaded();
@@ -183,13 +186,15 @@ export const useCommandHistoryStore = defineStore("commandHistory", () => {
       shell: sh,
       time: Date.now(),
       useCount: (prev?.useCount ?? 0) + 1,
+      ai,
     };
     entries.value = [optimistic, ...entries.value].slice(0, MAX_ENTRIES);
-    trie?.insert(optimistic);
+    if (!ai) trie?.insert(optimistic);
     invoke<HistoryEntry>("history_add", {
       command: cmd,
       sessionId: sessionId ?? null,
       shell: sh || null,
+      ai,
     })
       .then((saved) => {
         // 精确替换这一条乐观占位 —— 后端每次 INSERT 新记录，saved.id 唯一，不会冲突。
@@ -223,6 +228,7 @@ export const useCommandHistoryStore = defineStore("commandHistory", () => {
     const hits = trie?.suggest(prefix, limit * 2) ?? [];
     const out: HistoryEntry[] = [];
     for (const hit of hits) {
+      if (hit.ai) continue; // AI 提示词不参与 shell 补全
       if (cls && hit.shell !== cls) continue; // 只提示当前 shell 类别的命令
       if (out.some((x) => x.command === hit.command)) continue;
       out.push(hit);

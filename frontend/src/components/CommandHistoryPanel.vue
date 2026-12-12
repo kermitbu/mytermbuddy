@@ -18,6 +18,7 @@ import {
 } from "../stores/commandHistoryStore";
 import { useQuickCommandStore } from "../stores/quickCommandStore";
 import { usePaneStore } from "../stores/paneStore";
+import { useAiStore } from "../stores/aiStore";
 import { nf, hostGlyph, glyphColor, NERD_FONT_FAMILY, NERD } from "../theme/nerdIcons";
 import { takePanelFocus } from "../lib/panelFocus";
 
@@ -25,6 +26,7 @@ const history = useCommandHistoryStore();
 const qc = useQuickCommandStore();
 void history.ensureLoaded();
 const pane = usePaneStore();
+const ai = useAiStore();
 
 const query = ref("");
 const inputEl = ref<HTMLInputElement | null>(null);
@@ -104,7 +106,10 @@ const items = computed<DisplayEntry[]>(() => {
   let cur: DisplayEntry = { ...raw[0], repeat: 1, allIds: [raw[0].id] };
   for (let i = 1; i < raw.length; i++) {
     const e = raw[i];
-    if (entryKey(cur.command, cur.shell) === entryKey(e.command, e.shell)) {
+    if (
+      entryKey(cur.command, cur.shell) === entryKey(e.command, e.shell) &&
+      !!cur.ai === !!e.ai
+    ) {
       cur = { ...cur, time: e.time, repeat: cur.repeat + 1, allIds: [...cur.allIds, e.id] };
     } else {
       out.push(cur);
@@ -213,9 +218,16 @@ function rowSelectState(entry: DisplayEntry): "none" | "partial" | "all" {
 }
 
 /** 一键执行 */
-const rerun = (command: string) => {
+const rerun = (command: string, isAi = false) => {
   const sid = pane.activeSessionId;
   if (!sid) { setHint("当前没有活动终端，无法执行"); return; }
+  // AI 提示词不是 shell 命令：重新进入 AI 模式并回填，由用户确认后再发送
+  if (isAi) {
+    ai.open(sid);
+    ai.input = command;
+    setHint("已填入 AI 输入框，Enter 重新发送");
+    return;
+  }
   invoke("write_session", { sessionId: sid, text: `${command}\r` }).catch((err) => {
     setHint(`执行失败：${err}`);
   });
@@ -429,6 +441,12 @@ onBeforeUnmount(() => {
             @change="toggleSelect(entry)"
           />
           <span
+            v-else-if="entry.ai"
+            class="ch-shell-icon"
+            title="AI 提示词（点击重新发送给 AI）"
+            >🤖</span
+          >
+          <span
             v-else
             class="ch-shell-icon"
             :title="entry.shell"
@@ -451,8 +469,14 @@ onBeforeUnmount(() => {
             <button
               class="ch-act ch-count-badge"
               :class="{ 'has-repeat': entry.repeat > 1 }"
-              :title="entry.repeat > 1 ? `连续执行 ${entry.repeat} 次（点击执行）` : '点击执行'"
-              @click.stop="rerun(entry.command)"
+              :title="
+                entry.ai
+                  ? '重新发送给 AI'
+                  : entry.repeat > 1
+                    ? `连续执行 ${entry.repeat} 次（点击执行）`
+                    : '点击执行'
+              "
+              @click.stop="rerun(entry.command, entry.ai)"
             >
               <!-- 默认态：只有 repeat>1 才渲染数字徽章，repeat=1 默认空占位 -->
               <template v-if="entry.repeat > 1">

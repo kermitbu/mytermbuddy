@@ -1,5 +1,17 @@
 # AI 变更记录
 
+## 2026-12-12 AI 模式改为纯画布内绘制（原生终端式交互，无输入框/浮层）
+- 背景/动机：上一版仍是「提示符行 HTML 输入框 + 弹出浮层」，与正常敲命令的观感割裂。要求 AI 输入像 `cd xxx` 一样直接出现在终端行里（提示符换成机器人），思考过程像 `docker buildx build` 的实时进度那样只占提示符下方一小块区域，最终以 `1) 2) 3)` 的 TUI 菜单形式给候选。
+- 关键改动点：`TerminalCanvas.vue` 删除 `.term-ai` 覆盖输入框与 `.term-ai-panel` 浮层（模板、CSS、`aiRect/syncAiLayout/aiStyle/aiPanelStyle` 全部移除），改为 `drawAiOverlay()` 在 `draw()` 末尾用 Canvas 2D 绘制——提示符行画「机器人字形 + `❯` + 输入文本 + 竖线光标」，下一行起画状态区（状态行 `⠋ AI 思考中 1.2s` / 最近几行思考内容 / `1) …` 候选 / 键位提示），选中候选整行高亮；`onKeydown` 在 `aiActive` 时整体转交新的 `onAiKeydown`（字符/退格编辑、Enter 发送或执行、Tab 插入、空输入时 1-9 直接执行候选、↑↓ 切换、Esc 逐级退出、Ctrl+V 粘贴、Ctrl+C 取消）；IME `compositionend` 与 `input` 兜底在 AI 模式下追加到 `ai.input` 而非写 PTY，承载层位置改跟随 AI 光标；rAF 循环在 AI 思考中按 ~12fps 标脏以驱动转圈与计时；`nerdIcons.ts` 新增 `NERD.robot`（nf-md-robot 0xf06a9，已核对打包字体 cmap）。
+- 约束与权衡：状态区高度就是提示符下方剩余行数，行数不足时先裁思考过程头部（只留最近几行，像构建日志），再裁状态行，候选与键位提示始终保留；提示符行与状态区是绘制层覆盖，不改写 PTY/终端缓冲，退出 AI 后原画面原样恢复；回看历史、alt-screen、切 tab、断线、滚轮上滚都直接退出 AI 模式，避免提示符离开实时区后键位被隐形捕获。
+- 验证：`vue-tsc --noEmit`、`vite build` 通过；未做 GUI 实机验证（机器人字形与转圈依赖打包的 AdwaitaMono Nerd Font）。
+
+## 2026-12-12 AI 模式改为流式思考 + 多候选命令 + 提示词入历史
+- 背景/动机：希望 AI 的思考过程像 `docker buildx build` 的安装进度那样，只在限定区域内滚动展示；最终给出可挑选的命令候选（类似 GUI 聊天窗口）；用户输入的提示词也要进入命令历史，并以机器人图标区分。
+- 关键改动点：`ai.rs` 改为 `stream: true` 的 SSE 请求，逐块解析 `delta.reasoning_content` / `delta.content`，按 60ms 合批通过 `ai-stream` 事件推送（带 requestId，前端丢弃过期增量）；系统提示词放宽为最多三条候选命令，新增 `extract_commands` 与 `strip_commands`，返回 `commands: AiCommand[]`；`history.rs` 的 `command_history` 表新增 `ai` 列（启动时 ALTER TABLE 迁移），`HistoryEntry.ai` 落库，高频聚合 `WHERE ai = 0` 排除提示词；`aiStore` 增加 reasoning / streamContent / selectedIndex / streaming 与 `bindStream`；`TerminalCanvas` 新增固定高度、自动滚底的「思考过程」区与候选列表，↑↓ 选择、Enter 执行、Tab 插入、Esc 取消，执行过的命令按普通历史记录；`CommandHistoryPanel` 对 AI 条目显示机器人图标，点击改为重新打开 AI 模式并回填提示词（不当 shell 命令执行）；前端补全前缀树过滤 AI 条目。
+- 约束与权衡：思考区用固定高度 + 内部滚动，避免长思考把终端画面顶走；候选最多 3 条，防止一次给太多难以选择；提示词只出现在历史面板，不参与 shell 补全；`command_history` 迁移只加列不改旧数据（旧记录 `ai=0`）。
+- 验证：`cargo test` 80 项通过（新增多候选、SSE 增量、AI 历史标记用例），`vue-tsc --noEmit` 与 `vite build` 通过；未做真实模型接口联调。
+
 ## 2026-12-12 AI 模式改为提示符行内交互，AI 设置并入设置页
 - 背景/动机：AI 辅助要像 opencode TUI 一样直接在终端当前提示符处输入，而不是底部独立输入栏；dock 上单独的「AI 设置」入口与设置页重复。
 - 关键改动点：`aiStore` 改为 `targetSessionId` 绑定，收集活动会话最近输出与 cwd 调 `ai_chat`；`TerminalCanvas` 按快照光标行（`cursor_y - display_offset` 与 gutter 宽度）绝对定位覆盖层，渲染「机器人 + ❯ + 输入框」，输入直接发模型、不进 PTY；返回后在提示符上方（空间不足翻到下方）展开浮层，Enter 执行 / Tab 插入 / Esc 取消，执行前按当前命令行内容发等量 `\x7f` 清空；切 tab、断线、进入 alt-screen、回看历史、组件卸载时自动退出；删除 `AiBar.vue`；`AiSettingsPage.vue` 并入 `SettingsPage.vue` 的「AI 助手」分组，`panelStore` 移除 `ai` 面板与 `Alt+Shift+A`，机器人图标仅保留给覆盖层。

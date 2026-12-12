@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 
 use crate::config::{AiConfig, ConfigState};
 
@@ -24,19 +24,24 @@ const MAX_CONTEXT_CHARS: usize = 6_000;
 const MAX_HISTORY_CHARS: usize = 4_000;
 /// 最多携带的历史消息条数（约 4 轮问答）
 const MAX_HISTORY_MESSAGES: usize = 8;
+/// 最多展示的候选命令条数
+const MAX_CANDIDATES: usize = 3;
+/// 流式增量合并发送间隔（毫秒）：避免每个 token 触发一次 IPC
+const STREAM_FLUSH_MS: u128 = 60;
 
 /// 系统提示词：角色、输出格式与安全约束。
 /// 风格参考 opencode 的终端编程助手提示词，并针对「自然语言 → 可执行命令」场景收敛：
-/// 只允许一个命令块，便于前端稳定解析并交给用户确认执行。
+/// 最多给三条候选命令（各自独立代码块），便于前端做成可选择的候选列表。
 const SYSTEM_PROMPT: &str = r#"你是 MyTerm 内置的 AI 终端助手（风格参考 opencode）。
 你的职责是帮助用户理解当前终端环境，并把自然语言需求转换成可以直接执行的终端命令。
 
 输出规则：
 - 使用与用户相同的语言回答，先给一句简短说明，再给命令。
-- 需要执行命令时，只输出一个代码块，并用目标 shell 对应的语言标注：
+- 需要执行命令时，用目标 shell 对应的语言标注代码块：
   bash / sh / zsh / fish 用 ```bash，PowerShell 用 ```powershell，CMD 用 ```cmd。
+- 最多给三条候选命令，每条一个独立代码块，按推荐程度从高到低排列；不要给四个以上。
 - 命令块里只放命令本身，不要加 "$ "、"> " 之类提示符；尽量单行，复杂操作可用 && 或 ; 串联。
-- 不要一次给出多个备选命令块；需要用户选择时用文字说明，不要写第二个命令块。
+- 说明文字写在代码块外面，不要把解释、序号或注释混进命令块。
 - 涉及删除、覆盖、权限提升、重启等风险操作时，在说明里指出风险。
 - 信息不足时先提问，不要编造文件、路径或服务名。
 - 不需要命令时直接回答，不要输出代码块。
@@ -68,17 +73,36 @@ pub struct AiChatRequest {
     /// 最近几轮对话（仅保留 user / assistant）
     #[serde(default)]
     pub history: Vec<AiMessage>,
+    /// 前端生成的请求 id：流式增量事件按此回传，前端据此丢弃已关闭请求的迟到数据
+    #[serde(default)]
+    pub request_id: String,
 }
 
-/// AI 回复：content 为完整文本，command 为解析出的命令（没有则为 None），
-/// explanation 为去掉命令代码块后的说明文字。
+/// 一条候选命令
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiCommand {
+    pub command: String,
+    pub language: String,
+}
+
+/// AI 回复：content 为完整文本，commands 为解析出的候选命令（最多 3 条），
+/// explanation 为去掉全部命令代码块后的说明文字。
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiChatReply {
     pub content: String,
     pub explanation: String,
-    pub command: Option<String>,
-    pub language: String,
+    pub commands: Vec<AiCommand>,
+}
+
+/// 流式增量事件：kind = reasoning（思考过程）/ content（正文）
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AiStreamEvent {
+    request_id: String,
+    kind: String,
+    text: String,
 }
 
 /// 从回复文本中解析出的命令块（start/end 为代码块在原文中的字节范围）
@@ -122,13 +146,14 @@ fn is_shell_lang(lang: &str) -> bool {
     )
 }
 
-/// 解析模型回复中的第一个 shell 命令块。
+/// 解析模型回复中的全部 shell 命令块（按出现顺序，前端取前几条做候选）。
 ///
 /// 规则：
 /// - 只认以 ``` 开头的围栏代码块，且语言为 shell 系或留空；
 /// - 非 shell 代码块（如 json）跳过，继续找下一个；
 /// - 围栏未闭合时，按到文本末尾处理（兼容流式输出截断）。
-fn extract_command(content: &str) -> Option<ExtractedCommand> {
+fn extract_commands(content: &str) -> Vec<ExtractedCommand> {
+    let mut out = Vec::new();
     let mut open: Option<(String, usize, usize)> = None; // (语言, 正文起点, 围栏起点)
     let mut offset = 0usize;
     for line in content.split_inclusive('\n') {
@@ -142,7 +167,7 @@ fn extract_command(content: &str) -> Option<ExtractedCommand> {
             // 关闭上一个围栏
             let body = content[body_start..line_start].trim();
             if !body.is_empty() && is_shell_lang(&lang) {
-                return Some(ExtractedCommand {
+                out.push(ExtractedCommand {
                     language: if lang.is_empty() {
                         "shell".into()
                     } else {
@@ -164,7 +189,7 @@ fn extract_command(content: &str) -> Option<ExtractedCommand> {
     if let Some((lang, body_start, fence_start)) = open {
         let body = content[body_start..].trim();
         if !body.is_empty() && is_shell_lang(&lang) {
-            return Some(ExtractedCommand {
+            out.push(ExtractedCommand {
                 language: if lang.is_empty() {
                     "shell".into()
                 } else {
@@ -176,7 +201,21 @@ fn extract_command(content: &str) -> Option<ExtractedCommand> {
             });
         }
     }
-    None
+    out
+}
+
+/// 去掉命令代码块后的说明文字（代码块之间的空行保留，交给前端折叠）
+fn strip_commands(content: &str, commands: &[ExtractedCommand]) -> String {
+    let mut out = String::with_capacity(content.len());
+    let mut pos = 0usize;
+    for cmd in commands {
+        if cmd.start >= pos {
+            out.push_str(&content[pos..cmd.start]);
+            pos = cmd.end;
+        }
+    }
+    out.push_str(&content[pos..]);
+    out.trim().to_string()
 }
 
 /// 组装 OpenAI messages：固定系统提示词 + 最近历史 + 终端上下文/用户需求。
@@ -346,6 +385,171 @@ async fn request_chat(
     })
 }
 
+/// 从一条 SSE `data:` 载荷中取出（思考增量，正文增量）。
+/// 兼容常见的 reasoning_content（DeepSeek 等）与 reasoning 字段。
+fn sse_delta(payload: &str) -> Result<(Option<String>, Option<String>), String> {
+    let value: Value =
+        serde_json::from_str(payload).map_err(|e| format!("流式响应不是合法 JSON：{e}"))?;
+    if let Some(err) = value.get("error") {
+        let msg = err
+            .get("message")
+            .and_then(|v| v.as_str())
+            .unwrap_or("未知错误");
+        return Err(format!("AI 接口返回错误：{msg}"));
+    }
+    let delta = value
+        .get("choices")
+        .and_then(|choices| choices.get(0))
+        .and_then(|choice| choice.get("delta"));
+    let Some(delta) = delta else {
+        return Ok((None, None));
+    };
+    let pick = |keys: &[&str]| -> Option<String> {
+        for key in keys {
+            if let Some(text) = delta.get(*key).and_then(|v| v.as_str()) {
+                if !text.is_empty() {
+                    return Some(text.to_string());
+                }
+            }
+        }
+        None
+    };
+    Ok((
+        pick(&["reasoning_content", "reasoning"]),
+        pick(&["content"]),
+    ))
+}
+
+/// 把增量事件推给前端；未提供 requestId 或没有待发文本时跳过。
+fn emit_stream(app: &AppHandle, request_id: &str, kind: &str, text: &mut String) {
+    if request_id.is_empty() || text.is_empty() {
+        return;
+    }
+    let _ = app.emit(
+        "ai-stream",
+        AiStreamEvent {
+            request_id: request_id.to_string(),
+            kind: kind.to_string(),
+            text: std::mem::take(text),
+        },
+    );
+}
+
+/// 流式请求：逐块解析 SSE，把思考过程与正文增量通过 `ai-stream` 事件推给前端，
+/// 返回（完整正文，完整思考内容）。合并发送以 60ms 为间隔，避免每个 token 一次 IPC。
+async fn request_chat_stream(
+    app: &AppHandle,
+    request_id: &str,
+    cfg: &AiConfig,
+    api_key: &str,
+    messages: Vec<Value>,
+) -> Result<(String, String), String> {
+    if cfg.base_url.trim().is_empty() {
+        return Err("请先在 AI 设置中填写接口地址".into());
+    }
+    if cfg.model.trim().is_empty() {
+        return Err("请先在 AI 设置中填写模型名".into());
+    }
+
+    let mut body = json!({
+        "model": cfg.model.trim(),
+        "messages": messages,
+        "temperature": cfg.temperature,
+        "stream": true,
+    });
+    if cfg.max_tokens > 0 {
+        body["max_tokens"] = json!(cfg.max_tokens);
+    }
+
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(REQUEST_TIMEOUT)
+        .build()
+        .map_err(|e| format!("创建 HTTP 客户端失败：{e}"))?;
+    let mut request = client.post(chat_endpoint(&cfg.base_url)).json(&body);
+    let key = api_key.trim();
+    if !key.is_empty() {
+        request = request.bearer_auth(key);
+    }
+    let mut response = request.send().await.map_err(|e| describe_error(&e))?;
+    let status = response.status();
+    if !status.is_success() {
+        let text = response.text().await.unwrap_or_default();
+        return Err(format!(
+            "AI 接口返回 HTTP {}：{}",
+            status.as_u16(),
+            truncate_chars(&text, 400)
+        ));
+    }
+
+    // 少数服务端忽略 stream 参数、直接返回普通 JSON：按非流式解析兜底
+    let is_sse = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.contains("text/event-stream"))
+        .unwrap_or(false);
+    if !is_sse {
+        let text = response
+            .text()
+            .await
+            .map_err(|e| format!("读取 AI 响应失败：{e}"))?;
+        let value: Value =
+            serde_json::from_str(&text).map_err(|e| format!("AI 响应不是合法 JSON：{e}"))?;
+        let content = extract_content(&value)
+            .ok_or_else(|| format!("AI 响应缺少 content：{}", truncate_chars(&text, 200)))?;
+        return Ok((content, String::new()));
+    }
+
+    let mut buf = String::new();
+    let mut content = String::new();
+    let mut reasoning = String::new();
+    let mut pending_reasoning = String::new();
+    let mut pending_content = String::new();
+    let mut last_flush = std::time::Instant::now();
+
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| format!("读取 AI 流式响应失败：{e}"))?
+    {
+        buf.push_str(&String::from_utf8_lossy(&chunk));
+        // SSE 以换行分隔事件；半行留在 buf 里等下一个 chunk
+        while let Some(idx) = buf.find('\n') {
+            let line: String = buf.drain(..=idx).collect();
+            let Some(data) = line.trim().strip_prefix("data:") else {
+                continue;
+            };
+            let data = data.trim();
+            if data.is_empty() || data == "[DONE]" {
+                continue;
+            }
+            let (delta_reasoning, delta_content) = sse_delta(data)?;
+            if let Some(text) = delta_reasoning {
+                reasoning.push_str(&text);
+                pending_reasoning.push_str(&text);
+            }
+            if let Some(text) = delta_content {
+                content.push_str(&text);
+                pending_content.push_str(&text);
+            }
+            if last_flush.elapsed().as_millis() >= STREAM_FLUSH_MS {
+                emit_stream(app, request_id, "reasoning", &mut pending_reasoning);
+                emit_stream(app, request_id, "content", &mut pending_content);
+                last_flush = std::time::Instant::now();
+            }
+        }
+    }
+    emit_stream(app, request_id, "reasoning", &mut pending_reasoning);
+    emit_stream(app, request_id, "content", &mut pending_content);
+
+    // 只返回了思考过程、没有正文时（部分推理模型会把答案写进 reasoning），退回用思考内容
+    if content.trim().is_empty() && !reasoning.trim().is_empty() {
+        content = reasoning.clone();
+    }
+    Ok((content, reasoning))
+}
+
 /// 把 reqwest 错误转换为可读中文（不包含 API Key）
 fn describe_error(err: &reqwest::Error) -> String {
     if err.is_timeout() {
@@ -378,27 +582,25 @@ pub async fn ai_chat(
     let cfg = config.ai_config();
     let key = api_key(&app);
     let messages = build_messages(&request);
-    let content = request_chat(&cfg, &key, messages, None).await?;
+    let (content, _reasoning) =
+        request_chat_stream(&app, &request.request_id, &cfg, &key, messages).await?;
 
-    let (command, language, explanation) = match extract_command(&content) {
-        Some(extracted) => {
-            let mut explanation = String::with_capacity(content.len());
-            explanation.push_str(&content[..extracted.start]);
-            explanation.push_str(&content[extracted.end..]);
-            (
-                Some(extracted.command),
-                extracted.language,
-                explanation.trim().to_string(),
-            )
-        }
-        None => (None, String::new(), content.trim().to_string()),
-    };
+    // 命令块全部参与说明文字剔除，但只把前 MAX_CANDIDATES 条交给前端做候选
+    let extracted = extract_commands(&content);
+    let commands: Vec<AiCommand> = extracted
+        .iter()
+        .take(MAX_CANDIDATES)
+        .map(|item| AiCommand {
+            command: item.command.clone(),
+            language: item.language.clone(),
+        })
+        .collect();
+    let explanation = strip_commands(&content, &extracted);
 
     Ok(AiChatReply {
         content,
         explanation,
-        command,
-        language,
+        commands,
     })
 }
 
@@ -430,6 +632,7 @@ mod tests {
             cwd: String::new(),
             context: String::new(),
             history: Vec::new(),
+            request_id: String::new(),
         }
     }
 
@@ -451,42 +654,68 @@ mod tests {
     }
 
     #[test]
-    fn extract_command_returns_bash_block_with_ranges() {
+    fn extract_commands_returns_bash_block_with_ranges() {
         let text = "先看目录：\n\n```bash\nls -la /tmp\n```\n\n完成。";
-        let cmd = extract_command(text).unwrap();
+        let cmds = extract_commands(text);
+        assert_eq!(cmds.len(), 1);
+        let cmd = &cmds[0];
         assert_eq!(cmd.language, "bash");
         assert_eq!(cmd.command, "ls -la /tmp");
         // 去掉代码块后剩余说明文字
-        let explanation = format!("{}{}", &text[..cmd.start], &text[cmd.end..]);
-        assert_eq!(explanation.trim(), "先看目录：\n\n\n完成。");
+        assert_eq!(strip_commands(text, &cmds), "先看目录：\n\n\n完成。");
+    }
+
+    #[test]
+    fn extract_commands_collects_multiple_candidates_in_order() {
+        let text = "可以这样：\n```bash\nls -la\n```\n或者：\n```bash\nfind . -maxdepth 1\n```";
+        let cmds = extract_commands(text);
+        assert_eq!(cmds.len(), 2);
+        assert_eq!(cmds[0].command, "ls -la");
+        assert_eq!(cmds[1].command, "find . -maxdepth 1");
+        assert_eq!(strip_commands(text, &cmds), "可以这样：\n或者：");
     }
 
     #[test]
     fn extract_command_skips_non_shell_fences() {
         // json 代码块不应被当成命令执行，继续找后面的 shell 块
         let text = "```json\n{\"a\":1}\n```\n然后：\n```powershell\nGet-ChildItem\n```";
-        let cmd = extract_command(text).unwrap();
-        assert_eq!(cmd.language, "powershell");
-        assert_eq!(cmd.command, "Get-ChildItem");
+        let cmds = extract_commands(text);
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(cmds[0].language, "powershell");
+        assert_eq!(cmds[0].command, "Get-ChildItem");
     }
 
     #[test]
     fn extract_command_handles_unclosed_and_empty() {
         // 未闭合围栏（流式输出截断）仍能取到命令
-        let cmd = extract_command("说明\n```sh\necho hi").unwrap();
-        assert_eq!(cmd.command, "echo hi");
-        assert_eq!(cmd.language, "sh");
+        let cmds = extract_commands("说明\n```sh\necho hi");
+        assert_eq!(cmds[0].command, "echo hi");
+        assert_eq!(cmds[0].language, "sh");
         // 空块、无代码块、非 shell 代码块都不产生命令
-        assert!(extract_command("```bash\n```").is_none());
-        assert!(extract_command("直接回答，没有命令").is_none());
-        assert!(extract_command("```json\n{}\n```").is_none());
+        assert!(extract_commands("```bash\n```").is_empty());
+        assert!(extract_commands("直接回答，没有命令").is_empty());
+        assert!(extract_commands("```json\n{}\n```").is_empty());
     }
 
     #[test]
     fn extract_command_accepts_fence_without_language() {
-        let cmd = extract_command("```\necho ok\n```").unwrap();
-        assert_eq!(cmd.language, "shell");
-        assert_eq!(cmd.command, "echo ok");
+        let cmds = extract_commands("```\necho ok\n```");
+        assert_eq!(cmds[0].language, "shell");
+        assert_eq!(cmds[0].command, "echo ok");
+    }
+
+    #[test]
+    fn sse_delta_reads_reasoning_and_content() {
+        // 思考增量与正文增量分别取出
+        let payload = r#"{"choices":[{"delta":{"reasoning_content":"先看目录","content":"ls"}}]}"#;
+        let (reasoning, content) = sse_delta(payload).unwrap();
+        assert_eq!(reasoning.as_deref(), Some("先看目录"));
+        assert_eq!(content.as_deref(), Some("ls"));
+        // 没有 delta 字段（如 usage 事件）返回双空
+        let (r, c) = sse_delta(r#"{"choices":[{"delta":{}}]}"#).unwrap();
+        assert!(r.is_none() && c.is_none());
+        // 服务端错误事件直接报错
+        assert!(sse_delta(r#"{"error":{"message":"invalid key"}}"#).is_err());
     }
 
     #[test]

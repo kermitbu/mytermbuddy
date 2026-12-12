@@ -25,7 +25,7 @@ import { getTheme, ACCENT_SWATCHES } from "../theme/theme";
 import { comboMatches } from "../lib/shortcuts";
 import { ct, setTraceSession, markCursorIssue, dumpCursorTrace } from "../lib/cursorTrace";
 import { useAiStore } from "../stores/aiStore";
-import { getPanelIconSvg } from "./icons";
+import { nf, NERD } from "../theme/nerdIcons";
 
 const props = defineProps<{
   /** 关联的后端会话 id（= TermTab.sessionId）；群发视图 tab 不渲染本组件，故允许缺省 */
@@ -118,24 +118,10 @@ const FONT_FAMILY = '"AdwaitaMono Nerd Font", "JetBrainsMono Nerd Font", "FiraCo
 const cfg = useConfigStore();
 const pane = usePaneStore(); // SSH 断线重连：rebindSession 给 tab 换绑新会话 id
 const ai = useAiStore();
-/** AI 模式是否作用于本终端：只有目标会话的提示符行显示覆盖层 */
+/** AI 模式是否作用于本终端：只有目标会话在画布内绘制 AI 提示符行与状态区 */
 const aiActive = computed(
   () => ai.visible && !props.disconnected && ai.targetSessionId === props.sessionId,
 );
-/** 是否已收到首帧快照（决定 AI 覆盖层能否定位） */
-const hasSnapshot = ref(false);
-const aiInputEl = ref<HTMLInputElement | null>(null);
-const robotIcon = getPanelIconSvg("ai");
-/** AI 提示符覆盖层几何（跟随光标所在行，由 draw() 在位置变化时更新） */
-const aiRect = ref({
-  left: 0,
-  top: 0,
-  width: 0,
-  height: 16,
-  bodyHeight: 0,
-  above: true,
-  maxHeight: 200,
-});
 let fontPx = Math.max(8, Math.min(40, cfg.config.terminalFontSize)) || 14;
 /** 终端字号的响应式镜像：cellW/cellH/fontPx 本身是 let，不触发 Vue 重渲；
  *  幽灵文字提示的 DOM 样式（字号/字距）需随缩放实时更新，故用 ref 镜像。 */
@@ -156,6 +142,15 @@ let GUTTER_LN_COLOR = getTheme(cfg.config.theme).ui.fgSubtle;
 let GUTTER_TS_COLOR = getTheme(cfg.config.theme).ui.fgMuted;
 /** 滚动条描边色（读 CSS 变量 --border-strong，主题切换时刷新；缓存避免每帧 getComputedStyle） */
 let SCROLLBAR_COLOR = getComputedStyle(document.documentElement).getPropertyValue("--border-strong").trim() || "#45475a";
+/** AI 模式配色：提示符行/状态区在画布内绘制，颜色随主题刷新（见 applyTermPalette） */
+let AI_ACCENT = getTheme(cfg.config.theme).ui.accent;
+let AI_DIM = getTheme(cfg.config.theme).ui.fgMuted;
+let AI_FAINT = getTheme(cfg.config.theme).ui.fgSubtle;
+let AI_DANGER = getTheme(cfg.config.theme).ui.danger;
+/** 提示符行底色 / 状态区底色 / 选中候选底色（accent 与终端底色按比例混合，避免透明叠色） */
+let AI_ROW_BG = getTheme(cfg.config.theme).term.bg;
+let AI_PANEL_BG = getTheme(cfg.config.theme).term.bg;
+let AI_CAND_BG = getTheme(cfg.config.theme).term.bg;
 /** gutter 时间固定位数（HH:MM:SS = 8 字符） */
 const TIME_CHARS = 8;
 /** gutter 占用字符宽（含行号/时间区与右留白）；未开启任何增强返回 0；行号宽度由 lnWidth 动态给定 */
@@ -214,6 +209,14 @@ const hexToRgba = (hex: string, alpha: number): string => {
   const n = Number.parseInt(hex.replace("#", ""), 16);
   if (!Number.isFinite(n)) return `rgba(249, 226, 175, ${alpha})`;
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+};
+/** 两个 #rrggbb 按 t 混合（t=0 取 bg，t=1 取 fg），用于 AI 行/状态区的实底色 */
+const mixHex = (fg: string, bg: string, t: number): string => {
+  const a = Number.parseInt(fg.replace("#", ""), 16);
+  const b = Number.parseInt(bg.replace("#", ""), 16);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return bg;
+  const ch = (shift: number) => Math.round(((a >> shift) & 255) * t + ((b >> shift) & 255) * (1 - t));
+  return `rgb(${ch(16)}, ${ch(8)}, ${ch(0)})`;
 };
 /** 搜索命中色：淡色画全部匹配、更亮画当前跳转项；随主题刷新（Canvas 读不到 CSS 变量） */
 let SEARCH_MATCH_COLOR = hexToRgba(getTheme(cfg.config.theme).ui.warning, 0.32);
@@ -653,6 +656,13 @@ const applyTermPalette = () => {
   ANSI16 = t.term.ansi16;
   SEARCH_MATCH_COLOR = hexToRgba(t.ui.warning, 0.32);
   SEARCH_ACTIVE_COLOR = hexToRgba(t.ui.warning, 0.72);
+  AI_ACCENT = t.ui.accent;
+  AI_DIM = t.ui.fgMuted;
+  AI_FAINT = t.ui.fgSubtle;
+  AI_DANGER = t.ui.danger;
+  AI_ROW_BG = mixHex(t.ui.accent, t.term.bg, 0.16);
+  AI_PANEL_BG = mixHex(t.ui.accent, t.term.bg, 0.05);
+  AI_CAND_BG = mixHex(t.ui.accent, t.term.bg, 0.26);
   // 主题切换可能改了 CSS 变量 --border-strong，同步刷新滚动条色
   SCROLLBAR_COLOR = getComputedStyle(document.documentElement).getPropertyValue("--border-strong").trim() || "#45475a";
   dirty = true;
@@ -738,87 +748,273 @@ const scrollbarThumb = (viewH: number, history: number, offset: number, rows: nu
 };
 
 /**
- * AI 提示符覆盖层几何：锚定光标所在行（shell 提示符行），起点在 gutter 之后。
- * 回包浮层优先放在提示符上方（类似 opencode TUI），上方空间不足时改放到下方。
- * 每次 draw 校验一次，只有变化才写 ref，避免 rAF 每帧触发 Vue 重渲。
+ * AI 模式的画布内交互（不使用任何 HTML 输入框 / 浮层）：
+ * - 提示符行：机器人图标 + `❯` + 用户输入，逐字绘制，与正常敲命令的观感一致；
+ * - 下方状态区像 `docker buildx build` 的实时进度：状态行 + 最近几行思考内容，
+ *   高度固定在提示符下方，不会把终端输出顶走；
+ * - 完成后列出 `1) … 2) … 3) …` 候选，数字键直接执行，Enter 执行选中项。
  */
-const syncAiLayout = () => {
-  if (!aiActive.value) return;
-  const snap = snapshot;
-  const body = bodyEl.value;
-  if (!snap || !body) return;
-  const gw = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) * cellW;
-  const row = Math.max(0, Math.min(snap.rows - 1, snap.cursor_y - snap.display_offset));
-  const top = row * cellH;
-  const width = Math.max(0, body.clientWidth - gw);
-  const bodyHeight = body.clientHeight;
-  const above = top >= 140;
-  const maxHeight = above
-    ? Math.max(60, top - 10)
-    : Math.max(60, bodyHeight - top - cellH - 10);
-  const prev = aiRect.value;
-  if (
-    prev.left !== gw ||
-    prev.top !== top ||
-    prev.width !== width ||
-    prev.height !== cellH ||
-    prev.bodyHeight !== bodyHeight ||
-    prev.above !== above ||
-    prev.maxHeight !== maxHeight
-  ) {
-    aiRect.value = { left: gw, top, width, height: cellH, bodyHeight, above, maxHeight };
-  }
+/** 提示符前缀（占 4 格：机器人图标、空格、❯、空格） */
+const AI_PROMPT_TEXT = `${nf(NERD.robot)} ❯ `;
+const AI_PROMPT_CELLS = 4;
+/** 状态行的转圈帧（Braille，等宽不抖动，与 docker/ora 的观感一致） */
+const AI_SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+/** 本次提问开始时间（performance.now），状态行据此显示已思考秒数 */
+let aiStartedAt = 0;
+/** 上次为 AI 转圈动画重绘的时间（约 12fps，避免每帧重画） */
+let lastAiAnim = 0;
+
+/** 显示宽度（格）：宽字符占 2 格，与 drawRun 的 advance 规则一致 */
+const textCells = (text: string): number => {
+  let n = 0;
+  for (const ch of text) n += isWide(ch.codePointAt(0) ?? 0) ? 2 : 1;
+  return n;
 };
 
-/** 提示符覆盖层行内样式（字号/行高与终端网格一致） */
-const aiStyle = computed(() => ({
-  left: `${aiRect.value.left}px`,
-  top: `${aiRect.value.top}px`,
-  width: `${aiRect.value.width}px`,
-  height: `${aiRect.value.height}px`,
-  fontSize: `${termFontPx.value}px`,
-  lineHeight: `${aiRect.value.height}px`,
-}));
-
-/** AI 回复浮层样式：上方用 bottom 锚定（高度增长时向上扩展），空间不足改到下方 */
-const aiPanelStyle = computed(() => {
-  const r = aiRect.value;
-  // 面板过宽会像一整块遮罩，限制到 760px；窄终端仍跟随可用宽度
-  const width = Math.min(r.width, 760);
-  if (r.above) {
-    return {
-      left: `${r.left}px`,
-      width: `${width}px`,
-      bottom: `${Math.max(0, r.bodyHeight - r.top + 4)}px`,
-      maxHeight: `${r.maxHeight}px`,
-    };
+/** 截断到 maxCells 格（超出补省略号），避免文字压出画布 */
+const truncCells = (text: string, maxCells: number): string => {
+  if (maxCells <= 0) return "";
+  if (textCells(text) <= maxCells) return text;
+  let out = "";
+  let n = 0;
+  for (const ch of text) {
+    const w = isWide(ch.codePointAt(0) ?? 0) ? 2 : 1;
+    if (n + w > maxCells - 1) break;
+    out += ch;
+    n += w;
   }
-  return {
-    left: `${r.left}px`,
-    width: `${width}px`,
-    top: `${r.top + r.height + 4}px`,
-    maxHeight: `${r.maxHeight}px`,
-  };
-});
+  return `${out}…`;
+};
 
-// ===== AI 模式：提示符行覆盖输入 =====
-// 进入 AI 模式：收起历史候选、聚焦 AI 输入框；退出时把焦点还给终端 IME。
+/** 按格宽硬换行（保留换行符产生的空行），供思考过程与说明文字折行 */
+const wrapCells = (text: string, maxCells: number): string[] => {
+  const limit = Math.max(1, maxCells);
+  const out: string[] = [];
+  let line = "";
+  let n = 0;
+  for (const ch of text) {
+    if (ch === "\n") {
+      out.push(line);
+      line = "";
+      n = 0;
+      continue;
+    }
+    const w = isWide(ch.codePointAt(0) ?? 0) ? 2 : 1;
+    if (n + w > limit) {
+      out.push(line);
+      line = "";
+      n = 0;
+    }
+    line += ch;
+    n += w;
+  }
+  out.push(line);
+  return out;
+};
+
+type AiLineKind = "status" | "body" | "cand" | "hint" | "error";
+interface AiLine {
+  text: string;
+  kind: AiLineKind;
+  /** 候选序号：选中态据此高亮整行 */
+  index?: number;
+}
+
+/**
+ * 组装状态区内容：状态行 / 思考过程（或说明）/ 候选命令 / 键位提示。
+ * 高度不足时按优先级裁剪：先裁掉思考过程的头部（像 docker build 只留最近几行），
+ * 再裁状态行，候选命令与键位提示始终保留。
+ */
+const buildAiPanel = (cols: number, avail: number): AiLine[] => {
+  const status: AiLine[] = [];
+  const body: AiLine[] = [];
+  const cands: AiLine[] = [];
+  const hint: AiLine[] = [];
+
+  if (ai.error) {
+    status.push({ text: `${nf(NERD.robot)} ${ai.error}`, kind: "error" });
+  } else if (ai.loading) {
+    const secs = aiStartedAt ? (performance.now() - aiStartedAt) / 1000 : 0;
+    const spin = AI_SPIN[Math.floor(performance.now() / 90) % AI_SPIN.length];
+    status.push({ text: `${spin} AI 思考中 ${secs.toFixed(1)}s`, kind: "status" });
+  } else if (ai.reply) {
+    const n = ai.reply.commands.length;
+    status.push({
+      text: `${nf(NERD.robot)} ${n ? `已生成 ${n} 条候选命令` : "没有可执行的命令"}`,
+      kind: "status",
+    });
+  }
+
+  // 思考过程：只贴最近几行（下方按剩余高度取尾部），结果出来后换成说明文字
+  const think = ai.loading ? ai.reasoning || ai.streamContent : "";
+  if (think) {
+    for (const l of wrapCells(think.trimEnd(), Math.max(4, cols - 2))) {
+      body.push({ text: l, kind: "body" });
+    }
+  } else if (!ai.loading && ai.reply?.explanation) {
+    for (const l of wrapCells(ai.reply.explanation.trimEnd(), Math.max(4, cols))) {
+      body.push({ text: l, kind: "body" });
+    }
+  }
+
+  const cmds = ai.reply?.commands ?? [];
+  cmds.forEach((cmd, i) => {
+    const one = cmd.command.replace(/\r?\n/g, " ⏎ ");
+    cands.push({ text: `  ${i + 1}) ${one}`, kind: "cand", index: i });
+  });
+  if (cmds.length) {
+    const pick = cmds.length > 1 ? `1-${cmds.length} 直接执行` : "1 直接执行";
+    hint.push({ text: `  ${pick} · Enter 执行选中 · Tab 插入 · Esc 取消`, kind: "hint" });
+  } else if (ai.reply || ai.error) {
+    hint.push({ text: "  Enter 继续提问 · Esc 退出 AI 模式", kind: "hint" });
+  } else if (ai.loading) {
+    hint.push({ text: "  Esc 取消", kind: "hint" });
+  }
+
+  const must = [...cands, ...hint];
+  if (status.length + must.length > avail) return must.slice(0, Math.max(0, avail));
+  const room = avail - status.length - must.length;
+  const keptBody = room > 0 ? body.slice(Math.max(0, body.length - room)) : [];
+  return [...status, ...keptBody, ...cands, ...hint];
+};
+
+/**
+ * 绘制 AI 提示符行与状态区（draw() 末尾调用，覆盖终端同区域内容）。
+ * 全部走 Canvas：没有 DOM 控件，缩放/滚动/切主题都与终端网格同步。
+ */
+const drawAiOverlay = (context: CanvasRenderingContext2D, gw: number, viewW: number) => {
+  const snap = snapshot;
+  if (!aiActive.value || !snap) return;
+  // 全屏程序 / 回看历史时提示符不在实时区，不绘制（键盘侧也会同步退出 AI 模式）
+  if (snap.is_alt || snap.display_offset > 0) return;
+  const row = Math.max(0, snap.cursor_y);
+  if (row < 0 || row >= snap.rows) return;
+  const width = Math.max(0, viewW - gw);
+  const cols = Math.max(1, Math.floor(width / cellW));
+  const rowY = row * cellH;
+  const baseline = (y: number) => y + cellH - (cellH - fontPx) / 2 - 2;
+  context.font = FONT;
+  context.textAlign = "left";
+  context.globalAlpha = 1;
+  context.fillStyle = AI_ROW_BG;
+  context.fillRect(gw, rowY, width, cellH);
+
+  // 提示符：机器人图标 + ❯（accent），后面接用户输入（正文色）
+  context.fillStyle = AI_ACCENT;
+  context.fillText(AI_PROMPT_TEXT, gw, baseline(rowY));
+  const inputX = gw + AI_PROMPT_CELLS * cellW;
+  const maxInputCells = Math.max(1, cols - AI_PROMPT_CELLS);
+  const inputCells = textCells(ai.input);
+  let shown = ai.input;
+  // 输入超宽时从头部裁掉：只看光标附近的尾部，与终端行内输入的观感一致
+  if (inputCells > maxInputCells) {
+    let skip = inputCells - maxInputCells;
+    while (skip > 0 && shown.length) {
+      skip -= isWide(shown.codePointAt(0) ?? 0) ? 2 : 1;
+      shown = shown.slice(1);
+    }
+  }
+  if (shown) {
+    context.fillStyle = DEFAULT_FG;
+    context.fillText(shown, inputX, baseline(rowY));
+  } else if (!ai.loading) {
+    context.fillStyle = AI_FAINT;
+    context.fillText(truncCells("描述需求，Enter 发送 · Esc 退出 AI 模式", maxInputCells), inputX, baseline(rowY));
+  }
+  // 竖线光标：沿用终端闪烁节奏，始终停在输入末尾
+  const caretCols = Math.min(textCells(shown), maxInputCells);
+  const caretX = inputX + caretCols * cellW;
+  if (blinkOn) {
+    context.fillStyle = AI_ACCENT;
+    context.fillRect(caretX, rowY + 2, Math.max(1, Math.round(cellW * 0.14)), cellH - 4);
+  }
+  // IME 候选窗跟随 AI 光标，而不是被覆盖的 shell 光标
+  const ime = imeEl.value;
+  if (ime) {
+    const left = `${caretX}px`;
+    const top = `${rowY}px`;
+    if (ime.style.left !== left) ime.style.left = left;
+    if (ime.style.top !== top) ime.style.top = top;
+  }
+
+  // 状态区：优先挂在提示符下方；下方行数不够（提示符本就贴在屏幕底部）时整块翻到上方，
+  // 像 `docker buildx build` 的构建日志那样从命令行的上方往上长。
+  const below = snap.rows - row - 1;
+  const above = row;
+  if (below <= 0 && above <= 0) return;
+  const lines = buildAiPanel(cols, Math.max(below, above, 1));
+  if (!lines.length) return;
+  // 优先下方；下方放不下再放上方；两侧都放不下则取较大一侧并裁剪内容
+  let useBelow: boolean;
+  if (lines.length <= below) useBelow = true;
+  else if (lines.length <= above) useBelow = false;
+  else useBelow = below >= above;
+  const side = useBelow ? below : above;
+  // 该侧放不下时按该侧高度重排，让思考过程保留最新的尾部而不是被截掉结尾
+  const fitted = lines.length > side ? buildAiPanel(cols, side) : lines;
+  const drawn = fitted.slice(0, Math.max(0, Math.min(fitted.length, side)));
+  if (!drawn.length) return;
+  const panelTop = useBelow ? rowY + cellH : rowY - drawn.length * cellH;
+  const panelH = drawn.length * cellH;
+  context.fillStyle = AI_PANEL_BG;
+  context.fillRect(gw, panelTop, width, panelH);
+  // 左侧强调竖条：标出这是 AI 状态区，与终端输出区分
+  context.fillStyle = AI_ACCENT;
+  context.fillRect(gw, panelTop, Math.max(1, Math.round(cellW * 0.14)), panelH);
+  drawn.forEach((line, i) => {
+    const y = panelTop + i * cellH;
+    if (line.kind === "cand" && line.index === ai.selectedIndex) {
+      context.fillStyle = AI_CAND_BG;
+      context.fillRect(gw, y, width, cellH);
+    }
+    context.fillStyle =
+      line.kind === "status"
+        ? AI_ACCENT
+        : line.kind === "body"
+          ? AI_DIM
+          : line.kind === "cand"
+            ? line.index === ai.selectedIndex
+              ? AI_ACCENT
+              : DEFAULT_FG
+            : line.kind === "error"
+              ? AI_DANGER
+              : AI_FAINT;
+    context.fillText(truncCells(line.text, cols - 1), gw + Math.round(cellW * 0.7), baseline(y));
+  });
+};
+
+// ===== AI 模式：画布内接管输入 =====
+// 进入/退出：收起历史候选并标脏重绘；退出时把焦点还给终端 IME 承载层。
 watch(aiActive, (active) => {
   dirty = true;
-  if (active) {
-    hideSuggest();
-    if (hasSnapshot.value) syncAiLayout();
-    nextTick(() => aiInputEl.value?.focus({ preventScroll: true }));
-  } else if (props.active) {
-    nextTick(() => imeEl.value?.focus({ preventScroll: true }));
-  }
+  if (active) hideSuggest();
+  if (props.active) nextTick(() => imeEl.value?.focus({ preventScroll: true }));
 });
-watch(hasSnapshot, (ready) => {
-  if (ready && aiActive.value) {
-    syncAiLayout();
-    nextTick(() => aiInputEl.value?.focus({ preventScroll: true }));
-  }
-});
+// 思考计时以本次提问起点为准（loading 由 false → true 时重置）
+watch(
+  () => ai.loading,
+  (busy) => {
+    aiStartedAt = busy ? performance.now() : 0;
+    dirty = true;
+  },
+);
+// AI 状态任何变化都只需标脏，由 rAF 循环统一重绘
+watch(
+  () =>
+    [
+      ai.input,
+      ai.loading,
+      ai.streaming,
+      ai.reasoning,
+      ai.streamContent,
+      ai.error,
+      ai.reply,
+      ai.selectedIndex,
+    ] as const,
+  () => {
+    dirty = true;
+  },
+);
 // 切换 tab / 断线时退出该会话的 AI 模式，避免后台终端残留 AI 状态
 watch(
   () => props.active,
@@ -1033,6 +1229,9 @@ const draw = () => {
       if (ime.style.top !== top) ime.style.top = top;
     }
   }
+
+  // AI 模式：提示符行 + 状态区画在最上层，盖住同区域的 shell 内容与光标
+  drawAiOverlay(ctx, gw, viewW);
 };
 
 /** rAF 循环：入口先 flush 滚轮累积 + 查脏标记，无事直接跳过（9.7.4 禁止每帧重画） */
@@ -1077,6 +1276,14 @@ const loop = () => {
     invoke("term_scroll", { sessionId: props.sessionId, delta }).catch((err) =>
       console.warn(`term_scroll failed for ${props.sessionId}:`, err),
     );
+  }
+  // AI 思考中：状态行的转圈与计时需要持续重绘（约 12fps，仅 AI 模式开启时）
+  if (aiActive.value && ai.loading) {
+    const now = performance.now();
+    if (now - lastAiAnim >= 80) {
+      lastAiAnim = now;
+      dirty = true;
+    }
   }
   if (dirty) {
     dirty = false;
@@ -1273,9 +1480,10 @@ const dismissSuggest = (reason: string) => {
  * 再一次性写入命令（PTY 有序，避免两次 IPC 之间被 shell 回显插队）。
  * submit=true 追加回车执行；submit=false 只填入命令行，留给用户确认。
  */
-const applyAiCommand = async (submit: boolean) => {
+const applyAiCommand = async (submit: boolean, index?: number) => {
   if (!props.sessionId) return;
-  const command = ai.reply?.command;
+  const list = ai.reply?.commands ?? [];
+  const command = index === undefined ? ai.selectedCommand : (list[index]?.command ?? null);
   if (!command) return;
   if (!submit && command.includes("\n")) {
     ai.setError("多行命令请直接执行，避免逐行提交");
@@ -1293,6 +1501,8 @@ const applyAiCommand = async (submit: boolean) => {
     if (submit) {
       lineBuf = "";
       resetInputTracking();
+      // 与手敲 Enter 一致：执行过的命令记入历史（AI 提示词本身已在提交时单独记录）
+      history.add(command, props.sessionId, currentShell.value);
     } else {
       lineBuf = text;
     }
@@ -1304,33 +1514,66 @@ const applyAiCommand = async (submit: boolean) => {
   }
 };
 
-/** AI 输入框按键：Enter 发送/执行、Tab 插入、Esc 取消；Alt+I 再次触发退出 */
+/**
+ * AI 模式按键（画布内接管，所有键都不写 PTY）：
+ * 可打印字符/退格 → 编辑输入行；Enter → 发送或执行选中候选；
+ * Tab → 插入候选；1-3（输入为空时）→ 直接执行候选；↑↓ 切换候选；Esc 逐级退出。
+ */
 const onAiKeydown = (e: KeyboardEvent) => {
-  if (e.isComposing) return;
+  e.preventDefault();
+  e.stopPropagation();
   if (comboMatches(e, cfg.config.shortcuts.aiMode)) {
-    e.preventDefault();
-    e.stopPropagation();
     ai.close();
     return;
   }
   if (e.key === "Escape") {
-    e.preventDefault();
     if (ai.reply) ai.dismissReply();
+    else if (ai.input) ai.input = "";
     else ai.close();
     return;
   }
-  if (e.key === "Enter" && !e.shiftKey) {
-    e.preventDefault();
+  if (e.key === "Enter") {
     if (ai.loading) return;
-    if (ai.reply?.command) void applyAiCommand(true);
+    if (ai.selectedCommand) void applyAiCommand(true);
     else if (ai.reply) ai.dismissReply();
     else void ai.submit();
     return;
   }
   if (e.key === "Tab") {
-    // 保持在 AI 输入框内，不把焦点移走；有命令时按 Tab = 插入
-    e.preventDefault();
-    if (!ai.loading && ai.reply?.command) void applyAiCommand(false);
+    // 保持在画布内，不把焦点移走；有候选时按 Tab = 插入选中项
+    if (!ai.loading && ai.selectedCommand) void applyAiCommand(false);
+    return;
+  }
+  if (e.key === "Backspace") {
+    ai.input = ai.input.slice(0, -1);
+    return;
+  }
+  // 候选命令：↑↓ 循环选择
+  if ((e.key === "ArrowUp" || e.key === "ArrowDown") && ai.reply?.commands.length) {
+    ai.selectDelta(e.key === "ArrowDown" ? 1 : -1);
+    return;
+  }
+  if (e.ctrlKey && !e.altKey && !e.metaKey) {
+    const key = e.key.toLowerCase();
+    if (key === "v") void pasteFromClipboard(); // 粘贴进 AI 输入行
+    else if (key === "c") {
+      if (ai.reply) ai.dismissReply();
+      else ai.close();
+    }
+    return;
+  }
+  if (e.altKey || e.metaKey) return;
+  // 数字键直接执行对应候选（TUI 菜单式选择）；输入非空时仍按普通字符输入
+  if (!ai.input && /^[1-9]$/.test(e.key)) {
+    const idx = Number(e.key) - 1;
+    if ((ai.reply?.commands.length ?? 0) > idx) {
+      void applyAiCommand(true, idx);
+      return;
+    }
+  }
+  if (e.key.length === 1) {
+    ai.input += e.key;
+    ai.clearError();
   }
 };
 
@@ -1638,6 +1881,11 @@ const onKeydown = (e: KeyboardEvent) => {
     e.preventDefault();
     return;
   }
+  // AI 模式：键盘交给画布内的 AI 输入行（输入/候选/执行都在画布上，不写 PTY）
+  if (aiActive.value) {
+    onAiKeydown(e);
+    return;
+  }
   // ===== 配置化快捷键（优先级高于终端字节透传）=====
   // 复制：Ctrl+C 在终端里是 SIGINT，故默认用 Ctrl+Shift+C，可从设置页改
   const sc = cfg.config.shortcuts;
@@ -1876,7 +2124,14 @@ const onCompositionEnd = (e: CompositionEvent) => {
   const text = e.data ?? ta.value;
   ta.value = "";
   imeInputGuardUntil = Date.now() + 30;
-  if (!text || !props.sessionId) return;
+  if (!text) return;
+  // AI 模式：中文/日文等 IME 上屏文本进 AI 输入行，不写 PTY
+  if (aiActive.value) {
+    ai.input += text;
+    ai.clearError();
+    return;
+  }
+  if (!props.sessionId) return;
   onActualInput();
   // 只有「确实有文本上屏」才可能是选词确认回车。按 Esc 取消组字（text 为空）时
   // 不设抑制窗口，紧随的第一次 Enter 应正常提交命令，而不是被当作选词回车吞掉。
@@ -1904,6 +2159,12 @@ const onImeInput = (e: Event) => {
   const text = ta.value;
   if (!text) return;
   ta.value = "";
+  // AI 模式：非组字路径上屏的文本同样进 AI 输入行
+  if (aiActive.value) {
+    ai.input += text;
+    ai.clearError();
+    return;
+  }
   if (!props.sessionId) return;
   onActualInput();
   beginInput();
@@ -2470,7 +2731,13 @@ const dispatchFuzzyCwd = (target: string) => {
 
 /** 把粘贴文本写入会话：换行统一为 \r（PTY 只有收到回车才会执行，\n 不会） */
 const writePastedText = (text: string) => {
-  if (!props.sessionId || !text) return;
+  if (!text) return;
+  // AI 模式：粘贴进 AI 输入行（换行折成空格，保持单行提示符）
+  if (aiActive.value) {
+    ai.input += text.replace(/\r?\n/g, " ");
+    return;
+  }
+  if (!props.sessionId) return;
   onActualInput();
   const normalized = text.replace(/\r\n/g, "\n").replace(/\n/g, "\r");
   rememberTypedText(normalized);
@@ -2707,6 +2974,8 @@ const onWheel = (e: WheelEvent) => {
   }
   // 一格滚 3 行：deltaY<0（向上滚）回看历史 = 正 delta
   pendingScroll += e.deltaY < 0 ? 3 : -3;
+  // 回看历史时提示符离开实时区，AI 提示符行无处可画，直接退出 AI 模式
+  if (aiActive.value && e.deltaY < 0) ai.close();
   scrollbar.lastTouch = performance.now();
   dirty = true;
 };
@@ -3001,7 +3270,6 @@ onMounted(async () => {
       if (e.payload.session_id !== props.sessionId) return;
       const prevSnap = snapshot;
       snapshot = e.payload;
-      hasSnapshot.value = true;
       // 后端已追平当前几何：解除「等待中的 resize」标记，后续尺寸变化才会再下发
       if (e.payload.cols === cols && e.payload.rows === rows) pendingResize = null;
       // 诊断：只在光标/视口/行数变化时记录，避免每 16ms 刷屏
@@ -3047,10 +3315,8 @@ onMounted(async () => {
         if (snapshot.is_alt || snapshot.display_offset > 0) hideSuggest();
         else updateHintPos();
       }
-      // 回看历史 / 进入全屏程序时退出 AI 模式：提示符已不在实时区，覆盖层会错位
+      // 回看历史 / 进入全屏程序时退出 AI 模式：提示符已不在实时区，状态区会错位
       if (aiActive.value && (snapshot.is_alt || snapshot.display_offset > 0)) ai.close();
-      // AI 提示符覆盖层跟随光标所在行（输出滚动 / resize 后重新锚定）
-      syncAiLayout();
       dirty = true;
     });
   } catch (err) {
@@ -3157,55 +3423,8 @@ const onImeBlur = () => {
       @focus="onImeFocus"
       @blur="onImeBlur"
     />
-    <!-- AI 模式：覆盖光标所在提示符行，机器人图标 + AI 输入框。
-         输入内容不发给 shell，Enter 交给大模型；结果在下方浮层中确认执行。 -->
-    <div v-if="aiActive && hasSnapshot" class="term-ai" :style="aiStyle">
-      <span class="term-ai-robot" v-html="robotIcon" />
-      <span class="term-ai-caret">❯</span>
-      <input
-        ref="aiInputEl"
-        v-model="ai.input"
-        class="term-ai-input"
-        type="text"
-        autocomplete="off"
-        autocapitalize="off"
-        spellcheck="false"
-        :placeholder="ai.loading ? 'AI 正在思考…' : '描述你的需求，Enter 发送 · Esc 退出 AI 模式'"
-        @input="ai.clearError()"
-        @keydown="onAiKeydown"
-      />
-      <span v-if="ai.loading" class="term-ai-status">思考中</span>
-      <span class="term-ai-tag" title="AI 辅助模式：输入直接发送给大模型">AI</span>
-    </div>
-    <!-- AI 回复浮层：优先在提示符上方展开，空间不足时翻到下方 -->
-    <div
-      v-if="aiActive && (ai.loading || ai.error || ai.reply)"
-      class="term-ai-panel"
-      :style="aiPanelStyle"
-    >
-      <div class="ai-panel-head">
-        <span class="ai-panel-title">
-          <span class="ai-panel-robot" v-html="robotIcon" />
-          AI 助手
-        </span>
-        <span v-if="ai.reply?.language" class="ai-panel-lang">{{ ai.reply.language }}</span>
-        <button class="ai-panel-close" title="退出 AI 模式 (Esc)" @click="ai.close()">×</button>
-      </div>
-      <div v-if="ai.loading" class="ai-panel-loading">
-        <span class="ai-panel-spin" />正在请求模型…
-      </div>
-      <div v-if="ai.error" class="ai-panel-error">{{ ai.error }}</div>
-      <div v-if="ai.reply?.explanation" class="ai-panel-text">{{ ai.reply.explanation }}</div>
-      <pre v-if="ai.reply?.command" class="ai-panel-cmd"><code>{{ ai.reply.command }}</code></pre>
-      <div v-if="ai.reply" class="ai-panel-actions">
-        <template v-if="ai.reply.command">
-          <button class="ai-primary" @click="applyAiCommand(true)">执行 <kbd>Enter</kbd></button>
-          <button @click="applyAiCommand(false)">插入 <kbd>Tab</kbd></button>
-        </template>
-        <button @click="ai.dismissReply()">继续提问 <kbd>Esc</kbd></button>
-        <span class="ai-panel-hint">命令确认后才会写入终端</span>
-      </div>
-    </div>
+    <!-- AI 模式不走 DOM：提示符行与状态区都在 Canvas 内绘制（见 drawAiOverlay），
+         与正常敲命令的观感一致，没有额外输入框 / 浮层。 -->
     <!-- 命令历史提示：list=候选列表弹窗（按当前 tab/最近/频度排序，最多 5 条）；ghost=光标后半透明续写文字。
          两者共用同一套候选与键位，由设置项 historyHintMode 切换。 -->
     <div
@@ -3372,201 +3591,6 @@ const onImeBlur = () => {
   color: transparent;
   caret-color: transparent;
   white-space: pre;
-}
-/* ===== AI 模式：覆盖提示符行的输入条（机器人图标 + 输入框） ===== */
-.term-ai {
-  position: absolute;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  box-sizing: border-box;
-  padding: 0 4px;
-  overflow: hidden;
-  /* 实底盖住原始 shell 提示符；在 accent 上掺入少量底色，提示当前处于 AI 模式 */
-  background: var(--bg-base);
-  background: color-mix(in srgb, var(--accent) 10%, var(--bg-base));
-  border-bottom: 1px solid var(--accent);
-  font-family: var(--nerd-font);
-  font-variant-ligatures: none;
-  color: var(--fg);
-}
-.term-ai-robot {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  color: var(--accent);
-}
-.term-ai-robot :deep(svg) {
-  width: 1em;
-  height: 1em;
-}
-.term-ai-caret {
-  flex-shrink: 0;
-  color: var(--accent);
-  font-weight: 600;
-}
-.term-ai-input {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  margin: 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: var(--fg);
-  caret-color: var(--accent);
-  font-family: inherit;
-  font-size: inherit;
-  line-height: inherit;
-  font-variant-ligatures: inherit;
-}
-.term-ai-input::placeholder {
-  color: var(--fg-dim);
-}
-.term-ai-status {
-  flex-shrink: 0;
-  font-size: 0.8em;
-  color: var(--fg-muted);
-}
-.term-ai-tag {
-  flex-shrink: 0;
-  padding: 0 5px;
-  border-radius: 3px;
-  font-size: 0.72em;
-  color: var(--bg-base);
-  background: var(--accent);
-}
-/* AI 回复浮层：锚定提示符上方 / 下方，内容可滚动 */
-.term-ai-panel {
-  position: absolute;
-  z-index: 8;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  box-sizing: border-box;
-  padding: 8px 10px;
-  overflow-y: auto;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  font-family: var(--nerd-font);
-  font-size: calc(var(--ui-font-size) - 2px);
-}
-.ai-panel-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.ai-panel-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-weight: 600;
-  color: var(--accent);
-}
-.ai-panel-robot {
-  display: inline-flex;
-}
-.ai-panel-robot :deep(svg) {
-  width: 14px;
-  height: 14px;
-}
-.ai-panel-lang {
-  padding: 0 5px;
-  border-radius: 3px;
-  font-size: 0.85em;
-  color: var(--fg-muted);
-  background: var(--bg-base);
-}
-.ai-panel-close {
-  margin-left: auto;
-  width: 20px;
-  height: 20px;
-  border: none;
-  border-radius: 3px;
-  background: transparent;
-  color: var(--fg-muted);
-  cursor: default;
-}
-.ai-panel-close:hover {
-  background: var(--bg-base);
-  color: var(--fg);
-}
-.ai-panel-loading {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--fg-muted);
-}
-.ai-panel-spin {
-  width: 10px;
-  height: 10px;
-  border: 2px solid var(--border-strong);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: ai-panel-spin 0.8s linear infinite;
-}
-@keyframes ai-panel-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-.ai-panel-error {
-  color: var(--danger, #f38ba8);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.ai-panel-text {
-  color: var(--fg);
-  line-height: 1.55;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.ai-panel-cmd {
-  margin: 0;
-  padding: 6px 8px;
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  background: var(--bg-base);
-  color: var(--fg);
-  font-family: var(--nerd-font);
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-.ai-panel-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.ai-panel-actions button {
-  padding: 2px 8px;
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  background: var(--bg-base);
-  color: var(--fg);
-  font-family: var(--nerd-font);
-  font-size: inherit;
-  cursor: default;
-}
-.ai-panel-actions button:hover {
-  border-color: var(--accent);
-}
-.ai-panel-actions .ai-primary {
-  border-color: transparent;
-  background: var(--accent);
-  color: var(--bg-base);
-}
-.ai-panel-actions kbd {
-  margin-left: 2px;
-  font-family: inherit;
-  opacity: 0.65;
-}
-.ai-panel-hint {
-  color: var(--fg-dim);
 }
 /* ===== 命令历史补全弹窗（跟随光标，覆盖在画布上） ===== */
 .term-suggest {

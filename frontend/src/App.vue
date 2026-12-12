@@ -123,8 +123,15 @@ onMounted(async () => {
 });
 
 // 数据摆渡事件监听：进度/冲突/完成/错误统一由 ferryStore 接收，onUnmounted 对称注销。
-onMounted(() => ferry.bindEvents());
-onUnmounted(() => ferry.unbindEvents());
+onMounted(() => {
+  ferry.bindEvents();
+  // AI 流式增量：全局只订阅一次，事件按请求 id 过滤（见 aiStore.bindStream）
+  void ai.bindStream();
+});
+onUnmounted(() => {
+  ferry.unbindEvents();
+  ai.unbindStream();
+});
 
 // 快速命令全局快捷键触发（store 内匹配 → 命中即发送真实命令 + 广播事件给面板提示；Phase 9 收编统一快捷键管理）
 useQuickCommandStore().bindShortcutTrigger();
