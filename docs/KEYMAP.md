@@ -41,8 +41,8 @@
 | `Ctrl+,` | 打开设置 | 可配置 `openSettings` | `App.vue` 窗口捕获（解析已特判 `Ctrl+Comma` 写法） |
 | `Ctrl+L` | 清屏（清空回滚） | 可配置 `clearScreen`（与 `Ctrl+Shift+K` 并列） | `TerminalCanvas.vue` 终端内 |
 | `Ctrl+Tab` | 下一个主标签（标题栏主机标签页） | 可配置 `nextMainTab` | `App.vue` 窗口捕获，按主机分组切换 |
-| `Ctrl+PgDn` | 下一个子标签（当前主机的会话标签） | 可配置 `nextTab` | `App.vue` 窗口捕获，限当前主机 |
-| `Ctrl+PgUp` | 上一个子标签 | 可配置 `prevTab` | 同上 |
+| `Ctrl+Right` | 下一个子标签（当前主机的会话标签） | 可配置 `nextTab` | `App.vue` 窗口捕获，限当前主机 |
+| `Ctrl+Left` | 上一个子标签 | 可配置 `prevTab` | 同上 |
 | `Ctrl+Insert` | 复制终端选区 | 可配置 `copy` | `TerminalCanvas.vue` 终端内 |
 | `Ctrl+B` | 切换主侧栏显隐 | 硬编 | `TitleBar.vue` 全局 |
 | `Ctrl+=` / `Ctrl++` | 放大终端字号 | 硬编 | `TerminalCanvas.vue` 窗口捕获，全局（焦点不在终端也生效） |
@@ -53,7 +53,7 @@
 说明：
 - 配置值为空串表示**禁用**该快捷键；输入框聚焦（含命令中心输入框）时不触发全局快捷键，终端 IME 承载层例外。
 - `Ctrl+L` 与 `Ctrl+W` 被应用占用，Bash 提示里这两条会动态注明/过滤。
-- 标签切换分两级：**主标签**＝标题栏按主机分组的标签页（`Ctrl+Tab` / `Ctrl+Shift+Tab`，切回该主机最近激活的会话）；**子标签**＝当前主机内的会话标签（`Ctrl+PgDn` / `Ctrl+PgUp`，分屏时同主机跨 pane 的标签也计入，只在当前主机内循环）。
+- 标签切换分两级：**主标签**＝标题栏按主机分组的标签页（`Ctrl+Tab` / `Ctrl+Shift+Tab`，切回该主机最近激活的会话）；**子标签**＝当前主机内的会话标签（`Ctrl+Right` / `Ctrl+Left`，分屏时同主机跨 pane 的标签也计入，只在当前主机内循环）。
 
 ---
 

@@ -15,6 +15,9 @@ const KEY_NAMES: Record<string, string> = {
   ArrowRight: "Right",
   PageUp: "PageUp",
   PageDown: "PageDown",
+  // 常见简写：用户手写 Ctrl+PgDn / Ctrl+PgUp 时也能命中（事件侧归一化为 PageDown/PageUp）
+  PgDn: "PageDown",
+  PgUp: "PageUp",
   ",": "Comma",
 };
 

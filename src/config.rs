@@ -48,10 +48,11 @@ const DATA_RESET_KEEP: &[&str] = &[
 /// 回滚行数默认值（与 terminal 模块的历史常量保持一致）
 pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
 
-/// 旧版子标签快捷键默认值（拆分主/子标签前 Ctrl+Tab 走的是这一组）：
+/// 旧版子标签快捷键默认值（拆分主/子标签前 Ctrl+Tab 走的是这一组；
+/// 随后一度改成 Ctrl+PgDn / Ctrl+PgUp，因 WebView 里不生效再改为 Ctrl+Right / Ctrl+Left）：
 /// 加载配置时整串命中即迁移为新默认值，见 `AppConfig::sanitize`。
-const LEGACY_NEXT_TAB: &str = "Ctrl+Tab,Ctrl+PgDn";
-const LEGACY_PREV_TAB: &str = "Ctrl+Shift+Tab,Ctrl+PgUp";
+const LEGACY_NEXT_TABS: [&str; 2] = ["Ctrl+Tab,Ctrl+PgDn", "Ctrl+PgDn"];
+const LEGACY_PREV_TABS: [&str; 2] = ["Ctrl+Shift+Tab,Ctrl+PgUp", "Ctrl+PgUp"];
 
 /// 快捷键配置（值均为归一化字符串，如 `Ctrl+Shift+P`；空字符串表示禁用该快捷键）
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -99,8 +100,8 @@ impl Default for ShortcutConfig {
             close_tab: "Ctrl+W,Alt+Q".into(),
             next_main_tab: "Ctrl+Tab".into(),
             prev_main_tab: "Ctrl+Shift+Tab".into(),
-            next_tab: "Ctrl+PgDn".into(),
-            prev_tab: "Ctrl+PgUp".into(),
+            next_tab: "Ctrl+Right".into(),
+            prev_tab: "Ctrl+Left".into(),
             select_all: "Ctrl+Shift+A".into(),
             open_settings: "Ctrl+,".into(),
             ai_mode: "Alt+I".into(),
@@ -289,13 +290,14 @@ impl AppConfig {
         self.ai.commit_issue = self.ai.commit_issue.trim().to_string();
         // 快捷键语义迁移：旧版 nextTab/prevTab 指「pane 内的终端标签」，默认
         // Ctrl+Tab / Ctrl+Shift+Tab。新版拆成主标签（标题栏主机标签页）与
-        // 子标签（当前主机内的会话标签）：Ctrl+Tab 让给主标签，子标签改用
-        // Ctrl+PgDn / Ctrl+PgUp。只有整串仍等于旧默认值时才替换，
-        // 用户自定义过的组合（哪怕含 Ctrl+Tab）保持原样，由设置页冲突提示兜底。
-        if self.shortcuts.next_tab == LEGACY_NEXT_TAB {
+        // 子标签（当前主机内的会话标签）：Ctrl+Tab 让给主标签，子标签一度用
+        // Ctrl+PgDn / Ctrl+PgUp（WebView 里不生效），现改为 Ctrl+Right / Ctrl+Left。
+        // 只有整串仍等于历史默认值时才替换，用户自定义过的组合（哪怕含 Ctrl+Tab）
+        // 保持原样，由设置页冲突提示兜底。
+        if LEGACY_NEXT_TABS.iter().any(|v| self.shortcuts.next_tab == *v) {
             self.shortcuts.next_tab = ShortcutConfig::default().next_tab;
         }
-        if self.shortcuts.prev_tab == LEGACY_PREV_TAB {
+        if LEGACY_PREV_TABS.iter().any(|v| self.shortcuts.prev_tab == *v) {
             self.shortcuts.prev_tab = ShortcutConfig::default().prev_tab;
         }
     }
@@ -927,15 +929,21 @@ mod tests {
 
     #[test]
     fn sanitize_migrates_legacy_tab_shortcuts() {
-        // 旧默认值整串命中 → 迁移为「主标签 Ctrl+Tab / 子标签 Ctrl+PgDn」
-        let mut c = AppConfig::default();
-        c.shortcuts.next_tab = LEGACY_NEXT_TAB.into();
-        c.shortcuts.prev_tab = LEGACY_PREV_TAB.into();
-        c.sanitize();
-        assert_eq!(c.shortcuts.next_tab, "Ctrl+PgDn");
-        assert_eq!(c.shortcuts.prev_tab, "Ctrl+PgUp");
-        assert_eq!(c.shortcuts.next_main_tab, "Ctrl+Tab");
-        assert_eq!(c.shortcuts.prev_main_tab, "Ctrl+Shift+Tab");
+        // 两代旧默认值整串命中 → 迁移为「主标签 Ctrl+Tab / 子标签 Ctrl+Right、Ctrl+Left」
+        for (legacy_next, legacy_prev) in [
+            ("Ctrl+Tab,Ctrl+PgDn", "Ctrl+Shift+Tab,Ctrl+PgUp"),
+            ("Ctrl+PgDn", "Ctrl+PgUp"),
+        ] {
+            let mut c = AppConfig::default();
+            c.shortcuts.next_tab = legacy_next.into();
+            c.shortcuts.prev_tab = legacy_prev.into();
+            c.sanitize();
+            assert_eq!(c.shortcuts.next_tab, "Ctrl+Right");
+            assert_eq!(c.shortcuts.prev_tab, "Ctrl+Left");
+        }
+        let def = AppConfig::default();
+        assert_eq!(def.shortcuts.next_main_tab, "Ctrl+Tab");
+        assert_eq!(def.shortcuts.prev_main_tab, "Ctrl+Shift+Tab");
 
         // 用户自定义过的组合（哪怕含 Ctrl+Tab）原样保留，靠设置页冲突提示兜底
         let mut custom = AppConfig::default();

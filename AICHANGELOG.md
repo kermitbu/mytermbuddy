@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-12-12 子标签快捷键改为 Ctrl+←/→（修复 Ctrl+PgDn/PgUp 不生效）
+- 背景/动机：上一版子标签默认绑定 `Ctrl+PgDn` / `Ctrl+PgUp` 实测不生效；按用户要求改成 `Ctrl+Right` / `Ctrl+Left`。
+- 根因：配置里写的是 `PgDn` / `PgUp`，而键盘事件的 `e.key` 归一化结果是 `PageDown` / `PageUp`，`comboMatches` 按归一化串比较时永远不相等——上一版默认值里还有 `Ctrl+Tab`（主标签改绑后仍匹配）把问题掩盖了。
+- 关键改动点：
+  1. `config.rs` / `configStore.ts`：`nextTab` / `prevTab` 默认值改为 `Ctrl+Right` / `Ctrl+Left`，注释与 config.yaml 模板同步。
+  2. 迁移：`sanitize` 的旧默认值列表加入第二代默认（`Ctrl+PgDn` / `Ctrl+PgUp`），与第一代 `Ctrl+Tab,Ctrl+PgDn` / `Ctrl+Shift+Tab,Ctrl+PgUp` 一样整串命中即替换；用户自定义组合仍原样保留。
+  3. `shortcuts.ts` 的 `KEY_NAMES` 增加 `PgDn→PageDown`、`PgUp→PageUp` 别名：用户手写这两种简写也不会再静默失效（保留兼容，不改默认键位）。
+  4. README 键位表与 `docs/KEYMAP.md` 同步为 `Ctrl+Right` / `Ctrl+Left`。
+- 约束与权衡：`Ctrl+←/→` 在 shell 里是 readline 的按词移动，被全局快捷键占用后终端内不可再用（用户明确要求，可在设置里改成别的组合）；`PgDn/PgUp` 只是别名修复，不再作为默认键位。
+- 验证：`cargo test --offline config::` 10 项全过（迁移用例覆盖两代默认值）；改动的前端 TS 经 esbuild 语法校验通过；设置页读配置渲染、无需 i18n 改动。实机确认：`Ctrl+Right` / `Ctrl+Left` 在当前主机内切换会话标签。
+
 ## 2026-12-12 git 提交信息支持自定义格式模板（可追加 [功能号]）
 - 背景/动机：希望像 VSCode 的提交信息插件那样自定义 AI 生成的 commit message 格式，典型需求是在信息末尾追加方括号功能号（工单号）。
 - 关键改动点：

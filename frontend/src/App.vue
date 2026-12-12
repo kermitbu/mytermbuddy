@@ -164,7 +164,7 @@ const onGlobalShortcut = (e: KeyboardEvent) => {
     return;
   }
   // 主标签（标题栏主机标签页）与子标签（当前主机的会话标签）各占一组键位，
-  // 默认 Ctrl+Tab / Ctrl+Shift+Tab 切主标签，Ctrl+PgDn / Ctrl+PgUp 切子标签。
+  // 默认 Ctrl+Tab / Ctrl+Shift+Tab 切主标签，Ctrl+Right / Ctrl+Left 切子标签。
   if (comboMatches(e, cfg.config.shortcuts.nextMainTab)) {
     e.preventDefault();
     e.stopPropagation();

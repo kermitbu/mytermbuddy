@@ -218,7 +218,7 @@ cargo clippy -- -D warnings
 | `Ctrl+Shift+T` / `Alt+N` | 新建终端 |
 | `Ctrl+W` / `Alt+Q` | 关闭当前标签 |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | 下一个 / 上一个主标签（标题栏按主机分组） |
-| `Ctrl+PgDn` / `Ctrl+PgUp` | 下一个 / 上一个子标签（当前主机内的会话，分屏时也适用） |
+| `Ctrl+Right` / `Ctrl+Left` | 下一个 / 上一个子标签（当前主机内的会话，分屏时也适用） |
 | `Ctrl+Shift+F` / `Alt+F` | 搜索终端内容 |
 | `Ctrl+Shift+C` / `Ctrl+Insert` | 复制选区 |
 | `Ctrl+Shift+V` / `Shift+Insert` | 粘贴 |
