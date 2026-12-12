@@ -313,7 +313,9 @@ const onLeaveRoot = () => {
         @dragleave="onLeaveRoot"
         @drop.prevent="onDropRoot"
       >
-        <GroupTree :groups="session.hostGroups" :depth="0" />
+        <div class="sp-fold">
+          <GroupTree :groups="session.hostGroups" :depth="0" />
+        </div>
       </div>
     </section>
 
@@ -616,6 +618,22 @@ const onLeaveRoot = () => {
 }
 @media (prefers-reduced-motion: reduce) {
   .session-panel .sp-section {
+    transition: none;
+  }
+}
+
+/* 折叠方向：主机列表收起时内容整体向上提（与网格行收缩同步），
+   视觉上是从下往上收拢，而不是只把可见窗口从底部裁掉、内容原地不动；
+   展开时内容自上向下落回。位移取 max(-40px, -50%)：长列表最多上移 40px，
+   短列表按自身一半高度，避免长列表位移过大像被甩出去。 */
+.session-panel .sp-section--groups .sp-fold {
+  transition: transform 0.3s ease;
+}
+.session-panel .sp-section--groups.is-collapsed .sp-fold {
+  transform: translateY(max(-40px, -50%));
+}
+@media (prefers-reduced-motion: reduce) {
+  .session-panel .sp-section--groups .sp-fold {
     transition: none;
   }
 }
