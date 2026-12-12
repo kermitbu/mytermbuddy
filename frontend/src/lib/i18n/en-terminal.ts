@@ -31,7 +31,7 @@ export const enTerminal: Record<string, string> = {
   "term.ctxMenu.clear": "Clear screen",
   "term.ctxMenu.lineNumbers": "Show line numbers",
   "term.ctxMenu.timestamps": "Show timestamps",
-  "term.ctxMenu.shellEnhance": "Enable shell enhancement (ble.sh)",
+  "term.ctxMenu.shellEnhance": "Enable shell enhancement",
   "term.ctxMenu.markCursor": "Mark cursor issue (diagnostics)",
   "term.ctxMenu.dumpTrace": "Export cursor diagnostics",
 

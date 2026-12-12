@@ -31,7 +31,7 @@ export const zhTerminal: Record<string, string> = {
   "term.ctxMenu.clear": "清屏",
   "term.ctxMenu.lineNumbers": "显示行号",
   "term.ctxMenu.timestamps": "显示时间",
-  "term.ctxMenu.shellEnhance": "启用 Shell 增强 (ble.sh)",
+  "term.ctxMenu.shellEnhance": "启用 Shell 增强",
   "term.ctxMenu.markCursor": "标记光标异常（诊断）",
   "term.ctxMenu.dumpTrace": "导出光标诊断日志",
 

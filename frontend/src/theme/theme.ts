@@ -86,9 +86,11 @@ export const HIGHLIGHT_SWATCHES = [
   { hex: "#ff4d4f", label: "红色", labelEn: "Red" },
   { hex: "#ff9f1a", label: "橙色", labelEn: "Orange" },
   { hex: "#ffd60a", label: "黄色", labelEn: "Yellow" },
+  { hex: "#a3e635", label: "青柠", labelEn: "Lime" },
   { hex: "#22d36b", label: "绿色", labelEn: "Green" },
   { hex: "#00d4d4", label: "青色", labelEn: "Cyan" },
   { hex: "#3b9bff", label: "蓝色", labelEn: "Blue" },
+  { hex: "#7a5cff", label: "靛蓝", labelEn: "Indigo" },
   { hex: "#b06bff", label: "紫色", labelEn: "Purple" },
   { hex: "#ff5ec4", label: "粉色", labelEn: "Pink" },
 ] as const;

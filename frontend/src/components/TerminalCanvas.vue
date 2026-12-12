@@ -4128,7 +4128,7 @@ const onImeBlur = () => {
 .ctx-label-sub {
   padding-top: 6px;
 }
-/* 色板平铺：固定列宽，9 色两行即可放下，整体宽度可控 */
+/* 色板平铺：固定列宽，10 色按 5 列排两行正好放满，不留空格 */
 .ctx-swatches {
   display: grid;
   grid-template-columns: repeat(5, 20px);
