@@ -45,6 +45,10 @@ export interface AiConfig {
   temperature: number;
   /** 单次回复最大 token，0=不传 */
   maxTokens: number;
+  /** git commit 提交信息格式模板：`{msg}`=AI 信息、`{id}`=功能号；留空按 `{msg}` 处理 */
+  commitFormat: string;
+  /** 功能号默认值（AI 提交气泡里预填、可改）；留空则模板中的 `{id}` 处不追加内容 */
+  commitIssue: string;
 }
 
 /** 与 Rust `config::AppConfig` 字段一一对应（camelCase） */
@@ -119,6 +123,8 @@ export const DEFAULT_CONFIG: AppConfig = {
     model: "gpt-4o-mini",
     temperature: 0.2,
     maxTokens: 1024,
+    commitFormat: "{msg}",
+    commitIssue: "",
   },
   shortcuts: {
     commandPalette: "Ctrl+Shift+P",

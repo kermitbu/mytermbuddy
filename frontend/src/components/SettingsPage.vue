@@ -747,6 +747,36 @@ watch(
 
         <div class="setting-row">
           <div class="setting-info">
+            <div class="setting-name">{{ t("settings.ai.commitFormat.name") }}</div>
+            <div class="setting-desc" v-html="t('settings.ai.commitFormat.desc')" />
+          </div>
+          <div class="setting-control wide-control">
+            <input
+              v-model="cfg.config.ai.commitFormat"
+              type="text"
+              spellcheck="false"
+              placeholder="{msg} [{id}]"
+            />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.ai.commitIssue.name") }}</div>
+            <div class="setting-desc" v-html="t('settings.ai.commitIssue.desc')" />
+          </div>
+          <div class="setting-control wide-control">
+            <input
+              v-model="cfg.config.ai.commitIssue"
+              type="text"
+              spellcheck="false"
+              :placeholder="t('settings.ai.commitIssue.placeholder')"
+            />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
             <div class="setting-name">{{ t("settings.ai.test.name") }}</div>
             <div class="setting-desc">{{ t("settings.ai.test.desc") }}</div>
           </div>

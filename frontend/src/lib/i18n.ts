@@ -271,6 +271,13 @@ const baseZh: Record<string, string> = {
   "settings.ai.temperature.desc": "0-2，越低越稳定；生成命令建议 0-0.3。",
   "settings.ai.maxTokens.name": "最大输出 token",
   "settings.ai.maxTokens.desc": "0 表示不传该字段；部分本地服务要求必填。",
+  "settings.ai.commitFormat.name": "提交信息格式",
+  "settings.ai.commitFormat.desc":
+    "git AI 生成提交信息后按此模板拼装：<code>{msg}</code>=AI 生成的信息，<code>{id}</code>=功能号。例：<code>{msg} [{id}]</code>；留空等同 <code>{msg}</code>；省略 <code>{msg}</code> 时 AI 信息追加在末尾。",
+  "settings.ai.commitIssue.name": "默认功能号",
+  "settings.ai.commitIssue.desc":
+    "提交气泡里预填的功能号（工单号），当次可改；留空时模板中的 <code>{id}</code> 与空括号一起省略。",
+  "settings.ai.commitIssue.placeholder": "例如 ABC-123",
   "settings.ai.test.name": "连接测试",
   "settings.ai.test.desc": "发送一条极短请求，验证地址、密钥与模型是否可用。",
   "settings.ai.test.run": "测试连接",
@@ -552,6 +559,13 @@ const baseEn: Record<string, string> = {
     "0-2; lower is more deterministic. 0-0.3 is recommended for command generation.",
   "settings.ai.maxTokens.name": "Max output tokens",
   "settings.ai.maxTokens.desc": "0 omits this field; some local services require it.",
+  "settings.ai.commitFormat.name": "Commit message format",
+  "settings.ai.commitFormat.desc":
+    "Template applied to the AI commit message: <code>{msg}</code>=AI text, <code>{id}</code>=issue id. e.g. <code>{msg} [{id}]</code>; empty means <code>{msg}</code>; without <code>{msg}</code> the AI text is appended at the end.",
+  "settings.ai.commitIssue.name": "Default issue id",
+  "settings.ai.commitIssue.desc":
+    "Prefilled issue id (ticket) in the commit bubble; editable per commit. When empty, <code>{id}</code> and its empty brackets are dropped.",
+  "settings.ai.commitIssue.placeholder": "e.g. ABC-123",
   "settings.ai.test.name": "Connection test",
   "settings.ai.test.desc":
     "Send a very short request to verify the endpoint, key and model.",

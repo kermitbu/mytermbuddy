@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-12 git 提交信息支持自定义格式模板（可追加 [功能号]）
+- 背景/动机：希望像 VSCode 的提交信息插件那样自定义 AI 生成的 commit message 格式，典型需求是在信息末尾追加方括号功能号（工单号）。
+- 关键改动点：
+  1. 配置：`AiConfig` 新增 `commitFormat`（模板，默认 `{msg}`）与 `commitIssue`（默认功能号，默认空）；Rust `config.rs` 的 serde 默认值、`sanitize`（去首尾空白、格式留空回落 `{msg}`）、config.yaml 带注释模板与 `format!` 参数同步。
+  2. `gitAiStore.ts` 新增纯函数 `formatCommitMessage(message, format, issue)`：`{msg}`=AI 信息、`{id}`=功能号；模板缺 `{msg}` 时视为前缀并把信息追加其后；功能号为空时删掉占位残留的空括号（`{msg} [{id}]` → `{msg}`）并压缩多余空格；`generate()` 用它拼装后再写回终端，`-m` 的值仍是拼装后的完整串。
+  3. 气泡：`needsIssue` 计算属性判断模板是否用到 `{id}`，用到才显示「功能号」输入框（预填设置默认值、回车直接生成），`prompt()` 每次从设置默认值起步、`settle()` 复位，避免带上一次改过的工单号。
+  4. 设置页 AI 分组新增「提交信息格式」「默认功能号」两行（含示例占位符）；i18n 中英补齐 `settings.ai.commitFormat.*`、`settings.ai.commitIssue.*`、`gitai.toast.issue|issuePlaceholder`。
+- 约束与权衡：格式化在前端完成，后端仍只负责生成单行信息，`-m` 的转义/引号规则不变；默认 `{msg}` + 空功能号等价于现有行为，老配置无需迁移；功能号不跨次沿用，防止误带上一张工单的号。
+- 验证：`cargo test --offline config::` 10 项全过（新增格式空白回落与功能号去空白断言，YAML 模板中的花括号已按 `format!` 规则转义）；改动的前端 TS / Vue `<script setup>` esbuild 语法校验通过；i18n 中英键对齐无单边缺失；环境无 node 运行时，`vue-tsc` / `vite build` 未执行，需实机确认：填写 `{msg} [{id}]` 后气泡出现功能号输入、生成结果为「信息 [功能号]」、功能号留空时只保留信息。
+
 ## 2026-12-12 Activity Bar 可停靠窗口左右侧（dock 空白处右键切换）
 - 背景/动机：dock（活动栏 icon 竖条）原先固定在窗口最左，希望能在空白处右键选「靠左 / 靠右」，靠右时整条 icon 栏布局到窗体右侧。
 - 关键改动点：

@@ -37,6 +37,20 @@ const gitAi = useGitAiStore();
       <p v-else class="ga-desc">{{ t("gitai.toast.desc") }}</p>
       <p v-if="gitAi.error" class="ga-error">{{ gitAi.error }}</p>
 
+      <!-- 提交信息格式里用到 {id} 时才需要功能号；预填设置里的默认值，可当场改 -->
+      <label v-if="gitAi.needsIssue" class="ga-issue">
+        <span class="ga-issue-label">{{ t("gitai.toast.issue") }}</span>
+        <input
+          v-model="gitAi.issue"
+          class="ga-issue-input"
+          type="text"
+          spellcheck="false"
+          :disabled="gitAi.loading"
+          :placeholder="t('gitai.toast.issuePlaceholder')"
+          @keydown.enter.stop.prevent="gitAi.generate()"
+        />
+      </label>
+
       <div class="ga-actions">
         <button class="ga-action ghost" :disabled="gitAi.loading" @click="gitAi.runOriginal()">
           {{ t("gitai.toast.run") }}
@@ -149,6 +163,36 @@ const gitAi = useGitAiStore();
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* 功能号输入：与动作按钮同排上方，输入框吃掉剩余宽度 */
+.ga-issue {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ga-issue-label {
+  flex-shrink: 0;
+  font-size: calc(var(--ui-font-size) - 2px);
+  color: var(--fg-muted);
+}
+.ga-issue-input {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--bg-panel);
+  color: var(--fg);
+  font-size: calc(var(--ui-font-size) - 1px);
+  font-family: inherit;
+}
+.ga-issue-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.ga-issue-input:disabled {
+  opacity: 0.55;
 }
 
 .ga-action {

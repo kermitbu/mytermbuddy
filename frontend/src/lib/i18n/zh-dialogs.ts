@@ -323,6 +323,8 @@ export const zhDialogs: Record<string, string> = {
   "gitai.toast.desc":
     "检测到你正在执行 git commit。可以让 AI 根据暂存区改动生成提交信息，也可以直接执行原命令。",
   "gitai.toast.generating": "正在读取暂存区改动并生成提交信息…",
+  "gitai.toast.issue": "功能号",
+  "gitai.toast.issuePlaceholder": "留空则不追加",
   "gitai.toast.generate": "AI 生成提交信息",
   "gitai.toast.retry": "重试",
   "gitai.toast.run": "直接执行",

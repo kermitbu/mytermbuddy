@@ -124,6 +124,11 @@ pub struct AiConfig {
     pub temperature: f32,
     /// 单次回复最大 token，0 表示不传该字段（部分本地服务要求必填）
     pub max_tokens: u32,
+    /// git commit 提交信息格式模板：`{msg}` = AI 生成的信息，`{id}` = 功能号（工单号）；
+    /// 留空或缺少 `{msg}` 时由前端兜底（见 `formatCommitMessage`）。
+    pub commit_format: String,
+    /// 功能号默认值：AI 提交气泡里预填、可改；留空时模板中的 `{id}` 连同空括号一并清理
+    pub commit_issue: String,
 }
 
 impl Default for AiConfig {
@@ -133,6 +138,8 @@ impl Default for AiConfig {
             model: "gpt-4o-mini".into(),
             temperature: 0.2,
             max_tokens: 1024,
+            commit_format: "{msg}".into(),
+            commit_issue: String::new(),
         }
     }
 }
@@ -274,6 +281,12 @@ impl AppConfig {
         }
         self.ai.temperature = self.ai.temperature.clamp(0.0, 2.0);
         self.ai.max_tokens = self.ai.max_tokens.min(32_768);
+        // 提交信息格式 / 功能号：去掉首尾空白；格式留空时回落到默认 `{msg}`（等于不改写 AI 信息）
+        self.ai.commit_format = self.ai.commit_format.trim().to_string();
+        if self.ai.commit_format.is_empty() {
+            self.ai.commit_format = AiConfig::default().commit_format;
+        }
+        self.ai.commit_issue = self.ai.commit_issue.trim().to_string();
         // 快捷键语义迁移：旧版 nextTab/prevTab 指「pane 内的终端标签」，默认
         // Ctrl+Tab / Ctrl+Shift+Tab。新版拆成主标签（标题栏主机标签页）与
         // 子标签（当前主机内的会话标签）：Ctrl+Tab 让给主标签，子标签改用
@@ -397,6 +410,11 @@ ai:
   temperature: {ai_temperature}
   # 单次回复最大 token，0 = 不传该字段（部分本地服务要求必填）
   maxTokens: {ai_max_tokens}
+  # git commit 提交信息格式：{{msg}} = AI 生成的信息，{{id}} = 功能号（工单号）
+  # 例：{{msg}} [{{id}}]；留空按 {{msg}} 处理
+  commitFormat: {ai_commit_format}
+  # 功能号默认值（AI 提交气泡里预填、可改）；留空则不追加
+  commitIssue: {ai_commit_issue}
 
 # 快捷键：格式为「修饰键+键」，修饰键 Ctrl/Shift/Alt，键名可为字母、F1-F12 等；
 # 空字符串 "" 表示禁用该快捷键（终端内 Ctrl+C 是中断信号，故复制默认 Ctrl+Shift+C）
@@ -458,6 +476,8 @@ shortcuts:
             ai_model = yaml_quoted(&self.ai.model),
             ai_temperature = self.ai.temperature,
             ai_max_tokens = self.ai.max_tokens,
+            ai_commit_format = yaml_quoted(&self.ai.commit_format),
+            ai_commit_issue = yaml_quoted(&self.ai.commit_issue),
             sc_command_palette = yaml_quoted(&self.shortcuts.command_palette),
             sc_search = yaml_quoted(&self.shortcuts.search),
             sc_new_terminal = yaml_quoted(&self.shortcuts.new_terminal),
@@ -933,6 +953,8 @@ mod tests {
                 model: String::new(),
                 temperature: 9.0,
                 max_tokens: 1_000_000,
+                commit_format: String::new(),
+                commit_issue: String::new(),
             },
             ..Default::default()
         };
@@ -948,6 +970,13 @@ mod tests {
         c.sanitize();
         assert!(c.ai.temperature.is_finite());
         assert_eq!(c.ai.base_url, "https://api.openai.com/v1");
+
+        // 提交信息格式：首尾空白去掉，整串空白回落默认 `{msg}`；功能号同样去空白
+        c.ai.commit_format = "   ".into();
+        c.ai.commit_issue = "  ABC-123  ".into();
+        c.sanitize();
+        assert_eq!(c.ai.commit_format, "{msg}");
+        assert_eq!(c.ai.commit_issue, "ABC-123");
     }
 
     #[test]

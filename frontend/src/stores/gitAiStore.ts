@@ -6,7 +6,8 @@
  *    未用过该功能、AI 已配置、命令本身没有携带提交信息 → 拦截这次回车；
  * 2. `prompt()` 记住会话/命令/目录并弹出右下角气泡，用户可选择：
  *    - 「AI 生成提交信息」→ invoke("ai_git_commit_message") 读取暂存区 diff 生成信息，
- *      再用 Ctrl+C 清掉 shell 当前行、写入 `git commit -m '...'` 并回车；
+ *      再按设置里的提交信息格式（`ai.commitFormat`：`{msg}`=AI 信息、`{id}`=功能号）
+ *      拼装，用 Ctrl+C 清掉 shell 当前行、写入 `git commit -m '...'` 并回车；
  *    - 「直接执行」/ 关闭 → 只补发一次回车，让原本的 `git commit` 照常执行。
  * 3. 成功用过一次后写入 `config.gitAiHintSeen`，此后不再自动提示（用户仍可用 AI 模式）。
  *
@@ -72,6 +73,30 @@ const quoteArg = (message: string, shell: string): string => {
   return `'${message.replace(/'/g, "'\\''")}'`;
 };
 
+/** 空括号对：功能号没填时把 `{id}` 占位留下的 `[]` / `【】` 等一起清掉，避免出现 "fix bug []" */
+const EMPTY_BRACKETS_RE = /\[\s*\]|【\s*】|\(\s*\)|<\s*>|\{\s*\}/g;
+
+/**
+ * 按用户模板拼提交信息（纯函数，与 store 状态无关）：
+ * - `{msg}` = AI 生成的信息，`{id}` = 功能号；
+ * - 模板留空按 `{msg}` 处理；模板里没有 `{msg}` 时视为前缀，AI 信息追加在其后；
+ * - 功能号为空：清掉占位残留的空括号并压缩多余空格（`{msg} [{id}]` → `{msg}`）。
+ */
+export const formatCommitMessage = (message: string, format: string, issue: string): string => {
+  const msg = message.trim();
+  const id = issue.trim();
+  const tpl = format.trim() || "{msg}";
+  const fill = (text: string) => text.replace(/\{msg\}/g, msg).replace(/\{id\}/g, id);
+  if (!tpl.includes("{msg}")) {
+    // 用户可能只写了 `[{id}]` 这类前缀：保证 AI 信息一定出现在结果里
+    const prefix = fill(tpl).replace(EMPTY_BRACKETS_RE, "").trim();
+    return [prefix, msg].filter(Boolean).join(" ");
+  }
+  let out = fill(tpl);
+  if (!id) out = out.replace(EMPTY_BRACKETS_RE, "");
+  return out.replace(/[ \t]{2,}/g, " ").trim();
+};
+
 export const useGitAiStore = defineStore("gitAi", () => {
   const cfg = useConfigStore();
   const history = useCommandHistoryStore();
@@ -84,6 +109,8 @@ export const useGitAiStore = defineStore("gitAi", () => {
   const loading = ref(false);
   /** 请求 / 写回失败信息 */
   const error = ref("");
+  /** 本次提交的功能号（工单号）：气泡里可改，初始取设置里的默认值 */
+  const issue = ref("");
 
   /** 回车被拦截后的收尾动作（由 TerminalCanvas 注册，用于清空行缓冲等本地状态） */
   let onSettled: (() => void) | null = null;
@@ -105,6 +132,8 @@ export const useGitAiStore = defineStore("gitAi", () => {
   probeKey();
 
   const visible = computed(() => pending.value !== null);
+  /** 当前格式模板是否用到 `{id}`：用到才在气泡里显示功能号输入框 */
+  const needsIssue = computed(() => (cfg.config.ai.commitFormat || "{msg}").includes("{id}"));
   /** 当前气泡是否属于该会话（TerminalCanvas 判断第二次回车是否直接放过） */
   const sessionId = computed(() => pending.value?.sessionId ?? null);
 
@@ -133,6 +162,8 @@ export const useGitAiStore = defineStore("gitAi", () => {
     cwd.value = "";
     loading.value = false;
     error.value = "";
+    // 功能号每次从设置默认值起步（用户上次改的值不跨提交沿用，避免带错工单号）
+    issue.value = cfg.config.ai.commitIssue;
     onSettled = settled ?? null;
   };
 
@@ -147,6 +178,7 @@ export const useGitAiStore = defineStore("gitAi", () => {
     cwd.value = "";
     loading.value = false;
     error.value = "";
+    issue.value = "";
     const fn = onSettled;
     onSettled = null;
     fn?.();
@@ -174,12 +206,14 @@ export const useGitAiStore = defineStore("gitAi", () => {
     loading.value = true;
     error.value = "";
     try {
-      const message = await invoke<string>("ai_git_commit_message", {
+      const raw = await invoke<string>("ai_git_commit_message", {
         sessionId: p.sessionId,
         cwd: cwd.value,
         all: ALL_FLAG_RE.test(p.command),
       });
       if (pending.value !== p) return; // 气泡已关闭：丢弃迟到结果
+      // 按用户模板拼装（默认 `{msg}` 不改变 AI 原文），再把结果整串交给 -m
+      const message = formatCommitMessage(raw, cfg.config.ai.commitFormat, issue.value);
       const command = `${p.command} -m ${quoteArg(message, p.shell)}`;
       // Ctrl+C 清掉 shell 当前行（用户期间可能改过），再写入完整命令，避免退格数错位
       await invoke("write_session", {
@@ -200,6 +234,8 @@ export const useGitAiStore = defineStore("gitAi", () => {
   return {
     visible,
     sessionId,
+    needsIssue,
+    issue,
     loading,
     error,
     shouldPrompt,

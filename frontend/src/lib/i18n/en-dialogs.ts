@@ -330,6 +330,8 @@ export const enDialogs: Record<string, string> = {
   "gitai.toast.desc":
     "You are about to run git commit. Let AI write the message from the staged diff, or just run the original command.",
   "gitai.toast.generating": "Reading staged changes and generating a commit message…",
+  "gitai.toast.issue": "Issue",
+  "gitai.toast.issuePlaceholder": "Leave empty to omit",
   "gitai.toast.generate": "Generate with AI",
   "gitai.toast.retry": "Retry",
   "gitai.toast.run": "Run original",
