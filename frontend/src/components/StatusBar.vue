@@ -7,7 +7,8 @@
  * 字符编码取自 Rust `session-list` 推送的会话元数据（后端按 shell 启动参数确定），
  * 不是前端写死的默认值；界面语言取自当前 locale（见 lib/i18n.ts）。
  */
-import { computed } from "vue";
+import { computed, onUnmounted, ref } from "vue";
+import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { useAiStore } from "../stores/aiStore";
@@ -29,14 +30,90 @@ const activeSessionName = computed(() => {
  * 当前活动会话的真实字节流编码。
  * CMD 会话启动时后端执行 chcp 65001，显示「UTF-8 · CP65001」；其余会话显示编码名；
  * 群发会话 / 无会话 / 尚未收到 session-list 时显示「—」，避免把默认值误报成真实值。
+ * 手动切换过编码时以覆盖值为准（CP 后缀不再展示，避免与手动值矛盾）。
  */
 const activeEncoding = computed(() => {
   const id = pane.activeSessionId;
   if (!id || pane.activeTabIsBroadcast) return "—";
+  const override = session.encodingOverrides[id];
+  if (override) return override;
   const s = session.sessions.find((x) => x.id === id);
   if (!s?.encoding) return "—";
   return s.codePage ? `${s.encoding} · CP${s.codePage}` : s.encoding;
 });
+
+/** 可切换的显示编码：展示名即交给后端的 WHATWG 标签（encoding_rs 大小写不敏感） */
+const ENCODINGS = ["UTF-8", "GBK", "GB18030", "Big5", "Shift_JIS", "EUC-JP", "EUC-KR", "Windows-1252"];
+
+/** 只有真实终端会话可以切换编码（设置页 / 群发视图没有单会话字节流） */
+const canSwitchEncoding = computed(
+  () => pane.activeTabKind === "terminal" && !!pane.activeSessionId && !pane.activeTabIsBroadcast,
+);
+
+/** 当前生效的编码名（纯名称，用于菜单打勾；不含 CP 后缀） */
+const currentEncodingName = computed(() => {
+  const id = pane.activeSessionId;
+  if (!id) return "";
+  return session.encodingOverrides[id] ?? session.sessions.find((s) => x.id === id)?.encoding ?? "";
+});
+
+/** 编码菜单：fixed 定位向上弹出，避免被状态栏或侧栏裁掉 */
+const encMenu = ref({ open: false, left: 8, bottom: 30 });
+const encBtn = ref<HTMLElement | null>(null);
+const encMenuEl = ref<HTMLElement | null>(null);
+
+const onDocPointerDown = (e: PointerEvent) => {
+  const target = e.target as Node | null;
+  if (target && (encMenuEl.value?.contains(target) || encBtn.value?.contains(target))) return;
+  closeEncodingMenu();
+};
+const onMenuKeydown = (e: KeyboardEvent) => {
+  if (e.key !== "Escape") return;
+  e.preventDefault();
+  e.stopPropagation();
+  closeEncodingMenu();
+};
+
+const closeEncodingMenu = () => {
+  if (!encMenu.value.open) return;
+  encMenu.value = { ...encMenu.value, open: false };
+  window.removeEventListener("pointerdown", onDocPointerDown, true);
+  window.removeEventListener("keydown", onMenuKeydown, true);
+};
+
+const toggleEncodingMenu = () => {
+  if (!canSwitchEncoding.value) return;
+  if (encMenu.value.open) {
+    closeEncodingMenu();
+    return;
+  }
+  const rect = encBtn.value?.getBoundingClientRect();
+  encMenu.value = {
+    open: true,
+    left: Math.round(rect?.left ?? 8),
+    bottom: Math.round(window.innerHeight - (rect?.top ?? window.innerHeight) + 6),
+  };
+  window.addEventListener("pointerdown", onDocPointerDown, true);
+  window.addEventListener("keydown", onMenuKeydown, true);
+};
+
+/**
+ * 选择编码：交给后端切换该会话的字节流解码（只影响之后的输出），
+ * 成功后写入覆盖值让状态栏立刻反映；失败仅记录（编码来自固定列表，失败基本是会话已关）。
+ */
+const pickEncoding = async (label: string) => {
+  const id = pane.activeSessionId;
+  closeEncodingMenu();
+  if (!id) return;
+  try {
+    const applied = await invoke<string>("set_session_encoding", { sessionId: id, encoding: label });
+    session.setEncodingOverride(id, applied);
+  } catch (err) {
+    console.error("set_session_encoding failed:", err);
+  }
+};
+
+onUnmounted(closeEncodingMenu);
 
 /** 是否已开始群发：已选目标即视为群发中（关闭群发 tab 时目标会被清空） */
 const broadcasting = computed(() => session.broadcastTargetCount > 0);
@@ -78,7 +155,17 @@ const toggleAi = () => {
 <template>
   <footer class="status-bar">
     <div class="sb-left">
-      <span class="sb-item">{{ t("statusBar.encoding") }} <b>{{ activeEncoding }}</b></span>
+      <button
+        ref="encBtn"
+        type="button"
+        class="sb-item sb-item-btn"
+        :class="{ 'sb-item-on': encMenu.open }"
+        :disabled="!canSwitchEncoding"
+        :title="canSwitchEncoding ? t('statusBar.encodingTip') : t('statusBar.encodingDisabled')"
+        @click="toggleEncodingMenu"
+      >
+        {{ t("statusBar.encoding") }} <b>{{ activeEncoding }}</b>
+      </button>
       <span class="sb-sep" />
       <span class="sb-item">{{ t("statusBar.language") }} <b>{{ t("statusBar.localeName") }}</b></span>
       <span class="sb-sep" />
@@ -119,6 +206,29 @@ const toggleAi = () => {
       </span>
     </div>
   </footer>
+  <!-- 编码菜单：Teleport 到 body，避免被状态栏高度裁切；fixed 定位按按钮矩形向上弹出 -->
+  <Teleport to="body">
+    <div
+      v-if="encMenu.open"
+      ref="encMenuEl"
+      class="sb-menu"
+      :style="{ left: `${encMenu.left}px`, bottom: `${encMenu.bottom}px` }"
+    >
+      <div class="sb-menu-title">{{ t("statusBar.encodingMenuTitle") }}</div>
+      <button
+        v-for="enc in ENCODINGS"
+        :key="enc"
+        type="button"
+        class="sb-menu-item"
+        :class="{ 'is-current': currentEncodingName === enc }"
+        @click="pickEncoding(enc)"
+      >
+        <span class="sb-menu-check">{{ currentEncodingName === enc ? "✓" : "" }}</span>
+        {{ enc }}
+      </button>
+      <div class="sb-menu-hint">{{ t("statusBar.encodingMenuHint") }}</div>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -157,6 +267,79 @@ const toggleAi = () => {
   width: 1px;
   height: 12px;
   background: var(--border);
+}
+
+/* 编码项：文字按钮（保持状态栏原有密度），悬停/展开时给一层底色提示可点 */
+.sb-item-btn {
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.sb-item-btn:hover:not(:disabled) {
+  color: var(--fg);
+  background: var(--border);
+}
+.sb-item-btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.sb-item-on {
+  color: var(--fg);
+  background: var(--border);
+}
+
+/* 编码下拉菜单（Teleport 到 body） */
+.sb-menu {
+  position: fixed;
+  z-index: 4000;
+  min-width: 156px;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  color: var(--fg);
+  font-size: calc(var(--ui-font-size) - 1px);
+  user-select: none;
+}
+.sb-menu-title {
+  padding: 4px 8px 2px;
+  color: var(--fg-muted);
+}
+.sb-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sb-menu-item:hover {
+  background: var(--border);
+}
+.sb-menu-item.is-current {
+  color: var(--accent);
+}
+.sb-menu-check {
+  width: 12px;
+  flex: none;
+}
+.sb-menu-hint {
+  max-width: 208px;
+  padding: 6px 8px 2px;
+  color: var(--fg-muted);
+  line-height: 1.35;
+  white-space: normal;
 }
 
 /* 状态栏按钮（AI 模式 / 群发）：常驻可点击，悬停加深描边；开启时用主题色描边提示状态 */

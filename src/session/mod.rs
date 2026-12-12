@@ -147,6 +147,19 @@ impl SessionRegistry {
             .unwrap_or(false)
     }
 
+    /// 切换输出解码编码：label 为编码名（UTF-8 / GBK / Big5 / Shift_JIS …），
+    /// 交给 encoding_rs 按 WHATWG 标签解析；返回规范化后的编码名供状态栏展示。
+    /// 只影响之后的输出，历史字符无法回改。
+    pub fn set_encoding(&self, session_id: &str, label: &str) -> Result<String, String> {
+        let encoding = encoding_rs::Encoding::for_label(label.trim().as_bytes())
+            .ok_or_else(|| format!("unsupported encoding: {label}"))?;
+        self.with_handle(session_id, |h| {
+            let mut st = h.term.lock().expect("term state poisoned");
+            st.set_encoding(encoding).to_string()
+        })
+        .ok_or_else(|| format!("session not found: {session_id}"))
+    }
+
     /// 终端尺寸调整：只投递到 resize_tx，由 term_task 在字节流边界上统一应用。
     ///
     /// 不在 command 线程直接调 `master.resize`：那会让 ConPTY 立刻按新尺寸重绘，
@@ -1144,6 +1157,23 @@ pub fn write_session(
         return Err(format!("session not found or queue full: {session_id}"));
     }
     Ok(())
+}
+
+/// 切换会话显示编码（状态栏「编码」菜单）：返回后端规范化后的编码名。
+///
+/// 编码按会话独立：每个会话有自己的 TermState 与解码器，互不影响。
+/// 切换后旧画面是按旧编码解出来的内容，直接清屏（可见区 + 回滚历史），
+/// 再给 shell 一个 Ctrl+L（0x0C）让它按新编码重绘提示符——否则会停在空白画面。
+#[tauri::command]
+pub fn set_session_encoding(
+    registry: State<'_, SessionRegistry>,
+    session_id: String,
+    encoding: String,
+) -> Result<String, String> {
+    let applied = registry.set_encoding(&session_id, &encoding)?;
+    registry.clear_screen(&session_id)?;
+    let _ = registry.send_input(&session_id, vec![0x0c]);
+    Ok(applied)
 }
 
 /// 终端尺寸调整

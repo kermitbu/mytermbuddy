@@ -18,6 +18,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"
 # 终端 VT 解析引擎 + 本地 PTY
 alacritty_terminal = "0.24"
 portable-pty = "0.8"
+# 状态栏切换显示编码：把 GBK/Big5 等非 UTF-8 输出转码后再喂 VT 解析器
+encoding_rs = "0.8"
 # SSH 客户端（密码登录；依赖清单 CODING_STANDARD 2.3 预声明版本）。
 # 0.62 默认加密后端 aws-lc-rs 需要 NASM（本机未装）；改用 ring 后端（与 0.51 一致，纯编译无 NASM 依赖）。
 russh = { version = "0.62.4", default-features = false, features = ["flate2", "ring", "rsa"] }

@@ -1285,6 +1285,16 @@ export const useSessionStore = defineStore("session", () => {
   };
   /** 有效群发目标数（= 已选目标条数） */
   const broadcastTargetCount = computed(() => broadcastTargets.value.length);
+
+  /**
+   * 手动切换的显示编码（sessionId → 编码名，仅内存态）：
+   * 状态栏「编码」菜单写入，展示时优先于后端推送的会话元数据。
+   * 只影响之后的输出（后端原始字节未留存，历史画面无法重新解码）。
+   */
+  const encodingOverrides = ref<Record<string, string>>({});
+  const setEncodingOverride = (sessionId: string, encoding: string) => {
+    encodingOverrides.value = { ...encodingOverrides.value, [sessionId]: encoding };
+  };
   /** 群发命令：把命令真实写入后端群发会话关联的全部目标 PTY（后端按 broadcast_id 扇出，
    *  所有目标均为独立 bc_ 会话），后端追加换行执行。返回后端实际送达数。 */
   const broadcastCommand = async (input: string): Promise<number> => {
@@ -1355,5 +1365,7 @@ export const useSessionStore = defineStore("session", () => {
     clearBroadcastTargets,
     broadcastTargetCount,
     broadcastCommand,
+    encodingOverrides,
+    setEncodingOverride,
   };
 });

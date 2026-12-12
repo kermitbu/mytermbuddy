@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-12-12 状态栏编码可点击切换（按会话独立，切换后自动清屏重绘）
+- 背景/动机：左下角编码原本只是只读状态；希望点击即可切换当前终端内容的显示编码（GBK/Big5 等），且切换后旧画面不能继续留着乱码。
+- 关键改动点：
+  1. `terminal/mod.rs`：`TermState` 增加 `decode_encoding` 与 `encoding_rs::Decoder`；`feed_bytes` 在非 UTF-8 时先把字节转码成 UTF-8 再喂 VT 解析器，解码器跨 read 保持状态（多字节字符被拆到两次 read 之间也不会乱码）；新增 `set_encoding` / `encoding_name`。
+  2. `session/mod.rs`：`SessionRegistry::set_encoding` 按会话切换（每个会话各有独立 `TermState` 和解码器，互不影响）；新增 `set_session_encoding` 命令，切换成功后调 `clear_screen` 清可见区与回滚历史，再向 PTY 发 Ctrl+L（0x0C）让 shell 按新编码重绘提示符，避免停在空白画面。
+  3. `StatusBar.vue`：编码项改为文字按钮，点击向上弹出 fixed 菜单（UTF-8 / GBK / GB18030 / Big5 / Shift_JIS / EUC-JP / EUC-KR / Windows-1252），当前编码打勾，点击外部或 Esc 关闭；无真实终端会话（设置页 / 群发视图）时禁用。
+  4. `sessionStore.ts`：新增 `encodingOverrides`（sessionId → 编码名，仅内存态）与 `setEncodingOverride`，状态栏据此显示切换后的值，优先于后端会话元数据。
+  5. `Cargo.toml` 增加 `encoding_rs` 依赖；i18n 中英补充按钮 tooltip、禁用态与菜单文案。
+- 约束与权衡：原始 PTY 字节未留存，历史画面无法真正重解码，因此切换采取「直接清屏 + 让 shell 重绘」；重复选择当前编码也会清屏重绘，可当作刷新用。只改变显示侧解码，输入仍按 UTF-8 写 PTY（GBK 控制台下输入中文仍可能不被识别，需要时再补输入转码）。
+- 验证：`cargo test` 92 项全过（含新增 GBK 字节跨 read 拆包的转码用例）；`StatusBar.vue` / `sessionStore.ts` esbuild 语法校验通过；i18n 中英对齐 222/222。
+
 ## 2026-12-12 主机列表折叠方向改为「从下向上收拢」
 - 背景/动机：会话管理面板「主机列表」分区点击收起时，只是把可见窗口从底部裁掉、内容原地不动，方向感反了；期望收起时内容跟着往上收，展开时自上向下落回。
 - 关键改动点：

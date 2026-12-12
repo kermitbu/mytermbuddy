@@ -283,6 +283,7 @@ fn main() {
             session::handle_input,
             session::write_session,
             session::resize_session,
+            session::set_session_encoding,
             session::close_session,
             session::clear_session,
             session::list_sessions,
