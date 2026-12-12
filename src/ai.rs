@@ -325,7 +325,7 @@ fn validate_request(req: &AiChatRequest) -> Result<(), String> {
 }
 
 /// 调用一次 chat/completions，返回助手文本。
-async fn request_chat(
+pub(crate) async fn request_chat(
     cfg: &AiConfig,
     api_key: &str,
     messages: Vec<Value>,
@@ -562,7 +562,7 @@ fn describe_error(err: &reqwest::Error) -> String {
 }
 
 /// 从加密存储读取 AI API Key（未配置时返回空串，兼容本地无鉴权服务）
-fn api_key(app: &AppHandle) -> String {
+pub(crate) fn api_key(app: &AppHandle) -> String {
     crate::secrets::open(app)
         .ok()
         .and_then(|store| store.get("ai", "apiKey"))

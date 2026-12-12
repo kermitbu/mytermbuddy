@@ -180,6 +180,8 @@ pub struct AppConfig {
     /// SSH 会话处于 root 时在界面四周显示红色光晕预警（默认开启）。
     /// 关闭后不探测远端身份、不注入 shell 钩子，前端也不渲染光晕。
     pub warn_root: bool,
+    /// 「git commit 时 AI 辅助」提示是否已使用过：用过一次后不再自动弹气泡（默认 false）。
+    pub git_ai_hint_seen: bool,
     /// AI 助手（OpenAI 兼容协议）
     pub ai: AiConfig,
     /// 快捷键配置
@@ -212,6 +214,7 @@ impl Default for AppConfig {
             host_sub_tabs: true,
             x11_xserver_path: String::new(),
             warn_root: true,
+            git_ai_hint_seen: false,
             ai: AiConfig::default(),
             shortcuts: ShortcutConfig::default(),
         }
@@ -355,6 +358,10 @@ x11XserverPath: {x11_xserver_path}
 # 仅影响新建立的连接；会话内 su - / sudo -i 无法可靠感知。
 warnRoot: {warn_root}
 
+# 「git commit 时 AI 辅助」气泡是否已使用过：false=下次提交仍会提示（默认），
+# true=使用过一次 AI 生成提交信息后不再自动提示。
+gitAiHintSeen: {git_ai_hint_seen}
+
 # AI 助手（OpenAI 兼容协议）：按 AI 快捷键（默认 Alt+I）唤起底部输入栏，
 # 用自然语言描述需求，AI 返回命令后可选择执行或插入到终端。
 # API Key 不写入本文件，请在应用内「AI 设置」页填写（加密保存在本机）。
@@ -420,6 +427,7 @@ shortcuts:
             host_sub_tabs = self.host_sub_tabs,
             x11_xserver_path = yaml_quoted(&self.x11_xserver_path),
             warn_root = self.warn_root,
+            git_ai_hint_seen = self.git_ai_hint_seen,
             ai_base_url = yaml_quoted(&self.ai.base_url),
             ai_model = yaml_quoted(&self.ai.model),
             ai_temperature = self.ai.temperature,
