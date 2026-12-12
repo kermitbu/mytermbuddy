@@ -31,6 +31,18 @@ npm run build     # 产物：dist/index.js
 
 `owner` / `repo` 也可以不配环境变量，改为每次工具调用时传参。
 
+### 本地配置文件（推荐）
+
+把变量写进 `tools/atomgit-mcp/.env.local`，MCP 启动时会自动加载（已存在的进程环境变量优先，该文件已被 git 忽略）：
+
+```bash
+ATOMGIT_TOKEN=你的个人访问令牌
+ATOMGIT_OWNER=kermit-buxk
+ATOMGIT_REPO=myterm
+```
+
+这样令牌只落在本地文件里，客户端 MCP 配置中不需要出现任何密钥。
+
 ## 配置到 MCP 客户端
 
 在 Trae 的「设置 → MCP → 添加自定义 MCP」中粘贴下面这段（Claude Desktop 同理，写进 `claude_desktop_config.json` 的 `mcpServers`）：
@@ -40,16 +52,13 @@ npm run build     # 产物：dist/index.js
   "mcpServers": {
     "atomgit": {
       "command": "node",
-      "args": ["/home/kermit/Workspace/RustWork/myterm/tools/atomgit-mcp/dist/index.js"],
-      "env": {
-        "ATOMGIT_TOKEN": "你的个人访问令牌",
-        "ATOMGIT_OWNER": "你的空间地址",
-        "ATOMGIT_REPO": "myterm"
-      }
+      "args": ["/home/kermit/Workspace/RustWork/myterm/tools/atomgit-mcp/dist/index.js"]
     }
   }
 }
 ```
+
+需要在客户端里直接传变量而不是用 `.env.local` 时，再追加 `"env": { "ATOMGIT_TOKEN": "...", "ATOMGIT_OWNER": "...", "ATOMGIT_REPO": "myterm" }`。
 
 Windows 下把 `args` 里的路径换成 `C:/.../tools/atomgit-mcp/dist/index.js` 这样的正斜杠形式，并确认 `node` 在 PATH 中（nvm 用户建议直接写 node.exe 的绝对路径）。
 

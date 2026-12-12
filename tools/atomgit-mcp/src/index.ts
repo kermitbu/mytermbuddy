@@ -1,13 +1,38 @@
 #!/usr/bin/env node
 // AtomGit 发版 MCP（stdio）。
 // 环境变量：ATOMGIT_TOKEN（个人访问令牌，必填），ATOMGIT_OWNER / ATOMGIT_REPO（默认仓库坐标），
-// ATOMGIT_API_BASE（默认 https://api.atomgit.com）。
+// ATOMGIT_API_BASE（默认 https://api.atomgit.com）。缺失时读取同目录上级的 .env.local。
+
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
 import { AtomGitClient, AtomGitError, type Release } from "./client.js";
+
+function loadEnvFile(): void {
+  const envPath = join(dirname(fileURLToPath(import.meta.url)), "..", ".env.local");
+  let content: string;
+  try {
+    content = readFileSync(envPath, "utf8");
+  } catch {
+    return;
+  }
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const separator = line.indexOf("=");
+    if (separator <= 0) continue;
+    const key = line.slice(0, separator).trim();
+    const value = line.slice(separator + 1).trim().replace(/^["']|["']$/g, "");
+    if (!(key in process.env)) process.env[key] = value;
+  }
+}
+
+loadEnvFile();
 
 const client = new AtomGitClient({
   apiBase: process.env.ATOMGIT_API_BASE,
