@@ -40,6 +40,10 @@ const baseZh: Record<string, string> = {
 
   // ===== 标题栏 =====
   "titleBar.about": "关于 MyTerm",
+  "titleBar.menu": "应用菜单",
+  "titleBar.menu.commandPalette": "命令中心",
+  "titleBar.menu.settings": "设置",
+  "titleBar.menu.quit": "退出 MyTerm",
   "titleBar.showActivityBar": "显示活动栏",
   "titleBar.hideActivityBar": "隐藏活动栏",
   "titleBar.showLeftSidebar": "显示主侧栏",
@@ -273,6 +277,10 @@ const baseEn: Record<string, string> = {
 
   // ===== Title bar =====
   "titleBar.about": "About MyTerm",
+  "titleBar.menu": "Application menu",
+  "titleBar.menu.commandPalette": "Command center",
+  "titleBar.menu.settings": "Settings",
+  "titleBar.menu.quit": "Quit MyTerm",
   "titleBar.showActivityBar": "Show activity bar",
   "titleBar.hideActivityBar": "Hide activity bar",
   "titleBar.showLeftSidebar": "Show primary sidebar",

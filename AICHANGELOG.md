@@ -1,5 +1,11 @@
 # AI 变更记录
 
+## 2026-12-12 标题栏左上角改为下箭头应用菜单（替代应用 logo）
+- 背景/动机：左上角原先是一枚应用 logo 图片，只能点开「关于」，信息密度低；希望改成 Chrome 左上角那种下箭头，点开一个小菜单。
+- 关键改动点：`TitleBar.vue` 把 `<img class="tb-logo">` 换成内联 SVG 下箭头按钮（26×26 常驻 7px 圆角底色 `color-mix(in srgb, var(--fg) 10%, transparent)` + `var(--hover)` 回退，平时就能看出是按钮；hover / 展开加深到 16% 并提亮箭头，展开时箭头旋转 180°），点击展开下拉面板，含 命令中心（`myterm:open-command-center` 事件，等价 Ctrl+Shift+P）/ 设置（`panelStore.selectPanel("settings")`）/ 分隔线 / 关于 MyTerm / 退出 MyTerm（复用标题栏既有的 `close()`）；菜单项右侧显示快捷键提示，面板用 `--bg-elevated` + `--border` + 圆角与阴影，跟随主题与界面字号；点击面板外部（`pointerdown` 捕获阶段）或按 Esc 关闭，Esc 在捕获阶段 `stopPropagation`，避免同一次按键被终端或命令中心继续处理；`i18n.ts` 新增 `titleBar.menu` / `menu.commandPalette` / `menu.settings` / `menu.quit` 四个键（中英各一份，「关于」复用 `titleBar.about`）。
+- 约束与权衡：`.titlebar` 原本就因 `backdrop-filter` 形成层叠上下文，注释里已把整体 `z-index` 提到 100，下拉面板用 200 即可盖住侧栏；菜单不接管焦点，避免抢走终端键盘焦点；应用 logo 图片仍保留给「关于」弹窗与欢迎页使用，`public/app-icon.png` 未删除。
+- 验证：`TitleBar.vue` 的 script 块经 `esbuild` 语法校验通过，模板属性引号与 `{{ }}` 配平检查通过，全库 `t()` 键引用无缺失；环境无 node 运行时，`vue-tsc --noEmit` / `vite build` 未执行，菜单弹出位置与主题配色需实机确认。
+
 ## 2026-12-12 设置页导航对调「快捷键」与「系统集成」，双击行为选项改称「复制会话」
 - 背景/动机：设置页分类里「快捷键」夹在 X11 与 AI 之间、而「系统集成」在最后，常用项位置偏浅；另外双击行为的默认选项写作「复制开新 tab」，不如「复制会话」贴切。
 - 关键改动点：`SettingsPage.vue` 的 `SECTIONS` 与模板区块同步调整为 外观 → 主题 → 终端 → 连接 → X11 转发 → 系统集成 → AI 助手 → 快捷键（整块平移，绑定、样式与保存逻辑未动）；`i18n.ts` 的 `settings.tabDoubleClick.duplicate` 中文改为「复制会话（默认）」、英文改为 `Duplicate session (default)`。

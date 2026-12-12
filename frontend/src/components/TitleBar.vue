@@ -3,7 +3,7 @@
  * TitleBar —— 顶部自定义标题栏（VSCode 风格，需 tauri.conf.json decorations=false）
  *
  * 职责：
- * - 左侧：应用 logo（点击弹出「关于」弹窗）
+ * - 左侧：应用菜单（Chrome 风格下箭头，点击展开 命令中心 / 设置 / 关于 / 退出）
  * - 中间：主机标签页（HostTabs，浏览器式，一个主机一个标签；命令中心已改为 Ctrl+Shift+P 浮层）
  * - 右侧：布局开关按钮（活动栏 / 主侧栏 / 辅助侧栏）+ 窗口控制（最小/最大/关闭）
  * - 原三横线统一菜单已移除：添加主机/新建群发走侧栏按钮，布局开关有右侧按钮与快捷键，
@@ -64,6 +64,47 @@ const toggleMax = async () => {
 const close = () => {
   if (isTauri) getCurrentWindow().close();
 };
+
+// 左上角应用菜单（下箭头）：每个菜单项先关菜单再执行，避免下拉层与命令中心 / 关于弹窗叠加
+const menuOpen = ref(false);
+const menuRootEl = ref<HTMLElement | null>(null);
+const openCommandCenter = () => {
+  menuOpen.value = false;
+  window.dispatchEvent(new CustomEvent("myterm:open-command-center"));
+};
+const openSettings = () => {
+  menuOpen.value = false;
+  store.selectPanel("settings");
+};
+const openAbout = () => {
+  menuOpen.value = false;
+  store.showAboutDialog = true;
+};
+const quitApp = () => {
+  menuOpen.value = false;
+  close();
+};
+/** 点击菜单外部关闭（捕获阶段：标题栏 mousedown 会启动窗口拖拽，不能依赖冒泡） */
+const onDocPointerDown = (e: PointerEvent) => {
+  if (!menuOpen.value) return;
+  const root = menuRootEl.value;
+  if (root && e.target instanceof Node && root.contains(e.target)) return;
+  menuOpen.value = false;
+};
+/** Esc 关闭菜单：捕获阶段拦截，避免同一次按键继续被终端 / 命令中心处理 */
+const onMenuEsc = (e: KeyboardEvent) => {
+  if (e.key !== "Escape" || !menuOpen.value) return;
+  menuOpen.value = false;
+  e.stopPropagation();
+};
+onMounted(() => {
+  window.addEventListener("pointerdown", onDocPointerDown, true);
+  window.addEventListener("keydown", onMenuEsc, true);
+});
+onUnmounted(() => {
+  window.removeEventListener("pointerdown", onDocPointerDown, true);
+  window.removeEventListener("keydown", onMenuEsc, true);
+});
 
 // 最大化状态：标题栏「最大化」按钮的图标/提示随状态变化（最大化显示「向下还原」）
 const isMaximized = ref(false);
@@ -188,17 +229,48 @@ const onDragEnd = () => {
 <template>
   <div ref="titlebarEl" class="titlebar" @mousedown="onDragStart">
     <div class="tb-left">
-      <!-- 应用 logo：点击打开「关于」弹窗（原三横线统一菜单已移除，各功能均有独立入口） -->
-      <button
-        class="tb-logo-btn"
-        :title="t('titleBar.about')"
-        :aria-label="t('titleBar.about')"
-        @mousedown.stop
-        @click.stop="store.showAboutDialog = true"
-        @dblclick.stop
-      >
-        <img class="tb-logo" src="/app-icon.png" alt="MyTerm" />
-      </button>
+      <!-- 左上角应用菜单：下箭头按钮（Chrome 风格，替代原应用 logo），点击展开命令中心 / 设置 / 关于 / 退出 -->
+      <div ref="menuRootEl" class="tb-menu">
+        <button
+          class="tb-menu-btn"
+          :class="{ 'is-open': menuOpen }"
+          :title="t('titleBar.menu')"
+          :aria-label="t('titleBar.menu')"
+          :aria-expanded="menuOpen"
+          aria-haspopup="menu"
+          @mousedown.stop
+          @click.stop="menuOpen = !menuOpen"
+          @dblclick.stop
+        >
+          <svg class="tb-chevron" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M4 6.4 8 10.2l4-3.8"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
+        <div v-if="menuOpen" class="tb-menu-list" role="menu">
+          <button class="tb-menu-item" role="menuitem" @mousedown.stop @click.stop="openCommandCenter">
+            <span>{{ t("titleBar.menu.commandPalette") }}</span>
+            <span class="tb-menu-hint">Ctrl+Shift+P</span>
+          </button>
+          <button class="tb-menu-item" role="menuitem" @mousedown.stop @click.stop="openSettings">
+            <span>{{ t("titleBar.menu.settings") }}</span>
+            <span class="tb-menu-hint">Ctrl+,</span>
+          </button>
+          <div class="tb-menu-sep" role="separator" />
+          <button class="tb-menu-item" role="menuitem" @mousedown.stop @click.stop="openAbout">
+            <span>{{ t("titleBar.about") }}</span>
+          </button>
+          <button class="tb-menu-item" role="menuitem" @mousedown.stop @click.stop="quitApp">
+            <span>{{ t("titleBar.menu.quit") }}</span>
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- 中间主机标签页：点击标签切回该主机最近激活的会话；空白区域放行 mousedown 以支持窗口拖拽 -->
@@ -300,32 +372,89 @@ const onDragEnd = () => {
   padding-left: 10px;
 }
 
-/* 应用 logo：作为「关于」入口，点击区域略大于图标便于命中 */
-.tb-logo-btn {
+/* 左上角应用菜单：下箭头按钮 + 下拉面板 */
+.tb-menu {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+/* 下箭头按钮：常驻圆角底色，平时就能看出是可点按钮；hover / 展开时加深并提亮箭头 */
+.tb-menu-btn {
   display: flex;
   align-items: center;
   justify-content: center;
   width: 26px;
   height: 26px;
   padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: var(--hover);
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  color: var(--fg-dim);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.tb-menu-btn:hover,
+.tb-menu-btn.is-open {
+  background: color-mix(in srgb, var(--fg) 16%, transparent);
+  color: var(--fg);
+}
+
+.tb-chevron {
+  width: 16px;
+  height: 16px;
+  transition: transform 0.15s ease;
+}
+
+/* 展开时箭头翻转：用方向变化代替底色块作为「已打开」的反馈 */
+.tb-menu-btn.is-open .tb-chevron {
+  transform: rotate(180deg);
+}
+
+/* 下拉面板：沿用标题栏字号，浮在工作区之上（标题栏整体 z-index 已提到 100） */
+.tb-menu-list {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 200;
+  min-width: 208px;
+  padding: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 10px 28px rgb(0 0 0 / 28%);
+}
+
+.tb-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  padding: 6px 10px;
   background: none;
   border: none;
   border-radius: 6px;
+  color: var(--fg);
   cursor: pointer;
-  transition: background-color 0.15s ease;
+  text-align: left;
 }
 
-.tb-logo-btn:hover {
-  /* 旧版 WebView2 回退：主题预置的半透明 hover 色 */
-  background: var(--hover);
-  background: color-mix(in srgb, var(--fg) 8%, transparent);
+.tb-menu-item:hover {
+  background: var(--accent-soft);
 }
 
-.tb-logo {
-  width: 18px;
-  height: 18px;
-  object-fit: contain;
-  border-radius: 4px;
+.tb-menu-hint {
+  color: var(--fg-dim);
+  font-size: 0.92em;
+}
+
+.tb-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
 }
 
 .tb-right {
