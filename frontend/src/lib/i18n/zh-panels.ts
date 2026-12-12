@@ -3,11 +3,11 @@
  * 由 i18n.ts 合并进主字典；中文是源语言，英文分片必须与之一一对应。
  */
 export const zhPanels: Record<string, string> = {
-  // ===== SessionPanel：会话管理 =====
+  // ===== SessionPanel：连接管理 =====
   "sessions.hostList": "主机列表",
   "sessions.addHost": "添加主机",
   "sessions.newGroup": "新建分组",
-  "sessions.connectionList": "连接列表",
+  "sessions.connectionList": "会话列表",
   "sessions.newBroadcast": "新建群发",
   "sessions.connected": "已连接",
   "sessions.disconnected": "连接已断开",
@@ -227,7 +227,7 @@ export const zhPanels: Record<string, string> = {
   "ferry.ready": "已就绪",
   "ferry.connected": "已连接",
   "ferry.connectable": "可连接",
-  "ferry.noCandidates": "暂无 SSH 会话或主机，请先在「会话管理」添加连接。",
+  "ferry.noCandidates": "暂无 SSH 会话或主机，请先在「连接管理」添加连接。",
   "ferry.browse": "浏览…",
   "ferry.targets": "目标（{count}）",
   "ferry.addTarget": "+ 添加目标",
@@ -290,7 +290,7 @@ export const zhPanels: Record<string, string> = {
   "sftp.emptyHidden": "空目录（含隐藏文件，可在更多操作里开启显示）",
   "sftp.emptyDir": "空目录",
   "sftp.loading": "加载中…",
-  "sftp.needSession": "请先在会话管理打开一个终端会话，文件列表会跟随主窗体当前终端。",
+  "sftp.needSession": "请先在连接管理打开一个终端会话，文件列表会跟随主窗体当前终端。",
   "sftp.refreshList": "刷新列表",
   "sftp.showHidden": "显示隐藏文件",
   "sftp.mkdir": "新建目录",

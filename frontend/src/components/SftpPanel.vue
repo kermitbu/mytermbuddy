@@ -1259,7 +1259,7 @@ function onCtxGlobalKeyDown(e: KeyboardEvent) {
 
 </script>
 
-<!-- 与会话管理共享 .sp-head / .sp-item / .sp-tool 等 VSCode 树风格（scoped 保证不泄漏） -->
+<!-- 与连接管理共享 .sp-head / .sp-item / .sp-tool 等 VSCode 树风格（scoped 保证不泄漏） -->
 <style scoped src="./side-panel-shared.css"></style>
 
 <style scoped>

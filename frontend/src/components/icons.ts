@@ -6,7 +6,7 @@ import type { PanelId } from "../stores/panelStore";
  * 颜色继承 currentColor（受父元素文字色控制），尺寸由使用处的 CSS 控制。
  */
 const ICON_PATHS: Record<PanelId | "ai", string> = {
-  // 会话管理：终端窗口
+  // 连接管理：终端窗口
   sessions: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3"/><path d="M13 15h4"/>',
   // 文件管理：文件夹
   "file-tree": '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',

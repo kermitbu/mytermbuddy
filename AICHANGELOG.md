@@ -1,5 +1,11 @@
 # AI 变更记录
 
+## 2026-12-12 侧栏「会话管理」更名「连接管理」，分区「连接列表」更名「会话列表」
+- 背景/动机：面板里实际是「主机 → 连接 → 会话」三层，叫「会话管理」只覆盖了最末一层；导致层级与名称错位。定名「连接管理」（Connections），内部下方的会话清单相应改叫「会话列表」，形成「主机列表 / 会话列表」的对称结构。
+- 关键改动点：`i18n.ts` 的 `panel.sessions.title` 中文改「连接管理」、英文改 `Connections`；`sessions.connectionList` 中文改「会话列表」、英文改 `Sessions`；引用面板名的文案同步更新——设置页快捷键说明、`term.pane.empty`（无标签页提示）、`ferry.noCandidates`、`sftp.needSession` 的中英文；代码注释里的面板名一并订正为「连接管理」（历史变更记录保持原样不追改）。
+- 约束与权衡：只改显示名，i18n key（`panel.sessions.title` / `sessions.connectionList`）与 store 字段（`collapsed.connections`）保持原样，避免为文案改动牵动调用点；历史 AICHANGELOG 中 2026-10-11「会话管理→连接管理」与 2026-11-08 反向改名两条记录保留，用于追溯本次为再次改名。
+- 验证：`vue-tsc --noEmit` 除 TerminalCanvas.vue 既有的 6 条外无新增报错；`grep 会话管理` 在 `frontend/src` 已无残留（仅 README 中描述后端 `session/` 模块的那行保留，语义不同）。
+
 ## 2026-12-12 快速命令取消预置数据
 - 背景/动机：用户不需要内置示例命令，首次打开面板应是一片空白，由自己新建。
 - 关键改动点：`quickCommandStore.ts` 删除 `seedGroups` / `seedCommands`；首次启动（`initialized=false`）只写入空快照并置位，不再注入；读取到旧版本预置项（id 以 `qc-seed-` / `qg-seed-` 开头）时清理掉，原本挂在预置分组下的用户命令改为未分组，避免因分组消失而被隐藏；同步删除 `quickCmdStore.seed*` 中英文案与不再使用的 `t` 导入，并修正 `src/quick_commands.rs` 中关于「写入种子」的注释。

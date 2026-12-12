@@ -1,5 +1,5 @@
 /**
- * Session Store —— 会话管理面板的数据（主机/会话以 Rust SessionManager 推送为准）
+ * Session Store —— 连接管理面板的数据（主机/会话以 Rust SessionManager 推送为准）
  *
  * 两段式结构（类 VSCode 资源管理器）：
  * - 主机分组（hostGroups）：所有管理的主机，按分组（环境）组织，像文件夹分组

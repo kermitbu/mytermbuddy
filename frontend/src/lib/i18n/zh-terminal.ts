@@ -10,7 +10,7 @@ export const zhTerminal: Record<string, string> = {
   "term.tab.newSubTabDisabled": "群发视图不支持新建标签页",
   "term.tab.close": "关闭",
   "term.tab.disconnected": "连接已断开 · 重新激活此标签页时自动重连",
-  "term.pane.empty": "无标签页 · 拖入 tab 或从左侧「会话管理」打开",
+  "term.pane.empty": "无标签页 · 拖入 tab 或从左侧「连接管理」打开",
   "term.swatch.recent": "最近使用",
 
   // ===== PaneView：标签右键菜单 =====

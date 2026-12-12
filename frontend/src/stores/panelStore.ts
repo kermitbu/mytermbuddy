@@ -88,7 +88,7 @@ export const PANEL_SHORTCUTS: Partial<Record<PanelId, string>> = {
 // 走 App.vue 既有 openSettings 分支，不在此固定映射中重复绑定。
 
 /** 固定面板的初始定义（不允许动态增减；settings 为主区标签页（openIn: "tab"），其余按 dockSide 归左右栏）。
- *  默认列归属：左栏 = 会话管理 / 文件管理 / 搜索 / SSH 密钥；右栏 = 快速命令 / 命令历史 / 资源监控。
+ *  默认列归属：左栏 = 连接管理 / 文件管理 / 搜索 / SSH 密钥；右栏 = 快速命令 / 命令历史 / 资源监控。
  *  搜索面板（search）功能为搜索主窗体终端文本（VSCode 风格），已接 Rust 全缓冲区搜索。
  *  面板标题不在此定义：随界面语言变化，统一用 `t("panel.<id>.title")` 取（见 lib/i18n.ts）。 */
 const INITIAL_PANELS: Panel[] = [
@@ -203,7 +203,7 @@ export const usePanelStore = defineStore("panel", () => {
    *  由调用方先写入再 selectPanel("settings")，设置页挂载后消费并清空，避免依赖延时等待 */
   const pendingSettingsSection = ref<string | null>(null);
 
-  /** 面板启用规则：会话管理是打开终端的入口，设置是主区标签页，搜索面板在无终端时
+  /** 面板启用规则：连接管理是打开终端的入口，设置是主区标签页，搜索面板在无终端时
    *  也会显示「请先打开终端会话」占位，SSH 密钥管理（生成/导入密钥）也不依赖终端，
    *  因此这些面板始终可用（快捷键能打开并有反馈）；资源监控跟随活动终端（本地/SSH 均可）；
    *  其余面板（文件管理、命令历史、快速命令）都需要主区有终端内容，

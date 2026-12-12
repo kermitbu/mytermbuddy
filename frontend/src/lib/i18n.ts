@@ -68,7 +68,7 @@ const baseZh: Record<string, string> = {
   "titleBar.close": "关闭",
 
   // ===== 面板标题（活动栏 tooltip / 侧栏标题 / 拖拽 ghost 共用） =====
-  "panel.sessions.title": "会话管理",
+  "panel.sessions.title": "连接管理",
   "panel.file-tree.title": "文件管理",
   "panel.quick-commands.title": "快速命令",
   "panel.search.title": "搜索",
@@ -214,7 +214,7 @@ const baseZh: Record<string, string> = {
   "settings.shortcuts.noteFormat":
     "格式为修饰键 + 主键，如 <code>Ctrl+Shift+P</code>；留空表示禁用该快捷键。",
   "settings.shortcuts.noteFixed":
-    "左侧 Dock 图标固定快捷键（不可配置）：<code>Alt+Shift+S</code> 会话管理、<code>Alt+Shift+F</code> 文件管理、<code>Alt+Shift+Q</code> 搜索、<code>Alt+Shift+D</code> SSH 密钥、<code>Alt+Shift+C</code> 快速命令、<code>Alt+Shift+H</code> 命令历史、<code>Alt+Shift+M</code> 资源监控、<code>Alt+Shift+V</code> 数据摆渡；「打开设置」在下方单独配置（默认 <code>Ctrl+,</code>）。",
+    "左侧 Dock 图标固定快捷键（不可配置）：<code>Alt+Shift+S</code> 连接管理、<code>Alt+Shift+F</code> 文件管理、<code>Alt+Shift+Q</code> 搜索、<code>Alt+Shift+D</code> SSH 密钥、<code>Alt+Shift+C</code> 快速命令、<code>Alt+Shift+H</code> 命令历史、<code>Alt+Shift+M</code> 资源监控、<code>Alt+Shift+V</code> 数据摆渡；「打开设置」在下方单独配置（默认 <code>Ctrl+,</code>）。",
   "settings.shortcut.commandPalette.name": "命令中心",
   "settings.shortcut.commandPalette.desc":
     "呼出命令中心（搜索命令 / 主机 / 会话 / 历史命令；Ctrl+Shift+P 或点击标题栏搜索框）。",
@@ -353,7 +353,7 @@ const baseEn: Record<string, string> = {
   "titleBar.close": "Close",
 
   // ===== Panel titles =====
-  "panel.sessions.title": "Sessions",
+  "panel.sessions.title": "Connections",
   "panel.file-tree.title": "File Manager",
   "panel.quick-commands.title": "Quick Commands",
   "panel.search.title": "Search",
@@ -512,7 +512,7 @@ const baseEn: Record<string, string> = {
   "settings.shortcuts.noteFormat":
     "Format is modifiers + key, e.g. <code>Ctrl+Shift+P</code>; leave empty to disable the shortcut.",
   "settings.shortcuts.noteFixed":
-    "Fixed shortcuts of the left dock icons (not configurable): <code>Alt+Shift+S</code> Sessions, <code>Alt+Shift+F</code> File Manager, <code>Alt+Shift+Q</code> Search, <code>Alt+Shift+D</code> SSH Keys, <code>Alt+Shift+C</code> Quick Commands, <code>Alt+Shift+H</code> Command History, <code>Alt+Shift+M</code> Resource Monitor, <code>Alt+Shift+V</code> Data Ferry. \"Open settings\" is configured separately below (default <code>Ctrl+,</code>).",
+    "Fixed shortcuts of the left dock icons (not configurable): <code>Alt+Shift+S</code> Connections, <code>Alt+Shift+F</code> File Manager, <code>Alt+Shift+Q</code> Search, <code>Alt+Shift+D</code> SSH Keys, <code>Alt+Shift+C</code> Quick Commands, <code>Alt+Shift+H</code> Command History, <code>Alt+Shift+M</code> Resource Monitor, <code>Alt+Shift+V</code> Data Ferry. \"Open settings\" is configured separately below (default <code>Ctrl+,</code>).",
   "settings.shortcut.commandPalette.name": "Command palette",
   "settings.shortcut.commandPalette.desc":
     "Open the command palette (commands / hosts / sessions / command history; Ctrl+Shift+P or click the search box in the title bar).",

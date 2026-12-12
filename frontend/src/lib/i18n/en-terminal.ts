@@ -10,7 +10,7 @@ export const enTerminal: Record<string, string> = {
   "term.tab.newSubTabDisabled": "Broadcast view does not support new tabs",
   "term.tab.close": "Close",
   "term.tab.disconnected": "Connection lost · reactivating this tab reconnects automatically",
-  "term.pane.empty": "No tabs · drag a tab here or open one from Sessions on the left",
+  "term.pane.empty": "No tabs · drag a tab here or open one from Connections on the left",
   "term.swatch.recent": "Recently used",
 
   // ===== PaneView: tab context menu =====

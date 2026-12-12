@@ -67,7 +67,7 @@ const cfg = useConfigStore();
 const ferry = useFerryStore();
 const ai = useAiStore();
 
-// 启动后检测本机可用 shell，在「会话管理」生成「本地环境」子分组；
+// 启动后检测本机可用 shell，在「连接管理」生成「本地环境」子分组；
 // 并订阅后端「会话结束」事件（本地 shell 退出 / SSH 断连 / 连接失败）：按 sessionId
 // 关闭对应 tab——后端此时已清理注册表，前端保留 tab 只会得到无法输入、无法滚动的死视图。
 onMounted(async () => {
