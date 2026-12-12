@@ -7,6 +7,7 @@
  */
 import { ref, nextTick, onUnmounted } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
+import { t } from "../lib/i18n";
 
 const session = useSessionStore();
 const broadcastInput = ref("");
@@ -33,8 +34,8 @@ const sendBroadcast = async () => {
     const total = session.broadcastTargetCount;
     broadcastTip.value =
       count === total
-        ? `已群发到 ${count} 台主机`
-        : `已送达 ${count}/${total} 台（其余会话未就绪或队列满）`;
+        ? t("broadcast.sentAll", { count })
+        : t("broadcast.sentPartial", { count, total });
     window.clearTimeout(tipTimer);
     tipTimer = window.setTimeout(() => (broadcastTip.value = ""), 2500);
   }
@@ -46,7 +47,7 @@ onUnmounted(() => window.clearTimeout(tipTimer));
   <div class="broadcast-bar">
     <div class="bb-info">
       <span class="bb-dot" />
-      群发到 {{ session.broadcastTargetCount }} 台已连接主机
+      {{ t("broadcast.toCount", { count: session.broadcastTargetCount }) }}
     </div>
     <div class="bb-row">
       <textarea
@@ -55,11 +56,11 @@ onUnmounted(() => window.clearTimeout(tipTimer));
         class="bb-input"
         rows="1"
         wrap="soft"
-        placeholder="输入命令，回车群发到已勾选主机（Shift+Enter 换行）"
+        :placeholder="t('broadcast.placeholder')"
         @input="autoResize"
         @keydown.enter.exact.prevent="sendBroadcast"
       ></textarea>
-      <button class="bb-send" title="群发命令（回车）" @click="sendBroadcast">▶ 群发</button>
+      <button class="bb-send" :title="t('broadcast.sendTitle')" @click="sendBroadcast">▶ {{ t("broadcast.send") }}</button>
     </div>
     <!-- 提示行始终占位：v-if 会改变整栏高度→主区高度变化→所有终端画布 ResizeObserver
          触发 resize_session，后端 reflow 重排内容（用户看到"执行后整屏刷新"）。改为常驻元素，

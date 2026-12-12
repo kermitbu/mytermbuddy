@@ -7,7 +7,7 @@
  * - 标题区可拖拽到另一栏（改变 dockSide，坐标判定复用 store.dockSideFromX）
  * - 标题区纯点击无操作（收起/展开侧栏只经 Activity Bar 图标切换）
  * - 快速命令面板的「新建命令 / 新建分组 / 折叠所有」按钮挂在标题栏右侧（按钮 pointerdown 阻止拖拽）
- * - 拖拽 dock 时整栏蓝色高亮（highlight prop，由 App.vue 根据鼠标位置下发）
+ * - 拖拽 dock 时整张侧栏卡片蓝色高亮（App.vue 在外层卡片上绘制，见 .left-cluster/.right-cluster）
  * - 面板内容均为真实组件，数据由各 store / Rust event 驱动
  *
  */
@@ -19,6 +19,7 @@ import { attachOverlayScrollbar } from "../lib/overlayScrollbar";
 // 会话面板是首屏默认显示的唯一面板，保持同步加载。
 import SessionPanel from "./SessionPanel.vue";
 import { getPanelIconSvg } from "./icons";
+import { t } from "../lib/i18n";
 // 其余面板都在 v-if / v-else-if 分支里（首屏不渲染），改为按需加载：
 // 代码与 scoped CSS 拆到独立 chunk，启动期不再解析执行，首次切到该面板时才加载。
 // 常量名与原静态 import 一致，模板无需改动。
@@ -28,8 +29,13 @@ const SshKeysPanel = defineAsyncComponent(() => import("./SshKeysPanel.vue"));
 const SftpPanel = defineAsyncComponent(() => import("./SftpPanel.vue"));
 const ResourceMonitorPanel = defineAsyncComponent(() => import("./ResourceMonitorPanel.vue"));
 const CommandHistoryPanel = defineAsyncComponent(() => import("./CommandHistoryPanel.vue"));
+const DataFerryPanel = defineAsyncComponent(() => import("./DataFerryPanel.vue"));
 
-const props = defineProps<{ dockSide: DockSide; highlight?: boolean }>();
+const props = defineProps<{
+  dockSide: DockSide;
+  /** 是否嵌入圆角卡片：嵌入时去掉自身底色与左右边框，由父级卡片统一提供表面与轮廓 */
+  embedded?: boolean;
+}>();
 
 const store = usePanelStore();
 const pane = usePaneStore();
@@ -38,6 +44,11 @@ const qc = useQuickCommandStore();
 /** 快速命令标题栏工具：把按钮动作转发给面板内部处理（面板按需加载，避免直接持有其方法） */
 const emitQuickAction = (action: "new-command" | "new-group" | "toggle-all") => {
   window.dispatchEvent(new CustomEvent("myterm:quick-command-action", { detail: action }));
+};
+
+/** 资源监控标题栏工具：通知面板立即刷新一次快照（同样走事件，避免直接持有面板方法） */
+const emitMonitorRefresh = () => {
+  window.dispatchEvent(new CustomEvent("myterm:monitor-refresh"));
 };
 
 /** 本栏当前独占显示的面板 */
@@ -162,24 +173,27 @@ onBeforeUnmount(() => {
     v-if="panel"
     ref="panelEl"
     class="side-panel"
-    :class="[`side-${dockSide}`, { 'dock-hint': highlight }]"
+    :class="[
+      `side-${dockSide}`,
+      { 'is-embedded': embedded },
+    ]"
     :style="{ width: `${dockSide === 'left' ? store.leftWidth : store.rightWidth}px` }"
   >
     <!-- 面板标题区（可拖拽 dock 到另一边；纯点击无操作，不会收起侧栏） -->
     <header
       class="panel-header"
-      :class="{ 'dock-hint': highlight, dragging }"
+      :class="{ dragging }"
       @pointerdown="onHeaderPointerDown"
       @pointermove="onHeaderPointerMove"
       @pointerup="onHeaderPointerUp"
     >
       <span class="panel-icon" v-html="getPanelIconSvg(panel.id)" />
-      <span class="panel-title">{{ panel.title }}</span>
+      <span class="panel-title">{{ t(`panel.${panel.id}.title`) }}</span>
       <!-- 快速命令面板的工具按钮提到标题栏；pointerdown 阻止拖拽，避免按钮误触 dock -->
       <div v-if="panel.id === 'quick-commands'" class="panel-tools">
         <button
           class="panel-tool"
-          title="新建命令"
+          :title="t('sidePanel.newCommand')"
           @pointerdown.stop
           @click.stop="emitQuickAction('new-command')"
         >
@@ -187,7 +201,7 @@ onBeforeUnmount(() => {
         </button>
         <button
           class="panel-tool"
-          title="新建分组"
+          :title="t('sidePanel.newGroup')"
           @pointerdown.stop
           @click.stop="emitQuickAction('new-group')"
         >
@@ -195,7 +209,7 @@ onBeforeUnmount(() => {
         </button>
         <button
           class="panel-tool"
-          :title="qc.areAllGroupsCollapsed ? '展开所有' : '折叠所有'"
+          :title="qc.areAllGroupsCollapsed ? t('sidePanel.expandAll') : t('sidePanel.collapseAll')"
           @pointerdown.stop
           @click.stop="emitQuickAction('toggle-all')"
         >
@@ -203,12 +217,27 @@ onBeforeUnmount(() => {
           <svg v-else viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8l5-5 5 5" /><path d="M3 12l5-5 5 5" /></svg>
         </button>
       </div>
+      <!-- 资源监控：立即刷新按钮提到标题栏（面板内不再有来源信息条） -->
+      <div v-else-if="panel.id === 'resource-monitor'" class="panel-tools">
+        <button
+          class="panel-tool"
+          :title="t('monitor.refresh')"
+          :aria-label="t('monitor.refresh')"
+          @pointerdown.stop
+          @click.stop="emitMonitorRefresh"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.8" />
+            <path d="M13.4 2.2v3.2h-3.2" />
+          </svg>
+        </button>
+      </div>
     </header>
 
     <!-- 面板内容 -->
     <div
       class="panel-content"
-      :class="{ 'panel-content--flush': panel.id === 'sessions' || panel.id === 'file-tree' || panel.id === 'quick-commands' || panel.id === 'command-history' || panel.id === 'resource-monitor' }"
+      :class="{ 'panel-content--flush': panel.id === 'sessions' || panel.id === 'file-tree' || panel.id === 'quick-commands' || panel.id === 'command-history' || panel.id === 'resource-monitor' || panel.id === 'data-ferry' }"
     >
       <!-- 会话面板：两段式（主机分组 / 连接树：主机为父、会话为子） -->
       <template v-if="panel.id === 'sessions'">
@@ -245,11 +274,16 @@ onBeforeUnmount(() => {
         <CommandHistoryPanel />
       </template>
 
+      <!-- 数据摆渡：源主机 → 多目标主机的流式文件中转（不落中转机磁盘） -->
+      <template v-else-if="panel.id === 'data-ferry'">
+        <DataFerryPanel />
+      </template>
+
       <!-- 未知面板兜底：正常配置下不可达 -->
       <template v-else>
         <section class="generic-section">
-          <h4>{{ panel.title }}</h4>
-          <p class="placeholder">未知面板</p>
+          <h4>{{ t(`panel.${panel.id}.title`) }}</h4>
+          <p class="placeholder">{{ t("sidePanel.unknown") }}</p>
         </section>
       </template>
     </div>
@@ -260,9 +294,8 @@ onBeforeUnmount(() => {
 .side-panel {
   display: flex;
   flex-direction: column;
-  background: var(--bg-panel-translucent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  /* 与主窗体同底色，仅靠右侧分隔线划分区域 */
+  background: var(--bg-base);
   border-right: 1px solid var(--border);
   flex-shrink: 0;
   overflow: hidden;
@@ -273,13 +306,17 @@ onBeforeUnmount(() => {
   border-left: 1px solid var(--border);
 }
 
-/* 拖拽 dock 时整栏蓝色高亮（App.vue 根据鼠标位置下发 highlight prop） */
-.side-panel.dock-hint {
-  box-shadow: 0 0 0 2px var(--accent);
+/* 嵌入圆角卡片时：表面与轮廓交给外层 .left-cluster / .right-cluster，
+   自身不再画底色/边框，避免卡片内出现第二种底色以及和外轮廓重复的线 */
+.side-panel.is-embedded {
+  background: transparent;
+  border-right: none;
+  border-left: none;
 }
 
 /* 面板标题栏：不再铺一整块亮灰底（var(--border) 在深底上偏亮、与内容区割裂），
-   改为与侧栏同底 + 一条弱分隔线；文字/图标降为次级前景，只做标识不做视觉焦点 */
+   改为与侧栏同底；顶部/底部也不画分隔线——活动栏与侧栏合并成一张卡片后，
+   标题、分区标题之间用留白和分组底色区分，线条越少越接近 VSCode 的浮层观感 */
 .panel-header {
   display: flex;
   align-items: center;
@@ -287,7 +324,6 @@ onBeforeUnmount(() => {
   height: 36px;
   padding: 0 12px;
   background: transparent;
-  border-bottom: 1px solid var(--border);
   color: var(--fg-muted);
   cursor: default;
   user-select: none;
@@ -364,7 +400,7 @@ onBeforeUnmount(() => {
 }
 
 /* 会话面板首行就是「主机列表」分区头，本身已是标题条：
-   去掉顶部留白，让它紧贴上面的「会话管理」面板标题栏。
+   去掉顶部留白，让它紧贴上面的「连接管理」面板标题栏。
    文件管理面板同理：首行已是路径输入框工具条，不再留顶部空隙 */
 .panel-content--flush {
   padding-top: 0;

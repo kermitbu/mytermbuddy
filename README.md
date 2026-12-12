@@ -14,7 +14,7 @@
 
 | 项目 | 说明 |
 | --- | --- |
-| 当前版本 | 0.8.3 |
+| 当前版本 | 0.9.0 |
 | 应用标识 | `com.myterm.app` |
 | 核心栈 | Tauri 2.12 · Rust 2021 · Vue 3.5 · TypeScript · Pinia · Vite 7 |
 | 终端内核 | alacritty_terminal 0.24（VT 解析）· portable-pty 0.8（本地 PTY）· russh 0.62（SSH） |
@@ -63,12 +63,12 @@ MyTerm 是一款面向开发者与运维人员的桌面终端工具。它把「�
 - **命令中心**（`Ctrl+Shift+P`）：统一搜索并执行命令、主机、会话与历史命令。
 - **快速命令**：分组管理常用命令，支持录制快捷键直接发送，数据持久化在 SQLite。
 - **命令历史**：完整时间线、按日期折叠、只展示最近 30 天、支持批量删除。
-- **资源监控**：通过独立 exec channel 采集远端 `/proc` 与 `df`，展示 CPU、内存、磁盘、负载与开机时长。
-- **钉住连接**：收藏会话与所在目录，应用重启后自动恢复。
+- **资源监控**：跟随活动终端——本地会话用 sysinfo 采集本机，SSH 会话通过独立 exec channel 采集远端 `/proc` 与 `df`，展示 CPU、内存、磁盘、负载与开机时长。
+- **固定连接**：收藏会话与所在目录，应用重启后自动恢复。
 
 ### 界面与外观
 
-- 内置 7 套主题：Catppuccin Mocha / Macchiato / Frappé / Latte、Dracula（默认）、LazyVim (Tokyo Night)、高对比度。
+- 内置 7 套主题：Catppuccin Latte（默认）、Catppuccin Mocha / Macchiato / Frappé、Dracula、LazyVim (Tokyo Night)、高对比度。
 - 活动栏、左侧栏、右侧栏均可拖拽停靠，支持一键收起三栏（`Alt+F1`）。
 - 标题栏命令中心轮换展示当前 Shell 的快捷键提示，并自动过滤与应用快捷键冲突的键位。
 - 随包分发 AdwaitaMono Nerd Font，目标机无需额外安装图标字体。
@@ -101,7 +101,7 @@ myterm/
 │   ├── monitor.rs              远端资源采集
 │   ├── history.rs              命令历史（SQLite）
 │   ├── quick_commands.rs       快速命令（SQLite）
-│   ├── pinned.rs               钉住连接持久化
+│   ├── pinned.rs               固定连接持久化
 │   └── shell_integration.rs    Windows 资源管理器集成与系统右键菜单
 ├── frontend/                   Vue 前端
 │   ├── src/components/         界面组件（终端、面板、对话框等）
@@ -206,25 +206,41 @@ cargo clippy -- -D warnings
 | `config.yaml` | 应用设置（主题、字号、快捷键、终端行为、X11 配置等） |
 | `myterm.db` | SQLite：主机、命令历史、快速命令 |
 | `secrets/` | 加密后的密码、私钥、known_hosts |
-| `pinned.json` | 钉住的连接快照 |
+| `pinned.json` | 固定的连接快照 |
+| `skills/` | 用户技能（Markdown）：AI 模式每次请求自动加载并注入提示词 |
 
 首次启动会自动创建目录与默认配置。手写 `config.yaml` 越界数值会在加载时收敛到安全范围。
+
+**自定义技能**：在数据目录（默认 `~/.myterm/`，便携模式为可执行程序所在目录）下建 `skills/`，放入 `<技能名>/SKILL.md` 或单文件 `<技能名>.md` 即可，无需重启：
+
+```markdown
+---
+name: k8s 排障
+description: 定位 Pod 异常时使用
+---
+1. 先 kubectl describe pod 看 Events
+2. 再看 kubectl logs --previous
+```
+
+frontmatter 的 `description` 用于让 AI 判断何时套用，正文写具体步骤与约束；name 缺省时取目录名/文件名。
+读取失败或目录不存在不影响 AI 对话；技能过多时按名称排序取前 20 个，单技能正文 4000 字符、总注入 12000 字符封顶。
 
 ## 常用快捷键
 
 | 快捷键 | 功能 |
 | --- | --- |
 | `Ctrl+Shift+P` | 命令中心 |
-| `Ctrl+Shift+T` / `Alt+N` | 新建终端 |
+| `Ctrl+Shift+T` / `Alt+N` | 新建会话（当前主机下新开；无活动主机时开本地终端） |
 | `Ctrl+W` / `Alt+Q` | 关闭当前标签 |
-| `Ctrl+Tab` / `Ctrl+PgDn` | 下一个标签（跨窗格） |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | 下一个 / 上一个主标签（标题栏按主机分组） |
+| `Ctrl+Right` / `Ctrl+Left` | 下一个 / 上一个子标签（当前主机内的会话，分屏时也适用） |
 | `Ctrl+Shift+F` / `Alt+F` | 搜索终端内容 |
 | `Ctrl+Shift+C` / `Ctrl+Insert` | 复制选区 |
 | `Ctrl+Shift+V` / `Shift+Insert` | 粘贴 |
-| `Ctrl+,` | 打开设置 |
+| `Alt+,` | 打开设置 |
 | `Ctrl+B` / `Ctrl+Shift+B` / `Ctrl+Alt+B` | 切换主侧栏 / 活动栏 / 辅助侧栏 |
 | `Alt+F1` | 一键收起或恢复三栏 |
-| `Alt+Shift+S/F/Q/D/C/H/M/T` | 切换会话 / 文件 / 搜索 / SSH 密钥 / 快速命令 / 命令历史 / 资源监控 / 主题面板 |
+| `Alt+Shift+S/F/Q/D/C/H/M/V` | 切换会话 / 文件 / 搜索 / SSH 密钥 / 快速命令 / 命令历史 / 资源监控 / 数据摆渡 |
 
 完整键位（含终端内导航与 Shell 自带快捷键）可在应用内「设置 → 快捷键」查看与修改。
 

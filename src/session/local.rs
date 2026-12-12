@@ -170,6 +170,8 @@ pub fn detect_local_shells() -> Vec<LocalShell> {
 /// 返回条目 `available` 均为 true，由调用方（setup 后台线程）seed 进「本地环境」分组并推送 `session-list`。
 #[tauri::command]
 pub fn detect_local_shells_deep() -> Vec<LocalShell> {
+    // Linux/macOS 无 WSL/Git Bash 深度探测分支：out 不会被修改
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut out: Vec<LocalShell> = Vec::new();
     // Git Bash：启动期快速 seed 只覆盖标准安装路径，这里补齐非标路径（结果进程内缓存）；
     // 提前存入可让 create_session 的 host_exec 直接命中，无需每次新建终端重新探测
@@ -390,9 +392,11 @@ fn all_drive_roots() -> Result<Vec<String>, String> {
 /// 且依赖 `ext4.vhdx` 数据盘；数据盘缺失/移动时 `wsl -d` 直接报
 /// `MountVhd/HCS/ERROR_PATH_NOT_FOUND`，在终端里表现为一条点开就失败的死条目。
 /// 故枚举 WSL 发行版时跳过，不生成「本地环境」主机。
+#[cfg(any(windows, test))]
 const DOCKER_INTERNAL_DISTROS: [&str; 2] = ["docker-desktop", "docker-desktop-data"];
 
 /// 是否为 Docker Desktop 内部发行版（应从可交互 shell 列表中排除）。
+#[cfg(any(windows, test))]
 fn is_docker_internal_distro(name: &str) -> bool {
     DOCKER_INTERNAL_DISTROS
         .iter()
@@ -402,6 +406,7 @@ fn is_docker_internal_distro(name: &str) -> bool {
 /// 从 `wsl -l -q` 的解码文本提取可交互发行版名（纯函数，便于单测）。
 ///
 /// 逐行去掉 BOM、默认发行版 `*` 标记与首尾空白，丢弃空行与 Docker Desktop 内部发行版。
+#[cfg(any(windows, test))]
 fn parse_wsl_distro_list(text: &str) -> Vec<String> {
     text.lines()
         .map(|l| {
@@ -424,6 +429,7 @@ fn parse_wsl_distro_list(text: &str) -> Vec<String> {
 /// 因此这里**显式注入 `WSL_UTF8=1`** 强制 UTF-8；对不支持该变量的旧版 wsl 仍可能输出
 /// UTF-16LE，交由 `decode_wsl_output` 兜底解码。最后逐行去掉默认发行版 `*` 标记、BOM 与空行，
 /// 并过滤 Docker Desktop 内部发行版（见 `is_docker_internal_distro`）。
+#[cfg(windows)]
 fn enumerate_wsl_distros() -> Vec<String> {
     let Ok(out) = std::process::Command::new("wsl.exe")
         .env("WSL_UTF8", "1")
@@ -441,6 +447,7 @@ fn enumerate_wsl_distros() -> Vec<String> {
 
 /// 解码 `wsl.exe` 的输出：含 NUL 字节（UTF-16LE 特征，ASCII 文本每两个字节夹一个 0x00）时按
 /// UTF-16LE 解码，否则按 UTF-8 处理。合法 UTF-8 文本不会出现 NUL 字节，故该启发式不会误判。
+#[cfg(windows)]
 fn decode_wsl_output(raw: &[u8]) -> String {
     let looks_utf16 = raw.len().is_multiple_of(2) && raw.iter().skip(1).step_by(2).any(|&b| b == 0);
     if looks_utf16 {
@@ -508,6 +515,7 @@ fn exe_in_path(name: &str) -> bool {
 }
 
 /// 文件/目录是否存在（探测已知安装路径，避免依赖 PATH）
+#[cfg(windows)]
 fn path_exists(p: &str) -> bool {
     std::path::Path::new(p).exists()
 }
@@ -572,6 +580,7 @@ fn split_cmd(s: &str) -> Vec<String> {
 /// `split_cmd` 只认双引号，未加引号的路径会被拆成两个参数，导致 `spawn_command` 失败。
 /// 因此凡是写入 exec_path 的 Git Bash 路径统一加引号；`find_git_bash_path()` 返回的
 /// 原始路径仍供 `CommandBuilder::new` 直接使用，默认启动命令语义不变。
+#[cfg(any(windows, test))]
 fn exec_path_for_command_line(path: &str) -> String {
     if path.contains('"') || !path.chars().any(char::is_whitespace) {
         path.to_string()
@@ -664,14 +673,48 @@ fn ble_source_command(ble: &std::path::Path) -> Vec<u8> {
     format!("source \"{}\"\n", ble_posix).into_bytes()
 }
 
-/// 已开启的 Git Bash 会话即时启用 Shell 增强：向后端输入通道发送 `source ble.sh`，
-/// 让正在运行的 shell 立即挂载 ble.sh（无需重开终端）。前端仅在当前会话为 Git Bash 时调用。
+/// Shell 增强（ble.sh）是否适用于该会话：ble.sh 只支持 bash。
+///
+/// - Windows：Git Bash；
+/// - Linux/macOS：最终启动的 shell 必须是 bash（zsh / fish / sh 等不支持），
+///   判定优先级与 `resolve_command` 一致（exec 覆盖 > `$SHELL` > `/bin/bash`）。
+fn enhancement_applicable(shell: ShellKind, exec_override: Option<&str>) -> bool {
+    match shell {
+        ShellKind::GitBash => true,
+        ShellKind::UnixShell => is_bash_program(&unix_shell_program(exec_override)),
+        _ => false,
+    }
+}
+
+/// UnixShell 实际启动的 shell 程序（与 `shell_command` 的 UnixShell 分支同一优先级）
+fn unix_shell_program(exec_override: Option<&str>) -> String {
+    exec_override
+        .map(str::to_string)
+        .or_else(|| std::env::var("SHELL").ok())
+        .unwrap_or_else(|| "/bin/bash".to_string())
+}
+
+/// 命令行首段的程序名是否为 bash（兼容 `/bin/bash`、`bash.exe`、带引号路径）
+fn is_bash_program(cmd: &str) -> bool {
+    let prog = split_cmd(cmd).into_iter().next().unwrap_or_default();
+    let name = prog.rsplit(['/', '\\']).next().unwrap_or("");
+    name.eq_ignore_ascii_case("bash") || name.eq_ignore_ascii_case("bash.exe")
+}
+
+/// 已开启的 Shell 增强会话即时启用：向后端输入通道发送 `source ble.sh`，
+/// 让正在运行的 shell 立即挂载 ble.sh（无需重开终端）。前端仅在当前会话为
+/// Git Bash（Windows）或 bash（Linux/macOS）时调用；非 bash 的默认 shell 在此拒绝，
+/// 避免把 ble.sh 灌进 zsh / fish 造成报错。
 #[tauri::command]
 pub fn enable_shell_enhancement(
     registry: State<'_, SessionRegistry>,
     app: AppHandle,
     session_id: String,
 ) -> Result<(), String> {
+    #[cfg(not(windows))]
+    if !is_bash_program(&unix_shell_program(None)) {
+        return Err("当前 shell 不是 bash，ble.sh 仅支持 bash".to_string());
+    }
     let ble = resolve_blesh_path(&app).ok_or_else(|| {
         "未找到 ble.sh：请将其放到 resources/blesh 或 ~/.local/share/blesh".to_string()
     })?;
@@ -693,7 +736,7 @@ pub struct LocalSessionSpec {
     pub cwd: Option<String>,
     /// 回滚历史行数上限（来自 config.scrollbackLines）
     pub scrollback: usize,
-    /// Shell 增强（ble.sh）：新建 Git Bash 会话时自动 source ble.sh
+    /// Shell 增强（ble.sh）：新建 bash 会话（Windows 的 Git Bash / Linux-macOS 的 bash）时自动 source ble.sh
     pub shell_enhancement: bool,
 }
 
@@ -726,29 +769,35 @@ pub fn spawn_local_session(
     // 启动命令：shell 种类 / exec 覆盖 + 起始目录。
     // 与文件管理面板共用 local_fs::default_shell_cwd()：显式传入且有效时用它，
     // 否则用统一默认目录（用户目录），避免便携模式下「终端在 user 目录、面板却在 exe 目录」。
-    // Shell 增强（ble.sh）：Git Bash 会话按配置开关自动 source ble.sh（语法高亮 / 补全增强）。
-    // Shell 增强（ble.sh）：保持 Git Bash 原有 `--login -i` 启动参数不变
+    // Shell 增强（ble.sh）：bash 会话按配置开关自动 source ble.sh（语法高亮 / 补全增强）；
+    // bash 判定见 enhancement_applicable（Windows 为 Git Bash，Linux/macOS 为 bash 本身）。
+    // 保持 Git Bash 原有 `--login -i` 启动参数不变
     // （实测 `--login --rcfile` 下登录 shell 只读 profile、会忽略 rcfile），
     // 改为在 PTY 首帧输出后由 term_task 写入一次 `source ble.sh`（官方支持的运行中 attach），
-    // 既不改启动语义、也不污染用户 ~/.bashrc。其它 shell 完全不受影响。
+    // 既不改启动语义、也不污染用户 ~/.bashrc。zsh / fish 等非 bash shell 完全不受影响。
     let mut command = resolve_command(shell, &exec_override);
-    let startup_inject: Option<Vec<u8>> = if shell == ShellKind::GitBash && shell_enhancement {
-        match resolve_blesh_path(&app) {
-            Some(ble) => {
-                // ble.sh 需要 256 色以上终端能力声明
-                command.env("TERM", "xterm-256color");
-                Some(ble_source_command(&ble))
-            }
-            None => {
-                log::warn!(
+    let startup_inject: Option<Vec<u8>> =
+        if shell_enhancement && enhancement_applicable(shell, exec_override.as_deref()) {
+            match resolve_blesh_path(&app) {
+                Some(ble) => {
+                    // ble.sh 需要 256 色以上终端能力声明
+                    command.env("TERM", "xterm-256color");
+                    Some(ble_source_command(&ble))
+                }
+                None => {
+                    log::warn!(
                         "Shell 增强已开启但未找到 ble.sh：请将其放到 resources/blesh 或 ~/.local/share/blesh"
                     );
-                None
+                    None
+                }
             }
-        }
-    } else {
-        None
-    };
+        } else {
+            if shell_enhancement {
+                // ble.sh 只支持 bash：zsh / fish / cmd / powershell 等保持原生行为，不注入
+                log::debug!("Shell 增强仅支持 bash，当前 shell={shell:?} 跳过注入");
+            }
+            None
+        };
     let start_dir = cwd
         .as_deref()
         .map(std::path::PathBuf::from)
@@ -1158,7 +1207,8 @@ pub fn process_cwd(pid: u32) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        exec_path_for_command_line, is_docker_internal_distro, parse_wsl_distro_list, split_cmd,
+        enhancement_applicable, exec_path_for_command_line, is_bash_program,
+        is_docker_internal_distro, parse_wsl_distro_list, split_cmd, ShellKind,
     };
 
     #[test]
@@ -1213,6 +1263,44 @@ mod tests {
         let plain = r"D:\Programs\Git\bin\bash.exe";
         assert_eq!(exec_path_for_command_line(plain), plain);
         assert_eq!(split_cmd(plain), vec![plain.to_string()]);
+    }
+
+    /// Shell 增强只对 bash 生效：Linux/macOS 下按最终启动的 shell 程序名判定
+    #[test]
+    fn bash_program_detection_covers_common_forms() {
+        for cmd in [
+            "/bin/bash",
+            "/usr/local/bin/bash",
+            "bash",
+            "/bin/bash.exe",
+            "\"/opt/my bash/bin/bash\"",
+        ] {
+            assert!(is_bash_program(cmd), "应识别为 bash: {cmd}");
+        }
+        for cmd in ["/usr/bin/zsh", "/usr/bin/fish", "/bin/sh", "", "bashful"] {
+            assert!(!is_bash_program(cmd), "不应识别为 bash: {cmd}");
+        }
+    }
+
+    /// Shell 增强适用范围：Git Bash 恒可；UnixShell 取决于实际 shell 是否为 bash；其它 shell 一律不可
+    #[test]
+    fn enhancement_applicable_only_for_bash() {
+        assert!(enhancement_applicable(ShellKind::GitBash, None));
+        // Git Bash 走 exec 覆盖（非标安装路径）时依然可用
+        assert!(enhancement_applicable(
+            ShellKind::GitBash,
+            Some(r#""D:\Programs\Git\bin\bash.exe""#)
+        ));
+        assert!(enhancement_applicable(
+            ShellKind::UnixShell,
+            Some("/bin/bash -l")
+        ));
+        assert!(!enhancement_applicable(
+            ShellKind::UnixShell,
+            Some("/usr/bin/zsh")
+        ));
+        assert!(!enhancement_applicable(ShellKind::Cmd, None));
+        assert!(!enhancement_applicable(ShellKind::Powershell, None));
     }
 
     /// 验证 PEB 读取链（OpenProcess → ProcessParameters → CURDIR.DosPath）的偏移正确

@@ -1,5 +1,5 @@
 /**
- * Session Store —— 会话管理面板的数据（主机/会话以 Rust SessionManager 推送为准）
+ * Session Store —— 连接管理面板的数据（主机/会话以 Rust SessionManager 推送为准）
  *
  * 两段式结构（类 VSCode 资源管理器）：
  * - 主机分组（hostGroups）：所有管理的主机，按分组（环境）组织，像文件夹分组
@@ -14,6 +14,7 @@ import { ref, computed, reactive } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { usePaneStore, type PaneNode, type TermTab } from "./paneStore";
+import { t } from "../lib/i18n";
 
 export interface Host {
   id: string;
@@ -176,7 +177,7 @@ export const sessionTabLabel = (
   const m = /^(\d+)\.\s+(.+)$/.exec(name);
   // 仅改写「序号. 主机名」这种自动标题；改名后的自定义名称原样展示
   if (!m || !hostName || m[2] !== hostName) return name;
-  return `${isSsh ? "连接" : "会话"} ${m[1]}`;
+  return `${t(isSsh ? "sessionStore.tabLabel.connection" : "sessionStore.tabLabel.session")} ${m[1]}`;
 };
 
 /** 无分组主机的承载容器 id：name 为空、不渲染分组标题，仅作为根级主机列表 */
@@ -184,6 +185,13 @@ export const ROOT_GROUP_ID = "__root__";
 
 /** 本地环境分组名（Rust 种子本地 shell 时的默认分组路径，禁止删除） */
 export const LOCAL_ENV_GROUP = "本地环境";
+
+/**
+ * 分组显示名：本地环境分组名是与后端共用的标识值（用于等值比较与 protected 判定），
+ * 不能直接翻译，因此只在展示层按当前语言替换。
+ */
+export const groupDisplayName = (name: string): string =>
+  name === LOCAL_ENV_GROUP ? t("sessionStore.localEnvGroup") : name;
 
 export const useSessionStore = defineStore("session", () => {
   // --- state ---
@@ -311,7 +319,10 @@ export const useSessionStore = defineStore("session", () => {
       if (!node) return;
       if (node.kind === "leaf") {
         for (const t of node.tabs) {
-          if (!t.ssh || t.hostId !== hostId || !t.sessionId) continue;
+          // 不能要求 t.ssh：从连接列表 / 命令中心按已有 sessionId 激活（openSessionTab）
+          // 创建的 tab 不带 ssh 字段，若排除它们，标题就无法覆盖 Rust 推送的旧 display_name，
+          // 连接列表会显示已关闭会话的旧名，点击却仍按 sessionId 跳到改名后的 tab。
+          if (t.hostId !== hostId || !t.sessionId) continue;
           if (!tabTitles.has(t.sessionId)) tabTitles.set(t.sessionId, t.title);
           tabSessions.push({
             id: t.sessionId,
@@ -400,10 +411,10 @@ export const useSessionStore = defineStore("session", () => {
    */
   const requestDuplicateHost = (h: Host) => {
     const used = new Set(allHosts.value.map((x) => x.name));
-    const base = (h.name || "连接").slice(0, 240); // 留出「 - 副本N」后缀余量，后端名称上限 256
-    let name = `${base} - 副本`;
+    const base = (h.name || t("sessionStore.defaultConnectionName")).slice(0, 240); // 留出「 - 副本N」后缀余量，后端名称上限 256
+    let name = `${base}${t("sessionStore.duplicateSuffix")}`;
     let i = 2;
-    while (used.has(name)) name = `${base} - 副本${i++}`;
+    while (used.has(name)) name = `${base}${t("sessionStore.duplicateSuffixN", { i: i++ })}`;
     createHost(
       {
         name,
@@ -1274,6 +1285,16 @@ export const useSessionStore = defineStore("session", () => {
   };
   /** 有效群发目标数（= 已选目标条数） */
   const broadcastTargetCount = computed(() => broadcastTargets.value.length);
+
+  /**
+   * 手动切换的显示编码（sessionId → 编码名，仅内存态）：
+   * 状态栏「编码」菜单写入，展示时优先于后端推送的会话元数据。
+   * 只影响之后的输出（后端原始字节未留存，历史画面无法重新解码）。
+   */
+  const encodingOverrides = ref<Record<string, string>>({});
+  const setEncodingOverride = (sessionId: string, encoding: string) => {
+    encodingOverrides.value = { ...encodingOverrides.value, [sessionId]: encoding };
+  };
   /** 群发命令：把命令真实写入后端群发会话关联的全部目标 PTY（后端按 broadcast_id 扇出，
    *  所有目标均为独立 bc_ 会话），后端追加换行执行。返回后端实际送达数。 */
   const broadcastCommand = async (input: string): Promise<number> => {
@@ -1344,5 +1365,7 @@ export const useSessionStore = defineStore("session", () => {
     clearBroadcastTargets,
     broadcastTargetCount,
     broadcastCommand,
+    encodingOverrides,
+    setEncodingOverride,
   };
 });

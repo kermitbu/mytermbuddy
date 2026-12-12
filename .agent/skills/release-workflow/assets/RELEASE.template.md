@@ -50,12 +50,12 @@
 - 命令中心（`Ctrl+Shift+P`）：统一搜索并执行命令、主机、会话与历史命令
 - 快速命令：分组管理常用命令，支持录制快捷键直接发送，数据持久化在 SQLite
 - 命令历史：完整时间线、按日期折叠、只展示最近 30 天、支持批量删除
-- 资源监控：通过独立 exec channel 采集远端 `/proc` 与 `df`，展示 CPU、内存、磁盘、负载与开机时长
-- 钉住连接：收藏会话与所在目录，应用重启后自动恢复
+- 资源监控：跟随活动终端，本地会话采集本机、SSH 会话通过独立 exec channel 采集远端 `/proc` 与 `df`，展示 CPU、内存、磁盘、负载与开机时长
+- 固定连接：收藏会话与所在目录，应用重启后自动恢复
 
 ## 界面与外观
 
-- 内置 7 套主题：Catppuccin Mocha / Macchiato / Frappé / Latte、Dracula（默认）、LazyVim (Tokyo Night)、高对比度
+- 内置 7 套主题：Catppuccin Latte（默认）、Catppuccin Mocha / Macchiato / Frappé、Dracula、LazyVim (Tokyo Night)、高对比度
 - 活动栏、左侧栏、右侧栏均可拖拽停靠，支持一键收起三栏（`Alt+F1`）
 - 标题栏命令中心轮换展示当前 Shell 的快捷键提示，并自动过滤与应用快捷键冲突的键位
 - 随包分发 AdwaitaMono Nerd Font，目标机无需额外安装图标字体

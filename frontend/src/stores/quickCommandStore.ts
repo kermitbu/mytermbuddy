@@ -2,7 +2,8 @@
  * quickCommandStore —— 快速命令面板数据（SQLite 持久化）
  *
  * - 分组/命令存 myterm.db，由 quick_command_list / quick_command_save 读写；
- * - 首次启动写入内置种子并落库，之后以库中数据为准（包括用户主动清空）；
+ * - 不做任何预置：首次启动只把空快照落库置位，之后以库中数据为准（包括用户主动清空）；
+ * - 旧版本曾写入一批 id 以 qc-seed- / qg-seed- 开头的预置命令与分组，读取时清理掉；
  * - 选中态与发送提示为纯 UI 状态，不持久化。
  */
 import { computed, nextTick, ref, watch } from "vue";
@@ -47,18 +48,9 @@ export interface QuickCommandGroup {
 let idSeq = 0;
 const nextId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${++idSeq}`;
 
-/** 首次启动种子：写库后不再重新注入，用户清空也不会复活 */
-const seedGroups = (): QuickCommandGroup[] => [
-  { id: "qg-seed-sys", name: "系统状态", collapsed: false },
-  { id: "qg-seed-net", name: "网络", collapsed: false },
-];
-const seedCommands = (): QuickCommand[] => [
-  { id: "qc-seed-1", name: "运行时长", command: "uptime", groupId: "qg-seed-sys", shortcut: null },
-  { id: "qc-seed-2", name: "磁盘占用", command: "df -h", groupId: "qg-seed-sys", shortcut: null },
-  { id: "qc-seed-3", name: "内存", command: "free -m", groupId: "qg-seed-sys", shortcut: null },
-  { id: "qc-seed-4", name: "监听端口", command: "ss -tlnp", groupId: "qg-seed-net", shortcut: null },
-  { id: "qc-seed-5", name: "实时进程", command: "top", groupId: null, shortcut: "Ctrl+Alt+T" },
-];
+/** 旧版本预置数据的 id 前缀：现在不再预置任何命令，读取时清掉遗留项 */
+const LEGACY_SEED_PREFIXES = ["qc-seed-", "qg-seed-"];
+const isLegacySeed = (id: string) => LEGACY_SEED_PREFIXES.some((p) => id.startsWith(p));
 
 /** 与后端 quick_commands.rs 的快照结构一致 */
 interface QuickCommandSnapshot {
@@ -104,27 +96,43 @@ export const useQuickCommandStore = defineStore("quickCommand", () => {
     saveTimer = setTimeout(() => { void persist(); }, 200);
   };
 
-  /** 启动时读取；initialized=false 时注入种子并立即落库 */
+  /** 启动时读取；首次启动（initialized=false）只写空快照置位，不再预置任何命令 */
   const ensureLoaded = (): Promise<void> => {
     if (loadPromise) return loadPromise;
     loadPromise = (async () => {
       hydrating = true;
       try {
         const snapshot = await invoke<QuickCommandSnapshot>("quick_command_list");
-        if (snapshot.initialized) {
-          groups.value = snapshot.groups;
-          commands.value = snapshot.commands;
-        } else {
-          groups.value = seedGroups();
-          commands.value = seedCommands();
+        if (!snapshot.initialized) {
+          groups.value = [];
+          commands.value = [];
           await persist(true);
+        } else {
+          // 清理旧版本预置项；原本挂在预置分组下的用户命令改为未分组，避免因分组消失被隐藏
+          const seedGroupIds = new Set(
+            snapshot.groups.filter((g) => isLegacySeed(g.id)).map((g) => g.id),
+          );
+          let cleaned = seedGroupIds.size > 0;
+          const keptGroups = snapshot.groups.filter((g) => !seedGroupIds.has(g.id));
+          const keptCommands: QuickCommand[] = [];
+          for (const c of snapshot.commands) {
+            if (isLegacySeed(c.id)) {
+              cleaned = true;
+              continue;
+            }
+            if (c.groupId && seedGroupIds.has(c.groupId)) {
+              cleaned = true;
+              keptCommands.push({ ...c, groupId: null });
+            } else {
+              keptCommands.push(c);
+            }
+          }
+          groups.value = keptGroups;
+          commands.value = keptCommands;
+          if (cleaned) await persist(true);
         }
       } catch (e) {
-        console.warn("快速命令加载失败，本次使用内置种子：", e);
-        if (!groups.value.length && !commands.value.length) {
-          groups.value = seedGroups();
-          commands.value = seedCommands();
-        }
+        console.warn("快速命令加载失败，本次以空列表继续：", e);
       } finally {
         // 等 watcher 排空后再解除 hydrating，避免加载本身触发一次无谓回写
         await nextTick();
@@ -255,7 +263,7 @@ export const useQuickCommandStore = defineStore("quickCommand", () => {
   /**
    * 快捷键直触发命令（全局 keydown，App.vue 挂载时绑定一次）：
    * 输入框聚焦时不拦截（保证正常打字）；命中即走 ▶ 发送流程并广播事件供面板提示。
-   * TODO(Phase 9): 收编进统一快捷键管理，处理与标题栏快捷键（Ctrl+B/Ctrl+,）的冲突。
+   * TODO(Phase 9): 收编进统一快捷键管理，处理与标题栏快捷键（Ctrl+B/Alt+,）的冲突。
    */
   // 幂等绑定：避免重复调用导致同一个快捷键被多发（小 store 单例，挂匿名函数无法移除，故存引用 + 加锁）
   let shortcutListenerBound = false;

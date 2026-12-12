@@ -18,13 +18,16 @@ import {
 } from "../stores/commandHistoryStore";
 import { useQuickCommandStore } from "../stores/quickCommandStore";
 import { usePaneStore } from "../stores/paneStore";
+import { useAiStore } from "../stores/aiStore";
 import { nf, hostGlyph, glyphColor, NERD_FONT_FAMILY, NERD } from "../theme/nerdIcons";
 import { takePanelFocus } from "../lib/panelFocus";
+import { t } from "../lib/i18n";
 
 const history = useCommandHistoryStore();
 const qc = useQuickCommandStore();
 void history.ensureLoaded();
 const pane = usePaneStore();
+const ai = useAiStore();
 
 const query = ref("");
 const inputEl = ref<HTMLInputElement | null>(null);
@@ -104,7 +107,10 @@ const items = computed<DisplayEntry[]>(() => {
   let cur: DisplayEntry = { ...raw[0], repeat: 1, allIds: [raw[0].id] };
   for (let i = 1; i < raw.length; i++) {
     const e = raw[i];
-    if (entryKey(cur.command, cur.shell) === entryKey(e.command, e.shell)) {
+    if (
+      entryKey(cur.command, cur.shell) === entryKey(e.command, e.shell) &&
+      !!cur.ai === !!e.ai
+    ) {
       cur = { ...cur, time: e.time, repeat: cur.repeat + 1, allIds: [...cur.allIds, e.id] };
     } else {
       out.push(cur);
@@ -125,17 +131,25 @@ const allSelectedInFilter = computed(() => {
 /** 日期分组 key → 展示标题（固定 5 组，顺序从上到下） */
 type DateGroupKey = "today" | "yesterday" | "thisWeek" | "thisMonth" | "older";
 const DATE_GROUP_ORDER: DateGroupKey[] = ["today", "yesterday", "thisWeek", "thisMonth", "older"];
-const DATE_GROUP_LABEL: Record<DateGroupKey, string> = {
-  today: "今天",
-  yesterday: "昨天",
-  thisWeek: "本周内",
-  thisMonth: "本月内",
-  older: "更早",
-};
+/** 日期分组 key → 展示标题（文案随语言切换：在 computed 内调用，保持响应式） */
+function dateGroupLabel(k: DateGroupKey): string {
+  switch (k) {
+    case "today":
+      return t("cmdHistory.today");
+    case "yesterday":
+      return t("cmdHistory.yesterday");
+    case "thisWeek":
+      return t("cmdHistory.thisWeek");
+    case "thisMonth":
+      return t("cmdHistory.thisMonth");
+    case "older":
+      return t("cmdHistory.older");
+  }
+}
 
 /** 把时间戳分到五个日期组之一（本地时区判断） */
-function dateGroupKey(t: number): DateGroupKey {
-  const d = new Date(t);
+function dateGroupKey(ms: number): DateGroupKey {
+  const d = new Date(ms);
   const now = new Date();
   // 归零到当天 00:00
   const dayStart = (dt: Date) => new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
@@ -161,7 +175,7 @@ const grouped = computed(() => {
   }
   return DATE_GROUP_ORDER
     .filter((k) => map[k].length > 0)
-    .map((k) => ({ key: k, label: DATE_GROUP_LABEL[k], entries: map[k] }));
+    .map((k) => ({ key: k, label: dateGroupLabel(k), entries: map[k] }));
 });
 
 /** 折叠状态按日期分组 key 保存；默认全部展开，点击日期标题切换 */
@@ -213,11 +227,18 @@ function rowSelectState(entry: DisplayEntry): "none" | "partial" | "all" {
 }
 
 /** 一键执行 */
-const rerun = (command: string) => {
+const rerun = (command: string, isAi = false) => {
   const sid = pane.activeSessionId;
-  if (!sid) { setHint("当前没有活动终端，无法执行"); return; }
+  if (!sid) { setHint(t("cmdHistory.noActiveTerminal")); return; }
+  // AI 提示词不是 shell 命令：重新进入 AI 模式并回填，由用户确认后再发送
+  if (isAi) {
+    ai.open(sid);
+    ai.input = command;
+    setHint(t("cmdHistory.aiFilled"));
+    return;
+  }
   invoke("write_session", { sessionId: sid, text: `${command}\r` }).catch((err) => {
-    setHint(`执行失败：${err}`);
+    setHint(t("cmdHistory.runFailed", { msg: String(err) }));
   });
 };
 
@@ -259,7 +280,7 @@ function ctxDelete() {
     ids.forEach((id) => s.delete(id));
     selectedIds.value = s;
   }
-  setHint(ids.length > 1 ? `已移除 ${ids.length} 条连续历史` : "已移除该条历史");
+  setHint(ids.length > 1 ? t("cmdHistory.removedMany", { count: ids.length }) : t("cmdHistory.removedOne"));
   closeCtx();
 }
 /** 子菜单：加入快速命令（默认未分组，name 取命令首词） */
@@ -272,7 +293,7 @@ function ctxAddToQuick() {
     groupName: "",
     shortcut: null,
   });
-  setHint("已加入快速命令");
+  setHint(t("cmdHistory.addedToQuick"));
   closeCtx();
 }
 /** 子菜单：进入批量选择模式 */
@@ -302,14 +323,14 @@ function bulkDelete() {
   history.removeMany(ids);
   selectedIds.value = new Set();
   batchMode.value = false;
-  setHint(`已删除 ${ids.length} 条历史`);
+  setHint(t("cmdHistory.deletedMany", { count: ids.length }));
 }
 
 /** 清空全部历史 */
 const clearAll = () => {
   history.clear();
   selectedIds.value = new Set();
-  setHint("已清空命令历史");
+  setHint(t("cmdHistory.cleared"));
 };
 
 /** 聚焦搜索框 */
@@ -337,30 +358,30 @@ onBeforeUnmount(() => {
         v-model="query"
         class="ch-input"
         type="text"
-        placeholder="搜索历史命令（跨所有终端）"
-        :title="`仅显示最近 ${RECENT_DAYS} 天的命令`"
+        :placeholder="t('cmdHistory.searchPlaceholder')"
+        :title="t('cmdHistory.searchTitle', { days: RECENT_DAYS })"
         spellcheck="false"
       />
       <template v-if="!selectedCount">
         <button
           v-if="query"
           class="ch-clear"
-          title="清除搜索关键字"
+          :title="t('cmdHistory.clearSearchTitle')"
           @click="query = ''"
-        >清除搜索</button>
+        >{{ t("cmdHistory.clearSearch") }}</button>
         <button
           v-else
           class="ch-clear"
-          title="清空全部命令历史（不可恢复）"
+          :title="t('cmdHistory.clearAllTitle')"
           @click="clearAll"
-        >清空历史</button>
+        >{{ t("cmdHistory.clearAll") }}</button>
       </template>
     </div>
 
     <!-- meta 行：无选中时只显示 hint；有选中时显示全选 + 批量删除 + 取消 -->
     <div class="ch-meta">
       <template v-if="!selectedCount">
-        <span v-if="batchMode" class="ch-batch-indicator">批量选择中（右键行菜单可删除）</span>
+        <span v-if="batchMode" class="ch-batch-indicator">{{ t("cmdHistory.batchMode") }}</span>
         <Transition name="ch-hint-fade">
           <span v-if="hint" class="ch-hint">{{ hint }}</span>
         </Transition>
@@ -373,19 +394,19 @@ onBeforeUnmount(() => {
             :indeterminate="selectedCount > 0 && !allSelectedInFilter"
             @change="allSelectedInFilter ? selectNone() : selectAllFiltered()"
           />
-          <span>选中 {{ selectedCount }} / {{ items.length }}</span>
+          <span>{{ t("cmdHistory.selectedCount", { selected: selectedCount, total: items.length }) }}</span>
         </label>
         <div class="ch-batch-actions">
           <button
             class="ch-batch-del"
-            title="批量删除选中的历史"
+            :title="t('cmdHistory.bulkDeleteTitle')"
             @click="bulkDelete"
-          >删除选中（{{ selectedCount }}）</button>
+          >{{ t("cmdHistory.deleteSelected", { count: selectedCount }) }}</button>
           <button
             class="ch-batch-cancel"
-            title="退出批量选择（Esc）"
+            :title="t('cmdHistory.exitBatchTitle')"
             @click="batchMode = false; selectNone()"
-          >取消</button>
+          >{{ t("cmdHistory.cancel") }}</button>
         </div>
       </template>
     </div>
@@ -397,14 +418,14 @@ onBeforeUnmount(() => {
           class="ch-date-sep"
           type="button"
           :aria-expanded="!isGroupCollapsed(grp.key)"
-          :title="isGroupCollapsed(grp.key) ? '展开该日期分组' : '收拢该日期分组'"
+          :title="isGroupCollapsed(grp.key) ? t('cmdHistory.expandGroup') : t('cmdHistory.collapseGroup')"
           @click="toggleGroup(grp.key)"
         >
           <span class="ch-date-caret" :class="{ 'is-collapsed': isGroupCollapsed(grp.key) }">
             <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
           </span>
           <span class="ch-date-label">{{ grp.label }}</span>
-          <span class="ch-date-count">{{ grp.entries.length }} 条</span>
+          <span class="ch-date-count">{{ t("cmdHistory.entryCount", { count: grp.entries.length }) }}</span>
         </button>
         <div
           v-for="entry in isGroupCollapsed(grp.key) ? [] : grp.entries"
@@ -428,6 +449,14 @@ onBeforeUnmount(() => {
             @click.stop
             @change="toggleSelect(entry)"
           />
+          <!-- AI 提示词：与终端提示符同一枚 Nerd Font 机器人图标（按主题 accent 着色） -->
+          <span
+            v-else-if="entry.ai"
+            class="ch-shell-icon"
+            :title="t('cmdHistory.aiPromptTitle')"
+            :style="{ fontFamily: NERD_FONT_FAMILY, color: 'var(--accent)' }"
+            >{{ nf(NERD.robot) }}</span
+          >
           <span
             v-else
             class="ch-shell-icon"
@@ -451,8 +480,14 @@ onBeforeUnmount(() => {
             <button
               class="ch-act ch-count-badge"
               :class="{ 'has-repeat': entry.repeat > 1 }"
-              :title="entry.repeat > 1 ? `连续执行 ${entry.repeat} 次（点击执行）` : '点击执行'"
-              @click.stop="rerun(entry.command)"
+              :title="
+                entry.ai
+                  ? t('cmdHistory.resendAi')
+                  : entry.repeat > 1
+                    ? t('cmdHistory.repeatTitle', { count: entry.repeat })
+                    : t('cmdHistory.runTitle')
+              "
+              @click.stop="rerun(entry.command, entry.ai)"
             >
               <!-- 默认态：只有 repeat>1 才渲染数字徽章，repeat=1 默认空占位 -->
               <template v-if="entry.repeat > 1">
@@ -470,8 +505,8 @@ onBeforeUnmount(() => {
       <div v-if="!items.length" class="ch-empty">
         {{
           query
-            ? `最近 ${RECENT_DAYS} 天内没有匹配的命令`
-            : `最近 ${RECENT_DAYS} 天还没有命令历史：在终端执行命令后会记录在这里`
+            ? t("cmdHistory.emptyNoMatch", { days: RECENT_DAYS })
+            : t("cmdHistory.emptyNoHistory", { days: RECENT_DAYS })
         }}
       </div>
     </div>
@@ -486,21 +521,21 @@ onBeforeUnmount(() => {
         @pointerdown.stop
       >
         <template v-if="!batchMode">
-          <button class="ctx-item" @click="ctxAddToQuick">加入快速命令</button>
-          <button class="ctx-item" @click="ctxToggleBatch">批量选择…</button>
+          <button class="ctx-item" @click="ctxAddToQuick">{{ t("cmdHistory.addToQuick") }}</button>
+          <button class="ctx-item" @click="ctxToggleBatch">{{ t("cmdHistory.batchSelect") }}</button>
           <div class="ctx-sep" />
           <button
             class="ctx-item ctx-danger"
             @click="ctxDelete"
-          >{{ ctxMenu.entry.repeat > 1 ? `删除这 ${ctxMenu.entry.repeat} 条连续历史` : "删除这条历史" }}</button>
+          >{{ ctxMenu.entry.repeat > 1 ? t("cmdHistory.deleteMany", { count: ctxMenu.entry.repeat }) : t("cmdHistory.deleteOne") }}</button>
         </template>
         <template v-else>
           <button
             class="ctx-item ctx-danger"
             :disabled="!selectedCount"
             @click="ctxBulkDelete"
-          >批量删除选中（{{ selectedCount }}）</button>
-          <button class="ctx-item" @click="closeCtx()">批量退出</button>
+          >{{ t("cmdHistory.deleteSelected", { count: selectedCount }) }}</button>
+          <button class="ctx-item" @click="closeCtx()">{{ t("cmdHistory.exitBatch") }}</button>
         </template>
       </div>
     </Teleport>
@@ -611,7 +646,6 @@ onBeforeUnmount(() => {
   color: var(--fg-muted);
   background: var(--bg-panel);
   border: 0;
-  border-bottom: 1px solid var(--border);
   cursor: pointer;
 }
 .ch-date-sep:hover .ch-date-label { color: var(--fg); }

@@ -8,10 +8,11 @@
  * 添加确认后连接会出现在分组树中，用户打开侧栏即可看到。
  */
 import { ref, watch, computed } from "vue";
-import { useSessionStore } from "../stores/sessionStore";
+import { useSessionStore, groupDisplayName } from "../stores/sessionStore";
 import { useSshKeysStore } from "../stores/sshKeysStore";
 import { usePanelStore } from "../stores/panelStore";
 import { hostGlyphHexColor, LINUX_ICONS, nf } from "../theme/nerdIcons";
+import { t } from "../lib/i18n";
 
 /** 主机图标颜色预设：改用高饱和色，保证在深/浅主题下都醒目；
  *  有意与终端 tab 的柔和强调色板分开，避免随机默认色发灰看不清 */
@@ -118,11 +119,11 @@ const cancelKeyImport = () => {
 const confirmImportKey = async () => {
   const id = newKeyId.value.trim();
   if (!id) {
-    keyImportError.value = "请填写密钥名称";
+    keyImportError.value = t("dialog.host.errorKeyName");
     return;
   }
   if (!newKeyData.value.trim()) {
-    keyImportError.value = "请粘贴私钥内容";
+    keyImportError.value = t("dialog.host.errorKeyData");
     return;
   }
   keyImportError.value = "";
@@ -208,6 +209,11 @@ const canConfirm = computed(() => {
   return !!selectedCredentialId.value || hostPassword.value.length > 0;
 });
 
+/** 密码保存按钮（软盘）：只在手动输入了密码、且没有引用已管理密码时出现，位置在输入框左侧 */
+const showSaveCredToggle = computed(
+  () => !selectedCredentialId.value && hostPassword.value.length > 0,
+);
+
 /** 密码模式下勾选：把输入的密码存为凭据对，主机改为引用凭据（改密码只需改秘钥库一处） */
 const savePasswordAsCredential = ref(false);
 /** 自动生成的凭据对 id：用户@地址（用户名留空退回地址），与秘钥面板展示一致 */
@@ -220,12 +226,12 @@ const credentialAutoId = computed(() => {
 const credToggleTitle = computed(() => {
   if (savePasswordAsCredential.value) {
     return selectedCredentialId.value
-      ? `不再把修改同步到已存密码「${selectedCredentialId.value}」`
-      : "取消保存为凭据对";
+      ? t("dialog.host.saveCredKeep", { id: selectedCredentialId.value })
+      : t("dialog.host.saveCredOff");
   }
   return selectedCredentialId.value
-    ? `保存修改到已存密码「${selectedCredentialId.value}」`
-    : `保存密码为凭据对「${credentialAutoId.value}」（改密码只需改秘钥库）`;
+    ? t("dialog.host.saveCredUpdate", { id: selectedCredentialId.value })
+    : t("dialog.host.saveCredCreate", { name: credentialAutoId.value });
 });
 
 /** 保存主机；connect=true 时保存后立即连接（新建）或继续连接（编辑补全凭据） */
@@ -312,47 +318,41 @@ const gotoX11Settings = () => {
   <Teleport to="body">
     <div v-if="session.showNewHostDialog" class="modal-mask" @click.self="closeTopLayer" v-esc-close="closeTopLayer">
       <div class="modal">
-        <div class="modal-title">{{ session.connectAfterHostEdit ? '补全登录凭据' : session.editingHostId ? '编辑主机' : '添加主机' }}</div>
+        <div class="modal-title">{{ session.connectAfterHostEdit ? t("dialog.host.title.credential") : session.editingHostId ? t("dialog.host.title.edit") : t("dialog.host.title.add") }}</div>
         <div class="modal-body host-form">
-          <p v-if="session.connectAfterHostEdit" class="modal-desc">该主机缺少登录凭据，补全后将自动连接。</p>
+          <p v-if="session.connectAfterHostEdit" class="modal-desc">{{ t("dialog.host.descCredential") }}</p>
           <label class="modal-row">
             <span>IP</span>
-            <input v-model="hostAddress" placeholder="主机 IP 或域名（必填）" @keyup.enter="confirmHost" />
+            <input v-model="hostAddress" :placeholder="t('dialog.host.addressPlaceholder')" @keyup.enter="confirmHost" />
           </label>
           <label class="modal-row">
-            <span>用户</span>
-            <input v-model="hostUser" placeholder="登录用户名（必填，如 root）" @keyup.enter="confirmHost" />
+            <span>{{ t("dialog.host.userLabel") }}</span>
+            <input v-model="hostUser" :placeholder="t('dialog.host.userPlaceholder')" @keyup.enter="confirmHost" />
           </label>
           <!-- 认证方式与凭据同一行：左侧选密码 / 密钥；密码行可手动输入，也可下拉选已保存密码 -->
           <label class="modal-row">
-            <span>认证</span>
+            <span>{{ t("dialog.host.authLabel") }}</span>
             <select v-model="authMode" class="auth-mode-select">
-              <option value="password">密码</option>
-              <option value="key">密钥</option>
+              <option value="password">{{ t("dialog.host.authPassword") }}</option>
+              <option value="key">{{ t("dialog.host.authKey") }}</option>
             </select>
             <div v-if="authMode === 'password'" class="pw-field" @focusout="pwMenuOpen = false">
               <!-- 已存密码以输入框内左侧小标签提示，输入框始终可编辑：开始输入即自动切回手动模式 -->
-              <span v-if="selectedCredentialId" class="pw-cred-tag" :title="`使用已保存密码：${selectedCredentialId}（${selectedCredentialUser}）`">
+              <span v-if="selectedCredentialId" class="pw-cred-tag" :title="t('dialog.host.credTagTitle', { id: selectedCredentialId, user: selectedCredentialUser })">
                 <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <rect x="3.5" y="7" width="9" height="6.5" rx="1.2" />
                   <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
                 </svg>
                 <span class="pw-cred-tag-text">{{ selectedCredentialId }}</span>
-                <button type="button" class="pw-cred-clear" title="改用手动输入密码" @click="selectedCredentialId = ''">
+                <button type="button" class="pw-cred-clear" :title="t('dialog.host.credClearTitle')" @click="selectedCredentialId = ''">
                   <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
                     <path d="M4 4l8 8M12 4l-8 8" />
                   </svg>
                 </button>
               </span>
-              <input
-                v-model="hostPassword"
-                :class="{ 'has-tag': !!selectedCredentialId }"
-                :type="showHostPassword ? 'text' : 'password'"
-                :placeholder="session.editingHostId ? '留空则保留原密码' : '登录密码（必填）'"
-                @keyup.enter="confirmHost"
-              />
+              <!-- 保存密码按钮：贴输入框左内侧，只有手动输入了密码时才出现 -->
               <button
-                v-if="!selectedCredentialId || savePasswordAsCredential"
+                v-if="showSaveCredToggle"
                 type="button"
                 class="pw-cred-toggle"
                 :class="{ active: savePasswordAsCredential }"
@@ -365,11 +365,18 @@ const gotoX11Settings = () => {
                   <path d="M5.5 13v-4h5v4" />
                 </svg>
               </button>
+              <input
+                v-model="hostPassword"
+                :class="{ 'has-tag': !!selectedCredentialId, 'has-save': showSaveCredToggle }"
+                :type="showHostPassword ? 'text' : 'password'"
+                :placeholder="session.editingHostId ? t('dialog.host.passwordPlaceholderEdit') : t('dialog.host.passwordPlaceholder')"
+                @keyup.enter="confirmHost"
+              />
               <button
                 v-if="!selectedCredentialId && hostPassword.length"
                 type="button"
                 class="pw-toggle"
-                :title="showHostPassword ? '隐藏密码' : '显示密码'"
+                :title="showHostPassword ? t('dialog.host.hidePassword') : t('dialog.host.showPassword')"
                 @click="showHostPassword = !showHostPassword"
               >
                 <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -382,7 +389,7 @@ const gotoX11Settings = () => {
               <button
                 type="button"
                 class="pw-caret"
-                title="选择已保存密码"
+                :title="t('dialog.host.pickCredential')"
                 @mousedown.prevent="pwMenuOpen = !pwMenuOpen"
               >
                 <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -390,7 +397,7 @@ const gotoX11Settings = () => {
                 </svg>
               </button>
               <div v-show="pwMenuOpen" class="group-pop pw-pop">
-                <div v-if="!ks.credentials.length" class="pw-pop-empty">暂无已保存密码；输入密码后点软盘图标保存</div>
+                <div v-if="!ks.credentials.length" class="pw-pop-empty">{{ t("dialog.host.credEmpty") }}</div>
                 <div v-for="c in ks.credentials" :key="c.id" @mousedown.prevent="pickCredential(c.id)">
                   {{ c.id }}（{{ c.username }}）
                 </div>
@@ -398,28 +405,28 @@ const gotoX11Settings = () => {
             </div>
             <div v-else class="auth-key-body">
               <select v-model="selectedKeyId" class="auth-key-select" @change="onKeySelectChange">
-                <option value="">选择已保存密钥…</option>
+                <option value="">{{ t("dialog.host.keyPlaceholder") }}</option>
                 <option v-for="k in ks.keys" :key="k.id" :value="k.id">{{ k.id }}（{{ k.algorithm }}）</option>
-                <option :value="ADD_KEY_OPTION">＋ 添加新私钥…</option>
+                <option :value="ADD_KEY_OPTION">{{ t("dialog.host.addNewKeyOption") }}</option>
               </select>
-              <span v-if="authMethod === 'key_inline'" class="auth-key-empty">当前使用内联私钥；选择库中的密钥可替换</span>
+              <span v-if="authMethod === 'key_inline'" class="auth-key-empty">{{ t("dialog.host.keyInlineHint") }}</span>
             </div>
           </label>
           <label class="modal-row">
-            <span>端口</span>
+            <span>{{ t("dialog.host.portLabel") }}</span>
             <input v-model="hostPort" type="number" placeholder="22" @keyup.enter="confirmHost" />
           </label>
           <!-- 主机名 / 分组属于展示与归类信息，放在连接参数之后 -->
           <label class="modal-row">
-            <span>主机名</span>
-            <input v-model="hostName" placeholder="如 prod-web-01（留空则用户@IP）" @keyup.enter="confirmHost" />
+            <span>{{ t("dialog.host.nameLabel") }}</span>
+            <input v-model="hostName" :placeholder="t('dialog.host.namePlaceholder')" @keyup.enter="confirmHost" />
           </label>
           <label class="modal-row">
-            <span>分组</span>
+            <span>{{ t("dialog.host.groupLabel") }}</span>
             <div class="group-combo">
               <input
                 v-model="hostGroupName"
-                placeholder="分组（可选，留空放在最外层；可 / 多级，如 环境/区域）"
+                :placeholder="t('dialog.host.groupPlaceholder')"
                 @focus="groupOpen = true"
                 @blur="groupOpen = false"
                 @keyup.enter="confirmHost"
@@ -430,7 +437,7 @@ const gotoX11Settings = () => {
                   :key="g.id"
                   @mousedown.prevent="hostGroupName = g.name; groupOpen = false"
                 >
-                  {{ g.name }}
+                  {{ groupDisplayName(g.name) }}
                 </div>
               </div>
             </div>
@@ -438,27 +445,27 @@ const gotoX11Settings = () => {
           <!-- SSH X11 转发：远端 GUI 程序经此连接显示到本地 X Server（仅回环地址） -->
           <div class="x11-block">
             <label class="modal-row x11-toggle">
-              <span>X11 转发</span>
+              <span>{{ t("dialog.host.x11Label") }}</span>
               <input v-model="x11Forwarding" type="checkbox" />
               <small>
-                转到<button type="button" class="x11-settings-link" @click.stop.prevent="gotoX11Settings">设置中心</button>配置 X Server
+                {{ t("dialog.host.x11HintPrefix") }}<button type="button" class="x11-settings-link" @click.stop.prevent="gotoX11Settings">{{ t("dialog.host.x11HintLink") }}</button>{{ t("dialog.host.x11HintSuffix") }}
               </small>
             </label>
             <div class="x11-details" :class="{ open: x11Forwarding }">
               <div class="x11-details-inner">
                 <label class="modal-row">
                   <span>DISPLAY</span>
-                  <input v-model="x11Display" :disabled="!x11Forwarding" placeholder="127.0.0.1:0.0（仅回环，可留空）" @keyup.enter="confirmHost" />
+                  <input v-model="x11Display" :disabled="!x11Forwarding" :placeholder="t('dialog.host.displayPlaceholder')" @keyup.enter="confirmHost" />
                 </label>
                 <label class="modal-row">
                   <span>Cookie</span>
-                  <input v-model="x11Cookie" type="password" :disabled="!x11Forwarding" :placeholder="session.editingHostId ? '留空则沿用原值 / 禁用访问控制' : 'X11 认证 cookie（可留空）'" @keyup.enter="confirmHost" />
+                  <input v-model="x11Cookie" type="password" :disabled="!x11Forwarding" :placeholder="session.editingHostId ? t('dialog.host.cookiePlaceholderEdit') : t('dialog.host.cookiePlaceholder')" @keyup.enter="confirmHost" />
                 </label>
               </div>
             </div>
           </div>
           <label class="modal-row icon-row">
-            <span>图标</span>
+            <span>{{ t("dialog.host.iconLabel") }}</span>
             <div class="icon-grid">
               <button
                 v-for="ic in LINUX_ICONS"
@@ -473,13 +480,13 @@ const gotoX11Settings = () => {
             </div>
           </label>
           <label class="modal-row color-row">
-            <span>颜色</span>
+            <span>{{ t("dialog.host.colorLabel") }}</span>
             <div class="color-row-body">
               <input
                 class="color-input"
                 type="color"
                 v-model="hostColor"
-                title="自定义图标颜色"
+                :title="t('dialog.host.customColorTitle')"
               />
               <div class="swatches">
                 <button
@@ -496,7 +503,7 @@ const gotoX11Settings = () => {
                   v-if="hostColor.toLowerCase() !== DEFAULT_HOST_COLOR"
                   type="button"
                   class="swatch clear"
-                  title="恢复默认色"
+                  :title="t('dialog.host.resetColorTitle')"
                   @click="hostColor = DEFAULT_HOST_COLOR"
                 >×</button>
               </div>
@@ -504,38 +511,38 @@ const gotoX11Settings = () => {
           </label>
         </div>
         <div class="modal-actions">
-          <button class="btn" @click="cancelHost">取消</button>
+          <button class="btn" @click="cancelHost">{{ t("dialog.host.cancel") }}</button>
           <template v-if="session.editingHostId">
             <button class="btn ok" :disabled="!canConfirm" @click="confirmHost">
-              {{ session.connectAfterHostEdit ? '保存并连接' : '保存' }}
+              {{ session.connectAfterHostEdit ? t("dialog.host.saveAndConnect") : t("dialog.host.save") }}
             </button>
           </template>
           <template v-else>
-            <button class="btn" :disabled="!canConfirm" @click="confirmAndConnect">添加并连接</button>
-            <button class="btn ok" :disabled="!canConfirm" @click="confirmHost">添加</button>
+            <button class="btn" :disabled="!canConfirm" @click="confirmAndConnect">{{ t("dialog.host.addAndConnect") }}</button>
+            <button class="btn ok" :disabled="!canConfirm" @click="confirmHost">{{ t("dialog.host.add") }}</button>
           </template>
         </div>
         <!-- 从密钥下拉的「添加新私钥…」展开：贴在弹窗右侧，导入后自动选中 -->
         <div v-if="showKeyImport" class="key-import-panel">
-          <div class="modal-title">添加新私钥</div>
+          <div class="modal-title">{{ t("dialog.host.keyPanelTitle") }}</div>
           <div class="modal-body">
             <label class="modal-row">
-              <span>名称</span>
-              <input v-model="newKeyId" placeholder="如 work-key" />
+              <span>{{ t("dialog.host.keyNameLabel") }}</span>
+              <input v-model="newKeyId" :placeholder="t('dialog.host.keyNamePlaceholder')" />
             </label>
             <label class="modal-row">
-              <span>私钥</span>
-              <textarea v-model="newKeyData" rows="7" class="kip-area" placeholder="粘贴 OpenSSH / PEM 私钥内容"></textarea>
+              <span>{{ t("dialog.host.keyDataLabel") }}</span>
+              <textarea v-model="newKeyData" rows="7" class="kip-area" :placeholder="t('dialog.host.keyDataPlaceholder')"></textarea>
             </label>
             <label class="modal-row">
-              <span>口令</span>
-              <input v-model="newKeyPassphrase" type="password" placeholder="私钥口令（可选）" />
+              <span>{{ t("dialog.host.keyPassLabel") }}</span>
+              <input v-model="newKeyPassphrase" type="password" :placeholder="t('dialog.host.keyPassPlaceholder')" />
             </label>
             <p v-if="keyImportError" class="kip-error">{{ keyImportError }}</p>
           </div>
           <div class="modal-actions">
-            <button class="btn" @click="cancelKeyImport">取消</button>
-            <button class="btn ok" :disabled="ks.busy" @click="confirmImportKey">{{ ks.busy ? '导入中…' : '导入' }}</button>
+            <button class="btn" @click="cancelKeyImport">{{ t("dialog.host.cancel") }}</button>
+            <button class="btn ok" :disabled="ks.busy" @click="confirmImportKey">{{ ks.busy ? t("dialog.host.importing") : t("dialog.host.import") }}</button>
           </div>
         </div>
       </div>
@@ -738,6 +745,33 @@ const gotoX11Settings = () => {
 .modal-row .auth-mode-select {
   flex: 0 0 92px;
 }
+/* 原生 select 在 WebKit 下自带很高的内边距，明显比输入框高；若是强行压到输入框高度，
+   又会把文字上下裁掉。这里认证行的下拉改成自绘外观：高度与同行输入框一致，
+   箭头用跟随主题前景色的渐变绘制 */
+.host-form .modal-row .auth-mode-select,
+.host-form .modal-row .auth-key-select,
+.host-form .modal-row .pw-field input {
+  height: calc(var(--ui-font-size) + 13px);
+  box-sizing: border-box;
+}
+.host-form .modal-row .auth-mode-select,
+.host-form .modal-row .auth-key-select {
+  padding: 5px 24px 5px 8px;
+  /* 行盒高度必须落在内容盒内：否则列向 flex 的自动最小高度会把下拉顶高（26px→29px），
+     切换密码/密钥时弹窗跟着变高 */
+  line-height: calc(var(--ui-font-size) + 1px);
+  -webkit-appearance: none;
+  appearance: none;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--fg-muted) 50%),
+    linear-gradient(135deg, var(--fg-muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 14px) calc(50% - 2px),
+    calc(100% - 9px) calc(50% - 2px);
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+}
 /* 密码框 + 常驻显示/隐藏按钮（不依赖原生按钮的焦点态） */
 .pw-field {
   position: relative;
@@ -748,8 +782,12 @@ const gotoX11Settings = () => {
 .modal-row .pw-field input {
   flex: 1;
   min-width: 0;
-  /* 右侧常驻三个小按钮（软盘 / 明文切换 / 已存密码下拉），预留空间 */
-  padding-right: 76px;
+  /* 右侧两个小按钮（明文切换 / 已存密码下拉）、左侧一个保存按钮，分别预留空间 */
+  padding-right: 52px;
+}
+/* 左侧出现保存按钮时让出位置，避免图标压住输入内容 */
+.modal-row .pw-field input.has-save {
+  padding-left: 30px;
 }
 .pw-field input::-ms-reveal {
   display: none;
@@ -849,10 +887,10 @@ const gotoX11Settings = () => {
 .pw-toggle:hover {
   color: var(--fg);
 }
-/* 密码框右侧两个小按钮：凭据对保存开关（常驻，避免显隐抖动弹窗）+ 明文切换 */
+/* 保存为凭据对的开关：贴输入框左内侧，随「有密码输入且未引用已管理密码」显隐 */
 .pw-cred-toggle {
   position: absolute;
-  right: 51px;
+  left: 3px;
   top: 50%;
   transform: translateY(-50%);
   width: 22px;
@@ -888,9 +926,8 @@ const gotoX11Settings = () => {
   font-size: calc(var(--ui-font-size) - 2px);
 }
 .auth-key-select {
-  flex: 1;
+  /* 这里是列向 flex 容器：flex:1 会作用在主轴上把下拉撑高，宽度交给 stretch 铺满即可 */
   min-width: 0;
-  height: 28px;
   border: 1px solid var(--border-strong);
   border-radius: 4px;
   background: var(--bg-base);

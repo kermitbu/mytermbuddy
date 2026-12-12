@@ -20,6 +20,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, State};
 
 /// 配置文件文件名（YAML）
@@ -30,9 +31,33 @@ pub const DB_FILE: &str = "myterm.db";
 const LEGACY_DB_FILE: &str = "history.db";
 /// 默认用户配置目录（`~/.myterm`）
 const APP_DIR: &str = ".myterm";
+/// 当前应用版本（Cargo.toml 的 version，形如 `0.8.3`）
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// 数据版本标记文件名（内容为上次运行的应用版本，如 `0.8.3`）
+const DATA_VERSION_FILE: &str = "data.version";
+/// 清空数据时保留的条目：版本标记 / 备份 / 日志 / 机密文件（便携模式下可能与数据同目录）
+const DATA_RESET_KEEP: &[&str] = &[
+    DATA_VERSION_FILE,
+    "backup",
+    "logs",
+    "secrets",
+    "secrets.bin",
+    "master.key",
+];
 
 /// 回滚行数默认值（与 terminal 模块的历史常量保持一致）
 pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
+
+/// 旧版子标签快捷键默认值（拆分主/子标签前 Ctrl+Tab 走的是这一组；
+/// 随后一度改成 Ctrl+PgDn / Ctrl+PgUp，因 WebView 里不生效再改为 Ctrl+Right / Ctrl+Left）：
+/// 加载配置时整串命中即迁移为新默认值，见 `AppConfig::sanitize`。
+const LEGACY_NEXT_TABS: [&str; 2] = ["Ctrl+Tab,Ctrl+PgDn", "Ctrl+PgDn"];
+const LEGACY_PREV_TABS: [&str; 2] = ["Ctrl+Shift+Tab,Ctrl+PgUp", "Ctrl+PgUp"];
+
+/// 旧版「打开设置」默认值。`Ctrl+,` 在 Windows 上常被输入法（中英标点切换等）
+/// 或浏览器级快捷键抢占，实测按不出设置页，故默认改为 `Alt+,`；加载配置时
+/// 整串仍等于旧默认值才迁移，用户自定义过的组合保持原样（见 `AppConfig::sanitize`）。
+const LEGACY_OPEN_SETTINGS: &str = "Ctrl+,";
 
 /// 快捷键配置（值均为归一化字符串，如 `Ctrl+Shift+P`；空字符串表示禁用该快捷键）
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -48,18 +73,24 @@ pub struct ShortcutConfig {
     pub copy: String,
     /// 粘贴
     pub paste: String,
-    /// 清屏（发送 Ctrl+L）
+    /// 清屏（清空可见区与回滚历史后向 shell 发送 Ctrl+L 重绘提示符）
     pub clear_screen: String,
     /// 关闭当前标签
     pub close_tab: String,
-    /// 下一个标签
+    /// 下一个主标签（标题栏主机标签页）
+    pub next_main_tab: String,
+    /// 上一个主标签（标题栏主机标签页）
+    pub prev_main_tab: String,
+    /// 下一个子标签（当前主机内的会话标签）
     pub next_tab: String,
-    /// 上一个标签
+    /// 上一个子标签（当前主机内的会话标签）
     pub prev_tab: String,
-    /// 全选终端内容
+    /// 全选当前终端可见区域
     pub select_all: String,
-    /// 打开设置
+    /// 打开设置（默认 Alt+,；Ctrl+, 在 Windows 上常被输入法抢占）
     pub open_settings: String,
+    /// 唤起 AI 模式输入栏
+    pub ai_mode: String,
 }
 
 impl Default for ShortcutConfig {
@@ -72,10 +103,49 @@ impl Default for ShortcutConfig {
             paste: "Ctrl+Shift+V,Shift+Insert,Alt+V".into(),
             clear_screen: "Ctrl+Shift+K,Ctrl+L".into(),
             close_tab: "Ctrl+W,Alt+Q".into(),
-            next_tab: "Ctrl+Tab,Ctrl+PgDn".into(),
-            prev_tab: "Ctrl+Shift+Tab,Ctrl+PgUp".into(),
+            next_main_tab: "Ctrl+Tab".into(),
+            prev_main_tab: "Ctrl+Shift+Tab".into(),
+            next_tab: "Ctrl+Right".into(),
+            prev_tab: "Ctrl+Left".into(),
             select_all: "Ctrl+Shift+A".into(),
-            open_settings: "Ctrl+,".into(),
+            open_settings: "Alt+,".into(),
+            ai_mode: "Alt+I".into(),
+        }
+    }
+}
+
+/// AI 助手配置（OpenAI 兼容协议）。
+///
+/// API Key 属于敏感信息，单独存放在加密的 secrets 存储（命名空间 `ai`），
+/// 不写入 config.yaml，避免配置文件被同步/备份时泄露。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AiConfig {
+    /// 接口根地址：填到 `/v1` 即可，调用时自动追加 `/chat/completions`；
+    /// 本地服务（Ollama / LM Studio 等）也可填 `http://127.0.0.1:11434/v1`。
+    pub base_url: String,
+    /// 模型名（如 gpt-4o-mini、qwen2.5-coder、llama3.1 等）
+    pub model: String,
+    /// 采样温度，范围 0-2（越低越稳定）
+    pub temperature: f32,
+    /// 单次回复最大 token，0 表示不传该字段（部分本地服务要求必填）
+    pub max_tokens: u32,
+    /// git commit 提交信息格式模板：`{msg}` = AI 生成的信息，`{id}` = 功能号（工单号）；
+    /// 留空或缺少 `{msg}` 时由前端兜底（见 `formatCommitMessage`）。
+    pub commit_format: String,
+    /// 功能号默认值：AI 提交气泡里预填、可改；留空时模板中的 `{id}` 连同空括号一并清理
+    pub commit_issue: String,
+}
+
+impl Default for AiConfig {
+    fn default() -> Self {
+        Self {
+            base_url: "https://api.openai.com/v1".into(),
+            model: "gpt-4o-mini".into(),
+            temperature: 0.2,
+            max_tokens: 1024,
+            commit_format: "{msg}".into(),
+            commit_issue: String::new(),
         }
     }
 }
@@ -116,7 +186,8 @@ pub struct AppConfig {
     pub follow_terminal_cwd: bool,
     /// cd 模糊跳转：Enter 提交时把单段相对目录名按 ble.sh 风格规则匹配到当前目录的子目录
     pub cd_fuzzy_match: bool,
-    /// 终端 Shell 增强（ble.sh）：新建 Git Bash 会话时自动 source ble.sh，提供语法高亮 / 补全增强
+    /// 终端 Shell 增强（ble.sh）：新建 bash 会话（Windows 的 Git Bash / Linux-macOS 的 bash）时
+    /// 自动 source ble.sh，提供语法高亮 / 补全增强
     pub shell_enhancement: bool,
     /// 诊断日志（前后端黑匣子）：默认关闭，开启后才收集（前端 ct() 事件 + 后端
     /// 窗口缩放 / PTY 流等埋点），排查光标错位、换屏渲染等问题用
@@ -131,6 +202,13 @@ pub struct AppConfig {
     /// X11 转发用的本机 X Server（vcxsrv.exe）完整路径；空串表示启动时自动探测、
     /// 未找到则留空并由 X11 运行时提示用户安装。MyTerm 不随包分发该 GPL 二进制。
     pub x11_xserver_path: String,
+    /// SSH 会话处于 root 时在界面四周显示红色光晕预警（默认开启）。
+    /// 关闭后不探测远端身份、不注入 shell 钩子，前端也不渲染光晕。
+    pub warn_root: bool,
+    /// 「git commit 时 AI 辅助」提示是否已使用过：用过一次后不再自动弹气泡（默认 false）。
+    pub git_ai_hint_seen: bool,
+    /// AI 助手（OpenAI 兼容协议）
+    pub ai: AiConfig,
     /// 快捷键配置
     pub shortcuts: ShortcutConfig,
 }
@@ -138,7 +216,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            theme: "dracula".into(),
+            theme: "latte".into(),
             language: "zh-CN".into(),
             ui_font_size: 13,
             terminal_font_size: 14,
@@ -160,6 +238,9 @@ impl Default for AppConfig {
             tab_double_click_action: "duplicate".into(),
             host_sub_tabs: true,
             x11_xserver_path: String::new(),
+            warn_root: true,
+            git_ai_hint_seen: false,
+            ai: AiConfig::default(),
             shortcuts: ShortcutConfig::default(),
         }
     }
@@ -178,7 +259,7 @@ impl AppConfig {
             self.cursor_style = "bar".into();
         }
         // 手改 config.yaml 写出未知提示方式时回落到列表，避免前端两种渲染都不命中
-        if !matches!(self.history_hint_mode.as_str(), "list" | "ghost" | "off") {
+        if !matches!(self.history_hint_mode.as_str(), "list" | "ghost" | "ai" | "off") {
             self.history_hint_mode = "list".into();
         }
         // 双击行为：未知值回落到 duplicate（安全默认）
@@ -192,6 +273,43 @@ impl AppConfig {
         if self.x11_xserver_path.trim().len() > 1024 {
             self.x11_xserver_path.clear();
         }
+        // AI 配置：去空白；空值/超长值回落默认，温度与 token 收敛到安全范围
+        self.ai.base_url = self.ai.base_url.trim().to_string();
+        self.ai.model = self.ai.model.trim().to_string();
+        let ai_default = AiConfig::default();
+        if self.ai.base_url.is_empty() || self.ai.base_url.chars().count() > 1024 {
+            self.ai.base_url = ai_default.base_url;
+        }
+        if self.ai.model.is_empty() || self.ai.model.chars().count() > 128 {
+            self.ai.model = ai_default.model;
+        }
+        if !self.ai.temperature.is_finite() {
+            self.ai.temperature = ai_default.temperature;
+        }
+        self.ai.temperature = self.ai.temperature.clamp(0.0, 2.0);
+        self.ai.max_tokens = self.ai.max_tokens.min(32_768);
+        // 提交信息格式 / 功能号：去掉首尾空白；格式留空时回落到默认 `{msg}`（等于不改写 AI 信息）
+        self.ai.commit_format = self.ai.commit_format.trim().to_string();
+        if self.ai.commit_format.is_empty() {
+            self.ai.commit_format = AiConfig::default().commit_format;
+        }
+        self.ai.commit_issue = self.ai.commit_issue.trim().to_string();
+        // 快捷键语义迁移：旧版 nextTab/prevTab 指「pane 内的终端标签」，默认
+        // Ctrl+Tab / Ctrl+Shift+Tab。新版拆成主标签（标题栏主机标签页）与
+        // 子标签（当前主机内的会话标签）：Ctrl+Tab 让给主标签，子标签一度用
+        // Ctrl+PgDn / Ctrl+PgUp（WebView 里不生效），现改为 Ctrl+Right / Ctrl+Left。
+        // 只有整串仍等于历史默认值时才替换，用户自定义过的组合（哪怕含 Ctrl+Tab）
+        // 保持原样，由设置页冲突提示兜底。
+        if LEGACY_NEXT_TABS.iter().any(|v| self.shortcuts.next_tab == *v) {
+            self.shortcuts.next_tab = ShortcutConfig::default().next_tab;
+        }
+        if LEGACY_PREV_TABS.iter().any(|v| self.shortcuts.prev_tab == *v) {
+            self.shortcuts.prev_tab = ShortcutConfig::default().prev_tab;
+        }
+        // 打开设置：旧默认 Ctrl+, 在 Windows 上被输入法抢占，迁移到 Alt+,
+        if self.shortcuts.open_settings == LEGACY_OPEN_SETTINGS {
+            self.shortcuts.open_settings = ShortcutConfig::default().open_settings;
+        }
     }
 
     /// 生成带详细注释的 YAML 文本（首次创建与每次保存都用它，保证配置文件始终可自解释）。
@@ -204,7 +322,7 @@ impl AppConfig {
 # 设置页的修改会自动写回本文件并保留以下注释；手工修改后重启应用生效。
 # ============================================================
 
-# 配色主题，可选：mocha | macchiato | frappe | dracula | high-contrast | latte（浅色）
+# 配色主题，可选：latte（默认，浅色） | mocha | macchiato | frappe | dracula | high-contrast
 theme: {theme}
 
 # 界面语言，可选：zh-CN | en-US（当前仅影响状态栏文案）
@@ -255,7 +373,8 @@ followTerminalCwd: {follow_terminal_cwd}
 # 只处理不含路径分隔符的单段目录名；多个候选同等匹配时不改写，避免猜错目录。
 cdFuzzyMatch: {cd_fuzzy_match}
 
-# 终端 Shell 增强（ble.sh）：新建 Git Bash 会话自动 source ble.sh（语法高亮 / 补全增强）。
+# 终端 Shell 增强（ble.sh）：新建 bash 会话（Windows 的 Git Bash / Linux、macOS 的 bash）自动
+# source ble.sh（语法高亮 / 补全增强）；zsh / fish 等其它 shell 不支持。
 # 需将 blesh 放到内置资源 resources/blesh，或 ~/.local/share/blesh、~/blesh 等常见路径。
 shellEnhancement: {shell_enhancement}
 
@@ -266,7 +385,8 @@ enableDiagnostics: {enable_diagnostics}
 
 # 命令历史提示方式：list（默认）= 跟随光标的候选列表，按使用频度从高到低列 5 条；
 # ghost = 光标后叠半透明续写文字，不弹窗、不遮挡输出；
-# off = 完全关闭候选提示。有提示的两种方式键位操作一致。
+# ai = 提示符空闲时把最近命令与输出交给 AI 预测下一条命令，以幽灵文字提示（需要配置 AI）；
+# off = 完全关闭候选提示。有提示的几种方式键位操作一致。
 historyHintMode: {history_hint_mode}
 
 # 双击 tab 标题或连接树会话节点的行为：none=无动作；duplicate=为同一主机开新会话 tab（默认）；
@@ -282,6 +402,34 @@ hostSubTabs: {host_sub_tabs}
 # 可在设置页「X11 转发」分组填写。
 x11XserverPath: {x11_xserver_path}
 
+# SSH 会话处于 root 时在界面四周显示红色光晕预警（默认 true）。
+# 关闭后不探测远端身份、不注入 shell 钩子，预警光晕也不显示。
+# 仅影响新建立的连接；会话内 su - / sudo -i 无法可靠感知。
+warnRoot: {warn_root}
+
+# 「git commit 时 AI 辅助」气泡是否已使用过：false=下次提交仍会提示（默认），
+# true=使用过一次 AI 生成提交信息后不再自动提示。
+gitAiHintSeen: {git_ai_hint_seen}
+
+# AI 助手（OpenAI 兼容协议）：按 AI 快捷键（默认 Alt+I）唤起底部输入栏，
+# 用自然语言描述需求，AI 返回命令后可选择执行或插入到终端。
+# API Key 不写入本文件，请在应用内「AI 设置」页填写（加密保存在本机）。
+ai:
+  # 接口根地址：填到 /v1 即可，调用时自动追加 /chat/completions；
+  # 本地服务可填 http://127.0.0.1:11434/v1（Ollama）等
+  baseUrl: {ai_base_url}
+  # 模型名
+  model: {ai_model}
+  # 采样温度，范围 0-2（越低越稳定）
+  temperature: {ai_temperature}
+  # 单次回复最大 token，0 = 不传该字段（部分本地服务要求必填）
+  maxTokens: {ai_max_tokens}
+  # git commit 提交信息格式：{{msg}} = AI 生成的信息，{{id}} = 功能号（工单号）
+  # 例：{{msg}} [{{id}}]；留空按 {{msg}} 处理
+  commitFormat: {ai_commit_format}
+  # 功能号默认值（AI 提交气泡里预填、可改）；留空则不追加
+  commitIssue: {ai_commit_issue}
+
 # 快捷键：格式为「修饰键+键」，修饰键 Ctrl/Shift/Alt，键名可为字母、F1-F12 等；
 # 空字符串 "" 表示禁用该快捷键（终端内 Ctrl+C 是中断信号，故复制默认 Ctrl+Shift+C）
 shortcuts:
@@ -289,24 +437,30 @@ shortcuts:
   commandPalette: {sc_command_palette}
   # 聚焦侧栏搜索面板
   search: {sc_search}
-  # 新建本地终端 tab
+  # 新建会话（当前主机下新开；无活动主机时开本地终端）
   newTerminal: {sc_new_terminal}
   # 复制终端选区
   copy: {sc_copy}
   # 粘贴到终端
   paste: {sc_paste}
-  # 清屏（向 shell 发送 Ctrl+L）
+  # 清屏（清空可见区与回滚历史后向 shell 发送 Ctrl+L 重绘提示符）
   clearScreen: {sc_clear_screen}
   # 关闭当前终端标签
   closeTab: {sc_close_tab}
-  # 切换到下一个标签
+  # 切换到下一个主标签（标题栏按主机分组的标签页）
+  nextMainTab: {sc_next_main_tab}
+  # 切换到上一个主标签
+  prevMainTab: {sc_prev_main_tab}
+  # 切换到当前主机的下一个子标签（pane 内的会话标签）
   nextTab: {sc_next_tab}
-  # 切换到上一个标签
+  # 切换到当前主机的上一个子标签
   prevTab: {sc_prev_tab}
-  # 全选终端内容
+  # 全选当前终端可见区域
   selectAll: {sc_select_all}
-  # 打开设置面板
+  # 打开设置面板（Ctrl+, 在 Windows 上易被输入法抢占，默认改用 Alt+,）
   openSettings: {sc_open_settings}
+  # 唤起 / 退出 AI 模式输入栏
+  aiMode: {sc_ai_mode}
 "#,
             theme = yaml_quoted(&self.theme),
             language = yaml_quoted(&self.language),
@@ -330,6 +484,14 @@ shortcuts:
             tab_double_click_action = yaml_quoted(&self.tab_double_click_action),
             host_sub_tabs = self.host_sub_tabs,
             x11_xserver_path = yaml_quoted(&self.x11_xserver_path),
+            warn_root = self.warn_root,
+            git_ai_hint_seen = self.git_ai_hint_seen,
+            ai_base_url = yaml_quoted(&self.ai.base_url),
+            ai_model = yaml_quoted(&self.ai.model),
+            ai_temperature = self.ai.temperature,
+            ai_max_tokens = self.ai.max_tokens,
+            ai_commit_format = yaml_quoted(&self.ai.commit_format),
+            ai_commit_issue = yaml_quoted(&self.ai.commit_issue),
             sc_command_palette = yaml_quoted(&self.shortcuts.command_palette),
             sc_search = yaml_quoted(&self.shortcuts.search),
             sc_new_terminal = yaml_quoted(&self.shortcuts.new_terminal),
@@ -337,10 +499,13 @@ shortcuts:
             sc_paste = yaml_quoted(&self.shortcuts.paste),
             sc_clear_screen = yaml_quoted(&self.shortcuts.clear_screen),
             sc_close_tab = yaml_quoted(&self.shortcuts.close_tab),
+            sc_next_main_tab = yaml_quoted(&self.shortcuts.next_main_tab),
+            sc_prev_main_tab = yaml_quoted(&self.shortcuts.prev_main_tab),
             sc_next_tab = yaml_quoted(&self.shortcuts.next_tab),
             sc_prev_tab = yaml_quoted(&self.shortcuts.prev_tab),
             sc_select_all = yaml_quoted(&self.shortcuts.select_all),
             sc_open_settings = yaml_quoted(&self.shortcuts.open_settings),
+            sc_ai_mode = yaml_quoted(&self.shortcuts.ai_mode),
         )
     }
 }
@@ -408,6 +573,172 @@ pub fn migrate_database_file(app: &AppHandle) {
     }
 }
 
+/// 读取数据目录记录的上次运行版本（旧版本没有标记文件 → None）
+fn read_data_version(dir: &Path) -> Option<String> {
+    std::fs::read_to_string(dir.join(DATA_VERSION_FILE))
+        .ok()
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
+/// 写入当前版本标记（每次启动都刷新，仅作下次比对用）
+fn write_data_version(dir: &Path) -> Result<(), String> {
+    std::fs::write(dir.join(DATA_VERSION_FILE), format!("{APP_VERSION}\n"))
+        .map_err(|e| format!("写入数据版本标记失败: {e}"))
+}
+
+/// 解析 `x.y.z`（容忍 `-beta.1` / `+build` 之类的后缀），失败返回 None
+fn parse_semver(version: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = version.trim().split('.');
+    let major = parts.next()?.trim().parse().ok()?;
+    let minor = parts.next()?.trim().parse().ok()?;
+    let patch = parts
+        .next()
+        .unwrap_or("0")
+        .split(['-', '+'])
+        .next()?
+        .trim()
+        .parse()
+        .ok()?;
+    Some((major, minor, patch))
+}
+
+/// 数据是否可沿用：主版本与次版本都相同才兼容（`y` 变化即视为不兼容要清空），
+/// 只有补丁号 `z` 变化时保留数据。版本号解析失败的标记一律视为不兼容。
+fn data_version_compatible(stored: &str, current: &str) -> bool {
+    match (parse_semver(stored), parse_semver(current)) {
+        (Some(a), Some(b)) => a.0 == b.0 && a.1 == b.1,
+        _ => false,
+    }
+}
+
+/// 是否属于本应用的数据文件（便携模式下数据目录就是程序目录，只能按名单清，
+/// 绝不能碰 exe / DLL / 资源文件）
+fn is_data_artifact(name: &str) -> bool {
+    name == CONFIG_FILE
+        || name == DB_FILE
+        || name == LEGACY_DB_FILE
+        || name == "pinned.json"
+        || name.starts_with("myterm.db-") // WAL / SHM / journal
+        || name.starts_with("history.db-")
+        || name.starts_with("config.yaml.") // 写盘临时文件
+}
+
+/// 数据目录是否就是可执行程序所在目录（便携模式）
+fn is_next_to_exe(dir: &Path) -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|p| p == dir))
+        .unwrap_or(false)
+}
+
+/// 清空数据目录（纯函数，便于单测）：把除保留项以外的条目移到
+/// `backup/data-<旧版本>-<时间戳>/`，移动失败时退回直接删除。返回处理的条目数。
+/// 只移不删：用户回退旧版本时仍能从 backup 找回主机与历史。
+/// `owned_dir=false`（便携模式）时只处理 `is_data_artifact` 命中的条目。
+fn clear_data_dir(dir: &Path, old_version: Option<&str>, owned_dir: bool) -> Result<usize, String> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(iter) => iter,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(format!("读取 {} 失败: {e}", dir.display())),
+    };
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let tag = old_version
+        .map(|v| format!("v{v}"))
+        .unwrap_or_else(|| "legacy".to_string());
+    let backup = dir.join("backup").join(format!("data-{tag}-{stamp}"));
+    let exe = std::env::current_exe().ok();
+    let mut handled = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if DATA_RESET_KEEP.contains(&name_str.as_ref()) {
+            continue;
+        }
+        if !owned_dir && !is_data_artifact(&name_str) {
+            continue;
+        }
+        let from = entry.path();
+        // 兜底：任何情况下都不动正在运行的可执行文件
+        if exe.as_ref().is_some_and(|p| *p == from) {
+            continue;
+        }
+        // 优先整体移入备份目录（同一分区 rename 是原子操作，快且不丢数据）
+        if std::fs::create_dir_all(&backup).is_ok()
+            && std::fs::rename(&from, backup.join(&name)).is_ok()
+        {
+            handled += 1;
+            continue;
+        }
+        let removed = if from.is_dir() {
+            std::fs::remove_dir_all(&from)
+        } else {
+            std::fs::remove_file(&from)
+        };
+        match removed {
+            Ok(()) => handled += 1,
+            Err(e) => return Err(format!("清理 {} 失败: {e}", from.display())),
+        }
+    }
+    Ok(handled)
+}
+
+/// 启动时校验数据版本：与上次运行的应用版本**主/次版本不同**（含旧版本没有标记文件）
+/// 就清空配置 / 数据库 / 固定列表等全部业务数据，只保留加密机密（密码、SSH 私钥、known_hosts）。
+/// 只有补丁号 `z` 变化时沿用数据，只刷新标记。
+///
+/// 必须在 `ConfigState::load` 与打开任何数据库连接之前调用：否则旧库已被打开，
+/// 清理后连接仍指向被移走的文件，后续写入会落到备份里。
+/// 返回是否执行了清理。
+pub fn reset_data_if_outdated(app: &AppHandle) -> bool {
+    let dir = resolve_data_dir(app);
+    let stored = read_data_version(&dir);
+    if stored
+        .as_deref()
+        .is_some_and(|old| data_version_compatible(old, APP_VERSION))
+    {
+        // 补丁号差异（0.8.3 → 0.8.4）沿用数据，顺手把标记刷到当前版本
+        let _ = write_data_version(&dir);
+        return false;
+    }
+    // 数据目录可能尚未创建（全新安装）：先建目录，避免版本标记写不进去
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        log::warn!("数据版本校验：创建目录失败（跳过清理）: {e}");
+        return false;
+    }
+    let old = stored.unwrap_or_else(|| "旧版".to_string());
+    let portable = is_next_to_exe(&dir);
+    match clear_data_dir(&dir, Some(old.as_str()), !portable) {
+        Ok(0) => log::info!("应用版本 {old} → {APP_VERSION}：无历史数据需要清理"),
+        Ok(n) => log::warn!(
+            "应用版本 {old} → {APP_VERSION}（主/次版本变化）：已清空 {n} 项旧数据\
+             （主机/历史/快速命令/固定/配置），密码与密钥保留，旧数据已备份到 backup/"
+        ),
+        Err(e) => {
+            // 清理失败不写版本标记：下次启动继续尝试，避免旧库被当成新数据使用
+            log::warn!("数据版本不匹配，但清理数据目录失败（继续启动）: {e}");
+            return false;
+        }
+    }
+    // 便携模式正是靠「exe 同级存在 config.yaml」判定：清空后必须立刻补回默认模板，
+    // 否则下次启动会退回 ~/.myterm，绿色版就地失效
+    if portable && !dir.join(CONFIG_FILE).exists() {
+        if let Err(e) = std::fs::write(
+            dir.join(CONFIG_FILE),
+            AppConfig::default().to_commented_yaml(),
+        ) {
+            log::warn!("便携模式补写默认配置失败: {e}");
+        }
+    }
+    if let Err(e) = write_data_version(&dir) {
+        log::warn!("{e}");
+    }
+    true
+}
+
 impl ConfigState {
     /// 加载配置：文件缺失（首次启动）或解析失败 → 用默认值，并补写一份可编辑模板
     pub fn load(app: &AppHandle) -> Self {
@@ -422,15 +753,21 @@ impl ConfigState {
             },
             Err(_) => (AppConfig::default(), true),
         };
+        // 快捷键语义迁移会改写 shortcuts 的值：记录前后差异，命中时立即回写，
+        // 否则旧值一直留在 config.yaml 里，每次启动都要再迁移一遍。
+        let shortcuts_before = config.shortcuts.clone();
         config.sanitize();
+        let shortcuts_migrated = config.shortcuts.next_tab != shortcuts_before.next_tab
+            || config.shortcuts.prev_tab != shortcuts_before.prev_tab
+            || config.shortcuts.open_settings != shortcuts_before.open_settings;
         let state = Self {
             path,
             config: Mutex::new(config.clone()),
         };
-        // 首次启动 / 损坏恢复：自动创建目录并写出 config.yaml（失败不阻断启动）
-        if need_write {
+        // 首次启动 / 损坏恢复 / 快捷键迁移：写出 config.yaml（失败不阻断启动）
+        if need_write || shortcuts_migrated {
             if let Err(e) = state.write(&config) {
-                log::warn!("config: 初始写入失败（不影响本次运行）: {e}");
+                log::warn!("config: 配置写入失败（不影响本次运行）: {e}");
             }
         }
         state
@@ -465,7 +802,7 @@ impl ConfigState {
         self.config
             .lock()
             .map(|c| c.theme.clone())
-            .unwrap_or_else(|_| "dracula".into())
+            .unwrap_or_else(|_| "latte".into())
     }
 
     /// 当前 X Server 完整路径（空串表示未配置/自动探测）
@@ -474,6 +811,17 @@ impl ConfigState {
             .lock()
             .map(|c| c.x11_xserver_path.clone())
             .unwrap_or_default()
+    }
+
+    /// 当前 AI 配置快照（HTTP 请求前复制，避免在 await 期间持有锁）
+    pub fn ai_config(&self) -> AiConfig {
+        self.config.lock().map(|c| c.ai.clone()).unwrap_or_default()
+    }
+
+    /// 当前是否启用 root 权限预警（光晕 + 远端身份探测）。
+    /// 只在新建 SSH 连接时读取；缺失/锁异常时回退到默认值 true（与 AppConfig::default 一致）。
+    pub fn warn_root(&self) -> bool {
+        self.config.lock().map(|c| c.warn_root).unwrap_or(true)
     }
 
     /// 启动时后台探测到本机 VcXsrv 后自动填入配置：仅当当前为空时写入并落盘，
@@ -517,11 +865,13 @@ impl ConfigState {
 /// 先闪一段默认深色。新增主题或修改 `ui.base` 时必须同步这里（运行期仍以 theme.ts 为准）。
 pub fn boot_background_color(theme_id: &str) -> &'static str {
     match theme_id {
-        "macchiato" => "#181926",
-        "frappe" => "#232634",
         "dracula" => "#282a36",
         "high-contrast" => "#000000",
+        "ink-night" => "#121417",
+        "forbidden-city" => "#1b1210",
         "latte" => "#eff1f5",
+        "porcelain" => "#f2f6f9",
+        "ink-wash" => "#f4f1ea",
         _ => "#11111b", // mocha / 未知 id（与前端 getTheme 的回退一致）
     }
 }
@@ -591,6 +941,81 @@ mod tests {
     }
 
     #[test]
+    fn sanitize_migrates_legacy_open_settings() {
+        // 旧默认 Ctrl+, 整串命中 → 迁移为 Alt+,（Windows 上 Ctrl+, 常被输入法抢占）
+        let mut c = AppConfig::default();
+        c.shortcuts.open_settings = "Ctrl+,".into();
+        c.sanitize();
+        assert_eq!(c.shortcuts.open_settings, "Alt+,");
+
+        // 用户自定义过的组合原样保留，不被迁移覆盖
+        let mut custom = AppConfig::default();
+        custom.shortcuts.open_settings = "Ctrl+,,Ctrl+Shift+,".into();
+        custom.sanitize();
+        assert_eq!(custom.shortcuts.open_settings, "Ctrl+,,Ctrl+Shift+,");
+    }
+
+    #[test]
+    fn sanitize_migrates_legacy_tab_shortcuts() {
+        // 两代旧默认值整串命中 → 迁移为「主标签 Ctrl+Tab / 子标签 Ctrl+Right、Ctrl+Left」
+        for (legacy_next, legacy_prev) in [
+            ("Ctrl+Tab,Ctrl+PgDn", "Ctrl+Shift+Tab,Ctrl+PgUp"),
+            ("Ctrl+PgDn", "Ctrl+PgUp"),
+        ] {
+            let mut c = AppConfig::default();
+            c.shortcuts.next_tab = legacy_next.into();
+            c.shortcuts.prev_tab = legacy_prev.into();
+            c.sanitize();
+            assert_eq!(c.shortcuts.next_tab, "Ctrl+Right");
+            assert_eq!(c.shortcuts.prev_tab, "Ctrl+Left");
+        }
+        let def = AppConfig::default();
+        assert_eq!(def.shortcuts.next_main_tab, "Ctrl+Tab");
+        assert_eq!(def.shortcuts.prev_main_tab, "Ctrl+Shift+Tab");
+
+        // 用户自定义过的组合（哪怕含 Ctrl+Tab）原样保留，靠设置页冲突提示兜底
+        let mut custom = AppConfig::default();
+        custom.shortcuts.next_tab = "Ctrl+Tab,Alt+1".into();
+        custom.sanitize();
+        assert_eq!(custom.shortcuts.next_tab, "Ctrl+Tab,Alt+1");
+    }
+
+    #[test]
+    fn sanitize_ai_config_fills_defaults_and_clamps() {
+        // 空地址/空模型回落默认；温度与 token 收敛到安全范围
+        let mut c = AppConfig {
+            ai: AiConfig {
+                base_url: "   ".into(),
+                model: String::new(),
+                temperature: 9.0,
+                max_tokens: 1_000_000,
+                commit_format: String::new(),
+                commit_issue: String::new(),
+            },
+            ..Default::default()
+        };
+        c.sanitize();
+        assert_eq!(c.ai.base_url, "https://api.openai.com/v1");
+        assert_eq!(c.ai.model, "gpt-4o-mini");
+        assert_eq!(c.ai.temperature, 2.0);
+        assert_eq!(c.ai.max_tokens, 32_768);
+
+        // NaN 温度不能进入请求体；超长地址回落默认
+        c.ai.temperature = f32::NAN;
+        c.ai.base_url = "x".repeat(1025);
+        c.sanitize();
+        assert!(c.ai.temperature.is_finite());
+        assert_eq!(c.ai.base_url, "https://api.openai.com/v1");
+
+        // 提交信息格式：首尾空白去掉，整串空白回落默认 `{msg}`；功能号同样去空白
+        c.ai.commit_format = "   ".into();
+        c.ai.commit_issue = "  ABC-123  ".into();
+        c.sanitize();
+        assert_eq!(c.ai.commit_format, "{msg}");
+        assert_eq!(c.ai.commit_issue, "ABC-123");
+    }
+
+    #[test]
     fn partial_yaml_fills_defaults() {
         // 只写主题字段：其余字段应自动补默认值（serde default）
         let cfg: AppConfig = serde_yaml::from_str("theme: latte\n").unwrap();
@@ -598,6 +1023,10 @@ mod tests {
         assert_eq!(cfg.terminal_font_size, 14);
         assert_eq!(cfg.shortcuts.command_palette, "Ctrl+Shift+P");
         assert_eq!(cfg.history_hint_mode, "list");
+        assert!(
+            cfg.warn_root,
+            "root 预警默认开启，旧配置缺字段时应补默认值 true"
+        );
     }
 
     #[test]
@@ -612,11 +1041,18 @@ mod tests {
         assert!(text.contains("shellEnhancement: false"));
         assert!(text.contains("cdFuzzyMatch: false"));
         assert!(text.contains("historyHintMode: \"list\""));
+        assert!(text.contains("warnRoot: true"));
+        assert!(text.contains("baseUrl: \"https://api.openai.com/v1\""));
+        assert!(text.contains(&format!("  aiMode: \"{}\"", cfg.shortcuts.ai_mode)));
         let back: AppConfig = serde_yaml::from_str(&text).unwrap();
         assert_eq!(back.theme, cfg.theme);
         assert_eq!(back.terminal_font_size, cfg.terminal_font_size);
         assert_eq!(back.history_hint_mode, cfg.history_hint_mode);
         assert_eq!(back.shortcuts.paste, cfg.shortcuts.paste);
+        assert_eq!(back.shortcuts.ai_mode, cfg.shortcuts.ai_mode);
+        assert_eq!(back.warn_root, cfg.warn_root);
+        assert_eq!(back.ai.base_url, cfg.ai.base_url);
+        assert_eq!(back.ai.model, cfg.ai.model);
     }
 
     #[test]
@@ -653,5 +1089,82 @@ mod tests {
         let _ = std::fs::remove_file(&legacy);
         let _ = std::fs::remove_file(&current);
         let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn clear_data_dir_moves_data_and_keeps_secrets() {
+        // 版本不一致清空：业务数据进 backup，版本标记 / 机密 / 日志原地保留
+        let dir = std::env::temp_dir().join(format!("myterm-data-reset-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(CONFIG_FILE), "theme: latte\n").unwrap();
+        std::fs::write(dir.join(DB_FILE), b"db").unwrap();
+        std::fs::write(dir.join(format!("{DB_FILE}-wal")), b"wal").unwrap();
+        std::fs::write(dir.join(LEGACY_DB_FILE), b"legacy").unwrap();
+        std::fs::write(dir.join("pinned.json"), "[]").unwrap();
+        std::fs::write(dir.join(DATA_VERSION_FILE), "0.7.9\n").unwrap();
+        std::fs::write(dir.join("secrets.bin"), b"cipher").unwrap();
+        std::fs::write(dir.join("master.key"), [0u8; 32]).unwrap();
+        std::fs::create_dir_all(dir.join("logs")).unwrap();
+
+        // 自有目录：除保留项外全部清走
+        assert_eq!(clear_data_dir(&dir, Some("0.7.9"), true).unwrap(), 5);
+        assert!(!dir.join(CONFIG_FILE).exists());
+        assert!(!dir.join(DB_FILE).exists());
+        assert!(!dir.join("pinned.json").exists());
+        assert!(dir.join(DATA_VERSION_FILE).exists());
+        assert!(dir.join("secrets.bin").exists());
+        assert!(dir.join("master.key").exists());
+        assert!(dir.join("logs").exists());
+        // 旧数据可回滚：备份目录里应能找到数据库与配置
+        let backup = std::fs::read_dir(dir.join("backup"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert!(backup.join(DB_FILE).exists());
+        assert!(backup.join(CONFIG_FILE).exists());
+
+        // 便携模式（数据目录 = 程序目录）：只清名单内的数据文件，别的东西一律不动
+        let portable = dir.join("portable");
+        std::fs::create_dir_all(&portable).unwrap();
+        std::fs::write(portable.join(DB_FILE), b"db").unwrap();
+        std::fs::write(portable.join("pinned.json"), "[]").unwrap();
+        std::fs::write(portable.join("MyTerm.exe"), b"exe").unwrap();
+        std::fs::write(portable.join("WebView2Loader.dll"), b"dll").unwrap();
+        assert_eq!(clear_data_dir(&portable, None, false).unwrap(), 2);
+        assert!(!portable.join(DB_FILE).exists());
+        assert!(portable.join("MyTerm.exe").exists());
+        assert!(portable.join("WebView2Loader.dll").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_data_version_reads_marker_and_ignores_blank() {
+        let dir = std::env::temp_dir().join(format!("myterm-data-version-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(read_data_version(&dir), None);
+        // 空内容等价于没有标记
+        std::fs::write(dir.join(DATA_VERSION_FILE), "  \n").unwrap();
+        assert_eq!(read_data_version(&dir), None);
+        std::fs::write(dir.join(DATA_VERSION_FILE), format!("{APP_VERSION}\n")).unwrap();
+        assert_eq!(read_data_version(&dir), Some(APP_VERSION.to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn data_version_compatible_only_keeps_same_major_minor() {
+        // 主/次版本相同：补丁号差异沿用数据
+        assert!(data_version_compatible("0.8.3", "0.8.4"));
+        assert!(data_version_compatible("1.2.0-beta.1", "1.2.0"));
+        // 次版本或主版本变化：清空
+        assert!(!data_version_compatible("0.8.9", "0.9.0"));
+        assert!(!data_version_compatible("0.9.0", "1.0.0"));
+        // 旧标记无法解析（例如旧版写的是纯数字）：按不兼容处理
+        assert!(!data_version_compatible("1", "0.8.3"));
+        assert!(!data_version_compatible("garbage", "0.8.3"));
     }
 }

@@ -9,6 +9,7 @@
 //! 借 Shell 的 `IContextMenu` 拿到与资源管理器一致的菜单并同步等待用户选择，
 //! 选中项通过 `InvokeCommand` 执行（打开、复制路径、属性等由系统 / shell 扩展提供）。
 
+#[cfg(windows)]
 use std::process::Command;
 use tauri::State;
 
@@ -45,7 +46,8 @@ fn normalize_directory_arg(raw: &str) -> String {
     let mut s = raw.trim().trim_matches('"').trim().to_string();
     // 文件资源管理器在部分场景把路径写成 file:///D:/... URI
     if let Some(rest) = s.strip_prefix("file:///") {
-        s = rest.replace('/', "\\");
+        // 按当前平台的分隔符还原：Windows 反斜杠，类 Unix 保持正斜杠
+        s = rest.replace('/', std::path::MAIN_SEPARATOR_STR);
     }
     s
 }
@@ -140,6 +142,7 @@ pub fn set_shell_integration(enabled: bool) -> Result<(), String> {
 /// 参数可能留下 MSYS2 形态 `/c/...`，需先映射成 `C:/...` 再转反斜杠。
 ///
 /// 纯字符串变换，不涉及 IO，便于单测覆盖盘符根、UNC、MSYS2 等形态。
+#[cfg(any(windows, test))]
 fn normalize_shell_path(raw: &str) -> String {
     let unified = raw.trim().replace('\\', "/");
     if let Some(rest) = unified.strip_prefix('/') {

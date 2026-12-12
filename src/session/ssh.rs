@@ -465,7 +465,8 @@ fn persist_known_hosts(app: &AppHandle, map: &HashMap<String, String>) {
 }
 
 /// SSH 认证：优先公钥（public_key 引用），否则密码（保留现有方案）。
-async fn authenticate(
+/// `pub(crate)` 供 ferry 的无 PTY 连接复用同一套认证逻辑。
+pub(crate) async fn authenticate(
     session: &mut client::Handle<SshHandler>,
     params: &SshConnectParams,
     app: &AppHandle,
@@ -556,7 +557,7 @@ pub fn spawn_ssh_session(
 }
 
 /// 异步连接 + 装配 SSH 会话后台 task（读/写/攒包三合一）。连接失败仅记日志，
-/// 主机状态由调用方在 ensure_ssh_host 置 connecting，失败路径在此转 disconnected。
+/// 主机状态由调用方在 ensure_ssh_host 置 connecting，失败路径按剩余会话数重新推导。
 async fn ssh_connect_task(
     app: AppHandle,
     session_id: String,
@@ -584,9 +585,158 @@ async fn ssh_connect_task(
         let mgr = app.state::<crate::session::SessionManager>();
         let registry = app.state::<crate::session::SessionRegistry>();
         registry.kill_then_remove(&session_id);
-        mgr.set_host_status(&params.host_id, "disconnected");
         mgr.unregister_session(&session_id);
+        // 同主机可能还有其它会话在工作：按剩余会话数推导，不能把整台主机硬置为 disconnected
+        mgr.recompute_host_status(&params.host_id);
         let _ = app.emit("session-ended", session_id);
+    }
+}
+
+/// 数据摆渡专用连接：只完成 TCP + 认证，不开 PTY、不登记会话、不推 session-ended。
+///
+/// 与 `connect_and_run` 共用 Config/SshHandler/认证逻辑，但返回的 Handle 仅用于开 SFTP
+/// channel。russh 的 `client::connect` 内部已 spawn `session.run`，拿到 Handle 即可直接使用；
+/// 调用方把 Handle 登记到 `SessionRegistry::ssh_handles`，用完由 `ferry_release` 摘除并 drop。
+///
+/// # 参数
+/// - `params`：由 ferry 端点构造（cols/rows/cwd 对无 PTY 连接无意义）。
+///
+/// # 返回
+/// 底层 russh Handle 的 Arc（便宜的引用计数 clone，可被多处持有）。
+pub(crate) async fn ferry_connect(
+    app: &AppHandle,
+    params: &SshConnectParams,
+) -> Result<Arc<client::Handle<SshHandler>>, String> {
+    let config = Arc::new(Config::default());
+    let handler = SshHandler {
+        host: params.host.clone(),
+        port: params.port,
+        app: app.clone(),
+        known: Arc::new(std::sync::Mutex::new(load_known_hosts(app))),
+        x11: params.x11.clone(),
+    };
+    let mut session = client::connect(config, (params.host.as_str(), params.port), handler)
+        .await
+        .map_err(|e| format!("ssh 连接失败: {e}"))?;
+    let auth = authenticate(&mut session, params, app).await?;
+    if !auth.success() {
+        return Err("ssh 认证失败：凭证错误或认证方式不支持".into());
+    }
+    Ok(Arc::new(session))
+}
+
+/// 发给前端的 root 预警事件载荷。
+#[derive(serde::Serialize, Clone)]
+struct RootAlert {
+    session_id: String,
+    is_root: bool,
+}
+
+/// 登录身份探测：在同一 SSH 连接上开独立 exec channel 执行只读 `id -u`。
+///
+/// 仅在建立连接时执行一次；exec channel 以 sshd 登录用户身份运行，反映的是「登录身份」，
+/// 不能反映会话内 su/sudo 后的当前身份（那由 shell 钩子的 OSC 上报覆盖）。
+/// 命令输出异常 / 通道失败时返回 None，由调用方回退到用户名判断。
+async fn probe_login_uid(session: &client::Handle<SshHandler>) -> Option<u32> {
+    let mut chan = session.channel_open_session().await.ok()?;
+    chan.exec(true, "id -u").await.ok()?;
+    let mut out = String::new();
+    loop {
+        match chan.wait().await {
+            Some(russh::ChannelMsg::Data { data }) => {
+                if let Ok(s) = std::str::from_utf8(&data) {
+                    out.push_str(s);
+                }
+                // id -u 输出仅几字节，超长视为异常直接放弃
+                if out.len() > 16 {
+                    return None;
+                }
+            }
+            Some(russh::ChannelMsg::Close | russh::ChannelMsg::Eof) | None => break,
+            _ => {}
+        }
+    }
+    out.trim().parse().ok()
+}
+
+/// 增量扫描 OSC 序列 `ESC ] 777 ; R|U BEL` 的零分配字节状态机。
+///
+/// shell 钩子在每个提示符前输出 `R`（uid=0）或 `U`（非 0）；逐字节推进、跨包保持状态，
+/// 因此一个 OSC 序列被拆到两个 PTY 包里也能识别。只用一个 u8 状态字段，无堆分配、无 clone，
+/// 可安全放在 SSH 会话的 16ms 攒包循环里。
+#[derive(Default)]
+struct OscScanner {
+    /// 0=等 ESC；1..=4=依次匹配 `]777`；5=等 `;`；6=等 R/U；7=等 BEL
+    state: u8,
+    /// 状态 6 暂存的判定：R→true（root），U→false
+    pending: bool,
+}
+
+impl OscScanner {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    /// 喂入一段输出字节；返回本段中**最后一条**完整 root 上报（无则 None）。
+    /// 逐字节推进、跨包保持状态，因此 OSC 序列被拆到两个 PTY 包也能识别；
+    /// 一段里含多条时取最后一条（最新状态优先）。全程零分配、无 clone。
+    fn feed(&mut self, bytes: &[u8]) -> Option<bool> {
+        let mut found = None;
+        for &b in bytes {
+            match self.state {
+                0 => {
+                    if b == 0x1b {
+                        self.state = 1;
+                    }
+                }
+                1..=4 => {
+                    // 依次匹配 `]` `7` `7` `7`（state 1..=4 对应索引 0..=3）
+                    const TAIL: &[u8; 4] = b"]777";
+                    if b == TAIL[(self.state - 1) as usize] {
+                        self.state += 1;
+                    } else if b == 0x1b {
+                        // 中途遇到新的 ESC：从新序列重新开始（兼容半截序列后紧跟新序列）
+                        self.state = 1;
+                    } else {
+                        self.state = 0;
+                    }
+                }
+                5 => {
+                    if b == b';' {
+                        self.state = 6;
+                    } else if b == 0x1b {
+                        self.state = 1;
+                    } else {
+                        self.state = 0;
+                    }
+                }
+                6 => match b {
+                    b'R' => {
+                        self.pending = true;
+                        self.state = 7;
+                    }
+                    b'U' => {
+                        self.pending = false;
+                        self.state = 7;
+                    }
+                    0x1b => self.state = 1,
+                    _ => self.state = 0,
+                },
+                7 => {
+                    if b == 0x07 {
+                        // BEL：序列完整，记录判定并复位，继续扫描本包剩余字节
+                        self.state = 0;
+                        found = Some(self.pending);
+                    } else if b == 0x1b {
+                        self.state = 1;
+                    } else {
+                        self.state = 0;
+                    }
+                }
+                _ => self.state = 0,
+            }
+        }
+        found
     }
 }
 
@@ -624,6 +774,18 @@ async fn connect_and_run(
     if close_rx.try_recv().is_ok() {
         return Err("ssh 会话在认证完成后已关闭".into());
     }
+
+    // root 预警：仅在开关开启时探测登录身份。以 exec `id -u` 为准（用户名可能是别名），
+    // 探测失败回退到「用户名 root」。关闭时 initial_root 恒为 false，且后续不注入钩子、不解析 OSC。
+    let warn_root = app.state::<crate::config::ConfigState>().warn_root();
+    let initial_root = if warn_root {
+        match probe_login_uid(&session).await {
+            Some(uid) => uid == 0,
+            None => params.user == "root",
+        }
+    } else {
+        false
+    };
 
     let channel = session
         .channel_open_session()
@@ -690,6 +852,27 @@ async fn connect_and_run(
         }
     }
 
+    // root 预警钩子：shell 就绪后注册「每次出提示符前上报当前 uid」的 OSC 序列。
+    // 仅 bash（PROMPT_COMMAND）/ zsh（precmd_functions）生效，POSIX sh 无钩子则退化为仅登录身份判定。
+    // 已知边界：su - / sudo -i 重置环境会丢失钩子，exec channel 又永远以登录身份运行，
+    // 故这类切换不会被感知；plain su / exit 退回普通用户可被钩子捕捉。该信号可被用户伪造，
+    // 仅作 UI 预警、非安全边界。注入串固定无外部输入，不引入命令注入面；失败只 warn 不阻断连接。
+    if warn_root {
+        // 复用 cd 注入的就绪延时语义；即便无 cwd 也单独等待，确保 shell 已完成初始化
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        // 每个提示符前打印 `ESC ] 777 ; R|U BEL`：uid=0 → R，否则 U。
+        // bash 用 PROMPT_COMMAND（带重复注册护栏，避免重连/叠加时重复上报）；zsh 用 precmd_functions。
+        const HOOK_CMD: &str = concat!(
+            " __mt_uid(){ [ \"${UID:-0}\" -eq 0 ] && printf '\\033]777;R\\007' || printf '\\033]777;U\\007'; }; ",
+            "if [ -n \"$BASH_VERSION\" ]; then ",
+            "case \";${PROMPT_COMMAND};\" in *\";__mt_uid;\"*) ;; *) PROMPT_COMMAND=\"__mt_uid${PROMPT_COMMAND:+;$PROMPT_COMMAND}\";; esac; ",
+            "elif [ -n \"$ZSH_VERSION\" ]; then precmd_functions+=(__mt_uid); fi\r"
+        );
+        if let Err(e) = channel.data_bytes(HOOK_CMD.as_bytes()).await {
+            log::warn!("ssh root 预警: 注入 shell 钩子失败（会话仍可用）: {e}");
+        }
+    }
+
     // shell 就绪后最后确认一次：期间用户关了 tab 就不登记会话，避免幽灵连接
     if close_rx.try_recv().is_ok() {
         return Err("ssh 会话在 shell 就绪前已关闭".into());
@@ -709,6 +892,7 @@ async fn connect_and_run(
         app.clone(),
         session_id.to_string(),
         params.host_id.clone(),
+        initial_root,
         handle,
         channel,
         term_state,
@@ -724,12 +908,16 @@ async fn connect_and_run(
 ///
 /// 读与写共用同一 russh Channel（split 为 read/write 半端：读用 `wait`、写用 `data`/`window_change`，互不冲突）。
 /// select! 五路：关闭信号 / 键盘输入 / resize / 16ms tick / 远端数据；任意一路结束即退出。
+///
+/// 同时维护 root 预警状态：登录身份作为初值，shell 钩子的 OSC 上报为更权威的当前身份，
+/// 仅在状态翻转时 emit `root-alert`，避免每个提示符都推 IPC。
 // 参数较多但拆 builder 反而更糟（CODING_STANDARD §17 明确允许 too_many_arguments）
 #[allow(clippy::too_many_arguments)]
 async fn ssh_session_task(
     app: AppHandle,
     session_id: String,
     host_id: String,
+    initial_root: bool,
     _session: Arc<client::Handle<SshHandler>>,
     channel: russh::Channel<russh::client::Msg>,
     term_state: Arc<std::sync::Mutex<TermState>>,
@@ -742,6 +930,21 @@ async fn ssh_session_task(
 
     let pty_out = DropOldQueue::new(CHANNEL_CAP);
     let mut ticker = tokio::time::interval(Duration::from_millis(FLUSH_INTERVAL_MS));
+
+    // root 预警状态：登录身份为初值，OSC 上报（若有）覆盖；仅翻转时 emit
+    let mut osc_scanner = OscScanner::new();
+    let mut current_root = initial_root;
+    let mut last_emitted: Option<bool> = None;
+    if initial_root {
+        let _ = app.emit(
+            "root-alert",
+            RootAlert {
+                session_id: session_id.clone(),
+                is_root: true,
+            },
+        );
+        last_emitted = Some(true);
+    }
 
     loop {
         tokio::select! {
@@ -776,6 +979,11 @@ async fn ssh_session_task(
                         st.resize(cols, rows);
                     }
                     for bytes in pty_out.drain() {
+                        // root 预警：在喂给 Term 前扫描 shell 钩子的 OSC 上报。
+                        // 状态机零分配、跨包保持，不碰 Term 内部，不增加锁竞争。
+                        if let Some(is_root) = osc_scanner.feed(&bytes) {
+                            current_root = is_root;
+                        }
                         st.feed_bytes(&bytes);
                     }
                     // 终端应答（DSR 光标位置报告等）写回远端，否则远端 readline 定位不到光标
@@ -788,6 +996,17 @@ async fn ssh_session_task(
                 };
                 if !replies.is_empty() {
                     let _ = write_half.data(std::io::Cursor::new(replies)).await;
+                }
+                // root 状态翻转才 emit，避免每个提示符都推一次 IPC
+                if last_emitted != Some(current_root) {
+                    let _ = app.emit(
+                        "root-alert",
+                        RootAlert {
+                            session_id: session_id.clone(),
+                            is_root: current_root,
+                        },
+                    );
+                    last_emitted = Some(current_root);
                 }
                 if let Some(snapshot) = snapshot {
                     let _ = app.emit("session-output", snapshot);
@@ -807,7 +1026,7 @@ async fn ssh_session_task(
         }
     }
 
-    // 退出：远端断开或用户关闭 → 移出注册表 + 注销会话 + 主机状态转 disconnected，
+    // 退出：远端断开或用户关闭 → 移出注册表 + 注销会话 + 按剩余会话数重算主机状态，
     // 并通知前端关闭对应 tab。不同步移出注册表会残留僵尸 handle（Term 常驻内存）；
     // 前端保留 tab 也只会得到无法输入/滚动的死视图，故按 id 幂等关闭。
     let registry = app.state::<crate::session::SessionRegistry>();
@@ -815,14 +1034,59 @@ async fn ssh_session_task(
     registry.kill_then_remove(&session_id);
     registry.detach_ssh_handle(&session_id);
     mgr.unregister_session(&session_id);
-    mgr.set_host_status(&host_id, "disconnected");
+    // 同主机其它会话仍在工作时保持 connected，只有会话归零才置 disconnected
+    mgr.recompute_host_status(&host_id);
     let _ = app.emit("session-ended", session_id.clone());
+    // 会话结束清掉前端残留的 root 预警状态（前端 session-ended 也会清理，这里双保险）
+    if last_emitted == Some(true) {
+        let _ = app.emit(
+            "root-alert",
+            RootAlert {
+                session_id: session_id.clone(),
+                is_root: false,
+            },
+        );
+    }
     log::info!("ssh session ended: {session_id}");
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse_x11_display;
+    use super::{parse_x11_display, OscScanner};
+
+    /// root 上报 OSC 序列：ESC ] 777 ; R|U BEL
+    fn osc(payload: u8) -> Vec<u8> {
+        vec![0x1b, b']', b'7', b'7', b'7', b';', payload, 0x07]
+    }
+
+    #[test]
+    fn osc_scanner_single_packet() {
+        let mut s = OscScanner::new();
+        assert_eq!(s.feed(&osc(b'R')), Some(true), "R 应识别为 root");
+        assert_eq!(s.feed(&osc(b'U')), Some(false), "U 应识别为非 root");
+        // 状态复位后可继续识别
+        assert_eq!(s.feed(&osc(b'R')), Some(true));
+    }
+
+    #[test]
+    fn osc_scanner_split_across_packets() {
+        let mut s = OscScanner::new();
+        let full = osc(b'R');
+        // 拆成两段：前半段未收齐，返回 None；后半段补齐后返回 Some(true)
+        assert_eq!(s.feed(&full[..5]), None);
+        assert_eq!(s.feed(&full[5..]), Some(true));
+    }
+
+    #[test]
+    fn osc_scanner_ignores_noise_and_takes_last_in_packet() {
+        let mut s = OscScanner::new();
+        // 普通输出（含单独 ESC/半截序列）不应误报
+        assert_eq!(s.feed(b"hello $ \x1b[32m world \x1b]777;R"), None);
+        // 一段里两条上报：取最后一条（最新状态优先）
+        let mut two = osc(b'R');
+        two.extend_from_slice(&osc(b'U'));
+        assert_eq!(s.feed(&two), Some(false));
+    }
 
     #[test]
     fn x11_display_display_semantics() {

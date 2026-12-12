@@ -12,6 +12,7 @@ import { applyTheme, applyUiFontSize } from "../theme/theme";
 import { readBootTheme } from "../theme/bootTheme";
 import { setTraceEnabled } from "../lib/cursorTrace";
 import { splitCombos } from "../lib/shortcuts";
+import { readCachedLocale, setLocale } from "../lib/i18n";
 
 /** 快捷键（字符串格式如 `Ctrl+Shift+P`，支持逗号分隔多组合键；空串=禁用） */
 export interface ShortcutConfig {
@@ -22,10 +23,32 @@ export interface ShortcutConfig {
   paste: string;
   clearScreen: string;
   closeTab: string;
+  /** 主标签：标题栏主机标签页（同一主机的会话归为一组） */
+  nextMainTab: string;
+  prevMainTab: string;
+  /** 子标签：当前主机内的会话标签（分屏时同主机的标签也计入） */
   nextTab: string;
   prevTab: string;
   selectAll: string;
   openSettings: string;
+  /** 唤起 / 退出 AI 模式输入栏 */
+  aiMode: string;
+}
+
+/** AI 助手配置（OpenAI 兼容协议）；API Key 不在这里，单独存加密 secrets */
+export interface AiConfig {
+  /** 接口根地址：填到 /v1 即可，调用时自动追加 /chat/completions */
+  baseUrl: string;
+  /** 模型名 */
+  model: string;
+  /** 采样温度 0-2 */
+  temperature: number;
+  /** 单次回复最大 token，0=不传 */
+  maxTokens: number;
+  /** git commit 提交信息格式模板：`{msg}`=AI 信息、`{id}`=功能号；留空按 `{msg}` 处理 */
+  commitFormat: string;
+  /** 功能号默认值（AI 提交气泡里预填、可改）；留空则模板中的 `{id}` 处不追加内容 */
+  commitIssue: string;
 }
 
 /** 与 Rust `config::AppConfig` 字段一一对应（camelCase） */
@@ -51,8 +74,9 @@ export interface AppConfig {
   shellEnhancement: boolean;
   /** 前端诊断日志（光标跟踪黑匣子 ct()）：默认关闭；排查光标/渲染问题时在设置页开启 */
   enableDiagnostics: boolean;
-  /** 命令历史提示方式：list=候选列表弹窗（按频度列 5 条）；ghost=光标后半透明幽灵文字；off=完全关闭候选提示 */
-  historyHintMode: "list" | "ghost" | "off";
+  /** 命令历史提示方式：list=候选列表弹窗（按频度列 5 条）；ghost=光标后半透明幽灵文字；
+   *  ai=提示符空闲时由模型预测下一条命令并以幽灵文字提示；off=完全关闭候选提示 */
+  historyHintMode: "list" | "ghost" | "ai" | "off";
   /** 双击 tab 标题 / 连接树会话节点的行为：none=无动作；duplicate=复制开新 tab（默认）；rename=进入重命名 */
   tabDoubleClickAction: "none" | "duplicate" | "rename";
   /** 主机子标签栏：true（默认）时 pane 内标签栏只列当前主机的会话；false 时列该 pane 内全部标签。
@@ -60,12 +84,18 @@ export interface AppConfig {
   hostSubTabs: boolean;
   /** 本机 X Server（vcxsrv.exe）完整路径；留空时不指定固定路径，真需要时未找到会提示安装 */
   x11XserverPath: string;
+  /** SSH 会话处于 root 时显示红色光晕预警（默认开启）；关闭后不探测、不注入钩子、不渲染光晕 */
+  warnRoot: boolean;
+  /** 「git commit 时 AI 辅助」气泡是否已使用过：用过一次后不再自动提示 */
+  gitAiHintSeen: boolean;
+  /** AI 助手（OpenAI 兼容协议） */
+  ai: AiConfig;
   shortcuts: ShortcutConfig;
 }
 
 /** 默认值（与 Rust Default 保持一致；后端不可用时也能正常渲染） */
 export const DEFAULT_CONFIG: AppConfig = {
-  theme: "dracula",
+  theme: "latte",
   language: "zh-CN",
   uiFontSize: 13,
   terminalFontSize: 14,
@@ -87,6 +117,16 @@ export const DEFAULT_CONFIG: AppConfig = {
   tabDoubleClickAction: "duplicate",
   hostSubTabs: true,
   x11XserverPath: "",
+  warnRoot: true,
+  gitAiHintSeen: false,
+  ai: {
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-4o-mini",
+    temperature: 0.2,
+    maxTokens: 1024,
+    commitFormat: "{msg}",
+    commitIssue: "",
+  },
   shortcuts: {
     commandPalette: "Ctrl+Shift+P",
     search: "Ctrl+Shift+F,Alt+F",
@@ -95,10 +135,13 @@ export const DEFAULT_CONFIG: AppConfig = {
     paste: "Ctrl+Shift+V,Shift+Insert,Alt+V",
     clearScreen: "Ctrl+Shift+K,Ctrl+L",
     closeTab: "Ctrl+W,Alt+Q",
-    nextTab: "Ctrl+Tab,Ctrl+PgDn",
-    prevTab: "Ctrl+Shift+Tab,Ctrl+PgUp",
+    nextMainTab: "Ctrl+Tab",
+    prevMainTab: "Ctrl+Shift+Tab",
+    nextTab: "Ctrl+Right",
+    prevTab: "Ctrl+Left",
     selectAll: "Ctrl+Shift+A",
-    openSettings: "Ctrl+,",
+    openSettings: "Alt+,",
+    aiMode: "Alt+I",
   },
 };
 
@@ -111,7 +154,7 @@ function mergeShortcuts(
     const def = DEFAULT_CONFIG.shortcuts[key];
     const user = (raw?.[key] ?? def) as string;
     if (!def || user === def) continue; // 未覆盖或完全等于默认，保持原样
-    // 用 splitCombos 拆分：主键本身可能是逗号（如 openSettings 默认 "Ctrl+,"），
+    // 用 splitCombos 拆分：主键本身可能是逗号（如 openSettings 默认 "Alt+,"），
     // 直接 split(",") 会把它切成 "Ctrl+" 和空串，导致欢迎页展示的键位与实际绑定不一致。
     const userSet = new Set(
       splitCombos(user)
@@ -130,14 +173,19 @@ function mergeShortcuts(
 const normalize = (raw: Partial<AppConfig>): AppConfig => ({
   ...DEFAULT_CONFIG,
   ...raw,
+  ai: { ...DEFAULT_CONFIG.ai, ...(raw.ai ?? {}) },
   shortcuts: mergeShortcuts(raw.shortcuts),
 });
 
 export const useConfigStore = defineStore("config", () => {
   // 首帧先采用上次主题（与 index.html 内联脚本同源），避免 store 创建时同步 apply()
-  // 把刚着好的启动底色覆盖回默认主题（当前为 Dracula）；cfg.load() 随后用 config.yaml 校正并回写缓存。
+  // 把刚着好的启动底色覆盖回默认主题（当前为 Latte）；cfg.load() 随后用 config.yaml 校正并回写缓存。
+  // 界面语言同理取上次的缓存值，避免英文用户先看到一帧中文。
   const config = ref<AppConfig>(
-    normalize({ theme: readBootTheme()?.id ?? DEFAULT_CONFIG.theme }),
+    normalize({
+      theme: readBootTheme()?.id ?? DEFAULT_CONFIG.theme,
+      language: readCachedLocale(),
+    }),
   );
   /** 配置是否已从后端加载（加载前的修改也会落盘，但可能被覆盖，UI 可据此禁用） */
   const loaded = ref(false);
@@ -147,6 +195,8 @@ export const useConfigStore = defineStore("config", () => {
   const apply = () => {
     applyTheme(config.value.theme);
     applyUiFontSize(config.value.uiFontSize);
+    // 界面语言：启动 hydrate 与设置页切换都走这里，切换即时生效
+    setLocale(config.value.language);
   };
 
   /** 启动 hydrate 期间为 true：读回配置触发的 watch 只应用主题，不做「读后立即写回」 */

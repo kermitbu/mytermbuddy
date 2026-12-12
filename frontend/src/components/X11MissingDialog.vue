@@ -12,6 +12,7 @@ import { onMounted, onUnmounted, ref } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { usePanelStore } from "../stores/panelStore";
+import { t } from "../lib/i18n";
 
 /** VcXsrv 官方 21.1.16.1 noadmin 安装包直链（免管理员权限，GPL，用户自行获取）。
  *  用 opener 插件交系统浏览器打开，Webview 里 a[target=_blank] 会被拦截。 */
@@ -67,29 +68,27 @@ onUnmounted(() => {
 <template>
   <Teleport to="body">
     <div v-if="open" class="modal-mask" @click.self="close">
-      <div class="modal x11-dialog" role="dialog" aria-modal="true" aria-label="X11 转发未就绪">
-        <div class="modal-title">X11 转发未就绪</div>
+      <div class="modal x11-dialog" role="dialog" aria-modal="true" :aria-label="t('dialog.x11.aria')">
+        <div class="modal-title">{{ t("dialog.x11.title") }}</div>
         <div class="modal-body">
           <p class="modal-desc">
-            SSH 会话已启用 X11 转发，但本机未找到 X Server（VcXsrv），远端图形程序暂时无法显示。
-            SSH 终端本身仍可正常使用。
+            {{ t("dialog.x11.desc") }}
           </p>
-          <p v-if="display" class="x11-detail">期望的本地地址：<code>{{ display }}</code></p>
+          <p v-if="display" class="x11-detail">{{ t("dialog.x11.expected") }}<code>{{ display }}</code></p>
           <ol class="x11-steps">
             <li>
-              下载并安装 VcXsrv（GPL，需自行获取，推荐免管理员权限版）：
-              <button type="button" class="x11-link" @click="openRelease">下载 VcXsrv 21.1.16.1（noadmin）</button>
+              {{ t("dialog.x11.step1") }}
+              <button type="button" class="x11-link" @click="openRelease">{{ t("dialog.x11.download") }}</button>
             </li>
             <li>
-              打开 <strong>设置 → X11 转发</strong>，在「X Server 路径」填写 <code>vcxsrv.exe</code> 的完整路径，
-              或点「浏览…」选择文件。
+              {{ t("dialog.x11.step2Prefix") }} <strong>{{ t("dialog.x11.step2Label") }}</strong>{{ t("dialog.x11.step2Mid") }} <code>vcxsrv.exe</code>{{ t("dialog.x11.step2Suffix") }}
             </li>
-            <li>关闭本弹窗后，重新打开该 SSH 会话的终端标签即可重试。</li>
+            <li>{{ t("dialog.x11.step3") }}</li>
           </ol>
         </div>
         <div class="modal-actions">
-          <button class="btn ok" @click="gotoSettings">打开设置</button>
-          <button class="btn" @click="close">知道了</button>
+          <button class="btn ok" @click="gotoSettings">{{ t("dialog.x11.openSettings") }}</button>
+          <button class="btn" @click="close">{{ t("dialog.x11.gotIt") }}</button>
         </div>
       </div>
     </div>

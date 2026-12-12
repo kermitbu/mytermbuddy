@@ -19,7 +19,7 @@
 | `Alt+V` | 粘贴到终端 | 可配置 `paste`（与 `Ctrl+Shift+V`/`Shift+Insert` 并列） | `TerminalCanvas.vue` 终端内 |
 | `Alt+F1` | 一键切换三栏（活动栏 Dock + 左右侧栏）：任一栏可见则全部隐藏，全隐藏则全部恢复 | 硬编（仅 `Alt`，按物理键位 `F1`） | `App.vue` 窗口捕获，终端聚焦时；输入框聚焦不触发 |
 | `Alt+T` | 切换时间戳显示 | 硬编（仅 `Alt`，不响应 `Ctrl/Shift/Meta+Alt+T`） | `App.vue` 窗口捕获，终端聚焦时；输入框聚焦不触发 |
-| `Alt+Shift+S/F/Q/D/C/H/M/T` | 切换对应 Dock 面板（会话 / 文件 / 搜索 / SSH 密钥 / 快速命令 / 命令历史 / 资源监控 / 主题） | 硬编固定映射 `PANEL_SHORTCUTS` | `panelStore.ts` 定义，`App.vue` 捕获阶段匹配 |
+| `Alt+Shift+S/F/Q/D/C/H/M/V` | 切换对应 Dock 面板（会话 / 文件 / 搜索 / SSH 密钥 / 快速命令 / 命令历史 / 资源监控 / 数据摆渡） | 硬编固定映射 `PANEL_SHORTCUTS` | `panelStore.ts` 定义，`App.vue` 捕获阶段匹配 |
 | `Alt+K` / `Alt+J` | 命令中心 / 历史候选中上移 / 下移 | 硬编（vim 风格） | `CommandCenter.vue`、`TerminalCanvas.vue` 候选列表内 |
 | `Alt+L` | 命令中心执行选中项 / 终端采用当前候选（补到输入行不执行） | 硬编 | `CommandCenter.vue`、`TerminalCanvas.vue`；与原「切换行号」无关，行号改由设置页 / 终端右键菜单开关 |
 | `Alt+H` | 关闭命令中心 / 关闭终端候选提示（保留已输入内容） | 硬编 | `CommandCenter.vue`、`TerminalCanvas.vue` |
@@ -38,10 +38,11 @@
 
 | 键位 | 功能 | 类型 | 来源 / 作用域 |
 |------|------|------|---------------|
-| `Ctrl+,` | 打开设置 | 可配置 `openSettings` | `App.vue` 窗口捕获（解析已特判 `Ctrl+Comma` 写法） |
+| `Alt+,` | 打开设置 | 可配置 `openSettings` | `App.vue` 窗口捕获（解析已特判 `Alt+Comma` 写法；`Ctrl+,` 在 Windows 上常被输入法抢占，故默认改为 `Alt+,`） |
 | `Ctrl+L` | 清屏（清空回滚） | 可配置 `clearScreen`（与 `Ctrl+Shift+K` 并列） | `TerminalCanvas.vue` 终端内 |
-| `Ctrl+Tab` / `Ctrl+PgDn` | 下一个标签 | 可配置 `nextTab` | `App.vue` 窗口捕获，**全局跨分屏** |
-| `Ctrl+PgUp` | 上一个标签（与 `Ctrl+Shift+Tab` 并列） | 可配置 `prevTab` | `App.vue` 窗口捕获，全局跨分屏 |
+| `Ctrl+Tab` | 下一个主标签（标题栏主机标签页） | 可配置 `nextMainTab` | `App.vue` 窗口捕获，按主机分组切换 |
+| `Ctrl+Right` | 下一个子标签（当前主机的会话标签） | 可配置 `nextTab` | `App.vue` 窗口捕获，限当前主机 |
+| `Ctrl+Left` | 上一个子标签 | 可配置 `prevTab` | 同上 |
 | `Ctrl+Insert` | 复制终端选区 | 可配置 `copy` | `TerminalCanvas.vue` 终端内 |
 | `Ctrl+B` | 切换主侧栏显隐 | 硬编 | `TitleBar.vue` 全局 |
 | `Ctrl+=` / `Ctrl++` | 放大终端字号 | 硬编 | `TerminalCanvas.vue` 窗口捕获，全局（焦点不在终端也生效） |
@@ -52,7 +53,7 @@
 说明：
 - 配置值为空串表示**禁用**该快捷键；输入框聚焦（含命令中心输入框）时不触发全局快捷键，终端 IME 承载层例外。
 - `Ctrl+L` 与 `Ctrl+W` 被应用占用，Bash 提示里这两条会动态注明/过滤。
-- 标签切换为**全局跨分屏**：所有 pane 的 tab 按视觉顺序（左→右、上→下）串成序列，到当前 pane 末尾会进入下一个 pane，首尾循环相连。
+- 标签切换分两级：**主标签**＝标题栏按主机分组的标签页（`Ctrl+Tab` / `Ctrl+Shift+Tab`，切回该主机最近激活的会话）；**子标签**＝当前主机内的会话标签（`Ctrl+Right` / `Ctrl+Left`，分屏时同主机跨 pane 的标签也计入，只在当前主机内循环）。
 
 ---
 
@@ -67,7 +68,7 @@
 | `Ctrl+Shift+V` | 粘贴到终端 | 可配置 `paste` | `TerminalCanvas.vue` 终端内 |
 | `Ctrl+Shift+K` | 清屏（清空回滚） | 可配置 `clearScreen`（与 `Ctrl+L` 并列） | `TerminalCanvas.vue` 终端内 |
 | `Ctrl+Shift+A` | 全选终端内容 | 可配置 `selectAll` | `TerminalCanvas.vue` 终端内 |
-| `Ctrl+Shift+Tab` | 上一个标签（与 `Ctrl+PgUp` 并列） | 可配置 `prevTab` | `App.vue` 窗口捕获，全局跨分屏 |
+| `Ctrl+Shift+Tab` | 上一个主标签（标题栏主机标签页） | 可配置 `prevMainTab` | `App.vue` 窗口捕获，按主机分组切换 |
 | `Ctrl+Shift+B` | 切换活动栏显隐 | 硬编 | `TitleBar.vue` 全局 |
 
 > 命令中心内再按 `Ctrl+Shift+P` 可关闭面板；其输入框聚焦时其它全局快捷键让位，仅此组合与面板内导航键生效。
@@ -147,7 +148,7 @@
 1. **`Alt+T` 全局语义抢了 Bash 的 `Alt+T`**：终端聚焦时按 `Alt+T`，全局 `onGlobalShortcut` 在捕获阶段拦截切换时间戳；Bash 提示里的「交换两个单词」在 MyTerm 终端内实际送不到 shell。要么接受覆盖，要么把 `Alt+T` 改成别的修饰键，要么把时间戳快捷键改成可配置。
 2. ~~**`Alt+L` 双语义**~~：已修复——`Alt+L` 不再全局切换行号，统一为终端「采用候选」/命令中心「执行选中项」的选择键。
 3. **`Ctrl+L` 与 `Ctrl+W` 被应用占用**：Bash 提示里这两条会动态注明/过滤，不会误导用户去用送不到的键。
-4. **`openSettings: "Ctrl+,"` 解析已修复**：逗号同时是多组合分隔符与按键本身，解析层已特判（`splitCombos` 把组合内 `+` 后的逗号改写为 `+Comma`）；改值时建议用 `Ctrl+,`，不要写成 `Ctrl+Comma`。
+4. **`openSettings` 默认值已从 `Ctrl+,` 改为 `Alt+,`**：`Ctrl+,` 在 Windows 上常被输入法（中英标点切换等）抢占，按不出来；`Alt+,` 在本应用与系统层均无冲突。旧配置里仍等于旧默认 `Ctrl+,` 的会在加载时自动迁移，用户自定义过的组合保持原样。解析注意：逗号同时是多组合分隔符与按键本身，解析层已特判（`splitCombos` 把组合内 `+` 后的逗号改写为 `+Comma`）；改值时建议用 `Alt+,`，不要写成 `Alt+Comma`。
 5. **硬编项建议纳入可配置**：`Alt+T`（时间戳）、`Ctrl+B`/`Ctrl+Shift+B`/`Ctrl+Alt+B`（布局）、`Alt+Shift+…`（Dock 面板）均硬编码。若要让用户改键，需加入 `ShortcutConfig` 并改用 `comboMatches` 匹配。
 6. **快速命令快捷键与全局键的冲突**：快速命令在全局阶段按录制键直接触发（如种子 `Ctrl+Alt+T`），录制时避开上表已占用组合；TODO(Phase 9) 收编进统一快捷键管理。
 7. **远端 SSH 的 shell 识别**：远端会话前端拿不到真实 shell，统一按 `Bash` 展示提示；精准化需后端在 `session-list` 回传 shell 字段（`normalizeShell` 已支持 `pwsh/powershell/cmd/zsh/fish`）。

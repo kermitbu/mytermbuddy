@@ -14,6 +14,8 @@
  *   cmd        = 0xebc4             —— 本地 cmd（cod-terminal_cmd）
  *   gitbash    = 0xec71             —— 本地 Git Bash（cod-terminal_git_bash）
  *   bullhorn   = nf-fa-bullhorn     (喇叭，0xf0a1)  —— 群发视图
+ *   gear       = nf-fa-cog          (齿轮，0xf013)  —— 设置页视图 tab
+ *   robot      = nf-md-robot        (机器人，0xf06a9) —— AI 模式的提示符前缀（画布内绘制）
  */
 export const NERD = {
   linux: 0xf17c,
@@ -24,6 +26,8 @@ export const NERD = {
   cmd: 0xebc4,
   gitbash: 0xec71,
   bullhorn: 0xf0a1,
+  gear: 0xf013,
+  robot: 0xf06a9,
 } as const;
 
 /** codepoint → 可渲染字符串 */

@@ -10,9 +10,10 @@
  * 折叠状态来自 sessionStore.collapsedGroups（按 id 记录）。
  */
 import { ref, onMounted, onUnmounted } from "vue";
-import { useSessionStore, ROOT_GROUP_ID, LOCAL_ENV_GROUP } from "../stores/sessionStore";
+import { useSessionStore, ROOT_GROUP_ID, LOCAL_ENV_GROUP, groupDisplayName } from "../stores/sessionStore";
 import type { Host, HostGroup, DropPosition } from "../stores/sessionStore";
 import { hostGlyph, hostGlyphColor, nf } from "../theme/nerdIcons";
+import { t } from "../lib/i18n";
 
 defineOptions({ name: "GroupTree" });
 defineProps<{ groups: HostGroup[]; depth: number }>();
@@ -94,10 +95,10 @@ const deleteGroupCtx = (g: HostGroup, deleteHosts = false) => {
   const count = countGroupHosts(g);
   const tip =
     count === 0
-      ? `确定删除分组「${g.name}」？`
+      ? t("groupTree.confirmDeleteEmpty", { name: groupDisplayName(g.name) })
       : deleteHosts
-        ? `分组「${g.name}」下还有 ${count} 台主机，将连同主机及其已开终端一并删除，操作不可恢复。确定吗？`
-        : `分组「${g.name}」下还有 ${count} 台主机，删除分组后这些主机将移动到上一级分组。确定吗？`;
+        ? t("groupTree.confirmDeleteGroupWithHosts", { name: groupDisplayName(g.name), count })
+        : t("groupTree.confirmDeleteGroupMoveHosts", { name: groupDisplayName(g.name), count });
   if (!window.confirm(tip)) return;
   session.deleteGroup(g.id, { deleteHosts });
 };
@@ -107,7 +108,7 @@ const closeCtxMenu = () => {
 
 /** 右键「删除」：二次确认后真正删除（清分组树 + 关 tab + 同步后端） */
 const deleteHostCtx = (h: Host) => {
-  if (window.confirm(`确定删除连接「${h.name}」？\n该操作不可恢复，且会关闭其所有已开终端。`)) {
+  if (window.confirm(t("groupTree.confirmDeleteHost", { name: h.name }))) {
     session.deleteHost(h.id);
   }
 };
@@ -302,7 +303,7 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
       <span class="sp-caret" :class="{ 'is-collapsed': session.collapsedGroups[g.id] }">
         <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
       </span>
-      <span class="sp-group-name">{{ g.name }}</span>
+      <span class="sp-group-name">{{ groupDisplayName(g.name) }}</span>
     </div>
     <div
       v-show="isRootGroup(g) || !session.collapsedGroups[g.id]"
@@ -361,19 +362,19 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
         @click.stop
       >
         <template v-if="ctxMenu.kind === 'host'">
-          <div class="ctx-item" @click="openHost(ctxMenu.host); closeCtxMenu()">打开</div>
-          <div class="ctx-item" @click="startRename(ctxMenu.host); closeCtxMenu()">重命名</div>
-          <div class="ctx-item" @click="session.openEditHost(ctxMenu.host); closeCtxMenu()">编辑</div>
-          <div v-if="ctxMenu.host.address" class="ctx-item" @click="session.requestDuplicateHost(ctxMenu.host); closeCtxMenu()">复制为新主机</div>
-          <div class="ctx-item danger" @click="deleteHostCtx(ctxMenu.host); closeCtxMenu()">删除</div>
+          <div class="ctx-item" @click="openHost(ctxMenu.host); closeCtxMenu()">{{ t("groupTree.open") }}</div>
+          <div class="ctx-item" @click="startRename(ctxMenu.host); closeCtxMenu()">{{ t("groupTree.rename") }}</div>
+          <div class="ctx-item" @click="session.openEditHost(ctxMenu.host); closeCtxMenu()">{{ t("groupTree.edit") }}</div>
+          <div v-if="ctxMenu.host.address" class="ctx-item" @click="session.requestDuplicateHost(ctxMenu.host); closeCtxMenu()">{{ t("groupTree.duplicateAsHost") }}</div>
+          <div class="ctx-item danger" @click="deleteHostCtx(ctxMenu.host); closeCtxMenu()">{{ t("groupTree.delete") }}</div>
         </template>
         <template v-else>
-          <div v-if="isLocalEnvGroup(ctxMenu.group)" class="ctx-item disabled" title="本地环境分组不可删除">本地环境不可删除</div>
+          <div v-if="isLocalEnvGroup(ctxMenu.group)" class="ctx-item disabled" :title="t('groupTree.localEnvLockedTitle')">{{ t("groupTree.localEnvLocked") }}</div>
           <template v-else-if="countGroupHosts(ctxMenu.group) > 0">
-            <div class="ctx-item" @click="deleteGroupCtx(ctxMenu.group, false); closeCtxMenu()">删除分组（主机上移）</div>
-            <div class="ctx-item danger" @click="deleteGroupCtx(ctxMenu.group, true); closeCtxMenu()">删除分组及主机</div>
+            <div class="ctx-item" @click="deleteGroupCtx(ctxMenu.group, false); closeCtxMenu()">{{ t("groupTree.deleteGroupMoveHosts") }}</div>
+            <div class="ctx-item danger" @click="deleteGroupCtx(ctxMenu.group, true); closeCtxMenu()">{{ t("groupTree.deleteGroupWithHosts") }}</div>
           </template>
-          <div v-else class="ctx-item danger" @click="deleteGroupCtx(ctxMenu.group); closeCtxMenu()">删除分组</div>
+          <div v-else class="ctx-item danger" @click="deleteGroupCtx(ctxMenu.group); closeCtxMenu()">{{ t("groupTree.deleteGroup") }}</div>
         </template>
       </div>
     </div>

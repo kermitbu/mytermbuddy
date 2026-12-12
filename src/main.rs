@@ -8,19 +8,24 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ai;
 mod channel;
 mod clipboard;
 mod config;
 mod cursor_trace;
+mod ferry;
+mod git_ai;
 mod history;
 mod hosts;
 mod key_manager;
+mod layout;
 mod local_fs;
 mod monitor;
 mod pinned;
 mod quick_commands;
 mod secrets;
 mod session;
+mod skills;
 mod sftp;
 mod shell_integration;
 mod terminal;
@@ -62,6 +67,21 @@ fn main() {
         .on_window_event(|window, event| {
             if window.label() != "main" {
                 return;
+            }
+            // Linux 任务栏/坞图标：窗口首次完成映射（Resized/Focused）后把应用图标写入
+            // _NET_WM_ICON。deepin 等定制 GTK 的 gtk_window_set_icon 不会同步该属性，
+            // 开发模式又没有 .desktop 文件可用，否则任务栏会显示默认占位图标。
+            #[cfg(target_os = "linux")]
+            {
+                static ICON_SET: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
+                if matches!(
+                    event,
+                    tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(_)
+                ) && !ICON_SET.swap(true, std::sync::atomic::Ordering::Relaxed)
+                {
+                    set_x11_window_icon(window);
+                }
             }
             match event {
                 tauri::WindowEvent::Resized(size) => {
@@ -135,6 +155,8 @@ fn main() {
         .manage(session::SessionManager::new())
         // 「编辑中」远程文件的自动同步任务注册表（文件管理右键编辑入口）
         .manage(sftp::EditWatchRegistry::new())
+        // 数据摆渡任务注册表：下发取消/冲突决策，任务结束自摘除
+        .manage(ferry::FerryRegistry::new())
         // 本机 X Server 生命周期（X11 转发需要时按需拉起用户已安装的 VcXsrv，进程退出时 Drop 回收）
         .manage(session::ssh::XServerManager::new())
         .manage(shell_integration::PendingOpenDirectory::new(
@@ -174,6 +196,9 @@ fn main() {
             let handle = app.handle().clone();
             // 清空上次运行遗留的远程编辑工作副本（启动时无活动同步任务，整体删除安全）
             sftp::cleanup_edit_copies(&handle);
+            // 数据版本校验：应用 x/y 变化（含旧版本无标记）就清空主机/历史/快速命令/固定/配置，
+            // 仅保留 secrets 目录里的密码、SSH 私钥与 known_hosts；必须在加载配置、打开数据库之前执行
+            config::reset_data_if_outdated(app.handle());
             // 加载 config.yaml（主题/字号/回滚/快捷键等），供设置页与各 command 读取。
             // 放在 setup 内注册 State，是因为配置路径解析依赖 AppHandle（获取用户主目录）。
             let config_state = config::ConfigState::load(app.handle());
@@ -215,6 +240,12 @@ fn main() {
                     quick_commands::QuickCommandState::in_memory().expect("内存数据库初始化失败")
                 });
             app.manage(quick_state);
+            // 界面布局（dock 停靠侧 / 侧栏显隐与宽度 / 面板归属）同样落在 myterm.db
+            let layout_state = layout::LayoutState::load(app.handle()).unwrap_or_else(|e| {
+                log::warn!("layout: {e}，改用内存数据库");
+                layout::LayoutState::in_memory().expect("内存数据库初始化失败")
+            });
+            app.manage(layout_state);
             let manager = app.state::<session::SessionManager>();
             manager.set_app(handle);
             // 快速 seed（PowerShell / CMD / pwsh / 标准路径 Git Bash）：纯 stat，零 spawn
@@ -244,6 +275,10 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            ai::ai_chat,
+            ai::ai_hint,
+            ai::ai_test,
+            git_ai::ai_git_commit_message,
             session::create_session,
             session::create_ssh_session,
             session::local::detect_local_shells,
@@ -256,6 +291,7 @@ fn main() {
             session::handle_input,
             session::write_session,
             session::resize_session,
+            session::set_session_encoding,
             session::close_session,
             session::clear_session,
             session::list_sessions,
@@ -295,6 +331,11 @@ fn main() {
             sftp::sftp_edit_resolve,
             sftp::sftp_edit_close,
             sftp::sftp_edit_list,
+            ferry::ferry_prepare,
+            ferry::ferry_start,
+            ferry::ferry_resolve,
+            ferry::ferry_cancel,
+            ferry::ferry_release,
             local_fs::local_cwd,
             local_fs::local_list,
             local_fs::local_read,
@@ -306,6 +347,7 @@ fn main() {
             local_fs::local_open,
             local_fs::fuzzy_cd_pick,
             monitor::monitor_snapshot,
+            monitor::local_monitor_snapshot,
             shell_integration::shell_integration_status,
             shell_integration::set_shell_integration,
             shell_integration::take_open_directory,
@@ -326,6 +368,8 @@ fn main() {
             hosts::host_set_group,
             quick_commands::quick_command_list,
             quick_commands::quick_command_save,
+            layout::get_ui_layout,
+            layout::set_ui_layout,
             clipboard::read_clipboard_text,
             clipboard::write_clipboard_text,
             pinned::get_pinned_connections,
@@ -333,4 +377,81 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+/// 将应用图标写入 Linux/X11 窗口的 `_NET_WM_ICON` 属性。
+///
+/// 部分桌面（如 deepin 的定制 GTK）中 `gtk_window_set_icon` 不会同步该属性，
+/// 而开发模式没有 .desktop 文件供任务栏按 WM_CLASS 匹配，任务栏只能显示占位图标。
+/// 这里按 ICCCM 规范直接写属性（宽高 + 每像素 0xAARRGGBB），供任务栏读取。
+#[cfg(target_os = "linux")]
+fn set_x11_window_icon(window: &tauri::Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use x11_dl::xlib;
+
+    // 只有 X11 后端有该属性；Wayland 下窗口图标由 .desktop 的 Icon 决定
+    let Ok(window_handle) = window.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Xlib(x11_window) = window_handle.as_raw() else {
+        return;
+    };
+    if x11_window.window == 0 {
+        return;
+    }
+    let Some(icon) = window.app_handle().default_window_icon() else {
+        return;
+    };
+    let (width, height) = (icon.width(), icon.height());
+    if width == 0 || height == 0 {
+        return;
+    }
+
+    // ICCCM：前两个 CARDINAL 为宽高，其后为每个像素的 ARGB（Xlib 按 C long 读取 format=32 数据）
+    let mut properties: Vec<u64> = Vec::with_capacity(2 + (width * height) as usize);
+    properties.push(u64::from(width));
+    properties.push(u64::from(height));
+    properties.extend(icon.rgba().chunks_exact(4).map(|pixel| {
+        (u64::from(pixel[3]) << 24)
+            | (u64::from(pixel[0]) << 16)
+            | (u64::from(pixel[1]) << 8)
+            | u64::from(pixel[2])
+    }));
+
+    let Ok(xlib) = xlib::Xlib::open() else {
+        return;
+    };
+    // Xlib 的错误处理器是进程级的：写属性期间临时忽略错误（窗口可能刚好销毁），
+    // XSync 确认请求处理完再恢复，避免影响后续 GTK 的 X 错误处理。
+    unsafe extern "C" fn ignore_x_error(
+        _: *mut xlib::Display,
+        _: *mut xlib::XErrorEvent,
+    ) -> std::os::raw::c_int {
+        0
+    }
+    unsafe {
+        let display = (xlib.XOpenDisplay)(std::ptr::null());
+        if display.is_null() {
+            return;
+        }
+        let atom = (xlib.XInternAtom)(display, c"_NET_WM_ICON".as_ptr(), 0);
+        if atom != 0 {
+            const XA_CARDINAL: std::os::raw::c_ulong = 6;
+            const PROP_MODE_REPLACE: std::os::raw::c_int = 0;
+            let previous = (xlib.XSetErrorHandler)(Some(ignore_x_error));
+            (xlib.XChangeProperty)(
+                display,
+                x11_window.window,
+                atom,
+                XA_CARDINAL,
+                32,
+                PROP_MODE_REPLACE,
+                properties.as_ptr().cast(),
+                properties.len() as std::os::raw::c_int,
+            );
+            (xlib.XSync)(display, 0);
+            (xlib.XSetErrorHandler)(previous);
+        }
+        (xlib.XCloseDisplay)(display);
+    }
 }

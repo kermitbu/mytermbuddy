@@ -20,6 +20,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getName, getVersion, getTauriVersion } from "@tauri-apps/api/app";
 import { version as pkgVersion } from "../../package.json";
 import { usePanelStore } from "../stores/panelStore";
+import { t } from "../lib/i18n";
 
 const store = usePanelStore();
 
@@ -29,27 +30,28 @@ const appVersion = ref(pkgVersion);
 const tauriVersion = ref("—");
 
 /** 运行平台：navigator.platform 在 WebView2 与浏览器里都可用（如 Win32） */
-const platform =
-  typeof navigator !== "undefined" ? navigator.platform || "未知" : "未知";
+const platform = computed(() =>
+  typeof navigator !== "undefined" ? navigator.platform || t("dialog.about.unknown") : t("dialog.about.unknown"),
+);
 
 /** WebView2 / Chromium 内核版本：UA 形如 `Chrome/140.0.0.0 ... Edg/140.0.0.0` */
-const webviewKernel = (() => {
-  if (typeof navigator === "undefined") return "未知";
+const webviewKernel = computed(() => {
+  if (typeof navigator === "undefined") return t("dialog.about.unknown");
   const hit = /Chrome\/([\d.]+)/.exec(navigator.userAgent);
-  return hit ? `Chromium ${hit[1]}` : "未知";
-})();
+  return hit ? `Chromium ${hit[1]}` : t("dialog.about.unknown");
+});
 
 /** 预览环境没有 Rust 侧版本信息，标注来源避免与安装包版本混淆 */
 const versionLabel = computed(() =>
-  isTauri ? appVersion.value : `${appVersion.value}（浏览器预览）`,
+  isTauri ? appVersion.value : t("dialog.about.browserPreview", { version: appVersion.value }),
 );
 
 const TECH_STACK = "Tauri 2 · Rust · Vue 3 · Canvas 2D";
 const infoRows = computed(() => [
   { label: "Tauri", value: tauriVersion.value },
-  { label: "运行平台", value: platform },
-  { label: "渲染内核", value: webviewKernel },
-  { label: "技术栈", value: TECH_STACK },
+  { label: t("dialog.about.platform"), value: platform.value },
+  { label: t("dialog.about.kernel"), value: webviewKernel.value },
+  { label: t("dialog.about.techStack"), value: TECH_STACK },
 ]);
 
 /** 复制内容比界面多带一行完整 UA，便于排查 WebView 兼容问题 */
@@ -57,7 +59,7 @@ const copyText = computed(() =>
   [
     `${appName.value} ${versionLabel.value}`,
     ...infoRows.value.map((r) => `${r.label}: ${r.value}`),
-    `User-Agent: ${typeof navigator !== "undefined" ? navigator.userAgent : "未知"}`,
+    `User-Agent: ${typeof navigator !== "undefined" ? navigator.userAgent : t("dialog.about.unknown")}`,
   ].join("\n"),
 );
 
@@ -65,10 +67,10 @@ type CopyState = "idle" | "ok" | "fail";
 const copyState = ref<CopyState>("idle");
 const copyHint = computed(() =>
   copyState.value === "ok"
-    ? "已复制到剪贴板"
+    ? t("dialog.about.copyOk")
     : copyState.value === "fail"
-      ? "复制失败"
-      : "反馈问题时可附上版本信息",
+      ? t("dialog.about.copyFail")
+      : t("dialog.about.copyHint"),
 );
 /** 复制反馈 1.8s 后复位；卸载时清理定时器，避免组件销毁后仍写响应式状态 */
 let copyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -138,19 +140,19 @@ onUnmounted(() => {
 <template>
   <Teleport to="body">
     <div v-if="store.showAboutDialog" class="modal-mask" @click.self="close">
-      <div class="modal about-dialog" role="dialog" aria-modal="true" aria-label="关于 MyTerm">
-        <div class="modal-title">关于 {{ appName }}</div>
+      <div class="modal about-dialog" role="dialog" aria-modal="true" :aria-label="t('dialog.about.aria')">
+        <div class="modal-title">{{ t("dialog.about.title", { name: appName }) }}</div>
         <div class="modal-body">
           <div class="about-head">
             <img class="about-logo" src="/app-icon.png" :alt="appName" />
             <div>
               <div class="about-name">{{ appName }}</div>
-              <div class="about-version">版本 {{ versionLabel }}</div>
-              <div class="about-tagline">VSCode 级终端 IDE</div>
+              <div class="about-version">{{ t("dialog.about.version", { version: versionLabel }) }}</div>
+              <div class="about-tagline">{{ t("dialog.about.tagline") }}</div>
             </div>
           </div>
           <p class="modal-desc">
-            本地终端 / SSH / SFTP / 分屏 / 群发；终端核心由 Rust 处理，界面用 Vue 3 + Canvas 2D 绘制。
+            {{ t("dialog.about.desc") }}
           </p>
           <div class="about-info">
             <div v-for="row in infoRows" :key="row.label" class="about-row">
@@ -158,13 +160,13 @@ onUnmounted(() => {
             </div>
           </div>
           <div class="about-foot">
-            <span>© 2026 MyTerm Team</span><span>Esc 关闭</span>
+            <span>© 2026 MyTerm Team</span><span>{{ t("dialog.about.escClose") }}</span>
           </div>
         </div>
         <div class="modal-actions">
           <span class="about-copy-hint" :class="copyState">{{ copyHint }}</span>
-          <button class="btn" @click="copyInfo">复制版本信息</button>
-          <button ref="closeBtnEl" class="btn ok" @click="close">关闭</button>
+          <button class="btn" @click="copyInfo">{{ t("dialog.about.copy") }}</button>
+          <button ref="closeBtnEl" class="btn ok" @click="close">{{ t("dialog.about.close") }}</button>
         </div>
       </div>
     </div>

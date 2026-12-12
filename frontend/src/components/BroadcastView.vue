@@ -13,6 +13,7 @@
 import { computed } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
 import TerminalCanvas from "./TerminalCanvas.vue";
+import { t } from "../lib/i18n";
 
 const session = useSessionStore();
 
@@ -30,22 +31,22 @@ const gridStyle = computed(() => {
 
 <template>
   <div class="broadcast-grid" :style="gridStyle">
-    <div v-for="t in session.broadcastTargets" :key="t.key" class="bpane">
+    <div v-for="target in session.broadcastTargets" :key="target.key" class="bpane">
       <div class="bpane-head">
         <span class="bpane-dot" />
-        <span class="bpane-title">{{ t.label }}</span>
-        <span class="bpane-badge">{{ t.kind === "session" ? "会话" : "主机" }}</span>
+        <span class="bpane-title">{{ target.label }}</span>
+        <span class="bpane-badge">{{ target.kind === "session" ? t("broadcast.tagSession") : t("broadcast.tagHost") }}</span>
       </div>
       <div class="bpane-body">
         <!-- 实时画布：所有目标均为独立 bc_ 会话（携带各自连接参数创建），active=false
              不自动抢焦点，点击分块即可本地键入。 -->
         <TerminalCanvas
-          :session-id="t.sessionId"
-          :host-id="t.hostId ?? ''"
-          :session-name="t.label"
-          :shell="t.shell"
-          :cwd="t.cwd"
-          :ssh="t.ssh"
+          :session-id="target.sessionId"
+          :host-id="target.hostId ?? ''"
+          :session-name="target.label"
+          :shell="target.shell"
+          :cwd="target.cwd"
+          :ssh="target.ssh"
           :active="false"
         />
       </div>

@@ -6,7 +6,10 @@
 
 | 项 | 值 |
 | --- | --- |
-| 仓库 | `git@atomgit.com:kermit-buxk/myterm.git`（origin） |
+| 仓库 | `git@atomgit.com:kermit-buxk/myterm.git`（origin，发版以此为准） |
+| AtomGit 空间地址 | `kermit-buxk`（MCP 的 `ATOMGIT_OWNER`） |
+| AtomGit 仓库路径 | `myterm`（MCP 的 `ATOMGIT_REPO`） |
+| Release 页面 | `https://atomgit.com/kermit-buxk/myterm/releases`，单版本为 `/releases/tag/vX.Y.Z` |
 | 产品名 | MyTerm |
 | 应用标识 | `com.myterm.app` |
 | 主分支 | `master`（唯一长期分支） |
@@ -60,6 +63,25 @@
 
 构建环境为 Windows + Git Bash。目标机仅需 WebView2 运行时。
 
+## AtomGit Release 发布（MCP）
+
+发版最后一步通过 `tools/atomgit-mcp` 完成，不再手动上传安装包。
+
+| 项 | 值 |
+| --- | --- |
+| MCP 服务 | `tools/atomgit-mcp`（stdio），配置见 `tools/atomgit-mcp/README.md` |
+| 环境变量 | `ATOMGIT_TOKEN`、`ATOMGIT_OWNER=kermit-buxk`、`ATOMGIT_REPO=myterm` |
+| 发布工具 | `publish_release`（组合：标签 → Release → 上传） |
+| 复核工具 | `get_release`，用于核对最终 `assets` |
+| 补传工具 | `upload_release_asset`，仅补传失败或缺失文件 |
+| Release 标题 | `MyTerm v<version>` |
+| Release 说明 | 仓库根目录 `RELEASE.md` 全文（Markdown） |
+| 发布状态 | 版本号带预发布后缀用 `pre`，否则 `latest` |
+| 附件来源 | `target/release/bundle/nsis/*.exe`、`target/release/bundle/msi/*.msi` |
+| 幂等行为 | 标签已存在跳过创建；Release 已存在则更新说明，不新建版本 |
+
+客户端里的工具名可能带服务前缀（如 `atomgit__publish_release`），以实际暴露的名字为准。
+
 ## 仓库现状（首次使用时）
 
 - 仓库仅有 `初始版本`、`Initial commit` 两条提交，无任何 tag。
@@ -74,3 +96,8 @@
 - 合并前必须确认工作区无未提交改动；有改动时先让用户决定如何处理。
 - 构建失败必须中止，不打 tag、不推送。
 - 推送属于外部可见操作，默认需要先展示计划并获得确认；仅当用户明确说「直接推送 / 无需确认」时可跳过。
+- AtomGit 令牌只放在 MCP 的环境变量里，不写进仓库、不放进命令行参数。
+- 必须先推送 tag 再创建 Release，顺序不可颠倒。
+- MCP 发布失败时保留已推送的 tag 与提交，不回滚、不强推。
+- 发版以 AtomGit 为准；`origin` 若仍指向 Gitee 镜像，由用户自行执行 `git remote set-url origin <AtomGit 地址>`，agent 不代改 remote 或 git config。
+- 不要绕过 MCP 用 curl 直接调用 `api.atomgit.com`，避免令牌进入命令历史与日志。

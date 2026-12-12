@@ -16,6 +16,7 @@ import { useSessionStore } from "../stores/sessionStore";
 import { useCommandHistoryStore } from "../stores/commandHistoryStore";
 import { useCommandItems } from "../lib/commands";
 import { comboMatches, isTypingTarget } from "../lib/shortcuts";
+import { t } from "../lib/i18n";
 
 const cfg = useConfigStore();
 const pane = usePaneStore();
@@ -65,8 +66,11 @@ const results = computed<ResultItem[]>(() => {
   const hit = (s: string) => !q || s.toLowerCase().includes(q);
   const out: ResultItem[] = [];
   for (const c of commandItems.value) {
-    if (hit(c.label) || hit(c.group)) {
-      out.push({ id: `cmd-${c.id}`, label: c.label, group: c.group, hint: c.hint, run: c.run });
+    // 按当前语言的文案匹配，英文界面下可按英文搜索
+    const label = t(c.labelKey, c.labelParams);
+    const group = t(c.groupKey);
+    if (hit(label) || hit(group)) {
+      out.push({ id: `cmd-${c.id}`, label, group, hint: c.hint, run: c.run });
     }
   }
   for (const h of session.allHosts) {
@@ -74,7 +78,7 @@ const results = computed<ResultItem[]>(() => {
       out.push({
         id: `host-${h.id}`,
         label: h.name,
-        group: "主机",
+        group: t("palette.groupHost"),
         hint: h.address ?? h.shell ?? "",
         run: () => openHost(h.id),
       });
@@ -85,7 +89,7 @@ const results = computed<ResultItem[]>(() => {
       out.push({
         id: `session-${s.id}`,
         label: s.name,
-        group: "会话",
+        group: t("palette.groupSession"),
         run: () => pane.openSessionTab({ id: s.id, name: s.name, hostId: s.hostId }),
       });
     }
@@ -96,8 +100,8 @@ const results = computed<ResultItem[]>(() => {
       out.push({
         id: `hist-${e.id}`,
         label: e.command,
-        group: "历史",
-        hint: "重执行",
+        group: t("palette.groupHistory"),
+        hint: t("palette.rerun"),
         run: () => rerun(e.command),
       });
     }
@@ -232,7 +236,7 @@ onUnmounted(() => {
             v-model="query"
             class="cc-input"
             type="text"
-            placeholder="搜索命令、主机、会话或历史…"
+            :placeholder="t('palette.placeholder')"
             spellcheck="false"
             autocomplete="off"
             @keydown.stop="onKeydown"
@@ -253,14 +257,14 @@ onUnmounted(() => {
             <span v-if="it.hint" class="cc-item-hint">{{ it.hint }}</span>
           </div>
           <div v-if="!results.length" class="cc-empty">
-            没有匹配的命令、主机、会话或历史
+            {{ t("palette.empty") }}
           </div>
         </div>
 
         <div class="cc-foot">
-          <span>↑↓ 选择</span>
-          <span>Enter 执行</span>
-          <span>Esc 关闭</span>
+          <span>{{ t("palette.select") }}</span>
+          <span>{{ t("palette.run") }}</span>
+          <span>{{ t("palette.close") }}</span>
         </div>
       </div>
     </div>

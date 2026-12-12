@@ -16,14 +16,18 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget } from "../stores/termRegistry";
+import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget, CHAR_MARK_EVENT, addCharMarks, addMarkText, getMarkTexts, isRangeCovered, clearCharMarkColor, clearAllCharMarks, getCharMarks, getMarkedColors, lineFingerprint, type CharMarkInput } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { usePaneStore } from "../stores/paneStore";
 import { useCommandHistoryStore, shellClass, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
-import { getTheme } from "../theme/theme";
+import { getTheme, HIGHLIGHT_SWATCHES, swatchLabel } from "../theme/theme";
 import { comboMatches } from "../lib/shortcuts";
 import { ct, setTraceSession, markCursorIssue, dumpCursorTrace } from "../lib/cursorTrace";
+import { useAiStore } from "../stores/aiStore";
+import { useGitAiStore } from "../stores/gitAiStore";
+import { nf, NERD } from "../theme/nerdIcons";
+import { t } from "../lib/i18n";
 
 const props = defineProps<{
   /** 关联的后端会话 id（= TermTab.sessionId）；群发视图 tab 不渲染本组件，故允许缺省 */
@@ -115,6 +119,13 @@ const FONT_FAMILY = '"AdwaitaMono Nerd Font", "JetBrainsMono Nerd Font", "FiraCo
 /** 终端字号（css px）：初始值取自 config.yaml，运行时可被 Ctrl+滚轮 / Ctrl+± 临时缩放 */
 const cfg = useConfigStore();
 const pane = usePaneStore(); // SSH 断线重连：rebindSession 给 tab 换绑新会话 id
+const ai = useAiStore();
+/** git commit 回车时的 AI 辅助气泡（拦截/直接执行由该 store 决定） */
+const gitAi = useGitAiStore();
+/** AI 模式是否作用于本终端：只有目标会话在画布内绘制 AI 提示符行与状态区 */
+const aiActive = computed(
+  () => ai.visible && !props.disconnected && ai.targetSessionId === props.sessionId,
+);
 let fontPx = Math.max(8, Math.min(40, cfg.config.terminalFontSize)) || 14;
 /** 终端字号的响应式镜像：cellW/cellH/fontPx 本身是 let，不触发 Vue 重渲；
  *  幽灵文字提示的 DOM 样式（字号/字距）需随缩放实时更新，故用 ref 镜像。 */
@@ -135,6 +146,15 @@ let GUTTER_LN_COLOR = getTheme(cfg.config.theme).ui.fgSubtle;
 let GUTTER_TS_COLOR = getTheme(cfg.config.theme).ui.fgMuted;
 /** 滚动条描边色（读 CSS 变量 --border-strong，主题切换时刷新；缓存避免每帧 getComputedStyle） */
 let SCROLLBAR_COLOR = getComputedStyle(document.documentElement).getPropertyValue("--border-strong").trim() || "#45475a";
+/** AI 模式配色：提示符行/状态区在画布内绘制，颜色随主题刷新（见 applyTermPalette） */
+let AI_ACCENT = getTheme(cfg.config.theme).ui.accent;
+let AI_DIM = getTheme(cfg.config.theme).ui.fgMuted;
+let AI_FAINT = getTheme(cfg.config.theme).ui.fgSubtle;
+let AI_DANGER = getTheme(cfg.config.theme).ui.danger;
+/** 提示符行底色 / 状态区底色 / 选中候选底色（accent 与终端底色按比例混合，避免透明叠色） */
+let AI_ROW_BG = getTheme(cfg.config.theme).term.bg;
+let AI_PANEL_BG = getTheme(cfg.config.theme).term.bg;
+let AI_CAND_BG = getTheme(cfg.config.theme).term.bg;
 /** gutter 时间固定位数（HH:MM:SS = 8 字符） */
 const TIME_CHARS = 8;
 /** gutter 占用字符宽（含行号/时间区与右留白）；未开启任何增强返回 0；行号宽度由 lnWidth 动态给定 */
@@ -194,9 +214,26 @@ const hexToRgba = (hex: string, alpha: number): string => {
   if (!Number.isFinite(n)) return `rgba(249, 226, 175, ${alpha})`;
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
 };
+/** 两个 #rrggbb 按 t 混合（t=0 取 bg，t=1 取 fg），用于 AI 行/状态区的实底色 */
+const mixHex = (fg: string, bg: string, t: number): string => {
+  const a = Number.parseInt(fg.replace("#", ""), 16);
+  const b = Number.parseInt(bg.replace("#", ""), 16);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return bg;
+  const ch = (shift: number) => Math.round(((a >> shift) & 255) * t + ((b >> shift) & 255) * (1 - t));
+  return `rgb(${ch(16)}, ${ch(8)}, ${ch(0)})`;
+};
 /** 搜索命中色：淡色画全部匹配、更亮画当前跳转项；随主题刷新（Canvas 读不到 CSS 变量） */
 let SEARCH_MATCH_COLOR = hexToRgba(getTheme(cfg.config.theme).ui.warning, 0.32);
 let SEARCH_ACTIVE_COLOR = hexToRgba(getTheme(cfg.config.theme).ui.warning, 0.72);
+/** 字符高亮色：HIGHLIGHT_SWATCHES 是固定 hex 不随主题变，模块加载时转一次 rgba，draw 热路径零字符串分配 */
+const MARK_FILL: ReadonlyMap<string, string> = new Map(
+  HIGHLIGHT_SWATCHES.map((c) => [c.hex.toLowerCase(), hexToRgba(c.hex, 0.38)]),
+);
+/** 颜色 hex → 显示名（右键已用色芯片展示用，随界面语言切换） */
+const markLabel = (hex: string): string => {
+  const swatch = HIGHLIGHT_SWATCHES.find((c) => c.hex.toLowerCase() === hex.toLowerCase());
+  return swatch ? swatchLabel(swatch) : t("term.highlight.fallbackLabel");
+};
 
 /** 字符索引 → 显示列：宽字符占 2 列，与 drawRun 的 advance 规则一致 */
 const charIndexToCol = (text: string, index: number): number => {
@@ -231,7 +268,6 @@ const computeLineNoWidth = () => {
   return Math.max(LINE_NO_MIN, String(maxLines).length);
 };
 const bodyEl = ref<HTMLElement | null>(null);
-const focused = ref(false);
 
 let unlisten: UnlistenFn | null = null;
 let disposed = false;
@@ -267,26 +303,72 @@ let createRequested = false;
  * （见 src/session/local.rs 注释）。真实拖拽 / 窗口缩放发生在该窗口之后，正常发。 */
 let mountedAt = 0;
 
-// ===== 启动/连接提示遮罩（WSL 冷启动 / SSH 连接可能数秒无输出，避免黑屏误判「不好用」） =====
+// ===== 启动/连接提示遮罩 =====
+// WSL 冷启动 / SSH 连接：立即显示，避免数秒无输出的黑屏被误判「不好用」；
+// 本地 shell 通常瞬时启动：延迟 300ms 仍无输出才显示，避免每次开 tab 闪一下遮罩；
+// 超过 2s 仍无提示符时追加排查提示（常见原因：shell rc 里的 conda/nvm 等初始化脚本耗时）。
 const showStarting = ref(false);
+/** 本地 shell 启动慢：把提示文案切换为「检查 rc 初始化脚本」 */
+const slowShell = ref(false);
 let startHideTimer: ReturnType<typeof setTimeout> | null = null;
-/** 仅 WSL / SSH 这类「启动慢」场景展示提示；本地 PowerShell/CMD/GitBash 瞬时启动，不挡视线 */
+let localStartTimer: ReturnType<typeof setTimeout> | null = null;
+let slowHintTimer: ReturnType<typeof setTimeout> | null = null;
+/** 本次会话是否已收到含真实文本的输出（shell 提示符等）；收到后不再弹启动提示 */
+let gotFirstContent = false;
 const isWslShell = () => !!props.shell && props.shell.startsWith("wsl-");
+/** WSL / SSH：启动即需要提示（可能数秒无输出）；本地 shell 交给延迟定时器判断 */
 const shouldShowStarting = () => isWslShell() || !!props.ssh;
-const startingTitle = computed(() =>
-  isWslShell() ? "正在启动 WSL 子系统…" : "正在连接远程主机…",
-);
-const startingSub = computed(() =>
-  isWslShell() ? "首次启动需要几秒钟，请稍候" : "建立连接中，请稍候",
-);
-/** 收起提示（收到首个真实输出 / 兜底超时都会调用） */
-const hideStarting = () => {
-  if (!showStarting.value) return;
-  showStarting.value = false;
+const startingTitle = computed(() => {
+  if (isWslShell()) return t("term.starting.wsl");
+  if (props.ssh) return t("term.starting.ssh");
+  return t("term.starting.local");
+});
+const startingSub = computed(() => {
+  if (isWslShell()) return t("term.starting.wslSub");
+  if (props.ssh) return t("term.starting.sshSub");
+  return slowShell.value ? t("term.starting.slowSub") : t("term.starting.promptSub");
+});
+/** 清掉全部启动提示定时器（收到输出 / 断开 / 卸载时调用） */
+const clearStartTimers = () => {
   if (startHideTimer) {
     clearTimeout(startHideTimer);
     startHideTimer = null;
   }
+  if (localStartTimer) {
+    clearTimeout(localStartTimer);
+    localStartTimer = null;
+  }
+  if (slowHintTimer) {
+    clearTimeout(slowHintTimer);
+    slowHintTimer = null;
+  }
+};
+/** 收起提示（收到首个真实输出 / 兜底超时都会调用） */
+const hideStarting = () => {
+  clearStartTimers();
+  slowShell.value = false;
+  showStarting.value = false;
+};
+/** 立即显示启动提示，并挂 30s 兜底，避免任何异常下遮罩永久残留 */
+const showStartingNow = () => {
+  if (showStarting.value) return;
+  showStarting.value = true;
+  if (startHideTimer) clearTimeout(startHideTimer);
+  startHideTimer = setTimeout(hideStarting, 30000);
+};
+/** 本地 shell 的延迟提示：300ms 仍无输出才显示；再过 2s 仍无输出则切换为 rc 排查提示 */
+const armLocalStartHint = () => {
+  if (localStartTimer || showStarting.value) return;
+  localStartTimer = setTimeout(() => {
+    localStartTimer = null;
+    if (disposed || gotFirstContent) return; // 已出提示符：不打扰
+    slowShell.value = false;
+    showStartingNow();
+    slowHintTimer = setTimeout(() => {
+      slowHintTimer = null;
+      if (!gotFirstContent && showStarting.value) slowShell.value = true;
+    }, 2000);
+  }, 300);
 };
 /** 快照是否含任意可见文本：PTY 真正开始出内容（如 shell 提示符）才算「启动完成」，
  * 而非 term_task 每 16ms 推送的空 grid 首帧。 */
@@ -335,12 +417,10 @@ const requestCreate = (sizeOverride?: { cols: number; rows: number }) => {
   if (createRequested || c < 2 || r < 2) return;
   if (!props.sessionId) return;
   createRequested = true;
-  // WSL 冷启动 / SSH 连接会有数秒无输出窗口，先弹「正在启动」提示；收到首个真实输出即隐藏（见 session-output 监听）
-  if (shouldShowStarting() && !showStarting.value) {
-    showStarting.value = true;
-    if (startHideTimer) clearTimeout(startHideTimer);
-    startHideTimer = setTimeout(hideStarting, 30000); // 兜底：30s 后无论如何收起，避免卡死
-  }
+  gotFirstContent = false;
+  // WSL / SSH 立即弹提示；本地 shell 延迟 300ms，仅在迟迟没有输出时才提示
+  if (shouldShowStarting()) showStartingNow();
+  else armLocalStartHint();
   if (props.ssh) {
     // SSH 会话：密码或公钥登录远程主机。同 session_id 已存在则后端只重推快照、不改尺寸。
     const s = props.ssh;
@@ -410,11 +490,7 @@ const reconnect = async () => {
     // 清 createRequested 让 requestCreate 走「建会话」分支（用新 id + 当前行列）
     createRequested = false;
     hideSuggest();
-    if (shouldShowStarting() && !showStarting.value) {
-      showStarting.value = true;
-      if (startHideTimer) clearTimeout(startHideTimer);
-      startHideTimer = setTimeout(hideStarting, 30000); // 兜底同首次连接：30s 必收起
-    }
+    showStartingNow();
     requestCreate();
   } finally {
     reconnecting = false;
@@ -584,6 +660,13 @@ const applyTermPalette = () => {
   ANSI16 = t.term.ansi16;
   SEARCH_MATCH_COLOR = hexToRgba(t.ui.warning, 0.32);
   SEARCH_ACTIVE_COLOR = hexToRgba(t.ui.warning, 0.72);
+  AI_ACCENT = t.ui.accent;
+  AI_DIM = t.ui.fgMuted;
+  AI_FAINT = t.ui.fgSubtle;
+  AI_DANGER = t.ui.danger;
+  AI_ROW_BG = mixHex(t.ui.accent, t.term.bg, 0.16);
+  AI_PANEL_BG = mixHex(t.ui.accent, t.term.bg, 0.05);
+  AI_CAND_BG = mixHex(t.ui.accent, t.term.bg, 0.26);
   // 主题切换可能改了 CSS 变量 --border-strong，同步刷新滚动条色
   SCROLLBAR_COLOR = getComputedStyle(document.documentElement).getPropertyValue("--border-strong").trim() || "#45475a";
   dirty = true;
@@ -668,6 +751,293 @@ const scrollbarThumb = (viewH: number, history: number, offset: number, rows: nu
   return { y: pos * (viewH - thumbH), h: thumbH };
 };
 
+/**
+ * AI 模式的画布内交互（不使用任何 HTML 输入框 / 浮层）：
+ * - 提示符行：机器人图标 + `❯` + 用户输入，逐字绘制，与正常敲命令的观感一致；
+ * - 下方状态区像 `docker buildx build` 的实时进度：状态行 + 最近几行思考内容，
+ *   高度固定在提示符下方，不会把终端输出顶走；
+ * - 完成后列出 `1) … 2) … 3) …` 候选，数字键直接执行，Enter 执行选中项。
+ */
+/** 提示符前缀（占 4 格：机器人图标、空格、❯、空格） */
+const AI_PROMPT_TEXT = `${nf(NERD.robot)} ❯ `;
+const AI_PROMPT_CELLS = 4;
+/** 状态行的转圈帧（Braille，等宽不抖动，与 docker/ora 的观感一致） */
+const AI_SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+/** 本次提问开始时间（performance.now），状态行据此显示已思考秒数 */
+let aiStartedAt = 0;
+/** 上次为 AI 转圈动画重绘的时间（约 12fps，避免每帧重画） */
+let lastAiAnim = 0;
+
+/** 显示宽度（格）：宽字符占 2 格，与 drawRun 的 advance 规则一致 */
+const textCells = (text: string): number => {
+  let n = 0;
+  for (const ch of text) n += isWide(ch.codePointAt(0) ?? 0) ? 2 : 1;
+  return n;
+};
+
+/** 截断到 maxCells 格（超出补省略号），避免文字压出画布 */
+const truncCells = (text: string, maxCells: number): string => {
+  if (maxCells <= 0) return "";
+  if (textCells(text) <= maxCells) return text;
+  let out = "";
+  let n = 0;
+  for (const ch of text) {
+    const w = isWide(ch.codePointAt(0) ?? 0) ? 2 : 1;
+    if (n + w > maxCells - 1) break;
+    out += ch;
+    n += w;
+  }
+  return `${out}…`;
+};
+
+/** 按格宽硬换行（保留换行符产生的空行），供思考过程与说明文字折行 */
+const wrapCells = (text: string, maxCells: number): string[] => {
+  const limit = Math.max(1, maxCells);
+  const out: string[] = [];
+  let line = "";
+  let n = 0;
+  for (const ch of text) {
+    if (ch === "\n") {
+      out.push(line);
+      line = "";
+      n = 0;
+      continue;
+    }
+    const w = isWide(ch.codePointAt(0) ?? 0) ? 2 : 1;
+    if (n + w > limit) {
+      out.push(line);
+      line = "";
+      n = 0;
+    }
+    line += ch;
+    n += w;
+  }
+  out.push(line);
+  return out;
+};
+
+type AiLineKind = "status" | "body" | "cand" | "hint" | "error";
+interface AiLine {
+  text: string;
+  kind: AiLineKind;
+  /** 候选序号：选中态据此高亮整行 */
+  index?: number;
+}
+
+/**
+ * 组装状态区内容：状态行 / 思考过程（或说明）/ 候选命令 / 键位提示。
+ * 高度不足时按优先级裁剪：先裁掉思考过程的头部（像 docker build 只留最近几行），
+ * 再裁状态行，候选命令与键位提示始终保留。
+ */
+const buildAiPanel = (cols: number, avail: number): AiLine[] => {
+  const status: AiLine[] = [];
+  const body: AiLine[] = [];
+  const cands: AiLine[] = [];
+  const hint: AiLine[] = [];
+
+  if (ai.error) {
+    status.push({ text: `${nf(NERD.robot)} ${ai.error}`, kind: "error" });
+  } else if (ai.loading) {
+    const secs = aiStartedAt ? (performance.now() - aiStartedAt) / 1000 : 0;
+    const spin = AI_SPIN[Math.floor(performance.now() / 90) % AI_SPIN.length];
+    status.push({ text: `${spin} ${t("term.ai.thinking", { secs: secs.toFixed(1) })}`, kind: "status" });
+  } else if (ai.reply) {
+    const n = ai.reply.commands.length;
+    status.push({
+      text: `${nf(NERD.robot)} ${n ? t("term.ai.commandsReady", { n }) : t("term.ai.noCommands")}`,
+      kind: "status",
+    });
+  }
+
+  // 思考过程：只贴最近几行（下方按剩余高度取尾部），结果出来后换成说明文字
+  const think = ai.loading ? ai.reasoning || ai.streamContent : "";
+  if (think) {
+    for (const l of wrapCells(think.trimEnd(), Math.max(4, cols - 2))) {
+      body.push({ text: l, kind: "body" });
+    }
+  } else if (!ai.loading && ai.reply?.explanation) {
+    for (const l of wrapCells(ai.reply.explanation.trimEnd(), Math.max(4, cols))) {
+      body.push({ text: l, kind: "body" });
+    }
+  }
+
+  const cmds = ai.reply?.commands ?? [];
+  cmds.forEach((cmd, i) => {
+    const one = cmd.command.replace(/\r?\n/g, " ⏎ ");
+    cands.push({ text: `  ${i + 1}) ${one}`, kind: "cand", index: i });
+  });
+  if (cmds.length) {
+    const pick =
+      cmds.length > 1 ? t("term.ai.runRange", { n: cmds.length }) : t("term.ai.runFirst");
+    hint.push({ text: `  ${t("term.ai.hintRun", { pick })}`, kind: "hint" });
+  } else if (ai.reply || ai.error) {
+    hint.push({ text: `  ${t("term.ai.hintAsk")}`, kind: "hint" });
+  } else if (ai.loading) {
+    hint.push({ text: `  ${t("term.ai.hintCancel")}`, kind: "hint" });
+  }
+
+  const must = [...cands, ...hint];
+  if (status.length + must.length > avail) return must.slice(0, Math.max(0, avail));
+  const room = avail - status.length - must.length;
+  const keptBody = room > 0 ? body.slice(Math.max(0, body.length - room)) : [];
+  return [...status, ...keptBody, ...cands, ...hint];
+};
+
+/**
+ * 绘制 AI 提示符行与状态区（draw() 末尾调用，覆盖终端同区域内容）。
+ * 全部走 Canvas：没有 DOM 控件，缩放/滚动/切主题都与终端网格同步。
+ */
+const drawAiOverlay = (context: CanvasRenderingContext2D, gw: number, viewW: number) => {
+  const snap = snapshot;
+  if (!aiActive.value || !snap) return;
+  // 全屏程序 / 回看历史时提示符不在实时区，不绘制（键盘侧也会同步退出 AI 模式）
+  if (snap.is_alt || snap.display_offset > 0) return;
+  const row = Math.max(0, snap.cursor_y);
+  if (row < 0 || row >= snap.rows) return;
+  const width = Math.max(0, viewW - gw);
+  const cols = Math.max(1, Math.floor(width / cellW));
+  const rowY = row * cellH;
+  const baseline = (y: number) => y + cellH - (cellH - fontPx) / 2 - 2;
+  context.font = FONT;
+  context.textAlign = "left";
+  context.globalAlpha = 1;
+  context.fillStyle = AI_ROW_BG;
+  context.fillRect(gw, rowY, width, cellH);
+
+  // 提示符：机器人图标 + ❯（accent），后面接用户输入（正文色）
+  context.fillStyle = AI_ACCENT;
+  context.fillText(AI_PROMPT_TEXT, gw, baseline(rowY));
+  const inputX = gw + AI_PROMPT_CELLS * cellW;
+  const maxInputCells = Math.max(1, cols - AI_PROMPT_CELLS);
+  const inputCells = textCells(ai.input);
+  let shown = ai.input;
+  // 输入超宽时从头部裁掉：只看光标附近的尾部，与终端行内输入的观感一致
+  if (inputCells > maxInputCells) {
+    let skip = inputCells - maxInputCells;
+    while (skip > 0 && shown.length) {
+      skip -= isWide(shown.codePointAt(0) ?? 0) ? 2 : 1;
+      shown = shown.slice(1);
+    }
+  }
+  if (shown) {
+    context.fillStyle = DEFAULT_FG;
+    context.fillText(shown, inputX, baseline(rowY));
+  } else if (!ai.loading) {
+    context.fillStyle = AI_FAINT;
+    context.fillText(
+      truncCells(t("term.ai.placeholder"), maxInputCells),
+      inputX,
+      baseline(rowY),
+    );
+  }
+  // 竖线光标：沿用终端闪烁节奏，始终停在输入末尾
+  const caretCols = Math.min(textCells(shown), maxInputCells);
+  const caretX = inputX + caretCols * cellW;
+  if (blinkOn) {
+    context.fillStyle = AI_ACCENT;
+    context.fillRect(caretX, rowY + 2, Math.max(1, Math.round(cellW * 0.14)), cellH - 4);
+  }
+  // IME 候选窗跟随 AI 光标，而不是被覆盖的 shell 光标
+  const ime = imeEl.value;
+  if (ime) {
+    const left = `${caretX}px`;
+    const top = `${rowY}px`;
+    if (ime.style.left !== left) ime.style.left = left;
+    if (ime.style.top !== top) ime.style.top = top;
+  }
+
+  // 状态区：优先挂在提示符下方；下方行数不够（提示符本就贴在屏幕底部）时整块翻到上方，
+  // 像 `docker buildx build` 的构建日志那样从命令行的上方往上长。
+  const below = snap.rows - row - 1;
+  const above = row;
+  if (below <= 0 && above <= 0) return;
+  const lines = buildAiPanel(cols, Math.max(below, above, 1));
+  if (!lines.length) return;
+  // 优先下方；下方放不下再放上方；两侧都放不下则取较大一侧并裁剪内容
+  let useBelow: boolean;
+  if (lines.length <= below) useBelow = true;
+  else if (lines.length <= above) useBelow = false;
+  else useBelow = below >= above;
+  const side = useBelow ? below : above;
+  // 该侧放不下时按该侧高度重排，让思考过程保留最新的尾部而不是被截掉结尾
+  const fitted = lines.length > side ? buildAiPanel(cols, side) : lines;
+  const drawn = fitted.slice(0, Math.max(0, Math.min(fitted.length, side)));
+  if (!drawn.length) return;
+  const panelTop = useBelow ? rowY + cellH : rowY - drawn.length * cellH;
+  const panelH = drawn.length * cellH;
+  context.fillStyle = AI_PANEL_BG;
+  context.fillRect(gw, panelTop, width, panelH);
+  // 左侧强调竖条：标出这是 AI 状态区，与终端输出区分
+  context.fillStyle = AI_ACCENT;
+  context.fillRect(gw, panelTop, Math.max(1, Math.round(cellW * 0.14)), panelH);
+  drawn.forEach((line, i) => {
+    const y = panelTop + i * cellH;
+    if (line.kind === "cand" && line.index === ai.selectedIndex) {
+      context.fillStyle = AI_CAND_BG;
+      context.fillRect(gw, y, width, cellH);
+    }
+    context.fillStyle =
+      line.kind === "status"
+        ? AI_ACCENT
+        : line.kind === "body"
+          ? AI_DIM
+          : line.kind === "cand"
+            ? line.index === ai.selectedIndex
+              ? AI_ACCENT
+              : DEFAULT_FG
+            : line.kind === "error"
+              ? AI_DANGER
+              : AI_FAINT;
+    context.fillText(truncCells(line.text, cols - 1), gw + Math.round(cellW * 0.7), baseline(y));
+  });
+};
+
+// ===== AI 模式：画布内接管输入 =====
+// 进入/退出：收起历史候选并标脏重绘；退出时把焦点还给终端 IME 承载层。
+watch(aiActive, (active) => {
+  dirty = true;
+  if (active) hideSuggest();
+  if (props.active) nextTick(() => imeEl.value?.focus({ preventScroll: true }));
+});
+// 思考计时以本次提问起点为准（loading 由 false → true 时重置）
+watch(
+  () => ai.loading,
+  (busy) => {
+    aiStartedAt = busy ? performance.now() : 0;
+    dirty = true;
+  },
+);
+// AI 状态任何变化都只需标脏，由 rAF 循环统一重绘
+watch(
+  () =>
+    [
+      ai.input,
+      ai.loading,
+      ai.streaming,
+      ai.reasoning,
+      ai.streamContent,
+      ai.error,
+      ai.reply,
+      ai.selectedIndex,
+    ] as const,
+  () => {
+    dirty = true;
+  },
+);
+// 切换 tab / 断线时退出该会话的 AI 模式，避免后台终端残留 AI 状态
+watch(
+  () => props.active,
+  (active) => {
+    if (!active && aiActive.value) ai.close();
+  },
+);
+watch(
+  () => props.disconnected,
+  (gone) => {
+    if (gone && ai.targetSessionId === props.sessionId) ai.close();
+  },
+);
+
 const draw = () => {
   const canvas = canvasEl.value;
   if (!canvas || !ctx || !snapshot) return;
@@ -740,6 +1110,27 @@ const draw = () => {
     let x = gw;
     for (const run of line.runs) {
       x = drawRun(run, rowY, x);
+    }
+  }
+
+  // 字符高亮标记：垫在文本之上、瞬时选区之下。只画内容身份（指纹+时间戳）仍一致的行，
+  // 防止 line_no 在 scrollback 满后被复用于别的内容时高亮贴错行。零分配：指纹逐码元算。
+  const marks = getCharMarks(props.sessionId ?? "");
+  if (marks) {
+    for (const line of snapshot.lines) {
+      const fp = lineFingerprint(line);
+      for (const [hex, byLine] of marks) {
+        const mark = byLine.get(line.line_no);
+        if (!mark || mark.fingerprint !== fp || mark.ts !== line.timestamp) continue;
+        const fill = MARK_FILL.get(hex);
+        if (!fill) continue;
+        ctx.fillStyle = fill;
+        for (const r of mark.ranges) {
+          if (r.c1 > r.c0) {
+            ctx.fillRect(gw + r.c0 * cellW, line.row * cellH, (r.c1 - r.c0) * cellW, cellH);
+          }
+        }
+      }
     }
   }
 
@@ -823,8 +1214,8 @@ const draw = () => {
   const cy = snapshot.cursor_y - snapshot.display_offset;
   if (cx >= 0 && cx < snapshot.cols && cy >= 0 && cy < snapshot.rows && snapshot.display_offset === 0) {
     // 光标显示条件：普通 tab 靠 props.active；群发分块 active 恒 false（避免挂载抢焦点），
-    // 改为实时读 DOM 焦点（document.activeElement），不依赖 focused ref——后者在群发分块间
-    // 切换时 blur 可能丢失导致多个分块同时 focused=true、同时闪光标。
+    // 改为实时读 DOM 焦点（document.activeElement），不依赖组件自己维护的焦点状态——后者在群发分块间
+    // 切换时 blur 可能丢失导致多个分块同时判定为聚焦、同时闪光标。
     // 实时判断保证任何时刻至多一个分块画光标（DOM 焦点唯一）。
     const hasImeFocus = !!imeEl.value && document.activeElement === imeEl.value;
     if (blinkOn && (props.active || hasImeFocus)) {
@@ -847,6 +1238,9 @@ const draw = () => {
       if (ime.style.top !== top) ime.style.top = top;
     }
   }
+
+  // AI 模式：提示符行 + 状态区画在最上层，盖住同区域的 shell 内容与光标
+  drawAiOverlay(ctx, gw, viewW);
 };
 
 /** rAF 循环：入口先 flush 滚轮累积 + 查脏标记，无事直接跳过（9.7.4 禁止每帧重画） */
@@ -891,6 +1285,14 @@ const loop = () => {
     invoke("term_scroll", { sessionId: props.sessionId, delta }).catch((err) =>
       console.warn(`term_scroll failed for ${props.sessionId}:`, err),
     );
+  }
+  // AI 思考中：状态行的转圈与计时需要持续重绘（约 12fps，仅 AI 模式开启时）
+  if (aiActive.value && ai.loading) {
+    const now = performance.now();
+    if (now - lastAiAnim >= 80) {
+      lastAiAnim = now;
+      dirty = true;
+    }
   }
   if (dirty) {
     dirty = false;
@@ -1081,6 +1483,109 @@ const dismissSuggest = (reason: string) => {
   ct(`SUGGEST_DISMISS ${reason}`);
 };
 
+/**
+ * 执行 / 插入 AI 给出的命令。
+ * 先按当前命令行缓冲发送等量退格，清掉用户进 AI 模式前可能手打了一半的内容，
+ * 再一次性写入命令（PTY 有序，避免两次 IPC 之间被 shell 回显插队）。
+ * submit=true 追加回车执行；submit=false 只填入命令行，留给用户确认。
+ */
+const applyAiCommand = async (submit: boolean, index?: number) => {
+  if (!props.sessionId) return;
+  const list = ai.reply?.commands ?? [];
+  const command = index === undefined ? ai.selectedCommand : (list[index]?.command ?? null);
+  if (!command) return;
+  if (!submit && command.includes("\n")) {
+    ai.setError(t("term.ai.multiline"));
+    return;
+  }
+  try {
+    const gridLine = readInputLine() ?? "";
+    const pending = (gridLine.length >= lineBuf.length ? gridLine : lineBuf).replace(/\s+$/, "");
+    const backspaces = "\x7f".repeat([...pending].length);
+    const text = command.replace(/\r\n/g, "\n");
+    await invoke("write_session", {
+      sessionId: props.sessionId,
+      text: `${backspaces}${text}${submit ? "\r" : ""}`,
+    });
+    if (submit) {
+      lineBuf = "";
+      resetInputTracking();
+      // 与手敲 Enter 一致：执行过的命令记入历史（AI 提示词本身已在提交时单独记录）
+      history.add(command, props.sessionId, currentShell.value);
+    } else {
+      lineBuf = text;
+    }
+    suggestDismissed = false;
+    ai.close();
+    refreshSuggest();
+  } catch (err) {
+    ai.setError(t("term.ai.writeFailed", { msg: String(err) }));
+  }
+};
+
+/**
+ * AI 模式按键（画布内接管，所有键都不写 PTY）：
+ * 可打印字符/退格 → 编辑输入行；Enter → 发送或执行选中候选；
+ * Tab → 插入候选；1-3（输入为空时）→ 直接执行候选；↑↓ 切换候选；Esc 逐级退出。
+ */
+const onAiKeydown = (e: KeyboardEvent) => {
+  e.preventDefault();
+  e.stopPropagation();
+  if (comboMatches(e, cfg.config.shortcuts.aiMode)) {
+    ai.close();
+    return;
+  }
+  if (e.key === "Escape") {
+    if (ai.reply) ai.dismissReply();
+    else if (ai.input) ai.input = "";
+    else ai.close();
+    return;
+  }
+  if (e.key === "Enter") {
+    if (ai.loading) return;
+    if (ai.selectedCommand) void applyAiCommand(true);
+    else if (ai.reply) ai.dismissReply();
+    else void ai.submit();
+    return;
+  }
+  if (e.key === "Tab") {
+    // 保持在画布内，不把焦点移走；有候选时按 Tab = 插入选中项
+    if (!ai.loading && ai.selectedCommand) void applyAiCommand(false);
+    return;
+  }
+  if (e.key === "Backspace") {
+    ai.input = ai.input.slice(0, -1);
+    return;
+  }
+  // 候选命令：↑↓ 循环选择
+  if ((e.key === "ArrowUp" || e.key === "ArrowDown") && ai.reply?.commands.length) {
+    ai.selectDelta(e.key === "ArrowDown" ? 1 : -1);
+    return;
+  }
+  if (e.ctrlKey && !e.altKey && !e.metaKey) {
+    const key = e.key.toLowerCase();
+    if (key === "v") void pasteFromClipboard(); // 粘贴进 AI 输入行
+    else if (key === "c") {
+      if (ai.reply) ai.dismissReply();
+      else ai.close();
+    }
+    return;
+  }
+  if (e.altKey || e.metaKey) return;
+  // 数字键直接执行对应候选（TUI 菜单式选择）；输入非空时仍按普通字符输入
+  if (!ai.input && /^[1-9]$/.test(e.key)) {
+    const idx = Number(e.key) - 1;
+    if ((ai.reply?.commands.length ?? 0) > idx) {
+      void applyAiCommand(true, idx);
+      return;
+    }
+  }
+  if (e.key.length === 1) {
+    ai.input += e.key;
+    ai.clearError();
+  }
+};
+
 /** 当前选中候选「尚未输入的后半段」，以半透明幽灵文字叠在光标后提示 */
 const ghostText = computed(() => {
   const item = suggestions.value[sugIndex.value];
@@ -1130,6 +1635,138 @@ const updateHintPos = () => {
   }
 };
 
+/** AI 智能提示（hintMode="ai"）：提示符空闲时请模型预测下一条命令，以幽灵文字展示 */
+const AI_HINT_DEBOUNCE_MS = 900;
+/** 喂给模型的输出尾部行数上限（太长既费 token 也没必要） */
+const AI_HINT_OUTPUT_LINES = 30;
+/** 请求里带的最近命令条数 */
+const AI_HINT_COMMAND_LINES = 10;
+
+const aiHint = ref<HistoryEntry | null>(null);
+/** 本会话最近提交的命令（旧→新），作为 AI 提示的上下文 */
+const recentAiCommands = ref<string[]>([]);
+let aiHintTimer: number | null = null;
+let aiHintInFlight = false;
+/** 本轮提示已无结果/失败：同一提示符不再重复请求（提交下一条命令时复位） */
+let aiHintSkipped = false;
+/** 过期回包版本号：输入 / 提交命令 / 切换会话时递增 */
+let aiHintVersion = 0;
+
+/** 复位 AI 提示：取消定时器与在途回包，下次提示符重新预测 */
+const resetAiHint = () => {
+  aiHintVersion += 1;
+  aiHintInFlight = false;
+  aiHintSkipped = false;
+  if (aiHint.value) aiHint.value = null;
+  if (aiHintTimer !== null) {
+    window.clearTimeout(aiHintTimer);
+    aiHintTimer = null;
+  }
+};
+
+/** 切换会话（SSH 重连换绑新 sessionId）：最近命令窗口按新会话重来 */
+watch(
+  () => props.sessionId,
+  () => {
+    recentAiCommands.value = [];
+    resetAiHint();
+  },
+);
+
+/** 光标所在行文本（可见区），用于判断是否停在提示符行 */
+const cursorLineText = (): string => {
+  const s = snapshot.value;
+  if (!s) return "";
+  const row = s.cursor_y - s.display_offset;
+  const line = s.lines.find((l) => l.row === row);
+  return line ? line.runs.map((r) => r.text).join("") : "";
+};
+
+/**
+ * 提示符判定：光标所在行以常见提示符字符结尾（$ # > % ❯ λ :）。
+ * 终端没有可靠的「提示符已就绪」信号（未接 shell integration），
+ * 用这个启发式避免命令还在跑、光标停在输出中间时也弹提示。
+ */
+const atPromptLine = (): boolean => {
+  const text = cursorLineText().trimEnd();
+  return !!text && /[$#%>❯λ:]$/.test(text);
+};
+
+/** 可见区尾部文本：取最后若干行非空内容，供模型判断上下文 */
+const snapshotTailText = (lines: LineSnapshot[]): string => {
+  const picked: string[] = [];
+  for (const line of lines) {
+    const text = line.runs.map((r) => r.text).join("").trimEnd();
+    if (text.trim()) picked.push(text);
+  }
+  return picked.slice(-AI_HINT_OUTPUT_LINES).join("\n");
+};
+
+/** 发起一次 AI 提示请求（非流式，后端负责提示词与清洗，只回一条命令） */
+const requestAiHint = async () => {
+  const s = snapshot.value;
+  const sid = props.sessionId;
+  if (!s || !sid || aiHintInFlight) return;
+  const recent = recentAiCommands.value.slice(-AI_HINT_COMMAND_LINES);
+  const recentOutput = snapshotTailText(s.lines);
+  // 没有任何上下文（刚打开的空终端）不值得花一次请求
+  if (!recent.length && !recentOutput) {
+    aiHintSkipped = true;
+    return;
+  }
+  aiHintInFlight = true;
+  const version = aiHintVersion;
+  try {
+    const hint = await invoke<string>("ai_hint", {
+      request: { recentCommands: recent, recentOutput, shell: currentShell.value ?? "" },
+    });
+    // 期间已提交命令 / 切换会话 / 主动关闭：丢弃过期结果
+    if (version !== aiHintVersion) return;
+    const command = hint.trim();
+    if (!command) {
+      aiHintSkipped = true;
+      return;
+    }
+    aiHint.value = {
+      id: -1,
+      command,
+      sessionId: sid,
+      shell: currentShell.value,
+      time: Date.now(),
+      useCount: 1,
+    };
+    // 回包期间状态可能已变（开始输入 / 进入 alt-screen），交给 refreshSuggest 统一复核
+    refreshSuggest();
+  } catch (err) {
+    // AI 未配置 / 网络失败：本轮静默跳过，下一次提交命令后再试
+    aiHintSkipped = true;
+    ct(`AI_HINT_FAIL ${String(err)}`);
+  } finally {
+    if (version === aiHintVersion) aiHintInFlight = false;
+  }
+};
+
+/** hintMode=ai 的候选刷新：只做提示符空闲态预测，不混入历史候选 */const refreshAiSuggest = () => {
+  if (props.disconnected || lineBuf.trim() !== "" || aiHintSkipped || !atPromptLine()) {
+    hideSuggest();
+    return;
+  }
+  if (aiHint.value) {
+    suggestions.value = [aiHint.value];
+    sugIndex.value = 0;
+    updateHintPos();
+    return;
+  }
+  hideSuggest();
+  if (aiHintInFlight || aiHintTimer !== null) return;
+  aiHintTimer = window.setTimeout(() => {
+    aiHintTimer = null;
+    // 静默期结束再复核：期间可能有新输出（命令仍在跑）或用户已开始输入
+    if (lineBuf.trim() !== "" || !atPromptLine() || props.disconnected) return;
+    void requestAiHint();
+  }, AI_HINT_DEBOUNCE_MS);
+};
+
 /** 设置页切换提示方式时立即按新方式重新定位，已打开的候选不必等下一次快照 */
 watch(hintMode, () => {
   // 切到「无提示」由 refreshSuggest 内部守卫收起；切到 ghost 时若当前还在命令名阶段
@@ -1157,6 +1794,12 @@ const refreshSuggest = () => {
   }
   if (!snapshot || snapshot.is_alt || snapshot.display_offset > 0) {
     hideSuggest();
+    return;
+  }
+  // AI 智能提示：只预测「提示符空闲态」的下一条命令；输入行有内容即收起，
+  // 不与历史候选混合（历史候选需要用户先输入 2 个字符）。
+  if (hintMode.value === "ai") {
+    refreshAiSuggest();
     return;
   }
   // 至少 2 个字符才提示：单字符候选过多且噪音大
@@ -1232,6 +1875,8 @@ const acceptSuggest = (idx = sugIndex.value) => {
   onActualInput();
   const item = suggestions.value[idx];
   if (!item) return;
+  // 采用了提示：清掉 AI 缓存，避免删空输入行后又弹回同一条
+  resetAiHint();
   const suffix = item.command.slice(lineBuf.length);
   lineBuf = item.command;
   dismissSuggest("accept");
@@ -1385,6 +2030,11 @@ const onKeydown = (e: KeyboardEvent) => {
     e.preventDefault();
     return;
   }
+  // AI 模式：键盘交给画布内的 AI 输入行（输入/候选/执行都在画布上，不写 PTY）
+  if (aiActive.value) {
+    onAiKeydown(e);
+    return;
+  }
   // ===== 配置化快捷键（优先级高于终端字节透传）=====
   // 复制：Ctrl+C 在终端里是 SIGINT，故默认用 Ctrl+Shift+C，可从设置页改
   const sc = cfg.config.shortcuts;
@@ -1461,7 +2111,8 @@ const onKeydown = (e: KeyboardEvent) => {
       return;
     }
     const isAltJK = e.altKey && (e.key.toLowerCase() === "j" || e.key.toLowerCase() === "k");
-    if (isAltJK || e.key === "ArrowUp" || e.key === "ArrowDown") {
+    // AI 提示只有一条且不是历史条目：↑/↓ 必须留给 shell 翻历史，不能被「切换候选」吞掉
+    if (hintMode.value !== "ai" && (isAltJK || e.key === "ArrowUp" || e.key === "ArrowDown")) {
       e.preventDefault();
       e.stopPropagation();
       const dir = isAltJK
@@ -1470,8 +2121,11 @@ const onKeydown = (e: KeyboardEvent) => {
       moveSuggest(dir);
       return;
     }
-    // Delete：删除当前选中的候选历史
-    if (e.key === "Delete" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    // Delete：删除当前选中的候选历史（AI 提示不是历史条目，不可删）
+    if (
+      hintMode.value !== "ai" &&
+      e.key === "Delete" && !e.ctrlKey && !e.altKey && !e.metaKey
+    ) {
       e.preventDefault();
       e.stopPropagation();
       removeSuggest(sugIndex.value);
@@ -1488,6 +2142,46 @@ const onKeydown = (e: KeyboardEvent) => {
     return;
   }
   if (RESERVED(e) || !props.sessionId) return;
+  // ===== git commit 的 AI 辅助（仅裸回车；拦截后由右下角气泡决定执行方式）=====
+  // 第二次回车：气泡还开着说明用户想直接提交，放过这次回车并收起气泡。
+  // 拦截时不向 PTY 发送任何字节，原命令留在 shell 输入行上，气泡关闭时再补发回车。
+  if (
+    e.key === "Enter" &&
+    !e.ctrlKey &&
+    !e.altKey &&
+    !e.metaKey &&
+    !e.shiftKey &&
+    !props.disconnected &&
+    props.sessionId
+  ) {
+    if (gitAi.visible && gitAi.sessionId === props.sessionId) {
+      e.preventDefault();
+      e.stopPropagation();
+      gitAi.runOriginal();
+      return;
+    }
+    const command = (readInputLine() ?? lineBuf).trim();
+    if (gitAi.shouldPrompt(command)) {
+      e.preventDefault();
+      e.stopPropagation();
+      onActualInput();
+      gitAi.prompt(
+        { sessionId: props.sessionId, command, shell: currentShell.value },
+        () => {
+          lineBuf = "";
+          resetInputTracking();
+        },
+      );
+      // 目录解析是异步的（SSH 取 home / 本地取进程 cwd），生成前补齐即可
+      void resolveCdBase()
+        .then((dir) => gitAi.setCwd(dir))
+        .catch(() => {});
+      hideSuggest();
+      lineBuf = "";
+      resetInputTracking();
+      return;
+    }
+  }
   // 不再以 props.active 门控键盘：keydown 能派发到画布即说明画布持有 DOM 焦点
   // （事件目标必为焦点元素），此时门控只会丢真实输入——群发分块 active 恒 false
   // （语义就是「点击哪块键入哪块」），多 pane 下点击非活动 pane 的画布后
@@ -1623,7 +2317,14 @@ const onCompositionEnd = (e: CompositionEvent) => {
   const text = e.data ?? ta.value;
   ta.value = "";
   imeInputGuardUntil = Date.now() + 30;
-  if (!text || !props.sessionId) return;
+  if (!text) return;
+  // AI 模式：中文/日文等 IME 上屏文本进 AI 输入行，不写 PTY
+  if (aiActive.value) {
+    ai.input += text;
+    ai.clearError();
+    return;
+  }
+  if (!props.sessionId) return;
   onActualInput();
   // 只有「确实有文本上屏」才可能是选词确认回车。按 Esc 取消组字（text 为空）时
   // 不设抑制窗口，紧随的第一次 Enter 应正常提交命令，而不是被当作选词回车吞掉。
@@ -1651,6 +2352,12 @@ const onImeInput = (e: Event) => {
   const text = ta.value;
   if (!text) return;
   ta.value = "";
+  // AI 模式：非组字路径上屏的文本同样进 AI 输入行
+  if (aiActive.value) {
+    ai.input += text;
+    ai.clearError();
+    return;
+  }
   if (!props.sessionId) return;
   onActualInput();
   beginInput();
@@ -1814,6 +2521,120 @@ const copySelection = () => {
   if (text) invoke("write_clipboard_text", { text }).catch(() => {});
 };
 
+/**
+ * 单行选区文本 → 整个缓冲区里所有同串的标记输入。
+ * 选中一段文本后取色，等效于「把这串文本在缓冲区里的每一处一起高亮」（VSCode / tmux 的体验）；
+ * 逐个出现位置换算成显示列（宽字符占 2 列），并附内容身份。少于 2 个字符不展开——
+ * 单个字母/数字会把整屏刷满，反而看不出重点。
+ */
+const buildSameTextInputs = (text: string, snap: TermSnapshot): CharMarkInput[] => {
+  const out: CharMarkInput[] = [];
+  const width = charIndexToCol(text, text.length);
+  for (const line of snap.lines) {
+    const full = rowSubText(line.runs, 0, snap.cols);
+    if (!full.includes(text)) continue;
+    const fp = lineFingerprint(line);
+    let idx = full.indexOf(text);
+    while (idx >= 0) {
+      const c0 = charIndexToCol(full, idx);
+      out.push({ lineNo: line.line_no, fingerprint: fp, ts: line.timestamp, c0, c1: c0 + width });
+      idx = full.indexOf(text, idx + text.length);
+    }
+  }
+  return out;
+};
+
+/**
+ * 滚动 / 新输出带出的同样字符自动补标。
+ * 标记按「行号 + 内容身份」落库，视口里没出现过的行当时标不到；用户回看历史、或新输出把
+ * 同样的行滚进来时，这里按已高亮过的文本在当前可见行里再找一遍，把还没底色的位置补上
+ * （已标的位置由 isRangeCovered 挡掉，不重复上色）。alt-screen（top/vim 等）内容每帧重绘、
+ * 行号不稳定，跳过。
+ */
+let lastWatchSig = "";
+const syncWatchedMarks = (snap: TermSnapshot) => {
+  const sid = props.sessionId;
+  if (!sid || snap.is_alt) return;
+  const texts = getMarkTexts(sid);
+  if (!texts || texts.size === 0) return;
+  // 可见窗口没变化时不必重扫（每次输出都整屏找一遍太浪费）
+  const last = snap.lines[snap.lines.length - 1];
+  const sig = `${snap.display_offset}:${snap.lines[0]?.line_no ?? 0}:${last?.line_no ?? 0}:${last?.timestamp ?? 0}`;
+  if (sig === lastWatchSig) return;
+  lastWatchSig = sig;
+  for (const [hex, set] of texts) {
+    const inputs: CharMarkInput[] = [];
+    for (const text of set) {
+      for (const m of buildSameTextInputs(text, snap)) {
+        if (!isRangeCovered(sid, m)) inputs.push(m);
+      }
+    }
+    if (inputs.length) addCharMarks(sid, hex, inputs);
+  }
+};
+
+/** 本次冻结选区里被展开高亮的文本（仅单行选区可能有）：取色时登记为追踪串，供滚动补标 */
+let pendingMarkText = "";
+
+/**
+ * 从当前冻结的选区 + 快照生成高亮输入（右键打开时调用一次）。
+ * 复制 copySelection 的跨行切分规则（单行 / 首行 c0→cols / 中间整行 / 末行 0→c1），
+ * 存显示列范围（宽字符占 2 列），并为每行附内容身份。alt-screen 内容每帧重绘、指纹持续失配，
+ * 直接返回 null 让色板置灰，避免用户点了没反应。只覆盖当前可见行；
+ * 之后滚动 / 新输出带出的同样字符由 syncWatchedMarks 增量补标。
+ * 单行选区额外展开全部同串（见 buildSameTextInputs），多行选区只标自身。
+ */
+const buildMarkInputs = (): CharMarkInput[] | null => {
+  pendingMarkText = "";
+  const n = normSelection();
+  if (!n || !snapshot || snapshot.is_alt) return null;
+  const snap = snapshot;
+  const out: CharMarkInput[] = [];
+  for (const line of snap.lines) {
+    const lid = line.row - snap.display_offset;
+    if (lid < n.r0 || lid > n.r1) continue;
+    let c0: number, c1: number;
+    if (n.r0 === n.r1) {
+      c0 = n.c0;
+      c1 = n.c1;
+    } else if (lid === n.r0) {
+      c0 = n.c0;
+      c1 = snap.cols;
+    } else if (lid === n.r1) {
+      c0 = 0;
+      c1 = n.c1;
+    } else {
+      c0 = 0;
+      c1 = snap.cols;
+    }
+    if (c1 <= c0) continue;
+    out.push({
+      lineNo: line.line_no,
+      fingerprint: lineFingerprint(line),
+      ts: line.timestamp,
+      c0,
+      c1,
+    });
+  }
+  if (!out.length) return null;
+  // 单行选区：连同缓冲区里所有同串一起标（去掉首尾空白；纯空白 / 单字符不展开）
+  if (n.r0 === n.r1) {
+    const line = snap.lines.find((l) => l.row - snap.display_offset === n.r0);
+    const sel = line ? rowSubText(line.runs, n.c0, n.c1).trim() : "";
+    if (sel.length >= 2) {
+      pendingMarkText = sel;
+      const seen = new Set(out.map((m) => `${m.lineNo}:${m.c0}:${m.c1}`));
+      for (const m of buildSameTextInputs(sel, snap)) {
+        const key = `${m.lineNo}:${m.c0}:${m.c1}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(m);
+      }
+    }
+  }
+  return out;
+};
+
 /** 把输入文本按换行切分：完整行立即入库，最后一段留在缓冲区继续累积 */
 const rememberTypedText = (text: string) => {
   // IME 上屏 / 粘贴都是用户真实输入：解除关闭态，让候选可以重新计算
@@ -1857,12 +2678,18 @@ const rememberHistoryLine = () => {
   const cmd = lineBuf;
   lineBuf = "";
   hideSuggest();
-  if (!cmd.trim()) return;
+  const trimmed = cmd.trim();
+  if (trimmed) {
+    // 命令已提交：AI 提示针对下一条提示符重新预测，最近命令窗口同步更新
+    resetAiHint();
+    recentAiCommands.value = [...recentAiCommands.value, trimmed].slice(-AI_HINT_COMMAND_LINES);
+  }
+  if (!trimmed) return;
   history.add(cmd, props.sessionId, currentShell.value);
   if (!props.sessionId) return;
   const target = extractCdTarget(cmd, currentShell.value);
   if (target === null) return;
-  // 目录跟踪与「文件面板跟随」开关解耦：钉住需要在面板关闭 / 用户关掉跟随时也记住 cd。
+  // 目录跟踪与「文件面板跟随」开关解耦：固定需要在面板关闭 / 用户关掉跟随时也记住 cd。
   // 先补齐基准目录（SSH 取 sftp home、本地取 local_cwd / 进程 cwd），再走统一路径换算；
   // 这是尽力而为的辅助记录，cd 真失败时最坏是恢复时回到默认目录，不影响终端本身。
   void (async () => {
@@ -2066,7 +2893,7 @@ const filterCdHints = async (hits: HistoryEntry[]): Promise<HistoryEntry[]> => {
 };
 
 /** 把一次 cd 目标折算成新的基准目录（路径换算规则与 SftpPanel 一致）。
- *  折算结果同步写入 termRegistry：钉住快照的目录来源于此，不依赖文件面板是否打开；
+ *  折算结果同步写入 termRegistry：固定快照的目录来源于此，不依赖文件面板是否打开；
  *  非响应式 Map，不会触发 Vue 深层代理开销（TS 规约 §1.1）。 */
 const advanceCdBase = (target: string | null) => {
   if (target === null) return;
@@ -2177,7 +3004,13 @@ const dispatchFuzzyCwd = (target: string) => {
 
 /** 把粘贴文本写入会话：换行统一为 \r（PTY 只有收到回车才会执行，\n 不会） */
 const writePastedText = (text: string) => {
-  if (!props.sessionId || !text) return;
+  if (!text) return;
+  // AI 模式：粘贴进 AI 输入行（换行折成空格，保持单行提示符）
+  if (aiActive.value) {
+    ai.input += text.replace(/\r?\n/g, " ");
+    return;
+  }
+  if (!props.sessionId) return;
   onActualInput();
   const normalized = text.replace(/\r\n/g, "\n").replace(/\n/g, "\r");
   rememberTypedText(normalized);
@@ -2200,20 +3033,42 @@ const onImePaste = (e: ClipboardEvent) => {
   writePastedText(e.clipboardData?.getData("text") ?? "");
 };
 
-/** 清屏：后端直接清可见区+回滚历史（等价 shell clear 的屏幕结果）。
- *  不走发送 Ctrl+L：那会让 PSReadLine 自己在顶部补一行空行，且不清回滚历史。 */
-const clearScreen = () => {
+/** 清屏：本地清可见区 + 回滚历史，再让 shell 重绘提示符。
+ *
+ * 为什么两段式：本地 clear_session 只喂 ESC[2J/ESC[3J/ESC[H 给本地 Term，不写 PTY，
+ * shell 完全不知情、不会输出新提示符——表现为「屏幕空了但光标悬着、要敲回车才出提示符」。
+ * 因此本地清完后必须给 PTY 发 Ctrl+L（readline/PSReadLine 的 clear-screen 绑定）：它重绘
+ * 提示符与当前输入行、但**不执行**输入（比发 \r 安全），且 shell 自带的重绘让双方光标模型
+ * 重新对齐。代价是 PSReadLine 可能在顶部多补一空行——相比「无提示符」这是可接受的取舍。
+ *
+ * 顺序关键：必须 await 本地清完成再发 Ctrl+L，否则 shell 的重绘先到会被随后的本地清抹掉。
+ */
+const clearScreen = async () => {
   if (!props.sessionId) return;
+  const sid = props.sessionId;
   lineBuf = "";
   resetInputTracking();
   hideSuggest();
-  invoke("clear_session", { sessionId: props.sessionId }).catch(() => {});
+  // 清屏后行号重排，旧标记会贴到无关新行；先清掉本会话的字符高亮
+  clearAllCharMarks(sid);
+  try {
+    await invoke("clear_session", { sessionId: sid });
+    await invoke("write_session", { sessionId: sid, text: "\u000c" });
+  } catch {
+    // 清屏失败静默：会话可能已断开，调用方无需感知
+  }
 };
 
 // ===== 右键菜单（复制 / 粘贴 / 清屏） =====
 
 const ctxMenu = ref<{ x: number; y: number } | null>(null);
 const ctxMenuEl = ref<HTMLElement | null>(null);
+
+/** 右键打开时一次性冻结的高亮输入。selection 是非响应式 let，模板读不到；且点击色块时
+ * 快照可能已漂移，必须提前算好，否则高亮贴错行。 */
+let pendingMarkInputs: CharMarkInput[] | null = null;
+const ctxCanHighlight = ref(false);
+const ctxMarkColors = ref<string[]>([]);
 
 /** 右键：阻止浏览器默认菜单，在鼠标处弹出终端菜单；无选区时「复制」置灰。
  * 鼠标上报模式下右键已作为按钮 2 发给应用，这里只吞掉菜单；Shift+右键保留菜单作为逃逸口。 */
@@ -2226,12 +3081,32 @@ const onContextMenu = (e: MouseEvent) => {
   // 1003 等模式下右键已上报；Shift+右键保留本地菜单作为逃逸口
   if (mouseReporting() && !e.shiftKey) return;
   if (!props.sessionId) return;
+  // 冻结高亮输入 + 已用色列表（冷路径，仅右键打开时算一次）
+  pendingMarkInputs = buildMarkInputs();
+  ctxCanHighlight.value = pendingMarkInputs !== null;
+  ctxMarkColors.value = getMarkedColors(props.sessionId);
   ctxMenu.value = { x: e.clientX, y: e.clientY };
   imeEl.value?.focus({ preventScroll: true });
+  // 菜单加高后做边界收敛：量一次真实尺寸，clamp 到视口内，避免右下角右键菜单溢出被截断
+  void nextTick(() => {
+    const el = ctxMenuEl.value;
+    if (!el || !ctxMenu.value) return;
+    const r = el.getBoundingClientRect();
+    const pad = 8;
+    const x = Math.min(ctxMenu.value.x, window.innerWidth - r.width - pad);
+    const y = Math.min(ctxMenu.value.y, window.innerHeight - r.height - pad);
+    if (x !== ctxMenu.value.x || y !== ctxMenu.value.y) {
+      ctxMenu.value = { x: Math.max(pad, x), y: Math.max(pad, y) };
+    }
+  });
 };
 
-/** 菜单外任意按下 / Esc / 窗口失焦都关闭菜单，避免悬浮残留 */
-const closeCtxMenu = () => (ctxMenu.value = null);
+/** 菜单外任意按下 / Esc / 窗口失焦都关闭菜单，避免悬浮残留；同时丢弃冻结的高亮输入 */
+const closeCtxMenu = () => {
+  ctxMenu.value = null;
+  pendingMarkInputs = null;
+  pendingMarkText = "";
+};
 const onGlobalPointerDown = (e: PointerEvent) => {
   if (!ctxMenu.value) return;
   const el = ctxMenuEl.value;
@@ -2255,17 +3130,23 @@ const onGlobalKeydown = (e: KeyboardEvent) => {
 const onSearchHighlight = () => {
   dirty = true;
 };
+/** 字符高亮增删 / 清除：同样靠事件标脏（不区分会话，画布取标记时自行按 sessionId 过滤） */
+const onCharMark = () => {
+  dirty = true;
+};
 onMounted(() => {
   window.addEventListener("pointerdown", onGlobalPointerDown, true);
   window.addEventListener("keydown", onGlobalKeydown, true);
   window.addEventListener("blur", closeCtxMenu);
   window.addEventListener(SEARCH_HIGHLIGHT_EVENT, onSearchHighlight);
+  window.addEventListener(CHAR_MARK_EVENT, onCharMark);
 });
 onUnmounted(() => {
   window.removeEventListener("pointerdown", onGlobalPointerDown, true);
   window.removeEventListener("keydown", onGlobalKeydown, true);
   window.removeEventListener("blur", closeCtxMenu);
   window.removeEventListener(SEARCH_HIGHLIGHT_EVENT, onSearchHighlight);
+  window.removeEventListener(CHAR_MARK_EVENT, onCharMark);
 });
 
 /** 菜单动作：复制选区 / 粘贴 / 清屏 */
@@ -2280,6 +3161,30 @@ const ctxPaste = () => {
 const ctxClear = () => {
   clearScreen();
   closeCtxMenu();
+};
+
+/** 用冻结的选区输入 + 指定颜色打标；无有效输入（无选区/alt-screen）时不操作。
+ *  同时把这串文本登记为追踪串：此后滚动冒出的同样字符自动跟着上色。 */
+const ctxApplyMark = (hex: string) => {
+  if (props.sessionId && pendingMarkInputs) {
+    addCharMarks(props.sessionId, hex, pendingMarkInputs);
+    if (pendingMarkText) addMarkText(props.sessionId, hex, pendingMarkText);
+  }
+  closeCtxMenu();
+};
+/** 按颜色清除某一类高亮；清除后刷新菜单里的已用色列表但保持菜单打开 */
+const ctxClearMarkColor = (hex: string) => {
+  if (props.sessionId) {
+    clearCharMarkColor(props.sessionId, hex);
+    ctxMarkColors.value = getMarkedColors(props.sessionId);
+  }
+};
+/** 清除本会话全部高亮 */
+const ctxClearAllMarks = () => {
+  if (props.sessionId) {
+    clearAllCharMarks(props.sessionId);
+    ctxMarkColors.value = [];
+  }
 };
 /**
  * 右键菜单三个开关的统一收尾：v-model 已写入配置（行号/时间经 panelStore 的 computed setter
@@ -2308,9 +3213,11 @@ const ctxDumpTrace = () => {
   closeCtxMenu();
 };
 /** 右键菜单切换 Shell 增强（ble.sh）：v-model 已更新配置，watch 自动防抖落盘；
- * 若当前会话是本地 Git Bash，立即向后端发 source 命令让其即时生效（无需重开终端） */
+ * 若当前会话是可挂载 ble.sh 的 bash（Windows 的 Git Bash、Linux / macOS 的 bash），
+ * 立即向后端发 source 命令让其即时生效（无需重开终端） */
 const ctxOnEnhance = () => {
-  if (cfg.config.shellEnhancement && props.sessionId && props.sessionId.includes("gitbash")) {
+  const sh = props.shell ?? "";
+  if (cfg.config.shellEnhancement && props.sessionId && (sh === "gitbash" || sh === "bash")) {
     invoke("enable_shell_enhancement", { sessionId: props.sessionId }).catch((err) =>
       console.warn("启用 Shell 增强失败:", err),
     );
@@ -2345,6 +3252,8 @@ const onWheel = (e: WheelEvent) => {
   }
   // 一格滚 3 行：deltaY<0（向上滚）回看历史 = 正 delta
   pendingScroll += e.deltaY < 0 ? 3 : -3;
+  // 回看历史时提示符离开实时区，AI 提示符行无处可画，直接退出 AI 模式
+  if (aiActive.value && e.deltaY < 0) ai.close();
   scrollbar.lastTouch = performance.now();
   dirty = true;
 };
@@ -2388,6 +3297,8 @@ const scrollToTrackY = (clientY: number) => {
 
 const onMouseDown = (e: MouseEvent) => {
   if (!props.sessionId) return;
+  // AI 模式：点击终端只做常规点击（聚焦 IME / 选择文本 / 鼠标上报），
+  // 不退出 AI 模式——退出只走 Esc、AI 快捷键或 Ctrl+C，避免点一下画布就把输入行弄丢。
   suppressContextMenu = false;
   const canvas = canvasEl.value;
   if (!canvas || !snapshot) return;
@@ -2666,9 +3577,16 @@ onMounted(async () => {
       // 是「光标自己跑到倒数几行、发现时已错」的二次扰动源，已移除。
       // 用户主动回看历史由 term_scroll/滚动条显式驱动，不需要这里代为纠正。
       // 登记到全局快照表：供搜索面板遍历主窗体各终端的可见文本（非响应式，避免重渲）
-      if (props.sessionId) registerSnapshot(props.sessionId, snapshot);
+      if (props.sessionId) {
+        registerSnapshot(props.sessionId, snapshot);
+        // 已高亮文本的追踪：滚动 / 新输出带出的同样字符就地补标（已标的位置不重涂）
+        syncWatchedMarks(snapshot);
+      }
       // 收到首个含真实文本的输出（shell 提示符等）即收起「正在启动」遮罩
-      if (snapshotHasContent(e.payload)) hideStarting();
+      if (snapshotHasContent(e.payload)) {
+        gotFirstContent = true;
+        hideStarting();
+      }
       // shell 侧补全回显后同步命令行缓冲（只追加），保证建议与提交都用完整命令
       syncLineBufFromGrid(e.payload);
       // 历史提示跟随光标与滚动状态：进入全屏程序/回看历史时收起，否则重新定位
@@ -2676,6 +3594,8 @@ onMounted(async () => {
         if (snapshot.is_alt || snapshot.display_offset > 0) hideSuggest();
         else updateHintPos();
       }
+      // 回看历史 / 进入全屏程序时退出 AI 模式：提示符已不在实时区，状态区会错位
+      if (aiActive.value && (snapshot.is_alt || snapshot.display_offset > 0)) ai.close();
       dirty = true;
     });
   } catch (err) {
@@ -2695,8 +3615,10 @@ onMounted(async () => {
 
 onUnmounted(() => {
   disposed = true;
+  // 所属终端被卸载（关 tab / 打开主区页面）时同步退出 AI 模式
+  if (aiActive.value) ai.close();
   ct(`UNMOUNT createReq=${createRequested} rows=${rows} cols=${cols}`);
-  if (startHideTimer) clearTimeout(startHideTimer);
+  clearStartTimers();
   unlisten?.();
   unlisten = null;
   cancelAnimationFrame(raf);
@@ -2744,14 +3666,12 @@ watch(
 const focus = () => imeEl.value?.focus({ preventScroll: true });
 defineExpose({ focus });
 
-/** IME 承载层焦点变化：群发分块靠 focused 决定是否画光标，变化时标脏即时重绘
- *  （否则要等下一次 530ms 闪烁翻转才补画）。普通 tab 同理避免失焦后残留光标。 */
+/** IME 承载层焦点变化：光标按 DOM 焦点实时判断是否可见（见 draw），
+ *  这里只需标脏即时重绘，避免失焦后残留光标或要等下一次 530ms 闪烁翻转才补画。 */
 const onImeFocus = () => {
-  focused.value = true;
   dirty = true;
 };
 const onImeBlur = () => {
-  focused.value = false;
   dirty = true;
 };
 </script>
@@ -2761,7 +3681,6 @@ const onImeBlur = () => {
     <canvas
       ref="canvasEl"
       class="term-canvas"
-      :class="{ 'is-focused': focused }"
       @contextmenu="onContextMenu"
     />
     <!-- IME 承载层：Canvas 不可编辑，输入法无法在画布上组字。
@@ -2783,10 +3702,13 @@ const onImeBlur = () => {
       @focus="onImeFocus"
       @blur="onImeBlur"
     />
-    <!-- 命令历史提示：list=候选列表弹窗（按当前 tab/最近/频度排序，最多 5 条）；ghost=光标后半透明续写文字。
-         两者共用同一套候选与键位，由设置项 historyHintMode 切换。 -->
+    <!-- AI 模式不走 DOM：提示符行与状态区都在 Canvas 内绘制（见 drawAiOverlay），
+         与正常敲命令的观感一致，没有额外输入框 / 浮层。 -->
+    <!-- 命令历史提示：list=候选列表弹窗（按当前 tab/最近/频度排序，最多 5 条）；
+         ghost=光标后半透明续写文字；ai=提示符空闲时由模型预测下一条命令（同样以幽灵文字展示）。
+         三者共用同一套候选与键位，由设置项 historyHintMode 切换。 -->
     <div
-      v-if="hintMode === 'list' && suggestions.length"
+      v-if="!aiActive && hintMode === 'list' && suggestions.length"
       class="term-suggest"
       :style="sugStyle"
     >
@@ -2795,27 +3717,27 @@ const onImeBlur = () => {
         :key="s.id"
         class="sug-item"
         :class="{ active: i === sugIndex }"
-        :title="`${s.command}（Alt+${i + 1} 直接执行）`"
+        :title="t('term.suggest.itemTitle', { command: s.command, n: i + 1 })"
         @mousedown.prevent="acceptSuggest(i)"
       >
         <span class="sug-cmd">{{ s.command }}</span>
-        <span class="sug-hotkey" :title="`按 Alt+${i + 1} 直接采用并执行这条命令`">Alt+{{ i + 1 }}</span>
+        <span class="sug-hotkey" :title="t('term.suggest.hotkeyTitle', { n: i + 1 })">Alt+{{ i + 1 }}</span>
         <!-- 单条删除：只清理这条历史（比如之前执行失败的误提示），不会采用它 -->
         <span
           class="sug-del"
-          title="从历史中删除这条提示"
+          :title="t('term.suggest.deleteTitle')"
           @mousedown.prevent.stop="removeSuggest(i)"
         >×</span>
       </button>
       <div class="sug-hint">
         <span v-if="shellLabel(currentShell)" class="sug-hint-shell">
-          {{ shellLabel(currentShell) }} 历史
+          {{ t("term.suggest.history", { shell: shellLabel(currentShell) }) }}
         </span>
-        <span class="sug-hint-keys" title="→/Alt+L 只采用当前候选（补到输入行，不执行）；↑↓ 或 Alt+K（上）/Alt+J（下）移动选中；Alt+Enter 采用并立即执行选中候选；Alt+H 或 Esc 关闭列表；Tab 始终透传给 shell 原生补全，不采用候选；Del 从历史上删除这条">→/Alt+L 采用 · ↑↓/Alt+K·J 选择 · Alt+H/Esc 关闭 · Del 删除</span>
+        <span class="sug-hint-keys" :title="t('term.suggest.keysTitle')">{{ t("term.suggest.keys") }}</span>
       </div>
     </div>
     <div
-      v-else-if="hintMode === 'ghost' && suggestions.length && ghostText"
+      v-else-if="!aiActive && (hintMode === 'ghost' || hintMode === 'ai') && suggestions.length && ghostText"
       class="term-ghost"
       :style="{
         left: `${ghostPos.left}px`,
@@ -2835,37 +3757,72 @@ const onImeBlur = () => {
       class="term-ctx"
       :style="{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px` }"
     >
-      <button class="ctx-item" @click="ctxCopy">复制选区</button>
-      <button class="ctx-item" @click="ctxPaste">粘贴</button>
-      <button class="ctx-item" @click="ctxClear">清屏</button>
+      <button class="ctx-item" @click="ctxCopy">{{ t("term.ctxMenu.copy") }}</button>
+      <button class="ctx-item" @click="ctxPaste">{{ t("term.ctxMenu.paste") }}</button>
+      <button class="ctx-item" @click="ctxClear">{{ t("term.ctxMenu.clear") }}</button>
       <div class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
       <label class="ctx-check">
         <input type="checkbox" v-model="panel.showLineNumbers" @change="ctxFinishToggle" />
-        显示行号
+        {{ t("term.ctxMenu.lineNumbers") }}
       </label>
       <label class="ctx-check">
         <input type="checkbox" v-model="panel.showTimestamps" @change="ctxFinishToggle" />
-        显示时间
+        {{ t("term.ctxMenu.timestamps") }}
       </label>
       <label class="ctx-check">
         <input type="checkbox" v-model="cfg.config.shellEnhancement" @change="ctxOnEnhance" />
-        启用 Shell 增强 (ble.sh)
+        {{ t("term.ctxMenu.shellEnhance") }}
       </label>
+      <!-- 字符高亮：色板平铺（无二级菜单），无选区/alt-screen 时置灰；已用色可单独清除 -->
       <div class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
-      <button class="ctx-item" @click="ctxMarkCursor">标记光标异常（诊断）</button>
-      <button class="ctx-item" @click="ctxDumpTrace">导出光标诊断日志</button>
+      <div class="ctx-label">{{ t("term.highlight.title") }}</div>
+      <div class="ctx-swatches">
+        <button
+          v-for="c in HIGHLIGHT_SWATCHES"
+          :key="c.hex"
+          type="button"
+          class="ctx-swatch"
+          :class="{ sel: false }"
+          :style="{ background: c.hex }"
+          :title="ctxCanHighlight ? t('term.highlight.useColor', { label: swatchLabel(c) }) : t('term.highlight.needSelection')"
+          :aria-label="t('term.highlight.aria', { label: swatchLabel(c) })"
+          :disabled="!ctxCanHighlight"
+          @click="ctxApplyMark(c.hex)"
+        />
+      </div>
+      <template v-if="ctxMarkColors.length">
+        <div class="ctx-label ctx-label-sub">{{ t("term.highlight.clearSection") }}</div>
+        <div class="ctx-marked-colors">
+          <span v-for="hex in ctxMarkColors" :key="hex" class="ctx-color-chip">
+            <span class="ctx-color-dot" :style="{ background: hex }" />
+            <span class="ctx-color-name">{{ markLabel(hex) }}</span>
+            <button
+              type="button"
+              class="ctx-color-clear"
+              :title="t('term.highlight.clearColor', { label: markLabel(hex) })"
+              :aria-label="t('term.highlight.clearColor', { label: markLabel(hex) })"
+              @click="ctxClearMarkColor(hex)"
+            >×</button>
+          </span>
+        </div>
+        <button class="ctx-item ctx-clear-all" @click="ctxClearAllMarks">{{ t("term.highlight.clearAll") }}</button>
+      </template>
+      <div class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
+      <button class="ctx-item" @click="ctxMarkCursor">{{ t("term.ctxMenu.markCursor") }}</button>
+      <button class="ctx-item" @click="ctxDumpTrace">{{ t("term.ctxMenu.dumpTrace") }}</button>
     </div>
     <!-- SSH 断开遮罩：远程断线 / 连接失败后覆盖终端（半透明，冻结画面隐约可见，可先复制
          断线前的内容），点击重连按钮或任意处重连；重新激活此 tab 也会自动重连 -->
     <div v-if="disconnected" class="term-dead" @click="reconnect">
       <div class="term-dead-card">
-        <div class="term-dead-title">连接已断开</div>
-        <div class="term-dead-sub">远程主机关闭了连接，或网络不可达</div>
-        <button class="term-dead-btn" type="button" @click.stop="reconnect">重连</button>
-        <div class="term-dead-hint">重新激活此标签页时也会自动重连</div>
+        <div class="term-dead-title">{{ t("term.dead.title") }}</div>
+        <div class="term-dead-sub">{{ t("term.dead.sub") }}</div>
+        <button class="term-dead-btn" type="button" @click.stop="reconnect">{{ t("term.dead.reconnect") }}</button>
+        <div class="term-dead-hint">{{ t("term.dead.hint") }}</div>
       </div>
     </div>
-    <!-- 启动/连接提示：WSL 冷启动 / SSH 连接数秒无输出时覆盖显示，收到首个真实输出后由监听器隐藏 -->
+    <!-- 启动/连接提示：WSL / SSH 无输出时立即显示；本地 shell 延迟 300ms 仍无输出才显示，
+         超过 2s 追加 rc 初始化脚本排查提示；收到首个真实输出后由监听器隐藏 -->
     <div v-if="showStarting" class="term-starting">
       <div class="spin-ring" />
       <div class="start-title">{{ startingTitle }}</div>
@@ -2895,9 +3852,6 @@ const onImeBlur = () => {
   -webkit-user-drag: none;
   contain: paint layout;
   will-change: transform;
-}
-.term-canvas.is-focused {
-  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 /* IME 承载层：1px 透明 textarea，绝对定位到光标格。
  * 只承接键盘与输入法组字（Canvas 不可编辑，IME 只能在可编辑元素上启动），不参与视觉呈现 */
@@ -3150,12 +4104,19 @@ const onImeBlur = () => {
   color: var(--fg-dim);
   font-size: calc(var(--ui-font-size) - 2px);
   font-family: var(--nerd-font);
+  max-width: min(80%, 560px);
+  text-align: center;
+  line-height: 1.5;
 }
 /* ===== 终端右键菜单 ===== */
 .term-ctx {
   position: fixed;
   z-index: 100;
   min-width: 128px;
+  /* 加了高亮色板后菜单变高：限制最大尺寸并允许滚动，配合 onContextMenu 的视口 clamp */
+  max-width: 260px;
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
   padding: 4px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
@@ -3200,5 +4161,80 @@ const onImeBlur = () => {
 .ctx-check input {
   margin: 0;
   cursor: pointer;
+}
+/* ===== 字符高亮菜单段 ===== */
+.ctx-label {
+  padding: 3px 10px 2px;
+  font-size: calc(var(--ui-font-size) - 2px);
+  color: var(--fg-dim);
+  user-select: none;
+}
+.ctx-label-sub {
+  padding-top: 6px;
+}
+/* 色板平铺：固定列宽，10 色按 5 列排两行正好放满，不留空格 */
+.ctx-swatches {
+  display: grid;
+  grid-template-columns: repeat(5, 20px);
+  gap: 5px;
+  padding: 2px 10px 4px;
+}
+.ctx-swatch {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.ctx-swatch:hover:not(:disabled) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.ctx-swatch:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+/* 已用颜色芯片：色点 + 名称 + 单独清除按钮 */
+.ctx-marked-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 10px 4px;
+}
+.ctx-color-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: calc(var(--ui-font-size) - 2px);
+  color: var(--fg-muted);
+}
+.ctx-color-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+}
+.ctx-color-clear {
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: var(--fg-dim);
+  font-size: calc(var(--ui-font-size) - 1px);
+  line-height: 1;
+  cursor: pointer;
+}
+.ctx-color-clear:hover {
+  color: var(--danger);
+}
+.ctx-clear-all {
+  color: var(--fg-muted);
+}
+.ctx-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 </style>

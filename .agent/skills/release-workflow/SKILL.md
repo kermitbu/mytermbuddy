@@ -1,13 +1,13 @@
 ---
 name: release-workflow
-description: 项目发版流程自动化。当用户说「发版」「发布版本」「打版」「开始发版」并指定版本号（如 v0.8.0 或 0.8.0）时，应使用本技能完成版本号同步、变更履历生成、合并到 master、构建安装包、打 tag 并推送。已内置 MyTerm（Tauri 2 + Rust + Vue 3）项目预设，也支持适配其他项目。
+description: 项目发版流程自动化。当用户说「发版」「发布版本」「打版」「开始发版」并指定版本号（如 v0.8.0 或 0.8.0）时，应使用本技能完成版本号同步、变更履历生成、合并到 master、构建安装包、打 tag 并推送，最后通过 atomgit-mcp 在 AtomGit 创建 Release 并上传安装包。已内置 MyTerm（Tauri 2 + Rust + Vue 3）项目预设，也支持适配其他项目。
 ---
 
 # 发版流程
 
 ## 概述
 
-把一次发版拆成可核对的九个步骤：解析版本 → 识别项目 → 前置检查 → 计划确认 → 同步版本号 → 生成发布说明 → 提交合并 → 构建产物 → 打 tag 推送 → 输出总结。核心原则是「先检查、再确认、后推送」，任何构建失败或不确定状态都中止，不带着问题发版。
+把一次发版拆成可核对的十个步骤：解析版本 → 识别项目 → 前置检查 → 计划确认 → 同步版本号 → 生成发布说明 → 提交合并 → 构建产物 → 打 tag 推送 → 发布 Release → 输出总结。代码与 tag 由 git 推送，Release 与安装包附件由 `atomgit-mcp` 发布。核心原则是「先检查、再确认、后推送」，任何构建失败或不确定状态都中止，不带着问题发版。
 
 ## 触发与参数解析
 
@@ -43,6 +43,8 @@ git -C <repo> describe --tags --abbrev=0 2>/dev/null || true
 - 目标 tag 已存在时中止，提示用户换版本号或说明意图。
 - 从 `Cargo.toml` 读取当前版本，目标版本必须大于当前版本；否则中止。
 - 记录当前分支名：若不是 `master`，步骤 6 需要合并；若是 `master`，跳过合并。
+- 核对远程地址：`git -C <repo> remote get-url origin` 应指向 AtomGit（MyTerm 为 `git@atomgit.com:kermit-buxk/myterm.git` 或同名 HTTPS 地址）。不一致时中止，让用户自行执行 `git remote set-url origin <AtomGit 地址>`，不要代为修改 remote 或 git config。
+- 确认 `atomgit-mcp` 可用：能成功调用 `list_tags` 或 `get_latest_release` 即视为已连接。不可用时告知用户按 `tools/atomgit-mcp/README.md` 配置，并询问是中止发版，还是仅推送代码与 tag、跳过 Release 发布。
 
 ## 步骤 3：发版计划确认
 
@@ -57,8 +59,8 @@ python <SKILL_DIR>/scripts/collect_changes.py --repo <repo>
 - 当前版本 → 目标版本，tag 名
 - 将修改的版本文件清单（MyTerm 为 6 个）
 - 自上一个 tag 以来的提交数量与分类统计
-- 即将执行的操作序列：提交 → 合并 master → 构建 → 打 tag → 推送 master 与 tag
-- 远程仓库地址
+- 即将执行的操作序列：提交 → 合并 master → 构建 → 打 tag → 推送 master 与 tag → 通过 MCP 创建 Release 并上传安装包
+- 远程仓库地址与 Release 归属：`<AtomGit 空间地址>/<仓库名>`（MyTerm 为 `kermit-buxk/myterm`）
 
 仅当用户明确说「直接推送」「无需确认」「全自动」时，才可跳过本次确认。推送是外部可见操作，默认必须确认。
 
@@ -157,7 +159,36 @@ git -C <repo> push origin v<version>
 - 推送失败时保留本地 tag 与提交，报告失败原因，不要重试强制推送
 - 其他项目把 `MyTerm` 替换为实际产品名
 
-## 步骤 9：输出发版总结
+## 步骤 9：发布 AtomGit Release 并上传安装包
+
+推送成功后，通过 `atomgit-mcp` 建 Release 并挂载构建产物。MCP 只负责 Release 与附件，不替代 git 推送；顺序必须先推送 tag 再创建 Release。
+
+1. 读取仓库根目录 `RELEASE.md` 全文作为 Release 说明（`body`）。
+2. 收集产物：`target/release/bundle/nsis/*.exe` 与 `target/release/bundle/msi/*.msi`，全部列出，不遗漏。
+3. 调用 MCP：
+
+   ```
+   publish_release({
+     tag_name: "v<version>",
+     name: "MyTerm v<version>",
+     body: <RELEASE.md 内容>,
+     release_status: <带预发布后缀用 "pre"，否则用 "latest">,
+     refs: "master",
+     files: [{ path: "<产物绝对路径>" }, ...]
+   })
+   ```
+
+4. 检查返回：`steps` 包含标签与 Release 处理结果，`uploaded` 数量与本地待传产物一致，`errors` 为空。
+5. 用 `get_release` 复核最终 `assets` 与本地文件名逐一对照。缺附件时只对缺失项调用 `upload_release_asset` 补传，不要重复上传已有附件（同名附件可能产生重复条目）。
+6. 幂等性：标签已存在会被跳过，Release 已存在会走更新分支，说明会被覆盖为本次 `RELEASE.md`，重复执行不会新建版本。
+
+规则：
+
+- Release 创建失败时中止上传，保留已推送的 tag 与提交，报告错误原文与 HTTP 状态码。
+- 部分附件上传失败时保留已成功的结果，列出失败文件并补传；不要因此回滚或重推 tag。
+- 令牌只存在于 MCP 环境变量中，不要绕过 MCP 用 curl 直接调 `api.atomgit.com`，避免令牌进入命令历史与日志。
+
+## 步骤 10：输出发版总结
 
 向用户报告：
 
@@ -165,7 +196,8 @@ git -C <repo> push origin v<version>
 - 变更履历摘要与版本号说明
 - 构建产物路径与安装包类型
 - 推送结果（master 与 tag 各自成功与否）
-- 后续建议：将安装包上传到 Git 平台的 Release 页面、核对发布说明
+- Release 结果：是否创建成功、附件清单与字节数、Release 页面链接（`https://atomgit.com/<owner>/<repo>/releases/tag/v<version>`）
+- 未完成项：上传失败的文件、或用户选择跳过 Release 时的后续手动操作
 
 ## 异常处理
 
@@ -178,10 +210,16 @@ git -C <repo> push origin v<version>
 | 合并冲突 | 中止，列出冲突文件 |
 | 构建失败 | 中止，不打 tag 不推送，报告错误 |
 | 推送被拒绝 | 保留本地状态，报告原因，不强制推送 |
+| origin 不是 AtomGit | 中止，让用户自行 `git remote set-url`，不代为修改 remote |
+| MCP 未连接 | 询问用户：中止发版，或跳过 Release 仅推送；按 `tools/atomgit-mcp/README.md` 引导配置 |
+| MCP 返回 401/403 | 令牌失效或权限不足，中止上传，提示重新生成 PAT 并重启 MCP |
+| 附件上传部分失败 | 保留成功项，列出失败文件，用 `upload_release_asset` 补传 |
+| Release 已存在 | `publish_release` 自动走更新分支，覆盖说明；无需手动删除 |
 
 ## 资源
 
 - `scripts/bump_version.py`：版本号同步，内置 MyTerm 预设，支持 `--dry-run` 和 `--config`
 - `scripts/collect_changes.py`：变更履历收集，按 Conventional Commits 分类，输出 JSON
 - `assets/RELEASE.template.md`：发布说明模板，动态部分用 `{{ }}` 占位符
-- `references/project-config.md`：MyTerm 项目预设、自定义配置格式、安全红线
+- `references/project-config.md`：MyTerm 项目预设、AtomGit 发布配置、自定义配置格式、安全红线
+- `tools/atomgit-mcp/README.md`：发版 MCP 的安装、环境变量与 MCP 客户端配置

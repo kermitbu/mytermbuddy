@@ -3,26 +3,59 @@
  * SettingsPage —— 主区设置页面（VSCode 风格独立 Tab 页）
  *
  * 所有设置项直连 configStore（~/.myterm/config.yaml），改动即生效并防抖落盘：
- * - 外观：主题 / 界面语言 / 界面字号 / 终端字号 / 光标样式 / 光标闪烁 / 行号 / 时间戳
+ * - 外观：界面语言 / 界面字号 / 终端字号 / 光标样式 / 光标闪烁 / 行号 / 时间戳
+ * - 主题：配色卡片网格（界面色板 + 终端 ANSI 色条），点击即生效
  * - 终端：回滚行数 / 复制去尾随空白 / 关闭运行中会话二次确认 / 默认 shell
  * - 连接：SSH 超时 / 保活间隔
  * - 快捷键：命令面板 / 打开设置 / 搜索 / 新建终端 / 复制 / 粘贴 / 清屏 / 关闭 tab / 切换 tab / 全选
+ * - AI 助手：OpenAI 兼容接口地址 / 模型 / API Key（加密存储）/ 采样参数 / 连接测试 / 唤起快捷键
  * - 系统集成：资源管理器右键菜单（写 HKCU 注册表，实时读取状态）
  *
- * 关闭方式：右上角 × 按钮、Esc 键、再次点击活动栏设置图标。
+ * 关闭方式：设置是主区标签页（入口为标题栏顶层「设置」标签），关闭走该标签的 × / Ctrl+W，
+ * 页面自身不提供关闭按钮，也不监听 Esc（Esc 交给 pane 的右键菜单关闭逻辑）。
+ * 快捷键分区会实时标记「应用内重复绑定」的冲突（见 lib/shortcutConflicts.ts）。
  */
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { usePanelStore } from "../stores/panelStore";
-import { useConfigStore } from "../stores/configStore";
+import { useConfigStore, type ShortcutConfig } from "../stores/configStore";
 import { useSessionStore } from "../stores/sessionStore";
-import { THEMES } from "../theme/theme";
+import { THEMES, themeLabel } from "../theme/theme";
+import {
+  SHORTCUT_KEYS,
+  buildShortcutEntries,
+  detectShortcutConflicts,
+} from "../lib/shortcutConflicts";
+import { locale, t } from "../lib/i18n";
+import { attachOverlayScrollbar } from "../lib/overlayScrollbar";
 
 const panel = usePanelStore();
 const cfg = useConfigStore();
 const session = useSessionStore();
+
+// ========== 快捷键冲突标记（应用内重复绑定；系统级抢占无法自动检测） ==========
+
+/** 快捷键分区渲染的行（aiMode 的输入框在 AI 分区，不在此列） */
+const shortcutRows = SHORTCUT_KEYS.filter((k) => k !== "aiMode");
+
+/** 全部参与检测的条目（含固定项），用于把冲突里的 id 翻成展示名 */
+const shortcutEntries = computed(() => buildShortcutEntries(cfg.config.shortcuts));
+
+/** 当前所有冲突：配置一变（改键 / 恢复默认）这里就重算，标记随之出现或消失 */
+const shortcutConflicts = computed(() => detectShortcutConflicts(cfg.config.shortcuts));
+
+/** 某一项涉及的冲突（输入框红框 + 行内提示用） */
+const conflictsOf = (key: keyof ShortcutConfig) =>
+  shortcutConflicts.value.filter((c) => c.ids.includes(key));
+
+/** 冲突里除自己以外的占用方名称（如「关闭当前 tab」） */
+const othersOf = (ids: string[], self: keyof ShortcutConfig): string =>
+  ids
+    .filter((id) => id !== self)
+    .map((id) => shortcutEntries.value.find((e) => e.id === id)?.name ?? id)
+    .join(t("settings.shortcut.conflictOthersSep"));
 
 /** 默认 Shell 只列本机已安装项（来源同会话侧栏「本地环境」分组） */
 const shellOptions = computed(() => session.localShells);
@@ -52,13 +85,17 @@ const pickXserver = async () => {
     const picked = await openFileDialog({
       multiple: false,
       directory: false,
-      filters: [{ name: "可执行文件", extensions: ["exe"] }],
+      filters: [{ name: t("settings.x11.exeFilter"), extensions: ["exe"] }],
     });
     if (typeof picked === "string" && picked) cfg.config.x11XserverPath = picked;
   } catch (err) {
     console.warn("选择 X Server 路径失败:", err);
   }
 };
+
+/** 主题卡片描述：英文界面优先取主题自带的英文描述（缺失时回退中文） */
+const themeDesc = (theme: (typeof THEMES)[number]): string =>
+  locale.value === "en-US" ? (theme.descEn ?? theme.desc) : theme.desc;
 
 /** 界面字号输入框允许临时输入任意数字，失焦后收敛到 10-24（与后端 clamp 一致，避免显示值与实际生效值不符） */
 const clampUiFont = () => {
@@ -95,11 +132,81 @@ const toggleShellIntegration = async () => {
   }
 };
 
-/** 关闭设置页：复用 selectPanel 的切换语义（当前已开 → 关闭并取消图标高亮） */
-const close = () => panel.selectPanel("settings");
+// ===== AI 助手 =====
 
-/** 打开主题页（主题卡片预览比下拉框更直观） */
-const openThemePage = () => panel.selectPanel("theme");
+/** AES 加密存储中的命名空间 / 键（与后端 ai.rs 保持一致） */
+const SECRET_NS = "ai";
+const SECRET_KEY = "apiKey";
+
+const apiKey = ref("");
+const keyLoaded = ref(false);
+const keyStatus = ref("");
+const testing = ref(false);
+const testStatus = ref("");
+const testError = ref("");
+
+/** 读取已保存的 API Key（password 输入框，用户可修改后重新保存） */
+const loadApiKey = async () => {
+  try {
+    const value = await invoke<string | null>("secret_kv_get", {
+      ns: SECRET_NS,
+      k: SECRET_KEY,
+    });
+    apiKey.value = value ?? "";
+    keyLoaded.value = true;
+  } catch (err) {
+    keyStatus.value = t("settings.ai.apiKey.loadFailed", { msg: String(err) });
+  }
+};
+
+/** 保存密钥：留空时删除，避免加密存储里残留空串 */
+const saveApiKey = async () => {
+  const key = apiKey.value.trim();
+  try {
+    if (key) {
+      await invoke("secret_kv_set", { ns: SECRET_NS, k: SECRET_KEY, v: key });
+      keyStatus.value = t("settings.ai.apiKey.saved");
+    } else {
+      await invoke("secret_kv_remove", { ns: SECRET_NS, k: SECRET_KEY });
+      keyStatus.value = t("settings.ai.apiKey.cleared");
+    }
+    apiKey.value = key;
+  } catch (err) {
+    keyStatus.value = t("settings.ai.apiKey.saveFailed", { msg: String(err) });
+  }
+};
+
+/** AI 配置由 configStore 防抖落盘；测试前先同步写一次，保证后端读到的是最新值 */
+const flushAiConfig = async () => {
+  // 数字输入框被清空时 v-model.number 会得到空串，先收敛成合法数值再落盘
+  const ai = cfg.config.ai;
+  const temperature = Number(ai.temperature);
+  const maxTokens = Number(ai.maxTokens);
+  ai.temperature = Number.isFinite(temperature) ? Math.min(2, Math.max(0, temperature)) : 0.2;
+  ai.maxTokens = Number.isFinite(maxTokens) ? Math.min(32768, Math.max(0, Math.trunc(maxTokens))) : 1024;
+  await invoke("set_config", { config: cfg.config });
+};
+
+const testAiConnection = async () => {
+  if (testing.value) return;
+  testing.value = true;
+  testStatus.value = "";
+  testError.value = "";
+  try {
+    await saveApiKey();
+    await flushAiConfig();
+    testStatus.value = await invoke<string>("ai_test");
+  } catch (err) {
+    testError.value = String(err);
+  } finally {
+    testing.value = false;
+  }
+};
+
+/** 选择主题（写配置 → configStore 的 watch 自动 apply + 落盘） */
+const chooseTheme = (id: string) => {
+  if (cfg.config.theme !== id) cfg.config.theme = id;
+};
 
 /** 恢复默认（后端 reset_config → 前端同步） */
 const resetting = ref(false);
@@ -113,61 +220,133 @@ const resetAll = async () => {
   }
 };
 
-// Esc 键关闭（挂载期间监听，卸载时移除）
-const onKeydown = (e: KeyboardEvent) => {
-  if (e.key === "Escape") close();
+/** 左侧分类导航：id 与各 `<section data-section="…">` 一一对应，label 是 i18n 键 */
+const SECTIONS = [
+  { id: "appearance", label: "settings.section.appearance" },
+  { id: "theme", label: "settings.section.theme" },
+  { id: "terminal", label: "settings.section.terminal" },
+  { id: "connection", label: "settings.section.connection" },
+  { id: "x11", label: "settings.section.x11" },
+  { id: "system", label: "settings.section.system" },
+  { id: "ai", label: "settings.section.ai" },
+  { id: "shortcuts", label: "settings.section.shortcuts" },
+] as const;
+type SectionId = (typeof SECTIONS)[number]["id"];
+
+const bodyEl = ref<HTMLElement | null>(null);
+const navEl = ref<HTMLElement | null>(null);
+/** 分类栏外框：自绘滚动条 thumb 的宿主，thumb 贴右侧分隔线绘制 */
+const navHostEl = ref<HTMLElement | null>(null);
+/** 页面根：内容区竖向 thumb 挂在根上，贴页面右边界（不受正文左右内边距影响） */
+const pageEl = ref<HTMLElement | null>(null);
+/** 自绘滚动条清理函数（卸载时移除监听与自绘节点） */
+let scrollbarCleanups: Array<() => void> = [];
+const activeSection = ref<SectionId>("appearance");
+
+/** 滚动联动：以视口 35% 处为探测线，落在哪一节就高亮哪个导航项；
+ *  滚到底部强制高亮最后一节（末尾区块较短，可能永远到不了探测线）。 */
+const onScroll = () => {
+  const root = bodyEl.value;
+  if (!root) return;
+  const probe = root.scrollTop + root.clientHeight * 0.35;
+  let current: SectionId = SECTIONS[0].id;
+  root.querySelectorAll<HTMLElement>("[data-section]").forEach((el) => {
+    if (el.offsetTop <= probe) current = el.dataset.section as SectionId;
+  });
+  if (root.scrollTop + root.clientHeight >= root.scrollHeight - 4) {
+    current = SECTIONS[SECTIONS.length - 1].id;
+  }
+  activeSection.value = current;
 };
+
+/** 点导航：平滑滚动到对应分类，并立即高亮 */
+const jumpTo = (id: SectionId) => {
+  const el = bodyEl.value?.querySelector<HTMLElement>(`[data-section="${id}"]`);
+  if (!el) return;
+  activeSection.value = id;
+  el.scrollIntoView({ behavior: "smooth", block: "start" });
+};
+
+// 页面进入时读取系统集成状态与已保存的 API Key（关闭页面由标签栏负责，不在此监听 Esc）
 onMounted(() => {
-  window.addEventListener("keydown", onKeydown);
   void loadShellIntegration();
+  void loadApiKey();
+  // 滚动条与侧栏面板统一：原生滚动条置透明，可见 thumb 由 overlayScrollbar 自绘并渐隐
+  scrollbarCleanups = [
+    ...(bodyEl.value && pageEl.value
+      ? [attachOverlayScrollbar(bodyEl.value, "vertical", pageEl.value)]
+      : []),
+    ...(navEl.value && navHostEl.value
+      ? [attachOverlayScrollbar(navEl.value, "vertical", navHostEl.value)]
+      : []),
+  ];
 });
-onUnmounted(() => window.removeEventListener("keydown", onKeydown));
+onUnmounted(() => {
+  scrollbarCleanups.splice(0).forEach((fn) => fn());
+});
+
+/**
+ * 外部入口（如启动时的快捷键冲突气泡「去设置」）可以指定要跳到哪个分类：
+ * 写入 panel.pendingSettingsSection 后打开设置，本组件挂载/显示时消费一次。
+ * 用 watch + nextTick 而不是 onMounted，保证已挂载（只是被 v-show 隐藏）时也能跳。
+ */
+watch(
+  () => panel.pendingSettingsSection,
+  (id) => {
+    if (!id) return;
+    void nextTick(() => {
+      jumpTo(id as SectionId);
+      panel.pendingSettingsSection = null;
+    });
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
-  <div class="settings-page">
+  <div ref="pageEl" class="settings-page">
     <header class="sp-head-row">
-      <h1 class="page-title">设置</h1>
-      <button class="close-btn" title="关闭 (Esc)" @click="close">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" /></svg>
-      </button>
+      <h1 class="page-title">{{ t("settings.title") }}</h1>
     </header>
 
-    <div class="settings-body">
+    <div class="sp-layout">
+      <!-- 左侧分类栏：滚动联动高亮，点击跳转到对应分块 -->
+      <div ref="navHostEl" class="sp-nav-wrap">
+        <aside ref="navEl" class="sp-nav" :aria-label="t('settings.navAria')">
+          <button
+            v-for="s in SECTIONS"
+            :key="s.id"
+            class="sp-nav-item"
+            :class="{ active: activeSection === s.id }"
+            @click="jumpTo(s.id)"
+          >
+            {{ t(s.label) }}
+          </button>
+        </aside>
+      </div>
+
+      <div ref="bodyEl" class="settings-body" @scroll="onScroll">
       <!-- ===== 外观 ===== -->
-      <section class="settings-group">
-        <h2 class="group-title">外观</h2>
+      <section class="settings-group" data-section="appearance">
+        <h2 class="group-title">{{ t("settings.section.appearance") }}</h2>
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">主题</div>
-            <div class="setting-desc">界面与终端的配色风格，点击右侧按钮可在主题页预览全部配色。</div>
-          </div>
-          <div class="setting-control wide-control">
-            <select v-model="cfg.config.theme">
-              <option v-for="t in THEMES" :key="t.id" :value="t.id">{{ t.label }}</option>
-            </select>
-            <button class="mini-btn" @click="openThemePage">预览</button>
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">界面语言</div>
-            <div class="setting-desc">界面文案语言（初版已记录配置，仅状态栏少量文案跟随，后续逐步补齐）。</div>
+            <div class="setting-name">{{ t("settings.language.name") }}</div>
+            <div class="setting-desc">{{ t("settings.language.desc") }}</div>
           </div>
           <div class="setting-control">
             <select v-model="cfg.config.language">
-              <option value="zh-CN">简体中文</option>
-              <option value="en-US">English</option>
+              <option value="zh-CN">{{ t("settings.language.zh") }}</option>
+              <option value="en-US">{{ t("settings.language.en") }}</option>
             </select>
           </div>
         </div>
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">界面字号（px）</div>
-            <div class="setting-desc">侧栏、标签页等界面文字大小，范围 10-24；终端字号在下一项单独设置。</div>
+            <div class="setting-name">{{ t("settings.uiFont.name") }}</div>
+            <div class="setting-desc">{{ t("settings.uiFont.desc") }}</div>
           </div>
           <div class="setting-control">
             <input v-model.number="cfg.config.uiFontSize" type="number" min="10" max="24" @change="clampUiFont" />
@@ -176,8 +355,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">终端字号（px）</div>
-            <div class="setting-desc">终端字符大小，修改后 grid 自动重测并通知 PTY resize（会话内即时生效）。</div>
+            <div class="setting-name">{{ t("settings.termFont.name") }}</div>
+            <div class="setting-desc">{{ t("settings.termFont.desc") }}</div>
           </div>
           <div class="setting-control">
             <input v-model.number="cfg.config.terminalFontSize" type="number" min="8" max="40" />
@@ -186,25 +365,25 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">光标样式</div>
-            <div class="setting-desc">终端光标外观：块状 / 竖线 / 下划线。</div>
+            <div class="setting-name">{{ t("settings.cursorStyle.name") }}</div>
+            <div class="setting-desc">{{ t("settings.cursorStyle.desc") }}</div>
           </div>
           <div class="setting-control">
             <select v-model="cfg.config.cursorStyle">
-              <option value="block">块状</option>
-              <option value="bar">竖线</option>
-              <option value="underline">下划线</option>
+              <option value="block">{{ t("settings.cursorStyle.block") }}</option>
+              <option value="bar">{{ t("settings.cursorStyle.bar") }}</option>
+              <option value="underline">{{ t("settings.cursorStyle.underline") }}</option>
             </select>
           </div>
         </div>
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">光标闪烁</div>
-            <div class="setting-desc">实时区光标按 530ms 周期闪烁；关闭后保持常亮。</div>
+            <div class="setting-name">{{ t("settings.cursorBlink.name") }}</div>
+            <div class="setting-desc">{{ t("settings.cursorBlink.desc") }}</div>
           </div>
           <div class="setting-control">
-            <label class="sp-switch" title="切换光标闪烁">
+            <label class="sp-switch" :title="t('settings.cursorBlink.toggle')">
               <input type="checkbox" v-model="cfg.config.cursorBlink" />
               <span class="sp-switch-track" />
             </label>
@@ -213,11 +392,11 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">显示行号</div>
-            <div class="setting-desc">终端左侧显示绝对行号（含历史行），占用少量横向空间。</div>
+            <div class="setting-name">{{ t("settings.lineNumbers.name") }}</div>
+            <div class="setting-desc">{{ t("settings.lineNumbers.desc") }}</div>
           </div>
           <div class="setting-control">
-            <label class="sp-switch" title="切换行号显示">
+            <label class="sp-switch" :title="t('settings.lineNumbers.toggle')">
               <input type="checkbox" v-model="cfg.config.showLineNumbers" />
               <span class="sp-switch-track" />
             </label>
@@ -226,11 +405,11 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">显示时间戳</div>
-            <div class="setting-desc">每行左侧显示该行内容到达的时间，便于排查长时间任务。</div>
+            <div class="setting-name">{{ t("settings.timestamps.name") }}</div>
+            <div class="setting-desc">{{ t("settings.timestamps.desc") }}</div>
           </div>
           <div class="setting-control">
-            <label class="sp-switch" title="切换时间戳显示">
+            <label class="sp-switch" :title="t('settings.timestamps.toggle')">
               <input type="checkbox" v-model="cfg.config.showTimestamps" />
               <span class="sp-switch-track" />
             </label>
@@ -238,45 +417,86 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
         </div>
       </section>
 
+      <!-- ===== 主题 ===== -->
+      <section class="settings-group" data-section="theme">
+        <h2 class="group-title">{{ t("settings.section.theme") }}</h2>
+        <p class="group-note">{{ t("settings.theme.note") }}</p>
+
+        <!-- 循环变量名用 th，避免遮蔽 i18n 的 t() -->
+        <div class="theme-grid">
+          <button
+            v-for="th in THEMES"
+            :key="th.id"
+            class="theme-card"
+            :class="{ selected: cfg.config.theme === th.id }"
+            :title="t('settings.theme.use', { name: themeLabel(th) })"
+            @click="chooseTheme(th.id)"
+          >
+            <!-- 预览：用主题自身色板绘制，不依赖当前全局变量 -->
+            <div class="card-preview" :style="{ background: th.ui.base }">
+              <div class="preview-panel" :style="{ background: th.ui.panel, borderColor: th.ui.border }">
+                <span class="dot" :style="{ background: th.ui.accent }" />
+                <span class="dot" :style="{ background: th.ui.danger }" />
+                <span class="dot" :style="{ background: th.ui.success }" />
+                <span class="preview-fg" :style="{ color: th.ui.fg }">Aa</span>
+                <span class="preview-muted" :style="{ color: th.ui.fgDim }">{{ t("settings.theme.previewText") }}</span>
+              </div>
+              <!-- 终端 16 色板，直观看出 ANSI 配色差异 -->
+              <div class="ansi-strip">
+                <span v-for="(c, i) in th.term.ansi16" :key="i" :style="{ background: c }" />
+              </div>
+            </div>
+            <div class="card-meta">
+              <div class="card-title-row">
+                <span class="card-title">{{ themeLabel(th) }}</span>
+                <span v-if="cfg.config.theme === th.id" class="card-check">✓</span>
+              </div>
+              <div class="card-desc">{{ themeDesc(th) }}</div>
+            </div>
+          </button>
+        </div>
+      </section>
+
       <!-- ===== 终端 ===== -->
-      <section class="settings-group">
-        <h2 class="group-title">终端</h2>
+      <section class="settings-group" data-section="terminal">
+        <h2 class="group-title">{{ t("settings.section.terminal") }}</h2>
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">命令历史提示方式</div>
-            <div class="setting-desc">输入命令时如何展示历史候选：列表弹窗一次列出最多 5 条并按使用频度从高到低排序；幽灵文字只在光标后叠半透明续写文本，不遮挡输出；也可选择「无提示」完全关闭候选。有提示的两种方式共用同一套选择 / 采用 / 删除键位。</div>
+            <div class="setting-name">{{ t("settings.historyHint.name") }}</div>
+            <div class="setting-desc">{{ t("settings.historyHint.desc") }}</div>
           </div>
           <div class="setting-control">
             <select v-model="cfg.config.historyHintMode">
-              <option value="list">候选列表（按频度列 5 条）</option>
-              <option value="ghost">幽灵文字（不遮挡）</option>
-              <option value="off">无提示（关闭候选）</option>
+              <option value="list">{{ t("settings.historyHint.list") }}</option>
+              <option value="ghost">{{ t("settings.historyHint.ghost") }}</option>
+              <option value="ai">{{ t("settings.historyHint.ai") }}</option>
+              <option value="off">{{ t("settings.historyHint.off") }}</option>
             </select>
           </div>
         </div>
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">双击 tab / 会话节点行为</div>
-            <div class="setting-desc">双击主区 tab 标题或连接树里的会话条目时执行什么操作。重命名入口始终保留在右键菜单，不受此项影响。</div>
+            <div class="setting-name">{{ t("settings.tabDoubleClick.name") }}</div>
+            <div class="setting-desc">{{ t("settings.tabDoubleClick.desc") }}</div>
           </div>
           <div class="setting-control">
             <select v-model="cfg.config.tabDoubleClickAction">
-              <option value="duplicate">复制开新 tab（默认）</option>
-              <option value="rename">进入重命名</option>
-              <option value="none">无动作</option>
+              <option value="duplicate">{{ t("settings.tabDoubleClick.duplicate") }}</option>
+              <option value="rename">{{ t("settings.tabDoubleClick.rename") }}</option>
+              <option value="none">{{ t("settings.tabDoubleClick.none") }}</option>
             </select>
           </div>
         </div>
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">主机子标签栏</div>
-            <div class="setting-desc">默认开启：每个分屏窗格的标签栏只显示「当前主机」（该窗格活动标签所属主机）的会话；关闭后显示该窗格内的全部标签。标题栏始终按主机分组展示标签，不受此项影响。</div>
+            <div class="setting-name">{{ t("settings.hostSubTabs.name") }}</div>
+            <div class="setting-desc">{{ t("settings.hostSubTabs.desc") }}</div>
           </div>
           <div class="setting-control">
-            <label class="sp-switch" title="切换主机子标签栏">
+            <label class="sp-switch" :title="t('settings.hostSubTabs.toggle')">
               <input type="checkbox" v-model="cfg.config.hostSubTabs" />
               <span class="sp-switch-track" />
             </label>
@@ -285,8 +505,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">回滚行数</div>
-            <div class="setting-desc">每个会话保留的历史行数（1000 ~ 100000），超出后丢弃最旧的行。对已打开会话不生效，新会话才使用新值。</div>
+            <div class="setting-name">{{ t("settings.scrollback.name") }}</div>
+            <div class="setting-desc">{{ t("settings.scrollback.desc") }}</div>
           </div>
           <div class="setting-control">
             <input v-model.number="cfg.config.scrollbackLines" type="number" min="1000" max="100000" step="1000" />
@@ -295,8 +515,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">文件管理跟随终端目录</div>
-            <div class="setting-desc">终端执行 cd / Set-Location 后，文件管理自动切到新目录（目录可访问才切换）。仅识别单条目录命令，不跟随脚本内部切换；WSL 的 /mnt 路径暂不支持。</div>
+            <div class="setting-name">{{ t("settings.followCwd.name") }}</div>
+            <div class="setting-desc">{{ t("settings.followCwd.desc") }}</div>
           </div>
           <div class="setting-control">
             <label class="sp-switch">
@@ -308,8 +528,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">cd 模糊跳转</div>
-            <div class="setting-desc">开启后输入 `cd action` 回车，若当前目录没有名为 action 的子目录，会按 ble.sh 模糊补全规则（前缀 → 子串 → 首字符锚定子序列 → 子序列）匹配并进入，例如 dev_action。只处理单条 cd / Set-Location 的单段相对目录名，多个候选同等匹配时不改写；关闭时终端保持原生 cd 语义。</div>
+            <div class="setting-name">{{ t("settings.cdFuzzy.name") }}</div>
+            <div class="setting-desc">{{ t("settings.cdFuzzy.desc") }}</div>
           </div>
           <div class="setting-control">
             <label class="sp-switch">
@@ -321,8 +541,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">Shell 增强 (ble.sh)</div>
-            <div class="setting-desc">为新建的 Git Bash 会话自动 source ble.sh，提供语法高亮、补全增强等体验。需将 blesh 放到内置资源 resources/blesh 或 ~/.local/share/blesh 等常见路径。</div>
+            <div class="setting-name">{{ t("settings.shellEnhancement.name") }}</div>
+            <div class="setting-desc">{{ t("settings.shellEnhancement.desc") }}</div>
           </div>
           <div class="setting-control">
             <label class="sp-switch">
@@ -334,8 +554,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">诊断日志（黑匣子）</div>
-            <div class="setting-desc">开启后才记录诊断事件（前端光标/缩放/快照 + 后端窗口缩放、终端数据流等埋点），用于排查光标错位、换屏渲染等问题；默认关闭，零开销。开启并复现问题后，在终端右键菜单「导出光标诊断日志」获取文件。</div>
+            <div class="setting-name">{{ t("settings.diagnostics.name") }}</div>
+            <div class="setting-desc">{{ t("settings.diagnostics.desc") }}</div>
           </div>
           <div class="setting-control">
             <label class="sp-switch">
@@ -347,8 +567,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">复制时去掉行尾空白</div>
-            <div class="setting-desc">复制选中文本时裁剪每行行尾空格，避免粘贴后带出多余空白。</div>
+            <div class="setting-name">{{ t("settings.copyTrim.name") }}</div>
+            <div class="setting-desc">{{ t("settings.copyTrim.desc") }}</div>
           </div>
           <div class="setting-control">
             <label class="sp-switch">
@@ -360,8 +580,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">关闭运行中会话时确认</div>
-            <div class="setting-desc">关闭仍在运行命令的终端 tab 时弹出确认，防止误关导致任务中断。</div>
+            <div class="setting-name">{{ t("settings.confirmClose.name") }}</div>
+            <div class="setting-desc">{{ t("settings.confirmClose.desc") }}</div>
           </div>
           <div class="setting-control">
             <label class="sp-switch">
@@ -373,8 +593,21 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">默认 Shell</div>
-            <div class="setting-desc">新建本地终端时使用的 shell，只列本机已安装项（资源管理器右键打开时同样使用）。</div>
+            <div class="setting-name">{{ t("settings.warnRoot.name") }}</div>
+            <div class="setting-desc">{{ t("settings.warnRoot.desc") }}</div>
+          </div>
+          <div class="setting-control">
+            <label class="sp-switch">
+              <input type="checkbox" v-model="cfg.config.warnRoot" />
+              <span class="sp-switch-track" />
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.defaultShell.name") }}</div>
+            <div class="setting-desc">{{ t("settings.defaultShell.desc") }}</div>
           </div>
           <div class="setting-control">
             <select v-model="cfg.config.defaultShell">
@@ -387,13 +620,13 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
       </section>
 
       <!-- ===== 连接 ===== -->
-      <section class="settings-group">
-        <h2 class="group-title">连接</h2>
+      <section class="settings-group" data-section="connection">
+        <h2 class="group-title">{{ t("settings.section.connection") }}</h2>
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">连接超时（秒）</div>
-            <div class="setting-desc">建立 SSH 连接的最长等待时间，超时视为连接失败（初版已记录，接入 russh 待后续微调）。</div>
+            <div class="setting-name">{{ t("settings.timeout.name") }}</div>
+            <div class="setting-desc">{{ t("settings.timeout.desc") }}</div>
           </div>
           <div class="setting-control">
             <input v-model.number="cfg.config.connectTimeoutSecs" type="number" min="1" max="300" />
@@ -402,8 +635,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">保活间隔（秒）</div>
-            <div class="setting-desc">定期发送心跳防止空闲连接被断开，0 表示禁用（初版已记录，待后续接入）。</div>
+            <div class="setting-name">{{ t("settings.keepalive.name") }}</div>
+            <div class="setting-desc">{{ t("settings.keepalive.desc") }}</div>
           </div>
           <div class="setting-control">
             <input v-model.number="cfg.config.keepaliveSecs" type="number" min="0" max="600" />
@@ -412,161 +645,42 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
       </section>
 
       <!-- ===== X11 转发 ===== -->
-      <section class="settings-group">
-        <h2 class="group-title">X11 转发</h2>
+      <section class="settings-group" data-section="x11">
+        <h2 class="group-title">{{ t("settings.section.x11") }}</h2>
         <p class="group-note">
-          MyTerm 不内置 X Server（GPL，需自行下载安装：<button type="button" class="x11-text-link" @click="openVcxsrvRelease">下载 VcXsrv 21.1.16.1（noadmin）</button>）。
-          填入 vcxsrv.exe 路径后即可使用 X11 转发。
+          {{ t("settings.x11.notePrefix") }}<button type="button" class="x11-text-link" @click="openVcxsrvRelease">{{ t("settings.x11.download") }}</button>{{ t("settings.x11.noteSuffix") }}
         </p>
 
         <div class="setting-row x11-path-row">
           <div class="setting-info">
-            <div class="setting-name">X Server 路径（vcxsrv.exe）</div>
+            <div class="setting-name">{{ t("settings.x11.path.name") }}</div>
             <div class="setting-desc">
-              本机 VcXsrv 可执行文件的完整路径，也可点「浏览…」选择。
+              {{ t("settings.x11.path.desc") }}
             </div>
           </div>
           <div class="x11-path-control">
             <input
               v-model="cfg.config.x11XserverPath"
               type="text"
-              placeholder="如 C:\Program Files\VcXsrv\vcxsrv.exe"
+              :placeholder="t('settings.x11.placeholder')"
             />
-            <button type="button" class="mini-btn" @click="pickXserver">浏览…</button>
-          </div>
-        </div>
-      </section>
-
-      <!-- ===== 快捷键 ===== -->
-      <section class="settings-group">
-        <h2 class="group-title">快捷键</h2>
-        <p class="group-note">格式为修饰键 + 主键，如 <code>Ctrl+Shift+P</code>；留空表示禁用该快捷键。</p>
-        <p class="group-note">左侧 Dock 图标固定快捷键（不可配置）：<code>Alt+Shift+S</code> 会话管理、<code>Alt+Shift+F</code> 文件管理、<code>Alt+Shift+Q</code> 搜索、<code>Alt+Shift+D</code> SSH 密钥、<code>Alt+Shift+C</code> 快速命令、<code>Alt+Shift+H</code> 命令历史、<code>Alt+Shift+M</code> 资源监控、<code>Alt+Shift+T</code> 主题；「打开设置」在下方单独配置（默认 <code>Ctrl+,</code>）。</p>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">命令中心</div>
-            <div class="setting-desc">呼出命令中心（搜索命令 / 主机 / 会话 / 历史命令；Ctrl+Shift+P 或点击标题栏搜索框）。</div>
-          </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.commandPalette" class="key-input" type="text" />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">打开设置</div>
-            <div class="setting-desc">打开本设置页（默认 Ctrl+,，主键是逗号时按此处格式写）。</div>
-          </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.openSettings" class="key-input" type="text" />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">搜索</div>
-            <div class="setting-desc">打开搜索面板并聚焦搜索框；无终端时面板显示占位提示。</div>
-          </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.search" class="key-input" type="text" />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">新建终端</div>
-            <div class="setting-desc">在活动 pane 新建本地终端 tab。</div>
-          </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.newTerminal" class="key-input" type="text" />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">复制</div>
-            <div class="setting-desc">复制终端选区（终端内 Ctrl+C 是中断信号，故默认 Ctrl+Shift+C）。</div>
-          </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.copy" class="key-input" type="text" />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">粘贴</div>
-            <div class="setting-desc">粘贴剪贴板内容到终端（多行粘贴按行发送）。</div>
-          </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.paste" class="key-input" type="text" />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">清屏</div>
-            <div class="setting-desc">向活动会话发送 Ctrl+L 清屏。</div>
-          </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.clearScreen" class="key-input" type="text" />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">关闭当前 tab</div>
-            <div class="setting-desc">关闭终端 tab 并清理对应会话（默认 Ctrl+W、Alt+Q）。</div>
-          </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.closeTab" class="key-input" type="text" />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">下一个 tab</div>
-            <div class="setting-desc">切换到当前 pane 的下一个终端 tab。</div>
-          </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.nextTab" class="key-input" type="text" />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">上一个 tab</div>
-            <div class="setting-desc">切换到当前 pane 的上一个终端 tab。</div>
-          </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.prevTab" class="key-input" type="text" />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">全选</div>
-            <div class="setting-desc">选中当前终端的全部回滚内容。</div>
-          </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.selectAll" class="key-input" type="text" />
+            <button type="button" class="mini-btn" @click="pickXserver">{{ t("settings.x11.browse") }}</button>
           </div>
         </div>
       </section>
 
       <!-- ===== 系统集成 ===== -->
-      <section class="settings-group">
-        <h2 class="group-title">系统集成</h2>
+      <section class="settings-group" data-section="system">
+        <h2 class="group-title">{{ t("settings.section.system") }}</h2>
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">资源管理器右键菜单</div>
+            <div class="setting-name">{{ t("settings.system.rightMenu.name") }}</div>
             <div class="setting-desc">
-              在文件夹或其空白处右键显示「在此目录打开 MyTerm」；点击后在当前窗口新建终端 tab，
-              并直接以该目录为起始工作目录。
+              {{ t("settings.system.rightMenu.desc") }}
             </div>
           </div>
           <div class="setting-control">
-            <label class="sp-switch" title="启用/禁用右键菜单">
+            <label class="sp-switch" :title="t('settings.system.rightMenu.toggle')">
               <input
                 type="checkbox"
                 :checked="shellIntegration"
@@ -579,10 +693,196 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
         </div>
       </section>
 
+      <!-- ===== AI 助手 ===== -->
+      <section class="settings-group" data-section="ai">
+        <h2 class="group-title">{{ t("settings.ai.title") }}</h2>
+        <p class="group-note">
+          {{ t("settings.ai.note") }}
+        </p>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.ai.baseUrl.name") }}</div>
+            <div class="setting-desc" v-html="t('settings.ai.baseUrl.desc')" />
+          </div>
+          <div class="setting-control wide-control">
+            <input
+              v-model="cfg.config.ai.baseUrl"
+              type="text"
+              spellcheck="false"
+              placeholder="https://api.openai.com/v1"
+            />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.ai.model.name") }}</div>
+            <div class="setting-desc" v-html="t('settings.ai.model.desc')" />
+          </div>
+          <div class="setting-control wide-control">
+            <input
+              v-model="cfg.config.ai.model"
+              type="text"
+              spellcheck="false"
+              placeholder="gpt-4o-mini"
+            />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.ai.apiKey.name") }}</div>
+            <div class="setting-desc" v-html="t('settings.ai.apiKey.desc')" />
+          </div>
+          <div class="setting-control wide-control">
+            <input
+              v-model="apiKey"
+              type="password"
+              autocomplete="new-password"
+              spellcheck="false"
+              :placeholder="keyLoaded ? t('settings.ai.apiKey.empty') : t('settings.ai.apiKey.loading')"
+            />
+            <button class="mini-btn" @click="saveApiKey">{{ t("settings.ai.apiKey.save") }}</button>
+          </div>
+        </div>
+        <div v-if="keyStatus" class="status-line">{{ keyStatus }}</div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.ai.temperature.name") }}</div>
+            <div class="setting-desc">{{ t("settings.ai.temperature.desc") }}</div>
+          </div>
+          <div class="setting-control">
+            <input v-model.number="cfg.config.ai.temperature" type="number" min="0" max="2" step="0.1" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.ai.maxTokens.name") }}</div>
+            <div class="setting-desc">{{ t("settings.ai.maxTokens.desc") }}</div>
+          </div>
+          <div class="setting-control">
+            <input v-model.number="cfg.config.ai.maxTokens" type="number" min="0" max="32768" step="128" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.ai.commitFormat.name") }}</div>
+            <div class="setting-desc" v-html="t('settings.ai.commitFormat.desc')" />
+          </div>
+          <div class="setting-control wide-control">
+            <input
+              v-model="cfg.config.ai.commitFormat"
+              type="text"
+              spellcheck="false"
+              placeholder="{msg} [{id}]"
+            />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.ai.commitIssue.name") }}</div>
+            <div class="setting-desc" v-html="t('settings.ai.commitIssue.desc')" />
+          </div>
+          <div class="setting-control wide-control">
+            <input
+              v-model="cfg.config.ai.commitIssue"
+              type="text"
+              spellcheck="false"
+              :placeholder="t('settings.ai.commitIssue.placeholder')"
+            />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.ai.test.name") }}</div>
+            <div class="setting-desc">{{ t("settings.ai.test.desc") }}</div>
+          </div>
+          <div class="setting-control wide-control">
+            <button class="mini-btn" :disabled="testing" @click="testAiConnection">
+              {{ testing ? t("settings.ai.test.running") : t("settings.ai.test.run") }}
+            </button>
+          </div>
+        </div>
+        <div v-if="testStatus" class="status-line ok">{{ testStatus }}</div>
+        <div v-if="testError" class="status-line error">{{ testError }}</div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.ai.shortcut.name") }}</div>
+            <div class="setting-desc" v-html="t('settings.ai.shortcut.desc')" />
+          </div>
+          <div class="setting-control key-control">
+            <input
+              v-model="cfg.config.shortcuts.aiMode"
+              class="key-input"
+              :class="{ 'is-conflict': conflictsOf('aiMode').length > 0 }"
+              type="text"
+              spellcheck="false"
+              placeholder="Alt+I"
+            />
+            <div v-if="conflictsOf('aiMode').length" class="key-conflict">
+              <div v-for="c in conflictsOf('aiMode')" :key="c.combo">
+                {{ t("settings.shortcut.conflict", { combo: c.combo, others: othersOf(c.ids, "aiMode") }) }}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== 快捷键 ===== -->
+      <section class="settings-group" data-section="shortcuts">
+        <h2 class="group-title">{{ t("settings.section.shortcuts") }}</h2>
+        <!-- 说明文字里有 <code> 强调，用 v-html 保持单条语句（内容为本文件静态文案，无外部输入） -->
+        <p class="group-note" v-html="t('settings.shortcuts.noteFormat')" />
+        <p class="group-note" v-html="t('settings.shortcuts.noteFixed')" />
+
+        <!-- 冲突汇总：只在存在应用内重复绑定时出现（改键后即时更新） -->
+        <template v-if="shortcutConflicts.length">
+          <p class="group-note conflict-note">
+            {{
+              t("settings.shortcut.conflictSummary", {
+                count: shortcutConflicts.length,
+                list: shortcutConflicts.map((c) => c.combo).join(", "),
+              })
+            }}
+          </p>
+          <p class="group-note conflict-note">{{ t("settings.shortcut.conflictNote") }}</p>
+        </template>
+
+        <div v-for="key in shortcutRows" :key="key" class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t(`settings.shortcut.${key}.name`) }}</div>
+            <div class="setting-desc">{{ t(`settings.shortcut.${key}.desc`) }}</div>
+          </div>
+          <div class="setting-control key-control">
+            <input
+              v-model="cfg.config.shortcuts[key]"
+              class="key-input"
+              :class="{ 'is-conflict': conflictsOf(key).length > 0 }"
+              type="text"
+              spellcheck="false"
+            />
+            <!-- 冲突标记：同一组合键被应用内其他动作占用（系统级抢占无法自动检测） -->
+            <div v-if="conflictsOf(key).length" class="key-conflict">
+              <div v-for="c in conflictsOf(key)" :key="c.combo">
+                {{ t("settings.shortcut.conflict", { combo: c.combo, others: othersOf(c.ids, key) }) }}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <div class="sp-footer">
-        <button class="reset-btn" :disabled="resetting" @click="resetAll">恢复默认设置</button>
-        <span v-if="cfg.saveError" class="save-error">保存失败：{{ cfg.saveError }}</span>
-        <span v-else class="save-hint">配置自动保存到 ~/.myterm/config.yaml</span>
+        <button class="reset-btn" :disabled="resetting" @click="resetAll">{{ t("settings.reset") }}</button>
+        <span v-if="cfg.saveError" class="save-error">{{ t("settings.saveError", { msg: cfg.saveError }) }}</span>
+        <span v-else class="save-hint">{{ t("settings.saveHint") }}</span>
+      </div>
       </div>
     </div>
   </div>
@@ -591,17 +891,40 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 <style scoped>
 .settings-page {
   width: 100%;
-  height: 100%;
+  /* 作为 pane 内容区的 flex 子项撑满剩余高度（和终端 canvas 同样的策略，避免 height:100% 叠加 padding 溢出） */
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
-/* 标题行：左侧页面标题，右侧关闭按钮 */
+/* 滚动条与侧栏面板保持一致：原生滚动条透明（仍占位、仍可拖拽），
+   可见的细 thumb 由 lib/overlayScrollbar.ts 自绘，并带淡入淡出过渡。 */
+.settings-page *::-webkit-scrollbar {
+  width: 14px;
+  height: 14px;
+}
+.settings-page *::-webkit-scrollbar-track {
+  background: transparent;
+}
+.settings-page *::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 6px;
+}
+.settings-page *::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.settings-page *::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* 标题行：页面标题（关闭按钮已移除，统一用标签栏的 × 关闭） */
 .sp-head-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   padding: 10px 24px;
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
@@ -614,51 +937,100 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
   color: var(--fg);
 }
 
-.close-btn {
-  width: 24px;
-  height: 24px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+/* 分类栏 + 内容区两列布局 */
+.sp-layout {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* 分类栏外框：承载右分隔线，同时作为自绘滚动条 thumb 的宿主（thumb 贴分隔线绘制） */
+.sp-nav-wrap {
+  position: relative;
+  width: 168px;
+  flex: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+}
+
+/* 左侧分类栏：与右侧内容滚动联动 */
+.sp-nav {
+  flex: 1;
+  min-height: 0;
+  padding: 12px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+}
+.sp-nav-item {
+  position: relative;
+  padding: 7px 10px 7px 12px;
   border: none;
+  border-radius: 7px;
   background: transparent;
   color: var(--fg-muted);
-  border-radius: 4px;
+  font-size: calc(var(--ui-font-size) - 1px);
+  text-align: left;
   cursor: default;
   transition: background 0.12s ease, color 0.12s ease;
 }
-.close-btn:hover {
-  background: var(--border-strong);
+.sp-nav-item:hover {
+  background: var(--border);
   color: var(--fg);
 }
-.close-btn svg {
-  width: 14px;
+.sp-nav-item.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+/* 选中态左侧指示条 */
+.sp-nav-item.active::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 50%;
+  width: 2px;
   height: 14px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.4;
-  stroke-linecap: round;
+  margin-top: -7px;
+  border-radius: 1px;
+  background: var(--accent);
 }
 
 /* 设置列表主体：限宽居中，可滚动 */
 .settings-body {
   flex: 1;
+  min-width: 0;
   overflow-y: auto;
-  padding: 8px 24px 24px;
+  padding: 16px 24px 28px;
+  /* 滚动联动用 offsetTop 定位，需要成为子元素的 offsetParent */
+  position: relative;
 }
 
+/* 每个分类一张圆角卡片 */
 .settings-group {
-  max-width: 760px;
-  margin: 0 auto;
+  max-width: 900px;
+  margin: 0 auto 16px;
+  padding: 2px 16px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  scroll-margin-top: 12px;
 }
 
 .group-title {
-  margin: 16px 0 4px;
-  font-size: calc(var(--ui-font-size) - 1px);
+  margin: 14px 0 2px;
+  font-size: calc(var(--ui-font-size) + 1px);
   font-weight: 600;
-  color: var(--accent);
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 6px;
+  color: var(--fg);
+}
+
+/* 窗口较窄时收起分类栏，避免挤压设置项 */
+@media (max-width: 880px) {
+  .sp-nav-wrap {
+    display: none;
+  }
 }
 
 .group-note {
@@ -731,7 +1103,28 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
   width: 150px;
 }
 
-/* 主题项：下拉框 + 预览按钮并排 */
+/* 快捷键行：控件稍宽，给下方的冲突提示留出可读宽度 */
+.key-control {
+  width: 210px;
+}
+
+/* 快捷键冲突：输入框转红 + 行内说明（冲突来自应用内重复绑定，系统级抢占无法自动检测） */
+.key-input.is-conflict {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.key-conflict {
+  margin-top: 4px;
+  font-size: calc(var(--ui-font-size) - 3px);
+  line-height: 1.5;
+  color: var(--danger);
+  word-break: break-word;
+}
+.group-note.conflict-note {
+  color: var(--danger);
+}
+
+/* 宽控件：输入框/下拉框 + 按钮并排 */
 .wide-control {
   width: 200px;
   display: flex;
@@ -740,6 +1133,102 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 .wide-control select {
   flex: 1;
   min-width: 0;
+}
+
+/* ===== 主题卡片：用主题自身色板预览，不依赖当前全局变量 ===== */
+.theme-grid {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+.theme-card {
+  display: flex;
+  flex-direction: column;
+  /* 显式 stretch + 子项 100% 宽：个别 WebView 内核对 <button> 上的 flex 子项默认收缩为内容宽，
+     会导致预览区只占卡片一半宽度 */
+  align-items: stretch;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-panel);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s, transform 0.12s;
+}
+.theme-card:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+.theme-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+
+.card-preview {
+  width: 100%;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.preview-panel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 9px;
+  border: 1px solid;
+  border-radius: 5px;
+}
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.preview-fg {
+  margin-left: 4px;
+  font-size: var(--ui-font-size);
+  font-weight: 600;
+}
+.preview-muted {
+  margin-left: auto;
+  font-size: calc(var(--ui-font-size) - 2px);
+}
+.ansi-strip {
+  display: flex;
+  gap: 3px;
+}
+.ansi-strip span {
+  flex: 1;
+  height: 6px;
+  border-radius: 2px;
+}
+.card-meta {
+  width: 100%;
+  padding: 9px 12px 11px;
+  border-top: 1px solid var(--border);
+}
+.card-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.card-title {
+  font-size: var(--ui-font-size);
+  font-weight: 600;
+  color: var(--fg);
+}
+.card-check {
+  font-size: calc(var(--ui-font-size) - 1px);
+  color: var(--accent);
+}
+.card-desc {
+  margin-top: 3px;
+  font-size: calc(var(--ui-font-size) - 1px);
+  line-height: 1.5;
+  color: var(--fg-dim);
 }
 
 .setting-control select,
@@ -776,9 +1265,29 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
   font-size: calc(var(--ui-font-size) - 1px);
   cursor: pointer;
 }
-.mini-btn:hover {
+.mini-btn:hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--fg);
+}
+.mini-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* AI 密钥 / 连接测试的提示行 */
+.status-line {
+  margin-top: 6px;
+  font-size: calc(var(--ui-font-size) - 2px);
+  line-height: 1.5;
+  color: var(--fg-dim);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.status-line.ok {
+  color: var(--success);
+}
+.status-line.error {
+  color: var(--danger);
 }
 
 /* 数字输入框隐藏 spinner，与弹窗风格一致 */
@@ -844,8 +1353,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 }
 
 .sp-footer {
-  max-width: 760px;
-  margin: 20px auto 0;
+  max-width: 900px;
+  margin: 4px auto 0;
   display: flex;
   align-items: center;
   gap: 12px;

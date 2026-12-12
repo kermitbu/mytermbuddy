@@ -5,8 +5,8 @@ import type { PanelId } from "../stores/panelStore";
  * 每个图标为 24x24 viewBox 的描边路径，渲染时用 v-html 注入 <svg class="codicon">。
  * 颜色继承 currentColor（受父元素文字色控制），尺寸由使用处的 CSS 控制。
  */
-const ICON_PATHS: Record<PanelId, string> = {
-  // 会话管理：终端窗口
+const ICON_PATHS: Record<PanelId | "ai", string> = {
+  // 连接管理：终端窗口
   sessions: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3"/><path d="M13 15h4"/>',
   // 文件管理：文件夹
   "file-tree": '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
@@ -22,9 +22,11 @@ const ICON_PATHS: Record<PanelId, string> = {
   "ssh-keys": '<circle cx="8" cy="8" r="4"/><path d="M11 11l8 8M16 16l3-3M14 14l2-2"/>',
   // 资源监控：活动折线图
   "resource-monitor": '<path d="M3 12h4l3 8 4-16 3 8h4"/>',
-  // 主题：调色板（圆 + 三个挖孔色块，直观表达配色选择）
-  theme: '<circle cx="12" cy="12" r="9"/><circle cx="9" cy="9" r="1.6"/><circle cx="15" cy="9" r="1.6"/><circle cx="9" cy="15" r="1.6"/><path d="M15 15c0-1.5 2-1.5 2 0s-1 3-3 3"/>',
+  // 数据摆渡：双向箭头（跨主机中转）
+  "data-ferry": '<path d="M3 8h15l-4-4M21 16H6l4 4"/>',
+  // AI 模式：机器人头部（天线 + 眼睛 + 侧边接口）；「ai」不是 dock 面板，仅供 AI 覆盖层取图标
+  ai: '<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4"/><circle cx="9" cy="13" r="1.2"/><circle cx="15" cy="13" r="1.2"/><path d="M9 17h6M2 12v3M22 12v3"/>',
 };
 
-export const getPanelIconSvg = (id: PanelId): string =>
+export const getPanelIconSvg = (id: PanelId | "ai"): string =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="codicon" aria-hidden="true">${ICON_PATHS[id]}</svg>`;

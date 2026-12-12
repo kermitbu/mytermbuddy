@@ -14,15 +14,20 @@
  *
  * 说明：显示区为 TerminalCanvas（订阅 Rust `session-output` 快照 + Canvas 2D 渲染）。
  */
-import { computed, nextTick, onUnmounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore, type PaneNode, type TermTab } from "../stores/paneStore";
+import { usePinnedStore } from "../stores/pinnedStore";
 import { sessionTabLabel, useSessionStore } from "../stores/sessionStore";
 import { useConfigStore } from "../stores/configStore";
-import { ACCENT_SWATCHES } from "../theme/theme";
+import { ACCENT_SWATCHES, swatchLabel } from "../theme/theme";
 import TerminalCanvas from "./TerminalCanvas.vue";
 import BroadcastView from "./BroadcastView.vue";
 import { glyphColor, hostGlyph, hostGlyphColor, NERD, nf } from "../theme/nerdIcons";
+import { t } from "../lib/i18n";
+
+// 设置页只在打开设置 tab 后才需要，异步加载避免拖累主区首屏 bundle
+const SettingsPage = defineAsyncComponent(() => import("./SettingsPage.vue"));
 
 /** 色板 hover 预览：只作用于右键菜单当前指向的 tab，离开色块即恢复，不写入 store */
 const preview = ref<{ tabId: string; color: string } | null>(null);
@@ -57,12 +62,12 @@ const displaySwatches = computed(() => {
   const out: { hex: string; label: string; custom: boolean }[] = [];
   for (const hex of recentTagColors.value) {
     seen.add(hex.toLowerCase());
-    out.push({ hex, label: "最近使用", custom: true });
+    out.push({ hex, label: t("term.swatch.recent"), custom: true });
   }
   for (const c of ACCENT_SWATCHES) {
     if (seen.has(c.hex.toLowerCase())) continue;
     seen.add(c.hex.toLowerCase());
-    out.push({ hex: c.hex, label: c.label, custom: false });
+    out.push({ hex: c.hex, label: swatchLabel(c), custom: false });
     if (out.length >= MAX_DISPLAY_COLORS) break;
   }
   return out.slice(0, MAX_DISPLAY_COLORS);
@@ -84,15 +89,20 @@ const tabStyle = (t: TermTab) => {
   return c ? { "--tab-tag-color": c } : null;
 };
 
-/** tab 前的 Nerd Fonts 图标：群发视图→喇叭；其余按主机（优先用户自定义图标/颜色，反查 session 主机） */
-const tabGlyph = (t: TermTab): number =>
-  t.kind === "broadcast" ? NERD.bullhorn : hostGlyph(t.hostId ? (session.findHostById(t.hostId) ?? t) : t);
-/** tab 图标颜色：用户给该标签单独设的颜色最优先，其次按主机品牌色，群发用喇叭色 */
-const tabColor = (t: TermTab): string =>
-  tabTagColor(t) ??
-  (t.kind === "broadcast"
-    ? glyphColor(NERD.bullhorn)
-    : hostGlyphColor(t.hostId ? (session.findHostById(t.hostId) ?? t) : t));
+/** tab 前的 Nerd Fonts 图标：群发视图→喇叭、设置页→齿轮；其余按主机（优先用户自定义图标/颜色，反查 session 主机） */
+const tabGlyph = (t: TermTab): number => {
+  if (t.kind === "broadcast") return NERD.bullhorn;
+  if (t.kind === "settings") return NERD.gear;
+  return hostGlyph(t.hostId ? (session.findHostById(t.hostId) ?? t) : t);
+};
+/** tab 图标颜色：用户给该标签单独设的颜色最优先，其次按主机品牌色；群发用喇叭色、设置用主题强调色 */
+const tabColor = (t: TermTab): string => {
+  const own = tabTagColor(t);
+  if (own) return own;
+  if (t.kind === "broadcast") return glyphColor(NERD.bullhorn);
+  if (t.kind === "settings") return "var(--accent)";
+  return hostGlyphColor(t.hostId ? (session.findHostById(t.hostId) ?? t) : t);
+};
 
 /**
  * 子标签显示文案：开启「主机子标签栏」后，标签栏只列当前主机的会话，
@@ -100,12 +110,14 @@ const tabColor = (t: TermTab): string =>
  * - 本地 shell → 会话 N
  * - SSH → 连接 N
  * 用户自定义改名（不再匹配自动命名规则）、群发视图或关闭子标签模式时，保持原标题。
+ * 设置 tab 的文案直接取 i18n，随界面语言切换实时更新。
  */
-const subTabTitle = (t: TermTab): string => {
-  if (!cfg.config.hostSubTabs || t.kind === "broadcast") return t.title;
-  const host = t.hostId ? session.findHostById(t.hostId) : null;
+const subTabTitle = (tab: TermTab): string => {
+  if (tab.kind === "settings") return t("settings.title");
+  if (!cfg.config.hostSubTabs || tab.kind === "broadcast") return tab.title;
+  const host = tab.hostId ? session.findHostById(tab.hostId) : null;
   // 与连接列表共用同一套命名规则，保证两处显示一致
-  return sessionTabLabel(t.title, host?.name, !!t.ssh, true);
+  return sessionTabLabel(tab.title, host?.name, !!tab.ssh, true);
 };
 
 defineOptions({ name: "PaneView" });
@@ -113,6 +125,7 @@ defineOptions({ name: "PaneView" });
 const props = defineProps<{ node: PaneNode }>();
 const store = usePaneStore();
 const session = useSessionStore();
+const pinned = usePinnedStore();
 const cfg = useConfigStore();
 
 /**
@@ -125,8 +138,11 @@ const cfg = useConfigStore();
 const barTabs = computed(() => {
   const n = props.node;
   if (n.kind !== "leaf") return [];
+  // 设置页只在标题栏顶层标签里体现，不占用子标签栏
   const visible = n.tabs.filter(
-    (t) => !(t.hostId && store.hiddenHostTabs.has(t.hostId) && t.id !== n.activeTabId),
+    (t) =>
+      t.kind !== "settings" &&
+      !(t.hostId && store.hiddenHostTabs.has(t.hostId) && t.id !== n.activeTabId),
   );
   if (!cfg.config.hostSubTabs) return visible;
   // 子标签模式：以本 pane 活动标签所属主机为准，仅展示同主机会话
@@ -134,6 +150,17 @@ const barTabs = computed(() => {
   if (!active) return visible;
   const key = store.hostKeyOf(active);
   return visible.filter((t) => store.hostKeyOf(t) === key);
+});
+
+/**
+ * 是否显示本 pane 的子标签栏：设置页激活时整块被设置画面占满（与改造前的设置整页一致），
+ * 设置本身也不作为子标签出现，因此整条标签栏隐藏；切回终端后自动恢复。
+ */
+const showTabBar = computed(() => {
+  const n = props.node;
+  if (n.kind !== "leaf") return false;
+  const active = n.tabs.find((t) => t.id === n.activeTabId) ?? n.tabs[0];
+  return active?.kind !== "settings";
 });
 
 // ========== tab 内联改名（右键菜单入口，回车/失焦提交，Esc 取消） ==========
@@ -163,6 +190,8 @@ const commitTabRename = (t: TermTab) => {
  * - none：无动作
  */
 const onTabTitleDblClick = (t: TermTab) => {
+  // 设置 tab 标题固定取 i18n，改名无意义；也没有主机可复制
+  if (t.kind === "settings") return;
   const action = cfg.config.tabDoubleClickAction;
   if (action === "none") return;
   if (action === "rename") {
@@ -179,12 +208,13 @@ const onTabTitleDblClick = (t: TermTab) => {
 };
 
 /**
- * 双击子标签栏空白处：为本 pane 活动标签所属主机再开一个会话（等同右键「复制」），
+ * 新建子标签：双标签栏空白处双击 / 右侧加号按钮共用。
+ * 为本 pane 活动标签所属主机再开一个会话（等同右键「复制」），
  * 新标签插在原标签右侧并激活，落在当前 pane，而不是 activePane（多分屏时更直觉）。
  * - 空 pane：新建默认终端；
- * - 群发视图：没有对应主机，忽略。
+ * - 群发视图 / 设置页：没有对应主机，忽略。
  */
-const onTabbarBlankDblClick = () => {
+const onNewSubTab = () => {
   const n = props.node;
   if (n.kind !== "leaf") return;
   const active = n.tabs.find((t) => t.id === n.activeTabId) ?? n.tabs[0];
@@ -192,9 +222,16 @@ const onTabbarBlankDblClick = () => {
     store.openDefaultTerminal();
     return;
   }
-  if (active.kind === "broadcast" || !active.hostId) return;
+  if (active.kind === "broadcast" || active.kind === "settings" || !active.hostId) return;
   store.duplicateTab(n.id, active.id);
 };
+/** 群发 / 设置视图没有对应主机，加号置灰提示不可用；空 pane 允许新建默认终端 */
+const canNewSubTab = computed(() => {
+  const n = props.node;
+  if (n.kind !== "leaf") return false;
+  const active = n.tabs.find((t) => t.id === n.activeTabId) ?? n.tabs[0];
+  return !active || (active.kind !== "broadcast" && active.kind !== "settings");
+});
 
 // ========== tab 同 pane 内拖拽重排（视觉指示） ==========
 /** 当前作为放置目标的 tab id（null = 无） */
@@ -297,10 +334,25 @@ const duplicateFromMenu = () => {
   closeTabMenu();
 };
 
-/** 显式关闭 tab（× 按钮）：终端 tab 同步关掉后端 PTY 会话；群发视图 tab 无对应会话，仅关 tab */
+/** tab 的会话 id：本地会话 = tab.id，SSH 会话 = tab.sessionId（与侧栏连接菜单同一取法） */
+const tabSessionId = (tab: TermTab): string => tab.sessionId || tab.id;
+
+/** 菜单项点击：固定 / 取消固定该 tab —— 与侧栏连接右键走同一套 pinnedStore 逻辑，
+ *  保存主机 / shell / 目录 / 名字，下次启动自动恢复；群发 / 设置 tab 无会话，菜单项已禁用 */
+const togglePinFromMenu = () => {
+  if (!menu.value) return;
+  const tab = menu.value.tab;
+  if (tab.kind === "broadcast" || tab.kind === "settings" || !tab.hostId) return;
+  const sid = tabSessionId(tab);
+  if (pinned.isPinned(sid)) pinned.unpinSession(sid);
+  else pinned.pinSession(sid);
+  closeTabMenu();
+};
+
+/** 显式关闭 tab（× 按钮）：终端 tab 同步关掉后端 PTY 会话；群发 / 设置视图 tab 无对应会话，仅关 tab */
 const closeTabAndSession = (tab: TermTab) => {
   if (props.node.kind !== "leaf") return;
-  if (tab.kind !== "broadcast") {
+  if ((tab.kind ?? "terminal") === "terminal") {
     invoke("close_session", { sessionId: tab.sessionId, hostId: tab.hostId }).catch(() => {});
   }
   store.closeTab(props.node.id, tab.id);
@@ -483,13 +535,13 @@ onUnmounted(() => {
   >
     <!-- Tab Bar：tab 点击激活 / × 关闭 / 可拖拽 / 右键拆分菜单
       tab 溢出时左右两端出现滚动箭头（仅溢出方向显示），点击按固定步长平滑滚动 -->
-    <div class="tabbar-wrap">
+    <div v-if="showTabBar" class="tabbar-wrap">
       <!-- 仅在 tab 溢出时出现；到边界不隐藏而是禁用，避免连点时误触最右 tab 的关闭按钮 -->
       <template v-if="hasTabOverflow">
         <button
           class="tab-arrow is-left"
           :disabled="!canScrollLeft"
-          title="向左滚动"
+          :title="t('term.tabbar.scrollLeft')"
           @click="scrollTabs(-1)"
         >
           <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -500,52 +552,64 @@ onUnmounted(() => {
       <div
         ref="tabbarEl"
         class="pane-tabbar"
+        :class="{ 'has-overflow': hasTabOverflow }"
         @scroll="updateTabScrollHints"
         @wheel="onTabWheel"
-        @dblclick.self="onTabbarBlankDblClick"
+        @dblclick.self="onNewSubTab"
       >
         <!-- barTabs：过滤被隐藏主机的 tab（激活中的例外），见 script 内 barTabs 注释 -->
         <div
-          v-for="t in barTabs"
-          :key="t.id"
+          v-for="tab in barTabs"
+          :key="tab.id"
           class="t-tab"
-          :class="{ 'is-active': t.id === node.activeTabId, 'is-drop-target': dropTargetTabId === t.id, 'is-dead': t.disconnected === true }"
-          :style="tabStyle(t)"
-          :draggable="editingTabId !== t.id"
-          :title="t.title"
-          @click="onTabClick(node.id, t)"
-          @dragstart="store.beginTabDrag(node.id, t.id, $event)"
+          :class="{ 'is-active': tab.id === node.activeTabId, 'is-drop-target': dropTargetTabId === tab.id, 'is-dead': tab.disconnected === true }"
+          :style="tabStyle(tab)"
+          :draggable="editingTabId !== tab.id"
+          :title="tab.kind === 'settings' ? t('settings.title') : tab.title"
+          @click="onTabClick(node.id, tab)"
+          @dragstart="store.beginTabDrag(node.id, tab.id, $event)"
           @dragend="store.endTabDrag(); clearDropTarget()"
-          @dragover.prevent="onTabDragOver(t)"
+          @dragover.prevent="onTabDragOver(tab)"
           @dragleave="clearDropTarget"
-          @drop.stop="onTabDrop(t)"
-          @contextmenu.prevent="openTabMenu($event, t)"
+          @drop.stop="onTabDrop(tab)"
+          @contextmenu.prevent="openTabMenu($event, tab)"
         >
           <input
-            v-if="editingTabId === t.id"
+            v-if="editingTabId === tab.id"
             v-model="editingName"
             v-focus
             class="t-rename"
             :size="Math.max(4, editingName.length || 4)"
             @click.stop
-            @keydown.enter="commitTabRename(t)"
+            @keydown.enter="commitTabRename(tab)"
             @keydown.esc="cancelTabRename"
-            @blur="commitTabRename(t)"
+            @blur="commitTabRename(tab)"
           />
           <template v-else>
-            <span class="t-ico" :style="tabColor(t) ? { color: tabColor(t) } : null">{{ nf(tabGlyph(t)) }}</span>
-            <span class="t-title" @dblclick="onTabTitleDblClick(t)">{{ subTabTitle(t) }}</span>
+            <span class="t-ico" :style="tabColor(tab) ? { color: tabColor(tab) } : null">{{ nf(tabGlyph(tab)) }}</span>
+            <span class="t-title" @dblclick="onTabTitleDblClick(tab)">{{ subTabTitle(tab) }}</span>
             <!-- SSH 断开标记：远程断线后 tab 保留（激活自动重连），红点提示状态 -->
-            <span v-if="t.disconnected" class="t-dead-dot" title="连接已断开 · 重新激活此标签页时自动重连" />
+            <span v-if="tab.disconnected" class="t-dead-dot" :title="t('term.tab.disconnected')" />
           </template>
-          <span class="t-close" title="关闭" @click.stop="closeTabAndSession(t)">×</span>
+          <span class="t-close" :title="t('term.tab.close')" @click.stop="closeTabAndSession(tab)">×</span>
         </div>
+        <!-- 新建子标签：紧跟最后一个标签（浏览器式），标签溢出时随标签条一起滚动 -->
+        <button
+          class="tab-new"
+          :disabled="!canNewSubTab"
+          :title="canNewSubTab ? t('term.tab.newSubTab') : t('term.tab.newSubTabDisabled')"
+          @click="onNewSubTab"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 3 V13 M3 8 H13" />
+          </svg>
+        </button>
       </div>
       <template v-if="hasTabOverflow">
         <button
           class="tab-arrow is-right"
           :disabled="!canScrollRight"
-          title="向右滚动"
+          :title="t('term.tabbar.scrollRight')"
           @click="scrollTabs(1)"
         >
           <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -563,9 +627,10 @@ onUnmounted(() => {
       @drop.prevent="store.dropOnPane(node.id)"
     >
       <template v-for="t in node.tabs" :key="t.id">
-        <!-- 群发视图 tab：独立分块组件（无单会话，不挂 TerminalCanvas）；其余 tab 仍为 TerminalCanvas。
+        <!-- 群发视图 / 设置页 tab：独立分块组件（无单会话，不挂 TerminalCanvas）；其余 tab 仍为 TerminalCanvas。
         //  全部挂载 + v-show 切换可见，保留后台终端 tab 的输出订阅（与原有 v-show 语义一致） -->
         <BroadcastView v-if="t.kind === 'broadcast'" v-show="t.id === node.activeTabId" />
+        <SettingsPage v-else-if="t.kind === 'settings'" v-show="t.id === node.activeTabId" />
         <TerminalCanvas
           v-else
           v-show="t.id === node.activeTabId"
@@ -579,7 +644,7 @@ onUnmounted(() => {
           :active="t.id === node.activeTabId && node.id === store.activePaneId"
         />
       </template>
-      <div v-if="!node.tabs.length" class="canvas-empty">无标签页 · 拖入 tab 或从左侧「会话管理」打开</div>
+      <div v-if="!node.tabs.length" class="canvas-empty">{{ t("term.pane.empty") }}</div>
 
       <!-- tab 拖放放置指示（边缘分屏区 / 中心移动区） -->
       <div
@@ -598,10 +663,19 @@ onUnmounted(() => {
         :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
         @pointerdown.stop
       >
-        <button class="ctx-item" @click="renameFromMenu">重命名</button>
+        <button
+          class="ctx-item"
+          :disabled="menu.tab.kind === 'broadcast' || menu.tab.kind === 'settings'"
+          @click="togglePinFromMenu"
+        >{{ pinned.isPinned(tabSessionId(menu.tab)) ? t("sessions.unpin") : t("sessions.pin") }}</button>
+        <button
+          class="ctx-item"
+          :disabled="menu.tab.kind === 'settings'"
+          @click="renameFromMenu"
+        >{{ t("term.ctx.rename") }}</button>
         <div class="ctx-sep" />
         <!-- 标签颜色：色板直接平铺在一级菜单里，hover 即预览、点击即应用，比二级子菜单少一层交互 -->
-        <div class="ctx-label">标签颜色</div>
+        <div class="ctx-label">{{ t("term.ctx.tagColor") }}</div>
         <div class="tag-swatches">
           <!-- 最多 11 个色板（最近使用优先、预设色板兜底）+ 最后 1 格是自定义颜色按钮 = 12 格 / 2 行 -->
           <button
@@ -612,7 +686,7 @@ onUnmounted(() => {
             :class="{ sel: menu.tab.tagColor === c.hex }"
             :style="{ background: c.hex }"
             :title="c.label"
-            :aria-label="`标签颜色：${c.label}`"
+            :aria-label="t('term.ctx.tagColorAria', { label: c.label })"
             @mouseenter="previewSwatch(c.hex)"
             @mouseleave="clearSwatchPreview"
             @focus="previewSwatch(c.hex)"
@@ -624,8 +698,8 @@ onUnmounted(() => {
             ref="customColorPicker"
             type="color"
             class="tag-swatch tag-swatch-custom"
-            title="自定义颜色"
-            aria-label="自定义颜色"
+            :title="t('term.ctx.customColor')"
+            :aria-label="t('term.ctx.customColor')"
             :value="menu?.tab.tagColor ?? '#7aa2f7'"
             @focus="colorPickerOpen = true"
             @blur="colorPickerOpen = false"
@@ -636,18 +710,18 @@ onUnmounted(() => {
           class="ctx-item tag-clear"
           :disabled="!menu.tab.tagColor"
           @click="applyTabColor(null)"
-        >清除颜色</button>
+        >{{ t("term.ctx.clearColor") }}</button>
         <div class="ctx-sep" />
         <button
           class="ctx-item"
-          :disabled="menu.tab.kind === 'broadcast'"
-          title="以相同的 shell / 目录 / SSH 参数再开一个会话"
+          :disabled="menu.tab.kind === 'broadcast' || menu.tab.kind === 'settings'"
+          :title="t('term.ctx.duplicateTitle')"
           @click="duplicateFromMenu"
-        >复制标签页</button>
-        <button class="ctx-item" @click="closeFromMenu">关闭标签页</button>
+        >{{ t("term.ctx.duplicate") }}</button>
+        <button class="ctx-item" @click="closeFromMenu">{{ t("term.ctx.close") }}</button>
         <div class="ctx-sep" />
-        <button class="ctx-item" @click="splitFromMenu('horizontal')">向右拆分</button>
-        <button class="ctx-item" @click="splitFromMenu('vertical')">向下拆分</button>
+        <button class="ctx-item" @click="splitFromMenu('horizontal')">{{ t("term.ctx.splitRight") }}</button>
+        <button class="ctx-item" @click="splitFromMenu('vertical')">{{ t("term.ctx.splitDown") }}</button>
       </div>
     </Teleport>
   </div>
@@ -716,8 +790,9 @@ onUnmounted(() => {
   display: flex;
   align-items: stretch;
   flex-shrink: 0;
-  /* 栏底分隔线放包裹层：tabbar 自身不带 border，标签下沿直接贴这条线 */
-  border-bottom: 1px solid var(--border);
+  /* 栏底分隔线放包裹层：tabbar 自身不带 border，标签下沿直接贴这条线；
+     颜色用 --bg-base，让选中子标签和下方终端内容连成一体 */
+  border-bottom: 1px solid var(--bg-base);
 }
 .tabbar-wrap .pane-tabbar {
   flex: 1 1 auto;
@@ -729,7 +804,7 @@ onUnmounted(() => {
   width: 20px;
   padding: 0;
   border: none;
-  background: var(--bg-elevated);
+  background: var(--bg-panel);
   color: var(--fg-muted);
   line-height: 1;
   display: flex;
@@ -754,23 +829,78 @@ onUnmounted(() => {
   background: var(--bg-panel);
   color: var(--fg);
 }
+/* 新建子标签按钮：紧跟最后一个标签（浏览器式），与滚动箭头同高同底色 */
+.tab-new {
+  flex-shrink: 0;
+  width: 26px;
+  padding: 0;
+  border: none;
+  background: var(--bg-panel);
+  color: var(--fg-muted);
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  cursor: default;
+  user-select: none;
+}
+.tab-new svg {
+  width: 12px;
+  height: 12px;
+  transition: transform 0.12s ease;
+}
+.tab-new:active svg {
+  /* 点击时加号直接放大，松手回弹 */
+  transform: scale(1.4);
+}
+.tab-new svg path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.tab-new:hover {
+  /* 与普通标签的悬停色一致 */
+  background: var(--tab-hover-bg, var(--hover));
+  color: var(--fg);
+}
+.tab-new:active:not(:disabled) {
+  /* 按下时与选中标签同色，形成"按进去"的反馈 */
+  background: var(--bg-base);
+  color: var(--fg);
+}
+.tab-new:disabled {
+  color: var(--fg-subtle);
+}
+.tab-new:disabled:hover {
+  background: var(--bg-panel);
+  color: var(--fg-subtle);
+}
 /* 滚到边界：按钮保留占位但禁用，避免箭头消失后连点误触最右 tab 的 × 关闭 */
 .tab-arrow:disabled {
   color: var(--fg-subtle);
 }
 .tab-arrow:disabled:hover {
-  background: var(--bg-elevated);
+  background: var(--bg-panel);
   color: var(--fg-subtle);
 }
 .pane-tabbar {
   display: flex;
   align-items: stretch;
   gap: 1px;
-  /* 顶部不留内边距：子标签直接贴住标题栏底边，避免交界处出现一条背景色缝隙 */
-  padding: 0 6px;
-  background: var(--bg-elevated);
+  /* 顶部不留内边距：子标签直接贴住卡片上沿；左侧默认不留白，首个子标签与容器左缘齐平 */
+  padding: 0 6px 0 0;
+  /* 不用 --tabbar-bg（标题栏色）：主区是一张与标题栏之间留 2px 间隙的圆角卡片，
+     若标签栏也用标题栏色，间隙和标签栏会连成一片，卡片上沿就看不出来。
+     取 --bg-panel 对应 VSCode 的「编辑器组标签栏底色」，与标题栏和编辑区都不同。 */
+  background: var(--bg-panel);
   overflow-x: auto;
   /* tab 栏不显示滚动条：横向滚动由滚轮 onTabWheel / 左右箭头驱动，无需拖拽滚动条 */
+}
+/* 溢出出现左右箭头时，首个子标签与左侧箭头之间留出呼吸间距 */
+.pane-tabbar.has-overflow {
+  padding-left: 6px;
 }
 /* Chromium/WebView2：原生条压成 0 高，完全隐藏 */
 .pane-tabbar::-webkit-scrollbar {
@@ -800,7 +930,8 @@ onUnmounted(() => {
   font-size: calc(var(--ui-font-size) - 1px);
   line-height: 1.3;
   color: var(--fg-muted);
-  background: transparent;
+  /* 未选中标签：介于标签栏与选中色之间的过渡色，与主标签栏共用同一组主题变量 */
+  background: var(--tab-inactive-bg, var(--bg-elevated));
   border: 1px solid transparent;
   border-bottom: none;
   border-radius: 6px 6px 0 0;
@@ -808,42 +939,17 @@ onUnmounted(() => {
   user-select: none;
   white-space: nowrap;
 }
-/* 标签色：未激活时左侧一条 3px 竖条作弱标识；激活态整条 tab 背景染色。
-   未设色时不绑定 --tab-tag-color，回退透明 / accent，两种状态都不被干扰 */
-.t-tab::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 3px;
-  bottom: 3px;
-  width: 3px;
-  border-radius: 0 2px 2px 0;
-  background: var(--tab-tag-color, transparent);
-}
 .t-tab:hover {
+  /* 悬停再向选中色靠近一步，反馈比未选中态更亮 */
   background: var(--hover);
+  background: var(--tab-hover-bg, var(--hover));
 }
 .t-tab.is-active {
   color: var(--fg);
-  /* 激活时整条 tab 背景染色：设了 tag color 就用它，没设就用 accent（强调色），
-     40% 透明度叠加在 panel 底色上，既能明显区分又不刺眼。
-     旧版 WebView2（Chromium <111）不支持 color-mix，回退到主题的 accent-soft；
-     此时自定义 tag color 只体现在左侧竖条上。 */
-  background: var(--accent-soft);
-  background: color-mix(
-    in srgb,
-    var(--tab-tag-color, var(--accent)) 40%,
-    var(--bg-panel)
-  );
-  border-color: var(--border);
-}
-/* 激活态的 ::before 竖条撑满高度（没设 tag color 时用 accent 代替，视觉锚点始终存在） */
-.t-tab.is-active::before {
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  border-radius: 0;
-  background: var(--tab-tag-color, var(--accent));
+  /* 与主窗体/终端背景同色（深色主题更暗、浅色主题更亮），未选中标签用过渡色 */
+  background: var(--bg-base);
+  border-color: transparent;
+  border-radius: 8px 8px 0 0;
 }
 .t-tab.is-drop-target {
   outline: 2px solid var(--accent);

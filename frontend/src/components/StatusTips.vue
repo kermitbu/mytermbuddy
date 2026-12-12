@@ -3,7 +3,7 @@
  * StatusTips —— 底部状态栏的轮换快捷键提示
  *
  * 从原标题栏命令中心迁移而来：静置时每 30 秒轮换一条 MyTerm / 当前 shell 的快捷键提示，
- * 悬停暂停、点击打开命令中心浮层（广播 myterm:open-command-center 事件）。
+ * 悬停暂停。纯展示：不接收点击（命令中心仍由快捷键打开），整条提示在状态栏中间居中。
  *
  * 文案按状态栏实际可用宽度选择「能完整放下的最长一条」，避免被省略号截断。
  */
@@ -11,10 +11,13 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useConfigStore } from "../stores/configStore";
 import { usePaneStore } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
+import { t } from "../lib/i18n";
 import {
   buildStatusTips,
+  buildTipQueue,
+  isSecondaryTip,
   normalizeShell,
-  shuffleTips,
+  resolveTip,
   tipTextCandidates,
   type ShellKind,
   type StatusTip,
@@ -38,11 +41,17 @@ const shellKind = computed<ShellKind>(() => {
 const pool = computed(() => buildStatusTips(cfg.config.shortcuts, shellKind.value));
 
 const tip = ref<StatusTip | null>(null);
+/** 当前提示按当前语言解析后的文案（切换语言后自动刷新） */
+const tipView = computed(() => (tip.value ? resolveTip(tip.value) : null));
 const tipVisible = ref(true);
 const tipTitle = computed(() => {
-  const t = tip.value;
-  if (!t) return "";
-  return `${t.provider} · ${t.scene}｜${t.detail ?? t.long ?? t.text}｜悬停暂停轮换；点击打开命令中心`;
+  const view = tipView.value;
+  if (!view) return "";
+  return t("tips.tooltip", {
+    provider: view.provider,
+    scene: view.scene,
+    text: view.detail ?? view.long ?? view.text,
+  });
 });
 
 const tipTextEl = ref<HTMLElement | null>(null);
@@ -54,29 +63,36 @@ let resizeObserver: ResizeObserver | undefined;
 /** 按实际可用宽度挑「能完整放下的最长文案」：尽量占满，又不溢出被截断 */
 function fitTipText() {
   const el = tipTextEl.value;
-  const t = tip.value;
-  if (!el || !t) return;
+  const root = rootEl.value;
+  const view = tipView.value;
+  if (!el || !root || !view) return;
   if (measureCtx === undefined) {
     measureCtx = document.createElement("canvas").getContext("2d");
   }
   const ctx = measureCtx;
-  const candidates = tipTextCandidates(t);
+  const candidates = tipTextCandidates(view);
   if (!ctx) {
-    shownText.value = candidates[0] ?? t.text;
+    shownText.value = candidates[0] ?? view.text;
     return;
   }
   const cs = getComputedStyle(el);
   ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-  const avail = el.clientWidth;
+  // 整条提示居中后文本元素不再占满剩余宽度，可用宽度改为「容器宽 - 其余元素宽 - 间距」
+  const children = Array.from(root.children) as HTMLElement[];
+  const siblings = children.filter((c) => c !== el);
+  const used =
+    siblings.reduce((sum, c) => sum + c.getBoundingClientRect().width, 0) +
+    6 * Math.max(0, children.length - 1);
+  const avail = Math.max(0, root.clientWidth - 8 - used);
   shownText.value =
     candidates.find((s) => ctx.measureText(s).width <= avail) ??
     candidates[candidates.length - 1] ??
-    t.text;
+    view.text;
 }
 
-watch(tip, (t) => {
+watch(tipView, (view) => {
   // 先给一个完整文案，避免首帧空白；下一帧再按实际宽度精调
-  if (t) shownText.value = tipTextCandidates(t)[0] ?? t.text;
+  if (view) shownText.value = tipTextCandidates(view)[0] ?? view.text;
   void nextTick(fitTipText);
 });
 
@@ -108,11 +124,11 @@ function stopTimers() {
   }
 }
 
-/** 洗牌后逐条播放，一轮内每条恰好出现一次，播完重新洗牌 */
+/** 按权重构造队列后逐条播放：bash / MyTerm 为主，cmd / powershell 频率更低，播完重建 */
 function nextTip(): StatusTip | null {
   if (!pool.value.length) return null;
   if (!queue.length || queueIndex >= queue.length) {
-    queue = shuffleTips(pool.value);
+    queue = buildTipQueue(pool.value);
     queueIndex = 0;
   }
   return queue[queueIndex++] ?? null;
@@ -157,17 +173,12 @@ watch(pool, (next) => {
   queueIndex = 0;
   if (
     !current ||
-    !next.some((t) => t.keys === current.keys && t.provider === current.provider)
+    !next.some((p) => p.keys === current.keys && p.provider === current.provider)
   ) {
     tip.value = nextTip();
   }
   schedule();
 });
-
-/** 点击提示：打开命令中心（由 CommandCenter 监听该事件） */
-const openCommandCenter = () => {
-  window.dispatchEvent(new CustomEvent("myterm:open-command-center"));
-};
 
 onMounted(() => {
   tip.value = nextTip();
@@ -195,26 +206,39 @@ onUnmounted(() => {
     :title="tipTitle"
     @mouseenter="setHover(true)"
     @mouseleave="setHover(false)"
-    @click="openCommandCenter"
   >
-    <template v-if="tip">
-      <span v-if="tip.provider !== 'MyTerm'" class="sb-tip-provider">{{ tip.provider }}</span>
-      <kbd class="sb-tip-key" :class="{ 'is-faded': !tipVisible }">{{ tip.keys }}</kbd>
-      <span ref="tipTextEl" class="sb-tip-text" :class="{ 'is-faded': !tipVisible }">{{ shownText }}</span>
+    <template v-if="tipView">
+      <span
+        v-if="tipView.provider !== 'MyTerm'"
+        class="sb-tip-provider"
+        :class="{ 'is-secondary': isSecondaryTip(tipView) }"
+        >{{ tipView.provider }}</span
+      >
+      <kbd
+        class="sb-tip-key"
+        :class="{ 'is-faded': !tipVisible, 'is-secondary': isSecondaryTip(tipView) }"
+        >{{ tipView.keys }}</kbd
+      >
+      <span
+        ref="tipTextEl"
+        class="sb-tip-text"
+        :class="{ 'is-faded': !tipVisible, 'is-secondary': isSecondaryTip(tipView) }"
+        >{{ shownText }}</span
+      >
     </template>
   </div>
 </template>
 
 <style scoped>
-/* 状态栏中间的弱提示：单行、可收缩，点击打开命令中心 */
+/* 状态栏中间的弱提示：纯展示、不可点击，整条在状态栏里居中（过长时省略） */
 .sb-tip {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   padding: 0 4px;
-  cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
 }
@@ -244,7 +268,7 @@ onUnmounted(() => {
 }
 
 .sb-tip-text {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -259,6 +283,19 @@ onUnmounted(() => {
 .sb-tip-key.is-faded,
 .sb-tip-text.is-faded {
   opacity: 0;
+}
+
+/* 次要提示（PowerShell / CMD）视觉弱化：降低色阶，与 bash / MyTerm 主提示拉开层次 */
+.sb-tip-provider.is-secondary {
+  color: var(--fg-dim);
+  border-color: var(--border);
+}
+.sb-tip-key.is-secondary,
+.sb-tip-text.is-secondary {
+  color: var(--fg-dim);
+}
+.sb-tip-text.is-secondary {
+  opacity: 0.72;
 }
 
 @media (prefers-reduced-motion: reduce) {

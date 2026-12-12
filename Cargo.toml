@@ -1,6 +1,6 @@
 [package]
 name = "myterm"
-version = "0.8.3"
+version = "0.9.0"
 edition = "2021"
 description = "MyTerm 一款基于 Tauri 的终端应用"
 authors = ["MyTerm Team"]
@@ -18,6 +18,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"
 # 终端 VT 解析引擎 + 本地 PTY
 alacritty_terminal = "0.24"
 portable-pty = "0.8"
+# 状态栏切换显示编码：把 GBK/Big5 等非 UTF-8 输出转码后再喂 VT 解析器
+encoding_rs = "0.8"
 # SSH 客户端（密码登录；依赖清单 CODING_STANDARD 2.3 预声明版本）。
 # 0.62 默认加密后端 aws-lc-rs 需要 NASM（本机未装）；改用 ring 后端（与 0.51 一致，纯编译无 NASM 依赖）。
 russh = { version = "0.62.4", default-features = false, features = ["flate2", "ring", "rsa"] }
@@ -35,6 +37,13 @@ tauri-plugin-dialog = "2"
 # 用系统默认浏览器打开外部链接（X11 安装指引里的官方下载页）
 tauri-plugin-opener = "2"
 rusqlite = { version = "0.41.1", features = ["bundled"] }
+# 本地主机资源监控（CPU/内存/磁盘/负载/开机时长）：纯 Rust 跨平台采集，
+# 不必为 Windows（GetSystemTimes 等）与 Linux（/proc）各写一套系统调用；只启用用到的两个特性。
+sysinfo = { version = "0.40", default-features = false, features = ["system", "disk"] }
+# AI 模式：调用 OpenAI 兼容的 /chat/completions 接口（HTTP 在 Rust 侧发起，不受 WebView CORS 限制）。
+# reqwest 版本与 tauri 依赖保持一致；TLS 使用 rustls + ring（与 russh 一致），避免 aws-lc-rs 的 NASM 构建依赖。
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls-no-provider", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 
 # 应用内弹出 Windows 资源管理器的原生右键菜单（文件面板「系统右键菜单」入口）。
 # 仅 Windows 编译；版本与 Tauri 2.12.1 内部依赖一致，复用 Cargo.lock 既有条目，不引入新的 lock 包。
@@ -48,6 +57,13 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+# Linux 任务栏/坞图标：deepin 等定制 GTK 的 gtk_window_set_icon 不会同步到 _NET_WM_ICON，
+# 无 .desktop 时桌面会显示占位图标；直接写 X11 属性兜底。
+# 两个 crate 均已由 tao 引入（见 Cargo.lock），这里只是声明为直接依赖，不新增 lock 包。
+[target.'cfg(target_os = "linux")'.dependencies]
+raw-window-handle = "0.6"
+x11-dl = "2"
 
 [build-dependencies]
 tauri-build = { version = "=2.7.1", features = [] }

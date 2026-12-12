@@ -147,6 +147,19 @@ impl SessionRegistry {
             .unwrap_or(false)
     }
 
+    /// 切换输出解码编码：label 为编码名（UTF-8 / GBK / Big5 / Shift_JIS …），
+    /// 交给 encoding_rs 按 WHATWG 标签解析；返回规范化后的编码名供状态栏展示。
+    /// 只影响之后的输出，历史字符无法回改。
+    pub fn set_encoding(&self, session_id: &str, label: &str) -> Result<String, String> {
+        let encoding = encoding_rs::Encoding::for_label(label.trim().as_bytes())
+            .ok_or_else(|| format!("unsupported encoding: {label}"))?;
+        self.with_handle(session_id, |h| {
+            let mut st = h.term.lock().expect("term state poisoned");
+            st.set_encoding(encoding).to_string()
+        })
+        .ok_or_else(|| format!("session not found: {session_id}"))
+    }
+
     /// 终端尺寸调整：只投递到 resize_tx，由 term_task 在字节流边界上统一应用。
     ///
     /// 不在 command 线程直接调 `master.resize`：那会让 ConPTY 立刻按新尺寸重绘，
@@ -708,12 +721,27 @@ impl SessionManager {
         self.emit_list();
     }
 
-    /// 直接设置主机连接状态（SSH 连接失败 / 远端断开时调用，绕过 session_count 推导）。
+    /// 直接设置主机连接状态（会话数为零时关 tab / 连接中取消，绕过 session_count 推导）。
     pub fn set_host_status(&self, host_id: &str, status: &str) {
         {
             let mut inner = self.inner.lock().expect("session manager poisoned");
             if let Some(host) = inner.hosts.get_mut(host_id) {
                 host.status = status.to_string();
+            }
+        }
+        self.emit_list();
+    }
+
+    /// 按当前会话数重新推导主机连接状态，并推送列表。
+    ///
+    /// 同一 SSH 主机可同时存在多个会话（如多个 opencode tab）。任一会话连接失败或远端断开时，
+    /// 不能把整台主机硬置为 `disconnected`——其余会话仍在工作，连接列表的点应保持绿色。
+    /// 有活跃会话 → `connected`，会话归零 → `disconnected`（preset 主机固定 `preset`）。
+    pub fn recompute_host_status(&self, host_id: &str) {
+        {
+            let mut inner = self.inner.lock().expect("session manager poisoned");
+            if let Some(host) = inner.hosts.get_mut(host_id) {
+                host.status = derive_status(&host.host_type, host.session_count);
             }
         }
         self.emit_list();
@@ -921,6 +949,36 @@ pub fn create_session(
     Ok(())
 }
 
+/// 凭据对 → 明文密码：id 长度校验后从加密 KV 取回，明文只在本函数内存存在。
+///
+/// `credential_id` 为空 / None 时原样返回传入密码；非空但凭据缺失 / 未设密码直接报错，
+/// 避免拿着空密码去触发服务端认证失败。SSH 会话与 ferry 按需连接共用此护栏。
+pub(crate) fn resolve_credential_password(
+    app: &tauri::AppHandle,
+    password: String,
+    credential_id: Option<&str>,
+) -> Result<String, String> {
+    let Some(cid) = credential_id.filter(|s| !s.is_empty()) else {
+        return Ok(password);
+    };
+    if cid.len() > 128 {
+        return Err("invalid credential id".into());
+    }
+    let store = crate::secrets::open(app)?;
+    let v = store
+        .get("credentials", cid)
+        .ok_or_else(|| format!("凭据 {cid} 不存在"))?;
+    let resolved = v
+        .get("password")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    if resolved.is_empty() {
+        return Err(format!("凭据 {cid} 未设置密码"));
+    }
+    Ok(resolved)
+}
+
 /// 创建 SSH 会话（密码登录）：幂等——同 session_id 已存在则只调整尺寸。
 ///
 /// 连接为异步，command handler 仅做参数校验 + 占位主机状态（connecting）+ 装配后台 task，
@@ -976,26 +1034,8 @@ pub fn create_ssh_session(
     if password.len() > 256 {
         return Err("password too long".into());
     }
-    // 凭据对引用护栏 + 密码解析：id 长度校验后从加密 KV 取回明文（仅本函数内存使用）。
-    // 凭据对缺失 / 未设密码都直接报错，避免拿着空密码去触发服务端认证失败。
-    let mut password = password;
-    if let Some(cid) = credential_id.as_deref().filter(|s| !s.is_empty()) {
-        if cid.len() > 128 {
-            return Err("invalid credential id".into());
-        }
-        let store = crate::secrets::open(&app)?;
-        let v = store
-            .get("credentials", cid)
-            .ok_or_else(|| format!("凭据 {cid} 不存在"))?;
-        password = v
-            .get("password")
-            .and_then(|x| x.as_str())
-            .unwrap_or("")
-            .to_string();
-        if password.is_empty() {
-            return Err(format!("凭据 {cid} 未设置密码"));
-        }
-    }
+    // 凭据对解析抽成 helper，供 ferry 按需连接复用同一套护栏与解密流程。
+    let password = resolve_credential_password(&app, password, credential_id.as_deref())?;
     // 公钥引用护栏：内联私钥长度上限、key_id 长度（过大直接拒绝，避免异常内存占用）
     if let Some(pk) = &public_key {
         if let Some(d) = &pk.key_data {
@@ -1117,6 +1157,20 @@ pub fn write_session(
         return Err(format!("session not found or queue full: {session_id}"));
     }
     Ok(())
+}
+
+/// 切换会话显示编码（状态栏「编码」菜单）：返回后端规范化后的编码名。
+///
+/// 编码按会话独立：每个会话有自己的 TermState 与解码器，互不影响。
+/// 切换后由后端用保存的原始输出重建 grid 重放，切换前的画面按新编码重新渲染，
+/// 不清屏也不向 PTY 写 Ctrl+L（画面内容由重放恢复，shell 侧无感知）。
+#[tauri::command]
+pub fn set_session_encoding(
+    registry: State<'_, SessionRegistry>,
+    session_id: String,
+    encoding: String,
+) -> Result<String, String> {
+    registry.set_encoding(&session_id, &encoding)
 }
 
 /// 终端尺寸调整

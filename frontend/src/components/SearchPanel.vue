@@ -23,6 +23,7 @@ import {
   SEARCH_HIGHLIGHT_EVENT,
 } from "../stores/termRegistry";
 import { takePanelFocus } from "../lib/panelFocus";
+import { t } from "../lib/i18n";
 
 const pane = usePaneStore();
 const panel = usePanelStore();
@@ -56,7 +57,7 @@ const wholeWord = ref(false);
 const useRegex = ref(false);
 const results = ref<MatchResult[]>([]);
 const error = ref("");
-/** 是否展开「搜索选项」（对应 VSCode 搜索框左侧 > 与右下角 …） */
+/** 是否展开「搜索选项」：由搜索框左侧 › 箭头统一控制（原右下角 … 按钮已移除，两处入口重复） */
 const showOpts = ref(false);
 /** 搜索范围：all=全部打开的终端；active=仅当前活动终端（默认，贴合「搜当前这个终端」的直觉） */
 const scope = ref<"all" | "active">("active");
@@ -202,7 +203,7 @@ const buildRegex = (): RegExp | null => {
   try {
     return new RegExp(src, caseSensitive.value ? "" : "i");
   } catch (e) {
-    error.value = "正则表达式无效：" + (e as Error).message;
+    error.value = t("search.invalidRegex", { msg: (e as Error).message });
     return null;
   }
 };
@@ -218,7 +219,7 @@ const runSearch = async () => {
   syncCanvasHighlights();
   // 设置/主题整页或没有终端会话时不发起搜索（图标已禁用，快捷键/自动重搜也走这里）
   if (!panel.hasTerminalContent) {
-    error.value = "请先打开终端会话并回到主区";
+    error.value = t("search.needTerminal");
     return;
   }
   const re = buildRegex();
@@ -322,7 +323,7 @@ onBeforeUnmount(() => {
         <button
           class="expand"
           :class="{ open: showOpts }"
-          title="切换搜索选项"
+          :title="t('search.toggleOptions')"
           @click="showOpts = !showOpts"
         >›</button>
         <div class="input-wrap">
@@ -332,26 +333,26 @@ onBeforeUnmount(() => {
             class="q"
             type="text"
             :disabled="!panel.hasTerminalContent"
-            :placeholder="panel.hasTerminalContent ? '搜索' : '请先打开终端会话'"
+            :placeholder="panel.hasTerminalContent ? t('search.placeholder') : t('search.placeholderNoTerminal')"
             @keyup.enter="runSearch"
           />
           <div class="toggles">
             <button
               class="tg"
               :class="{ active: caseSensitive }"
-              title="区分大小写 (Aa)"
+              :title="t('search.caseSensitive')"
               @click="caseSensitive = !caseSensitive"
             >Aa</button>
             <button
               class="tg tg-word"
               :class="{ active: wholeWord }"
-              title="全词匹配"
+              :title="t('search.wholeWord')"
               @click="wholeWord = !wholeWord"
             >ab</button>
             <button
               class="tg"
               :class="{ active: useRegex }"
-              title="正则表达式 (.*)"
+              :title="t('search.regex')"
               @click="useRegex = !useRegex"
             >.*</button>
           </div>
@@ -361,24 +362,23 @@ onBeforeUnmount(() => {
       <div class="meta-row">
         <span class="meta">
           <span v-if="error" class="err">{{ error }}</span>
-          <span v-else-if="query">{{ results.length }} 个结果{{ results.length >= (Number(limit) || 500) ? "+" : "" }}</span>
+          <span v-else-if="query">{{ t("search.resultCount", { count: results.length }) }}{{ results.length >= (Number(limit) || 500) ? "+" : "" }}</span>
         </span>
-        <button class="more" :class="{ open: showOpts }" title="更多搜索选项" @click="showOpts = !showOpts">…</button>
       </div>
 
       <div class="opts" v-if="showOpts">
         <label class="opt">
-          <span class="opt-label">范围</span>
+          <span class="opt-label">{{ t("search.scope") }}</span>
           <select v-model="scope">
-            <option value="all">全部打开的终端</option>
-            <option value="active">仅当前终端</option>
+            <option value="all">{{ t("search.scopeAll") }}</option>
+            <option value="active">{{ t("search.scopeActive") }}</option>
           </select>
         </label>
         <label class="opt">
-          <span class="opt-label">上限</span>
+          <span class="opt-label">{{ t("search.limit") }}</span>
           <input v-model.number="limit" class="num" type="number" min="1" step="100" />
         </label>
-        <button class="rescan" :disabled="!panel.hasTerminalContent" @click="runSearch">↻ 重新搜索</button>
+        <button class="rescan" :disabled="!panel.hasTerminalContent" @click="runSearch">↻ {{ t("search.rescan") }}</button>
       </div>
     </div>
 
@@ -392,13 +392,13 @@ onBeforeUnmount(() => {
       >
         <div class="res-head">
           <span class="res-tab">{{ r.tabTitle }}</span>
-          <span class="res-line-no">行 {{ r.lineNo }}</span>
+          <span class="res-line-no">{{ t("search.lineNo", { line: r.lineNo }) }}</span>
         </div>
         <div class="res-line" v-html="highlightHtml(r.rowText, r.start, r.end)"></div>
       </div>
-      <div v-if="query && !results.length && !error" class="empty">无匹配</div>
+      <div v-if="query && !results.length && !error" class="empty">{{ t("search.noMatch") }}</div>
       <div v-if="!query" class="hint">
-        输入关键字后自动搜索当前会话缓冲区的全部内容（含已滚上去的历史）。
+        {{ t("search.hint") }}
       </div>
     </div>
   </div>
@@ -411,8 +411,9 @@ onBeforeUnmount(() => {
   height: 100%;
   font-size: calc(var(--ui-font-size) - 1px);
 }
+/* 顶部条：留白与 .sftp-toolbar 对齐（侧栏卡片内贴边，不额外套内边距） */
 .search-bar {
-  padding: 8px 12px;
+  padding: 4px 8px 4px 10px;
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
@@ -426,7 +427,7 @@ onBeforeUnmount(() => {
 .expand {
   flex-shrink: 0;
   width: 16px;
-  height: 30px;
+  height: 26px;
   padding: 0;
   border: none;
   background: transparent;
@@ -450,40 +451,50 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 0;
 }
+/* 输入框：沿用文件管理路径框的「底横线」风格（无方正外框，聚焦时横线转 accent 并加粗） */
 .q {
   width: 100%;
-  height: 30px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-panel);
+  height: 26px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
   color: var(--fg);
+  font-family: inherit;
   font-size: calc(var(--ui-font-size) - 1px);
   /* 右侧预留图标区宽度，避免输入文字被按钮遮挡 */
-  padding: 0 84px 0 10px;
+  padding: 2px 84px 3px 2px;
   outline: none;
   box-sizing: border-box;
+  transition: border-color 0.15s ease;
 }
 .q:focus {
-  border-color: var(--accent);
+  border-bottom: 2px solid var(--accent);
+  padding-bottom: 2px; /* 补偿加粗 1px，避免聚焦时文字上跳 */
+}
+.q:disabled {
+  opacity: 0.45;
+  border-bottom-style: dashed;
 }
 .toggles {
   position: absolute;
-  right: 4px;
+  right: 2px;
   top: 50%;
   transform: translateY(-50%);
   display: flex;
   align-items: center;
   gap: 2px;
 }
+/* 选项切换按钮：尺寸与共享的 .sp-tool 图标按钮一致（20×20 / hover 弱底） */
 .tg {
-  min-width: 22px;
-  height: 22px;
-  padding: 0 5px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
   border: none;
   border-radius: 4px;
   background: transparent;
   color: var(--fg-dim);
-  font-size: calc(var(--ui-font-size) - 1px);
+  font-size: calc(var(--ui-font-size) - 2px);
   font-family: var(--nerd-font);
   cursor: default;
   display: flex;
@@ -508,39 +519,21 @@ onBeforeUnmount(() => {
 .meta-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   min-height: 20px;
   margin-top: 4px;
 }
 .meta {
   color: var(--fg-dim);
+  font-size: calc(var(--ui-font-size) - 2px);
 }
 .err {
   color: var(--danger);
-}
-/* 右下角 … 更多搜索选项（对应 VSCode 搜索框右下角省略号） */
-.more {
-  width: 22px;
-  height: 20px;
-  padding: 0;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--fg-dim);
-  font-size: calc(var(--ui-font-size) + 1px);
-  line-height: 1;
-  cursor: default;
-}
-.more:hover,
-.more.open {
-  color: var(--fg);
-  background: var(--border);
 }
 .opts {
   margin-top: 6px;
   padding: 8px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 4px;
   background: var(--bg-panel);
   display: flex;
   flex-direction: column;
@@ -584,23 +577,23 @@ onBeforeUnmount(() => {
   border-color: var(--accent);
   color: var(--fg);
 }
+/* 结果列表：与文件列表同构——行间不画分隔线，靠留白与 hover 弱底区分 */
 .results {
   flex: 1;
   overflow: auto;
-  padding: 4px 0;
+  padding: 2px 0 6px;
 }
 .res {
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--bg-elevated);
+  padding: 4px 12px;
   cursor: default;
 }
 .res:hover {
-  background: var(--hover);
+  background: var(--border);
 }
-/* 当前跳转到主界面的结果：警示色左条 + 弱底，与画布上的醒目高亮对应 */
+/* 当前跳转到主界面的结果：与 .sp-item.sel 同一套选中样式（accent 弱填充 + 2px 左条） */
 .res.active {
-  background: var(--accent-soft);
-  box-shadow: inset 2px 0 0 var(--warning);
+  background: rgba(137, 180, 250, 0.14);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 .res-head {
   display: flex;
@@ -615,8 +608,10 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 行号等次要信息：与文件列表的 size / mtime 列同为 -2px 弱色 */
 .res-line-no {
   color: var(--fg-dim);
+  font-size: calc(var(--ui-font-size) - 2px);
   flex-shrink: 0;
 }
 .res-line {
@@ -632,10 +627,12 @@ onBeforeUnmount(() => {
   border-radius: 2px;
   padding: 0 1px;
 }
+/* 空态 / 引导文案：对齐共享的 .sp-empty（4px 12px、弱色斜体） */
 .empty,
 .hint {
-  padding: 12px;
-  color: var(--fg-subtle);
+  padding: 4px 12px;
+  font-size: calc(var(--ui-font-size) - 1px);
+  color: var(--fg-dim);
   font-style: italic;
   line-height: 1.6;
 }

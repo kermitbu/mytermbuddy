@@ -14,9 +14,10 @@
  * 交互注意：单个标签 @mousedown.stop，避免触发标题栏的窗口拖拽；
  * 标签条的空白区域仍放行冒泡，保证窗口可以拖动。
  */
-import { usePaneStore, BROADCAST_HOST_KEY, OTHER_HOST_KEY, type HostTabGroup } from "../stores/paneStore";
+import { usePaneStore, BROADCAST_HOST_KEY, SETTINGS_HOST_KEY, OTHER_HOST_KEY, type HostTabGroup } from "../stores/paneStore";
 import { useSessionStore, type Host } from "../stores/sessionStore";
 import { glyphColor, hostGlyph, hostGlyphColor, NERD, nf } from "../theme/nerdIcons";
+import { t } from "../lib/i18n";
 
 const pane = usePaneStore();
 const session = useSessionStore();
@@ -25,31 +26,34 @@ const session = useSessionStore();
 const groupHost = (g: HostTabGroup): Host | null =>
   g.hostId ? (session.findHostById(g.hostId) ?? null) : null;
 
-/** 标签文案：主机名；群发用其唯一标签标题；未知归入「其他」 */
+/** 标签文案：主机名；群发用其唯一标签标题；设置固定「设置」；未知归入「其他」 */
 const groupLabel = (g: HostTabGroup): string => {
-  if (g.key === BROADCAST_HOST_KEY) return g.tabs[0]?.tab.title ?? "群发";
-  if (g.key === OTHER_HOST_KEY) return "其他";
+  if (g.key === BROADCAST_HOST_KEY) return g.tabs[0]?.tab.title ?? t("hostTabs.broadcast");
+  if (g.key === SETTINGS_HOST_KEY) return t("settings.title");
+  if (g.key === OTHER_HOST_KEY) return t("hostTabs.other");
   const host = groupHost(g);
   if (host?.name) return host.name;
   // 主机配置尚未同步时退回标签标题（去掉「序号. 」前缀）
-  return (g.tabs[0]?.tab.title ?? "终端").replace(/^\d+\.\s*/, "");
+  return (g.tabs[0]?.tab.title ?? t("hostTabs.terminal")).replace(/^\d+\.\s*/, "");
 };
 
-/** 图标：群发喇叭；其余沿用主机品牌图标（与侧栏、pane 标签一致） */
+/** 图标：群发喇叭、设置齿轮；其余沿用主机品牌图标（与侧栏、pane 标签一致） */
 const groupGlyph = (g: HostTabGroup): number => {
   if (g.key === BROADCAST_HOST_KEY) return NERD.bullhorn;
+  if (g.key === SETTINGS_HOST_KEY) return NERD.gear;
   const host = groupHost(g);
   return host ? hostGlyph(host) : hostGlyph(g.tabs[0]?.tab ?? {});
 };
 
 const groupIconColor = (g: HostTabGroup): string => {
   if (g.key === BROADCAST_HOST_KEY) return glyphColor(NERD.bullhorn);
+  if (g.key === SETTINGS_HOST_KEY) return "var(--accent)";
   const host = groupHost(g);
   return host ? hostGlyphColor(host) : glyphColor(groupGlyph(g));
 };
 
 const groupTitle = (g: HostTabGroup): string =>
-  `${groupLabel(g)} · ${g.tabs.length} 个会话\n点击切换；× 关闭该主机下全部会话`;
+  t("hostTabs.tooltip", { label: groupLabel(g), count: g.tabs.length });
 </script>
 
 <template>
@@ -72,7 +76,7 @@ const groupTitle = (g: HostTabGroup): string =>
         <span v-if="g.tabs.length > 1" class="ht-count">{{ g.tabs.length }}</span>
         <span
           class="ht-close"
-          title="关闭该主机下全部会话"
+          :title="t('hostTabs.closeAll')"
           @mousedown.stop
           @dblclick.stop
           @click.stop="pane.closeHostGroup(g.key)"
@@ -103,6 +107,9 @@ const groupTitle = (g: HostTabGroup): string =>
   gap: 2px;
   /* 浏览器式：不滚动、不出箭头，标签多时靠收缩宽度容纳 */
   overflow: hidden;
+  /* 标签栏底色与凹角填充色：继承标题栏根元素上的 --tabbar-bg，整条标题栏统一底色，
+     未选中标签在其上叠加过渡色，不再各自定义 */
+  background: var(--tabbar-bg);
 }
 
 /* 单个主机标签：等宽平分空间，最大 190px；数量多时自动变窄、文案省略 */
@@ -117,36 +124,53 @@ const groupTitle = (g: HostTabGroup): string =>
   padding: 0 6px 0 10px;
   overflow: hidden;
   color: var(--fg-muted);
+  /* 未选中标签：介于标签栏与选中色之间的过渡色，与子标签栏共用同一组主题变量 */
+  background: var(--tab-inactive-bg, var(--bg-elevated));
   border-radius: 6px 6px 0 0;
   cursor: default;
   user-select: none;
   white-space: nowrap;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  /* 激活/取消激活时下角圆角平滑过渡，避免生硬跳变 */
+  transition: background-color 0.16s ease, color 0.12s ease, border-radius 0.16s ease;
 }
 .ht-tab:hover {
-  /* 旧版 WebView2（Chromium <111）不支持 color-mix，回退到主题预置的半透明 hover 色 */
+  /* 悬停再向选中色靠近一步，反馈比未选中态更亮 */
   background: var(--hover);
-  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  background: var(--tab-hover-bg, var(--hover));
   color: var(--fg);
 }
-/* 激活标签：整块填充主题强调色（叠加在底色上，深浅主题都可辨识），
-   不再只靠底部横杠提示当前主机 */
+/* 激活标签：与主窗体/终端背景同色（深色主题更暗、浅色主题更亮），
+   视觉上"长"进下方内容区；未激活标签使用标签栏与选中色之间的过渡色。
+   选中标签凌驾于相邻标签之上，并允许左右下角的凸出块伸到相邻区域。 */
 .ht-tab.is-active {
-  /* 旧版 WebView2 回退：accent-soft 即 18% 强调色，和混色结果观感接近 */
-  background: var(--accent-soft);
-  background: color-mix(in srgb, var(--accent) 18%, var(--bg-base));
+  background: var(--bg-base);
   color: var(--fg);
+  border-radius: 8px 8px 0 0;
+  z-index: 2;
+  overflow: visible;
 }
-/* 激活态底部强调线（贴标题栏底边） */
+/* 浏览器式反向圆角（inverted border radius）：选中标签向相邻区域凸出一块，
+   但这块是"矩形刨掉一个扇形后剩余的部分"——边缘是一条向内收的凹弧，不是向外鼓的圆。
+   用径向渐变：圆心落在伪元素【外侧】的角，圆内透明（被刨掉的扇形，露出相邻区域底色），
+   圆外为内容区色（剩余的凸出块）。单个标签时两侧同样有此过渡。 */
+.ht-tab.is-active::before,
 .ht-tab.is-active::after {
   content: "";
   position: absolute;
-  left: 8px;
-  right: 8px;
   bottom: 0;
-  height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: var(--accent);
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+}
+/* 左下凸出块：圆心在伪元素左上角（外侧），刨掉扇形后右下剩余块贴着标签左边与底边 */
+.ht-tab.is-active::before {
+  left: -12px;
+  background: radial-gradient(circle at 0 0, transparent 12px, var(--bg-base) 12px);
+}
+/* 右下凸出块：圆心在伪元素右上角（外侧） */
+.ht-tab.is-active::after {
+  right: -12px;
+  background: radial-gradient(circle at 100% 0, transparent 12px, var(--bg-base) 12px);
 }
 
 .ht-ico {

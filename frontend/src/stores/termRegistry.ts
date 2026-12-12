@@ -44,6 +44,9 @@ export interface TermSnap {
 /** 搜索结果变化时通知所有终端画布重绘（画布自行按 sessionId 过滤） */
 export const SEARCH_HIGHLIGHT_EVENT = "myterm:search-highlight";
 
+/** 字符高亮标记变化时通知画布重绘（与搜索高亮同构，画布自行按 sessionId 过滤） */
+export const CHAR_MARK_EVENT = "myterm:char-mark";
+
 /** 一条搜索命中：列索引基于后端缓冲行文本的 JS 字符串（与画布游程文本同源） */
 export interface SearchMatch {
   /** 1-based 绝对内容行号，滚动时稳定 */
@@ -61,8 +64,36 @@ export interface SearchHighlights {
   active: SearchMatch | null;
 }
 
+/** 一段字符高亮：显示列范围 [c0,c1)，宽字符占 2 列（与 selection.sc/ec 同量纲） */
+export interface CharMarkRange {
+  c0: number;
+  c1: number;
+}
+
+/** 单行标记：附带打标瞬间的「内容身份」，绘制时校验失败即不画，防行号被复用后贴到无关新行 */
+export interface CharLineMark {
+  ranges: CharMarkRange[];
+  /** 可见文本 FNV-1a 指纹（不含颜色/游程切分） */
+  fingerprint: number;
+  /** 打标时该行 timestamp（0=无），与指纹共同构成内容身份 */
+  ts: number;
+}
+
+/** sessionId → (颜色 hex 小写 → (line_no → 行标记))；按颜色分桶使「按色清除」O(1) */
+export type CharMarkTable = Map<string, Map<number, CharLineMark>>;
+
+/** 打标输入：由 TerminalCanvas 在右键打开时从当前快照算好 */
+export interface CharMarkInput {
+  lineNo: number;
+  fingerprint: number;
+  ts: number;
+  c0: number;
+  c1: number;
+}
+
 const registry = new Map<string, TermSnap>();
 const searchHighlights = new Map<string, SearchHighlights>();
+const charMarks = new Map<string, CharMarkTable>();
 
 /** TerminalCanvas 收到 session-output 时登记最新快照（sessionId 为空则忽略） */
 export const registerSnapshot = (sessionId: string, snap: TermSnap): void => {
@@ -102,13 +133,177 @@ export const clearSearchHighlights = (sessionId?: string): void => {
 export const getSearchHighlights = (sessionId: string): SearchHighlights | null =>
   searchHighlights.get(sessionId) ?? null;
 
+/**
+ * 行可见文本指纹：逐 UTF-16 码元 FNV-1a，零字符串分配，可在 draw 热路径对每行调用。
+ * 注意：只基于文本字符，不含颜色/游程切分，故主题/高亮色变化不影响指纹。
+ */
+export const lineFingerprint = (line: SnapLine): number => {
+  let h = 2166136261;
+  for (const run of line.runs) {
+    const t = run.text;
+    for (let i = 0; i < t.length; i++) {
+      h = Math.imul(h ^ t.charCodeAt(i), 16777619);
+    }
+  }
+  return h >>> 0;
+};
+
+/** 通知画布重绘字符高亮（无订阅者无害；画布按 sessionId 自行取标记） */
+const notifyCharMarks = (): void => {
+  window.dispatchEvent(new CustomEvent(CHAR_MARK_EVENT));
+};
+
+/**
+ * 从待标区间里扣掉「已被任意颜色覆盖」的部分，返回尚未上色的子区间。
+ * 已高亮的字符保持原色不再重涂（两色半透明叠加会发灰），未覆盖的剩余部分照常上色，
+ * 因此局部重叠的选区也不会被整段跳过。内容身份不一致（指纹/时间戳变了）的旧标记视为失效，不参与扣除。
+ */
+const uncoveredRanges = (table: CharMarkTable, m: CharMarkInput): CharMarkRange[] => {
+  let segs: CharMarkRange[] = [{ c0: m.c0, c1: m.c1 }];
+  for (const byLine of table.values()) {
+    const cur = byLine.get(m.lineNo);
+    if (!cur || cur.fingerprint !== m.fingerprint || cur.ts !== m.ts) continue;
+    for (const r of cur.ranges) {
+      const next: CharMarkRange[] = [];
+      for (const s of segs) {
+        if (r.c1 <= s.c0 || r.c0 >= s.c1) {
+          next.push(s);
+          continue;
+        }
+        if (r.c0 > s.c0) next.push({ c0: s.c0, c1: r.c0 });
+        if (r.c1 < s.c1) next.push({ c0: r.c1, c1: s.c1 });
+      }
+      segs = next;
+    }
+  }
+  return segs;
+};
+
+/** 新增/合并标记：同色同行且内容身份一致时追加 ranges；每条写操作后通知重绘。
+ *  已高亮过的区间只补未覆盖部分，保证一处文字只有一层底色。 */
+export const addCharMarks = (sessionId: string, hex: string, inputs: CharMarkInput[]): void => {
+  if (!sessionId || !hex || inputs.length === 0) return;
+  let table = charMarks.get(sessionId);
+  if (!table) {
+    table = new Map();
+    charMarks.set(sessionId, table);
+  }
+  const key = hex.toLowerCase();
+  let byLine = table.get(key);
+  if (!byLine) {
+    byLine = new Map();
+    table.set(key, byLine);
+  }
+  for (const m of inputs) {
+    if (m.c1 <= m.c0) continue;
+    for (const seg of uncoveredRanges(table, m)) {
+      const cur = byLine.get(m.lineNo);
+      if (cur && cur.fingerprint === m.fingerprint && cur.ts === m.ts) {
+        cur.ranges.push(seg);
+      } else {
+        byLine.set(m.lineNo, {
+          ranges: [seg],
+          fingerprint: m.fingerprint,
+          ts: m.ts,
+        });
+      }
+    }
+  }
+  notifyCharMarks();
+};
+
+/**
+ * 该区间是否已被某个颜色完整覆盖（内容身份一致才算有效覆盖）。
+ * 滚动补标时先问一遍：已带底色的位置不必再进 addCharMarks，否则每次输出都要白跑一轮通知重绘。
+ */
+export const isRangeCovered = (sessionId: string, m: CharMarkInput): boolean => {
+  if (m.c1 <= m.c0) return true;
+  const table = charMarks.get(sessionId);
+  if (!table) return false;
+  return uncoveredRanges(table, m).length === 0;
+};
+
+/** 按颜色清除：删一个颜色桶；桶空了顺带删会话项，避免空 Map 残留。
+ *  同时丢掉该色登记的追踪文本，避免清掉后一滚动又自己长回来。 */
+export const clearCharMarkColor = (sessionId: string, hex: string): void => {
+  clearMarkTexts(sessionId, hex);
+  const table = charMarks.get(sessionId);
+  if (!table) return;
+  table.delete(hex.toLowerCase());
+  if (table.size === 0) charMarks.delete(sessionId);
+  notifyCharMarks();
+};
+
+/** 清空标记：不传 sessionId 清全部会话，传则只清该会话；追踪文本一并清掉 */
+export const clearAllCharMarks = (sessionId?: string): void => {
+  if (sessionId) {
+    charMarks.delete(sessionId);
+    clearMarkTexts(sessionId);
+  } else {
+    charMarks.clear();
+    markTexts.clear();
+  }
+  notifyCharMarks();
+};
+
+/** 画布每帧读取（返回内部 Map 引用，仅只读遍历，勿在外部改） */
+export const getCharMarks = (sessionId: string): CharMarkTable | null =>
+  charMarks.get(sessionId) ?? null;
+
+/** 菜单「已用颜色」列表：冷路径，右键打开时算一次 */
+export const getMarkedColors = (sessionId: string): string[] => {
+  const t = charMarks.get(sessionId);
+  return t ? Array.from(t.keys()) : [];
+};
+
+/**
+ * 已高亮文本登记表：sessionId → (颜色 hex → 文本集合)。
+ * 标记是按「行号 + 内容身份」存的，视口里没出现过的行不会被标到；为了让用户回看历史 /
+ * 新输出滚入时冒出来的同样字符也带高亮，这里记住用户高亮过的文本本身，
+ * 由画布在快照更新时按它做增量补标（见 TerminalCanvas.syncWatchedMarks）。
+ */
+const markTexts = new Map<string, Map<string, Set<string>>>();
+
+/** 登记一串被高亮过的文本（同色同串自动去重） */
+export const addMarkText = (sessionId: string, hex: string, text: string): void => {
+  if (!sessionId || !hex || !text) return;
+  let byColor = markTexts.get(sessionId);
+  if (!byColor) {
+    byColor = new Map();
+    markTexts.set(sessionId, byColor);
+  }
+  const key = hex.toLowerCase();
+  let set = byColor.get(key);
+  if (!set) {
+    set = new Set();
+    byColor.set(key, set);
+  }
+  set.add(text);
+};
+
+/** 读取某会话的追踪文本（返回内部 Map 引用，调用方只读遍历） */
+export const getMarkTexts = (sessionId: string): Map<string, Set<string>> | null =>
+  markTexts.get(sessionId) ?? null;
+
+/** 清追踪文本：传 hex 只清该色，不传清整个会话 */
+export const clearMarkTexts = (sessionId: string, hex?: string): void => {
+  if (!hex) {
+    markTexts.delete(sessionId);
+    return;
+  }
+  const byColor = markTexts.get(sessionId);
+  if (!byColor) return;
+  byColor.delete(hex.toLowerCase());
+  if (byColor.size === 0) markTexts.delete(sessionId);
+};
+
 /** 终端提交 cd 类命令时通知文件面板（detail: { sessionId, target }） */
 export const SESSION_CWD_EVENT = "myterm:session-cwd";
 
 /**
  * 会话元数据变化事件（改名 / 改目录）：由修改源头在底层统一派发，订阅方据此同步自身状态。
  * detail: { sessionId, title?, cwd? }——各字段可选，只带本次真正变化的项。
- * 用途：钉住快照需要实时跟随 tab 的名字与目录变化，不必等周期 sweep 或各 UI 入口手动调用。
+ * 用途：固定快照需要实时跟随 tab 的名字与目录变化，不必等周期 sweep 或各 UI 入口手动调用。
  * 放在非响应式的 termRegistry 而非 store 中，避免 store 间互相 import 形成循环依赖。
  */
 export const SESSION_META_EVENT = "myterm:session-meta";
@@ -125,7 +320,7 @@ export const emitSessionMeta = (change: SessionMetaChange): void => {
 /** 每个会话最近一次生效的 cd 目录（切 tab 时恢复；非响应式，由事件显式通知） */
 const sessionCwd = new Map<string, string>();
 
-/** 记录会话当前目录（仅目录校验通过后写入），并派发元数据事件通知钉住快照等订阅方 */
+/** 记录会话当前目录（仅目录校验通过后写入），并派发元数据事件通知固定快照等订阅方 */
 export const setSessionCwd = (sessionId: string, path: string): void => {
   if (!sessionId) return;
   sessionCwd.set(sessionId, path);
@@ -167,6 +362,8 @@ export const dropSnapshot = (sessionId: string): void => {
   if (!sessionId) return;
   registry.delete(sessionId);
   searchHighlights.delete(sessionId);
+  charMarks.delete(sessionId);
+  markTexts.delete(sessionId);
   sessionCwd.delete(sessionId);
   pendingCwdTarget.delete(sessionId);
 };

@@ -20,7 +20,9 @@ use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
+use encoding_rs::{Decoder, Encoding, UTF_8};
 use serde::Serialize;
+use std::collections::VecDeque;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// resize 后等待 ConPTY 重绘帧的上限：超时后照常推快照，
@@ -44,6 +46,12 @@ const RESIZE_HEAL_MAX_LINE_ROWS: usize = 8;
 /// 见 `TermState::new_with_history`
 #[cfg(test)]
 const SCROLLBACK_LINES: usize = 10_000;
+
+/// 编码切换重放用的原始输出缓冲上限（字节）。
+///
+/// 切编码时只换解码器无法修正已进 grid 的字符，必须拿原始字节重建 grid 重放；
+/// 只保留最近这段（通常够「当前屏幕 + 近若干屏回滚」），把每会话常驻内存限制在 2MiB。
+const RAW_REPLAY_LIMIT: usize = 2 * 1024 * 1024;
 
 /// 读取屏幕某一行的可见文本（跳过双宽字符占位格，去掉行尾空白）。
 /// 仅用于 resize 自愈的局部判定，不参与快照生成。
@@ -247,6 +255,18 @@ pub struct TermState {
     last_output_at: Option<Instant>,
     /// 本次 resize 窗口内是否已在静默后做过一次自愈判定（一次性，避免反复强制重推快照）
     heal_checked: bool,
+    /// PTY 输出解码编码：默认 UTF-8（vte 直接按 UTF-8 解析）。
+    /// 状态栏手动切换后（如 GBK/Big5），`feed_bytes` 先把字节转码成 UTF-8 再喂解析器。
+    decode_encoding: &'static Encoding,
+    /// 转码解码器（跨包保存状态：多字节字符被拆到两个 read 边界也不会出错）
+    decoder: Decoder,
+    /// 回滚行数上限：切换编码重建 grid 时复用（见 `set_encoding`）
+    history: usize,
+    /// 最近收到的原始 PTY 输出包（未解码）：切换编码时按原包边界重放，
+    /// 让切换前的画面按新编码重新渲染；超限时整包丢弃最旧的（保留最新一包）
+    raw_out: VecDeque<Vec<u8>>,
+    /// `raw_out` 的总字节数（用于限流，避免每次求和）
+    raw_out_len: usize,
 }
 
 impl TermState {
@@ -283,7 +303,53 @@ impl TermState {
             resize_heal_enabled: true,
             last_output_at: None,
             heal_checked: false,
+            decode_encoding: UTF_8,
+            decoder: UTF_8.new_decoder(),
+            history,
+            raw_out: VecDeque::new(),
+            raw_out_len: 0,
         }
+    }
+
+    /// 切换输出解码编码（状态栏「编码」菜单）；返回规范化编码名。
+    ///
+    /// 重建 grid 后用 `raw_out` 里的原始字节按新编码重放：只换解码器无法回改已进
+    /// grid 的字符，而清屏又会丢掉切换前的画面，所以整屏按新编码重新渲染一遍。
+    /// 重放期间终端产生的应答（DSR/DA 等）直接丢弃，不能写回 PTY。
+    pub fn set_encoding(&mut self, encoding: &'static Encoding) -> &'static str {
+        self.decode_encoding = encoding;
+        self.decoder = encoding.new_decoder();
+        let (cols, rows) = self.size();
+        // 重建 grid：同尺寸、同回滚上限，行时间戳保持不变（重放后行号连续，直接沿用）
+        self.term = Term::new(
+            Config {
+                scrolling_history: self.history,
+                ..Config::default()
+            },
+            &GridSize {
+                cols: cols as usize,
+                rows: rows as usize,
+            },
+            self.pty_replies.clone(),
+        );
+        self.parser = alacritty_terminal::vte::ansi::Processor::new();
+        // 按原包边界重放（与实时同一路径、同样的包切分），保证清屏帧/ED3 等判定一致
+        let chunks = std::mem::take(&mut self.raw_out);
+        let saved_len = std::mem::take(&mut self.raw_out_len);
+        for chunk in &chunks {
+            self.apply_bytes(chunk);
+        }
+        self.raw_out = chunks;
+        self.raw_out_len = saved_len;
+        self.pty_replies.take();
+        self.dirty = true;
+        encoding.name()
+    }
+
+    /// 当前输出解码编码名（仅单元测试断言用，故随测试一起编译）
+    #[cfg(test)]
+    pub fn encoding_name(&self) -> &'static str {
+        self.decode_encoding.name()
     }
 
     /// 关闭 resize 残影自愈（群发会话专用：一次性命令输出无 readline 重画残影，
@@ -569,6 +635,24 @@ impl TermState {
     /// ConPTY 的输出原样交给 alacritty：Git Bash 提示符前的换行是 PS1 自带的真实输出，
     /// 无需也不应在字节层做任何归一化。
     pub fn feed_bytes(&mut self, bytes: &[u8]) {
+        self.record_raw(bytes);
+        self.apply_bytes(bytes);
+    }
+
+    /// 记录原始输出供编码切换重放（只保留最近 `RAW_REPLAY_LIMIT` 字节）。
+    fn record_raw(&mut self, bytes: &[u8]) {
+        self.raw_out.push_back(bytes.to_vec());
+        self.raw_out_len += bytes.len();
+        // 整包丢弃最旧的，且至少保留最新一包（否则超大单包会把缓冲清空）
+        while self.raw_out_len > RAW_REPLAY_LIMIT && self.raw_out.len() > 1 {
+            if let Some(dropped) = self.raw_out.pop_front() {
+                self.raw_out_len -= dropped.len();
+            }
+        }
+    }
+
+    /// 解码 + 喂解析器（实时与编码切换重放共用同一条路径，保证重放结果与实时一致）。
+    fn apply_bytes(&mut self, bytes: &[u8]) {
         // 记录最近输出时刻：resize 自愈要等重绘输出静默后再判定（见 RESIZE_HEAL_SETTLE）
         self.last_output_at = Some(Instant::now());
         // 诊断：只记录含 ESC/换行的「有趣」包，纯文本输出不记（避免刷屏）。
@@ -596,8 +680,28 @@ impl TermState {
             downgrade_saved_clear(bytes)
         };
         let stream: &[u8] = guarded.as_deref().unwrap_or(bytes);
-        for byte in stream {
-            self.parser.advance(&mut self.term, *byte);
+        if self.decode_encoding == UTF_8 {
+            for byte in stream {
+                self.parser.advance(&mut self.term, *byte);
+            }
+        } else {
+            // 非 UTF-8 输出（状态栏手动切换，如 GBK/Big5）：先转码成 UTF-8 再喂解析器。
+            // 解码器保留跨包状态，多字节字符被拆到两次 read 之间也不会变成乱码。
+            let mut text = String::with_capacity(stream.len() * 3 + 8);
+            let mut src = stream;
+            while !src.is_empty() {
+                let (result, read, _had_errors) = self.decoder.decode_to_string(src, &mut text, false);
+                src = &src[read..];
+                if result == encoding_rs::CoderResult::OutputFull {
+                    // 输出缓冲不够（异常字节会膨胀成 U+FFFD）：扩容后继续消费剩余输入
+                    text.reserve(src.len() * 3 + 8);
+                    continue;
+                }
+                break;
+            }
+            for byte in text.as_bytes() {
+                self.parser.advance(&mut self.term, *byte);
+            }
         }
         self.discard_startup_blank_history();
         // 清屏重绘帧兜底：ED2 只把可见区滚进历史（不清），ED3 虽会清但又被同包的
@@ -1100,6 +1204,19 @@ mod probe {
         assert_eq!(hit.text.trim_end(), "中文AB");
     }
 
+    /// 切换显示编码：GBK 字节先转成 UTF-8 再进 grid，且被拆到两次 read 的多字节
+    /// 字符不能乱码（解码器跨包保持状态）。
+    #[test]
+    fn gbk_encoding_transcodes_across_split_reads() {
+        let mut st = TermState::new(20, 4);
+        assert_eq!(st.encoding_name(), "UTF-8");
+        assert_eq!(st.set_encoding(encoding_rs::GBK), "GBK");
+        // 「中文」的 GBK 编码为 D6 D0 CE C4，故意从字符中间拆成两次写入
+        st.feed_bytes(&[0xD6, 0xD0]);
+        st.feed_bytes(&[0xCE, 0xC4]);
+        assert_eq!(line_text(&st.snapshot("p").lines[0]), "中文");
+    }
+
     /// 变高时 alacritty 的 `grow_lines` 会从 scrollback 回拉内容进可见区，而 ConPTY 不做
     /// 这一步（它变高后只重绘自己剩下的内容）。回拉的行必须推回历史，保持顶对齐，
     /// 否则历史内容会先显示、随后被 ConPTY 的重绘抹掉（实机表现为 `ls -l` 结果消失）。
@@ -1157,6 +1274,24 @@ mod probe {
             assert_eq!(line_text(line), "", "可见区应全部为空白");
         }
         assert!(st.take_dirty(), "清屏后应置脏以触发重绘");
+    }
+
+    /// 切换编码不是清屏：用保存的原始输出重放，切换前的画面按新编码重新渲染。
+    #[test]
+    fn switch_encoding_replays_previous_screen() {
+        let mut st = TermState::new(20, 6);
+        // GBK「你好」= 0xC4 0xE3 0xBA 0xC3：按 UTF-8 解是替换字符（乱码）
+        st.feed_bytes(b"\xC4\xE3\xBA\xC3\r\nok\r\n");
+        let before: Vec<String> = st.snapshot("p").lines.iter().map(line_text).collect();
+        assert_ne!(before[0], "你好", "前置条件：默认 UTF-8 解码应无法还原中文");
+
+        st.set_encoding(encoding_rs::GBK);
+
+        assert_eq!(st.encoding_name(), "GBK");
+        let after: Vec<String> = st.snapshot("p").lines.iter().map(line_text).collect();
+        assert_eq!(after[0], "你好", "切到 GBK 后重放应按新编码解出中文");
+        assert_eq!(after[1], "ok", "重放应保留切换前的画面内容（不是清屏）");
+        assert!(st.take_dirty(), "切换编码后应置脏以触发重绘");
     }
 
     /// 用户反馈：输出超过 scrollback 上限后执行 `clear`，回滚里的旧内容仍在，
