@@ -1,5 +1,17 @@
 # AI 变更记录
 
+## 2026-12-12 资源监控：负载与磁盘换位 + 磁盘改为按挂载点列出
+- 背景/动机：面板里磁盘卡片在负载卡片之上，且磁盘只显示系统盘，其余分区/数据盘看不到，实际参考价值很低；希望顺序对调，并把磁盘改成按挂载点（文件系统）逐条列出。
+- 关键改动点：
+  1. `src/monitor.rs`：`ResourceSnapshot` 的两个标量字段 `disk_total_bytes` / `disk_used_bytes` 换成 `disks: Vec<DiskUsage>`（`mount` / `fs` / `total_bytes` / `used_bytes`）。
+  2. `src/monitor.rs`：远端采集由「只取根分区」改为整表 `df -B1 -P`，用 `DISK_BEGIN` / `DISK_END` 标记包裹后按块解析；列顺序为「文件系统 总字节 已用 可用 使用率 挂载点」，前 5 列之后的剩余内容整体作为挂载点（挂载点含空格不会被截断），表头行因数值解析失败自动跳过。
+  3. `src/monitor.rs`：新增 `is_pseudo_disk` / `finalize_disks`——剔除 tmpfs/udev/devtmpfs 等虚拟文件系统、`overlay` 叠加视图（`usr-overlay`、`opt-overlay` 等，本质是同一块盘的重复项）、`/dev/loop*` 与 `/proc`、`/sys`、`/dev`、`/run`、`/snap`、容器数据目录等挂载；再按挂载点排序去重、根分区（Windows 取 `SystemDrive`）置顶，最多展示 8 条。
+  4. `src/monitor.rs`：本地采集删除 `local_disk_usage()`，新增 `local_disks()`，对 sysinfo 每个 disk 取挂载点、文件系统（为空退回设备名）、总量与「总量 - 可用」，同样走 `finalize_disks`。
+  5. `ResourceMonitorPanel.vue`：模板顺序改为「环形仪表 → CPU 趋势 → 负载 → 磁盘」；磁盘卡片改成列表，每行显示挂载点、百分比、占比条、已用/总量，`title` 里带文件系统名；新增 `diskRows` 计算属性补百分比，空列表给「未获取到挂载点信息」。
+  6. `zh-panels.ts` / `en-panels.ts`：删除 `monitor.disk` / `monitor.systemDisk`，新增 `monitor.disks`（磁盘 / Disks）、`monitor.diskCount`（{count} 个挂载点 / {count} mounts）、`monitor.disksEmpty`。
+- 约束与权衡：远端仍靠 GNU `df`（当前 Linux 采集路径已依赖 `/proc`，非 GNU 平台的可移植性不在本次范围）；过滤依赖文件系统/设备名匹配，极端命名（自定义 overlay 名称）可能漏网或多剔；最多 8 条，挂载点特别多的机器会只显示排序靠前的部分（根分区始终在内）。
+- 验证：`cargo check --all-targets` 干净；`cargo test --bin myterm` 96 项全过（新增 `df_block_parses_mounts_and_drops_virtual_fs`：udev/tmpfs/usr-overlay 被剔除、结果恰为 `/` `/boot` `/persistent` 且首项数值正确；`df_mount_point_with_spaces_is_kept_whole`：`/mnt/my disk` 不被截断）；本机 `df -B1 -P` 实际输出验证过滤后剩 `/`、`/boot`、`/persistent`；`vue-tsc --noEmit` 对该组件与文案分片无报错。
+
 ## 2026-12-12 切换编码后按新编码重放原始输出（不再清屏）
 - 背景/动机：上一条切换编码的实现是「清屏 + 给 shell 发 Ctrl+L」，切换后旧画面（含可回看的回滚内容）全部丢失，用户要求切换后能把之前的屏幕内容按新编码重新渲染出来。
 - 关键改动点：

@@ -68,24 +68,6 @@
         </svg>
       </div>
 
-      <!-- 磁盘 -->
-      <div class="m-card m-disk">
-        <div class="m-card-head">
-          <span class="m-card-title">{{ t("monitor.disk", { mount: diskMount }) }}</span>
-          <span class="m-card-val">{{ diskPct.toFixed(1) }}%</span>
-        </div>
-        <div class="disk-bar">
-          <div
-            class="disk-fill"
-            :style="{ width: `${Math.min(100, diskPct)}%`, background: gaugeColor(diskPct) }"
-          ></div>
-        </div>
-        <div class="m-card-foot">
-          <span>{{ t("monitor.used", { size: fmtBytes(snap.disk_used_bytes) }) }}</span>
-          <span>{{ t("monitor.total", { size: fmtBytes(snap.disk_total_bytes) }) }}</span>
-        </div>
-      </div>
-
       <!-- 负载 + 运行信息 -->
       <div class="m-card m-load">
         <div class="m-card-head">
@@ -101,6 +83,35 @@
         <div class="m-card-foot">
           <span>{{ t("monitor.uptime", { uptime: fmtUptime(snap.uptime_secs) }) }}</span>
           <span>{{ lastUpdate }}</span>
+        </div>
+      </div>
+
+      <!-- 磁盘：按挂载点 / 文件系统逐个列出（根分区 / 系统盘在最前） -->
+      <div class="m-card m-disk">
+        <div class="m-card-head">
+          <span class="m-card-title">{{ t("monitor.disks") }}</span>
+          <span class="m-card-hint">{{ t("monitor.diskCount", { count: diskRows.length }) }}</span>
+        </div>
+        <div
+          v-for="d in diskRows"
+          :key="d.mount"
+          class="disk-row"
+          :title="`${d.fs} · ${t('monitor.used', { size: fmtBytes(d.used_bytes) })} / ${t('monitor.total', { size: fmtBytes(d.total_bytes) })}`"
+        >
+          <div class="disk-row-head">
+            <span class="disk-mount">{{ d.mount }}</span>
+            <span class="disk-pct" :style="{ color: gaugeColor(d.pct) }">{{ d.pct.toFixed(0) }}%</span>
+          </div>
+          <div class="disk-bar">
+            <div
+              class="disk-fill"
+              :style="{ width: `${d.pct}%`, background: gaugeColor(d.pct) }"
+            ></div>
+          </div>
+          <div class="disk-foot">{{ fmtBytes(d.used_bytes) }} / {{ fmtBytes(d.total_bytes) }}</div>
+        </div>
+        <div v-if="!diskRows.length" class="m-card-foot">
+          <span>{{ t("monitor.disksEmpty") }}</span>
         </div>
       </div>
     </template>
@@ -132,13 +143,22 @@ import { usePaneStore } from "../stores/paneStore";
 import { usePanelStore } from "../stores/panelStore";
 import { t } from "../lib/i18n";
 
+interface DiskUsage {
+  /** 挂载点（Linux 如 `/`、`/home`；Windows 为盘符 `C:\`） */
+  mount: string;
+  /** 文件系统或设备名（`/dev/nvme0n1p2`、`ext4`、`NTFS`） */
+  fs: string;
+  total_bytes: number;
+  used_bytes: number;
+}
+
 interface ResourceSnapshot {
   cpu_percent: number;
   cpu_cores: number;
   mem_total_kib: number;
   mem_used_kib: number;
-  disk_total_bytes: number;
-  disk_used_bytes: number;
+  /** 已过滤虚拟文件系统，根分区 / 系统盘排最前 */
+  disks: DiskUsage[];
   load1: number;
   load5: number;
   load15: number;
@@ -178,20 +198,19 @@ const sourceLabel = computed(() => {
 const sourceTitle = computed(() =>
   target.value?.kind === "local" ? t("monitor.localTitle") : activeTab.value?.title ?? "",
 );
-/** 远端固定看根分区；本地由后端选系统盘，这里只做文案 */
-const diskMount = computed(() => (target.value?.kind === "local" ? t("monitor.systemDisk") : "/"));
-
 const clamp = (v: number) => Math.max(0, Math.min(100, v));
 const memPct = computed(() => {
   const s = snap.value;
   if (!s || s.mem_total_kib === 0) return 0;
   return clamp((s.mem_used_kib / s.mem_total_kib) * 100);
 });
-const diskPct = computed(() => {
-  const s = snap.value;
-  if (!s || s.disk_total_bytes === 0) return 0;
-  return clamp((s.disk_used_bytes / s.disk_total_bytes) * 100);
-});
+/** 磁盘列表：后端已剔虚拟文件系统、根分区 / 系统盘置顶，这里只补百分比 */
+const diskRows = computed(() =>
+  (snap.value?.disks ?? []).map((d) => ({
+    ...d,
+    pct: d.total_bytes > 0 ? clamp((d.used_bytes / d.total_bytes) * 100) : 0,
+  })),
+);
 
 /** 用量分档配色：常规 accent，偏高 warning，接近打满 danger */
 function gaugeColor(pct: number): string {
@@ -522,11 +541,6 @@ onUnmounted(stopPoll);
   color: var(--fg-dim);
   font-variant-numeric: tabular-nums;
 }
-.m-card-val {
-  font-size: calc(var(--ui-font-size) - 1px);
-  color: var(--fg);
-  font-variant-numeric: tabular-nums;
-}
 .m-card-foot {
   display: flex;
   align-items: center;
@@ -566,7 +580,37 @@ onUnmounted(stopPoll);
   fill: var(--accent);
 }
 
-/* ===== 磁盘 ===== */
+/* ===== 磁盘（按挂载点逐条） ===== */
+.disk-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 0;
+}
+.disk-row + .disk-row {
+  border-top: 1px dashed var(--border);
+}
+.disk-row-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.disk-mount {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--fg);
+}
+.disk-pct {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.disk-foot {
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
 .disk-bar {
   height: 7px;
   border-radius: 4px;
