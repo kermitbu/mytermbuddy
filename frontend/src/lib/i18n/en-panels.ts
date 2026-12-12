@@ -23,7 +23,7 @@ export const enPanels: Record<string, string> = {
   "sessions.unpin": "Unpin",
   "sessions.pin": "Pin",
   "sessions.rename": "Rename",
-  "sessions.duplicate": "Open another connection",
+  "sessions.duplicate": "Open another session",
   "sessions.close": "Close",
   "sessions.groupDialogDesc": "Create a host group; use \"/\" for multi-level groups.",
   "sessions.groupPath": "Path",

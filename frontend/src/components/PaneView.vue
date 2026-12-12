@@ -17,6 +17,7 @@
 import { computed, defineAsyncComponent, nextTick, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore, type PaneNode, type TermTab } from "../stores/paneStore";
+import { usePinnedStore } from "../stores/pinnedStore";
 import { sessionTabLabel, useSessionStore } from "../stores/sessionStore";
 import { useConfigStore } from "../stores/configStore";
 import { ACCENT_SWATCHES, swatchLabel } from "../theme/theme";
@@ -124,6 +125,7 @@ defineOptions({ name: "PaneView" });
 const props = defineProps<{ node: PaneNode }>();
 const store = usePaneStore();
 const session = useSessionStore();
+const pinned = usePinnedStore();
 const cfg = useConfigStore();
 
 /**
@@ -329,6 +331,21 @@ const renameFromMenu = () => {
 const duplicateFromMenu = () => {
   if (!menu.value || props.node.kind !== "leaf") return;
   store.duplicateTab(props.node.id, menu.value.tab.id);
+  closeTabMenu();
+};
+
+/** tab 的会话 id：本地会话 = tab.id，SSH 会话 = tab.sessionId（与侧栏连接菜单同一取法） */
+const tabSessionId = (tab: TermTab): string => tab.sessionId || tab.id;
+
+/** 菜单项点击：固定 / 取消固定该 tab —— 与侧栏连接右键走同一套 pinnedStore 逻辑，
+ *  保存主机 / shell / 目录 / 名字，下次启动自动恢复；群发 / 设置 tab 无会话，菜单项已禁用 */
+const togglePinFromMenu = () => {
+  if (!menu.value) return;
+  const tab = menu.value.tab;
+  if (tab.kind === "broadcast" || tab.kind === "settings" || !tab.hostId) return;
+  const sid = tabSessionId(tab);
+  if (pinned.isPinned(sid)) pinned.unpinSession(sid);
+  else pinned.pinSession(sid);
   closeTabMenu();
 };
 
@@ -646,6 +663,11 @@ onUnmounted(() => {
         :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
         @pointerdown.stop
       >
+        <button
+          class="ctx-item"
+          :disabled="menu.tab.kind === 'broadcast' || menu.tab.kind === 'settings'"
+          @click="togglePinFromMenu"
+        >{{ pinned.isPinned(tabSessionId(menu.tab)) ? t("sessions.unpin") : t("sessions.pin") }}</button>
         <button
           class="ctx-item"
           :disabled="menu.tab.kind === 'settings'"

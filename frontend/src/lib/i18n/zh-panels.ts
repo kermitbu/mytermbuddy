@@ -23,7 +23,7 @@ export const zhPanels: Record<string, string> = {
   "sessions.unpin": "取消固定",
   "sessions.pin": "固定",
   "sessions.rename": "重命名",
-  "sessions.duplicate": "再开一个连接",
+  "sessions.duplicate": "再开一个会话",
   "sessions.close": "关闭",
   "sessions.groupDialogDesc": "新建主机分组, 支持用「/」多级分组。",
   "sessions.groupPath": "路径",
