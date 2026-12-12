@@ -453,7 +453,9 @@ export const usePanelStore = defineStore("panel", () => {
       const panel = getPanel(entry.id);
       if (!panel || panel.openIn !== "sidebar") continue;
       if (entry.dockSide === "left" || entry.dockSide === "right") panel.dockSide = entry.dockSide;
-      panel.active = !!entry.active;
+      // 恢复时跳过当前不可用的面板：启动瞬间还没有任何终端会话，
+      // 若无条件恢复 active，会凭空出现一条只显示「未连接终端 / 请先打开终端」的空侧栏
+      panel.active = !!entry.active && isPanelEnabled(panel.id);
     }
     // 同侧只保留一个激活面板（数据异常时按面板定义顺序保留第一个）
     for (const s of ["left", "right"] as DockSide[]) {
