@@ -1635,6 +1635,138 @@ const updateHintPos = () => {
   }
 };
 
+/** AI 智能提示（hintMode="ai"）：提示符空闲时请模型预测下一条命令，以幽灵文字展示 */
+const AI_HINT_DEBOUNCE_MS = 900;
+/** 喂给模型的输出尾部行数上限（太长既费 token 也没必要） */
+const AI_HINT_OUTPUT_LINES = 30;
+/** 请求里带的最近命令条数 */
+const AI_HINT_COMMAND_LINES = 10;
+
+const aiHint = ref<HistoryEntry | null>(null);
+/** 本会话最近提交的命令（旧→新），作为 AI 提示的上下文 */
+const recentAiCommands = ref<string[]>([]);
+let aiHintTimer: number | null = null;
+let aiHintInFlight = false;
+/** 本轮提示已无结果/失败：同一提示符不再重复请求（提交下一条命令时复位） */
+let aiHintSkipped = false;
+/** 过期回包版本号：输入 / 提交命令 / 切换会话时递增 */
+let aiHintVersion = 0;
+
+/** 复位 AI 提示：取消定时器与在途回包，下次提示符重新预测 */
+const resetAiHint = () => {
+  aiHintVersion += 1;
+  aiHintInFlight = false;
+  aiHintSkipped = false;
+  if (aiHint.value) aiHint.value = null;
+  if (aiHintTimer !== null) {
+    window.clearTimeout(aiHintTimer);
+    aiHintTimer = null;
+  }
+};
+
+/** 切换会话（SSH 重连换绑新 sessionId）：最近命令窗口按新会话重来 */
+watch(
+  () => props.sessionId,
+  () => {
+    recentAiCommands.value = [];
+    resetAiHint();
+  },
+);
+
+/** 光标所在行文本（可见区），用于判断是否停在提示符行 */
+const cursorLineText = (): string => {
+  const s = snapshot.value;
+  if (!s) return "";
+  const row = s.cursor_y - s.display_offset;
+  const line = s.lines.find((l) => l.row === row);
+  return line ? line.runs.map((r) => r.text).join("") : "";
+};
+
+/**
+ * 提示符判定：光标所在行以常见提示符字符结尾（$ # > % ❯ λ :）。
+ * 终端没有可靠的「提示符已就绪」信号（未接 shell integration），
+ * 用这个启发式避免命令还在跑、光标停在输出中间时也弹提示。
+ */
+const atPromptLine = (): boolean => {
+  const text = cursorLineText().trimEnd();
+  return !!text && /[$#%>❯λ:]$/.test(text);
+};
+
+/** 可见区尾部文本：取最后若干行非空内容，供模型判断上下文 */
+const snapshotTailText = (lines: LineSnapshot[]): string => {
+  const picked: string[] = [];
+  for (const line of lines) {
+    const text = line.runs.map((r) => r.text).join("").trimEnd();
+    if (text.trim()) picked.push(text);
+  }
+  return picked.slice(-AI_HINT_OUTPUT_LINES).join("\n");
+};
+
+/** 发起一次 AI 提示请求（非流式，后端负责提示词与清洗，只回一条命令） */
+const requestAiHint = async () => {
+  const s = snapshot.value;
+  const sid = props.sessionId;
+  if (!s || !sid || aiHintInFlight) return;
+  const recent = recentAiCommands.value.slice(-AI_HINT_COMMAND_LINES);
+  const recentOutput = snapshotTailText(s.lines);
+  // 没有任何上下文（刚打开的空终端）不值得花一次请求
+  if (!recent.length && !recentOutput) {
+    aiHintSkipped = true;
+    return;
+  }
+  aiHintInFlight = true;
+  const version = aiHintVersion;
+  try {
+    const hint = await invoke<string>("ai_hint", {
+      request: { recentCommands: recent, recentOutput, shell: currentShell.value ?? "" },
+    });
+    // 期间已提交命令 / 切换会话 / 主动关闭：丢弃过期结果
+    if (version !== aiHintVersion) return;
+    const command = hint.trim();
+    if (!command) {
+      aiHintSkipped = true;
+      return;
+    }
+    aiHint.value = {
+      id: -1,
+      command,
+      sessionId: sid,
+      shell: currentShell.value,
+      time: Date.now(),
+      useCount: 1,
+    };
+    // 回包期间状态可能已变（开始输入 / 进入 alt-screen），交给 refreshSuggest 统一复核
+    refreshSuggest();
+  } catch (err) {
+    // AI 未配置 / 网络失败：本轮静默跳过，下一次提交命令后再试
+    aiHintSkipped = true;
+    ct(`AI_HINT_FAIL ${String(err)}`);
+  } finally {
+    if (version === aiHintVersion) aiHintInFlight = false;
+  }
+};
+
+/** hintMode=ai 的候选刷新：只做提示符空闲态预测，不混入历史候选 */const refreshAiSuggest = () => {
+  if (props.disconnected || lineBuf.trim() !== "" || aiHintSkipped || !atPromptLine()) {
+    hideSuggest();
+    return;
+  }
+  if (aiHint.value) {
+    suggestions.value = [aiHint.value];
+    sugIndex.value = 0;
+    updateHintPos();
+    return;
+  }
+  hideSuggest();
+  if (aiHintInFlight || aiHintTimer !== null) return;
+  aiHintTimer = window.setTimeout(() => {
+    aiHintTimer = null;
+    // 静默期结束再复核：期间可能有新输出（命令仍在跑）或用户已开始输入
+    if (lineBuf.trim() !== "" || !atPromptLine() || props.disconnected) return;
+    void requestAiHint();
+  }, AI_HINT_DEBOUNCE_MS);
+};
+
 /** 设置页切换提示方式时立即按新方式重新定位，已打开的候选不必等下一次快照 */
 watch(hintMode, () => {
   // 切到「无提示」由 refreshSuggest 内部守卫收起；切到 ghost 时若当前还在命令名阶段
@@ -1662,6 +1794,12 @@ const refreshSuggest = () => {
   }
   if (!snapshot || snapshot.is_alt || snapshot.display_offset > 0) {
     hideSuggest();
+    return;
+  }
+  // AI 智能提示：只预测「提示符空闲态」的下一条命令；输入行有内容即收起，
+  // 不与历史候选混合（历史候选需要用户先输入 2 个字符）。
+  if (hintMode.value === "ai") {
+    refreshAiSuggest();
     return;
   }
   // 至少 2 个字符才提示：单字符候选过多且噪音大
@@ -1737,6 +1875,8 @@ const acceptSuggest = (idx = sugIndex.value) => {
   onActualInput();
   const item = suggestions.value[idx];
   if (!item) return;
+  // 采用了提示：清掉 AI 缓存，避免删空输入行后又弹回同一条
+  resetAiHint();
   const suffix = item.command.slice(lineBuf.length);
   lineBuf = item.command;
   dismissSuggest("accept");
@@ -1971,7 +2111,8 @@ const onKeydown = (e: KeyboardEvent) => {
       return;
     }
     const isAltJK = e.altKey && (e.key.toLowerCase() === "j" || e.key.toLowerCase() === "k");
-    if (isAltJK || e.key === "ArrowUp" || e.key === "ArrowDown") {
+    // AI 提示只有一条且不是历史条目：↑/↓ 必须留给 shell 翻历史，不能被「切换候选」吞掉
+    if (hintMode.value !== "ai" && (isAltJK || e.key === "ArrowUp" || e.key === "ArrowDown")) {
       e.preventDefault();
       e.stopPropagation();
       const dir = isAltJK
@@ -1980,8 +2121,11 @@ const onKeydown = (e: KeyboardEvent) => {
       moveSuggest(dir);
       return;
     }
-    // Delete：删除当前选中的候选历史
-    if (e.key === "Delete" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    // Delete：删除当前选中的候选历史（AI 提示不是历史条目，不可删）
+    if (
+      hintMode.value !== "ai" &&
+      e.key === "Delete" && !e.ctrlKey && !e.altKey && !e.metaKey
+    ) {
       e.preventDefault();
       e.stopPropagation();
       removeSuggest(sugIndex.value);
@@ -2460,7 +2604,13 @@ const rememberHistoryLine = () => {
   const cmd = lineBuf;
   lineBuf = "";
   hideSuggest();
-  if (!cmd.trim()) return;
+  const trimmed = cmd.trim();
+  if (trimmed) {
+    // 命令已提交：AI 提示针对下一条提示符重新预测，最近命令窗口同步更新
+    resetAiHint();
+    recentAiCommands.value = [...recentAiCommands.value, trimmed].slice(-AI_HINT_COMMAND_LINES);
+  }
+  if (!trimmed) return;
   history.add(cmd, props.sessionId, currentShell.value);
   if (!props.sessionId) return;
   const target = extractCdTarget(cmd, currentShell.value);
@@ -3474,8 +3624,9 @@ const onImeBlur = () => {
     />
     <!-- AI 模式不走 DOM：提示符行与状态区都在 Canvas 内绘制（见 drawAiOverlay），
          与正常敲命令的观感一致，没有额外输入框 / 浮层。 -->
-    <!-- 命令历史提示：list=候选列表弹窗（按当前 tab/最近/频度排序，最多 5 条）；ghost=光标后半透明续写文字。
-         两者共用同一套候选与键位，由设置项 historyHintMode 切换。 -->
+    <!-- 命令历史提示：list=候选列表弹窗（按当前 tab/最近/频度排序，最多 5 条）；
+         ghost=光标后半透明续写文字；ai=提示符空闲时由模型预测下一条命令（同样以幽灵文字展示）。
+         三者共用同一套候选与键位，由设置项 historyHintMode 切换。 -->
     <div
       v-if="!aiActive && hintMode === 'list' && suggestions.length"
       class="term-suggest"
@@ -3506,7 +3657,7 @@ const onImeBlur = () => {
       </div>
     </div>
     <div
-      v-else-if="!aiActive && hintMode === 'ghost' && suggestions.length && ghostText"
+      v-else-if="!aiActive && (hintMode === 'ghost' || hintMode === 'ai') && suggestions.length && ghostText"
       class="term-ghost"
       :style="{
         left: `${ghostPos.left}px`,

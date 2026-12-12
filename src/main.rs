@@ -269,6 +269,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             ai::ai_chat,
+            ai::ai_hint,
             ai::ai_test,
             git_ai::ai_git_commit_message,
             session::create_session,

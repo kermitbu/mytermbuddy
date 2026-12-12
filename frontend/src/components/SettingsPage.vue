@@ -448,6 +448,7 @@ watch(
             <select v-model="cfg.config.historyHintMode">
               <option value="list">{{ t("settings.historyHint.list") }}</option>
               <option value="ghost">{{ t("settings.historyHint.ghost") }}</option>
+              <option value="ai">{{ t("settings.historyHint.ai") }}</option>
               <option value="off">{{ t("settings.historyHint.off") }}</option>
             </select>
           </div>

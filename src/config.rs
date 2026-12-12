@@ -253,7 +253,7 @@ impl AppConfig {
             self.cursor_style = "bar".into();
         }
         // 手改 config.yaml 写出未知提示方式时回落到列表，避免前端两种渲染都不命中
-        if !matches!(self.history_hint_mode.as_str(), "list" | "ghost" | "off") {
+        if !matches!(self.history_hint_mode.as_str(), "list" | "ghost" | "ai" | "off") {
             self.history_hint_mode = "list".into();
         }
         // 双击行为：未知值回落到 duplicate（安全默认）
@@ -374,7 +374,8 @@ enableDiagnostics: {enable_diagnostics}
 
 # 命令历史提示方式：list（默认）= 跟随光标的候选列表，按使用频度从高到低列 5 条；
 # ghost = 光标后叠半透明续写文字，不弹窗、不遮挡输出；
-# off = 完全关闭候选提示。有提示的两种方式键位操作一致。
+# ai = 提示符空闲时把最近命令与输出交给 AI 预测下一条命令，以幽灵文字提示（需要配置 AI）；
+# off = 完全关闭候选提示。有提示的几种方式键位操作一致。
 historyHintMode: {history_hint_mode}
 
 # 双击 tab 标题或连接树会话节点的行为：none=无动作；duplicate=为同一主机开新会话 tab（默认）；
