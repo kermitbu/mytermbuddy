@@ -181,7 +181,8 @@ pub struct AppConfig {
     pub follow_terminal_cwd: bool,
     /// cd 模糊跳转：Enter 提交时把单段相对目录名按 ble.sh 风格规则匹配到当前目录的子目录
     pub cd_fuzzy_match: bool,
-    /// 终端 Shell 增强（ble.sh）：新建 Git Bash 会话时自动 source ble.sh，提供语法高亮 / 补全增强
+    /// 终端 Shell 增强（ble.sh）：新建 bash 会话（Windows 的 Git Bash / Linux-macOS 的 bash）时
+    /// 自动 source ble.sh，提供语法高亮 / 补全增强
     pub shell_enhancement: bool,
     /// 诊断日志（前后端黑匣子）：默认关闭，开启后才收集（前端 ct() 事件 + 后端
     /// 窗口缩放 / PTY 流等埋点），排查光标错位、换屏渲染等问题用
@@ -363,7 +364,8 @@ followTerminalCwd: {follow_terminal_cwd}
 # 只处理不含路径分隔符的单段目录名；多个候选同等匹配时不改写，避免猜错目录。
 cdFuzzyMatch: {cd_fuzzy_match}
 
-# 终端 Shell 增强（ble.sh）：新建 Git Bash 会话自动 source ble.sh（语法高亮 / 补全增强）。
+# 终端 Shell 增强（ble.sh）：新建 bash 会话（Windows 的 Git Bash / Linux、macOS 的 bash）自动
+# source ble.sh（语法高亮 / 补全增强）；zsh / fish 等其它 shell 不支持。
 # 需将 blesh 放到内置资源 resources/blesh，或 ~/.local/share/blesh、~/blesh 等常见路径。
 shellEnhancement: {shell_enhancement}
 

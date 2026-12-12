@@ -3213,9 +3213,11 @@ const ctxDumpTrace = () => {
   closeCtxMenu();
 };
 /** 右键菜单切换 Shell 增强（ble.sh）：v-model 已更新配置，watch 自动防抖落盘；
- * 若当前会话是本地 Git Bash，立即向后端发 source 命令让其即时生效（无需重开终端） */
+ * 若当前会话是可挂载 ble.sh 的 bash（Windows 的 Git Bash、Linux / macOS 的 bash），
+ * 立即向后端发 source 命令让其即时生效（无需重开终端） */
 const ctxOnEnhance = () => {
-  if (cfg.config.shellEnhancement && props.sessionId && props.sessionId.includes("gitbash")) {
+  const sh = props.shell ?? "";
+  if (cfg.config.shellEnhancement && props.sessionId && (sh === "gitbash" || sh === "bash")) {
     invoke("enable_shell_enhancement", { sessionId: props.sessionId }).catch((err) =>
       console.warn("启用 Shell 增强失败:", err),
     );

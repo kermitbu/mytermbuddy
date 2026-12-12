@@ -179,7 +179,7 @@ const baseZh: Record<string, string> = {
     "开启后输入 `cd action` 回车，若当前目录没有名为 action 的子目录，会按 ble.sh 模糊补全规则（前缀 → 子串 → 首字符锚定子序列 → 子序列）匹配并进入，例如 dev_action。只处理单条 cd / Set-Location 的单段相对目录名，多个候选同等匹配时不改写；关闭时终端保持原生 cd 语义。",
   "settings.shellEnhancement.name": "Shell 增强 (ble.sh)",
   "settings.shellEnhancement.desc":
-    "为新建的 Git Bash 会话自动 source ble.sh，提供语法高亮、补全增强等体验。需将 blesh 放到内置资源 resources/blesh 或 ~/.local/share/blesh 等常见路径。",
+    "为新建的 bash 会话（Windows 的 Git Bash、Linux / macOS 的 bash）自动 source ble.sh，提供语法高亮、补全增强等体验；zsh / fish 等其它 shell 不支持。需将 blesh 放到内置资源 resources/blesh 或 ~/.local/share/blesh 等常见路径。",
   "settings.diagnostics.name": "诊断日志（黑匣子）",
   "settings.diagnostics.desc":
     "开启后才记录诊断事件（前端光标/缩放/快照 + 后端窗口缩放、终端数据流等埋点），用于排查光标错位、换屏渲染等问题；默认关闭，零开销。开启并复现问题后，在终端右键菜单「导出光标诊断日志」获取文件。",
@@ -472,7 +472,7 @@ const baseEn: Record<string, string> = {
     "When enabled, `cd action` falls back to ble.sh style fuzzy matching (prefix, substring, initial-anchored subsequence, subsequence) if no child directory named action exists, e.g. dev_action. Only single-segment relative names in a single cd / Set-Location are handled and ambiguous matches are left untouched. When disabled, the terminal keeps native cd semantics.",
   "settings.shellEnhancement.name": "Shell enhancement (ble.sh)",
   "settings.shellEnhancement.desc":
-    "Automatically source ble.sh for new Git Bash sessions to get syntax highlighting and enhanced completion. Requires blesh in a common location such as the bundled resources/blesh or ~/.local/share/blesh.",
+    "Automatically source ble.sh for new bash sessions (Git Bash on Windows, bash on Linux / macOS) to get syntax highlighting and enhanced completion. Other shells such as zsh / fish are not supported. Requires blesh in a common location such as the bundled resources/blesh or ~/.local/share/blesh.",
   "settings.diagnostics.name": "Diagnostics log (black box)",
   "settings.diagnostics.desc":
     "Records diagnostic events (frontend cursor/zoom/snapshot and backend window resize, terminal data flow) to investigate cursor misalignment and screen rendering issues. Off by default and zero-cost. After reproducing a problem, use \"Export cursor diagnostics\" in the terminal context menu to get the file.",

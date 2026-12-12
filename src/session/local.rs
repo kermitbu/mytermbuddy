@@ -673,14 +673,48 @@ fn ble_source_command(ble: &std::path::Path) -> Vec<u8> {
     format!("source \"{}\"\n", ble_posix).into_bytes()
 }
 
-/// 已开启的 Git Bash 会话即时启用 Shell 增强：向后端输入通道发送 `source ble.sh`，
-/// 让正在运行的 shell 立即挂载 ble.sh（无需重开终端）。前端仅在当前会话为 Git Bash 时调用。
+/// Shell 增强（ble.sh）是否适用于该会话：ble.sh 只支持 bash。
+///
+/// - Windows：Git Bash；
+/// - Linux/macOS：最终启动的 shell 必须是 bash（zsh / fish / sh 等不支持），
+///   判定优先级与 `resolve_command` 一致（exec 覆盖 > `$SHELL` > `/bin/bash`）。
+fn enhancement_applicable(shell: ShellKind, exec_override: Option<&str>) -> bool {
+    match shell {
+        ShellKind::GitBash => true,
+        ShellKind::UnixShell => is_bash_program(&unix_shell_program(exec_override)),
+        _ => false,
+    }
+}
+
+/// UnixShell 实际启动的 shell 程序（与 `shell_command` 的 UnixShell 分支同一优先级）
+fn unix_shell_program(exec_override: Option<&str>) -> String {
+    exec_override
+        .map(str::to_string)
+        .or_else(|| std::env::var("SHELL").ok())
+        .unwrap_or_else(|| "/bin/bash".to_string())
+}
+
+/// 命令行首段的程序名是否为 bash（兼容 `/bin/bash`、`bash.exe`、带引号路径）
+fn is_bash_program(cmd: &str) -> bool {
+    let prog = split_cmd(cmd).into_iter().next().unwrap_or_default();
+    let name = prog.rsplit(['/', '\\']).next().unwrap_or("");
+    name.eq_ignore_ascii_case("bash") || name.eq_ignore_ascii_case("bash.exe")
+}
+
+/// 已开启的 Shell 增强会话即时启用：向后端输入通道发送 `source ble.sh`，
+/// 让正在运行的 shell 立即挂载 ble.sh（无需重开终端）。前端仅在当前会话为
+/// Git Bash（Windows）或 bash（Linux/macOS）时调用；非 bash 的默认 shell 在此拒绝，
+/// 避免把 ble.sh 灌进 zsh / fish 造成报错。
 #[tauri::command]
 pub fn enable_shell_enhancement(
     registry: State<'_, SessionRegistry>,
     app: AppHandle,
     session_id: String,
 ) -> Result<(), String> {
+    #[cfg(not(windows))]
+    if !is_bash_program(&unix_shell_program(None)) {
+        return Err("当前 shell 不是 bash，ble.sh 仅支持 bash".to_string());
+    }
     let ble = resolve_blesh_path(&app).ok_or_else(|| {
         "未找到 ble.sh：请将其放到 resources/blesh 或 ~/.local/share/blesh".to_string()
     })?;
@@ -702,7 +736,7 @@ pub struct LocalSessionSpec {
     pub cwd: Option<String>,
     /// 回滚历史行数上限（来自 config.scrollbackLines）
     pub scrollback: usize,
-    /// Shell 增强（ble.sh）：新建 Git Bash 会话时自动 source ble.sh
+    /// Shell 增强（ble.sh）：新建 bash 会话（Windows 的 Git Bash / Linux-macOS 的 bash）时自动 source ble.sh
     pub shell_enhancement: bool,
 }
 
@@ -735,29 +769,35 @@ pub fn spawn_local_session(
     // 启动命令：shell 种类 / exec 覆盖 + 起始目录。
     // 与文件管理面板共用 local_fs::default_shell_cwd()：显式传入且有效时用它，
     // 否则用统一默认目录（用户目录），避免便携模式下「终端在 user 目录、面板却在 exe 目录」。
-    // Shell 增强（ble.sh）：Git Bash 会话按配置开关自动 source ble.sh（语法高亮 / 补全增强）。
-    // Shell 增强（ble.sh）：保持 Git Bash 原有 `--login -i` 启动参数不变
+    // Shell 增强（ble.sh）：bash 会话按配置开关自动 source ble.sh（语法高亮 / 补全增强）；
+    // bash 判定见 enhancement_applicable（Windows 为 Git Bash，Linux/macOS 为 bash 本身）。
+    // 保持 Git Bash 原有 `--login -i` 启动参数不变
     // （实测 `--login --rcfile` 下登录 shell 只读 profile、会忽略 rcfile），
     // 改为在 PTY 首帧输出后由 term_task 写入一次 `source ble.sh`（官方支持的运行中 attach），
-    // 既不改启动语义、也不污染用户 ~/.bashrc。其它 shell 完全不受影响。
+    // 既不改启动语义、也不污染用户 ~/.bashrc。zsh / fish 等非 bash shell 完全不受影响。
     let mut command = resolve_command(shell, &exec_override);
-    let startup_inject: Option<Vec<u8>> = if shell == ShellKind::GitBash && shell_enhancement {
-        match resolve_blesh_path(&app) {
-            Some(ble) => {
-                // ble.sh 需要 256 色以上终端能力声明
-                command.env("TERM", "xterm-256color");
-                Some(ble_source_command(&ble))
-            }
-            None => {
-                log::warn!(
+    let startup_inject: Option<Vec<u8>> =
+        if shell_enhancement && enhancement_applicable(shell, exec_override.as_deref()) {
+            match resolve_blesh_path(&app) {
+                Some(ble) => {
+                    // ble.sh 需要 256 色以上终端能力声明
+                    command.env("TERM", "xterm-256color");
+                    Some(ble_source_command(&ble))
+                }
+                None => {
+                    log::warn!(
                         "Shell 增强已开启但未找到 ble.sh：请将其放到 resources/blesh 或 ~/.local/share/blesh"
                     );
-                None
+                    None
+                }
             }
-        }
-    } else {
-        None
-    };
+        } else {
+            if shell_enhancement {
+                // ble.sh 只支持 bash：zsh / fish / cmd / powershell 等保持原生行为，不注入
+                log::debug!("Shell 增强仅支持 bash，当前 shell={shell:?} 跳过注入");
+            }
+            None
+        };
     let start_dir = cwd
         .as_deref()
         .map(std::path::PathBuf::from)
@@ -1167,7 +1207,8 @@ pub fn process_cwd(pid: u32) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        exec_path_for_command_line, is_docker_internal_distro, parse_wsl_distro_list, split_cmd,
+        enhancement_applicable, exec_path_for_command_line, is_bash_program,
+        is_docker_internal_distro, parse_wsl_distro_list, split_cmd, ShellKind,
     };
 
     #[test]
@@ -1222,6 +1263,44 @@ mod tests {
         let plain = r"D:\Programs\Git\bin\bash.exe";
         assert_eq!(exec_path_for_command_line(plain), plain);
         assert_eq!(split_cmd(plain), vec![plain.to_string()]);
+    }
+
+    /// Shell 增强只对 bash 生效：Linux/macOS 下按最终启动的 shell 程序名判定
+    #[test]
+    fn bash_program_detection_covers_common_forms() {
+        for cmd in [
+            "/bin/bash",
+            "/usr/local/bin/bash",
+            "bash",
+            "/bin/bash.exe",
+            "\"/opt/my bash/bin/bash\"",
+        ] {
+            assert!(is_bash_program(cmd), "应识别为 bash: {cmd}");
+        }
+        for cmd in ["/usr/bin/zsh", "/usr/bin/fish", "/bin/sh", "", "bashful"] {
+            assert!(!is_bash_program(cmd), "不应识别为 bash: {cmd}");
+        }
+    }
+
+    /// Shell 增强适用范围：Git Bash 恒可；UnixShell 取决于实际 shell 是否为 bash；其它 shell 一律不可
+    #[test]
+    fn enhancement_applicable_only_for_bash() {
+        assert!(enhancement_applicable(ShellKind::GitBash, None));
+        // Git Bash 走 exec 覆盖（非标安装路径）时依然可用
+        assert!(enhancement_applicable(
+            ShellKind::GitBash,
+            Some(r#""D:\Programs\Git\bin\bash.exe""#)
+        ));
+        assert!(enhancement_applicable(
+            ShellKind::UnixShell,
+            Some("/bin/bash -l")
+        ));
+        assert!(!enhancement_applicable(
+            ShellKind::UnixShell,
+            Some("/usr/bin/zsh")
+        ));
+        assert!(!enhancement_applicable(ShellKind::Cmd, None));
+        assert!(!enhancement_applicable(ShellKind::Powershell, None));
     }
 
     /// 验证 PEB 读取链（OpenProcess → ProcessParameters → CURDIR.DosPath）的偏移正确

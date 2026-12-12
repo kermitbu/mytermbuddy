@@ -1,5 +1,11 @@
 # AI 变更记录
 
+## 2026-12-12 Shell 增强（ble.sh）放开到 Linux/macOS 的 bash
+- 背景/动机：用户反馈开启「Shell 增强 (ble.sh)」后在 Linux 上看不到任何变化。排查发现该功能被硬编码为 Git Bash 专属：`spawn_local_session` 只在 `shell == ShellKind::GitBash` 时注入 `source ble.sh`，前端右键菜单也只在 `sessionId.includes("gitbash")` 时才调用 `enable_shell_enhancement`。而 Linux 走的是 `UnixShell` 分支（读 `$SHELL`），两道门禁都不命中，开关形同无效（`resources/blesh` 本来就随包分发，ble.sh 本身在 Linux 的 bash 上完全可用）。
+- 关键改动点：`src/session/local.rs` 新增 `enhancement_applicable` / `unix_shell_program` / `is_bash_program`——Git Bash 恒可，`UnixShell` 按「exec 覆盖 > `$SHELL` > `/bin/bash`」解析出真正启动的 shell，只有 bash 才注入；非 bash 时打一条 debug 日志后跳过。`enable_shell_enhancement` 在非 Windows 平台先校验 `$SHELL` 是 bash，否则直接返回错误，避免把 ble.sh 灌进 zsh / fish 造成满屏报错。`TerminalCanvas.vue` 的 `ctxOnEnhance` 改为按 `props.shell`（`gitbash` / `bash`）判断即时 source，顺带修掉原先用 `sessionId.includes("gitbash")` 匹配不到（会话 id 实际是 `term-N`）导致右键开启后从不即时生效的旧问题。
+- 约束与权衡：ble.sh 只支持 bash，zsh / fish / sh / cmd / powershell 一律不注入，保持原生体验；不改变 `UnixShell` 用 `$SHELL` 启动的既有语义（「Zsh」标签实际跑 `$SHELL` 是历史行为，本次不触碰），因此判定跟着「实际启动的 shell」而不是标签名走；设置项描述与 `config.rs` 模板注释同步说明支持范围。
+- 验证：`cargo test` 新增 `bash_program_detection_covers_common_forms`、`enhancement_applicable_only_for_bash` 两个用例通过；`cargo clippy --all-targets` 仅剩既有的 `chunks_exact` 与 `encoding_name` 未使用两条警告，无新增；当前环境无 node/npm，未跑 `vue-tsc`，前端改动仅为 `ctxOnEnhance` 判断条件，`props.shell` 为已有 prop。
+
 ## 2026-12-12 字符高亮跟随滚动：新出现的同样字符自动补标
 - 背景/动机：高亮只在取色那一刻的可见行上落库，用户向上回看历史、或新输出把同样的行滚进视口时，那些位置没有底色；而高亮本来就是用来「扫一眼找出全部出现位置」的。
 - 关键改动点：`termRegistry.ts` 新增追踪表 `markTexts`（sessionId → 颜色 hex → 文本集合）及 `addMarkText` / `getMarkTexts` / `clearMarkTexts`、`isRangeCovered`；`TerminalCanvas.vue` 取色时把单行选区展开的那串文本登记为追踪串，`session-output` 回调新增 `syncWatchedMarks`——可见窗口签名（`display_offset` + 首末行号 + 末行时间戳）变化时按追踪串在当前可见行重新查找，只对还没被任何颜色覆盖的位置 `addCharMarks`；`clearCharMarkColor` / `clearAllCharMarks` / `dropSnapshot` 同步清理追踪串（否则清掉后一滚动又会自己长回来）。
