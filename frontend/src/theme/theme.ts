@@ -78,6 +78,22 @@ export const ACCENT_SWATCHES = [
 ] as const;
 
 /**
+ * 终端字符高亮专用色板：高饱和纯色，不用 Catppuccin 那组中间调。
+ * 高亮是以 30%+ 透明度叠在深色背景上的，中间调（灰蓝/灰绿）叠完偏灰、辨识度差，
+ * 这组色在暗底上区分度更明显。label 供色板 tooltip / 无障碍名称使用。
+ */
+export const HIGHLIGHT_SWATCHES = [
+  { hex: "#ff4d4f", label: "红色", labelEn: "Red" },
+  { hex: "#ff9f1a", label: "橙色", labelEn: "Orange" },
+  { hex: "#ffd60a", label: "黄色", labelEn: "Yellow" },
+  { hex: "#22d36b", label: "绿色", labelEn: "Green" },
+  { hex: "#00d4d4", label: "青色", labelEn: "Cyan" },
+  { hex: "#3b9bff", label: "蓝色", labelEn: "Blue" },
+  { hex: "#b06bff", label: "紫色", labelEn: "Purple" },
+  { hex: "#ff5ec4", label: "粉色", labelEn: "Pink" },
+] as const;
+
+/**
  * 色板显示名：英文界面取 labelEn。
  * 必须在渲染期（模板 / computed）调用才能随语言切换刷新。
  */

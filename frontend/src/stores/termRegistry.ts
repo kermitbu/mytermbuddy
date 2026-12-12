@@ -153,7 +153,34 @@ const notifyCharMarks = (): void => {
   window.dispatchEvent(new CustomEvent(CHAR_MARK_EVENT));
 };
 
-/** 新增/合并标记：同色同行且内容身份一致时追加 ranges；每条写操作后通知重绘 */
+/**
+ * 从待标区间里扣掉「已被任意颜色覆盖」的部分，返回尚未上色的子区间。
+ * 已高亮的字符保持原色不再重涂（两色半透明叠加会发灰），未覆盖的剩余部分照常上色，
+ * 因此局部重叠的选区也不会被整段跳过。内容身份不一致（指纹/时间戳变了）的旧标记视为失效，不参与扣除。
+ */
+const uncoveredRanges = (table: CharMarkTable, m: CharMarkInput): CharMarkRange[] => {
+  let segs: CharMarkRange[] = [{ c0: m.c0, c1: m.c1 }];
+  for (const byLine of table.values()) {
+    const cur = byLine.get(m.lineNo);
+    if (!cur || cur.fingerprint !== m.fingerprint || cur.ts !== m.ts) continue;
+    for (const r of cur.ranges) {
+      const next: CharMarkRange[] = [];
+      for (const s of segs) {
+        if (r.c1 <= s.c0 || r.c0 >= s.c1) {
+          next.push(s);
+          continue;
+        }
+        if (r.c0 > s.c0) next.push({ c0: s.c0, c1: r.c0 });
+        if (r.c1 < s.c1) next.push({ c0: r.c1, c1: s.c1 });
+      }
+      segs = next;
+    }
+  }
+  return segs;
+};
+
+/** 新增/合并标记：同色同行且内容身份一致时追加 ranges；每条写操作后通知重绘。
+ *  已高亮过的区间只补未覆盖部分，保证一处文字只有一层底色。 */
 export const addCharMarks = (sessionId: string, hex: string, inputs: CharMarkInput[]): void => {
   if (!sessionId || !hex || inputs.length === 0) return;
   let table = charMarks.get(sessionId);
@@ -169,15 +196,17 @@ export const addCharMarks = (sessionId: string, hex: string, inputs: CharMarkInp
   }
   for (const m of inputs) {
     if (m.c1 <= m.c0) continue;
-    const cur = byLine.get(m.lineNo);
-    if (cur && cur.fingerprint === m.fingerprint && cur.ts === m.ts) {
-      cur.ranges.push({ c0: m.c0, c1: m.c1 });
-    } else {
-      byLine.set(m.lineNo, {
-        ranges: [{ c0: m.c0, c1: m.c1 }],
-        fingerprint: m.fingerprint,
-        ts: m.ts,
-      });
+    for (const seg of uncoveredRanges(table, m)) {
+      const cur = byLine.get(m.lineNo);
+      if (cur && cur.fingerprint === m.fingerprint && cur.ts === m.ts) {
+        cur.ranges.push(seg);
+      } else {
+        byLine.set(m.lineNo, {
+          ranges: [seg],
+          fingerprint: m.fingerprint,
+          ts: m.ts,
+        });
+      }
     }
   }
   notifyCharMarks();

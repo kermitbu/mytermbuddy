@@ -21,7 +21,7 @@ import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { usePaneStore } from "../stores/paneStore";
 import { useCommandHistoryStore, shellClass, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
-import { getTheme, ACCENT_SWATCHES, swatchLabel } from "../theme/theme";
+import { getTheme, HIGHLIGHT_SWATCHES, swatchLabel } from "../theme/theme";
 import { comboMatches } from "../lib/shortcuts";
 import { ct, setTraceSession, markCursorIssue, dumpCursorTrace } from "../lib/cursorTrace";
 import { useAiStore } from "../stores/aiStore";
@@ -225,13 +225,13 @@ const mixHex = (fg: string, bg: string, t: number): string => {
 /** 搜索命中色：淡色画全部匹配、更亮画当前跳转项；随主题刷新（Canvas 读不到 CSS 变量） */
 let SEARCH_MATCH_COLOR = hexToRgba(getTheme(cfg.config.theme).ui.warning, 0.32);
 let SEARCH_ACTIVE_COLOR = hexToRgba(getTheme(cfg.config.theme).ui.warning, 0.72);
-/** 字符高亮色：ACCENT_SWATCHES 是固定 hex 不随主题变，模块加载时转一次 rgba，draw 热路径零字符串分配 */
+/** 字符高亮色：HIGHLIGHT_SWATCHES 是固定 hex 不随主题变，模块加载时转一次 rgba，draw 热路径零字符串分配 */
 const MARK_FILL: ReadonlyMap<string, string> = new Map(
-  ACCENT_SWATCHES.map((c) => [c.hex.toLowerCase(), hexToRgba(c.hex, 0.32)]),
+  HIGHLIGHT_SWATCHES.map((c) => [c.hex.toLowerCase(), hexToRgba(c.hex, 0.38)]),
 );
 /** 颜色 hex → 显示名（右键已用色芯片展示用，随界面语言切换） */
 const markLabel = (hex: string): string => {
-  const swatch = ACCENT_SWATCHES.find((c) => c.hex.toLowerCase() === hex.toLowerCase());
+  const swatch = HIGHLIGHT_SWATCHES.find((c) => c.hex.toLowerCase() === hex.toLowerCase());
   return swatch ? swatchLabel(swatch) : t("term.highlight.fallbackLabel");
 };
 
@@ -2522,10 +2522,34 @@ const copySelection = () => {
 };
 
 /**
+ * 单行选区文本 → 整个缓冲区里所有同串的标记输入。
+ * 选中一段文本后取色，等效于「把这串文本在缓冲区里的每一处一起高亮」（VSCode / tmux 的体验）；
+ * 逐个出现位置换算成显示列（宽字符占 2 列），并附内容身份。少于 2 个字符不展开——
+ * 单个字母/数字会把整屏刷满，反而看不出重点。
+ */
+const buildSameTextInputs = (text: string, snap: TermSnapshot): CharMarkInput[] => {
+  const out: CharMarkInput[] = [];
+  const width = charIndexToCol(text, text.length);
+  for (const line of snap.lines) {
+    const full = rowSubText(line.runs, 0, snap.cols);
+    if (!full.includes(text)) continue;
+    const fp = lineFingerprint(line);
+    let idx = full.indexOf(text);
+    while (idx >= 0) {
+      const c0 = charIndexToCol(full, idx);
+      out.push({ lineNo: line.line_no, fingerprint: fp, ts: line.timestamp, c0, c1: c0 + width });
+      idx = full.indexOf(text, idx + text.length);
+    }
+  }
+  return out;
+};
+
+/**
  * 从当前冻结的选区 + 快照生成高亮输入（右键打开时调用一次）。
  * 复制 copySelection 的跨行切分规则（单行 / 首行 c0→cols / 中间整行 / 末行 0→c1），
  * 存显示列范围（宽字符占 2 列），并为每行附内容身份。alt-screen 内容每帧重绘、指纹持续失配，
  * 直接返回 null 让色板置灰，避免用户点了没反应。只覆盖当前可见行。
+ * 单行选区额外展开全部同串（见 buildSameTextInputs），多行选区只标自身。
  */
 const buildMarkInputs = (): CharMarkInput[] | null => {
   const n = normSelection();
@@ -2558,7 +2582,22 @@ const buildMarkInputs = (): CharMarkInput[] | null => {
       c1,
     });
   }
-  return out.length ? out : null;
+  if (!out.length) return null;
+  // 单行选区：连同缓冲区里所有同串一起标（去掉首尾空白；纯空白 / 单字符不展开）
+  if (n.r0 === n.r1) {
+    const line = snap.lines.find((l) => l.row - snap.display_offset === n.r0);
+    const sel = line ? rowSubText(line.runs, n.c0, n.c1).trim() : "";
+    if (sel.length >= 2) {
+      const seen = new Set(out.map((m) => `${m.lineNo}:${m.c0}:${m.c1}`));
+      for (const m of buildSameTextInputs(sel, snap)) {
+        const key = `${m.lineNo}:${m.c0}:${m.c1}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(m);
+      }
+    }
+  }
+  return out;
 };
 
 /** 把输入文本按换行切分：完整行立即入库，最后一段留在缓冲区继续累积 */
@@ -3695,7 +3734,7 @@ const onImeBlur = () => {
       <div class="ctx-label">{{ t("term.highlight.title") }}</div>
       <div class="ctx-swatches">
         <button
-          v-for="c in ACCENT_SWATCHES"
+          v-for="c in HIGHLIGHT_SWATCHES"
           :key="c.hex"
           type="button"
           class="ctx-swatch"
