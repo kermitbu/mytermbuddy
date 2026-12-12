@@ -67,7 +67,7 @@ export const zhDialogs: Record<string, string> = {
   "dialog.about.title": "关于 {name}",
   "dialog.about.version": "版本 {version}",
   "dialog.about.browserPreview": "{version}（浏览器预览）",
-  "dialog.about.tagline": "VSCode 级终端 IDE",
+  "dialog.about.tagline": "面向多主机的终端工作台",
   "dialog.about.desc":
     "本地终端 / SSH / SFTP / 分屏 / 群发；终端核心由 Rust 处理，界面用 Vue 3 + Canvas 2D 绘制。",
   "dialog.about.platform": "运行平台",

@@ -67,7 +67,7 @@ export const enDialogs: Record<string, string> = {
   "dialog.about.title": "About {name}",
   "dialog.about.version": "Version {version}",
   "dialog.about.browserPreview": "{version} (browser preview)",
-  "dialog.about.tagline": "A VSCode-class terminal IDE",
+  "dialog.about.tagline": "A multi-host terminal workspace",
   "dialog.about.desc":
     "Local terminals, SSH, SFTP, split panes and broadcast; the terminal core runs in Rust while the UI is drawn with Vue 3 + Canvas 2D.",
   "dialog.about.platform": "Platform",
