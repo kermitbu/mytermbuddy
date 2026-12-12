@@ -11,11 +11,13 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useConfigStore } from "../stores/configStore";
 import { usePaneStore } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
+import { t } from "../lib/i18n";
 import {
   buildStatusTips,
   buildTipQueue,
   isSecondaryTip,
   normalizeShell,
+  resolveTip,
   tipTextCandidates,
   type ShellKind,
   type StatusTip,
@@ -39,11 +41,17 @@ const shellKind = computed<ShellKind>(() => {
 const pool = computed(() => buildStatusTips(cfg.config.shortcuts, shellKind.value));
 
 const tip = ref<StatusTip | null>(null);
+/** 当前提示按当前语言解析后的文案（切换语言后自动刷新） */
+const tipView = computed(() => (tip.value ? resolveTip(tip.value) : null));
 const tipVisible = ref(true);
 const tipTitle = computed(() => {
-  const t = tip.value;
-  if (!t) return "";
-  return `${t.provider} · ${t.scene}｜${t.detail ?? t.long ?? t.text}｜悬停暂停轮换；点击打开命令中心`;
+  const view = tipView.value;
+  if (!view) return "";
+  return t("tips.tooltip", {
+    provider: view.provider,
+    scene: view.scene,
+    text: view.detail ?? view.long ?? view.text,
+  });
 });
 
 const tipTextEl = ref<HTMLElement | null>(null);
@@ -55,15 +63,15 @@ let resizeObserver: ResizeObserver | undefined;
 /** 按实际可用宽度挑「能完整放下的最长文案」：尽量占满，又不溢出被截断 */
 function fitTipText() {
   const el = tipTextEl.value;
-  const t = tip.value;
-  if (!el || !t) return;
+  const view = tipView.value;
+  if (!el || !view) return;
   if (measureCtx === undefined) {
     measureCtx = document.createElement("canvas").getContext("2d");
   }
   const ctx = measureCtx;
-  const candidates = tipTextCandidates(t);
+  const candidates = tipTextCandidates(view);
   if (!ctx) {
-    shownText.value = candidates[0] ?? t.text;
+    shownText.value = candidates[0] ?? view.text;
     return;
   }
   const cs = getComputedStyle(el);
@@ -72,12 +80,12 @@ function fitTipText() {
   shownText.value =
     candidates.find((s) => ctx.measureText(s).width <= avail) ??
     candidates[candidates.length - 1] ??
-    t.text;
+    view.text;
 }
 
-watch(tip, (t) => {
+watch(tipView, (view) => {
   // 先给一个完整文案，避免首帧空白；下一帧再按实际宽度精调
-  if (t) shownText.value = tipTextCandidates(t)[0] ?? t.text;
+  if (view) shownText.value = tipTextCandidates(view)[0] ?? view.text;
   void nextTick(fitTipText);
 });
 
@@ -158,7 +166,7 @@ watch(pool, (next) => {
   queueIndex = 0;
   if (
     !current ||
-    !next.some((t) => t.keys === current.keys && t.provider === current.provider)
+    !next.some((p) => p.keys === current.keys && p.provider === current.provider)
   ) {
     tip.value = nextTip();
   }
@@ -198,22 +206,22 @@ onUnmounted(() => {
     @mouseleave="setHover(false)"
     @click="openCommandCenter"
   >
-    <template v-if="tip">
+    <template v-if="tipView">
       <span
-        v-if="tip.provider !== 'MyTerm'"
+        v-if="tipView.provider !== 'MyTerm'"
         class="sb-tip-provider"
-        :class="{ 'is-secondary': isSecondaryTip(tip) }"
-        >{{ tip.provider }}</span
+        :class="{ 'is-secondary': isSecondaryTip(tipView) }"
+        >{{ tipView.provider }}</span
       >
       <kbd
         class="sb-tip-key"
-        :class="{ 'is-faded': !tipVisible, 'is-secondary': isSecondaryTip(tip) }"
-        >{{ tip.keys }}</kbd
+        :class="{ 'is-faded': !tipVisible, 'is-secondary': isSecondaryTip(tipView) }"
+        >{{ tipView.keys }}</kbd
       >
       <span
         ref="tipTextEl"
         class="sb-tip-text"
-        :class="{ 'is-faded': !tipVisible, 'is-secondary': isSecondaryTip(tip) }"
+        :class="{ 'is-faded': !tipVisible, 'is-secondary': isSecondaryTip(tipView) }"
         >{{ shownText }}</span
       >
     </template>

@@ -9,6 +9,7 @@ import { computed, nextTick, ref, watch } from "vue";
 import { defineStore } from "pinia";
 import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore } from "./paneStore";
+import { t } from "../lib/i18n";
 
 /** 快速命令条目：name 用于侧栏显示，command 为实际发送内容 */
 export interface QuickCommand {
@@ -49,15 +50,15 @@ const nextId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${++idS
 
 /** 首次启动种子：写库后不再重新注入，用户清空也不会复活 */
 const seedGroups = (): QuickCommandGroup[] => [
-  { id: "qg-seed-sys", name: "系统状态", collapsed: false },
-  { id: "qg-seed-net", name: "网络", collapsed: false },
+  { id: "qg-seed-sys", name: t("quickCmdStore.seedGroupSys"), collapsed: false },
+  { id: "qg-seed-net", name: t("quickCmdStore.seedGroupNet"), collapsed: false },
 ];
 const seedCommands = (): QuickCommand[] => [
-  { id: "qc-seed-1", name: "运行时长", command: "uptime", groupId: "qg-seed-sys", shortcut: null },
-  { id: "qc-seed-2", name: "磁盘占用", command: "df -h", groupId: "qg-seed-sys", shortcut: null },
-  { id: "qc-seed-3", name: "内存", command: "free -m", groupId: "qg-seed-sys", shortcut: null },
-  { id: "qc-seed-4", name: "监听端口", command: "ss -tlnp", groupId: "qg-seed-net", shortcut: null },
-  { id: "qc-seed-5", name: "实时进程", command: "top", groupId: null, shortcut: "Ctrl+Alt+T" },
+  { id: "qc-seed-1", name: t("quickCmdStore.seedUptime"), command: "uptime", groupId: "qg-seed-sys", shortcut: null },
+  { id: "qc-seed-2", name: t("quickCmdStore.seedDisk"), command: "df -h", groupId: "qg-seed-sys", shortcut: null },
+  { id: "qc-seed-3", name: t("quickCmdStore.seedMemory"), command: "free -m", groupId: "qg-seed-sys", shortcut: null },
+  { id: "qc-seed-4", name: t("quickCmdStore.seedPorts"), command: "ss -tlnp", groupId: "qg-seed-net", shortcut: null },
+  { id: "qc-seed-5", name: t("quickCmdStore.seedProcesses"), command: "top", groupId: null, shortcut: "Ctrl+Alt+T" },
 ];
 
 /** 与后端 quick_commands.rs 的快照结构一致 */

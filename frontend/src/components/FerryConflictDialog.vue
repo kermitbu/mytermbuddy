@@ -8,12 +8,13 @@
  */
 import { computed } from "vue";
 import { useFerryStore, type FerryDecision } from "../stores/ferryStore";
+import { t } from "../lib/i18n";
 
 const ferry = useFerryStore();
 
 const targetLabel = computed(() => {
   const key = ferry.pendingConflict?.targetKey ?? "";
-  return key || "目标";
+  return key || t("dialog.ferryConflict.targetFallback");
 });
 
 const decide = (kind: FerryDecision) => {
@@ -27,19 +28,17 @@ const close = () => decide("cancel");
   <Teleport to="body">
     <div class="modal-mask" @click.self="close" v-esc-close="close">
       <div class="modal ferry-conflict-dialog">
-        <div class="modal-title">文件已存在</div>
+        <div class="modal-title">{{ t("dialog.ferryConflict.title") }}</div>
         <div class="modal-body">
-          <p class="fc-desc">
-            目标 <b>{{ targetLabel }}</b> 上已存在同名文件，请选择处理方式。目录会合并，仅同名文件需要确认。
-          </p>
+          <p class="fc-desc">{{ t("dialog.ferryConflict.descPrefix") }}<b>{{ targetLabel }}</b>{{ t("dialog.ferryConflict.descSuffix") }}</p>
           <div class="fc-path" :title="ferry.pendingConflict?.path">{{ ferry.pendingConflict?.path }}</div>
         </div>
         <div class="modal-actions fc-actions">
-          <button class="btn" @click="decide('cancel')">取消</button>
-          <button class="btn" @click="decide('skip')">跳过</button>
-          <button class="btn" @click="decide('skip_all')">全部跳过</button>
-          <button class="btn ok" @click="decide('overwrite')">覆盖</button>
-          <button class="btn ok" @click="decide('overwrite_all')">全部覆盖</button>
+          <button class="btn" @click="decide('cancel')">{{ t("dialog.ferryConflict.cancel") }}</button>
+          <button class="btn" @click="decide('skip')">{{ t("dialog.ferryConflict.skip") }}</button>
+          <button class="btn" @click="decide('skip_all')">{{ t("dialog.ferryConflict.skipAll") }}</button>
+          <button class="btn ok" @click="decide('overwrite')">{{ t("dialog.ferryConflict.overwrite") }}</button>
+          <button class="btn ok" @click="decide('overwrite_all')">{{ t("dialog.ferryConflict.overwriteAll") }}</button>
         </div>
       </div>
     </div>

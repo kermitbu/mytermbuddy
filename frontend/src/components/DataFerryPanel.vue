@@ -17,6 +17,7 @@ import {
   useFerryStore,
   type FerryCandidate,
 } from "../stores/ferryStore";
+import { t } from "../lib/i18n";
 
 const pane = usePaneStore();
 const session = useSessionStore();
@@ -108,10 +109,10 @@ const labelOf = (key: string): string => candidateMap.value.get(key)?.label ?? k
 
 /** 端点状态文本：连接中 / 已就绪 / 连接失败 / 原状态。 */
 const statusOf = (key: string): string => {
-  if (ferry.connecting.includes(key)) return "连接中…";
-  if (ferry.errors[key]) return "连接失败";
-  if (ferry.prepared[key]) return "已就绪";
-  return candidateMap.value.get(key)?.connected ? "已连接" : "可连接";
+  if (ferry.connecting.includes(key)) return t("ferry.connecting");
+  if (ferry.errors[key]) return t("ferry.connectFailed");
+  if (ferry.prepared[key]) return t("ferry.ready");
+  return candidateMap.value.get(key)?.connected ? t("ferry.connected") : t("ferry.connectable");
 };
 
 /** 选择端点后立刻按需连接：浏览与传输都依赖已就绪的 handle。 */
@@ -175,7 +176,7 @@ const openBrowseSource = async () => {
   const key = ferry.sourceKey;
   const candidate = candidateMap.value.get(key);
   if (!candidate) {
-    ferry.showNotice("请先选择源端点");
+    ferry.showNotice(t("ferry.selectSourceFirst"));
     return;
   }
   const ready = ferry.prepared[key] ?? (await ferry.prepare(candidate));
@@ -205,21 +206,21 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="ferry-panel">
-    <div class="ferry-tip">源主机 → 多目标主机，经本机流式转发，不落本地磁盘。</div>
+    <div class="ferry-tip">{{ t("ferry.tip") }}</div>
 
     <!-- 上部：源（单选 + 源路径） -->
     <div class="ferry-group">
-      <div class="ferry-group-title">源</div>
+      <div class="ferry-group-title">{{ t("ferry.source") }}</div>
       <div v-if="candidates.length" class="ferry-source-row">
         <select class="ferry-select" :value="ferry.sourceKey" @change="onSourceChange">
-          <option value="">选择源主机…</option>
+          <option value="">{{ t("ferry.selectSource") }}</option>
           <option v-for="c in candidates" :key="c.key" :value="c.key">{{ c.label }}</option>
         </select>
         <span v-if="ferry.sourceKey" class="ferry-status" :class="{ ready: !!ferry.prepared[ferry.sourceKey] }">
           {{ statusOf(ferry.sourceKey) }}
         </span>
       </div>
-      <div v-else class="ferry-empty">暂无 SSH 会话或主机，请先在「会话管理」添加连接。</div>
+      <div v-else class="ferry-empty">{{ t("ferry.noCandidates") }}</div>
       <div class="ferry-field-row ferry-source-path">
         <input
           v-model="ferry.sourcePath"
@@ -227,16 +228,16 @@ onBeforeUnmount(() => {
           placeholder="/data/source"
           spellcheck="false"
         />
-        <button class="ferry-btn small" :disabled="!ferry.sourceKey" @click="openBrowseSource">浏览…</button>
+        <button class="ferry-btn small" :disabled="!ferry.sourceKey" @click="openBrowseSource">{{ t("ferry.browse") }}</button>
       </div>
     </div>
 
     <!-- 下部：目标（每块一个目标：目标主机 + 该目标独立路径） -->
     <div class="ferry-group">
       <div class="ferry-group-head">
-        <span class="ferry-group-title">目标（{{ ferry.targetKeys.length }}）</span>
+        <span class="ferry-group-title">{{ t("ferry.targets", { count: ferry.targetKeys.length }) }}</span>
         <button class="ferry-btn small" :disabled="!availableTargets.length" @click="addTarget">
-          + 添加目标
+          {{ t("ferry.addTarget") }}
         </button>
       </div>
 
@@ -248,63 +249,63 @@ onBeforeUnmount(() => {
               <option v-for="c in targetOptions(key)" :key="c.key" :value="c.key">{{ c.label }}</option>
             </select>
             <span class="ferry-status" :class="{ ready: !!ferry.prepared[key] }">{{ statusOf(key) }}</span>
-            <button class="ferry-icon-btn" title="移除目标" @click="removeTarget(key)">×</button>
+            <button class="ferry-icon-btn" :title="t('ferry.removeTarget')" @click="removeTarget(key)">×</button>
           </div>
           <div class="ferry-field-row">
             <input
               class="ferry-input"
               :value="ferry.targetPaths[key] ?? ''"
-              placeholder="目标父目录，如 /tmp"
+              :placeholder="t('ferry.targetPathPlaceholder')"
               spellcheck="false"
               @input="onTargetPathInput(key, $event)"
             />
-            <button class="ferry-btn small" @click="openBrowseTarget(key)">浏览…</button>
+            <button class="ferry-btn small" @click="openBrowseTarget(key)">{{ t("ferry.browse") }}</button>
           </div>
         </div>
       </div>
-      <div v-else class="ferry-empty">点「+ 添加目标」选择接收文件的主机。</div>
+      <div v-else class="ferry-empty">{{ t("ferry.emptyTargets") }}</div>
     </div>
 
     <div class="ferry-actions">
-      <button class="ferry-btn" :disabled="!ferry.transferring" @click="ferry.cancel">取消</button>
+      <button class="ferry-btn" :disabled="!ferry.transferring" @click="ferry.cancel">{{ t("ferry.cancel") }}</button>
       <button
         class="ferry-btn primary"
         :disabled="ferry.transferring"
         @click="startTransfer"
       >
-        {{ ferry.transferring ? "摆渡中…" : "开始摆渡" }}
+        {{ ferry.transferring ? t("ferry.transferring") : t("ferry.start") }}
       </button>
     </div>
 
     <div v-if="ferry.notice" class="ferry-notice">{{ ferry.notice }}</div>
 
     <div v-if="Object.keys(ferry.progress).length" class="ferry-group">
-      <div class="ferry-group-title">传输进度</div>
+      <div class="ferry-group-title">{{ t("ferry.progress") }}</div>
       <div v-for="(p, key) in ferry.progress" :key="key" class="ferry-progress-item">
         <div class="ferry-progress-head">
           <span>{{ labelOf(key) }}</span>
           <span>
-            已完成 {{ p.files }} 个<template v-if="p.skipped"> · 跳过 {{ p.skipped }}</template>
+            {{ t("ferry.filesDone", { count: p.files }) }}<template v-if="p.skipped">{{ t("ferry.skippedInline", { count: p.skipped }) }}</template>
           </span>
         </div>
         <div class="ferry-bar">
           <span :style="{ width: `${currentPct(p)}%` }" />
         </div>
         <div class="ferry-progress-path" :title="p.path">
-          <template v-if="p.phase === 'skip'">跳过：{{ p.path }}</template>
+          <template v-if="p.phase === 'skip'">{{ t("ferry.skippedPath", { path: p.path }) }}</template>
           <template v-else-if="p.phase === 'done'">✓ {{ p.path }}</template>
           <template v-else>{{ p.path }}</template>
         </div>
         <div class="ferry-progress-meta">
-          累计 {{ formatBytes(p.doneBytes) }}
-          <template v-if="p.phase === 'file' && p.total > 0"> · 当前 {{ currentPct(p) }}%</template>
+          {{ t("ferry.accumulated", { size: formatBytes(p.doneBytes) }) }}
+          <template v-if="p.phase === 'file' && p.total > 0">{{ t("ferry.currentPercent", { pct: currentPct(p) }) }}</template>
         </div>
       </div>
     </div>
 
     <!-- 成功结果已由进度区汇总，这里只保留失败目标，避免重复展示 -->
     <div v-if="failedResults.length" class="ferry-group">
-      <div class="ferry-group-title">失败目标</div>
+      <div class="ferry-group-title">{{ t("ferry.failedTargets") }}</div>
       <div v-for="r in failedResults" :key="r.targetKey" class="ferry-result fail">
         <span>{{ labelOf(r.targetKey) }}</span>
         <span>{{ r.message }}</span>

@@ -17,6 +17,7 @@ import {
   type QuickCommandGroup,
 } from "../stores/quickCommandStore";
 import { usePanelStore } from "../stores/panelStore";
+import { t } from "../lib/i18n";
 
 const qc = useQuickCommandStore();
 const panel = usePanelStore();
@@ -70,18 +71,23 @@ const showTip = (msg: string) => {
 const onSend = (command: QuickCommand) => {
   // 主区没有终端内容时不允许把命令输入到终端（图标已禁用，这里兜底）
   if (!panel.hasTerminalContent) {
-    showTip("请先打开终端会话并回到主区");
+    showTip(t("quickCmd.needTerminal"));
     return;
   }
   void qc.sendCommand(command.id).then((res) => {
     if (!res.ok && !res.target) {
-      showTip("请先打开一个终端，再发送快速命令");
+      showTip(t("quickCmd.noTerminalSend"));
       return;
     }
     if (res.ok) {
-      showTip(`已发送「${res.name}」到 ${res.target ?? "当前终端"}`);
+      showTip(t("quickCmd.sent", { name: res.name, target: res.target ?? t("quickCmd.currentTerminal") }));
     } else {
-      showTip(`发送失败（${res.target ?? "当前终端"}）：${res.error ?? "未知错误"}`);
+      showTip(
+        t("quickCmd.sendFailed", {
+          target: res.target ?? t("quickCmd.currentTerminal"),
+          error: res.error ?? t("quickCmd.unknownError"),
+        }),
+      );
     }
   });
 };
@@ -89,11 +95,21 @@ const onSend = (command: QuickCommand) => {
 const onShortcutTriggered = (e: Event) => {
   const d = (e as CustomEvent<{ name: string; ok: boolean; target: string | null; error?: string }>).detail;
   if (d.ok) {
-    showTip(`快捷键已触发「${d.name}」（已发送到 ${d.target ?? "当前终端"}）`);
+    showTip(
+      t("quickCmd.shortcutSent", {
+        name: d.name,
+        target: d.target ?? t("quickCmd.currentTerminal"),
+      }),
+    );
   } else if (!d.target) {
-    showTip("请先打开一个终端，再触发快捷键");
+    showTip(t("quickCmd.shortcutNoTerminal"));
   } else {
-    showTip(`快捷键发送失败（${d.target}）：${d.error ?? "未知错误"}`);
+    showTip(
+      t("quickCmd.shortcutFailed", {
+        target: d.target,
+        error: d.error ?? t("quickCmd.unknownError"),
+      }),
+    );
   }
 };
 onMounted(() =>
@@ -204,8 +220,8 @@ const onCtxGlobalPointerDown = (ev: PointerEvent) => {
   }
   // 选中态：点击面板外（其它面板 / 终端区 / 弹窗）取消，与主机列表点击别处取消选中一致；
   // 点面板内部（含命令行选中、折叠）不打扰
-  const t = ev.target instanceof Node ? ev.target : null;
-  if (t && panelRootEl.value?.contains(t)) return;
+  const node = ev.target instanceof Node ? ev.target : null;
+  if (node && panelRootEl.value?.contains(node)) return;
   qc.clearSelect();
 };
 const onCtxGlobalKeyDown = (ev: KeyboardEvent) => {
@@ -215,18 +231,18 @@ const onCtxGlobalKeyDown = (ev: KeyboardEvent) => {
   }
 };
 const ctxEditCommand = () => {
-  const t = ctxMenu.value?.target;
-  if (t?.kind === "command") openCommandDialog(t.command);
+  const target = ctxMenu.value?.target;
+  if (target?.kind === "command") openCommandDialog(target.command);
   closeCtx();
 };
 const ctxDeleteCommand = () => {
-  const t = ctxMenu.value?.target;
-  if (t?.kind === "command") qc.removeCommand(t.command.id);
+  const target = ctxMenu.value?.target;
+  if (target?.kind === "command") qc.removeCommand(target.command.id);
   closeCtx();
 };
 const ctxDeleteGroup = () => {
-  const t = ctxMenu.value?.target;
-  if (t?.kind === "group") qc.removeGroup(t.group.id);
+  const target = ctxMenu.value?.target;
+  if (target?.kind === "group") qc.removeGroup(target.group.id);
   closeCtx();
 };
 onMounted(() => {
@@ -255,7 +271,7 @@ onUnmounted(() => {
               <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
             </span>
             <span class="qc-group-name">{{ row.group.name }}</span>
-            <span class="qc-count">{{ qc.commandsIn(row.group.id).length }} 条</span>
+            <span class="qc-count">{{ t("quickCmd.count", { count: qc.commandsIn(row.group.id).length }) }}</span>
           </div>
           <!-- 命令行：与历史面板同款行布局 —— 主体 + 右侧快捷键 + 最右执行箭头 -->
           <div
@@ -275,7 +291,7 @@ onUnmounted(() => {
                 <span
                   v-if="row.command.shortcut"
                   class="qc-key"
-                  :title="`快捷键 ${row.command.shortcut}`"
+                  :title="t('quickCmd.shortcutTitle', { shortcut: row.command.shortcut })"
                 >{{ row.command.shortcut }}</span>
               </div>
             </div>
@@ -283,7 +299,7 @@ onUnmounted(() => {
               <button
                 class="ch-act qc-send"
                 :disabled="!panel.hasTerminalContent"
-                :title="panel.hasTerminalContent ? '发送到当前终端' : '请先打开终端会话并回到主区'"
+                :title="panel.hasTerminalContent ? t('quickCmd.sendTitle') : t('quickCmd.needTerminal')"
                 @click.stop="onSend(row.command)"
               >
                 <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8h8M9.5 4.5L13 8l-3.5 3.5" /></svg>
@@ -291,7 +307,7 @@ onUnmounted(() => {
             </div>
           </div>
         </template>
-        <div v-if="!rows.length" class="sp-empty">暂无快速命令，点击 ＋ 新建</div>
+        <div v-if="!rows.length" class="sp-empty">{{ t("quickCmd.empty") }}</div>
       </div>
       <div v-if="sendTip" class="qc-tip">{{ sendTip }}</div>
     </section>
@@ -307,12 +323,12 @@ onUnmounted(() => {
       @pointerdown.stop
     >
       <template v-if="ctxMenu?.target.kind === 'command'">
-        <button class="ctx-item" @click="ctxEditCommand">编辑命令</button>
+        <button class="ctx-item" @click="ctxEditCommand">{{ t("quickCmd.editCommand") }}</button>
         <div class="ctx-sep" />
-        <button class="ctx-item ctx-danger" @click="ctxDeleteCommand">删除命令</button>
+        <button class="ctx-item ctx-danger" @click="ctxDeleteCommand">{{ t("quickCmd.deleteCommand") }}</button>
       </template>
       <template v-else>
-        <button class="ctx-item ctx-danger" @click="ctxDeleteGroup">删除分组（组内命令移到未分组）</button>
+        <button class="ctx-item ctx-danger" @click="ctxDeleteGroup">{{ t("quickCmd.deleteGroup") }}</button>
       </template>
     </div>
   </Teleport>
@@ -326,44 +342,44 @@ onUnmounted(() => {
       v-esc-close="() => (showCommandDialog = false)"
     >
       <div class="modal">
-        <div class="modal-title">{{ editingId ? "编辑命令" : "新建命令" }}</div>
+        <div class="modal-title">{{ editingId ? t("quickCmd.editCommand") : t("quickCmd.newCommand") }}</div>
         <div class="modal-body">
           <p class="modal-desc">
-            保存常用命令，点击 ▶ 发送到当前活动终端。名称可空，缺省取命令首词；快捷键录制时避免浏览器/系统保留组合（如 Ctrl+W/T/N）。
+            {{ t("quickCmd.dialogDesc") }}
           </p>
           <label class="modal-row">
-            <span>名称</span>
-            <input v-model="cmdName" placeholder="如 清理日志（可空）" @keyup.enter="confirmCommand" />
+            <span>{{ t("quickCmd.name") }}</span>
+            <input v-model="cmdName" :placeholder="t('quickCmd.namePlaceholder')" @keyup.enter="confirmCommand" />
           </label>
           <label class="modal-row">
-            <span>命令</span>
-            <input v-model="cmdCommand" placeholder="如 sudo journalctl --vacuum-time=7d" @keyup.enter="confirmCommand" />
+            <span>{{ t("quickCmd.command") }}</span>
+            <input v-model="cmdCommand" :placeholder="t('quickCmd.commandPlaceholder')" @keyup.enter="confirmCommand" />
           </label>
           <label class="modal-row">
-            <span>快捷键</span>
+            <span>{{ t("quickCmd.shortcut") }}</span>
             <div class="shortcut-box">
               <input
                 class="shortcut-input"
                 data-esc-ignore
                 :value="cmdShortcut ?? ''"
-                placeholder="点击后按下组合键（Esc 清除）"
+                :placeholder="t('quickCmd.shortcutPlaceholder')"
                 readonly
                 @keydown="onShortcutKeydown"
               />
               <button
                 v-if="cmdShortcut"
                 class="shortcut-clear"
-                title="清除快捷键"
+                :title="t('quickCmd.clearShortcut')"
                 @click="cmdShortcut = null"
               >×</button>
             </div>
           </label>
           <label class="modal-row">
-            <span>分组</span>
+            <span>{{ t("quickCmd.group") }}</span>
             <div class="group-combo">
               <input
                 v-model="cmdGroupName"
-                placeholder="选择已有分组或输入新分组（可空）"
+                :placeholder="t('quickCmd.groupPlaceholder')"
                 @focus="groupOpen = true"
                 @blur="groupOpen = false"
                 @keyup.enter="confirmCommand"
@@ -381,8 +397,8 @@ onUnmounted(() => {
           </label>
         </div>
         <div class="modal-actions">
-          <button class="btn" @click="showCommandDialog = false">取消</button>
-          <button class="btn ok" @click="confirmCommand">{{ editingId ? "保存" : "确定" }}</button>
+          <button class="btn" @click="showCommandDialog = false">{{ t("quickCmd.cancel") }}</button>
+          <button class="btn ok" @click="confirmCommand">{{ editingId ? t("quickCmd.save") : t("quickCmd.ok") }}</button>
         </div>
       </div>
     </div>
@@ -397,17 +413,17 @@ onUnmounted(() => {
       v-esc-close="() => (showGroupDialog = false)"
     >
       <div class="modal">
-        <div class="modal-title">新建分组</div>
+        <div class="modal-title">{{ t("quickCmd.newGroup") }}</div>
         <div class="modal-body">
-          <p class="modal-desc">新建一个快速命令分组（如按用途划分：系统状态、网络、日志排查）。</p>
+          <p class="modal-desc">{{ t("quickCmd.groupDialogDesc") }}</p>
           <label class="modal-row">
-            <span>名称</span>
-            <input v-model="groupNameInput" placeholder="如 日志排查" @keyup.enter="confirmCreateGroup" />
+            <span>{{ t("quickCmd.name") }}</span>
+            <input v-model="groupNameInput" :placeholder="t('quickCmd.groupNamePlaceholder')" @keyup.enter="confirmCreateGroup" />
           </label>
         </div>
         <div class="modal-actions">
-          <button class="btn" @click="showGroupDialog = false">取消</button>
-          <button class="btn ok" @click="confirmCreateGroup">确定</button>
+          <button class="btn" @click="showGroupDialog = false">{{ t("quickCmd.cancel") }}</button>
+          <button class="btn ok" @click="confirmCreateGroup">{{ t("quickCmd.ok") }}</button>
         </div>
       </div>
     </div>

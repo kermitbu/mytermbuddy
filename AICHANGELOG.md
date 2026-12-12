@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-12 前端中文文案全量接入 i18n（除注释与终端输出）
+- 背景/动机：上一期只覆盖主界面外壳与设置页，功能面板、对话框、命令中心、状态栏轮播提示、终端右键菜单、AI 模式与 store 内提示仍是写死中文，英文界面下中英混杂。本期把前端剩余的用户可见文案全部改为 `t()` 取值。
+- 关键改动点：
+  1. `frontend/src/lib/i18n/` 新增四组中英分片：`panels`（309 键：会话/分组树/搜索/命令历史/快速命令/SSH 密钥/资源监控/数据摆渡/摆渡浏览与冲突弹窗/SFTP）、`dialogs`（280 键：新建与编辑主机/关于/X11 缺失/广播目标/广播条与广播视图/主机标签栏/命令中心/状态栏轮播）、`terminal`（62 键：PaneView 标签栏与右键菜单、TerminalCanvas 右键菜单/AI 模式画布/断线与启动提示）、`stores`（30 键：会话与 tab 命名、AI 错误、数据摆渡 notice、快速命令种子数据、本地环境分组显示名）；`i18n.ts` 由内联字典改为 `baseZh/baseEn` + 各分片合并，键总数 865，中英一一对应。
+  2. 会随状态变化的文案改为「存键、渲染期取值」：`lib/statusTips.ts` 的提示由 `text/long/scene/detail` 改为 `textKey/longKey/sceneKey/detailKey` 并新增 `resolveTip()`；`lib/commands.ts` 的 `CommandItem` 由 `label/group` 改为 `labelKey/groupKey` + 可选 `labelParams`，`CommandCenter` 按当前语言匹配搜索；`StatusTips.vue` 改为在 computed 中解析文案，并 `watch` 解析结果重新测量宽度。
+  3. 专项修正：`theme.ts` 的 `ACCENT_SWATCHES` 增加 `labelEn` 并新增 `swatchLabel()`（英文界面取 `labelEn`），终端右键字符高亮色板与 tab 色板 tooltip/无障碍名跟随语言；`ThemePreset` 增加 `labelEn` 与 `themeLabel()`，中国风主题给出英文名（玄青 Ink Celadon、宫墙 Palace Wall、青花瓷 Blue Porcelain、水墨 Ink Wash）并把「高对比度」译为 High Contrast，设置页主题卡片标题/tooltip 与命令中心「切换主题」条目都按当前语言取；`sessionStore` 新增 `groupDisplayName()`，把与后端共用的常量分组名「本地环境」只在展示层翻译（`GroupTree` 分组标题与删除确认、`NewHostDialog` 分组下拉）。
+  4. 模板内联标签的说明文案改为「前缀键 + 标签 + 后缀键」拆分，未新增 `v-html`；带变量的文案统一用 `{name}` 占位。
+- 约束与权衡：不翻译代码注释、`console.*` 日志、`invoke` 命令与参数、事件名、CSS 类名、正则与协议常量；与后端做等值比较的字面量保持中文（`SftpPanel` 的「目标会话未连接」「无法使用 SFTP」、`ferryStore` 的「已取消」、`sessionStore` 的 `LOCAL_ENV_GROUP` 常量本身）；主题名中英各一套（专有名词不复用描述，`labelEn` 仅界面展示用，配置里仍存主题 id）；后端 Rust 返回的错误与提示文案、终端输出本身不受界面语言影响。
+- 验证：环境无 node 运行时，`vue-tsc --noEmit` / `vite build` 未执行；改用脚本自检——四组中英分片键集合完全一致且无重复（309/280/62/30），全库 692 处静态键引用均有定义、无动态拼键；用仓库内 `esbuild` 原生二进制对 39 个改动的 `.ts` 与 `.vue` `<script>` 块做语法校验全部通过；模板区已无中文、属性引号与 `{{ }}` 配平；语言切换后的实际观感与布局回归需实机确认。
+
 ## 2026-12-12 界面语言支持英文（自建 i18n + 主界面/设置页双语）
 - 背景/动机：设置页「外观 → 界面语言」有「简体中文 / English」两项，但 `config.language` 从未被任何界面读取，选 English 没有任何效果。本期先建轻量 i18n 框架，并让主界面外壳与设置页跟随语言切换，其余功能面板后续按同一字典补齐。
 - 关键改动点：

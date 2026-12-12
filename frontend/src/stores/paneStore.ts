@@ -21,6 +21,7 @@ import { useSessionStore } from "./sessionStore";
 import { useConfigStore } from "./configStore";
 import { usePinnedStore } from "./pinnedStore";
 import { emitSessionMeta } from "./termRegistry";
+import { t } from "../lib/i18n";
 
 /** 终端 tab（每个 tab 对应一个真实后端会话/PTY，sessionId 全局唯一） */
 export interface TermTab {
@@ -594,7 +595,8 @@ export const usePaneStore = defineStore("pane", () => {
   };
 
   /** 终端 tab 基础名（去掉标题里的「序号. 」前缀），复制时据此拼新序号 */
-  const tabBaseName = (t: TermTab): string => t.title.replace(/^\d+\.\s*/, "") || "终端";
+  const tabBaseName = (tab: TermTab): string =>
+    tab.title.replace(/^\d+\.\s*/, "") || t("paneStore.defaultTabName");
 
   /**
    * 复制 tab：以相同的 shell / 起始目录 / SSH 连接参数新开一个后端会话，
@@ -648,11 +650,11 @@ export const usePaneStore = defineStore("pane", () => {
     walk(root.value);
     const count = useSessionStore().broadcastTargets.length;
     if (slot.v) {
-      slot.v.tab.title = `群发 (${count})`;
+      slot.v.tab.title = t("paneStore.broadcastTabTitle", { count });
       activateTab(slot.v.paneId, slot.v.tab.id);
       return;
     }
-    const tab: TermTab = { id: BROADCAST_TAB_ID, title: `群发 (${count})`, kind: "broadcast" };
+    const tab: TermTab = { id: BROADCAST_TAB_ID, title: t("paneStore.broadcastTabTitle", { count }), kind: "broadcast" };
     const target =
       (activePaneId.value ? findLeaf(root.value, activePaneId.value) : null) ?? firstLeaf(root.value);
     if (target) {

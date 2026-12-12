@@ -19,10 +19,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore, type PaneNode, type TermTab } from "../stores/paneStore";
 import { sessionTabLabel, useSessionStore } from "../stores/sessionStore";
 import { useConfigStore } from "../stores/configStore";
-import { ACCENT_SWATCHES } from "../theme/theme";
+import { ACCENT_SWATCHES, swatchLabel } from "../theme/theme";
 import TerminalCanvas from "./TerminalCanvas.vue";
 import BroadcastView from "./BroadcastView.vue";
 import { glyphColor, hostGlyph, hostGlyphColor, NERD, nf } from "../theme/nerdIcons";
+import { t } from "../lib/i18n";
 
 /** 色板 hover 预览：只作用于右键菜单当前指向的 tab，离开色块即恢复，不写入 store */
 const preview = ref<{ tabId: string; color: string } | null>(null);
@@ -57,12 +58,12 @@ const displaySwatches = computed(() => {
   const out: { hex: string; label: string; custom: boolean }[] = [];
   for (const hex of recentTagColors.value) {
     seen.add(hex.toLowerCase());
-    out.push({ hex, label: "最近使用", custom: true });
+    out.push({ hex, label: t("term.swatch.recent"), custom: true });
   }
   for (const c of ACCENT_SWATCHES) {
     if (seen.has(c.hex.toLowerCase())) continue;
     seen.add(c.hex.toLowerCase());
-    out.push({ hex: c.hex, label: c.label, custom: false });
+    out.push({ hex: c.hex, label: swatchLabel(c), custom: false });
     if (out.length >= MAX_DISPLAY_COLORS) break;
   }
   return out.slice(0, MAX_DISPLAY_COLORS);
@@ -497,7 +498,7 @@ onUnmounted(() => {
         <button
           class="tab-arrow is-left"
           :disabled="!canScrollLeft"
-          title="向左滚动"
+          :title="t('term.tabbar.scrollLeft')"
           @click="scrollTabs(-1)"
         >
           <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -515,45 +516,45 @@ onUnmounted(() => {
       >
         <!-- barTabs：过滤被隐藏主机的 tab（激活中的例外），见 script 内 barTabs 注释 -->
         <div
-          v-for="t in barTabs"
-          :key="t.id"
+          v-for="tab in barTabs"
+          :key="tab.id"
           class="t-tab"
-          :class="{ 'is-active': t.id === node.activeTabId, 'is-drop-target': dropTargetTabId === t.id, 'is-dead': t.disconnected === true }"
-          :style="tabStyle(t)"
-          :draggable="editingTabId !== t.id"
-          :title="t.title"
-          @click="onTabClick(node.id, t)"
-          @dragstart="store.beginTabDrag(node.id, t.id, $event)"
+          :class="{ 'is-active': tab.id === node.activeTabId, 'is-drop-target': dropTargetTabId === tab.id, 'is-dead': tab.disconnected === true }"
+          :style="tabStyle(tab)"
+          :draggable="editingTabId !== tab.id"
+          :title="tab.title"
+          @click="onTabClick(node.id, tab)"
+          @dragstart="store.beginTabDrag(node.id, tab.id, $event)"
           @dragend="store.endTabDrag(); clearDropTarget()"
-          @dragover.prevent="onTabDragOver(t)"
+          @dragover.prevent="onTabDragOver(tab)"
           @dragleave="clearDropTarget"
-          @drop.stop="onTabDrop(t)"
-          @contextmenu.prevent="openTabMenu($event, t)"
+          @drop.stop="onTabDrop(tab)"
+          @contextmenu.prevent="openTabMenu($event, tab)"
         >
           <input
-            v-if="editingTabId === t.id"
+            v-if="editingTabId === tab.id"
             v-model="editingName"
             v-focus
             class="t-rename"
             :size="Math.max(4, editingName.length || 4)"
             @click.stop
-            @keydown.enter="commitTabRename(t)"
+            @keydown.enter="commitTabRename(tab)"
             @keydown.esc="cancelTabRename"
-            @blur="commitTabRename(t)"
+            @blur="commitTabRename(tab)"
           />
           <template v-else>
-            <span class="t-ico" :style="tabColor(t) ? { color: tabColor(t) } : null">{{ nf(tabGlyph(t)) }}</span>
-            <span class="t-title" @dblclick="onTabTitleDblClick(t)">{{ subTabTitle(t) }}</span>
+            <span class="t-ico" :style="tabColor(tab) ? { color: tabColor(tab) } : null">{{ nf(tabGlyph(tab)) }}</span>
+            <span class="t-title" @dblclick="onTabTitleDblClick(tab)">{{ subTabTitle(tab) }}</span>
             <!-- SSH 断开标记：远程断线后 tab 保留（激活自动重连），红点提示状态 -->
-            <span v-if="t.disconnected" class="t-dead-dot" title="连接已断开 · 重新激活此标签页时自动重连" />
+            <span v-if="tab.disconnected" class="t-dead-dot" :title="t('term.tab.disconnected')" />
           </template>
-          <span class="t-close" title="关闭" @click.stop="closeTabAndSession(t)">×</span>
+          <span class="t-close" :title="t('term.tab.close')" @click.stop="closeTabAndSession(tab)">×</span>
         </div>
         <!-- 新建子标签：紧跟最后一个标签（浏览器式），标签溢出时随标签条一起滚动 -->
         <button
           class="tab-new"
           :disabled="!canNewSubTab"
-          :title="canNewSubTab ? '新建子标签页' : '群发视图不支持新建标签页'"
+          :title="canNewSubTab ? t('term.tab.newSubTab') : t('term.tab.newSubTabDisabled')"
           @click="onNewSubTab"
         >
           <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -565,7 +566,7 @@ onUnmounted(() => {
         <button
           class="tab-arrow is-right"
           :disabled="!canScrollRight"
-          title="向右滚动"
+          :title="t('term.tabbar.scrollRight')"
           @click="scrollTabs(1)"
         >
           <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -599,7 +600,7 @@ onUnmounted(() => {
           :active="t.id === node.activeTabId && node.id === store.activePaneId"
         />
       </template>
-      <div v-if="!node.tabs.length" class="canvas-empty">无标签页 · 拖入 tab 或从左侧「会话管理」打开</div>
+      <div v-if="!node.tabs.length" class="canvas-empty">{{ t("term.pane.empty") }}</div>
 
       <!-- tab 拖放放置指示（边缘分屏区 / 中心移动区） -->
       <div
@@ -618,10 +619,10 @@ onUnmounted(() => {
         :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
         @pointerdown.stop
       >
-        <button class="ctx-item" @click="renameFromMenu">重命名</button>
+        <button class="ctx-item" @click="renameFromMenu">{{ t("term.ctx.rename") }}</button>
         <div class="ctx-sep" />
         <!-- 标签颜色：色板直接平铺在一级菜单里，hover 即预览、点击即应用，比二级子菜单少一层交互 -->
-        <div class="ctx-label">标签颜色</div>
+        <div class="ctx-label">{{ t("term.ctx.tagColor") }}</div>
         <div class="tag-swatches">
           <!-- 最多 11 个色板（最近使用优先、预设色板兜底）+ 最后 1 格是自定义颜色按钮 = 12 格 / 2 行 -->
           <button
@@ -632,7 +633,7 @@ onUnmounted(() => {
             :class="{ sel: menu.tab.tagColor === c.hex }"
             :style="{ background: c.hex }"
             :title="c.label"
-            :aria-label="`标签颜色：${c.label}`"
+            :aria-label="t('term.ctx.tagColorAria', { label: c.label })"
             @mouseenter="previewSwatch(c.hex)"
             @mouseleave="clearSwatchPreview"
             @focus="previewSwatch(c.hex)"
@@ -644,8 +645,8 @@ onUnmounted(() => {
             ref="customColorPicker"
             type="color"
             class="tag-swatch tag-swatch-custom"
-            title="自定义颜色"
-            aria-label="自定义颜色"
+            :title="t('term.ctx.customColor')"
+            :aria-label="t('term.ctx.customColor')"
             :value="menu?.tab.tagColor ?? '#7aa2f7'"
             @focus="colorPickerOpen = true"
             @blur="colorPickerOpen = false"
@@ -656,18 +657,18 @@ onUnmounted(() => {
           class="ctx-item tag-clear"
           :disabled="!menu.tab.tagColor"
           @click="applyTabColor(null)"
-        >清除颜色</button>
+        >{{ t("term.ctx.clearColor") }}</button>
         <div class="ctx-sep" />
         <button
           class="ctx-item"
           :disabled="menu.tab.kind === 'broadcast'"
-          title="以相同的 shell / 目录 / SSH 参数再开一个会话"
+          :title="t('term.ctx.duplicateTitle')"
           @click="duplicateFromMenu"
-        >复制标签页</button>
-        <button class="ctx-item" @click="closeFromMenu">关闭标签页</button>
+        >{{ t("term.ctx.duplicate") }}</button>
+        <button class="ctx-item" @click="closeFromMenu">{{ t("term.ctx.close") }}</button>
         <div class="ctx-sep" />
-        <button class="ctx-item" @click="splitFromMenu('horizontal')">向右拆分</button>
-        <button class="ctx-item" @click="splitFromMenu('vertical')">向下拆分</button>
+        <button class="ctx-item" @click="splitFromMenu('horizontal')">{{ t("term.ctx.splitRight") }}</button>
+        <button class="ctx-item" @click="splitFromMenu('vertical')">{{ t("term.ctx.splitDown") }}</button>
       </div>
     </Teleport>
   </div>

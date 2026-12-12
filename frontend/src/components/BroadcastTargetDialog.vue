@@ -11,6 +11,7 @@
 import { computed, ref } from "vue";
 import { useSessionStore, type BroadcastTarget } from "../stores/sessionStore";
 import { usePaneStore, type PaneNode, type TermTab } from "../stores/paneStore";
+import { t } from "../lib/i18n";
 
 const session = useSessionStore();
 const pane = usePaneStore();
@@ -33,16 +34,16 @@ const openSessions = computed(() => {
   const walk = (node: PaneNode | null) => {
     if (!node) return;
     if (node.kind === "leaf") {
-      for (const t of node.tabs) {
-        if (t.kind !== "broadcast" && t.sessionId) {
+      for (const tab of node.tabs) {
+        if (tab.kind !== "broadcast" && tab.sessionId) {
           out.push({
-            key: t.sessionId,
-            label: t.title,
-            sessionId: t.sessionId,
-            hostId: t.hostId,
-            shell: t.shell,
-            cwd: t.cwd,
-            ssh: t.ssh,
+            key: tab.sessionId,
+            label: tab.title,
+            sessionId: tab.sessionId,
+            hostId: tab.hostId,
+            shell: tab.shell,
+            cwd: tab.cwd,
+            ssh: tab.ssh,
           });
         }
       }
@@ -84,7 +85,7 @@ const managedHosts = computed(() =>
 );
 
 /** 预填当前已选目标，便于二次编辑 */
-const selected = ref<Set<string>>(new Set(session.broadcastTargets.map((t) => t.key)));
+const selected = ref<Set<string>>(new Set(session.broadcastTargets.map((target) => target.key)));
 
 const toggle = (key: string) => {
   const next = new Set(selected.value);
@@ -136,44 +137,44 @@ const cancel = () => emit("close");
   <Teleport to="body">
     <div class="modal-mask" @click.self="cancel" v-esc-close="cancel">
       <div class="modal bc-dialog">
-        <div class="modal-title">选择群发目标</div>
+        <div class="modal-title">{{ t("dialog.broadcastTarget.title") }}</div>
         <div class="modal-body">
           <p class="modal-desc">
-            勾选已打开的会话或已管理的主机，确认后为每台目标建立独立会话并形成一个群发视图。
+            {{ t("dialog.broadcastTarget.desc") }}
           </p>
 
           <div class="bc-group">
-            <div class="bc-group-title">已打开的会话（{{ openSessions.length }}）</div>
+            <div class="bc-group-title">{{ t("dialog.broadcastTarget.openSessions", { count: openSessions.length }) }}</div>
             <div v-if="openSessions.length" class="bc-list">
               <label v-for="o in openSessions" :key="o.key" class="bc-item" @click="toggle(o.key)">
                 <span class="bc-check" :class="{ on: selected.has(o.key) }">
                   <svg v-if="selected.has(o.key)" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.5 3.5L13 5" /></svg>
                 </span>
-                <span class="bc-tag session">会话</span>
+                <span class="bc-tag session">{{ t("broadcast.tagSession") }}</span>
                 <span class="bc-label">{{ o.label }}</span>
               </label>
             </div>
-            <div v-else class="bc-empty">主区暂无已打开的终端</div>
+            <div v-else class="bc-empty">{{ t("dialog.broadcastTarget.noOpenSessions") }}</div>
           </div>
 
           <div class="bc-group">
-            <div class="bc-group-title">已管理的主机（{{ managedHosts.length }}）</div>
+            <div class="bc-group-title">{{ t("dialog.broadcastTarget.managedHosts", { count: managedHosts.length }) }}</div>
             <div v-if="managedHosts.length" class="bc-list">
               <label v-for="h in managedHosts" :key="h.key" class="bc-item" @click="toggle(h.key)">
                 <span class="bc-check" :class="{ on: selected.has(h.key) }">
                   <svg v-if="selected.has(h.key)" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.5 3.5L13 5" /></svg>
                 </span>
-                <span class="bc-tag host">主机</span>
+                <span class="bc-tag host">{{ t("broadcast.tagHost") }}</span>
                 <span class="bc-label">{{ h.label }}</span>
               </label>
             </div>
-            <div v-else class="bc-empty">无已管理主机</div>
+            <div v-else class="bc-empty">{{ t("dialog.broadcastTarget.noManagedHosts") }}</div>
           </div>
         </div>
         <div class="modal-actions">
-          <span class="bc-count">已选 {{ selectedCount }} 个</span>
-          <button class="btn" @click="cancel">取消</button>
-          <button class="btn ok" :disabled="selectedCount === 0" @click="confirm">确定</button>
+          <span class="bc-count">{{ t("dialog.broadcastTarget.selected", { count: selectedCount }) }}</span>
+          <button class="btn" @click="cancel">{{ t("dialog.broadcastTarget.cancel") }}</button>
+          <button class="btn ok" :disabled="selectedCount === 0" @click="confirm">{{ t("dialog.broadcastTarget.confirm") }}</button>
         </div>
       </div>
     </div>

@@ -20,7 +20,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { useSessionStore } from "../stores/sessionStore";
-import { THEMES } from "../theme/theme";
+import { THEMES, themeLabel } from "../theme/theme";
 import { locale, t } from "../lib/i18n";
 
 const panel = usePanelStore();
@@ -372,7 +372,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
             :key="th.id"
             class="theme-card"
             :class="{ selected: cfg.config.theme === th.id }"
-            :title="t('settings.theme.use', { name: th.label })"
+            :title="t('settings.theme.use', { name: themeLabel(th) })"
             @click="chooseTheme(th.id)"
           >
             <!-- 预览：用主题自身色板绘制，不依赖当前全局变量 -->
@@ -391,7 +391,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
             </div>
             <div class="card-meta">
               <div class="card-title-row">
-                <span class="card-title">{{ th.label }}</span>
+                <span class="card-title">{{ themeLabel(th) }}</span>
                 <span v-if="cfg.config.theme === th.id" class="card-check">✓</span>
               </div>
               <div class="card-desc">{{ themeDesc(th) }}</div>

@@ -9,8 +9,8 @@
         class="m-refresh"
         :class="{ spinning: refreshing }"
         :disabled="!target || refreshing"
-        title="立即刷新"
-        aria-label="立即刷新"
+        :title="t('monitor.refresh')"
+        :aria-label="t('monitor.refresh')"
         @click="manualRefresh"
       >
         <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
@@ -55,8 +55,8 @@
       <!-- CPU 趋势：近 2 分钟（每 2s 一次） -->
       <div class="m-card m-spark">
         <div class="m-card-head">
-          <span class="m-card-title">CPU 趋势</span>
-          <span class="m-card-hint">峰值 {{ peak.toFixed(0) }}% · 近 2 分钟</span>
+          <span class="m-card-title">{{ t("monitor.cpuTrend") }}</span>
+          <span class="m-card-hint">{{ t("monitor.peakHint", { peak: peak.toFixed(0) }) }}</span>
         </div>
         <svg class="spark" viewBox="0 0 100 40" preserveAspectRatio="none">
           <line class="spark-grid" x1="0" y1="10" x2="100" y2="10" />
@@ -71,7 +71,7 @@
       <!-- 磁盘 -->
       <div class="m-card m-disk">
         <div class="m-card-head">
-          <span class="m-card-title">磁盘 {{ diskMount }}</span>
+          <span class="m-card-title">{{ t("monitor.disk", { mount: diskMount }) }}</span>
           <span class="m-card-val">{{ diskPct.toFixed(1) }}%</span>
         </div>
         <div class="disk-bar">
@@ -81,16 +81,16 @@
           ></div>
         </div>
         <div class="m-card-foot">
-          <span>已用 {{ fmtBytes(snap.disk_used_bytes) }}</span>
-          <span>共 {{ fmtBytes(snap.disk_total_bytes) }}</span>
+          <span>{{ t("monitor.used", { size: fmtBytes(snap.disk_used_bytes) }) }}</span>
+          <span>{{ t("monitor.total", { size: fmtBytes(snap.disk_total_bytes) }) }}</span>
         </div>
       </div>
 
       <!-- 负载 + 运行信息 -->
       <div class="m-card m-load">
         <div class="m-card-head">
-          <span class="m-card-title">系统负载</span>
-          <span class="m-card-hint">{{ snap.cpu_cores }} 核</span>
+          <span class="m-card-title">{{ t("monitor.load") }}</span>
+          <span class="m-card-hint">{{ t("monitor.cores", { count: snap.cpu_cores }) }}</span>
         </div>
         <div class="load-row">
           <div v-for="l in loads" :key="l.k" class="load-cell">
@@ -99,15 +99,15 @@
           </div>
         </div>
         <div class="m-card-foot">
-          <span>开机 {{ fmtUptime(snap.uptime_secs) }}</span>
+          <span>{{ t("monitor.uptime", { uptime: fmtUptime(snap.uptime_secs) }) }}</span>
           <span>{{ lastUpdate }}</span>
         </div>
       </div>
     </template>
 
-    <div v-else-if="target" class="m-empty">正在采集…</div>
+    <div v-else-if="target" class="m-empty">{{ t("monitor.collecting") }}</div>
     <div v-else class="m-hint">
-      资源监控跟随主窗体活动终端：打开本地或 SSH 终端后显示该主机的性能数据。
+      {{ t("monitor.hint") }}
     </div>
   </section>
 </template>
@@ -130,6 +130,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore } from "../stores/paneStore";
 import { usePanelStore } from "../stores/panelStore";
+import { t } from "../lib/i18n";
 
 interface ResourceSnapshot {
   cpu_percent: number;
@@ -168,17 +169,17 @@ const activeTab = computed(() => {
   return pane.collectTabs().find((t) => t.tab.sessionId === sid)?.tab ?? null;
 });
 const sourceLabel = computed(() => {
-  const t = target.value;
-  if (!t) return "未连接终端";
-  if (t.kind === "local") return "本地主机";
+  const tg = target.value;
+  if (!tg) return t("monitor.noTerminal");
+  if (tg.kind === "local") return t("monitor.localHost");
   const ssh = activeTab.value?.ssh;
-  return ssh ? `${ssh.user}@${ssh.host}` : "SSH 会话";
+  return ssh ? `${ssh.user}@${ssh.host}` : t("monitor.sshSession");
 });
 const sourceTitle = computed(() =>
-  target.value?.kind === "local" ? "本机资源（sysinfo 直接采集）" : activeTab.value?.title ?? "",
+  target.value?.kind === "local" ? t("monitor.localTitle") : activeTab.value?.title ?? "",
 );
 /** 远端固定看根分区；本地由后端选系统盘，这里只做文案 */
-const diskMount = computed(() => (target.value?.kind === "local" ? "（系统盘）" : "/"));
+const diskMount = computed(() => (target.value?.kind === "local" ? t("monitor.systemDisk") : "/"));
 
 const clamp = (v: number) => Math.max(0, Math.min(100, v));
 const memPct = computed(() => {
@@ -207,11 +208,11 @@ const rings = computed(() => {
       key: "cpu",
       label: "CPU",
       pct: s ? clamp(s.cpu_percent) : 0,
-      sub: s ? `${s.cpu_cores} 核` : "—",
+      sub: s ? t("monitor.cores", { count: s.cpu_cores }) : "—",
     },
     {
       key: "mem",
-      label: "内存",
+      label: t("monitor.memory"),
       pct: memPct.value,
       sub: s ? `${fmtKib(s.mem_used_kib)} / ${fmtKib(s.mem_total_kib)}` : "—",
     },
@@ -265,31 +266,31 @@ function fmtUptime(secs: number): string {
   const d = Math.floor(secs / 86400);
   const h = Math.floor((secs % 86400) / 3600);
   const m = Math.floor((secs % 3600) / 60);
-  if (d > 0) return `${d}天 ${h}时 ${m}分`;
-  if (h > 0) return `${h}时 ${m}分`;
-  return `${m}分`;
+  if (d > 0) return t("monitor.uptimeDays", { d, h, m });
+  if (h > 0) return t("monitor.uptimeHours", { h, m });
+  return t("monitor.uptimeMinutes", { m });
 }
 
 let timer: number | null = null;
 
 async function fetchOnce() {
-  const t = target.value;
-  if (!t) return;
+  const tg = target.value;
+  if (!tg) return;
   error.value = "";
   try {
     const s =
-      t.kind === "ssh"
-        ? await invoke<ResourceSnapshot>("monitor_snapshot", { sessionId: t.sessionId })
+      tg.kind === "ssh"
+        ? await invoke<ResourceSnapshot>("monitor_snapshot", { sessionId: tg.sessionId })
         : await invoke<ResourceSnapshot>("local_monitor_snapshot");
     // 会话已切换 / 关闭：旧请求的结果作废，避免显示上一台主机的数据
     const now = target.value;
-    if (!now || now.sessionId !== t.sessionId || now.kind !== t.kind) return;
+    if (!now || now.sessionId !== tg.sessionId || now.kind !== tg.kind) return;
     snap.value = s;
     lastUpdate.value = new Date().toLocaleTimeString();
     history.value = [...history.value, clamp(s.cpu_percent)].slice(-HIST_MAX);
   } catch (e) {
     const now = target.value;
-    if (!now || now.sessionId !== t.sessionId) return;
+    if (!now || now.sessionId !== tg.sessionId) return;
     error.value = String(e);
     snap.value = null;
   }
@@ -329,8 +330,8 @@ async function manualRefresh() {
 
 watch(
   () => {
-    const t = target.value;
-    return t ? `${t.kind}:${t.sessionId}` : "";
+    const tg = target.value;
+    return tg ? `${tg.kind}:${tg.sessionId}` : "";
   },
   () => {
     snap.value = null;

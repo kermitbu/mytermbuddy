@@ -13,6 +13,7 @@ import { useConfigStore } from "../stores/configStore";
 import { usePinnedStore } from "../stores/pinnedStore";
 import GroupTree from "./GroupTree.vue";
 import { hostGlyph, hostGlyphColor, nf } from "../theme/nerdIcons";
+import { t } from "../lib/i18n";
 
 const session = useSessionStore();
 const pane = usePaneStore();
@@ -166,44 +167,44 @@ const openMenu = (e: MouseEvent, target: MenuTarget) => {
 
 /** 关闭主机的全部连接：终端 tab 与后端 PTY 一并关闭（复用删除主机所用的清理路径） */
 const closeHostConnections = () => {
-  const t = ctxMenu.value?.target;
+  const target = ctxMenu.value?.target;
   closeMenu();
-  if (t?.kind !== "host") return;
-  pane.closeHostTabs(t.host.id);
+  if (target?.kind !== "host") return;
+  pane.closeHostTabs(target.host.id);
 };
 
 /** 关闭单个连接：store 内按 tab.id / sessionId 统一定位 */
 const closeConnection = () => {
-  const t = ctxMenu.value?.target;
+  const target = ctxMenu.value?.target;
   closeMenu();
-  if (t?.kind !== "session") return;
-  session.closeSession(t.session.id);
+  if (target?.kind !== "session") return;
+  session.closeSession(target.session.id);
 };
 
 /** 复制连接：按同一主机配置再开一个终端 tab（本地 shell / SSH 参数沿用 Host） */
 const duplicateConnection = () => {
-  const t = ctxMenu.value?.target;
+  const target = ctxMenu.value?.target;
   closeMenu();
-  if (t?.kind !== "session") return;
-  session.openHostNewTab(t.host);
+  if (target?.kind !== "session") return;
+  session.openHostNewTab(target.host);
 };
 
 /** 重命名连接：复用连接树的内联改名输入框 */
 const renameConnection = () => {
-  const t = ctxMenu.value?.target;
+  const target = ctxMenu.value?.target;
   closeMenu();
-  if (t?.kind !== "session") return;
-  startEdit(t.session);
+  if (target?.kind !== "session") return;
+  startEdit(target.session);
 };
 
 /** 钉住 / 取消钉住连接：钉住后保存该 tab 的类型、所在目录与名字，下次启动自动恢复。
  *  会话 id 统一取 session.id（本地会话 = tab.id，SSH 会话 = tab.sessionId，pin 内部两者都匹配） */
 const togglePinConnection = () => {
-  const t = ctxMenu.value?.target;
+  const target = ctxMenu.value?.target;
   closeMenu();
-  if (t?.kind !== "session") return;
-  if (pinnedStore.isPinned(t.session.id)) pinnedStore.unpinSession(t.session.id);
-  else pinnedStore.pinSession(t.session.id);
+  if (target?.kind !== "session") return;
+  if (pinnedStore.isPinned(target.session.id)) pinnedStore.unpinSession(target.session.id);
+  else pinnedStore.pinSession(target.session.id);
 };
 
 /** 点击菜单外部 / Esc 关闭；捕获阶段判断菜单内部，避免菜单项 click 落空 */
@@ -293,12 +294,12 @@ const onLeaveRoot = () => {
         <span class="sp-caret" :class="{ 'is-collapsed': collapsed.groups }">
           <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
         </span>
-        <span class="sp-head-title">主机列表</span>
+        <span class="sp-head-title">{{ t("sessions.hostList") }}</span>
         <div class="sp-tools">
-          <button class="sp-tool" title="添加主机" @click.stop="session.requestCreateHost()">
+          <button class="sp-tool" :title="t('sessions.addHost')" @click.stop="session.requestCreateHost()">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
           </button>
-          <button class="sp-tool" title="新建分组" @click.stop="openGroupDialog">
+          <button class="sp-tool" :title="t('sessions.newGroup')" @click.stop="openGroupDialog">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3.5h4L7 5h7v7.5H1.5z" /><path d="M8 7v4M6 9h4" /></svg>
           </button>
         </div>
@@ -327,9 +328,9 @@ const onLeaveRoot = () => {
         <span class="sp-caret" :class="{ 'is-collapsed': collapsed.connections }">
           <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
         </span>
-        <span class="sp-head-title">连接列表</span>
+        <span class="sp-head-title">{{ t("sessions.connectionList") }}</span>
         <div class="sp-tools">
-          <button class="sp-tool" title="新建群发" @click.stop="session.showBroadcastDialog = true">
+          <button class="sp-tool" :title="t('sessions.newBroadcast')" @click.stop="session.showBroadcastDialog = true">
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <path d="M9.3 3.1 3.1 5.4H2.3A1.3 1.3 0 0 0 1 6.7v2.6a1.3 1.3 0 0 0 1.3 1.3h.8l6.2 2.3z" />
               <path d="M4.1 10.7v2.1a1 1 0 0 0 1 1h.5a1 1 0 0 0 1-1v-1.5" />
@@ -357,7 +358,7 @@ const onLeaveRoot = () => {
             <span
               class="sp-dot"
               :class="node.host.connected ? 'on' : 'lost'"
-              :title="node.host.connected ? '已连接' : '连接已断开'"
+              :title="node.host.connected ? t('sessions.connected') : t('sessions.disconnected')"
             />
             <span class="sp-ico" :style="{ color: hostGlyphColor(node.host) }">
               {{ nf(hostGlyph(node.host)) }}
@@ -370,7 +371,7 @@ const onLeaveRoot = () => {
               v-if="node.host.sessionCount"
               class="sp-hide-tabs"
               :class="{ 'is-hidden': pane.hiddenHostTabs.has(node.host.id) }"
-              :title="pane.hiddenHostTabs.has(node.host.id) ? '显示该主机的标签页' : '隐藏该主机的标签页'"
+              :title="pane.hiddenHostTabs.has(node.host.id) ? t('sessions.showHostTabs') : t('sessions.hideHostTabs')"
               @click.stop="pane.toggleHostTabsHidden(node.host.id)"
             >
               <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -398,7 +399,7 @@ const onLeaveRoot = () => {
               <span
                 class="sp-pin"
                 :title="editingId !== s.id && pinnedStore.isPinned(s.id)
-                  ? '已钉住：保存此连接的目录与名字，下次启动自动恢复；断线不解除，主动关闭标签则清理'
+                  ? t('sessions.pinTooltip')
                   : undefined"
               >
                 <svg v-if="editingId !== s.id && pinnedStore.isPinned(s.id)" viewBox="0 0 16 16" aria-hidden="true">
@@ -427,20 +428,20 @@ const onLeaveRoot = () => {
               <span
                 v-if="editingId !== s.id && s.dead"
                 class="sp-dead-dot"
-                title="连接已断开 · 点击重新激活将自动重连"
+                :title="t('sessions.deadHint')"
               />
               <!-- 悬停出现的关闭小叉：点击断开该连接（阻止冒泡避免触发选中/改名） -->
               <span
                 v-if="editingId !== s.id"
                 class="sp-close"
-                title="关闭连接"
+                :title="t('sessions.closeConnection')"
                 @click.stop="session.closeSession(s.id)"
               >×</span>
             </div>
-            <div v-if="!node.sessions.length" class="sp-empty">该主机暂无会话</div>
+            <div v-if="!node.sessions.length" class="sp-empty">{{ t("sessions.noSessionsForHost") }}</div>
           </div>
         </template>
-        <div v-if="!connectionTree.length" class="sp-empty">无已连接主机</div>
+        <div v-if="!connectionTree.length" class="sp-empty">{{ t("sessions.noConnectedHosts") }}</div>
       </div>
     </section>
   </div>
@@ -455,15 +456,15 @@ const onLeaveRoot = () => {
       @contextmenu.prevent
     >
       <template v-if="ctxMenu.target.kind === 'host'">
-        <button class="sp-ctx-item" @click="closeHostConnections">关闭主机连接</button>
+        <button class="sp-ctx-item" @click="closeHostConnections">{{ t("sessions.closeHostConnections") }}</button>
       </template>
       <template v-else>
         <button class="sp-ctx-item" @click="togglePinConnection">
-          {{ pinnedStore.isPinned(ctxMenu.target.session.id) ? "取消钉住" : "钉住" }}
+          {{ pinnedStore.isPinned(ctxMenu.target.session.id) ? t("sessions.unpin") : t("sessions.pin") }}
         </button>
-        <button class="sp-ctx-item" @click="renameConnection">重命名</button>
-        <button class="sp-ctx-item" @click="duplicateConnection">再开一个连接</button>
-        <button class="sp-ctx-item" @click="closeConnection">关闭</button>
+        <button class="sp-ctx-item" @click="renameConnection">{{ t("sessions.rename") }}</button>
+        <button class="sp-ctx-item" @click="duplicateConnection">{{ t("sessions.duplicate") }}</button>
+        <button class="sp-ctx-item" @click="closeConnection">{{ t("sessions.close") }}</button>
       </template>
     </div>
   </Teleport>
@@ -472,21 +473,21 @@ const onLeaveRoot = () => {
   <Teleport to="body">
     <div v-if="showGroupDialog" class="modal-mask" @click.self="cancelCreateGroup" v-esc-close="cancelCreateGroup">
       <div class="modal">
-        <div class="modal-title">新建分组</div>
+        <div class="modal-title">{{ t("sessions.newGroup") }}</div>
         <div class="modal-body">
-          <p class="modal-desc">新建主机分组, 支持用「/」多级分组。</p>
+          <p class="modal-desc">{{ t("sessions.groupDialogDesc") }}</p>
           <label class="modal-row">
-            <span>路径</span>
+            <span>{{ t("sessions.groupPath") }}</span>
             <input
               v-model="groupNameInput"
-              placeholder="如：生产环境/华东/Web"
+              :placeholder="t('sessions.groupPathPlaceholder')"
               @keyup.enter="confirmCreateGroup"
             />
           </label>
         </div>
         <div class="modal-actions">
-          <button class="btn" @click="cancelCreateGroup">取消</button>
-          <button class="btn ok" @click="confirmCreateGroup">确定</button>
+          <button class="btn" @click="cancelCreateGroup">{{ t("sessions.cancel") }}</button>
+          <button class="btn ok" @click="confirmCreateGroup">{{ t("sessions.ok") }}</button>
         </div>
       </div>
     </div>

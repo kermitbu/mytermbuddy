@@ -7,16 +7,26 @@
  * - `setLocale()` 由 configStore.apply() 在启动 hydrate 与用户改动时调用，保证「设置页切换即时生效」；
  * - 支持 `{name}` 占位替换，用于带变量的文案。
  *
- * 覆盖范围（本期）：主界面外壳（状态栏 / 标题栏 / 活动栏 / 侧栏标题 / 欢迎页）与设置页。
- * 终端输出、后端错误信息、各功能面板内部（SFTP、命令历史、数据摆渡等）仍以中文为主。
+ * 覆盖范围：主界面外壳（状态栏 / 标题栏 / 活动栏 / 侧栏标题 / 欢迎页）、设置页，
+ * 以及功能面板、对话框、命令中心、状态栏轮播提示、终端右键菜单与 AI 模式、store 内用户可见提示。
+ * 分片字典在 `lib/i18n/` 下按区域拆分（panels / dialogs / terminal / stores），由本文件合并。
+ * 终端输出本身与后端 Rust 返回的消息不随界面语言变化，仍按原样展示。
  */
 import { ref } from "vue";
+import { zhPanels } from "./i18n/zh-panels";
+import { enPanels } from "./i18n/en-panels";
+import { zhDialogs } from "./i18n/zh-dialogs";
+import { enDialogs } from "./i18n/en-dialogs";
+import { zhTerminal } from "./i18n/zh-terminal";
+import { enTerminal } from "./i18n/en-terminal";
+import { zhStores } from "./i18n/zh-stores";
+import { enStores } from "./i18n/en-stores";
 
 /** 支持的语言标识（与 config.yaml 的 language 字段一致） */
 export type Locale = "zh-CN" | "en-US";
 
-/** 中文（源语言）文案 */
-const zhCN: Record<string, string> = {
+/** 中文（源语言）文案：主界面外壳与设置页 */
+const baseZh: Record<string, string> = {
   // ===== 状态栏 =====
   "statusBar.encoding": "编码",
   "statusBar.language": "语言",
@@ -249,7 +259,7 @@ const zhCN: Record<string, string> = {
 };
 
 /** 英文文案：键与中文一一对应（缺键时回退中文） */
-const enUS: Record<string, string> = {
+const baseEn: Record<string, string> = {
   // ===== Status bar =====
   "statusBar.encoding": "Encoding",
   "statusBar.language": "Language",
@@ -500,6 +510,24 @@ const enUS: Record<string, string> = {
   "settings.system.rightMenu.desc":
     "Right-click a folder or its background to see \"Open MyTerm here\"; clicking it creates a terminal tab in the current window starting in that directory.",
   "settings.system.rightMenu.toggle": "Enable/disable the context menu",
+};
+
+/** 中文总表：外壳/设置页 + 各区域分片 */
+const zhCN: Record<string, string> = {
+  ...baseZh,
+  ...zhPanels,
+  ...zhDialogs,
+  ...zhTerminal,
+  ...zhStores,
+};
+
+/** 英文总表：外壳/设置页 + 各区域分片 */
+const enUS: Record<string, string> = {
+  ...baseEn,
+  ...enPanels,
+  ...enDialogs,
+  ...enTerminal,
+  ...enStores,
 };
 
 /** 语言缓存键：config.yaml 是权威来源，但首帧 IPC 不可用，这里同步读上次的语言避免中文闪一下 */

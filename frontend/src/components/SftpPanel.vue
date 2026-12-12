@@ -7,7 +7,7 @@
         v-model="pathInput"
         class="sftp-path-input"
         :disabled="!activeTab"
-        :placeholder="activeTab ? '输入路径后回车跳转' : '未打开终端会话'"
+        :placeholder="activeTab ? t('sftp.pathPlaceholder') : t('sftp.noSessionPlaceholder')"
         :title="activeTab ? currentPath : ''"
         spellcheck="false"
         autocomplete="off"
@@ -17,13 +17,13 @@
         @keydown.esc="resetPathInput"
       />
       <div class="sftp-toolbar-tools">
-        <button class="sp-tool" :disabled="!canGoUp || loading || !activeTab" title="上级目录" @click="goUp">
+        <button class="sp-tool" :disabled="!canGoUp || loading || !activeTab" :title="t('sftp.up')" @click="goUp">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12V4M4 8l4-4 4 4" /></svg>
         </button>
-        <button class="sp-tool" :disabled="!activeTab || loading" title="定位到终端当前目录" @click="locateToTerminalCwd">
+        <button class="sp-tool" :disabled="!activeTab || loading" :title="t('sftp.locateCwd')" @click="locateToTerminalCwd">
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 2.5v3M8 10.5v3M2.5 8h3M10.5 8h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
         </button>
-        <button ref="moreBtnEl" class="sp-tool" title="更多操作" @click="toggleMoreMenu">
+        <button ref="moreBtnEl" class="sp-tool" :title="t('sftp.more')" @click="toggleMoreMenu">
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <circle cx="3.5" cy="8" r="1.2" style="fill: currentColor; stroke: none" />
             <circle cx="8" cy="8" r="1.2" style="fill: currentColor; stroke: none" />
@@ -38,9 +38,9 @@
       <!-- 表头行（sticky 固定顶部，与数据行同步横向滚动） -->
       <div class="sftp-header">
         <span class="sftp-h-ico" />
-        <span class="sftp-h-name">名称</span>
-        <span class="sftp-h-size">大小</span>
-        <span class="sftp-h-mtime">修改时间</span>
+        <span class="sftp-h-name">{{ t("sftp.name") }}</span>
+        <span class="sftp-h-size">{{ t("sftp.size") }}</span>
+        <span class="sftp-h-mtime">{{ t("sftp.mtime") }}</span>
       </div>
       <div
         v-for="e in visibleEntries"
@@ -63,7 +63,7 @@
           v-model="renameDraft"
           class="sftp-name sftp-rename-input"
           type="text"
-          :aria-label="`重命名 ${e.name}`"
+          :aria-label="t('sftp.renameAria', { name: e.name })"
           @click.stop
           @dblclick.stop
           @contextmenu.stop
@@ -76,14 +76,14 @@
         <span class="sftp-mtime">{{ formatMtime(e.mtime) }}</span>
       </div>
       <div v-if="!loading && visibleEntries.length === 0" class="sp-empty">
-        {{ entries.length ? "空目录（含隐藏文件，可在更多操作里开启显示）" : "空目录" }}
+        {{ entries.length ? t("sftp.emptyHidden") : t("sftp.emptyDir") }}
       </div>
-      <div v-if="loading" class="sp-empty">加载中…</div>
+      <div v-if="loading" class="sp-empty">{{ t("sftp.loading") }}</div>
     </div>
     <div v-if="error" class="sftp-error">{{ error }}</div>
     <!-- 非阻塞提示条：远程编辑同步的成功 / 外部修改提醒 / 停止等事件（黄色，区别于红色错误行） -->
     <div v-if="notice" class="sftp-notice">{{ notice }}</div>
-    <div v-if="!activeTab" class="sp-empty">请先在会话管理打开一个终端会话，文件列表会跟随主窗体当前终端。</div>
+    <div v-if="!activeTab" class="sp-empty">{{ t("sftp.needSession") }}</div>
 
     <input ref="fileInput" type="file" style="display:none" @change="onFilePicked" />
 
@@ -95,21 +95,21 @@
         class="sftp-ctx sftp-more"
         :style="{ left: `${moreMenu.x}px`, top: `${moreMenu.y}px` }"
       >
-        <button class="ctx-item" :disabled="!activeTab || loading" @click="moreRefresh">刷新列表</button>
+        <button class="ctx-item" :disabled="!activeTab || loading" @click="moreRefresh">{{ t("sftp.refreshList") }}</button>
         <!-- 显示隐藏文件：视图开关，切换后菜单保持打开让用户看到勾选变化；不依赖当前选中/会话状态 -->
         <button class="ctx-item ctx-check-row" @click="toggleShowHidden">
-          <span>显示隐藏文件</span>
+          <span>{{ t("sftp.showHidden") }}</span>
           <span class="ctx-check" aria-hidden="true">{{ showHidden ? "✓" : "" }}</span>
         </button>
         <div class="ctx-sep" />
-        <button class="ctx-item" :disabled="!activeTab || loading" @click="moreMkdir">新建目录</button>
-        <button class="ctx-item" :disabled="!activeTab || loading" @click="moreUpload">上传文件…</button>
+        <button class="ctx-item" :disabled="!activeTab || loading" @click="moreMkdir">{{ t("sftp.mkdir") }}</button>
+        <button class="ctx-item" :disabled="!activeTab || loading" @click="moreUpload">{{ t("sftp.upload") }}</button>
         <div class="ctx-sep" />
-        <button class="ctx-item" :disabled="!selected || loading" @click="moreDownload">下载选中文件</button>
-        <button class="ctx-item" :disabled="!selected || loading" @click="moreRename">重命名…</button>
-        <button class="ctx-item" :disabled="!selected || loading" @click="moreRemove">删除</button>
+        <button class="ctx-item" :disabled="!selected || loading" @click="moreDownload">{{ t("sftp.downloadSelected") }}</button>
+        <button class="ctx-item" :disabled="!selected || loading" @click="moreRename">{{ t("sftp.renameMenu") }}</button>
+        <button class="ctx-item" :disabled="!selected || loading" @click="moreRemove">{{ t("sftp.delete") }}</button>
         <div class="ctx-sep" />
-        <button class="ctx-item" :disabled="!activeTab || loading" @click="moreGoHome">回到起始目录</button>
+        <button class="ctx-item" :disabled="!activeTab || loading" @click="moreGoHome">{{ t("sftp.goHome") }}</button>
       </div>
     </Teleport>
 
@@ -129,55 +129,55 @@
             v-if="!isRemote && !ctxMenu.entry.is_dir"
             class="ctx-item"
             @click="openLocalFromMenu"
-          >用默认程序打开</button>
+          >{{ t("sftp.openDefault") }}</button>
           <!-- 本地文件（Windows）：系统「打开方式」对话框，默认程序无法识别的格式用它选软件 -->
           <button
             v-if="isWindowsHost && !isRemote && !ctxMenu.entry.is_dir"
             class="ctx-item"
-            title="选择本机程序打开此文件，可勾选「始终使用此应用」设为默认"
+            :title="t('sftp.openWithTitle')"
             @click="openWithFromMenu"
-          >打开方式…</button>
+          >{{ t("sftp.openWith") }}</button>
           <button class="ctx-item" @click="openFromMenu">
-            {{ ctxMenu.entry.is_dir ? "进入目录" : "下载此文件" }}
+            {{ ctxMenu.entry.is_dir ? t("sftp.enterDir") : t("sftp.downloadFile") }}
           </button>
           <!-- 远端文件：本地编辑 + 保存自动同步（已在同步中的文件显示「停止」入口） -->
           <button
             v-if="!ctxMenu.entry.is_dir && isRemote"
             class="ctx-item"
             @click="editRemoteFromMenu"
-          >{{ isEditingEntry(ctxMenu.entry) ? "停止编辑同步" : "编辑此文件（保存自动同步）" }}</button>
+          >{{ isEditingEntry(ctxMenu.entry) ? t("sftp.stopEdit") : t("sftp.editFile") }}</button>
           <template v-if="!isRemote">
-            <button class="ctx-item" @click="copyPathFromMenu">复制本地路径</button>
-            <button class="ctx-item" @click="renameFromMenu">重命名</button>
-            <button class="ctx-item" @click="removeFromMenu">删除</button>
+            <button class="ctx-item" @click="copyPathFromMenu">{{ t("sftp.copyPath") }}</button>
+            <button class="ctx-item" @click="renameFromMenu">{{ t("sftp.rename") }}</button>
+            <button class="ctx-item" @click="removeFromMenu">{{ t("sftp.delete") }}</button>
             <button
               v-if="isWindowsHost"
               class="ctx-item ctx-submenu"
               :class="{ open: systemMenuOpen }"
-              title="悬停展开 Windows 资源管理器原生菜单（打开方式、属性等）"
+              :title="t('sftp.systemMenuEntryTitle')"
               @mouseenter="scheduleSystemMenu"
               @mouseleave="cancelSystemMenu"
               @focus="scheduleSystemMenu"
               @blur="cancelSystemMenu"
               @click="openSystemMenuAtPointer"
-            ><span>系统右键菜单</span><span class="ctx-arrow" aria-hidden="true">›</span></button>
+            ><span>{{ t("sftp.systemMenu") }}</span><span class="ctx-arrow" aria-hidden="true">›</span></button>
           </template>
         </template>
         <!-- 右键空白处：以「当前目录」为上下文的菜单，而非只给新建/上传/刷新。
              复制路径 / 系统菜单仅本地（远端路径无本机意义）；进入路径 / 新标签打开对当前目录同样有效 -->
         <template v-else>
-          <button v-if="!isRemote" class="ctx-item" @click="copyPathFromMenu">复制当前目录路径</button>
+          <button v-if="!isRemote" class="ctx-item" @click="copyPathFromMenu">{{ t("sftp.copyDirPath") }}</button>
           <button
             v-if="isWindowsHost && !isRemote"
             class="ctx-item ctx-submenu"
             :class="{ open: systemMenuOpen }"
-            title="悬停展开当前目录的 Windows 资源管理器原生菜单"
+            :title="t('sftp.systemMenuDirTitle')"
             @mouseenter="scheduleSystemMenu"
             @mouseleave="cancelSystemMenu"
             @focus="scheduleSystemMenu"
             @blur="cancelSystemMenu"
             @click="openSystemMenuAtPointer"
-          ><span>系统右键菜单</span><span class="ctx-arrow" aria-hidden="true">›</span></button>
+          ><span>{{ t("sftp.systemMenu") }}</span><span class="ctx-arrow" aria-hidden="true">›</span></button>
         </template>
         <!-- 仅当上方分组有菜单项时才分隔：SSH 远端空白处上方分组为空（复制路径/系统菜单均已隐藏），
              无条件渲染会让分隔线成为菜单第一项，表现为「顶部一条横线」 -->
@@ -185,18 +185,18 @@
         <button
           v-if="!ctxMenu.entry || ctxMenu.entry.is_dir"
           class="ctx-item"
-          title="在主窗体终端执行 cd 进入该路径（绝对路径）；空白处为当前目录"
+          :title="t('sftp.enterPathTitle')"
           @click="enterDirInTerminalFromMenu"
-        >进入路径</button>
+        >{{ t("sftp.enterPath") }}</button>
         <button
           v-if="!ctxMenu.entry || ctxMenu.entry.is_dir"
           class="ctx-item"
-          title="新开一个同会话的终端标签，并以该目录为起始目录；空白处为当前目录"
+          :title="t('sftp.openInNewTabTitle')"
           @click="openDirInNewTabFromMenu"
-        >在新标签打开</button>
-        <button class="ctx-item" @click="mkdirFromMenu">新建目录</button>
-        <button class="ctx-item" @click="uploadFromMenu">上传文件…</button>
-        <button class="ctx-item" @click="refreshFromMenu">刷新</button>
+        >{{ t("sftp.openInNewTab") }}</button>
+        <button class="ctx-item" @click="mkdirFromMenu">{{ t("sftp.mkdir") }}</button>
+        <button class="ctx-item" @click="uploadFromMenu">{{ t("sftp.upload") }}</button>
+        <button class="ctx-item" @click="refreshFromMenu">{{ t("sftp.refresh") }}</button>
       </div>
     </Teleport>
   </section>
@@ -233,6 +233,7 @@ import {
   clearPendingCwdTarget,
   SESSION_CWD_EVENT,
 } from "../stores/termRegistry";
+import { t } from "../lib/i18n";
 
 interface FileEntry {
   name: string;
@@ -399,7 +400,7 @@ async function locateToTerminalCwd() {
   }
 
   const ok = await applyPath(path, sid);
-  if (!ok) error.value = `无法访问 ${path}`;
+  if (!ok) error.value = t("sftp.cannotAccess", { path });
   loading.value = false;
 }
 
@@ -610,7 +611,7 @@ async function commitPathInput() {
   }
   const path = resolveCdPath(currentPath.value, raw, isRemote.value, homePath.value);
   if (!path) {
-    error.value = "路径无效";
+    error.value = t("sftp.invalidPath");
     resetPathInput();
     return;
   }
@@ -626,7 +627,7 @@ async function commitPathInput() {
     pathDirty.value = false;
     pathInput.value = path;
   } catch (e) {
-    error.value = `无法访问目录：${path}`;
+    error.value = t("sftp.cannotAccessDir", { path });
     resetPathInput();
   } finally {
     loading.value = false;
@@ -724,7 +725,7 @@ async function download(e: FileEntry) {
 }
 
 async function mkdir() {
-  const name = window.prompt("新建目录名：");
+  const name = window.prompt(t("sftp.mkdirPrompt"));
   if (!name || !activeTab.value) return;
   loading.value = true;
   error.value = "";
@@ -763,7 +764,7 @@ async function onFilePicked(ev: Event) {
 
 async function removeSelected() {
   if (!selected.value || !activeTab.value) return;
-  if (!window.confirm(`确认删除 ${selected.value}？`)) return;
+  if (!window.confirm(t("sftp.confirmDelete", { name: selected.value }))) return;
   loading.value = true;
   error.value = "";
   try {
@@ -923,24 +924,26 @@ function onEditEvent(ev: { payload: EditEventPayload }) {
     const next = new Map(editingFiles.value);
     next.delete(p.watchId);
     editingFiles.value = next;
-    setNotice(`「${p.fileName}」同步已停止${p.message ? `：${p.message}` : ""}`);
+    setNotice(
+      p.message
+        ? t("sftp.syncStoppedWithMsg", { name: p.fileName, msg: p.message })
+        : t("sftp.syncStopped", { name: p.fileName }),
+    );
     return;
   }
   if (p.kind === "conflict") {
-    const ok = window.confirm(
-      `远端文件「${p.fileName}」在编辑期间已被外部修改。\n仍要用本地内容覆盖远端吗？\n（取消则保留远端版本，可继续编辑，下次保存会再次确认）`,
-    );
+    const ok = window.confirm(t("sftp.editConflict", { name: p.fileName }));
     if (!ok) return;
     invoke("sftp_edit_resolve", { watchId: p.watchId })
-      .then(() => { setNotice(`「${p.fileName}」已覆盖同步到远端`); })
+      .then(() => { setNotice(t("sftp.syncOverwritten", { name: p.fileName })); })
       .catch((err) => { error.value = String(err); });
     return;
   }
   if (p.kind === "synced") {
-    setNotice(`「${p.fileName}」已同步到远端`);
+    setNotice(t("sftp.synced", { name: p.fileName }));
     return;
   }
-  setNotice(`「${p.fileName}」${p.message ?? "同步异常"}`);
+  setNotice(t("sftp.syncError", { name: p.fileName, msg: p.message ?? t("sftp.syncAbnormal") }));
 }
 
 /** 右键菜单「编辑此文件 / 停止编辑同步」：按当前同步状态分派 */
@@ -963,7 +966,7 @@ function editRemoteFromMenu() {
       const next = new Map(editingFiles.value);
       next.set(info.watch_id, { sessionId: info.session_id, remotePath: info.remote_path, fileName: info.file_name });
       editingFiles.value = next;
-      setNotice(`已用系统默认程序打开「${info.file_name}」，保存后自动同步到远端`);
+      setNotice(t("sftp.editOpened", { name: info.file_name }));
     })
     .catch((err) => { error.value = String(err); })
     .finally(() => { loading.value = false; });
@@ -1011,11 +1014,11 @@ function formatMtime(sec?: number): string {
 
 /** 悬停图标时显示的类型说明（目录 / 符号链接 / 扩展名），补 Nerd 图标之外的文字标注 */
 function fileTypeLabel(e: FileEntry): string {
-  if (e.is_dir) return "目录";
-  if (e.is_symlink) return "符号链接";
+  if (e.is_dir) return t("sftp.typeDir");
+  if (e.is_symlink) return t("sftp.typeSymlink");
   const dot = e.name.lastIndexOf(".");
   const ext = dot > 0 ? e.name.slice(dot + 1).toUpperCase() : "";
-  return ext ? `${ext} 文件` : "文件";
+  return ext ? t("sftp.typeExtFile", { ext }) : t("sftp.typeFile");
 }
 
 // ========== 文件列表右键菜单 ==========
@@ -1104,7 +1107,7 @@ async function enterDirInTerminalFromMenu() {
   // 避免把目录名拼成注入到真实 shell 的额外命令。
   const quote = cls === "cmd" ? '"' : "'";
   if (dir.includes(quote) || dir.includes("\n") || dir.includes("\r")) {
-    error.value = "目录名含引号或换行，无法在终端执行 cd";
+    error.value = t("sftp.dirNameInvalid");
     return;
   }
   // CMD 内建 cd 对正斜杠兼容性差，转成反斜杠更稳（其余 shell 都用 `/` 即可）
@@ -1117,7 +1120,7 @@ async function enterDirInTerminalFromMenu() {
     loading.value = true;
     try {
       const ok = await applyPath(dir, sid);
-      if (!ok) error.value = `已发送 cd 命令，但无法读取目录：${dir}`;
+      if (!ok) error.value = t("sftp.cdSentButFailed", { dir });
     } finally {
       loading.value = false;
     }
@@ -1237,10 +1240,10 @@ function openSystemMenuAtPointer(e: Event) {
 
 /** 全局监听：点菜单外部 / Esc 关闭；捕获阶段监听，但要放行菜单内部点击（否则菜单项 click 落空） */
 function onCtxGlobalPointerDown(e: PointerEvent) {
-  const t = e.target instanceof Node ? e.target : null;
-  if (t && ctxMenuEl.value?.contains(t)) return;
-  if (t && moreMenuEl.value?.contains(t)) return;
-  if (t && moreBtnEl.value?.contains(t)) {
+  const node = e.target instanceof Node ? e.target : null;
+  if (node && ctxMenuEl.value?.contains(node)) return;
+  if (node && moreMenuEl.value?.contains(node)) return;
+  if (node && moreBtnEl.value?.contains(node)) {
     // 点三个点按钮：菜单开关交给它的 click 处理，这里只收起右键菜单
     closeCtxMenu();
     return;

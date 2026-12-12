@@ -17,6 +17,7 @@
 import { usePaneStore, BROADCAST_HOST_KEY, OTHER_HOST_KEY, type HostTabGroup } from "../stores/paneStore";
 import { useSessionStore, type Host } from "../stores/sessionStore";
 import { glyphColor, hostGlyph, hostGlyphColor, NERD, nf } from "../theme/nerdIcons";
+import { t } from "../lib/i18n";
 
 const pane = usePaneStore();
 const session = useSessionStore();
@@ -27,12 +28,12 @@ const groupHost = (g: HostTabGroup): Host | null =>
 
 /** 标签文案：主机名；群发用其唯一标签标题；未知归入「其他」 */
 const groupLabel = (g: HostTabGroup): string => {
-  if (g.key === BROADCAST_HOST_KEY) return g.tabs[0]?.tab.title ?? "群发";
-  if (g.key === OTHER_HOST_KEY) return "其他";
+  if (g.key === BROADCAST_HOST_KEY) return g.tabs[0]?.tab.title ?? t("hostTabs.broadcast");
+  if (g.key === OTHER_HOST_KEY) return t("hostTabs.other");
   const host = groupHost(g);
   if (host?.name) return host.name;
   // 主机配置尚未同步时退回标签标题（去掉「序号. 」前缀）
-  return (g.tabs[0]?.tab.title ?? "终端").replace(/^\d+\.\s*/, "");
+  return (g.tabs[0]?.tab.title ?? t("hostTabs.terminal")).replace(/^\d+\.\s*/, "");
 };
 
 /** 图标：群发喇叭；其余沿用主机品牌图标（与侧栏、pane 标签一致） */
@@ -49,7 +50,7 @@ const groupIconColor = (g: HostTabGroup): string => {
 };
 
 const groupTitle = (g: HostTabGroup): string =>
-  `${groupLabel(g)} · ${g.tabs.length} 个会话\n点击切换；× 关闭该主机下全部会话`;
+  t("hostTabs.tooltip", { label: groupLabel(g), count: g.tabs.length });
 </script>
 
 <template>
@@ -72,7 +73,7 @@ const groupTitle = (g: HostTabGroup): string =>
         <span v-if="g.tabs.length > 1" class="ht-count">{{ g.tabs.length }}</span>
         <span
           class="ht-close"
-          title="关闭该主机下全部会话"
+          :title="t('hostTabs.closeAll')"
           @mousedown.stop
           @dblclick.stop
           @click.stop="pane.closeHostGroup(g.key)"

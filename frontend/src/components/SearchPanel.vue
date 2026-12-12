@@ -23,6 +23,7 @@ import {
   SEARCH_HIGHLIGHT_EVENT,
 } from "../stores/termRegistry";
 import { takePanelFocus } from "../lib/panelFocus";
+import { t } from "../lib/i18n";
 
 const pane = usePaneStore();
 const panel = usePanelStore();
@@ -202,7 +203,7 @@ const buildRegex = (): RegExp | null => {
   try {
     return new RegExp(src, caseSensitive.value ? "" : "i");
   } catch (e) {
-    error.value = "正则表达式无效：" + (e as Error).message;
+    error.value = t("search.invalidRegex", { msg: (e as Error).message });
     return null;
   }
 };
@@ -218,7 +219,7 @@ const runSearch = async () => {
   syncCanvasHighlights();
   // 设置/主题整页或没有终端会话时不发起搜索（图标已禁用，快捷键/自动重搜也走这里）
   if (!panel.hasTerminalContent) {
-    error.value = "请先打开终端会话并回到主区";
+    error.value = t("search.needTerminal");
     return;
   }
   const re = buildRegex();
@@ -322,7 +323,7 @@ onBeforeUnmount(() => {
         <button
           class="expand"
           :class="{ open: showOpts }"
-          title="切换搜索选项"
+          :title="t('search.toggleOptions')"
           @click="showOpts = !showOpts"
         >›</button>
         <div class="input-wrap">
@@ -332,26 +333,26 @@ onBeforeUnmount(() => {
             class="q"
             type="text"
             :disabled="!panel.hasTerminalContent"
-            :placeholder="panel.hasTerminalContent ? '搜索' : '请先打开终端会话'"
+            :placeholder="panel.hasTerminalContent ? t('search.placeholder') : t('search.placeholderNoTerminal')"
             @keyup.enter="runSearch"
           />
           <div class="toggles">
             <button
               class="tg"
               :class="{ active: caseSensitive }"
-              title="区分大小写 (Aa)"
+              :title="t('search.caseSensitive')"
               @click="caseSensitive = !caseSensitive"
             >Aa</button>
             <button
               class="tg tg-word"
               :class="{ active: wholeWord }"
-              title="全词匹配"
+              :title="t('search.wholeWord')"
               @click="wholeWord = !wholeWord"
             >ab</button>
             <button
               class="tg"
               :class="{ active: useRegex }"
-              title="正则表达式 (.*)"
+              :title="t('search.regex')"
               @click="useRegex = !useRegex"
             >.*</button>
           </div>
@@ -361,24 +362,24 @@ onBeforeUnmount(() => {
       <div class="meta-row">
         <span class="meta">
           <span v-if="error" class="err">{{ error }}</span>
-          <span v-else-if="query">{{ results.length }} 个结果{{ results.length >= (Number(limit) || 500) ? "+" : "" }}</span>
+          <span v-else-if="query">{{ t("search.resultCount", { count: results.length }) }}{{ results.length >= (Number(limit) || 500) ? "+" : "" }}</span>
         </span>
-        <button class="more" :class="{ open: showOpts }" title="更多搜索选项" @click="showOpts = !showOpts">…</button>
+        <button class="more" :class="{ open: showOpts }" :title="t('search.moreOptions')" @click="showOpts = !showOpts">…</button>
       </div>
 
       <div class="opts" v-if="showOpts">
         <label class="opt">
-          <span class="opt-label">范围</span>
+          <span class="opt-label">{{ t("search.scope") }}</span>
           <select v-model="scope">
-            <option value="all">全部打开的终端</option>
-            <option value="active">仅当前终端</option>
+            <option value="all">{{ t("search.scopeAll") }}</option>
+            <option value="active">{{ t("search.scopeActive") }}</option>
           </select>
         </label>
         <label class="opt">
-          <span class="opt-label">上限</span>
+          <span class="opt-label">{{ t("search.limit") }}</span>
           <input v-model.number="limit" class="num" type="number" min="1" step="100" />
         </label>
-        <button class="rescan" :disabled="!panel.hasTerminalContent" @click="runSearch">↻ 重新搜索</button>
+        <button class="rescan" :disabled="!panel.hasTerminalContent" @click="runSearch">↻ {{ t("search.rescan") }}</button>
       </div>
     </div>
 
@@ -392,13 +393,13 @@ onBeforeUnmount(() => {
       >
         <div class="res-head">
           <span class="res-tab">{{ r.tabTitle }}</span>
-          <span class="res-line-no">行 {{ r.lineNo }}</span>
+          <span class="res-line-no">{{ t("search.lineNo", { line: r.lineNo }) }}</span>
         </div>
         <div class="res-line" v-html="highlightHtml(r.rowText, r.start, r.end)"></div>
       </div>
-      <div v-if="query && !results.length && !error" class="empty">无匹配</div>
+      <div v-if="query && !results.length && !error" class="empty">{{ t("search.noMatch") }}</div>
       <div v-if="!query" class="hint">
-        输入关键字后自动搜索当前会话缓冲区的全部内容（含已滚上去的历史）。
+        {{ t("search.hint") }}
       </div>
     </div>
   </div>

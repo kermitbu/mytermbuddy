@@ -11,6 +11,7 @@
 import { onMounted, ref } from "vue";
 import { useSshKeysStore } from "../stores/sshKeysStore";
 import { usePaneStore } from "../stores/paneStore";
+import { t } from "../lib/i18n";
 
 const ks = useSshKeysStore();
 const pane = usePaneStore();
@@ -61,9 +62,9 @@ const confirmGen = async () => {
     showGen.value = false;
     genId.value = "";
     genComment.value = "";
-    showTip("密钥已生成（私钥已加密落盘）");
+    showTip(t("sshKeys.generated"));
   } catch (e) {
-    showTip("生成失败：" + String(e));
+    showTip(t("sshKeys.generateFailed", { msg: String(e) }));
   }
 };
 
@@ -78,9 +79,9 @@ const confirmImport = async () => {
     impData.value = "";
     impPass.value = "";
     impComment.value = "";
-    showTip("密钥已导入");
+    showTip(t("sshKeys.imported"));
   } catch (e) {
-    showTip("导入失败：" + String(e));
+    showTip(t("sshKeys.importFailed", { msg: String(e) }));
   }
 };
 
@@ -94,9 +95,9 @@ const confirmCred = async () => {
     credId.value = "";
     credUser.value = "";
     credPw.value = "";
-    showTip("已保存密码");
+    showTip(t("sshKeys.credSaved"));
   } catch (e) {
-    showTip("保存失败：" + String(e));
+    showTip(t("sshKeys.saveFailed", { msg: String(e) }));
   }
 };
 
@@ -104,38 +105,38 @@ const onDeleteKey = async (id: string) => {
   const k = ks.keys.find((x) => x.id === id);
   const msg =
     k && k.bindings.length
-      ? `该密钥已绑定 ${k.bindings.length} 个主机，确定删除？`
-      : `确定删除密钥 ${id}？`;
+      ? t("sshKeys.confirmDeleteBound", { count: k.bindings.length })
+      : t("sshKeys.confirmDeleteKey", { id });
   if (!window.confirm(msg)) return;
   try {
     await ks.deleteKey(id);
-    showTip("已删除");
+    showTip(t("sshKeys.deleted"));
   } catch (e) {
-    showTip("删除失败：" + String(e));
+    showTip(t("sshKeys.deleteFailed", { msg: String(e) }));
   }
 };
 
 const onDeleteCred = async (id: string) => {
-  if (!window.confirm(`确定删除已保存密码 ${id}？引用它的主机将无法自动取用密码`)) return;
+  if (!window.confirm(t("sshKeys.confirmDeleteCred", { id }))) return;
   try {
     await ks.deleteCredential(id);
-    showTip("已删除");
+    showTip(t("sshKeys.deleted"));
   } catch (e) {
-    showTip("删除失败：" + String(e));
+    showTip(t("sshKeys.deleteFailed", { msg: String(e) }));
   }
 };
 
 const onPush = async (keyId: string) => {
   const sid = pane.activeSessionId;
   if (!sid) {
-    showTip("请先打开一个终端会话，再推送公钥");
+    showTip(t("sshKeys.needTerminal"));
     return;
   }
   try {
     const out = await ks.pushKey(sid, keyId);
-    showTip("公钥已推送至 " + sid + (out ? "（远端已更新 authorized_keys）" : ""));
+    showTip(out ? t("sshKeys.pushedUpdated", { target: sid }) : t("sshKeys.pushed", { target: sid }));
   } catch (e) {
-    showTip("推送失败：" + String(e));
+    showTip(t("sshKeys.pushFailed", { msg: String(e) }));
   }
 };
 </script>
@@ -148,12 +149,12 @@ const onPush = async (keyId: string) => {
         <span class="sp-caret" :class="{ 'is-collapsed': collapsedKeys }">
           <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
         </span>
-        <span class="sp-head-title">SSH 密钥</span>
+        <span class="sp-head-title">{{ t("sshKeys.keysTitle") }}</span>
         <div class="sp-tools" @click.stop>
-          <button class="sp-tool" title="生成密钥" @click="showGen = true">
+          <button class="sp-tool" :title="t('sshKeys.generate')" @click="showGen = true">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
           </button>
-          <button class="sp-tool" title="导入私钥" @click="showImport = true">
+          <button class="sp-tool" :title="t('sshKeys.import')" @click="showImport = true">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v8M5 8l3 3 3-3M3 13h10" /></svg>
           </button>
         </div>
@@ -163,17 +164,17 @@ const onPush = async (keyId: string) => {
           <span class="key-badge">{{ k.algorithm }}</span>
           <span class="key-name" :title="k.id">{{ k.id }}</span>
           <span class="key-fp" :title="k.fingerprint">{{ shortFp(k.fingerprint) }}</span>
-          <span v-if="k.bindings.length" class="key-bind">{{ k.bindings.length }} 绑定</span>
+          <span v-if="k.bindings.length" class="key-bind">{{ t("sshKeys.bindings", { count: k.bindings.length }) }}</span>
           <span class="key-actions" @click.stop>
-            <button class="sp-tool" title="推送公钥到当前会话" @click="onPush(k.id)">
+            <button class="sp-tool" :title="t('sshKeys.pushTitle')" @click="onPush(k.id)">
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V5M5 8l3-3 3 3M3 3h10" /></svg>
             </button>
-            <button class="sp-tool" title="删除" @click="onDeleteKey(k.id)">
+            <button class="sp-tool" :title="t('sshKeys.delete')" @click="onDeleteKey(k.id)">
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
             </button>
           </span>
         </div>
-        <div v-if="!ks.keys.length" class="sp-empty">暂无密钥，点击 ＋ 生成或 ↓ 导入</div>
+        <div v-if="!ks.keys.length" class="sp-empty">{{ t("sshKeys.emptyKeys") }}</div>
       </div>
     </section>
 
@@ -183,9 +184,9 @@ const onPush = async (keyId: string) => {
         <span class="sp-caret" :class="{ 'is-collapsed': collapsedCreds }">
           <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
         </span>
-        <span class="sp-head-title">密码</span>
+        <span class="sp-head-title">{{ t("sshKeys.credsTitle") }}</span>
         <div class="sp-tools" @click.stop>
-          <button class="sp-tool" title="新建已保存密码" @click="showCred = true">
+          <button class="sp-tool" :title="t('sshKeys.newCred')" @click="showCred = true">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
           </button>
         </div>
@@ -194,14 +195,14 @@ const onPush = async (keyId: string) => {
         <div v-for="c in ks.credentials" :key="c.id" class="sp-item cred-item">
           <span class="cred-name" :title="c.id">{{ c.id }}</span>
           <span class="cred-user">{{ c.username }}</span>
-          <span class="cred-pw">{{ c.has_password ? "● 已存" : "○ 无密码" }}</span>
+          <span class="cred-pw">{{ c.has_password ? t("sshKeys.hasPassword") : t("sshKeys.noPassword") }}</span>
           <span class="key-actions" @click.stop>
-            <button class="sp-tool" title="删除" @click="onDeleteCred(c.id)">
+            <button class="sp-tool" :title="t('sshKeys.delete')" @click="onDeleteCred(c.id)">
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
             </button>
           </span>
         </div>
-        <div v-if="!ks.credentials.length" class="sp-empty">暂无已保存密码，点击 ＋ 新建</div>
+        <div v-if="!ks.credentials.length" class="sp-empty">{{ t("sshKeys.emptyCreds") }}</div>
       </div>
     </section>
 
@@ -217,27 +218,27 @@ const onPush = async (keyId: string) => {
         v-esc-close="() => { if (!ks.busy) showGen = false }"
       >
         <div class="modal">
-          <div class="modal-title">生成 SSH 密钥</div>
+          <div class="modal-title">{{ t("sshKeys.genTitle") }}</div>
           <div class="modal-body">
             <label class="modal-row">
-              <span>标识 ID</span>
-              <input v-model="genId" placeholder="如 my-server-key" @keyup.enter="confirmGen" />
+              <span>{{ t("sshKeys.idLabel") }}</span>
+              <input v-model="genId" :placeholder="t('sshKeys.idPlaceholder')" @keyup.enter="confirmGen" />
             </label>
             <label class="modal-row">
-              <span>类型</span>
+              <span>{{ t("sshKeys.type") }}</span>
               <select v-model="genType">
-                <option value="ed25519">ed25519（推荐）</option>
-                <option value="rsa">rsa（4096 位，生成较慢）</option>
+                <option value="ed25519">{{ t("sshKeys.typeEd25519") }}</option>
+                <option value="rsa">{{ t("sshKeys.typeRsa") }}</option>
               </select>
             </label>
             <label class="modal-row">
-              <span>注释</span>
-              <input v-model="genComment" placeholder="可选" @keyup.enter="confirmGen" />
+              <span>{{ t("sshKeys.comment") }}</span>
+              <input v-model="genComment" :placeholder="t('sshKeys.optional')" @keyup.enter="confirmGen" />
             </label>
           </div>
           <div class="modal-actions">
-            <button class="btn" @click="showGen = false">取消</button>
-            <button class="btn ok" :disabled="ks.busy" @click="confirmGen">{{ ks.busy ? '生成中…' : '生成' }}</button>
+            <button class="btn" @click="showGen = false">{{ t("sshKeys.cancel") }}</button>
+            <button class="btn ok" :disabled="ks.busy" @click="confirmGen">{{ ks.busy ? t("sshKeys.generating") : t("sshKeys.generateBtn") }}</button>
           </div>
         </div>
       </div>
@@ -252,28 +253,28 @@ const onPush = async (keyId: string) => {
         v-esc-close="() => { if (!ks.busy) showImport = false }"
       >
         <div class="modal">
-          <div class="modal-title">导入私钥</div>
+          <div class="modal-title">{{ t("sshKeys.import") }}</div>
           <div class="modal-body">
             <label class="modal-row">
-              <span>标识 ID</span>
-              <input v-model="impId" placeholder="如 imported-key" />
+              <span>{{ t("sshKeys.idLabel") }}</span>
+              <input v-model="impId" :placeholder="t('sshKeys.importIdPlaceholder')" />
             </label>
             <label class="modal-row">
-              <span>私钥</span>
-              <textarea v-model="impData" rows="6" placeholder="粘贴 OpenSSH / PEM 私钥内容"></textarea>
+              <span>{{ t("sshKeys.privateKey") }}</span>
+              <textarea v-model="impData" rows="6" :placeholder="t('sshKeys.privateKeyPlaceholder')"></textarea>
             </label>
             <label class="modal-row">
-              <span>口令</span>
-              <input v-model="impPass" type="password" placeholder="加密私钥的口令（可选）" />
+              <span>{{ t("sshKeys.passphrase") }}</span>
+              <input v-model="impPass" type="password" :placeholder="t('sshKeys.passphrasePlaceholder')" />
             </label>
             <label class="modal-row">
-              <span>注释</span>
-              <input v-model="impComment" placeholder="可选" />
+              <span>{{ t("sshKeys.comment") }}</span>
+              <input v-model="impComment" :placeholder="t('sshKeys.optional')" />
             </label>
           </div>
           <div class="modal-actions">
-            <button class="btn" @click="showImport = false">取消</button>
-            <button class="btn ok" @click="confirmImport">导入</button>
+            <button class="btn" @click="showImport = false">{{ t("sshKeys.cancel") }}</button>
+            <button class="btn ok" @click="confirmImport">{{ t("sshKeys.importBtn") }}</button>
           </div>
         </div>
       </div>
@@ -288,24 +289,24 @@ const onPush = async (keyId: string) => {
         v-esc-close="() => { if (!ks.busy) showCred = false }"
       >
         <div class="modal">
-          <div class="modal-title">新建已保存密码</div>
+          <div class="modal-title">{{ t("sshKeys.newCred") }}</div>
           <div class="modal-body">
             <label class="modal-row">
-              <span>标识 ID</span>
-              <input v-model="credId" placeholder="如 user@192.168.1.5" @keyup.enter="confirmCred" />
+              <span>{{ t("sshKeys.idLabel") }}</span>
+              <input v-model="credId" :placeholder="t('sshKeys.credIdPlaceholder')" @keyup.enter="confirmCred" />
             </label>
             <label class="modal-row">
-              <span>用户名</span>
-              <input v-model="credUser" placeholder="如 root" @keyup.enter="confirmCred" />
+              <span>{{ t("sshKeys.username") }}</span>
+              <input v-model="credUser" :placeholder="t('sshKeys.usernamePlaceholder')" @keyup.enter="confirmCred" />
             </label>
             <label class="modal-row">
-              <span>密码</span>
-              <input v-model="credPw" type="password" placeholder="登录密码" @keyup.enter="confirmCred" />
+              <span>{{ t("sshKeys.password") }}</span>
+              <input v-model="credPw" type="password" :placeholder="t('sshKeys.passwordPlaceholder')" @keyup.enter="confirmCred" />
             </label>
           </div>
           <div class="modal-actions">
-            <button class="btn" @click="showCred = false">取消</button>
-            <button class="btn ok" @click="confirmCred">确定</button>
+            <button class="btn" @click="showCred = false">{{ t("sshKeys.cancel") }}</button>
+            <button class="btn ok" @click="confirmCred">{{ t("sshKeys.ok") }}</button>
           </div>
         </div>
       </div>

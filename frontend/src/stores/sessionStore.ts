@@ -14,6 +14,7 @@ import { ref, computed, reactive } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { usePaneStore, type PaneNode, type TermTab } from "./paneStore";
+import { t } from "../lib/i18n";
 
 export interface Host {
   id: string;
@@ -176,7 +177,7 @@ export const sessionTabLabel = (
   const m = /^(\d+)\.\s+(.+)$/.exec(name);
   // 仅改写「序号. 主机名」这种自动标题；改名后的自定义名称原样展示
   if (!m || !hostName || m[2] !== hostName) return name;
-  return `${isSsh ? "连接" : "会话"} ${m[1]}`;
+  return `${t(isSsh ? "sessionStore.tabLabel.connection" : "sessionStore.tabLabel.session")} ${m[1]}`;
 };
 
 /** 无分组主机的承载容器 id：name 为空、不渲染分组标题，仅作为根级主机列表 */
@@ -184,6 +185,13 @@ export const ROOT_GROUP_ID = "__root__";
 
 /** 本地环境分组名（Rust 种子本地 shell 时的默认分组路径，禁止删除） */
 export const LOCAL_ENV_GROUP = "本地环境";
+
+/**
+ * 分组显示名：本地环境分组名是与后端共用的标识值（用于等值比较与 protected 判定），
+ * 不能直接翻译，因此只在展示层按当前语言替换。
+ */
+export const groupDisplayName = (name: string): string =>
+  name === LOCAL_ENV_GROUP ? t("sessionStore.localEnvGroup") : name;
 
 export const useSessionStore = defineStore("session", () => {
   // --- state ---
@@ -403,10 +411,10 @@ export const useSessionStore = defineStore("session", () => {
    */
   const requestDuplicateHost = (h: Host) => {
     const used = new Set(allHosts.value.map((x) => x.name));
-    const base = (h.name || "连接").slice(0, 240); // 留出「 - 副本N」后缀余量，后端名称上限 256
-    let name = `${base} - 副本`;
+    const base = (h.name || t("sessionStore.defaultConnectionName")).slice(0, 240); // 留出「 - 副本N」后缀余量，后端名称上限 256
+    let name = `${base}${t("sessionStore.duplicateSuffix")}`;
     let i = 2;
-    while (used.has(name)) name = `${base} - 副本${i++}`;
+    while (used.has(name)) name = `${base}${t("sessionStore.duplicateSuffixN", { i: i++ })}`;
     createHost(
       {
         name,

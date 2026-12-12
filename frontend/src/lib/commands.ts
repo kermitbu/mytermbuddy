@@ -9,14 +9,18 @@ import { invoke } from "@tauri-apps/api/core";
 import { usePanelStore, type PanelId } from "../stores/panelStore";
 import { usePaneStore } from "../stores/paneStore";
 import { useConfigStore } from "../stores/configStore";
-import { THEMES } from "../theme/theme";
+import { THEMES, themeLabel } from "../theme/theme";
 import { requestPanelFocus } from "./panelFocus";
 import { clearAllCharMarks } from "../stores/termRegistry";
 
 export interface CommandItem {
   id: string;
-  label: string;
-  group: string;
+  /** 文案键：由调用处用 t() 取值，保证切换语言后文案跟着刷新 */
+  labelKey: string;
+  /** labelKey 的占位参数（如主题名） */
+  labelParams?: Record<string, string>;
+  /** 分组文案键（同上，调用处取值） */
+  groupKey: string;
   /** 可选提示（如快捷键） */
   hint?: string;
   run: () => void;
@@ -80,36 +84,37 @@ export const useCommandItems = (): ComputedRef<CommandItem[]> => {
   };
 
   return computed<CommandItem[]>(() => [
-    { id: "new-terminal", label: "新建终端", group: "终端", hint: cfg.config.shortcuts.newTerminal, run: () => pane.openDefaultTerminal() },
-    { id: "close-tab", label: "关闭当前标签", group: "终端", run: closeActiveTab },
-    { id: "clear-screen", label: "清屏（清空回滚历史）", group: "终端", hint: cfg.config.shortcuts.clearScreen, run: clearActiveScreen },
-    { id: "search", label: "搜索终端内容", group: "导航", hint: cfg.config.shortcuts.search, run: openSearch },
-    { id: "history", label: "打开命令历史", group: "导航", run: openHistory },
-    { id: "settings", label: "打开设置", group: "导航", run: () => panel.selectPanel("settings") },
-    ...THEMES.map<CommandItem>((t) => ({
-      id: `theme-${t.id}`,
-      label: `切换主题：${t.label}`,
-      group: "主题",
+    { id: "new-terminal", labelKey: "palette.newTerminal", groupKey: "palette.groupTerminal", hint: cfg.config.shortcuts.newTerminal, run: () => pane.openDefaultTerminal() },
+    { id: "close-tab", labelKey: "palette.closeTab", groupKey: "palette.groupTerminal", run: closeActiveTab },
+    { id: "clear-screen", labelKey: "palette.clearScreen", groupKey: "palette.groupTerminal", hint: cfg.config.shortcuts.clearScreen, run: clearActiveScreen },
+    { id: "search", labelKey: "palette.search", groupKey: "palette.groupNav", hint: cfg.config.shortcuts.search, run: openSearch },
+    { id: "history", labelKey: "palette.openHistory", groupKey: "palette.groupNav", run: openHistory },
+    { id: "settings", labelKey: "palette.openSettings", groupKey: "palette.groupNav", run: () => panel.selectPanel("settings") },
+    ...THEMES.map<CommandItem>((theme) => ({
+      id: `theme-${theme.id}`,
+      labelKey: "palette.themeSwitch",
+      labelParams: { name: themeLabel(theme) },
+      groupKey: "palette.groupTheme",
       run: () => {
-        cfg.config.theme = t.id;
+        cfg.config.theme = theme.id;
       },
     })),
     {
       id: "toggle-line-numbers",
-      label: `${cfg.config.showLineNumbers ? "隐藏" : "显示"}行号`,
-      group: "视图",
+      labelKey: cfg.config.showLineNumbers ? "palette.hideLineNumbers" : "palette.showLineNumbers",
+      groupKey: "palette.groupView",
       run: () => {
         cfg.config.showLineNumbers = !cfg.config.showLineNumbers;
       },
     },
     {
       id: "toggle-timestamps",
-      label: `${cfg.config.showTimestamps ? "隐藏" : "显示"}时间戳`,
-      group: "视图",
+      labelKey: cfg.config.showTimestamps ? "palette.hideTimestamps" : "palette.showTimestamps",
+      groupKey: "palette.groupView",
       run: () => {
         cfg.config.showTimestamps = !cfg.config.showTimestamps;
       },
     },
-    { id: "reset-config", label: "恢复默认设置", group: "设置", run: () => void cfg.reset() },
+    { id: "reset-config", labelKey: "palette.resetConfig", groupKey: "palette.groupSettings", run: () => void cfg.reset() },
   ]);
 };

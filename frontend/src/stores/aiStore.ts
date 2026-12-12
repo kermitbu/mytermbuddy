@@ -22,6 +22,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { usePaneStore } from "./paneStore";
 import { useCommandHistoryStore } from "./commandHistoryStore";
+import { t } from "../lib/i18n";
 
 /** 一条候选命令 */
 export interface AiCommandOption {
@@ -210,12 +211,12 @@ export const useAiStore = defineStore("ai", () => {
     if (!prompt) return;
     const sessionId = targetSessionId.value;
     if (!sessionId) {
-      error.value = "请先打开一个终端会话";
+      error.value = t("ai.needSession");
       return;
     }
     const tab = targetTab();
     if (!tab) {
-      error.value = "会话已关闭，请重新打开终端后再试";
+      error.value = t("ai.sessionClosed");
       return;
     }
     if (historySessionId !== sessionId) {

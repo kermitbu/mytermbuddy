@@ -21,11 +21,12 @@ import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { usePaneStore } from "../stores/paneStore";
 import { useCommandHistoryStore, shellClass, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
-import { getTheme, ACCENT_SWATCHES } from "../theme/theme";
+import { getTheme, ACCENT_SWATCHES, swatchLabel } from "../theme/theme";
 import { comboMatches } from "../lib/shortcuts";
 import { ct, setTraceSession, markCursorIssue, dumpCursorTrace } from "../lib/cursorTrace";
 import { useAiStore } from "../stores/aiStore";
 import { nf, NERD } from "../theme/nerdIcons";
+import { t } from "../lib/i18n";
 
 const props = defineProps<{
   /** 关联的后端会话 id（= TermTab.sessionId）；群发视图 tab 不渲染本组件，故允许缺省 */
@@ -225,9 +226,11 @@ let SEARCH_ACTIVE_COLOR = hexToRgba(getTheme(cfg.config.theme).ui.warning, 0.72)
 const MARK_FILL: ReadonlyMap<string, string> = new Map(
   ACCENT_SWATCHES.map((c) => [c.hex.toLowerCase(), hexToRgba(c.hex, 0.32)]),
 );
-/** 颜色 hex → 中文标签（右键已用色芯片展示用） */
-const markLabel = (hex: string): string =>
-  ACCENT_SWATCHES.find((c) => c.hex.toLowerCase() === hex.toLowerCase())?.label ?? "高亮";
+/** 颜色 hex → 显示名（右键已用色芯片展示用，随界面语言切换） */
+const markLabel = (hex: string): string => {
+  const swatch = ACCENT_SWATCHES.find((c) => c.hex.toLowerCase() === hex.toLowerCase());
+  return swatch ? swatchLabel(swatch) : t("term.highlight.fallbackLabel");
+};
 
 /** 字符索引 → 显示列：宽字符占 2 列，与 drawRun 的 advance 规则一致 */
 const charIndexToCol = (text: string, index: number): number => {
@@ -313,16 +316,14 @@ const isWslShell = () => !!props.shell && props.shell.startsWith("wsl-");
 /** WSL / SSH：启动即需要提示（可能数秒无输出）；本地 shell 交给延迟定时器判断 */
 const shouldShowStarting = () => isWslShell() || !!props.ssh;
 const startingTitle = computed(() => {
-  if (isWslShell()) return "正在启动 WSL 子系统…";
-  if (props.ssh) return "正在连接远程主机…";
-  return "正在启动 shell…";
+  if (isWslShell()) return t("term.starting.wsl");
+  if (props.ssh) return t("term.starting.ssh");
+  return t("term.starting.local");
 });
 const startingSub = computed(() => {
-  if (isWslShell()) return "首次启动需要几秒钟，请稍候";
-  if (props.ssh) return "建立连接中，请稍候";
-  return slowShell.value
-    ? "启动较慢：可能是 shell 配置文件（~/.bashrc / ~/.zshrc）中的初始化脚本（如 conda、nvm）耗时较长"
-    : "等待首个提示符…";
+  if (isWslShell()) return t("term.starting.wslSub");
+  if (props.ssh) return t("term.starting.sshSub");
+  return slowShell.value ? t("term.starting.slowSub") : t("term.starting.promptSub");
 });
 /** 清掉全部启动提示定时器（收到输出 / 断开 / 卸载时调用） */
 const clearStartTimers = () => {
@@ -836,11 +837,11 @@ const buildAiPanel = (cols: number, avail: number): AiLine[] => {
   } else if (ai.loading) {
     const secs = aiStartedAt ? (performance.now() - aiStartedAt) / 1000 : 0;
     const spin = AI_SPIN[Math.floor(performance.now() / 90) % AI_SPIN.length];
-    status.push({ text: `${spin} AI 思考中 ${secs.toFixed(1)}s`, kind: "status" });
+    status.push({ text: `${spin} ${t("term.ai.thinking", { secs: secs.toFixed(1) })}`, kind: "status" });
   } else if (ai.reply) {
     const n = ai.reply.commands.length;
     status.push({
-      text: `${nf(NERD.robot)} ${n ? `已生成 ${n} 条候选命令` : "没有可执行的命令"}`,
+      text: `${nf(NERD.robot)} ${n ? t("term.ai.commandsReady", { n }) : t("term.ai.noCommands")}`,
       kind: "status",
     });
   }
@@ -863,12 +864,13 @@ const buildAiPanel = (cols: number, avail: number): AiLine[] => {
     cands.push({ text: `  ${i + 1}) ${one}`, kind: "cand", index: i });
   });
   if (cmds.length) {
-    const pick = cmds.length > 1 ? `1-${cmds.length} 直接执行` : "1 直接执行";
-    hint.push({ text: `  ${pick} · Enter 执行选中 · Tab 插入 · Esc 取消`, kind: "hint" });
+    const pick =
+      cmds.length > 1 ? t("term.ai.runRange", { n: cmds.length }) : t("term.ai.runFirst");
+    hint.push({ text: `  ${t("term.ai.hintRun", { pick })}`, kind: "hint" });
   } else if (ai.reply || ai.error) {
-    hint.push({ text: "  Enter 继续提问 · Esc 退出 AI 模式", kind: "hint" });
+    hint.push({ text: `  ${t("term.ai.hintAsk")}`, kind: "hint" });
   } else if (ai.loading) {
-    hint.push({ text: "  Esc 取消", kind: "hint" });
+    hint.push({ text: `  ${t("term.ai.hintCancel")}`, kind: "hint" });
   }
 
   const must = [...cands, ...hint];
@@ -919,7 +921,11 @@ const drawAiOverlay = (context: CanvasRenderingContext2D, gw: number, viewW: num
     context.fillText(shown, inputX, baseline(rowY));
   } else if (!ai.loading) {
     context.fillStyle = AI_FAINT;
-    context.fillText(truncCells("描述需求，Enter 发送 · Esc 退出 AI 模式", maxInputCells), inputX, baseline(rowY));
+    context.fillText(
+      truncCells(t("term.ai.placeholder"), maxInputCells),
+      inputX,
+      baseline(rowY),
+    );
   }
   // 竖线光标：沿用终端闪烁节奏，始终停在输入末尾
   const caretCols = Math.min(textCells(shown), maxInputCells);
@@ -1486,7 +1492,7 @@ const applyAiCommand = async (submit: boolean, index?: number) => {
   const command = index === undefined ? ai.selectedCommand : (list[index]?.command ?? null);
   if (!command) return;
   if (!submit && command.includes("\n")) {
-    ai.setError("多行命令请直接执行，避免逐行提交");
+    ai.setError(t("term.ai.multiline"));
     return;
   }
   try {
@@ -1510,7 +1516,7 @@ const applyAiCommand = async (submit: boolean, index?: number) => {
     ai.close();
     refreshSuggest();
   } catch (err) {
-    ai.setError(`写入终端失败：${String(err)}`);
+    ai.setError(t("term.ai.writeFailed", { msg: String(err) }));
   }
 };
 
@@ -3437,23 +3443,23 @@ const onImeBlur = () => {
         :key="s.id"
         class="sug-item"
         :class="{ active: i === sugIndex }"
-        :title="`${s.command}（Alt+${i + 1} 直接执行）`"
+        :title="t('term.suggest.itemTitle', { command: s.command, n: i + 1 })"
         @mousedown.prevent="acceptSuggest(i)"
       >
         <span class="sug-cmd">{{ s.command }}</span>
-        <span class="sug-hotkey" :title="`按 Alt+${i + 1} 直接采用并执行这条命令`">Alt+{{ i + 1 }}</span>
+        <span class="sug-hotkey" :title="t('term.suggest.hotkeyTitle', { n: i + 1 })">Alt+{{ i + 1 }}</span>
         <!-- 单条删除：只清理这条历史（比如之前执行失败的误提示），不会采用它 -->
         <span
           class="sug-del"
-          title="从历史中删除这条提示"
+          :title="t('term.suggest.deleteTitle')"
           @mousedown.prevent.stop="removeSuggest(i)"
         >×</span>
       </button>
       <div class="sug-hint">
         <span v-if="shellLabel(currentShell)" class="sug-hint-shell">
-          {{ shellLabel(currentShell) }} 历史
+          {{ t("term.suggest.history", { shell: shellLabel(currentShell) }) }}
         </span>
-        <span class="sug-hint-keys" title="→/Alt+L 只采用当前候选（补到输入行，不执行）；↑↓ 或 Alt+K（上）/Alt+J（下）移动选中；Alt+Enter 采用并立即执行选中候选；Alt+H 或 Esc 关闭列表；Tab 始终透传给 shell 原生补全，不采用候选；Del 从历史上删除这条">→/Alt+L 采用 · ↑↓/Alt+K·J 选择 · Alt+H/Esc 关闭 · Del 删除</span>
+        <span class="sug-hint-keys" :title="t('term.suggest.keysTitle')">{{ t("term.suggest.keys") }}</span>
       </div>
     </div>
     <div
@@ -3477,25 +3483,25 @@ const onImeBlur = () => {
       class="term-ctx"
       :style="{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px` }"
     >
-      <button class="ctx-item" @click="ctxCopy">复制选区</button>
-      <button class="ctx-item" @click="ctxPaste">粘贴</button>
-      <button class="ctx-item" @click="ctxClear">清屏</button>
+      <button class="ctx-item" @click="ctxCopy">{{ t("term.ctxMenu.copy") }}</button>
+      <button class="ctx-item" @click="ctxPaste">{{ t("term.ctxMenu.paste") }}</button>
+      <button class="ctx-item" @click="ctxClear">{{ t("term.ctxMenu.clear") }}</button>
       <div class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
       <label class="ctx-check">
         <input type="checkbox" v-model="panel.showLineNumbers" @change="ctxFinishToggle" />
-        显示行号
+        {{ t("term.ctxMenu.lineNumbers") }}
       </label>
       <label class="ctx-check">
         <input type="checkbox" v-model="panel.showTimestamps" @change="ctxFinishToggle" />
-        显示时间
+        {{ t("term.ctxMenu.timestamps") }}
       </label>
       <label class="ctx-check">
         <input type="checkbox" v-model="cfg.config.shellEnhancement" @change="ctxOnEnhance" />
-        启用 Shell 增强 (ble.sh)
+        {{ t("term.ctxMenu.shellEnhance") }}
       </label>
       <!-- 字符高亮：色板平铺（无二级菜单），无选区/alt-screen 时置灰；已用色可单独清除 -->
       <div class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
-      <div class="ctx-label">字符高亮</div>
+      <div class="ctx-label">{{ t("term.highlight.title") }}</div>
       <div class="ctx-swatches">
         <button
           v-for="c in ACCENT_SWATCHES"
@@ -3504,14 +3510,14 @@ const onImeBlur = () => {
           class="ctx-swatch"
           :class="{ sel: false }"
           :style="{ background: c.hex }"
-          :title="ctxCanHighlight ? `用${c.label}高亮选中字符` : '先选中字符再高亮'"
-          :aria-label="`高亮：${c.label}`"
+          :title="ctxCanHighlight ? t('term.highlight.useColor', { label: swatchLabel(c) }) : t('term.highlight.needSelection')"
+          :aria-label="t('term.highlight.aria', { label: swatchLabel(c) })"
           :disabled="!ctxCanHighlight"
           @click="ctxApplyMark(c.hex)"
         />
       </div>
       <template v-if="ctxMarkColors.length">
-        <div class="ctx-label ctx-label-sub">清除某色</div>
+        <div class="ctx-label ctx-label-sub">{{ t("term.highlight.clearSection") }}</div>
         <div class="ctx-marked-colors">
           <span v-for="hex in ctxMarkColors" :key="hex" class="ctx-color-chip">
             <span class="ctx-color-dot" :style="{ background: hex }" />
@@ -3519,26 +3525,26 @@ const onImeBlur = () => {
             <button
               type="button"
               class="ctx-color-clear"
-              :title="`清除${markLabel(hex)}高亮`"
-              :aria-label="`清除${markLabel(hex)}高亮`"
+              :title="t('term.highlight.clearColor', { label: markLabel(hex) })"
+              :aria-label="t('term.highlight.clearColor', { label: markLabel(hex) })"
               @click="ctxClearMarkColor(hex)"
             >×</button>
           </span>
         </div>
-        <button class="ctx-item ctx-clear-all" @click="ctxClearAllMarks">清除全部高亮</button>
+        <button class="ctx-item ctx-clear-all" @click="ctxClearAllMarks">{{ t("term.highlight.clearAll") }}</button>
       </template>
       <div class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
-      <button class="ctx-item" @click="ctxMarkCursor">标记光标异常（诊断）</button>
-      <button class="ctx-item" @click="ctxDumpTrace">导出光标诊断日志</button>
+      <button class="ctx-item" @click="ctxMarkCursor">{{ t("term.ctxMenu.markCursor") }}</button>
+      <button class="ctx-item" @click="ctxDumpTrace">{{ t("term.ctxMenu.dumpTrace") }}</button>
     </div>
     <!-- SSH 断开遮罩：远程断线 / 连接失败后覆盖终端（半透明，冻结画面隐约可见，可先复制
          断线前的内容），点击重连按钮或任意处重连；重新激活此 tab 也会自动重连 -->
     <div v-if="disconnected" class="term-dead" @click="reconnect">
       <div class="term-dead-card">
-        <div class="term-dead-title">连接已断开</div>
-        <div class="term-dead-sub">远程主机关闭了连接，或网络不可达</div>
-        <button class="term-dead-btn" type="button" @click.stop="reconnect">重连</button>
-        <div class="term-dead-hint">重新激活此标签页时也会自动重连</div>
+        <div class="term-dead-title">{{ t("term.dead.title") }}</div>
+        <div class="term-dead-sub">{{ t("term.dead.sub") }}</div>
+        <button class="term-dead-btn" type="button" @click.stop="reconnect">{{ t("term.dead.reconnect") }}</button>
+        <div class="term-dead-hint">{{ t("term.dead.hint") }}</div>
       </div>
     </div>
     <!-- 启动/连接提示：WSL / SSH 无输出时立即显示；本地 shell 延迟 300ms 仍无输出才显示，

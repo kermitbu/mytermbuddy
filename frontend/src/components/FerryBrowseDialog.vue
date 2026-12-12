@@ -10,6 +10,7 @@
  */
 import { computed, onMounted, ref } from "vue";
 import { useFerryStore, type FerrySftpEntry } from "../stores/ferryStore";
+import { t } from "../lib/i18n";
 
 const ferry = useFerryStore();
 const isTargetMode = computed(() => ferry.browseMode === "target");
@@ -25,7 +26,7 @@ const sourceInitialPath = computed(() => ferry.sourcePath.trim() || "/");
 const load = async () => {
   const sessionId = ferry.prepared[ferry.browseKey];
   if (!sessionId) {
-    ferry.showNotice("端点未就绪，无法浏览");
+    ferry.showNotice(t("dialog.ferry.endpointNotReady"));
     return;
   }
   loading.value = true;
@@ -94,7 +95,7 @@ const loadColumn = async (key: string) => {
   const col = columns.value[key];
   if (!col) return;
   if (!col.sessionId) {
-    col.error = "端点未就绪";
+    col.error = t("dialog.ferry.endpointNotReadyShort");
     return;
   }
   col.loading = true;
@@ -121,7 +122,7 @@ const initColumns = async () => {
       loading: false,
       selectedFile: "",
       listing: [],
-      error: sessionId ? "" : "端点未就绪",
+      error: sessionId ? "" : t("dialog.ferry.endpointNotReadyShort"),
     };
   }
   columns.value = next;
@@ -163,7 +164,7 @@ const applyAllFrom = (key: string) => {
     other.path = value;
     other.selectedFile = "";
   }
-  ferry.showNotice(`已应用到 ${ferry.targetKeys.length} 个目标`);
+  ferry.showNotice(t("dialog.ferry.appliedToAll", { count: ferry.targetKeys.length }));
 };
 
 /** 确定：只提交真正改过的列；加载失败的列不产生覆盖，自动继承默认路径。 */
@@ -202,20 +203,20 @@ onMounted(() => {
         <div class="modal-title">
           {{ isTargetMode
             ? (ferry.browseKeys.length > 1
-                ? `分别选择各目标路径（${ferry.browseKeys.length} 台）`
-                : `选择目标路径 · ${ferry.browseLabels[ferry.browseKeys[0]] || ""}`)
-            : "浏览远端路径" }}
+                ? t("dialog.ferry.titleMulti", { count: ferry.browseKeys.length })
+                : t("dialog.ferry.titleSingle", { name: ferry.browseLabels[ferry.browseKeys[0]] || "" }))
+            : t("dialog.ferry.titleSource") }}
         </div>
         <div class="modal-body">
           <!-- source 模式：单列 -->
           <template v-if="!isTargetMode">
             <div class="fb-path-row">
-              <button class="fb-btn" title="上级目录" @click="goParent">↑</button>
+              <button class="fb-btn" :title="t('dialog.ferry.up')" @click="goParent">↑</button>
               <input v-model="path" class="fb-path" spellcheck="false" @keydown.enter="load" />
-              <button class="fb-btn" title="刷新" @click="load">刷新</button>
+              <button class="fb-btn" :title="t('dialog.ferry.refresh')" @click="load">{{ t("dialog.ferry.refresh") }}</button>
             </div>
             <div class="fb-list">
-              <div v-if="loading" class="fb-empty">加载中…</div>
+              <div v-if="loading" class="fb-empty">{{ t("dialog.ferry.loading") }}</div>
               <div
                 v-for="entry in listing"
                 :key="`${path}/${entry.name}`"
@@ -225,11 +226,11 @@ onMounted(() => {
               >
                 <span class="fb-icon">{{ entry.is_dir ? "📁" : "📄" }}</span>
                 <span class="fb-name">{{ entry.name }}</span>
-                <span v-if="entry.is_symlink" class="fb-link">链接</span>
+                <span v-if="entry.is_symlink" class="fb-link">{{ t("dialog.ferry.symlink") }}</span>
               </div>
-              <div v-if="!loading && listing.length === 0" class="fb-empty">空目录</div>
+              <div v-if="!loading && listing.length === 0" class="fb-empty">{{ t("dialog.ferry.emptyDir") }}</div>
             </div>
-            <div class="fb-hint">点击目录进入，点击文件选中；直接确定则使用当前目录。</div>
+            <div class="fb-hint">{{ t("dialog.ferry.sourceHint") }}</div>
           </template>
 
           <!-- target 模式：每目标一列，同步浏览 -->
@@ -242,20 +243,20 @@ onMounted(() => {
                   <button
                     v-if="ferry.browseKeys.length > 1"
                     class="fb-apply"
-                    title="把此路径应用到全部目标"
+                    :title="t('dialog.ferry.applyAllTitle')"
                     @click="applyAllFrom(col.key)"
                   >
-                    应用到全部
+                    {{ t("dialog.ferry.applyAll") }}
                   </button>
                 </div>
                 <div class="fb-path-row">
-                  <button class="fb-btn" title="上级目录" @click="goParentColumn(col.key)">↑</button>
+                  <button class="fb-btn" :title="t('dialog.ferry.up')" @click="goParentColumn(col.key)">↑</button>
                   <input v-model="col.path" class="fb-path" spellcheck="false" @keydown.enter="loadColumn(col.key)" />
-                  <button class="fb-btn" title="刷新" @click="loadColumn(col.key)">刷新</button>
+                  <button class="fb-btn" :title="t('dialog.ferry.refresh')" @click="loadColumn(col.key)">{{ t("dialog.ferry.refresh") }}</button>
                 </div>
                 <div v-if="col.error" class="fb-col-error">{{ col.error }}</div>
                 <div class="fb-list">
-                  <div v-if="col.loading" class="fb-empty">加载中…</div>
+                  <div v-if="col.loading" class="fb-empty">{{ t("dialog.ferry.loading") }}</div>
                   <div
                     v-for="entry in col.listing"
                     :key="`${col.key}/${col.path}/${entry.name}`"
@@ -265,18 +266,18 @@ onMounted(() => {
                   >
                     <span class="fb-icon">{{ entry.is_dir ? "📁" : "📄" }}</span>
                     <span class="fb-name">{{ entry.name }}</span>
-                    <span v-if="entry.is_symlink" class="fb-link">链接</span>
+                    <span v-if="entry.is_symlink" class="fb-link">{{ t("dialog.ferry.symlink") }}</span>
                   </div>
-                  <div v-if="!col.loading && col.listing.length === 0 && !col.error" class="fb-empty">空目录</div>
+                  <div v-if="!col.loading && col.listing.length === 0 && !col.error" class="fb-empty">{{ t("dialog.ferry.emptyDir") }}</div>
                 </div>
               </div>
             </div>
-            <div class="fb-hint">每列独立选择；点「应用到全部」统一路径；未浏览的目标沿用默认路径。</div>
+            <div class="fb-hint">{{ t("dialog.ferry.targetHint") }}</div>
           </template>
         </div>
         <div class="modal-actions">
-          <button class="btn" @click="close">取消</button>
-          <button class="btn ok" @click="confirm">确定</button>
+          <button class="btn" @click="close">{{ t("dialog.ferry.cancel") }}</button>
+          <button class="btn ok" @click="confirm">{{ t("dialog.ferry.ok") }}</button>
         </div>
       </div>
     </div>

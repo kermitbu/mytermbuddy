@@ -12,6 +12,7 @@
 
 import { writeBootTheme } from "./bootTheme";
 import { FILE_ICON_COLORS, GLYPH_COLOR_VARS } from "./nerdIcons";
+import { locale } from "../lib/i18n";
 
 /** 终端色板（Canvas 绘制专用） */
 export interface TermTheme {
@@ -27,6 +28,8 @@ export interface TermTheme {
 export interface ThemePreset {
   id: string;
   label: string;
+  /** 英文主题名（界面语言为 en-US 时使用；缺省回退 label） */
+  labelEn?: string;
   /** 预览卡片用的一句描述 */
   desc: string;
   /** 英文描述（界面语言为 en-US 时使用；缺省回退 desc） */
@@ -63,16 +66,31 @@ export interface ThemePreset {
  * 避免两处各写一份 hex；label 供色板 tooltip / 无障碍名称使用，hex 直接写进 CSS。
  */
 export const ACCENT_SWATCHES = [
-  { hex: "#cdd6f4", label: "白色" },
-  { hex: "#89b4fa", label: "蓝色" },
-  { hex: "#a6e3a1", label: "绿色" },
-  { hex: "#f38ba8", label: "红色" },
-  { hex: "#fab387", label: "橙色" },
-  { hex: "#f9e2af", label: "黄色" },
-  { hex: "#cba6f7", label: "紫色" },
-  { hex: "#94e2d5", label: "青色" },
-  { hex: "#f5c2e7", label: "粉色" },
+  { hex: "#cdd6f4", label: "白色", labelEn: "White" },
+  { hex: "#89b4fa", label: "蓝色", labelEn: "Blue" },
+  { hex: "#a6e3a1", label: "绿色", labelEn: "Green" },
+  { hex: "#f38ba8", label: "红色", labelEn: "Red" },
+  { hex: "#fab387", label: "橙色", labelEn: "Orange" },
+  { hex: "#f9e2af", label: "黄色", labelEn: "Yellow" },
+  { hex: "#cba6f7", label: "紫色", labelEn: "Purple" },
+  { hex: "#94e2d5", label: "青色", labelEn: "Teal" },
+  { hex: "#f5c2e7", label: "粉色", labelEn: "Pink" },
 ] as const;
+
+/**
+ * 色板显示名：英文界面取 labelEn。
+ * 必须在渲染期（模板 / computed）调用才能随语言切换刷新。
+ */
+export const swatchLabel = (swatch: { label: string; labelEn: string }): string =>
+  locale.value === "en-US" ? swatch.labelEn : swatch.label;
+
+/**
+ * 主题显示名：中国风主题有独立英文名，其余（Catppuccin / Dracula 等）中英一致。
+ * 同样必须在渲染期调用才能随语言切换刷新。
+ */
+export const themeLabel = (theme: ThemePreset): string =>
+  locale.value === "en-US" ? (theme.labelEn ?? theme.label) : theme.label;
+
 
 /** 「添加主机」对话框只需 hex 列表（随机默认图标色 + 色块渲染） */
 export const ACCENT_HEXES: readonly string[] = ACCENT_SWATCHES.map((c) => c.hex);
@@ -227,6 +245,7 @@ export const THEMES: ThemePreset[] = [
   {
     id: "high-contrast",
     label: "高对比度",
+    labelEn: "High Contrast",
     desc: "纯黑背景，弱视/强光环境友好",
     descEn: "Pure black background for low vision or bright light",
     mode: "dark",
@@ -246,6 +265,7 @@ export const THEMES: ThemePreset[] = [
   {
     id: "ink-night",
     label: "玄青",
+    labelEn: "Ink Celadon",
     desc: "墨黑底配青瓷绿，静谧中国风深色",
     descEn: "Ink black with celadon green — a quiet Chinese-style dark theme",
     mode: "dark",
@@ -265,6 +285,7 @@ export const THEMES: ThemePreset[] = [
   {
     id: "forbidden-city",
     label: "宫墙",
+    labelEn: "Palace Wall",
     desc: "深褐宫墙配琉璃金，沉厚中国风深色",
     descEn: "Deep brown walls with glazed gold — a solid Chinese-style dark theme",
     mode: "dark",
@@ -360,6 +381,7 @@ export const THEMES: ThemePreset[] = [
   {
     id: "porcelain",
     label: "青花瓷",
+    labelEn: "Blue Porcelain",
     desc: "瓷白底配钴蓝，清爽中国风浅色",
     descEn: "Porcelain white with cobalt blue — a crisp Chinese-style light theme",
     mode: "light",
@@ -379,6 +401,7 @@ export const THEMES: ThemePreset[] = [
   {
     id: "ink-wash",
     label: "水墨",
+    labelEn: "Ink Wash",
     desc: "宣纸底配墨色朱砂，素雅中国风浅色",
     descEn: "Rice paper with ink and vermilion — an elegant Chinese-style light theme",
     mode: "light",

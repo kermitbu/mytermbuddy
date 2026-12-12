@@ -11,6 +11,7 @@ import { defineStore } from "pinia";
 import { ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { t } from "../lib/i18n";
 
 /** 端点类型：会话 = 主区已开 SSH tab，主机 = 已管理的 SSH 主机配置 */
 export type FerryCandidateKind = "session" | "host";
@@ -274,7 +275,7 @@ export const useFerryStore = defineStore("ferry", () => {
       return sessionId;
     } catch (err) {
       setEndpointError(candidate.key, String(err));
-      setNotice(`连接 ${candidate.label} 失败：${String(err)}`);
+      setNotice(t("ferryStore.connectFailed", { name: candidate.label, msg: String(err) }));
       return null;
     } finally {
       connecting.value = connecting.value.filter((k) => k !== candidate.key);
@@ -330,20 +331,20 @@ export const useFerryStore = defineStore("ferry", () => {
     if (transferring.value) return;
     const source = find(sourceKey.value);
     if (!source) {
-      setNotice("请先选择源端点");
+      setNotice(t("ferryStore.needSource"));
       return;
     }
     if (!sourcePath.value.trim()) {
-      setNotice("请填写源路径");
+      setNotice(t("ferryStore.needSourcePath"));
       return;
     }
     if (targetKeys.value.length === 0) {
-      setNotice("请至少选择一个目标端点");
+      setNotice(t("ferryStore.needTarget"));
       return;
     }
     // 逐目标校验：每台机器可单独指定路径，未指定的继承共享默认值。
     if (targetKeys.value.some((key) => !effectiveTargetPath(key))) {
-      setNotice("请填写每个目标的目标路径");
+      setNotice(t("ferryStore.needTargetPath"));
       return;
     }
     const sourceSession = await prepare(source);
@@ -382,7 +383,7 @@ export const useFerryStore = defineStore("ferry", () => {
       });
     } catch (err) {
       transferring.value = false;
-      setNotice(`启动摆渡失败：${String(err)}`);
+      setNotice(t("ferryStore.startFailed", { msg: String(err) }));
     }
   };
 
@@ -392,7 +393,7 @@ export const useFerryStore = defineStore("ferry", () => {
     try {
       await invoke("ferry_cancel", { ferryId: ferryId.value });
     } catch (err) {
-      setNotice(`取消失败：${String(err)}`);
+      setNotice(t("ferryStore.cancelFailed", { msg: String(err) }));
     }
   };
 
@@ -412,7 +413,7 @@ export const useFerryStore = defineStore("ferry", () => {
       // 提交失败时恢复弹窗，避免后端任务一直停在冲突等待处。
       pendingConflict.value = pending;
       showConflictDialog.value = true;
-      setNotice(`决策提交失败：${String(err)}`);
+      setNotice(t("ferryStore.resolveFailed", { msg: String(err) }));
     }
   };
 
@@ -444,7 +445,7 @@ export const useFerryStore = defineStore("ferry", () => {
   /** source 单列浏览的便捷封装：失败弹短暂提示并返回空列表。 */
   const listDirectory = async (sessionId: string, path: string): Promise<FerrySftpEntry[]> => {
     const result = await listDirectoryResult(sessionId, path);
-    if (result.error) setNotice(`读取目录失败：${result.error}`);
+    if (result.error) setNotice(t("ferryStore.listDirFailed", { msg: result.error }));
     return result.entries;
   };
 
@@ -536,17 +537,17 @@ export const useFerryStore = defineStore("ferry", () => {
     const failed = payload.results.filter((r) => !r.ok && r.message !== "已取消").length;
     setNotice(
       payload.cancelled
-        ? "摆渡已取消"
+        ? t("ferryStore.cancelled")
         : failed > 0
-          ? `摆渡结束：${failed} 个目标失败`
-          : "摆渡完成",
+          ? t("ferryStore.finishedWithFailures", { count: failed })
+          : t("ferryStore.done"),
     );
   };
 
   const onError = (payload: FerryErrorPayload) => {
     if (payload.ferryId !== ferryId.value) return;
     transferring.value = false;
-    setNotice(`摆渡失败：${payload.message}`);
+    setNotice(t("ferryStore.failed", { msg: payload.message }));
   };
 
   /** 注册 ferry 事件监听（App.vue onMounted 调用一次）。
