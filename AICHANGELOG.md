@@ -1,12 +1,13 @@
 # AI 变更记录
 
-## 2026-12-12 主机列表折叠改回纯高度动画（去掉分组整体上下滑动）
-- 背景/动机：上一轮为让收起时「从下向上收拢」给 GroupTree 外包了 `.sp-fold` 并加 `translateY(max(-40px,-50%))`，副作用是整个分组会随折叠上下滑——展开时从 `-50%` 处向下滑入（看起来像「本地环境」分组自己向下跑位），收起时又整体上提。先尝试只保留收起方向的过渡（展开瞬时归零），实机反馈仍有位移，遂彻底去掉位移。
+## 2026-12-12 会话侧栏分区折叠改为瞬时切换（彻底去掉折叠动画）
+- 背景/动机：前几轮为了让折叠「有方向感」先后用了 `grid-template-rows` 高度过渡、`.sp-fold` 位移、连接区 FLIP 补间，结果点击「主机列表」标题时整块分组会跟着上下滑动（展开下坠、收起上提），多轮调整后仍不符合预期。用户最终确认：折叠直接隐藏即可，不要任何动画。
 - 关键改动点：
-  1. `SessionPanel.vue` 模板：去掉 GroupTree 外层的 `.sp-fold` 包裹，分区列表恢复为直接渲染 `GroupTree`。
-  2. `SessionPanel.vue` 样式：删除 `.sp-fold` 的 `transform` / `transition` 以及对应的 `prefers-reduced-motion` 覆盖；折叠只保留 `.sp-section` 的 `grid-template-rows` 高度过渡。
-- 约束与权衡：收起时内容顶部锚定、由底部裁掉，不再有「向上收拢」的位移感（这是上一轮主动想要的动效，本轮按反馈取消）；展开同理不再下坠，只做高度展开。分区层级与滚动行为不变。
-- 验证：`vue-tsc --noEmit` 无新增报错；vite dev 服务返回的样式模块已不含 `.sp-fold` 规则（`curl` 校验），模板中也不再有该包裹层。
+  1. `SessionPanel.vue` 样式：去掉 `.sp-section` 的 `transition: grid-template-rows 0.3s ease` 与对应 `prefers-reduced-motion` 覆盖，收起即由 `1fr` 直接变 `0fr`（瞬间隐藏）；保留收起时清空列表上下内边距的处理。
+  2. `SessionPanel.vue` 脚本：删除连接分区的 FLIP 补间（`flipConnections` / `connFlip` / `COLLAPSE_MS` / `connectionsEl`），`toggle` 与 `toggleAll` 改为直接翻转 `collapsed` 状态；模板去掉 `ref="connectionsEl"`，移除不再使用的 `nextTick` 导入。
+  3. 上一轮去掉的 `.sp-fold` 包裹层与 transform 规则继续保持移除状态。
+- 约束与权衡：折叠/展开没有任何过渡，瞬间切换（含「全部折叠」按钮）；分组树内部展开的旋转箭头等非布局动效不受影响。文件树 / 其它面板的折叠逻辑未改动。
+- 验证：`vue-tsc --noEmit` 仅剩 TerminalCanvas.vue 既有的 6 条报错；vite dev 返回的样式模块已无 `grid-template-rows` 过渡、模块内已无 `flipConnections`；在真实 dev 窗口用 xdotool 点击「主机列表」标题，点击后 70ms 抓帧已完全收起（无中间态）。
 
 ## 2026-12-12 界面布局（dock 停靠侧 + 侧栏布局）持久化到 myterm.db
 - 背景/动机：Activity Bar（dock）的左右停靠、左右侧栏的显隐/宽度、各面板 dock 到哪一侧原先都只是内存态，每次启动都回到默认布局，用户要重新摆一遍。

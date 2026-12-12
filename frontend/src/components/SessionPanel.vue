@@ -6,7 +6,7 @@
  * 第二段：连接树（原「已连接主机」+「连接」两段整合）——已连接主机为父节点，
  *         展开后列出该主机的会话子节点；点击会话 → 主窗体切到该会话
  */
-import { computed, reactive, ref, watch, nextTick, onMounted, onUnmounted } from "vue";
+import { computed, reactive, ref, watch, onMounted, onUnmounted } from "vue";
 import { usePaneStore } from "../stores/paneStore";
 import { sessionTabLabel, useSessionStore, type Host, type Session } from "../stores/sessionStore";
 import { useConfigStore } from "../stores/configStore";
@@ -35,47 +35,13 @@ const onDocPointerDown = (e: PointerEvent) => {
 };
 onMounted(() => document.addEventListener("pointerdown", onDocPointerDown, true));
 onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown, true));
-// 两段折叠状态（false=展开，true=折叠），类 VSCode 资源管理器分区
+// 两段折叠状态（false=展开，true=折叠），类 VSCode 资源管理器分区。
+// 折叠/展开一律瞬间生效（不做高度过渡，也不做 FLIP 位移补间）：
+// 之前的高度过渡 + transform 补间会让分组随点击上下滑动，观感上像内容跑位。
 const collapsed = reactive({ groups: false, connections: false });
-/** 连接分区 DOM：收起后标题要贴到侧栏底部，布局瞬间位移需要补间，否则看起来是“闪一下” */
-const connectionsEl = ref<HTMLElement | null>(null);
-let connFlip: Animation | null = null;
-const COLLAPSE_MS = 300;
-
-/**
- * 连接分区的 FLIP 位移补间：
- * 收起/展开时它的高度由网格行过渡慢慢变化，但「贴底」的布局位置是瞬间生效的，
- * 这里把位置差换算成 transform 动画，与高度过渡同步，形成平滑的下移/上移。
- */
-const flipConnections = (apply: () => void) => {
-  const el = connectionsEl.value;
-  connFlip?.cancel();
-  connFlip = null;
-  const beforeTop = el?.getBoundingClientRect().top ?? 0;
-  apply();
-  if (!el) return;
-  void nextTick(() => {
-    const dy = beforeTop - el.getBoundingClientRect().top;
-    if (Math.abs(dy) < 0.5) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    connFlip = el.animate(
-      [{ transform: `translateY(${dy}px)` }, { transform: "translateY(0)" }],
-      { duration: COLLAPSE_MS, easing: "ease" },
-    );
-    connFlip.onfinish = () => {
-      connFlip = null;
-    };
-  });
-};
 
 const toggle = (key: "groups" | "connections") => {
-  if (key === "connections") {
-    flipConnections(() => {
-      collapsed.connections = !collapsed.connections;
-    });
-    return;
-  }
-  collapsed.groups = !collapsed.groups;
+  collapsed[key] = !collapsed[key];
 };
 
 /** 连接树：主机父节点 + 该主机的会话子节点（一次 computed 生成，避免模板重复查询） */
@@ -252,17 +218,13 @@ const allCollapsed = computed(
 );
 const toggleAll = () => {
   if (allCollapsed.value) {
-    flipConnections(() => {
-      collapsed.groups = false;
-      collapsed.connections = false;
-    });
+    collapsed.groups = false;
+    collapsed.connections = false;
     session.expandAllGroups();
     setAllHostsExpanded(true);
   } else {
-    flipConnections(() => {
-      collapsed.groups = true;
-      collapsed.connections = true;
-    });
+    collapsed.groups = true;
+    collapsed.connections = true;
     session.collapseAllGroups();
     setAllHostsExpanded(false);
   }
@@ -320,7 +282,6 @@ const onLeaveRoot = () => {
     <!-- 第二段：连接树（原「已连接主机」+「连接」两段整合，主机为父节点、会话为子节点）。
          独立滚动，占据主机分组区之后的剩余高度 -->
     <section
-      ref="connectionsEl"
       class="sp-section sp-section--connections"
       :class="{ 'is-collapsed': collapsed.connections }"
     >
@@ -598,13 +559,13 @@ const onLeaveRoot = () => {
 }
 
 /* 分区通用：网格两行（标题 auto / 内容 1fr），标题固定、列表区可收缩滚动。
-   收起时把内容行从 1fr 过渡到 0fr，列表保持挂载但高度收为 0，形成平滑的折叠动画。 */
+   收起时内容行直接由 1fr 变 0fr，列表随分区瞬间隐藏——不做高度过渡：
+   过渡会让上半段内容在收起过程中被逐帧裁切/挤压，看起来像分组在上下滑动。 */
 .session-panel .sp-section {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr;
   min-height: 0;
-  transition: grid-template-rows 0.3s ease;
 }
 .session-panel .sp-section.is-collapsed {
   grid-template-rows: auto 0fr;
@@ -614,15 +575,9 @@ const onLeaveRoot = () => {
   padding-top: 0;
   padding-bottom: 0;
 }
-@media (prefers-reduced-motion: reduce) {
-  .session-panel .sp-section {
-    transition: none;
-  }
-}
 
-/* 折叠只做高度动画：内容顶部锚定、随网格行收缩被从底部裁掉，
-   不再给列表加 transform —— 位移会让整块分组上下滑动（展开下坠、收起上提），
-   看起来像点了分区标题后分组自己跑位。 */
+/* 折叠/展开均为瞬时切换：不加 transform，也不加高度过渡，
+   避免点击分区标题时整块分组跟着上下滑动。 */
 
 /* 分区头（28px）是标题性质：加一层很弱的中性提亮底，与下方透明子项区分。
    不用 --border 那种实心灰块，避免在深色侧栏里形成割裂的亮条；
