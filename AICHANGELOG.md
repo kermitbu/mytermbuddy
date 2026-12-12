@@ -1,5 +1,10 @@
 # AI 变更记录
 
+## 2026-12-12 设置页「双击 tab / 会话节点行为」选项文案改为「重命名会话」
+- 背景/动机：下拉选项「进入重命名」是动作描述，和同组的「复制会话（默认）」「无动作」不在一个层级；改为「重命名会话」，与「复制会话」对称，也更直接说明双击后会做什么。
+- 关键改动点：`i18n.ts` 中 `settings.tabDoubleClick.rename` 中文改为「重命名会话」，英文改为 `Rename session`；配置值与行为（`tabDoubleClickAction === "rename"` 触发内联改名）不变。
+- 验证：仅文案改动，`vue-tsc --noEmit` 无新增报错；该项同时作用于子 tab 与会话节点双击。
+
 ## 2026-12-12 子 tab 右键菜单补齐「固定 / 取消固定」
 - 背景/动机：侧栏连接右键有「固定」，子 tab 右键却没有；同一会话从两个入口打开菜单时功能不一致，用户要求对齐共有项。
 - 关键改动点：`PaneView.vue` 引入 `usePinnedStore`，在 tab 右键菜单首项新增「固定 / 取消固定」（复用 `sessions.pin` / `sessions.unpin` 文案，保证两个入口措辞一致）；会话 id 取 `tab.sessionId || tab.id`，与侧栏连接菜单同一取法；群发 / 设置 tab 无对应会话，菜单项置灰。固定与取消固定都走 `pinnedStore.pinSession` / `unpinSession`，两个入口共享 `sessionPins` 映射，任一处操作另一处即时同步。
