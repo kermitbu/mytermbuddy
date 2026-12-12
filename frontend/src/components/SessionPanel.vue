@@ -313,9 +313,7 @@ const onLeaveRoot = () => {
         @dragleave="onLeaveRoot"
         @drop.prevent="onDropRoot"
       >
-        <div class="sp-fold">
-          <GroupTree :groups="session.hostGroups" :depth="0" />
-        </div>
+        <GroupTree :groups="session.hostGroups" :depth="0" />
       </div>
     </section>
 
@@ -622,21 +620,9 @@ const onLeaveRoot = () => {
   }
 }
 
-/* 折叠方向：主机列表收起时内容整体向上提（与网格行收缩同步），
-   视觉上是从下往上收拢，而不是只把可见窗口从底部裁掉、内容原地不动；
-   展开时内容自上向下落回。位移取 max(-40px, -50%)：长列表最多上移 40px，
-   短列表按自身一半高度，避免长列表位移过大像被甩出去。 */
-.session-panel .sp-section--groups .sp-fold {
-  transition: transform 0.3s ease;
-}
-.session-panel .sp-section--groups.is-collapsed .sp-fold {
-  transform: translateY(max(-40px, -50%));
-}
-@media (prefers-reduced-motion: reduce) {
-  .session-panel .sp-section--groups .sp-fold {
-    transition: none;
-  }
-}
+/* 折叠只做高度动画：内容顶部锚定、随网格行收缩被从底部裁掉，
+   不再给列表加 transform —— 位移会让整块分组上下滑动（展开下坠、收起上提），
+   看起来像点了分区标题后分组自己跑位。 */
 
 /* 分区头（28px）是标题性质：加一层很弱的中性提亮底，与下方透明子项区分。
    不用 --border 那种实心灰块，避免在深色侧栏里形成割裂的亮条；
