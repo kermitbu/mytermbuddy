@@ -35,6 +35,8 @@ const baseZh: Record<string, string> = {
   "statusBar.broadcast": "群发",
   "statusBar.broadcastOn": "进行中",
   "statusBar.broadcastOff": "未启用",
+  "statusBar.broadcastTip": "开始群发：选择一个或多个目标会话，输入的命令会同时写入所有目标",
+  "statusBar.broadcastTipOn": "群发中（{count} 个目标），点击切换到群发视图",
   "statusBar.aiMode": "AI 模式",
   "statusBar.aiModeOn": "AI 模式 · 已开启",
   "statusBar.aiModeTip": "进入 / 退出 AI 模式：在当前终端用自然语言生成命令（快捷键可自定义）",
@@ -307,6 +309,9 @@ const baseEn: Record<string, string> = {
   "statusBar.broadcast": "Broadcast",
   "statusBar.broadcastOn": "On",
   "statusBar.broadcastOff": "Off",
+  "statusBar.broadcastTip":
+    "Start broadcasting: pick one or more target sessions; typed commands are written to all of them",
+  "statusBar.broadcastTipOn": "Broadcasting to {count} target(s) — click to open the broadcast view",
   "statusBar.aiMode": "AI mode",
   "statusBar.aiModeOn": "AI mode · on",
   "statusBar.aiModeTip":

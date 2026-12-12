@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-12 状态栏「群发」状态改为可点击按钮（与 AI 模式按钮同款）
+- 背景/动机：群发状态原先只是静态文字，看不出可以操作；希望和上一条新增的 AI 模式按钮一样具备按钮外观与点击行为。
+- 关键改动点：
+  1. `StatusBar.vue`：群发状态由 `span.sb-item` 改为 `button.sb-btn`，与 AI 模式按钮共用按钮样式；群发中时用 warning 描边（`.sb-bc-on`），AI 模式仍用 accent（`.sb-ai-on`）。
+  2. 点击行为：未群发 → 打开「选择群发目标」弹窗（与会话面板新建群发同一入口）；群发中 → 切换到群发视图 tab（`pane.openBroadcastTab`，已有则激活并刷新目标数标题）。
+  3. 刻意不做「再点一次结束群发」：多机同时写入被误点终止的代价大，结束仍走关闭群发 tab / 群发视图内关闭（关闭 tab 会 `clearBroadcastTargets`）。
+  4. 样式类泛化：`.sb-ai` → `.sb-btn`、`.sb-ai-icon` → `.sb-icon`；删除不再使用的 `inBroadcast` 与 `.sb-item.sb-on`。
+  5. i18n 中英新增 `statusBar.broadcastTip`、`statusBar.broadcastTipOn`（后者带目标数占位 `{count}`）。
+- 验证：`StatusBar.vue` 的 `<script setup>` 经 esbuild 语法校验通过；i18n 中英键对齐 218/218 无单边缺失。实机确认：未群发时点击弹出目标选择、群发中点击切到群发视图、按钮描边颜色随状态变化。
+
 ## 2026-12-12 AI 模式支持数据目录下的自定义技能（skills/）
 - 背景/动机：希望像其它 AI 工具那样，在存放配置文件的目录里放技能说明，AI 模式自动遵循；原先提示词完全写死，用户无法扩展。
 - 关键改动点：

@@ -38,8 +38,25 @@ const activeEncoding = computed(() => {
   return s.codePage ? `${s.encoding} · CP${s.codePage}` : s.encoding;
 });
 
-/** 是否处于群发会话（活动会话名标注「群发」语境） */
-const inBroadcast = computed(() => pane.activeTabIsBroadcast);
+/** 是否已开始群发：已选目标即视为群发中（关闭群发 tab 时目标会被清空） */
+const broadcasting = computed(() => session.broadcastTargetCount > 0);
+
+/**
+ * 群发按钮：
+ * - 未群发 → 打开「选择群发目标」弹窗（与会话面板的新建群发按钮同一入口）；
+ * - 群发中 → 切到群发视图 tab（已有则激活，并把目标数更新到标题）。
+ * 不做「再点一次结束群发」：多机同时写入被误点终止的代价太大，
+ * 结束仍走关闭群发 tab / 群发视图内的关闭。
+ */
+const onBroadcastClick = () => {
+  if (broadcasting.value) pane.openBroadcastTab();
+  else session.showBroadcastDialog = true;
+};
+const broadcastTip = computed(() =>
+  broadcasting.value
+    ? t("statusBar.broadcastTipOn", { count: session.broadcastTargetCount })
+    : t("statusBar.broadcastTip"),
+);
 
 /**
  * AI 模式入口按钮：
@@ -72,13 +89,13 @@ const toggleAi = () => {
     <div class="sb-right">
       <button
         type="button"
-        class="sb-ai"
+        class="sb-btn"
         :class="{ 'sb-ai-on': aiActive }"
         :disabled="!canUseAi"
         :title="canUseAi ? t('statusBar.aiModeTip') : t('statusBar.aiModeDisabled')"
         @click="toggleAi"
       >
-        <svg class="sb-ai-icon" viewBox="0 0 16 16" aria-hidden="true">
+        <svg class="sb-icon" viewBox="0 0 16 16" aria-hidden="true">
           <path
             d="M7.2 1.8l1.3 3.1 3.1 1.3-3.1 1.3-1.3 3.1-1.3-3.1L2.8 6.2l3.1-1.3zM12.4 9.6l.8 1.9 1.9.8-1.9.8-.8 1.9-.8-1.9-1.9-.8 1.9-.8z"
           />
@@ -86,10 +103,16 @@ const toggleAi = () => {
         {{ aiActive ? t("statusBar.aiModeOn") : t("statusBar.aiMode") }}
       </button>
       <span class="sb-sep" />
-      <span class="sb-item" :class="{ 'sb-on': inBroadcast }">
+      <button
+        type="button"
+        class="sb-btn"
+        :class="{ 'sb-bc-on': broadcasting }"
+        :title="broadcastTip"
+        @click="onBroadcastClick"
+      >
         {{ t("statusBar.broadcast") }}
-        {{ inBroadcast ? t("statusBar.broadcastOn") : t("statusBar.broadcastOff") }}
-      </span>
+        {{ broadcasting ? t("statusBar.broadcastOn") : t("statusBar.broadcastOff") }}
+      </button>
       <span class="sb-sep" />
       <span class="sb-item">
         {{ t("statusBar.connectedHosts") }} <b>{{ session.connectedHostList.length }}</b>
@@ -136,16 +159,8 @@ const toggleAi = () => {
   background: var(--border);
 }
 
-/* 群发进行中：高亮提示 */
-.sb-item.sb-on {
-  color: var(--warning);
-}
-.sb-item.sb-on b {
-  color: var(--warning);
-}
-
-/* AI 模式入口：常驻可点击，开启时用 accent 描边提示当前处于 AI 模式 */
-.sb-ai {
+/* 状态栏按钮（AI 模式 / 群发）：常驻可点击，悬停加深描边；开启时用主题色描边提示状态 */
+.sb-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -158,19 +173,25 @@ const toggleAi = () => {
   white-space: nowrap;
   cursor: pointer;
 }
-.sb-ai:hover:not(:disabled) {
+.sb-btn:hover:not(:disabled) {
   color: var(--fg);
   border-color: var(--border-strong);
 }
-.sb-ai:disabled {
+.sb-btn:disabled {
   opacity: 0.45;
   cursor: default;
 }
+/* AI 模式开启：accent 描边 */
 .sb-ai-on {
   color: var(--accent);
   border-color: var(--accent);
 }
-.sb-ai-icon {
+/* 群发进行中：warning 描边，与群发提示的告警语义一致 */
+.sb-bc-on {
+  color: var(--warning);
+  border-color: var(--warning);
+}
+.sb-icon {
   width: 12px;
   height: 12px;
   fill: currentColor;
