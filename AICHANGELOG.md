@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-12 状态栏语言项改为可点击的下拉菜单
+- 背景/动机：状态栏的「语言 简体中文」原本是纯文本，切换界面语言只能进设置页；编码项早有点击弹出的选择菜单，两者交互不一致。
+- 关键改动点：
+  1. `StatusBar.vue` 把编码菜单的定位 / 点外部关闭 / Esc 关闭逻辑抽成 `useStatusMenu(menuWidth)`，编码与语言各持一份实例（`encBtn` / `encMenuEl` / `langBtn` / `langMenuEl` 仍按模板 ref 绑定），去掉原先那段一次性的编码专用实现。
+  2. 语言项从 `<span>` 改为与编码项同款的 `.sb-item-btn` 按钮（`@click.stop` 打开，Enter / Space 可达），标题栏 tooltip 为「点击切换界面语言」；新增第二个 Teleport 菜单，标题「界面语言」，列出「简体中文 / English」（本族语言名，任何界面语言下都可读）并对当前项打勾。
+  3. 选择语言即写 `cfg.config.language`，由 configStore 的深 watch 触发 `apply()`（`setLocale` 即时生效）与防抖落盘——与设置页「外观 - 语言」下拉走同一条路径，不引入第二套语言状态。
+  4. i18n 新增 `statusBar.languageTip`、`statusBar.languageMenuTitle`（中英各一条）。
+- 约束与权衡：语言菜单固定两项、按界面语言 id 比较；不提供「跟随系统」，需要时仍走设置页。菜单宽度估算值仅用于右侧夹取，避免贴右边时溢出视口。
+- 验证：用浏览器打开 vite 页面实测——点击「语言 简体中文」弹出「界面语言」菜单并勾选当前项；点击 English 后菜单关闭且整页文案切换为英文（状态栏变为 `Language English`）。`vue-tsc --noEmit` 仅剩 TerminalCanvas.vue 既有的 6 条报错。
+
 ## 2026-12-12 命令历史里的 AI 提示词图标改为终端提示符同款机器人
 - 背景/动机：命令历史列表里 AI 提示词条目用的是系统 emoji 🤖，而终端 AI 提示符行画的是 Nerd Font 的 `nf-md-robot`（`NERD.robot`，随主题 accent 上色），两处图标观感不一致。
 - 关键改动点：`CommandHistoryPanel.vue` 中 `entry.ai` 分支由 `🤖` 改为 `{{ nf(NERD.robot) }}`，并沿用非 AI 分支的做法设置 `fontFamily: NERD_FONT_FAMILY`、颜色取 `var(--accent)`（与画布内 `AI_ACCENT` 同源）。`nf` / `NERD` / `NERD_FONT_FAMILY` 该组件此前已导入，无需新增依赖。

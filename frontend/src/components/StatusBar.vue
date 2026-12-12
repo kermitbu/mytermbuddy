@@ -12,12 +12,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { useAiStore } from "../stores/aiStore";
+import { useConfigStore } from "../stores/configStore";
 import { t } from "../lib/i18n";
 import StatusTips from "./StatusTips.vue";
 
 const pane = usePaneStore();
 const session = useSessionStore();
 const ai = useAiStore();
+const cfg = useConfigStore();
 
 /** 当前活动具体会话的展示名（群发会话 / 无会话时为「无」） */
 const activeSessionName = computed(() => {
@@ -57,49 +59,85 @@ const currentEncodingName = computed(() => {
   return session.encodingOverrides[id] ?? session.sessions.find((s) => s.id === id)?.encoding ?? "";
 });
 
+/**
+ * 状态栏向上弹出的菜单：编码 / 语言共用同一套逻辑——
+ * 按按钮矩形向上定位并夹在视口内、点菜单外关闭、Esc 关闭。
+ * @param menuWidth 菜单宽度估算值，仅用于右侧夹取，避免菜单超出视口
+ */
+function useStatusMenu(menuWidth: number) {
+  const state = ref({ open: false, left: 8, bottom: 30 });
+  const btn = ref<HTMLElement | null>(null);
+  const menuEl = ref<HTMLElement | null>(null);
+
+  const onDocPointerDown = (e: PointerEvent) => {
+    const target = e.target as Node | null;
+    if (target && (menuEl.value?.contains(target) || btn.value?.contains(target))) return;
+    close();
+  };
+  const onMenuKeydown = (e: KeyboardEvent) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    close();
+  };
+
+  const close = () => {
+    if (!state.value.open) return;
+    state.value = { ...state.value, open: false };
+    window.removeEventListener("pointerdown", onDocPointerDown, true);
+    window.removeEventListener("keydown", onMenuKeydown, true);
+  };
+
+  const toggle = () => {
+    if (state.value.open) {
+      close();
+      return;
+    }
+    const rect = btn.value?.getBoundingClientRect();
+    // 向上弹出并夹在视口内：状态栏贴底，菜单底边固定在按钮上方 6px
+    const left = rect
+      ? Math.min(Math.max(8, Math.round(rect.left)), Math.max(8, window.innerWidth - menuWidth))
+      : 8;
+    const bottom = rect ? Math.max(8, Math.round(window.innerHeight - rect.top + 6)) : 30;
+    state.value = { open: true, left, bottom };
+    // 下一轮事件循环再挂「点外部关闭」：WebKitGTK 下同一次物理点击里 pointerdown 可能晚于
+    // click 派发，同步挂监听会让刚打开的菜单被这次点击自身的 pointerdown 立刻关掉
+    setTimeout(() => {
+      if (!state.value.open) return;
+      window.addEventListener("pointerdown", onDocPointerDown, true);
+      window.addEventListener("keydown", onMenuKeydown, true);
+    }, 0);
+  };
+
+  return { state, btn, menuEl, close, toggle };
+}
+
 /** 编码菜单：fixed 定位向上弹出，避免被状态栏或侧栏裁掉 */
-const encMenu = ref({ open: false, left: 8, bottom: 30 });
-const encBtn = ref<HTMLElement | null>(null);
-const encMenuEl = ref<HTMLElement | null>(null);
+const enc = useStatusMenu(200);
+const encMenu = enc.state;
+const encBtn = enc.btn;
+const encMenuEl = enc.menuEl;
+const closeEncodingMenu = enc.close;
+const toggleEncodingMenu = enc.toggle;
 
-const onDocPointerDown = (e: PointerEvent) => {
-  const target = e.target as Node | null;
-  if (target && (encMenuEl.value?.contains(target) || encBtn.value?.contains(target))) return;
-  closeEncodingMenu();
-};
-const onMenuKeydown = (e: KeyboardEvent) => {
-  if (e.key !== "Escape") return;
-  e.preventDefault();
-  e.stopPropagation();
-  closeEncodingMenu();
-};
+/** 语言菜单：与编码菜单同一套交互，宽度略窄 */
+const lang = useStatusMenu(180);
+const langMenu = lang.state;
+const langBtn = lang.btn;
+const langMenuEl = lang.menuEl;
+const closeLanguageMenu = lang.close;
+const toggleLanguageMenu = lang.toggle;
 
-const closeEncodingMenu = () => {
-  if (!encMenu.value.open) return;
-  encMenu.value = { ...encMenu.value, open: false };
-  window.removeEventListener("pointerdown", onDocPointerDown, true);
-  window.removeEventListener("keydown", onMenuKeydown, true);
-};
+/** 可切换的界面语言：与设置页「外观 - 语言」同一份配置；菜单用本族语言名，任何界面语言下都可读 */
+const LANGUAGES = [
+  { id: "zh-CN", label: "简体中文" },
+  { id: "en-US", label: "English" },
+];
 
-const toggleEncodingMenu = () => {
-  if (encMenu.value.open) {
-    closeEncodingMenu();
-    return;
-  }
-  const rect = encBtn.value?.getBoundingClientRect();
-  // 向上弹出并夹在视口内：状态栏贴底，菜单底边固定在按钮上方 6px
-  const left = rect
-    ? Math.min(Math.max(8, Math.round(rect.left)), Math.max(8, window.innerWidth - 200))
-    : 8;
-  const bottom = rect ? Math.max(8, Math.round(window.innerHeight - rect.top + 6)) : 30;
-  encMenu.value = { open: true, left, bottom };
-  // 下一轮事件循环再挂「点外部关闭」：WebKitGTK 下同一次物理点击里 pointerdown 可能晚于
-  // click 派发，同步挂监听会让刚打开的菜单被这次点击自身的 pointerdown 立刻关掉
-  setTimeout(() => {
-    if (!encMenu.value.open) return;
-    window.addEventListener("pointerdown", onDocPointerDown, true);
-    window.addEventListener("keydown", onMenuKeydown, true);
-  }, 0);
+/** 选择界面语言：写入配置后由 configStore 的深 watch 即时 apply（setLocale）并防抖落盘 */
+const pickLanguage = (id: string) => {
+  closeLanguageMenu();
+  cfg.config.language = id;
 };
 
 /**
@@ -118,7 +156,10 @@ const pickEncoding = async (label: string) => {
   }
 };
 
-onUnmounted(closeEncodingMenu);
+onUnmounted(() => {
+  closeEncodingMenu();
+  closeLanguageMenu();
+});
 
 /** 是否已开始群发：已选目标即视为群发中（关闭群发 tab 时目标会被清空） */
 const broadcasting = computed(() => session.broadcastTargetCount > 0);
@@ -173,7 +214,18 @@ const toggleAi = () => {
         {{ t("statusBar.encoding") }} <b>{{ activeEncoding }}</b>
       </button>
       <span class="sb-sep" />
-      <span class="sb-item">{{ t("statusBar.language") }} <b>{{ t("statusBar.localeName") }}</b></span>
+      <button
+        ref="langBtn"
+        type="button"
+        class="sb-item sb-item-btn"
+        :class="{ 'sb-item-on': langMenu.open }"
+        :title="t('statusBar.languageTip')"
+        @click.stop="toggleLanguageMenu"
+        @keydown.enter.prevent="toggleLanguageMenu"
+        @keydown.space.prevent="toggleLanguageMenu"
+      >
+        {{ t("statusBar.language") }} <b>{{ t("statusBar.localeName") }}</b>
+      </button>
       <span class="sb-sep" />
       <span class="sb-item">{{ t("statusBar.activeSession") }} <b>{{ activeSessionName }}</b></span>
     </div>
@@ -236,6 +288,28 @@ const toggleAi = () => {
         <div class="sb-menu-hint">{{ t("statusBar.encodingMenuHint") }}</div>
       </template>
       <div v-else class="sb-menu-hint">{{ t("statusBar.encodingDisabled") }}</div>
+    </div>
+  </Teleport>
+  <!-- 语言菜单：与编码菜单同样 Teleport 到 body 并向上弹出 -->
+  <Teleport to="body">
+    <div
+      v-if="langMenu.open"
+      ref="langMenuEl"
+      class="sb-menu"
+      :style="{ left: `${langMenu.left}px`, bottom: `${langMenu.bottom}px` }"
+    >
+      <div class="sb-menu-title">{{ t("statusBar.languageMenuTitle") }}</div>
+      <button
+        v-for="l in LANGUAGES"
+        :key="l.id"
+        type="button"
+        class="sb-menu-item"
+        :class="{ 'is-current': cfg.config.language === l.id }"
+        @click="pickLanguage(l.id)"
+      >
+        <span class="sb-menu-check">{{ cfg.config.language === l.id ? "✓" : "" }}</span>
+        {{ l.label }}
+      </button>
     </div>
   </Teleport>
 </template>
