@@ -200,9 +200,9 @@ const SECTIONS = [
   { id: "terminal", label: "settings.section.terminal" },
   { id: "connection", label: "settings.section.connection" },
   { id: "x11", label: "settings.section.x11" },
-  { id: "shortcuts", label: "settings.section.shortcuts" },
-  { id: "ai", label: "settings.section.ai" },
   { id: "system", label: "settings.section.system" },
+  { id: "ai", label: "settings.section.ai" },
+  { id: "shortcuts", label: "settings.section.shortcuts" },
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"];
 
@@ -611,6 +611,130 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
         </div>
       </section>
 
+      <!-- ===== 系统集成 ===== -->
+      <section class="settings-group" data-section="system">
+        <h2 class="group-title">{{ t("settings.section.system") }}</h2>
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.system.rightMenu.name") }}</div>
+            <div class="setting-desc">
+              {{ t("settings.system.rightMenu.desc") }}
+            </div>
+          </div>
+          <div class="setting-control">
+            <label class="sp-switch" :title="t('settings.system.rightMenu.toggle')">
+              <input
+                type="checkbox"
+                :checked="shellIntegration"
+                :disabled="shellBusy"
+                @change="toggleShellIntegration"
+              />
+              <span class="sp-switch-track" />
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== AI 助手 ===== -->
+      <section class="settings-group" data-section="ai">
+        <h2 class="group-title">{{ t("settings.ai.title") }}</h2>
+        <p class="group-note">
+          {{ t("settings.ai.note") }}
+        </p>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.ai.baseUrl.name") }}</div>
+            <div class="setting-desc" v-html="t('settings.ai.baseUrl.desc')" />
+          </div>
+          <div class="setting-control wide-control">
+            <input
+              v-model="cfg.config.ai.baseUrl"
+              type="text"
+              spellcheck="false"
+              placeholder="https://api.openai.com/v1"
+            />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.ai.model.name") }}</div>
+            <div class="setting-desc" v-html="t('settings.ai.model.desc')" />
+          </div>
+          <div class="setting-control wide-control">
+            <input
+              v-model="cfg.config.ai.model"
+              type="text"
+              spellcheck="false"
+              placeholder="gpt-4o-mini"
+            />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.ai.apiKey.name") }}</div>
+            <div class="setting-desc" v-html="t('settings.ai.apiKey.desc')" />
+          </div>
+          <div class="setting-control wide-control">
+            <input
+              v-model="apiKey"
+              type="password"
+              autocomplete="new-password"
+              spellcheck="false"
+              :placeholder="keyLoaded ? t('settings.ai.apiKey.empty') : t('settings.ai.apiKey.loading')"
+            />
+            <button class="mini-btn" @click="saveApiKey">{{ t("settings.ai.apiKey.save") }}</button>
+          </div>
+        </div>
+        <div v-if="keyStatus" class="status-line">{{ keyStatus }}</div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.ai.temperature.name") }}</div>
+            <div class="setting-desc">{{ t("settings.ai.temperature.desc") }}</div>
+          </div>
+          <div class="setting-control">
+            <input v-model.number="cfg.config.ai.temperature" type="number" min="0" max="2" step="0.1" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.ai.maxTokens.name") }}</div>
+            <div class="setting-desc">{{ t("settings.ai.maxTokens.desc") }}</div>
+          </div>
+          <div class="setting-control">
+            <input v-model.number="cfg.config.ai.maxTokens" type="number" min="0" max="32768" step="128" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.ai.test.name") }}</div>
+            <div class="setting-desc">{{ t("settings.ai.test.desc") }}</div>
+          </div>
+          <div class="setting-control wide-control">
+            <button class="mini-btn" :disabled="testing" @click="testAiConnection">
+              {{ testing ? t("settings.ai.test.running") : t("settings.ai.test.run") }}
+            </button>
+          </div>
+        </div>
+        <div v-if="testStatus" class="status-line ok">{{ testStatus }}</div>
+        <div v-if="testError" class="status-line error">{{ testError }}</div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.ai.shortcut.name") }}</div>
+            <div class="setting-desc" v-html="t('settings.ai.shortcut.desc')" />
+          </div>
+          <div class="setting-control">
+            <input v-model="cfg.config.shortcuts.aiMode" class="key-input" type="text" spellcheck="false" placeholder="Alt+I" />
+          </div>
+        </div>
+      </section>
+
       <!-- ===== 快捷键 ===== -->
       <section class="settings-group" data-section="shortcuts">
         <h2 class="group-title">{{ t("settings.section.shortcuts") }}</h2>
@@ -725,130 +849,6 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
           </div>
           <div class="setting-control">
             <input v-model="cfg.config.shortcuts.selectAll" class="key-input" type="text" />
-          </div>
-        </div>
-      </section>
-
-      <!-- ===== AI 助手 ===== -->
-      <section class="settings-group" data-section="ai">
-        <h2 class="group-title">{{ t("settings.ai.title") }}</h2>
-        <p class="group-note">
-          {{ t("settings.ai.note") }}
-        </p>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">{{ t("settings.ai.baseUrl.name") }}</div>
-            <div class="setting-desc" v-html="t('settings.ai.baseUrl.desc')" />
-          </div>
-          <div class="setting-control wide-control">
-            <input
-              v-model="cfg.config.ai.baseUrl"
-              type="text"
-              spellcheck="false"
-              placeholder="https://api.openai.com/v1"
-            />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">{{ t("settings.ai.model.name") }}</div>
-            <div class="setting-desc" v-html="t('settings.ai.model.desc')" />
-          </div>
-          <div class="setting-control wide-control">
-            <input
-              v-model="cfg.config.ai.model"
-              type="text"
-              spellcheck="false"
-              placeholder="gpt-4o-mini"
-            />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">{{ t("settings.ai.apiKey.name") }}</div>
-            <div class="setting-desc" v-html="t('settings.ai.apiKey.desc')" />
-          </div>
-          <div class="setting-control wide-control">
-            <input
-              v-model="apiKey"
-              type="password"
-              autocomplete="new-password"
-              spellcheck="false"
-              :placeholder="keyLoaded ? t('settings.ai.apiKey.empty') : t('settings.ai.apiKey.loading')"
-            />
-            <button class="mini-btn" @click="saveApiKey">{{ t("settings.ai.apiKey.save") }}</button>
-          </div>
-        </div>
-        <div v-if="keyStatus" class="status-line">{{ keyStatus }}</div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">{{ t("settings.ai.temperature.name") }}</div>
-            <div class="setting-desc">{{ t("settings.ai.temperature.desc") }}</div>
-          </div>
-          <div class="setting-control">
-            <input v-model.number="cfg.config.ai.temperature" type="number" min="0" max="2" step="0.1" />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">{{ t("settings.ai.maxTokens.name") }}</div>
-            <div class="setting-desc">{{ t("settings.ai.maxTokens.desc") }}</div>
-          </div>
-          <div class="setting-control">
-            <input v-model.number="cfg.config.ai.maxTokens" type="number" min="0" max="32768" step="128" />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">{{ t("settings.ai.test.name") }}</div>
-            <div class="setting-desc">{{ t("settings.ai.test.desc") }}</div>
-          </div>
-          <div class="setting-control wide-control">
-            <button class="mini-btn" :disabled="testing" @click="testAiConnection">
-              {{ testing ? t("settings.ai.test.running") : t("settings.ai.test.run") }}
-            </button>
-          </div>
-        </div>
-        <div v-if="testStatus" class="status-line ok">{{ testStatus }}</div>
-        <div v-if="testError" class="status-line error">{{ testError }}</div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">{{ t("settings.ai.shortcut.name") }}</div>
-            <div class="setting-desc" v-html="t('settings.ai.shortcut.desc')" />
-          </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.aiMode" class="key-input" type="text" spellcheck="false" placeholder="Alt+I" />
-          </div>
-        </div>
-      </section>
-
-      <!-- ===== 系统集成 ===== -->
-      <section class="settings-group" data-section="system">
-        <h2 class="group-title">{{ t("settings.section.system") }}</h2>
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">{{ t("settings.system.rightMenu.name") }}</div>
-            <div class="setting-desc">
-              {{ t("settings.system.rightMenu.desc") }}
-            </div>
-          </div>
-          <div class="setting-control">
-            <label class="sp-switch" :title="t('settings.system.rightMenu.toggle')">
-              <input
-                type="checkbox"
-                :checked="shellIntegration"
-                :disabled="shellBusy"
-                @change="toggleShellIntegration"
-              />
-              <span class="sp-switch-track" />
-            </label>
           </div>
         </div>
       </section>
