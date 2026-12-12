@@ -58,7 +58,6 @@ export const enPanels: Record<string, string> = {
   "search.wholeWord": "Match whole word",
   "search.regex": "Use regular expression (.*)",
   "search.resultCount": "{count} results",
-  "search.moreOptions": "More search options",
   "search.scope": "Scope",
   "search.scopeAll": "All open terminals",
   "search.scopeActive": "Current terminal only",

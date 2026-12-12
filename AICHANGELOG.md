@@ -1,5 +1,11 @@
 # AI 变更记录
 
+## 2026-12-12 移除搜索面板右下角多余的「…」按钮
+- 背景/动机：搜索面板里 `…`（右下角）与搜索框左侧 `›` 箭头绑定的是同一个 `showOpts`，点哪个都只是展开/收起下方的「范围 / 结果上限」选项区，属于重复入口；而且 `…` 放在结果计数右侧，容易被误读成「更多结果」。
+- 关键改动点：`SearchPanel.vue` 删除 `.meta-row` 里的 `…` 按钮及其 `.more` 样式（含 hover/open 态），`.meta-row` 去掉 `justify-content: space-between` 让计数左对齐；脚本里 `showOpts` 的注释改为「由左侧 › 箭头统一控制」；中英 i18n 删除不再使用的 `search.moreOptions`。
+- 约束与权衡：只删入口，`showOpts` 状态、选项区内容、按会话保存/恢复 `showOpts` 的逻辑都不变；左侧箭头保留 `search.toggleOptions` 的 title 作为唯一入口提示。
+- 验证：`SearchPanel.vue` 样式块花括号平衡（35/35），全局无 `search.moreOptions` / `.more` 残留引用；`zh-panels.ts` 与 `en-panels.ts` 键集合仍一致（305/305）。环境无 node/npm，未跑 `vue-tsc`。
+
 ## 2026-12-12 「打开设置」默认快捷键由 Ctrl+, 改为 Alt+,
 - 背景/动机：用户反馈 Windows 上 `Ctrl+,` 被输入法抢走（微软拼音 / 搜狗等把 `Ctrl+,`、`Ctrl+.` 用作中英标点切换一类的热键），按不出设置页。`Alt+,` 在系统层与应用内都没有既有绑定，是本应用 Alt 系快捷键（Alt+C/F/N/Q/I/V）的自然延续。
 - 关键改动点：

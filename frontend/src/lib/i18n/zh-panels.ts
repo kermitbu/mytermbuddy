@@ -58,7 +58,6 @@ export const zhPanels: Record<string, string> = {
   "search.wholeWord": "全词匹配",
   "search.regex": "正则表达式 (.*)",
   "search.resultCount": "{count} 个结果",
-  "search.moreOptions": "更多搜索选项",
   "search.scope": "范围",
   "search.scopeAll": "全部打开的终端",
   "search.scopeActive": "仅当前终端",

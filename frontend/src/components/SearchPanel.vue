@@ -57,7 +57,7 @@ const wholeWord = ref(false);
 const useRegex = ref(false);
 const results = ref<MatchResult[]>([]);
 const error = ref("");
-/** 是否展开「搜索选项」（对应 VSCode 搜索框左侧 > 与右下角 …） */
+/** 是否展开「搜索选项」：由搜索框左侧 › 箭头统一控制（原右下角 … 按钮已移除，两处入口重复） */
 const showOpts = ref(false);
 /** 搜索范围：all=全部打开的终端；active=仅当前活动终端（默认，贴合「搜当前这个终端」的直觉） */
 const scope = ref<"all" | "active">("active");
@@ -364,7 +364,6 @@ onBeforeUnmount(() => {
           <span v-if="error" class="err">{{ error }}</span>
           <span v-else-if="query">{{ t("search.resultCount", { count: results.length }) }}{{ results.length >= (Number(limit) || 500) ? "+" : "" }}</span>
         </span>
-        <button class="more" :class="{ open: showOpts }" :title="t('search.moreOptions')" @click="showOpts = !showOpts">…</button>
       </div>
 
       <div class="opts" v-if="showOpts">
@@ -520,7 +519,6 @@ onBeforeUnmount(() => {
 .meta-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   min-height: 20px;
   margin-top: 4px;
 }
@@ -530,24 +528,6 @@ onBeforeUnmount(() => {
 }
 .err {
   color: var(--danger);
-}
-/* 右下角 … 更多搜索选项（对应 VSCode 搜索框右下角省略号） */
-.more {
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--fg-dim);
-  font-size: calc(var(--ui-font-size) + 1px);
-  line-height: 1;
-  cursor: default;
-}
-.more:hover,
-.more.open {
-  color: var(--fg);
-  background: var(--border);
 }
 .opts {
   margin-top: 6px;
