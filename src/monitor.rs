@@ -1,8 +1,11 @@
-//! session::monitor —— 远端资源监控。
+//! monitor —— 资源监控（远端 SSH + 本地主机）。
 //!
-//! 复用 M1b 暴露的 russh Handle 在同一 SSH 连接上开独立的 exec channel，
+//! 远端：复用 M1b 暴露的 russh Handle 在同一 SSH 连接上开独立的 exec channel，
 //! 执行只读采集命令解析 `/proc` 与 `df` 得到 CPU / 内存 / 磁盘 / 负载 / 开机时长。
-//! 前端按固定间隔（每 2s）轮询本命令；每次轮询独立开 exec channel（开销小，断开即回收），
+//! 本地：用 sysinfo 直接采集本机同名字段（跨 Windows/Linux/macOS，无需系统调用分叉）。
+//! 两边返回同一个 `ResourceSnapshot`，前端一套渲染即可。
+//!
+//! 前端按固定间隔（每 2s）轮询；远端每次轮询独立开 exec channel（开销小，断开即回收），
 //! 命令均为 `async fn`（Tauri 2 原生支持），直接 `.await` russh 的异步 API。
 //! 采集脚本纯只读（无写入 / 删除 / 特权），并在解析处做数值护栏（缺失字段降级为 0）。
 
@@ -10,6 +13,7 @@ use russh::client::Handle;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
+use sysinfo::{Disks, System};
 use tauri::State;
 
 use crate::session::ssh::SshHandler;
@@ -213,5 +217,80 @@ fn parse_snapshot(session_id: &str, out: &str) -> Result<ResourceSnapshot, Strin
         load5,
         load15,
         uptime_secs,
+    })
+}
+
+/// 本地采集器：sysinfo 的 CPU 使用率来自两次采样之间的节拍差，
+/// 必须跨轮询复用同一个 System 实例，否则每次都是首帧 0。
+/// 初始化失败的结果也缓存下来，避免每次轮询重复尝试。
+static LOCAL_SYSTEM: OnceLock<Result<Mutex<System>, String>> = OnceLock::new();
+
+fn local_system() -> Result<&'static Mutex<System>, String> {
+    LOCAL_SYSTEM.get_or_init(|| {
+        System::new()
+            .map(Mutex::new)
+            .map_err(|e| format!("初始化本地采集器失败: {e}"))
+    })
+    .as_ref()
+    .map_err(|e| e.clone())
+}
+
+/// 系统盘用量（字节）：Windows 取 %SystemDrive% 所在分区，其余平台取根分区 `/`；
+/// 都找不到时退回第一块磁盘，避免整块面板空白。
+fn local_disk_usage() -> (u64, u64) {
+    let Ok(disks) = Disks::new_with_refreshed_list() else {
+        return (0, 0);
+    };
+    let sys_drive = std::env::var("SystemDrive").unwrap_or_default();
+    let picked = (&disks)
+        .into_iter()
+        .find(|d| {
+            let mount = d.mount_point().to_string_lossy();
+            if sys_drive.is_empty() {
+                mount == "/"
+            } else {
+                mount.starts_with(&sys_drive)
+            }
+        })
+        .or_else(|| (&disks).into_iter().next());
+    match picked {
+        Some(d) => {
+            let total = d.total_space();
+            (total, total.saturating_sub(d.available_space()))
+        }
+        None => (0, 0),
+    }
+}
+
+/// 采集本地主机资源快照（字段与远端完全一致，前端同一套渲染）。
+/// 首次调用 CPU 使用率为 0（sysinfo 需要两次采样），之后按轮询间隔给出真实值。
+#[tauri::command]
+pub async fn local_monitor_snapshot() -> Result<ResourceSnapshot, String> {
+    let (cpu_percent, cpu_cores, mem_total, mem_used, uptime, load) = {
+        let mut sys = local_system()?.lock().map_err(|_| "本地采集状态不可用".to_string())?;
+        sys.refresh_cpu_usage();
+        sys.refresh_memory();
+        (
+            sys.global_cpu_usage() as f64,
+            sys.cpus().len() as u32,
+            sys.total_memory(),
+            sys.used_memory(),
+            System::uptime().unwrap_or(0),
+            System::load_average().unwrap_or_default(),
+        )
+    };
+    let (disk_total, disk_used) = local_disk_usage();
+    Ok(ResourceSnapshot {
+        cpu_percent,
+        cpu_cores: cpu_cores.max(1),
+        // sysinfo 内存单位为字节，快照结构沿用远端 /proc 的 KiB
+        mem_total_kib: mem_total / 1024,
+        mem_used_kib: mem_used / 1024,
+        disk_total_bytes: disk_total,
+        disk_used_bytes: disk_used,
+        load1: load.one,
+        load5: load.five,
+        load15: load.fifteen,
+        uptime_secs: uptime,
     })
 }

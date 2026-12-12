@@ -171,18 +171,19 @@ export const usePanelStore = defineStore("panel", () => {
     () => !!pane.activeSessionId && mainPage.value === null,
   );
 
-  /** 当前活动终端是 SSH 会话时返回其 sessionId，否则 null（本地终端 / 无终端 / 设置主题页）。
-   *  资源监控通过 SSH exec 采集远端 /proc 数据，本地会话没有可监控的远端资源。 */
-  const activeSshSessionId = computed<string | null>(() => {
+  /** 资源监控目标：活动终端是 SSH 会话时采远端（exec 读 /proc），
+   *  本地会话时采本机（Rust 端 sysinfo）。无终端或主区被设置/主题页替换时为 null。 */
+  const monitorTarget = computed<{ kind: "local" | "ssh"; sessionId: string } | null>(() => {
     const sid = pane.activeSessionId;
     if (!sid || mainPage.value !== null) return null;
     const tab = pane.collectTabs().find((t) => t.tab.sessionId === sid)?.tab;
-    return tab?.ssh ? sid : null;
+    if (!tab) return null;
+    return { kind: tab.ssh ? "ssh" : "local", sessionId: sid };
   });
 
   /** 面板启用规则：会话管理是打开终端的入口，主题/设置是主区页面，搜索面板在无终端时
    *  也会显示「请先打开终端会话」占位，SSH 密钥管理（生成/导入密钥）也不依赖终端，
-   *  因此这五者始终可用（快捷键能打开并有反馈）；资源监控仅跟随活动 SSH 会话；
+   *  因此这五者始终可用（快捷键能打开并有反馈）；资源监控跟随活动终端（本地/SSH 均可）；
    *  其余面板（文件管理、命令历史、快速命令）都需要主区有终端内容，
    *  无 tab 时 Activity Bar 图标禁用，已打开的面板在最后一个会话关闭时自动收起。 */
   const ALWAYS_AVAILABLE: PanelId[] = [
@@ -195,7 +196,7 @@ export const usePanelStore = defineStore("panel", () => {
   ];
   const isPanelEnabled = (id: PanelId): boolean => {
     if (ALWAYS_AVAILABLE.includes(id)) return true;
-    if (id === "resource-monitor") return activeSshSessionId.value !== null;
+    if (id === "resource-monitor") return monitorTarget.value !== null;
     return hasTerminalContent.value;
   };
 
@@ -411,7 +412,7 @@ export const usePanelStore = defineStore("panel", () => {
     activeRightPanel,
     getPanel,
     hasTerminalContent,
-    activeSshSessionId,
+    monitorTarget,
     isPanelEnabled,
     // actions
     selectPanel,

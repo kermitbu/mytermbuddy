@@ -1,43 +1,112 @@
 <template>
   <section class="monitor-panel">
-    <div class="monitor-toolbar">
-      <span class="monitor-source" :title="sourceTitle">{{ sourceLabel }}</span>
-      <button @click="startPoll" :disabled="!panel.activeSshSessionId" title="立即刷新">⟳</button>
+    <header class="m-head">
+      <span class="m-src" :title="sourceTitle">
+        <span class="m-dot" :class="target?.kind ?? 'none'"></span>
+        <span class="m-src-text">{{ sourceLabel }}</span>
+      </span>
+      <button class="m-refresh" :disabled="!target" title="立即刷新" @click="startPoll">⟳</button>
+    </header>
+
+    <div v-if="error" class="m-error">{{ error }}</div>
+
+    <template v-else-if="target && snap">
+      <!-- 环形仪表：CPU / 内存 -->
+      <div class="m-rings">
+        <div v-for="r in rings" :key="r.key" class="ring">
+          <svg class="ring-svg" viewBox="0 0 72 72">
+            <circle class="ring-track" cx="36" cy="36" r="30" />
+            <circle
+              class="ring-fill"
+              cx="36"
+              cy="36"
+              r="30"
+              :stroke="gaugeColor(r.pct)"
+              :stroke-dasharray="RING_C"
+              :stroke-dashoffset="RING_C * (1 - r.pct / 100)"
+            />
+          </svg>
+          <div class="ring-center">
+            <span class="ring-pct">{{ Math.round(r.pct) }}<i>%</i></span>
+          </div>
+          <div class="ring-label">{{ r.label }}</div>
+          <div class="ring-sub" :title="r.sub">{{ r.sub }}</div>
+        </div>
+      </div>
+
+      <!-- CPU 趋势：近 2 分钟（每 2s 一次） -->
+      <div class="m-card m-spark">
+        <div class="m-card-head">
+          <span class="m-card-title">CPU 趋势</span>
+          <span class="m-card-hint">峰值 {{ peak.toFixed(0) }}% · 近 2 分钟</span>
+        </div>
+        <svg class="spark" viewBox="0 0 100 40" preserveAspectRatio="none">
+          <line class="spark-grid" x1="0" y1="10" x2="100" y2="10" />
+          <line class="spark-grid" x1="0" y1="20" x2="100" y2="20" />
+          <line class="spark-grid" x1="0" y1="30" x2="100" y2="30" />
+          <path v-if="spark.area" class="spark-area" :d="spark.area" />
+          <path v-if="spark.line" class="spark-line" :d="spark.line" />
+          <circle v-if="spark.last" class="spark-dot" :cx="spark.last.x" :cy="spark.last.y" r="1.6" />
+        </svg>
+      </div>
+
+      <!-- 磁盘 -->
+      <div class="m-card m-disk">
+        <div class="m-card-head">
+          <span class="m-card-title">磁盘 {{ diskMount }}</span>
+          <span class="m-card-val">{{ diskPct.toFixed(1) }}%</span>
+        </div>
+        <div class="disk-bar">
+          <div
+            class="disk-fill"
+            :style="{ width: `${Math.min(100, diskPct)}%`, background: gaugeColor(diskPct) }"
+          ></div>
+        </div>
+        <div class="m-card-foot">
+          <span>已用 {{ fmtBytes(snap.disk_used_bytes) }}</span>
+          <span>共 {{ fmtBytes(snap.disk_total_bytes) }}</span>
+        </div>
+      </div>
+
+      <!-- 负载 + 运行信息 -->
+      <div class="m-card m-load">
+        <div class="m-card-head">
+          <span class="m-card-title">系统负载</span>
+          <span class="m-card-hint">{{ snap.cpu_cores }} 核</span>
+        </div>
+        <div class="load-row">
+          <div v-for="l in loads" :key="l.k" class="load-cell">
+            <span class="load-k">{{ l.k }}</span>
+            <span class="load-v" :style="{ color: gaugeColor(l.pct) }">{{ l.v.toFixed(2) }}</span>
+          </div>
+        </div>
+        <div class="m-card-foot">
+          <span>开机 {{ fmtUptime(snap.uptime_secs) }}</span>
+          <span>{{ lastUpdate }}</span>
+        </div>
+      </div>
+    </template>
+
+    <div v-else-if="target" class="m-empty">正在采集…</div>
+    <div v-else class="m-hint">
+      资源监控跟随主窗体活动终端：打开本地或 SSH 终端后显示该主机的性能数据。
     </div>
-    <div v-if="error" class="monitor-error">{{ error }}</div>
-    <div v-if="snap && panel.activeSshSessionId" class="monitor-body">
-      <div class="gauge">
-        <div class="gauge-label">CPU</div>
-        <div class="bar"><div class="fill" :style="{ width: clampPct(snap.cpu_percent) }"></div></div>
-        <div class="gauge-val">{{ snap.cpu_percent.toFixed(1) }}% · {{ snap.cpu_cores }} 核</div>
-      </div>
-      <div class="gauge">
-        <div class="gauge-label">内存</div>
-        <div class="bar"><div class="fill" :style="{ width: memPct }"></div></div>
-        <div class="gauge-val">{{ fmtKib(snap.mem_used_kib) }} / {{ fmtKib(snap.mem_total_kib) }}（{{ memPct }}）</div>
-      </div>
-      <div class="gauge">
-        <div class="gauge-label">磁盘 /</div>
-        <div class="bar"><div class="fill" :style="{ width: diskPct }"></div></div>
-        <div class="gauge-val">{{ fmtBytes(snap.disk_used_bytes) }} / {{ fmtBytes(snap.disk_total_bytes) }}（{{ diskPct }}）</div>
-      </div>
-      <div class="kv">负载（1/5/15）：{{ snap.load1.toFixed(2) }} / {{ snap.load5.toFixed(2) }} / {{ snap.load15.toFixed(2) }}</div>
-      <div class="kv">开机时长：{{ fmtUptime(snap.uptime_secs) }}</div>
-      <div class="kv muted">每 2s 刷新 · {{ lastUpdate }}</div>
-    </div>
-    <div v-if="!snap && !error && panel.activeSshSessionId" class="monitor-empty">等待数据…</div>
-    <div v-if="!panel.activeSshSessionId" class="monitor-hint">资源监控跟随主窗体当前 SSH 终端；本地终端或没有 SSH 会话时不显示监控数据。</div>
   </section>
 </template>
 
 <script setup lang="ts">
 /**
- * ResourceMonitorPanel —— 资源监控（跟随主窗体活动 SSH 终端）
+ * ResourceMonitorPanel —— 资源监控（跟随主窗体活动终端）
  *
- * - 会话来源由 panelStore.activeSshSessionId 决定：活动 tab 带 ssh 字段才视为可监控会话；
- * - 切换活动 SSH tab 时立即采集新会话并重建 2s 轮询，无需关闭再打开面板；
- * - 活动会话关闭 / 切到本地终端 / 打开设置主题页时停止轮询并清空快照，不残留旧主机数据；
- * - 异步响应按 sessionId 校验，丢弃切换前发出的迟到结果（防止 A 主机数据覆盖 B 主机）。
+ * 数据来源由 panelStore.monitorTarget 决定：
+ * - SSH 会话：`monitor_snapshot`（远端 exec 读 /proc 与 df）；
+ * - 本地会话：`local_monitor_snapshot`（Rust 端 sysinfo 采集本机）。
+ * 两者返回同一结构，渲染逻辑完全共用。
+ *
+ * 交互细节：
+ * - 切换活动 tab / 关闭会话 / 打开设置主题页时立刻重建轮询并清空旧快照，
+ *   异步响应按 sessionId 校验，丢弃切换前发出的迟到结果（防止 A 主机数据盖到 B 主机）；
+ * - 每 2s 轮询一次，同时保留最近 60 个 CPU 采样点画趋势线（约 2 分钟）。
  */
 import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import { invoke } from "@tauri-apps/api/core";
@@ -63,33 +132,101 @@ const snap = ref<ResourceSnapshot | null>(null);
 const error = ref("");
 const lastUpdate = ref("");
 
-/** 工具栏来源标签：显示当前跟随的 SSH 连接（不再提供会话下拉） */
+/** 环形仪表半径/周长（viewBox 72×72，r=30） */
+const RING_C = 2 * Math.PI * 30;
+/** 趋势图采样上限：60 × 2s ≈ 2 分钟 */
+const HIST_MAX = 60;
+/** CPU 历史采样（本地/远端切换时清空，避免两台机器数据混在一条线里） */
+const history = ref<number[]>([]);
+
+const target = computed(() => panel.monitorTarget);
+
+/** 当前跟随的终端 tab（取标题做 tooltip） */
 const activeTab = computed(() => {
-  const sid = panel.activeSshSessionId;
+  const sid = target.value?.sessionId;
   if (!sid) return null;
   return pane.collectTabs().find((t) => t.tab.sessionId === sid)?.tab ?? null;
 });
 const sourceLabel = computed(() => {
+  const t = target.value;
+  if (!t) return "未连接终端";
+  if (t.kind === "local") return "本地主机";
   const ssh = activeTab.value?.ssh;
-  return ssh ? `SSH · ${ssh.user}@${ssh.host}` : "未连接 SSH 会话";
+  return ssh ? `${ssh.user}@${ssh.host}` : "SSH 会话";
 });
-const sourceTitle = computed(() => activeTab.value?.title ?? "");
+const sourceTitle = computed(() =>
+  target.value?.kind === "local" ? "本机资源（sysinfo 直接采集）" : activeTab.value?.title ?? "",
+);
+/** 远端固定看根分区；本地由后端选系统盘，这里只做文案 */
+const diskMount = computed(() => (target.value?.kind === "local" ? "（系统盘）" : "/"));
 
+const clamp = (v: number) => Math.max(0, Math.min(100, v));
 const memPct = computed(() => {
   const s = snap.value;
-  if (!s || s.mem_total_kib === 0) return "0%";
-  return `${((s.mem_used_kib / s.mem_total_kib) * 100).toFixed(1)}%`;
+  if (!s || s.mem_total_kib === 0) return 0;
+  return clamp((s.mem_used_kib / s.mem_total_kib) * 100);
 });
-
 const diskPct = computed(() => {
   const s = snap.value;
-  if (!s || s.disk_total_bytes === 0) return "0%";
-  return `${((s.disk_used_bytes / s.disk_total_bytes) * 100).toFixed(1)}%`;
+  if (!s || s.disk_total_bytes === 0) return 0;
+  return clamp((s.disk_used_bytes / s.disk_total_bytes) * 100);
 });
 
-function clampPct(v: number): string {
-  return `${Math.max(0, Math.min(100, v)).toFixed(1)}%`;
+/** 用量分档配色：常规 accent，偏高 warning，接近打满 danger */
+function gaugeColor(pct: number): string {
+  if (pct >= 90) return "var(--danger)";
+  if (pct >= 70) return "var(--warning)";
+  return "var(--accent)";
 }
+
+/** 两个环形仪表的展示数据 */
+const rings = computed(() => {
+  const s = snap.value;
+  return [
+    {
+      key: "cpu",
+      label: "CPU",
+      pct: s ? clamp(s.cpu_percent) : 0,
+      sub: s ? `${s.cpu_cores} 核` : "—",
+    },
+    {
+      key: "mem",
+      label: "内存",
+      pct: memPct.value,
+      sub: s ? `${fmtKib(s.mem_used_kib)} / ${fmtKib(s.mem_total_kib)}` : "—",
+    },
+  ];
+});
+
+/** 负载三档：按核数归一成百分比上色（1m/5m/15m 分别判断） */
+const loads = computed(() => {
+  const s = snap.value;
+  if (!s) return [];
+  const cores = Math.max(1, s.cpu_cores);
+  return [
+    { k: "1m", v: s.load1, pct: (s.load1 / cores) * 100 },
+    { k: "5m", v: s.load5, pct: (s.load5 / cores) * 100 },
+    { k: "15m", v: s.load15, pct: (s.load15 / cores) * 100 },
+  ];
+});
+
+const peak = computed(() => (history.value.length ? Math.max(...history.value) : 0));
+
+/** 历史采样 → SVG 折线与面积路径（viewBox 100×40，尾部留 2px 内边距） */
+const spark = computed(() => {
+  const data = history.value;
+  if (data.length < 2) return { line: "", area: "", last: null as null | { x: number; y: number } };
+  const w = 100;
+  const h = 40;
+  const pts = data.map((v, i) => {
+    const x = (i / (data.length - 1)) * w;
+    const y = h - 2 - (clamp(v) / 100) * (h - 4);
+    return { x, y };
+  });
+  const line = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(2)} ${p.y.toFixed(2)}`).join(" ");
+  const area = `${line} L${w} ${h} L0 ${h} Z`;
+  return { line, area, last: pts[pts.length - 1] };
+});
 
 function fmtKib(kib: number): string {
   if (kib < 1024) return `${kib} KiB`;
@@ -116,17 +253,23 @@ function fmtUptime(secs: number): string {
 let timer: number | null = null;
 
 async function fetchOnce() {
-  const sid = panel.activeSshSessionId;
-  if (!sid) return;
+  const t = target.value;
+  if (!t) return;
   error.value = "";
   try {
-    const s = await invoke<ResourceSnapshot>("monitor_snapshot", { sessionId: sid });
+    const s =
+      t.kind === "ssh"
+        ? await invoke<ResourceSnapshot>("monitor_snapshot", { sessionId: t.sessionId })
+        : await invoke<ResourceSnapshot>("local_monitor_snapshot");
     // 会话已切换 / 关闭：旧请求的结果作废，避免显示上一台主机的数据
-    if (panel.activeSshSessionId !== sid) return;
+    const now = target.value;
+    if (!now || now.sessionId !== t.sessionId || now.kind !== t.kind) return;
     snap.value = s;
     lastUpdate.value = new Date().toLocaleTimeString();
+    history.value = [...history.value, clamp(s.cpu_percent)].slice(-HIST_MAX);
   } catch (e) {
-    if (panel.activeSshSessionId !== sid) return;
+    const now = target.value;
+    if (!now || now.sessionId !== t.sessionId) return;
     error.value = String(e);
     snap.value = null;
   }
@@ -141,100 +284,301 @@ function stopPoll() {
 
 function startPoll() {
   stopPoll();
-  const sid = panel.activeSshSessionId;
-  if (!sid) {
-    // 主窗体不再显示 SSH 会话：停止采集、清空数据，面板保持打开以便切回时无需重开
+  if (!target.value) {
+    // 主窗体不再显示终端：停止采集、清空数据，面板保持打开以便切回时无需重开
     snap.value = null;
     error.value = "";
     lastUpdate.value = "";
+    history.value = [];
     return;
   }
   void fetchOnce();
   timer = window.setInterval(() => void fetchOnce(), 2000);
 }
 
-watch(() => panel.activeSshSessionId, startPoll);
+watch(
+  () => {
+    const t = target.value;
+    return t ? `${t.kind}:${t.sessionId}` : "";
+  },
+  () => {
+    snap.value = null;
+    history.value = [];
+    startPoll();
+  },
+);
 onMounted(startPoll);
 onUnmounted(stopPoll);
 </script>
 
 <style scoped>
 .monitor-panel {
-  padding: 8px;
+  padding: 10px 10px 14px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   height: 100%;
   box-sizing: border-box;
+  overflow-y: auto;
 }
-.monitor-toolbar {
+/* ===== 顶部来源条 ===== */
+.m-head {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
 }
-.monitor-source {
+.m-src {
   flex: 1;
   min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.m-src-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fg-muted);
   font-size: calc(var(--ui-font-size) - 2px);
 }
-.monitor-toolbar button {
-  height: 26px;
-  min-width: 26px;
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  background: var(--bg-base);
-  color: var(--fg);
-  cursor: default;
+.m-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--fg-dim);
 }
-.monitor-body {
-  display: flex;
-  flex-direction: column;
+.m-dot.local {
+  background: var(--success);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 22%, transparent);
+}
+.m-dot.ssh {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.m-refresh {
+  height: 22px;
+  min-width: 22px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--bg-base);
+  color: var(--fg-muted);
+  cursor: default;
+  line-height: 1;
+}
+.m-refresh:hover:not(:disabled) {
+  color: var(--fg);
+  border-color: var(--accent);
+}
+.m-refresh:disabled {
+  opacity: 0.45;
+}
+
+/* ===== 环形仪表 ===== */
+.m-rings {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
   gap: 10px;
 }
-.gauge {
+.ring {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 6px 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elevated);
 }
-.gauge-label {
+.ring-svg {
+  width: 84px;
+  height: 84px;
+  transform: rotate(-90deg);
+}
+.ring-track {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 7;
+}
+.ring-fill {
+  fill: none;
+  stroke-width: 7;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.5s cubic-bezier(0.4, 0, 0.2, 1), stroke 0.3s ease;
+}
+.ring-center {
+  position: absolute;
+  top: 8px;
+  left: 0;
+  right: 0;
+  height: 84px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.ring-pct {
+  font-size: calc(var(--ui-font-size) + 4px);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+.ring-pct i {
+  font-style: normal;
+  font-size: calc(var(--ui-font-size) - 3px);
+  color: var(--fg-dim);
+  margin-left: 1px;
+}
+.ring-label {
   font-size: calc(var(--ui-font-size) - 2px);
   color: var(--fg-muted);
 }
-.bar {
-  height: 8px;
-  background: var(--border);
+.ring-sub {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: calc(var(--ui-font-size) - 4px);
+  color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ===== 通用卡片 ===== */
+.m-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  padding: 8px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.m-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.m-card-title {
+  font-size: calc(var(--ui-font-size) - 2px);
+  color: var(--fg-muted);
+}
+.m-card-hint,
+.m-card-foot {
+  font-size: calc(var(--ui-font-size) - 4px);
+  color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+.m-card-val {
+  font-size: calc(var(--ui-font-size) - 1px);
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+.m-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* ===== CPU 趋势 ===== */
+.m-spark {
+  gap: 4px;
+}
+.spark {
+  width: 100%;
+  height: 52px;
+  display: block;
+  overflow: visible;
+}
+.spark-grid {
+  stroke: var(--border);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.6;
+}
+.spark-area {
+  fill: var(--accent);
+  opacity: 0.16;
+}
+.spark-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.spark-dot {
+  fill: var(--accent);
+}
+
+/* ===== 磁盘 ===== */
+.disk-bar {
+  height: 7px;
   border-radius: 4px;
+  background: var(--border);
   overflow: hidden;
 }
-.fill {
+.disk-fill {
   height: 100%;
-  background: var(--accent);
-  transition: width 0.4s ease;
+  border-radius: 4px;
+  transition: width 0.5s cubic-bezier(0.4, 0, 0.2, 1), background 0.3s ease;
 }
-.gauge-val {
-  font-size: calc(var(--ui-font-size) - 1px);
-  color: var(--fg);
+
+/* ===== 负载 ===== */
+.load-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
 }
-.kv {
-  font-size: calc(var(--ui-font-size) - 1px);
-  color: var(--fg);
+.load-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 5px 0 3px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-base);
 }
-.kv.muted {
+.load-k {
+  font-size: calc(var(--ui-font-size) - 5px);
   color: var(--fg-dim);
 }
-.monitor-error {
+.load-v {
+  font-size: calc(var(--ui-font-size) - 1px);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ===== 状态提示 ===== */
+.m-error {
   color: var(--danger);
   font-size: calc(var(--ui-font-size) - 2px);
   word-break: break-all;
+  padding: 4px 2px;
 }
-.monitor-empty,
-.monitor-hint {
+.m-empty,
+.m-hint {
   color: var(--fg-dim);
   font-size: calc(var(--ui-font-size) - 1px);
-  padding: 8px 0;
+  line-height: 1.6;
+  padding: 6px 2px;
+}
+.m-empty {
+  animation: m-pulse 1.6s ease-in-out infinite;
+}
+@keyframes m-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 </style>

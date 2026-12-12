@@ -23,11 +23,11 @@ const cfg = useConfigStore();
 /** 图标是否禁用：与 panelStore.isPanelEnabled 同一规则（store 内也会拦截 selectPanel） */
 const isPanelDisabled = (id: PanelId): boolean => !store.isPanelEnabled(id);
 
-/** 禁用原因（tooltip）：资源监控只对 SSH 会话可用；其余按主区内容提示 */
+/** 禁用原因（tooltip）：资源监控跟随活动终端（本地/SSH 均可），需先有终端；其余按主区内容提示 */
 const panelDisabledReason = (id: PanelId): string | null => {
   if (!isPanelDisabled(id)) return null;
   if (id === "resource-monitor") {
-    return "资源监控仅对 SSH 会话可用（请打开或切换到 SSH 终端）";
+    return "资源监控跟随活动终端，请先打开本地或 SSH 终端";
   }
   return store.mainPage
     ? "当前显示设置/主题页面，请先回到终端"

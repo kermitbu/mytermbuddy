@@ -335,6 +335,7 @@ fn main() {
             local_fs::local_open,
             local_fs::fuzzy_cd_pick,
             monitor::monitor_snapshot,
+            monitor::local_monitor_snapshot,
             shell_integration::shell_integration_status,
             shell_integration::set_shell_integration,
             shell_integration::take_open_directory,

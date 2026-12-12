@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-12-12 资源监控支持本地主机 + 面板重绘
+- 背景/动机：资源监控原先只对 SSH 会话可用，本地终端打开时图标禁用；且界面是三条进度条 + 两行文字，观感单薄。要求本地终端也能看本机性能，并让监控页更精致。
+- 关键改动点：
+  1. 后端新增 `local_monitor_snapshot`（`monitor.rs`）：用 `sysinfo`（新增依赖，`default-features = false` + `system`/`disk`）采集本机 CPU/内存/磁盘/负载/开机时长，返回与远端完全一致的 `ResourceSnapshot`，前端一套渲染；`System` 实例用 `OnceLock<Mutex<…>>` 跨轮询复用（CPU 使用率基于两次采样的节拍差，每次新建会永远读到 0）；磁盘按 `%SystemDrive%`（Windows）/根分区 `/`（其余平台）选盘，找不到退回第一块盘。
+  2. `panelStore` 的 `activeSshSessionId` 改为 `monitorTarget`（`{ kind: "local" | "ssh", sessionId }`），`isPanelEnabled('resource-monitor')` 只要有活动终端就可用；`ActivityBar` 的禁用 tooltip 同步改为「请先打开本地或 SSH 终端」。
+  3. `ResourceMonitorPanel.vue` 整体重绘：来源胶囊（本地绿点 / SSH 蓝点 + 主机名）+ 刷新按钮；CPU/内存两枚 SVG 环形仪表（accent → warning → danger 分档，`stroke-dashoffset` 过渡）；CPU 趋势面积图（保留最近 60 个采样点 ≈ 2 分钟）；磁盘用量卡（渐变条 + 已用/总量）；系统负载三宫格（按核数归一上色）+ 开机时长/刷新时间。空态改为「正在采集…」脉冲提示。
+- 约束与权衡：本地/远端共用同一快照结构与渲染分支，避免两套 UI 漂移；本地首次采样 CPU 为 0（sysinfo 需要区间），不做假数据填充；切换会话或本地↔SSH 时清空快照与趋势历史，异步结果按 `{kind, sessionId}` 双重校验丢弃迟到响应；`color-mix` 仅用于状态点光晕，WebView 不支持时优雅降级（无光晕）。
+- 验证：`cargo test --no-default-features`（83 passed）、`cargo clippy -D warnings`（忽略 `main.rs:399` 的既有 `chunks_exact` 告警）、`vue-tsc --noEmit`、`vite build` 均通过；环形仪表/趋势图的实机观感需在桌面窗口确认。
+
 ## 2026-12-12 新增数据版本校验：应用 x/y 变化时清空业务数据（保留密码）
 - 背景/动机：数据库表结构、config.yaml 字段、pinned.json 结构会随版本演进，旧数据被新版本直接读取存在不兼容风险。要求按**应用版本**判定：major 或 minor（x.y）变化就清空除密码以外的所有数据，只有 patch（z）变化时沿用数据。
 - 关键改动点：`config.rs` 新增 `APP_VERSION`（`env!("CARGO_PKG_VERSION")`）与数据目录下的 `data.version` 标记（内容为上次运行的版本号）；`data_version_compatible()` 用 `parse_semver` 逐段比较，`major` 与 `minor` 都相同才兼容（`z` 差异、预发布后缀不影响）。`reset_data_if_outdated()` 在 `main.rs` setup 中**先于** `ConfigState::load` / `migrate_database_file` / 各数据库 `load` 调用：不兼容时把 `config.yaml`、`myterm.db*`、`history.db*`、`pinned.json` 等业务数据整体移入 `backup/data-v<旧版本>-<时间戳>/`（移动失败才删除），随后写回当前版本标记；兼容时只刷新标记、不动数据。加密机密 `secrets.bin` / `master.key`（位于 `app_config_dir/secrets`）不在数据目录内，天然保留，密码、SSH 私钥、known_hosts 都不受影响。
