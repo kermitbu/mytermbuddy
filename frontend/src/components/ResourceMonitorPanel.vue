@@ -399,17 +399,17 @@ onUnmounted(stopPoll);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--border-strong);
+  /* 幽灵图标按钮：默认无框无底，仅保留圆形热区；悬停时才浮出极淡的圆形底色 */
+  border: none;
   border-radius: 50%;
-  background: var(--bg-base);
+  background: transparent;
   color: var(--fg-muted);
   cursor: default;
-  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+  transition: color 0.15s ease, background 0.15s ease, transform 0.15s ease;
 }
 .m-refresh:hover:not(:disabled) {
   color: var(--accent);
-  border-color: var(--accent);
-  background: var(--bg-elevated);
+  background: var(--bg-base);
 }
 .m-refresh:active:not(:disabled) {
   transform: scale(0.92);
