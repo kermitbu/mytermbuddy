@@ -5,7 +5,25 @@
         <span class="m-dot" :class="target?.kind ?? 'none'"></span>
         <span class="m-src-text">{{ sourceLabel }}</span>
       </span>
-      <button class="m-refresh" :disabled="!target" title="立即刷新" @click="startPoll">⟳</button>
+      <button
+        class="m-refresh"
+        :class="{ spinning: refreshing }"
+        :disabled="!target || refreshing"
+        title="立即刷新"
+        aria-label="立即刷新"
+        @click="manualRefresh"
+      >
+        <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+          <path
+            d="M23 4v6h-6M20.49 15a9 9 0 1 1-2.12-9.36L23 10"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </button>
     </header>
 
     <div v-if="error" class="m-error">{{ error }}</div>
@@ -131,6 +149,8 @@ const panel = usePanelStore();
 const snap = ref<ResourceSnapshot | null>(null);
 const error = ref("");
 const lastUpdate = ref("");
+/** 手动刷新中：按钮图标转一圈做即时反馈（轮询刷新不转，避免每 2s 闪一下） */
+const refreshing = ref(false);
 
 /** 环形仪表半径/周长（viewBox 72×72，r=30） */
 const RING_C = 2 * Math.PI * 30;
@@ -296,6 +316,17 @@ function startPoll() {
   timer = window.setInterval(() => void fetchOnce(), 2000);
 }
 
+/** 手动刷新：至少转 350ms，避免本地采集瞬间完成时看不出点击反馈 */
+async function manualRefresh() {
+  if (!target.value || refreshing.value) return;
+  refreshing.value = true;
+  try {
+    await Promise.all([fetchOnce(), new Promise((resolve) => setTimeout(resolve, 350))]);
+  } finally {
+    refreshing.value = false;
+  }
+}
+
 watch(
   () => {
     const t = target.value;
@@ -361,21 +392,38 @@ onUnmounted(stopPoll);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 .m-refresh {
-  height: 22px;
-  min-width: 22px;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 1px solid var(--border-strong);
-  border-radius: 5px;
+  border-radius: 50%;
   background: var(--bg-base);
   color: var(--fg-muted);
   cursor: default;
-  line-height: 1;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
 }
 .m-refresh:hover:not(:disabled) {
-  color: var(--fg);
+  color: var(--accent);
   border-color: var(--accent);
+  background: var(--bg-elevated);
+}
+.m-refresh:active:not(:disabled) {
+  transform: scale(0.92);
 }
 .m-refresh:disabled {
   opacity: 0.45;
+}
+.m-refresh.spinning svg {
+  animation: m-spin 0.7s linear infinite;
+}
+@keyframes m-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /* ===== 环形仪表 ===== */
