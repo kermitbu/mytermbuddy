@@ -23,6 +23,10 @@ export interface ShortcutConfig {
   paste: string;
   clearScreen: string;
   closeTab: string;
+  /** 主标签：标题栏主机标签页（同一主机的会话归为一组） */
+  nextMainTab: string;
+  prevMainTab: string;
+  /** 子标签：当前主机内的会话标签（分屏时同主机的标签也计入） */
   nextTab: string;
   prevTab: string;
   selectAll: string;
@@ -124,8 +128,10 @@ export const DEFAULT_CONFIG: AppConfig = {
     paste: "Ctrl+Shift+V,Shift+Insert,Alt+V",
     clearScreen: "Ctrl+Shift+K,Ctrl+L",
     closeTab: "Ctrl+W,Alt+Q",
-    nextTab: "Ctrl+Tab,Ctrl+PgDn",
-    prevTab: "Ctrl+Shift+Tab,Ctrl+PgUp",
+    nextMainTab: "Ctrl+Tab",
+    prevMainTab: "Ctrl+Shift+Tab",
+    nextTab: "Ctrl+PgDn",
+    prevTab: "Ctrl+PgUp",
     selectAll: "Ctrl+Shift+A",
     openSettings: "Ctrl+,",
     aiMode: "Alt+I",

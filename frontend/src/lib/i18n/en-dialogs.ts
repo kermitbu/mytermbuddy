@@ -309,10 +309,17 @@ export const enDialogs: Record<string, string> = {
   "tips.app.clearScreen.long": "Clear the screen and the scrollback, not just the viewport",
   "tips.app.closeTab.text": "Close the current tab",
   "tips.app.closeTab.long": "Close the current terminal tab; other tabs are unaffected",
-  "tips.app.nextTab.text": "Switch to the next tab",
-  "tips.app.nextTab.long": "Switch to the next terminal tab, also works with split panes",
-  "tips.app.prevTab.text": "Switch to the previous tab",
-  "tips.app.prevTab.long": "Switch to the previous terminal tab, also works with split panes",
+  "tips.app.nextMainTab.text": "Switch to the next host tab",
+  "tips.app.nextMainTab.long":
+    "Switch to the next host tab in the title bar (sessions of one host share a tab)",
+  "tips.app.prevMainTab.text": "Switch to the previous host tab",
+  "tips.app.prevMainTab.long": "Switch to the previous host tab in the title bar",
+  "tips.app.nextTab.text": "Switch to the next session tab",
+  "tips.app.nextTab.long":
+    "Switch to the next session tab of the current host, also works with split panes",
+  "tips.app.prevTab.text": "Switch to the previous session tab",
+  "tips.app.prevTab.long":
+    "Switch to the previous session tab of the current host, also works with split panes",
   "tips.app.selectAll.text": "Select all terminal content",
   "tips.app.selectAll.long": "Select all visible text in the current terminal",
   "tips.app.openSettings.text": "Open settings",

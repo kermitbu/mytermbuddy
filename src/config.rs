@@ -48,6 +48,11 @@ const DATA_RESET_KEEP: &[&str] = &[
 /// 回滚行数默认值（与 terminal 模块的历史常量保持一致）
 pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
 
+/// 旧版子标签快捷键默认值（拆分主/子标签前 Ctrl+Tab 走的是这一组）：
+/// 加载配置时整串命中即迁移为新默认值，见 `AppConfig::sanitize`。
+const LEGACY_NEXT_TAB: &str = "Ctrl+Tab,Ctrl+PgDn";
+const LEGACY_PREV_TAB: &str = "Ctrl+Shift+Tab,Ctrl+PgUp";
+
 /// 快捷键配置（值均为归一化字符串，如 `Ctrl+Shift+P`；空字符串表示禁用该快捷键）
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -66,9 +71,13 @@ pub struct ShortcutConfig {
     pub clear_screen: String,
     /// 关闭当前标签
     pub close_tab: String,
-    /// 下一个标签
+    /// 下一个主标签（标题栏主机标签页）
+    pub next_main_tab: String,
+    /// 上一个主标签（标题栏主机标签页）
+    pub prev_main_tab: String,
+    /// 下一个子标签（当前主机内的会话标签）
     pub next_tab: String,
-    /// 上一个标签
+    /// 上一个子标签（当前主机内的会话标签）
     pub prev_tab: String,
     /// 全选终端内容
     pub select_all: String,
@@ -88,8 +97,10 @@ impl Default for ShortcutConfig {
             paste: "Ctrl+Shift+V,Shift+Insert,Alt+V".into(),
             clear_screen: "Ctrl+Shift+K,Ctrl+L".into(),
             close_tab: "Ctrl+W,Alt+Q".into(),
-            next_tab: "Ctrl+Tab,Ctrl+PgDn".into(),
-            prev_tab: "Ctrl+Shift+Tab,Ctrl+PgUp".into(),
+            next_main_tab: "Ctrl+Tab".into(),
+            prev_main_tab: "Ctrl+Shift+Tab".into(),
+            next_tab: "Ctrl+PgDn".into(),
+            prev_tab: "Ctrl+PgUp".into(),
             select_all: "Ctrl+Shift+A".into(),
             open_settings: "Ctrl+,".into(),
             ai_mode: "Alt+I".into(),
@@ -263,6 +274,17 @@ impl AppConfig {
         }
         self.ai.temperature = self.ai.temperature.clamp(0.0, 2.0);
         self.ai.max_tokens = self.ai.max_tokens.min(32_768);
+        // 快捷键语义迁移：旧版 nextTab/prevTab 指「pane 内的终端标签」，默认
+        // Ctrl+Tab / Ctrl+Shift+Tab。新版拆成主标签（标题栏主机标签页）与
+        // 子标签（当前主机内的会话标签）：Ctrl+Tab 让给主标签，子标签改用
+        // Ctrl+PgDn / Ctrl+PgUp。只有整串仍等于旧默认值时才替换，
+        // 用户自定义过的组合（哪怕含 Ctrl+Tab）保持原样，由设置页冲突提示兜底。
+        if self.shortcuts.next_tab == LEGACY_NEXT_TAB {
+            self.shortcuts.next_tab = ShortcutConfig::default().next_tab;
+        }
+        if self.shortcuts.prev_tab == LEGACY_PREV_TAB {
+            self.shortcuts.prev_tab = ShortcutConfig::default().prev_tab;
+        }
     }
 
     /// 生成带详细注释的 YAML 文本（首次创建与每次保存都用它，保证配置文件始终可自解释）。
@@ -393,9 +415,13 @@ shortcuts:
   clearScreen: {sc_clear_screen}
   # 关闭当前终端标签
   closeTab: {sc_close_tab}
-  # 切换到下一个标签
+  # 切换到下一个主标签（标题栏按主机分组的标签页）
+  nextMainTab: {sc_next_main_tab}
+  # 切换到上一个主标签
+  prevMainTab: {sc_prev_main_tab}
+  # 切换到当前主机的下一个子标签（pane 内的会话标签）
   nextTab: {sc_next_tab}
-  # 切换到上一个标签
+  # 切换到当前主机的上一个子标签
   prevTab: {sc_prev_tab}
   # 全选终端内容
   selectAll: {sc_select_all}
@@ -439,6 +465,8 @@ shortcuts:
             sc_paste = yaml_quoted(&self.shortcuts.paste),
             sc_clear_screen = yaml_quoted(&self.shortcuts.clear_screen),
             sc_close_tab = yaml_quoted(&self.shortcuts.close_tab),
+            sc_next_main_tab = yaml_quoted(&self.shortcuts.next_main_tab),
+            sc_prev_main_tab = yaml_quoted(&self.shortcuts.prev_main_tab),
             sc_next_tab = yaml_quoted(&self.shortcuts.next_tab),
             sc_prev_tab = yaml_quoted(&self.shortcuts.prev_tab),
             sc_select_all = yaml_quoted(&self.shortcuts.select_all),
@@ -691,15 +719,20 @@ impl ConfigState {
             },
             Err(_) => (AppConfig::default(), true),
         };
+        // 快捷键语义迁移会改写 shortcuts 的值：记录前后差异，命中时立即回写，
+        // 否则旧值一直留在 config.yaml 里，每次启动都要再迁移一遍。
+        let shortcuts_before = config.shortcuts.clone();
         config.sanitize();
+        let shortcuts_migrated = config.shortcuts.next_tab != shortcuts_before.next_tab
+            || config.shortcuts.prev_tab != shortcuts_before.prev_tab;
         let state = Self {
             path,
             config: Mutex::new(config.clone()),
         };
-        // 首次启动 / 损坏恢复：自动创建目录并写出 config.yaml（失败不阻断启动）
-        if need_write {
+        // 首次启动 / 损坏恢复 / 快捷键迁移：写出 config.yaml（失败不阻断启动）
+        if need_write || shortcuts_migrated {
             if let Err(e) = state.write(&config) {
-                log::warn!("config: 初始写入失败（不影响本次运行）: {e}");
+                log::warn!("config: 配置写入失败（不影响本次运行）: {e}");
             }
         }
         state
@@ -870,6 +903,25 @@ mod tests {
         assert_eq!(c.connect_timeout_secs, 1);
         assert_eq!(c.cursor_style, "bar");
         assert_eq!(c.history_hint_mode, "list");
+    }
+
+    #[test]
+    fn sanitize_migrates_legacy_tab_shortcuts() {
+        // 旧默认值整串命中 → 迁移为「主标签 Ctrl+Tab / 子标签 Ctrl+PgDn」
+        let mut c = AppConfig::default();
+        c.shortcuts.next_tab = LEGACY_NEXT_TAB.into();
+        c.shortcuts.prev_tab = LEGACY_PREV_TAB.into();
+        c.sanitize();
+        assert_eq!(c.shortcuts.next_tab, "Ctrl+PgDn");
+        assert_eq!(c.shortcuts.prev_tab, "Ctrl+PgUp");
+        assert_eq!(c.shortcuts.next_main_tab, "Ctrl+Tab");
+        assert_eq!(c.shortcuts.prev_main_tab, "Ctrl+Shift+Tab");
+
+        // 用户自定义过的组合（哪怕含 Ctrl+Tab）原样保留，靠设置页冲突提示兜底
+        let mut custom = AppConfig::default();
+        custom.shortcuts.next_tab = "Ctrl+Tab,Alt+1".into();
+        custom.sanitize();
+        assert_eq!(custom.shortcuts.next_tab, "Ctrl+Tab,Alt+1");
     }
 
     #[test]

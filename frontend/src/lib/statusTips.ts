@@ -184,6 +184,8 @@ export const APP_TIP_LABELS: ReadonlyArray<[keyof ShortcutConfig, string, string
   ["paste", "tips.app.paste.text", "tips.app.paste.long"],
   ["clearScreen", "tips.app.clearScreen.text", "tips.app.clearScreen.long"],
   ["closeTab", "tips.app.closeTab.text", "tips.app.closeTab.long"],
+  ["nextMainTab", "tips.app.nextMainTab.text", "tips.app.nextMainTab.long"],
+  ["prevMainTab", "tips.app.prevMainTab.text", "tips.app.prevMainTab.long"],
   ["nextTab", "tips.app.nextTab.text", "tips.app.nextTab.long"],
   ["prevTab", "tips.app.prevTab.text", "tips.app.prevTab.long"],
   ["selectAll", "tips.app.selectAll.text", "tips.app.selectAll.long"],

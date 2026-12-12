@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-12-12 标签切换拆成主标签 / 子标签两组快捷键（Ctrl+Tab 切主机，Ctrl+PgDn 切会话）
+- 背景/动机：原先 `Ctrl+Tab` 只是把所有 pane 的终端标签展平后逐个切，语义上既不是标题栏的主机标签，也不完全是 pane 内的子标签；希望 `Ctrl+Tab` 切「主标签」（标题栏按主机分组的标签页），另用一组键切「子标签」（当前主机内的会话标签），且两组键都能在设置里改。
+- 关键改动点：
+  1. `paneStore.ts`：`stepTab` 的切换范围收窄为「当前主机分组」（`hostTabGroups` 中 `activeHostKey` 对应组的标签，分屏时同主机跨 pane 的标签一并计入），组内只有一个标签时不做任何事，避免看起来越权切到别的；新增 `stepHostTab` 与导出 `nextMainTab` / `prevMainTab`，按标题栏分组顺序循环并复用 `activateHost`（回到该主机最近激活的会话，与点击标题栏标签同一条路径）。
+  2. `App.vue` 全局快捷键新增 `nextMainTab` / `prevMainTab` 命中分支（先于子标签判断），继续 `preventDefault + stopPropagation` 拦在终端之前。
+  3. `config.rs` / `configStore.ts`：`ShortcutConfig` 新增 `nextMainTab` / `prevMainTab`（默认 `Ctrl+Tab` / `Ctrl+Shift+Tab`），`nextTab` / `prevTab` 默认改为 `Ctrl+PgDn` / `Ctrl+PgUp`；config.yaml 模板与注释同步新增两行。
+  4. 旧配置迁移：`AppConfig::sanitize` 只在 `nextTab` / `prevTab` 整串仍等于旧默认值（`Ctrl+Tab,Ctrl+PgDn` / `Ctrl+Shift+Tab,Ctrl+PgUp`）时替换为新默认，用户自定义过的组合原样保留（由设置页冲突提示兜底）；`ConfigState::load` 检测到快捷键被迁移后立即回写 config.yaml，避免每次启动重复迁移。
+  5. `shortcutConflicts.ts` 的 `SHORTCUT_KEYS` / `NAME_KEYS`、`statusTips.ts` 的 `APP_TIP_LABELS` 补齐两项；i18n 中英新增 `settings.shortcut.nextMainTab|prevMainTab.*` 与 `tips.app.nextMainTab|prevMainTab.*`，并把 `nextTab` / `prevTab` 的名称与说明改成「子标签 / 当前主机内的会话标签」。
+- 约束与权衡：未采用裸 `Shift+Tab` 作子标签键——终端里它是反向补全（`ESC[Z`），全局占用会让 shell 里彻底失效，改为沿用原有的 `Ctrl+PgDn` / `Ctrl+PgUp`；子标签只在当前主机内循环，单会话主机下按键无反应属预期（跨主机是主标签的职责）；用户若手改过含 `Ctrl+Tab` 的自定义组合不会被强制迁移，设置页会标红冲突。
+- 验证：`cargo check`、`cargo test config::`（含新增 `sanitize_migrates_legacy_tab_shortcuts`，10 个用例全过）通过；改动的前端 TS / Vue `<script setup>` 经 esbuild 语法校验通过，i18n 中英键对齐 896/896（无单边缺失）；环境无 node 运行时，`vue-tsc --noEmit` / `vite build` 未执行，需实机确认：Ctrl+Tab 在主机间切换并回到上次会话、Ctrl+PgDn/PgUp 在当前主机内换会话、设置页两组键位可改并即时生效。
+
 ## 2026-12-12 git commit 时的 AI 辅助：拦截回车 + 右下角气泡生成提交信息
 - 背景/动机：写 `git commit` 时经常要临时想提交信息，配置了 AI 后希望有更顺手的入口；但又不希望每次提交都被打扰——只要成功用过一次，就不再自动提示。
 - 关键改动点：

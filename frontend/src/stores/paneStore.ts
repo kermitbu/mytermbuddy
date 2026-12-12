@@ -788,22 +788,22 @@ export const usePaneStore = defineStore("pane", () => {
   };
 
   /**
-   * 跨分屏切换 tab：把所有 pane 的 tab 按视觉顺序（DFS，左→右、上→下）展平成全局序列，
-   * 在当前 tab 上前进 / 后退一位，末尾与开头循环相连。
+   * 子标签切换：在「当前主机」的标签内前进 / 后退一位，末尾与开头循环相连。
    *
-   * 为什么不用「只在活动 pane 内循环」：分屏后用户按 Ctrl+Tab 期望能走到相邻 pane 的 tab，
-   * 旧实现只在本 leaf 内回绕，永远到不了别的 pane，看起来像快捷键失效。
+   * 范围只限当前主机：pane 内二级标签栏展示的也是该主机的会话，两者语义必须一致；
+   * 跨主机切换由主标签快捷键（nextMainTab / prevMainTab）负责，键位不同、职责不重叠。
+   * 分屏后同主机的会话可能分布在不同 pane，因此按 pane 树视觉顺序（DFS，左→右、上→下）展平；
+   * 当前主机只有一个标签时不做任何事（守住了跨主机语义，避免看起来像主标签切换）。
    * 定位当前 tab 用 activePaneId + activeTabId（而非 sessionId，broadcast tab 无 sessionId）；
    * 找不到锚点（如刚关掉最后一个 tab）时退到序列首项 / 末项，仍可用。
    */
   const stepTab = (delta: 1 | -1) => {
-    const leaves = collectLeaves(root.value);
-    const flat: { paneId: string; tabId: string }[] = [];
-    for (const leaf of leaves) {
-      for (const tab of leaf.tabs) flat.push({ paneId: leaf.id, tabId: tab.id });
-    }
-    if (flat.length <= 1) return; // 全局只有一个 tab 时无可切换
-    const activeLeaf = leaves.find((l) => l.id === activePaneId.value);
+    const group = hostTabGroups.value.find((g) => g.key === activeHostKey.value);
+    const flat: { paneId: string; tabId: string }[] = group
+      ? group.tabs.map(({ paneId, tab }) => ({ paneId, tabId: tab.id }))
+      : [];
+    if (flat.length <= 1) return; // 当前主机只有一个标签时无可切换
+    const activeLeaf = collectLeaves(root.value).find((l) => l.id === activePaneId.value);
     const cur = flat.findIndex(
       (item) => item.paneId === activePaneId.value && item.tabId === activeLeaf?.activeTabId,
     );
@@ -813,11 +813,31 @@ export const usePaneStore = defineStore("pane", () => {
     activateTab(target.paneId, target.tabId);
   };
 
-  /** 全局下一个 tab（当前 pane 末尾 → 下一个 pane 首个；全局末尾 → 开头） */
+  /** 当前主机的下一个子标签（组内末尾 → 组内开头） */
   const nextTab = () => stepTab(1);
 
-  /** 全局上一个 tab（当前 pane 开头 → 上一个 pane 末个；全局开头 → 末尾） */
+  /** 当前主机的上一个子标签（组内开头 → 组内末个） */
   const prevTab = () => stepTab(-1);
+
+  /**
+   * 主标签（标题栏主机标签页）切换：按标题栏从左到右的分组顺序循环。
+   * 与点击标题栏标签同一条路径（activateHost 会回到该主机最近激活的会话），
+   * 只有一主机时不做任何事。
+   */
+  const stepHostTab = (delta: 1 | -1) => {
+    const groups = hostTabGroups.value;
+    if (groups.length <= 1) return;
+    const cur = groups.findIndex((g) => g.key === activeHostKey.value);
+    // 找不到锚点（活动标签刚被关闭等）时：next 落到首组、prev 落到末组
+    const base = cur < 0 ? (delta === 1 ? -1 : 0) : cur;
+    activateHost(groups[(base + delta + groups.length) % groups.length].key);
+  };
+
+  /** 下一个主标签（标题栏 → 右侧主机；末尾 → 开头） */
+  const nextMainTab = () => stepHostTab(1);
+
+  /** 上一个主标签（标题栏 → 左侧主机；开头 → 末尾） */
+  const prevMainTab = () => stepHostTab(-1);
 
   /** 关闭活动 pane 的活动 tab（Alt+Q / Ctrl+W 等全局快捷键入口）。
    *  必须与主区 × 按钮走同一条清理链路：同步关闭后端会话并传 hostId，
@@ -1212,6 +1232,8 @@ export const usePaneStore = defineStore("pane", () => {
     closeActiveTab,
     nextTab,
     prevTab,
+    nextMainTab,
+    prevMainTab,
     closeSessionById,
     markSessionDisconnected,
     rebindSession,

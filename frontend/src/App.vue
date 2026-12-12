@@ -163,6 +163,20 @@ const onGlobalShortcut = (e: KeyboardEvent) => {
     pane.closeActiveTab();
     return;
   }
+  // 主标签（标题栏主机标签页）与子标签（当前主机的会话标签）各占一组键位，
+  // 默认 Ctrl+Tab / Ctrl+Shift+Tab 切主标签，Ctrl+PgDn / Ctrl+PgUp 切子标签。
+  if (comboMatches(e, cfg.config.shortcuts.nextMainTab)) {
+    e.preventDefault();
+    e.stopPropagation();
+    pane.nextMainTab();
+    return;
+  }
+  if (comboMatches(e, cfg.config.shortcuts.prevMainTab)) {
+    e.preventDefault();
+    e.stopPropagation();
+    pane.prevMainTab();
+    return;
+  }
   if (comboMatches(e, cfg.config.shortcuts.nextTab)) {
     e.preventDefault();
     e.stopPropagation();
