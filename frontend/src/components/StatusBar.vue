@@ -82,17 +82,17 @@ const closeEncodingMenu = () => {
 };
 
 const toggleEncodingMenu = () => {
-  if (!canSwitchEncoding.value) return;
   if (encMenu.value.open) {
     closeEncodingMenu();
     return;
   }
   const rect = encBtn.value?.getBoundingClientRect();
-  encMenu.value = {
-    open: true,
-    left: Math.round(rect?.left ?? 8),
-    bottom: Math.round(window.innerHeight - (rect?.top ?? window.innerHeight) + 6),
-  };
+  // 向上弹出并夹在视口内：状态栏贴底，菜单底边固定在按钮上方 6px
+  const left = rect
+    ? Math.min(Math.max(8, Math.round(rect.left)), Math.max(8, window.innerWidth - 200))
+    : 8;
+  const bottom = rect ? Math.max(8, Math.round(window.innerHeight - rect.top + 6)) : 30;
+  encMenu.value = { open: true, left, bottom };
   window.addEventListener("pointerdown", onDocPointerDown, true);
   window.addEventListener("keydown", onMenuKeydown, true);
 };
@@ -159,10 +159,11 @@ const toggleAi = () => {
         ref="encBtn"
         type="button"
         class="sb-item sb-item-btn"
-        :class="{ 'sb-item-on': encMenu.open }"
-        :disabled="!canSwitchEncoding"
+        :class="{ 'sb-item-on': encMenu.open, 'sb-item-dim': !canSwitchEncoding }"
         :title="canSwitchEncoding ? t('statusBar.encodingTip') : t('statusBar.encodingDisabled')"
-        @click="toggleEncodingMenu"
+        @pointerdown.stop="toggleEncodingMenu"
+        @keydown.enter.prevent="toggleEncodingMenu"
+        @keydown.space.prevent="toggleEncodingMenu"
       >
         {{ t("statusBar.encoding") }} <b>{{ activeEncoding }}</b>
       </button>
@@ -215,18 +216,21 @@ const toggleAi = () => {
       :style="{ left: `${encMenu.left}px`, bottom: `${encMenu.bottom}px` }"
     >
       <div class="sb-menu-title">{{ t("statusBar.encodingMenuTitle") }}</div>
-      <button
-        v-for="enc in ENCODINGS"
-        :key="enc"
-        type="button"
-        class="sb-menu-item"
-        :class="{ 'is-current': currentEncodingName === enc }"
-        @click="pickEncoding(enc)"
-      >
-        <span class="sb-menu-check">{{ currentEncodingName === enc ? "✓" : "" }}</span>
-        {{ enc }}
-      </button>
-      <div class="sb-menu-hint">{{ t("statusBar.encodingMenuHint") }}</div>
+      <template v-if="canSwitchEncoding">
+        <button
+          v-for="enc in ENCODINGS"
+          :key="enc"
+          type="button"
+          class="sb-menu-item"
+          :class="{ 'is-current': currentEncodingName === enc }"
+          @click="pickEncoding(enc)"
+        >
+          <span class="sb-menu-check">{{ currentEncodingName === enc ? "✓" : "" }}</span>
+          {{ enc }}
+        </button>
+        <div class="sb-menu-hint">{{ t("statusBar.encodingMenuHint") }}</div>
+      </template>
+      <div v-else class="sb-menu-hint">{{ t("statusBar.encodingDisabled") }}</div>
     </div>
   </Teleport>
 </template>
@@ -287,6 +291,10 @@ const toggleAi = () => {
 .sb-item-btn:disabled {
   cursor: default;
   opacity: 0.6;
+}
+/* 没有可切换编码的会话：仍可点击（弹出说明），但视觉上弱化 */
+.sb-item-dim {
+  opacity: 0.65;
 }
 .sb-item-on {
   color: var(--fg);
