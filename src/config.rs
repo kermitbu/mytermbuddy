@@ -20,6 +20,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, State};
 
 /// 配置文件文件名（YAML）
@@ -30,6 +31,19 @@ pub const DB_FILE: &str = "myterm.db";
 const LEGACY_DB_FILE: &str = "history.db";
 /// 默认用户配置目录（`~/.myterm`）
 const APP_DIR: &str = ".myterm";
+/// 当前应用版本（Cargo.toml 的 version，形如 `0.8.3`）
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// 数据版本标记文件名（内容为上次运行的应用版本，如 `0.8.3`）
+const DATA_VERSION_FILE: &str = "data.version";
+/// 清空数据时保留的条目：版本标记 / 备份 / 日志 / 机密文件（便携模式下可能与数据同目录）
+const DATA_RESET_KEEP: &[&str] = &[
+    DATA_VERSION_FILE,
+    "backup",
+    "logs",
+    "secrets",
+    "secrets.bin",
+    "master.key",
+];
 
 /// 回滚行数默认值（与 terminal 模块的历史常量保持一致）
 pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
@@ -175,7 +189,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            theme: "dracula".into(),
+            theme: "latte".into(),
             language: "zh-CN".into(),
             ui_font_size: 13,
             terminal_font_size: 14,
@@ -258,7 +272,7 @@ impl AppConfig {
 # 设置页的修改会自动写回本文件并保留以下注释；手工修改后重启应用生效。
 # ============================================================
 
-# 配色主题，可选：mocha | macchiato | frappe | dracula | high-contrast | latte（浅色）
+# 配色主题，可选：latte（默认，浅色） | mocha | macchiato | frappe | dracula | high-contrast
 theme: {theme}
 
 # 界面语言，可选：zh-CN | en-US（当前仅影响状态栏文案）
@@ -489,6 +503,172 @@ pub fn migrate_database_file(app: &AppHandle) {
     }
 }
 
+/// 读取数据目录记录的上次运行版本（旧版本没有标记文件 → None）
+fn read_data_version(dir: &Path) -> Option<String> {
+    std::fs::read_to_string(dir.join(DATA_VERSION_FILE))
+        .ok()
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
+/// 写入当前版本标记（每次启动都刷新，仅作下次比对用）
+fn write_data_version(dir: &Path) -> Result<(), String> {
+    std::fs::write(dir.join(DATA_VERSION_FILE), format!("{APP_VERSION}\n"))
+        .map_err(|e| format!("写入数据版本标记失败: {e}"))
+}
+
+/// 解析 `x.y.z`（容忍 `-beta.1` / `+build` 之类的后缀），失败返回 None
+fn parse_semver(version: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = version.trim().split('.');
+    let major = parts.next()?.trim().parse().ok()?;
+    let minor = parts.next()?.trim().parse().ok()?;
+    let patch = parts
+        .next()
+        .unwrap_or("0")
+        .split(['-', '+'])
+        .next()?
+        .trim()
+        .parse()
+        .ok()?;
+    Some((major, minor, patch))
+}
+
+/// 数据是否可沿用：主版本与次版本都相同才兼容（`y` 变化即视为不兼容要清空），
+/// 只有补丁号 `z` 变化时保留数据。版本号解析失败的标记一律视为不兼容。
+fn data_version_compatible(stored: &str, current: &str) -> bool {
+    match (parse_semver(stored), parse_semver(current)) {
+        (Some(a), Some(b)) => a.0 == b.0 && a.1 == b.1,
+        _ => false,
+    }
+}
+
+/// 是否属于本应用的数据文件（便携模式下数据目录就是程序目录，只能按名单清，
+/// 绝不能碰 exe / DLL / 资源文件）
+fn is_data_artifact(name: &str) -> bool {
+    name == CONFIG_FILE
+        || name == DB_FILE
+        || name == LEGACY_DB_FILE
+        || name == "pinned.json"
+        || name.starts_with("myterm.db-") // WAL / SHM / journal
+        || name.starts_with("history.db-")
+        || name.starts_with("config.yaml.") // 写盘临时文件
+}
+
+/// 数据目录是否就是可执行程序所在目录（便携模式）
+fn is_next_to_exe(dir: &Path) -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|p| p == dir))
+        .unwrap_or(false)
+}
+
+/// 清空数据目录（纯函数，便于单测）：把除保留项以外的条目移到
+/// `backup/data-<旧版本>-<时间戳>/`，移动失败时退回直接删除。返回处理的条目数。
+/// 只移不删：用户回退旧版本时仍能从 backup 找回主机与历史。
+/// `owned_dir=false`（便携模式）时只处理 `is_data_artifact` 命中的条目。
+fn clear_data_dir(dir: &Path, old_version: Option<&str>, owned_dir: bool) -> Result<usize, String> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(iter) => iter,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(format!("读取 {} 失败: {e}", dir.display())),
+    };
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let tag = old_version
+        .map(|v| format!("v{v}"))
+        .unwrap_or_else(|| "legacy".to_string());
+    let backup = dir.join("backup").join(format!("data-{tag}-{stamp}"));
+    let exe = std::env::current_exe().ok();
+    let mut handled = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if DATA_RESET_KEEP.contains(&name_str.as_ref()) {
+            continue;
+        }
+        if !owned_dir && !is_data_artifact(&name_str) {
+            continue;
+        }
+        let from = entry.path();
+        // 兜底：任何情况下都不动正在运行的可执行文件
+        if exe.as_ref().is_some_and(|p| *p == from) {
+            continue;
+        }
+        // 优先整体移入备份目录（同一分区 rename 是原子操作，快且不丢数据）
+        if std::fs::create_dir_all(&backup).is_ok()
+            && std::fs::rename(&from, backup.join(&name)).is_ok()
+        {
+            handled += 1;
+            continue;
+        }
+        let removed = if from.is_dir() {
+            std::fs::remove_dir_all(&from)
+        } else {
+            std::fs::remove_file(&from)
+        };
+        match removed {
+            Ok(()) => handled += 1,
+            Err(e) => return Err(format!("清理 {} 失败: {e}", from.display())),
+        }
+    }
+    Ok(handled)
+}
+
+/// 启动时校验数据版本：与上次运行的应用版本**主/次版本不同**（含旧版本没有标记文件）
+/// 就清空配置 / 数据库 / 钉住列表等全部业务数据，只保留加密机密（密码、SSH 私钥、known_hosts）。
+/// 只有补丁号 `z` 变化时沿用数据，只刷新标记。
+///
+/// 必须在 `ConfigState::load` 与打开任何数据库连接之前调用：否则旧库已被打开，
+/// 清理后连接仍指向被移走的文件，后续写入会落到备份里。
+/// 返回是否执行了清理。
+pub fn reset_data_if_outdated(app: &AppHandle) -> bool {
+    let dir = resolve_data_dir(app);
+    let stored = read_data_version(&dir);
+    if stored
+        .as_deref()
+        .is_some_and(|old| data_version_compatible(old, APP_VERSION))
+    {
+        // 补丁号差异（0.8.3 → 0.8.4）沿用数据，顺手把标记刷到当前版本
+        let _ = write_data_version(&dir);
+        return false;
+    }
+    // 数据目录可能尚未创建（全新安装）：先建目录，避免版本标记写不进去
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        log::warn!("数据版本校验：创建目录失败（跳过清理）: {e}");
+        return false;
+    }
+    let old = stored.unwrap_or_else(|| "旧版".to_string());
+    let portable = is_next_to_exe(&dir);
+    match clear_data_dir(&dir, Some(old.as_str()), !portable) {
+        Ok(0) => log::info!("应用版本 {old} → {APP_VERSION}：无历史数据需要清理"),
+        Ok(n) => log::warn!(
+            "应用版本 {old} → {APP_VERSION}（主/次版本变化）：已清空 {n} 项旧数据\
+             （主机/历史/快速命令/钉住/配置），密码与密钥保留，旧数据已备份到 backup/"
+        ),
+        Err(e) => {
+            // 清理失败不写版本标记：下次启动继续尝试，避免旧库被当成新数据使用
+            log::warn!("数据版本不匹配，但清理数据目录失败（继续启动）: {e}");
+            return false;
+        }
+    }
+    // 便携模式正是靠「exe 同级存在 config.yaml」判定：清空后必须立刻补回默认模板，
+    // 否则下次启动会退回 ~/.myterm，绿色版就地失效
+    if portable && !dir.join(CONFIG_FILE).exists() {
+        if let Err(e) = std::fs::write(
+            dir.join(CONFIG_FILE),
+            AppConfig::default().to_commented_yaml(),
+        ) {
+            log::warn!("便携模式补写默认配置失败: {e}");
+        }
+    }
+    if let Err(e) = write_data_version(&dir) {
+        log::warn!("{e}");
+    }
+    true
+}
+
 impl ConfigState {
     /// 加载配置：文件缺失（首次启动）或解析失败 → 用默认值，并补写一份可编辑模板
     pub fn load(app: &AppHandle) -> Self {
@@ -546,7 +726,7 @@ impl ConfigState {
         self.config
             .lock()
             .map(|c| c.theme.clone())
-            .unwrap_or_else(|_| "dracula".into())
+            .unwrap_or_else(|_| "latte".into())
     }
 
     /// 当前 X Server 完整路径（空串表示未配置/自动探测）
@@ -784,5 +964,82 @@ mod tests {
         let _ = std::fs::remove_file(&legacy);
         let _ = std::fs::remove_file(&current);
         let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn clear_data_dir_moves_data_and_keeps_secrets() {
+        // 版本不一致清空：业务数据进 backup，版本标记 / 机密 / 日志原地保留
+        let dir = std::env::temp_dir().join(format!("myterm-data-reset-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(CONFIG_FILE), "theme: latte\n").unwrap();
+        std::fs::write(dir.join(DB_FILE), b"db").unwrap();
+        std::fs::write(dir.join(format!("{DB_FILE}-wal")), b"wal").unwrap();
+        std::fs::write(dir.join(LEGACY_DB_FILE), b"legacy").unwrap();
+        std::fs::write(dir.join("pinned.json"), "[]").unwrap();
+        std::fs::write(dir.join(DATA_VERSION_FILE), "0.7.9\n").unwrap();
+        std::fs::write(dir.join("secrets.bin"), b"cipher").unwrap();
+        std::fs::write(dir.join("master.key"), [0u8; 32]).unwrap();
+        std::fs::create_dir_all(dir.join("logs")).unwrap();
+
+        // 自有目录：除保留项外全部清走
+        assert_eq!(clear_data_dir(&dir, Some("0.7.9"), true).unwrap(), 5);
+        assert!(!dir.join(CONFIG_FILE).exists());
+        assert!(!dir.join(DB_FILE).exists());
+        assert!(!dir.join("pinned.json").exists());
+        assert!(dir.join(DATA_VERSION_FILE).exists());
+        assert!(dir.join("secrets.bin").exists());
+        assert!(dir.join("master.key").exists());
+        assert!(dir.join("logs").exists());
+        // 旧数据可回滚：备份目录里应能找到数据库与配置
+        let backup = std::fs::read_dir(dir.join("backup"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert!(backup.join(DB_FILE).exists());
+        assert!(backup.join(CONFIG_FILE).exists());
+
+        // 便携模式（数据目录 = 程序目录）：只清名单内的数据文件，别的东西一律不动
+        let portable = dir.join("portable");
+        std::fs::create_dir_all(&portable).unwrap();
+        std::fs::write(portable.join(DB_FILE), b"db").unwrap();
+        std::fs::write(portable.join("pinned.json"), "[]").unwrap();
+        std::fs::write(portable.join("MyTerm.exe"), b"exe").unwrap();
+        std::fs::write(portable.join("WebView2Loader.dll"), b"dll").unwrap();
+        assert_eq!(clear_data_dir(&portable, None, false).unwrap(), 2);
+        assert!(!portable.join(DB_FILE).exists());
+        assert!(portable.join("MyTerm.exe").exists());
+        assert!(portable.join("WebView2Loader.dll").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_data_version_reads_marker_and_ignores_blank() {
+        let dir = std::env::temp_dir().join(format!("myterm-data-version-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(read_data_version(&dir), None);
+        // 空内容等价于没有标记
+        std::fs::write(dir.join(DATA_VERSION_FILE), "  \n").unwrap();
+        assert_eq!(read_data_version(&dir), None);
+        std::fs::write(dir.join(DATA_VERSION_FILE), format!("{APP_VERSION}\n")).unwrap();
+        assert_eq!(read_data_version(&dir), Some(APP_VERSION.to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn data_version_compatible_only_keeps_same_major_minor() {
+        // 主/次版本相同：补丁号差异沿用数据
+        assert!(data_version_compatible("0.8.3", "0.8.4"));
+        assert!(data_version_compatible("1.2.0-beta.1", "1.2.0"));
+        // 次版本或主版本变化：清空
+        assert!(!data_version_compatible("0.8.9", "0.9.0"));
+        assert!(!data_version_compatible("0.9.0", "1.0.0"));
+        // 旧标记无法解析（例如旧版写的是纯数字）：按不兼容处理
+        assert!(!data_version_compatible("1", "0.8.3"));
+        assert!(!data_version_compatible("garbage", "0.8.3"));
     }
 }

@@ -24,7 +24,7 @@
         "transparent": false,
         "center": true,
         "dragDropEnabled": false,
-        "backgroundColor": "#282a36",
+        "backgroundColor": "#eff1f5",
         "additionalBrowserArgs": "--force-gpu-rasterization --disable-background-networking --disable-default-apps --disable-smooth-scrolling"
       }
     ],

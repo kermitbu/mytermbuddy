@@ -55,7 +55,7 @@
 
 ## 界面与外观
 
-- 内置 7 套主题：Catppuccin Mocha / Macchiato / Frappé / Latte、Dracula（默认）、LazyVim (Tokyo Night)、高对比度
+- 内置 7 套主题：Catppuccin Latte（默认）、Catppuccin Mocha / Macchiato / Frappé、Dracula、LazyVim (Tokyo Night)、高对比度
 - 活动栏、左侧栏、右侧栏均可拖拽停靠，支持一键收起三栏（`Alt+F1`）
 - 标题栏命令中心轮换展示当前 Shell 的快捷键提示，并自动过滤与应用快捷键冲突的键位
 - 随包分发 AdwaitaMono Nerd Font，目标机无需额外安装图标字体

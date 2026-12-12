@@ -1,5 +1,17 @@
 # AI 变更记录
 
+## 2026-12-12 新增数据版本校验：应用 x/y 变化时清空业务数据（保留密码）
+- 背景/动机：数据库表结构、config.yaml 字段、pinned.json 结构会随版本演进，旧数据被新版本直接读取存在不兼容风险。要求按**应用版本**判定：major 或 minor（x.y）变化就清空除密码以外的所有数据，只有 patch（z）变化时沿用数据。
+- 关键改动点：`config.rs` 新增 `APP_VERSION`（`env!("CARGO_PKG_VERSION")`）与数据目录下的 `data.version` 标记（内容为上次运行的版本号）；`data_version_compatible()` 用 `parse_semver` 逐段比较，`major` 与 `minor` 都相同才兼容（`z` 差异、预发布后缀不影响）。`reset_data_if_outdated()` 在 `main.rs` setup 中**先于** `ConfigState::load` / `migrate_database_file` / 各数据库 `load` 调用：不兼容时把 `config.yaml`、`myterm.db*`、`history.db*`、`pinned.json` 等业务数据整体移入 `backup/data-v<旧版本>-<时间戳>/`（移动失败才删除），随后写回当前版本标记；兼容时只刷新标记、不动数据。加密机密 `secrets.bin` / `master.key`（位于 `app_config_dir/secrets`）不在数据目录内，天然保留，密码、SSH 私钥、known_hosts 都不受影响。
+- 约束与权衡：旧版本没有标记文件（或标记无法解析）按不兼容处理，即本次升级后首启会做一次清理；只移不删，用户回退旧版本时仍能从 `backup/` 找回主机与历史；便携模式（数据目录 = exe 目录）只清理 `is_data_artifact` 名单内的文件，并额外兜底跳过正在运行的可执行文件，避免误删 exe/DLL，清空后立即补回默认 `config.yaml` 以保住绿色版就地存储；清理失败时不写版本标记，下次启动继续尝试；发版时 `cargo` 版本号必须跟着 `y` 递增才能触发清理（`z` 只发补丁不清数据）。
+- 验证：`cargo test --no-default-features config`（9 passed，新增 `clear_data_dir_moves_data_and_keeps_secrets`、`read_data_version_reads_marker_and_ignores_blank`、`data_version_compatible_only_keeps_same_major_minor`）、`cargo clippy --no-default-features -- -D warnings -A clippy::chunks_exact_to_as_chunks` 通过（`main.rs:399` 的 `chunks_exact` 告警为工具链新增的既有问题，与本次改动无关）。
+
+## 2026-12-12 默认主题改为 Catppuccin Latte
+- 背景/动机：用户要求默认主题改为 Latte。默认值只在 `config.yaml` 缺失时生效，但窗口静态底色与首帧 CSS 回退色仍是 Dracula 的 `#282a36`，不一起改会出现首次启动闪深色。
+- 关键改动点：`src/config.rs` 的 `AppConfig::default` 与主题读取异常回退改为 `latte`，config.yaml 模板注释把 Latte 标为默认；`frontend/src/stores/configStore.ts` 的 `DEFAULT_CONFIG.theme` 改为 `latte`（启动缓存注释同步）；`tauri.conf.json` 的 `backgroundColor` 与 `frontend/index.html` 首帧 CSS 回退色统一改为 Latte 的 `#eff1f5`；README / RELEASE.md / 发版模板的主题清单同步标默认。
+- 约束与权衡：只改默认值，已有 `config.yaml` 的实例主题不变（仍以文件里的 `theme` 为准）；`boot_background_color` 已有 `latte => #eff1f5` 映射，无需改动。
+- 验证：`cargo test --no-default-features config`（6 passed）、`vue-tsc --noEmit` 通过；无 `config.yaml` 的新实例启动为 Latte 且无闪色需实机确认。
+
 ## 2026-12-12 AI 模式改为纯画布内绘制（原生终端式交互，无输入框/浮层）
 - 背景/动机：上一版仍是「提示符行 HTML 输入框 + 弹出浮层」，与正常敲命令的观感割裂。要求 AI 输入像 `cd xxx` 一样直接出现在终端行里（提示符换成机器人），思考过程像 `docker buildx build` 的实时进度那样只占提示符下方一小块区域，最终以 `1) 2) 3)` 的 TUI 菜单形式给候选。
 - 关键改动点：`TerminalCanvas.vue` 删除 `.term-ai` 覆盖输入框与 `.term-ai-panel` 浮层（模板、CSS、`aiRect/syncAiLayout/aiStyle/aiPanelStyle` 全部移除），改为 `drawAiOverlay()` 在 `draw()` 末尾用 Canvas 2D 绘制——提示符行画「机器人字形 + `❯` + 输入文本 + 竖线光标」，下一行起画状态区（状态行 `⠋ AI 思考中 1.2s` / 最近几行思考内容 / `1) …` 候选 / 键位提示），选中候选整行高亮；`onKeydown` 在 `aiActive` 时整体转交新的 `onAiKeydown`（字符/退格编辑、Enter 发送或执行、Tab 插入、空输入时 1-9 直接执行候选、↑↓ 切换、Esc 逐级退出、Ctrl+V 粘贴、Ctrl+C 取消）；IME `compositionend` 与 `input` 兜底在 AI 模式下追加到 `ai.input` 而非写 PTY，承载层位置改跟随 AI 光标；rAF 循环在 AI 思考中按 ~12fps 标脏以驱动转圈与计时；`nerdIcons.ts` 新增 `NERD.robot`（nf-md-robot 0xf06a9，已核对打包字体 cmap）。
