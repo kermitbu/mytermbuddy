@@ -218,10 +218,6 @@ export const enPanels: Record<string, string> = {
   "monitor.collecting": "Collecting…",
   "monitor.hint":
     "The resource monitor follows the active terminal in the main area: open a local or SSH terminal to see that host's metrics.",
-  "monitor.noTerminal": "No terminal connected",
-  "monitor.localHost": "Local host",
-  "monitor.sshSession": "SSH session",
-  "monitor.localTitle": "Local resources (collected with sysinfo)",
   "monitor.memory": "Memory",
   "monitor.uptimeDays": "{d}d {h}h {m}m",
   "monitor.uptimeHours": "{h}h {m}m",

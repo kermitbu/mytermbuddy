@@ -1,31 +1,5 @@
 <template>
   <section class="monitor-panel">
-    <header class="m-head">
-      <span class="m-src" :title="sourceTitle">
-        <span class="m-dot" :class="target?.kind ?? 'none'"></span>
-        <span class="m-src-text">{{ sourceLabel }}</span>
-      </span>
-      <button
-        class="m-refresh"
-        :class="{ spinning: refreshing }"
-        :disabled="!target || refreshing"
-        :title="t('monitor.refresh')"
-        :aria-label="t('monitor.refresh')"
-        @click="manualRefresh"
-      >
-        <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
-          <path
-            d="M23 4v6h-6M20.49 15a9 9 0 1 1-2.12-9.36L23 10"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
-      </button>
-    </header>
-
     <div v-if="error" class="m-error">{{ error }}</div>
 
     <template v-else-if="target && snap">
@@ -139,7 +113,6 @@
  */
 import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import { usePaneStore } from "../stores/paneStore";
 import { usePanelStore } from "../stores/panelStore";
 import { t } from "../lib/i18n";
 
@@ -165,13 +138,10 @@ interface ResourceSnapshot {
   uptime_secs: number;
 }
 
-const pane = usePaneStore();
 const panel = usePanelStore();
 const snap = ref<ResourceSnapshot | null>(null);
 const error = ref("");
 const lastUpdate = ref("");
-/** 手动刷新中：按钮图标转一圈做即时反馈（轮询刷新不转，避免每 2s 闪一下） */
-const refreshing = ref(false);
 
 /** 环形仪表半径/周长（viewBox 72×72，r=30） */
 const RING_C = 2 * Math.PI * 30;
@@ -182,22 +152,6 @@ const history = ref<number[]>([]);
 
 const target = computed(() => panel.monitorTarget);
 
-/** 当前跟随的终端 tab（取标题做 tooltip） */
-const activeTab = computed(() => {
-  const sid = target.value?.sessionId;
-  if (!sid) return null;
-  return pane.collectTabs().find((t) => t.tab.sessionId === sid)?.tab ?? null;
-});
-const sourceLabel = computed(() => {
-  const tg = target.value;
-  if (!tg) return t("monitor.noTerminal");
-  if (tg.kind === "local") return t("monitor.localHost");
-  const ssh = activeTab.value?.ssh;
-  return ssh ? `${ssh.user}@${ssh.host}` : t("monitor.sshSession");
-});
-const sourceTitle = computed(() =>
-  target.value?.kind === "local" ? t("monitor.localTitle") : activeTab.value?.title ?? "",
-);
 const clamp = (v: number) => Math.max(0, Math.min(100, v));
 const memPct = computed(() => {
   const s = snap.value;
@@ -336,16 +290,14 @@ function startPoll() {
   timer = window.setInterval(() => void fetchOnce(), 2000);
 }
 
-/** 手动刷新：至少转 350ms，避免本地采集瞬间完成时看不出点击反馈 */
-async function manualRefresh() {
-  if (!target.value || refreshing.value) return;
-  refreshing.value = true;
-  try {
-    await Promise.all([fetchOnce(), new Promise((resolve) => setTimeout(resolve, 350))]);
-  } finally {
-    refreshing.value = false;
-  }
+/** 手动刷新：侧栏标题栏的刷新按钮（SidePanel 广播事件）触发，立即拉一次快照 */
+function manualRefresh() {
+  if (!target.value) return;
+  void fetchOnce();
 }
+
+/** 标题栏按钮在 SidePanel 里，跨组件用自定义事件转发到面板内部 */
+const onTitlebarRefresh = () => manualRefresh();
 
 watch(
   () => {
@@ -358,8 +310,14 @@ watch(
     startPoll();
   },
 );
-onMounted(startPoll);
-onUnmounted(stopPoll);
+onMounted(() => {
+  window.addEventListener("myterm:monitor-refresh", onTitlebarRefresh);
+  startPoll();
+});
+onUnmounted(() => {
+  window.removeEventListener("myterm:monitor-refresh", onTitlebarRefresh);
+  stopPoll();
+});
 </script>
 
 <style scoped>
@@ -372,80 +330,6 @@ onUnmounted(stopPoll);
   box-sizing: border-box;
   overflow-y: auto;
 }
-/* ===== 顶部来源条 ===== */
-.m-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-elevated);
-}
-.m-src {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.m-src-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--fg-muted);
-  font-size: calc(var(--ui-font-size) - 2px);
-}
-.m-dot {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--fg-dim);
-}
-.m-dot.local {
-  background: var(--success);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 22%, transparent);
-}
-.m-dot.ssh {
-  background: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
-}
-.m-refresh {
-  width: 24px;
-  height: 24px;
-  flex: none;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  /* 幽灵图标按钮：默认无框无底，仅保留圆形热区；悬停时才浮出极淡的圆形底色 */
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--fg-muted);
-  cursor: default;
-  transition: color 0.15s ease, background 0.15s ease, transform 0.15s ease;
-}
-.m-refresh:hover:not(:disabled) {
-  color: var(--accent);
-  background: var(--bg-base);
-}
-.m-refresh:active:not(:disabled) {
-  transform: scale(0.92);
-}
-.m-refresh:disabled {
-  opacity: 0.45;
-}
-.m-refresh.spinning svg {
-  animation: m-spin 0.7s linear infinite;
-}
-@keyframes m-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 /* ===== 环形仪表 ===== */
 .m-rings {
   display: grid;

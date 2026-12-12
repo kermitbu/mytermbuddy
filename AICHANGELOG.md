@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-12-12 资源监控：去掉顶部来源信息条，刷新按钮移到侧栏标题栏
+- 背景/动机：面板第一块是一个带状态圆点与主机名的矩形信息条（本地主机 / user@host）加一颗刷新按钮，占位明显但信息量低。用户要求去掉这个矩形，刷新入口直接放进侧栏标题。
+- 关键改动点：
+  1. `ResourceMonitorPanel.vue`：删除 `<header class="m-head">`（来源圆点 / 文案 / 刷新按钮）及对应样式（`.m-head`、`.m-src`、`.m-dot`、`.m-refresh`、`m-spin` 动画），并移除只为它服务的 `activeTab` / `sourceLabel` / `sourceTitle` 计算属性与 `paneStore` 依赖；手动刷新改由 `myterm:monitor-refresh` 事件触发，`manualRefresh` 简化为立即拉一次快照（去掉 350ms 假加载与 `refreshing` 状态）。
+  2. `SidePanel.vue`：资源监控面板标题栏右侧新增刷新图标按钮（复用 `.panel-tool` 样式），点击后派发自定义事件通知面板刷新，避免跨组件直接持有面板方法（与快速命令标题栏工具同一套模式）。
+  3. i18n：删除已无引用的 `monitor.localHost` / `monitor.sshSession` / `monitor.localTitle` / `monitor.noTerminal`；`monitor.refresh` 继续作为标题栏按钮的 tooltip。
+- 约束与权衡：面板顶部不再显示当前跟随的主机名（本地主机 / SSH 主机），只能从「跟随主窗体活动终端」的行为推断；若后续需要，可把主机名以 tooltip 挂在标题栏上。刷新按钮不再有旋转反馈，点击后数据在下一次快照到达时刷新。
+- 验证：`vue-tsc --noEmit` 仅剩 TerminalCanvas.vue 既有的 6 条报错；实机（tauri dev）用 Alt+Shift+M 打开资源监控，截图确认标题栏右侧出现刷新图标、面板首屏直接是 CPU/内存环形仪表与趋势图，再无来源信息矩形。
+
 ## 2026-12-12 AI 模式下点击终端不再退出 AI 模式
 - 背景/动机：`TerminalCanvas.onMouseDown` 开头有一条「AI 模式下点击终端 = 退出 AI 模式」的早退分支，用户只是想点一下终端（聚焦 / 选文本 / 定位光标）就被踢回普通输入，AI 输入行连同已写内容一起丢失。
 - 关键改动点：删除该早退分支，`onMouseDown` 在 AI 模式下照常走通用逻辑（鼠标上报、焦点落到 IME 文本域、选区起点），`aiActive` 保持不变；退出仍走 Esc、再次按 Alt+I（或点状态栏 AI 标记）等显式操作。

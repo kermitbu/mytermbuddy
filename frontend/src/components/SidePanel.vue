@@ -46,6 +46,11 @@ const emitQuickAction = (action: "new-command" | "new-group" | "toggle-all") => 
   window.dispatchEvent(new CustomEvent("myterm:quick-command-action", { detail: action }));
 };
 
+/** 资源监控标题栏工具：通知面板立即刷新一次快照（同样走事件，避免直接持有面板方法） */
+const emitMonitorRefresh = () => {
+  window.dispatchEvent(new CustomEvent("myterm:monitor-refresh"));
+};
+
 /** 本栏当前独占显示的面板 */
 const panel = computed(() =>
   props.dockSide === "left"
@@ -210,6 +215,21 @@ onBeforeUnmount(() => {
         >
           <svg v-if="qc.areAllGroupsCollapsed" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4l5 5 5-5" /><path d="M3 8l5 5 5-5" /></svg>
           <svg v-else viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8l5-5 5 5" /><path d="M3 12l5-5 5 5" /></svg>
+        </button>
+      </div>
+      <!-- 资源监控：立即刷新按钮提到标题栏（面板内不再有来源信息条） -->
+      <div v-else-if="panel.id === 'resource-monitor'" class="panel-tools">
+        <button
+          class="panel-tool"
+          :title="t('monitor.refresh')"
+          :aria-label="t('monitor.refresh')"
+          @pointerdown.stop
+          @click.stop="emitMonitorRefresh"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.8" />
+            <path d="M13.4 2.2v3.2h-3.2" />
+          </svg>
         </button>
       </div>
     </header>
