@@ -3218,11 +3218,8 @@ const scrollToTrackY = (clientY: number) => {
 
 const onMouseDown = (e: MouseEvent) => {
   if (!props.sessionId) return;
-  // AI 模式下点击终端 = 退出 AI 模式，回到正常输入
-  if (aiActive.value) {
-    ai.close();
-    return;
-  }
+  // AI 模式：点击终端只做常规点击（聚焦 IME / 选择文本 / 鼠标上报），
+  // 不退出 AI 模式——退出只走 Esc、AI 快捷键或 Ctrl+C，避免点一下画布就把输入行弄丢。
   suppressContextMenu = false;
   const canvas = canvasEl.value;
   if (!canvas || !snapshot) return;
