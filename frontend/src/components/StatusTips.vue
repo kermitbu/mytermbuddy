@@ -3,7 +3,7 @@
  * StatusTips —— 底部状态栏的轮换快捷键提示
  *
  * 从原标题栏命令中心迁移而来：静置时每 30 秒轮换一条 MyTerm / 当前 shell 的快捷键提示，
- * 悬停暂停、点击打开命令中心浮层（广播 myterm:open-command-center 事件）。
+ * 悬停暂停。纯展示：不接收点击（命令中心仍由快捷键打开），整条提示在状态栏中间居中。
  *
  * 文案按状态栏实际可用宽度选择「能完整放下的最长一条」，避免被省略号截断。
  */
@@ -63,8 +63,9 @@ let resizeObserver: ResizeObserver | undefined;
 /** 按实际可用宽度挑「能完整放下的最长文案」：尽量占满，又不溢出被截断 */
 function fitTipText() {
   const el = tipTextEl.value;
+  const root = rootEl.value;
   const view = tipView.value;
-  if (!el || !view) return;
+  if (!el || !root || !view) return;
   if (measureCtx === undefined) {
     measureCtx = document.createElement("canvas").getContext("2d");
   }
@@ -76,7 +77,13 @@ function fitTipText() {
   }
   const cs = getComputedStyle(el);
   ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-  const avail = el.clientWidth;
+  // 整条提示居中后文本元素不再占满剩余宽度，可用宽度改为「容器宽 - 其余元素宽 - 间距」
+  const children = Array.from(root.children) as HTMLElement[];
+  const siblings = children.filter((c) => c !== el);
+  const used =
+    siblings.reduce((sum, c) => sum + c.getBoundingClientRect().width, 0) +
+    6 * Math.max(0, children.length - 1);
+  const avail = Math.max(0, root.clientWidth - 8 - used);
   shownText.value =
     candidates.find((s) => ctx.measureText(s).width <= avail) ??
     candidates[candidates.length - 1] ??
@@ -173,11 +180,6 @@ watch(pool, (next) => {
   schedule();
 });
 
-/** 点击提示：打开命令中心（由 CommandCenter 监听该事件） */
-const openCommandCenter = () => {
-  window.dispatchEvent(new CustomEvent("myterm:open-command-center"));
-};
-
 onMounted(() => {
   tip.value = nextTip();
   document.addEventListener("visibilitychange", onVisibilityChange);
@@ -204,7 +206,6 @@ onUnmounted(() => {
     :title="tipTitle"
     @mouseenter="setHover(true)"
     @mouseleave="setHover(false)"
-    @click="openCommandCenter"
   >
     <template v-if="tipView">
       <span
@@ -229,15 +230,15 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* 状态栏中间的弱提示：单行、可收缩，点击打开命令中心 */
+/* 状态栏中间的弱提示：纯展示、不可点击，整条在状态栏里居中（过长时省略） */
 .sb-tip {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   padding: 0 4px;
-  cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
 }
@@ -267,7 +268,7 @@ onUnmounted(() => {
 }
 
 .sb-tip-text {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
