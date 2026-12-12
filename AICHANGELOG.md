@@ -1,5 +1,26 @@
 # AI 变更记录
 
+## 2026-12-12 切换编码后按新编码重放原始输出（不再清屏）
+- 背景/动机：上一条切换编码的实现是「清屏 + 给 shell 发 Ctrl+L」，切换后旧画面（含可回看的回滚内容）全部丢失，用户要求切换后能把之前的屏幕内容按新编码重新渲染出来。
+- 关键改动点：
+  1. `terminal/mod.rs`：`TermState` 新增 `raw_out`（`VecDeque<Vec<u8>>`，按 PTY 原始包保存）+ `raw_out_len`，`feed_bytes` 先 `record_raw` 再 `apply_bytes`；上限 `RAW_REPLAY_LIMIT = 2MiB`，超限整包丢弃最旧的（至少保留最新一包）。
+  2. `terminal/mod.rs`：`feed_bytes` 拆成 `feed_bytes`（记录 + 应用）与 `apply_bytes`（原有解码→解析器逻辑），重放与实时共用同一条路径，包切分也与实时一致，清屏帧 / ED3 降级等启发式判定不会因重放而走样。
+  3. `terminal/mod.rs`：`set_encoding` 改为「换解码器 → 用 `history` 上限重建同尺寸 Term → 按原包顺序重放 `raw_out` → 丢弃重放产生的 PTY 应答（DSR/DA 不能写回 shell）→ 置脏」；行时间戳不重置，重放后行号连续直接沿用。
+  4. `session/mod.rs`：`set_session_encoding` 不再 `clear_screen` + 发 Ctrl+L，只切换编码并重放。
+  5. `i18n.ts`：编码项 tooltip 与菜单说明由「只影响之后的输出 / 切换后会自动清屏」改为「切换后整屏按新编码重新渲染」，中英同步。
+- 约束与权衡：只保留最近 2MiB 原始输出（每会话常驻上限），更早的回滚历史在切换后不会恢复；重放按当前 grid 尺寸进行，若切换前经历过 resize，重排结果按重放字节重新计算；alt-screen 程序若其进入序列已滑出缓冲，重放后可能落回主屏（长驻 TUI 的场景，2MiB 内通常能覆盖）。内存换能力：每会话最多约 2MiB。
+- 验证：`cargo test` 94 项全过（新增 `switch_encoding_replays_previous_screen`：GBK 字节按 UTF-8 为乱码，切到 GBK 后重放得到「你好」且保留同行其它内容）；`vue-tsc --noEmit` 无新增错误（余下 6 条为 `TerminalCanvas.vue` 既有问题）。
+
+## 2026-12-12 状态栏编码菜单点击不弹出（失焦首击不派发 pointerdown）
+- 背景/动机：用户反馈点击左下角「编码」没有弹出选择菜单。
+- 根因：打开菜单绑在 `pointerdown` 上；实测（应用窗口内加事件日志）WebKitGTK 在窗口失焦后的第一次点击只派发 `mousedown → pointerup → click`，**不派发 `pointerdown`**，处理函数未执行，故既不弹菜单也无报错。另 `currentEncodingName` 中 `find((s) => x.id === id)` 的 `x` 未定义，有活动会话时会抛 ReferenceError（Vue 吞掉后返回 undefined），导致菜单里当前编码永远不打勾。
+- 关键改动点：
+  1. `StatusBar.vue`：菜单打开改为 `@click.stop`（click 在任何情况下都会派发，含失焦首击）。
+  2. `StatusBar.vue`：「点外部关闭」的 window 监听延迟到下一轮事件循环再挂，避免同一次点击自身的 pointerdown（WebKitGTK 下顺序不固定）把刚打开的菜单立刻关掉；关闭时同步摘除监听。
+  3. `StatusBar.vue`：`x.id` → `s.id`。
+- 约束与权衡：不再依赖 pointerdown，也就不会再出现「首击无反应」；键盘 Enter/Space 打开/Esc 关闭保持不变。
+- 验证：在真实运行的 dev 应用里用 xdotool 点击 + 截图确认——失焦后单击即弹出菜单、UTF-8 打勾、点项后菜单关闭、再点可重复打开、点终端空白处关闭。
+
 ## 2026-12-12 命令历史提示新增「AI 智能提示」方式
 - 背景/动机：历史候选只能复用「以前打过的命令」；希望在提示符空闲时，把最近执行的命令与最近的终端输出交给模型，预测下一条最可能输入的命令，并以幽灵文字提示。
 - 关键改动点：

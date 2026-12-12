@@ -29,10 +29,10 @@ export type Locale = "zh-CN" | "en-US";
 const baseZh: Record<string, string> = {
   // ===== 状态栏 =====
   "statusBar.encoding": "编码",
-  "statusBar.encodingTip": "点击切换当前终端内容的显示编码（只影响之后的输出）",
+  "statusBar.encodingTip": "点击切换当前终端内容的显示编码（切换后整屏按新编码重新渲染）",
   "statusBar.encodingDisabled": "当前没有可切换编码的终端会话",
   "statusBar.encodingMenuTitle": "显示编码",
-  "statusBar.encodingMenuHint": "编码按会话独立；切换后会自动清屏，之后的输出按新编码解码",
+  "statusBar.encodingMenuHint": "编码按会话独立；切换后整屏按新编码重新解码并重绘（保留最近的内容）",
   "statusBar.language": "语言",
   "statusBar.localeName": "简体中文",
   "statusBar.activeSession": "活动会话",
@@ -308,11 +308,12 @@ const baseZh: Record<string, string> = {
 const baseEn: Record<string, string> = {
   // ===== Status bar =====
   "statusBar.encoding": "Encoding",
-  "statusBar.encodingTip": "Click to switch how the current terminal output is decoded (affects new output only)",
+  "statusBar.encodingTip":
+    "Click to switch how the current terminal output is decoded (the screen is re-rendered with the new charset)",
   "statusBar.encodingDisabled": "No terminal session to switch encoding for",
   "statusBar.encodingMenuTitle": "Display encoding",
   "statusBar.encodingMenuHint":
-    "Encoding is per session; switching clears the screen and decodes new output with the chosen charset",
+    "Encoding is per session; switching re-decodes and re-renders the recent screen with the chosen charset",
   "statusBar.language": "Language",
   "statusBar.localeName": "English",
   "statusBar.activeSession": "Active session",

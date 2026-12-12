@@ -1162,18 +1162,15 @@ pub fn write_session(
 /// 切换会话显示编码（状态栏「编码」菜单）：返回后端规范化后的编码名。
 ///
 /// 编码按会话独立：每个会话有自己的 TermState 与解码器，互不影响。
-/// 切换后旧画面是按旧编码解出来的内容，直接清屏（可见区 + 回滚历史），
-/// 再给 shell 一个 Ctrl+L（0x0C）让它按新编码重绘提示符——否则会停在空白画面。
+/// 切换后由后端用保存的原始输出重建 grid 重放，切换前的画面按新编码重新渲染，
+/// 不清屏也不向 PTY 写 Ctrl+L（画面内容由重放恢复，shell 侧无感知）。
 #[tauri::command]
 pub fn set_session_encoding(
     registry: State<'_, SessionRegistry>,
     session_id: String,
     encoding: String,
 ) -> Result<String, String> {
-    let applied = registry.set_encoding(&session_id, &encoding)?;
-    registry.clear_screen(&session_id)?;
-    let _ = registry.send_input(&session_id, vec![0x0c]);
-    Ok(applied)
+    registry.set_encoding(&session_id, &encoding)
 }
 
 /// 终端尺寸调整
