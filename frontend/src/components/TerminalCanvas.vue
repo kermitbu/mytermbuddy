@@ -16,7 +16,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget, CHAR_MARK_EVENT, addCharMarks, clearCharMarkColor, clearAllCharMarks, getCharMarks, getMarkedColors, lineFingerprint, type CharMarkInput } from "../stores/termRegistry";
+import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget, CHAR_MARK_EVENT, addCharMarks, addMarkText, getMarkTexts, isRangeCovered, clearCharMarkColor, clearAllCharMarks, getCharMarks, getMarkedColors, lineFingerprint, type CharMarkInput } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { usePaneStore } from "../stores/paneStore";
@@ -2545,13 +2545,46 @@ const buildSameTextInputs = (text: string, snap: TermSnapshot): CharMarkInput[] 
 };
 
 /**
+ * 滚动 / 新输出带出的同样字符自动补标。
+ * 标记按「行号 + 内容身份」落库，视口里没出现过的行当时标不到；用户回看历史、或新输出把
+ * 同样的行滚进来时，这里按已高亮过的文本在当前可见行里再找一遍，把还没底色的位置补上
+ * （已标的位置由 isRangeCovered 挡掉，不重复上色）。alt-screen（top/vim 等）内容每帧重绘、
+ * 行号不稳定，跳过。
+ */
+let lastWatchSig = "";
+const syncWatchedMarks = (snap: TermSnapshot) => {
+  const sid = props.sessionId;
+  if (!sid || snap.is_alt) return;
+  const texts = getMarkTexts(sid);
+  if (!texts || texts.size === 0) return;
+  // 可见窗口没变化时不必重扫（每次输出都整屏找一遍太浪费）
+  const last = snap.lines[snap.lines.length - 1];
+  const sig = `${snap.display_offset}:${snap.lines[0]?.line_no ?? 0}:${last?.line_no ?? 0}:${last?.timestamp ?? 0}`;
+  if (sig === lastWatchSig) return;
+  lastWatchSig = sig;
+  for (const [hex, set] of texts) {
+    const inputs: CharMarkInput[] = [];
+    for (const text of set) {
+      for (const m of buildSameTextInputs(text, snap)) {
+        if (!isRangeCovered(sid, m)) inputs.push(m);
+      }
+    }
+    if (inputs.length) addCharMarks(sid, hex, inputs);
+  }
+};
+
+/**
  * 从当前冻结的选区 + 快照生成高亮输入（右键打开时调用一次）。
  * 复制 copySelection 的跨行切分规则（单行 / 首行 c0→cols / 中间整行 / 末行 0→c1），
  * 存显示列范围（宽字符占 2 列），并为每行附内容身份。alt-screen 内容每帧重绘、指纹持续失配，
  * 直接返回 null 让色板置灰，避免用户点了没反应。只覆盖当前可见行。
  * 单行选区额外展开全部同串（见 buildSameTextInputs），多行选区只标自身。
  */
+/** 本次冻结选区里被展开高亮的文本（仅单行选区可能有）：取色时登记为追踪串，供滚动补标 */
+let pendingMarkText = "";
+
 const buildMarkInputs = (): CharMarkInput[] | null => {
+  pendingMarkText = "";
   const n = normSelection();
   if (!n || !snapshot || snapshot.is_alt) return null;
   const snap = snapshot;

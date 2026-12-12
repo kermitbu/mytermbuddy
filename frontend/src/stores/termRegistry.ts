@@ -212,8 +212,21 @@ export const addCharMarks = (sessionId: string, hex: string, inputs: CharMarkInp
   notifyCharMarks();
 };
 
-/** 按颜色清除：删一个颜色桶；桶空了顺带删会话项，避免空 Map 残留 */
+/**
+ * 该区间是否已被某个颜色完整覆盖（内容身份一致才算有效覆盖）。
+ * 滚动补标时先问一遍：已带底色的位置不必再进 addCharMarks，否则每次输出都要白跑一轮通知重绘。
+ */
+export const isRangeCovered = (sessionId: string, m: CharMarkInput): boolean => {
+  if (m.c1 <= m.c0) return true;
+  const table = charMarks.get(sessionId);
+  if (!table) return false;
+  return uncoveredRanges(table, m).length === 0;
+};
+
+/** 按颜色清除：删一个颜色桶；桶空了顺带删会话项，避免空 Map 残留。
+ *  同时丢掉该色登记的追踪文本，避免清掉后一滚动又自己长回来。 */
 export const clearCharMarkColor = (sessionId: string, hex: string): void => {
+  clearMarkTexts(sessionId, hex);
   const table = charMarks.get(sessionId);
   if (!table) return;
   table.delete(hex.toLowerCase());
@@ -221,10 +234,15 @@ export const clearCharMarkColor = (sessionId: string, hex: string): void => {
   notifyCharMarks();
 };
 
-/** 清空标记：不传 sessionId 清全部会话，传则只清该会话 */
+/** 清空标记：不传 sessionId 清全部会话，传则只清该会话；追踪文本一并清掉 */
 export const clearAllCharMarks = (sessionId?: string): void => {
-  if (sessionId) charMarks.delete(sessionId);
-  else charMarks.clear();
+  if (sessionId) {
+    charMarks.delete(sessionId);
+    clearMarkTexts(sessionId);
+  } else {
+    charMarks.clear();
+    markTexts.clear();
+  }
   notifyCharMarks();
 };
 
@@ -236,6 +254,47 @@ export const getCharMarks = (sessionId: string): CharMarkTable | null =>
 export const getMarkedColors = (sessionId: string): string[] => {
   const t = charMarks.get(sessionId);
   return t ? Array.from(t.keys()) : [];
+};
+
+/**
+ * 已高亮文本登记表：sessionId → (颜色 hex → 文本集合)。
+ * 标记是按「行号 + 内容身份」存的，视口里没出现过的行不会被标到；为了让用户回看历史 /
+ * 新输出滚入时冒出来的同样字符也带高亮，这里记住用户高亮过的文本本身，
+ * 由画布在快照更新时按它做增量补标（见 TerminalCanvas.syncWatchedMarks）。
+ */
+const markTexts = new Map<string, Map<string, Set<string>>>();
+
+/** 登记一串被高亮过的文本（同色同串自动去重） */
+export const addMarkText = (sessionId: string, hex: string, text: string): void => {
+  if (!sessionId || !hex || !text) return;
+  let byColor = markTexts.get(sessionId);
+  if (!byColor) {
+    byColor = new Map();
+    markTexts.set(sessionId, byColor);
+  }
+  const key = hex.toLowerCase();
+  let set = byColor.get(key);
+  if (!set) {
+    set = new Set();
+    byColor.set(key, set);
+  }
+  set.add(text);
+};
+
+/** 读取某会话的追踪文本（返回内部 Map 引用，调用方只读遍历） */
+export const getMarkTexts = (sessionId: string): Map<string, Set<string>> | null =>
+  markTexts.get(sessionId) ?? null;
+
+/** 清追踪文本：传 hex 只清该色，不传清整个会话 */
+export const clearMarkTexts = (sessionId: string, hex?: string): void => {
+  if (!hex) {
+    markTexts.delete(sessionId);
+    return;
+  }
+  const byColor = markTexts.get(sessionId);
+  if (!byColor) return;
+  byColor.delete(hex.toLowerCase());
+  if (byColor.size === 0) markTexts.delete(sessionId);
 };
 
 /** 终端提交 cd 类命令时通知文件面板（detail: { sessionId, target }） */
@@ -304,6 +363,7 @@ export const dropSnapshot = (sessionId: string): void => {
   registry.delete(sessionId);
   searchHighlights.delete(sessionId);
   charMarks.delete(sessionId);
+  markTexts.delete(sessionId);
   sessionCwd.delete(sessionId);
   pendingCwdTarget.delete(sessionId);
 };
