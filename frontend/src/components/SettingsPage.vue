@@ -15,7 +15,7 @@
  * 页面自身不提供关闭按钮，也不监听 Esc（Esc 交给 pane 的右键菜单关闭逻辑）。
  * 快捷键分区会实时标记「应用内重复绑定」的冲突（见 lib/shortcutConflicts.ts）。
  */
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -29,6 +29,7 @@ import {
   detectShortcutConflicts,
 } from "../lib/shortcutConflicts";
 import { locale, t } from "../lib/i18n";
+import { attachOverlayScrollbar } from "../lib/overlayScrollbar";
 
 const panel = usePanelStore();
 const cfg = useConfigStore();
@@ -233,6 +234,13 @@ const SECTIONS = [
 type SectionId = (typeof SECTIONS)[number]["id"];
 
 const bodyEl = ref<HTMLElement | null>(null);
+const navEl = ref<HTMLElement | null>(null);
+/** 分类栏外框：自绘滚动条 thumb 的宿主，thumb 贴右侧分隔线绘制 */
+const navHostEl = ref<HTMLElement | null>(null);
+/** 页面根：内容区竖向 thumb 挂在根上，贴页面右边界（不受正文左右内边距影响） */
+const pageEl = ref<HTMLElement | null>(null);
+/** 自绘滚动条清理函数（卸载时移除监听与自绘节点） */
+let scrollbarCleanups: Array<() => void> = [];
 const activeSection = ref<SectionId>("appearance");
 
 /** 滚动联动：以视口 35% 处为探测线，落在哪一节就高亮哪个导航项；
@@ -263,6 +271,18 @@ const jumpTo = (id: SectionId) => {
 onMounted(() => {
   void loadShellIntegration();
   void loadApiKey();
+  // 滚动条与侧栏面板统一：原生滚动条置透明，可见 thumb 由 overlayScrollbar 自绘并渐隐
+  scrollbarCleanups = [
+    ...(bodyEl.value && pageEl.value
+      ? [attachOverlayScrollbar(bodyEl.value, "vertical", pageEl.value)]
+      : []),
+    ...(navEl.value && navHostEl.value
+      ? [attachOverlayScrollbar(navEl.value, "vertical", navHostEl.value)]
+      : []),
+  ];
+});
+onUnmounted(() => {
+  scrollbarCleanups.splice(0).forEach((fn) => fn());
 });
 
 /**
@@ -284,24 +304,26 @@ watch(
 </script>
 
 <template>
-  <div class="settings-page">
+  <div ref="pageEl" class="settings-page">
     <header class="sp-head-row">
       <h1 class="page-title">{{ t("settings.title") }}</h1>
     </header>
 
     <div class="sp-layout">
       <!-- 左侧分类栏：滚动联动高亮，点击跳转到对应分块 -->
-      <aside class="sp-nav" :aria-label="t('settings.navAria')">
-        <button
-          v-for="s in SECTIONS"
-          :key="s.id"
-          class="sp-nav-item"
-          :class="{ active: activeSection === s.id }"
-          @click="jumpTo(s.id)"
-        >
-          {{ t(s.label) }}
-        </button>
-      </aside>
+      <div ref="navHostEl" class="sp-nav-wrap">
+        <aside ref="navEl" class="sp-nav" :aria-label="t('settings.navAria')">
+          <button
+            v-for="s in SECTIONS"
+            :key="s.id"
+            class="sp-nav-item"
+            :class="{ active: activeSection === s.id }"
+            @click="jumpTo(s.id)"
+          >
+            {{ t(s.label) }}
+          </button>
+        </aside>
+      </div>
 
       <div ref="bodyEl" class="settings-body" @scroll="onScroll">
       <!-- ===== 外观 ===== -->
@@ -877,6 +899,28 @@ watch(
   overflow: hidden;
 }
 
+/* 滚动条与侧栏面板保持一致：原生滚动条透明（仍占位、仍可拖拽），
+   可见的细 thumb 由 lib/overlayScrollbar.ts 自绘，并带淡入淡出过渡。 */
+.settings-page *::-webkit-scrollbar {
+  width: 14px;
+  height: 14px;
+}
+.settings-page *::-webkit-scrollbar-track {
+  background: transparent;
+}
+.settings-page *::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 6px;
+}
+.settings-page *::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.settings-page *::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 /* 标题行：页面标题（关闭按钮已移除，统一用标签栏的 × 关闭） */
 .sp-head-row {
   display: flex;
@@ -900,15 +944,25 @@ watch(
   display: flex;
 }
 
-/* 左侧分类栏：与右侧内容滚动联动 */
-.sp-nav {
+/* 分类栏外框：承载右分隔线，同时作为自绘滚动条 thumb 的宿主（thumb 贴分隔线绘制） */
+.sp-nav-wrap {
+  position: relative;
   width: 168px;
   flex: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+}
+
+/* 左侧分类栏：与右侧内容滚动联动 */
+.sp-nav {
+  flex: 1;
+  min-height: 0;
   padding: 12px 8px;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  border-right: 1px solid var(--border);
   overflow-y: auto;
 }
 .sp-nav-item {
@@ -974,7 +1028,7 @@ watch(
 
 /* 窗口较窄时收起分类栏，避免挤压设置项 */
 @media (max-width: 880px) {
-  .sp-nav {
+  .sp-nav-wrap {
     display: none;
   }
 }
