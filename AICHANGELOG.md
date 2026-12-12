@@ -1,5 +1,11 @@
 # AI 变更记录
 
+## 2026-12-12 命令历史里的 AI 提示词图标改为终端提示符同款机器人
+- 背景/动机：命令历史列表里 AI 提示词条目用的是系统 emoji 🤖，而终端 AI 提示符行画的是 Nerd Font 的 `nf-md-robot`（`NERD.robot`，随主题 accent 上色），两处图标观感不一致。
+- 关键改动点：`CommandHistoryPanel.vue` 中 `entry.ai` 分支由 `🤖` 改为 `{{ nf(NERD.robot) }}`，并沿用非 AI 分支的做法设置 `fontFamily: NERD_FONT_FAMILY`、颜色取 `var(--accent)`（与画布内 `AI_ACCENT` 同源）。`nf` / `NERD` / `NERD_FONT_FAMILY` 该组件此前已导入，无需新增依赖。
+- 约束与权衡：图标依赖用户已配置的 Nerd Font；与 shell/host 图标同字号（16px），不改变行高与布局。
+- 验证：`vue-tsc --noEmit` 仅剩 TerminalCanvas.vue 既有的 6 条报错；全量搜索确认前端已无 `🤖` 残留。
+
 ## 2026-12-12 设置页滚动条改为与侧栏一致的覆盖式渐变滚动条
 - 背景/动机：设置页此前直接用 WebKit 原生滚动条（灰色宽轨道 + 上下按钮），与侧栏面板「原生条透明 + 自绘细 thumb 渐隐」的风格明显不一致。
 - 关键改动点：

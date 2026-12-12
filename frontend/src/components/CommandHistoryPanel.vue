@@ -449,11 +449,13 @@ onBeforeUnmount(() => {
             @click.stop
             @change="toggleSelect(entry)"
           />
+          <!-- AI 提示词：与终端提示符同一枚 Nerd Font 机器人图标（按主题 accent 着色） -->
           <span
             v-else-if="entry.ai"
             class="ch-shell-icon"
             :title="t('cmdHistory.aiPromptTitle')"
-            >🤖</span
+            :style="{ fontFamily: NERD_FONT_FAMILY, color: 'var(--accent)' }"
+            >{{ nf(NERD.robot) }}</span
           >
           <span
             v-else
