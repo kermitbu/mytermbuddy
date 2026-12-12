@@ -1675,7 +1675,7 @@ watch(
 
 /** 光标所在行文本（可见区），用于判断是否停在提示符行 */
 const cursorLineText = (): string => {
-  const s = snapshot.value;
+  const s = snapshot;
   if (!s) return "";
   const row = s.cursor_y - s.display_offset;
   const line = s.lines.find((l) => l.row === row);
@@ -1704,7 +1704,7 @@ const snapshotTailText = (lines: LineSnapshot[]): string => {
 
 /** 发起一次 AI 提示请求（非流式，后端负责提示词与清洗，只回一条命令） */
 const requestAiHint = async () => {
-  const s = snapshot.value;
+  const s = snapshot;
   const sid = props.sessionId;
   if (!s || !sid || aiHintInFlight) return;
   const recent = recentAiCommands.value.slice(-AI_HINT_COMMAND_LINES);
