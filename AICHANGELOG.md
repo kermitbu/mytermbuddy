@@ -1,5 +1,11 @@
 # AI 变更记录
 
+## 2026-12-12 快速命令取消预置数据
+- 背景/动机：用户不需要内置示例命令，首次打开面板应是一片空白，由自己新建。
+- 关键改动点：`quickCommandStore.ts` 删除 `seedGroups` / `seedCommands`；首次启动（`initialized=false`）只写入空快照并置位，不再注入；读取到旧版本预置项（id 以 `qc-seed-` / `qg-seed-` 开头）时清理掉，原本挂在预置分组下的用户命令改为未分组，避免因分组消失而被隐藏；同步删除 `quickCmdStore.seed*` 中英文案与不再使用的 `t` 导入，并修正 `src/quick_commands.rs` 中关于「写入种子」的注释。
+- 约束与权衡：`initialized` 标记保留——它仍用来区分「首次启动」与「用户主动清空」，只是首次不再写任何命令；清理按 id 前缀识别，若用户曾把预置命令改名但未改 id，也会被当作预置项移除。
+- 验证：`vue-tsc --noEmit` 除 TerminalCanvas.vue 既有的 6 条外无新增报错；查本机 `~/.myterm/myterm.db` 的 `quick_commands` 为空、`quick_command_meta.initialized=1`，即当前库无需迁移，新装环境首次启动即为空列表。
+
 ## 2026-12-12 设置页「双击 tab / 会话节点行为」选项文案改为「重命名会话」
 - 背景/动机：下拉选项「进入重命名」是动作描述，和同组的「复制会话（默认）」「无动作」不在一个层级；改为「重命名会话」，与「复制会话」对称，也更直接说明双击后会做什么。
 - 关键改动点：`i18n.ts` 中 `settings.tabDoubleClick.rename` 中文改为「重命名会话」，英文改为 `Rename session`；配置值与行为（`tabDoubleClickAction === "rename"` 触发内联改名）不变。

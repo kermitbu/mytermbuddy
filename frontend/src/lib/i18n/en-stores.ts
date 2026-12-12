@@ -33,13 +33,4 @@ export const enStores: Record<string, string> = {
   "ferryStore.finishedWithFailures": "Transfer finished: {count} target(s) failed",
   "ferryStore.done": "Transfer complete",
   "ferryStore.failed": "Transfer failed: {msg}",
-
-  // ===== quickCommandStore: initial seed data =====
-  "quickCmdStore.seedGroupSys": "System status",
-  "quickCmdStore.seedGroupNet": "Network",
-  "quickCmdStore.seedUptime": "Uptime",
-  "quickCmdStore.seedDisk": "Disk usage",
-  "quickCmdStore.seedMemory": "Memory",
-  "quickCmdStore.seedPorts": "Listening ports",
-  "quickCmdStore.seedProcesses": "Live processes",
 };

@@ -3,7 +3,7 @@
 //! 与 `command_history` / `hosts` 共用 `myterm.db`（见 `config::DB_FILE`），按模块分表：
 //! - `quick_command_groups`：分组，按 `sort_order` 保留用户排序；
 //! - `quick_commands`：命令，`group_id` 为 null 表示未分组；
-//! - `quick_command_meta`：`initialized` 标记，区分「首次启动种子」与「用户主动清空」。
+//! - `quick_command_meta`：`initialized` 标记，区分「首次启动」与「用户主动清空」（首次启动只置位，不预置命令）。
 //!
 //! 采用全量快照保存（前端任一变更后回写整个列表）：快速命令数量有限，
 //! 相比逐条 upsert/delete 更容易保证分组与命令的一致性，且一次事务即可完成。
@@ -192,7 +192,7 @@ fn lock(state: &QuickCommandState) -> Result<std::sync::MutexGuard<'_, Connectio
         .map_err(|_| "快速命令数据库锁失败".to_string())
 }
 
-/// 读取全部快速命令（首次启动时 initialized=false，前端写入种子）
+/// 读取全部快速命令（首次启动时 initialized=false，前端写入空快照置位）
 #[tauri::command]
 pub fn quick_command_list(
     state: State<'_, QuickCommandState>,

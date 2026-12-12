@@ -34,13 +34,4 @@ export const zhStores: Record<string, string> = {
   "ferryStore.finishedWithFailures": "摆渡结束：{count} 个目标失败",
   "ferryStore.done": "摆渡完成",
   "ferryStore.failed": "摆渡失败：{msg}",
-
-  // ===== quickCommandStore：首次种子数据 =====
-  "quickCmdStore.seedGroupSys": "系统状态",
-  "quickCmdStore.seedGroupNet": "网络",
-  "quickCmdStore.seedUptime": "运行时长",
-  "quickCmdStore.seedDisk": "磁盘占用",
-  "quickCmdStore.seedMemory": "内存",
-  "quickCmdStore.seedPorts": "监听端口",
-  "quickCmdStore.seedProcesses": "实时进程",
 };
