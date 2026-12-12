@@ -69,6 +69,9 @@ const baseZh: Record<string, string> = {
   "activityBar.needTerminal": "请先打开一个终端会话",
   "activityBar.needTerminalFromSettings": "当前显示设置标签页，请先回到终端",
   "activityBar.needTerminalForMonitor": "资源监控跟随活动终端，请先打开本地或 SSH 终端",
+  "activityBar.dock.title": "Dock 位置",
+  "activityBar.dock.left": "靠左停靠",
+  "activityBar.dock.right": "靠右停靠",
 
   // ===== 侧栏 =====
   "sidePanel.newCommand": "新建命令",
@@ -328,6 +331,9 @@ const baseEn: Record<string, string> = {
   "activityBar.needTerminalFromSettings": "The settings tab is active — return to the terminal first",
   "activityBar.needTerminalForMonitor":
     "The resource monitor follows the active terminal — open a local or SSH terminal first",
+  "activityBar.dock.title": "Dock position",
+  "activityBar.dock.left": "Dock on the left",
+  "activityBar.dock.right": "Dock on the right",
 
   // ===== Side panel =====
   "sidePanel.newCommand": "New command",

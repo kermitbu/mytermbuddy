@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-12 Activity Bar 可停靠窗口左右侧（dock 空白处右键切换）
+- 背景/动机：dock（活动栏 icon 竖条）原先固定在窗口最左，希望能在空白处右键选「靠左 / 靠右」，靠右时整条 icon 栏布局到窗体右侧。
+- 关键改动点：
+  1. `panelStore.ts` 新增内存态 `activityBarSide`（`left` 默认 / `right`）与 `setActivityBarSide`；`dockSideFromX` 不再硬编码左侧 48px，改为「活动栏可见时从停靠侧扣掉 48px」，拖拽面板换栏的命中区域与真实布局保持一致。
+  2. `App.vue`：新增 `activityBarOnLeft` / `showRightCluster` 计算属性；活动栏按停靠侧渲染在左卡片（`[ActivityBar][seam][主侧栏]`）或右卡片（`[辅助侧栏][seam][ActivityBar]`，icon 栏落在窗口最右缘）；右侧卡片仅含活动栏时补一条静态分割条留白（与左侧同样处理），主区 `flush-right` 判断改用 `showRightCluster`。
+  3. `ActivityBar.vue`：根节点右键（仅空白区域，icon 上不响应）弹出 Teleport 到 body 的小菜单，两项「靠左停靠 / 靠右停靠」当前侧打勾；点击菜单外或 Esc 关闭，渲染后按视口边界回收坐标避免贴边裁切；样式用独立的非 scoped 块（`act-ctx-*`）。
+  4. i18n 新增 `activityBar.dock.title|left|right`（中英各 3 键）。
+- 约束与权衡：只移动 icon 栏本身，不改变各面板自身的 `dockSide`（点击主侧栏 icon 仍打开左侧卡片），避免把左右栏宽度、拖拽分割条与面板归属一起翻转；与 `showActivityBar` 等布局开关一致，停靠侧仅内存态、不写入 config.yaml，重启回到靠左。
+- 验证：改动的前端 TS / Vue `<script setup>` 经 esbuild 语法校验通过；i18n 中英键对齐无单边缺失；环境无 node 运行时，`vue-tsc --noEmit` / `vite build` 未执行，需实机确认：右键空白处弹菜单、靠右后 icon 栏位于窗口最右且与辅助侧栏同卡片、仅 icon 栏时主区与卡片间留白正常、拖拽面板换栏命中区域正确。
+
 ## 2026-12-12 标签切换拆成主标签 / 子标签两组快捷键（Ctrl+Tab 切主机，Ctrl+PgDn 切会话）
 - 背景/动机：原先 `Ctrl+Tab` 只是把所有 pane 的终端标签展平后逐个切，语义上既不是标题栏的主机标签，也不完全是 pane 内的子标签；希望 `Ctrl+Tab` 切「主标签」（标题栏按主机分组的标签页），另用一组键切「子标签」（当前主机内的会话标签），且两组键都能在设置里改。
 - 关键改动点：

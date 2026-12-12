@@ -105,6 +105,18 @@ export const usePanelStore = defineStore("panel", () => {
   /** 右栏默认没有 active 面板，开关初始为关，避免标题栏按钮高亮却看不到侧栏；首次开启由 toggleRightSidebar 自动激活一个面板 */
   const showRightSidebar = ref(false);
 
+  /**
+   * Activity Bar（dock）停靠位置：left=窗口左缘（默认，与主侧栏同卡片），
+   * right=窗口右缘（与辅助侧栏同卡片）。右键 dock 空白处切换，仅内存态，
+   * 与 showActivityBar 等布局开关一致，不写入 config.yaml。
+   */
+  const activityBarSide = ref<DockSide>("left");
+
+  /** 切换 Activity Bar 停靠侧（右键菜单入口） */
+  const setActivityBarSide = (side: DockSide) => {
+    activityBarSide.value = side;
+  };
+
   /** 「关于 MyTerm」弹窗显隐：由标题栏 logo 点击打开，弹窗在 App.vue 全局挂载一次 */
   const showAboutDialog = ref(false);
 
@@ -342,15 +354,18 @@ export const usePanelStore = defineStore("panel", () => {
 
   /**
    * 根据鼠标 clientX 判定 dock 到哪一侧，作为拖拽 dock 的唯一坐标判定来源。
-   * 区域划分（Activity Bar 固定 48px 在最左）：
-   * - clientX <= 48 + leftWidth（左栏右边界）→ 'left'
-   * - clientX >= innerWidth - rightWidth（右栏左边界）→ 'right'
+   * 区域划分（Activity Bar 固定 48px，停靠侧由 activityBarSide 决定）：
+   * - clientX <= 停靠侧偏移 + leftWidth（左栏右边界）→ 'left'
+   * - clientX >= innerWidth - 停靠侧偏移 - rightWidth（右栏左边界）→ 'right'
    * - 落在中间主区 → null（拖拽取消，不改变 dockSide）
    * Activity Bar 与侧边面板标题区共用同一判定，保证行为一致。
    */
   const dockSideFromX = (clientX: number): DockSide | null => {
-    const leftBound = 48 + leftWidth.value; // Activity Bar 48px + 左栏宽
-    const rightBound = window.innerWidth - rightWidth.value;
+    // 活动栏隐藏时不占宽度；停靠在哪一侧就从那一侧扣掉 48px，保证判定与真实布局一致
+    const railW = showActivityBar.value ? 48 : 0;
+    const leftBound = (activityBarSide.value === "left" ? railW : 0) + leftWidth.value;
+    const rightBound =
+      window.innerWidth - (activityBarSide.value === "right" ? railW : 0) - rightWidth.value;
     if (clientX <= leftBound) return "left";
     if (clientX >= rightBound) return "right";
     // 落点在中部主区：按中线二分，拖到屏幕右半即停靠右侧（贴合"拖到右边"直觉，
@@ -396,6 +411,7 @@ export const usePanelStore = defineStore("panel", () => {
     showActivityBar,
     showLeftSidebar,
     showRightSidebar,
+    activityBarSide,
     showAboutDialog,
     showLineNumbers,
     showTimestamps,
@@ -410,6 +426,7 @@ export const usePanelStore = defineStore("panel", () => {
     // actions
     selectPanel,
     toggleRightSidebar,
+    setActivityBarSide,
     dockPanel,
     dockPanelByX,
     dockSideFromX,

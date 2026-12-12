@@ -3,7 +3,7 @@
  * App.vue —— 全局布局容器
  *
  * 应用外壳与全局联动：
- * - Activity Bar（7 个 icon，左侧固定 48px）
+ * - Activity Bar（7 个 icon，固定 48px，可停靠窗口左/右）
  * - 左栏（独占模式，显示 activeLeftPanel，宽度可拖拽）
  * - 中间主区（Pane 树 + TerminalCanvas）
  * - 右栏（独占模式，显示 activeRightPanel，宽度可拖拽）
@@ -344,12 +344,17 @@ const ghostPanel = computed(() =>
 const leftSidebarVisible = computed(
   () => !!store.activeLeftPanel && store.showLeftSidebar,
 );
+/** 活动栏停靠侧：left=窗口左缘（与主侧栏同卡片，默认）；right=窗口右缘（与辅助侧栏同卡片） */
+const activityBarOnLeft = computed(() => store.activityBarSide === "left");
 const showLeftCluster = computed(
-  () => store.showActivityBar || leftSidebarVisible.value,
+  () => (store.showActivityBar && activityBarOnLeft.value) || leftSidebarVisible.value,
 );
-/** 右栏是否可见；右侧没有活动栏，辅助侧栏单独构成一张圆角卡片 */
 const rightSidebarVisible = computed(
   () => !!store.activeRightPanel && store.showRightSidebar,
+);
+/** 右侧卡片：辅助侧栏，或停靠在右侧的活动栏；两者同时存在时共处一张卡片（活动栏在最右） */
+const showRightCluster = computed(
+  () => rightSidebarVisible.value || (store.showActivityBar && !activityBarOnLeft.value),
 );
 
 /** 左侧分割条 pointerdown：只有主侧栏可见时才允许拖拽调宽；仅活动栏时该区域只作留白 */
@@ -400,18 +405,19 @@ if (typeof window !== "undefined") {
       <!-- 主体外框：顶边由标题栏底部横线充当，左右下三边贴住窗口边缘，
            把工作区与状态栏一起包成一个大矩形。 -->
       <div class="window-frame">
-        <!-- 工作区：左侧卡片（活动栏 + 左栏）+ 主区 + 右栏 -->
+        <!-- 工作区：左侧卡片（活动栏 + 左栏）+ 主区 + 右栏（活动栏可停靠到右卡片的右边缘） -->
         <div class="workbench">
           <!-- 活动栏与主侧栏同属一张圆角卡片：外圈一条边框，两栏之间仅 1px 接缝。
-               任一栏可见时卡片存在；两栏都隐藏时整卡消失，主区占满剩余空间。 -->
+               任一栏可见时卡片存在；两栏都隐藏时整卡消失，主区占满剩余空间。
+               活动栏停靠在右时本卡片只含主侧栏（见 App.vue 的 activityBarOnLeft）。 -->
           <div
             v-show="showLeftCluster"
             class="left-cluster"
             :class="{ 'dock-hint': dockHint === 'left' }"
           >
-            <ActivityBar v-show="store.showActivityBar" />
+            <ActivityBar v-if="activityBarOnLeft" v-show="store.showActivityBar" />
             <span
-              v-if="store.showActivityBar && leftSidebarVisible"
+              v-if="activityBarOnLeft && store.showActivityBar && leftSidebarVisible"
               class="dock-seam"
             />
             <SidePanel
@@ -437,7 +443,7 @@ if (typeof window !== "undefined") {
                （Git Bash 会在提示符/输出中途重排，表现为偶发丢行、空行错位）。 -->
           <div
             class="main-wrap"
-            :class="{ 'flush-left': !showLeftCluster, 'flush-right': !rightSidebarVisible }"
+            :class="{ 'flush-left': !showLeftCluster, 'flush-right': !showRightCluster }"
           >
             <MainArea v-if="cfg.loaded" />
             <BroadcastBar v-if="session.broadcastTargetCount > 0 && pane.activeTabIsBroadcast" />
@@ -451,16 +457,27 @@ if (typeof window !== "undefined") {
           >
             <SplitBar />
           </div>
+          <!-- 仅活动栏停靠在右时：与左侧「仅活动栏」一致，分割条只作留白、不可拖拽 -->
+          <div v-else-if="showRightCluster" class="splitter-zone is-static">
+            <SplitBar />
+          </div>
           <div
-            v-show="rightSidebarVisible"
+            v-show="showRightCluster"
             class="right-cluster"
             :class="{ 'dock-hint': dockHint === 'right' }"
           >
             <SidePanel
+              v-show="rightSidebarVisible"
               dock-side="right"
               embedded
               :style="{ width: `${store.rightWidth}px` }"
             />
+            <!-- 活动栏停靠在右时排在辅助侧栏右侧（窗口最右缘），与左卡片的「活动栏 | 侧栏」镜像 -->
+            <span
+              v-if="!activityBarOnLeft && rightSidebarVisible && store.showActivityBar"
+              class="dock-seam"
+            />
+            <ActivityBar v-if="!activityBarOnLeft" v-show="store.showActivityBar" />
           </div>
 
           <!-- 拖拽 dock 时跟随鼠标的预览（pointer-events:none，不拦截指针事件） -->

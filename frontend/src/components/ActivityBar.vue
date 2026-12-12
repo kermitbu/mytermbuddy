@@ -12,7 +12,7 @@
  * - Activity Bar 是纯静态列表（7 个 icon 固定），不依赖深层 watch
  * - 拖拽事件用 Pointer Events（统一鼠标/触控板/触屏）
  */
-import { ref } from "vue";
+import { nextTick, onMounted, onUnmounted, ref } from "vue";
 import { usePanelStore, PANEL_SHORTCUTS, type Panel, type PanelId } from "../stores/panelStore";
 import { usePaneStore } from "../stores/paneStore";
 import { useConfigStore } from "../stores/configStore";
@@ -121,10 +121,59 @@ const onIconClick = (panel: Panel) => {
 
 /** 当前正在播放点击脉冲动画的 icon（null = 无），用于轻量点击反馈 */
 const pulseId = ref<string | null>(null);
+
+// ========== dock 右键菜单：切换停靠侧（靠左 / 靠右） ==========
+
+/** 菜单状态：菜单左上角屏幕坐标（null=关闭） */
+const barMenu = ref<{ x: number; y: number } | null>(null);
+/** 菜单 DOM 引用：用于区分「点在菜单内部」还是「点在菜单外」 */
+const menuEl = ref<HTMLElement | null>(null);
+
+/** 右键 dock 空白处打开菜单（icon 上不响应，避免和图标交互抢事件）。
+ *  Teleport 到 body 定位，渲染后按视口边界回收坐标，避免靠窗边时被裁掉。 */
+const onBarContextMenu = (e: MouseEvent) => {
+  if ((e.target as HTMLElement).closest(".activity-icon")) return;
+  e.preventDefault();
+  barMenu.value = { x: e.clientX, y: e.clientY };
+  void nextTick(() => {
+    const el = menuEl.value;
+    if (!el || !barMenu.value) return;
+    const rect = el.getBoundingClientRect();
+    barMenu.value.x = Math.max(8, Math.min(barMenu.value.x, window.innerWidth - rect.width - 8));
+    barMenu.value.y = Math.max(8, Math.min(barMenu.value.y, window.innerHeight - rect.height - 8));
+  });
+};
+
+const closeBarMenu = () => {
+  barMenu.value = null;
+};
+
+/** 选择停靠侧：写回 panelStore（仅内存态），随后关闭菜单 */
+const pickDockSide = (side: "left" | "right") => {
+  store.setActivityBarSide(side);
+  closeBarMenu();
+};
+
+/** 点击菜单外 / 按 Esc 关闭（捕获阶段，先于 icon 点击；点在菜单内不关闭，否则 click 落空） */
+const onGlobalPointerDown = (e: PointerEvent) => {
+  if (menuEl.value && e.target instanceof Node && menuEl.value.contains(e.target)) return;
+  closeBarMenu();
+};
+const onGlobalKeyDown = (e: KeyboardEvent) => {
+  if (e.key === "Escape") closeBarMenu();
+};
+onMounted(() => {
+  window.addEventListener("pointerdown", onGlobalPointerDown, true);
+  window.addEventListener("keydown", onGlobalKeyDown);
+});
+onUnmounted(() => {
+  window.removeEventListener("pointerdown", onGlobalPointerDown, true);
+  window.removeEventListener("keydown", onGlobalKeyDown);
+});
 </script>
 
 <template>
-  <div class="activity-bar">
+  <div class="activity-bar" @contextmenu.prevent="onBarContextMenu">
     <div
       v-for="panel in store.panels"
       :key="panel.id"
@@ -143,6 +192,36 @@ const pulseId = ref<string | null>(null);
     >
       <span class="icon-emoji" v-html="getPanelIconSvg(panel.id)" />
     </div>
+
+    <!-- dock 位置菜单：靠左 / 靠右，当前侧打勾 -->
+    <Teleport to="body">
+      <div
+        v-if="barMenu"
+        ref="menuEl"
+        class="act-ctx-menu"
+        :style="{ left: `${barMenu.x}px`, top: `${barMenu.y}px` }"
+        @pointerdown.stop
+        @contextmenu.prevent
+      >
+        <div class="act-ctx-label">{{ t("activityBar.dock.title") }}</div>
+        <button
+          type="button"
+          class="act-ctx-item"
+          @click="pickDockSide('left')"
+        >
+          <span class="act-ctx-check">{{ store.activityBarSide === "left" ? "✓" : "" }}</span>
+          <span>{{ t("activityBar.dock.left") }}</span>
+        </button>
+        <button
+          type="button"
+          class="act-ctx-item"
+          @click="pickDockSide('right')"
+        >
+          <span class="act-ctx-check">{{ store.activityBarSide === "right" ? "✓" : "" }}</span>
+          <span>{{ t("activityBar.dock.right") }}</span>
+        </button>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -151,7 +230,8 @@ const pulseId = ref<string | null>(null);
   display: flex;
   flex-direction: column;
   width: 48px;
-  /* 活动栏是左侧圆角卡片的一部分：表面与边框由 App.vue 的 .left-cluster 提供，
+  /* 活动栏是侧栏圆角卡片的一部分（停靠左时在左卡片最左、停靠右时在右卡片最右）：
+     表面与边框由 App.vue 的 .left-cluster / .right-cluster 提供，
      这里保持透明，两栏合并后不会出现上下两块不同的底色或内外两条边线 */
   background: transparent;
   flex-shrink: 0;
@@ -218,5 +298,48 @@ const pulseId = ref<string | null>(null);
   width: 20px;
   height: 20px;
   display: block;
+}
+</style>
+
+<!-- dock 位置右键菜单：Teleport 到 body（避开卡片 overflow 裁剪），需非 scoped 样式 -->
+<style>
+.act-ctx-menu {
+  position: fixed;
+  z-index: 9999;
+  min-width: 132px;
+  padding: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+.act-ctx-label {
+  padding: 3px 12px 5px;
+  color: var(--fg-dim);
+  font-size: calc(var(--ui-font-size) - 2px);
+}
+.act-ctx-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 12px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg);
+  font-size: calc(var(--ui-font-size) - 1px);
+  text-align: left;
+  cursor: default;
+}
+.act-ctx-item:hover {
+  background: var(--border-strong);
+}
+/* 勾选列固定宽度：两行文案左对齐，不随勾选与否跳动 */
+.act-ctx-check {
+  width: 10px;
+  flex-shrink: 0;
+  color: var(--accent);
+  font-size: calc(var(--ui-font-size) - 3px);
 }
 </style>
