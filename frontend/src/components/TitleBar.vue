@@ -13,18 +13,30 @@
  *
  * 注意：窗口控制仅在 Tauri 运行时生效（浏览器 vite 预览忽略，避免报错）。
  */
-import { ref, onMounted, onUnmounted } from "vue";
+import { ref, computed, onMounted, onUnmounted } from "vue";
 import { usePanelStore } from "../stores/panelStore";
+import { useConfigStore } from "../stores/configStore";
 import { getCurrentWindow, PhysicalPosition } from "@tauri-apps/api/window";
 import HostTabs from "./HostTabs.vue";
 import { ct } from "../lib/cursorTrace";
+import { splitCombos } from "../lib/shortcuts";
 import { t } from "../lib/i18n";
 
 const store = usePanelStore();
+const cfg = useConfigStore();
+
+// 菜单里的快捷键提示取配置实际值（取首个组合），避免默认值调整后提示过期。
+// splitCombos 会把键逗号改写成 "+Comma"（避免与多组合分隔符混淆），展示时还原。
+const hintOf = (raw: string) =>
+  (splitCombos(raw)[0] ?? "").trim().replace(/\+Comma/gi, "+,");
+const settingsHint = computed(() => hintOf(cfg.config.shortcuts.openSettings));
+const paletteHint = computed(() => hintOf(cfg.config.shortcuts.commandPalette));
 
 // 布局快捷键（全局）：
 // Ctrl+B 主侧栏 / Ctrl+Alt+B 辅助侧栏 / Ctrl+Shift+B 活动栏 / Ctrl+, 首选项。
 // 注意：先匹配修饰键多的组合（Alt/Shift），否则 Ctrl+B 会截胡 Ctrl+Alt+B / Ctrl+Shift+B。
+// 「打开设置」另有一份可配置快捷键（默认 Alt+,，Windows 上 Ctrl+, 常被输入法抢占），
+// 由 App.vue 的全局捕获处理；这里的 Ctrl+, 是固定的兜底入口。
 const onMenuKeydown = (e: KeyboardEvent) => {
   if (!(e.ctrlKey || e.metaKey)) return;
   const key = e.key.toLowerCase();
@@ -256,11 +268,11 @@ const onDragEnd = () => {
         <div v-if="menuOpen" class="tb-menu-list" role="menu">
           <button class="tb-menu-item" role="menuitem" @mousedown.stop @click.stop="openCommandCenter">
             <span>{{ t("titleBar.menu.commandPalette") }}</span>
-            <span class="tb-menu-hint">Ctrl+Shift+P</span>
+            <span class="tb-menu-hint">{{ paletteHint }}</span>
           </button>
           <button class="tb-menu-item" role="menuitem" @mousedown.stop @click.stop="openSettings">
             <span>{{ t("titleBar.menu.settings") }}</span>
-            <span class="tb-menu-hint">Ctrl+,</span>
+            <span class="tb-menu-hint">{{ settingsHint }}</span>
           </button>
           <div class="tb-menu-sep" role="separator" />
           <button class="tb-menu-item" role="menuitem" @mousedown.stop @click.stop="openAbout">

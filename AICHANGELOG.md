@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-12-12 「打开设置」默认快捷键由 Ctrl+, 改为 Alt+,
+- 背景/动机：用户反馈 Windows 上 `Ctrl+,` 被输入法抢走（微软拼音 / 搜狗等把 `Ctrl+,`、`Ctrl+.` 用作中英标点切换一类的热键），按不出设置页。`Alt+,` 在系统层与应用内都没有既有绑定，是本应用 Alt 系快捷键（Alt+C/F/N/Q/I/V）的自然延续。
+- 关键改动点：
+  - `src/config.rs`：`ShortcutConfig::default().open_settings` 改 `"Alt+,"`；新增 `LEGACY_OPEN_SETTINGS = "Ctrl+,"`，`sanitize()` 里整串命中才迁移（用户自定义过的组合保留）；`ConfigState::load()` 的 `shortcuts_migrated` 判定加入 `open_settings`，命中后立即回写 config.yaml，避免每次启动重复迁移；结构体字段注释与 YAML 模板注释说明原因。
+  - `frontend/src/stores/configStore.ts`：`DEFAULT_CONFIG.shortcuts.openSettings` 同步为 `"Alt+,"`（`mergeShortcuts` 的注释示例一并更新）。
+  - `frontend/src/components/TitleBar.vue`：菜单里的 `Ctrl+,` / `Ctrl+Shift+P` 提示原来是硬编码，改为读 `config.shortcuts` 实际值（取首个组合，并把 `splitCombos` 产出的 `+Comma` 还原成 `+,`），避免以后默认值再变时提示过期。
+  - 文档与文案：`settings.shortcuts.noteFixed`、`settings.shortcut.openSettings.desc`（中英）、`README.md` 键位表、`docs/KEYMAP.md` 第 4 条与键位表同步为 `Alt+,`。
+  - 新增单元测试 `sanitize_migrates_legacy_open_settings`：旧默认整串命中 → 迁移；自定义组合（`Ctrl+,,Ctrl+Shift+,`）原样保留。
+- 约束与权衡：没有把 `Alt+,` 写成 `Alt+,,Ctrl+,` 的双组合——`Ctrl+,` 紧邻逗号分隔符可读性差且容易踩解析坑，而在 Windows 上它本来就被输入法吃掉；同时标题栏本地监听仍然保留固定的 `Ctrl+,` 兜底，所以 Linux/macOS（以及没被输入法占用的 Windows）用户按 `Ctrl+,` 一样能打开设置。冲突评估：Windows 的 Alt 访问键只针对原生菜单（本应用是 WebView 自绘菜单，且 Alt+N/Alt+Q 已在用），无系统级占用。
+- 验证：`cargo test config::` 11 项通过（新增用例 + `commented_yaml_is_parseable`）；当前环境无 node/npm，未跑 `vue-tsc`，需实机确认 Windows 下 `Alt+,` 能唤出设置页、菜单提示显示为 `Alt+,`。
+
 ## 2026-12-12 搜索面板样式对齐文件管理面板
 - 背景/动机：搜索侧栏与文件管理侧栏同处右侧卡片，但视觉语言不同——搜索用方正描边输入框（30px / 6px 圆角 / `--bg-panel` 底）+ 带分隔线的结果行 + 灰色 hover；文件管理用底横线输入框（26px）+ 无分隔线列表 + `--border` hover + accent 弱填充选中，切换两个面板时观感割裂。
 - 关键改动点（仅动 `SearchPanel.vue` 的 scoped 样式，模板与逻辑不变）：

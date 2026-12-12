@@ -237,7 +237,7 @@ frontmatter 的 `description` 用于让 AI 判断何时套用，正文写具体�
 | `Ctrl+Shift+F` / `Alt+F` | 搜索终端内容 |
 | `Ctrl+Shift+C` / `Ctrl+Insert` | 复制选区 |
 | `Ctrl+Shift+V` / `Shift+Insert` | 粘贴 |
-| `Ctrl+,` | 打开设置 |
+| `Alt+,` | 打开设置 |
 | `Ctrl+B` / `Ctrl+Shift+B` / `Ctrl+Alt+B` | 切换主侧栏 / 活动栏 / 辅助侧栏 |
 | `Alt+F1` | 一键收起或恢复三栏 |
 | `Alt+Shift+S/F/Q/D/C/H/M/T` | 切换会话 / 文件 / 搜索 / SSH 密钥 / 快速命令 / 命令历史 / 资源监控 / 主题面板 |

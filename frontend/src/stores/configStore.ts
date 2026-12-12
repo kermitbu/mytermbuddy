@@ -140,7 +140,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     nextTab: "Ctrl+Right",
     prevTab: "Ctrl+Left",
     selectAll: "Ctrl+Shift+A",
-    openSettings: "Ctrl+,",
+    openSettings: "Alt+,",
     aiMode: "Alt+I",
   },
 };
@@ -154,7 +154,7 @@ function mergeShortcuts(
     const def = DEFAULT_CONFIG.shortcuts[key];
     const user = (raw?.[key] ?? def) as string;
     if (!def || user === def) continue; // 未覆盖或完全等于默认，保持原样
-    // 用 splitCombos 拆分：主键本身可能是逗号（如 openSettings 默认 "Ctrl+,"），
+    // 用 splitCombos 拆分：主键本身可能是逗号（如 openSettings 默认 "Alt+,"），
     // 直接 split(",") 会把它切成 "Ctrl+" 和空串，导致欢迎页展示的键位与实际绑定不一致。
     const userSet = new Set(
       splitCombos(user)

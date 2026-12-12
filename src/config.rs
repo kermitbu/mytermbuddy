@@ -54,6 +54,11 @@ pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
 const LEGACY_NEXT_TABS: [&str; 2] = ["Ctrl+Tab,Ctrl+PgDn", "Ctrl+PgDn"];
 const LEGACY_PREV_TABS: [&str; 2] = ["Ctrl+Shift+Tab,Ctrl+PgUp", "Ctrl+PgUp"];
 
+/// 旧版「打开设置」默认值。`Ctrl+,` 在 Windows 上常被输入法（中英标点切换等）
+/// 或浏览器级快捷键抢占，实测按不出设置页，故默认改为 `Alt+,`；加载配置时
+/// 整串仍等于旧默认值才迁移，用户自定义过的组合保持原样（见 `AppConfig::sanitize`）。
+const LEGACY_OPEN_SETTINGS: &str = "Ctrl+,";
+
 /// 快捷键配置（值均为归一化字符串，如 `Ctrl+Shift+P`；空字符串表示禁用该快捷键）
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -82,7 +87,7 @@ pub struct ShortcutConfig {
     pub prev_tab: String,
     /// 全选当前终端可见区域
     pub select_all: String,
-    /// 打开设置
+    /// 打开设置（默认 Alt+,；Ctrl+, 在 Windows 上常被输入法抢占）
     pub open_settings: String,
     /// 唤起 AI 模式输入栏
     pub ai_mode: String,
@@ -103,7 +108,7 @@ impl Default for ShortcutConfig {
             next_tab: "Ctrl+Right".into(),
             prev_tab: "Ctrl+Left".into(),
             select_all: "Ctrl+Shift+A".into(),
-            open_settings: "Ctrl+,".into(),
+            open_settings: "Alt+,".into(),
             ai_mode: "Alt+I".into(),
         }
     }
@@ -301,6 +306,10 @@ impl AppConfig {
         if LEGACY_PREV_TABS.iter().any(|v| self.shortcuts.prev_tab == *v) {
             self.shortcuts.prev_tab = ShortcutConfig::default().prev_tab;
         }
+        // 打开设置：旧默认 Ctrl+, 在 Windows 上被输入法抢占，迁移到 Alt+,
+        if self.shortcuts.open_settings == LEGACY_OPEN_SETTINGS {
+            self.shortcuts.open_settings = ShortcutConfig::default().open_settings;
+        }
     }
 
     /// 生成带详细注释的 YAML 文本（首次创建与每次保存都用它，保证配置文件始终可自解释）。
@@ -448,7 +457,7 @@ shortcuts:
   prevTab: {sc_prev_tab}
   # 全选当前终端可见区域
   selectAll: {sc_select_all}
-  # 打开设置面板
+  # 打开设置面板（Ctrl+, 在 Windows 上易被输入法抢占，默认改用 Alt+,）
   openSettings: {sc_open_settings}
   # 唤起 / 退出 AI 模式输入栏
   aiMode: {sc_ai_mode}
@@ -749,7 +758,8 @@ impl ConfigState {
         let shortcuts_before = config.shortcuts.clone();
         config.sanitize();
         let shortcuts_migrated = config.shortcuts.next_tab != shortcuts_before.next_tab
-            || config.shortcuts.prev_tab != shortcuts_before.prev_tab;
+            || config.shortcuts.prev_tab != shortcuts_before.prev_tab
+            || config.shortcuts.open_settings != shortcuts_before.open_settings;
         let state = Self {
             path,
             config: Mutex::new(config.clone()),
@@ -928,6 +938,21 @@ mod tests {
         assert_eq!(c.connect_timeout_secs, 1);
         assert_eq!(c.cursor_style, "bar");
         assert_eq!(c.history_hint_mode, "list");
+    }
+
+    #[test]
+    fn sanitize_migrates_legacy_open_settings() {
+        // 旧默认 Ctrl+, 整串命中 → 迁移为 Alt+,（Windows 上 Ctrl+, 常被输入法抢占）
+        let mut c = AppConfig::default();
+        c.shortcuts.open_settings = "Ctrl+,".into();
+        c.sanitize();
+        assert_eq!(c.shortcuts.open_settings, "Alt+,");
+
+        // 用户自定义过的组合原样保留，不被迁移覆盖
+        let mut custom = AppConfig::default();
+        custom.shortcuts.open_settings = "Ctrl+,,Ctrl+Shift+,".into();
+        custom.sanitize();
+        assert_eq!(custom.shortcuts.open_settings, "Ctrl+,,Ctrl+Shift+,");
     }
 
     #[test]
