@@ -67,7 +67,7 @@ const baseZh: Record<string, string> = {
   "panel.data-ferry.title": "数据摆渡",
   "activityBar.tooltip": "{name}（{shortcut}）",
   "activityBar.needTerminal": "请先打开一个终端会话",
-  "activityBar.needTerminalFromSettings": "当前显示设置页面，请先回到终端",
+  "activityBar.needTerminalFromSettings": "当前显示设置标签页，请先回到终端",
   "activityBar.needTerminalForMonitor": "资源监控跟随活动终端，请先打开本地或 SSH 终端",
 
   // ===== 侧栏 =====
@@ -93,7 +93,6 @@ const baseZh: Record<string, string> = {
 
   // ===== 设置页：框架 =====
   "settings.title": "设置",
-  "settings.close": "关闭 (Esc)",
   "settings.navAria": "设置分类",
   "settings.reset": "恢复默认设置",
   "settings.saveError": "保存失败：{msg}",
@@ -304,7 +303,7 @@ const baseEn: Record<string, string> = {
   "panel.data-ferry.title": "Data Ferry",
   "activityBar.tooltip": "{name} ({shortcut})",
   "activityBar.needTerminal": "Open a terminal session first",
-  "activityBar.needTerminalFromSettings": "The settings page is open — return to the terminal first",
+  "activityBar.needTerminalFromSettings": "The settings tab is active — return to the terminal first",
   "activityBar.needTerminalForMonitor":
     "The resource monitor follows the active terminal — open a local or SSH terminal first",
 
@@ -331,7 +330,6 @@ const baseEn: Record<string, string> = {
 
   // ===== Settings: shell =====
   "settings.title": "Settings",
-  "settings.close": "Close (Esc)",
   "settings.navAria": "Settings categories",
   "settings.reset": "Restore defaults",
   "settings.saveError": "Save failed: {msg}",

@@ -56,19 +56,10 @@ export const useCommandItems = (): ComputedRef<CommandItem[]> => {
     }
   };
 
-  /** 关闭活动 tab：从 sessionId 反查 pane + tab；与 × 按钮 / Alt+Q 一样同步关后端会话 */
+  /** 关闭活动 tab：统一走 paneStore.closeActiveTab（终端 tab 同步关后端会话，
+   *  群发 / 设置等视图 tab 只关前端标签） */
   const closeActiveTab = () => {
-    const sid = pane.activeSessionId;
-    if (!sid) return;
-    const hit = pane.collectTabs().find((x) => x.tab.sessionId === sid);
-    if (!hit) return;
-    pane.closeTab(hit.paneId, hit.tab.id);
-    if (hit.tab.kind !== "broadcast" && hit.tab.sessionId) {
-      invoke("close_session", {
-        sessionId: hit.tab.sessionId,
-        hostId: hit.tab.hostId,
-      }).catch((err) => console.warn("close_session failed:", err));
-    }
+    pane.closeActiveTab();
   };
 
   /** 打开搜索面板并聚焦输入框（面板可能是异步挂载，聚焦请求带缓冲） */

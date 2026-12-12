@@ -14,7 +14,7 @@
  *
  * 说明：显示区为 TerminalCanvas（订阅 Rust `session-output` 快照 + Canvas 2D 渲染）。
  */
-import { computed, nextTick, onUnmounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore, type PaneNode, type TermTab } from "../stores/paneStore";
 import { sessionTabLabel, useSessionStore } from "../stores/sessionStore";
@@ -24,6 +24,9 @@ import TerminalCanvas from "./TerminalCanvas.vue";
 import BroadcastView from "./BroadcastView.vue";
 import { glyphColor, hostGlyph, hostGlyphColor, NERD, nf } from "../theme/nerdIcons";
 import { t } from "../lib/i18n";
+
+// 设置页只在打开设置 tab 后才需要，异步加载避免拖累主区首屏 bundle
+const SettingsPage = defineAsyncComponent(() => import("./SettingsPage.vue"));
 
 /** 色板 hover 预览：只作用于右键菜单当前指向的 tab，离开色块即恢复，不写入 store */
 const preview = ref<{ tabId: string; color: string } | null>(null);
@@ -85,15 +88,20 @@ const tabStyle = (t: TermTab) => {
   return c ? { "--tab-tag-color": c } : null;
 };
 
-/** tab 前的 Nerd Fonts 图标：群发视图→喇叭；其余按主机（优先用户自定义图标/颜色，反查 session 主机） */
-const tabGlyph = (t: TermTab): number =>
-  t.kind === "broadcast" ? NERD.bullhorn : hostGlyph(t.hostId ? (session.findHostById(t.hostId) ?? t) : t);
-/** tab 图标颜色：用户给该标签单独设的颜色最优先，其次按主机品牌色，群发用喇叭色 */
-const tabColor = (t: TermTab): string =>
-  tabTagColor(t) ??
-  (t.kind === "broadcast"
-    ? glyphColor(NERD.bullhorn)
-    : hostGlyphColor(t.hostId ? (session.findHostById(t.hostId) ?? t) : t));
+/** tab 前的 Nerd Fonts 图标：群发视图→喇叭、设置页→齿轮；其余按主机（优先用户自定义图标/颜色，反查 session 主机） */
+const tabGlyph = (t: TermTab): number => {
+  if (t.kind === "broadcast") return NERD.bullhorn;
+  if (t.kind === "settings") return NERD.gear;
+  return hostGlyph(t.hostId ? (session.findHostById(t.hostId) ?? t) : t);
+};
+/** tab 图标颜色：用户给该标签单独设的颜色最优先，其次按主机品牌色；群发用喇叭色、设置用主题强调色 */
+const tabColor = (t: TermTab): string => {
+  const own = tabTagColor(t);
+  if (own) return own;
+  if (t.kind === "broadcast") return glyphColor(NERD.bullhorn);
+  if (t.kind === "settings") return "var(--accent)";
+  return hostGlyphColor(t.hostId ? (session.findHostById(t.hostId) ?? t) : t);
+};
 
 /**
  * 子标签显示文案：开启「主机子标签栏」后，标签栏只列当前主机的会话，
@@ -101,12 +109,14 @@ const tabColor = (t: TermTab): string =>
  * - 本地 shell → 会话 N
  * - SSH → 连接 N
  * 用户自定义改名（不再匹配自动命名规则）、群发视图或关闭子标签模式时，保持原标题。
+ * 设置 tab 的文案直接取 i18n，随界面语言切换实时更新。
  */
-const subTabTitle = (t: TermTab): string => {
-  if (!cfg.config.hostSubTabs || t.kind === "broadcast") return t.title;
-  const host = t.hostId ? session.findHostById(t.hostId) : null;
+const subTabTitle = (tab: TermTab): string => {
+  if (tab.kind === "settings") return t("settings.title");
+  if (!cfg.config.hostSubTabs || tab.kind === "broadcast") return tab.title;
+  const host = tab.hostId ? session.findHostById(tab.hostId) : null;
   // 与连接列表共用同一套命名规则，保证两处显示一致
-  return sessionTabLabel(t.title, host?.name, !!t.ssh, true);
+  return sessionTabLabel(tab.title, host?.name, !!tab.ssh, true);
 };
 
 defineOptions({ name: "PaneView" });
@@ -126,8 +136,11 @@ const cfg = useConfigStore();
 const barTabs = computed(() => {
   const n = props.node;
   if (n.kind !== "leaf") return [];
+  // 设置页只在标题栏顶层标签里体现，不占用子标签栏
   const visible = n.tabs.filter(
-    (t) => !(t.hostId && store.hiddenHostTabs.has(t.hostId) && t.id !== n.activeTabId),
+    (t) =>
+      t.kind !== "settings" &&
+      !(t.hostId && store.hiddenHostTabs.has(t.hostId) && t.id !== n.activeTabId),
   );
   if (!cfg.config.hostSubTabs) return visible;
   // 子标签模式：以本 pane 活动标签所属主机为准，仅展示同主机会话
@@ -135,6 +148,17 @@ const barTabs = computed(() => {
   if (!active) return visible;
   const key = store.hostKeyOf(active);
   return visible.filter((t) => store.hostKeyOf(t) === key);
+});
+
+/**
+ * 是否显示本 pane 的子标签栏：设置页激活时整块被设置画面占满（与改造前的设置整页一致），
+ * 设置本身也不作为子标签出现，因此整条标签栏隐藏；切回终端后自动恢复。
+ */
+const showTabBar = computed(() => {
+  const n = props.node;
+  if (n.kind !== "leaf") return false;
+  const active = n.tabs.find((t) => t.id === n.activeTabId) ?? n.tabs[0];
+  return active?.kind !== "settings";
 });
 
 // ========== tab 内联改名（右键菜单入口，回车/失焦提交，Esc 取消） ==========
@@ -164,6 +188,8 @@ const commitTabRename = (t: TermTab) => {
  * - none：无动作
  */
 const onTabTitleDblClick = (t: TermTab) => {
+  // 设置 tab 标题固定取 i18n，改名无意义；也没有主机可复制
+  if (t.kind === "settings") return;
   const action = cfg.config.tabDoubleClickAction;
   if (action === "none") return;
   if (action === "rename") {
@@ -184,7 +210,7 @@ const onTabTitleDblClick = (t: TermTab) => {
  * 为本 pane 活动标签所属主机再开一个会话（等同右键「复制」），
  * 新标签插在原标签右侧并激活，落在当前 pane，而不是 activePane（多分屏时更直觉）。
  * - 空 pane：新建默认终端；
- * - 群发视图：没有对应主机，忽略。
+ * - 群发视图 / 设置页：没有对应主机，忽略。
  */
 const onNewSubTab = () => {
   const n = props.node;
@@ -194,15 +220,15 @@ const onNewSubTab = () => {
     store.openDefaultTerminal();
     return;
   }
-  if (active.kind === "broadcast" || !active.hostId) return;
+  if (active.kind === "broadcast" || active.kind === "settings" || !active.hostId) return;
   store.duplicateTab(n.id, active.id);
 };
-/** 群发视图没有对应主机，加号置灰提示不可用；空 pane 允许新建默认终端 */
+/** 群发 / 设置视图没有对应主机，加号置灰提示不可用；空 pane 允许新建默认终端 */
 const canNewSubTab = computed(() => {
   const n = props.node;
   if (n.kind !== "leaf") return false;
   const active = n.tabs.find((t) => t.id === n.activeTabId) ?? n.tabs[0];
-  return !active || active.kind !== "broadcast";
+  return !active || (active.kind !== "broadcast" && active.kind !== "settings");
 });
 
 // ========== tab 同 pane 内拖拽重排（视觉指示） ==========
@@ -306,10 +332,10 @@ const duplicateFromMenu = () => {
   closeTabMenu();
 };
 
-/** 显式关闭 tab（× 按钮）：终端 tab 同步关掉后端 PTY 会话；群发视图 tab 无对应会话，仅关 tab */
+/** 显式关闭 tab（× 按钮）：终端 tab 同步关掉后端 PTY 会话；群发 / 设置视图 tab 无对应会话，仅关 tab */
 const closeTabAndSession = (tab: TermTab) => {
   if (props.node.kind !== "leaf") return;
-  if (tab.kind !== "broadcast") {
+  if ((tab.kind ?? "terminal") === "terminal") {
     invoke("close_session", { sessionId: tab.sessionId, hostId: tab.hostId }).catch(() => {});
   }
   store.closeTab(props.node.id, tab.id);
@@ -492,7 +518,7 @@ onUnmounted(() => {
   >
     <!-- Tab Bar：tab 点击激活 / × 关闭 / 可拖拽 / 右键拆分菜单
       tab 溢出时左右两端出现滚动箭头（仅溢出方向显示），点击按固定步长平滑滚动 -->
-    <div class="tabbar-wrap">
+    <div v-if="showTabBar" class="tabbar-wrap">
       <!-- 仅在 tab 溢出时出现；到边界不隐藏而是禁用，避免连点时误触最右 tab 的关闭按钮 -->
       <template v-if="hasTabOverflow">
         <button
@@ -522,7 +548,7 @@ onUnmounted(() => {
           :class="{ 'is-active': tab.id === node.activeTabId, 'is-drop-target': dropTargetTabId === tab.id, 'is-dead': tab.disconnected === true }"
           :style="tabStyle(tab)"
           :draggable="editingTabId !== tab.id"
-          :title="tab.title"
+          :title="tab.kind === 'settings' ? t('settings.title') : tab.title"
           @click="onTabClick(node.id, tab)"
           @dragstart="store.beginTabDrag(node.id, tab.id, $event)"
           @dragend="store.endTabDrag(); clearDropTarget()"
@@ -584,9 +610,10 @@ onUnmounted(() => {
       @drop.prevent="store.dropOnPane(node.id)"
     >
       <template v-for="t in node.tabs" :key="t.id">
-        <!-- 群发视图 tab：独立分块组件（无单会话，不挂 TerminalCanvas）；其余 tab 仍为 TerminalCanvas。
+        <!-- 群发视图 / 设置页 tab：独立分块组件（无单会话，不挂 TerminalCanvas）；其余 tab 仍为 TerminalCanvas。
         //  全部挂载 + v-show 切换可见，保留后台终端 tab 的输出订阅（与原有 v-show 语义一致） -->
         <BroadcastView v-if="t.kind === 'broadcast'" v-show="t.id === node.activeTabId" />
+        <SettingsPage v-else-if="t.kind === 'settings'" v-show="t.id === node.activeTabId" />
         <TerminalCanvas
           v-else
           v-show="t.id === node.activeTabId"
@@ -619,7 +646,11 @@ onUnmounted(() => {
         :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
         @pointerdown.stop
       >
-        <button class="ctx-item" @click="renameFromMenu">{{ t("term.ctx.rename") }}</button>
+        <button
+          class="ctx-item"
+          :disabled="menu.tab.kind === 'settings'"
+          @click="renameFromMenu"
+        >{{ t("term.ctx.rename") }}</button>
         <div class="ctx-sep" />
         <!-- 标签颜色：色板直接平铺在一级菜单里，hover 即预览、点击即应用，比二级子菜单少一层交互 -->
         <div class="ctx-label">{{ t("term.ctx.tagColor") }}</div>
@@ -661,7 +692,7 @@ onUnmounted(() => {
         <div class="ctx-sep" />
         <button
           class="ctx-item"
-          :disabled="menu.tab.kind === 'broadcast'"
+          :disabled="menu.tab.kind === 'broadcast' || menu.tab.kind === 'settings'"
           :title="t('term.ctx.duplicateTitle')"
           @click="duplicateFromMenu"
         >{{ t("term.ctx.duplicate") }}</button>

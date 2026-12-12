@@ -3,7 +3,7 @@
  * MainArea —— 主区（终端工作区）
  *
  * Pane 容器 + Tab Bar + Canvas 2D + 多 pane 分屏（PaneView 递归渲染）。
- * - 渲染优先级：设置页(mainPage) > pane 工作区（含普通终端 tab 与「群发」视图 tab，二者共存）
+ * - 主区只渲染 pane 工作区：普通终端 tab 与「群发」/「设置」视图 tab 共存于同一条标签栏
  * - 左栏会话面板选中会话 → watch 联动 paneStore.openSessionTab（已有 tab 激活，没有则新开）
  * - pane 树为空（启动未连会话 / 关掉最后一个 tab）时显示欢迎页：应用图标 + 快捷键速查，
  *   键位取自 configStore.shortcuts，随用户在设置里改键同步刷新
@@ -12,17 +12,14 @@
  */
 import { watch, computed, defineAsyncComponent } from "vue";
 import { useSessionStore } from "../stores/sessionStore";
-import { usePanelStore } from "../stores/panelStore";
 import { usePaneStore } from "../stores/paneStore";
 import { useConfigStore } from "../stores/configStore";
 import { normalizeCombo, splitCombos } from "../lib/shortcuts";
 import { t } from "../lib/i18n";
-// 设置页 / pane 树（含最重的 TerminalCanvas）首屏都不渲染：
-// mainPage 默认 null、pane.root 默认 null，改为按需加载可显著缩小启动期主 bundle。
-const SettingsPage = defineAsyncComponent(() => import("./SettingsPage.vue"));
+// pane 树（含最重的 TerminalCanvas 与设置页）首屏不渲染：pane.root 默认 null，
+// 改为按需加载可显著缩小启动期主 bundle。
 const PaneView = defineAsyncComponent(() => import("./PaneView.vue"));
 const session = useSessionStore();
-const panel = usePanelStore();
 const pane = usePaneStore();
 const cfg = useConfigStore();
 
@@ -88,11 +85,9 @@ const newLocalTerminal = () => pane.openDefaultTerminal();
 
 <template>
   <div class="main-area">
-    <!-- 主区独立页面（VSCode 风格，如设置） -->
-    <SettingsPage v-if="panel.mainPage === 'settings'" />
-    <!-- pane 工作区：递归渲染 pane 树（含普通终端 tab 与「群发」视图 tab，二者共存互不覆盖）；
+    <!-- pane 工作区：递归渲染 pane 树（含普通终端 tab 与「群发」/「设置」视图 tab，共存互不覆盖）；
     树空（启动未连会话 / 最后一个 tab 关闭）显示欢迎页与快捷键速查 -->
-    <div v-else class="pane-workspace">
+    <div class="pane-workspace">
       <PaneView v-if="pane.root" :node="pane.root" />
       <div v-else class="main-placeholder">
         <div class="welcome-head">

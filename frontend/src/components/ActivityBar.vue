@@ -14,11 +14,13 @@
  */
 import { ref } from "vue";
 import { usePanelStore, PANEL_SHORTCUTS, type Panel, type PanelId } from "../stores/panelStore";
+import { usePaneStore } from "../stores/paneStore";
 import { useConfigStore } from "../stores/configStore";
 import { getPanelIconSvg } from "./icons";
 import { t } from "../lib/i18n";
 
 const store = usePanelStore();
+const pane = usePaneStore();
 const cfg = useConfigStore();
 
 /** 图标是否禁用：与 panelStore.isPanelEnabled 同一规则（store 内也会拦截 selectPanel） */
@@ -30,7 +32,7 @@ const panelDisabledReason = (id: PanelId): string | null => {
   if (id === "resource-monitor") {
     return t("activityBar.needTerminalForMonitor");
   }
-  return store.mainPage
+  return pane.activeTabKind === "settings"
     ? t("activityBar.needTerminalFromSettings")
     : t("activityBar.needTerminal");
 };

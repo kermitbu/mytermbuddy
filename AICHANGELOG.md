@@ -1,5 +1,24 @@
 # AI 变更记录
 
+## 2026-12-12 设置标签页恢复「整页显示」逻辑：收起两侧栏、只复用标题栏顶层标签
+- 背景/动机：上一版把设置做成了 pane 子标签栏里的普通 tab，与终端并排、两侧栏常驻，和原先「设置画面整页显示」的观感不一致。要求：设置画面显示时不显示侧栏，只复用标题栏顶层标签，设置不需要子标签。
+- 关键改动点：
+  1. `panelStore.ts`：新增 `watch(pane.activeTabKind)`——进入设置（`settings`）时记录 `showLeftSidebar/showRightSidebar` 并双双收起，退出（切回终端 / 关闭设置 tab）时按快照恢复，与旧 `mainPage` 的行为一致；「活动会话变空自动收起侧栏面板」的 watch 在设置期间直接跳过，保留各面板的 active 状态，退出后侧栏内容原样回来；`selectPanel` 点侧栏面板时若正显示设置画面，先切回同 pane 的非设置 tab（没有则关掉设置 tab）再展开侧栏，避免设置画面与侧栏并存。
+  2. `PaneView.vue`：`barTabs` 过滤掉 `kind === "settings"` 的 tab（设置不占子标签栏），新增 `showTabBar`——活动 tab 为设置时整条子标签栏隐藏，设置画面铺满主区；设置 tab 仍留在 pane 树里，入口与关闭都走标题栏顶层「设置」标签（`HostTabs`，× 关闭 / Ctrl+W）。
+  3. `docs/PROMPT_TEMPLATE.md` 的面板说明同步为「tab 型面板复用标题栏顶层标签、显示期间收起两侧栏」。
+- 约束与权衡：不做「关闭设置 tab 时顺带恢复侧栏」之外的状态机，侧栏恢复只依赖进入前的快照；设置画面显示期间显式点侧栏图标或切右侧栏开关仍可强制显示侧栏（用户主动操作优先）；设置 tab 隐藏子标签栏后，同 pane 其他终端标签暂时不可见，可通过标题栏主机标签切回。
+- 验证：改动文件经 `esbuild` 语法校验与模板引号 / `{{ }}` 配平检查通过；环境无 node 运行时，`vue-tsc --noEmit` / `vite build` 未执行，侧栏收起与恢复、顶层标签切换需实机确认。
+
+## 2026-12-12 设置页改为主区里的普通 tab（去掉页面自带关闭按钮）
+- 背景/动机：设置此前是「主区整页」模式（`panelStore.mainPage`），打开时整页替换终端、期间收起两侧栏，且页面右上角自带 ×，与终端标签栏的交互不一致。希望设置就像普通标签页一样参与 tab 切换，关闭统一走标签栏的 ×。
+- 关键改动点：
+  1. `paneStore.ts`：`TermTab.kind` 增加 `"settings"`；新增 `openSettingsTab()`（在活动 leaf 建 `id = "settings-view"` 的设置 tab 并激活，已存在则只激活；树为空时先建根 leaf），新增 `SETTINGS_HOST_KEY` 供标题栏分组使用；`hostKeyOf` / `hostTabGroups` / `activeHostId` 纳入设置分组；关闭/批量关闭会话的判断由「非 broadcast」改为「kind 为 terminal」，设置 tab 不会被当成会话去调 `close_session`，也不清钉住快照；新增 `activeTabKind` 计算属性（`activeTabIsBroadcast` 基于它）。
+  2. `panelStore.ts`：`Panel.openIn` 的 `"page"` 改为 `"tab"`，删除 `mainPage` 与 `sidebarVisibleBeforePage` 快照；`selectPanel` 对 tab 型面板改为调用 `pane.openSettingsTab()` 并直接返回（不 toggle、不再收起两侧栏）；`activeLeft/RightPanel`、`dockPanel` 改用 `openIn !== "tab"` 过滤；`hasTerminalContent` / `monitorTarget` 只看 `activeSessionId`。
+  3. `PaneView.vue`：设置 tab 作为普通标签渲染（齿轮图标 `NERD.gear`、标题取 `t("settings.title")`、图标色用 `--accent`）；`pane-body` 内 `kind === "settings"` 时渲染异步加载的 `SettingsPage` 并沿用 `v-show` 切换；开启「主机子标签栏」时设置 tab 始终保留可见；右键菜单对设置 tab 禁用「重命名 / 复制会话」，加号按钮（新建会话）在设置 tab 下置灰；关闭 tab 只对终端会话调 `close_session`。
+  4. `SettingsPage.vue`：删除右上角关闭按钮、`close()`、Esc 关闭监听与相关样式，标题行只留页面标题；根容器由 `height:100%` 改为 `flex:1 + min-height:0` 以适配 pane 内容区。`MainArea.vue` 移除 `mainPage` 整页分支与 `SettingsPage` 异步导入；`HostTabs.vue` 为设置分组提供齿轮图标与固定文案；`ActivityBar.vue` 的禁用提示改用 `pane.activeTabKind`；`App.vue` 的 AI 模式快捷键在设置 tab 激活时同样跳过；`commands.ts` 的「关闭标签」统一走 `pane.closeActiveTab()`（此前按 `activeSessionId` 反查，视图 tab 关不掉）。
+- 约束与权衡：设置 tab 无对应后端会话，关闭它只关前端标签；`Ctrl+,` / 活动栏齿轮 / 标题栏菜单 / 命令中心 / X11 缺失弹窗 / 新建主机「去凭据」等入口仍统一走 `panelStore.selectPanel("settings")`，只是落入 tab 分支，重复触发只激活已有 tab（不会开出第二个设置）；标题栏主机标签里设置独立成组（与群发视图一致），点击可切回、× 关闭该 tab；设置 tab 激活时没有活动会话，因此依赖终端的侧栏面板按既有规则自动收起。
+- 验证：改动文件经 `esbuild` 语法校验（19 个文件）与模板引号 / `{{ }}` 配平检查全部通过；i18n 中英键对齐 868/868、删除已无引用的 `settings.close`、把 `activityBar.needTerminalFromSettings` 文案改为「设置标签页」；环境无 node 运行时，`vue-tsc --noEmit` / `vite build` 未执行，设置 tab 的拖动分屏、子标签模式与 Esc/Ctrl+W 关闭需实机确认。
+
 ## 2026-12-12 标题栏左上角改为下箭头应用菜单（替代应用 logo）
 - 背景/动机：左上角原先是一枚应用 logo 图片，只能点开「关于」，信息密度低；希望改成 Chrome 左上角那种下箭头，点开一个小菜单。
 - 关键改动点：`TitleBar.vue` 把 `<img class="tb-logo">` 换成内联 SVG 下箭头按钮（26×26 常驻 7px 圆角底色 `color-mix(in srgb, var(--fg) 10%, transparent)` + `var(--hover)` 回退，平时就能看出是按钮；hover / 展开加深到 16% 并提亮箭头，展开时箭头旋转 180°），点击展开下拉面板，含 命令中心（`myterm:open-command-center` 事件，等价 Ctrl+Shift+P）/ 设置（`panelStore.selectPanel("settings")`）/ 分隔线 / 关于 MyTerm / 退出 MyTerm（复用标题栏既有的 `close()`）；菜单项右侧显示快捷键提示，面板用 `--bg-elevated` + `--border` + 圆角与阴影，跟随主题与界面字号；点击面板外部（`pointerdown` 捕获阶段）或按 Esc 关闭，Esc 在捕获阶段 `stopPropagation`，避免同一次按键被终端或命令中心继续处理；`i18n.ts` 新增 `titleBar.menu` / `menu.commandPalette` / `menu.settings` / `menu.quit` 四个键（中英各一份，「关于」复用 `titleBar.about`）。

@@ -11,19 +11,18 @@
  * - AI 助手：OpenAI 兼容接口地址 / 模型 / API Key（加密存储）/ 采样参数 / 连接测试 / 唤起快捷键
  * - 系统集成：资源管理器右键菜单（写 HKCU 注册表，实时读取状态）
  *
- * 关闭方式：右上角 × 按钮、Esc 键、再次点击活动栏设置图标。
+ * 关闭方式：作为主区的一个普通 tab 展示，关闭走标签栏的 × / Ctrl+W，
+ * 页面自身不再提供关闭按钮，也不监听 Esc（Esc 交给 pane 的右键菜单关闭逻辑）。
  */
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { THEMES, themeLabel } from "../theme/theme";
 import { locale, t } from "../lib/i18n";
 
-const panel = usePanelStore();
 const cfg = useConfigStore();
 const session = useSessionStore();
 
@@ -173,9 +172,6 @@ const testAiConnection = async () => {
   }
 };
 
-/** 关闭设置页：复用 selectPanel 的切换语义（当前已开 → 关闭并取消图标高亮） */
-const close = () => panel.selectPanel("settings");
-
 /** 选择主题（写配置 → configStore 的 watch 自动 apply + 落盘） */
 const chooseTheme = (id: string) => {
   if (cfg.config.theme !== id) cfg.config.theme = id;
@@ -233,25 +229,17 @@ const jumpTo = (id: SectionId) => {
   el.scrollIntoView({ behavior: "smooth", block: "start" });
 };
 
-// Esc 键关闭（挂载期间监听，卸载时移除）
-const onKeydown = (e: KeyboardEvent) => {
-  if (e.key === "Escape") close();
-};
+// 页面进入时读取系统集成状态与已保存的 API Key（关闭页面由标签栏负责，不在此监听 Esc）
 onMounted(() => {
-  window.addEventListener("keydown", onKeydown);
   void loadShellIntegration();
   void loadApiKey();
 });
-onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 </script>
 
 <template>
   <div class="settings-page">
     <header class="sp-head-row">
       <h1 class="page-title">{{ t("settings.title") }}</h1>
-      <button class="close-btn" :title="t('settings.close')" @click="close">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" /></svg>
-      </button>
     </header>
 
     <div class="sp-layout">
@@ -866,17 +854,18 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 <style scoped>
 .settings-page {
   width: 100%;
-  height: 100%;
+  /* 作为 pane 内容区的 flex 子项撑满剩余高度（和终端 canvas 同样的策略，避免 height:100% 叠加 padding 溢出） */
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
-/* 标题行：左侧页面标题，右侧关闭按钮 */
+/* 标题行：页面标题（关闭按钮已移除，统一用标签栏的 × 关闭） */
 .sp-head-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   padding: 10px 24px;
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
@@ -887,32 +876,6 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
   font-size: calc(var(--ui-font-size) + 2px);
   font-weight: 600;
   color: var(--fg);
-}
-
-.close-btn {
-  width: 24px;
-  height: 24px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  background: transparent;
-  color: var(--fg-muted);
-  border-radius: 4px;
-  cursor: default;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-.close-btn:hover {
-  background: var(--border-strong);
-  color: var(--fg);
-}
-.close-btn svg {
-  width: 14px;
-  height: 14px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.4;
-  stroke-linecap: round;
 }
 
 /* 分类栏 + 内容区两列布局 */

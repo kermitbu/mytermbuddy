@@ -46,8 +46,8 @@ export interface Panel {
   dockSide: DockSide;
   /** 是否在该栏独占显示（VSCode 模式：同栏最多一个 active） */
   active: boolean;
-  /** 展示位置：sidebar=侧栏独占面板；page=主区独立页面（如设置，不可 dock） */
-  openIn: "sidebar" | "page";
+  /** 展示位置：sidebar=侧栏独占面板；tab=主区标签页（如设置，不可 dock） */
+  openIn: "sidebar" | "tab";
 }
 
 /** Dock 图标快捷键（固定映射，按用户指定键位）。
@@ -68,7 +68,7 @@ export const PANEL_SHORTCUTS: Partial<Record<PanelId, string>> = {
 // 注：设置面板的快捷键沿用可配置项 config.shortcuts.openSettings（默认 Ctrl+,），
 // 走 App.vue 既有 openSettings 分支，不在此固定映射中重复绑定。
 
-/** 固定面板的初始定义（不允许动态增减；settings 为主区页面固定最底部，其余按 dockSide 归左右栏）。
+/** 固定面板的初始定义（不允许动态增减；settings 为主区标签页（openIn: "tab"），其余按 dockSide 归左右栏）。
  *  默认列归属：左栏 = 会话管理 / 文件管理 / 搜索 / SSH 密钥；右栏 = 快速命令 / 命令历史 / 资源监控。
  *  搜索面板（search）功能为搜索主窗体终端文本（VSCode 风格），已接 Rust 全缓冲区搜索。
  *  面板标题不在此定义：随界面语言变化，统一用 `t("panel.<id>.title")` 取（见 lib/i18n.ts）。 */
@@ -81,7 +81,7 @@ const INITIAL_PANELS: Panel[] = [
   { id: "command-history", icon: "🐚", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "resource-monitor", icon: "💻", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "data-ferry",       icon: "🚢", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
-  { id: "settings",         icon: "⚙️", defaultSide: "right", dockSide: "right", active: false, openIn: "page" },
+  { id: "settings",         icon: "⚙️", defaultSide: "right", dockSide: "right", active: false, openIn: "tab" },
 ];
 
 export const usePanelStore = defineStore("panel", () => {
@@ -120,35 +120,29 @@ export const usePanelStore = defineStore("panel", () => {
     set: (v: boolean) => (cfg.config.showTimestamps = v),
   });
 
-  /** 当前打开的主区独立页面（如设置页，null=未打开）*/
-  const mainPage = ref<PanelId | null>(null);
-
-  /** 打开主区页面前的侧栏显隐快照（页面关闭时恢复，无需响应式），初值与两侧栏默认值一致 */
-  let sidebarVisibleBeforePage = { left: true, right: false };
-
   // --- getters ---
 
-  /** 左栏当前独占显示的面板（最多 1 个；主区页面型面板如设置不参与侧栏渲染） */
+  /** 左栏当前独占显示的面板（最多 1 个；主区标签页型面板如设置不参与侧栏渲染） */
   const activeLeftPanel = computed<Panel | null>(() => {
     return (
       panels.value.find(
         (p) =>
           p.dockSide === "left" &&
           p.active &&
-          p.openIn !== "page" &&
+          p.openIn !== "tab" &&
           !hiddenIds.value.has(p.id),
       ) ?? null
     );
   });
 
-  /** 右栏当前独占显示的面板（最多 1 个；主区页面型面板如设置不参与侧栏渲染） */
+  /** 右栏当前独占显示的面板（最多 1 个；主区标签页型面板如设置不参与侧栏渲染） */
   const activeRightPanel = computed<Panel | null>(() => {
     return (
       panels.value.find(
         (p) =>
           p.dockSide === "right" &&
           p.active &&
-          p.openIn !== "page" &&
+          p.openIn !== "tab" &&
           !hiddenIds.value.has(p.id),
       ) ?? null
     );
@@ -159,24 +153,22 @@ export const usePanelStore = defineStore("panel", () => {
     panels.value.find((p) => p.id === id);
 
   /**
-   * 主区当前是否有可交互的终端内容：存在具体会话（activeSessionId），
-   * 且主区未被设置整页替换（mainPage）。搜索、快速命令等以此为前提。
+   * 主区当前是否有可交互的终端内容：活动 pane 的活动 tab 是终端会话（activeSessionId），
+   * 群发 / 设置等同为无单会话的视图 tab，此时搜索、快速命令等不适用。
    */
-  const hasTerminalContent = computed(
-    () => !!pane.activeSessionId && mainPage.value === null,
-  );
+  const hasTerminalContent = computed(() => !!pane.activeSessionId);
 
   /** 资源监控目标：活动终端是 SSH 会话时采远端（exec 读 /proc），
-   *  本地会话时采本机（Rust 端 sysinfo）。无终端或主区被设置页替换时为 null。 */
+   *  本地会话时采本机（Rust 端 sysinfo）。无终端（含设置 tab 激活）时为 null。 */
   const monitorTarget = computed<{ kind: "local" | "ssh"; sessionId: string } | null>(() => {
     const sid = pane.activeSessionId;
-    if (!sid || mainPage.value !== null) return null;
+    if (!sid) return null;
     const tab = pane.collectTabs().find((t) => t.tab.sessionId === sid)?.tab;
     if (!tab) return null;
     return { kind: tab.ssh ? "ssh" : "local", sessionId: sid };
   });
 
-  /** 面板启用规则：会话管理是打开终端的入口，设置是主区页面，搜索面板在无终端时
+  /** 面板启用规则：会话管理是打开终端的入口，设置是主区标签页，搜索面板在无终端时
    *  也会显示「请先打开终端会话」占位，SSH 密钥管理（生成/导入密钥）也不依赖终端，
    *  因此这些面板始终可用（快捷键能打开并有反馈）；资源监控跟随活动终端（本地/SSH 均可）；
    *  其余面板（文件管理、命令历史、快速命令）都需要主区有终端内容，
@@ -196,11 +188,13 @@ export const usePanelStore = defineStore("panel", () => {
 
   /** 所有终端会话关闭时，依附主窗体的 sidebar 面板随之关闭（dock 图标此时也已禁用）：
    *  active 置空后 activeLeft/RightPanel 变 null，SidePanel 与分隔条一起消失。
-   *  只看活动会话 id：设置页仅替换主区显示，终端仍在，不因此关闭侧栏。 */
+   *  只看活动会话 id：群发 tab 激活时没有活动会话，同样收起这些面板。 */
   watch(
     () => pane.activeSessionId,
     (sid) => {
       if (sid) return;
+      // 设置标签页期间只是临时收起两侧栏（见下方 watch），面板 active 状态保留，回到终端即原样恢复
+      if (pane.activeTabKind === "settings") return;
       for (const p of panels.value) {
         if (p.openIn === "sidebar" && p.id !== "sessions" && !isPanelEnabled(p.id)) {
           p.active = false;
@@ -209,19 +203,37 @@ export const usePanelStore = defineStore("panel", () => {
     },
   );
 
+  /** 设置标签页显示期间的侧栏显隐快照（进入时记录、退出时恢复，无需响应式） */
+  let sidebarBeforeSettings: { left: boolean; right: boolean } | null = null;
+
+  /**
+   * 设置标签页的显示逻辑与改造前的「设置整页」一致：主区被设置画面占满，两侧栏一律收起；
+   * 切回终端（或关闭设置 tab）时把两侧栏恢复到进入前的显隐。
+   * 设置页只在主区占位，不改各面板的 active 状态，退出后侧栏内容与原来完全一致。
+   */
+  watch(
+    () => pane.activeTabKind,
+    (kind, prev) => {
+      if (kind === "settings" && prev !== "settings") {
+        sidebarBeforeSettings = { left: showLeftSidebar.value, right: showRightSidebar.value };
+        showLeftSidebar.value = false;
+        showRightSidebar.value = false;
+        return;
+      }
+      if (prev === "settings" && kind !== "settings" && sidebarBeforeSettings) {
+        showLeftSidebar.value = sidebarBeforeSettings.left;
+        showRightSidebar.value = sidebarBeforeSettings.right;
+        sidebarBeforeSettings = null;
+      }
+    },
+  );
+
   // --- actions ---
 
   /**
-   * 点击 Activity Bar icon：切换该面板在其 dockSide 的 active 状态。
-   * VSCode 独占模式：同 dockSide 只能有一个 active。
-   * - 点击未 active 的 → 设为 active，同栏其他面板设为 inactive
-   * - 点击已 active 的 → 隐藏该面板（整栏收起，后续点击重新展开）
-   */
-  /**
    * 点击 Activity Bar icon：切换该面板在其 dockSide 栏的 active 状态（VSCode 独占模式）。
-   * - 点击设置等主区页面型面板 → 独占主区，期间收起两侧栏；再次点击退出并恢复两侧栏显隐
-   * - 点击侧栏面板时若正处于设置页：先退出设置页（主区回到进入设置前的终端 tab 页、
-   *   两侧栏恢复原显隐），再按下方规则切换到所点功能，避免设置页与侧栏面板并存
+   * - 点击设置等主区标签页型面板 → 打开/激活主区里的设置 tab（设置画面显示期间两侧栏收起）
+   * - 设置画面正在显示时点侧栏面板 → 视为「退出设置画面」，先切回终端再展开侧栏
    * - 点击未 active 的 → 设为 active，展开该栏，同栏其他面板 inactive
    * - 点击已 active 且栏可见的 → 收起该栏，并取消该图标的选中（active=false），
    *   使"栏关闭"与"图标不高亮"视觉一致；再次点击同一图标重新激活并展开
@@ -232,40 +244,23 @@ export const usePanelStore = defineStore("panel", () => {
     // 统一拦截：图标点击、快捷键、命令中心都走这里，避免绕过禁用规则打开面板
     if (!isPanelEnabled(id)) return;
 
-    // 主区页面型面板（如设置）：切换 mainPage 开合，同步图标高亮
-    if (target.openIn === "page") {
-      const opening = mainPage.value !== target.id;
-      mainPage.value = opening ? target.id : null;
-      // 主区页面互斥：同一时间只高亮一个页面型面板（当前只有设置）
-      if (opening) {
-        for (const p of panels.value) {
-          if (p.openIn === "page" && p.id !== target.id) p.active = false;
-        }
-      }
-      target.active = opening;
-      // 页面打开期间收起两侧栏（资源监控等主机相关页面不与设置页并存），关闭时恢复原状
-      if (opening) {
-        sidebarVisibleBeforePage = {
-          left: showLeftSidebar.value,
-          right: showRightSidebar.value,
-        };
-        showLeftSidebar.value = false;
-        showRightSidebar.value = false;
-      } else {
-        showLeftSidebar.value = sidebarVisibleBeforePage.left;
-        showRightSidebar.value = sidebarVisibleBeforePage.right;
-      }
+    // 主区标签页型面板（目前只有设置）：打开/激活主区里的设置 tab。
+    // 关闭由标签栏的 × 负责，这里不 toggle，重复触发只会把已有 tab 切到前台。
+    if (target.openIn === "tab") {
+      if (target.id === "settings") pane.openSettingsTab();
       return;
     }
 
-    // 若当前正处于设置等主区页面：先退出该页面（主区还原为进入设置前的终端 tab 页，
-    // 两侧栏恢复进入前的显隐），再切换到所点功能，避免设置页与侧栏面板并存
-    if (mainPage.value) {
-      const settingsPanel = getPanel("settings");
-      if (settingsPanel) settingsPanel.active = false;
-      mainPage.value = null;
-      showLeftSidebar.value = sidebarVisibleBeforePage.left;
-      showRightSidebar.value = sidebarVisibleBeforePage.right;
+    // 设置画面占满主区时，点侧栏面板等同改造前的「退出设置页」：同 pane 里还有别的 tab
+    // 就切回去（设置 tab 保留，可从标题栏顶层标签再切回），只剩设置 tab 就直接关掉它；
+    // 随后的激活逻辑再展开侧栏，避免设置画面与侧栏并存
+    if (pane.activeTabKind === "settings") {
+      const paneId = pane.activePaneId;
+      const rest = pane
+        .collectTabs()
+        .filter((x) => x.paneId === paneId && x.tab.kind !== "settings");
+      if (paneId && rest.length) pane.activateTab(paneId, rest[rest.length - 1].tab.id);
+      else pane.closeActiveTab();
     }
 
     const side = target.dockSide;
@@ -315,8 +310,8 @@ export const usePanelStore = defineStore("panel", () => {
    */
   const dockPanel = (id: PanelId, newSide: DockSide) => {
     const target = getPanel(id);
-    // 主区页面型面板（如设置）不可 dock
-    if (!target || target.openIn === "page" || target.dockSide === newSide)
+    // 主区标签页型面板（如设置）不可 dock
+    if (!target || target.openIn === "tab" || target.dockSide === newSide)
       return;
 
     const oldSide = target.dockSide;
@@ -400,7 +395,6 @@ export const usePanelStore = defineStore("panel", () => {
     showAboutDialog,
     showLineNumbers,
     showTimestamps,
-    mainPage,
     // getters
     activeLeftPanel,
     activeRightPanel,

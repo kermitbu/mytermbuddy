@@ -182,8 +182,8 @@ const onGlobalShortcut = (e: KeyboardEvent) => {
   // AI 模式：在当前终端提示符行进入 / 退出 AI 辅助（终端 IME 不在 isTypingTarget 内，
   // 所以此处能先于终端拿到按键；AI 输入框自身也会处理 Esc / 再次触发）
   if (comboMatches(e, cfg.config.shortcuts.aiMode)) {
-    // 主区页面（设置 / 主题 / AI 设置）覆盖了终端，此时不进入 AI 模式
-    if (store.mainPage) return;
+    // 设置标签页占用了主区（没有活动终端），此时不进入 AI 模式
+    if (pane.activeTabKind === "settings") return;
     e.preventDefault();
     e.stopPropagation();
     ai.toggle(pane.activeSessionId ?? undefined);

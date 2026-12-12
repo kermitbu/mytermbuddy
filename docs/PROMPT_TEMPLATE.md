@@ -143,10 +143,10 @@
 
 Panel store 是**纯前端**，零 Rust 依赖。核心字段：
 
-- **Panel 接口**：7 个面板，每个包含 id（固定标识）、icon、title、dockSide（'left' 或 'right'，独立决定 dock 哪边）、active（该 icon 当前是否被点击选中）、openIn（'sidebar'=侧栏独占面板；'page'=主区独立页面，点击后主区整页打开并收起两侧栏、不可 dock；设置面板为 page 型）
-- **全局状态**：panels 列表（固定 7 个）、leftWidth（左栏宽度可拖拽调整，默认 280px）、rightWidth（右栏宽度默认 320px）、hidden（Set，完全隐藏的面板 id，Activity Bar icon 不显示）、mainPage（当前打开的主区 page 型面板 id，null=未打开）
-- **当前显示逻辑**：左栏显示 panels 中 dockSide='left' 且 active=true 且 openIn='sidebar' 的那一个；右栏显示 panels 中 dockSide='right' 且 active=true 且 openIn='sidebar' 的那一个；**左栏和右栏各自最多显示 1 个面板**（独占）；openIn='page' 的面板整页替换主区内容
-- **动作**：selectPanel（点击 Activity Bar icon：page 型面板切换 mainPage 开合并同步图标高亮；sidebar 型面板把同 dockSide 的其他面板设为 inactive，目标面板设为 active，如果目标已经 active 则收起对应栏）、dockPanel（拖拽 icon 到另一栏，只改 dockSide，不改 active；page 型不可 dock）、hide/show（隐藏/显示面板，Activity Bar icon 消失/出现）、setWidth（拖拽分割条时实时更新）
+- **Panel 接口**：7 个面板，每个包含 id（固定标识）、icon、title、dockSide（'left' 或 'right'，独立决定 dock 哪边）、active（该 icon 当前是否被点击选中）、openIn（'sidebar'=侧栏独占面板；'tab'=主区标签页，复用标题栏顶层「主机标签」，显示期间收起两侧栏、不可 dock 到侧栏；设置面板为 tab 型）
+- **全局状态**：panels 列表（固定 7 个）、leftWidth（左栏宽度可拖拽调整，默认 280px）、rightWidth（右栏宽度默认 320px）、hidden（Set，完全隐藏的面板 id，Activity Bar icon 不显示）
+- **当前显示逻辑**：左栏显示 panels 中 dockSide='left' 且 active=true 且 openIn='sidebar' 的那一个；右栏显示 panels 中 dockSide='right' 且 active=true 且 openIn='sidebar' 的那一个；**左栏和右栏各自最多显示 1 个面板**（独占）；openIn='tab' 的面板（设置）复用标题栏顶层标签：pane 树里有一个 `kind: "settings"` 的 tab（`paneStore.openSettingsTab`，已存在则只激活），不在 pane 子标签栏出现，激活期间两侧栏收起、退出时恢复进入前的显隐
+- **动作**：selectPanel（点击 Activity Bar icon：tab 型面板打开/激活主区的设置 tab；sidebar 型面板把同 dockSide 的其他面板设为 inactive，目标面板设为 active，如果目标已经 active 则收起对应栏）、dockPanel（拖拽 icon 到另一栏，只改 dockSide，不改 active；tab 型不可 dock）、hide/show（隐藏/显示面板，Activity Bar icon 消失/出现）、setWidth（拖拽分割条时实时更新）
 
 面板内容需要 invoke Rust（比如文件树 ls、SSH 密钥列表、资源监控数据），但面板的 dock 位置、显示隐藏、当前选中、栏宽度全部纯前端管理。
 
