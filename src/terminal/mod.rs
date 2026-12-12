@@ -346,7 +346,8 @@ impl TermState {
         encoding.name()
     }
 
-    /// 当前输出解码编码名（诊断 / 测试用）
+    /// 当前输出解码编码名（仅单元测试断言用，故随测试一起编译）
+    #[cfg(test)]
     pub fn encoding_name(&self) -> &'static str {
         self.decode_encoding.name()
     }
