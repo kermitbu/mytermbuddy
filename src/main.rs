@@ -196,7 +196,7 @@ fn main() {
             let handle = app.handle().clone();
             // 清空上次运行遗留的远程编辑工作副本（启动时无活动同步任务，整体删除安全）
             sftp::cleanup_edit_copies(&handle);
-            // 数据版本校验：应用 x/y 变化（含旧版本无标记）就清空主机/历史/快速命令/钉住/配置，
+            // 数据版本校验：应用 x/y 变化（含旧版本无标记）就清空主机/历史/快速命令/固定/配置，
             // 仅保留 secrets 目录里的密码、SSH 私钥与 known_hosts；必须在加载配置、打开数据库之前执行
             config::reset_data_if_outdated(app.handle());
             // 加载 config.yaml（主题/字号/回滚/快捷键等），供设置页与各 command 读取。

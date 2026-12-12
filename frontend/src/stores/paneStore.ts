@@ -761,7 +761,7 @@ export const usePaneStore = defineStore("pane", () => {
 
   /** 关闭 tab：从 leaf 移除；空 leaf 收缩树；活动 pane 失效时回退到第一个 leaf。
    *  关闭「群发」视图 tab 时同步清空群发勾选（终止当前群发操作）；
-   *  终端 tab 关闭默认同步清理钉住快照（等同一个 tab 被用户主动关闭）；
+   *  终端 tab 关闭默认同步清理固定快照（等同一个 tab 被用户主动关闭）；
    *  `clearPin=false` 仅供会话被动结束（后端 session-ended）调用——此时应保留快照供启动恢复，
    *  否则应用退出时后端会话终止会连带清掉收藏。 */
   const closeTab = (paneId: string, tabId: string, clearPin = true) => {
@@ -776,8 +776,8 @@ export const usePaneStore = defineStore("pane", () => {
     if (tab?.kind === "broadcast") {
       useSessionStore().clearBroadcastTargets();
     } else if (clearPin && tab?.kind !== "settings") {
-      // 主动关闭终端 tab → 同步清理钉住（会话 id：本地 = tab.id，SSH = tab.sessionId）
-      // 设置 tab 无对应会话，不清任何钉住快照
+      // 主动关闭终端 tab → 同步清理固定（会话 id：本地 = tab.id，SSH = tab.sessionId）
+      // 设置 tab 无对应会话，不清任何固定快照
       usePinnedStore().onTabClosed(tab?.sessionId ?? tabId);
     }
     if (!leaf.tabs.length) {
@@ -861,7 +861,7 @@ export const usePaneStore = defineStore("pane", () => {
    * 定位同时匹配 tab.id 与 sessionId：主区右键改名传 tab.id，而连接列表改名按 sessionId 调用
    * （renameSession），两类 tab 的 id 与 sessionId 未必相同（openSessionTab 创建的 tab 二者不同），
    * 只认 tab.id 会导致后者改不到标题、连接列表仍显示旧名。
-   * 改名后派发 SESSION_META_EVENT：钉住快照等订阅方据此实时同步（事件驱动，不再靠周期扫描）。
+   * 改名后派发 SESSION_META_EVENT：固定快照等订阅方据此实时同步（事件驱动，不再靠周期扫描）。
    */
   const renameTab = (tabId: string, name: string) => {
     const walk = (node: PaneNode | null): boolean => {

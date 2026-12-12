@@ -2615,7 +2615,7 @@ const rememberHistoryLine = () => {
   if (!props.sessionId) return;
   const target = extractCdTarget(cmd, currentShell.value);
   if (target === null) return;
-  // 目录跟踪与「文件面板跟随」开关解耦：钉住需要在面板关闭 / 用户关掉跟随时也记住 cd。
+  // 目录跟踪与「文件面板跟随」开关解耦：固定需要在面板关闭 / 用户关掉跟随时也记住 cd。
   // 先补齐基准目录（SSH 取 sftp home、本地取 local_cwd / 进程 cwd），再走统一路径换算；
   // 这是尽力而为的辅助记录，cd 真失败时最坏是恢复时回到默认目录，不影响终端本身。
   void (async () => {
@@ -2819,7 +2819,7 @@ const filterCdHints = async (hits: HistoryEntry[]): Promise<HistoryEntry[]> => {
 };
 
 /** 把一次 cd 目标折算成新的基准目录（路径换算规则与 SftpPanel 一致）。
- *  折算结果同步写入 termRegistry：钉住快照的目录来源于此，不依赖文件面板是否打开；
+ *  折算结果同步写入 termRegistry：固定快照的目录来源于此，不依赖文件面板是否打开；
  *  非响应式 Map，不会触发 Vue 深层代理开销（TS 规约 §1.1）。 */
 const advanceCdBase = (target: string | null) => {
   if (target === null) return;

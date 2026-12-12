@@ -676,7 +676,7 @@ fn clear_data_dir(dir: &Path, old_version: Option<&str>, owned_dir: bool) -> Res
 }
 
 /// 启动时校验数据版本：与上次运行的应用版本**主/次版本不同**（含旧版本没有标记文件）
-/// 就清空配置 / 数据库 / 钉住列表等全部业务数据，只保留加密机密（密码、SSH 私钥、known_hosts）。
+/// 就清空配置 / 数据库 / 固定列表等全部业务数据，只保留加密机密（密码、SSH 私钥、known_hosts）。
 /// 只有补丁号 `z` 变化时沿用数据，只刷新标记。
 ///
 /// 必须在 `ConfigState::load` 与打开任何数据库连接之前调用：否则旧库已被打开，
@@ -704,7 +704,7 @@ pub fn reset_data_if_outdated(app: &AppHandle) -> bool {
         Ok(0) => log::info!("应用版本 {old} → {APP_VERSION}：无历史数据需要清理"),
         Ok(n) => log::warn!(
             "应用版本 {old} → {APP_VERSION}（主/次版本变化）：已清空 {n} 项旧数据\
-             （主机/历史/快速命令/钉住/配置），密码与密钥保留，旧数据已备份到 backup/"
+             （主机/历史/快速命令/固定/配置），密码与密钥保留，旧数据已备份到 backup/"
         ),
         Err(e) => {
             // 清理失败不写版本标记：下次启动继续尝试，避免旧库被当成新数据使用

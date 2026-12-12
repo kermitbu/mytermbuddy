@@ -108,7 +108,7 @@ const cancelEdit = () => {
   editingId.value = null;
 };
 
-// --- 连接树右键菜单：主机 = 关闭全部连接；连接 = 钉住 / 重命名 / 再开一个 / 关闭 ---
+// --- 连接树右键菜单：主机 = 关闭全部连接；连接 = 固定 / 重命名 / 再开一个 / 关闭 ---
 /** 菜单目标：主机父节点或某个具体连接（host 完整对象供「再开一个」复用其 shell/ssh 配置） */
 type MenuTarget =
   | { kind: "host"; host: Host }
@@ -122,7 +122,7 @@ const closeMenu = () => {
 /** 打开菜单：按视口边界裁剪，贴右/下边缘时菜单不会被截断 */
 const openMenu = (e: MouseEvent, target: MenuTarget) => {
   const MENU_W = 160;
-  // 会话菜单 4 项（钉住/取消钉住 + 重命名 + 再开一个 + 关闭），主机菜单 1 项
+  // 会话菜单 4 项（固定/取消固定 + 重命名 + 再开一个 + 关闭），主机菜单 1 项
   const MENU_H = target.kind === "host" ? 40 : 144;
   ctxMenu.value = {
     x: Math.min(e.clientX, window.innerWidth - MENU_W - 8),
@@ -163,7 +163,7 @@ const renameConnection = () => {
   startEdit(target.session);
 };
 
-/** 钉住 / 取消钉住连接：钉住后保存该 tab 的类型、所在目录与名字，下次启动自动恢复。
+/** 固定 / 取消固定连接：固定后保存该 tab 的类型、所在目录与名字，下次启动自动恢复。
  *  会话 id 统一取 session.id（本地会话 = tab.id，SSH 会话 = tab.sessionId，pin 内部两者都匹配） */
 const togglePinConnection = () => {
   const target = ctxMenu.value?.target;
@@ -356,7 +356,7 @@ const onLeaveRoot = () => {
               @dblclick="onSessionDblClick(s, node.host)"
               @contextmenu.prevent.stop="openMenu($event, { kind: 'session', session: s, host: node.host })"
             >
-              <!-- 钉住标识列：固定在图标左侧；未钉住时留空占位，保证各行名字对齐 -->
+              <!-- 固定标识列：固定在图标左侧；未固定时留空占位，保证各行名字对齐 -->
               <span
                 class="sp-pin"
                 :title="editingId !== s.id && pinnedStore.isPinned(s.id)
@@ -482,7 +482,7 @@ const onLeaveRoot = () => {
   color: var(--fg);
 }
 
-/* 钉住标识：位于名字左侧常驻显示，配色取主题强调色。
+/* 固定标识：位于名字左侧常驻显示，配色取主题强调色。
    不设 margin-right：与名字的间距交给 .sp-item 的 gap: 8px，和主机列表图标/文字间距一致 */
 .sp-tree-session .sp-pin {
   flex-shrink: 0;
@@ -501,8 +501,8 @@ const onLeaveRoot = () => {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-/* 钉住行的关闭小叉与普通行同一套悬停显隐（.sp-tree-session:hover .sp-close）：
-   不再常驻显示，钉住取消走右键菜单的「取消钉住」入口 */
+/* 固定行的关闭小叉与普通行同一套悬停显隐（.sp-tree-session:hover .sp-close）：
+   不再常驻显示，固定取消走右键菜单的「取消固定」入口 */
 
 /* SSH 断开会话：名字降透明 + 红点标记；条目保留在列表中，点击激活既有 tab 自动重连 */
 .sp-tree-session.is-dead .sp-name {
@@ -771,7 +771,7 @@ const onLeaveRoot = () => {
 
 /* 子节点容器：复刻 VSCode 树形缩进
    - 引导线用绝对定位固定在 x=20px（分区左内边距 12 + 折叠箭头 16/2），与主机 caret 中心对齐；
-   - 子项内容整体缩进到 28px（基础 12px + 一级 16px），与引导线保持 8px 间距，并保留「钉住 + 图标」两列；
+   - 子项内容整体缩进到 28px（基础 12px + 一级 16px），与引导线保持 8px 间距，并保留「固定 + 图标」两列；
    - 图标列固定 16px，与主机行图标列对齐，使会话名正好落在主机名下方（VSCode 父子标签对齐效果）。
    折叠主机时容器随 v-show 隐藏，引导线一并收起，不会残留。 */
 .sp-tree-children {

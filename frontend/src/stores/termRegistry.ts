@@ -215,7 +215,7 @@ export const SESSION_CWD_EVENT = "myterm:session-cwd";
 /**
  * 会话元数据变化事件（改名 / 改目录）：由修改源头在底层统一派发，订阅方据此同步自身状态。
  * detail: { sessionId, title?, cwd? }——各字段可选，只带本次真正变化的项。
- * 用途：钉住快照需要实时跟随 tab 的名字与目录变化，不必等周期 sweep 或各 UI 入口手动调用。
+ * 用途：固定快照需要实时跟随 tab 的名字与目录变化，不必等周期 sweep 或各 UI 入口手动调用。
  * 放在非响应式的 termRegistry 而非 store 中，避免 store 间互相 import 形成循环依赖。
  */
 export const SESSION_META_EVENT = "myterm:session-meta";
@@ -232,7 +232,7 @@ export const emitSessionMeta = (change: SessionMetaChange): void => {
 /** 每个会话最近一次生效的 cd 目录（切 tab 时恢复；非响应式，由事件显式通知） */
 const sessionCwd = new Map<string, string>();
 
-/** 记录会话当前目录（仅目录校验通过后写入），并派发元数据事件通知钉住快照等订阅方 */
+/** 记录会话当前目录（仅目录校验通过后写入），并派发元数据事件通知固定快照等订阅方 */
 export const setSessionCwd = (sessionId: string, path: string): void => {
   if (!sessionId) return;
   sessionCwd.set(sessionId, path);

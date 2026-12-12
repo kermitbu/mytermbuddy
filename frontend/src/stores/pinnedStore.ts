@@ -1,13 +1,13 @@
 /**
- * Pinned Store —— 连接「钉住」：保存连接的工作状态，下次启动自动恢复
+ * Pinned Store —— 连接「固定」：保存连接的工作状态，下次启动自动恢复
  *
- * 模型：钉住的对象是「一条连接」（主机 + 本地 shell 种类）；快照字段为所属主机、
+ * 模型：固定的对象是「一条连接」（主机 + 本地 shell 种类）；快照字段为所属主机、
  * 本地 shell 种类（SSH 为空）、最近所在目录、tab 名字。
- * 语义：用户主动关闭被钉住的 tab（×、关闭连接、关闭主机）或手动取消钉住时删除快照；
+ * 语义：用户主动关闭被固定的 tab（×、关闭连接、关闭主机）或手动取消固定时删除快照；
  * 会话被动结束（断线、应用退出触发的 session-ended）不删快照，留待下次启动恢复。
  *
  * 数据流：
- * - 钉住：右键连接 → 按当前 tab 建快照落盘（pinned.json，经 Rust command）；
+ * - 固定：右键连接 → 按当前 tab 建快照落盘（pinned.json，经 Rust command）；
  * - 运行期同步（事件驱动）：改名由 paneStore.renameTab 派发 SESSION_META_EVENT(title)，
  *   改目录由 termRegistry.setSessionCwd（TerminalCanvas 的 cd 跟踪）派发 SESSION_META_EVENT(cwd)，
  *   本 store 单点监听后即时更新对应快照并落盘——无需各 UI 入口手动调用，改完即写盘；
@@ -16,7 +16,7 @@
  *   进保存的目录（本地经 create_session 的 cwd，SSH 经 create_ssh_session 的远端起始目录）。
  *   主机暂不可用时快照原样保留，不因一次性恢复失败而丢失收藏。
  *
- * 为什么不用 config.yaml：config.yaml 每次保存由带注释模板整体重写，高频变动的钉住数据
+ * 为什么不用 config.yaml：config.yaml 每次保存由带注释模板整体重写，高频变动的固定数据
  * 会把模板搅乱；独立 pinned.json 读写互不干扰（Rust 侧 pinned.rs）。
  */
 import { defineStore } from "pinia";
@@ -26,9 +26,9 @@ import { usePaneStore, type TermTab } from "./paneStore";
 import { useSessionStore, type Host } from "./sessionStore";
 import { getSessionCwd, setSessionCwd, SESSION_META_EVENT, type SessionMetaChange } from "./termRegistry";
 
-/** 单条钉住的连接快照（字段与 Rust pinned::PinnedConnection 对齐） */
+/** 单条固定的连接快照（字段与 Rust pinned::PinnedConnection 对齐） */
 export interface PinnedConnection {
-  /** 稳定 id（解除钉住 / 恢复映射用） */
+  /** 稳定 id（解除固定 / 恢复映射用） */
   id: string;
   /** 所属主机 id */
   hostId: string;
@@ -52,8 +52,8 @@ let seq = 0;
 export const usePinnedStore = defineStore("pinned", () => {
   /** 持久化快照列表（pinned.json 的前端镜像） */
   const pinned = ref<PinnedConnection[]>([]);
-  /** 运行期映射：sessionId → 快照 id（钉住 / 恢复时登记，tab 关闭即解除）。
-   *  reactive Map：连接树的钉住标识 / 右键菜单文案据此响应式刷新。 */
+  /** 运行期映射：sessionId → 快照 id（固定 / 恢复时登记，tab 关闭即解除）。
+   *  reactive Map：连接树的固定标识 / 右键菜单文案据此响应式刷新。 */
   const sessionPins = reactive(new Map<string, string>());
 
   let sweepTimer: number | undefined;
@@ -67,7 +67,7 @@ export const usePinnedStore = defineStore("pinned", () => {
 
   /**
    * 会话元数据变化监听（事件驱动同步）：改名 / 改目录由源头底层派发 SESSION_META_EVENT，
-   * 这里按 sessionId 找到对应快照即时更新并落盘；非钉住会话直接忽略。
+   * 这里按 sessionId 找到对应快照即时更新并落盘；非固定会话直接忽略。
    * 只处理本次事件真正携带的字段，避免用旧值覆盖另一路刚写入的新值。
    */
   const onSessionMeta = (e: Event) => {
@@ -160,7 +160,7 @@ export const usePinnedStore = defineStore("pinned", () => {
     sweepTimer = window.setInterval(() => void sweep(), SWEEP_INTERVAL_MS);
   };
 
-  /** 钉住指定会话：按当前 tab 建快照（主机 / shell / 目录 / 名字），立即扫描一次补齐目录 */
+  /** 固定指定会话：按当前 tab 建快照（主机 / shell / 目录 / 名字），立即扫描一次补齐目录 */
   const pinSession = (sessionId: string) => {
     if (sessionPins.has(sessionId)) return;
     const hit = findTabBySessionId(sessionId);
@@ -177,11 +177,11 @@ export const usePinnedStore = defineStore("pinned", () => {
     pinned.value.push(item);
     sessionPins.set(sessionId, item.id);
     persist();
-    // 钉住即扫一轮：CMD/PowerShell 的真实目录现查补齐（首查前先回落起始目录）
+    // 固定即扫一轮：CMD/PowerShell 的真实目录现查补齐（首查前先回落起始目录）
     void sweep();
   };
 
-  /** 按快照 id 解除钉住（唯一删除入口）：删快照并清掉所有指向它的运行期映射 */
+  /** 按快照 id 解除固定（唯一删除入口）：删快照并清掉所有指向它的运行期映射 */
   const unpinById = (pinId: string) => {
     pinned.value = pinned.value.filter((p) => p.id !== pinId);
     for (const [sid, id] of [...sessionPins.entries()]) {
@@ -190,7 +190,7 @@ export const usePinnedStore = defineStore("pinned", () => {
     persist();
   };
 
-  /** 解除钉住指定会话（会话树右键菜单入口） */
+  /** 解除固定指定会话（会话树右键菜单入口） */
   const unpinSession = (sessionId: string) => {
     const pinId = sessionPins.get(sessionId);
     sessionPins.delete(sessionId);

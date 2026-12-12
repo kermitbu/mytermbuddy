@@ -85,7 +85,7 @@ onMounted(async () => {
       // 找不到 = 用户已手动关过该 tab（幂等）；bc_ 群发会话无 tab，同样安全跳过。
       // SSH 会话结束（远程主动断线 / 连接失败）：tab 保留进入断开态、连接列表不清除，
       // 重新激活该 tab 时自动按原参数重连（TerminalCanvas watch active 触发 rebindSession）；
-      // 本地 shell 退出（用户 exit）维持原行为：关 tab（clearPin=false 不清钉住快照）。
+      // 本地 shell 退出（用户 exit）维持原行为：关 tab（clearPin=false 不清固定快照）。
       if (hit?.tab.ssh) pane.markSessionDisconnected(e.payload);
       else if (hit) pane.closeTab(hit.paneId, hit.tab.id, false);
     }).catch((err) => console.error("session-ended listen failed:", err)),
@@ -96,12 +96,12 @@ onMounted(async () => {
 
   // 启动只读主机/会话数据（host_list + list_sessions）；命令历史按需加载，
   // 由首个终端 / 历史面板 / 首次补全触发，启动期不再拉 500 条历史 + 5000 条高频集。
-  // 主机列表就绪后恢复「已钉住的连接」：逐条重开 tab、还原名字并 cd 进保存的目录。
+  // 主机列表就绪后恢复「已固定的连接」：逐条重开 tab、还原名字并 cd 进保存的目录。
   // 放在同步完成之后：恢复要按 hostId 查主机配置，列表没就绪查不到；此时快照原样保留不丢。
   // 会话断线 emit 的 session-ended 走 closeTab(clearPin=false)，只关 tab 不删快照。
   const sessionStore = useSessionStore();
   const pinned = usePinnedStore();
-  // 复用同一个同步 Promise：冷启动目录与钉住恢复都依赖主机列表就绪，
+  // 复用同一个同步 Promise：冷启动目录与固定恢复都依赖主机列表就绪，
   // 且 initSessionSync 内部会注册 session-list 监听，不能重复调用。
   const sessionReady = sessionStore.initSessionSync();
   void sessionReady.then(async () => {

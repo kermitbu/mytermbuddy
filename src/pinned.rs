@@ -1,11 +1,11 @@
-//! pinned —— 钉住连接的持久化（pinned.json）
+//! pinned —— 固定连接的持久化（pinned.json）
 //!
 //! 职责：
-//! - 存储连接列表中被「钉住」的连接快照：所属主机、本地 shell 种类、最近所在目录、tab 名字；
+//! - 存储连接列表中被「固定」的连接快照：所属主机、本地 shell 种类、最近所在目录、tab 名字；
 //! - 提供 `get_pinned_connections` / `set_pinned_connections` 两个 command。
 //!
 //! 数据流（前端主导）：
-//! - 钉住时前端写入一条快照；运行期前端周期（10s）刷新目录与名字（CMD/PowerShell 查进程
+//! - 固定时前端写入一条快照；运行期前端周期（10s）刷新目录与名字（CMD/PowerShell 查进程
 //!   真实 cwd，SSH 查 sftp_cwd，Git Bash/WSL 走前端 cd 跟踪），因此关闭应用时磁盘上
 //!   永远是最近状态，无需专门的「退出保存」钩子；
 //! - 下次启动前端读取本文件，按快照逐条重开 tab 并 cd 进保存的目录。
@@ -18,11 +18,11 @@ use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use tauri::AppHandle;
 
-/// 单条钉住的连接快照（字段与前端 PinnedConnection 对齐，camelCase）
+/// 单条固定的连接快照（字段与前端 PinnedConnection 对齐，camelCase）
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PinnedConnection {
-    /// 稳定 id（前端生成，解除钉住/恢复映射用）
+    /// 稳定 id（前端生成，解除固定/恢复映射用）
     pub id: String,
     /// 所属主机 id（本地 shell 主机或 SSH 主机）
     pub host_id: String,
@@ -45,7 +45,7 @@ fn resolve_path(app: &AppHandle) -> std::path::PathBuf {
     crate::config::resolve_data_dir(app).join(PINNED_FILE)
 }
 
-/// 读取钉住的连接列表；文件缺失/损坏时返回空列表（首次启动或数据丢失不报错）
+/// 读取固定的连接列表；文件缺失/损坏时返回空列表（首次启动或数据丢失不报错）
 #[tauri::command]
 pub fn get_pinned_connections(app: AppHandle) -> Result<Vec<PinnedConnection>, String> {
     let path = resolve_path(&app);
@@ -60,7 +60,7 @@ pub fn get_pinned_connections(app: AppHandle) -> Result<Vec<PinnedConnection>, S
     serde_json::from_str(&text).map_err(|e| format!("解析 {} 失败: {e}", path.display()))
 }
 
-/// 全量覆盖写入钉住的连接列表（前端持久化时整体提交，原子写避免半截文件）
+/// 全量覆盖写入固定的连接列表（前端持久化时整体提交，原子写避免半截文件）
 #[tauri::command]
 pub fn set_pinned_connections(app: AppHandle, items: Vec<PinnedConnection>) -> Result<(), String> {
     let path = resolve_path(&app);

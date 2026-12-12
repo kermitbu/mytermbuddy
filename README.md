@@ -64,7 +64,7 @@ MyTerm 是一款面向开发者与运维人员的桌面终端工具。它把「�
 - **快速命令**：分组管理常用命令，支持录制快捷键直接发送，数据持久化在 SQLite。
 - **命令历史**：完整时间线、按日期折叠、只展示最近 30 天、支持批量删除。
 - **资源监控**：跟随活动终端——本地会话用 sysinfo 采集本机，SSH 会话通过独立 exec channel 采集远端 `/proc` 与 `df`，展示 CPU、内存、磁盘、负载与开机时长。
-- **钉住连接**：收藏会话与所在目录，应用重启后自动恢复。
+- **固定连接**：收藏会话与所在目录，应用重启后自动恢复。
 
 ### 界面与外观
 
@@ -101,7 +101,7 @@ myterm/
 │   ├── monitor.rs              远端资源采集
 │   ├── history.rs              命令历史（SQLite）
 │   ├── quick_commands.rs       快速命令（SQLite）
-│   ├── pinned.rs               钉住连接持久化
+│   ├── pinned.rs               固定连接持久化
 │   └── shell_integration.rs    Windows 资源管理器集成与系统右键菜单
 ├── frontend/                   Vue 前端
 │   ├── src/components/         界面组件（终端、面板、对话框等）
@@ -206,7 +206,7 @@ cargo clippy -- -D warnings
 | `config.yaml` | 应用设置（主题、字号、快捷键、终端行为、X11 配置等） |
 | `myterm.db` | SQLite：主机、命令历史、快速命令 |
 | `secrets/` | 加密后的密码、私钥、known_hosts |
-| `pinned.json` | 钉住的连接快照 |
+| `pinned.json` | 固定的连接快照 |
 | `skills/` | 用户技能（Markdown）：AI 模式每次请求自动加载并注入提示词 |
 
 首次启动会自动创建目录与默认配置。手写 `config.yaml` 越界数值会在加载时收敛到安全范围。
