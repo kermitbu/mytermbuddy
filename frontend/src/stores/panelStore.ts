@@ -8,7 +8,7 @@
  * - 隐藏的面板完全不渲染
 
  * 数据流向：
- * - 面板状态 100% 前端管理，不 invoke Rust
+ * - 面板状态（dock 侧 / 显隐 / 宽度）前端管理，变化防抖后写入 myterm.db 的 ui_layout（下次启动读回）
  * - 会话列表/文件树等真实数据由对应 Rust event 推送
 
  * 性能注意：
@@ -17,6 +17,7 @@
  */
 import { defineStore } from "pinia";
 import { ref, computed, watch } from "vue";
+import { invoke } from "@tauri-apps/api/core";
 import { useConfigStore } from "./configStore";
 import { usePaneStore } from "./paneStore";
 
@@ -48,6 +49,24 @@ export interface Panel {
   active: boolean;
   /** 展示位置：sidebar=侧栏独占面板；tab=主区标签页（如设置，不可 dock） */
   openIn: "sidebar" | "tab";
+}
+
+/** 侧栏面板在布局快照里的记录（只含 sidebar 型面板；设置等主区标签页不参与） */
+interface LayoutPanelRecord {
+  id: PanelId;
+  dockSide: DockSide;
+  active: boolean;
+}
+
+/** 一份完整的界面布局快照（字段与 Rust `layout::LayoutSnapshot` 一致，存在 myterm.db 的 ui_layout 单行） */
+interface LayoutSnapshot {
+  activityBarSide: DockSide;
+  showActivityBar: boolean;
+  showLeftSidebar: boolean;
+  showRightSidebar: boolean;
+  leftWidth: number;
+  rightWidth: number;
+  panels: LayoutPanelRecord[];
 }
 
 /** Dock 图标快捷键（固定映射，按用户指定键位）。
@@ -107,8 +126,8 @@ export const usePanelStore = defineStore("panel", () => {
 
   /**
    * Activity Bar（dock）停靠位置：left=窗口左缘（默认，与主侧栏同卡片），
-   * right=窗口右缘（与辅助侧栏同卡片）。右键 dock 空白处切换，仅内存态，
-   * 与 showActivityBar 等布局开关一致，不写入 config.yaml。
+   * right=窗口右缘（与辅助侧栏同卡片）。右键 dock 空白处切换；
+   * 与其他侧栏布局一同持久化到 myterm.db（见下方 loadLayout / persistLayout）。
    */
   const activityBarSide = ref<DockSide>("left");
 
@@ -402,6 +421,79 @@ export const usePanelStore = defineStore("panel", () => {
     selectPanel(id);
   };
 
+  // ========== 布局持久化（myterm.db · ui_layout 单行快照） ==========
+  // 启动时读回上次布局，缺失或非法值回落默认；之后任一布局变化防抖回写。
+  // 与 config.yaml 的分工：这里只存纯界面布局（dock 停靠侧 / 三栏显隐 / 左右栏宽度 / 面板归属与激活），
+  // 业务配置仍在 config.yaml（见 configStore）。
+
+  /** 当前布局快照（只含 sidebar 型面板：设置等主区标签页不参与侧栏布局） */
+  const layoutSnapshot = (): LayoutSnapshot => ({
+    activityBarSide: activityBarSide.value,
+    showActivityBar: showActivityBar.value,
+    showLeftSidebar: showLeftSidebar.value,
+    showRightSidebar: showRightSidebar.value,
+    leftWidth: leftWidth.value,
+    rightWidth: rightWidth.value,
+    panels: panels.value
+      .filter((p) => p.openIn === "sidebar")
+      .map((p) => ({ id: p.id, dockSide: p.dockSide, active: p.active })),
+  });
+
+  /** 把保存的布局合并回内存状态：未知面板 / 非法取值一律忽略，宽度沿用 setLeftWidth/setRightWidth 的收敛 */
+  const applyLayout = (saved: Partial<LayoutSnapshot>) => {
+    const side = saved.activityBarSide;
+    if (side === "left" || side === "right") activityBarSide.value = side;
+    if (typeof saved.showActivityBar === "boolean") showActivityBar.value = saved.showActivityBar;
+    if (typeof saved.showLeftSidebar === "boolean") showLeftSidebar.value = saved.showLeftSidebar;
+    if (typeof saved.showRightSidebar === "boolean")
+      showRightSidebar.value = saved.showRightSidebar;
+    if (typeof saved.leftWidth === "number") setLeftWidth(saved.leftWidth);
+    if (typeof saved.rightWidth === "number") setRightWidth(saved.rightWidth);
+    for (const entry of saved.panels ?? []) {
+      const panel = getPanel(entry.id);
+      if (!panel || panel.openIn !== "sidebar") continue;
+      if (entry.dockSide === "left" || entry.dockSide === "right") panel.dockSide = entry.dockSide;
+      panel.active = !!entry.active;
+    }
+    // 同侧只保留一个激活面板（数据异常时按面板定义顺序保留第一个）
+    for (const s of ["left", "right"] as DockSide[]) {
+      const actives = panels.value.filter(
+        (p) => p.openIn === "sidebar" && p.dockSide === s && p.active,
+      );
+      actives.slice(1).forEach((p) => (p.active = false));
+    }
+    // 栏展开却没有任何可显示面板 → 收起，避免恢复后留下一条空白侧栏（与 toggleRightSidebar 语义一致）
+    if (!activeLeftPanel.value) showLeftSidebar.value = false;
+    if (!activeRightPanel.value) showRightSidebar.value = false;
+  };
+
+  let layoutSaveTimer: number | undefined;
+
+  /** 防抖落盘：拖拽宽度 / 连续切换面板时只写最后一次 */
+  const persistLayout = () => {
+    if (layoutSaveTimer !== undefined) window.clearTimeout(layoutSaveTimer);
+    layoutSaveTimer = window.setTimeout(() => {
+      layoutSaveTimer = undefined;
+      invoke("set_ui_layout", { layout: layoutSnapshot() }).catch((err) =>
+        console.warn("set_ui_layout failed:", err),
+      );
+    }, 300);
+  };
+
+  /**
+   * 启动时读回上次布局（App.vue onMounted 调用一次），随后才开始监听变化：
+   * 先应用再挂 watch，避免恢复动作本身被当成用户修改、把默认值写回库。
+   */
+  const loadLayout = async () => {
+    try {
+      const saved = await invoke<Partial<LayoutSnapshot> | null>("get_ui_layout");
+      if (saved) applyLayout(saved);
+    } catch (err) {
+      console.warn("get_ui_layout failed, use default layout:", err);
+    }
+    watch(() => JSON.stringify(layoutSnapshot()), persistLayout, { flush: "post" });
+  };
+
   return {
     // state
     panels,
@@ -434,5 +526,6 @@ export const usePanelStore = defineStore("panel", () => {
     setRightWidth,
     hidePanel,
     showPanel,
+    loadLayout,
   };
 });

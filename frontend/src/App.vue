@@ -71,6 +71,9 @@ const ai = useAiStore();
 // 并订阅后端「会话结束」事件（本地 shell 退出 / SSH 断连 / 连接失败）：按 sessionId
 // 关闭对应 tab——后端此时已清理注册表，前端保留 tab 只会得到无法输入、无法滚动的死视图。
 onMounted(async () => {
+  // 读回上次保存的界面布局（dock 停靠侧 / 侧栏显隐与宽度 / 面板归属），异步进行：
+  // 读失败或首次启动时保持默认布局，不阻塞下面的启动流程。
+  void store.loadLayout();
   // 启动优化：这些初始化互不依赖，全部并行发出，避免一串 IPC 串行累加成启动瀑布。
   // 事件订阅也立刻登记（原先排在多个 await 之后，早到的事件会漏收）。
   const openDir = (dir: string) => {

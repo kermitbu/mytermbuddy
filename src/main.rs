@@ -18,6 +18,7 @@ mod git_ai;
 mod history;
 mod hosts;
 mod key_manager;
+mod layout;
 mod local_fs;
 mod monitor;
 mod pinned;
@@ -239,6 +240,12 @@ fn main() {
                     quick_commands::QuickCommandState::in_memory().expect("内存数据库初始化失败")
                 });
             app.manage(quick_state);
+            // 界面布局（dock 停靠侧 / 侧栏显隐与宽度 / 面板归属）同样落在 myterm.db
+            let layout_state = layout::LayoutState::load(app.handle()).unwrap_or_else(|e| {
+                log::warn!("layout: {e}，改用内存数据库");
+                layout::LayoutState::in_memory().expect("内存数据库初始化失败")
+            });
+            app.manage(layout_state);
             let manager = app.state::<session::SessionManager>();
             manager.set_app(handle);
             // 快速 seed（PowerShell / CMD / pwsh / 标准路径 Git Bash）：纯 stat，零 spawn
@@ -361,6 +368,8 @@ fn main() {
             hosts::host_set_group,
             quick_commands::quick_command_list,
             quick_commands::quick_command_save,
+            layout::get_ui_layout,
+            layout::set_ui_layout,
             clipboard::read_clipboard_text,
             clipboard::write_clipboard_text,
             pinned::get_pinned_connections,
