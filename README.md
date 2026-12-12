@@ -240,7 +240,7 @@ frontmatter 的 `description` 用于让 AI 判断何时套用，正文写具体�
 | `Alt+,` | 打开设置 |
 | `Ctrl+B` / `Ctrl+Shift+B` / `Ctrl+Alt+B` | 切换主侧栏 / 活动栏 / 辅助侧栏 |
 | `Alt+F1` | 一键收起或恢复三栏 |
-| `Alt+Shift+S/F/Q/D/C/H/M/T` | 切换会话 / 文件 / 搜索 / SSH 密钥 / 快速命令 / 命令历史 / 资源监控 / 主题面板 |
+| `Alt+Shift+S/F/Q/D/C/H/M/V` | 切换会话 / 文件 / 搜索 / SSH 密钥 / 快速命令 / 命令历史 / 资源监控 / 数据摆渡 |
 
 完整键位（含终端内导航与 Shell 自带快捷键）可在应用内「设置 → 快捷键」查看与修改。
 

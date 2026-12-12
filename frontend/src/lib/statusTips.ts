@@ -84,7 +84,8 @@ const tipCombos = (keys: string): string[] =>
 const occupiedCombos = (shortcuts: ShortcutConfig): Set<string> => {
   const set = new Set<string>();
   for (const value of Object.values(shortcuts)) {
-    for (const part of String(value).split(",")) {
+    // 用 splitCombos 而非 split(",")：主键本身可能是逗号（如 openSettings 默认 "Alt+,"）
+    for (const part of splitCombos(String(value))) {
       const combo = normalizeCombo(part.trim()).toLowerCase();
       if (combo) set.add(combo);
     }

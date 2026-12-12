@@ -19,7 +19,7 @@
 | `Alt+V` | 粘贴到终端 | 可配置 `paste`（与 `Ctrl+Shift+V`/`Shift+Insert` 并列） | `TerminalCanvas.vue` 终端内 |
 | `Alt+F1` | 一键切换三栏（活动栏 Dock + 左右侧栏）：任一栏可见则全部隐藏，全隐藏则全部恢复 | 硬编（仅 `Alt`，按物理键位 `F1`） | `App.vue` 窗口捕获，终端聚焦时；输入框聚焦不触发 |
 | `Alt+T` | 切换时间戳显示 | 硬编（仅 `Alt`，不响应 `Ctrl/Shift/Meta+Alt+T`） | `App.vue` 窗口捕获，终端聚焦时；输入框聚焦不触发 |
-| `Alt+Shift+S/F/Q/D/C/H/M/V/T` | 切换对应 Dock 面板（会话 / 文件 / 搜索 / SSH 密钥 / 快速命令 / 命令历史 / 资源监控 / 数据摆渡 / 主题） | 硬编固定映射 `PANEL_SHORTCUTS` | `panelStore.ts` 定义，`App.vue` 捕获阶段匹配 |
+| `Alt+Shift+S/F/Q/D/C/H/M/V` | 切换对应 Dock 面板（会话 / 文件 / 搜索 / SSH 密钥 / 快速命令 / 命令历史 / 资源监控 / 数据摆渡） | 硬编固定映射 `PANEL_SHORTCUTS` | `panelStore.ts` 定义，`App.vue` 捕获阶段匹配 |
 | `Alt+K` / `Alt+J` | 命令中心 / 历史候选中上移 / 下移 | 硬编（vim 风格） | `CommandCenter.vue`、`TerminalCanvas.vue` 候选列表内 |
 | `Alt+L` | 命令中心执行选中项 / 终端采用当前候选（补到输入行不执行） | 硬编 | `CommandCenter.vue`、`TerminalCanvas.vue`；与原「切换行号」无关，行号改由设置页 / 终端右键菜单开关 |
 | `Alt+H` | 关闭命令中心 / 关闭终端候选提示（保留已输入内容） | 硬编 | `CommandCenter.vue`、`TerminalCanvas.vue` |

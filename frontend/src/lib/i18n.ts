@@ -217,7 +217,7 @@ const baseZh: Record<string, string> = {
     "左侧 Dock 图标固定快捷键（不可配置）：<code>Alt+Shift+S</code> 连接管理、<code>Alt+Shift+F</code> 文件管理、<code>Alt+Shift+Q</code> 搜索、<code>Alt+Shift+D</code> SSH 密钥、<code>Alt+Shift+C</code> 快速命令、<code>Alt+Shift+H</code> 命令历史、<code>Alt+Shift+M</code> 资源监控、<code>Alt+Shift+V</code> 数据摆渡；「打开设置」在下方单独配置（默认 <code>Alt+,</code>）。",
   "settings.shortcut.commandPalette.name": "命令中心",
   "settings.shortcut.commandPalette.desc":
-    "呼出命令中心（搜索命令 / 主机 / 会话 / 历史命令；Ctrl+Shift+P 或点击标题栏搜索框）。",
+    "呼出命令中心（搜索命令 / 主机 / 会话 / 历史命令；默认 Ctrl+Shift+P，也可点击标题栏搜索框）。",
   "settings.shortcut.openSettings.name": "打开设置",
   "settings.shortcut.openSettings.desc": "打开本设置页。默认键位是 Alt 加逗号（Ctrl+, 在 Windows 上常被输入法抢占）；自定义时主键为逗号也按此格式写。",
   "settings.shortcut.search.name": "搜索",
@@ -515,7 +515,7 @@ const baseEn: Record<string, string> = {
     "Fixed shortcuts of the left dock icons (not configurable): <code>Alt+Shift+S</code> Connections, <code>Alt+Shift+F</code> File Manager, <code>Alt+Shift+Q</code> Search, <code>Alt+Shift+D</code> SSH Keys, <code>Alt+Shift+C</code> Quick Commands, <code>Alt+Shift+H</code> Command History, <code>Alt+Shift+M</code> Resource Monitor, <code>Alt+Shift+V</code> Data Ferry. \"Open settings\" is configured separately below (default <code>Alt+,</code>).",
   "settings.shortcut.commandPalette.name": "Command palette",
   "settings.shortcut.commandPalette.desc":
-    "Open the command palette (commands / hosts / sessions / command history; Ctrl+Shift+P or click the search box in the title bar).",
+    "Open the command palette (commands / hosts / sessions / command history; default Ctrl+Shift+P, or click the search box in the title bar).",
   "settings.shortcut.openSettings.name": "Open settings",
   "settings.shortcut.openSettings.desc":
     "Open this settings page. The default is Alt plus comma (Ctrl+, is often stolen by Windows IMEs); write a comma key as shown here.",

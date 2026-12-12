@@ -1,5 +1,17 @@
 # AI 变更记录
 
+## 2026-12-12 快捷键展示与配置一致性审计
+- 背景/动机：默认键位连续调整（`openSettings` 改 `Alt+,`、`nextTab` 改 `Ctrl+Right` 等）后，需要确认界面里展示的快捷键都来自配置而非残留字面量，并且展示值与实际生效组合一致。
+- 关键改动点：
+  - `ActivityBar.vue`：面板 tooltip 的快捷键改为经 `splitCombos` + `normalizeCombo` 取**首个**组合、并把 `Comma` 还原成 `,`，避免多组合配置（如 `Alt+,,Ctrl+,`）时 tooltip 把整串原样吐出来；
+  - `statusTips.ts`：`occupiedCombos` 原用 `String(value).split(",")` 拆分，会把 `Alt+,` 拆成 `["Alt+", ""]`、登记成无意义的 `Alt`，导致「被应用占用的组合」判断对逗号键失效；改用 `splitCombos`；
+  - `i18n.ts`：设置页「命令中心」说明里的 `Ctrl+Shift+P` 是默认值却写成当前值，补「默认」措辞（中英）；
+  - 文档：`README.md`、`docs/KEYMAP.md` 的 Dock 键位行仍写着已移除的 `Alt+Shift+T`（主题面板）且漏了 `Alt+Shift+V`（数据摆渡），改为 `S/F/Q/D/C/H/M/V`；
+  - 注释同步：`panelStore.ts`、`quickCommandStore.ts`、`MainArea.vue` 里旧默认 `Ctrl+,` 的举例改为 `Alt+,`。
+- 已核对且无需改动：设置页各可配置项均为 input 直接双向绑 `config.shortcuts`；空态速查读配置（`Alt+N` / `Alt+I` 只是「优先展示」偏好，值仍来自配置）；状态栏轮播由配置生成并按 `occupiedCombos` 过滤被 MyTerm 拦截的组合；冲突检测的固定项与 `App.vue` / `TitleBar.vue` 实际处理一致（`Ctrl+B` / `Ctrl+Alt+B` / `Ctrl+Shift+B` / `Alt+F1` / `Alt+T` + `PANEL_SHORTCUTS` 的 S/F/Q/D/C/H/M/V）。剩余 `Ctrl+Shift+P`、`Ctrl+W` 字面量均只出现在代码注释中，不是 UI 展示。
+- 约束与权衡：终端内 AI 候选操作键（`Alt+J/K/L/H`、`Alt+Enter`、`Alt+1..9`）和 suggest 覆盖层属于固定内部键位（不进 `ShortcutConfig`、设置页也不展示），本次未纳入配置化，避免把「一键采纳候选」变成可改项后与 `newTerminal` 的 `Alt+N` 之类产生新的静默冲突。
+- 验证：三组 i18n 分片键集合仍严格对齐（panels 305/305、dialogs 294/294、terminal 62/62）；修改文件花括号平衡；环境无 node/npm，未跑 `vue-tsc`，需实机确认 ActivityBar 悬停提示与状态栏轮播展示的键位随改键即时变化。
+
 ## 2026-12-12 移除搜索面板右下角多余的「…」按钮
 - 背景/动机：搜索面板里 `…`（右下角）与搜索框左侧 `›` 箭头绑定的是同一个 `showOpts`，点哪个都只是展开/收起下方的「范围 / 结果上限」选项区，属于重复入口；而且 `…` 放在结果计数右侧，容易被误读成「更多结果」。
 - 关键改动点：`SearchPanel.vue` 删除 `.meta-row` 里的 `…` 按钮及其 `.more` 样式（含 hover/open 态），`.meta-row` 去掉 `justify-content: space-between` 让计数左对齐；脚本里 `showOpts` 的注释改为「由左侧 › 箭头统一控制」；中英 i18n 删除不再使用的 `search.moreOptions`。

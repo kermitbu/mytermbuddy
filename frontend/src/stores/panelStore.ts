@@ -84,7 +84,7 @@ export const PANEL_SHORTCUTS: Partial<Record<PanelId, string>> = {
   "resource-monitor": "Alt+Shift+M",
   "data-ferry": "Alt+Shift+V",
 };
-// 注：设置面板的快捷键沿用可配置项 config.shortcuts.openSettings（默认 Ctrl+,），
+// 注：设置面板的快捷键沿用可配置项 config.shortcuts.openSettings（默认 Alt+,），
 // 走 App.vue 既有 openSettings 分支，不在此固定映射中重复绑定。
 
 /** 固定面板的初始定义（不允许动态增减；settings 为主区标签页（openIn: "tab"），其余按 dockSide 归左右栏）。

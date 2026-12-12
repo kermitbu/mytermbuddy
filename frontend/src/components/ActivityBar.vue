@@ -16,6 +16,7 @@ import { nextTick, onMounted, onUnmounted, ref } from "vue";
 import { usePanelStore, PANEL_SHORTCUTS, type Panel, type PanelId } from "../stores/panelStore";
 import { usePaneStore } from "../stores/paneStore";
 import { useConfigStore } from "../stores/configStore";
+import { splitCombos, normalizeCombo } from "../lib/shortcuts";
 import { getPanelIconSvg } from "./icons";
 import { t } from "../lib/i18n";
 
@@ -37,9 +38,16 @@ const panelDisabledReason = (id: PanelId): string | null => {
     : t("activityBar.needTerminal");
 };
 
-/** 面板快捷键提示：settings 走可配置 openSettings，其余为固定映射 */
-const panelShortcut = (id: PanelId): string | undefined =>
-  id === "settings" ? cfg.config.shortcuts.openSettings : PANEL_SHORTCUTS[id];
+/**
+ * 面板快捷键提示：settings 走可配置 openSettings，其余为固定映射。
+ * 配置值可能含多组组合（逗号分隔）与 `Comma` 键名，这里只取首个组合并还原成 ","，
+ * 保证 tooltip 展示的键位与实际生效的那一组一致。
+ */
+const panelShortcut = (id: PanelId): string | undefined => {
+  const raw = id === "settings" ? cfg.config.shortcuts.openSettings : PANEL_SHORTCUTS[id];
+  if (!raw) return undefined;
+  return normalizeCombo(splitCombos(raw)[0] ?? "").replace(/\bComma\b/g, ",") || undefined;
+};
 
 /** tooltip 文案：禁用时显示原因，否则显示「标题（快捷键）」，让用户能发现快捷键绑定 */
 const panelTitle = (panel: Panel): string => {

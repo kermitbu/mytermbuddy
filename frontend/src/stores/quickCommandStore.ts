@@ -263,7 +263,7 @@ export const useQuickCommandStore = defineStore("quickCommand", () => {
   /**
    * 快捷键直触发命令（全局 keydown，App.vue 挂载时绑定一次）：
    * 输入框聚焦时不拦截（保证正常打字）；命中即走 ▶ 发送流程并广播事件供面板提示。
-   * TODO(Phase 9): 收编进统一快捷键管理，处理与标题栏快捷键（Ctrl+B/Ctrl+,）的冲突。
+   * TODO(Phase 9): 收编进统一快捷键管理，处理与标题栏快捷键（Ctrl+B/Alt+,）的冲突。
    */
   // 幂等绑定：避免重复调用导致同一个快捷键被多发（小 store 单例，挂匿名函数无法移除，故存引用 + 加锁）
   let shortcutListenerBound = false;

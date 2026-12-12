@@ -36,7 +36,7 @@ interface WelcomeItem {
   keys: string[];
   title: string;
 }
-/** 配置里 `Ctrl+,` 经 splitCombos / normalizeCombo 会变成 `Ctrl+Comma`，展示时还原成 `,` */
+/** 配置里 `Alt+,` 经 splitCombos / normalizeCombo 会变成 `Alt+Comma`，展示时还原成 `,` */
 const displayKey = (k: string): string => (k === "Comma" ? "," : k);
 const displayCombo = (combo: string): string =>
   combo.split("+").map((k) => displayKey(k.trim())).join("+");
