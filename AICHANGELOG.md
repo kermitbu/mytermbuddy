@@ -1,5 +1,11 @@
 # AI 变更记录
 
+## 2026-12-12 开始界面去掉大应用图标
+- 背景/动机：主区空态欢迎页左侧放了一张 72px 的 `app-icon.png`，与右侧标题组成横排「logo + 文案」，用户反馈这个图标摆在起始页不好看。
+- 关键改动点：`MainArea.vue` 欢迎页删掉 `<img class="welcome-logo">` 与 `.welcome-intro` 包裹层，标题 `MyTerm` 与引导语直接作为 `.welcome-head` 的子元素并改为居中排版；同步移除 `.welcome-logo` / `.welcome-intro` 样式，`.welcome-head` 简化为 `text-align: center`，标题与描述选择器改挂 `.welcome-head` 下。
+- 约束与权衡：「添加主机」按钮里的 `+` 线性图标保留（主操作标识），只去掉大 logo；`public/app-icon.png` 不删除——「关于」弹窗仍在用。
+- 验证：改动仅涉及模板与 scoped 样式，无残留 `.welcome-logo` / `.welcome-intro` 引用；当前环境无 node/npm，未跑 `vue-tsc`，需实机确认空态页在无标签页时的居中排版。
+
 ## 2026-12-12 Shell 增强（ble.sh）放开到 Linux/macOS 的 bash
 - 背景/动机：用户反馈开启「Shell 增强 (ble.sh)」后在 Linux 上看不到任何变化。排查发现该功能被硬编码为 Git Bash 专属：`spawn_local_session` 只在 `shell == ShellKind::GitBash` 时注入 `source ble.sh`，前端右键菜单也只在 `sessionId.includes("gitbash")` 时才调用 `enable_shell_enhancement`。而 Linux 走的是 `UnixShell` 分支（读 `$SHELL`），两道门禁都不命中，开关形同无效（`resources/blesh` 本来就随包分发，ble.sh 本身在 Linux 的 bash 上完全可用）。
 - 关键改动点：`src/session/local.rs` 新增 `enhancement_applicable` / `unix_shell_program` / `is_bash_program`——Git Bash 恒可，`UnixShell` 按「exec 覆盖 > `$SHELL` > `/bin/bash`」解析出真正启动的 shell，只有 bash 才注入；非 bash 时打一条 debug 日志后跳过。`enable_shell_enhancement` 在非 Windows 平台先校验 `$SHELL` 是 bash，否则直接返回错误，避免把 ble.sh 灌进 zsh / fish 造成满屏报错。`TerminalCanvas.vue` 的 `ctxOnEnhance` 改为按 `props.shell`（`gitbash` / `bash`）判断即时 source，顺带修掉原先用 `sessionId.includes("gitbash")` 匹配不到（会话 id 实际是 `term-N`）导致右键开启后从不即时生效的旧问题。

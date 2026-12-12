@@ -91,11 +91,8 @@ const newLocalTerminal = () => pane.openDefaultTerminal();
       <PaneView v-if="pane.root" :node="pane.root" />
       <div v-else class="main-placeholder">
         <div class="welcome-head">
-          <img class="welcome-logo" src="/app-icon.png" alt="MyTerm" />
-          <div class="welcome-intro">
-            <h1>MyTerm</h1>
-            <p class="welcome-desc">{{ t("welcome.desc") }}</p>
-          </div>
+          <h1>MyTerm</h1>
+          <p class="welcome-desc">{{ t("welcome.desc") }}</p>
         </div>
         <!-- 空态主操作：把「添加主机」提到最显眼处，避免入口藏在侧栏 hover 里 -->
         <div class="welcome-actions">
@@ -141,7 +138,7 @@ const newLocalTerminal = () => pane.openDefaultTerminal();
   overflow: hidden;
 }
 
-/* 空态欢迎页：图标 + 引导语 + 快捷键速查，整体居中；只在 pane 树为空时出现 */
+/* 空态欢迎页：标题 + 引导语 + 快捷键速查，整体居中；只在 pane 树为空时出现 */
 .main-placeholder {
   flex: 1;
   min-width: 0;
@@ -156,32 +153,18 @@ const newLocalTerminal = () => pane.openDefaultTerminal();
   user-select: none;
 }
 
+/* 标题与引导语：纯文字居中，不再放应用图标 */
 .welcome-head {
-  display: flex;
-  align-items: center;
-  gap: 22px;
-  text-align: left;
+  text-align: center;
 }
-.welcome-logo {
-  width: 72px;
-  height: 72px;
-  flex-shrink: 0;
-  object-fit: contain;
-  border-radius: 12px;
-}
-.welcome-intro h1 {
+.welcome-head h1 {
   margin: 0 0 6px;
   font-size: calc(var(--ui-font-size) + 9px);
   font-weight: 600;
   color: var(--fg);
 }
-.welcome-intro p {
+.welcome-head .welcome-desc {
   margin: 0;
-  font-size: calc(var(--ui-font-size) + 2px);
-  color: var(--fg-muted);
-}
-.welcome-intro .welcome-desc {
-  margin-top: 10px;
   font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg-dim);
 }
