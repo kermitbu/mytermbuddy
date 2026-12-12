@@ -54,7 +54,7 @@ const canSwitchEncoding = computed(
 const currentEncodingName = computed(() => {
   const id = pane.activeSessionId;
   if (!id) return "";
-  return session.encodingOverrides[id] ?? session.sessions.find((s) => x.id === id)?.encoding ?? "";
+  return session.encodingOverrides[id] ?? session.sessions.find((s) => s.id === id)?.encoding ?? "";
 });
 
 /** 编码菜单：fixed 定位向上弹出，避免被状态栏或侧栏裁掉 */
@@ -93,8 +93,13 @@ const toggleEncodingMenu = () => {
     : 8;
   const bottom = rect ? Math.max(8, Math.round(window.innerHeight - rect.top + 6)) : 30;
   encMenu.value = { open: true, left, bottom };
-  window.addEventListener("pointerdown", onDocPointerDown, true);
-  window.addEventListener("keydown", onMenuKeydown, true);
+  // 下一轮事件循环再挂「点外部关闭」：WebKitGTK 下同一次物理点击里 pointerdown 可能晚于
+  // click 派发，同步挂监听会让刚打开的菜单被这次点击自身的 pointerdown 立刻关掉
+  setTimeout(() => {
+    if (!encMenu.value.open) return;
+    window.addEventListener("pointerdown", onDocPointerDown, true);
+    window.addEventListener("keydown", onMenuKeydown, true);
+  }, 0);
 };
 
 /**
@@ -161,7 +166,7 @@ const toggleAi = () => {
         class="sb-item sb-item-btn"
         :class="{ 'sb-item-on': encMenu.open, 'sb-item-dim': !canSwitchEncoding }"
         :title="canSwitchEncoding ? t('statusBar.encodingTip') : t('statusBar.encodingDisabled')"
-        @pointerdown.stop="toggleEncodingMenu"
+        @click.stop="toggleEncodingMenu"
         @keydown.enter.prevent="toggleEncodingMenu"
         @keydown.space.prevent="toggleEncodingMenu"
       >
