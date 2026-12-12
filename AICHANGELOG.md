@@ -1,5 +1,11 @@
 # AI 变更记录
 
+## 2026-12-12 Alt+N 文案由「新建本地终端」改为「新建会话」
+- 背景/动机：`newTerminalSmart` 的实际行为是「有活动主机就在该主机下再开一个会话（本地或 SSH），没有主机才开默认本地终端」，但欢迎页快捷键表、设置页快捷键区、状态栏跑马灯提示都写作「新建本地终端」，与实际行为不符。
+- 关键改动点：`i18n.ts` 中 `welcome.item.newTerminal` 中文改「新建会话」、英文 `New session`；`settings.shortcut.newTerminal.name` 同步改名、`desc` 改为「在当前主机下新建一个会话；没有活动主机时新建本地终端」；`zh-dialogs.ts` / `en-dialogs.ts` 的 `tips.app.newTerminal.text` 与 `.long` 同步；命令中心新增 `palette.newSession`（中英）并把 Alt+N 提示挂到新条目上，原「新建终端」条目保留（仍走 `openDefaultTerminal`，只是不再标 Alt+N，避免提示与实际按键行为不一致）；`config.rs` 模板里 `newTerminal` 的注释、`README.md` 键位表同步。
+- 约束与权衡：`welcome.newTerminal`（空态按钮）与设置项 `settings.defaultShell.desc` 里的「本地终端」保留——那两处说的确实是本地终端；只改「Alt+N 对应的动作」的称呼，快捷键配置键名 `newTerminal` 不变，用户已自定义的按键不受影响。
+- 验证：四个 i18n 分片中英键集合逐一对齐（294/306/62/23 全部一致，无单边键）；`cargo test config::` 10 项通过（含 `commented_yaml_is_parseable`）；当前环境无 node/npm，未跑 `vue-tsc`。
+
 ## 2026-12-12 开始界面去掉大应用图标
 - 背景/动机：主区空态欢迎页左侧放了一张 72px 的 `app-icon.png`，与右侧标题组成横排「logo + 文案」，用户反馈这个图标摆在起始页不好看。
 - 关键改动点：`MainArea.vue` 欢迎页删掉 `<img class="welcome-logo">` 与 `.welcome-intro` 包裹层，标题 `MyTerm` 与引导语直接作为 `.welcome-head` 的子元素并改为居中排版；同步移除 `.welcome-logo` / `.welcome-intro` 样式，`.welcome-head` 简化为 `text-align: center`，标题与描述选择器改挂 `.welcome-head` 下。

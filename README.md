@@ -230,7 +230,7 @@ frontmatter 的 `description` 用于让 AI 判断何时套用，正文写具体�
 | 快捷键 | 功能 |
 | --- | --- |
 | `Ctrl+Shift+P` | 命令中心 |
-| `Ctrl+Shift+T` / `Alt+N` | 新建终端 |
+| `Ctrl+Shift+T` / `Alt+N` | 新建会话（当前主机下新开；无活动主机时开本地终端） |
 | `Ctrl+W` / `Alt+Q` | 关闭当前标签 |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | 下一个 / 上一个主标签（标题栏按主机分组） |
 | `Ctrl+Right` / `Ctrl+Left` | 下一个 / 上一个子标签（当前主机内的会话，分屏时也适用） |

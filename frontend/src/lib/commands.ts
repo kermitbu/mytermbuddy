@@ -75,7 +75,8 @@ export const useCommandItems = (): ComputedRef<CommandItem[]> => {
   };
 
   return computed<CommandItem[]>(() => [
-    { id: "new-terminal", labelKey: "palette.newTerminal", groupKey: "palette.groupTerminal", hint: cfg.config.shortcuts.newTerminal, run: () => pane.openDefaultTerminal() },
+    { id: "new-terminal", labelKey: "palette.newTerminal", groupKey: "palette.groupTerminal", run: () => pane.openDefaultTerminal() },
+    { id: "new-session", labelKey: "palette.newSession", groupKey: "palette.groupTerminal", hint: cfg.config.shortcuts.newTerminal, run: () => pane.newTerminalSmart() },
     { id: "close-tab", labelKey: "palette.closeTab", groupKey: "palette.groupTerminal", run: closeActiveTab },
     { id: "clear-screen", labelKey: "palette.clearScreen", groupKey: "palette.groupTerminal", hint: cfg.config.shortcuts.clearScreen, run: clearActiveScreen },
     { id: "search", labelKey: "palette.search", groupKey: "palette.groupNav", hint: cfg.config.shortcuts.search, run: openSearch },

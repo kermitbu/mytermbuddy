@@ -428,7 +428,7 @@ shortcuts:
   commandPalette: {sc_command_palette}
   # 聚焦侧栏搜索面板
   search: {sc_search}
-  # 新建本地终端 tab
+  # 新建会话（当前主机下新开；无活动主机时开本地终端）
   newTerminal: {sc_new_terminal}
   # 复制终端选区
   copy: {sc_copy}
