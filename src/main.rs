@@ -24,6 +24,7 @@ mod pinned;
 mod quick_commands;
 mod secrets;
 mod session;
+mod skills;
 mod sftp;
 mod shell_integration;
 mod terminal;

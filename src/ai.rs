@@ -218,10 +218,15 @@ fn strip_commands(content: &str, commands: &[ExtractedCommand]) -> String {
     out.trim().to_string()
 }
 
-/// 组装 OpenAI messages：固定系统提示词 + 最近历史 + 终端上下文/用户需求。
-fn build_messages(req: &AiChatRequest) -> Vec<Value> {
+/// 组装 OpenAI messages：固定系统提示词（+ 用户技能段落）+ 最近历史 + 终端上下文/用户需求。
+fn build_messages(req: &AiChatRequest, skills: Option<&str>) -> Vec<Value> {
     let mut messages = Vec::with_capacity(MAX_HISTORY_MESSAGES + 2);
-    messages.push(json!({ "role": "system", "content": SYSTEM_PROMPT }));
+    let mut system = SYSTEM_PROMPT.to_string();
+    if let Some(section) = skills {
+        system.push_str("\n\n");
+        system.push_str(section);
+    }
+    messages.push(json!({ "role": "system", "content": system }));
 
     let history: Vec<&AiMessage> = req
         .history
@@ -581,7 +586,11 @@ pub async fn ai_chat(
     // 先复制配置与密钥，避免在 await 期间持有 State 锁
     let cfg = config.ai_config();
     let key = api_key(&app);
-    let messages = build_messages(&request);
+    // 用户技能：数据目录 `skills/` 下的 Markdown，每次请求重新扫描（改完下一条消息即生效）。
+    // 读取失败降级为空，不影响对话本身。
+    let skills_dir = crate::config::resolve_data_dir(&app).join("skills");
+    let skills = crate::skills::load_skills(&skills_dir);
+    let messages = build_messages(&request, crate::skills::system_section(&skills).as_deref());
     let (content, _reasoning) =
         request_chat_stream(&app, &request.request_id, &cfg, &key, messages).await?;
 
@@ -764,7 +773,7 @@ mod tests {
     fn build_messages_truncates_long_context_from_tail() {
         let mut req = request("看最新输出");
         req.context = format!("{}最近一行", "旧".repeat(MAX_CONTEXT_CHARS + 100));
-        let messages = build_messages(&req);
+        let messages = build_messages(&req, None);
         let user = messages.last().unwrap()["content"].as_str().unwrap();
         assert!(user.contains("最近一行"));
         assert!(user.chars().count() < MAX_CONTEXT_CHARS + 200);

@@ -207,8 +207,23 @@ cargo clippy -- -D warnings
 | `myterm.db` | SQLite：主机、命令历史、快速命令 |
 | `secrets/` | 加密后的密码、私钥、known_hosts |
 | `pinned.json` | 钉住的连接快照 |
+| `skills/` | 用户技能（Markdown）：AI 模式每次请求自动加载并注入提示词 |
 
 首次启动会自动创建目录与默认配置。手写 `config.yaml` 越界数值会在加载时收敛到安全范围。
+
+**自定义技能**：在数据目录（默认 `~/.myterm/`，便携模式为可执行程序所在目录）下建 `skills/`，放入 `<技能名>/SKILL.md` 或单文件 `<技能名>.md` 即可，无需重启：
+
+```markdown
+---
+name: k8s 排障
+description: 定位 Pod 异常时使用
+---
+1. 先 kubectl describe pod 看 Events
+2. 再看 kubectl logs --previous
+```
+
+frontmatter 的 `description` 用于让 AI 判断何时套用，正文写具体步骤与约束；name 缺省时取目录名/文件名。
+读取失败或目录不存在不影响 AI 对话；技能过多时按名称排序取前 20 个，单技能正文 4000 字符、总注入 12000 字符封顶。
 
 ## 常用快捷键
 
