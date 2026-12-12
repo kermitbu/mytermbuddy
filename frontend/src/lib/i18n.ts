@@ -142,7 +142,7 @@ const baseZh: Record<string, string> = {
   "settings.tabDoubleClick.name": "双击 tab / 会话节点行为",
   "settings.tabDoubleClick.desc":
     "双击主区 tab 标题或连接树里的会话条目时执行什么操作。重命名入口始终保留在右键菜单，不受此项影响。",
-  "settings.tabDoubleClick.duplicate": "复制开新 tab（默认）",
+  "settings.tabDoubleClick.duplicate": "复制会话（默认）",
   "settings.tabDoubleClick.rename": "进入重命名",
   "settings.tabDoubleClick.none": "无动作",
   "settings.hostSubTabs.name": "主机子标签栏",
@@ -383,7 +383,7 @@ const baseEn: Record<string, string> = {
   "settings.tabDoubleClick.name": "Double-click on tab / session",
   "settings.tabDoubleClick.desc":
     "What happens when you double-click a tab in the main area or a session in the connection tree. Rename stays available in the context menu regardless of this setting.",
-  "settings.tabDoubleClick.duplicate": "Duplicate in a new tab (default)",
+  "settings.tabDoubleClick.duplicate": "Duplicate session (default)",
   "settings.tabDoubleClick.rename": "Start renaming",
   "settings.tabDoubleClick.none": "Do nothing",
   "settings.hostSubTabs.name": "Host sub-tab bar",
