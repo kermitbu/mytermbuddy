@@ -35,6 +35,7 @@ import NewHostDialog from "./components/NewHostDialog.vue";
 import AboutDialog from "./components/AboutDialog.vue";
 import X11MissingDialog from "./components/X11MissingDialog.vue";
 import RootWarningOverlay from "./components/RootWarningOverlay.vue";
+import ShortcutConflictToast from "./components/ShortcutConflictToast.vue";
 import StatusBar from "./components/StatusBar.vue";
 import CommandCenter from "./components/CommandCenter.vue";
 import { getPanelIconSvg } from "./components/icons";
@@ -479,6 +480,8 @@ if (typeof window !== "undefined") {
   <X11MissingDialog />
   <!-- root 权限预警：当前活动 SSH 会话为 root 时显示静态红色光晕（全局挂载，事件驱动） -->
   <RootWarningOverlay />
+  <!-- 启动时的快捷键冲突气泡（右下角；配置加载后检查一次，改键即时反馈在设置页） -->
+  <ShortcutConflictToast />
 </template>
 
 <style>

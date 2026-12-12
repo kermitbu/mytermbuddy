@@ -222,6 +222,22 @@ const baseZh: Record<string, string> = {
   "settings.shortcut.prevTab.desc": "切换到当前 pane 的上一个终端 tab。",
   "settings.shortcut.selectAll.name": "全选",
   "settings.shortcut.selectAll.desc": "选中当前终端的全部回滚内容。",
+  "settings.shortcut.conflict": "{combo} 已被「{others}」占用",
+  "settings.shortcut.conflictOthersSep": "、",
+  "settings.shortcut.conflictSummary": "检测到 {count} 处快捷键冲突：{list}",
+  "settings.shortcut.conflictNote":
+    "同一组合键被多个动作占用时只有先匹配的那个生效；被系统或其他软件占用的组合键不会传到本应用，无法自动检测，若按下没有反应请在此改键。",
+
+  // ===== 快捷键冲突提示（固定项名称 + 启动气泡） =====
+  "shortcut.fixed.leftSidebar": "主侧栏",
+  "shortcut.fixed.rightSidebar": "辅助侧栏",
+  "shortcut.fixed.activityBar": "活动栏",
+  "shortcut.fixed.layout": "三栏布局切换",
+  "shortcut.fixed.timestamps": "时间戳",
+  "shortcut.toast.title": "检测到 {count} 处快捷键冲突",
+  "shortcut.toast.desc": "与应用内其他动作重复，可能无法生效：{list}。可在设置 → 快捷键中改键。",
+  "shortcut.toast.action": "去设置",
+  "shortcut.toast.close": "关闭提示",
 
   // ===== 设置页：AI 助手 =====
   "settings.ai.title": "AI 助手（OpenAI 兼容）",
@@ -476,6 +492,22 @@ const baseEn: Record<string, string> = {
   "settings.shortcut.prevTab.desc": "Switch to the previous terminal tab in the current pane.",
   "settings.shortcut.selectAll.name": "Select all",
   "settings.shortcut.selectAll.desc": "Select the whole scrollback of the current terminal.",
+  "settings.shortcut.conflict": "{combo} is already used by {others}",
+  "settings.shortcut.conflictOthersSep": ", ",
+  "settings.shortcut.conflictSummary": "Found {count} shortcut conflict(s): {list}",
+  "settings.shortcut.conflictNote":
+    "When a combo is bound to several actions only the first match fires; combos grabbed by the OS or other apps never reach this app, so they cannot be detected automatically — rebind them here if a key does nothing.",
+
+  // ===== Shortcut conflict hints (fixed names + startup toast) =====
+  "shortcut.fixed.leftSidebar": "Primary sidebar",
+  "shortcut.fixed.rightSidebar": "Secondary sidebar",
+  "shortcut.fixed.activityBar": "Activity bar",
+  "shortcut.fixed.layout": "Three-column layout",
+  "shortcut.fixed.timestamps": "Timestamps",
+  "shortcut.toast.title": "{count} shortcut conflict(s) detected",
+  "shortcut.toast.desc": "These combos duplicate other actions and may not work: {list}. Rebind them in Settings → Shortcuts.",
+  "shortcut.toast.action": "Open settings",
+  "shortcut.toast.close": "Dismiss",
 
   // ===== Settings: AI assistant =====
   "settings.ai.title": "AI assistant (OpenAI compatible)",

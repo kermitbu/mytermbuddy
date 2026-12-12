@@ -168,6 +168,10 @@ export const usePanelStore = defineStore("panel", () => {
     return { kind: tab.ssh ? "ssh" : "local", sessionId: sid };
   });
 
+  /** 设置页待跳转的分类（如启动冲突气泡的「去设置」指定 shortcuts）：
+   *  由调用方先写入再 selectPanel("settings")，设置页挂载后消费并清空，避免依赖延时等待 */
+  const pendingSettingsSection = ref<string | null>(null);
+
   /** 面板启用规则：会话管理是打开终端的入口，设置是主区标签页，搜索面板在无终端时
    *  也会显示「请先打开终端会话」占位，SSH 密钥管理（生成/导入密钥）也不依赖终端，
    *  因此这些面板始终可用（快捷键能打开并有反馈）；资源监控跟随活动终端（本地/SSH 均可）；
@@ -395,6 +399,7 @@ export const usePanelStore = defineStore("panel", () => {
     showAboutDialog,
     showLineNumbers,
     showTimestamps,
+    pendingSettingsSection,
     // getters
     activeLeftPanel,
     activeRightPanel,

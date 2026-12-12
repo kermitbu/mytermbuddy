@@ -11,20 +11,50 @@
  * - AI 助手：OpenAI 兼容接口地址 / 模型 / API Key（加密存储）/ 采样参数 / 连接测试 / 唤起快捷键
  * - 系统集成：资源管理器右键菜单（写 HKCU 注册表，实时读取状态）
  *
- * 关闭方式：作为主区的一个普通 tab 展示，关闭走标签栏的 × / Ctrl+W，
- * 页面自身不再提供关闭按钮，也不监听 Esc（Esc 交给 pane 的右键菜单关闭逻辑）。
+ * 关闭方式：设置是主区标签页（入口为标题栏顶层「设置」标签），关闭走该标签的 × / Ctrl+W，
+ * 页面自身不提供关闭按钮，也不监听 Esc（Esc 交给 pane 的右键菜单关闭逻辑）。
+ * 快捷键分区会实时标记「应用内重复绑定」的冲突（见 lib/shortcutConflicts.ts）。
  */
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useConfigStore } from "../stores/configStore";
+import { usePanelStore } from "../stores/panelStore";
+import { useConfigStore, type ShortcutConfig } from "../stores/configStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { THEMES, themeLabel } from "../theme/theme";
+import {
+  SHORTCUT_KEYS,
+  buildShortcutEntries,
+  detectShortcutConflicts,
+} from "../lib/shortcutConflicts";
 import { locale, t } from "../lib/i18n";
 
+const panel = usePanelStore();
 const cfg = useConfigStore();
 const session = useSessionStore();
+
+// ========== 快捷键冲突标记（应用内重复绑定；系统级抢占无法自动检测） ==========
+
+/** 快捷键分区渲染的行（aiMode 的输入框在 AI 分区，不在此列） */
+const shortcutRows = SHORTCUT_KEYS.filter((k) => k !== "aiMode");
+
+/** 全部参与检测的条目（含固定项），用于把冲突里的 id 翻成展示名 */
+const shortcutEntries = computed(() => buildShortcutEntries(cfg.config.shortcuts));
+
+/** 当前所有冲突：配置一变（改键 / 恢复默认）这里就重算，标记随之出现或消失 */
+const shortcutConflicts = computed(() => detectShortcutConflicts(cfg.config.shortcuts));
+
+/** 某一项涉及的冲突（输入框红框 + 行内提示用） */
+const conflictsOf = (key: keyof ShortcutConfig) =>
+  shortcutConflicts.value.filter((c) => c.ids.includes(key));
+
+/** 冲突里除自己以外的占用方名称（如「关闭当前 tab」） */
+const othersOf = (ids: string[], self: keyof ShortcutConfig): string =>
+  ids
+    .filter((id) => id !== self)
+    .map((id) => shortcutEntries.value.find((e) => e.id === id)?.name ?? id)
+    .join(t("settings.shortcut.conflictOthersSep"));
 
 /** 默认 Shell 只列本机已安装项（来源同会话侧栏「本地环境」分组） */
 const shellOptions = computed(() => session.localShells);
@@ -234,6 +264,23 @@ onMounted(() => {
   void loadShellIntegration();
   void loadApiKey();
 });
+
+/**
+ * 外部入口（如启动时的快捷键冲突气泡「去设置」）可以指定要跳到哪个分类：
+ * 写入 panel.pendingSettingsSection 后打开设置，本组件挂载/显示时消费一次。
+ * 用 watch + nextTick 而不是 onMounted，保证已挂载（只是被 v-show 隐藏）时也能跳。
+ */
+watch(
+  () => panel.pendingSettingsSection,
+  (id) => {
+    if (!id) return;
+    void nextTick(() => {
+      jumpTo(id as SectionId);
+      panel.pendingSettingsSection = null;
+    });
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
@@ -717,8 +764,20 @@ onMounted(() => {
             <div class="setting-name">{{ t("settings.ai.shortcut.name") }}</div>
             <div class="setting-desc" v-html="t('settings.ai.shortcut.desc')" />
           </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.aiMode" class="key-input" type="text" spellcheck="false" placeholder="Alt+I" />
+          <div class="setting-control key-control">
+            <input
+              v-model="cfg.config.shortcuts.aiMode"
+              class="key-input"
+              :class="{ 'is-conflict': conflictsOf('aiMode').length > 0 }"
+              type="text"
+              spellcheck="false"
+              placeholder="Alt+I"
+            />
+            <div v-if="conflictsOf('aiMode').length" class="key-conflict">
+              <div v-for="c in conflictsOf('aiMode')" :key="c.combo">
+                {{ t("settings.shortcut.conflict", { combo: c.combo, others: othersOf(c.ids, "aiMode") }) }}
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -730,113 +789,38 @@ onMounted(() => {
         <p class="group-note" v-html="t('settings.shortcuts.noteFormat')" />
         <p class="group-note" v-html="t('settings.shortcuts.noteFixed')" />
 
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">{{ t("settings.shortcut.commandPalette.name") }}</div>
-            <div class="setting-desc">{{ t("settings.shortcut.commandPalette.desc") }}</div>
-          </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.commandPalette" class="key-input" type="text" />
-          </div>
-        </div>
+        <!-- 冲突汇总：只在存在应用内重复绑定时出现（改键后即时更新） -->
+        <template v-if="shortcutConflicts.length">
+          <p class="group-note conflict-note">
+            {{
+              t("settings.shortcut.conflictSummary", {
+                count: shortcutConflicts.length,
+                list: shortcutConflicts.map((c) => c.combo).join(", "),
+              })
+            }}
+          </p>
+          <p class="group-note conflict-note">{{ t("settings.shortcut.conflictNote") }}</p>
+        </template>
 
-        <div class="setting-row">
+        <div v-for="key in shortcutRows" :key="key" class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">{{ t("settings.shortcut.openSettings.name") }}</div>
-            <div class="setting-desc">{{ t("settings.shortcut.openSettings.desc") }}</div>
+            <div class="setting-name">{{ t(`settings.shortcut.${key}.name`) }}</div>
+            <div class="setting-desc">{{ t(`settings.shortcut.${key}.desc`) }}</div>
           </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.openSettings" class="key-input" type="text" />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">{{ t("settings.shortcut.search.name") }}</div>
-            <div class="setting-desc">{{ t("settings.shortcut.search.desc") }}</div>
-          </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.search" class="key-input" type="text" />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">{{ t("settings.shortcut.newTerminal.name") }}</div>
-            <div class="setting-desc">{{ t("settings.shortcut.newTerminal.desc") }}</div>
-          </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.newTerminal" class="key-input" type="text" />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">{{ t("settings.shortcut.copy.name") }}</div>
-            <div class="setting-desc">{{ t("settings.shortcut.copy.desc") }}</div>
-          </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.copy" class="key-input" type="text" />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">{{ t("settings.shortcut.paste.name") }}</div>
-            <div class="setting-desc">{{ t("settings.shortcut.paste.desc") }}</div>
-          </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.paste" class="key-input" type="text" />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">{{ t("settings.shortcut.clearScreen.name") }}</div>
-            <div class="setting-desc">{{ t("settings.shortcut.clearScreen.desc") }}</div>
-          </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.clearScreen" class="key-input" type="text" />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">{{ t("settings.shortcut.closeTab.name") }}</div>
-            <div class="setting-desc">{{ t("settings.shortcut.closeTab.desc") }}</div>
-          </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.closeTab" class="key-input" type="text" />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">{{ t("settings.shortcut.nextTab.name") }}</div>
-            <div class="setting-desc">{{ t("settings.shortcut.nextTab.desc") }}</div>
-          </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.nextTab" class="key-input" type="text" />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">{{ t("settings.shortcut.prevTab.name") }}</div>
-            <div class="setting-desc">{{ t("settings.shortcut.prevTab.desc") }}</div>
-          </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.prevTab" class="key-input" type="text" />
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">{{ t("settings.shortcut.selectAll.name") }}</div>
-            <div class="setting-desc">{{ t("settings.shortcut.selectAll.desc") }}</div>
-          </div>
-          <div class="setting-control">
-            <input v-model="cfg.config.shortcuts.selectAll" class="key-input" type="text" />
+          <div class="setting-control key-control">
+            <input
+              v-model="cfg.config.shortcuts[key]"
+              class="key-input"
+              :class="{ 'is-conflict': conflictsOf(key).length > 0 }"
+              type="text"
+              spellcheck="false"
+            />
+            <!-- 冲突标记：同一组合键被应用内其他动作占用（系统级抢占无法自动检测） -->
+            <div v-if="conflictsOf(key).length" class="key-conflict">
+              <div v-for="c in conflictsOf(key)" :key="c.combo">
+                {{ t("settings.shortcut.conflict", { combo: c.combo, others: othersOf(c.ids, key) }) }}
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -1032,6 +1016,27 @@ onMounted(() => {
 .setting-control {
   flex-shrink: 0;
   width: 150px;
+}
+
+/* 快捷键行：控件稍宽，给下方的冲突提示留出可读宽度 */
+.key-control {
+  width: 210px;
+}
+
+/* 快捷键冲突：输入框转红 + 行内说明（冲突来自应用内重复绑定，系统级抢占无法自动检测） */
+.key-input.is-conflict {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.key-conflict {
+  margin-top: 4px;
+  font-size: calc(var(--ui-font-size) - 3px);
+  line-height: 1.5;
+  color: var(--danger);
+  word-break: break-word;
+}
+.group-note.conflict-note {
+  color: var(--danger);
 }
 
 /* 宽控件：输入框/下拉框 + 按钮并排 */
