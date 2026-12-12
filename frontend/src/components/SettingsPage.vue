@@ -185,6 +185,45 @@ const resetAll = async () => {
   }
 };
 
+/** 左侧分类导航：id 与各 `<section data-section="…">` 一一对应 */
+const SECTIONS = [
+  { id: "appearance", label: "外观" },
+  { id: "terminal", label: "终端" },
+  { id: "connection", label: "连接" },
+  { id: "x11", label: "X11 转发" },
+  { id: "shortcuts", label: "快捷键" },
+  { id: "ai", label: "AI 助手" },
+  { id: "system", label: "系统集成" },
+] as const;
+type SectionId = (typeof SECTIONS)[number]["id"];
+
+const bodyEl = ref<HTMLElement | null>(null);
+const activeSection = ref<SectionId>("appearance");
+
+/** 滚动联动：以视口 35% 处为探测线，落在哪一节就高亮哪个导航项；
+ *  滚到底部强制高亮最后一节（末尾区块较短，可能永远到不了探测线）。 */
+const onScroll = () => {
+  const root = bodyEl.value;
+  if (!root) return;
+  const probe = root.scrollTop + root.clientHeight * 0.35;
+  let current: SectionId = SECTIONS[0].id;
+  root.querySelectorAll<HTMLElement>("[data-section]").forEach((el) => {
+    if (el.offsetTop <= probe) current = el.dataset.section as SectionId;
+  });
+  if (root.scrollTop + root.clientHeight >= root.scrollHeight - 4) {
+    current = SECTIONS[SECTIONS.length - 1].id;
+  }
+  activeSection.value = current;
+};
+
+/** 点导航：平滑滚动到对应分类，并立即高亮 */
+const jumpTo = (id: SectionId) => {
+  const el = bodyEl.value?.querySelector<HTMLElement>(`[data-section="${id}"]`);
+  if (!el) return;
+  activeSection.value = id;
+  el.scrollIntoView({ behavior: "smooth", block: "start" });
+};
+
 // Esc 键关闭（挂载期间监听，卸载时移除）
 const onKeydown = (e: KeyboardEvent) => {
   if (e.key === "Escape") close();
@@ -206,9 +245,23 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
       </button>
     </header>
 
-    <div class="settings-body">
+    <div class="sp-layout">
+      <!-- 左侧分类栏：滚动联动高亮，点击跳转到对应分块 -->
+      <aside class="sp-nav" aria-label="设置分类">
+        <button
+          v-for="s in SECTIONS"
+          :key="s.id"
+          class="sp-nav-item"
+          :class="{ active: activeSection === s.id }"
+          @click="jumpTo(s.id)"
+        >
+          {{ s.label }}
+        </button>
+      </aside>
+
+      <div ref="bodyEl" class="settings-body" @scroll="onScroll">
       <!-- ===== 外观 ===== -->
-      <section class="settings-group">
+      <section class="settings-group" data-section="appearance">
         <h2 class="group-title">外观</h2>
 
         <div class="setting-row">
@@ -312,7 +365,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
       </section>
 
       <!-- ===== 终端 ===== -->
-      <section class="settings-group">
+      <section class="settings-group" data-section="terminal">
         <h2 class="group-title">终端</h2>
 
         <div class="setting-row">
@@ -476,7 +529,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
       </section>
 
       <!-- ===== 连接 ===== -->
-      <section class="settings-group">
+      <section class="settings-group" data-section="connection">
         <h2 class="group-title">连接</h2>
 
         <div class="setting-row">
@@ -501,7 +554,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
       </section>
 
       <!-- ===== X11 转发 ===== -->
-      <section class="settings-group">
+      <section class="settings-group" data-section="x11">
         <h2 class="group-title">X11 转发</h2>
         <p class="group-note">
           MyTerm 不内置 X Server（GPL，需自行下载安装：<button type="button" class="x11-text-link" @click="openVcxsrvRelease">下载 VcXsrv 21.1.16.1（noadmin）</button>）。
@@ -527,7 +580,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
       </section>
 
       <!-- ===== 快捷键 ===== -->
-      <section class="settings-group">
+      <section class="settings-group" data-section="shortcuts">
         <h2 class="group-title">快捷键</h2>
         <p class="group-note">格式为修饰键 + 主键，如 <code>Ctrl+Shift+P</code>；留空表示禁用该快捷键。</p>
         <p class="group-note">左侧 Dock 图标固定快捷键（不可配置）：<code>Alt+Shift+S</code> 会话管理、<code>Alt+Shift+F</code> 文件管理、<code>Alt+Shift+Q</code> 搜索、<code>Alt+Shift+D</code> SSH 密钥、<code>Alt+Shift+C</code> 快速命令、<code>Alt+Shift+H</code> 命令历史、<code>Alt+Shift+M</code> 资源监控、<code>Alt+Shift+V</code> 数据摆渡、<code>Alt+Shift+T</code> 主题；「打开设置」在下方单独配置（默认 <code>Ctrl+,</code>）。</p>
@@ -644,7 +697,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
       </section>
 
       <!-- ===== AI 助手 ===== -->
-      <section class="settings-group">
+      <section class="settings-group" data-section="ai">
         <h2 class="group-title">AI 助手（OpenAI 兼容）</h2>
         <p class="group-note">
           在终端中按唤起快捷键进入 AI 模式：当前提示符行显示机器人图标，输入内容直接发送给大模型，
@@ -755,7 +808,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
       </section>
 
       <!-- ===== 系统集成 ===== -->
-      <section class="settings-group">
+      <section class="settings-group" data-section="system">
         <h2 class="group-title">系统集成</h2>
         <div class="setting-row">
           <div class="setting-info">
@@ -783,6 +836,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
         <button class="reset-btn" :disabled="resetting" @click="resetAll">恢复默认设置</button>
         <span v-if="cfg.saveError" class="save-error">保存失败：{{ cfg.saveError }}</span>
         <span v-else class="save-hint">配置自动保存到 ~/.myterm/config.yaml</span>
+      </div>
       </div>
     </div>
   </div>
@@ -840,25 +894,90 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
   stroke-linecap: round;
 }
 
+/* 分类栏 + 内容区两列布局 */
+.sp-layout {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* 左侧分类栏：与右侧内容滚动联动 */
+.sp-nav {
+  width: 168px;
+  flex: none;
+  padding: 12px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+}
+.sp-nav-item {
+  position: relative;
+  padding: 7px 10px 7px 12px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: calc(var(--ui-font-size) - 1px);
+  text-align: left;
+  cursor: default;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.sp-nav-item:hover {
+  background: var(--border);
+  color: var(--fg);
+}
+.sp-nav-item.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+/* 选中态左侧指示条 */
+.sp-nav-item.active::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 50%;
+  width: 2px;
+  height: 14px;
+  margin-top: -7px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
 /* 设置列表主体：限宽居中，可滚动 */
 .settings-body {
   flex: 1;
+  min-width: 0;
   overflow-y: auto;
-  padding: 8px 24px 24px;
+  padding: 16px 24px 28px;
+  /* 滚动联动用 offsetTop 定位，需要成为子元素的 offsetParent */
+  position: relative;
 }
 
+/* 每个分类一张圆角卡片 */
 .settings-group {
-  max-width: 760px;
-  margin: 0 auto;
+  max-width: 900px;
+  margin: 0 auto 16px;
+  padding: 2px 16px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  scroll-margin-top: 12px;
 }
 
 .group-title {
-  margin: 16px 0 4px;
-  font-size: calc(var(--ui-font-size) - 1px);
+  margin: 14px 0 2px;
+  font-size: calc(var(--ui-font-size) + 1px);
   font-weight: 600;
-  color: var(--accent);
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 6px;
+  color: var(--fg);
+}
+
+/* 窗口较窄时收起分类栏，避免挤压设置项 */
+@media (max-width: 880px) {
+  .sp-nav {
+    display: none;
+  }
 }
 
 .group-note {
@@ -1064,8 +1183,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 }
 
 .sp-footer {
-  max-width: 760px;
-  margin: 20px auto 0;
+  max-width: 900px;
+  margin: 4px auto 0;
   display: flex;
   align-items: center;
   gap: 12px;
