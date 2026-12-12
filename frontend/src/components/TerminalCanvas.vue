@@ -25,6 +25,7 @@ import { getTheme, ACCENT_SWATCHES, swatchLabel } from "../theme/theme";
 import { comboMatches } from "../lib/shortcuts";
 import { ct, setTraceSession, markCursorIssue, dumpCursorTrace } from "../lib/cursorTrace";
 import { useAiStore } from "../stores/aiStore";
+import { useGitAiStore } from "../stores/gitAiStore";
 import { nf, NERD } from "../theme/nerdIcons";
 import { t } from "../lib/i18n";
 
@@ -119,6 +120,8 @@ const FONT_FAMILY = '"AdwaitaMono Nerd Font", "JetBrainsMono Nerd Font", "FiraCo
 const cfg = useConfigStore();
 const pane = usePaneStore(); // SSH 断线重连：rebindSession 给 tab 换绑新会话 id
 const ai = useAiStore();
+/** git commit 回车时的 AI 辅助气泡（拦截/直接执行由该 store 决定） */
+const gitAi = useGitAiStore();
 /** AI 模式是否作用于本终端：只有目标会话在画布内绘制 AI 提示符行与状态区 */
 const aiActive = computed(
   () => ai.visible && !props.disconnected && ai.targetSessionId === props.sessionId,
@@ -1995,6 +1998,46 @@ const onKeydown = (e: KeyboardEvent) => {
     return;
   }
   if (RESERVED(e) || !props.sessionId) return;
+  // ===== git commit 的 AI 辅助（仅裸回车；拦截后由右下角气泡决定执行方式）=====
+  // 第二次回车：气泡还开着说明用户想直接提交，放过这次回车并收起气泡。
+  // 拦截时不向 PTY 发送任何字节，原命令留在 shell 输入行上，气泡关闭时再补发回车。
+  if (
+    e.key === "Enter" &&
+    !e.ctrlKey &&
+    !e.altKey &&
+    !e.metaKey &&
+    !e.shiftKey &&
+    !props.disconnected &&
+    props.sessionId
+  ) {
+    if (gitAi.visible && gitAi.sessionId === props.sessionId) {
+      e.preventDefault();
+      e.stopPropagation();
+      gitAi.runOriginal();
+      return;
+    }
+    const command = (readInputLine() ?? lineBuf).trim();
+    if (gitAi.shouldPrompt(command)) {
+      e.preventDefault();
+      e.stopPropagation();
+      onActualInput();
+      gitAi.prompt(
+        { sessionId: props.sessionId, command, shell: currentShell.value },
+        () => {
+          lineBuf = "";
+          resetInputTracking();
+        },
+      );
+      // 目录解析是异步的（SSH 取 home / 本地取进程 cwd），生成前补齐即可
+      void resolveCdBase()
+        .then((dir) => gitAi.setCwd(dir))
+        .catch(() => {});
+      hideSuggest();
+      lineBuf = "";
+      resetInputTracking();
+      return;
+    }
+  }
   // 不再以 props.active 门控键盘：keydown 能派发到画布即说明画布持有 DOM 焦点
   // （事件目标必为焦点元素），此时门控只会丢真实输入——群发分块 active 恒 false
   // （语义就是「点击哪块键入哪块」），多 pane 下点击非活动 pane 的画布后

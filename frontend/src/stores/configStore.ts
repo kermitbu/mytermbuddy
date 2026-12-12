@@ -77,6 +77,8 @@ export interface AppConfig {
   x11XserverPath: string;
   /** SSH 会话处于 root 时显示红色光晕预警（默认开启）；关闭后不探测、不注入钩子、不渲染光晕 */
   warnRoot: boolean;
+  /** 「git commit 时 AI 辅助」气泡是否已使用过：用过一次后不再自动提示 */
+  gitAiHintSeen: boolean;
   /** AI 助手（OpenAI 兼容协议） */
   ai: AiConfig;
   shortcuts: ShortcutConfig;
@@ -107,6 +109,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   hostSubTabs: true,
   x11XserverPath: "",
   warnRoot: true,
+  gitAiHintSeen: false,
   ai: {
     baseUrl: "https://api.openai.com/v1",
     model: "gpt-4o-mini",

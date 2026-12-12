@@ -317,4 +317,14 @@ export const enDialogs: Record<string, string> = {
   "tips.app.selectAll.long": "Select all visible text in the current terminal",
   "tips.app.openSettings.text": "Open settings",
   "tips.app.openSettings.long": "Open the settings page for themes, shortcuts and terminal options",
+
+  // ===== Git commit AI toast =====
+  "gitai.toast.title": "AI-assisted git commit",
+  "gitai.toast.desc":
+    "You are about to run git commit. Let AI write the message from the staged diff, or just run the original command.",
+  "gitai.toast.generating": "Reading staged changes and generating a commit message…",
+  "gitai.toast.generate": "Generate with AI",
+  "gitai.toast.retry": "Retry",
+  "gitai.toast.run": "Run original",
+  "gitai.toast.close": "Close and run the original command",
 };

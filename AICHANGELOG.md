@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-12-12 git commit 时的 AI 辅助：拦截回车 + 右下角气泡生成提交信息
+- 背景/动机：写 `git commit` 时经常要临时想提交信息，配置了 AI 后希望有更顺手的入口；但又不希望每次提交都被打扰——只要成功用过一次，就不再自动提示。
+- 关键改动点：
+  1. 新增 `src/git_ai.rs` + Tauri 命令 `ai_git_commit_message`：本地会话用 `std::process::Command`（`spawn_blocking`）在会话目录跑 `git -c core.quotepath=false diff --staged --no-color --no-ext-diff`；SSH 会话复用底层 russh Handle 开独立 exec channel（`cd -- '<cwd>' && git diff …`），按 512KB 上限收集 stdout；命令带 `-a/--all` 时改读 `git diff HEAD`；diff 按 1.2 万字符截断后连同专用系统提示词交给既有 `ai::request_chat`（`api_key` / `request_chat` 提为 `pub(crate)`），只返回清洗过的一行提交信息（去代码围栏/引号、只留首行）。
+  2. 新增 `stores/gitAiStore.ts`：`isGitCommitCommand` 判定「行尾是不带 `-m/-F/--no-edit` 等信息的 `git commit`，且后面不跟 `&&/;/|`」；`shouldPrompt` 再叠加「`gitAiHintSeen` 未置位、AI 已配置（`baseUrl`/`model` 非空，云端地址还要求已存 API Key，本地地址允许无 Key）、当前无气泡」；`generate()` 读 diff → 生成信息 → 先发 `\x03` 清行再写 `git commit -m '…'` 回车（按 shell 类型选引号：POSIX 单引号 / PowerShell `''` / cmd 双引号），成功后置 `gitAiHintSeen = true`；`runOriginal()` 只补发回车，保证被拦截的回车最终一定有结局。
+  3. `TerminalCanvas.vue`：在 `onKeydown` 的裸回车路径（`RESERVED` 之后）加拦截——命中时 `preventDefault`、不向 PTY 写任何字节，记下命令/会话/shell 并弹气泡；气泡开着时同一会话再按回车＝直接执行原命令；`resolveCdBase()` 异步补齐 cwd 供后端读 diff；`i18n` 新增中英各 7 个键。
+  4. 新增 `components/GitAiToast.vue`：复用 `ShortcutConflictToast` 的右下角定位（`right:16px; bottom:46px; z-index:2000`）与 `--ui-font-size` 字号体系，提供「AI 生成提交信息 / 直接执行 / ×（关闭并执行原命令）」、生成中与错误重试态；气泡**不自动消失**，避免用户离开时自动补发回车意外提交；`App.vue` 挂载。
+  5. `config.rs` / `configStore.ts` 新增持久化字段 `gitAiHintSeen`（默认 false，config.yaml 模板同步注释），由 configStore 的既有防抖写盘持久化。
+- 约束与权衡：只在「用户手敲回车」时拦截，历史↑召回后直接回车、快捷命令/粘贴执行都不触发（拿不到可靠的行首边界）；被拦截后原命令暂留 shell 输入行，关气泡即补发回车，AI 路径用 Ctrl+C 清行避免用户期间改行导致退格数错位；只用 `-m` 单行信息，正文/多段提交信息不支持；远端 exec 依赖登录 shell 支持 POSIX 语法；`--amend` 只读暂存区，暂存区为空时会提示先 add。
+- 验证：`cargo check` 通过、`cargo test git_ai::` 3 个单测（清洗/截断/引号）通过；改动的前端文件用 esbuild 做语法校验、Vue `<script setup>` 抽取校验通过；用 WebKitGTK + 真实组件样式离线渲染浅色/深色两套主题确认气泡排版、按钮层级、错误行与长文本换行正常。环境无 node 运行时，`vue-tsc --noEmit` / `vite build` 未执行，需实机确认：本地与 SSH 两种会话生成提交信息、Ctrl+C 清行后执行、二次回车直接执行、用过一次后不再弹出。
+
 ## 2026-12-12 添加主机弹窗认证行：下拉高度与输入框对齐 + 保存密码按钮移到输入框左侧
 - 背景/动机：认证方式下拉（密码/密钥）与密钥下拉都比同排输入框高一截，切换密码/密钥时弹窗高度还会跳 3px；密码框里的「保存为凭据对」软盘按钮常驻在输入框右内侧，挤占输入区域，且选中已管理密码时本就不该出现。
 - 关键改动点：

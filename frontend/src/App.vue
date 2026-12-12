@@ -36,6 +36,7 @@ import AboutDialog from "./components/AboutDialog.vue";
 import X11MissingDialog from "./components/X11MissingDialog.vue";
 import RootWarningOverlay from "./components/RootWarningOverlay.vue";
 import ShortcutConflictToast from "./components/ShortcutConflictToast.vue";
+import GitAiToast from "./components/GitAiToast.vue";
 import StatusBar from "./components/StatusBar.vue";
 import CommandCenter from "./components/CommandCenter.vue";
 import { getPanelIconSvg } from "./components/icons";
@@ -482,6 +483,8 @@ if (typeof window !== "undefined") {
   <RootWarningOverlay />
   <!-- 启动时的快捷键冲突气泡（右下角；配置加载后检查一次，改键即时反馈在设置页） -->
   <ShortcutConflictToast />
+  <!-- git commit 时的 AI 辅助气泡（右下角；拦截回车后由 gitAiStore 控制） -->
+  <GitAiToast />
 </template>
 
 <style>

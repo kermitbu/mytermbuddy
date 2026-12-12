@@ -313,4 +313,14 @@ export const zhDialogs: Record<string, string> = {
   "tips.app.selectAll.long": "全选当前终端里的可见文本内容",
   "tips.app.openSettings.text": "打开设置",
   "tips.app.openSettings.long": "打开设置页，可改主题、快捷键与终端选项",
+
+  // ===== Git 提交 AI 气泡 =====
+  "gitai.toast.title": "AI 辅助 Git 提交",
+  "gitai.toast.desc":
+    "检测到你正在执行 git commit。可以让 AI 根据暂存区改动生成提交信息，也可以直接执行原命令。",
+  "gitai.toast.generating": "正在读取暂存区改动并生成提交信息…",
+  "gitai.toast.generate": "AI 生成提交信息",
+  "gitai.toast.retry": "重试",
+  "gitai.toast.run": "直接执行",
+  "gitai.toast.close": "关闭并执行原命令",
 };
