@@ -1,5 +1,11 @@
 # AI 变更记录
 
+## 2026-12-12 字符高亮跟随滚动：新出现的同样字符自动补标
+- 背景/动机：高亮只在取色那一刻的可见行上落库，用户向上回看历史、或新输出把同样的行滚进视口时，那些位置没有底色；而高亮本来就是用来「扫一眼找出全部出现位置」的。
+- 关键改动点：`termRegistry.ts` 新增追踪表 `markTexts`（sessionId → 颜色 hex → 文本集合）及 `addMarkText` / `getMarkTexts` / `clearMarkTexts`、`isRangeCovered`；`TerminalCanvas.vue` 取色时把单行选区展开的那串文本登记为追踪串，`session-output` 回调新增 `syncWatchedMarks`——可见窗口签名（`display_offset` + 首末行号 + 末行时间戳）变化时按追踪串在当前可见行重新查找，只对还没被任何颜色覆盖的位置 `addCharMarks`；`clearCharMarkColor` / `clearAllCharMarks` / `dropSnapshot` 同步清理追踪串（否则清掉后一滚动又会自己长回来）。
+- 约束与权衡：不做事后全量补标——前端只持有当前可见快照，回滚历史在后端，补标只能随「行进入视口」增量进行（滚到哪标到哪，标过的行滚走再滚回仍在）；alt-screen（top/vim 等）行号不稳定，跳过补标；同一串再用另一色高亮时新出现的行沿用先登记的颜色（已覆盖位置不再叠第二层），换色仍需先按色清除。
+- 验证：`vue-tsc --noEmit` 除 TerminalCanvas.vue 既有的 6 条外无新增报错；签名未变时不重扫、已覆盖位置不进 `addCharMarks`，避免每次输出整屏查找与无谓重绘。
+
 ## 2026-12-12 右键菜单去掉「(ble.sh)」+ 高亮色板补齐到 10 色
 - 背景/动机：(1) 终端右键菜单项「启用 Shell 增强 (ble.sh)」里的括号是给实现方看的，对使用者是噪声；(2) 高亮色板只有 8 色，按 5 列排布时第二行留 3 个空位，且黄→绿、蓝→紫之间色相跨度偏大。
 - 关键改动点：`zh-terminal.ts` / `en-terminal.ts` 的 `term.ctxMenu.shellEnhance` 改为「启用 Shell 增强」/`Enable shell enhancement`（设置页的「Shell 增强 (ble.sh)」保持不变，那里括号是说明实现来源）；`theme/theme.ts` 的 `HIGHLIGHT_SWATCHES` 新增「青柠 `#a3e635`」与「靛蓝 `#7a5cff`」，按色相顺序插在黄/绿、蓝/紫之间，共 10 色。

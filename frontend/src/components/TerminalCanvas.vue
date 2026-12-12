@@ -2573,16 +2573,17 @@ const syncWatchedMarks = (snap: TermSnapshot) => {
   }
 };
 
+/** 本次冻结选区里被展开高亮的文本（仅单行选区可能有）：取色时登记为追踪串，供滚动补标 */
+let pendingMarkText = "";
+
 /**
  * 从当前冻结的选区 + 快照生成高亮输入（右键打开时调用一次）。
  * 复制 copySelection 的跨行切分规则（单行 / 首行 c0→cols / 中间整行 / 末行 0→c1），
  * 存显示列范围（宽字符占 2 列），并为每行附内容身份。alt-screen 内容每帧重绘、指纹持续失配，
- * 直接返回 null 让色板置灰，避免用户点了没反应。只覆盖当前可见行。
+ * 直接返回 null 让色板置灰，避免用户点了没反应。只覆盖当前可见行；
+ * 之后滚动 / 新输出带出的同样字符由 syncWatchedMarks 增量补标。
  * 单行选区额外展开全部同串（见 buildSameTextInputs），多行选区只标自身。
  */
-/** 本次冻结选区里被展开高亮的文本（仅单行选区可能有）：取色时登记为追踪串，供滚动补标 */
-let pendingMarkText = "";
-
 const buildMarkInputs = (): CharMarkInput[] | null => {
   pendingMarkText = "";
   const n = normSelection();
@@ -2621,6 +2622,7 @@ const buildMarkInputs = (): CharMarkInput[] | null => {
     const line = snap.lines.find((l) => l.row - snap.display_offset === n.r0);
     const sel = line ? rowSubText(line.runs, n.c0, n.c1).trim() : "";
     if (sel.length >= 2) {
+      pendingMarkText = sel;
       const seen = new Set(out.map((m) => `${m.lineNo}:${m.c0}:${m.c1}`));
       for (const m of buildSameTextInputs(sel, snap)) {
         const key = `${m.lineNo}:${m.c0}:${m.c1}`;
@@ -3103,6 +3105,7 @@ const onContextMenu = (e: MouseEvent) => {
 const closeCtxMenu = () => {
   ctxMenu.value = null;
   pendingMarkInputs = null;
+  pendingMarkText = "";
 };
 const onGlobalPointerDown = (e: PointerEvent) => {
   if (!ctxMenu.value) return;
@@ -3160,10 +3163,12 @@ const ctxClear = () => {
   closeCtxMenu();
 };
 
-/** 用冻结的选区输入 + 指定颜色打标；无有效输入（无选区/alt-screen）时不操作 */
+/** 用冻结的选区输入 + 指定颜色打标；无有效输入（无选区/alt-screen）时不操作。
+ *  同时把这串文本登记为追踪串：此后滚动冒出的同样字符自动跟着上色。 */
 const ctxApplyMark = (hex: string) => {
   if (props.sessionId && pendingMarkInputs) {
     addCharMarks(props.sessionId, hex, pendingMarkInputs);
+    if (pendingMarkText) addMarkText(props.sessionId, hex, pendingMarkText);
   }
   closeCtxMenu();
 };
@@ -3570,7 +3575,11 @@ onMounted(async () => {
       // 是「光标自己跑到倒数几行、发现时已错」的二次扰动源，已移除。
       // 用户主动回看历史由 term_scroll/滚动条显式驱动，不需要这里代为纠正。
       // 登记到全局快照表：供搜索面板遍历主窗体各终端的可见文本（非响应式，避免重渲）
-      if (props.sessionId) registerSnapshot(props.sessionId, snapshot);
+      if (props.sessionId) {
+        registerSnapshot(props.sessionId, snapshot);
+        // 已高亮文本的追踪：滚动 / 新输出带出的同样字符就地补标（已标的位置不重涂）
+        syncWatchedMarks(snapshot);
+      }
       // 收到首个含真实文本的输出（shell 提示符等）即收起「正在启动」遮罩
       if (snapshotHasContent(e.payload)) {
         gotFirstContent = true;
