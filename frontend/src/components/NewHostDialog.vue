@@ -209,6 +209,11 @@ const canConfirm = computed(() => {
   return !!selectedCredentialId.value || hostPassword.value.length > 0;
 });
 
+/** 密码保存按钮（软盘）：只在手动输入了密码、且没有引用已管理密码时出现，位置在输入框左侧 */
+const showSaveCredToggle = computed(
+  () => !selectedCredentialId.value && hostPassword.value.length > 0,
+);
+
 /** 密码模式下勾选：把输入的密码存为凭据对，主机改为引用凭据（改密码只需改秘钥库一处） */
 const savePasswordAsCredential = ref(false);
 /** 自动生成的凭据对 id：用户@地址（用户名留空退回地址），与秘钥面板展示一致 */
@@ -345,15 +350,9 @@ const gotoX11Settings = () => {
                   </svg>
                 </button>
               </span>
-              <input
-                v-model="hostPassword"
-                :class="{ 'has-tag': !!selectedCredentialId }"
-                :type="showHostPassword ? 'text' : 'password'"
-                :placeholder="session.editingHostId ? t('dialog.host.passwordPlaceholderEdit') : t('dialog.host.passwordPlaceholder')"
-                @keyup.enter="confirmHost"
-              />
+              <!-- 保存密码按钮：贴输入框左内侧，只有手动输入了密码时才出现 -->
               <button
-                v-if="!selectedCredentialId || savePasswordAsCredential"
+                v-if="showSaveCredToggle"
                 type="button"
                 class="pw-cred-toggle"
                 :class="{ active: savePasswordAsCredential }"
@@ -366,6 +365,13 @@ const gotoX11Settings = () => {
                   <path d="M5.5 13v-4h5v4" />
                 </svg>
               </button>
+              <input
+                v-model="hostPassword"
+                :class="{ 'has-tag': !!selectedCredentialId, 'has-save': showSaveCredToggle }"
+                :type="showHostPassword ? 'text' : 'password'"
+                :placeholder="session.editingHostId ? t('dialog.host.passwordPlaceholderEdit') : t('dialog.host.passwordPlaceholder')"
+                @keyup.enter="confirmHost"
+              />
               <button
                 v-if="!selectedCredentialId && hostPassword.length"
                 type="button"
@@ -739,6 +745,33 @@ const gotoX11Settings = () => {
 .modal-row .auth-mode-select {
   flex: 0 0 92px;
 }
+/* 原生 select 在 WebKit 下自带很高的内边距，明显比输入框高；若是强行压到输入框高度，
+   又会把文字上下裁掉。这里认证行的下拉改成自绘外观：高度与同行输入框一致，
+   箭头用跟随主题前景色的渐变绘制 */
+.host-form .modal-row .auth-mode-select,
+.host-form .modal-row .auth-key-select,
+.host-form .modal-row .pw-field input {
+  height: calc(var(--ui-font-size) + 13px);
+  box-sizing: border-box;
+}
+.host-form .modal-row .auth-mode-select,
+.host-form .modal-row .auth-key-select {
+  padding: 5px 24px 5px 8px;
+  /* 行盒高度必须落在内容盒内：否则列向 flex 的自动最小高度会把下拉顶高（26px→29px），
+     切换密码/密钥时弹窗跟着变高 */
+  line-height: calc(var(--ui-font-size) + 1px);
+  -webkit-appearance: none;
+  appearance: none;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--fg-muted) 50%),
+    linear-gradient(135deg, var(--fg-muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 14px) calc(50% - 2px),
+    calc(100% - 9px) calc(50% - 2px);
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+}
 /* 密码框 + 常驻显示/隐藏按钮（不依赖原生按钮的焦点态） */
 .pw-field {
   position: relative;
@@ -749,8 +782,12 @@ const gotoX11Settings = () => {
 .modal-row .pw-field input {
   flex: 1;
   min-width: 0;
-  /* 右侧常驻三个小按钮（软盘 / 明文切换 / 已存密码下拉），预留空间 */
-  padding-right: 76px;
+  /* 右侧两个小按钮（明文切换 / 已存密码下拉）、左侧一个保存按钮，分别预留空间 */
+  padding-right: 52px;
+}
+/* 左侧出现保存按钮时让出位置，避免图标压住输入内容 */
+.modal-row .pw-field input.has-save {
+  padding-left: 30px;
 }
 .pw-field input::-ms-reveal {
   display: none;
@@ -850,10 +887,10 @@ const gotoX11Settings = () => {
 .pw-toggle:hover {
   color: var(--fg);
 }
-/* 密码框右侧两个小按钮：凭据对保存开关（常驻，避免显隐抖动弹窗）+ 明文切换 */
+/* 保存为凭据对的开关：贴输入框左内侧，随「有密码输入且未引用已管理密码」显隐 */
 .pw-cred-toggle {
   position: absolute;
-  right: 51px;
+  left: 3px;
   top: 50%;
   transform: translateY(-50%);
   width: 22px;
@@ -889,9 +926,8 @@ const gotoX11Settings = () => {
   font-size: calc(var(--ui-font-size) - 2px);
 }
 .auth-key-select {
-  flex: 1;
+  /* 这里是列向 flex 容器：flex:1 会作用在主轴上把下拉撑高，宽度交给 stretch 铺满即可 */
   min-width: 0;
-  height: 28px;
   border: 1px solid var(--border-strong);
   border-radius: 4px;
   background: var(--bg-base);
