@@ -271,10 +271,54 @@ const jumpTo = (id: SectionId) => {
   el.scrollIntoView({ behavior: "smooth", block: "start" });
 };
 
+/** 数据目录（配置文件、数据库、加密机密所在）：绿色版固定在 exe 同级 .config，普通版可改，重启后生效 */
+const dataDir = ref({ path: "", portable: false, custom: false });
+const dataDirInput = ref("");
+const dataDirBusy = ref(false);
+const dataDirMsg = ref("");
+
+const loadDataDir = async () => {
+  try {
+    const info = await invoke<typeof dataDir.value>("get_data_dir");
+    dataDir.value = info;
+    dataDirInput.value = info.path;
+  } catch (err) {
+    console.error("get_data_dir failed:", err);
+  }
+};
+
+/** 选择目录：调用系统目录选择弹窗，只填输入框，仍需点保存才写入记录 */
+const pickDataDir = async () => {
+  const picked = await openFileDialog({
+    directory: true,
+    multiple: false,
+    title: t("settings.system.dataDir.pick"),
+  });
+  if (typeof picked === "string") dataDirInput.value = picked;
+};
+
+/** 保存数据目录：后端只写路径记录，真正的切换在下次启动，避免运行中迁移到一半 */
+const saveDataDir = async () => {
+  if (dataDirBusy.value) return;
+  dataDirBusy.value = true;
+  dataDirMsg.value = "";
+  try {
+    const info = await invoke<typeof dataDir.value>("set_data_dir", { path: dataDirInput.value });
+    dataDir.value = info;
+    dataDirInput.value = info.path;
+    dataDirMsg.value = t("settings.system.dataDir.saved");
+  } catch (err) {
+    dataDirMsg.value = String(err);
+  } finally {
+    dataDirBusy.value = false;
+  }
+};
+
 // 页面进入时读取系统集成状态与已保存的 API Key（关闭页面由标签栏负责，不在此监听 Esc）
 onMounted(() => {
   void loadShellIntegration();
   void loadApiKey();
+  void loadDataDir();
   // 滚动条与侧栏面板统一：原生滚动条置透明，可见 thumb 由 overlayScrollbar 自绘并渐隐
   scrollbarCleanups = [
     ...(bodyEl.value && pageEl.value
@@ -706,6 +750,35 @@ watch(
               />
               <span class="sp-switch-track" />
             </label>
+          </div>
+        </div>
+
+        <!-- 数据目录：绿色版固定不可改，普通版可指定，改动重启后生效 -->
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.system.dataDir.name") }}</div>
+            <div class="setting-desc">
+              {{
+                dataDir.portable
+                  ? t("settings.system.dataDir.portable")
+                  : t("settings.system.dataDir.desc")
+              }}
+            </div>
+          </div>
+          <div class="setting-control wide-control">
+            <input
+              v-model="dataDirInput"
+              type="text"
+              spellcheck="false"
+              :disabled="dataDir.portable || dataDirBusy"
+            />
+            <button class="mini-btn" :disabled="dataDir.portable || dataDirBusy" @click="pickDataDir">
+              {{ t("settings.system.dataDir.browse") }}
+            </button>
+            <button class="mini-btn" :disabled="dataDir.portable || dataDirBusy" @click="saveDataDir">
+              {{ t("settings.system.dataDir.save") }}
+            </button>
+            <span v-if="dataDirMsg" class="setting-hint">{{ dataDirMsg }}</span>
           </div>
         </div>
       </section>
@@ -1259,6 +1332,14 @@ watch(
   font-size: calc(var(--ui-font-size) - 1px);
   padding: 5px 8px;
   outline: none;
+}
+
+/* 设置项内的轻量提示（如「已保存，重启后生效」）：独占一行，不挤压控件 */
+.setting-hint {
+  flex-basis: 100%;
+  font-size: calc(var(--ui-font-size) - 2px);
+  color: var(--fg-dim);
+  text-align: right;
 }
 
 .setting-control select:focus,

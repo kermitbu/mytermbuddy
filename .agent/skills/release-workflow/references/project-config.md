@@ -60,6 +60,7 @@
 | Rust 检查 | `cargo check`、`cargo clippy -- -D warnings` |
 | 可执行文件 | `target/release/myterm.exe` |
 | 安装包目录 | `target/release/bundle/`（msi / nsis） |
+| 免安装包 | `target/release/bundle/portable/MyTerm_<version>_x64_portable.zip`（exe + 同级 `.config/.keep`，解压即用） |
 
 构建环境为 Windows + Git Bash。目标机仅需 WebView2 运行时。
 
@@ -77,7 +78,7 @@
 | Release 标题 | `MyTerm v<version>` |
 | Release 说明 | 仓库根目录 `RELEASE.md` 全文（Markdown） |
 | 发布状态 | 版本号带预发布后缀用 `pre`，否则 `latest` |
-| 附件来源 | `target/release/bundle/nsis/*.exe`、`target/release/bundle/msi/*.msi` |
+| 附件来源 | `target/release/bundle/nsis/*.exe`、`target/release/bundle/msi/*.msi`、`target/release/bundle/portable/*_portable.zip` |
 | 幂等行为 | 标签已存在跳过创建；Release 已存在则更新说明，不新建版本 |
 
 客户端里的工具名可能带服务前缀（如 `atomgit__publish_release`），以实际暴露的名字为准。

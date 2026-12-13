@@ -324,6 +324,8 @@ fn main() {
             secrets::secret_kv_set,
             secrets::secret_kv_remove,
             secrets::secret_kv_list,
+            config::get_data_dir,
+            config::set_data_dir,
             secrets::credential_list,
             secrets::credential_create,
             secrets::credential_delete,

@@ -115,7 +115,8 @@ python <SKILL_DIR>/scripts/bump_version.py <version> --root <repo>
 
 | 平台 | 产物 |
 | --- | --- |
-| Windows | `MyTerm_<version>_x64-setup.exe`（NSIS）、`MyTerm_<version>_x64_en-US.msi` |
+| Windows（安装版） | `MyTerm_<version>_x64-setup.exe`（NSIS）、`MyTerm_<version>_x64_en-US.msi` |
+| Windows（免安装） | `MyTerm_<version>_x64_portable.zip`：解压即用，配置、数据库与凭据写在 exe 同级 `.config` |
 | Linux | `myterm_<version>_amd64.deb`、`myterm_<version>_amd64.AppImage` |
 | macOS | `MyTerm_<version>_aarch64.dmg`（Apple 芯片）、`MyTerm_<version>_x64.dmg`（Intel） |
 
@@ -152,6 +153,16 @@ npm run tauri build
 - `target/release/myterm.exe`
 - `target/release/bundle/` 下的 msi / nsis 安装包
 
+**打包免安装（绿色）版**：复制 `myterm.exe` 到临时目录，创建同级的 `.config/.keep` 占位文件（应用见到 `.config` 目录即进入便携模式，数据写在这里），再压缩为 `MyTerm_<version>_x64_portable.zip` 放入 `target/release/bundle/portable/`：
+
+```powershell
+$stage = "target/release/bundle/portable/MyTerm_<version>"
+New-Item -ItemType Directory -Force -Path "$stage/.config" | Out-Null
+Copy-Item target/release/myterm.exe "$stage/"
+Set-Content "$stage/.config/.keep" ""
+Compress-Archive -Path "$stage/*" -DestinationPath "target/release/bundle/portable/MyTerm_<version>_x64_portable.zip" -Force
+```
+
 构建失败或产物缺失时中止，不打 tag、不推送，保留本地提交并向用户报告错误原文。其他项目按 `references/project-config.md` 中确认的构建命令与产物路径执行。
 
 ## 步骤 8：打 tag 并推送
@@ -174,7 +185,7 @@ git -C <repo> push origin v<version>
 推送成功后，通过 `atomgit-mcp` 建 Release 并挂载构建产物。MCP 只负责 Release 与附件，不替代 git 推送；顺序必须先推送 tag 再创建 Release。
 
 1. 读取仓库根目录 `RELEASE.md` 全文作为 Release 说明（`body`）。
-2. 收集产物：`target/release/bundle/nsis/*.exe` 与 `target/release/bundle/msi/*.msi`，全部列出，不遗漏。
+2. 收集产物：`target/release/bundle/nsis/*.exe`、`target/release/bundle/msi/*.msi` 与 `target/release/bundle/portable/*_portable.zip`，全部列出，不遗漏。
 3. 调用 MCP：
 
    ```

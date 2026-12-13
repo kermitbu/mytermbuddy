@@ -31,6 +31,12 @@ pub const DB_FILE: &str = "myterm.db";
 const LEGACY_DB_FILE: &str = "history.db";
 /// 默认用户配置目录（`~/.myterm`）
 const APP_DIR: &str = ".myterm";
+/// 便携（绿色）模式数据目录名：可执行程序同级的 `.config`，
+/// 配置文件、数据库、固定列表与加密机密统一放这里，整包可随 U 盘带走。
+const PORTABLE_DIR: &str = ".config";
+/// 自定义数据目录记录文件（存于 app_config_dir）：
+/// 数据目录自身不能存「数据目录在哪」，否则形成循环依赖。
+const DATA_DIR_FILE: &str = "data-dir.txt";
 /// 当前应用版本（Cargo.toml 的 version，形如 `0.8.3`）
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 数据版本标记文件名（内容为上次运行的应用版本，如 `0.8.3`）
@@ -323,7 +329,7 @@ impl AppConfig {
         format!(
             r#"# ============================================================
 # MyTerm 配置文件
-# 路径优先级：可执行程序同级 config.yaml > 用户目录 ~/.myterm/config.yaml
+# 路径优先级：可执行程序同级 .config 目录（绿色版）> 设置页指定的数据目录 > 用户目录 ~/.myterm/config.yaml
 # 设置页的修改会自动写回本文件并保留以下注释；手工修改后重启应用生效。
 # ============================================================
 
@@ -532,23 +538,118 @@ pub struct ConfigState {
     config: Mutex<AppConfig>,
 }
 
-/// 解析持久化数据目录（配置文件与命令历史数据库共用同一策略）：
-/// 1. 便携模式：可执行程序同级存在 `config.yaml` 时优先（绿色版可随包分发配置）；
-/// 2. 默认：用户目录下 `~/.myterm`。
+/// 解析持久化数据目录（配置文件、数据库、固定列表、加密机密共用同一策略）：
+/// 1. 便携（绿色）模式：可执行程序同级存在 `.config` 目录时优先，数据全部落在该目录；
+/// 2. 自定义目录：设置里指定过路径且可用时使用；
+/// 3. 默认：用户目录下 `~/.myterm`。
 pub fn resolve_data_dir(app: &AppHandle) -> PathBuf {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let portable = dir.join(CONFIG_FILE);
-            if portable.is_file() {
-                return dir.to_path_buf();
-            }
+    if let Some(dir) = portable_data_dir() {
+        return dir;
+    }
+    if let Some(dir) = custom_data_dir(app) {
+        return dir;
+    }
+    default_data_dir(app)
+}
+
+/// 便携模式判定：exe 同级 `.config` 目录存在即启用（绿色包出厂附带该目录）。
+/// 兼容早期约定——exe 同级直接放 `config.yaml` 时，仍把 exe 目录当作数据目录。
+fn portable_data_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let portable = dir.join(PORTABLE_DIR);
+    if portable.is_dir() {
+        return Some(portable);
+    }
+    if dir.join(CONFIG_FILE).is_file() {
+        return Some(dir.to_path_buf());
+    }
+    None
+}
+
+/// 自定义数据目录：路径记录在 app_config_dir 的 `data-dir.txt`。
+/// 目录不存在时尝试创建，创建失败则忽略记录（回退默认），避免配错路径后无法启动。
+fn custom_data_dir(app: &AppHandle) -> Option<PathBuf> {
+    let record = app.path().app_config_dir().ok()?.join(DATA_DIR_FILE);
+    let raw = std::fs::read_to_string(record).ok()?;
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let dir = PathBuf::from(raw);
+    if dir.is_dir() {
+        return Some(dir);
+    }
+    match std::fs::create_dir_all(&dir) {
+        Ok(_) => Some(dir),
+        Err(e) => {
+            log::warn!("自定义数据目录不可用（{raw}）：{e}，回退默认目录");
+            None
         }
     }
+}
+
+/// 默认数据目录：`~/.myterm`
+fn default_data_dir(app: &AppHandle) -> PathBuf {
     app.path()
         .home_dir()
         .map(|home| home.join(APP_DIR))
         // home_dir 极端失败时退回相对目录，至少保证程序可运行
         .unwrap_or_else(|_| PathBuf::from(APP_DIR))
+}
+
+/// 是否处于便携（绿色）模式：数据固定在可执行程序旁，设置页不允许改路径
+pub fn is_portable_mode() -> bool {
+    portable_data_dir().is_some()
+}
+
+/// 数据目录信息：设置页展示当前路径与来源
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DataDirInfo {
+    /// 当前生效的数据目录（绝对路径）
+    pub path: String,
+    /// 便携（绿色）模式：路径固定为 exe 同级 `.config`，不可修改
+    pub portable: bool,
+    /// 是否为用户在设置里指定的自定义路径
+    pub custom: bool,
+}
+
+/// 读取当前数据目录信息（设置页初始化用）
+#[tauri::command]
+pub fn get_data_dir(app: AppHandle) -> DataDirInfo {
+    let custom = portable_data_dir().is_none() && custom_data_dir(&app).is_some();
+    DataDirInfo {
+        path: resolve_data_dir(&app).display().to_string(),
+        portable: is_portable_mode(),
+        custom,
+    }
+}
+
+/// 设置自定义数据目录：空字符串表示恢复默认（`~/.myterm`）。
+/// 只写记录文件，真正的切换在下次启动生效，避免运行中迁移到一半的状态。
+#[tauri::command]
+pub fn set_data_dir(app: AppHandle, path: String) -> Result<DataDirInfo, String> {
+    if is_portable_mode() {
+        return Err("当前为绿色版，数据目录固定在可执行文件旁的 .config，不可修改".into());
+    }
+    let record = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("无法定位配置目录：{e}"))?
+        .join(DATA_DIR_FILE);
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        std::fs::remove_file(&record).ok();
+        return Ok(get_data_dir(app));
+    }
+    let dir = PathBuf::from(trimmed);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建目录失败：{e}"))?;
+    if let Some(parent) = record.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败：{e}"))?;
+    }
+    std::fs::write(&record, trimmed).map_err(|e| format!("写入数据目录记录失败：{e}"))?;
+    Ok(get_data_dir(app))
 }
 
 /// 解析配置文件路径：数据目录 + `config.yaml`
@@ -635,14 +736,6 @@ fn is_data_artifact(name: &str) -> bool {
         || name.starts_with("config.yaml.") // 写盘临时文件
 }
 
-/// 数据目录是否就是可执行程序所在目录（便携模式）
-fn is_next_to_exe(dir: &Path) -> bool {
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|p| p == dir))
-        .unwrap_or(false)
-}
-
 /// 清空数据目录（纯函数，便于单测）：把除保留项以外的条目移到
 /// `backup/data-<旧版本>-<时间戳>/`，移动失败时退回直接删除。返回处理的条目数。
 /// 只移不删：用户回退旧版本时仍能从 backup 找回主机与历史。
@@ -721,7 +814,8 @@ pub fn reset_data_if_outdated(app: &AppHandle) -> bool {
         return false;
     }
     let old = stored.unwrap_or_else(|| "旧版".to_string());
-    let portable = is_next_to_exe(&dir);
+    // 便携模式（数据在 exe 同级）不做清理备份，避免绿色包体积翻倍
+    let portable = portable_data_dir().as_deref() == Some(dir.as_path());
     match clear_data_dir(&dir, Some(old.as_str()), !portable) {
         Ok(0) => log::info!("应用版本 {old} → {APP_VERSION}：无历史数据需要清理"),
         Ok(n) => log::warn!(

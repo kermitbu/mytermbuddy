@@ -120,12 +120,10 @@ impl SecretsStore {
     }
 }
 
-/// 解析存储目录：优先 app_config_dir，失败回退临时目录。
+/// 解析存储目录：跟随数据目录（`<data_dir>/secrets`）。
+/// 这样便携（绿色）与自定义目录下，配置、数据库与机密始终在一起，整包可搬移。
 fn secrets_dir(app: &AppHandle) -> PathBuf {
-    app.path()
-        .app_config_dir()
-        .unwrap_or_else(|_| std::env::temp_dir())
-        .join("secrets")
+    crate::config::resolve_data_dir(app).join("secrets")
 }
 
 /// 旧应用标识的配置目录名。
@@ -135,57 +133,76 @@ fn secrets_dir(app: &AppHandle) -> PathBuf {
 /// 用户保存过密码的主机点开会因「凭据不存在」直接连接失败。
 const LEGACY_IDENTIFIER: &str = "com.myterm.app";
 
-/// 首次打开加密存储时，把旧标识目录下的 `master.key` + `secrets.bin` 搬到新目录。
+/// 首次打开加密存储时，把历史位置的 `master.key` + `secrets.bin` 搬到当前数据目录。
 ///
-/// 只在「新目录还没有 secrets.bin」时执行：新版一旦写过密文就不允许被旧文件覆盖。
+/// 候选来源按新到旧：
+/// 1. 当前应用标识的配置目录（0.9.0–0.9.3 的存储位置）；
+/// 2. 旧标识 `com.myterm.app` 的配置目录（0.9.0 之前）。
+/// 只在目标目录还没有 `secrets.bin` 时执行，避免覆盖新版已写入的数据；
 /// 主密钥与密文必须成对复制，否则密文解不开。
 fn migrate_legacy_secrets(app: &AppHandle, dir: &Path) {
-    // 新版已有密文：说明已经在用新目录写数据，保持现状
     if dir.join(SECRETS_FILE).exists() {
         return;
     }
     let Ok(config_dir) = app.path().app_config_dir() else {
         return;
     };
-    let Some(parent) = config_dir.parent() else {
-        return;
-    };
-    let legacy = parent.join(LEGACY_IDENTIFIER).join("secrets");
-    if !legacy.join(SECRETS_FILE).is_file() || !legacy.join(MASTER_FILE).is_file() {
-        return;
+    let mut sources = vec![config_dir.join("secrets")];
+    if let Some(parent) = config_dir.parent() {
+        sources.push(parent.join(LEGACY_IDENTIFIER).join("secrets"));
     }
-    let copied = std::fs::create_dir_all(dir)
-        .and_then(|_| std::fs::copy(legacy.join(MASTER_FILE), dir.join(MASTER_FILE)))
-        .and_then(|_| std::fs::copy(legacy.join(SECRETS_FILE), dir.join(SECRETS_FILE)));
-    match copied {
-        Ok(_) => {
-            log::info!("secrets: 已从旧标识目录迁移 {}", legacy.display());
-            cleanup_legacy(parent.join(LEGACY_IDENTIFIER));
+    for source in sources {
+        // 数据目录本身可能就是候选路径（自定义目录指到同处时），无需自搬
+        if source == dir {
+            continue;
         }
-        // 迁移失败不影响后续使用：只是仍读不到旧凭据，用户可重新填写
-        Err(e) => log::warn!("secrets: 从旧标识目录迁移失败: {e}"),
+        if !source.join(SECRETS_FILE).is_file() || !source.join(MASTER_FILE).is_file() {
+            continue;
+        }
+        let copied = std::fs::create_dir_all(dir)
+            .and_then(|_| std::fs::copy(source.join(MASTER_FILE), dir.join(MASTER_FILE)))
+            .and_then(|_| std::fs::copy(source.join(SECRETS_FILE), dir.join(SECRETS_FILE)));
+        match copied {
+            Ok(_) => {
+                log::info!("secrets: 已迁移 {}", source.display());
+                cleanup_source(&source);
+            }
+            // 迁移失败不影响后续使用：只是仍读不到旧凭据，用户可重新填写
+            Err(e) => log::warn!("secrets: 从 {} 迁移失败: {e}", source.display()),
+        }
+        return;
     }
 }
 
-/// 迁移成功后清理旧标识配置目录。
+/// 清理迁移后的来源目录。
 ///
-/// 旧版本已停止发布，凭据留在旧目录只会造成敏感数据双份留存；这里删掉旧 `secrets/`，
-/// 再把旧版遗留的 0 字节 `config.json` 去掉，目录为空时连同目录一起删除。
-/// 旧版本仍在运行导致文件占用时删除会失败，只记日志，不影响新版本使用。
-fn cleanup_legacy(legacy_dir: PathBuf) {
-    let legacy_secrets = legacy_dir.join("secrets");
-    if let Err(e) = std::fs::remove_dir_all(&legacy_secrets) {
-        log::warn!("secrets: 清理旧目录 {} 失败: {e}", legacy_secrets.display());
+/// - 来源是 `com.myterm.app/secrets`：旧版本已停止发布，连同空 `config.json` 与空目录一起清理；
+/// - 来源是当前标识的 `secrets`：只删该子目录，保留上层配置目录（WebView 缓存等仍在用）。
+/// 旧进程占用文件导致删除失败时只记日志，不影响新版本使用。
+fn cleanup_source(source: &Path) {
+    let legacy_identifier = std::ffi::OsStr::new(LEGACY_IDENTIFIER);
+    let is_old_identifier = source
+        .parent()
+        .and_then(|p| p.file_name())
+        .is_some_and(|name| name == legacy_identifier);
+    if let Err(e) = std::fs::remove_dir_all(source) {
+        log::warn!("secrets: 清理 {} 失败: {e}", source.display());
         return;
     }
+    if !is_old_identifier {
+        return;
+    }
+    let Some(parent) = source.parent() else {
+        return;
+    };
     // 只删确定为空的旧配置文件，避免误删用户手动放入的内容
-    let legacy_json = legacy_dir.join("config.json");
+    let legacy_json = parent.join("config.json");
     if legacy_json.metadata().map(|m| m.len() == 0).unwrap_or(false) {
         let _ = std::fs::remove_file(&legacy_json);
     }
     // remove_dir 仅在目录为空时成功，非空则保留
-    if std::fs::remove_dir(&legacy_dir).is_ok() {
-        log::info!("secrets: 已清理旧标识目录 {}", legacy_dir.display());
+    if std::fs::remove_dir(parent).is_ok() {
+        log::info!("secrets: 已清理旧标识目录 {}", parent.display());
     }
 }
 

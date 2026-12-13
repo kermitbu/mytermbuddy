@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-13 支持免安装（绿色）版与自定义数据目录
+- 背景/动机：用户希望提供免安装版本，并要求绿色版的配置与数据库放在 exe 同级 `.config`，同时允许软件设置配置文件存放路径。
+- 关键改动点：
+  - `src/config.rs`：`resolve_data_dir` 改为三级判定——exe 同级 `.config`（便携）> 设置里记录的自定义目录（`app_config_dir/data-dir.txt`）> 默认 `~/.myterm`；新增 `is_portable_mode`、`get_data_dir` / `set_data_dir` 命令（只写记录，重启生效，绿色版拒绝修改）；数据版本清理时的便携判定改用 `portable_data_dir`。
+  - `src/secrets.rs`：加密存储改为跟随数据目录 `<data_dir>/secrets`，迁移来源扩展为「当前标识配置目录」与「旧标识 `com.myterm.app`」两处，迁完清理来源；便携/自定义目录下机密随包搬移。
+  - `src/main.rs`：注册 `get_data_dir` / `set_data_dir`。
+  - `SettingsPage.vue` + `i18n.ts`：系统集成区新增「数据目录」项（显示路径、浏览选择、保存提示重启；绿色版禁用并说明固定在 `.config`）。
+  - 发版技能：构建步骤新增打包 `MyTerm_<version>_x64_portable.zip`（exe + `.config/.keep`），附件与安装包清单同步；README 增加免安装版说明。
+- 验证：`cargo check --bins --features tauri/custom-protocol` 与 `npm --prefix frontend run build` 通过。
+
 ## 2026-12-13 检查更新弹窗按钮调整（下载更新 / 前往发布页）
 - 背景/动机：用户点击「前往发布页」打开 AtomGit 页面显示「页面找不到」。核对该站发布详情实际路由是 `/tags/{tag}`，`/releases/tag/{tag}` 会 404。用户随后要求：原「前往发布页」改为直接下载更新，原「重新检查」改为「前往发布页」。
 - 关键改动点：

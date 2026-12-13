@@ -309,6 +309,16 @@ const baseZh: Record<string, string> = {
   "settings.system.rightMenu.desc":
     "在文件夹或其空白处右键显示「在此目录打开 MyTerm」；点击后在当前窗口新建终端 tab，并直接以该目录为起始工作目录。",
   "settings.system.rightMenu.toggle": "启用/禁用右键菜单",
+  // 数据目录：配置、数据库与加密机密的位置
+  "settings.system.dataDir.name": "数据目录",
+  "settings.system.dataDir.desc":
+    "配置文件、数据库与加密凭据的存放位置。修改后重启应用生效；原目录数据不会自动搬移，需要时请手动复制。",
+  "settings.system.dataDir.portable":
+    "当前为绿色版，数据固定存放在可执行文件旁的 .config 目录，随程序一起搬移。",
+  "settings.system.dataDir.pick": "选择数据目录",
+  "settings.system.dataDir.browse": "浏览",
+  "settings.system.dataDir.save": "保存",
+  "settings.system.dataDir.saved": "已保存，重启应用后生效",
 };
 
 /** 英文文案：键与中文一一对应（缺键时回退中文） */
@@ -623,6 +633,16 @@ const baseEn: Record<string, string> = {
   "settings.system.rightMenu.desc":
     "Right-click a folder or its background to see \"Open MyTerm here\"; clicking it creates a terminal tab in the current window starting in that directory.",
   "settings.system.rightMenu.toggle": "Enable/disable the context menu",
+  // Data directory: where config, database and encrypted secrets live
+  "settings.system.dataDir.name": "Data directory",
+  "settings.system.dataDir.desc":
+    "Where the config file, database and encrypted credentials are stored. Changes take effect after restart; existing data is not moved automatically, copy it manually if needed.",
+  "settings.system.dataDir.portable":
+    "Portable build: data stays in the .config folder next to the executable and moves with the program.",
+  "settings.system.dataDir.pick": "Choose data directory",
+  "settings.system.dataDir.browse": "Browse",
+  "settings.system.dataDir.save": "Save",
+  "settings.system.dataDir.saved": "Saved. Restart the app to apply.",
 };
 
 /** 中文总表：外壳/设置页 + 各区域分片 */

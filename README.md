@@ -179,6 +179,18 @@ target/release/bundle/                    msi / nsis 安装包（Windows）
 
 前端资源会被编入二进制，运行时不依赖 Node、Rust 或前端目录，目标机仅需 WebView2 运行时（Windows 10/11 通常已预装）。
 
+### 4. 免安装（绿色）版
+
+`target/release/myterm.exe` 本身就是免安装可执行文件。若在 exe 同级创建 `.config` 目录后再运行，应用进入便携模式：配置、数据库、固定列表与加密凭据全部写在 `.config` 内，整个目录可拷到 U 盘随身携带。
+
+```
+MyTerm/
+├── myterm.exe
+└── .config/          # 首次运行后自动生成 config.yaml、myterm.db、secrets 等
+```
+
+普通安装版也可以在「设置 → 系统集成 → 数据目录」里指定自定义数据目录（重启后生效）；绿色版该选项固定为 exe 同级 `.config`，不允许修改。
+
 如需静态链接 C 运行库（在 Bash 中执行）：
 
 ```bash
@@ -186,7 +198,7 @@ cargo clean
 RUSTFLAGS="-C target-feature=+crt-static" npm run tauri build
 ```
 
-### 4. 单项校验
+### 5. 单项校验
 
 ```bash
 # 前端类型检查 + 构建
