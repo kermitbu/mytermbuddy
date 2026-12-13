@@ -13,6 +13,7 @@ use russh::client::Handle;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 use sysinfo::{Disks, System};
 use tauri::State;
 
@@ -53,13 +54,62 @@ pub struct ResourceSnapshot {
     pub load15: f64,
     /// 开机时长（秒）
     pub uptime_secs: u64,
+    /// 磁盘读速率（字节/秒，两次采样的增量；首帧为 0）
+    pub disk_read_bps: f64,
+    /// 磁盘写速率（字节/秒，同上）
+    pub disk_write_bps: f64,
+    /// IO 等待占比（%，Linux iowait；其他平台 / 首次采样为 None）
+    pub iowait_percent: Option<f64>,
 }
 
-/// CPU 增量状态：上次采集的 (busy 节拍, total 节拍)，用于算百分比（按 session_id 隔离）。
-static CPU_PREV: OnceLock<Mutex<HashMap<String, (u64, u64)>>> = OnceLock::new();
+/// CPU 增量状态：上次采集的 (busy 节拍, total 节拍, iowait 节拍)，用于算百分比（按 session_id 隔离）。
+static CPU_PREV: OnceLock<Mutex<HashMap<String, (u64, u64, u64)>>> = OnceLock::new();
 
-fn cpu_prev() -> &'static Mutex<HashMap<String, (u64, u64)>> {
+fn cpu_prev() -> &'static Mutex<HashMap<String, (u64, u64, u64)>> {
     CPU_PREV.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 磁盘吞吐增量状态：上次累计 (读字节, 写字节, 采样时刻)，按 session_id 隔离。
+static DISK_PREV: OnceLock<Mutex<HashMap<String, (u64, u64, Instant)>>> = OnceLock::new();
+
+/// 由累计读写字节算出字节/秒；首帧或计数器回绕（重启）返回 0。
+fn disk_rates(session_id: &str, read_bytes: u64, write_bytes: u64) -> (f64, f64) {
+    let now = Instant::now();
+    let mut prev = DISK_PREV
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap();
+    let rates = match prev.get(session_id) {
+        Some(&(pr, pw, at)) if read_bytes >= pr && write_bytes >= pw => {
+            let secs = now.duration_since(at).as_secs_f64();
+            if secs > 0.05 {
+                (
+                    (read_bytes - pr) as f64 / secs,
+                    (write_bytes - pw) as f64 / secs,
+                )
+            } else {
+                (0.0, 0.0)
+            }
+        }
+        _ => (0.0, 0.0),
+    };
+    prev.insert(session_id.to_string(), (read_bytes, write_bytes, now));
+    rates
+}
+
+/// 是否为整盘设备名：分区（sda1 / nvme0n1p1）、loop、dm/md 等不参与吞吐累计，
+/// 避免同一份 IO 被分区 / 逻辑卷重复计算。
+fn is_whole_disk(name: &str) -> bool {
+    if let Some(rest) = name.strip_prefix("nvme") {
+        return rest.contains('n') && !rest.contains('p');
+    }
+    if let Some(rest) = name.strip_prefix("mmcblk") {
+        return !rest.contains('p');
+    }
+    ["xvd", "sd", "vd", "hd"]
+        .iter()
+        .find_map(|p| name.strip_prefix(p))
+        .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_lowercase()))
 }
 
 /// 取会话底层 russh Handle（Arc 共享，不影响原 PTY 会话）。
@@ -196,6 +246,8 @@ pub async fn monitor_snapshot(
         "echo MEMF $(awk '/^MemAvailable/{print $2}' /proc/meminfo);",
         // 磁盘按挂载点整表输出（-P 保证每个文件系统一行），用标记包裹便于按块解析
         "echo DISK_BEGIN; df -B1 -P 2>/dev/null; echo DISK_END;",
+        // 整盘读写扇区累计（/proc/diskstats），用于算读写速率
+        "echo DSTAT_BEGIN; cat /proc/diskstats 2>/dev/null; echo DSTAT_END;",
         "echo UP $(awk '{print $1}' /proc/uptime);",
     );
     let out = run_exec(&handle, cmd).await?;
@@ -209,6 +261,9 @@ fn parse_snapshot(session_id: &str, out: &str) -> Result<ResourceSnapshot, Strin
     let mut mem_avail_kib = 0u64;
     let mut disks: Vec<DiskUsage> = Vec::new();
     let mut in_disks = false;
+    let mut in_dstat = false;
+    let mut disk_read_bytes = 0u64;
+    let mut disk_write_bytes = 0u64;
     let mut load1 = 0.0f64;
     let mut load5 = 0.0f64;
     let mut load15 = 0.0f64;
@@ -216,6 +271,7 @@ fn parse_snapshot(session_id: &str, out: &str) -> Result<ResourceSnapshot, Strin
 
     let mut busy = 0u64;
     let mut total = 0u64;
+    let mut iowait = 0u64;
 
     for line in out.lines() {
         let trimmed = line.trim();
@@ -225,6 +281,27 @@ fn parse_snapshot(session_id: &str, out: &str) -> Result<ResourceSnapshot, Strin
         }
         if trimmed == "DISK_END" {
             in_disks = false;
+            continue;
+        }
+        if trimmed == "DSTAT_BEGIN" {
+            in_dstat = true;
+            continue;
+        }
+        if trimmed == "DSTAT_END" {
+            in_dstat = false;
+            continue;
+        }
+        // /proc/diskstats：主设备号 次设备号 设备名 读完成 读合并 读扇区 … 写扇区（第 10 列）
+        if in_dstat {
+            let f: Vec<&str> = trimmed.split_whitespace().collect();
+            if f.len() >= 10 && is_whole_disk(f[2]) {
+                if let (Ok(sr), Ok(sw)) = (f[5].parse::<u64>(), f[9].parse::<u64>()) {
+                    disk_read_bytes =
+                        disk_read_bytes.saturating_add(sr.saturating_mul(512));
+                    disk_write_bytes =
+                        disk_write_bytes.saturating_add(sw.saturating_mul(512));
+                }
+            }
             continue;
         }
         if in_disks {
@@ -257,7 +334,7 @@ fn parse_snapshot(session_id: &str, out: &str) -> Result<ResourceSnapshot, Strin
                 if n.len() >= 4 {
                     total = n.iter().sum();
                     let idle = n[3];
-                    let iowait = n.get(4).copied().unwrap_or(0);
+                    iowait = n.get(4).copied().unwrap_or(0);
                     busy = total.saturating_sub(idle).saturating_sub(iowait);
                 }
             }
@@ -299,22 +376,29 @@ fn parse_snapshot(session_id: &str, out: &str) -> Result<ResourceSnapshot, Strin
         }
     }
 
-    // CPU 百分比：基于两次采样的节拍增量（首帧无基线 → 0）
+    // CPU / IO 等待百分比：基于两次采样的节拍增量（首帧无基线 → 0）
     let mut prev = cpu_prev().lock().unwrap();
-    let cpu_percent = match prev.get(session_id) {
-        Some(&(pbusy, ptotal)) if ptotal < total => {
+    let (cpu_percent, iowait_percent) = match prev.get(session_id) {
+        Some(&(pbusy, ptotal, piowait)) if ptotal < total => {
             let d_total = total - ptotal;
-            let d_busy = busy.saturating_sub(pbusy);
             if d_total > 0 {
-                (d_busy as f64 / d_total as f64) * 100.0
+                let d_busy = busy.saturating_sub(pbusy);
+                let d_iowait = iowait.saturating_sub(piowait);
+                (
+                    (d_busy as f64 / d_total as f64) * 100.0,
+                    (d_iowait as f64 / d_total as f64) * 100.0,
+                )
             } else {
-                0.0
+                (0.0, 0.0)
             }
         }
-        _ => 0.0,
+        _ => (0.0, 0.0),
     };
-    prev.insert(session_id.to_string(), (busy, total));
+    prev.insert(session_id.to_string(), (busy, total, iowait));
     drop(prev);
+
+    let (disk_read_bps, disk_write_bps) =
+        disk_rates(session_id, disk_read_bytes, disk_write_bytes);
 
     let mem_used_kib = mem_total_kib.saturating_sub(mem_avail_kib);
 
@@ -328,6 +412,9 @@ fn parse_snapshot(session_id: &str, out: &str) -> Result<ResourceSnapshot, Strin
         load5,
         load15,
         uptime_secs,
+        disk_read_bps,
+        disk_write_bps,
+        iowait_percent: Some(iowait_percent),
     })
 }
 
@@ -346,13 +433,27 @@ fn local_system() -> Result<&'static Mutex<System>, String> {
     .map_err(|e| e.clone())
 }
 
-/// 本地磁盘用量：按挂载点列出每块磁盘 / 文件系统（sysinfo 直接给挂载点与文件系统类型），
-/// 再交 `finalize_disks` 剔虚拟文件系统、去重、根分区（Windows 系统盘）置顶。
-fn local_disks() -> Vec<DiskUsage> {
-    let Ok(disks) = Disks::new_with_refreshed_list() else {
-        return Vec::new();
+/// 本地磁盘列表（sysinfo 单例）：每轮 refresh 一次，同时取「自上次刷新以来」的读写字节。
+static LOCAL_DISKS: OnceLock<Mutex<Option<Disks>>> = OnceLock::new();
+/// 本地 IO 采样时刻：sysinfo 给的是增量字节，需要除以真实轮询间隔得到速率。
+static LOCAL_IO_AT: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+/// 本地 CPU 节拍基线：算 iowait 占比（仅 Linux 有 /proc/stat）。
+static LOCAL_CPU_PREV: OnceLock<Mutex<Option<(u64, u64)>>> = OnceLock::new();
+
+/// 本地磁盘用量 + 本轮读写字节增量（usage 为「自上次 refresh 以来」的字节数）。
+fn local_disks() -> (Vec<DiskUsage>, u64, u64) {
+    let cell = LOCAL_DISKS.get_or_init(|| Mutex::new(None));
+    let Ok(mut guard) = cell.lock() else {
+        return (Vec::new(), 0, 0);
     };
-    let list = (&disks)
+    if guard.is_none() {
+        *guard = Disks::new_with_refreshed_list().ok();
+    }
+    let Some(disks) = guard.as_mut() else {
+        return (Vec::new(), 0, 0);
+    };
+    disks.refresh(false);
+    let list = (&*disks)
         .into_iter()
         .map(|d| {
             let total = d.total_space();
@@ -371,7 +472,68 @@ fn local_disks() -> Vec<DiskUsage> {
             }
         })
         .collect();
-    finalize_disks(list)
+    let (read, write) = (&*disks).into_iter().fold((0u64, 0u64), |(r, w), d| {
+        let usage = d.usage();
+        (
+            r.saturating_add(usage.read_bytes),
+            w.saturating_add(usage.written_bytes),
+        )
+    });
+    (finalize_disks(list), read, write)
+}
+
+/// 把本轮增量字节换算成字节/秒（首帧无基线 → 0）。
+fn local_io_rates(read_bytes: u64, write_bytes: u64) -> (f64, f64) {
+    let now = Instant::now();
+    let mut at = LOCAL_IO_AT
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap();
+    let rates = match *at {
+        Some(prev) => {
+            let secs = now.duration_since(prev).as_secs_f64();
+            if secs > 0.05 {
+                (read_bytes as f64 / secs, write_bytes as f64 / secs)
+            } else {
+                (0.0, 0.0)
+            }
+        }
+        None => (0.0, 0.0),
+    };
+    *at = Some(now);
+    rates
+}
+
+/// 本地 IO 等待占比：Linux 直接读 /proc/stat（sysinfo 不提供 iowait），其他平台返回 None。
+#[cfg(target_os = "linux")]
+fn local_iowait_percent() -> Option<f64> {
+    let stat = std::fs::read_to_string("/proc/stat").ok()?;
+    let line = stat.lines().find(|l| l.starts_with("cpu "))?;
+    let n = nums(line);
+    if n.len() < 5 {
+        return None;
+    }
+    let total: u64 = n.iter().sum();
+    let iowait = n[4];
+    let mut prev = LOCAL_CPU_PREV
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .ok()?;
+    let pct = match *prev {
+        Some((ptotal, piowait)) if total > ptotal => {
+            let d_total = total - ptotal;
+            let pct = (iowait.saturating_sub(piowait) as f64 / d_total as f64) * 100.0;
+            Some(pct.clamp(0.0, 100.0))
+        }
+        _ => None,
+    };
+    *prev = Some((total, iowait));
+    pct
+}
+
+#[cfg(not(target_os = "linux"))]
+fn local_iowait_percent() -> Option<f64> {
+    None
 }
 
 /// 采集本地主机资源快照（字段与远端完全一致，前端同一套渲染）。
@@ -391,23 +553,41 @@ pub async fn local_monitor_snapshot() -> Result<ResourceSnapshot, String> {
             System::load_average().unwrap_or_default(),
         )
     };
+    let (disks, read_bytes, write_bytes) = local_disks();
+    let (disk_read_bps, disk_write_bps) = local_io_rates(read_bytes, write_bytes);
     Ok(ResourceSnapshot {
         cpu_percent,
         cpu_cores: cpu_cores.max(1),
         // sysinfo 内存单位为字节，快照结构沿用远端 /proc 的 KiB
         mem_total_kib: mem_total / 1024,
         mem_used_kib: mem_used / 1024,
-        disks: local_disks(),
+        disks,
         load1: load.one,
         load5: load.five,
         load15: load.fifteen,
         uptime_secs: uptime,
+        disk_read_bps,
+        disk_write_bps,
+        iowait_percent: local_iowait_percent(),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 只有整盘参与吞吐统计：分区、loop、dm 等设备必须排除，避免重复累计。
+    #[test]
+    fn whole_disk_filter_skips_partitions_and_virtual_devices() {
+        for name in ["sda", "sdb", "vda", "xvda", "nvme0n1", "mmcblk0", "hda"] {
+            assert!(is_whole_disk(name), "{name} 应计入磁盘吞吐");
+        }
+        for name in [
+            "sda1", "vda2", "nvme0n1p1", "mmcblk0p2", "loop0", "dm-0", "md0", "sr0",
+        ] {
+            assert!(!is_whole_disk(name), "{name} 不应计入磁盘吞吐");
+        }
+    }
 
     /// df 整表解析：虚拟文件系统 / overlay 视图被剔除，根分区置顶，其余按挂载点排序。
     #[test]

@@ -60,6 +60,35 @@
         </div>
       </div>
 
+      <!-- 磁盘 I/O：读写速率 + IO 等待（Linux 才有 iowait，其他平台显示 —） -->
+      <div class="m-card m-io">
+        <div class="m-card-head">
+          <span class="m-card-title">{{ t("monitor.diskIo") }}</span>
+        </div>
+        <div class="load-row">
+          <div class="load-cell">
+            <span class="load-k">{{ t("monitor.ioRead") }}</span>
+            <span class="load-v">{{ fmtRate(snap.disk_read_bps) }}</span>
+          </div>
+          <div class="load-cell">
+            <span class="load-k">{{ t("monitor.ioWrite") }}</span>
+            <span class="load-v">{{ fmtRate(snap.disk_write_bps) }}</span>
+          </div>
+          <div class="load-cell">
+            <span class="load-k">{{ t("monitor.iowait") }}</span>
+            <span
+              class="load-v"
+              :style="{
+                color:
+                  snap.iowait_percent == null ? undefined : gaugeColor(snap.iowait_percent),
+              }"
+            >
+              {{ snap.iowait_percent == null ? "—" : `${snap.iowait_percent.toFixed(1)}%` }}
+            </span>
+          </div>
+        </div>
+      </div>
+
       <!-- 磁盘：按挂载点 / 文件系统逐个列出（根分区 / 系统盘在最前） -->
       <div class="m-card m-disk">
         <div class="m-card-head">
@@ -136,6 +165,12 @@ interface ResourceSnapshot {
   load5: number;
   load15: number;
   uptime_secs: number;
+  /** 磁盘读速率（字节/秒，首帧为 0） */
+  disk_read_bps: number;
+  /** 磁盘写速率（字节/秒，首帧为 0） */
+  disk_write_bps: number;
+  /** IO 等待占比（%），非 Linux 或首次采样为 null */
+  iowait_percent: number | null;
 }
 
 const panel = usePanelStore();
@@ -226,6 +261,12 @@ function fmtKib(kib: number): string {
   if (kib < 1024) return `${kib} KiB`;
   if (kib < 1024 * 1024) return `${(kib / 1024).toFixed(1)} MiB`;
   return `${(kib / 1024 / 1024).toFixed(2)} GiB`;
+}
+
+/** 字节速率：不足 1 B/s 视为 0，其余按 fmtBytes 分档后补 /s */
+function fmtRate(bps: number): string {
+  if (!Number.isFinite(bps) || bps < 1) return "0 B/s";
+  return `${fmtBytes(bps)}/s`;
 }
 
 function fmtBytes(b: number): string {
