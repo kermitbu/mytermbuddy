@@ -1,0 +1,286 @@
+<!-- 组件职责：检查更新弹窗（全局挂载，拉取 AtomGit 最新 Release 并与当前版本比较） -->
+<script setup lang="ts">
+/**
+ * UpdateDialog —— 「检查更新」弹窗（标题栏应用菜单触发）。
+ *
+ * 显隐由 panelStore.showUpdateDialog 控制，在 App.vue 全局挂载一次并 Teleport 到 body。
+ * 打开时自动检查一次，也可点「重新检查」重试；只展示信息、不自动下载或安装，
+ * 用户点「前往发布页」用系统浏览器打开对应 Release。
+ * 关闭方式：遮罩点击 / Esc / 「关闭」按钮；Esc 在 window 捕获阶段拦截。
+ *
+ * 数据来源：最新版本由后端 check_update command（AtomGit OpenAPI GET releases 列表）拉取；
+ * 当前版本用 @tauri-apps/api/app 的 getVersion() 独立读取，不依赖检查结果——
+ * 这样即使检查失败或浏览器预览（无 Rust 后端，回退 package.json），当前版本始终可见。
+ */
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { invoke } from "@tauri-apps/api/core";
+import { getVersion } from "@tauri-apps/api/app";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { version as pkgVersion } from "../../package.json";
+import { usePanelStore } from "../stores/panelStore";
+import { t } from "../lib/i18n";
+
+const store = usePanelStore();
+
+interface UpdateInfo {
+  current: string;
+  latest: string;
+  hasUpdate: boolean;
+  url: string;
+  publishedAt: string;
+  notes: string;
+}
+
+type CheckState = "idle" | "checking" | "ok" | "failed";
+const state = ref<CheckState>("idle");
+const info = ref<UpdateInfo | null>(null);
+const errText = ref("");
+/** 当前版本：独立于检查结果，打开即读取，避免检查失败时显示成横杠 */
+const currentVersion = ref<string>(pkgVersion);
+
+const statusText = computed(() => {
+  switch (state.value) {
+    case "checking":
+      // 检查中不在头部徽章显示，改在「最新版本」值处提示（见模板）
+      return "";
+    case "ok":
+      return info.value?.hasUpdate ? t("update.statusAvailable") : t("update.statusLatest");
+    case "failed":
+      // 失败标志也放进「最新版本」框（见 latestValue），头部徽章不重复显示
+      return "";
+    default:
+      return t("update.statusIdle");
+  }
+});
+const statusClass = computed(() => {
+  if (state.value === "ok") return info.value?.hasUpdate ? "available" : "latest";
+  return "idle";
+});
+/** 「最新版本」框的值：检查中/失败时显示状态标志，成功时显示版本号 */
+const latestValue = computed(() => {
+  if (state.value === "checking") return t("update.statusChecking");
+  if (state.value === "failed") return t("update.statusFailed");
+  return info.value?.latest || "—";
+});
+/** 发布时间只取日期部分（ISO 字符串），避免时区时间串过长 */
+const publishedDate = computed(() => info.value?.publishedAt?.slice(0, 10) || "—");
+
+/** 是否在 Tauri 运行时内：浏览器预览无 IPC，直接给明确提示，不调用 invoke */
+const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+/** 前端兜底超时：需大于后端 reqwest 的 15s 超时，否则会抢先报笼统超时、盖住后端真实错误 */
+const CHECK_TIMEOUT_MS = 35000;
+
+const check = async () => {
+  if (!isTauri) {
+    errText.value = "浏览器预览不支持检查更新，请在 MyTerm 应用内使用。";
+    state.value = "failed";
+    return;
+  }
+  state.value = "checking";
+  errText.value = "";
+  info.value = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("检查超时，请稍后重试")), CHECK_TIMEOUT_MS);
+    });
+    info.value = await Promise.race([invoke<UpdateInfo>("check_update"), timeout]);
+    state.value = "ok";
+  } catch (err) {
+    errText.value = String(err);
+    state.value = "failed";
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+};
+
+const openRelease = () => {
+  if (!info.value?.url) return;
+  void openUrl(info.value.url);
+};
+
+const close = () => (store.showUpdateDialog = false);
+
+/** Esc 在捕获阶段关闭，避免事件继续到达终端 IME 承载层 */
+const onGlobalKeydown = (e: KeyboardEvent) => {
+  if (!store.showUpdateDialog || e.key !== "Escape") return;
+  e.preventDefault();
+  e.stopPropagation();
+  close();
+};
+
+const closeBtnEl = ref<HTMLButtonElement | null>(null);
+watch(
+  () => store.showUpdateDialog,
+  (open) => {
+    if (!open) return;
+    void check();
+    void nextTick(() => closeBtnEl.value?.focus());
+  },
+);
+
+onMounted(() => {
+  window.addEventListener("keydown", onGlobalKeydown, true);
+  // 浏览器预览无 IPC，保留 package.json 的版本；Tauri 下用真实应用版本
+  void getVersion()
+    .then((v) => (currentVersion.value = v))
+    .catch(() => {});
+});
+onUnmounted(() => window.removeEventListener("keydown", onGlobalKeydown, true));
+</script>
+
+<template>
+  <Teleport to="body">
+    <div v-if="store.showUpdateDialog" class="modal-mask" @click.self="close">
+      <div class="modal update-dialog" role="dialog" aria-modal="true" :aria-label="t('update.aria')">
+        <div class="modal-body update-body">
+          <div class="update-head">
+            <span class="update-title">{{ t("update.title") }}</span>
+            <span v-if="statusText" class="update-status" :class="statusClass">{{ statusText }}</span>
+          </div>
+
+          <div class="update-grid">
+            <div class="update-item">
+              <span class="update-item-label">{{ t("update.current") }}</span>
+              <code class="update-item-value">{{ currentVersion }}</code>
+            </div>
+            <div class="update-item">
+              <span class="update-item-label">{{ t("update.latest") }}</span>
+              <code class="update-item-value" :class="{ 'is-checking': state === 'checking', 'is-failed': state === 'failed' }">{{ latestValue }}</code>
+            </div>
+            <div class="update-item">
+              <span class="update-item-label">{{ t("update.published") }}</span>
+              <code class="update-item-value">{{ publishedDate }}</code>
+            </div>
+          </div>
+
+          <div v-if="state === 'failed'" class="update-error">{{ errText }}</div>
+          <template v-else-if="state === 'ok' && info">
+            <div class="update-notes-label">{{ t("update.notes") }}</div>
+            <pre class="update-notes">{{ info.notes || t("update.notesEmpty") }}</pre>
+          </template>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" :disabled="state === 'checking'" @click="check">
+            {{ t("update.recheck") }}
+          </button>
+          <button v-if="info?.hasUpdate" class="btn ok" @click="openRelease">
+            {{ t("update.openRelease") }}
+          </button>
+          <button ref="closeBtnEl" class="btn" @click="close">{{ t("update.close") }}</button>
+        </div>
+      </div>
+    </div>
+  </Teleport>
+</template>
+
+<style scoped src="./side-panel-shared.css"></style>
+<style scoped>
+.update-dialog {
+  width: 520px;
+  max-width: 92vw;
+  overflow: hidden;
+}
+.update-body {
+  padding: 22px 24px 16px;
+  gap: 14px;
+}
+.update-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.update-title {
+  font-size: calc(var(--ui-font-size) + 4px);
+  font-weight: 600;
+}
+.update-status {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: calc(var(--ui-font-size) - 2px);
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  color: var(--fg-muted);
+}
+.update-status.latest {
+  color: var(--success);
+  border-color: var(--success);
+}
+.update-status.available {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.update-status.failed {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+.update-desc {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: calc(var(--ui-font-size) - 1px);
+  line-height: 1.6;
+}
+.update-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.update-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-base);
+}
+.update-item-label {
+  color: var(--fg-muted);
+  font-size: calc(var(--ui-font-size) - 2px);
+}
+.update-item-value {
+  color: var(--fg);
+  font-family: var(--nerd-font);
+  font-size: calc(var(--ui-font-size) - 1px);
+  word-break: break-all;
+}
+.update-item-value.is-checking {
+  color: var(--fg-muted);
+}
+.update-item-value.is-failed {
+  color: var(--danger);
+}
+.update-notes-label {
+  color: var(--fg-muted);
+  font-size: calc(var(--ui-font-size) - 2px);
+}
+.update-notes {
+  margin: 0;
+  /* 发布说明可能很长：给足阅读高度并内部滚动（滚动条悬停才显现，避免误以为内容到此结束） */
+  max-height: min(45vh, 420px);
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-base);
+  color: var(--fg);
+  font-family: var(--nerd-font);
+  font-size: calc(var(--ui-font-size) - 2px);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+.update-error {
+  padding: 10px 12px;
+  border: 1px solid var(--danger);
+  border-radius: 8px;
+  color: var(--danger);
+  font-size: calc(var(--ui-font-size) - 1px);
+  line-height: 1.5;
+  word-break: break-word;
+  user-select: text;
+}
+</style>

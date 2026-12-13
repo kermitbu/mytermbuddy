@@ -329,4 +329,21 @@ export const zhDialogs: Record<string, string> = {
   "gitai.toast.retry": "重试",
   "gitai.toast.run": "直接执行",
   "gitai.toast.close": "关闭并执行原命令",
+
+  // ===== UpdateDialog（检查更新）=====
+  "update.title": "检查更新",
+  "update.aria": "检查更新",
+  "update.current": "当前版本",
+  "update.latest": "最新版本",
+  "update.published": "发布时间",
+  "update.statusIdle": "尚未检查",
+  "update.statusChecking": "正在检查…",
+  "update.statusLatest": "已是最新版本",
+  "update.statusAvailable": "发现新版本",
+  "update.statusFailed": "检查失败",
+  "update.notes": "发布说明",
+  "update.notesEmpty": "该版本未提供发布说明。",
+  "update.recheck": "重新检查",
+  "update.openRelease": "前往发布页",
+  "update.close": "关闭",
 };

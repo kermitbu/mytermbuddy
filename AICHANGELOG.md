@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-12-13 新增「检查更新」功能（应用菜单入口）
+- 背景/动机：用户需要在应用内查看 AtomGit 上的最新发布状态，不必手动去网页查看。
+- 关键改动点：
+  - 新增 `src/update.rs`：`check_update` command 拉取 AtomGit 发布列表，按语义版本取最大者与当前版本比较，返回 `UpdateInfo`（current / latest / hasUpdate / url / publishedAt / notes）；含 5 项单测（含"列表首项非最新"的回归）。
+  - `src/main.rs`：注册模块与命令。
+  - 前端：`frontend/src/components/UpdateDialog.vue` 全局检查更新弹窗（打开自动检查、可重试、显示发布说明摘要、可打开发布页）；`TitleBar.vue` 应用菜单加入口；`panelStore.ts` 加 `showUpdateDialog`；`App.vue` 挂载弹窗；i18n（zh/en）补全菜单与弹窗文案。
+- 约束与权衡：只读检查、不下载不自动升级，不引入 tauri-plugin-updater；用 `releases` 列表而非 `/releases/latest`——实测后者返回旧 tag（0.7.0）与网页 Latest（0.9.0）不一致，故按版本号取最大；令牌编译期注入、可选（公开仓库匿名可读）。网络失败仅提示、不影响应用其它功能。
+- 验证：`cargo check` 无警告；`cargo test --bin myterm update::tests` 5 项通过；`vue-tsc --noEmit` 通过；`npm run build` 通过；实测 AtomGit 端点匿名 200 且字段（tag_name / created_at / body）与解析一致。
+
 ## 2026-12-13 应用标识改为 com.myterm.terminal
 - 背景/动机：统一应用标识命名，从 `com.myterm.app` 调整为 `com.myterm.terminal`。
 - 关键改动点：

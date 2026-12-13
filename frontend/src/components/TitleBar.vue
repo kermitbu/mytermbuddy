@@ -97,6 +97,10 @@ const openAbout = () => {
   menuOpen.value = false;
   store.showAboutDialog = true;
 };
+const openCheckUpdate = () => {
+  menuOpen.value = false;
+  store.showUpdateDialog = true;
+};
 const quitApp = () => {
   menuOpen.value = false;
   close();
@@ -282,6 +286,9 @@ const onDragEnd = () => {
           <button class="tb-menu-item" role="menuitem" @mousedown.stop @click.stop="openFeedback">
             <span>{{ t("feedback.title") }}</span>
             <span class="tb-menu-hint">{{ feedbackHint }}</span>
+          </button>
+          <button class="tb-menu-item" role="menuitem" @mousedown.stop @click.stop="openCheckUpdate">
+            <span>{{ t("titleBar.menu.checkUpdate") }}</span>
           </button>
           <div class="tb-menu-sep" role="separator" />
           <button class="tb-menu-item" role="menuitem" @mousedown.stop @click.stop="openAbout">
