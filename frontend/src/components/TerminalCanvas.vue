@@ -510,15 +510,20 @@ const reconnect = async () => {
 };
 
 // 断开 / 激活联动：断开瞬间收起候选与「正在启动」提示（连接失败时 starting 可能还挂着），
-// 改由断开遮罩接管；tab 重新激活且处于断开态 → 按用户习惯自动重连
+// 改由断开遮罩接管；只有 tab「重新被激活」（非激活 -> 激活）且处于断开态才自动重连。
+// 这样远端执行 shutdown 等被动断开时，当前可见 tab 不会立刻进入「正在连接」盖住冻结画面。
+let wasActive = props.active;
 watch(
   () => [props.active, props.disconnected] as const,
   ([act, dead]) => {
+    const becameActive = act && !wasActive;
+    wasActive = act;
     if (dead) {
       hideSuggest();
       hideStarting();
-      if (act) void reconnect();
     }
+    // 断开那一刻 act 仍为 true，becameActive 为 false，保留原有画面等用户主动重连
+    if (becameActive && dead) void reconnect();
   },
 );
 
