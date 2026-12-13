@@ -11,7 +11,7 @@
 | AtomGit 仓库路径 | `myterm`（MCP 的 `ATOMGIT_REPO`） |
 | Release 页面 | `https://atomgit.com/kermit-buxk/myterm/releases`，单版本为 `/releases/tag/vX.Y.Z` |
 | 产品名 | MyTerm |
-| 应用标识 | `com.myterm.app` |
+| 应用标识 | `com.myterm.terminal` |
 | 主分支 | `master`（唯一长期分支） |
 | Tag 格式 | `v` + 语义化版本，如 `v0.8.0` |
 | 发布说明文件 | `RELEASE.md`（仓库根目录） |

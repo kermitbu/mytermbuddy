@@ -6,7 +6,7 @@ MyTerm 是一款面向开发者与运维人员的桌面终端工作台，基于 
 | --- | --- |
 | 版本 | 0.9.0 |
 | 发布日期 | 2026-12-13 |
-| 应用标识 | `com.myterm.app` |
+| 应用标识 | `com.myterm.terminal` |
 | 核心栈 | Tauri 2.12 · Rust 2021 · Vue 3.5 · TypeScript · Pinia · Vite 7 |
 | 主要平台 | Windows 10/11（主力验证平台），macOS / Linux 可构建 |
 

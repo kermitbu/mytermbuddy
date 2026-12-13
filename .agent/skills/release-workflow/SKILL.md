@@ -19,7 +19,7 @@ description: 项目发版流程自动化。当用户说「发版」「发布版�
 
 ## 步骤 1：识别项目并加载配置
 
-检查当前仓库根目录是否含 `Cargo.toml` 且 `[package] name = "myterm"`，或 `tauri.conf.json` 的 identifier 为 `com.myterm.app`。
+检查当前仓库根目录是否含 `Cargo.toml` 且 `[package] name = "myterm"`，或 `tauri.conf.json` 的 identifier 为 `com.myterm.terminal`。
 
 - 匹配 MyTerm：使用 `scripts/bump_version.py` 的内置预设，其余参数参照 `references/project-config.md`。
 - 不匹配：读取 `references/project-config.md` 了解配置格式，向用户确认版本文件清单、构建命令、产物路径和主分支名，生成临时 JSON 配置供 `--config` 参数使用。不要在未知项目上直接套用 MyTerm 预设。

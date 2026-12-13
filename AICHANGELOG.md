@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-12-13 应用标识改为 com.myterm.terminal
+- 背景/动机：统一应用标识命名，从 `com.myterm.app` 调整为 `com.myterm.terminal`。
+- 关键改动点：
+  - `tauri.conf.json`：`bundle.identifier`（顶层 `identifier`）改为 `com.myterm.terminal`；
+  - `README.md` / `RELEASE.md`：项目概览表中的「应用标识」同步更新；
+  - `.agent/skills/release-workflow/`：`references/project-config.md` 的项目配置表、`SKILL.md` 步骤 1 的项目识别条件同步更新（否则发版 skill 按旧标识判定会识别失败）。
+- 约束与权衡：用户数据目录固定在 `~/.myterm/`（见 `config.rs::resolve_data_dir`），不随标识变化，已有配置/数据库/凭据不受影响；Windows 下安装注册表项、卸载信息、AppData 厂商路径由标识派生，会按新标识生成——旧版按 `com.myterm.app` 安装的实例与新版视为不同应用，可能出现两个入口，需手动卸载旧版。历史变更记录中出现的旧路径为当时事实，保留不改。
+- 验证：仓库内 `com.myterm.app` 仅剩 AICHANGELOG 历史记录中的旧路径（当时事实，保留）；配置文件为合法 JSON。
+
 ## 2026-12-13 清理编译与 clippy 告警
 - 背景/动机：`npm run tauri build` 在 Linux 下报 `fill_x11_xserver_path` 未被使用的 dead_code 告警（该方法只在 Windows 的 VcXsrv 探测分支调用）；同时新版 clippy 对既有代码新增了 5 条告警，需要清零以保持 `-D warnings` 门禁通过。
 - 关键改动点：
