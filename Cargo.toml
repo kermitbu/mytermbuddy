@@ -1,6 +1,6 @@
 [package]
 name = "myterm"
-version = "0.9.2"
+version = "0.9.3"
 edition = "2021"
 description = "MyTerm 一款基于 Tauri 的终端应用"
 authors = ["MyTerm Team"]

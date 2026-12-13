@@ -14,7 +14,7 @@
 
 | 项目 | 说明 |
 | --- | --- |
-| 当前版本 | 0.9.2 |
+| 当前版本 | 0.9.3 |
 | 应用标识 | `com.myterm.terminal` |
 | 核心栈 | Tauri 2.12 · Rust 2021 · Vue 3.5 · TypeScript · Pinia · Vite 7 |
 | 终端内核 | alacritty_terminal 0.24（VT 解析）· portable-pty 0.8（本地 PTY）· russh 0.62（SSH） |
