@@ -179,7 +179,8 @@ watch(
       x11Display.value = h.x11Display ?? "";
       x11Cookie.value = ""; // cookie 敏感，不回填明文；留空表示沿用原值或禁用访问控制
     } else {
-      hostGroupName.value = session.hostGroups[0]?.name ?? "";
+      // 分组不预填：输入框只显示灰色提示，聚焦后可选择已有分组或直接输入新路径
+      hostGroupName.value = "";
       hostName.value = "";
       hostAddress.value = "";
       hostUser.value = "";

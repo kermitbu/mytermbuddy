@@ -142,7 +142,8 @@ impl Default for AiConfig {
         Self {
             // 接口地址默认留空：由用户按所用服务商填写，设置页输入框给出示例提示
             base_url: String::new(),
-            model: "gpt-4o-mini".into(),
+            // 模型名同样默认留空：不同服务商模型名不同，设置页给示例占位
+            model: String::new(),
             temperature: 0.2,
             max_tokens: 1024,
             commit_format: "{msg}".into(),
@@ -281,8 +282,8 @@ impl AppConfig {
         if self.ai.base_url.chars().count() > 1024 {
             self.ai.base_url.clear();
         }
-        if self.ai.model.is_empty() || self.ai.model.chars().count() > 128 {
-            self.ai.model = ai_default.model;
+        if self.ai.model.chars().count() > 128 {
+            self.ai.model.clear();
         }
         if !self.ai.temperature.is_finite() {
             self.ai.temperature = ai_default.temperature;
@@ -419,7 +420,7 @@ ai:
   # 接口根地址：填到 /v1 即可，调用时自动追加 /chat/completions；
   # 留空表示未配置，需在应用内 AI 设置中填写；本地服务可填 http://127.0.0.1:11434/v1（Ollama）等
   baseUrl: {ai_base_url}
-  # 模型名
+  # 模型名（如 gpt-4o-mini、qwen2.5-coder、llama3.1 等）；留空表示未配置，需在 AI 设置中填写
   model: {ai_model}
   # 采样温度，范围 0-2（越低越稳定）
   temperature: {ai_temperature}
@@ -997,7 +998,7 @@ mod tests {
         };
         c.sanitize();
         assert!(c.ai.base_url.is_empty());
-        assert_eq!(c.ai.model, "gpt-4o-mini");
+        assert!(c.ai.model.is_empty());
         assert_eq!(c.ai.temperature, 2.0);
         assert_eq!(c.ai.max_tokens, 32_768);
 

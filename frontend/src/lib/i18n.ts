@@ -271,7 +271,7 @@ const baseZh: Record<string, string> = {
     "必填，留空则 AI 功能不可用。填到 <code>/v1</code> 即可，调用时会自动追加 <code>/chat/completions</code>。例如 OpenAI：<code>https://api.openai.com/v1</code>；Ollama：<code>http://127.0.0.1:11434/v1</code>。",
   "settings.ai.model.name": "模型",
   "settings.ai.model.desc":
-    "模型名需与服务端一致，如 <code>gpt-4o-mini</code>、<code>qwen2.5-coder</code>。",
+    "必填，留空则 AI 功能不可用。模型名需与服务端一致，如 <code>gpt-4o-mini</code>、<code>qwen2.5-coder</code>。",
   "settings.ai.apiKey.name": "API Key",
   "settings.ai.apiKey.desc": "加密保存在本机，不写入 <code>config.yaml</code>；本地无鉴权服务可留空。",
   "settings.ai.apiKey.empty": "未设置（本地服务可留空）",
@@ -578,7 +578,7 @@ const baseEn: Record<string, string> = {
     "Required; AI is unavailable while empty. Fill in up to <code>/v1</code>; <code>/chat/completions</code> is appended automatically. For example OpenAI: <code>https://api.openai.com/v1</code>, Ollama: <code>http://127.0.0.1:11434/v1</code>.",
   "settings.ai.model.name": "Model",
   "settings.ai.model.desc":
-    "The model name must match the server, e.g. <code>gpt-4o-mini</code> or <code>qwen2.5-coder</code>.",
+    "Required; AI is unavailable while empty. The model name must match the server, e.g. <code>gpt-4o-mini</code> or <code>qwen2.5-coder</code>.",
   "settings.ai.apiKey.name": "API key",
   "settings.ai.apiKey.desc":
     "Encrypted on this machine and never written to <code>config.yaml</code>; leave empty for local services without auth.",

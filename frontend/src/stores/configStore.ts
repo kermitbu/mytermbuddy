@@ -120,8 +120,9 @@ export const DEFAULT_CONFIG: AppConfig = {
   warnRoot: true,
   gitAiHintSeen: false,
   ai: {
-    baseUrl: "https://api.openai.com/v1",
-    model: "gpt-4o-mini",
+    // 接口地址与模型默认留空：由用户按服务商填写，设置页给出示例占位
+    baseUrl: "",
+    model: "",
     temperature: 0.2,
     maxTokens: 1024,
     commitFormat: "{msg}",
