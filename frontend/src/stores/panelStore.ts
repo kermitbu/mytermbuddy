@@ -20,6 +20,7 @@ import { ref, computed, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { useConfigStore } from "./configStore";
 import { usePaneStore } from "./paneStore";
+import { captureForFeedback } from "../lib/feedbackShots";
 
 export type DockSide = "left" | "right";
 
@@ -290,7 +291,14 @@ export const usePanelStore = defineStore("panel", () => {
     // 关闭由标签栏的 × 负责，这里不 toggle，重复触发只会把已有 tab 切到前台。
     if (target.openIn === "tab") {
       if (target.id === "settings") pane.openSettingsTab();
-      else if (target.id === "feedback") pane.openFeedbackTab();
+      else if (target.id === "feedback") {
+        if (pane.activeTabKind === "feedback") {
+          pane.openFeedbackTab();
+        } else {
+          // 打开反馈页前先截取当前页面，作为默认截图带过去；已在反馈页时不重复截
+          void captureForFeedback().finally(() => pane.openFeedbackTab());
+        }
+      }
       return;
     }
 

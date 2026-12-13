@@ -1,7 +1,8 @@
 //! feedback —— 问题建议反馈（AtomGit Issue / 项目讨论）
 //!
 //! 前端「反馈与建议」页把用户输入提交到本项目在 AtomGit 的仓库：
-//! - 缺陷（bug）→ POST /repos/{owner}/issues，带 `bug` 标签；截图先走 /img/upload 再内嵌 Markdown；
+//! - 缺陷（bug）→ POST /repos/{owner}/issues，带 `bug` 标签；截图（打开反馈页时自动截当前
+//!   页面，另可多选本地图片，最多 6 张）先走 /img/upload 再逐张内嵌 Markdown；
 //! - 需求（feature）→ POST /repos/{owner}/{repo}/discuss，按配置的分类名归类。
 //!
 //! 令牌与仓库坐标全部固化在构建产物里，前端页面不展示、不提供配置入口：
@@ -37,6 +38,8 @@ const CATEGORY: &str = "需求建议";
 const TOKEN: Option<&str> = option_env!("MYTERM_ATOMGIT_TOKEN");
 /// 单张截图上限：AtomGit 图片上传限制 20M，这里留出 base64 放大的余量
 const MAX_SHOT_BYTES: usize = 10 * 1024 * 1024;
+/// 单次反馈最多附带的截图数量
+const MAX_SHOTS: usize = 6;
 
 fn token() -> Result<&'static str, String> {
     TOKEN
@@ -128,7 +131,8 @@ fn err_text(err: &reqwest::Error) -> String {
 async fn upload_shot(
     client: &Client,
     token: &str,
-    png_base64: &str,
+    data: &str,
+    ext: &str,
 ) -> Result<String, String> {
     let url = format!(
         "{}/repos/{}/img/upload?access_token={}",
@@ -137,8 +141,8 @@ async fn upload_shot(
         token
     );
     let body = json!({
-        "body": png_base64,
-        "file_name": format!("feedback-{}.png", secrets::now_ms()),
+        "body": data,
+        "file_name": format!("feedback-{}.{ext}", secrets::now_ms()),
     });
     let resp = client
         .post(&url)
@@ -163,6 +167,24 @@ async fn upload_shot(
     }
 }
 
+/// 拆分 data URL：`data:image/png;base64,xxxx` → ("png", payload)；
+/// 纯 base64 视为 PNG（兼容旧调用）。
+fn split_shot(raw: &str) -> (&str, &str) {
+    let raw = raw.trim();
+    if let Some(rest) = raw.strip_prefix("data:image/") {
+        if let Some((meta, data)) = rest.split_once(";base64,") {
+            let ext = match meta.to_ascii_lowercase().as_str() {
+                "jpeg" | "jpg" => "jpg",
+                "webp" => "webp",
+                "gif" => "gif",
+                _ => "png",
+            };
+            return (ext, data.trim());
+        }
+    }
+    ("png", raw)
+}
+
 /// 提交反馈：缺陷 → Issue（bug 标签），需求 → 项目讨论。
 #[tauri::command]
 pub async fn feedback_submit(
@@ -170,7 +192,7 @@ pub async fn feedback_submit(
     kind: String,
     title: String,
     description: String,
-    screenshot: Option<String>,
+    screenshots: Vec<String>,
     env: Option<String>,
 ) -> Result<SubmitResult, String> {
     let is_bug = match kind.as_str() {
@@ -188,28 +210,44 @@ pub async fn feedback_submit(
     let token = token()?;
     let client = client(90)?;
 
-    // 1) 截图（仅缺陷）：上传成功才写入正文；失败不阻塞提交，改为提示手动补图
-    let mut shot_note = String::new();
-    let shot = screenshot.unwrap_or_default();
-    let shot = shot.trim();
-    if is_bug && !shot.is_empty() {
-        // 去掉前端可能带上的 data URL 前缀
-        let payload = shot
-            .split_once("base64,")
-            .map(|(_, tail)| tail)
-            .unwrap_or(shot);
-        if payload.len() * 3 / 4 > MAX_SHOT_BYTES {
-            shot_note = "\n> 截图超过 10MB，未自动上传，请手动补充。\n".into();
-        } else {
-            match upload_shot(&client, token, payload).await {
-                Ok(url) => shot_note = format!("\n### 截图\n\n![截图]({url})\n"),
+    // 1) 截图（仅缺陷，最多 MAX_SHOTS 张）：逐张上传，成功的内嵌正文；
+    //    失败的统一计数后提示手动补图，不阻塞提交
+    let mut shot_urls: Vec<String> = Vec::new();
+    let mut shot_failed = 0usize;
+    let mut shot_oversize = false;
+    if is_bug {
+        for (idx, shot) in screenshots.iter().take(MAX_SHOTS).enumerate() {
+            let (ext, payload) = split_shot(shot);
+            if payload.is_empty() {
+                continue;
+            }
+            if payload.len() * 3 / 4 > MAX_SHOT_BYTES {
+                shot_oversize = true;
+                continue;
+            }
+            match upload_shot(&client, token, payload, ext).await {
+                Ok(url) => shot_urls.push(url),
                 Err(e) => {
-                    log::warn!("feedback: screenshot upload failed: {e}");
-                    shot_note =
-                        format!("\n> 截图自动上传失败（{}），可手动补充截图。\n", truncate(&e, 200));
+                    log::warn!("feedback: screenshot #{} upload failed: {e}", idx + 1);
+                    shot_failed += 1;
                 }
             }
         }
+    }
+    let mut shot_note = String::new();
+    if !shot_urls.is_empty() {
+        shot_note.push_str("\n\n### 截图\n\n");
+        for (i, url) in shot_urls.iter().enumerate() {
+            shot_note.push_str(&format!("![截图 {}]({})\n\n", i + 1, url));
+        }
+    }
+    if shot_oversize {
+        shot_note.push_str("\n> 有截图超过 10MB，未自动上传，请手动补充。\n");
+    }
+    if shot_failed > 0 {
+        shot_note.push_str(&format!(
+            "\n> {shot_failed} 张截图自动上传失败，可手动补充截图。\n"
+        ));
     }
 
     // 2) 正文：用户描述 + 环境信息 + 截图
@@ -393,6 +431,39 @@ pub async fn feedback_capture(app: AppHandle) -> Result<String, String> {
         .await
         .map_err(|e| format!("截图任务失败：{e}"))??;
     Ok(B64.encode(png))
+}
+
+/// 读取本地图片（PNG / JPG / WebP / GIF）并转成 data URL，供前端预览与随反馈提交。
+#[tauri::command]
+pub fn feedback_read_image(paths: Vec<String>) -> Result<Vec<String>, String> {
+    const ALLOWED: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
+    let mut out = Vec::new();
+    for path in paths.into_iter().take(MAX_SHOTS) {
+        let file = std::path::Path::new(&path);
+        let ext = file
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .filter(|e| ALLOWED.contains(&e.as_str()))
+            .ok_or_else(|| format!("不支持的图片格式：{path}"))?;
+        let meta =
+            std::fs::metadata(file).map_err(|e| format!("读取图片失败（{path}）：{e}"))?;
+        if meta.len() as usize > MAX_SHOT_BYTES {
+            let name = file.file_name().and_then(|n| n.to_str()).unwrap_or(path.as_str());
+            return Err(format!("图片超过 10MB：{name}"));
+        }
+        let bytes = std::fs::read(file).map_err(|e| format!("读取图片失败（{path}）：{e}"))?;
+        let mime = if ext == "jpg" || ext == "jpeg" {
+            "jpeg"
+        } else {
+            ext.as_str()
+        };
+        out.push(format!("data:image/{mime};base64,{}", B64.encode(bytes)));
+    }
+    if out.is_empty() {
+        return Err("没有可用的图片".into());
+    }
+    Ok(out)
 }
 
 #[cfg(target_os = "windows")]

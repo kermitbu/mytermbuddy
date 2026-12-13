@@ -377,6 +377,7 @@ fn main() {
             pinned::set_pinned_connections,
             feedback::feedback_submit,
             feedback::feedback_capture,
+            feedback::feedback_read_image,
             feedback::feedback_records,
         ])
         .run(tauri::generate_context!())

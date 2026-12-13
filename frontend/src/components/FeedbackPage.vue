@@ -23,9 +23,6 @@
                 {{ t("feedback.mode.feature") }}
               </button>
             </div>
-            <p class="fb-mode-hint">
-              {{ mode === "bug" ? t("feedback.mode.bugHint") : t("feedback.mode.featureHint") }}
-            </p>
 
             <label class="fb-field">
               <span>{{ t("feedback.field.title") }}</span>
@@ -49,29 +46,38 @@
               />
             </label>
 
-            <!-- 截图：仅缺陷反馈 -->
+            <!-- 截图：仅缺陷反馈，可多张；延时截图便于先切换到出问题的页面 -->
             <div v-if="mode === 'bug'" class="fb-field">
               <span>{{ t("feedback.field.screenshot") }}</span>
-              <div class="fb-shot-box">
-                <template v-if="shot">
-                  <img class="fb-shot-img" :src="`data:image/png;base64,${shot}`" alt="screenshot" />
-                  <div class="fb-shot-actions">
-                    <button class="fb-btn fb-btn-quiet" :disabled="capturing" @click="capture">
-                      {{ capturing ? t("feedback.captureBusy") : t("feedback.capture") }}
-                    </button>
-                    <button class="fb-btn fb-btn-quiet" @click="shot = ''">
-                      {{ t("feedback.captureRemove") }}
-                    </button>
-                  </div>
-                </template>
-                <div v-else class="fb-shot-empty">
-                  <button class="fb-btn" :disabled="capturing" @click="capture">
-                    {{ capturing ? t("feedback.captureBusy") : t("feedback.capture") }}
+              <div v-if="shots.length" class="fb-shot-grid">
+                <div v-for="(s, i) in shots" :key="i" class="fb-shot-item">
+                  <img
+                    class="fb-shot-thumb"
+                    :src="s"
+                    :alt="t('feedback.captureIndex', { n: i + 1 })"
+                  />
+                  <button
+                    class="fb-shot-del"
+                    :title="t('feedback.captureRemove')"
+                    @click="removeShot(i)"
+                  >
+                    ✕
                   </button>
-                  <span class="fb-hint">{{ t("feedback.captureHint") }}</span>
                 </div>
               </div>
-              <p v-if="captureErr" class="fb-err">{{ captureErr }}</p>
+              <div class="fb-shot-bar">
+                <button class="fb-btn" :disabled="shots.length >= MAX_SHOTS" @click="pickShots">
+                  {{ t("feedback.captureAdd") }}
+                </button>
+                <span class="fb-hint">
+                  {{
+                    shots.length >= MAX_SHOTS
+                      ? t("feedback.captureMax", { max: MAX_SHOTS })
+                      : t("feedback.captureHint")
+                  }}
+                </span>
+              </div>
+              <p v-if="shotErr" class="fb-err">{{ shotErr }}</p>
             </div>
 
             <label class="fb-checkbox">
@@ -124,17 +130,19 @@
 /**
  * FeedbackPage —— 反馈与建议（主区标签页，与设置页同级）
  *
- * - 缺陷 → AtomGit Issue（自动打 bug 标签，可自动截当前窗口）
+ * - 缺陷 → AtomGit Issue（自动打 bug 标签；打开本页时自动截当前页面，也可选择本地图片，最多 6 张）
  * - 需求 → AtomGit 项目讨论（固定分类）
  * - 仓库坐标与令牌全部固化在构建产物里（src/feedback.rs + build.rs），页面不提供配置入口
- * - 右下「我的反馈」只读本机提交记录（myterm.db feedback_records），不做远端缓存
+ * - 下方「我的反馈」只读本机提交记录（myterm.db feedback_records），不做远端缓存
  */
-import { onMounted, ref } from "vue";
+import { onMounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { open } from "@tauri-apps/plugin-dialog";
 import { useConfigStore } from "../stores/configStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { locale, t } from "../lib/i18n";
+import { MAX_SHOTS, pendingShots } from "../lib/feedbackShots";
 
 interface FeedbackRecord {
   id: number;
@@ -153,9 +161,9 @@ const scrollRef = ref<HTMLElement | null>(null);
 const mode = ref<"bug" | "feature">("bug");
 const title = ref("");
 const desc = ref("");
-const shot = ref("");
-const capturing = ref(false);
-const captureErr = ref("");
+/** 截图（data URL）：打开反馈页时自动带过来的当前页面 + 用户选择的本地图片 */
+const shots = ref<string[]>([]);
+const shotErr = ref("");
 const withEnv = ref(true);
 const submitting = ref(false);
 const submitMsg = ref("");
@@ -174,18 +182,42 @@ const loadRecords = async () => {
   }
 };
 
-/** 自动截图：后端抓取当前窗口并返回 base64 PNG */
-const capture = async () => {
-  if (capturing.value) return;
-  capturing.value = true;
-  captureErr.value = "";
+/** 打开反馈页前自动截取的页面：挂载或再次进入时消费 */
+watch(
+  pendingShots,
+  (list) => {
+    if (!list.length) return;
+    shots.value = [...list, ...shots.value].slice(0, MAX_SHOTS);
+    pendingShots.value = [];
+  },
+  { immediate: true },
+);
+
+/** 选择本地已经截好的图片（PNG / JPG / WebP / GIF），由后端读成 data URL */
+const pickShots = async () => {
+  if (shots.value.length >= MAX_SHOTS) return;
+  shotErr.value = "";
   try {
-    shot.value = await invoke<string>("feedback_capture");
+    const selected = await open({
+      multiple: true,
+      filters: [
+        {
+          name: t("feedback.shotFilter"),
+          extensions: ["png", "jpg", "jpeg", "webp", "gif"],
+        },
+      ],
+    });
+    if (!selected) return;
+    const paths = Array.isArray(selected) ? selected : [selected];
+    const urls = await invoke<string[]>("feedback_read_image", { paths });
+    shots.value = [...shots.value, ...urls].slice(0, MAX_SHOTS);
   } catch (err) {
-    captureErr.value = t("feedback.captureFailed", { msg: String(err) });
-  } finally {
-    capturing.value = false;
+    shotErr.value = t("feedback.shotPickFailed", { msg: String(err) });
   }
+};
+
+const removeShot = (index: number) => {
+  shots.value = shots.value.filter((_, i) => i !== index);
 };
 
 const detectOs = (): string => {
@@ -224,14 +256,14 @@ const submit = async () => {
       kind: mode.value,
       title: title.value.trim(),
       description: desc.value.trim(),
-      screenshot: mode.value === "bug" && shot.value ? shot.value : null,
+      screenshots: mode.value === "bug" ? shots.value : [],
       env: withEnv.value ? envText() : null,
     });
     submitMsg.value = t("feedback.submitOk", { number: res.number || "?" });
     submitUrl.value = res.url;
     title.value = "";
     desc.value = "";
-    shot.value = "";
+    shots.value = [];
     await loadRecords();
   } catch (err) {
     submitErr.value = String(err);
@@ -316,31 +348,11 @@ onMounted(() => {
 
 /* ---------- 表单 ---------- */
 .fb-grid {
-  display: grid;
-  /* 左：我的反馈（窄），右：提交表单 */
-  grid-template-columns: 320px minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   gap: 16px;
-  align-items: start;
-}
-@media (max-width: 900px) {
-  .fb-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  /* 窄屏恢复「表单在上、记录在下」 */
-  .fb-form {
-    grid-column: auto;
-    grid-row: auto;
-    order: 1;
-  }
-  .fb-recent {
-    grid-column: auto;
-    grid-row: auto;
-    order: 2;
-  }
 }
 .fb-form {
-  grid-column: 2;
-  grid-row: 1;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -366,11 +378,6 @@ onMounted(() => {
 .fb-segmented button.on {
   background: var(--accent);
   color: #fff;
-}
-.fb-mode-hint {
-  margin: -4px 0 0;
-  color: var(--fg-dim);
-  font-size: calc(var(--ui-font-size) - 1px);
 }
 
 .fb-field {
@@ -408,29 +415,53 @@ onMounted(() => {
 }
 
 /* ---------- 截图 ---------- */
-.fb-shot-box {
-  border: 1px dashed var(--border-strong);
-  border-radius: 8px;
-  padding: 10px;
+.fb-shot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px;
+}
+.fb-shot-item {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
   background: var(--bg-elevated);
 }
-.fb-shot-empty {
+.fb-shot-thumb {
+  display: block;
+  width: 100%;
+  height: 84px;
+  object-fit: cover;
+}
+.fb-shot-del {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
 }
-.fb-shot-img {
-  display: block;
-  max-width: 100%;
-  max-height: 260px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
+.fb-shot-del:hover {
+  background: var(--danger);
 }
-.fb-shot-actions {
+.fb-shot-bar {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
   margin-top: 8px;
+}
+.fb-shot-bar .fb-btn {
+  padding: 5px 12px;
 }
 
 /* ---------- 提交 ---------- */
@@ -484,10 +515,6 @@ onMounted(() => {
   color: #fff;
   filter: brightness(1.08);
 }
-.fb-btn-quiet {
-  background: transparent;
-  padding: 4px 10px;
-}
 .fb-link {
   border: 0;
   background: transparent;
@@ -517,12 +544,11 @@ onMounted(() => {
 
 /* ---------- 我的反馈 ---------- */
 .fb-recent {
-  grid-column: 1;
-  grid-row: 1;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: calc(100vh - 220px);
+  /* 上下布局下限制高度，记录多时在卡片内部滚动 */
+  max-height: 320px;
   overflow: hidden;
 }
 .fb-empty {
@@ -535,6 +561,7 @@ onMounted(() => {
   margin: 0;
   padding: 0;
   overflow-y: auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
