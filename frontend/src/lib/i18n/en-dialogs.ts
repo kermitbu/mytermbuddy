@@ -77,7 +77,6 @@ export const enDialogs: Record<string, string> = {
   "dialog.about.escClose": "Esc to close",
   "dialog.about.copyOk": "Copied to the clipboard",
   "dialog.about.copyFail": "Copy failed",
-  "dialog.about.copyHint": "Attach this info when reporting an issue",
   "dialog.about.copy": "Copy version info",
   "dialog.about.close": "Close",
 

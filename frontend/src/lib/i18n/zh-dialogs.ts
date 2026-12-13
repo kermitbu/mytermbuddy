@@ -77,7 +77,6 @@ export const zhDialogs: Record<string, string> = {
   "dialog.about.escClose": "Esc 关闭",
   "dialog.about.copyOk": "已复制到剪贴板",
   "dialog.about.copyFail": "复制失败",
-  "dialog.about.copyHint": "反馈问题时可附上版本信息",
   "dialog.about.copy": "复制版本信息",
   "dialog.about.close": "关闭",
 

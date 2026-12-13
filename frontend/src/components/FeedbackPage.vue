@@ -317,7 +317,8 @@ onMounted(() => {
 /* ---------- 表单 ---------- */
 .fb-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
+  /* 左：我的反馈（窄），右：提交表单 */
+  grid-template-columns: 320px minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
@@ -325,8 +326,21 @@ onMounted(() => {
   .fb-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* 窄屏恢复「表单在上、记录在下」 */
+  .fb-form {
+    grid-column: auto;
+    grid-row: auto;
+    order: 1;
+  }
+  .fb-recent {
+    grid-column: auto;
+    grid-row: auto;
+    order: 2;
+  }
 }
 .fb-form {
+  grid-column: 2;
+  grid-row: 1;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -503,6 +517,8 @@ onMounted(() => {
 
 /* ---------- 我的反馈 ---------- */
 .fb-recent {
+  grid-column: 1;
+  grid-row: 1;
   display: flex;
   flex-direction: column;
   gap: 10px;

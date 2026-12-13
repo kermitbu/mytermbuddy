@@ -65,12 +65,13 @@ const copyText = computed(() =>
 
 type CopyState = "idle" | "ok" | "fail";
 const copyState = ref<CopyState>("idle");
+/** 复制结果提示：空闲时不显示文案（已有独立的反馈页，无需再在关于里提示用途） */
 const copyHint = computed(() =>
   copyState.value === "ok"
     ? t("dialog.about.copyOk")
     : copyState.value === "fail"
       ? t("dialog.about.copyFail")
-      : t("dialog.about.copyHint"),
+      : "",
 );
 /** 复制反馈 1.8s 后复位；卸载时清理定时器，避免组件销毁后仍写响应式状态 */
 let copyTimer: ReturnType<typeof setTimeout> | null = null;
