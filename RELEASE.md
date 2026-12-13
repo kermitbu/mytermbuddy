@@ -45,5 +45,5 @@ MyTerm 是一款面向开发者与运维人员的桌面终端工作台，基于 
 | --- | --- |
 | Windows（安装版） | `MyTerm_0.9.4_x64-setup.exe`（NSIS）、`MyTerm_0.9.4_x64_en-US.msi` |
 | Windows（免安装） | `MyTerm_0.9.4_x64_portable.zip` |
-| Linux | 本次未提供，可在该平台按 README 从源码构建（deb / AppImage） |
+| Linux | `MyTerm_0.9.4_amd64.deb`、`MyTerm-0.9.4-1.x86_64.rpm`、`MyTerm_0.9.4_amd64.AppImage` |
 | macOS | 本次未提供，可在该平台按 README 从源码构建（dmg） |
