@@ -88,6 +88,8 @@ export interface AppConfig {
   warnRoot: boolean;
   /** 「git commit 时 AI 辅助」气泡是否已使用过：用过一次后不再自动提示 */
   gitAiHintSeen: boolean;
+  /** 启动后自动检查更新（默认开启）：发现新版本时弹窗提醒；关闭后仍可手动检查 */
+  autoCheckUpdate: boolean;
   /** AI 助手（OpenAI 兼容协议） */
   ai: AiConfig;
   shortcuts: ShortcutConfig;
@@ -119,6 +121,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   x11XserverPath: "",
   warnRoot: true,
   gitAiHintSeen: false,
+  autoCheckUpdate: true,
   ai: {
     // 接口地址与模型默认留空：由用户按服务商填写，设置页给出示例占位
     baseUrl: "",

@@ -30,6 +30,7 @@ mod skills;
 mod sftp;
 mod shell_integration;
 mod terminal;
+mod update;
 mod webview2_check;
 
 use std::sync::Arc;
@@ -50,6 +51,13 @@ fn main() {
     env_logger::builder()
         .filter_level(log::LevelFilter::Warn)
         .init();
+
+    // reqwest 启用了 rustls-no-provider：必须在创建 Client 前装好进程级加密后端，
+    // 否则 Client::builder().build() 直接 panic，异步命令永不返回（前端表现为一直
+    // "正在检查…"直到超时）。选 ring 与 russh 保持一致，避开 aws-lc-rs 的 NASM 依赖；
+    // 若已被其它组件安装过会返回 Err，忽略即可。
+    #[allow(deprecated)] // ring provider 仅提示不支持后量子算法，本项目有意沿用
+    let _ = rustls::crypto::ring::default_provider().install_default();
 
     // 全局唯一多线程 tokio runtime，PTY/Term 后台任务共享。
     // 启动优化：`Runtime::new()` 默认按 CPU 核数创建十几个 OS 线程，属冷启动固定开销；
@@ -276,6 +284,9 @@ fn main() {
                     }
                 });
             }
+            // 旁路自动检查更新：延迟执行、不阻塞启动；设置关闭或检查失败时静默，
+            // 发现新版本通过 update-available 事件让前端弹窗提醒。
+            update::spawn_startup_check(app.handle().clone(), &rt);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -382,6 +393,7 @@ fn main() {
             feedback::feedback_capture,
             feedback::feedback_read_image,
             feedback::feedback_records,
+            update::check_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

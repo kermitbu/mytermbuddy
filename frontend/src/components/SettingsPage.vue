@@ -571,6 +571,19 @@ watch(
 
         <div class="setting-row">
           <div class="setting-info">
+            <div class="setting-name">{{ t("settings.autoCheckUpdate.name") }}</div>
+            <div class="setting-desc">{{ t("settings.autoCheckUpdate.desc") }}</div>
+          </div>
+          <div class="setting-control">
+            <label class="sp-switch">
+              <input type="checkbox" v-model="cfg.config.autoCheckUpdate" />
+              <span class="sp-switch-track" />
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
             <div class="setting-name">{{ t("settings.copyTrim.name") }}</div>
             <div class="setting-desc">{{ t("settings.copyTrim.desc") }}</div>
           </div>

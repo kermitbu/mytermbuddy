@@ -337,4 +337,21 @@ export const enDialogs: Record<string, string> = {
   "gitai.toast.retry": "Retry",
   "gitai.toast.run": "Run original",
   "gitai.toast.close": "Close and run the original command",
+
+  // ===== UpdateDialog (check for updates) =====
+  "update.title": "Check for Updates",
+  "update.aria": "Check for updates",
+  "update.current": "Current version",
+  "update.latest": "Latest version",
+  "update.published": "Published",
+  "update.statusIdle": "Not checked yet",
+  "update.statusChecking": "Checking…",
+  "update.statusLatest": "You are up to date",
+  "update.statusAvailable": "New version available",
+  "update.statusFailed": "Check failed",
+  "update.notes": "Release notes",
+  "update.notesEmpty": "No release notes provided for this version.",
+  "update.recheck": "Check again",
+  "update.openRelease": "Open release page",
+  "update.close": "Close",
 };

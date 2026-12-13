@@ -23,7 +23,7 @@
 import { ref, computed, onMounted, onUnmounted, defineAsyncComponent } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { usePanelStore, PANEL_SHORTCUTS, type DockSide } from "./stores/panelStore";
+import { usePanelStore, PANEL_SHORTCUTS, type DockSide, type UpdateInfo } from "./stores/panelStore";
 import { usePaneStore } from "./stores/paneStore";
 import { useSessionStore } from "./stores/sessionStore";
 import ActivityBar from "./components/ActivityBar.vue";
@@ -33,6 +33,7 @@ import MainArea from "./components/MainArea.vue";
 import TitleBar from "./components/TitleBar.vue";
 import NewHostDialog from "./components/NewHostDialog.vue";
 import AboutDialog from "./components/AboutDialog.vue";
+import UpdateDialog from "./components/UpdateDialog.vue";
 import X11MissingDialog from "./components/X11MissingDialog.vue";
 import RootWarningOverlay from "./components/RootWarningOverlay.vue";
 import ShortcutConflictToast from "./components/ShortcutConflictToast.vue";
@@ -92,6 +93,12 @@ onMounted(async () => {
     listen<string>("open-directory", (e) => openDir(e.payload)).catch((err) =>
       console.error("open-directory listen failed:", err),
     ),
+    // 启动后后端旁路检查更新：发现新版本时带数据直接打开弹窗（弹窗复用该结果，不再重复请求）
+    listen<UpdateInfo>("update-available", (e) => {
+      if (!e.payload?.hasUpdate) return;
+      store.autoUpdateInfo = e.payload;
+      store.showUpdateDialog = true;
+    }).catch((err) => console.error("update-available listen failed:", err)),
   ]);
 
   // 启动只读主机/会话数据（host_list + list_sessions）；命令历史按需加载，
@@ -511,6 +518,8 @@ if (typeof window !== "undefined") {
   <CommandCenter />
   <!-- 关于弹窗（帮助菜单触发，全局挂载一次，显隐由 store.showAboutDialog 控制） -->
   <AboutDialog />
+  <!-- 检查更新弹窗（应用菜单触发，全局挂载一次，显隐由 store.showUpdateDialog 控制） -->
+  <UpdateDialog />
   <!-- X11 转发缺少本机 X Server 时的安装指引（全局挂载，监听后端 x11-server-missing 事件） -->
   <X11MissingDialog />
   <!-- root 权限预警：当前活动 SSH 会话为 root 时显示静态红色光晕（全局挂载，事件驱动） -->

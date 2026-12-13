@@ -209,6 +209,8 @@ pub struct AppConfig {
     pub warn_root: bool,
     /// 「git commit 时 AI 辅助」提示是否已使用过：用过一次后不再自动弹气泡（默认 false）。
     pub git_ai_hint_seen: bool,
+    /// 启动后自动检查更新：默认开启；发现新版本时弹窗提醒，关闭后仍可手动检查。
+    pub auto_check_update: bool,
     /// AI 助手（OpenAI 兼容协议）
     pub ai: AiConfig,
     /// 快捷键配置
@@ -242,6 +244,7 @@ impl Default for AppConfig {
             x11_xserver_path: String::new(),
             warn_root: true,
             git_ai_hint_seen: false,
+            auto_check_update: true,
             ai: AiConfig::default(),
             shortcuts: ShortcutConfig::default(),
         }
@@ -413,6 +416,11 @@ warnRoot: {warn_root}
 # true=使用过一次 AI 生成提交信息后不再自动提示。
 gitAiHintSeen: {git_ai_hint_seen}
 
+# 启动后自动检查更新：true（默认）=应用启动后旁路检查 AtomGit 最新 Release，
+# 发现新版本时弹窗提醒；false=不自动检查，仍可在应用菜单中手动「检查更新」。
+# 检查失败只写日志，不影响启动与其它功能。
+autoCheckUpdate: {auto_check_update}
+
 # AI 助手（OpenAI 兼容协议）：按 AI 快捷键（默认 Alt+I）唤起底部输入栏，
 # 用自然语言描述需求，AI 返回命令后可选择执行或插入到终端。
 # API Key 不写入本文件，请在应用内「AI 设置」页填写（加密保存在本机）。
@@ -488,6 +496,7 @@ shortcuts:
             x11_xserver_path = yaml_quoted(&self.x11_xserver_path),
             warn_root = self.warn_root,
             git_ai_hint_seen = self.git_ai_hint_seen,
+            auto_check_update = self.auto_check_update,
             ai_base_url = yaml_quoted(&self.ai.base_url),
             ai_model = yaml_quoted(&self.ai.model),
             ai_temperature = self.ai.temperature,
@@ -824,6 +833,14 @@ impl ConfigState {
     /// 只在新建 SSH 连接时读取；缺失/锁异常时回退到默认值 true（与 AppConfig::default 一致）。
     pub fn warn_root(&self) -> bool {
         self.config.lock().map(|c| c.warn_root).unwrap_or(true)
+    }
+
+    /// 当前是否开启启动自动检查更新（默认 true，锁异常时按默认开启处理）
+    pub fn auto_check_update(&self) -> bool {
+        self.config
+            .lock()
+            .map(|c| c.auto_check_update)
+            .unwrap_or(true)
     }
 
     /// 启动时后台探测到本机 VcXsrv 后自动填入配置：仅当当前为空时写入并落盘，
