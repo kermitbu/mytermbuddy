@@ -284,6 +284,9 @@ fn main() {
                     }
                 });
             }
+            // 旁路自动检查更新：延迟执行、不阻塞启动；设置关闭或检查失败时静默，
+            // 发现新版本通过 update-available 事件让前端弹窗提醒。
+            update::spawn_startup_check(app.handle().clone(), &rt);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

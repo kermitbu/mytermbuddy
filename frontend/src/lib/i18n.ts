@@ -185,6 +185,9 @@ const baseZh: Record<string, string> = {
   "settings.diagnostics.name": "诊断日志（黑匣子）",
   "settings.diagnostics.desc":
     "开启后才记录诊断事件（前端光标/缩放/快照 + 后端窗口缩放、终端数据流等埋点），用于排查光标错位、换屏渲染等问题；默认关闭，零开销。开启并复现问题后，在终端右键菜单「导出光标诊断日志」获取文件。",
+  "settings.autoCheckUpdate.name": "自动检查更新",
+  "settings.autoCheckUpdate.desc":
+    "应用启动后在后台检查 AtomGit 上的最新版本，发现新版本时弹窗提醒；检查失败只写日志，不打扰使用。关闭后仍可在应用菜单中手动「检查更新」。",
   "settings.copyTrim.name": "复制时去掉行尾空白",
   "settings.copyTrim.desc": "复制选中文本时裁剪每行行尾空格，避免粘贴后带出多余空白。",
   "settings.confirmClose.name": "关闭运行中会话时确认",
@@ -480,6 +483,9 @@ const baseEn: Record<string, string> = {
   "settings.diagnostics.name": "Diagnostics log (black box)",
   "settings.diagnostics.desc":
     "Records diagnostic events (frontend cursor/zoom/snapshot and backend window resize, terminal data flow) to investigate cursor misalignment and screen rendering issues. Off by default and zero-cost. After reproducing a problem, use \"Export cursor diagnostics\" in the terminal context menu to get the file.",
+  "settings.autoCheckUpdate.name": "Check for updates automatically",
+  "settings.autoCheckUpdate.desc":
+    "Checks AtomGit for a newer release in the background after startup and shows a dialog when one is found; failures are only logged. When disabled, you can still use \"Check for updates\" from the app menu.",
   "settings.copyTrim.name": "Trim trailing whitespace on copy",
   "settings.copyTrim.desc":
     "Trim trailing spaces on each copied line so pasted text carries no extra whitespace.",

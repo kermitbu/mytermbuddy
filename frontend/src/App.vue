@@ -23,7 +23,7 @@
 import { ref, computed, onMounted, onUnmounted, defineAsyncComponent } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { usePanelStore, PANEL_SHORTCUTS, type DockSide } from "./stores/panelStore";
+import { usePanelStore, PANEL_SHORTCUTS, type DockSide, type UpdateInfo } from "./stores/panelStore";
 import { usePaneStore } from "./stores/paneStore";
 import { useSessionStore } from "./stores/sessionStore";
 import ActivityBar from "./components/ActivityBar.vue";
@@ -93,6 +93,12 @@ onMounted(async () => {
     listen<string>("open-directory", (e) => openDir(e.payload)).catch((err) =>
       console.error("open-directory listen failed:", err),
     ),
+    // 启动后后端旁路检查更新：发现新版本时带数据直接打开弹窗（弹窗复用该结果，不再重复请求）
+    listen<UpdateInfo>("update-available", (e) => {
+      if (!e.payload?.hasUpdate) return;
+      store.autoUpdateInfo = e.payload;
+      store.showUpdateDialog = true;
+    }).catch((err) => console.error("update-available listen failed:", err)),
   ]);
 
   // 启动只读主机/会话数据（host_list + list_sessions）；命令历史按需加载，

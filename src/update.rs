@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use reqwest::Client;
 use serde::Serialize;
 use serde_json::Value;
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter, Manager};
 
 /// AtomGit OpenAPI 基址（与 feedback.rs 保持一致）
 const API_BASE: &str = "https://api.atomgit.com/api/v5";
@@ -141,6 +141,11 @@ fn compare_versions(latest: &str, current: &str) -> Ordering {
 /// 拉取最新 Release 并与当前版本比较（只读，不改本地状态）。
 #[tauri::command]
 pub async fn check_update(app: AppHandle) -> Result<UpdateInfo, String> {
+    fetch_update(&app).await
+}
+
+/// 检查更新的核心实现：命令（弹窗手动检查）与启动自动检查共用。
+async fn fetch_update(app: &AppHandle) -> Result<UpdateInfo, String> {
     log::info!("update: 开始检查 AtomGit 最新发布");
     let started = Instant::now();
     log_net_context();
@@ -217,6 +222,29 @@ pub async fn check_update(app: AppHandle) -> Result<UpdateInfo, String> {
         published_at,
         notes,
     })
+}
+
+/// 启动后旁路自动检查更新：延迟执行避免与启动期任务抢资源；设置关闭时直接跳过。
+/// 发现有新版本才 emit `update-available` 提醒前端弹窗，检查失败只记日志、不打扰用户。
+pub fn spawn_startup_check(app: AppHandle, rt: &tokio::runtime::Runtime) {
+    rt.spawn(async move {
+        // 延迟窗口：先让界面、shell 探测等启动任务完成，再发网络请求
+        tokio::time::sleep(Duration::from_secs(8)).await;
+        if !app.state::<crate::config::ConfigState>().auto_check_update() {
+            log::info!("update: 自动检查已关闭，跳过");
+            return;
+        }
+        match fetch_update(&app).await {
+            Ok(info) if info.has_update => {
+                log::info!("update: 自动检查发现新版本 {}，通知前端", info.latest);
+                if let Err(e) = app.emit("update-available", &info) {
+                    log::warn!("update: 通知前端失败：{e}");
+                }
+            }
+            Ok(info) => log::info!("update: 自动检查完成，已是最新 {}", info.latest),
+            Err(e) => log::warn!("update: 自动检查失败：{e}"),
+        }
+    });
 }
 
 #[cfg(test)]

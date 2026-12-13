@@ -6,6 +6,8 @@
  * 显隐由 panelStore.showUpdateDialog 控制，在 App.vue 全局挂载一次并 Teleport 到 body。
  * 打开时自动检查一次，也可点「重新检查」重试；只展示信息、不自动下载或安装，
  * 用户点「前往发布页」用系统浏览器打开对应 Release。
+ * 启动自动检查命中新版本时，后端会 emit update-available，App.vue 写入 store.autoUpdateInfo
+ * 并打开本弹窗——此时直接展示该结果，不再重复发一次请求。
  * 关闭方式：遮罩点击 / Esc / 「关闭」按钮；Esc 在 window 捕获阶段拦截。
  *
  * 数据来源：最新版本由后端 check_update command（AtomGit OpenAPI GET releases 列表）拉取；
@@ -20,19 +22,10 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { version as pkgVersion } from "../../package.json";
-import { usePanelStore } from "../stores/panelStore";
+import { usePanelStore, type UpdateInfo } from "../stores/panelStore";
 import { t } from "../lib/i18n";
 
 const store = usePanelStore();
-
-interface UpdateInfo {
-  current: string;
-  latest: string;
-  hasUpdate: boolean;
-  url: string;
-  publishedAt: string;
-  notes: string;
-}
 
 type CheckState = "idle" | "checking" | "ok" | "failed";
 const state = ref<CheckState>("idle");
@@ -132,7 +125,15 @@ watch(
   () => store.showUpdateDialog,
   (open) => {
     if (!open) return;
-    void check();
+    if (store.autoUpdateInfo) {
+      // 启动自动检查已带回结果：直接展示，避免打开弹窗再发一次同样的请求
+      info.value = store.autoUpdateInfo;
+      store.autoUpdateInfo = null;
+      errText.value = "";
+      state.value = "ok";
+    } else {
+      void check();
+    }
     void nextTick(() => closeBtnEl.value?.focus());
   },
 );

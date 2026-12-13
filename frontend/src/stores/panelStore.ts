@@ -24,6 +24,16 @@ import { captureForFeedback } from "../lib/feedbackShots";
 
 export type DockSide = "left" | "right";
 
+/** 「检查更新」结果：与后端 update::UpdateInfo（serde camelCase）字段一一对应 */
+export interface UpdateInfo {
+  current: string;
+  latest: string;
+  hasUpdate: boolean;
+  url: string;
+  publishedAt: string;
+  notes: string;
+}
+
 /** 面板 ID（固定，不允许动态增减） */
 export type PanelId =
   | "sessions"
@@ -145,6 +155,12 @@ export const usePanelStore = defineStore("panel", () => {
 
   /** 「检查更新」弹窗显隐：由标题栏应用菜单打开，弹窗在 App.vue 全局挂载一次 */
   const showUpdateDialog = ref(false);
+
+  /**
+   * 启动自动检查带回的新版本信息：后端 emit `update-available` 时写入，
+   * 弹窗打开后直接使用该结果，避免再发一次同样的请求（手动打开时为空，走实时检查）。
+   */
+  const autoUpdateInfo = ref<UpdateInfo | null>(null);
 
   // 终端显示增强：行号 / 每行时间戳（统一由 config.yaml 管理，面板 store 只做只读转发）
   const cfg = useConfigStore();
@@ -527,6 +543,7 @@ export const usePanelStore = defineStore("panel", () => {
     activityBarSide,
     showAboutDialog,
     showUpdateDialog,
+    autoUpdateInfo,
     showLineNumbers,
     showTimestamps,
     pendingSettingsSection,
