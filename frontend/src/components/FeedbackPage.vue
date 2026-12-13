@@ -80,6 +80,11 @@
             </label>
 
             <div class="fb-submit-row">
+              <span v-if="submitMsg" class="fb-ok">{{ submitMsg }}</span>
+              <button v-if="submitUrl" class="fb-link" @click="openExternal(submitUrl)">
+                {{ t("feedback.submitOpen") }}
+              </button>
+              <span v-if="submitErr" class="fb-err">{{ submitErr }}</span>
               <button
                 class="fb-btn fb-btn-primary fb-submit"
                 :disabled="submitting"
@@ -87,11 +92,6 @@
               >
                 {{ submitting ? t("feedback.submitting") : t("feedback.submit") }}
               </button>
-              <span v-if="submitMsg" class="fb-ok">{{ submitMsg }}</span>
-              <button v-if="submitUrl" class="fb-link" @click="openExternal(submitUrl)">
-                {{ t("feedback.submitOpen") }}
-              </button>
-              <span v-if="submitErr" class="fb-err">{{ submitErr }}</span>
             </div>
           </section>
 
@@ -438,6 +438,8 @@ onMounted(() => {
 .fb-submit {
   min-width: 132px;
   justify-content: center;
+  /* 确认按钮靠右，与各弹窗「取消 / 确定」的右边对齐风格一致 */
+  margin-left: auto;
 }
 
 /* ---------- 按钮 ---------- */
