@@ -51,8 +51,10 @@ png = "0.17"
 # 应用内弹出 Windows 资源管理器的原生右键菜单（文件面板「系统右键菜单」入口）。
 # 仅 Windows 编译；版本与 Tauri 2.12.1 内部依赖一致，复用 Cargo.lock 既有条目，不引入新的 lock 包。
 [target.'cfg(windows)'.dependencies]
-# Windows 抓屏用 xcap；只挂在 Windows 目标下，避免 Linux 构建引入 pipewire/wayland 开发库
-xcap = "0.10"
+# Windows 抓屏用 xcap；只挂在 Windows 目标下，避免 Linux 构建引入 pipewire/wayland 开发库。
+# 必须启用 wgc（Windows Graphics Capture）：WebView2 是 GPU/DirectComposition 合成，
+# 默认 GDI 路径只能 BitBlt 窗口 DC，抓不到硬件加速客户区、结果是白板；WGC 走 D3D11 可完整抓取。
+xcap = { version = "0.10", features = ["wgc"] }
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

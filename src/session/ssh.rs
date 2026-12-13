@@ -27,6 +27,16 @@ use crate::terminal::TermState;
 /// tick 间隔：终端输出批量攒包周期（16ms ≈ 一帧），与本地会话一致
 const FLUSH_INTERVAL_MS: u64 = 16;
 
+/// root 预警 shell 钩子注入串：每个提示符前打印 `ESC ] 777 ; R|U BEL`。
+/// bash 用 PROMPT_COMMAND（带重复注册护栏），zsh 用 precmd_functions；结尾 \r 让 shell 立即执行。
+/// 提到模块级是为了让回显过滤器共用同一份定义，避免注入串与过滤串不同步。
+const ROOT_HOOK_CMD: &str = concat!(
+    " __mt_uid(){ [ \"${UID:-0}\" -eq 0 ] && printf '\\033]777;R\\007' || printf '\\033]777;U\\007'; }; ",
+    "if [ -n \"$BASH_VERSION\" ]; then ",
+    "case \";${PROMPT_COMMAND};\" in *\";__mt_uid;\"*) ;; *) PROMPT_COMMAND=\"__mt_uid${PROMPT_COMMAND:+;$PROMPT_COMMAND}\";; esac; ",
+    "elif [ -n \"$ZSH_VERSION\" ]; then precmd_functions+=(__mt_uid); fi\r"
+);
+
 /// SSH 连接参数（spawn 时按值 move，零 clone）
 pub struct SshConnectParams {
     /// 归属主机 id（前端主机条目，用于状态联动）
@@ -659,6 +669,83 @@ async fn probe_login_uid(session: &client::Handle<SshHandler>) -> Option<u32> {
     out.trim().parse().ok()
 }
 
+/// root 钩子回显过滤器：剔除注入命令被远端 PTY / readline 回显出来的原文。
+///
+/// 钩子经交互 shell 的 stdin 注入，远端 line discipline（shell 就绪前）与 bash readline
+/// （提示符处）都会把命令原文回显，连接瞬间刷出一大段脚本文本。注入串固定且较长
+/// （约 290 字节），正常输出几乎不可能完整包含，故用跨包字节状态机精确匹配并剔除。
+/// 不在远端用 `stty -echo` 抑制：连接若在关/开之间中断会永久丢回显；这里纯客户端过滤，
+/// 失败只退化成显示原文、不影响会话。最多剔除 MAX_ECHOES 次后直通，避免误伤后续输出。
+struct HookEchoFilter {
+    /// 待匹配的回显原文（注入串去掉结尾 `\r`：回显时它被转换成 `\r\n`）。
+    target: &'static [u8],
+    /// 当前已连续匹配的字节数（0 表示未进入匹配）。
+    matched: usize,
+    /// 完整命中后吞掉行尾 `\r`/`\n`，避免留下空行。
+    swallow_eol: bool,
+    /// 剩余可剔除次数，用尽后直通。
+    remaining: usize,
+}
+
+impl HookEchoFilter {
+    /// 注入串通常回显两次（line discipline 一次、readline 一次），留一倍余量。
+    const MAX_ECHOES: usize = 4;
+
+    fn new() -> Self {
+        Self {
+            target: ROOT_HOOK_CMD.trim_end_matches('\r').as_bytes(),
+            matched: 0,
+            swallow_eol: false,
+            remaining: Self::MAX_ECHOES,
+        }
+    }
+
+    /// 喂入一段远端输出，返回剔除回显后的字节；跨包保持匹配状态。
+    fn feed(&mut self, chunk: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(chunk.len());
+        let mut i = 0;
+        while i < chunk.len() {
+            let b = chunk[i];
+            if self.swallow_eol {
+                if b == b'\r' || b == b'\n' {
+                    i += 1;
+                    continue;
+                }
+                self.swallow_eol = false;
+            }
+            // 次数用尽：剩余字节直通（行尾已在上面吞掉）。
+            if self.remaining == 0 {
+                out.extend_from_slice(&chunk[i..]);
+                break;
+            }
+            if self.matched > 0 && b == self.target[self.matched] {
+                self.matched += 1;
+                if self.matched == self.target.len() {
+                    // 完整命中一段回显：已缓冲字节（在 target 里）全部丢弃，不写入 out。
+                    self.matched = 0;
+                    self.swallow_eol = true;
+                    self.remaining -= 1;
+                }
+            } else if self.matched > 0 {
+                // 失配：之前缓冲的前缀并非回显，原样补回，再重新判定当前字节。
+                out.extend_from_slice(&self.target[..self.matched]);
+                self.matched = 0;
+                if b == self.target[0] {
+                    self.matched = 1;
+                } else {
+                    out.push(b);
+                }
+            } else if b == self.target[0] {
+                self.matched = 1;
+            } else {
+                out.push(b);
+            }
+            i += 1;
+        }
+        out
+    }
+}
+
 /// 增量扫描 OSC 序列 `ESC ] 777 ; R|U BEL` 的零分配字节状态机。
 ///
 /// shell 钩子在每个提示符前输出 `R`（uid=0）或 `U`（非 0）；逐字节推进、跨包保持状态，
@@ -860,15 +947,7 @@ async fn connect_and_run(
     if warn_root {
         // 复用 cd 注入的就绪延时语义；即便无 cwd 也单独等待，确保 shell 已完成初始化
         tokio::time::sleep(Duration::from_millis(120)).await;
-        // 每个提示符前打印 `ESC ] 777 ; R|U BEL`：uid=0 → R，否则 U。
-        // bash 用 PROMPT_COMMAND（带重复注册护栏，避免重连/叠加时重复上报）；zsh 用 precmd_functions。
-        const HOOK_CMD: &str = concat!(
-            " __mt_uid(){ [ \"${UID:-0}\" -eq 0 ] && printf '\\033]777;R\\007' || printf '\\033]777;U\\007'; }; ",
-            "if [ -n \"$BASH_VERSION\" ]; then ",
-            "case \";${PROMPT_COMMAND};\" in *\";__mt_uid;\"*) ;; *) PROMPT_COMMAND=\"__mt_uid${PROMPT_COMMAND:+;$PROMPT_COMMAND}\";; esac; ",
-            "elif [ -n \"$ZSH_VERSION\" ]; then precmd_functions+=(__mt_uid); fi\r"
-        );
-        if let Err(e) = channel.data_bytes(HOOK_CMD.as_bytes()).await {
+        if let Err(e) = channel.data_bytes(ROOT_HOOK_CMD.as_bytes()).await {
             log::warn!("ssh root 预警: 注入 shell 钩子失败（会话仍可用）: {e}");
         }
     }
@@ -893,6 +972,7 @@ async fn connect_and_run(
         session_id.to_string(),
         params.host_id.clone(),
         initial_root,
+        warn_root,
         handle,
         channel,
         term_state,
@@ -918,6 +998,7 @@ async fn ssh_session_task(
     session_id: String,
     host_id: String,
     initial_root: bool,
+    warn_root: bool,
     _session: Arc<client::Handle<SshHandler>>,
     channel: russh::Channel<russh::client::Msg>,
     term_state: Arc<std::sync::Mutex<TermState>>,
@@ -933,6 +1014,8 @@ async fn ssh_session_task(
 
     // root 预警状态：登录身份为初值，OSC 上报（若有）覆盖；仅翻转时 emit
     let mut osc_scanner = OscScanner::new();
+    // 仅注入过钩子的会话才可能有回显；未启用预警时不做逐字节扫描。
+    let mut echo_filter = warn_root.then(HookEchoFilter::new);
     let mut current_root = initial_root;
     let mut last_emitted: Option<bool> = None;
     if initial_root {
@@ -984,6 +1067,12 @@ async fn ssh_session_task(
                         if let Some(is_root) = osc_scanner.feed(&bytes) {
                             current_root = is_root;
                         }
+                        // 剔除注入钩子命令的 PTY 回显（连接瞬间刷屏的一大段脚本文本）。
+                        // 放在 OSC 扫描之后：回显是命令原文、不含真实 ESC，不影响身份上报。
+                        let bytes = match echo_filter.as_mut() {
+                            Some(f) => f.feed(&bytes),
+                            None => bytes,
+                        };
                         st.feed_bytes(&bytes);
                     }
                     // 终端应答（DSR 光标位置报告等）写回远端，否则远端 readline 定位不到光标
@@ -1052,7 +1141,7 @@ async fn ssh_session_task(
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_x11_display, OscScanner};
+    use super::{parse_x11_display, HookEchoFilter, OscScanner, ROOT_HOOK_CMD};
 
     /// root 上报 OSC 序列：ESC ] 777 ; R|U BEL
     fn osc(payload: u8) -> Vec<u8> {
@@ -1131,5 +1220,78 @@ mod tests {
         assert!(parse_x11_display("127.0.0.1:abc").is_err());
         assert!(parse_x11_display("127.0.0.1:0.1.2").is_err());
         assert!(parse_x11_display("127.0.0.1:70000").is_err());
+    }
+
+    /// 注入串的单次回显（含行尾 CRLF）应被完整剔除，前后正常输出保留。
+    #[test]
+    fn hook_echo_filter_drops_single_echo() {
+        let echo = ROOT_HOOK_CMD.trim_end_matches('\r').as_bytes();
+        let mut input = b"Last login: Sun Dec 13\n".to_vec();
+        input.extend_from_slice(echo);
+        input.extend_from_slice(b"\r\n");
+        // 末尾提示符后的空格恰好等于 target 首字符，会被挂起等待下一字节；
+        // 补一个换行冲刷，模拟真实 PTY 流持续有字节的场景。
+        input.extend_from_slice(b"kermit@host:~$ \n");
+
+        let out = HookEchoFilter::new().feed(&input);
+        assert_eq!(out, b"Last login: Sun Dec 13\nkermit@host:~$ \n");
+    }
+
+    /// 回显被拆到多个 PTY 包时跨包保持状态，仍应剔除。
+    #[test]
+    fn hook_echo_filter_crosses_packets() {
+        let echo = ROOT_HOOK_CMD.trim_end_matches('\r').as_bytes();
+        let cut = echo.len() / 2;
+        let mut f = HookEchoFilter::new();
+        let first = f.feed(&echo[..cut]);
+        let second = f.feed(&echo[cut..]);
+        assert!(first.is_empty() && second.is_empty(), "两半回显都应被吞掉");
+    }
+
+    /// 普通输出中的零散相同首字符不应被误删（失配时原样补回）。
+    #[test]
+    fn hook_echo_filter_keeps_non_echo_text() {
+        let input = b"a normal prompt $ ls -l\r\nhello world\n";
+        let out = HookEchoFilter::new().feed(input);
+        assert_eq!(out, input);
+    }
+
+    /// 达到次数上限后直通，避免极端情况下持续误伤后续输出。
+    #[test]
+    fn hook_echo_filter_passthrough_after_limit() {
+        let echo = ROOT_HOOK_CMD.trim_end_matches('\r').as_bytes();
+        let mut f = HookEchoFilter::new();
+        for _ in 0..HookEchoFilter::MAX_ECHOES {
+            let mut one = echo.to_vec();
+            one.extend_from_slice(b"\r\n");
+            assert!(f.feed(&one).is_empty());
+        }
+        let tail = b"late output\n";
+        assert_eq!(f.feed(tail), tail, "次数用尽后应直通");
+    }
+
+    /// readline 在提示符后重显命令：提示符须保留，仅命令原文被剔除。
+    #[test]
+    fn hook_echo_filter_strips_echo_after_prompt() {
+        let echo = ROOT_HOOK_CMD.trim_end_matches('\r').as_bytes();
+        let mut input = b"kermit@host:~$ ".to_vec();
+        input.extend_from_slice(echo);
+        input.extend_from_slice(b"\r\n");
+        input.extend_from_slice(b"$ \n");
+
+        let out = HookEchoFilter::new().feed(&input);
+        assert_eq!(out, b"kermit@host:~$ $ \n", "只应删掉回显命令，提示符保留");
+    }
+
+    /// 回显被控制序列打断（readline 折叠长行）时不完整匹配，正常正文不得被误吞。
+    #[test]
+    fn hook_echo_filter_keeps_broken_echo_text() {
+        let echo = ROOT_HOOK_CMD.trim_end_matches('\r').as_bytes();
+        let mut f = HookEchoFilter::new();
+        // 只喂前半段 + 一个被打断的字符：失配后应把缓存前缀原样吐回
+        let mut broken = echo[..20].to_vec();
+        broken.push(b'X');
+        let out = f.feed(&broken);
+        assert_eq!(out, broken, "不完整回显应原样保留，不误删正文");
     }
 }

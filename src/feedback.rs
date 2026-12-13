@@ -427,9 +427,17 @@ fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
 /// 抓取当前主窗口 → PNG → base64（不含 data URL 前缀）。
 #[tauri::command]
 pub async fn feedback_capture(app: AppHandle) -> Result<String, String> {
-    let png = tauri::async_runtime::spawn_blocking(move || capture_window(&app))
+    let result = tauri::async_runtime::spawn_blocking(move || capture_window(&app))
         .await
-        .map_err(|e| format!("截图任务失败：{e}"))??;
+        .map_err(|e| format!("截图任务失败：{e}"))?;
+    // 前端对截图失败是静默的（不阻断打开反馈页）；这里留一条日志，便于排查"没截出来"。
+    let png = match result {
+        Ok(png) => png,
+        Err(e) => {
+            log::warn!("feedback: 自动截图失败：{e}");
+            return Err(e);
+        }
+    };
     Ok(B64.encode(png))
 }
 
