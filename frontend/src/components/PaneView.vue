@@ -28,6 +28,11 @@ import { t } from "../lib/i18n";
 
 // 设置页只在打开设置 tab 后才需要，异步加载避免拖累主区首屏 bundle
 const SettingsPage = defineAsyncComponent(() => import("./SettingsPage.vue"));
+// 反馈页同理：仅有用户点开活动栏反馈入口时才加载
+const FeedbackPage = defineAsyncComponent(() => import("./FeedbackPage.vue"));
+
+/** 页面型视图 tab（设置 / 反馈）：无对应终端会话，不参与子标签循环与新建/复制/固定 */
+const isViewTab = (tab: TermTab) => tab.kind === "settings" || tab.kind === "feedback";
 
 /** 色板 hover 预览：只作用于右键菜单当前指向的 tab，离开色块即恢复，不写入 store */
 const preview = ref<{ tabId: string; color: string } | null>(null);
@@ -89,18 +94,19 @@ const tabStyle = (t: TermTab) => {
   return c ? { "--tab-tag-color": c } : null;
 };
 
-/** tab 前的 Nerd Fonts 图标：群发视图→喇叭、设置页→齿轮；其余按主机（优先用户自定义图标/颜色，反查 session 主机） */
+/** tab 前的 Nerd Fonts 图标：群发视图→喇叭、设置页→齿轮、反馈页→对话；其余按主机（优先用户自定义图标/颜色，反查 session 主机） */
 const tabGlyph = (t: TermTab): number => {
   if (t.kind === "broadcast") return NERD.bullhorn;
   if (t.kind === "settings") return NERD.gear;
+  if (t.kind === "feedback") return NERD.comment;
   return hostGlyph(t.hostId ? (session.findHostById(t.hostId) ?? t) : t);
 };
-/** tab 图标颜色：用户给该标签单独设的颜色最优先，其次按主机品牌色；群发用喇叭色、设置用主题强调色 */
+/** tab 图标颜色：用户给该标签单独设的颜色最优先，其次按主机品牌色；群发用喇叭色、设置/反馈用主题强调色 */
 const tabColor = (t: TermTab): string => {
   const own = tabTagColor(t);
   if (own) return own;
   if (t.kind === "broadcast") return glyphColor(NERD.bullhorn);
-  if (t.kind === "settings") return "var(--accent)";
+  if (t.kind === "settings" || t.kind === "feedback") return "var(--accent)";
   return hostGlyphColor(t.hostId ? (session.findHostById(t.hostId) ?? t) : t);
 };
 
@@ -114,6 +120,7 @@ const tabColor = (t: TermTab): string => {
  */
 const subTabTitle = (tab: TermTab): string => {
   if (tab.kind === "settings") return t("settings.title");
+  if (tab.kind === "feedback") return t("feedback.title");
   if (!cfg.config.hostSubTabs || tab.kind === "broadcast") return tab.title;
   const host = tab.hostId ? session.findHostById(tab.hostId) : null;
   // 与连接列表共用同一套命名规则，保证两处显示一致
@@ -138,10 +145,10 @@ const cfg = useConfigStore();
 const barTabs = computed(() => {
   const n = props.node;
   if (n.kind !== "leaf") return [];
-  // 设置页只在标题栏顶层标签里体现，不占用子标签栏
+  // 设置页 / 反馈页只在标题栏顶层标签里体现，不占用子标签栏
   const visible = n.tabs.filter(
     (t) =>
-      t.kind !== "settings" &&
+      !isViewTab(t) &&
       !(t.hostId && store.hiddenHostTabs.has(t.hostId) && t.id !== n.activeTabId),
   );
   if (!cfg.config.hostSubTabs) return visible;
@@ -160,7 +167,7 @@ const showTabBar = computed(() => {
   const n = props.node;
   if (n.kind !== "leaf") return false;
   const active = n.tabs.find((t) => t.id === n.activeTabId) ?? n.tabs[0];
-  return active?.kind !== "settings";
+  return active ? !isViewTab(active) : true;
 });
 
 // ========== tab 内联改名（右键菜单入口，回车/失焦提交，Esc 取消） ==========
@@ -190,8 +197,8 @@ const commitTabRename = (t: TermTab) => {
  * - none：无动作
  */
 const onTabTitleDblClick = (t: TermTab) => {
-  // 设置 tab 标题固定取 i18n，改名无意义；也没有主机可复制
-  if (t.kind === "settings") return;
+  // 设置 / 反馈 tab 标题固定取 i18n，改名无意义；也没有主机可复制
+  if (isViewTab(t)) return;
   const action = cfg.config.tabDoubleClickAction;
   if (action === "none") return;
   if (action === "rename") {
@@ -222,7 +229,7 @@ const onNewSubTab = () => {
     store.openDefaultTerminal();
     return;
   }
-  if (active.kind === "broadcast" || active.kind === "settings" || !active.hostId) return;
+  if (active.kind === "broadcast" || isViewTab(active) || !active.hostId) return;
   store.duplicateTab(n.id, active.id);
 };
 /** 群发 / 设置视图没有对应主机，加号置灰提示不可用；空 pane 允许新建默认终端 */
@@ -230,7 +237,7 @@ const canNewSubTab = computed(() => {
   const n = props.node;
   if (n.kind !== "leaf") return false;
   const active = n.tabs.find((t) => t.id === n.activeTabId) ?? n.tabs[0];
-  return !active || (active.kind !== "broadcast" && active.kind !== "settings");
+  return !active || (active.kind !== "broadcast" && !isViewTab(active));
 });
 
 // ========== tab 同 pane 内拖拽重排（视觉指示） ==========
@@ -342,7 +349,7 @@ const tabSessionId = (tab: TermTab): string => tab.sessionId || tab.id;
 const togglePinFromMenu = () => {
   if (!menu.value) return;
   const tab = menu.value.tab;
-  if (tab.kind === "broadcast" || tab.kind === "settings" || !tab.hostId) return;
+  if (tab.kind === "broadcast" || isViewTab(tab) || !tab.hostId) return;
   const sid = tabSessionId(tab);
   if (pinned.isPinned(sid)) pinned.unpinSession(sid);
   else pinned.pinSession(sid);
@@ -565,7 +572,7 @@ onUnmounted(() => {
           :class="{ 'is-active': tab.id === node.activeTabId, 'is-drop-target': dropTargetTabId === tab.id, 'is-dead': tab.disconnected === true }"
           :style="tabStyle(tab)"
           :draggable="editingTabId !== tab.id"
-          :title="tab.kind === 'settings' ? t('settings.title') : tab.title"
+          :title="isViewTab(tab) ? subTabTitle(tab) : tab.title"
           @click="onTabClick(node.id, tab)"
           @dragstart="store.beginTabDrag(node.id, tab.id, $event)"
           @dragend="store.endTabDrag(); clearDropTarget()"
@@ -631,6 +638,7 @@ onUnmounted(() => {
         //  全部挂载 + v-show 切换可见，保留后台终端 tab 的输出订阅（与原有 v-show 语义一致） -->
         <BroadcastView v-if="t.kind === 'broadcast'" v-show="t.id === node.activeTabId" />
         <SettingsPage v-else-if="t.kind === 'settings'" v-show="t.id === node.activeTabId" />
+        <FeedbackPage v-else-if="t.kind === 'feedback'" v-show="t.id === node.activeTabId" />
         <TerminalCanvas
           v-else
           v-show="t.id === node.activeTabId"
@@ -665,12 +673,12 @@ onUnmounted(() => {
       >
         <button
           class="ctx-item"
-          :disabled="menu.tab.kind === 'broadcast' || menu.tab.kind === 'settings'"
+          :disabled="menu.tab.kind === 'broadcast' || isViewTab(menu.tab)"
           @click="togglePinFromMenu"
         >{{ pinned.isPinned(tabSessionId(menu.tab)) ? t("sessions.unpin") : t("sessions.pin") }}</button>
         <button
           class="ctx-item"
-          :disabled="menu.tab.kind === 'settings'"
+          :disabled="isViewTab(menu.tab)"
           @click="renameFromMenu"
         >{{ t("term.ctx.rename") }}</button>
         <div class="ctx-sep" />
@@ -714,7 +722,7 @@ onUnmounted(() => {
         <div class="ctx-sep" />
         <button
           class="ctx-item"
-          :disabled="menu.tab.kind === 'broadcast' || menu.tab.kind === 'settings'"
+          :disabled="menu.tab.kind === 'broadcast' || isViewTab(menu.tab)"
           :title="t('term.ctx.duplicateTitle')"
           @click="duplicateFromMenu"
         >{{ t("term.ctx.duplicate") }}</button>

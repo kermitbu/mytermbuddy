@@ -13,6 +13,7 @@ mod channel;
 mod clipboard;
 mod config;
 mod cursor_trace;
+mod feedback;
 mod ferry;
 mod git_ai;
 mod history;
@@ -374,6 +375,9 @@ fn main() {
             clipboard::write_clipboard_text,
             pinned::get_pinned_connections,
             pinned::set_pinned_connections,
+            feedback::feedback_submit,
+            feedback::feedback_capture,
+            feedback::feedback_records,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -14,7 +14,7 @@
  * 交互注意：单个标签 @mousedown.stop，避免触发标题栏的窗口拖拽；
  * 标签条的空白区域仍放行冒泡，保证窗口可以拖动。
  */
-import { usePaneStore, BROADCAST_HOST_KEY, SETTINGS_HOST_KEY, OTHER_HOST_KEY, type HostTabGroup } from "../stores/paneStore";
+import { usePaneStore, BROADCAST_HOST_KEY, SETTINGS_HOST_KEY, FEEDBACK_HOST_KEY, OTHER_HOST_KEY, type HostTabGroup } from "../stores/paneStore";
 import { useSessionStore, type Host } from "../stores/sessionStore";
 import { glyphColor, hostGlyph, hostGlyphColor, NERD, nf } from "../theme/nerdIcons";
 import { t } from "../lib/i18n";
@@ -26,10 +26,11 @@ const session = useSessionStore();
 const groupHost = (g: HostTabGroup): Host | null =>
   g.hostId ? (session.findHostById(g.hostId) ?? null) : null;
 
-/** 标签文案：主机名；群发用其唯一标签标题；设置固定「设置」；未知归入「其他」 */
+/** 标签文案：主机名；群发用其唯一标签标题；设置 / 反馈固定取页面标题；未知归入「其他」 */
 const groupLabel = (g: HostTabGroup): string => {
   if (g.key === BROADCAST_HOST_KEY) return g.tabs[0]?.tab.title ?? t("hostTabs.broadcast");
   if (g.key === SETTINGS_HOST_KEY) return t("settings.title");
+  if (g.key === FEEDBACK_HOST_KEY) return t("feedback.title");
   if (g.key === OTHER_HOST_KEY) return t("hostTabs.other");
   const host = groupHost(g);
   if (host?.name) return host.name;
@@ -37,10 +38,11 @@ const groupLabel = (g: HostTabGroup): string => {
   return (g.tabs[0]?.tab.title ?? t("hostTabs.terminal")).replace(/^\d+\.\s*/, "");
 };
 
-/** 图标：群发喇叭、设置齿轮；其余沿用主机品牌图标（与侧栏、pane 标签一致） */
+/** 图标：群发喇叭、设置齿轮、反馈对话；其余沿用主机品牌图标（与侧栏、pane 标签一致） */
 const groupGlyph = (g: HostTabGroup): number => {
   if (g.key === BROADCAST_HOST_KEY) return NERD.bullhorn;
   if (g.key === SETTINGS_HOST_KEY) return NERD.gear;
+  if (g.key === FEEDBACK_HOST_KEY) return NERD.comment;
   const host = groupHost(g);
   return host ? hostGlyph(host) : hostGlyph(g.tabs[0]?.tab ?? {});
 };
@@ -48,6 +50,7 @@ const groupGlyph = (g: HostTabGroup): number => {
 const groupIconColor = (g: HostTabGroup): string => {
   if (g.key === BROADCAST_HOST_KEY) return glyphColor(NERD.bullhorn);
   if (g.key === SETTINGS_HOST_KEY) return "var(--accent)";
+  if (g.key === FEEDBACK_HOST_KEY) return "var(--accent)";
   const host = groupHost(g);
   return host ? hostGlyphColor(host) : glyphColor(groupGlyph(g));
 };

@@ -60,9 +60,9 @@ export interface TermTab {
     /** X11 认证 cookie（敏感，仅本次连接使用，不落盘） */
     x11Cookie?: string;
   };
-  /** tab 类型：terminal=普通终端；broadcast=命令群发分块视图；settings=设置页视图。
-   *  后两者无对应单会话，关闭时不调 close_session */
-  kind?: "terminal" | "broadcast" | "settings";
+  /** tab 类型：terminal=普通终端；broadcast=命令群发分块视图；settings=设置页视图；
+   *  feedback=反馈与建议页视图。后三者无对应单会话，关闭时不调 close_session */
+  kind?: "terminal" | "broadcast" | "settings" | "feedback";
   /** 用户为这个标签单独设置的强调色（hex）；不设置时图标/色条沿用主机品牌色与主题 accent */
   tagColor?: string;
   /** SSH 会话已断开（远程主动断线 / 连接失败）：tab 保留展示冻结画面，不清列表；
@@ -101,6 +101,7 @@ const TAB_MIME = "application/x-myterm-tab";
 /** 标题栏「主机标签」分组 key：群发视图 / 设置页 / 无法解析主机归属的标签各自成组 */
 export const BROADCAST_HOST_KEY = "__broadcast__";
 export const SETTINGS_HOST_KEY = "__settings__";
+export const FEEDBACK_HOST_KEY = "__feedback__";
 export const OTHER_HOST_KEY = "__other__";
 
 /** 标题栏主机标签分组：同一主机的所有已开会话归为一组（浏览器式标签页） */
@@ -243,6 +244,7 @@ export const usePaneStore = defineStore("pane", () => {
   const hostKeyOf = (tab: TermTab): string => {
     if (tab.kind === "broadcast") return BROADCAST_HOST_KEY;
     if (tab.kind === "settings") return SETTINGS_HOST_KEY;
+    if (tab.kind === "feedback") return FEEDBACK_HOST_KEY;
     if (tab.hostId) return tab.hostId;
     if (tab.sessionId) {
       const hit = useSessionStore().sessions.find((s) => s.id === tab.sessionId);
@@ -271,7 +273,10 @@ export const usePaneStore = defineStore("pane", () => {
           group = {
             key,
             hostId:
-              key === BROADCAST_HOST_KEY || key === SETTINGS_HOST_KEY || key === OTHER_HOST_KEY
+              key === BROADCAST_HOST_KEY ||
+              key === SETTINGS_HOST_KEY ||
+              key === FEEDBACK_HOST_KEY ||
+              key === OTHER_HOST_KEY
                 ? null
                 : key,
             tabs: [],
@@ -297,7 +302,13 @@ export const usePaneStore = defineStore("pane", () => {
    *  避免选中已移除主机时误建无效会话；无 tab / 无 hostId / 反查不到时返回 null。 */
   const activeHostId = computed<string | null>(() => {
     const key = activeHostKey.value;
-    if (!key || key === BROADCAST_HOST_KEY || key === SETTINGS_HOST_KEY || key === OTHER_HOST_KEY)
+    if (
+      !key ||
+      key === BROADCAST_HOST_KEY ||
+      key === SETTINGS_HOST_KEY ||
+      key === FEEDBACK_HOST_KEY ||
+      key === OTHER_HOST_KEY
+    )
       return null;
     // activeHostKey 即 hostKeyOf(tab)：优先 tab.hostId、否则经 session 反查，已是真实主机 id
     const exists = useSessionStore().allHosts.some((h) => h.id === key);
@@ -733,6 +744,47 @@ export const usePaneStore = defineStore("pane", () => {
     }
   };
 
+  /** 反馈页 tab 的固定 id（全局唯一，树上只应存在一个） */
+  const FEEDBACK_TAB_ID = "feedback-view";
+
+  /**
+   * 打开/激活「反馈与建议」tab：与设置页同为主区页面型标签，
+   * 已存在则直接激活，不重复开。
+   */
+  const openFeedbackTab = () => {
+    const slot: { v: { paneId: string; tabId: string } | null } = { v: null };
+    const walk = (node: PaneNode | null) => {
+      if (!node || slot.v) return;
+      if (node.kind === "leaf") {
+        const t = node.tabs.find((x) => x.kind === "feedback");
+        if (t) slot.v = { paneId: node.id, tabId: t.id };
+      } else {
+        walk(node.children[0]);
+        walk(node.children[1]);
+      }
+    };
+    walk(root.value);
+    if (slot.v) {
+      activateTab(slot.v.paneId, slot.v.tabId);
+      return;
+    }
+    const tab: TermTab = {
+      id: FEEDBACK_TAB_ID,
+      title: t("feedback.title"),
+      kind: "feedback",
+    };
+    const target =
+      (activePaneId.value ? findLeaf(root.value, activePaneId.value) : null) ?? firstLeaf(root.value);
+    if (target) {
+      putTab(target.id, tab);
+      activateTab(target.id, tab.id);
+    } else {
+      const leaf = makeLeaf([tab]);
+      root.value = leaf;
+      activePaneId.value = leaf.id;
+    }
+  };
+
   /** 当前活动会话 id（活动 pane 的选中 tab；无活动 pane 时取首个 leaf 的选中 tab），快速命令发送目标用 */
   const activeSessionId = computed<string | null>(() => {
     const leaf = activePaneId.value ? findLeaf(root.value, activePaneId.value) : firstLeaf(root.value);
@@ -775,9 +827,9 @@ export const usePaneStore = defineStore("pane", () => {
     fixActiveTab(leaf, tabId);
     if (tab?.kind === "broadcast") {
       useSessionStore().clearBroadcastTargets();
-    } else if (clearPin && tab?.kind !== "settings") {
+    } else if (clearPin && tab?.kind !== "settings" && tab?.kind !== "feedback") {
       // 主动关闭终端 tab → 同步清理固定（会话 id：本地 = tab.id，SSH = tab.sessionId）
-      // 设置 tab 无对应会话，不清任何固定快照
+      // 设置/反馈 tab 无对应会话，不清任何固定快照
       usePinnedStore().onTabClosed(tab?.sessionId ?? tabId);
     }
     if (!leaf.tabs.length) {
@@ -1228,6 +1280,7 @@ export const usePaneStore = defineStore("pane", () => {
     openBroadcastTab,
     closeBroadcastTab,
     openSettingsTab,
+    openFeedbackTab,
     closeTab,
     closeActiveTab,
     nextTab,

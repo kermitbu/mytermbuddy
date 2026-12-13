@@ -31,6 +31,7 @@ export type PanelId =
   | "search"
   | "command-history"
   | "settings"
+  | "feedback"
   | "ssh-keys"
   | "resource-monitor"
   | "data-ferry";
@@ -83,6 +84,7 @@ export const PANEL_SHORTCUTS: Partial<Record<PanelId, string>> = {
   "command-history": "Alt+Shift+H",
   "resource-monitor": "Alt+Shift+M",
   "data-ferry": "Alt+Shift+V",
+  feedback: "Alt+Shift+I",
 };
 // 注：设置面板的快捷键沿用可配置项 config.shortcuts.openSettings（默认 Alt+,），
 // 走 App.vue 既有 openSettings 分支，不在此固定映射中重复绑定。
@@ -101,6 +103,7 @@ const INITIAL_PANELS: Panel[] = [
   { id: "resource-monitor", icon: "💻", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "data-ferry",       icon: "🚢", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "settings",         icon: "⚙️", defaultSide: "right", dockSide: "right", active: false, openIn: "tab" },
+  { id: "feedback",         icon: "💬", defaultSide: "right", dockSide: "right", active: false, openIn: "tab" },
 ];
 
 export const usePanelStore = defineStore("panel", () => {
@@ -211,6 +214,7 @@ export const usePanelStore = defineStore("panel", () => {
   const ALWAYS_AVAILABLE: PanelId[] = [
     "sessions",
     "settings",
+    "feedback",
     "search",
     "ssh-keys",
     "data-ferry",
@@ -221,6 +225,10 @@ export const usePanelStore = defineStore("panel", () => {
     return hasTerminalContent.value;
   };
 
+  /** 页面型标签（设置 / 反馈）：显示期间两侧栏收起，退出后恢复 */
+  const isPageTab = (kind: string | undefined): boolean =>
+    kind === "settings" || kind === "feedback";
+
   /** 所有终端会话关闭时，依附主窗体的 sidebar 面板随之关闭（dock 图标此时也已禁用）：
    *  active 置空后 activeLeft/RightPanel 变 null，SidePanel 与分隔条一起消失。
    *  只看活动会话 id：群发 tab 激活时没有活动会话，同样收起这些面板。 */
@@ -228,8 +236,8 @@ export const usePanelStore = defineStore("panel", () => {
     () => pane.activeSessionId,
     (sid) => {
       if (sid) return;
-      // 设置标签页期间只是临时收起两侧栏（见下方 watch），面板 active 状态保留，回到终端即原样恢复
-      if (pane.activeTabKind === "settings") return;
+      // 页面型标签（设置 / 反馈）期间只是临时收起两侧栏（见下方 watch），面板 active 状态保留
+      if (isPageTab(pane.activeTabKind)) return;
       for (const p of panels.value) {
         if (p.openIn === "sidebar" && p.id !== "sessions" && !isPanelEnabled(p.id)) {
           p.active = false;
@@ -238,27 +246,27 @@ export const usePanelStore = defineStore("panel", () => {
     },
   );
 
-  /** 设置标签页显示期间的侧栏显隐快照（进入时记录、退出时恢复，无需响应式） */
-  let sidebarBeforeSettings: { left: boolean; right: boolean } | null = null;
+  /** 页面型标签显示期间的侧栏显隐快照（进入时记录、退出时恢复，无需响应式） */
+  let sidebarBeforePage: { left: boolean; right: boolean } | null = null;
 
   /**
-   * 设置标签页的显示逻辑与改造前的「设置整页」一致：主区被设置画面占满，两侧栏一律收起；
-   * 切回终端（或关闭设置 tab）时把两侧栏恢复到进入前的显隐。
-   * 设置页只在主区占位，不改各面板的 active 状态，退出后侧栏内容与原来完全一致。
+   * 设置 / 反馈页的显示逻辑与改造前的「设置整页」一致：主区被页面占满，两侧栏一律收起；
+   * 切回终端（或关闭页面 tab）时把两侧栏恢复到进入前的显隐。
+   * 页面只在主区占位，不改各面板的 active 状态，退出后侧栏内容与原来完全一致。
    */
   watch(
     () => pane.activeTabKind,
     (kind, prev) => {
-      if (kind === "settings" && prev !== "settings") {
-        sidebarBeforeSettings = { left: showLeftSidebar.value, right: showRightSidebar.value };
+      if (isPageTab(kind) && !isPageTab(prev)) {
+        sidebarBeforePage = { left: showLeftSidebar.value, right: showRightSidebar.value };
         showLeftSidebar.value = false;
         showRightSidebar.value = false;
         return;
       }
-      if (prev === "settings" && kind !== "settings" && sidebarBeforeSettings) {
-        showLeftSidebar.value = sidebarBeforeSettings.left;
-        showRightSidebar.value = sidebarBeforeSettings.right;
-        sidebarBeforeSettings = null;
+      if (!isPageTab(kind) && isPageTab(prev) && sidebarBeforePage) {
+        showLeftSidebar.value = sidebarBeforePage.left;
+        showRightSidebar.value = sidebarBeforePage.right;
+        sidebarBeforePage = null;
       }
     },
   );
@@ -279,21 +287,22 @@ export const usePanelStore = defineStore("panel", () => {
     // 统一拦截：图标点击、快捷键、命令中心都走这里，避免绕过禁用规则打开面板
     if (!isPanelEnabled(id)) return;
 
-    // 主区标签页型面板（目前只有设置）：打开/激活主区里的设置 tab。
+    // 主区标签页型面板（设置 / 反馈）：打开/激活主区里对应 tab。
     // 关闭由标签栏的 × 负责，这里不 toggle，重复触发只会把已有 tab 切到前台。
     if (target.openIn === "tab") {
       if (target.id === "settings") pane.openSettingsTab();
+      else if (target.id === "feedback") pane.openFeedbackTab();
       return;
     }
 
-    // 设置画面占满主区时，点侧栏面板等同改造前的「退出设置页」：同 pane 里还有别的 tab
-    // 就切回去（设置 tab 保留，可从标题栏顶层标签再切回），只剩设置 tab 就直接关掉它；
-    // 随后的激活逻辑再展开侧栏，避免设置画面与侧栏并存
-    if (pane.activeTabKind === "settings") {
+    // 页面型标签占满主区时，点侧栏面板等同改造前的「退出设置页」：同 pane 里还有别的 tab
+    // 就切回去（页面 tab 保留，可从标题栏顶层标签再切回），只剩页面 tab 就直接关掉它；
+    // 随后的激活逻辑再展开侧栏，避免页面与侧栏并存
+    if (isPageTab(pane.activeTabKind)) {
       const paneId = pane.activePaneId;
       const rest = pane
         .collectTabs()
-        .filter((x) => x.paneId === paneId && x.tab.kind !== "settings");
+        .filter((x) => x.paneId === paneId && !isPageTab(x.tab.kind));
       if (paneId && rest.length) pane.activateTab(paneId, rest[rest.length - 1].tab.id);
       else pane.closeActiveTab();
     }

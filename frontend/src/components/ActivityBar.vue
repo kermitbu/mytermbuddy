@@ -33,7 +33,7 @@ const panelDisabledReason = (id: PanelId): string | null => {
   if (id === "resource-monitor") {
     return t("activityBar.needTerminalForMonitor");
   }
-  return pane.activeTabKind === "settings"
+  return pane.activeTabKind === "settings" || pane.activeTabKind === "feedback"
     ? t("activityBar.needTerminalFromSettings")
     : t("activityBar.needTerminal");
 };

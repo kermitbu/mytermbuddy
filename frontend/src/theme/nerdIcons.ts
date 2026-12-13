@@ -15,6 +15,7 @@
  *   gitbash    = 0xec71             —— 本地 Git Bash（cod-terminal_git_bash）
  *   bullhorn   = nf-fa-bullhorn     (喇叭，0xf0a1)  —— 群发视图
  *   gear       = nf-fa-cog          (齿轮，0xf013)  —— 设置页视图 tab
+ *   comment    = nf-fa-comment      (对话气泡，0xf0e5) —— 反馈与建议视图 tab
  *   robot      = nf-md-robot        (机器人，0xf06a9) —— AI 模式的提示符前缀（画布内绘制）
  */
 export const NERD = {
@@ -27,6 +28,7 @@ export const NERD = {
   gitbash: 0xec71,
   bullhorn: 0xf0a1,
   gear: 0xf013,
+  comment: 0xf0e5,
   robot: 0xf06a9,
 } as const;
 
@@ -149,6 +151,7 @@ const GLYPH_COLORS: Record<number, string> = {
   [NERD.cmd]: "#c9c9c9", // 命令提示符 CMD（灰白）
   [NERD.gitbash]: "#f05032", // Git Bash（Git 橙）
   [NERD.bullhorn]: "#f9e2af", // 群发
+  [NERD.comment]: "#89b4fa", // 反馈与建议
   0xf31a: "#f9e2af", // Linux (Tux)
   0xf31b: "#e95420", // Ubuntu
   0xf306: "#d70a53", // Debian
@@ -191,6 +194,7 @@ const GLYPH_LIGHT_COLORS: Record<number, string> = {
   [NERD.cmd]: "#1f2328", // 命令提示符：浅色主题下用近黑，彻底解决发灰问题
   [NERD.gitbash]: "#c2410c",
   [NERD.bullhorn]: "#9a6b00",
+  [NERD.comment]: "#1d4ed8",
   0xf31a: "#9a6b00", // Linux Tux
   0xf301: "#1d4ed8", // AOSC
   0xf302: "#4b5563", // macOS
