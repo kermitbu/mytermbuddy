@@ -21,5 +21,14 @@ export default defineConfig({
     // 输出到 Tauri 能识别的目录
     outDir: "dist",
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        // 发布说明渲染依赖（marked + DOMPurify）只在检查更新弹窗里用，
+        // 单独分包后可让首屏主包体积回落到 500 kB 以下，也避免每次改弹窗逻辑都影响主包缓存
+        manualChunks: {
+          markdown: ["marked", "dompurify"],
+        },
+      },
+    },
   },
 });

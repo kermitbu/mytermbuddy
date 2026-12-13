@@ -1,5 +1,10 @@
 # AI 变更记录
 
+## 2026-12-13 前端构建分包，消除 chunk 体积警告
+- 背景/动机：`npm run build` 提示主 chunk 超过 500 kB。实测主包 492.5 KiB（按 1000 进制约 504 kB），主要来自发布说明渲染依赖 marked 与 DOMPurify。
+- 关键改动点：`frontend/vite.config.ts` 增加 `build.rollupOptions.output.manualChunks`，把 `marked`、`dompurify` 单独拆成 `markdown` 分包；两者只在检查更新弹窗使用，拆分后首屏主包不必携带。
+- 验证：重新构建无体积警告，主包 402.7 KiB，`markdown` 分包 88.9 KiB，其余页面级分包不变。
+
 ## 2026-12-13 支持免安装（绿色）版与自定义数据目录
 - 背景/动机：用户希望提供免安装版本，并要求绿色版的配置与数据库放在 exe 同级 `.config`，同时允许软件设置配置文件存放路径。
 - 关键改动点：
