@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-12-13 修复升级后旧凭据丢失导致的 SSH 无法连接（发布 v0.9.2）
+- 背景/动机：用户反馈「连接 deepin 服务器一直显示正在连接」，同机 0.9.0 可正常连接。定位为应用标识由 `com.myterm.app` 改为 `com.myterm.terminal` 后 `app_config_dir` 变化，加密存储 `secrets/secrets.bin`（凭据对 / 私钥 / known_hosts）未随升级迁移，`create_ssh_session` 在 `resolve_credential_password` 阶段直接返回「凭据不存在」，SSH 会话未发起；该错误只进控制台，界面停在「正在连接」且主机状态残留 connecting。
+- 关键改动点：
+  - `src/secrets.rs`：新增 `migrate_legacy_secrets`，在新目录尚无 `secrets.bin` 时成对复制旧标识目录的 `master.key` + `secrets.bin`（已有密文不覆盖）；随后 `cleanup_legacy` 删除旧 `secrets/`、0 字节 `config.json`，目录为空则一并删除。
+  - `src/session/ssh.rs`：TCP/握手 20s、认证 20s、开通道与申请 PTY / 启动 shell 各 10s、`id -u` 身份探测 5s 超时；失败统一 emit `ssh-connect-error` 后再清理会话。
+  - 前端：`App.vue` 监听 `ssh-connect-error` → `paneStore.setSshError`；`TerminalCanvas.vue` 断开遮罩展示原因，并在 `create_ssh_session` 命令级失败时调用 `markSessionDisconnected` + `sessionStore.markHostConnectFailed` 收敛主机状态。
+- 约束与权衡：迁移只发生在「新目录无密文」时，避免覆盖新版数据；清理失败（旧版本占用文件）只记日志不阻断。清理后回退旧版需重新输入密码。诊断阶段用临时 example 验证过服务器链路（TCP+KEX 101ms、认证 738ms、PTY/首包正常），确认问题在凭据而非网络/服务器，example 已删除。
+- 验证：`cargo check --bins --features tauri/custom-protocol` 与 `npm --prefix frontend run build` 通过；解密旧 `secrets.bin` 确认含 `credentials: kermit@192.168.100.137`，新目录无 `secrets.bin`。
+
 ## 2026-12-13 新增「检查更新」功能（应用菜单入口）
 - 背景/动机：用户需要在应用内查看 AtomGit 上的最新发布状态，不必手动去网页查看。
 - 关键改动点：
