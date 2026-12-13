@@ -3,7 +3,7 @@
  * TitleBar —— 顶部自定义标题栏（VSCode 风格，需 tauri.conf.json decorations=false）
  *
  * 职责：
- * - 左侧：应用菜单（Chrome 风格下箭头，点击展开 命令中心 / 设置 / 关于 / 退出）
+ * - 左侧：应用菜单（Chrome 风格下箭头，点击展开 命令中心 / 设置 / 反馈与建议 / 关于 / 退出）
  * - 中间：主机标签页（HostTabs，浏览器式，一个主机一个标签；命令中心已改为 Ctrl+Shift+P 浮层）
  * - 右侧：布局开关按钮（活动栏 / 主侧栏 / 辅助侧栏）+ 窗口控制（最小/最大/关闭）
  * - 原三横线统一菜单已移除：添加主机/新建群发走侧栏按钮，布局开关有右侧按钮与快捷键，
@@ -14,7 +14,7 @@
  * 注意：窗口控制仅在 Tauri 运行时生效（浏览器 vite 预览忽略，避免报错）。
  */
 import { ref, computed, onMounted, onUnmounted } from "vue";
-import { usePanelStore } from "../stores/panelStore";
+import { PANEL_SHORTCUTS, usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { getCurrentWindow, PhysicalPosition } from "@tauri-apps/api/window";
 import HostTabs from "./HostTabs.vue";
@@ -31,6 +31,7 @@ const hintOf = (raw: string) =>
   (splitCombos(raw)[0] ?? "").trim().replace(/\+Comma/gi, "+,");
 const settingsHint = computed(() => hintOf(cfg.config.shortcuts.openSettings));
 const paletteHint = computed(() => hintOf(cfg.config.shortcuts.commandPalette));
+const feedbackHint = computed(() => PANEL_SHORTCUTS.feedback ?? "");
 
 // 布局快捷键（全局）：
 // Ctrl+B 主侧栏 / Ctrl+Alt+B 辅助侧栏 / Ctrl+Shift+B 活动栏 / Ctrl+, 首选项。
@@ -87,6 +88,10 @@ const openCommandCenter = () => {
 const openSettings = () => {
   menuOpen.value = false;
   store.selectPanel("settings");
+};
+const openFeedback = () => {
+  menuOpen.value = false;
+  store.selectPanel("feedback");
 };
 const openAbout = () => {
   menuOpen.value = false;
@@ -273,6 +278,10 @@ const onDragEnd = () => {
           <button class="tb-menu-item" role="menuitem" @mousedown.stop @click.stop="openSettings">
             <span>{{ t("titleBar.menu.settings") }}</span>
             <span class="tb-menu-hint">{{ settingsHint }}</span>
+          </button>
+          <button class="tb-menu-item" role="menuitem" @mousedown.stop @click.stop="openFeedback">
+            <span>{{ t("feedback.title") }}</span>
+            <span class="tb-menu-hint">{{ feedbackHint }}</span>
           </button>
           <div class="tb-menu-sep" role="separator" />
           <button class="tb-menu-item" role="menuitem" @mousedown.stop @click.stop="openAbout">

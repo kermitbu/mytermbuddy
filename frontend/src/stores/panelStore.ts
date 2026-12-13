@@ -98,11 +98,11 @@ const INITIAL_PANELS: Panel[] = [
   { id: "sessions",         icon: "📂", defaultSide: "left",  dockSide: "left",  active: true,  openIn: "sidebar" },
   { id: "file-tree",        icon: "📁", defaultSide: "left",  dockSide: "left",  active: false, openIn: "sidebar" },
   { id: "search",           icon: "🔍", defaultSide: "left",  dockSide: "left",  active: false, openIn: "sidebar" },
-  { id: "ssh-keys",         icon: "🔑", defaultSide: "left",  dockSide: "left",  active: false, openIn: "sidebar" },
   { id: "quick-commands",   icon: "⚡", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "command-history", icon: "🐚", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "resource-monitor", icon: "💻", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "data-ferry",       icon: "🚢", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
+  { id: "ssh-keys",         icon: "🔑", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "settings",         icon: "⚙️", defaultSide: "right", dockSide: "right", active: false, openIn: "tab" },
   { id: "feedback",         icon: "💬", defaultSide: "right", dockSide: "right", active: false, openIn: "tab" },
 ];
