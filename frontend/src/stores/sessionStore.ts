@@ -484,6 +484,28 @@ export const useSessionStore = defineStore("session", () => {
   /** 连接时因缺少凭据而打开编辑弹窗；NewHostDialog 保存后据此自动继续连接 */
   const connectAfterHostEdit = ref(false);
 
+  /**
+   * 命令级连接失败的本地状态收敛（如凭据不存在、参数校验失败）。
+   * 这类失败由 `create_ssh_session` 直接返回 Err，后端不会推 session-list，
+   * 前端若不处理，连接树会一直停在「连接中」。这里把主机置回未连接，
+   * 具体原因由调用方展示在终端断开遮罩上。
+   */
+  const markHostConnectFailed = (hostId: string) => {
+    const walk = (groups: HostGroup[]): boolean => {
+      for (const g of groups) {
+        const h = g.hosts.find((x) => x.id === hostId);
+        if (h) {
+          h.status = "disconnected";
+          h.connected = false;
+          return true;
+        }
+        if (g.children?.length && walk(g.children)) return true;
+      }
+      return false;
+    };
+    walk(hostGroups.value);
+  };
+
   const openHostNewTab = (h: Host): string => {
     // SSH 主机缺少凭据时先引导补全：打开编辑弹窗，保存后自动继续连接
     if (h.hostType === "ssh" && h.address && !hasCredential(h)) {
@@ -1338,6 +1360,7 @@ export const useSessionStore = defineStore("session", () => {
     connectAfterHostEdit,
     requestCreateHost,
     openHostNewTab,
+    markHostConnectFailed,
     createGroup,
     deleteGroup,
     collapseAllGroups,

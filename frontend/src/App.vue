@@ -99,6 +99,10 @@ onMounted(async () => {
       store.autoUpdateInfo = e.payload;
       store.showUpdateDialog = true;
     }).catch((err) => console.error("update-available listen failed:", err)),
+    // SSH 连接失败原因：先落到 tab 上（断开遮罩展示），随后到的事件 session-ended 再把 tab 置为断开态
+    listen<{ session_id: string; message: string }>("ssh-connect-error", (e) => {
+      pane.setSshError(e.payload.session_id, e.payload.message);
+    }).catch((err) => console.error("ssh-connect-error listen failed:", err)),
   ]);
 
   // 启动只读主机/会话数据（host_list + list_sessions）；命令历史按需加载，

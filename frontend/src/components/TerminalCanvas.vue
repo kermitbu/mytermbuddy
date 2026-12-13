@@ -20,6 +20,7 @@ import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, set
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { usePaneStore } from "../stores/paneStore";
+import { useSessionStore } from "../stores/sessionStore";
 import { useCommandHistoryStore, shellClass, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
 import { getTheme, HIGHLIGHT_SWATCHES, swatchLabel } from "../theme/theme";
 import { comboMatches } from "../lib/shortcuts";
@@ -69,6 +70,8 @@ const props = defineProps<{
    *  重新激活本 tab（active 变 true）时自动按原参数重连（rebindSession 换绑新会话）。
    *  本地 shell 无此状态。 */
   disconnected?: boolean;
+  /** 最近一次 SSH 连接失败原因（后端 ssh-connect-error）：断线遮罩上展示，便于自助排查 */
+  sshError?: string;
 }>();
 
 // ===== Rust 快照结构（字段名与 serde 序列化对齐，snake_case） =====
@@ -119,6 +122,7 @@ const FONT_FAMILY = '"AdwaitaMono Nerd Font", "JetBrainsMono Nerd Font", "FiraCo
 /** 终端字号（css px）：初始值取自 config.yaml，运行时可被 Ctrl+滚轮 / Ctrl+± 临时缩放 */
 const cfg = useConfigStore();
 const pane = usePaneStore(); // SSH 断线重连：rebindSession 给 tab 换绑新会话 id
+const sessionStore = useSessionStore(); // 连接失败时把主机状态从「连接中」收敛回未连接
 const ai = useAiStore();
 /** git commit 回车时的 AI 辅助气泡（拦截/直接执行由该 store 决定） */
 const gitAi = useGitAiStore();
@@ -452,7 +456,15 @@ const requestCreate = (sizeOverride?: { cols: number; rows: number }) => {
       x11Forwarding: s.x11Forwarding ?? false,
       x11Display: s.x11Display ?? null,
       x11Cookie: s.x11Cookie ?? null,
-    }).catch((err) => console.error("create_ssh_session failed:", err));
+    }).catch((err) => {
+      console.error("create_ssh_session failed:", err);
+      // 命令级失败（凭据缺失、参数校验等）不会触发后端 session-ended：
+      // 这里补齐断开态与原因展示，并把主机状态从「连接中」收敛回未连接
+      const sid = props.sessionId ?? "";
+      pane.setSshError(sid, String(err ?? "SSH 连接失败"));
+      pane.markSessionDisconnected(sid);
+      sessionStore.markHostConnectFailed(props.hostId ?? sid);
+    });
   } else {
     // 本地 PTY 会话。同 session_id 已存在则后端只重推快照、不改尺寸。
     invoke("create_session", {
@@ -3817,6 +3829,8 @@ const onImeBlur = () => {
       <div class="term-dead-card">
         <div class="term-dead-title">{{ t("term.dead.title") }}</div>
         <div class="term-dead-sub">{{ t("term.dead.sub") }}</div>
+        <!-- 连接失败原因（后端 ssh-connect-error）：让用户看到卡在哪个环节，而不是只有一个转圈 -->
+        <div v-if="sshError" class="term-dead-err">{{ sshError }}</div>
         <button class="term-dead-btn" type="button" @click.stop="reconnect">{{ t("term.dead.reconnect") }}</button>
         <div class="term-dead-hint">{{ t("term.dead.hint") }}</div>
       </div>
@@ -4063,6 +4077,22 @@ const onImeBlur = () => {
 .term-dead-sub {
   font-size: calc(var(--ui-font-size) - 1px);
   color: var(--fg-dim);
+}
+/* 连接失败原因：等宽小字 + 可选中复制，便于把错误原文反馈出去 */
+.term-dead-err {
+  margin-top: 8px;
+  max-width: min(72ch, 76vw);
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg-base) 70%, transparent);
+  color: var(--danger, #f38ba8);
+  font-family: var(--font-mono, monospace);
+  font-size: calc(var(--ui-font-size) - 3px);
+  line-height: 1.5;
+  text-align: left;
+  word-break: break-all;
+  user-select: text;
 }
 .term-dead-btn {
   margin-top: 8px;

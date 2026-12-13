@@ -27,6 +27,15 @@ use crate::terminal::TermState;
 /// tick 间隔：终端输出批量攒包周期（16ms ≈ 一帧），与本地会话一致
 const FLUSH_INTERVAL_MS: u64 = 16;
 
+/// 连接阶段超时：服务器不响应任一 SSH 请求时，russh 的 await 不会自行返回，
+/// 前端就会永远停在「正在连接」。这里给每个环节设上限，超时按失败处理并给出原因。
+const TCP_TIMEOUT: Duration = Duration::from_secs(20);
+const AUTH_TIMEOUT: Duration = Duration::from_secs(20);
+/// 开通道 / 申请 PTY / 启动 shell 的单步上限
+const CHANNEL_TIMEOUT: Duration = Duration::from_secs(10);
+/// 登录身份探测（exec `id -u`）上限：非关键路径，宁可放弃也不拖慢连接
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// root 预警 shell 钩子注入串：每个提示符前打印 `ESC ] 777 ; R|U BEL`。
 /// bash 用 PROMPT_COMMAND（带重复注册护栏），zsh 用 precmd_functions；结尾 \r 让 shell 立即执行。
 /// 提到模块级是为了让回显过滤器共用同一份定义，避免注入串与过滤串不同步。
@@ -592,6 +601,14 @@ async fn ssh_connect_task(
         // 连接失败：主机状态转 disconnected，移除占位会话条目（释放注册表），
         // 并通知前端关闭对应 tab——占位 handle 无人消费输入、无 task 推快照，
         // 前端保留 tab 即得到无法输入/无法滚动的僵尸视图（连接失败原因见 Rust 日志）
+        // 先把失败原因推给前端（断开遮罩据此展示），再走通用的会话清理与关闭通知
+        let _ = app.emit(
+            "ssh-connect-error",
+            SshConnectError {
+                session_id: session_id.clone(),
+                message: e.clone(),
+            },
+        );
         let mgr = app.state::<crate::session::SessionManager>();
         let registry = app.state::<crate::session::SessionRegistry>();
         registry.kill_then_remove(&session_id);
@@ -640,6 +657,14 @@ pub(crate) async fn ferry_connect(
 struct RootAlert {
     session_id: String,
     is_root: bool,
+}
+
+/// 连接失败原因载荷：前端在断开遮罩上原样展示。
+/// 以前失败只写日志，界面只剩「正在连接」和冻结画面，用户无法判断是网络、认证还是 PTY 环节出错。
+#[derive(serde::Serialize, Clone)]
+struct SshConnectError {
+    session_id: String,
+    message: String,
 }
 
 /// 登录身份探测：在同一 SSH 连接上开独立 exec channel 执行只读 `id -u`。
@@ -850,11 +875,31 @@ async fn connect_and_run(
         known: Arc::new(std::sync::Mutex::new(load_known_hosts(app))),
         x11: params.x11.clone(),
     };
-    let mut session = client::connect(config, (params.host.as_str(), params.port), handler)
-        .await
-        .map_err(|e| format!("ssh 连接失败: {e}"))?;
+    // TCP + 密钥交换阶段：服务器丢包或不响应 SSH banner 时 await 不会自行结束，必须设上限
+    let mut session = tokio::time::timeout(
+        TCP_TIMEOUT,
+        client::connect(config, (params.host.as_str(), params.port), handler),
+    )
+    .await
+    .map_err(|_| {
+        format!(
+            "ssh 连接超时（{} 秒）：{}:{} 无响应，请检查地址、端口与防火墙",
+            TCP_TIMEOUT.as_secs(),
+            params.host,
+            params.port
+        )
+    })?
+    .map_err(|e| format!("ssh 连接失败: {e}"))?;
 
-    let auth = authenticate(&mut session, params, app).await?;
+    // 认证阶段：部分服务器（如仅允许 keyboard-interactive / 二次验证）会让密码方法长时间无回应
+    let auth = tokio::time::timeout(AUTH_TIMEOUT, authenticate(&mut session, params, app))
+        .await
+        .map_err(|_| {
+            format!(
+                "ssh 认证超时（{} 秒）：服务器未完成认证，可能只接受 keyboard-interactive 或二次验证",
+                AUTH_TIMEOUT.as_secs()
+            )
+        })??;
     if !auth.success() {
         return Err("ssh 认证失败：凭证错误或认证方式不支持".into());
     }
@@ -866,17 +911,18 @@ async fn connect_and_run(
     // 探测失败回退到「用户名 root」。关闭时 initial_root 恒为 false，且后续不注入钩子、不解析 OSC。
     let warn_root = app.state::<crate::config::ConfigState>().warn_root();
     let initial_root = if warn_root {
-        match probe_login_uid(&session).await {
-            Some(uid) => uid == 0,
-            None => params.user == "root",
+        // 探测失败或超时都退回用户名判断：这是附加能力，不能拖住连接主流程
+        match tokio::time::timeout(PROBE_TIMEOUT, probe_login_uid(&session)).await {
+            Ok(Some(uid)) => uid == 0,
+            _ => params.user == "root",
         }
     } else {
         false
     };
 
-    let channel = session
-        .channel_open_session()
+    let channel = tokio::time::timeout(CHANNEL_TIMEOUT, session.channel_open_session())
         .await
+        .map_err(|_| format!("ssh 打开通道超时（{} 秒）", CHANNEL_TIMEOUT.as_secs()))?
         .map_err(|e| format!("ssh 打开通道失败: {e}"))?;
 
     // X11 转发：发 x11-req 前先确保本地 X Server 就绪（复用已有实例或拉起本机 VcXsrv）。
@@ -907,8 +953,10 @@ async fn connect_and_run(
         }
     }
 
-    channel
-        .request_pty(
+    // 申请 PTY / 启动 shell 都要等远端 reply；服务器不回应时同样会永久挂起
+    tokio::time::timeout(
+        CHANNEL_TIMEOUT,
+        channel.request_pty(
             true,
             "xterm-256color",
             params.cols as u32,
@@ -916,12 +964,14 @@ async fn connect_and_run(
             0,
             0,
             &[],
-        )
+        ),
+    )
+    .await
+    .map_err(|_| format!("ssh 申请 PTY 超时（{} 秒）", CHANNEL_TIMEOUT.as_secs()))?
+    .map_err(|e| format!("ssh 申请 PTY 失败: {e}"))?;
+    tokio::time::timeout(CHANNEL_TIMEOUT, channel.request_shell(true))
         .await
-        .map_err(|e| format!("ssh 申请 PTY 失败: {e}"))?;
-    channel
-        .request_shell(true)
-        .await
+        .map_err(|_| format!("ssh 启动 shell 超时（{} 秒）", CHANNEL_TIMEOUT.as_secs()))?
         .map_err(|e| format!("ssh 启动 shell 失败: {e}"))?;
 
     // 远端起始目录：文件面板「在新标签打开」时带 cwd，shell 就绪后发一条 cd。

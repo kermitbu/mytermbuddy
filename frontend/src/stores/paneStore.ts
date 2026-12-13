@@ -69,6 +69,9 @@ export interface TermTab {
    *  重新激活该 tab 时自动按原参数重连（rebindSession 换绑新 sessionId 后清除本标记）。
    *  本地 shell 退出不置位（用户 exit 即关 tab，维持原行为）。 */
   disconnected?: boolean;
+  /** 最近一次 SSH 连接失败原因（后端 ssh-connect-error 事件）：显示在断开遮罩上，
+   *  让用户知道是网络、认证还是 PTY 环节出错；重连时清空。 */
+  sshError?: string;
 }
 
 /** 叶子节点：一个 Pane 容器（TabBar + Canvas 显示区） */
@@ -1094,6 +1097,13 @@ export const usePaneStore = defineStore("pane", () => {
     if (hit?.tab.ssh) hit.tab.disconnected = true;
   };
 
+  /** 记录 SSH 连接失败原因（后端 ssh-connect-error 事件）：仅 SSH tab 生效。
+   *  与 markSessionDisconnected 配合，在断开遮罩上展示具体原因。 */
+  const setSshError = (sessionId: string, message: string) => {
+    const hit = findTabBySession(root.value, sessionId);
+    if (hit?.tab.ssh) hit.tab.sshError = message;
+  };
+
   /**
    * SSH 断线重连：给原 tab 换绑一个全新 sessionId（旧会话后端注册表已清理），
    * 清除断开标记并返回新 id；TerminalCanvas 拿新 id 重新 create_ssh_session。
@@ -1106,6 +1116,7 @@ export const usePaneStore = defineStore("pane", () => {
     const newId = `term-${seq++}`;
     hit.tab.sessionId = newId;
     hit.tab.disconnected = false;
+    hit.tab.sshError = undefined;
     return newId;
   };
 
@@ -1289,6 +1300,7 @@ export const usePaneStore = defineStore("pane", () => {
     prevMainTab,
     closeSessionById,
     markSessionDisconnected,
+    setSshError,
     rebindSession,
     renameTab,
     setTabColor,

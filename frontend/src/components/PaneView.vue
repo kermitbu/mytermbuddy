@@ -649,6 +649,7 @@ onUnmounted(() => {
           :session-name="t.title"
           :ssh="t.ssh"
           :disconnected="t.disconnected === true"
+          :ssh-error="t.sshError"
           :active="t.id === node.activeTabId && node.id === store.activePaneId"
         />
       </template>
