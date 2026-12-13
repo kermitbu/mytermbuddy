@@ -18,7 +18,7 @@
 | 应用标识 | `com.myterm.app` |
 | 核心栈 | Tauri 2.12 · Rust 2021 · Vue 3.5 · TypeScript · Pinia · Vite 7 |
 | 终端内核 | alacritty_terminal 0.24（VT 解析）· portable-pty 0.8（本地 PTY）· russh 0.62（SSH） |
-| 主要平台 | Windows 10/11（主力验证平台），macOS / Linux 可构建 |
+| 主要平台 | Windows 10/11、Linux；macOS 可构建 |
 | 数据存储 | 完全本地：`~/.myterm/`（配置、SQLite、加密凭据） |
 
 ---
@@ -123,8 +123,8 @@ myterm/
 | Rust | stable 工具链（MSVC toolchain） |
 | Node.js | ≥ 20.19（推荐 22 LTS），随附 npm |
 | Windows | Windows 10/11 + WebView2 运行时 + MSVC Build Tools |
-| macOS | Xcode Command Line Tools（未完整回归） |
-| Linux | WebKitGTK 4.1 与 GTK3 开发库（未完整回归） |
+| macOS | Xcode Command Line Tools（已编译，未验证运行） |
+| Linux | WebKitGTK 4.1 与 GTK3 开发库 |
 
 Linux 构建依赖（Debian / Ubuntu 系）：
 
@@ -246,7 +246,7 @@ frontmatter 的 `description` 用于让 AI 判断何时套用，正文写具体�
 
 ## 平台说明与已知限制
 
-- Windows 10/11 为主要验证平台；macOS 与 Linux 可完成构建，但尚未做完整功能回归。
+- Windows 10/11 与 Linux 已实际验证；macOS 可完成编译，但尚未验证运行。
 - X11 转发需要用户自行安装 X Server（如 VcXsrv），应用不内置、不代为安装。
 - 资源管理器右键集成、应用内系统右键菜单仅支持 Windows。
 - 应用为单实例运行：重复启动时会把目录参数转交给已运行实例并新开标签。

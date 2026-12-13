@@ -1,4 +1,4 @@
-# {{PRODUCT}} {{VERSION_TAG}} 发布说明
+# {{VERSION_TAG}} 发布说明
 
 {{INTRO}}
 
