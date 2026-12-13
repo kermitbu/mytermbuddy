@@ -357,8 +357,6 @@ export const enPanels: Record<string, string> = {
   "feedback.title": "Feedback & Suggestions",
   "feedback.mode.bug": "Bug report",
   "feedback.mode.feature": "Feature request",
-  "feedback.mode.bugHint": "Creates an AtomGit issue with the bug label",
-  "feedback.mode.featureHint": "Creates an AtomGit project discussion",
   "feedback.field.title": "Title",
   "feedback.field.titlePlaceholder": "One sentence describing the bug or request",
   "feedback.field.desc": "Details",

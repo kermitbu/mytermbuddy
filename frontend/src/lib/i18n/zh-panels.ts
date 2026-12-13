@@ -342,8 +342,6 @@ export const zhPanels: Record<string, string> = {
   "feedback.title": "反馈与建议",
   "feedback.mode.bug": "问题反馈",
   "feedback.mode.feature": "功能建议",
-  "feedback.mode.bugHint": "提交到 AtomGit Issue，自动打上 bug 标签",
-  "feedback.mode.featureHint": "提交到 AtomGit 项目讨论",
   "feedback.field.title": "标题",
   "feedback.field.titlePlaceholder": "用一句话描述问题或需求",
   "feedback.field.desc": "详细描述",
