@@ -440,6 +440,8 @@ static LOCAL_DISKS: OnceLock<Mutex<Option<Disks>>> = OnceLock::new();
 /// 本地 IO 采样时刻：sysinfo 给的是增量字节，需要除以真实轮询间隔得到速率。
 static LOCAL_IO_AT: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 /// 本地 CPU 节拍基线：算 iowait 占比（仅 Linux 有 /proc/stat）。
+/// 仅 Linux 的 local_iowait_percent 使用，其他平台不定义以免触发 dead_code。
+#[cfg(target_os = "linux")]
 static LOCAL_CPU_PREV: OnceLock<Mutex<Option<(u64, u64)>>> = OnceLock::new();
 
 /// 本地磁盘用量 + 本轮读写字节增量（usage 为「自上次 refresh 以来」的字节数）。
