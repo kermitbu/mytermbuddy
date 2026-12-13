@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-12-13 清理编译与 clippy 告警
+- 背景/动机：`npm run tauri build` 在 Linux 下报 `fill_x11_xserver_path` 未被使用的 dead_code 告警（该方法只在 Windows 的 VcXsrv 探测分支调用）；同时新版 clippy 对既有代码新增了 5 条告警，需要清零以保持 `-D warnings` 门禁通过。
+- 关键改动点：
+  - `src/config.rs`：`fill_x11_xserver_path` 加 `#[cfg(target_os = "windows")]`，非 Windows 平台不再编译该方法；
+  - `src/monitor.rs`：为 `CPU_PREV` / `DISK_PREV` 的元组定义 `CpuTicks` / `DiskSample` 类型别名，消除 `type_complexity`；
+  - `src/ai.rs`：`trim_start_matches` 的字符判据改为字符数组 `['$', '>', '#', '❯', 'λ']`；
+  - `src/skills.rs`：`sort_by` + 两次 `to_lowercase` 改为 `sort_by_key`；
+  - `src/main.rs`：图标像素遍历由 `chunks_exact(4)` 改为 `as_chunks::<4>()`。
+- 约束与权衡：均为等价改写，不改变运行时行为；Windows 分支的方法保留原实现，仅在其它平台不参与编译。
+- 验证：`cargo check --bins --features tauri/custom-protocol` 无告警；`cargo clippy --bins --features tauri/custom-protocol -- -D warnings` 通过；`cargo test --bins --features tauri/custom-protocol monitor::` 3 项通过。
+
 ## 2026-12-12 快捷键展示与配置一致性审计
 - 背景/动机：默认键位连续调整（`openSettings` 改 `Alt+,`、`nextTab` 改 `Ctrl+Right` 等）后，需要确认界面里展示的快捷键都来自配置而非残留字面量，并且展示值与实际生效组合一致。
 - 关键改动点：

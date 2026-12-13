@@ -63,14 +63,16 @@ pub struct ResourceSnapshot {
 }
 
 /// CPU 增量状态：上次采集的 (busy 节拍, total 节拍, iowait 节拍)，用于算百分比（按 session_id 隔离）。
-static CPU_PREV: OnceLock<Mutex<HashMap<String, (u64, u64, u64)>>> = OnceLock::new();
+type CpuTicks = (u64, u64, u64);
+static CPU_PREV: OnceLock<Mutex<HashMap<String, CpuTicks>>> = OnceLock::new();
 
-fn cpu_prev() -> &'static Mutex<HashMap<String, (u64, u64, u64)>> {
+fn cpu_prev() -> &'static Mutex<HashMap<String, CpuTicks>> {
     CPU_PREV.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// 磁盘吞吐增量状态：上次累计 (读字节, 写字节, 采样时刻)，按 session_id 隔离。
-static DISK_PREV: OnceLock<Mutex<HashMap<String, (u64, u64, Instant)>>> = OnceLock::new();
+type DiskSample = (u64, u64, Instant);
+static DISK_PREV: OnceLock<Mutex<HashMap<String, DiskSample>>> = OnceLock::new();
 
 /// 由累计读写字节算出字节/秒；首帧或计数器回绕（重启）返回 0。
 fn disk_rates(session_id: &str, read_bytes: u64, write_bytes: u64) -> (f64, f64) {

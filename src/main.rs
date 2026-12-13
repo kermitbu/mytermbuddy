@@ -419,7 +419,7 @@ fn set_x11_window_icon(window: &tauri::Window) {
     let mut properties: Vec<u64> = Vec::with_capacity(2 + (width * height) as usize);
     properties.push(u64::from(width));
     properties.push(u64::from(height));
-    properties.extend(icon.rgba().chunks_exact(4).map(|pixel| {
+    properties.extend(icon.rgba().as_chunks::<4>().0.iter().map(|pixel| {
         (u64::from(pixel[3]) << 24)
             | (u64::from(pixel[0]) << 16)
             | (u64::from(pixel[1]) << 8)

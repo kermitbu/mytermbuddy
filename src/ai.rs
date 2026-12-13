@@ -658,7 +658,7 @@ fn sanitize_hint(raw: &str) -> String {
         .unwrap_or("");
     // 去提示符与常见前缀
     let mut cmd = line
-        .trim_start_matches(|c: char| matches!(c, '$' | '>' | '#' | '❯' | 'λ'))
+        .trim_start_matches(['$', '>', '#', '❯', 'λ'])
         .trim();
     if let Some(rest) = cmd.strip_prefix("PS ") {
         // PowerShell 提示符可能被整体抄进来：PS C:\> Get-ChildItem

@@ -828,6 +828,8 @@ impl ConfigState {
 
     /// 启动时后台探测到本机 VcXsrv 后自动填入配置：仅当当前为空时写入并落盘，
     /// 不覆盖用户在设置页的显式配置（含特意留空的情形之外的普通空值）。
+    /// 仅 Windows 有 VcXsrv 探测调用，其他平台不编译以避免 dead_code 告警。
+    #[cfg(target_os = "windows")]
     pub fn fill_x11_xserver_path(&self, path: &str) {
         if path.is_empty() {
             return;
