@@ -7,6 +7,7 @@
   - `UpdateDialog.vue`：原「重新检查」按钮换成「前往发布页」（`openRelease`）；原「前往发布页」换成「下载更新」（`downloadUpdate`，经 `openUrl` 交给系统浏览器下载）；无链接时对应按钮禁用。重新检查改由打开弹窗时自动触发，`check` 逻辑保留。
   - `panelStore.ts`、`zh-dialogs.ts`、`en-dialogs.ts`：`UpdateInfo` 增加 `downloadUrl`；文案新增 `update.download`，恢复 `update.openRelease`，移除不再使用的 `update.recheck`。
   - 技能文档修正：`release-workflow/SKILL.md` 与 `references/project-config.md` 的发布页链接改为 `/tags/vX.Y.Z` 并注明 `/releases/tag/...` 会 404。
+  - 发布说明规范：`assets/RELEASE.template.md` 精简为「本次更新 + 版本号说明 + 升级与安装」，去掉功能全景、技术栈、平台支持与构建章节；安装包改为 `{{INSTALLERS}}` 占位，要求按 Windows / Linux / macOS 分组列出实际产物、未构建的平台明确写「未提供」；`SKILL.md` 明确只写本版本相对上一版的变化，涉及升级影响必须写清用户动作。
 - 验证：`cargo check` 与前端 `vue-tsc` 构建通过；核对 v0.9.2 Release 的 assets 字段名与直链，`MyTerm_0.9.2_x64-setup.exe` 命中优先规则且下载返回 200。
 
 ## 2026-12-13 修复升级后旧凭据丢失导致的 SSH 无法连接（发布 v0.9.2）

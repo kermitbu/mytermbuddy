@@ -90,15 +90,17 @@ python <SKILL_DIR>/scripts/bump_version.py <version> --root <repo>
 | `{{VERSION_TAG}}` | tag 名，如 `v0.8.0` |
 | `{{DATE}}` | 当天日期，格式 `YYYY-MM-DD` |
 | `{{IDENTIFIER}}` | 应用标识 |
-| `{{STACK}}` | 核心栈描述 |
 | `{{PLATFORMS}}` | 主要平台描述 |
 | `{{INTRO}}` | 一段话的产品简介 |
 | `{{CHANGES}}` | 见下方「变更履历」规则 |
 | `{{VERSION_NOTES}}` | 见下方「版本号说明」规则 |
+| `{{INSTALLERS}}` | 本次实际产出的各平台安装包清单，见下方「安装包清单」规则 |
 
 将结果写入仓库根目录的 `RELEASE.md`。
 
-**变更履历**：按 `collect_changes.py` 输出的 `groups` 分类，用中文自然语言撰写，不要直接罗列原始提交信息。分类顺序为「新增 / 修复 / 优化 / 重构 / 其他」。每条以动词开头，说明做了什么、对使用者的影响。没有对应分类时省略该段落；`commit_count` 为 0 时写明「本次无代码变更，仅版本迭代」。
+**发布说明范围**：只写「本版本相对上一版本的变化」，不要罗列产品现有功能、技术栈、平台支持或构建方式——这些属于 README 与文档。读者关心的是升级后自己会遇到什么不同。
+
+**变更履历**：按 `collect_changes.py` 输出的 `groups` 分类，用中文自然语言撰写，不要直接罗列原始提交信息。分类顺序为「新增 / 修复 / 优化 / 重构 / 其他」。每条以动词开头，说明做了什么、对使用者的影响。没有对应分类时省略该段落；`commit_count` 为 0 时写明「本次无代码变更，仅版本迭代」。涉及升级影响（数据结构、存储位置、配置项变更）时必须单独写清，包括用户需要做的动作。
 
 **版本号说明**：比较当前版本与目标版本，说明变化含义：
 
@@ -108,6 +110,14 @@ python <SKILL_DIR>/scripts/bump_version.py <version> --root <repo>
 - 带预发布后缀：测试版，功能可能继续调整
 
 写入 `RELEASE.md` 的「版本号说明」章节。不要写「保持历史行为」「兼容历史行为」这类表述。
+
+**安装包清单**：按平台分组列出本次实际构建并上传的产物，Windows / Linux / macOS 都要覆盖；未构建的平台明确写「本次未提供，可在该平台按 README 从源码构建」，不能虚构文件名。常见命名参考：
+
+| 平台 | 产物 |
+| --- | --- |
+| Windows | `MyTerm_<version>_x64-setup.exe`（NSIS）、`MyTerm_<version>_x64_en-US.msi` |
+| Linux | `myterm_<version>_amd64.deb`、`myterm_<version>_amd64.AppImage` |
+| macOS | `MyTerm_<version>_aarch64.dmg`（Apple 芯片）、`MyTerm_<version>_x64.dmg`（Intel） |
 
 ## 步骤 6：提交版本变更并合并到 master
 
