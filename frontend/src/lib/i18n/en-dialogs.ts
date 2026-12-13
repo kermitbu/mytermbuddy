@@ -351,7 +351,7 @@ export const enDialogs: Record<string, string> = {
   "update.statusFailed": "Check failed",
   "update.notes": "Release notes",
   "update.notesEmpty": "No release notes provided for this version.",
-  "update.recheck": "Check again",
   "update.openRelease": "Open release page",
+  "update.download": "Download update",
   "update.close": "Close",
 };

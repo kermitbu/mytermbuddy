@@ -9,7 +9,7 @@
 | 仓库 | `git@atomgit.com:kermit-buxk/myterm.git`（origin，发版以此为准） |
 | AtomGit 空间地址 | `kermit-buxk`（MCP 的 `ATOMGIT_OWNER`） |
 | AtomGit 仓库路径 | `myterm`（MCP 的 `ATOMGIT_REPO`） |
-| Release 页面 | `https://atomgit.com/kermit-buxk/myterm/releases`，单版本为 `/releases/tag/vX.Y.Z` |
+| Release 页面 | `https://atomgit.com/kermit-buxk/myterm/releases`，单版本为 `/tags/vX.Y.Z`（`/releases/tag/vX.Y.Z` 会 404） |
 | 产品名 | MyTerm |
 | 应用标识 | `com.myterm.terminal` |
 | 主分支 | `master`（唯一长期分支） |

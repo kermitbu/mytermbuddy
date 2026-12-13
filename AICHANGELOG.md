@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-12-13 检查更新弹窗按钮调整（下载更新 / 前往发布页）
+- 背景/动机：用户点击「前往发布页」打开 AtomGit 页面显示「页面找不到」。核对该站发布详情实际路由是 `/tags/{tag}`，`/releases/tag/{tag}` 会 404。用户随后要求：原「前往发布页」改为直接下载更新，原「重新检查」改为「前往发布页」。
+- 关键改动点：
+  - `src/update.rs`：新增 `pick_download_url`，从 Release `assets` 的 `browser_download_url` 中优先取 `*-setup.exe`、其次 `.msi`；`UpdateInfo` 保留修正路由的 `url`（`/tags/{tag}`），新增 `download_url`。
+  - `UpdateDialog.vue`：原「重新检查」按钮换成「前往发布页」（`openRelease`）；原「前往发布页」换成「下载更新」（`downloadUpdate`，经 `openUrl` 交给系统浏览器下载）；无链接时对应按钮禁用。重新检查改由打开弹窗时自动触发，`check` 逻辑保留。
+  - `panelStore.ts`、`zh-dialogs.ts`、`en-dialogs.ts`：`UpdateInfo` 增加 `downloadUrl`；文案新增 `update.download`，恢复 `update.openRelease`，移除不再使用的 `update.recheck`。
+  - 技能文档修正：`release-workflow/SKILL.md` 与 `references/project-config.md` 的发布页链接改为 `/tags/vX.Y.Z` 并注明 `/releases/tag/...` 会 404。
+- 验证：`cargo check` 与前端 `vue-tsc` 构建通过；核对 v0.9.2 Release 的 assets 字段名与直链，`MyTerm_0.9.2_x64-setup.exe` 命中优先规则且下载返回 200。
+
 ## 2026-12-13 修复升级后旧凭据丢失导致的 SSH 无法连接（发布 v0.9.2）
 - 背景/动机：用户反馈「连接 deepin 服务器一直显示正在连接」，同机 0.9.0 可正常连接。定位为应用标识由 `com.myterm.app` 改为 `com.myterm.terminal` 后 `app_config_dir` 变化，加密存储 `secrets/secrets.bin`（凭据对 / 私钥 / known_hosts）未随升级迁移，`create_ssh_session` 在 `resolve_credential_password` 阶段直接返回「凭据不存在」，SSH 会话未发起；该错误只进控制台，界面停在「正在连接」且主机状态残留 connecting。
 - 关键改动点：

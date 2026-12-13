@@ -105,6 +105,13 @@ const check = async () => {
   }
 };
 
+/** 下载更新：直接打开安装包直链，由系统浏览器接管下载（不经过 WebView） */
+const downloadUpdate = () => {
+  if (!info.value?.downloadUrl) return;
+  void openUrl(info.value.downloadUrl);
+};
+
+/** 前往发布页：AtomGit 的发布详情在 /tags/{tag} 路由下，用于查看完整说明或手动挑其他产物 */
 const openRelease = () => {
   if (!info.value?.url) return;
   void openUrl(info.value.url);
@@ -182,11 +189,16 @@ onUnmounted(() => window.removeEventListener("keydown", onGlobalKeydown, true));
           </template>
         </div>
         <div class="modal-actions">
-          <button class="btn" :disabled="state === 'checking'" @click="check">
-            {{ t("update.recheck") }}
-          </button>
-          <button v-if="info?.hasUpdate" class="btn ok" @click="openRelease">
+          <button class="btn" :disabled="!info?.url" @click="openRelease">
             {{ t("update.openRelease") }}
+          </button>
+          <button
+            v-if="info?.hasUpdate"
+            class="btn ok"
+            :disabled="!info?.downloadUrl"
+            @click="downloadUpdate"
+          >
+            {{ t("update.download") }}
           </button>
           <button ref="closeBtnEl" class="btn" @click="close">{{ t("update.close") }}</button>
         </div>

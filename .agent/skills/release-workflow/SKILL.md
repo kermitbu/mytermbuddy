@@ -196,7 +196,7 @@ git -C <repo> push origin v<version>
 - 变更履历摘要与版本号说明
 - 构建产物路径与安装包类型
 - 推送结果（master 与 tag 各自成功与否）
-- Release 结果：是否创建成功、附件清单与字节数、Release 页面链接（`https://atomgit.com/<owner>/<repo>/releases/tag/v<version>`）
+- Release 结果：是否创建成功、附件清单与字节数、Release 页面链接（`https://atomgit.com/<owner>/<repo>/tags/v<version>`；注意是 `tags` 路由，`/releases/tag/...` 会 404）
 - 未完成项：上传失败的文件、或用户选择跳过 Release 时的后续手动操作
 
 ## 异常处理

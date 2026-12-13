@@ -36,8 +36,10 @@ pub struct UpdateInfo {
     pub latest: String,
     /// 是否有新版本
     pub has_update: bool,
-    /// 发布页链接
+    /// 发布页链接（AtomGit 发布详情在 /tags/{tag} 路由下）
     pub url: String,
+    /// Windows 安装包直链（优先 NSIS setup.exe，其次 msi）；发布里没有产物时为空
+    pub download_url: String,
     /// 发布时间（ISO 字符串，原样透传）
     pub published_at: String,
     /// 发布说明摘要
@@ -144,6 +146,22 @@ pub async fn check_update(app: AppHandle) -> Result<UpdateInfo, String> {
     fetch_update(&app).await
 }
 
+/// 从 Release 附件里挑选 Windows 安装包直链。
+///
+/// 优先 NSIS 的 `*-setup.exe`（体积小、安装流程简单），其次 `.msi`；
+/// 都没找到时返回 None（例如只发布了源码包），前端据此禁用下载按钮。
+fn pick_download_url(release: &serde_json::Value) -> Option<String> {
+    let assets = release.get("assets")?.as_array()?;
+    let urls: Vec<&str> = assets
+        .iter()
+        .filter_map(|a| a.get("browser_download_url")?.as_str())
+        .collect();
+    urls.iter()
+        .find(|u| u.ends_with("-setup.exe"))
+        .or_else(|| urls.iter().find(|u| u.ends_with(".msi")))
+        .map(|u| (*u).to_string())
+}
+
 /// 检查更新的核心实现：命令（弹窗手动检查）与启动自动检查共用。
 async fn fetch_update(app: &AppHandle) -> Result<UpdateInfo, String> {
     log::info!("update: 开始检查 AtomGit 最新发布");
@@ -208,7 +226,9 @@ async fn fetch_update(app: &AppHandle) -> Result<UpdateInfo, String> {
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
-    let url = format!("{WEB_BASE}/{OWNER}/{REPO}/releases/tag/{tag}");
+    // AtomGit 的发布详情页挂在 tags 路由下（/releases/tag/xxx 渲染成「页面找不到」）
+    let url = format!("{WEB_BASE}/{OWNER}/{REPO}/tags/{tag}");
+    let download_url = pick_download_url(release).unwrap_or_default();
     log::info!(
         "update: 检查完成 latest={latest} current={current} has_update={has_update} 耗时={}ms",
         started.elapsed().as_millis()
@@ -219,6 +239,7 @@ async fn fetch_update(app: &AppHandle) -> Result<UpdateInfo, String> {
         latest,
         has_update,
         url,
+        download_url,
         published_at,
         notes,
     })

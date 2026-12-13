@@ -29,7 +29,10 @@ export interface UpdateInfo {
   current: string;
   latest: string;
   hasUpdate: boolean;
+  /** 发布页链接（AtomGit /tags/{tag}） */
   url: string;
+  /** Windows 安装包直链（后端从 Release 附件里挑选）；发布无产物时为空字符串 */
+  downloadUrl: string;
   publishedAt: string;
   notes: string;
 }

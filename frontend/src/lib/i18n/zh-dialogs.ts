@@ -343,7 +343,7 @@ export const zhDialogs: Record<string, string> = {
   "update.statusFailed": "检查失败",
   "update.notes": "发布说明",
   "update.notesEmpty": "该版本未提供发布说明。",
-  "update.recheck": "重新检查",
   "update.openRelease": "前往发布页",
+  "update.download": "下载更新",
   "update.close": "关闭",
 };
