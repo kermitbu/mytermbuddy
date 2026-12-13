@@ -14,7 +14,8 @@
  * 交互注意：单个标签 @mousedown.stop，避免触发标题栏的窗口拖拽；
  * 标签条的空白区域仍放行冒泡，保证窗口可以拖动。
  */
-import { usePaneStore, BROADCAST_HOST_KEY, SETTINGS_HOST_KEY, FEEDBACK_HOST_KEY, OTHER_HOST_KEY, type HostTabGroup } from "../stores/paneStore";
+import { computed } from "vue";
+import { usePaneStore, BROADCAST_HOST_KEY, SETTINGS_HOST_KEY, FEEDBACK_HOST_KEY, WELCOME_HOST_KEY, OTHER_HOST_KEY, type HostTabGroup } from "../stores/paneStore";
 import { useSessionStore, type Host } from "../stores/sessionStore";
 import { glyphColor, hostGlyph, hostGlyphColor, NERD, nf } from "../theme/nerdIcons";
 import { t } from "../lib/i18n";
@@ -31,6 +32,7 @@ const groupLabel = (g: HostTabGroup): string => {
   if (g.key === BROADCAST_HOST_KEY) return g.tabs[0]?.tab.title ?? t("hostTabs.broadcast");
   if (g.key === SETTINGS_HOST_KEY) return t("settings.title");
   if (g.key === FEEDBACK_HOST_KEY) return t("feedback.title");
+  if (g.key === WELCOME_HOST_KEY) return t("welcome.tabTitle");
   if (g.key === OTHER_HOST_KEY) return t("hostTabs.other");
   const host = groupHost(g);
   if (host?.name) return host.name;
@@ -43,6 +45,7 @@ const groupGlyph = (g: HostTabGroup): number => {
   if (g.key === BROADCAST_HOST_KEY) return NERD.bullhorn;
   if (g.key === SETTINGS_HOST_KEY) return NERD.gear;
   if (g.key === FEEDBACK_HOST_KEY) return NERD.comment;
+  if (g.key === WELCOME_HOST_KEY) return NERD.robot;
   const host = groupHost(g);
   return host ? hostGlyph(host) : hostGlyph(g.tabs[0]?.tab ?? {});
 };
@@ -51,19 +54,30 @@ const groupIconColor = (g: HostTabGroup): string => {
   if (g.key === BROADCAST_HOST_KEY) return glyphColor(NERD.bullhorn);
   if (g.key === SETTINGS_HOST_KEY) return "var(--accent)";
   if (g.key === FEEDBACK_HOST_KEY) return "var(--accent)";
+  if (g.key === WELCOME_HOST_KEY) return "var(--accent)";
   const host = groupHost(g);
   return host ? hostGlyphColor(host) : glyphColor(groupGlyph(g));
 };
 
 const groupTitle = (g: HostTabGroup): string =>
   t("hostTabs.tooltip", { label: groupLabel(g), count: g.tabs.length });
+
+/**
+ * 渲染的主标签：欢迎页激活时只显示「欢迎」一个标签。
+ * 欢迎页代表空工作区，其他主机标签此时不应并列展示（切回任一主机后自动恢复全量）。
+ */
+const shownGroups = computed<HostTabGroup[]>(() =>
+  pane.activeHostKey === WELCOME_HOST_KEY
+    ? pane.hostTabGroups.filter((g) => g.key === WELCOME_HOST_KEY)
+    : pane.hostTabGroups,
+);
 </script>
 
 <template>
   <div class="host-tabs">
     <div class="ht-strip" role="tablist">
       <div
-        v-for="g in pane.hostTabGroups"
+        v-for="g in shownGroups"
         :key="g.key"
         class="ht-tab"
         :class="{ 'is-active': g.key === pane.activeHostKey }"
@@ -77,7 +91,9 @@ const groupTitle = (g: HostTabGroup): string =>
         <span class="ht-ico" :style="{ color: groupIconColor(g) }">{{ nf(groupGlyph(g)) }}</span>
         <span class="ht-title">{{ groupLabel(g) }}</span>
         <span v-if="g.tabs.length > 1" class="ht-count">{{ g.tabs.length }}</span>
+        <!-- 欢迎页是空工作区占位，不提供「关闭全部」入口（关掉也会立即补回） -->
         <span
+          v-if="g.key !== WELCOME_HOST_KEY"
           class="ht-close"
           :title="t('hostTabs.closeAll')"
           @mousedown.stop

@@ -61,8 +61,9 @@ export interface TermTab {
     x11Cookie?: string;
   };
   /** tab 类型：terminal=普通终端；broadcast=命令群发分块视图；settings=设置页视图；
-   *  feedback=反馈与建议页视图。后三者无对应单会话，关闭时不调 close_session */
-  kind?: "terminal" | "broadcast" | "settings" | "feedback";
+   *  feedback=反馈与建议页视图；welcome=启动占位欢迎页（无会话，打开连接时被复用替换）。
+   *  后四者无对应单会话，关闭时不调 close_session */
+  kind?: "terminal" | "broadcast" | "settings" | "feedback" | "welcome";
   /** 用户为这个标签单独设置的强调色（hex）；不设置时图标/色条沿用主机品牌色与主题 accent */
   tagColor?: string;
   /** SSH 会话已断开（远程主动断线 / 连接失败）：tab 保留展示冻结画面，不清列表；
@@ -105,6 +106,8 @@ const TAB_MIME = "application/x-myterm-tab";
 export const BROADCAST_HOST_KEY = "__broadcast__";
 export const SETTINGS_HOST_KEY = "__settings__";
 export const FEEDBACK_HOST_KEY = "__feedback__";
+/** 欢迎页占位标签的标题栏分组 key（激活时主标签栏只显示它一个） */
+export const WELCOME_HOST_KEY = "__welcome__";
 export const OTHER_HOST_KEY = "__other__";
 
 /** 标题栏主机标签分组：同一主机的所有已开会话归为一组（浏览器式标签页） */
@@ -248,6 +251,7 @@ export const usePaneStore = defineStore("pane", () => {
     if (tab.kind === "broadcast") return BROADCAST_HOST_KEY;
     if (tab.kind === "settings") return SETTINGS_HOST_KEY;
     if (tab.kind === "feedback") return FEEDBACK_HOST_KEY;
+    if (tab.kind === "welcome") return WELCOME_HOST_KEY;
     if (tab.hostId) return tab.hostId;
     if (tab.sessionId) {
       const hit = useSessionStore().sessions.find((s) => s.id === tab.sessionId);
@@ -279,6 +283,7 @@ export const usePaneStore = defineStore("pane", () => {
               key === BROADCAST_HOST_KEY ||
               key === SETTINGS_HOST_KEY ||
               key === FEEDBACK_HOST_KEY ||
+              key === WELCOME_HOST_KEY ||
               key === OTHER_HOST_KEY
                 ? null
                 : key,
@@ -310,6 +315,7 @@ export const usePaneStore = defineStore("pane", () => {
       key === BROADCAST_HOST_KEY ||
       key === SETTINGS_HOST_KEY ||
       key === FEEDBACK_HOST_KEY ||
+      key === WELCOME_HOST_KEY ||
       key === OTHER_HOST_KEY
     )
       return null;
@@ -404,6 +410,9 @@ export const usePaneStore = defineStore("pane", () => {
   const putTab = (paneId: string, tab: TermTab) => {
     const leaf = findLeaf(root.value, paneId);
     if (!leaf) return;
+    // 欢迎页只是启动占位：新 tab 落到同一 pane 时直接顶替它，等效「复用主标签」
+    const welcomeIdx = leaf.tabs.findIndex((t) => t.kind === "welcome");
+    if (welcomeIdx !== -1) leaf.tabs.splice(welcomeIdx, 1);
     leaf.tabs.push(tab);
     leaf.activeTabId = tab.id;
     activePaneId.value = paneId;
@@ -830,16 +839,50 @@ export const usePaneStore = defineStore("pane", () => {
     fixActiveTab(leaf, tabId);
     if (tab?.kind === "broadcast") {
       useSessionStore().clearBroadcastTargets();
-    } else if (clearPin && tab?.kind !== "settings" && tab?.kind !== "feedback") {
+    } else if (
+      clearPin &&
+      tab?.kind !== "settings" &&
+      tab?.kind !== "feedback" &&
+      tab?.kind !== "welcome"
+    ) {
       // 主动关闭终端 tab → 同步清理固定（会话 id：本地 = tab.id，SSH = tab.sessionId）
-      // 设置/反馈 tab 无对应会话，不清任何固定快照
+      // 设置/反馈/欢迎 tab 无对应会话，不清任何固定快照
       usePinnedStore().onTabClosed(tab?.sessionId ?? tabId);
     }
     if (!leaf.tabs.length) {
       root.value = removeLeaf(root.value, paneId);
       if (activePaneId.value === paneId) activePaneId.value = firstLeaf(root.value)?.id ?? null;
+      // 关掉最后一个 tab（整棵树空了）：用欢迎标签补位，主区不留白
+      if (!root.value) ensureWelcomeTab();
     }
     if (wasActiveTabInActivePane) syncActiveSelection();
+  };
+
+  /** 树中是否存在除「欢迎」占位以外的 tab（会话 / 群发 / 设置 / 反馈） */
+  const hasRealTabs = (node: PaneNode | null = root.value): boolean => {
+    if (!node) return false;
+    if (node.kind === "leaf") return node.tabs.some((t) => t.kind !== "welcome");
+    return hasRealTabs(node.children[0]) || hasRealTabs(node.children[1]);
+  };
+
+  /**
+   * 启动占位：当前没有任何真实 tab 时打开一个「欢迎」标签（类似浏览器的新标签页）。
+   * 之后打开连接落到同一 pane 时由 putTab 直接顶替；有固定会话恢复时不会走到这里。
+   */
+  const ensureWelcomeTab = () => {
+    if (hasRealTabs()) return;
+    const tab: TermTab = { id: nextId("tab"), title: t("welcome.tabTitle"), kind: "welcome" };
+    const leaf = root.value ? firstLeaf(root.value) : null;
+    if (leaf) {
+      if (leaf.tabs.some((x) => x.kind === "welcome")) return;
+      leaf.tabs.push(tab);
+      leaf.activeTabId = tab.id;
+      activePaneId.value = leaf.id;
+      return;
+    }
+    const created = makeLeaf([tab]);
+    root.value = created;
+    activePaneId.value = created.id;
   };
 
   /**
@@ -1300,6 +1343,8 @@ export const usePaneStore = defineStore("pane", () => {
     prevMainTab,
     closeSessionById,
     markSessionDisconnected,
+    ensureWelcomeTab,
+    hasRealTabs,
     setSshError,
     rebindSession,
     renameTab,

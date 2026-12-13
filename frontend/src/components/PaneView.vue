@@ -22,6 +22,7 @@ import { sessionTabLabel, useSessionStore } from "../stores/sessionStore";
 import { useConfigStore } from "../stores/configStore";
 import { ACCENT_SWATCHES, swatchLabel } from "../theme/theme";
 import TerminalCanvas from "./TerminalCanvas.vue";
+import WelcomeView from "./WelcomeView.vue";
 import BroadcastView from "./BroadcastView.vue";
 import { glyphColor, hostGlyph, hostGlyphColor, NERD, nf } from "../theme/nerdIcons";
 import { t } from "../lib/i18n";
@@ -31,8 +32,9 @@ const SettingsPage = defineAsyncComponent(() => import("./SettingsPage.vue"));
 // 反馈页同理：仅有用户点开活动栏反馈入口时才加载
 const FeedbackPage = defineAsyncComponent(() => import("./FeedbackPage.vue"));
 
-/** 页面型视图 tab（设置 / 反馈）：无对应终端会话，不参与子标签循环与新建/复制/固定 */
-const isViewTab = (tab: TermTab) => tab.kind === "settings" || tab.kind === "feedback";
+/** 页面型视图 tab（设置 / 反馈 / 欢迎）：无对应终端会话，不占子标签栏，也不参与新建/复制/固定 */
+const isViewTab = (tab: TermTab) =>
+  tab.kind === "settings" || tab.kind === "feedback" || tab.kind === "welcome";
 
 /** 色板 hover 预览：只作用于右键菜单当前指向的 tab，离开色块即恢复，不写入 store */
 const preview = ref<{ tabId: string; color: string } | null>(null);
@@ -99,14 +101,16 @@ const tabGlyph = (t: TermTab): number => {
   if (t.kind === "broadcast") return NERD.bullhorn;
   if (t.kind === "settings") return NERD.gear;
   if (t.kind === "feedback") return NERD.comment;
+  if (t.kind === "welcome") return NERD.robot;
   return hostGlyph(t.hostId ? (session.findHostById(t.hostId) ?? t) : t);
 };
-/** tab 图标颜色：用户给该标签单独设的颜色最优先，其次按主机品牌色；群发用喇叭色、设置/反馈用主题强调色 */
+/** tab 图标颜色：用户给该标签单独设的颜色最优先，其次按主机品牌色；群发用喇叭色、设置/反馈/欢迎用主题强调色 */
 const tabColor = (t: TermTab): string => {
   const own = tabTagColor(t);
   if (own) return own;
   if (t.kind === "broadcast") return glyphColor(NERD.bullhorn);
-  if (t.kind === "settings" || t.kind === "feedback") return "var(--accent)";
+  if (t.kind === "settings" || t.kind === "feedback" || t.kind === "welcome")
+    return "var(--accent)";
   return hostGlyphColor(t.hostId ? (session.findHostById(t.hostId) ?? t) : t);
 };
 
@@ -121,6 +125,7 @@ const tabColor = (t: TermTab): string => {
 const subTabTitle = (tab: TermTab): string => {
   if (tab.kind === "settings") return t("settings.title");
   if (tab.kind === "feedback") return t("feedback.title");
+  if (tab.kind === "welcome") return t("welcome.tabTitle");
   if (!cfg.config.hostSubTabs || tab.kind === "broadcast") return tab.title;
   const host = tab.hostId ? session.findHostById(tab.hostId) : null;
   // 与连接列表共用同一套命名规则，保证两处显示一致
@@ -145,7 +150,7 @@ const cfg = useConfigStore();
 const barTabs = computed(() => {
   const n = props.node;
   if (n.kind !== "leaf") return [];
-  // 设置页 / 反馈页只在标题栏顶层标签里体现，不占用子标签栏
+  // 设置页 / 反馈页 / 欢迎页只在标题栏顶层标签里体现，不占用子标签栏
   const visible = n.tabs.filter(
     (t) =>
       !isViewTab(t) &&
@@ -160,8 +165,8 @@ const barTabs = computed(() => {
 });
 
 /**
- * 是否显示本 pane 的子标签栏：设置页激活时整块被设置画面占满（与改造前的设置整页一致），
- * 设置本身也不作为子标签出现，因此整条标签栏隐藏；切回终端后自动恢复。
+ * 是否显示本 pane 的子标签栏：设置页 / 反馈页 / 欢迎页激活时整块被页面内容占满，
+ * 这些页面本身也不作为子标签出现，因此整条标签栏隐藏；切回终端后自动恢复。
  */
 const showTabBar = computed(() => {
   const n = props.node;
@@ -197,7 +202,7 @@ const commitTabRename = (t: TermTab) => {
  * - none：无动作
  */
 const onTabTitleDblClick = (t: TermTab) => {
-  // 设置 / 反馈 tab 标题固定取 i18n，改名无意义；也没有主机可复制
+  // 设置 / 反馈 / 欢迎 tab 标题固定取 i18n，改名无意义；也没有主机可复制
   if (isViewTab(t)) return;
   const action = cfg.config.tabDoubleClickAction;
   if (action === "none") return;
@@ -639,6 +644,8 @@ onUnmounted(() => {
         <BroadcastView v-if="t.kind === 'broadcast'" v-show="t.id === node.activeTabId" />
         <SettingsPage v-else-if="t.kind === 'settings'" v-show="t.id === node.activeTabId" />
         <FeedbackPage v-else-if="t.kind === 'feedback'" v-show="t.id === node.activeTabId" />
+        <!-- 欢迎标签：与主区空态共用 WelcomeView（应用介绍 + 常用快捷键），打开连接时被新 tab 顶替 -->
+        <WelcomeView v-else-if="t.kind === 'welcome'" v-show="t.id === node.activeTabId" />
         <TerminalCanvas
           v-else
           v-show="t.id === node.activeTabId"

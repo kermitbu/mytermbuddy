@@ -80,7 +80,11 @@ const bootMark = (label: string) => {
 requestAnimationFrame(() => requestAnimationFrame(() => bootMark("first-paint")));
 
 onMounted(async () => {
-  bootMark("mounted");  // 读回上次保存的界面布局（dock 停靠侧 / 侧栏显隐与宽度 / 面板归属），异步进行：
+  bootMark("mounted");
+  // 启动占位：没有任何会话时先开一个「欢迎」标签（类浏览器新标签页）；
+  // 固定会话随后恢复时，新会话 tab 会顶替它，因此有固定会话的启动不会看到欢迎页
+  pane.ensureWelcomeTab();
+  // 读回上次保存的界面布局（dock 停靠侧 / 侧栏显隐与宽度 / 面板归属），异步进行：
   // 读失败或首次启动时保持默认布局，不阻塞下面的启动流程。
   void store.loadLayout();
   // 启动优化：这些初始化互不依赖，全部并行发出，避免一串 IPC 串行累加成启动瀑布。

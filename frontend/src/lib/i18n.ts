@@ -96,6 +96,7 @@ const baseZh: Record<string, string> = {
 
   // ===== 欢迎页（主区空态） =====
   "welcome.desc": "连接远程主机，或新建一个本地终端开始使用",
+  "welcome.tabTitle": "欢迎",
   "welcome.addHost": "添加主机（SSH）",
   "welcome.newTerminal": "新建本地终端",
   "welcome.item.newTerminal": "新建会话",
@@ -397,6 +398,7 @@ const baseEn: Record<string, string> = {
 
   // ===== Welcome page =====
   "welcome.desc": "Connect to a remote host, or open a local terminal to get started",
+  "welcome.tabTitle": "Welcome",
   "welcome.addHost": "Add host (SSH)",
   "welcome.newTerminal": "New local terminal",
   "welcome.item.newTerminal": "New session",

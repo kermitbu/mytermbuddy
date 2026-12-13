@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-12-13 启动默认欢迎标签（类浏览器新标签页）
+- 背景/动机：启动后主区是空白占位，缺少入口；希望默认有一个欢迎标签，打开连接时复用它，有固定会话时直接显示会话。
+- 关键改动点：
+  - `paneStore.ts`：`TermTab.kind` 新增 `welcome`；新增 `ensureWelcomeTab()`（无任何真实 tab 时建欢迎标签）与 `hasRealTabs()`；`putTab` 在插入新 tab 前移除同 pane 的欢迎标签（等效复用主标签）；`closeTab` 把 welcome 排除在固定快照清理之外。
+  - `App.vue`：`onMounted` 起始调用 `pane.ensureWelcomeTab()`；固定会话恢复走 `openTerminalForHost → putTab`，会自动顶替欢迎标签，因此有 pinned 时不会出现欢迎页。
+  - `PaneView.vue`：welcome tab 的图标/标题/内容渲染；模板内 `t` 被 v-for 变量遮蔽，文案改由脚本常量提供。
+  - 欢迎内容抽成 `WelcomeView.vue`（应用介绍 + 添加主机/新建终端 + 快捷键速查 + 底部说明），MainArea 空态与欢迎标签共用，保证两处完全一致。
+  - 欢迎标签不占子标签语义：`canNewSubTab` 对 welcome 返回 false（不显示「+ 新建子标签」），`subTabTitle` 返回「欢迎」；关闭最后一个 tab 导致树空时由 `closeTab` 自动补一个欢迎标签（`if (!root.value) ensureWelcomeTab()`）。
+  - `i18n.ts`：新增 `welcome.tabTitle`（欢迎 / Welcome）。
+- 验证：`npm --prefix frontend run build` 通过；所有建 tab 入口均经 `putTab` 或空树 `makeLeaf`，复用时欢迎标签被移除。
+
 ## 2026-12-13 修复 SSH 被动断开后画面被「正在连接」覆盖
 - 背景/动机：远端执行 `shutdown` 主动断开连接后，当前可见的 SSH 标签立刻变成「正在连接」，原终端画面消失，且连不上时会一直转。
 - 关键改动点：`TerminalCanvas.vue` 的 `watch([active, disconnected])` 原先在断开瞬间（tab 仍处于激活）就调用 `reconnect()`；改为记录上一次激活态，只有「非激活 -> 激活」这一跳且处于断开态才自动重连。断开瞬间仅收起候选与「正在启动」提示，保留冻结画面与断开遮罩，由用户点击遮罩或切回标签触发重连。
