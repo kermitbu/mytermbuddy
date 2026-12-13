@@ -268,7 +268,7 @@ const baseZh: Record<string, string> = {
     "在终端中按唤起快捷键进入 AI 模式：当前提示符行显示机器人图标，输入内容直接发送给大模型，返回的命令需确认后才会写入终端。内置提示词参考 opencode 的终端助手风格。",
   "settings.ai.baseUrl.name": "接口地址",
   "settings.ai.baseUrl.desc":
-    "填到 <code>/v1</code> 即可，调用时会自动追加 <code>/chat/completions</code>。例如 OpenAI：<code>https://api.openai.com/v1</code>；Ollama：<code>http://127.0.0.1:11434/v1</code>。",
+    "必填，留空则 AI 功能不可用。填到 <code>/v1</code> 即可，调用时会自动追加 <code>/chat/completions</code>。例如 OpenAI：<code>https://api.openai.com/v1</code>；Ollama：<code>http://127.0.0.1:11434/v1</code>。",
   "settings.ai.model.name": "模型",
   "settings.ai.model.desc":
     "模型名需与服务端一致，如 <code>gpt-4o-mini</code>、<code>qwen2.5-coder</code>。",
@@ -575,7 +575,7 @@ const baseEn: Record<string, string> = {
     "Press the AI shortcut in a terminal to enter AI mode: the prompt line shows a robot icon, your input goes straight to the model, and returned commands are only written to the terminal after you confirm. The built-in prompt follows the opencode terminal assistant style.",
   "settings.ai.baseUrl.name": "Endpoint",
   "settings.ai.baseUrl.desc":
-    "Fill in up to <code>/v1</code>; <code>/chat/completions</code> is appended automatically. For example OpenAI: <code>https://api.openai.com/v1</code>, Ollama: <code>http://127.0.0.1:11434/v1</code>.",
+    "Required; AI is unavailable while empty. Fill in up to <code>/v1</code>; <code>/chat/completions</code> is appended automatically. For example OpenAI: <code>https://api.openai.com/v1</code>, Ollama: <code>http://127.0.0.1:11434/v1</code>.",
   "settings.ai.model.name": "Model",
   "settings.ai.model.desc":
     "The model name must match the server, e.g. <code>gpt-4o-mini</code> or <code>qwen2.5-coder</code>.",

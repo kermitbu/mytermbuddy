@@ -233,6 +233,10 @@ const SECTIONS = [
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"];
 
+/** X11 转发依赖 Windows 下的 VcXsrv：其他平台（自带 X Server / 无可用 TCP X Server）不展示该分类 */
+const IS_WINDOWS = /win/i.test(navigator.platform);
+const visibleSections = computed(() => SECTIONS.filter((s) => IS_WINDOWS || s.id !== "x11"));
+
 const bodyEl = ref<HTMLElement | null>(null);
 const navEl = ref<HTMLElement | null>(null);
 /** 分类栏外框：自绘滚动条 thumb 的宿主，thumb 贴右侧分隔线绘制 */
@@ -314,7 +318,7 @@ watch(
       <div ref="navHostEl" class="sp-nav-wrap">
         <aside ref="navEl" class="sp-nav" :aria-label="t('settings.navAria')">
           <button
-            v-for="s in SECTIONS"
+            v-for="s in visibleSections"
             :key="s.id"
             class="sp-nav-item"
             :class="{ active: activeSection === s.id }"
@@ -644,8 +648,8 @@ watch(
         </div>
       </section>
 
-      <!-- ===== X11 转发 ===== -->
-      <section class="settings-group" data-section="x11">
+      <!-- ===== X11 转发（仅 Windows） ===== -->
+      <section v-if="IS_WINDOWS" class="settings-group" data-section="x11">
         <h2 class="group-title">{{ t("settings.section.x11") }}</h2>
         <p class="group-note">
           {{ t("settings.x11.notePrefix") }}<button type="button" class="x11-text-link" @click="openVcxsrvRelease">{{ t("settings.x11.download") }}</button>{{ t("settings.x11.noteSuffix") }}

@@ -137,6 +137,8 @@ const confirmImportKey = async () => {
   }
 };
 
+/** X11 转发依赖 Windows 下的 VcXsrv，其他平台不展示该配置 */
+const IS_WINDOWS = /win/i.test(navigator.platform);
 // SSH X11 转发：仅对 SSH 主机有意义；DISPLAY 仅允许回环（后端强制校验）
 const x11Forwarding = ref(false);
 /** 本地 X Server DISPLAY，如 127.0.0.1:0.0 或 127.0.0.1:6000 */
@@ -442,8 +444,8 @@ const gotoX11Settings = () => {
               </div>
             </div>
           </label>
-          <!-- SSH X11 转发：远端 GUI 程序经此连接显示到本地 X Server（仅回环地址） -->
-          <div class="x11-block">
+          <!-- SSH X11 转发（仅 Windows）：远端 GUI 程序经此连接显示到本地 X Server（仅回环地址） -->
+          <div v-if="IS_WINDOWS" class="x11-block">
             <label class="modal-row x11-toggle">
               <span>{{ t("dialog.host.x11Label") }}</span>
               <input v-model="x11Forwarding" type="checkbox" />

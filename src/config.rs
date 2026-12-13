@@ -140,7 +140,8 @@ pub struct AiConfig {
 impl Default for AiConfig {
     fn default() -> Self {
         Self {
-            base_url: "https://api.openai.com/v1".into(),
+            // 接口地址默认留空：由用户按所用服务商填写，设置页输入框给出示例提示
+            base_url: String::new(),
             model: "gpt-4o-mini".into(),
             temperature: 0.2,
             max_tokens: 1024,
@@ -273,12 +274,12 @@ impl AppConfig {
         if self.x11_xserver_path.trim().len() > 1024 {
             self.x11_xserver_path.clear();
         }
-        // AI 配置：去空白；空值/超长值回落默认，温度与 token 收敛到安全范围
+        // AI 配置：去空白；地址留空表示未配置（提交时提示用户先填写），超长视为误填清空
         self.ai.base_url = self.ai.base_url.trim().to_string();
         self.ai.model = self.ai.model.trim().to_string();
         let ai_default = AiConfig::default();
-        if self.ai.base_url.is_empty() || self.ai.base_url.chars().count() > 1024 {
-            self.ai.base_url = ai_default.base_url;
+        if self.ai.base_url.chars().count() > 1024 {
+            self.ai.base_url.clear();
         }
         if self.ai.model.is_empty() || self.ai.model.chars().count() > 128 {
             self.ai.model = ai_default.model;
@@ -416,7 +417,7 @@ gitAiHintSeen: {git_ai_hint_seen}
 # API Key 不写入本文件，请在应用内「AI 设置」页填写（加密保存在本机）。
 ai:
   # 接口根地址：填到 /v1 即可，调用时自动追加 /chat/completions；
-  # 本地服务可填 http://127.0.0.1:11434/v1（Ollama）等
+  # 留空表示未配置，需在应用内 AI 设置中填写；本地服务可填 http://127.0.0.1:11434/v1（Ollama）等
   baseUrl: {ai_base_url}
   # 模型名
   model: {ai_model}
@@ -981,8 +982,8 @@ mod tests {
     }
 
     #[test]
-    fn sanitize_ai_config_fills_defaults_and_clamps() {
-        // 空地址/空模型回落默认；温度与 token 收敛到安全范围
+    fn sanitize_ai_config_keeps_empty_base_url_and_clamps() {
+        // 空地址保持为空（由用户手动填写）；空模型回落默认；温度与 token 收敛到安全范围
         let mut c = AppConfig {
             ai: AiConfig {
                 base_url: "   ".into(),
@@ -995,17 +996,17 @@ mod tests {
             ..Default::default()
         };
         c.sanitize();
-        assert_eq!(c.ai.base_url, "https://api.openai.com/v1");
+        assert!(c.ai.base_url.is_empty());
         assert_eq!(c.ai.model, "gpt-4o-mini");
         assert_eq!(c.ai.temperature, 2.0);
         assert_eq!(c.ai.max_tokens, 32_768);
 
-        // NaN 温度不能进入请求体；超长地址回落默认
+        // NaN 温度不能进入请求体；超长地址视为误填清空
         c.ai.temperature = f32::NAN;
         c.ai.base_url = "x".repeat(1025);
         c.sanitize();
         assert!(c.ai.temperature.is_finite());
-        assert_eq!(c.ai.base_url, "https://api.openai.com/v1");
+        assert!(c.ai.base_url.is_empty());
 
         // 提交信息格式：首尾空白去掉，整串空白回落默认 `{msg}`；功能号同样去空白
         c.ai.commit_format = "   ".into();
@@ -1042,7 +1043,7 @@ mod tests {
         assert!(text.contains("cdFuzzyMatch: false"));
         assert!(text.contains("historyHintMode: \"list\""));
         assert!(text.contains("warnRoot: true"));
-        assert!(text.contains("baseUrl: \"https://api.openai.com/v1\""));
+        assert!(text.contains("baseUrl: \"\""));
         assert!(text.contains(&format!("  aiMode: \"{}\"", cfg.shortcuts.ai_mode)));
         let back: AppConfig = serde_yaml::from_str(&text).unwrap();
         assert_eq!(back.theme, cfg.theme);

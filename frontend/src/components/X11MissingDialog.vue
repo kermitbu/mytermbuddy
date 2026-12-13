@@ -42,6 +42,8 @@ const openRelease = () => {
 };
 
 onMounted(() => {
+  // 安装指引只针对 Windows 的 VcXsrv；其他平台即便收到事件也不弹窗
+  if (!/win/i.test(navigator.platform)) return;
   void listen<string>("x11-server-missing", (e) => {
     display.value = e.payload || "";
     open.value = true;

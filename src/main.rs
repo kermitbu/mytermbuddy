@@ -263,16 +263,19 @@ fn main() {
                     mgr.seed_local_shells_and_notify(&deep);
                 }
             });
-            // 后台自动探测本机 VcXsrv：命中则填入配置（仅当留空），供 X11 转发直接使用；
+            // 后台自动探测本机 VcXsrv（仅 Windows）：命中则填入配置（仅当留空），供 X11 转发直接使用；
             // 未找到则配置保持空，真正启用 X11 时由前端弹安装指引。探测含环境变量/目录 stat，
             // 同样放 spawn_blocking，不阻塞窗口显示。
-            let x11_app = app.handle().clone();
-            rt.spawn_blocking(move || {
-                if let Some(path) = session::ssh::XServerManager::detect_vcxsrv_path(&x11_app) {
-                    let cfg = x11_app.state::<config::ConfigState>();
-                    cfg.fill_x11_xserver_path(&path.to_string_lossy());
-                }
-            });
+            #[cfg(target_os = "windows")]
+            {
+                let x11_app = app.handle().clone();
+                rt.spawn_blocking(move || {
+                    if let Some(path) = session::ssh::XServerManager::detect_vcxsrv_path(&x11_app) {
+                        let cfg = x11_app.state::<config::ConfigState>();
+                        cfg.fill_x11_xserver_path(&path.to_string_lossy());
+                    }
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
