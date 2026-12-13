@@ -11,11 +11,14 @@
  * 数据来源：最新版本由后端 check_update command（AtomGit OpenAPI GET releases 列表）拉取；
  * 当前版本用 @tauri-apps/api/app 的 getVersion() 独立读取，不依赖检查结果——
  * 这样即使检查失败或浏览器预览（无 Rust 后端，回退 package.json），当前版本始终可见。
+ * 发布说明是 Markdown：用 marked 渲染后经 DOMPurify 净化再 v-html 展示，链接走系统浏览器。
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { marked } from "marked";
+import DOMPurify from "dompurify";
 import { version as pkgVersion } from "../../package.json";
 import { usePanelStore } from "../stores/panelStore";
 import { t } from "../lib/i18n";
@@ -64,6 +67,21 @@ const latestValue = computed(() => {
 });
 /** 发布时间只取日期部分（ISO 字符串），避免时区时间串过长 */
 const publishedDate = computed(() => info.value?.publishedAt?.slice(0, 10) || "—");
+
+/** 发布说明原文是 Markdown：渲染为 HTML 并用 DOMPurify 净化，避免远端内容注入脚本 */
+const notesHtml = computed(() => {
+  const md = info.value?.notes?.trim();
+  if (!md) return "";
+  return DOMPurify.sanitize(marked.parse(md, { gfm: true, async: false }) as string);
+});
+
+/** 说明里的链接统一交给系统浏览器打开，避免 WebView 被远端内容带离应用 */
+const onNotesClick = (e: MouseEvent) => {
+  const href = (e.target as Element | null)?.closest?.("a")?.getAttribute("href");
+  if (!href) return;
+  e.preventDefault();
+  if (/^https?:\/\//i.test(href)) void openUrl(href);
+};
 
 /** 是否在 Tauri 运行时内：浏览器预览无 IPC，直接给明确提示，不调用 invoke */
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -157,7 +175,9 @@ onUnmounted(() => window.removeEventListener("keydown", onGlobalKeydown, true));
           <div v-if="state === 'failed'" class="update-error">{{ errText }}</div>
           <template v-else-if="state === 'ok' && info">
             <div class="update-notes-label">{{ t("update.notes") }}</div>
-            <pre class="update-notes">{{ info.notes || t("update.notesEmpty") }}</pre>
+            <!-- 已净化的 Markdown HTML；链接点击拦截后交给系统浏览器 -->
+            <div v-if="notesHtml" class="update-notes" @click="onNotesClick" v-html="notesHtml"></div>
+            <div v-else class="update-notes is-empty">{{ t("update.notesEmpty") }}</div>
           </template>
         </div>
         <div class="modal-actions">
@@ -261,17 +281,106 @@ onUnmounted(() => window.removeEventListener("keydown", onGlobalKeydown, true));
   /* 发布说明可能很长：给足阅读高度并内部滚动（滚动条悬停才显现，避免误以为内容到此结束） */
   max-height: min(45vh, 420px);
   overflow: auto;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--bg-base);
   color: var(--fg);
-  font-family: var(--nerd-font);
-  font-size: calc(var(--ui-font-size) - 2px);
-  line-height: 1.5;
-  white-space: pre-wrap;
+  font-size: calc(var(--ui-font-size) - 1px);
+  line-height: 1.6;
   word-break: break-word;
   user-select: text;
+}
+.update-notes.is-empty {
+  color: var(--fg-muted);
+  font-size: calc(var(--ui-font-size) - 2px);
+}
+/* Markdown 由 v-html 注入，不带 scoped 标记，必须用 :deep 才能命中 */
+.update-notes :deep(h1),
+.update-notes :deep(h2),
+.update-notes :deep(h3),
+.update-notes :deep(h4) {
+  margin: 14px 0 8px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.update-notes :deep(h1) {
+  font-size: calc(var(--ui-font-size) + 4px);
+}
+.update-notes :deep(h2) {
+  font-size: calc(var(--ui-font-size) + 2px);
+}
+.update-notes :deep(h3),
+.update-notes :deep(h4) {
+  font-size: calc(var(--ui-font-size) + 1px);
+}
+.update-notes :deep(p) {
+  margin: 8px 0;
+}
+.update-notes :deep(ul),
+.update-notes :deep(ol) {
+  margin: 8px 0;
+  padding-left: 22px;
+}
+.update-notes :deep(li) {
+  margin: 3px 0;
+}
+.update-notes :deep(code) {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  font-family: var(--nerd-font);
+  font-size: calc(var(--ui-font-size) - 2px);
+}
+.update-notes :deep(pre) {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  overflow: auto;
+}
+.update-notes :deep(pre code) {
+  padding: 0;
+  background: transparent;
+}
+.update-notes :deep(table) {
+  width: 100%;
+  margin: 10px 0;
+  border-collapse: collapse;
+  font-size: calc(var(--ui-font-size) - 2px);
+}
+.update-notes :deep(th),
+.update-notes :deep(td) {
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.update-notes :deep(th) {
+  background: var(--bg-elevated);
+  font-weight: 600;
+}
+.update-notes :deep(a) {
+  color: var(--accent);
+  text-decoration: none;
+}
+.update-notes :deep(a:hover) {
+  text-decoration: underline;
+}
+.update-notes :deep(blockquote) {
+  margin: 10px 0;
+  padding: 6px 12px;
+  border-left: 3px solid var(--border-strong);
+  color: var(--fg-muted);
+}
+.update-notes :deep(hr) {
+  margin: 14px 0;
+  border: none;
+  border-top: 1px solid var(--border);
+}
+.update-notes :deep(img) {
+  max-width: 100%;
 }
 .update-error {
   padding: 10px 12px;
