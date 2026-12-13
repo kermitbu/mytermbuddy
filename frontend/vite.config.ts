@@ -23,9 +23,9 @@ export default defineConfig({
     emptyOutDir: true,
     rollupOptions: {
       output: {
-        // 发布说明渲染依赖（marked + DOMPurify）只在检查更新弹窗里用，
-        // 单独分包后可让首屏主包体积回落到 500 kB 以下，也避免每次改弹窗逻辑都影响主包缓存
+        // 依赖分包：框架与发布说明渲染库单独成包，业务代码变动时可复用浏览器缓存
         manualChunks: {
+          vendor: ["vue", "pinia"],
           markdown: ["marked", "dompurify"],
         },
       },

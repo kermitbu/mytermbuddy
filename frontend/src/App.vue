@@ -71,8 +71,16 @@ const ai = useAiStore();
 // 启动后检测本机可用 shell，在「连接管理」生成「本地环境」子分组；
 // 并订阅后端「会话结束」事件（本地 shell 退出 / SSH 断连 / 连接失败）：按 sessionId
 // 关闭对应 tab——后端此时已清理注册表，前端保留 tab 只会得到无法输入、无法滚动的死视图。
+/** 启动耗时埋点：dev 控制台可见（[boot] 前缀），用于定位前端初始化到首帧的耗时 */
+const bootT0 = performance.now();
+const bootMark = (label: string) => {
+  console.debug(`[boot] ${label} +${Math.round(performance.now() - bootT0)}ms`);
+};
+// 双 rAF 后再记录：第一帧真正上屏的时刻（受布局与字体影响）
+requestAnimationFrame(() => requestAnimationFrame(() => bootMark("first-paint")));
+
 onMounted(async () => {
-  // 读回上次保存的界面布局（dock 停靠侧 / 侧栏显隐与宽度 / 面板归属），异步进行：
+  bootMark("mounted");  // 读回上次保存的界面布局（dock 停靠侧 / 侧栏显隐与宽度 / 面板归属），异步进行：
   // 读失败或首次启动时保持默认布局，不阻塞下面的启动流程。
   void store.loadLayout();
   // 启动优化：这些初始化互不依赖，全部并行发出，避免一串 IPC 串行累加成启动瀑布。
@@ -118,6 +126,7 @@ onMounted(async () => {
   void sessionReady.then(async () => {
     await pinned.load();
     pinned.restore();
+    bootMark("pins-restored");
   });
 
   // config 含默认 shell + 主机列表（localShells）：资源管理器「用 MyTerm 打开」据此建 tab。
@@ -125,7 +134,9 @@ onMounted(async () => {
   // 回退到硬编码 powershell，若本机未安装该 shell 会 spawn 失败，表现为「开了 tab 但没进目录」。
   // take_open_directory 放在 initSessionSync 之后的同一异步块，保证 shell 列表已就绪。
   await cfg.load();
+  bootMark("config");
   await listeners;
+  bootMark("listeners");
   let coldStartDir: string | null = null;
   try {
     coldStartDir = await invoke<string | null>("take_open_directory");

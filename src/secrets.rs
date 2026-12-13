@@ -138,6 +138,7 @@ const LEGACY_IDENTIFIER: &str = "com.myterm.app";
 /// 候选来源按新到旧：
 /// 1. 当前应用标识的配置目录（0.9.0–0.9.3 的存储位置）；
 /// 2. 旧标识 `com.myterm.app` 的配置目录（0.9.0 之前）。
+///
 /// 只在目标目录还没有 `secrets.bin` 时执行，避免覆盖新版已写入的数据；
 /// 主密钥与密文必须成对复制，否则密文解不开。
 fn migrate_legacy_secrets(app: &AppHandle, dir: &Path) {
@@ -178,7 +179,7 @@ fn migrate_legacy_secrets(app: &AppHandle, dir: &Path) {
 ///
 /// - 来源是 `com.myterm.app/secrets`：旧版本已停止发布，连同空 `config.json` 与空目录一起清理；
 /// - 来源是当前标识的 `secrets`：只删该子目录，保留上层配置目录（WebView 缓存等仍在用）。
-/// 旧进程占用文件导致删除失败时只记日志，不影响新版本使用。
+///   旧进程占用文件导致删除失败时只记日志，不影响新版本使用。
 fn cleanup_source(source: &Path) {
     let legacy_identifier = std::ffi::OsStr::new(LEGACY_IDENTIFIER);
     let is_old_identifier = source

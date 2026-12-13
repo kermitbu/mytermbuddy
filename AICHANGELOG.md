@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-12-13 启动耗时优化：埋点、后台清理、共享 SQLite 连接、依赖分包
+- 背景/动机：消除构建警告后继续优化冷启动，先建立可观测性再动手，避免凭感觉改。
+- 关键改动点：
+  - `src/main.rs`：setup 增加分阶段耗时埋点（`trace-init` / `cleanup-scheduled` / `data-reset` / `config-load` / `db-open` / `db-schemas` / `shell-seed` / `setup-done`），dev 走 `log::debug`，开启诊断时同写 cursor-trace.log；`sftp::cleanup_edit_copies` 从主线程移入 `spawn_blocking`。
+  - `src/db.rs`（新增）：全应用共享一个 `myterm.db` 连接，统一 `busy_timeout`；`history` / `hosts` / `quick_commands` / `layout` 四个 State 由各自 `Connection::open` 改为共用该连接，启动只打开一次文件、建表一次；内存降级路径保留。
+  - `frontend/vite.config.ts`：`manualChunks` 增加 `vendor`（vue + pinia），主包由 402.7 KiB 降至 319.4 KiB。
+  - `App.vue`：启动埋点 `mounted` / `config` / `listeners` / `pins-restored` / `first-paint`（dev 控制台 `[boot]` 前缀）。
+- 验证：`cargo clippy -D warnings` 通过；debug 实机启动 setup 全链路 21ms（trace-init 3ms、db-open 13ms、四个 schema 建表 3ms、shell seed 4ms）；前端构建无体积警告。
+
 ## 2026-12-13 前端构建分包，消除 chunk 体积警告
 - 背景/动机：`npm run build` 提示主 chunk 超过 500 kB。实测主包 492.5 KiB（按 1000 进制约 504 kB），主要来自发布说明渲染依赖 marked 与 DOMPurify。
 - 关键改动点：`frontend/vite.config.ts` 增加 `build.rollupOptions.output.manualChunks`，把 `marked`、`dompurify` 单独拆成 `markdown` 分包；两者只在检查更新弹窗使用，拆分后首屏主包不必携带。

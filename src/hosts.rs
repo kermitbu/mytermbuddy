@@ -12,9 +12,7 @@
 //! `host_list` 时才在 Rust 内存里解密并合并进返回值，供前端打开连接使用。
 //! 所有 SQL 均参数化，写入前做长度 / 枚举校验，避免异常载荷与注入风险。
 
-use std::fs;
-use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::MutexGuard;
 
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -97,46 +95,33 @@ pub struct HostRecord {
 
 /// 主机数据库状态：单连接 + Mutex（rusqlite `Connection` 非 Sync，不能直接放 State）
 pub struct HostState {
-    conn: Mutex<Connection>,
+    db: std::sync::Arc<crate::db::Db>,
 }
 
 impl HostState {
-    /// 打开（必要时创建目录）、在共用数据库文件里建 `hosts` 表。
+    /// 在共用数据库里建 `hosts` 表，并持有共享连接。
     ///
     /// # 参数
-    /// - `app`：Tauri 句柄，用于解析数据目录（与命令历史共用 `config::DB_FILE`）。
+    /// - `db`：由 main 统一打开的共享连接（与命令历史 / 快速命令 / 布局同库）。
     ///
     /// # 返回
-    /// 成功返回可注入 State 的句柄；目录 / 数据库不可用时返回错误，由调用方降级内存库。
-    pub fn load(app: &AppHandle) -> Result<Self, String> {
-        let dir = crate::config::resolve_data_dir(app);
-        fs::create_dir_all(&dir)
-            .map_err(|e| format!("创建数据目录 {} 失败: {e}", dir.display()))?;
-        let path = dir.join(crate::config::DB_FILE);
-        let conn = open_connection(&path)?;
-        ensure_schema(&conn).map_err(|e| format!("初始化主机表失败: {e}"))?;
-        Ok(Self {
-            conn: Mutex::new(conn),
-        })
+    /// 成功返回可注入 State 的句柄；建表失败时返回错误，由调用方降级内存库。
+    pub fn load(db: std::sync::Arc<crate::db::Db>) -> Result<Self, String> {
+        {
+            let conn = db.conn.lock().map_err(|_| "主机数据库锁失败".to_string())?;
+            ensure_schema(&conn).map_err(|e| format!("初始化主机表失败: {e}"))?;
+        }
+        Ok(Self { db })
     }
 
     /// 内存库降级（磁盘不可用 / 单测）：只建表，保证本次会话内主机功能可用
     pub fn in_memory() -> Result<Self, String> {
-        let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
+        let db = std::sync::Arc::new(crate::db::Db::in_memory()?);
+        let conn = db.conn.lock().map_err(|_| "主机数据库锁失败".to_string())?;
         ensure_schema(&conn).map_err(|e| e.to_string())?;
-        Ok(Self {
-            conn: Mutex::new(conn),
-        })
+        drop(conn);
+        Ok(Self { db })
     }
-}
-
-/// 打开共用数据库文件；与历史模块各持一条连接，设置忙等待避免并发写锁冲突
-fn open_connection(path: &Path) -> Result<Connection, String> {
-    let conn =
-        Connection::open(path).map_err(|e| format!("打开数据库 {} 失败: {e}", path.display()))?;
-    conn.busy_timeout(std::time::Duration::from_secs(5))
-        .map_err(|e| format!("设置数据库忙等待失败: {e}"))?;
-    Ok(conn)
 }
 
 /// 建表（含索引），重复调用幂等
@@ -169,6 +154,7 @@ fn migrate_x11_columns(conn: &Connection) -> rusqlite::Result<()> {
 /// 取数据库锁（中毒时返回可读错误，不让 panic 穿透到 UI）
 fn lock(state: &HostState) -> Result<MutexGuard<'_, Connection>, String> {
     state
+        .db
         .conn
         .lock()
         .map_err(|_| "主机数据库锁失败".to_string())

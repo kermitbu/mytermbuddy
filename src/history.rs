@@ -17,13 +17,11 @@
 //! shell 维度：同一条命令在 cmd 和 Git Bash 里各算各的次数，避免跨 shell 混用；
 //! 补全时优先当前 shell 的候选，其余 shell 的候选降权展示（前端做排序与标记）。
 
-use std::fs;
-use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection};
 use serde::Serialize;
-use tauri::{AppHandle, State};
+use tauri::State;
 
 /// 数据库保留条数上限（同时是「高频补全集」的来源容量）
 pub const MAX_ENTRIES: i64 = 5000;
@@ -65,36 +63,28 @@ pub struct HistoryEntry {
     pub ai: bool,
 }
 
-/// 历史数据库状态：单连接 + Mutex（rusqlite Connection 非 Sync，不能直接放 State）
+/// 历史数据库状态：复用全应用共享连接（见 `db` 模块），只保留一个 Arc 引用
 pub struct HistoryState {
-    conn: Mutex<Connection>,
+    db: std::sync::Arc<crate::db::Db>,
 }
 
 impl HistoryState {
-    /// 打开（必要时创建目录与数据库文件）并建表
-    pub fn load(app: &AppHandle) -> Result<Self, String> {
-        let dir = crate::config::resolve_data_dir(app);
-        fs::create_dir_all(&dir)
-            .map_err(|e| format!("创建数据目录 {} 失败: {e}", dir.display()))?;
-        let path = dir.join(crate::config::DB_FILE);
-        let conn = Connection::open(&path)
-            .map_err(|e| format!("打开数据库 {} 失败: {e}", path.display()))?;
-        // 主机模块持有同一文件的另一条连接：并发写时等待锁，避免 SQLITE_BUSY 直接失败
-        conn.busy_timeout(std::time::Duration::from_secs(5))
-            .map_err(|e| format!("设置数据库忙等待失败: {e}"))?;
-        ensure_schema(&conn).map_err(|e| format!("初始化命令历史表失败: {e}"))?;
-        Ok(Self {
-            conn: Mutex::new(conn),
-        })
+    /// 建表并持有共享连接；连接由 main 统一打开，避免每个模块各开一次
+    pub fn load(db: std::sync::Arc<crate::db::Db>) -> Result<Self, String> {
+        {
+            let conn = db.conn.lock().map_err(|_| "命令历史数据库锁失败".to_string())?;
+            ensure_schema(&conn).map_err(|e| format!("初始化命令历史表失败: {e}"))?;
+        }
+        Ok(Self { db })
     }
 
     /// 内存库降级：磁盘不可用时历史仍能在本次会话内使用，不阻塞终端功能
     pub fn in_memory() -> Result<Self, String> {
-        let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
+        let db = std::sync::Arc::new(crate::db::Db::in_memory()?);
+        let conn = db.conn.lock().map_err(|_| "命令历史数据库锁失败".to_string())?;
         ensure_schema(&conn).map_err(|e| e.to_string())?;
-        Ok(Self {
-            conn: Mutex::new(conn),
-        })
+        drop(conn);
+        Ok(Self { db })
     }
 }
 
@@ -280,6 +270,7 @@ fn query_entries(conn: &Connection, sql: &str, limit: i64) -> rusqlite::Result<V
 /// 取数据库锁（中毒时返回可读错误，不让 panic 穿透到 UI）
 fn lock(state: &HistoryState) -> Result<std::sync::MutexGuard<'_, Connection>, String> {
     state
+        .db
         .conn
         .lock()
         .map_err(|_| "命令历史数据库锁失败".to_string())

@@ -10,12 +10,9 @@
 //! 前端 `panelStore` 启动时读回（缺失/解析失败一律回落默认布局），
 //! 之后任一布局变化防抖回写；写失败只记日志，不影响界面。
 
-use std::fs;
-use std::sync::Mutex;
-
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, State};
+use tauri::State;
 
 /// 建表语句（IF NOT EXISTS 保证重复启动幂等）
 const SCHEMA: &str = "
@@ -57,36 +54,28 @@ pub struct LayoutSnapshot {
     pub panels: Vec<PanelLayoutRecord>,
 }
 
-/// 布局数据库状态：单连接 + Mutex（rusqlite Connection 非 Sync，不能直接放 State）
+/// 布局数据库状态：复用全应用共享连接（见 `db` 模块）
 pub struct LayoutState {
-    conn: Mutex<Connection>,
+    db: std::sync::Arc<crate::db::Db>,
 }
 
 impl LayoutState {
-    /// 打开（必要时创建目录与数据库文件）并建表
-    pub fn load(app: &AppHandle) -> Result<Self, String> {
-        let dir = crate::config::resolve_data_dir(app);
-        fs::create_dir_all(&dir)
-            .map_err(|e| format!("创建数据目录 {} 失败: {e}", dir.display()))?;
-        let path = dir.join(crate::config::DB_FILE);
-        let conn = Connection::open(&path)
-            .map_err(|e| format!("打开数据库 {} 失败: {e}", path.display()))?;
-        // 与 history / hosts / quick_commands 共用同一个文件，写冲突时等待锁
-        conn.busy_timeout(std::time::Duration::from_secs(5))
-            .map_err(|e| format!("设置数据库忙等待失败: {e}"))?;
-        ensure_schema(&conn).map_err(|e| format!("初始化界面布局表失败: {e}"))?;
-        Ok(Self {
-            conn: Mutex::new(conn),
-        })
+    /// 建表并持有共享连接；连接由 main 统一打开
+    pub fn load(db: std::sync::Arc<crate::db::Db>) -> Result<Self, String> {
+        {
+            let conn = db.conn.lock().map_err(|_| "界面布局数据库锁失败".to_string())?;
+            ensure_schema(&conn).map_err(|e| format!("初始化界面布局表失败: {e}"))?;
+        }
+        Ok(Self { db })
     }
 
     /// 内存库降级：磁盘不可用时布局仍能在本次会话内保存，不阻塞启动
     pub fn in_memory() -> Result<Self, String> {
-        let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
+        let db = std::sync::Arc::new(crate::db::Db::in_memory()?);
+        let conn = db.conn.lock().map_err(|_| "界面布局数据库锁失败".to_string())?;
         ensure_schema(&conn).map_err(|e| e.to_string())?;
-        Ok(Self {
-            conn: Mutex::new(conn),
-        })
+        drop(conn);
+        Ok(Self { db })
     }
 }
 
@@ -125,6 +114,7 @@ fn write(conn: &Connection, snapshot: &LayoutSnapshot) -> rusqlite::Result<()> {
 
 fn lock(state: &LayoutState) -> Result<std::sync::MutexGuard<'_, Connection>, String> {
     state
+        .db
         .conn
         .lock()
         .map_err(|_| "界面布局数据库锁失败".to_string())

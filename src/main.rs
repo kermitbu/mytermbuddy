@@ -13,6 +13,7 @@ mod channel;
 mod clipboard;
 mod config;
 mod cursor_trace;
+mod db;
 mod feedback;
 mod ferry;
 mod git_ai;
@@ -172,9 +173,18 @@ fn main() {
             shell_integration::directory_arg(&std::env::args().collect::<Vec<_>>()),
         ))
         .setup(|app| {
+            // 启动耗时埋点：dev 控制台可见，开启「诊断日志」时同时写入 cursor-trace.log；
+            // setup 在主线程同步执行，这些数字直接反映窗口显示前的阻塞成本
+            let boot = std::time::Instant::now();
+            let boot_log = |label: &str| {
+                let ms = boot.elapsed().as_millis();
+                log::debug!("boot: {label} +{ms}ms");
+                cursor_trace::log("boot", format!("{label} +{ms}ms"));
+            };
             // 诊断日志：启动时即创建/清空 cursor-trace.log 并实时追加，
             // 用户随时能在数据目录找到文件，不依赖任何导出动作。
             cursor_trace::init(app.handle());
+            boot_log("trace-init");
             // 窗口尺寸收敛：无边框窗口若比屏幕工作区还高，最大化时高度反而会变小，
             // 观感就是「先超出屏幕、再缩回一点」。按当前显示器工作区夹取（留 60px 余量），
             // 保证还原态完整可见，且最大化时宽高都单调变大。此时窗口尚未显示，无闪烁。
@@ -203,14 +213,20 @@ fn main() {
             // 可安全克隆 handle 供后续事件推送。setup 在主线程同步执行、返回前窗口不显示，
             // 故这里只允许纯内存 / 少量文件读取，外部进程探测一律放到后台任务。
             let handle = app.handle().clone();
-            // 清空上次运行遗留的远程编辑工作副本（启动时无活动同步任务，整体删除安全）
-            sftp::cleanup_edit_copies(&handle);
+            let rt = app.state::<Arc<Runtime>>().inner().clone();
+            // 清理上次运行遗留的远程编辑工作副本：递归删目录可能很慢，放阻塞池，
+            // 不占用 setup 主线程（窗口显示前的时间）
+            let cleanup_app = app.handle().clone();
+            rt.spawn_blocking(move || sftp::cleanup_edit_copies(&cleanup_app));
+            boot_log("cleanup-scheduled");
             // 数据版本校验：应用 x/y 变化（含旧版本无标记）就清空主机/历史/快速命令/固定/配置，
             // 仅保留 secrets 目录里的密码、SSH 私钥与 known_hosts；必须在加载配置、打开数据库之前执行
             config::reset_data_if_outdated(app.handle());
+            boot_log("data-reset");
             // 加载 config.yaml（主题/字号/回滚/快捷键等），供设置页与各 command 读取。
             // 放在 setup 内注册 State，是因为配置路径解析依赖 AppHandle（获取用户主目录）。
             let config_state = config::ConfigState::load(app.handle());
+            boot_log("config-load");
             // 诊断日志收集开关：以 config.yaml 的 enableDiagnostics 为准（默认关闭）。
             // 此前启动早期的 WIN_CLAMP 等埋点在关闭状态下会被丢弃（预期行为）。
             cursor_trace::set_enabled(config_state.enable_diagnostics());
@@ -231,38 +247,49 @@ fn main() {
             // 数据文件统一为 myterm.db：打开任何连接前把已有的 history.db 整体改名，
             // command_history / hosts 等表与数据完整保留
             config::migrate_database_file(app.handle());
-            // 命令历史与主机配置共用 myterm.db（一个文件、多张表）；磁盘不可用时降级为内存库
-            let history_state = history::HistoryState::load(app.handle()).unwrap_or_else(|e| {
+            // 一个 myterm.db 由四个模块共用：统一打开一次连接后注入，
+            // 省掉启动期重复打开文件与重复建表；磁盘不可用时整体降级为内存库
+            let shared_db = {
+                let opened = db::Db::open(app.handle()).unwrap_or_else(|e| {
+                    log::warn!("db: {e}，改用内存数据库");
+                    db::Db::in_memory().expect("内存数据库初始化失败")
+                });
+                std::sync::Arc::new(opened)
+            };
+            boot_log("db-open");
+            // 命令历史与主机配置共用 myterm.db（一个文件、多张表）；建表失败时降级为内存库
+            let history_state = history::HistoryState::load(shared_db.clone()).unwrap_or_else(|e| {
                 log::warn!("history: {e}，改用内存数据库");
                 history::HistoryState::in_memory().expect("内存数据库初始化失败")
             });
             app.manage(history_state);
-            let host_state = hosts::HostState::load(app.handle()).unwrap_or_else(|e| {
+            let host_state = hosts::HostState::load(shared_db.clone()).unwrap_or_else(|e| {
                 log::warn!("hosts: {e}，改用内存数据库");
                 hosts::HostState::in_memory().expect("内存数据库初始化失败")
             });
             app.manage(host_state);
             // 快速命令与历史/主机共用 myterm.db；磁盘不可用时降级内存库，不阻塞启动
             let quick_state =
-                quick_commands::QuickCommandState::load(app.handle()).unwrap_or_else(|e| {
+                quick_commands::QuickCommandState::load(shared_db.clone()).unwrap_or_else(|e| {
                     log::warn!("quick_commands: {e}，改用内存数据库");
                     quick_commands::QuickCommandState::in_memory().expect("内存数据库初始化失败")
                 });
             app.manage(quick_state);
             // 界面布局（dock 停靠侧 / 侧栏显隐与宽度 / 面板归属）同样落在 myterm.db
-            let layout_state = layout::LayoutState::load(app.handle()).unwrap_or_else(|e| {
+            let layout_state = layout::LayoutState::load(shared_db.clone()).unwrap_or_else(|e| {
                 log::warn!("layout: {e}，改用内存数据库");
                 layout::LayoutState::in_memory().expect("内存数据库初始化失败")
             });
             app.manage(layout_state);
+            boot_log("db-schemas");
             let manager = app.state::<session::SessionManager>();
             manager.set_app(handle);
             // 快速 seed（PowerShell / CMD / pwsh / 标准路径 Git Bash）：纯 stat，零 spawn
             manager.seed_local_shells(&session::local::detect_local_shells());
+            boot_log("shell-seed");
             // 旁路深度检测：搜索 Git Bash 非标路径 + 枚举 WSL 发行版，完成后再 seed 并推送 session-list。
             // 该检测会同步 spawn 进程（where/reg/wsl），必须走 tokio runtime 的 spawn_blocking 阻塞池
             // （第 6.2 节约束：禁止 std::thread::spawn 混着 tokio 任务），不占用 worker、不阻塞窗口显示。
-            let rt = app.state::<Arc<Runtime>>().inner().clone();
             let deep_app = app.handle().clone();
             rt.spawn_blocking(move || {
                 let deep = session::local::detect_local_shells_deep();
@@ -287,6 +314,7 @@ fn main() {
             // 旁路自动检查更新：延迟执行、不阻塞启动；设置关闭或检查失败时静默，
             // 发现新版本通过 update-available 事件让前端弹窗提醒。
             update::spawn_startup_check(app.handle().clone(), &rt);
+            boot_log("setup-done");
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
