@@ -141,22 +141,20 @@ onUnmounted(() => {
   <Teleport to="body">
     <div v-if="store.showAboutDialog" class="modal-mask" @click.self="close">
       <div class="modal about-dialog" role="dialog" aria-modal="true" :aria-label="t('dialog.about.aria')">
-        <div class="modal-title">{{ t("dialog.about.title", { name: appName }) }}</div>
-        <div class="modal-body">
-          <div class="about-head">
-            <img class="about-logo" src="/app-icon.png" :alt="appName" />
-            <div>
-              <div class="about-name">{{ appName }}</div>
-              <div class="about-version">{{ t("dialog.about.version", { version: versionLabel }) }}</div>
-              <div class="about-tagline">{{ t("dialog.about.tagline") }}</div>
+        <div class="modal-body about-body">
+          <div class="about-hero">
+            <div class="about-logo-wrap">
+              <img class="about-logo" src="/app-icon.png" :alt="appName" />
             </div>
+            <div class="about-name">{{ appName }}</div>
+            <span class="about-version">{{ t("dialog.about.version", { version: versionLabel }) }}</span>
+            <div class="about-tagline">{{ t("dialog.about.tagline") }}</div>
           </div>
-          <p class="modal-desc">
-            {{ t("dialog.about.desc") }}
-          </p>
-          <div class="about-info">
-            <div v-for="row in infoRows" :key="row.label" class="about-row">
-              <span>{{ row.label }}</span><code>{{ row.value }}</code>
+          <p class="about-desc">{{ t("dialog.about.desc") }}</p>
+          <div class="about-grid">
+            <div v-for="row in infoRows" :key="row.label" class="about-item">
+              <span class="about-item-label">{{ row.label }}</span>
+              <code class="about-item-value">{{ row.value }}</code>
             </div>
           </div>
           <div class="about-foot">
@@ -176,65 +174,102 @@ onUnmounted(() => {
 <style scoped src="./side-panel-shared.css"></style>
 <style scoped>
 .about-dialog {
-  width: 420px;
+  width: 460px;
   max-width: 92vw;
+  overflow: hidden;
 }
-.about-head {
+.about-body {
+  padding: 24px 24px 16px;
+  gap: 16px;
+}
+
+/* 品牌区：logo 居中，名称/版本/标语纵向排列 */
+.about-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.about-logo-wrap {
   display: flex;
   align-items: center;
-  gap: 14px;
+  justify-content: center;
+  width: 76px;
+  height: 76px;
+  border-radius: 20px;
+  background: var(--accent-soft);
+  border: 1px solid var(--border-strong);
 }
 .about-logo {
   width: 56px;
   height: 56px;
   object-fit: contain;
-  border-radius: 10px;
-  flex-shrink: 0;
 }
 .about-name {
-  font-size: calc(var(--ui-font-size) + 5px);
+  margin-top: 12px;
+  font-size: calc(var(--ui-font-size) + 6px);
   font-weight: 600;
+  letter-spacing: 0.2px;
 }
 .about-version {
-  margin-top: 3px;
+  margin-top: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--accent-soft);
   color: var(--accent);
-  font-size: calc(var(--ui-font-size) - 1px);
+  font-size: calc(var(--ui-font-size) - 2px);
+  font-variant-numeric: tabular-nums;
 }
 .about-tagline {
-  margin-top: 2px;
+  margin-top: 8px;
   color: var(--fg-muted);
   font-size: calc(var(--ui-font-size) - 1px);
 }
-.about-info {
+.about-desc {
+  margin: 0;
+  text-align: center;
+  color: var(--fg-muted);
+  font-size: calc(var(--ui-font-size) - 1px);
+  line-height: 1.6;
+  user-select: text;
+}
+
+/* 环境信息：2×2 卡片，标签在上、值在下，长值可换行 */
+.about-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.about-item {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
+  min-width: 0;
   padding: 8px 10px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--bg-base);
+  user-select: text;
 }
-.about-row {
-  display: flex;
-  gap: 10px;
-  font-size: calc(var(--ui-font-size) - 1px);
-  line-height: 1.5;
-}
-.about-row > span {
-  width: 64px;
-  flex-shrink: 0;
+.about-item-label {
   color: var(--fg-muted);
+  font-size: calc(var(--ui-font-size) - 2px);
 }
-.about-row code {
+.about-item-value {
   color: var(--fg);
   font-family: var(--nerd-font);
+  font-size: calc(var(--ui-font-size) - 2px);
+  line-height: 1.45;
   word-break: break-all;
 }
 .about-foot {
   display: flex;
   justify-content: space-between;
-  font-size: calc(var(--ui-font-size) - 2px);
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
   color: var(--fg-dim);
+  font-size: calc(var(--ui-font-size) - 2px);
 }
 .about-copy-hint {
   margin-right: auto;
