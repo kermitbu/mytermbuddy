@@ -1447,6 +1447,9 @@ const loop = () => {
 
 /** 当前命令行缓冲：Enter 时提交到命令历史（跨 pane 统一存储） */
 let lineBuf = "";
+/** 缓冲是否已不可信：方向键 / Home / End / 删除 / Ctrl 编辑键由 shell 处理，
+ *  会移动光标或改写行内容，缓冲不再与画面逐字对应（Enter 时只拿它补全回显滞后） */
+let bufferStale = false;
 const history = useCommandHistoryStore();
 /** 当前会话的 shell 类别（cmd / powershell / gitbash / wsl / ssh）：
  *  SSH 会话统一记为 ssh，本地按主机 shell 标识归类（WSL 各发行版归为 wsl）。
@@ -1485,6 +1488,7 @@ const resetInputTracking = () => {
   inputStartRow = -1;
   inputStartCol = 0;
   inputStartLineNo = -1;
+  bufferStale = false;
   curSpanSig = "";
   curSpans = [];
 };
@@ -1524,25 +1528,50 @@ const buildCommandSpans = (
 };
 
 /**
- * Enter 提交时落地命令粗体标记。画面文本优先（可带出 shell 侧 Tab 补全的内容），
- * 按键缓冲兜底；两者都从同一输入起点开始，且不要求此刻回显已经到齐，标记随快照刷新自然生效。
+ * Enter 提交时落地命令粗体标记。定位以「光标处的真实画面」为准：命令紧贴光标左侧，
+ * 起始行/列从当前快照的输入行反推，不用首字符落下时记录的起点——那一步可能赶上
+ * 新提示符尚未回显的旧快照，把起点记到上一行（表现为偶发没有粗体、回看历史也找不到）。
+ * 画面只到命令前缀（回显慢于按键）时用按键缓冲补全，标记随快照刷新自然生效。
  */
 const markSubmittedCommand = () => {
   const sid = props.sessionId;
   const snap = snapshot;
-  if (!sid || !snap || snap.is_alt || inputStartLineNo < 0) return;
-  // 画面文本优先（可带出 Tab 补全后半段），按键缓冲兜底；两者都从同一输入起点开始
-  const text = (readInputLine() ?? lineBuf).replace(/\s+$/, "");
+  if (!sid || !snap || snap.is_alt) return;
+  const span = readInputSpan();
+  const text = resolveSubmittedText(span);
   if (!text.trim()) return;
-  addCommandSpans(sid, buildCommandSpans(inputStartLineNo, inputStartCol, text, snap.cols));
+  // 画面完全读不出命令时（光标行只剩空白 / 采用候选后回显未到）退回输入起点；
+  // 起点也未跟踪（例如空输入直接 Alt+N 采用候选）则以光标所在行、光标列为起点。
+  let lineNo = span ? span.lineNo : inputStartLineNo;
+  let c0 = span ? span.c0 : inputStartCol;
+  if (!span && lineNo < 0) {
+    const viewRow = snap.cursor_y - snap.display_offset;
+    const line = snap.lines.find((l) => l.row === viewRow);
+    if (!line) return;
+    lineNo = line.line_no;
+    c0 = snap.cursor_x;
+  }
+  if (lineNo < 0) return;
+  addCommandSpans(sid, buildCommandSpans(lineNo, c0, text, snap.cols));
   dirty = true;
 };
 
+interface InputSpan {
+  /** 光标左侧、从命令首字符开始的原文（已去尾部空白） */
+  text: string;
+  /** 命令首字符所在内容行号（与 line_no 同量纲） */
+  lineNo: number;
+  /** 命令首字符所在显示列 */
+  c0: number;
+}
+
 /**
- * 从终端画面还原实际命令行（Enter 提交时调用）；无法可靠推断时返回 null，调用方回退按键缓冲。
+ * 从终端画面还原实际命令行及其起始位置（Enter 提交时调用）；无法可靠推断时返回 null。
  * 主策略用输入起点（首字符落下时的光标列），起始点失效（滚动/重绘/未跟踪）时退回锚点查找。
+ * 显式要求 `inputStartCol <= 光标列`：输入起点是首字符落下那一刻的快照，若它记在上一行光标之后
+ * （新提示符的回显还没到就开始敲下一行），这个列号对当前行没有意义，必须走锚点。
  */
-const readInputLine = (): string | null => {
+const readInputSpan = (): InputSpan | null => {
   const snap = snapshot;
   if (!snap) return null;
   // 屏上行 = 光标绝对行 - 滚动偏移（滚动时 cursor_y 与 lines.row 不同坐标系）
@@ -1553,16 +1582,39 @@ const readInputLine = (): string | null => {
   const before = rowSubText(line.runs, 0, snap.cursor_x).trimEnd();
   if (!before) return null;
   // ① 输入起点最精确：取「起点 → 光标」之间的文本（可带出 Tab 补全的剩余部分）
-  if (inputStartRow >= 0) {
-    const text = rowSubText(line.runs, inputStartCol, snap.cursor_x).trim();
-    if (text && text.startsWith(lineBuf)) return text;
+  if (inputStartRow >= 0 && inputStartCol <= snap.cursor_x) {
+    const raw = rowSubText(line.runs, inputStartCol, snap.cursor_x);
+    const text = raw.trim();
+    if (text && text.startsWith(lineBuf)) {
+      // trim 会去掉命令前的空白；起始列要跳过它们，粗体段才与画面逐列对齐
+      const leadCells = textCells(raw.slice(0, raw.length - raw.trimStart().length));
+      return { text, lineNo: line.line_no, c0: inputStartCol + leadCells };
+    }
   }
   // ② 起点失效时用按键缓冲做锚点：取可见行中最后一次出现的位置（补全内容追加在锚点之后）
-  const anchor = lineBuf.trimEnd();
+  const anchor = lineBuf.trim();
   if (!anchor) return null;
   const at = before.lastIndexOf(anchor);
   if (at < 0) return null;
-  return before.slice(at).trim() || null;
+  const tail = before.slice(at).trim();
+  if (!tail) return null;
+  return { text: tail, lineNo: line.line_no, c0: textCells(before.slice(0, at)) };
+};
+
+/** 只关心命令原文的调用方（历史入库 / git 助手 / cd 解析） */
+const readInputLine = (): string | null => readInputSpan()?.text ?? null;
+
+/**
+ * 提交行文本：画面文本优先（可带出 shell 侧 Tab 补全的内容）。
+ * 回显可能落后于按键：画面只是命令前缀时，用同步累积的按键缓冲补全整条命令；
+ * 缓冲被 shell 行编辑改过（bufferStale）则不补，避免把旧内容当成新命令。
+ */
+const resolveSubmittedText = (span: InputSpan | null): string => {
+  const buf = lineBuf.replace(/\s+$/, "");
+  if (!span) return buf;
+  return !bufferStale && buf.length > span.text.length && buf.startsWith(span.text)
+    ? buf
+    : span.text;
 };
 
 /**
@@ -1578,6 +1630,8 @@ const syncLineBufFromGrid = (snap: TermSnapshot) => {
   const text = rowSubText(line.runs, inputStartCol, snap.cursor_x).trim();
   if (text.length > lineBuf.length && text.startsWith(lineBuf)) {
     lineBuf = text;
+    // 画面已追上并补全缓冲：行编辑留下的陈旧状态结束，缓冲重新可信
+    bufferStale = false;
     refreshSuggest();
   }
 };
@@ -2421,6 +2475,8 @@ const onKeydown = (e: KeyboardEvent) => {
     onActualInput();
     suggestDismissed = false;
     lineBuf = lineBuf.slice(0, -1);
+    // Ctrl/Alt+Backspace 是删词：缓冲只退了一格，已不再等于命令行
+    if (e.ctrlKey || e.altKey || e.metaKey) bufferStale = true;
     refreshSuggest();
   } else if (e.key === "Escape" || (e.ctrlKey && e.key.toLowerCase() === "c")) {
     // Esc / Ctrl+C：放弃当前行，清空采集缓冲（近似处理，shell 行编辑可能已改动缓冲）。
@@ -2438,6 +2494,16 @@ const onKeydown = (e: KeyboardEvent) => {
     beginInput();
     lineBuf += e.key;
     refreshSuggest();
+  } else if (
+    e.key.startsWith("Arrow") ||
+    e.key === "Home" || e.key === "End" ||
+    e.key === "Delete" || e.key === "Insert" ||
+    ((e.ctrlKey || e.altKey || e.metaKey) &&
+      e.key !== "Control" && e.key !== "Alt" && e.key !== "Meta")
+  ) {
+    // 这些键由 shell 行编辑处理（移动光标 / 删词 / 清行），缓冲不再逐字对应命令行；
+    // 只影响 Enter 时用缓冲补全回显滞后的判断，画面文本仍以终端为准
+    bufferStale = true;
   }
   const sendKey = () => {
     invoke("handle_input", {
@@ -2849,7 +2915,7 @@ const extractCdTarget = (cmd: string, shell: string): string | null => {
 
 /** Enter 提交当前行：优先用终端画面还原的命令（纠正 shell 侧补全导致的残缺），否则回退按键缓冲 */
 const commitHistoryLine = () => {
-  const actual = readInputLine();
+  const actual = resolveSubmittedText(readInputSpan());
   if (actual) lineBuf = actual;
   rememberHistoryLine();
   resetInputTracking();
