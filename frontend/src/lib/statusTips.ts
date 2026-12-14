@@ -41,9 +41,9 @@ export interface StatusTip {
   /** 展开后的完整说明的文案键：优先展示，按输入框宽度自适应 */
   longKey?: string;
   /**
-   * 提供方：作为胶囊前导词显示，标明该键由谁提供。
-   * - "MyTerm"：工具自身快捷键，胶囊内不显示前导词；
-   * - 其余为具体 shell 名（Bash / Zsh / PowerShell / CMD），说明这是该 shell 的键位。
+   * 提供方：只用于内部按当前会话过滤提示池与悬停说明，不再作为胶囊前导词显示。
+   * - "MyTerm"：工具自身快捷键；
+   * - 其余为具体 shell 名（Bash / Zsh / PowerShell / CMD）。
    */
   provider: string;
   /** 细分场景的文案键，放进 title 供悬停查看 */
@@ -262,50 +262,29 @@ export const tipTextCandidates = (tip: ResolvedStatusTip): string[] => {
 };
 
 /**
- * 提示出现权重：Bash / Zsh 行编辑键位与 MyTerm 自定义快捷键为主（用户日常高频）；
- * PowerShell / CMD 的专属键位弱化、降低出现频率。权重只在「当前会话的提示池」内起作用，
- * 不会把 bash 键位误显示到 PowerShell 会话里（避免给出错误提示）。
- */
-export const tipWeight = (tip: { provider: string }): number => {
-  if (tip.provider === "MyTerm") return 3;
-  if (tip.provider === "Bash" || tip.provider === "Zsh") return 2;
-  return 1; // PowerShell / CMD
-};
-
-/** 次要提示（PowerShell / CMD）：UI 上进一步弱化显示 */
-export const isSecondaryTip = (tip: { provider: string }): boolean =>
-  tip.provider === "PowerShell" || tip.provider === "CMD";
-
-/**
- * 按权重构造播放队列：权重高的提示一轮内出现多次，播完再重建，兼顾分散与频次。
- * 例：bash 会话中 bash×2、MyTerm×3；PowerShell 会话中 MyTerm×3、PowerShell×1，
- * 从而使 cmd / powershell 键位明显少于 bash 与工具自定义提示。
+ * 按当前会话的提示池构造播放队列：池内每条提示同等频次，一轮内各出现一次，播完重建。
  * 洗牌后做一次相邻去重，避免同一条连续出现；全程只处理引用，不复制大对象。
  */
 export const buildTipQueue = (items: StatusTip[]): StatusTip[] => {
-  const weighted: StatusTip[] = [];
-  for (const tip of items) {
-    const n = tipWeight(tip);
-    for (let i = 0; i < n; i++) weighted.push(tip);
-  }
+  const queue = items.slice();
   // Fisher–Yates 洗牌
-  for (let i = weighted.length - 1; i > 0; i--) {
+  for (let i = queue.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
-    const tmp = weighted[i]!;
-    weighted[i] = weighted[j]!;
-    weighted[j] = tmp;
+    const tmp = queue[i]!;
+    queue[i] = queue[j]!;
+    queue[j] = tmp;
   }
   // 相邻去重：若与上一条同引用，向后找第一条不同的交换，避免同一提示连着播
-  for (let i = 1; i < weighted.length; i++) {
-    if (weighted[i] === weighted[i - 1]) {
+  for (let i = 1; i < queue.length; i++) {
+    if (queue[i] === queue[i - 1]) {
       let k = i + 1;
-      while (k < weighted.length && weighted[k] === weighted[i - 1]) k++;
-      if (k < weighted.length) {
-        const tmp = weighted[i]!;
-        weighted[i] = weighted[k]!;
-        weighted[k] = tmp;
+      while (k < queue.length && queue[k] === queue[i - 1]) k++;
+      if (k < queue.length) {
+        const tmp = queue[i]!;
+        queue[i] = queue[k]!;
+        queue[k] = tmp;
       }
     }
   }
-  return weighted;
+  return queue;
 };

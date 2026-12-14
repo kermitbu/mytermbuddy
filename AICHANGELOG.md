@@ -1,5 +1,62 @@
 # AI 变更记录
 
+## 2026-12-14 修复 Git Bash 删除中文变半个字
+- 背景/动机：Win10 1809 等中文 Windows 上，Git Bash 会话里删除已上屏的中文时，命令行文字被删掉半截、后续整体错位。中文通过 IME 上屏走 `write_session` 写入完整 UTF-8 字节、终端按 UTF-8 解码，所以显示正常；但退格走 `handle_input` → `0x7f` → bash readline，在 C/GBK locale 下 readline 按字节删除——一次只删 1/3 个字节、只回退 1 列（中文宽 2 列），于是残留半个字并逐步错乱。
+- 关键改动点：
+  - `src/session/local.rs`：`spawn_local_session` 对 `ShellKind::GitBash` 会话注入 `LANG=C.UTF-8` / `LC_ALL=C.UTF-8`，让 bash readline 以 UTF-8 处理多字节字符，退格按完整字符删除并按宽字符回退列数。注入放在 spawn 处（而非 `shell_command`），使自定义 `exec_path`（非标 Git Bash 路径走 `resolve_command` 的 override 分支、不经过 `shell_command`）也能覆盖。
+- 约束与权衡：只影响 Git Bash 会话的 locale 环境变量，不改 PTY 字节流、键位映射或前端渲染；与 CMD 的 `chcp 65001`、WSL 的 `WSL_UTF8=1` 属同类启动期编码统一处理。C.UTF-8 在 Git for Windows / MSYS2 普遍可用；用户若在 `~/.bashrc` 里覆盖 locale 仍以其为准（环境变量只是启动基线）。
+- 验证：`cargo check` 与 `cargo clippy -- -D warnings` 通过；实机需用户确认 Win10 1809 Git Bash 中 `echo $LANG` 为 C.UTF-8、连续退格能整字删除中文且后续不错位。
+
+## 2026-12-14 新建子标签按入口决定起始目录
+- 背景/动机：加号与双击 tabbar 空白共用一个处理器，新会话都沿用 tab 创建时记录的 cwd。用户在会话里 `cd` 到别的目录后点「+」开新会话，仍回到旧目录，与「在当前目录再开一个会话」的直觉不符；而双击空白更希望直接回家目录。后端 `create_session` / `create_ssh_session` 早已支持指定起始目录，缺的只是前端取值、入口拆分与一个开关。
+- 关键改动点：
+  - `PaneView.vue`：原 `onNewSubTab` 拆成「加号」与「双击空白」两个入口，抽 `prepareNewSubTab` 复用空 pane / 群发 / 视图校验；加号在配置开启时先 `await store.resolveLiveCwd(源 tab)` 再复制，关闭时省略覆写参数；双击空白直接传 `cwdOverride=null`（家目录）。用实例级 `newSubTabPending` 把异步解析与建 tab 串成临界区，防快速连点重复建 tab；源标签在 await 前捕获，复制点击那一刻的活动会话。
+  - `paneStore.ts`：新增 `resolveLiveCwd(tab)`——PEB 类本地 shell（cmd/powershell/pwsh）现查 `session_cwd`，SSH / Git Bash / WSL 用前端 cd 跟踪值 `getSessionCwd`，取不到返回空串（家目录，**不回退**到创建时 cwd）；invoke 失败只 console.warn 不打断新建。`duplicateTab` 增加可选第三参 `cwdOverride`（省略＝沿用源 cwd、字符串＝覆写、null/空串＝家目录），同步签名不变。
+  - `termRegistry.ts` / `pinnedStore.ts`：`PEB_CWD_SHELLS` 常量从 pinnedStore 平移到 termRegistry 共享，消除两处 shell 分类漂移；pinnedStore 的 resolveCwd / liveCwdCache / sweep 逻辑未动。
+  - 配置：新增布尔开关 `newTabInheritCwd`（默认 true，加号是否沿用当前激活会话目录），同步落到 `config.rs`（struct / Default / config.yaml 模板 / 序列化）与前端 `configStore.ts`；`SettingsPage.vue` 加开关行，中英文案见 `i18n.ts`。
+- 约束与权衡：只改前端取值与配置字段，不动 Rust 会话 / 终端逻辑；live cwd 属尽力而为，取不到一律回家目录（不回退旧目录）；关配置＝保持原行为（沿用创建时 cwd）。右键「复制」、双击 tab 标题（`openHostNewTab`）、`canNewSubTab`、多 pane 落点、空 pane 行为均不变；无新增文件。双击空白无论配置如何都回家目录。
+- 验证：`cargo check` 与 `cargo clippy -- -D warnings` 通过；`npm run build`（vue-tsc + vite）通过。
+
+## 2026-12-14 修复启动空白行误删导致行号错位
+- 背景/动机：`discard_startup_blank_history()` 原安全条件是「处于实时底部 + 历史恰好 1 行 + 该行全空白」即清空历史。但 Git Bash 的提示符以换行开头，首屏第 1 行是空白，直到输出滚动时才进入历史——此时 `hist==1` 且该行同样全空，照删会把其后所有行的 `line_no` 整体前移一行，前端按行号记录的命令粗体、搜索行号、行时间戳全部错位。
+- 关键改动点：
+  - `src/terminal/mod.rs`：`discard_startup_blank_history()` 增加「可见区全空」判据——额外取 `grid.screen_lines()`，除历史末行空白外，还要求可见区所有行所有列均为空格才 `clear_history()`；并把原提前 return 改写为 `screen_blank` 布尔，注释补充 Git Bash 场景说明。
+- 约束与权衡：只收紧清空条件，不改 `clear_viewport` 语义；启动时空屏仍清理那 1 行历史，保留原去空白效果。新增一次可见区全空扫描（`rows × cols`），仅在启动清空判定路径执行，非热路径。
+- 验证：`cargo check` 与 `cargo clippy -- -D warnings` 通过；清理了被中断的 dev 命令遗留的 `myterm.exe` / `cargo` 进程以解除构建产物文件锁。
+
+## 2026-12-14 修复回看历史时按方向键视口不回光标
+- 背景/动机：向上滚动回看历史输出后按上箭头（方向键 / Home / End 等行编辑键），画面仍停在历史行，看不到 shell 翻出的历史命令或光标移动，表现为「按键没反应」。字符、退格、回车分支早已通过 `onActualInput()` 回到底部，唯独方向键分支漏掉。真实终端（xterm/alacritty/Xshell）在 scrollback 中按任何发给 shell 的交互键都会先把视口带回光标处。
+- 关键改动点：
+  - `TerminalCanvas.vue`：方向键 / Home / End / Delete / Insert / Ctrl·Alt 编辑键分支在 `bufferStale = true` 后调用 `scrollToPrompt()`；视口已在底部（`display_offset=0` 且光标未越界）时该函数为空操作，不重复发 IPC。同步修正键盘段注释中「方向键不搬动视口」的旧描述。
+- 约束与权衡：只滚视口、不清选区（选区按内容行记录，滚回后自然不可见），与字符输入的 `onActualInput()` 行为保持最小差异；历史提示 / AI 模式下 ArrowUp 早被各自的候选切换分支拦截并 return，不受本次改动影响；未改键盘映射或 Rust 侧。
+- 验证：`npm run build`（vue-tsc + vite）通过。
+
+## 2026-12-14 修复命令粗体偶发丢失
+- 背景/动机：命令粗体在多数情况下正常，但偶发整条命令不加粗，滚出可见区后回看也找不到。定位到提交时用「首字符落下那一刻记录的行/列」定位命令段：如果那个快照还是上一条命令的旧画面（新提示符尚未回显就开始敲下一行），起点会记到上一行或上一个光标列，粗体段与真实回显对不上，绘制前的原文校验便整段放弃。
+- 关键改动点：
+  - `TerminalCanvas.vue`：新增 `readInputSpan()`，提交时从「光标处的当前快照」反推命令原文与起始行/列（输入起点列落在光标之后视为失效，改用按键缓冲锚点），不再依赖易受回显时序影响的输入起点；提交文本在画面只是命令前缀时用按键缓冲补全，历史入库与 `git` 助手共用 `resolveSubmittedText()`。
+  - `TerminalCanvas.vue`：新增 `bufferStale`，方向键 / Home / End / 删除 / Ctrl·Alt 编辑键交给 shell 后缓冲不再逐字对应命令行，仅在缓冲未被行编辑改动时才用于补全；Tab 补全等「画面追加」同步成功后恢复可信。
+- 约束与权衡：按键缓冲仍只做前缀补全（画面文本必须是缓冲前缀），不做反向覆盖；命令原文的最终依据仍是终端画面。`line_no` 在 scrollback 写满后本来就是槽位号（既有行为），本次未改动后端行号语义。
+- 验证：`cargo test --bin myterm`（114 passed）与 `npm run build`（vue-tsc + vite）通过；后端探针确认命令行从提交、仍在屏幕内到滚入历史再回看，`line_no` 始终稳定。
+
+## 2026-12-14 状态栏快捷键提示改为按活动会话等频轮换
+- 背景/动机：提示池本就按当前活动会话的 shell 过滤，但仍用权重区分出现频率（MyTerm×3、Bash/Zsh×2、PowerShell/CMD×1），并在提示前加 shell 类型前缀标签。既然只会出现与当前会话匹配的键位，前缀是重复信息，频率差异也让部分提示长期轮不到。
+- 关键改动点：
+  - `statusTips.ts`：删除 `tipWeight` / `isSecondaryTip`；`buildTipQueue` 改为池内每条各出现一次（等频），保留洗牌与相邻去重，播完重建。
+  - `StatusTips.vue`：移除胶囊前的 provider 前缀标签与 `.sb-tip-provider` 样式，去掉次要提示的 `is-secondary` 降色阶/降透明度；工具提示仍保留 provider 作为悬停说明。
+  - `README.md`：同步为「状态栏中间轮换展示与当前活动会话匹配的快捷键提示」（原描述仍写标题栏）。
+- 约束与权衡：仍按活动会话过滤（Bash 会话不会出现 PowerShell 键位）；等频后每轮会轮到池内所有条目，原本被权重压低的长尾提示（如 CMD / PowerShell 专属键）出现频次提高。
+- 验证：`npm run build`（vue-tsc + vite）通过。
+
+## 2026-12-14 用户输入的命令以粗体显示
+- 背景/动机：终端输出与命令回显字重相同，滚动回看长历史时很难快速找到自己敲过的命令。希望命令加粗、输出保持常规字重。
+- 关键改动点：
+  - `termRegistry.ts`：新增 `CommandSpan` 与按 `line_no` 索引的命令段登记表（`addCommandSpans` / `getCommandSpans` / `clearCommandSpans`），单会话上限 4096 段；每段保存命令原文用于绘制前校验，`dropSnapshot` 时一并清理。
+  - `TerminalCanvas.vue`：输入起点新增 `inputStartLineNo`（内容行号，输出滚动后仍稳定）；Enter（含 Alt+Enter 采用候选）提交时按终端列宽把命令折行切成多段登记；`draw()` 在终端文字之上、字符高亮/选区之下按段叠加伪粗体重绘，当前输入行按按键缓冲实时加粗（回显未到齐时只加粗已显示前缀）；清屏、切换会话、卸载时清理登记。
+  - `README.md`：终端特性补充说明。
+- 约束与权衡：只改前端绘制层，不动 Rust 快照与终端内容本身；字体仅打包 Regular，粗体由浏览器合成，字宽推进不变、不影响网格对齐。标记按「行号 + 原文」校验，文本被改写或行号被回滚复用时不加粗，避免贴错行；多行粘贴不做粗体跟踪（行号无法按单一起点推算）。
+- 验证：`npm run build`（vue-tsc + vite）通过。
+
 ## 2026-12-13 启动默认欢迎标签（类浏览器新标签页）
 - 背景/动机：启动后主区是空白占位，缺少入口；希望默认有一个欢迎标签，打开连接时复用它，有固定会话时直接显示会话。
 - 关键改动点：

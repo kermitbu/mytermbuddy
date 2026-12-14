@@ -553,6 +553,19 @@ watch(
 
         <div class="setting-row">
           <div class="setting-info">
+            <div class="setting-name">{{ t("settings.newTabInheritCwd.name") }}</div>
+            <div class="setting-desc">{{ t("settings.newTabInheritCwd.desc") }}</div>
+          </div>
+          <div class="setting-control">
+            <label class="sp-switch" :title="t('settings.newTabInheritCwd.toggle')">
+              <input type="checkbox" v-model="cfg.config.newTabInheritCwd" />
+              <span class="sp-switch-track" />
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
             <div class="setting-name">{{ t("settings.scrollback.name") }}</div>
             <div class="setting-desc">{{ t("settings.scrollback.desc") }}</div>
           </div>

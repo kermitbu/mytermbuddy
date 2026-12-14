@@ -24,7 +24,7 @@ import { reactive, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { usePaneStore, type TermTab } from "./paneStore";
 import { useSessionStore, type Host } from "./sessionStore";
-import { getSessionCwd, setSessionCwd, SESSION_META_EVENT, type SessionMetaChange } from "./termRegistry";
+import { getSessionCwd, setSessionCwd, SESSION_META_EVENT, PEB_CWD_SHELLS, type SessionMetaChange } from "./termRegistry";
 
 /** 单条固定的连接快照（字段与 Rust pinned::PinnedConnection 对齐） */
 export interface PinnedConnection {
@@ -39,10 +39,6 @@ export interface PinnedConnection {
   /** 保存时的 tab 名字（恢复时原样还原） */
   title: string;
 }
-
-/** 需要查进程真实 cwd 的 shell：chdir 会同步到 Win32 进程 cwd，PEB 查询最准。
- *  Git Bash(MSYS2)/WSL 进程 cwd 不随 cd 变化，查了是启动时的旧值，必须排除。 */
-const PEB_CWD_SHELLS = new Set(["cmd", "powershell", "pwsh"]);
 
 /** PEB 进程 cwd 轮询周期（ms）：无法事件化，只能定期现查 */
 const SWEEP_INTERVAL_MS = 10_000;

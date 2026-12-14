@@ -257,6 +257,59 @@ export const getMarkedColors = (sessionId: string): string[] => {
 };
 
 /**
+ * 用户主动输入的命令在终端网格上占据的一段：一条命令可能因超宽自动折行，
+ * 因此按「行号 + 显示列区间」逐段登记，绘制时逐段叠加粗体。
+ */
+export interface CommandSpan {
+  /** 绝对内容行号（1-based，与 line_no 同量纲，滚动时稳定） */
+  lineNo: number;
+  /** 起始显示列（含），宽字符占 2 列 */
+  c0: number;
+  /** 结束显示列（不含） */
+  c1: number;
+  /** 期望出现在该区间的命令原文：绘制前逐字校验，回显未追上时不画、行号复用后不贴错 */
+  text: string;
+}
+
+/** sessionId → (line_no → 命令段)；按行号索引，绘制时随视口行 O(1) 命中 */
+const commandSpans = new Map<string, Map<number, CommandSpan>>();
+
+/** 单会话最多保留的命令段数（含折行段）：回滚窗口内正常达不到此上限，仅作异常增长兜底 */
+const COMMAND_SPAN_MAX = 4096;
+
+/** 登记一条命令折行后的全部段；空段（c1<=c0）与空文本忽略 */
+export const addCommandSpans = (sessionId: string, spans: CommandSpan[]): void => {
+  if (!sessionId || spans.length === 0) return;
+  let byLine = commandSpans.get(sessionId);
+  if (!byLine) {
+    byLine = new Map();
+    commandSpans.set(sessionId, byLine);
+  }
+  for (const s of spans) {
+    if (s.c1 > s.c0 && s.text) byLine.set(s.lineNo, s);
+  }
+  // Map 保持插入序，而 line_no 随输出单调递增：从最早插入的键开始丢弃即是丢弃最老命令
+  if (byLine.size > COMMAND_SPAN_MAX) {
+    let drop = byLine.size - COMMAND_SPAN_MAX;
+    for (const key of byLine.keys()) {
+      if (drop <= 0) break;
+      byLine.delete(key);
+      drop -= 1;
+    }
+  }
+};
+
+/** 画布每帧读取（返回内部 Map 引用，仅只读遍历，勿在外部修改） */
+export const getCommandSpans = (sessionId: string): Map<number, CommandSpan> | null =>
+  commandSpans.get(sessionId) ?? null;
+
+/** 清空命令粗体登记：不传 sessionId 清全部（清屏），传则只清该会话 */
+export const clearCommandSpans = (sessionId?: string): void => {
+  if (sessionId) commandSpans.delete(sessionId);
+  else commandSpans.clear();
+};
+
+/**
  * 已高亮文本登记表：sessionId → (颜色 hex → 文本集合)。
  * 标记是按「行号 + 内容身份」存的，视口里没出现过的行不会被标到；为了让用户回看历史 /
  * 新输出滚入时冒出来的同样字符也带高亮，这里记住用户高亮过的文本本身，
@@ -317,6 +370,14 @@ export const emitSessionMeta = (change: SessionMetaChange): void => {
   window.dispatchEvent(new CustomEvent(SESSION_META_EVENT, { detail: change }));
 };
 
+/**
+ * 需要查进程真实 cwd 的 shell：chdir 会同步到 Win32 进程 cwd（PEB），查询最准。
+ * Git Bash(MSYS2)/WSL 进程 cwd 不随 cd 变化，查到的是启动时旧值，必须排除；
+ * SSH 由远端 shell 解析，进程 cwd 同样无意义。放在本模块供 paneStore / pinnedStore
+ * 共用，避免两处各写一份集合产生分类漂移。
+ */
+export const PEB_CWD_SHELLS = new Set(["cmd", "powershell", "pwsh"]);
+
 /** 每个会话最近一次生效的 cd 目录（切 tab 时恢复；非响应式，由事件显式通知） */
 const sessionCwd = new Map<string, string>();
 
@@ -363,6 +424,7 @@ export const dropSnapshot = (sessionId: string): void => {
   registry.delete(sessionId);
   searchHighlights.delete(sessionId);
   charMarks.delete(sessionId);
+  commandSpans.delete(sessionId);
   markTexts.delete(sessionId);
   sessionCwd.delete(sessionId);
   pendingCwdTarget.delete(sessionId);

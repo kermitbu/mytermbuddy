@@ -798,6 +798,17 @@ pub fn spawn_local_session(
             }
             None
         };
+    // 中文 Windows（尤其 Win10 1809）的 Git Bash/MSYS2 若落在 C/GBK locale，bash readline
+    // 会按字节处理 UTF-8 中文：退格一次只删 1/3 字节并只回退 1 列（中文宽 2 列），
+    // 表现为「删掉半个字、后续整体错乱」——而输入本身经 write_session 写完整 UTF-8 字节、
+    // 终端按 UTF-8 解码，所以显示正常，问题只在 readline 的删除/回退列数。
+    // 显式注入 UTF-8 locale，让 readline 按完整字符删除并按宽字符回退列数。
+    // 放在 spawn 处（而非 shell_command）：自定义 exec_path（非标 Git Bash 路径）走
+    // resolve_command 的 override 分支不经过 shell_command，这里按 shell 种类判断可一并覆盖。
+    if shell == ShellKind::GitBash {
+        command.env("LANG", "C.UTF-8");
+        command.env("LC_ALL", "C.UTF-8");
+    }
     let start_dir = cwd
         .as_deref()
         .map(std::path::PathBuf::from)

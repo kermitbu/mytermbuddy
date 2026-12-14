@@ -220,23 +220,61 @@ const onTabTitleDblClick = (t: TermTab) => {
 };
 
 /**
- * 新建子标签：双标签栏空白处双击 / 右侧加号按钮共用。
- * 为本 pane 活动标签所属主机再开一个会话（等同右键「复制」），
- * 新标签插在原标签右侧并激活，落在当前 pane，而不是 activePane（多分屏时更直觉）。
- * - 空 pane：新建默认终端；
- * - 群发视图 / 设置页：没有对应主机，忽略。
+ * 是否已有一次「新建子标签」在等待异步目录解析落定（每个 PaneView 实例独立）。
+ * 加号入口是异步的（PEB shell 要 invoke session_cwd）：期间用户可能连点或改切标签，
+ * 用实例级布尔把「解析目录 → 建 tab」串成临界区，避免一次手势生成多个 tab、或用过期源标签复制。
  */
-const onNewSubTab = () => {
+let newSubTabPending = false;
+
+/**
+ * 新建子标签的公共前置校验：空 pane 建默认终端；群发 / 页面型 / 无宿主标签忽略。
+ * 返回 { paneId, source }，调用方据此决定用 live cwd 还是家目录。
+ * 用 props.node 而非 store.activePaneId，保证新标签落在当前 pane（多分屏时更直觉）。
+ */
+const prepareNewSubTab = (): { paneId: string; source: TermTab } | null => {
   const n = props.node;
-  if (n.kind !== "leaf") return;
+  if (n.kind !== "leaf") return null;
   const active = n.tabs.find((t) => t.id === n.activeTabId) ?? n.tabs[0];
   if (!active) {
-    store.openDefaultTerminal();
-    return;
+    store.openDefaultTerminal(); // 空 pane：行为原样保留
+    return null;
   }
-  if (active.kind === "broadcast" || isViewTab(active) || !active.hostId) return;
-  store.duplicateTab(n.id, active.id);
+  if (active.kind === "broadcast" || isViewTab(active) || !active.hostId) return null;
+  return { paneId: n.id, source: active };
 };
+
+/**
+ * 新建子标签统一编排：
+ * - useLiveCwd=true（加号）：配置开启时先取源会话当前目录再复制；关闭时第三参省略，沿用创建时目录；
+ * - useLiveCwd=false（双击空白）：第三参传 null → 家目录。
+ * 两者都沿用 duplicateTab 的主机 / shell / SSH / 标签色继承语义。
+ * 源标签在 await 前捕获，期间即使用户切了标签也复制点击那一刻的活动会话。
+ */
+const createSubTab = async (useLiveCwd: boolean) => {
+  if (newSubTabPending) return;
+  const prepared = prepareNewSubTab();
+  if (!prepared) return;
+  newSubTabPending = true;
+  try {
+    let cwdOverride: string | null | undefined;
+    if (useLiveCwd) {
+      // 配置关闭 → 不传第三参（沿用源 tab 创建时 cwd）；开启 → 传 live cwd，取不到为空串（家目录）
+      cwdOverride = cfg.config.newTabInheritCwd
+        ? await store.resolveLiveCwd(prepared.source)
+        : undefined;
+    } else {
+      cwdOverride = null; // 双击空白：不指定目录 → 家目录
+    }
+    store.duplicateTab(prepared.paneId, prepared.source.id, cwdOverride);
+  } finally {
+    newSubTabPending = false; // 无论成败都释放，避免异常导致按钮永久失效
+  }
+};
+
+/** 点右侧「+」：按配置决定是否沿用当前激活会话的目录 */
+const onNewSubTabFromButton = () => void createSubTab(true);
+/** 双击标签栏空白：始终在家目录新建 */
+const onNewSubTabFromBlank = () => void createSubTab(false);
 /** 群发 / 设置视图没有对应主机，加号置灰提示不可用；空 pane 允许新建默认终端 */
 const canNewSubTab = computed(() => {
   const n = props.node;
@@ -567,7 +605,7 @@ onUnmounted(() => {
         :class="{ 'has-overflow': hasTabOverflow }"
         @scroll="updateTabScrollHints"
         @wheel="onTabWheel"
-        @dblclick.self="onNewSubTab"
+        @dblclick.self="onNewSubTabFromBlank"
       >
         <!-- barTabs：过滤被隐藏主机的 tab（激活中的例外），见 script 内 barTabs 注释 -->
         <div
@@ -610,7 +648,7 @@ onUnmounted(() => {
           class="tab-new"
           :disabled="!canNewSubTab"
           :title="canNewSubTab ? t('term.tab.newSubTab') : t('term.tab.newSubTabDisabled')"
-          @click="onNewSubTab"
+          @click="onNewSubTabFromButton"
         >
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <path d="M8 3 V13 M3 8 H13" />
