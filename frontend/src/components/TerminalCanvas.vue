@@ -16,7 +16,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget, CHAR_MARK_EVENT, addCharMarks, addMarkText, getMarkTexts, isRangeCovered, clearCharMarkColor, clearAllCharMarks, getCharMarks, getMarkedColors, lineFingerprint, type CharMarkInput } from "../stores/termRegistry";
+import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget, CHAR_MARK_EVENT, addCharMarks, addMarkText, getMarkTexts, isRangeCovered, clearCharMarkColor, clearAllCharMarks, getCharMarks, getMarkedColors, lineFingerprint, addCommandSpans, getCommandSpans, clearCommandSpans, type CharMarkInput, type CommandSpan } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { usePaneStore } from "../stores/paneStore";
@@ -494,8 +494,11 @@ let reconnecting = false;
  */
 const reconnect = async () => {
   if (!disconnected.value || !props.ssh || reconnecting) return;
-  const newId = pane.rebindSession(props.sessionId ?? "");
+  const oldId = props.sessionId ?? "";
+  const newId = pane.rebindSession(oldId);
   if (!newId) return;
+  // 旧会话的网格已不存在：命令粗体登记按旧 sessionId 一并丢弃，避免残留
+  if (oldId) clearCommandSpans(oldId);
   reconnecting = true;
   try {
     await nextTick(); // paneStore 已换绑，此刻 props.sessionId 才是新 id
@@ -752,6 +755,100 @@ const drawRun = (run: RunSnapshot, rowY: number, startX: number): number => {
   }
   ctx.globalAlpha = 1;
   return x;
+};
+
+/** 取 run.text 中显示列 [a,b) 的子串（a/b 相对该 run 起点；宽字符占 2 格） */
+const sliceRunCells = (text: string, a: number, b: number): string => {
+  let col = 0;
+  let out = "";
+  for (const ch of text) {
+    if (col >= b) break;
+    const w = isWide(ch.codePointAt(0) ?? 0) ? 2 : 1;
+    if (col >= a && col + w <= b) out += ch;
+    col += w;
+  }
+  return out;
+};
+
+/**
+ * 把某行显示列 [c0,c1) 的现有文字用粗体重绘一遍（内容、颜色与后方绘制保持一致）。
+ * `partial=true` 用于当前输入行：回显只到了前缀时先加粗已有部分，避免每敲一字闪一下；
+ * 已提交命令用严格相等，内容对不上就整段不画（行号复用 / 内容被改写后的安全阀）。
+ * 字体只打包了 Regular，粗体由浏览器合成为伪粗体，字宽推进不变，网格不会错位。
+ */
+const drawBoldRange = (
+  line: LineSnapshot,
+  c0: number,
+  c1: number,
+  expected: string,
+  partial: boolean,
+  rowY: number,
+  gw: number,
+): void => {
+  if (!ctx || c1 <= c0 || !expected) return;
+  const shown = rowSubText(line.runs, c0, c1);
+  if (!shown) return;
+  let width: number;
+  if (shown === expected) width = textCells(shown);
+  else if (partial && expected.startsWith(shown)) width = textCells(shown);
+  else return;
+  if (width <= 0) return;
+  const end = c0 + width;
+  const baseY = rowY + cellH - (cellH - fontPx) / 2 - 2;
+  ctx.textAlign = "left";
+  let col = 0;
+  for (const run of line.runs) {
+    const runStart = col;
+    col += textCells(run.text);
+    if (col <= c0) continue;
+    if (runStart >= end) break;
+    const segStart = Math.max(c0, runStart);
+    const sub = sliceRunCells(run.text, segStart - runStart, Math.min(end, col) - runStart);
+    if (!sub) continue;
+    const boldFlag = (run.flags & 1) !== 0;
+    const italic = (run.flags & 2) !== 0;
+    ctx.globalAlpha = (run.flags & 4) !== 0 ? 0.55 : 1;
+    ctx.font = italic ? `italic bold ${FONT}` : `bold ${FONT}`;
+    let fg = resolveColor(run.fg);
+    if (boldFlag && run.fg >= 2 && run.fg <= 9) fg = palette(run.fg - 2 + 8);
+    ctx.fillStyle = fg;
+    let x = gw + segStart * cellW;
+    for (const ch of sub) {
+      ctx.fillText(ch, x, baseY);
+      x += isWide(ch.codePointAt(0) ?? 0) ? cellW * 2 : cellW;
+    }
+  }
+  ctx.globalAlpha = 1;
+};
+
+/**
+ * 用户主动输入的命令粗体显示：已提交命令按 line_no 从注册表取段（滚动回看历史时位置稳定），
+ * 当前输入行按输入起点 + 按键缓冲实时加粗。输出内容本身不改（仍按后端快照原样绘制），
+ * 只在命令文字上再叠一层粗体，滚动历史时一眼就能找到自己敲过的命令。
+ */
+const drawCommandBold = (gw: number) => {
+  const snap = snapshot;
+  const sid = props.sessionId;
+  if (!snap || snap.is_alt || !sid || aiActive.value) return;
+  const spans = getCommandSpans(sid);
+  if (spans) {
+    for (const line of snap.lines) {
+      const sp = spans.get(line.line_no);
+      if (sp) drawBoldRange(line, sp.c0, sp.c1, sp.text, false, line.row * cellH, gw);
+    }
+  }
+  // 当前输入行只在实时区绘制：回看历史时提示符不可见，粗体范围也没有意义
+  if (snap.display_offset === 0 && inputStartLineNo >= 0 && lineBuf) {
+    const sig = `${inputStartLineNo}:${inputStartCol}:${snap.cols}:${lineBuf}`;
+    if (sig !== curSpanSig) {
+      curSpanSig = sig;
+      curSpans = buildCommandSpans(inputStartLineNo, inputStartCol, lineBuf, snap.cols);
+    }
+    for (const sp of curSpans) {
+      const line = snap.lines.find((l) => l.line_no === sp.lineNo);
+      if (line) drawBoldRange(line, sp.c0, sp.c1, sp.text, true, line.row * cellH, gw);
+    }
+  }
 };
 
 /** 滚动条几何：返回 thumb 的 (y, height)，无历史时返回 null */
@@ -1130,6 +1227,9 @@ const draw = () => {
     }
   }
 
+  // 用户主动输入的命令加粗：叠在终端文字之上，字符高亮/选区/搜索高亮仍按原层级覆盖其下
+  drawCommandBold(gw);
+
   // 字符高亮标记：垫在文本之上、瞬时选区之下。只画内容身份（指纹+时间戳）仍一致的行，
   // 防止 line_no 在 scrollback 满后被复用于别的内容时高亮贴错行。零分配：指纹逐码元算。
   const marks = getCharMarks(props.sessionId ?? "");
@@ -1358,10 +1458,16 @@ const currentShell = computed(() => shellClass(props.ssh ? "ssh" : props.shell))
 // 「cat packa.j + Tab → cat package.json」）不会进入缓冲，直接入库会导致历史残缺，
 // 进而在前缀补全里提示错误命令。Enter 时以终端画面上的真实输入行为准：
 // 记录输入起点（首字符落下时的光标位置），提交时取「起点 → 光标」之间的文本。
+/** 当前输入行粗体段的缓存签名：按键缓冲/起点/列数不变时不必每帧重新切分 */
+let curSpanSig = "";
+let curSpans: CommandSpan[] = [];
+
 /** 输入起点所在行（snapshot 屏上行；-1=尚未开始跟踪） */
 let inputStartRow = -1;
 /** 输入起点列（内容区列，不含行号/时间 gutter） */
 let inputStartCol = 0;
+/** 输入起点所在内容行号（1-based；输出把提示符顶上去后仍稳定，命令粗体靠它定位） */
+let inputStartLineNo = -1;
 
 /** 首个输入字符落下时记录起点（此刻光标正停在待输入位置） */
 const beginInput = () => {
@@ -1370,12 +1476,66 @@ const beginInput = () => {
   if (!snap || snap.display_offset > 0) return;
   inputStartRow = snap.cursor_y;
   inputStartCol = snap.cursor_x;
+  const line = snap.lines.find((l) => l.row === inputStartRow - snap.display_offset);
+  inputStartLineNo = line ? line.line_no : -1;
 };
 
 /** 提交/放弃当前行后复位跟踪 */
 const resetInputTracking = () => {
   inputStartRow = -1;
   inputStartCol = 0;
+  inputStartLineNo = -1;
+  curSpanSig = "";
+  curSpans = [];
+};
+
+/**
+ * 按终端列宽把一条命令切成「行号 + 显示列区间」段。
+ * 终端会把超出 cols 的输入自动折到下一行，粗体标记必须用同一规则切分才能与回显逐列对齐；
+ * 每段带原文，绘制前校验该区间此刻确实是这段文字——既容忍回显比按键慢（刚敲下的字符还没到），
+ * 也避免 scrollback 行号被复用后把粗体贴到无关内容上。
+ */
+const buildCommandSpans = (
+  startLineNo: number,
+  startCol: number,
+  text: string,
+  cols: number,
+): CommandSpan[] => {
+  const spans: CommandSpan[] = [];
+  if (!text || cols < 1) return spans;
+  let lineNo = startLineNo;
+  let c0 = startCol;
+  let col = startCol;
+  let seg = "";
+  for (const ch of text) {
+    const w = isWide(ch.codePointAt(0) ?? 0) ? 2 : 1;
+    if (col + w > cols) {
+      spans.push({ lineNo, c0, c1: col, text: seg });
+      lineNo += 1;
+      c0 = 0;
+      col = 0;
+      seg = "";
+    }
+    col += w;
+    seg += ch;
+  }
+  spans.push({ lineNo, c0, c1: col, text: seg });
+  return spans;
+};
+
+/**
+ * Enter 提交时落地命令粗体标记。画面文本优先（可带出 shell 侧 Tab 补全的内容），
+ * 按键缓冲兜底；两者都从同一输入起点开始，且不要求此刻回显已经到齐，标记随快照刷新自然生效。
+ */
+const markSubmittedCommand = () => {
+  const sid = props.sessionId;
+  const snap = snapshot;
+  if (!sid || !snap || snap.is_alt || inputStartLineNo < 0) return;
+  // 画面文本优先（可带出 Tab 补全后半段），按键缓冲兜底；两者都从同一输入起点开始
+  const text = (readInputLine() ?? lineBuf).replace(/\s+$/, "");
+  if (!text.trim()) return;
+  addCommandSpans(sid, buildCommandSpans(inputStartLineNo, inputStartCol, text, snap.cols));
+  dirty = true;
 };
 
 /**
@@ -1686,6 +1846,8 @@ watch(
   () => props.sessionId,
   () => {
     recentAiCommands.value = [];
+    // 新会话的网格行列号与旧会话无关，输入起点跟踪必须从零开始
+    resetInputTracking();
     resetAiHint();
   },
 );
@@ -1937,6 +2099,7 @@ const acceptAndSubmitSuggest = (idx = sugIndex.value) => {
   const suffix = item.command.slice(lineBuf.length);
   lineBuf = item.command;
   dismissSuggest("submit-suggest");
+  markSubmittedCommand();
   rememberHistoryLine();
   resetInputTracking();
   suggestDismissed = false;
@@ -2228,6 +2391,8 @@ const onKeydown = (e: KeyboardEvent) => {
   let fuzzyOriginalTarget: string | null = null;
   if (e.key === "Enter") {
     onActualInput();
+    // 提交瞬间登记命令粗体段：此刻输入起点 + 按键缓冲都还在，回看历史时按行号稳定定位
+    markSubmittedCommand();
     // →（Alt+L）采用候选后，后缀写入 PTY 尚未完成：回车排在其后（有超时上限），
     // 且此刻画面回显可能还没到，历史入库直接用缓冲里的完整命令
     afterWrite = pendingAcceptWrite;
@@ -3030,6 +3195,10 @@ const writePastedText = (text: string) => {
   if (!props.sessionId) return;
   onActualInput();
   const normalized = text.replace(/\r\n/g, "\n").replace(/\n/g, "\r");
+  // 单行粘贴等同手输：记录输入起点，提交时才能把整条命令标成粗体；
+  // 多行粘贴会连续执行多条命令、行号无法按单起点推算，放弃跟踪并清掉旧起点
+  if (normalized.includes("\r")) resetInputTracking();
+  else beginInput();
   rememberTypedText(normalized);
   invoke("write_session", { sessionId: props.sessionId, text: normalized }).catch(() => {});
 };
@@ -3066,8 +3235,9 @@ const clearScreen = async () => {
   lineBuf = "";
   resetInputTracking();
   hideSuggest();
-  // 清屏后行号重排，旧标记会贴到无关新行；先清掉本会话的字符高亮
+  // 清屏后行号重排，旧标记会贴到无关新行；先清掉本会话的字符高亮与命令粗体登记
   clearAllCharMarks(sid);
+  clearCommandSpans(sid);
   try {
     await invoke("clear_session", { sessionId: sid });
     await invoke("write_session", { sessionId: sid, text: "\u000c" });
