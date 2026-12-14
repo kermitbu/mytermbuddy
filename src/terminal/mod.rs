@@ -730,27 +730,45 @@ impl TermState {
     /// `Grid::clear_viewport` 在空屏上仍会「至少上滚 1 行」，把 1 行空白推进 scrollback。
     /// 此后任意向上滚动都会露出这行空白，使可见内容整体下移一行、光标相对错位。
     ///
-    /// 安全条件（避免误删用户真实历史）：仅在处于实时底部、历史恰好只有这 1 行、且该行
-    /// 为空白（全空格且无属性修饰）时才清空历史。真实输出产生的历史会令行数 > 1，自然不会命中。
+    /// 安全条件（避免误删用户真实历史）：仅在处于实时底部、历史恰好只有这 1 行、该行
+    /// 为空白（全空格且无属性修饰），且可见区还没有任何内容时才清空历史。真实输出产生的
+    /// 历史会令行数 > 1，自然不会命中。
+    ///
+    /// 「可见区全空」这一条不可省略：Git Bash 的提示符以换行开头，首屏第 1 行是空白，
+    /// 直到输出滚动时才进入历史——此时 hist==1 且该行同样全空，若照删就会把其后所有行的
+    /// `line_no` 整体前移一行，前端按行号记录的命令粗体、搜索行号、行时间戳全部错位。
     fn discard_startup_blank_history(&mut self) {
-        let (offset, hist, cols) = {
+        let (offset, hist, cols, rows) = {
             let grid = self.term.grid();
-            (grid.display_offset(), grid.history_size(), grid.columns())
+            (
+                grid.display_offset(),
+                grid.history_size(),
+                grid.columns(),
+                grid.screen_lines(),
+            )
         };
         if offset != 0 || hist != 1 {
             return;
         }
-        let blank = {
+        let screen_blank = {
             let grid = self.term.grid();
             let line = Line(-1);
-            (0..cols).all(|c| {
+            let blank = (0..cols).all(|c| {
                 let cell = &grid[line][Column(c)];
                 cell.c == ' ' && cell.flags.is_empty()
+            });
+            if !blank {
+                return;
+            }
+            (0..rows).all(|r| {
+                let line = Line(r as i32);
+                (0..cols).all(|c| grid[line][Column(c)].c == ' ')
             })
         };
-        if blank {
-            self.term.grid_mut().clear_history();
+        if !screen_blank {
+            return;
         }
+        self.term.grid_mut().clear_history();
     }
 
     /// 相对滚动：正 delta 回看历史，负 delta 向实时区；到头/到底自动钳制

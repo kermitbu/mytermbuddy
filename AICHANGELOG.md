@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-12-14 修复启动空白行误删导致行号错位
+- 背景/动机：`discard_startup_blank_history()` 原安全条件是「处于实时底部 + 历史恰好 1 行 + 该行全空白」即清空历史。但 Git Bash 的提示符以换行开头，首屏第 1 行是空白，直到输出滚动时才进入历史——此时 `hist==1` 且该行同样全空，照删会把其后所有行的 `line_no` 整体前移一行，前端按行号记录的命令粗体、搜索行号、行时间戳全部错位。
+- 关键改动点：
+  - `src/terminal/mod.rs`：`discard_startup_blank_history()` 增加「可见区全空」判据——额外取 `grid.screen_lines()`，除历史末行空白外，还要求可见区所有行所有列均为空格才 `clear_history()`；并把原提前 return 改写为 `screen_blank` 布尔，注释补充 Git Bash 场景说明。
+- 约束与权衡：只收紧清空条件，不改 `clear_viewport` 语义；启动时空屏仍清理那 1 行历史，保留原去空白效果。新增一次可见区全空扫描（`rows × cols`），仅在启动清空判定路径执行，非热路径。
+- 验证：`cargo check` 与 `cargo clippy -- -D warnings` 通过；清理了被中断的 dev 命令遗留的 `myterm.exe` / `cargo` 进程以解除构建产物文件锁。
+
 ## 2026-12-14 修复回看历史时按方向键视口不回光标
 - 背景/动机：向上滚动回看历史输出后按上箭头（方向键 / Home / End 等行编辑键），画面仍停在历史行，看不到 shell 翻出的历史命令或光标移动，表现为「按键没反应」。字符、退格、回车分支早已通过 `onActualInput()` 回到底部，唯独方向键分支漏掉。真实终端（xterm/alacritty/Xshell）在 scrollback 中按任何发给 shell 的交互键都会先把视口带回光标处。
 - 关键改动点：
