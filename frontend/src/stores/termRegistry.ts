@@ -370,6 +370,14 @@ export const emitSessionMeta = (change: SessionMetaChange): void => {
   window.dispatchEvent(new CustomEvent(SESSION_META_EVENT, { detail: change }));
 };
 
+/**
+ * 需要查进程真实 cwd 的 shell：chdir 会同步到 Win32 进程 cwd（PEB），查询最准。
+ * Git Bash(MSYS2)/WSL 进程 cwd 不随 cd 变化，查到的是启动时旧值，必须排除；
+ * SSH 由远端 shell 解析，进程 cwd 同样无意义。放在本模块供 paneStore / pinnedStore
+ * 共用，避免两处各写一份集合产生分类漂移。
+ */
+export const PEB_CWD_SHELLS = new Set(["cmd", "powershell", "pwsh"]);
+
 /** 每个会话最近一次生效的 cd 目录（切 tab 时恢复；非响应式，由事件显式通知） */
 const sessionCwd = new Map<string, string>();
 

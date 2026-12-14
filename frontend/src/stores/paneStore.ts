@@ -20,7 +20,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useSessionStore } from "./sessionStore";
 import { useConfigStore } from "./configStore";
 import { usePinnedStore } from "./pinnedStore";
-import { emitSessionMeta } from "./termRegistry";
+import { emitSessionMeta, getSessionCwd, PEB_CWD_SHELLS } from "./termRegistry";
 import { t } from "../lib/i18n";
 
 /** 终端 tab（每个 tab 对应一个真实后端会话/PTY，sessionId 全局唯一） */
@@ -629,14 +629,41 @@ export const usePaneStore = defineStore("pane", () => {
     tab.title.replace(/^\d+\.\s*/, "") || t("paneStore.defaultTabName");
 
   /**
-   * 复制 tab：以相同的 shell / 起始目录 / SSH 连接参数新开一个后端会话，
+   * 读取会话的当前工作目录，供「加号新建子标签沿用当前目录」使用（尽力而为，取不到返回空串＝家目录）。
+   * - CMD / PowerShell / pwsh（PEB 类）：进程真实 cwd 会随 cd 同步，现查 session_cwd 最准；
+   * - SSH / Git Bash / WSL：进程 cwd 不随 chdir 变化（SSH 的 sftp_cwd 也只返回远端 home），
+   *   只能用前端提交 cd 时记录的 getSessionCwd。
+   * invoke 失败只 console.warn 不弹 toast：这是尽力而为的取值，不该打断新建交互。
+   */
+  const resolveLiveCwd = async (tab: TermTab): Promise<string> => {
+    const sid = tab.sessionId ?? tab.id;
+    try {
+      if (!tab.ssh && tab.shell && PEB_CWD_SHELLS.has(tab.shell)) {
+        const live = await invoke<string | null>("session_cwd", { sessionId: sid });
+        if (live && live.trim()) return live;
+      }
+    } catch (err) {
+      console.warn(`session_cwd failed for ${sid}, fallback to tracked cwd:`, err);
+    }
+    // 按需求：加号入口取不到「当前目录」时直接回家目录，不回退到创建时记录的 cwd
+    return getSessionCwd(sid) || "";
+  };
+
+  /**
+   * 复制 tab：以相同的 shell / SSH 连接参数 / 标签色新开一个后端会话，
    * 新 tab 紧挨原 tab 右侧插入并激活（与「新建终端」使用的独立 sessionId 语义一致）。
    * 群发视图 tab 无对应单会话，不支持复制，返回 null。
    *
-   * 说明：起始目录沿用 tab 创建时记录的 cwd，而非原终端当前所在目录
-   * （后端已可查询运行中 shell 的 cwd，但当前未提供「复制当前工作目录」入口）。
+   * # cwdOverride 起始目录覆写（可选）
+   * - 省略：沿用源 tab 创建时记录的 cwd（右键「复制」等既有入口，行为不变）；
+   * - 非空字符串：用该目录作为新会话起始目录（加号入口传入源会话的 live cwd）；
+   * - null / 空串：不指定目录 → 新 tab.cwd 为 undefined → 后端用家目录（双击标签栏空白入口）。
    */
-  const duplicateTab = (paneId: string, tabId: string): string | null => {
+  const duplicateTab = (
+    paneId: string,
+    tabId: string,
+    cwdOverride?: string | null,
+  ): string | null => {
     const leaf = findLeaf(root.value, paneId);
     const tab = leaf?.tabs.find((t) => t.id === tabId);
     if (!leaf || !tab || tab.kind === "broadcast" || !tab.hostId) return null;
@@ -650,7 +677,8 @@ export const usePaneStore = defineStore("pane", () => {
       sessionId,
       hostId: tab.hostId,
       shell: tab.shell,
-      cwd: tab.cwd,
+      // 未传覆写 → 沿用源 tab.cwd；传 ""/null → undefined（家目录）；否则用覆写值
+      cwd: cwdOverride === undefined ? tab.cwd : cwdOverride || undefined,
       // SSH 会话需深拷贝并刷新展示名（密码/密钥参数原样沿用，仅本次连接使用）
       ssh: tab.ssh ? { ...tab.ssh, displayName: title } : undefined,
       // 标签色属于用户给这个标签做的标记，复制标签页时一并沿用
@@ -1331,6 +1359,7 @@ export const usePaneStore = defineStore("pane", () => {
     openDefaultTerminal,
     newTerminalSmart,
     duplicateTab,
+    resolveLiveCwd,
     openBroadcastTab,
     closeBroadcastTab,
     openSettingsTab,

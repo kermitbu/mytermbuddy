@@ -207,6 +207,10 @@ pub struct AppConfig {
     /// 主机子标签栏：true（默认）时 pane 内标签栏只列当前主机（活动标签所属主机）的会话；
     /// false 时仍列该 pane 内全部标签。标题栏始终按主机分组展示标签。
     pub host_sub_tabs: bool,
+    /// 点「+」新建子标签时是否沿用当前激活会话的当前工作目录（默认 true）：
+    /// true 时用源会话 live cwd 作为新会话起始目录，取不到则不指定（回家目录）；
+    /// false 时保持原行为，沿用源 tab 创建时记录的 cwd。双击标签栏空白新建始终回家目录，不受此项影响。
+    pub new_tab_inherit_cwd: bool,
     /// X11 转发用的本机 X Server（vcxsrv.exe）完整路径；空串表示启动时自动探测、
     /// 未找到则留空并由 X11 运行时提示用户安装。MyTerm 不随包分发该 GPL 二进制。
     pub x11_xserver_path: String,
@@ -247,6 +251,7 @@ impl Default for AppConfig {
             history_hint_mode: "list".into(),
             tab_double_click_action: "duplicate".into(),
             host_sub_tabs: true,
+            new_tab_inherit_cwd: true,
             x11_xserver_path: String::new(),
             warn_root: true,
             git_ai_hint_seen: false,
@@ -408,6 +413,11 @@ tabDoubleClickAction: {tab_double_click_action}
 # false=仍显示该窗格内的全部标签。标题栏始终按主机分组展示标签，不受此项影响。
 hostSubTabs: {host_sub_tabs}
 
+# 点「+」新建子标签时是否沿用当前激活会话的当前工作目录（默认 true）：
+# true=用源会话当前目录作为新会话起始目录，取不到则不指定（回家目录）；
+# false=沿用源标签创建时记录的目录。双击标签栏空白新建始终回家目录，不受此项影响。
+newTabInheritCwd: {new_tab_inherit_cwd}
+
 # X11 转发使用的本机 X Server（vcxsrv.exe）完整路径；MyTerm 不内置该 GPL 程序。
 # 留空 = 不指定固定路径；启用 X11 的 SSH 连接若无法使用会提示安装。
 # 可在设置页「X11 转发」分组填写。
@@ -499,6 +509,7 @@ shortcuts:
             history_hint_mode = yaml_quoted(&self.history_hint_mode),
             tab_double_click_action = yaml_quoted(&self.tab_double_click_action),
             host_sub_tabs = self.host_sub_tabs,
+            new_tab_inherit_cwd = self.new_tab_inherit_cwd,
             x11_xserver_path = yaml_quoted(&self.x11_xserver_path),
             warn_root = self.warn_root,
             git_ai_hint_seen = self.git_ai_hint_seen,

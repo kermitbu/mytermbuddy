@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-14 新建子标签按入口决定起始目录
+- 背景/动机：加号与双击 tabbar 空白共用一个处理器，新会话都沿用 tab 创建时记录的 cwd。用户在会话里 `cd` 到别的目录后点「+」开新会话，仍回到旧目录，与「在当前目录再开一个会话」的直觉不符；而双击空白更希望直接回家目录。后端 `create_session` / `create_ssh_session` 早已支持指定起始目录，缺的只是前端取值、入口拆分与一个开关。
+- 关键改动点：
+  - `PaneView.vue`：原 `onNewSubTab` 拆成「加号」与「双击空白」两个入口，抽 `prepareNewSubTab` 复用空 pane / 群发 / 视图校验；加号在配置开启时先 `await store.resolveLiveCwd(源 tab)` 再复制，关闭时省略覆写参数；双击空白直接传 `cwdOverride=null`（家目录）。用实例级 `newSubTabPending` 把异步解析与建 tab 串成临界区，防快速连点重复建 tab；源标签在 await 前捕获，复制点击那一刻的活动会话。
+  - `paneStore.ts`：新增 `resolveLiveCwd(tab)`——PEB 类本地 shell（cmd/powershell/pwsh）现查 `session_cwd`，SSH / Git Bash / WSL 用前端 cd 跟踪值 `getSessionCwd`，取不到返回空串（家目录，**不回退**到创建时 cwd）；invoke 失败只 console.warn 不打断新建。`duplicateTab` 增加可选第三参 `cwdOverride`（省略＝沿用源 cwd、字符串＝覆写、null/空串＝家目录），同步签名不变。
+  - `termRegistry.ts` / `pinnedStore.ts`：`PEB_CWD_SHELLS` 常量从 pinnedStore 平移到 termRegistry 共享，消除两处 shell 分类漂移；pinnedStore 的 resolveCwd / liveCwdCache / sweep 逻辑未动。
+  - 配置：新增布尔开关 `newTabInheritCwd`（默认 true，加号是否沿用当前激活会话目录），同步落到 `config.rs`（struct / Default / config.yaml 模板 / 序列化）与前端 `configStore.ts`；`SettingsPage.vue` 加开关行，中英文案见 `i18n.ts`。
+- 约束与权衡：只改前端取值与配置字段，不动 Rust 会话 / 终端逻辑；live cwd 属尽力而为，取不到一律回家目录（不回退旧目录）；关配置＝保持原行为（沿用创建时 cwd）。右键「复制」、双击 tab 标题（`openHostNewTab`）、`canNewSubTab`、多 pane 落点、空 pane 行为均不变；无新增文件。双击空白无论配置如何都回家目录。
+- 验证：`cargo check` 与 `cargo clippy -- -D warnings` 通过；`npm run build`（vue-tsc + vite）通过。
+
 ## 2026-12-14 修复启动空白行误删导致行号错位
 - 背景/动机：`discard_startup_blank_history()` 原安全条件是「处于实时底部 + 历史恰好 1 行 + 该行全空白」即清空历史。但 Git Bash 的提示符以换行开头，首屏第 1 行是空白，直到输出滚动时才进入历史——此时 `hist==1` 且该行同样全空，照删会把其后所有行的 `line_no` 整体前移一行，前端按行号记录的命令粗体、搜索行号、行时间戳全部错位。
 - 关键改动点：
