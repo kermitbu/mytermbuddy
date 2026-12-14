@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-12-14 修复 Git Bash 删除中文变半个字
+- 背景/动机：Win10 1809 等中文 Windows 上，Git Bash 会话里删除已上屏的中文时，命令行文字被删掉半截、后续整体错位。中文通过 IME 上屏走 `write_session` 写入完整 UTF-8 字节、终端按 UTF-8 解码，所以显示正常；但退格走 `handle_input` → `0x7f` → bash readline，在 C/GBK locale 下 readline 按字节删除——一次只删 1/3 个字节、只回退 1 列（中文宽 2 列），于是残留半个字并逐步错乱。
+- 关键改动点：
+  - `src/session/local.rs`：`spawn_local_session` 对 `ShellKind::GitBash` 会话注入 `LANG=C.UTF-8` / `LC_ALL=C.UTF-8`，让 bash readline 以 UTF-8 处理多字节字符，退格按完整字符删除并按宽字符回退列数。注入放在 spawn 处（而非 `shell_command`），使自定义 `exec_path`（非标 Git Bash 路径走 `resolve_command` 的 override 分支、不经过 `shell_command`）也能覆盖。
+- 约束与权衡：只影响 Git Bash 会话的 locale 环境变量，不改 PTY 字节流、键位映射或前端渲染；与 CMD 的 `chcp 65001`、WSL 的 `WSL_UTF8=1` 属同类启动期编码统一处理。C.UTF-8 在 Git for Windows / MSYS2 普遍可用；用户若在 `~/.bashrc` 里覆盖 locale 仍以其为准（环境变量只是启动基线）。
+- 验证：`cargo check` 与 `cargo clippy -- -D warnings` 通过；实机需用户确认 Win10 1809 Git Bash 中 `echo $LANG` 为 C.UTF-8、连续退格能整字删除中文且后续不错位。
+
 ## 2026-12-14 新建子标签按入口决定起始目录
 - 背景/动机：加号与双击 tabbar 空白共用一个处理器，新会话都沿用 tab 创建时记录的 cwd。用户在会话里 `cd` 到别的目录后点「+」开新会话，仍回到旧目录，与「在当前目录再开一个会话」的直觉不符；而双击空白更希望直接回家目录。后端 `create_session` / `create_ssh_session` 早已支持指定起始目录，缺的只是前端取值、入口拆分与一个开关。
 - 关键改动点：
