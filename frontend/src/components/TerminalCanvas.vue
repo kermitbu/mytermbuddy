@@ -2436,7 +2436,9 @@ const onKeydown = (e: KeyboardEvent) => {
   e.preventDefault();
   e.stopPropagation();
   // 方向键 / 功能键 / Esc / Ctrl+C 等虽会转发给 shell，但不写入新的命令行内容，
-  // 不清选区也不搬动视口；只有下面确实改变输入的分支才调用 onActualInput()。
+  // 不清选区；只有下面确实改变输入的分支才调用 onActualInput()。
+  // 视口停在历史上方时例外：这些键仍要滚回光标处，否则 shell 的动作发生在
+  // 实时底部、画面却停在历史行，看起来像「按键没反应」（见下方方向键分支）。
   // 回车（Enter）：先记录到命令历史、滚回光标/提示符处，再发送回车，
   // 保证回车作用于实时底部而非历史
   let afterWrite: Promise<void> | null = null;
@@ -2504,6 +2506,10 @@ const onKeydown = (e: KeyboardEvent) => {
     // 这些键由 shell 行编辑处理（移动光标 / 删词 / 清行），缓冲不再逐字对应命令行；
     // 只影响 Enter 时用缓冲补全回显滞后的判断，画面文本仍以终端为准
     bufferStale = true;
+    // 视口停在历史上方时，方向键等行编辑键同样意味着「回到实时交互」：先滚回光标处，
+    // 否则 shell 翻历史 / 移动光标的结果发生在实时底部、画面仍停在历史行，像按键没反应。
+    // 不清选区（不同于 onActualInput）：选区按内容行记录，滚回后自然不可见。
+    scrollToPrompt();
   }
   const sendKey = () => {
     invoke("handle_input", {
