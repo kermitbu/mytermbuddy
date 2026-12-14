@@ -2,8 +2,9 @@
 /**
  * StatusTips —— 底部状态栏的轮换快捷键提示
  *
- * 从原标题栏命令中心迁移而来：静置时每 30 秒轮换一条 MyTerm / 当前 shell 的快捷键提示，
- * 悬停暂停。纯展示：不接收点击（命令中心仍由快捷键打开），整条提示在状态栏中间居中。
+ * 从原标题栏命令中心迁移而来：静置时每 30 秒轮换一条与当前活动会话匹配的
+ * MyTerm / shell 快捷键提示，各条等频出现，悬停暂停。纯展示：不接收点击
+ * （命令中心仍由快捷键打开），整条提示在状态栏中间居中。
  *
  * 文案按状态栏实际可用宽度选择「能完整放下的最长一条」，避免被省略号截断。
  */
@@ -15,7 +16,6 @@ import { t } from "../lib/i18n";
 import {
   buildStatusTips,
   buildTipQueue,
-  isSecondaryTip,
   normalizeShell,
   resolveTip,
   tipTextCandidates,
@@ -124,7 +124,7 @@ function stopTimers() {
   }
 }
 
-/** 按权重构造队列后逐条播放：bash / MyTerm 为主，cmd / powershell 频率更低，播完重建 */
+/** 按当前会话提示池构造队列后逐条播放：池内各条等频，播完重建 */
 function nextTip(): StatusTip | null {
   if (!pool.value.length) return null;
   if (!queue.length || queueIndex >= queue.length) {
@@ -208,21 +208,15 @@ onUnmounted(() => {
     @mouseleave="setHover(false)"
   >
     <template v-if="tipView">
-      <span
-        v-if="tipView.provider !== 'MyTerm'"
-        class="sb-tip-provider"
-        :class="{ 'is-secondary': isSecondaryTip(tipView) }"
-        >{{ tipView.provider }}</span
-      >
       <kbd
         class="sb-tip-key"
-        :class="{ 'is-faded': !tipVisible, 'is-secondary': isSecondaryTip(tipView) }"
+        :class="{ 'is-faded': !tipVisible }"
         >{{ tipView.keys }}</kbd
       >
       <span
         ref="tipTextEl"
         class="sb-tip-text"
-        :class="{ 'is-faded': !tipVisible, 'is-secondary': isSecondaryTip(tipView) }"
+        :class="{ 'is-faded': !tipVisible }"
         >{{ shownText }}</span
       >
     </template>
@@ -241,17 +235,6 @@ onUnmounted(() => {
   padding: 0 4px;
   white-space: nowrap;
   overflow: hidden;
-}
-
-.sb-tip-provider {
-  flex: none;
-  padding: 0 4px;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  background: var(--bg-elevated);
-  color: var(--fg-muted);
-  font-size: calc(var(--ui-font-size) - 4px);
-  line-height: 13px;
 }
 
 .sb-tip-key {
@@ -283,19 +266,6 @@ onUnmounted(() => {
 .sb-tip-key.is-faded,
 .sb-tip-text.is-faded {
   opacity: 0;
-}
-
-/* 次要提示（PowerShell / CMD）视觉弱化：降低色阶，与 bash / MyTerm 主提示拉开层次 */
-.sb-tip-provider.is-secondary {
-  color: var(--fg-dim);
-  border-color: var(--border);
-}
-.sb-tip-key.is-secondary,
-.sb-tip-text.is-secondary {
-  color: var(--fg-dim);
-}
-.sb-tip-text.is-secondary {
-  opacity: 0.72;
 }
 
 @media (prefers-reduced-motion: reduce) {

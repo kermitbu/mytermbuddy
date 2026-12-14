@@ -71,7 +71,7 @@ MyTerm 是一款面向开发者与运维人员的桌面终端工具。它把「�
 
 - 内置 7 套主题：Catppuccin Latte（默认）、Catppuccin Mocha / Macchiato / Frappé、Dracula、LazyVim (Tokyo Night)、高对比度。
 - 活动栏、左侧栏、右侧栏均可拖拽停靠，支持一键收起三栏（`Alt+F1`）。
-- 标题栏命令中心轮换展示当前 Shell 的快捷键提示，并自动过滤与应用快捷键冲突的键位。
+- 状态栏中间轮换展示与当前活动会话匹配的快捷键提示（各条等频轮换），并自动过滤与应用快捷键冲突的键位。
 - 随包分发 AdwaitaMono Nerd Font，目标机无需额外安装图标字体。
 - 全局快捷键可在设置页修改；所有弹窗支持 `Esc` 关闭。
 
