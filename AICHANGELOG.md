@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-15 目录对比：新增双栏对比/穿梭同步主区标签页
+- 背景/动机：用户需要类似 FreeCommander 的工具，对比两台机器（本机/SSH）目录内文件的多少与内容一致性，左右穿梭复制、右键删除，并展示同步进度。侧栏仅 280~320px 放不下双栏+穿梭按钮，因此做成主区独立标签页，由 dock 图标/Alt+Shift+E 打开。
+- 关键改动点：
+  - 新增 `frontend/src/stores/dirCompareStore.ts`：左右端点准备（复用 `ferry_prepare`/`ferry_release`）、递归列目录（本机 `local_list` / 远端 `sftp_list`）、按相对路径配对并按 `count`/`content` 规则判定差异；content 规则只对同尺寸文件并发 4 路调 `dir_compare_hash`，generation 计数丢弃过期结果；穿梭按端点组合分派（涉及本机走 `local_read`/`local_write` 或 `sftp_read`/`sftp_write`，远端↔远端转 `ferry_start`）；绑定 ferry 进度/完成/错误事件，对称注销。
+  - 新增 `frontend/src/components/DirComparePanel.vue`：左右双栏（端点下拉/路径输入/上级/双击进目录）、差异状态着色与勾选、中间穿梭按钮、右键菜单（复制到另一侧/删除）、规则选择、底部进度条；大列表由 store 的 `shallowRef` 持有，右键菜单 Teleport + 全局监听对称清理。
+  - 面板接线：`panelStore` 新增 `dir-compare` 面板/快捷键/ALWAYS_AVAILABLE/页面型标签分支；`paneStore` 新增 `kind`、固定 tab id、`openDirCompareTab` 与标题栏分组哨兵；`PaneView` 异步组件与渲染分支；`icons.ts` 图标；`App.vue` 事件 bind/unbind；i18n 中英文案与 `docs/KEYMAP.md`（顺带补漏列的 feedback 键位）。
+  - 配置：`config.rs` 与 `configStore.ts` 新增 `compareRule`（默认 `count`，sanitize 白名单 count|content，写入带注释的 config.yaml），规则切换后重新对比即生效。
+- 约束与权衡：首版只做本机中转，服务器 A→B 真直连（需在 A 上执行 scp/rsync 并把 B 凭据放到 A，安全与运维风险高）留作后续；涉及本机的单文件穿梭沿用既有 25MB 上限并在 UI 明确提示，远端↔远端走 ferry 无此限制；删除要求二次确认，目录删除沿用「需为空」语义。
+- 验证：`npm run build`（vue-tsc 零 error）通过；需实机验证本机↔本机对比/穿梭/删除、content 规则同尺寸不同内容识别、远端↔远端 ferry 进度、标签页切换与重开无监听泄漏。
+
 ## 2026-12-15 目录对比：新增流式 SHA-256 内容摘要后端
 - 背景/动机：新增类 FreeCommander 的双栏目录对比/同步面板，需要一个能判断两侧同名文件内容是否一致的后端能力。直接把文件字节读进内存或经 IPC 传给前端都会撑爆内存，因此必须在后端按有界分块计算摘要；同时要尽量少做哈希，只有两侧文件大小相同时才需要算。
 - 关键改动点：

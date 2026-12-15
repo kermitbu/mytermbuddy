@@ -45,6 +45,7 @@ import { useQuickCommandStore } from "./stores/quickCommandStore";
 import { useConfigStore } from "./stores/configStore";
 import { usePinnedStore } from "./stores/pinnedStore";
 import { useFerryStore } from "./stores/ferryStore";
+import { useDirCompareStore } from "./stores/dirCompareStore";
 import { useAiStore } from "./stores/aiStore";
 import { requestPanelFocus } from "./lib/panelFocus";
 import { t } from "./lib/i18n";
@@ -66,6 +67,7 @@ const pane = usePaneStore();
 const session = useSessionStore();
 const cfg = useConfigStore();
 const ferry = useFerryStore();
+const dirCompare = useDirCompareStore();
 const ai = useAiStore();
 
 // 启动后检测本机可用 shell，在「连接管理」生成「本地环境」子分组；
@@ -155,13 +157,16 @@ onMounted(async () => {
 });
 
 // 数据摆渡事件监听：进度/冲突/完成/错误统一由 ferryStore 接收，onUnmounted 对称注销。
+// 目录对比的远端↔远端穿梭复用 ferry 事件，由 dirCompareStore 按自己的 ferryId 过滤接收。
 onMounted(() => {
   ferry.bindEvents();
+  dirCompare.bindEvents();
   // AI 流式增量：全局只订阅一次，事件按请求 id 过滤（见 aiStore.bindStream）
   void ai.bindStream();
 });
 onUnmounted(() => {
   ferry.unbindEvents();
+  dirCompare.unbindEvents();
   ai.unbindStream();
 });
 

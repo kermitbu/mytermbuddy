@@ -48,7 +48,8 @@ export type PanelId =
   | "feedback"
   | "ssh-keys"
   | "resource-monitor"
-  | "data-ferry";
+  | "data-ferry"
+  | "dir-compare";
 
 /** 单个面板的状态 */
 export interface Panel {
@@ -98,6 +99,7 @@ export const PANEL_SHORTCUTS: Partial<Record<PanelId, string>> = {
   "command-history": "Alt+Shift+H",
   "resource-monitor": "Alt+Shift+M",
   "data-ferry": "Alt+Shift+V",
+  "dir-compare": "Alt+Shift+E",
   feedback: "Alt+Shift+I",
 };
 // 注：设置面板的快捷键沿用可配置项 config.shortcuts.openSettings（默认 Alt+,），
@@ -115,6 +117,7 @@ const INITIAL_PANELS: Panel[] = [
   { id: "command-history", icon: "🐚", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "resource-monitor", icon: "💻", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "data-ferry",       icon: "🚢", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
+  { id: "dir-compare",      icon: "⇄",  defaultSide: "right", dockSide: "right", active: false, openIn: "tab" },
   { id: "ssh-keys",         icon: "🔑", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "settings",         icon: "⚙️", defaultSide: "right", dockSide: "right", active: false, openIn: "tab" },
   { id: "feedback",         icon: "💬", defaultSide: "right", dockSide: "right", active: false, openIn: "tab" },
@@ -240,6 +243,7 @@ export const usePanelStore = defineStore("panel", () => {
     "feedback",
     "ssh-keys",
     "data-ferry",
+    "dir-compare",
   ];
   const isPanelEnabled = (id: PanelId): boolean => {
     if (ALWAYS_AVAILABLE.includes(id)) return true;
@@ -247,9 +251,9 @@ export const usePanelStore = defineStore("panel", () => {
     return hasTerminalContent.value;
   };
 
-  /** 页面型标签（设置 / 反馈）：显示期间两侧栏收起，退出后恢复 */
+  /** 页面型标签（设置 / 反馈 / 目录对比）：显示期间两侧栏收起，退出后恢复 */
   const isPageTab = (kind: string | undefined): boolean =>
-    kind === "settings" || kind === "feedback";
+    kind === "settings" || kind === "feedback" || kind === "dir-compare";
 
   /** 所有终端会话关闭时，依附主窗体的 sidebar 面板随之关闭（dock 图标此时也已禁用）：
    *  active 置空后 activeLeft/RightPanel 变 null，SidePanel 与分隔条一起消失。
@@ -309,10 +313,11 @@ export const usePanelStore = defineStore("panel", () => {
     // 统一拦截：图标点击、快捷键、命令中心都走这里，避免绕过禁用规则打开面板
     if (!isPanelEnabled(id)) return;
 
-    // 主区标签页型面板（设置 / 反馈）：打开/激活主区里对应 tab。
+    // 主区标签页型面板（设置 / 反馈 / 目录对比）：打开/激活主区里对应 tab。
     // 关闭由标签栏的 × 负责，这里不 toggle，重复触发只会把已有 tab 切到前台。
     if (target.openIn === "tab") {
       if (target.id === "settings") pane.openSettingsTab();
+      else if (target.id === "dir-compare") pane.openDirCompareTab();
       else if (target.id === "feedback") {
         if (pane.activeTabKind === "feedback") {
           pane.openFeedbackTab();

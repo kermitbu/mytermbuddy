@@ -226,6 +226,9 @@ pub struct AppConfig {
     pub git_ai_hint_seen: bool,
     /// 启动后自动检查更新：默认开启；发现新版本时弹窗提醒，关闭后仍可手动检查。
     pub auto_check_update: bool,
+    /// 目录对比规则：count = 只按文件存在性/数量判定（不读内容，默认）；
+    /// content = 两侧同名文件在大小相同时再计算流式 SHA-256 判断内容是否一致。
+    pub compare_rule: String,
     /// AI 助手（OpenAI 兼容协议）
     pub ai: AiConfig,
     /// 快捷键配置
@@ -262,6 +265,7 @@ impl Default for AppConfig {
             warn_root: true,
             git_ai_hint_seen: false,
             auto_check_update: true,
+            compare_rule: "count".into(),
             ai: AiConfig::default(),
             shortcuts: ShortcutConfig::default(),
         }
@@ -284,6 +288,10 @@ impl AppConfig {
         // 手改 config.yaml 写出未知提示方式时回落到列表，避免前端两种渲染都不命中
         if !matches!(self.history_hint_mode.as_str(), "list" | "ghost" | "ai" | "off") {
             self.history_hint_mode = "list".into();
+        }
+        // 目录对比规则：未知值回落到 count，避免启用未预期的重哈希开销
+        if !matches!(self.compare_rule.as_str(), "count" | "content") {
+            self.compare_rule = "count".into();
         }
         // 双击行为：未知值回落到 duplicate（安全默认）
         if !matches!(
@@ -448,6 +456,11 @@ gitAiHintSeen: {git_ai_hint_seen}
 # 检查失败只写日志，不影响启动与其它功能。
 autoCheckUpdate: {auto_check_update}
 
+# 目录对比规则：count（默认）= 只按文件存在性/数量判定，不读文件内容，最快；
+# content = 两侧同名文件在大小相同时再算流式 SHA-256，能识别同尺寸但内容不同的文件。
+# 选择 content 时大目录会显著变慢，仅在需要校验内容一致性时使用。
+compareRule: {compare_rule}
+
 # AI 助手（OpenAI 兼容协议）：按 AI 快捷键（默认 Alt+I）唤起底部输入栏，
 # 用自然语言描述需求，AI 返回命令后可选择执行或插入到终端。
 # API Key 不写入本文件，请在应用内「AI 设置」页填写（加密保存在本机）。
@@ -526,6 +539,7 @@ shortcuts:
             warn_root = self.warn_root,
             git_ai_hint_seen = self.git_ai_hint_seen,
             auto_check_update = self.auto_check_update,
+            compare_rule = yaml_quoted(&self.compare_rule),
             ai_base_url = yaml_quoted(&self.ai.base_url),
             ai_model = yaml_quoted(&self.ai.model),
             ai_temperature = self.ai.temperature,

@@ -31,10 +31,15 @@ import { t } from "../lib/i18n";
 const SettingsPage = defineAsyncComponent(() => import("./SettingsPage.vue"));
 // 反馈页同理：仅有用户点开活动栏反馈入口时才加载
 const FeedbackPage = defineAsyncComponent(() => import("./FeedbackPage.vue"));
+// 目录对比页：双栏对比/穿梭同步，仅点开对应 tab 时才加载
+const DirComparePanel = defineAsyncComponent(() => import("./DirComparePanel.vue"));
 
-/** 页面型视图 tab（设置 / 反馈 / 欢迎）：无对应终端会话，不占子标签栏，也不参与新建/复制/固定 */
+/** 页面型视图 tab（设置 / 反馈 / 目录对比 / 欢迎）：无对应终端会话，不占子标签栏，也不参与新建/复制/固定 */
 const isViewTab = (tab: TermTab) =>
-  tab.kind === "settings" || tab.kind === "feedback" || tab.kind === "welcome";
+  tab.kind === "settings" ||
+  tab.kind === "feedback" ||
+  tab.kind === "dir-compare" ||
+  tab.kind === "welcome";
 
 /** 色板 hover 预览：只作用于右键菜单当前指向的 tab，离开色块即恢复，不写入 store */
 const preview = ref<{ tabId: string; color: string } | null>(null);
@@ -101,6 +106,7 @@ const tabGlyph = (t: TermTab): number => {
   if (t.kind === "broadcast") return NERD.bullhorn;
   if (t.kind === "settings") return NERD.gear;
   if (t.kind === "feedback") return NERD.comment;
+  if (t.kind === "dir-compare") return NERD.server;
   if (t.kind === "welcome") return NERD.robot;
   return hostGlyph(t.hostId ? (session.findHostById(t.hostId) ?? t) : t);
 };
@@ -109,7 +115,12 @@ const tabColor = (t: TermTab): string => {
   const own = tabTagColor(t);
   if (own) return own;
   if (t.kind === "broadcast") return glyphColor(NERD.bullhorn);
-  if (t.kind === "settings" || t.kind === "feedback" || t.kind === "welcome")
+  if (
+    t.kind === "settings" ||
+    t.kind === "feedback" ||
+    t.kind === "dir-compare" ||
+    t.kind === "welcome"
+  )
     return "var(--accent)";
   return hostGlyphColor(t.hostId ? (session.findHostById(t.hostId) ?? t) : t);
 };
@@ -125,6 +136,7 @@ const tabColor = (t: TermTab): string => {
 const subTabTitle = (tab: TermTab): string => {
   if (tab.kind === "settings") return t("settings.title");
   if (tab.kind === "feedback") return t("feedback.title");
+  if (tab.kind === "dir-compare") return t("panel.dir-compare.title");
   if (tab.kind === "welcome") return t("welcome.tabTitle");
   if (!cfg.config.hostSubTabs || tab.kind === "broadcast") return tab.title;
   const host = tab.hostId ? session.findHostById(tab.hostId) : null;
@@ -682,6 +694,7 @@ onUnmounted(() => {
         <BroadcastView v-if="t.kind === 'broadcast'" v-show="t.id === node.activeTabId" />
         <SettingsPage v-else-if="t.kind === 'settings'" v-show="t.id === node.activeTabId" />
         <FeedbackPage v-else-if="t.kind === 'feedback'" v-show="t.id === node.activeTabId" />
+        <DirComparePanel v-else-if="t.kind === 'dir-compare'" v-show="t.id === node.activeTabId" />
         <!-- 欢迎标签：与主区空态共用 WelcomeView（应用介绍 + 常用快捷键），打开连接时被新 tab 顶替 -->
         <WelcomeView v-else-if="t.kind === 'welcome'" v-show="t.id === node.activeTabId" />
         <TerminalCanvas

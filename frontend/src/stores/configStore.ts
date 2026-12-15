@@ -98,6 +98,8 @@ export interface AppConfig {
   gitAiHintSeen: boolean;
   /** 启动后自动检查更新（默认开启）：发现新版本时弹窗提醒；关闭后仍可手动检查 */
   autoCheckUpdate: boolean;
+  /** 目录对比规则：count=只按存在性/数量判定（最快，默认）；content=同尺寸时流式 SHA-256 校验内容 */
+  compareRule: "count" | "content";
   /** AI 助手（OpenAI 兼容协议） */
   ai: AiConfig;
   shortcuts: ShortcutConfig;
@@ -132,6 +134,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   warnRoot: true,
   gitAiHintSeen: false,
   autoCheckUpdate: true,
+  compareRule: "count",
   ai: {
     // 接口地址与模型默认留空：由用户按服务商填写，设置页给出示例占位
     baseUrl: "",
