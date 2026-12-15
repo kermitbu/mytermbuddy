@@ -14,6 +14,7 @@ mod clipboard;
 mod config;
 mod cursor_trace;
 mod db;
+mod dir_compare;
 mod feedback;
 mod ferry;
 mod git_ai;
@@ -381,6 +382,7 @@ fn main() {
             ferry::ferry_resolve,
             ferry::ferry_cancel,
             ferry::ferry_release,
+            dir_compare::dir_compare_hash,
             local_fs::local_cwd,
             local_fs::local_list,
             local_fs::local_read,

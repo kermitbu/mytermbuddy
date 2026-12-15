@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-15 目录对比：新增流式 SHA-256 内容摘要后端
+- 背景/动机：新增类 FreeCommander 的双栏目录对比/同步面板，需要一个能判断两侧同名文件内容是否一致的后端能力。直接把文件字节读进内存或经 IPC 传给前端都会撑爆内存，因此必须在后端按有界分块计算摘要；同时要尽量少做哈希，只有两侧文件大小相同时才需要算。
+- 关键改动点：
+  - 新增 `src/dir_compare.rs`：`DirCompareEndpoint`（`kind` 仅接受 `local`/`remote`）与 async command `dir_compare_hash`。本机侧用 `tokio::fs::File`、远端侧复用 `SessionRegistry::get_ssh_handle` + `sftp::open_sftp`，两侧都按 64KB 分块喂给 `Sha256`，缓冲区一次性分配后循环复用，内存与文件大小无关；远端 SFTP 请求超时沿用 ferry 的 60 秒口径。本机路径拒绝 NUL 与 `..` 组件，远端校验 sessionId 与路径长度。
+  - `Cargo.toml`：新增直接依赖 `sha2 = "0.10"`（0.10.9 已由 tauri-codegen 间接引入且 Cargo.lock 有条目，不新增 lock 包）；`cargo tree -d` 确认引入前已有 sha2 0.10/0.11 并存，本模块复用 0.10 不制造新的重复。
+  - `src/main.rs`：声明 `mod dir_compare` 并在 `generate_handler!` 注册 `dir_compare::dir_compare_hash`。
+  - 单测覆盖已知字节的 SHA-256、hex 格式与 `..` 路径拒绝。
+- 约束与权衡：本模块只做内容摘要，目录列举/穿梭传输/删除分别复用 `local_fs`/`sftp`/`ferry` 的既有 command，不复制既有流式传输代码；首版仅走本机中转，服务器 A→B 真直连（需在 A 上执行 scp/rsync 并把 B 的凭据放到 A，存在安全与运维风险）留作后续迭代。涉及本机的单文件穿梭受既有 25MB 上限约束，远端↔远端走 ferry 无此限制。
+- 验证：`cargo check`、`cargo clippy -- -D warnings` 通过（零 warning），`cargo test` 覆盖摘要正确性。
+
 ## 2026-12-15 保活间隔改为秒为单位
 - 背景/动机：保活间隔以分钟为单位时最小正值是 1 分钟，无法配置 30 秒这类更短的周期；验证保活效果和应对 NAT 回收更激进的链路都需要秒级粒度。
 - 关键改动点：
