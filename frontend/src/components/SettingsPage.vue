@@ -726,7 +726,7 @@ watch(
             <div class="setting-desc">{{ t("settings.keepalive.desc") }}</div>
           </div>
           <div class="setting-control">
-            <input v-model.number="cfg.config.keepaliveMinutes" type="number" min="-1" max="60" step="1" />
+            <input v-model.number="cfg.config.keepaliveSecs" type="number" min="-1" max="3600" step="1" />
           </div>
         </div>
       </section>

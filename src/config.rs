@@ -178,10 +178,10 @@ pub struct AppConfig {
     pub scrollback_lines: usize,
     /// SSH 连接超时（秒）
     pub connect_timeout_secs: u64,
-    /// SSH 保活间隔（分钟）。语义：0 = 不主动保活，连接是否断开由服务器的空闲策略决定；
-    /// -1 = 永久保持（客户端定期发心跳，且永不主动断开）；>0 = 每隔 N 分钟发一次心跳，
+    /// SSH 保活间隔（秒）。语义：0 = 不主动保活，连接是否断开由服务器的空闲策略决定；
+    /// -1 = 永久保持（客户端定期发心跳，且永不主动断开）；>0 = 每隔 N 秒发一次心跳，
     /// 连续多次无响应才判定连接失效。默认 0，不在默认路径上改变连接行为。
-    pub keepalive_minutes: i64,
+    pub keepalive_secs: i64,
     /// 「新建终端」默认 shell id（powershell / pwsh / cmd / gitbash）
     pub default_shell: String,
     /// 终端左侧显示绝对行号
@@ -243,7 +243,7 @@ impl Default for AppConfig {
             cursor_blink: true,
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             connect_timeout_secs: 10,
-            keepalive_minutes: 0,
+            keepalive_secs: 0,
             default_shell: "powershell".into(),
             show_line_numbers: false,
             show_timestamps: false,
@@ -276,8 +276,8 @@ impl AppConfig {
         // 回滚 1000 ~ 100000 行：低于 1000 几乎不可用，高于 100000 单会话内存过大
         self.scrollback_lines = self.scrollback_lines.clamp(1_000, 100_000);
         self.connect_timeout_secs = self.connect_timeout_secs.clamp(1, 300);
-        // 保活：-1 = 永久保持，0 = 不主动保活，正数按分钟；上限 60 分钟
-        self.keepalive_minutes = self.keepalive_minutes.clamp(-1, 60);
+        // 保活：-1 = 永久保持，0 = 不主动保活，正数按秒；上限 3600 秒（60 分钟）
+        self.keepalive_secs = self.keepalive_secs.clamp(-1, 3600);
         if !matches!(self.cursor_style.as_str(), "block" | "bar" | "underline") {
             self.cursor_style = "bar".into();
         }
@@ -369,8 +369,8 @@ scrollbackLines: {scrollback_lines}
 # SSH 连接超时（秒），范围 1-300
 connectTimeoutSecs: {connect_timeout_secs}
 
-# SSH 保活间隔（分钟）：0 = 不主动保活（由服务器空闲策略决定），-1 = 永久保持，正数 = 心跳间隔；范围 -1~60
-keepaliveMinutes: {keepalive_minutes}
+# SSH 保活间隔（秒）：0 = 不主动保活（由服务器空闲策略决定），-1 = 永久保持，正数 = 心跳间隔；范围 -1~3600
+keepaliveSecs: {keepalive_secs}
 
 # 「新建终端」默认 shell，可选："" (跟随系统) | powershell | pwsh | cmd | gitbash | wsl-<发行版名>
 defaultShell: {default_shell}
@@ -507,7 +507,7 @@ shortcuts:
             cursor_blink = self.cursor_blink,
             scrollback_lines = self.scrollback_lines,
             connect_timeout_secs = self.connect_timeout_secs,
-            keepalive_minutes = self.keepalive_minutes,
+            keepalive_secs = self.keepalive_secs,
             default_shell = yaml_quoted(&self.default_shell),
             show_line_numbers = self.show_line_numbers,
             show_timestamps = self.show_timestamps,
@@ -867,13 +867,61 @@ pub fn reset_data_if_outdated(app: &AppHandle) -> bool {
     true
 }
 
+/// 解析 config.yaml 文本，并把旧版保活键迁移为新键。
+///
+/// 保活间隔的单位从分钟改为秒后，旧键 `keepaliveMinutes` 不再被 serde 识别；
+/// 若直接反序列化，用户已经设置的有效值会静默回落为 0。这里在反序列化前先做键迁移，
+/// 让升级后的连接仍按用户设置的间隔发送心跳。
+///
+/// # 返回
+/// `(配置, 是否迁移了旧键)`；`migrated = true` 时调用方应把配置回写到磁盘，
+/// 否则旧键会一直留在文件里，每次启动都要重新迁移。
+///
+/// # 错误
+/// YAML 语法错误、顶层不是映射或字段类型不匹配时返回 serde 错误，由调用方回退默认配置。
+fn parse_config_yaml(text: &str) -> Result<(AppConfig, bool), serde_yaml::Error> {
+    let mut value: serde_yaml::Value = serde_yaml::from_str(text)?;
+    let migrated = migrate_legacy_keepalive(&mut value);
+    let config = serde_yaml::from_value(value)?;
+    Ok((config, migrated))
+}
+
+/// 把 YAML 映射里的旧键 `keepaliveMinutes` 就地换算为 `keepaliveSecs`。
+///
+/// - 新键已存在时以新键为准，不迁移（避免覆盖用户手改的新值）；
+/// - `-1` 是「永久保持」的哨兵值，原样保留，不参与 ×60 换算；
+/// - 旧值不是整数时放弃迁移，由 serde 的 `default` 补 0。
+///
+/// 返回是否真的写入了新键。
+fn migrate_legacy_keepalive(value: &mut serde_yaml::Value) -> bool {
+    let Some(map) = value.as_mapping_mut() else {
+        return false;
+    };
+    let new_key = serde_yaml::Value::String("keepaliveSecs".into());
+    if map.contains_key(&new_key) {
+        return false;
+    }
+    let legacy_key = serde_yaml::Value::String("keepaliveMinutes".into());
+    let Some(minutes) = map.get(&legacy_key).and_then(serde_yaml::Value::as_i64) else {
+        return false;
+    };
+    let secs = if minutes < 0 {
+        -1
+    } else {
+        minutes.saturating_mul(60)
+    };
+    map.remove(&legacy_key);
+    map.insert(new_key, serde_yaml::Value::from(secs));
+    true
+}
+
 impl ConfigState {
     /// 加载配置：文件缺失（首次启动）或解析失败 → 用默认值，并补写一份可编辑模板
     pub fn load(app: &AppHandle) -> Self {
         let path = resolve_config_path(app);
         let (mut config, need_write) = match std::fs::read_to_string(&path) {
-            Ok(text) => match serde_yaml::from_str::<AppConfig>(&text) {
-                Ok(c) => (c, false),
+            Ok(text) => match parse_config_yaml(&text) {
+                Ok((c, migrated)) => (c, migrated),
                 Err(e) => {
                     log::warn!("config: 解析 {} 失败，回退默认配置: {e}", path.display());
                     (AppConfig::default(), true)
@@ -917,10 +965,10 @@ impl ConfigState {
             .unwrap_or(false)
     }
 
-    /// 当前 SSH 保活间隔（分钟）：0 = 不主动保活，-1 = 永久保持，正数 = 心跳间隔。
-    /// 建连时由 `client_config` 换算为 russh 的 keepalive 参数；锁中毒时回落到 0（与默认一致）。
-    pub fn keepalive_minutes(&self) -> i64 {
-        self.config.lock().map(|c| c.keepalive_minutes).unwrap_or(0)
+    /// 当前 SSH 保活间隔（秒）：0 = 不主动保活，-1 = 永久保持，正数 = 心跳间隔。
+    /// 建连时由 `client_config` 直接换算为 russh 的 keepalive 参数；锁中毒时回落到 0（与默认一致）。
+    pub fn keepalive_secs(&self) -> i64 {
+        self.config.lock().map(|c| c.keepalive_secs).unwrap_or(0)
     }
 
     /// 当前是否开启诊断日志（cursor-trace 黑匣子）：启动加载配置时同步到收集开关
@@ -1070,7 +1118,7 @@ mod tests {
             terminal_font_size: 1,
             scrollback_lines: 10,
             connect_timeout_secs: 0,
-            keepalive_minutes: -5,
+            keepalive_secs: -5,
             cursor_style: "bogus".into(),
             history_hint_mode: "bogus".into(),
             ..Default::default()
@@ -1082,13 +1130,32 @@ mod tests {
         // 超时至少 1 秒，避免 0 导致立即失败
         assert_eq!(c.connect_timeout_secs, 1);
         // 保活下限是 -1（永久保持），比 -1 更小的值收敛到 -1
-        assert_eq!(c.keepalive_minutes, -1);
-        c.keepalive_minutes = 999;
+        assert_eq!(c.keepalive_secs, -1);
+        c.keepalive_secs = 99999;
         c.sanitize();
-        // 上限 60 分钟：再长已经失去「短于 NAT 回收时间」的意义
-        assert_eq!(c.keepalive_minutes, 60);
+        // 上限 3600 秒（60 分钟）：再长已经失去「短于 NAT 回收时间」的意义
+        assert_eq!(c.keepalive_secs, 3600);
         assert_eq!(c.cursor_style, "bar");
         assert_eq!(c.history_hint_mode, "list");
+    }
+
+    #[test]
+    fn parse_config_migrates_legacy_keepalive_minutes() {
+        // 旧键按分钟记录，迁移后换算成秒
+        let (c, migrated) = parse_config_yaml("keepaliveMinutes: 2\n").expect("YAML 应可解析");
+        assert!(migrated);
+        assert_eq!(c.keepalive_secs, 120);
+
+        // -1 是「永久保持」的哨兵值，不参与 ×60 换算
+        let (c, migrated) = parse_config_yaml("keepaliveMinutes: -1\n").expect("YAML 应可解析");
+        assert!(migrated);
+        assert_eq!(c.keepalive_secs, -1);
+
+        // 新键已存在时以新键为准，旧键不再覆盖
+        let (c, migrated) =
+            parse_config_yaml("keepaliveMinutes: 2\nkeepaliveSecs: 30\n").expect("YAML 应可解析");
+        assert!(!migrated);
+        assert_eq!(c.keepalive_secs, 30);
     }
 
     #[test]

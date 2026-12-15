@@ -623,14 +623,14 @@ async fn ssh_connect_task(
 /// 足够短于常见 NAT 回收时间（5 分钟以上），又不会给链路增加可感知负担。
 const FOREVER_KEEPALIVE_SECS: u64 = 60;
 
-/// 构造 SSH 客户端配置：把设置页「保活间隔（分钟）」换算成 russh 的心跳参数。
+/// 构造 SSH 客户端配置：把设置页「保活间隔（秒）」换算成 russh 的心跳参数。
 ///
 /// 语义与设置页一致：
 /// - `0`：不主动保活，`keepalive_interval = None`——连接是否断开完全由服务器的空闲策略
 ///   与链路本身决定（russh 默认行为）；
 /// - `-1`：永久保持——仍定期发心跳（否则空闲连接照样会被中间设备回收），但
 ///   `keepalive_max = 0` 让 russh 永不因心跳无回应而主动断开；
-/// - `>0`：每隔 N 分钟发一次心跳，连续 `keepalive_max`（默认 3）次无回应才判定失效。
+/// - `>0`：每隔 N 秒发一次心跳，连续 `keepalive_max`（默认 3）次无回应才判定失效。
 ///
 /// 服务器与中间设备（NAT / 防火墙 / 云负载均衡）对空闲 TCP 普遍有回收超时，常见
 /// 5~30 分钟。终端切走一段时间没有任何数据往来后，连接会被中间设备悄悄回收，
@@ -638,16 +638,14 @@ const FOREVER_KEEPALIVE_SECS: u64 = 60;
 ///
 /// 保活只在建连时读取一次配置，因此对已建立的会话不生效——改设置后需重连。
 fn client_config(app: &AppHandle) -> Config {
-    let keepalive_minutes = app
-        .state::<crate::config::ConfigState>()
-        .keepalive_minutes();
+    let keepalive_secs = app.state::<crate::config::ConfigState>().keepalive_secs();
     let mut config = Config::default();
-    if keepalive_minutes < 0 {
+    if keepalive_secs < 0 {
         config.keepalive_interval = Some(Duration::from_secs(FOREVER_KEEPALIVE_SECS));
         // 0 = 不因心跳无回应而断开（russh 语义：连续 keepalive_max 次无回应才断开）
         config.keepalive_max = 0;
-    } else if keepalive_minutes > 0 {
-        config.keepalive_interval = Some(Duration::from_secs(keepalive_minutes as u64 * 60));
+    } else if keepalive_secs > 0 {
+        config.keepalive_interval = Some(Duration::from_secs(keepalive_secs as u64));
     }
     config
 }

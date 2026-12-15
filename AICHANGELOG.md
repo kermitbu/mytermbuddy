@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-15 保活间隔改为秒为单位
+- 背景/动机：保活间隔以分钟为单位时最小正值是 1 分钟，无法配置 30 秒这类更短的周期；验证保活效果和应对 NAT 回收更激进的链路都需要秒级粒度。
+- 关键改动点：
+  - `src/config.rs`：`keepalive_minutes: i64` 改为 `keepalive_secs: i64`（yaml 键 `keepaliveSecs`），语义为 0 = 不主动保活、-1 = 永久保持、正数 = 心跳间隔秒数；`sanitize` 上限由 60 分钟改为 3600 秒；`ConfigState` 访问器改名 `keepalive_secs()`。新增 `parse_config_yaml` / `migrate_legacy_keepalive`：加载时把旧键 `keepaliveMinutes` 按 ×60 换算为新键（`-1` 哨兵原样保留，新键已存在时不覆盖），迁移后立即回写 config.yaml。
+  - `src/session/ssh.rs`：`client_config` 直接按秒构造 `keepalive_interval`，去掉原先的 `× 60`。
+  - `frontend/src/stores/configStore.ts`、`SettingsPage.vue`：字段改名 `keepaliveSecs`，输入范围 -1~3600、步长 1。
+  - `frontend/src/lib/i18n.ts`：中英文「保活间隔」单位改为秒，范围与说明同步更新。
+- 约束与权衡：上限 3600 秒等价于原先的 60 分钟，避免填入过大的值让心跳失去「短于 NAT 回收时间」的意义；`-1` 永久保持仍固定 60 秒心跳，与配置值无关；旧键迁移只在「旧键存在且新键缺失」时触发，新键优先，不会覆盖用户手改的值。
+- 验证：`cargo check`、`cargo clippy -- -D warnings`、`cargo test config`、`npm run build` 通过。实机需验证：把间隔设为 30 秒并重连，切走 10 分钟以上回来仍可输入；旧配置 `keepaliveMinutes: 2` 升级后按 120 秒生效。
+
 ## 2026-12-15 会话保活：终端连接不再因空闲被回收
 - 背景/动机：会话切走一段时间再回来就提示「连接已断开」。服务器与中间设备（NAT / 防火墙 / 云负载均衡）对空闲 TCP 普遍有回收超时，终端无输入输出时链路上没有任何包，连接会被中间设备悄悄回收，回来时只剩断开遮罩。设置页的「保活间隔」此前只是占位项（文案标注「当前版本暂未生效」），后端从未读取。
 - 关键改动点：

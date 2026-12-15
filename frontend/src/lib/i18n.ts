@@ -209,9 +209,9 @@ const baseZh: Record<string, string> = {
   // ===== 设置页：连接 =====
   "settings.timeout.name": "连接超时（秒）",
   "settings.timeout.desc": "建立 SSH 连接的最长等待时间，超时视为连接失败（当前版本暂未生效，预留给后续接入）。",
-  "settings.keepalive.name": "保活间隔（分钟）",
+  "settings.keepalive.name": "保活间隔（秒）",
   "settings.keepalive.desc":
-    "0 = 不主动保活，连接是否断开由服务器的空闲策略决定；-1 = 永久保持（客户端定期发心跳，永不主动断开）；正数 = 每隔多少分钟发一次心跳，连续 3 次无响应才判定连接失效。范围 -1~60，默认 0；对新建连接生效，已连接的会话需重连。",
+    "0 = 不主动保活，连接是否断开由服务器的空闲策略决定；-1 = 永久保持（客户端定期发心跳，永不主动断开）；正数 = 每隔多少秒发一次心跳，连续 3 次无响应才判定连接失效。范围 -1~3600，默认 0；对新建连接生效，已连接的会话需重连。",
 
   // ===== 设置页：X11 转发 =====
   "settings.x11.notePrefix": "MyTerm 不内置 X Server（GPL，需自行下载安装：",
@@ -529,9 +529,9 @@ const baseEn: Record<string, string> = {
   "settings.timeout.name": "Connection timeout (s)",
   "settings.timeout.desc":
     "Maximum time to establish an SSH connection before it counts as failed (not applied yet; reserved for a later integration).",
-  "settings.keepalive.name": "Keepalive interval (min)",
+  "settings.keepalive.name": "Keepalive interval (s)",
   "settings.keepalive.desc":
-    "0 = no client keepalive; the server's idle policy decides whether the connection is dropped. -1 = keep alive forever (the client sends heartbeats and never disconnects on its own). A positive value = send a heartbeat every N minutes; the connection is closed only after 3 unanswered heartbeats. Range -1..60, default 0; applies to new connections, reconnect existing sessions to take effect.",
+    "0 = no client keepalive; the server's idle policy decides whether the connection is dropped. -1 = keep alive forever (the client sends heartbeats and never disconnects on its own). A positive value = send a heartbeat every N seconds; the connection is closed only after 3 unanswered heartbeats. Range -1..3600, default 0; applies to new connections, reconnect existing sessions to take effect.",
 
   // ===== Settings: X11 forwarding =====
   "settings.x11.notePrefix": "MyTerm does not bundle an X server (GPL — install it yourself: ",

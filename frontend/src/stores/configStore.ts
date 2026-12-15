@@ -61,8 +61,8 @@ export interface AppConfig {
   cursorBlink: boolean;
   scrollbackLines: number;
   connectTimeoutSecs: number;
-  /** SSH 保活间隔（分钟）：0 = 不主动保活，-1 = 永久保持，正数 = 心跳间隔 */
-  keepaliveMinutes: number;
+  /** SSH 保活间隔（秒）：0 = 不主动保活，-1 = 永久保持，正数 = 心跳间隔 */
+  keepaliveSecs: number;
   defaultShell: string;
   showLineNumbers: boolean;
   showTimestamps: boolean;
@@ -113,7 +113,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   cursorBlink: true,
   scrollbackLines: 10_000,
   connectTimeoutSecs: 10,
-  keepaliveMinutes: 0,
+  keepaliveSecs: 0,
   defaultShell: "powershell",
   showLineNumbers: false,
   showTimestamps: false,
