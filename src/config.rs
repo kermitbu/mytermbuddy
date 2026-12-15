@@ -188,6 +188,9 @@ pub struct AppConfig {
     pub show_timestamps: bool,
     /// 复制时去掉每行行尾空白（终端习惯）
     pub copy_trim_trailing: bool,
+    /// 鼠标选中终端文本后是否自动复制到剪贴板（选择即复制，默认开启）。
+    /// 关闭后仅停止自动复制，右键菜单「复制」与复制快捷键仍可手动复制。
+    pub copy_on_select: bool,
     /// 关闭仍在运行的会话 tab 时二次确认
     pub confirm_close_running: bool,
     /// 终端执行 cd 类命令后，文件管理面板自动切到新目录（校验目录可访问才切换）
@@ -243,6 +246,7 @@ impl Default for AppConfig {
             show_line_numbers: false,
             show_timestamps: false,
             copy_trim_trailing: true,
+            copy_on_select: true,
             confirm_close_running: true,
             follow_terminal_cwd: true,
             cd_fuzzy_match: false,
@@ -377,6 +381,10 @@ showTimestamps: {show_timestamps}
 # 复制终端选区时去掉每行行尾空白
 copyTrimTrailing: {copy_trim_trailing}
 
+# 鼠标选中终端文本后是否自动复制到剪贴板（选择即复制，默认开启）。
+# 关闭后仅停止自动复制，仍可用右键菜单「复制」或复制快捷键手动复制。
+copyOnSelect: {copy_on_select}
+
 # 关闭仍有前台进程的 tab 时二次确认
 confirmCloseRunning: {confirm_close_running}
 
@@ -501,6 +509,7 @@ shortcuts:
             show_line_numbers = self.show_line_numbers,
             show_timestamps = self.show_timestamps,
             copy_trim_trailing = self.copy_trim_trailing,
+            copy_on_select = self.copy_on_select,
             confirm_close_running = self.confirm_close_running,
             follow_terminal_cwd = self.follow_terminal_cwd,
             cd_fuzzy_match = self.cd_fuzzy_match,

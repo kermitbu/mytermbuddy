@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-15 选择即复制加开关控制
+- 背景/动机：终端当前在鼠标释放完成选区时已无条件把选中文本复制到剪贴板（`TerminalCanvas.vue` 的 `onMouseUp` → `copySelection()`），这是经典终端的「选择即复制」行为，但用户无法关闭。需求是让该行为可由设置页开关控制：开启时选中即自动复制，关闭时不自动复制。
+- 关键改动点：
+  - `src/config.rs`：新增布尔配置 `copy_on_select`（默认 true），同步落到 struct / Default / `config.yaml` 注释模板 / 序列化 format 参数；结构体级 `#[serde(default)]` 让缺键的旧配置自动补默认值。
+  - `frontend/src/stores/configStore.ts`：`AppConfig` 接口与 `DEFAULT_CONFIG` 同步新增 `copyOnSelect: true`；`normalize` 用默认值展开兼容旧配置，v-model 改动由 store watch 防抖落盘。
+  - `TerminalCanvas.vue`：`onMouseUp` 的复制调用改为 `if (cfg.config.copyOnSelect) copySelection()`，零宽选区清空逻辑不变。
+  - `SettingsPage.vue`：终端分组在「复制时去掉行尾空白」后新增「选择即复制」开关；`i18n.ts` 补中英文案。
+- 约束与权衡：默认 true 保持既有行为，升级后不突变；关闭只停止自动复制，选区高亮、右键菜单「复制」、复制快捷键均不变，手动复制仍可用。仅复制链路与配置字段改动，无新依赖、无新文件，不触碰热路径/渲染。
+- 验证：`cargo check` 与 `cargo clippy -- -D warnings` 通过；`npm run build`（vue-tsc + vite）通过。
+
 ## 2026-12-14 修复 Git Bash 删除中文变半个字
 - 背景/动机：Win10 1809 等中文 Windows 上，Git Bash 会话里删除已上屏的中文时，命令行文字被删掉半截、后续整体错位。中文通过 IME 上屏走 `write_session` 写入完整 UTF-8 字节、终端按 UTF-8 解码，所以显示正常；但退格走 `handle_input` → `0x7f` → bash readline，在 C/GBK locale 下 readline 按字节删除——一次只删 1/3 个字节、只回退 1 列（中文宽 2 列），于是残留半个字并逐步错乱。
 - 关键改动点：

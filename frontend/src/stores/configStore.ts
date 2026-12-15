@@ -66,6 +66,9 @@ export interface AppConfig {
   showLineNumbers: boolean;
   showTimestamps: boolean;
   copyTrimTrailing: boolean;
+  /** 鼠标选中终端文本后是否自动复制到剪贴板（选择即复制，默认开启）；
+   *  关闭后仍可用右键菜单「复制」或复制快捷键手动复制 */
+  copyOnSelect: boolean;
   confirmCloseRunning: boolean;
   followTerminalCwd: boolean;
   /** cd 模糊跳转：按 ble.sh 模糊补全规则把单段目录名匹配到当前目录的子目录，默认关闭 */
@@ -114,6 +117,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   showLineNumbers: false,
   showTimestamps: false,
   copyTrimTrailing: true,
+  copyOnSelect: true,
   confirmCloseRunning: true,
   followTerminalCwd: true,
   cdFuzzyMatch: false,

@@ -654,6 +654,19 @@ watch(
 
         <div class="setting-row">
           <div class="setting-info">
+            <div class="setting-name">{{ t("settings.copyOnSelect.name") }}</div>
+            <div class="setting-desc">{{ t("settings.copyOnSelect.desc") }}</div>
+          </div>
+          <div class="setting-control">
+            <label class="sp-switch">
+              <input type="checkbox" v-model="cfg.config.copyOnSelect" />
+              <span class="sp-switch-track" />
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
             <div class="setting-name">{{ t("settings.confirmClose.name") }}</div>
             <div class="setting-desc">{{ t("settings.confirmClose.desc") }}</div>
           </div>

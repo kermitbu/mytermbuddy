@@ -3696,8 +3696,10 @@ const onMouseUp = (e: MouseEvent) => {
     // 零宽选区（纯点击）= 取消选择
     if (selection && selection.sr === selection.er && selection.sc === selection.ec) {
       selection = null;
-    } else {
-      copySelection(); // 释放即复制到剪贴板（经典终端「选择即复制」）
+    } else if (cfg.config.copyOnSelect) {
+      // 经典终端「选择即复制」：开关开启时释放鼠标即复制选区；
+      // 关闭时保留选区高亮但不自动写剪贴板，手动复制（右键菜单/快捷键）不受影响
+      copySelection();
     }
     dirty = true;
   }

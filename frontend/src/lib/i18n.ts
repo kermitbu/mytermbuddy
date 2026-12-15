@@ -195,6 +195,8 @@ const baseZh: Record<string, string> = {
     "应用启动后在后台检查 AtomGit 上的最新版本，发现新版本时弹窗提醒；检查失败只写日志，不打扰使用。关闭后仍可在应用菜单中手动「检查更新」。",
   "settings.copyTrim.name": "复制时去掉行尾空白",
   "settings.copyTrim.desc": "复制选中文本时裁剪每行行尾空格，避免粘贴后带出多余空白。",
+  "settings.copyOnSelect.name": "选择即复制",
+  "settings.copyOnSelect.desc": "在终端中用鼠标选中文本后自动复制到剪贴板；关闭后仍可通过右键菜单「复制」或复制快捷键手动复制。",
   "settings.confirmClose.name": "关闭运行中会话时确认",
   "settings.confirmClose.desc": "关闭仍在运行命令的终端 tab 时弹出确认，防止误关导致任务中断。",
   "settings.warnRoot.name": "root 权限预警",
@@ -509,6 +511,9 @@ const baseEn: Record<string, string> = {
   "settings.copyTrim.name": "Trim trailing whitespace on copy",
   "settings.copyTrim.desc":
     "Trim trailing spaces on each copied line so pasted text carries no extra whitespace.",
+  "settings.copyOnSelect.name": "Copy on select",
+  "settings.copyOnSelect.desc":
+    "Automatically copy text to the clipboard once you select it in the terminal. When disabled, you can still copy manually via the context menu or the copy shortcut.",
   "settings.confirmClose.name": "Confirm closing running sessions",
   "settings.confirmClose.desc":
     "Ask before closing a terminal tab that is still running a command, so a task is not interrupted by accident.",
