@@ -1,5 +1,3 @@
-# MyTerm
-
 <p align="center">
   <img src="icons/icon.png" width="96" height="96" alt="MyTerm" />
 </p>
