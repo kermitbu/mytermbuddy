@@ -157,7 +157,7 @@ onMounted(async () => {
 });
 
 // 数据摆渡事件监听：进度/冲突/完成/错误统一由 ferryStore 接收，onUnmounted 对称注销。
-// 目录对比的远端↔远端穿梭复用 ferry 事件，由 dirCompareStore 按自己的 ferryId 过滤接收。
+// 目录对比的穿梭进度/冲突/完成由后端 dir-compare-transfer-* 事件推送，按 transferId 过滤。
 onMounted(() => {
   ferry.bindEvents();
   dirCompare.bindEvents();

@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-12-15 目录对比（前端）：切换到后端流式穿梭事件
+- 背景/动机：后端已把穿梭改成统一流式传输，前端不再需要读写文件字节，改为只接收进度/冲突/完成事件。
+- 关键改动点：
+  - `frontend/src/stores/dirCompareStore.ts`：删除 `readBytes`/`writeBytes`/`ensureDir`/`transferViaFerry` 与 ferry 事件绑定；`shuttle` 只发一次 `dir_compare_transfer_start`（含 source/target 端点、两侧根目录、选中文件的相对路径列表），进度/冲突/完成/错误由 `dir-compare-transfer-*` 事件驱动；冲突决策走 `dir_compare_transfer_resolve`。
+  - `App.vue`：事件监听注释同步更新为后端传输事件。
+- 约束与权衡：前端不再持有任何文件字节，也没有 25MB 前置检查；删除仍复用既有 `local_remove`/`sftp_remove`（保留「目录需为空」语义）。
+- 验证：`npm run build`（vue-tsc 零 error）通过；需实机验证 >25MB 文件穿梭进度与冲突决策。
+
 ## 2026-12-15 目录对比：穿梭传输改为后端统一流式，移除 25MB 限制
 - 背景/动机：首版涉及本机的穿梭复用了文件管理器的 `local_read`/`local_write`/`sftp_read`/`sftp_write`，这些命令把整个文件作为 `Vec<u8>` 经 Tauri IPC 序列化成 JSON 传回前端，既慢又继承了 25MB 上限。用户指出字节不该经过前端——前端只需展示进度。
 - 关键改动点：

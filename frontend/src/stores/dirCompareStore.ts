@@ -3,8 +3,9 @@
  *
  * - 左右端点各自可选「本机」或「SSH 会话/主机」；远端连接复用 ferry_prepare 建立的
  *   fe_ 无 PTY 会话，列目录复用 sftp_list，内容一致性复用 dir_compare_hash 流式摘要。
- * - 穿梭传输按端点组合分派：涉及本机的一侧用 local_read/local_write（既有 25MB 上限），
- *   远端↔远端直接转 ferry_start（64KB 流式、不落盘），进度事件由本 store 接收。
+ * - 穿梭传输统一交给后端 dir_compare_transfer_start：本机 tokio::fs 与远端 SFTP 在后端
+ *   按 64KB 分块互传，字节不经过前端 IPC（也就没有 25MB 上限）；本 store 只收进度/冲突/
+ *   完成/错误事件并展示，冲突决策通过 dir_compare_transfer_resolve 下发。
  * - 不持有大数组深层响应式：条目列表用 shallowRef 整体替换，哈希并发用 generation 丢弃过期结果。
  */
 import { defineStore } from "pinia";
@@ -67,32 +68,42 @@ interface FerryEndpointPayload {
   publicKey?: { keyId?: string; keyData?: string; passphrase?: string };
 }
 
-/** ferry 进度/完成/错误事件 payload（只取本 store 需要的字段） */
-interface FerryProgressPayload {
-  ferryId: string;
+/** 后端 DirCompareEndpoint 入参（字段 camelCase，与 Rust serde 严格对应） */
+interface DirCompareEndpointPayload {
+  kind: CompareEndpointKind;
+  sessionId?: string;
+  displayName: string;
+}
+
+/** 后端流式传输事件 payload */
+interface TransferProgressPayload {
+  transferId: string;
   path: string;
   bytes: number;
   total: number;
   phase: string;
+  files: number;
 }
-interface FerryDonePayload {
-  ferryId: string;
-  cancelled: boolean;
-}
-interface FerryErrorPayload {
-  ferryId: string;
-  message: string;
-}
-/** 目标已存在同名文件时 ferry 发来的冲突事件 */
-interface FerryConflictPayload {
-  ferryId: string;
+interface TransferConflictPayload {
+  transferId: string;
   conflictId: number;
   path: string;
   srcSize: number;
   dstSize: number;
 }
+interface TransferDonePayload {
+  transferId: string;
+  cancelled: boolean;
+  files: number;
+  bytes: number;
+  skipped: number;
+}
+interface TransferErrorPayload {
+  transferId: string;
+  message: string;
+}
 
-/** 冲突决策字符串（与 Rust FerryDecisionKind::parse 严格对应） */
+/** 冲突决策字符串（与 Rust TransferDecisionKind::parse 严格对应） */
 export type DirCompareDecision = "overwrite" | "skip" | "overwrite_all" | "skip_all" | "cancel";
 
 /** 目录遍历护栏：防止异常软链/深层目录让对比无限进行 */
@@ -100,18 +111,14 @@ const MAX_ENTRIES = 5000;
 const MAX_DEPTH = 24;
 /** 内容哈希并发上限：避免一次发出过多 IPC 冲垮 WebView */
 const HASH_CONCURRENCY = 4;
-/** 单文件字节上限（与 local_fs / sftp 的 TRANSFER_LIMIT 一致，UI 需提示） */
-export const TRANSFER_LIMIT = 25 * 1024 * 1024;
 
 /** 拼接「基础路径 + 相对路径」，两端统一用 `/`，Windows 下 Rust 的 Path 同样接受 */
 const joinRel = (base: string, rel: string): string =>
   `${base.replace(/\/+$/, "")}/${rel.replace(/^\/+/, "")}`;
 
-/** 取父目录（`a/b/c` → `a/b`，顶层返回 `/`） */
-const parentOf = (path: string): string => {
-  const idx = path.lastIndexOf("/");
-  return idx <= 0 ? "/" : path.slice(0, idx);
-};
+/** 生成一次性传输 id（时间戳 + 随机段），避免并发任务撞名 */
+const newTransferId = (): string =>
+  `dc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 export const useDirCompareStore = defineStore("dirCompare", () => {
   // ===== state =====
@@ -131,7 +138,7 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
   const hashedPairs = ref(0);
   const notice = ref<string>("");
 
-  /** 穿梭进度（本 store 自驱动 + ferry 事件更新） */
+  /** 穿梭进度（完全由后端事件驱动） */
   const progress = ref<{
     path: string;
     bytes: number;
@@ -140,9 +147,9 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     files: number;
   } | null>(null);
   const transferring = ref(false);
-  /** 远端↔远端 ferry 任务的 ferryId（与本面板其它任务隔离） */
-  const ferryId = ref<string>("");
-  /** 待用户决策的冲突（ ferryStore 只处理自己发起的任务，这里必须自行接收） */
+  /** 当前传输任务 id（与本面板其它任务隔离） */
+  const transferId = ref<string>("");
+  /** 待用户决策的冲突 */
   const pendingConflict = ref<{
     conflictId: number;
     path: string;
@@ -185,6 +192,13 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
       : candidate.ssh?.keyData
         ? { keyData: candidate.ssh.keyData, passphrase: candidate.ssh.keyPassphrase }
         : undefined,
+  });
+
+  /** 构造后端 DirCompareEndpoint：本机无 sessionId，远端取已就绪连接 */
+  const transferEndpointOf = (endpoint: CompareEndpoint): DirCompareEndpointPayload => ({
+    kind: endpoint.kind,
+    sessionId: endpoint.kind === "remote" ? prepared.value[endpoint.key] : undefined,
+    displayName: endpoint.label,
   });
 
   /** 准备远端端点：已连接会话复用 handle，未连接主机按需建连；本机返回空串 */
@@ -277,11 +291,7 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
   /** 计算单个文件摘要：本机/远端统一走 dir_compare_hash（流式 SHA-256） */
   const hashOf = async (endpoint: CompareEndpoint, fullPath: string): Promise<string> => {
     return await invoke<string>("dir_compare_hash", {
-      endpoint: {
-        kind: endpoint.kind,
-        sessionId: endpoint.kind === "remote" ? prepared.value[endpoint.key] : undefined,
-        displayName: endpoint.label,
-      },
+      endpoint: transferEndpointOf(endpoint),
       path: fullPath,
     });
   };
@@ -387,98 +397,9 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     stats.value = next;
   };
 
-  // ===== 文件读写（穿梭涉及本机的一侧） =====
-
-  const readBytes = async (endpoint: CompareEndpoint, path: string): Promise<Uint8Array> => {
-    if (endpoint.kind === "local") {
-      return Uint8Array.from(await invoke<number[]>("local_read", { path }));
-    }
-    const sid = prepared.value[endpoint.key];
-    if (!sid) throw new Error(t("dirCompare.notReady", { name: endpoint.label }));
-    return Uint8Array.from(await invoke<number[]>("sftp_read", { sessionId: sid, path }));
-  };
-
-  const writeBytes = async (
-    endpoint: CompareEndpoint,
-    path: string,
-    data: Uint8Array,
-  ): Promise<void> => {
-    const payload = Array.from(data);
-    if (endpoint.kind === "local") {
-      await invoke("local_write", { path, data: payload });
-    } else {
-      const sid = prepared.value[endpoint.key];
-      if (!sid) throw new Error(t("dirCompare.notReady", { name: endpoint.label }));
-      await invoke("sftp_write", { sessionId: sid, path, data: payload });
-    }
-  };
-
-  /** 逐级确保目录存在：已存在则跳过，避免 mkdir 报错中断整个穿梭 */
-  const ensureDir = async (endpoint: CompareEndpoint, dir: string): Promise<void> => {
-    const segments = dir.split("/").filter(Boolean);
-    let current = dir.startsWith("/") ? "/" : "";
-    for (const segment of segments) {
-      current = current === "/" ? `/${segment}` : `${current}/${segment}`;
-      const exists =
-        endpoint.kind === "local"
-          ? await invoke<boolean>("local_path_exists", { path: current })
-          : await invoke<boolean>("sftp_path_exists", {
-              sessionId: prepared.value[endpoint.key],
-              path: current,
-            });
-      if (exists) continue;
-      if (endpoint.kind === "local") {
-        // 已确认不存在才创建，忽略「并发已创建」这类竞争错误
-        try {
-          await invoke("local_mkdir", { path: current });
-        } catch (err) {
-          console.warn("dirCompare: local_mkdir failed:", err);
-        }
-      } else {
-        try {
-          await invoke("sftp_mkdir", { sessionId: prepared.value[endpoint.key], path: current });
-        } catch (err) {
-          console.warn("dirCompare: sftp_mkdir failed:", err);
-        }
-      }
-    }
-  };
-
-  /** 远端↔远端：转交 ferry 64KB 流式转发，进度/完成由 ferry 事件驱动 */
-  const transferViaFerry = async (
-    source: CompareEndpoint,
-    sourcePath: string,
-    target: CompareEndpoint,
-    targetPath: string,
-  ): Promise<void> => {
-    const sid = newFerryId();
-    ferryId.value = sid;
-    transferring.value = true;
-    await invoke("ferry_start", {
-      params: {
-        ferryId: sid,
-        sourceSessionId: prepared.value[source.key],
-        sourcePath,
-        targets: [
-          {
-            key: "dir-compare",
-            label: target.label,
-            sessionId: prepared.value[target.key],
-            path: parentOf(targetPath),
-          },
-        ],
-      },
-    });
-  };
-
-  /** 生成一次性 ferry id（时间戳 + 随机段），避免并发任务撞名 */
-  const newFerryId = (): string =>
-    `dc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-
   /**
-   * 穿梭：把选中的条目从 from 侧复制到 to 侧。
-   * 仅复制文件条目（目录条目在 UI 上展开为它下面的文件）；远端↔远端走 ferry，
-   * 其余组合逐文件 local_read/sftp_write，字节累计驱动底部进度条。
+   * 穿梭：把选中文件从 from 侧复制到另一侧。只发一次命令，后端流式处理全部文件，
+   * 前端不碰文件字节；进度/冲突/完成由 dir-compare-transfer-* 事件驱动。
    */
   const shuttle = async (
     from: CompareEndpoint,
@@ -495,66 +416,28 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
       return;
     }
     setNotice("");
-    // 目标文件可能只存在于源侧（leftOnly/rightOnly），其 entry.rightPath/leftPath 为空；
-    // 统一由「该侧根目录 + 相对路径」现算两端完整路径。
-    const fromRoot = fromSide === "left" ? leftPath.value.trim() : rightPath.value.trim();
-    const toSide = fromSide === "left" ? "right" : "left";
-    const toRoot = toSide === "left" ? leftPath.value.trim() : rightPath.value.trim();
-    const oversized = files.find((e) => e.size > TRANSFER_LIMIT);
-    if (oversized && (from.kind === "local" || to.kind === "local")) {
-      setNotice(t("dirCompare.tooLarge", { path: oversized.relPath }), true);
-      return;
-    }
-
-    if (from.kind === "remote" && to.kind === "remote") {
-      // ferry 一次只处理一个源路径；多文件逐个提交，进度由事件累加。
-      try {
-        for (const entry of files) {
-          await transferViaFerry(from, joinRel(fromRoot, entry.relPath), to, joinRel(toRoot, entry.relPath));
-          // 等待当前 ferry 任务结束后再提交下一个（事件回调会把 transferring 置 false）
-          while (transferring.value) await new Promise((resolve) => setTimeout(resolve, 100));
-        }
-      } catch (err) {
-        transferring.value = false;
-        setNotice(t("dirCompare.shuttleFailed", { msg: String(err) }), true);
-      }
-      return;
-    }
-
+    const id = newTransferId();
+    transferId.value = id;
+    pendingConflict.value = null;
     transferring.value = true;
-    // total 用总字节数，进度条按字节推进；files 另记完成文件数，二者语义分开展示
-    const totalBytes = files.reduce((sum, e) => sum + e.size, 0);
-    progress.value = { path: "", bytes: 0, total: totalBytes, phase: "file", files: 0 };
-    let doneBytes = 0;
+    progress.value = { path: "", bytes: 0, total: 0, phase: "file", files: 0 };
+    const sourceRoot = fromSide === "left" ? leftPath.value.trim() : rightPath.value.trim();
+    const targetRoot = fromSide === "left" ? rightPath.value.trim() : leftPath.value.trim();
     try {
-      for (const entry of files) {
-        const srcPath = joinRel(fromRoot, entry.relPath);
-        const dstPath = joinRel(toRoot, entry.relPath);
-        progress.value = { ...progress.value!, path: entry.relPath, phase: "file", bytes: doneBytes };
-        await ensureDir(to, parentOf(dstPath));
-        const bytes = await readBytes(from, srcPath);
-        await writeBytes(to, dstPath, bytes);
-        doneBytes += bytes.length;
-        progress.value = {
-          path: entry.relPath,
-          bytes: doneBytes,
-          total: totalBytes,
-          phase: "file",
-          files: progress.value!.files + 1,
-        };
-      }
-      progress.value = {
-        path: "",
-        bytes: doneBytes,
-        total: totalBytes,
-        phase: "done",
-        files: files.length,
-      };
-      setNotice(t("dirCompare.shuttleDone", { count: files.length }));
+      await invoke("dir_compare_transfer_start", {
+        params: {
+          transferId: id,
+          source: transferEndpointOf(from),
+          sourceRoot,
+          target: transferEndpointOf(to),
+          targetRoot,
+          relPaths: files.map((entry) => entry.relPath),
+        },
+      });
     } catch (err) {
-      setNotice(t("dirCompare.shuttleFailed", { msg: String(err) }), true);
-    } finally {
       transferring.value = false;
+      transferId.value = "";
+      setNotice(t("dirCompare.shuttleFailed", { msg: String(err) }), true);
     }
   };
 
@@ -591,20 +474,21 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     }
   };
 
-  // ===== ferry 事件（远端↔远端穿梭进度） =====
+  // ===== 后端事件 =====
 
-  const onFerryProgress = (payload: FerryProgressPayload) => {
-    if (payload.ferryId !== ferryId.value) return;
+  const onProgress = (payload: TransferProgressPayload) => {
+    if (payload.transferId !== transferId.value) return;
     progress.value = {
       path: payload.path,
       bytes: payload.bytes,
       total: payload.total,
       phase: payload.phase,
-      files: progress.value?.files ?? 0,
+      files: payload.files,
     };
   };
-  const onFerryConflict = (payload: FerryConflictPayload) => {
-    if (payload.ferryId !== ferryId.value) return;
+
+  const onConflict = (payload: TransferConflictPayload) => {
+    if (payload.transferId !== transferId.value) return;
     pendingConflict.value = {
       conflictId: payload.conflictId,
       path: payload.path,
@@ -616,11 +500,11 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
   /** 把用户决策提交给后端，任务从挂起处继续 */
   const resolveConflict = async (decision: DirCompareDecision) => {
     const pending = pendingConflict.value;
-    if (!pending || !ferryId.value) return;
+    if (!pending || !transferId.value) return;
     pendingConflict.value = null;
     try {
-      await invoke("ferry_resolve", {
-        ferryId: ferryId.value,
+      await invoke("dir_compare_transfer_resolve", {
+        transferId: transferId.value,
         conflictId: pending.conflictId,
         decision,
       });
@@ -630,20 +514,34 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     }
   };
 
-  const onFerryDone = (payload: FerryDonePayload) => {
-    if (payload.ferryId !== ferryId.value) return;
+  const onDone = (payload: TransferDonePayload) => {
+    if (payload.transferId !== transferId.value) return;
     transferring.value = false;
+    transferId.value = "";
     pendingConflict.value = null;
-    setNotice(payload.cancelled ? t("dirCompare.cancelled") : t("dirCompare.shuttleDoneFerry"));
+    progress.value = {
+      path: "",
+      bytes: payload.bytes,
+      total: payload.bytes,
+      phase: "done",
+      files: payload.files,
+    };
+    setNotice(
+      payload.cancelled
+        ? t("dirCompare.cancelled")
+        : t("dirCompare.shuttleDone", { count: payload.files }),
+    );
   };
-  const onFerryError = (payload: FerryErrorPayload) => {
-    if (payload.ferryId !== ferryId.value) return;
+
+  const onError = (payload: TransferErrorPayload) => {
+    if (payload.transferId !== transferId.value) return;
     transferring.value = false;
+    transferId.value = "";
     pendingConflict.value = null;
     setNotice(t("dirCompare.shuttleFailed", { msg: payload.message }), true);
   };
 
-  /** 注册 ferry 事件（App.vue onMounted 调用一次），单个失败不影响其它监听 */
+  /** 注册传输事件（App.vue onMounted 调用一次），单个失败不影响其它监听 */
   const bindEvents = () => {
     const add = async <T>(name: string, handler: (event: { payload: T }) => void) => {
       try {
@@ -654,10 +552,10 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
         console.warn(`dirCompare: listen ${name} failed:`, err);
       }
     };
-    void add<FerryProgressPayload>("ferry-progress", (e) => onFerryProgress(e.payload));
-    void add<FerryDonePayload>("ferry-done", (e) => onFerryDone(e.payload));
-    void add<FerryErrorPayload>("ferry-error", (e) => onFerryError(e.payload));
-    void add<FerryConflictPayload>("ferry-conflict", (e) => onFerryConflict(e.payload));
+    void add<TransferProgressPayload>("dir-compare-transfer-progress", (e) => onProgress(e.payload));
+    void add<TransferConflictPayload>("dir-compare-transfer-conflict", (e) => onConflict(e.payload));
+    void add<TransferDonePayload>("dir-compare-transfer-done", (e) => onDone(e.payload));
+    void add<TransferErrorPayload>("dir-compare-transfer-error", (e) => onError(e.payload));
   };
 
   /** 对称注销监听与计时（App.vue onUnmounted 调用） */
@@ -689,7 +587,7 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     notice,
     progress,
     transferring,
-    ferryId,
+    transferId,
     pendingConflict,
     resolveConflict,
     setNotice,
