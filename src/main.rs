@@ -168,6 +168,8 @@ fn main() {
         .manage(sftp::EditWatchRegistry::new())
         // 数据摆渡任务注册表：下发取消/冲突决策，任务结束自摘除
         .manage(ferry::FerryRegistry::new())
+        // 目录对比穿梭任务注册表：下发取消/冲突决策，任务结束自摘除
+        .manage(dir_compare::DirCompareRegistry::new())
         // 本机 X Server 生命周期（X11 转发需要时按需拉起用户已安装的 VcXsrv，进程退出时 Drop 回收）
         .manage(session::ssh::XServerManager::new())
         .manage(shell_integration::PendingOpenDirectory::new(
@@ -383,6 +385,9 @@ fn main() {
             ferry::ferry_cancel,
             ferry::ferry_release,
             dir_compare::dir_compare_hash,
+            dir_compare::dir_compare_transfer_start,
+            dir_compare::dir_compare_transfer_cancel,
+            dir_compare::dir_compare_transfer_resolve,
             local_fs::local_cwd,
             local_fs::local_list,
             local_fs::local_read,

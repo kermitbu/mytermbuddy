@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-15 目录对比：穿梭传输改为后端统一流式，移除 25MB 限制
+- 背景/动机：首版涉及本机的穿梭复用了文件管理器的 `local_read`/`local_write`/`sftp_read`/`sftp_write`，这些命令把整个文件作为 `Vec<u8>` 经 Tauri IPC 序列化成 JSON 传回前端，既慢又继承了 25MB 上限。用户指出字节不该经过前端——前端只需展示进度。
+- 关键改动点：
+  - `src/dir_compare.rs` 新增统一流式传输：`TransferReader`/`TransferWriter` 枚举包住本机 `tokio::fs::File` 与远端 SFTP `File`（远端变体 Box 化以满足 clippy），64KB 分块、每块检查取消；命令 `dir_compare_transfer_start`（sync，spawn 后台任务）/`dir_compare_transfer_cancel`/`dir_compare_transfer_resolve`，`DirCompareRegistry` 登记表持有 watch channel 下发取消与冲突决策。
+  - 目标父目录自动创建（本机 `create_dir_all`，远端逐级 `metadata`+`create_dir`）；同名冲突支持 覆盖/跳过/全部覆盖/全部跳过/取消 且「应用到全部」只对冲突文件生效；进度按 1MB/100ms 节流，事件 `dir-compare-transfer-progress/conflict/done/error`。
+  - 路径护栏：`join_transfer_path` 拒绝绝对路径、`..`、反斜杠与 NUL；本机沿用 `checked_local_path`。
+  - `src/main.rs` 注入 `DirCompareRegistry` 并注册三个 command；单测覆盖路径护栏与决策解析。
+- 约束与权衡：四种端点组合（本机↔本机、本机↔远端、远端↔本机、远端↔远端）统一走这条后端流式路径，远端↔远端不再转 ferry；字节全程不经过前端 IPC，因此 25MB 上限不再适用。取消在下一个 64KB 块边界生效，已写入文件不回滚（与 ferry 同语义）。无断点续传：按大小判定冲突后只提供覆盖/跳过。
+- 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings` 通过（零 warning），`cargo test dir_compare` 5 项通过；需实机验证大文件（>25MB）本机↔远端穿梭与远端冲突决策。
+
 ## 2026-12-15 目录对比：新增双栏对比/穿梭同步主区标签页
 - 背景/动机：用户需要类似 FreeCommander 的工具，对比两台机器（本机/SSH）目录内文件的多少与内容一致性，左右穿梭复制、右键删除，并展示同步进度。侧栏仅 280~320px 放不下双栏+穿梭按钮，因此做成主区独立标签页，由 dock 图标/Alt+Shift+E 打开。
 - 关键改动点：
