@@ -252,6 +252,7 @@ export const enPanels: Record<string, string> = {
   "ferry.skippedPath": "Skipped: {path}",
   "ferry.accumulated": "Total {size}",
   "ferry.currentPercent": " · {pct}% now",
+  "ferry.stalled": "No progress for {secs}s: waiting for the remote side or link retransmission; the transfer is still running",
   "ferry.failedTargets": "Failed targets",
   "ferry.selectSourceFirst": "Select a source endpoint first",
 
@@ -287,6 +288,11 @@ export const enPanels: Record<string, string> = {
   "dialog.ferryConflict.skipAll": "Skip all",
   "dialog.ferryConflict.overwrite": "Overwrite",
   "dialog.ferryConflict.overwriteAll": "Overwrite all",
+  "dialog.ferryConflict.sizeInfo": "Target has {dst}, source is {src}",
+  "dialog.ferryConflict.resume": "Resume",
+  "dialog.ferryConflict.resumeAll": "Resume all",
+  "dialog.ferryConflict.resumeHint":
+    "Resume continues writing from the end of the target file (requires the source file to be unchanged since the interruption). A target that already matches the source size is treated as complete and skipped.",
 
   // ===== SftpPanel =====
   "sftp.pathPlaceholder": "Type a path and press Enter",

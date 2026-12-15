@@ -246,6 +246,7 @@ export const zhPanels: Record<string, string> = {
   "ferry.skippedPath": "跳过：{path}",
   "ferry.accumulated": "累计 {size}",
   "ferry.currentPercent": " · 当前 {pct}%",
+  "ferry.stalled": "已 {secs} 秒没有进度：可能在等待对端响应或链路重传，任务仍在继续",
   "ferry.failedTargets": "失败目标",
   "ferry.selectSourceFirst": "请先选择源端点",
 
@@ -279,6 +280,11 @@ export const zhPanels: Record<string, string> = {
   "dialog.ferryConflict.skipAll": "全部跳过",
   "dialog.ferryConflict.overwrite": "覆盖",
   "dialog.ferryConflict.overwriteAll": "全部覆盖",
+  "dialog.ferryConflict.sizeInfo": "目标已有 {dst}，源文件 {src}",
+  "dialog.ferryConflict.resume": "续传",
+  "dialog.ferryConflict.resumeAll": "全部续传",
+  "dialog.ferryConflict.resumeHint":
+    "续传从目标文件末尾继续写入（前提：源文件自上次中断后未被修改）。目标大小已等于源文件时按完成处理并跳过。",
 
   // ===== SftpPanel：文件管理 =====
   "sftp.pathPlaceholder": "输入路径后回车跳转",

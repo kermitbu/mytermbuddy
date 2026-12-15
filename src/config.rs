@@ -914,6 +914,12 @@ impl ConfigState {
             .unwrap_or(false)
     }
 
+    /// 当前 SSH 保活间隔（秒）：0 表示禁用。数据摆渡建连时据此设置 keepalive_interval，
+    /// 避免长时间静默的半死连接一直挂着不报错。
+    pub fn keepalive_secs(&self) -> u64 {
+        self.config.lock().map(|c| c.keepalive_secs).unwrap_or(30)
+    }
+
     /// 当前是否开启诊断日志（cursor-trace 黑匣子）：启动加载配置时同步到收集开关
     pub fn enable_diagnostics(&self) -> bool {
         self.config

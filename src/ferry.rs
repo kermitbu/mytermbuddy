@@ -6,13 +6,15 @@
 //! 连接句柄登记在 `SessionRegistry` 中，传输结束后由前端调用 `ferry_release` 回收。
 
 use russh_sftp::client::SftpSession;
+use russh_sftp::protocol::OpenFlags;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
+use std::io::SeekFrom;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::watch;
 
 use crate::session::ssh::{self, SshConnectParams};
@@ -31,6 +33,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_TARGETS: usize = 32;
 /// 路径长度上限（IPC 护栏）。
 const MAX_PATH_LEN: usize = 4096;
+/// 摆渡 SFTP 单请求超时（秒）。russh-sftp 默认 10 秒，且计时从「请求入队」开始：
+/// 大文件长跑时链路一旦降速，队尾请求还没轮到就被判超时，整个文件随之中断。
+/// 放宽到 60 秒，让慢链路有足够时间排空队列，同时仍能在连接真死时给出错误。
+const SFTP_REQUEST_TIMEOUT_SECS: u64 = 60;
 
 /// 冲突决策（前端 `ferry_resolve` 的字符串参数经此枚举收窄，禁止信任任意字符串）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +45,10 @@ enum FerryDecisionKind {
     Skip,
     OverwriteAll,
     SkipAll,
+    /// 从目标文件已有末尾继续写（仅当 `0 < 目标大小 < 源大小`）
+    Resume,
+    /// 后续所有可续传文件都自动续传，大小已一致的视为完成跳过
+    ResumeAll,
     Cancel,
 }
 
@@ -50,6 +60,8 @@ impl FerryDecisionKind {
             "skip" => Ok(Self::Skip),
             "overwrite_all" => Ok(Self::OverwriteAll),
             "skip_all" => Ok(Self::SkipAll),
+            "resume" => Ok(Self::Resume),
+            "resume_all" => Ok(Self::ResumeAll),
             "cancel" => Ok(Self::Cancel),
             other => Err(format!("unknown ferry decision: {other}")),
         }
@@ -191,6 +203,10 @@ pub struct FerryConflict {
     pub conflict_id: u32,
     pub target_key: String,
     pub path: String,
+    /// 源文件大小（0 表示服务端未给出，此时不提供续传）
+    pub src_size: u64,
+    /// 目标上已有文件大小，用于展示与「续传」可用性判断
+    pub dst_size: u64,
 }
 
 /// 单个目标的传输结果。
@@ -372,8 +388,22 @@ pub fn ferry_start(
     let jobs_for_task = FerryRegistry {
         tasks: Arc::clone(&jobs.tasks),
     };
-    tauri::async_runtime::spawn(async move {
+    let handle = tauri::async_runtime::spawn(async move {
         run_transfer(app_for_task, jobs_for_task, params, cancel_rx, decision_rx).await;
+    });
+    // 兜底：任务 panic 时 tokio 只把错误放进 JoinHandle，前端收不到任何事件——
+    // 表现就是进度区永久停在最后一次事件、「取消」一直可点且没有任何报错。
+    // 这里由监督任务等待句柄，异常结束时补发 ferry-error 并摘除任务登记。
+    let panic_app = app.clone();
+    let panic_ferry_id = ferry_id.clone();
+    let panic_jobs = FerryRegistry {
+        tasks: Arc::clone(&jobs.tasks),
+    };
+    tauri::async_runtime::spawn(async move {
+        if handle.await.is_err() {
+            emit_error(&panic_app, &panic_ferry_id, "摆渡任务异常终止（内部错误）");
+            drop_task(&panic_jobs, &panic_ferry_id);
+        }
     });
     Ok(ferry_id)
 }
@@ -453,6 +483,8 @@ async fn run_transfer(
         drop_task(&jobs, ferry_id);
         return;
     };
+    // 大文件长跑专用超时（默认 10 秒会误杀慢链路），在开完 channel 后立即生效
+    source_sftp.set_timeout(SFTP_REQUEST_TIMEOUT_SECS);
 
     let mut results = Vec::with_capacity(params.targets.len());
     let mut cancelled = false;
@@ -525,6 +557,8 @@ async fn transfer_to_target(
             return Err("目标连接已断开".to_string());
         };
         let dst_sftp = open_sftp(&handle).await?;
+        // 与源端同一口径：慢链路/大文件不应因默认 10 秒请求超时被误杀
+        dst_sftp.set_timeout(SFTP_REQUEST_TIMEOUT_SECS);
         let outcome = transfer_tree(
             app,
             source_sftp,
@@ -757,7 +791,11 @@ fn join_sftp_path(base: &str, name: &str) -> Result<String, String> {
 
 /// 复制单个文件：有界 64KB 分块 + 每块 select 取消；目标已存在时等待冲突决策。
 ///
-/// 返回写入字节数；`u64::MAX` 是「用户选择跳过」的哨兵值（跳过不计入统计）。
+/// 断点续传：目标已有同名文件且 `0 < 目标大小 < 源大小` 时可选「续传」——源端 seek 到
+/// 目标末尾、目标端不截断直接续写，进度从已传字节继续累计。判定只比大小、不做内容校验，
+/// 前提是两次之间源文件前缀没变；目标大小已等于源大小视为已完成，续传模式下直接跳过。
+///
+/// 返回写入字节数（续传时含目标端已存在的部分）；`u64::MAX` 是「用户选择跳过」的哨兵值。
 #[allow(clippy::too_many_arguments)]
 async fn copy_file(
     app: &AppHandle,
@@ -776,42 +814,88 @@ async fn copy_file(
         return Err("已取消".into());
     }
 
-    // 冲突检查：metadata 成功且不是目录 → 目标上已有同名文件。
-    let exists = matches!(target.metadata(dst_path).await, Ok(m) if !m.file_type().is_dir());
-    if exists && *sticky != Some(FerryDecisionKind::OverwriteAll) {
-        let conflict_id = NEXT_CONFLICT_ID.fetch_add(1, Ordering::Relaxed);
-        let _ = app.emit(
-            "ferry-conflict",
-            FerryConflict {
-                ferry_id: ferry_id.to_string(),
-                conflict_id,
-                target_key: target_key.to_string(),
-                path: dst_path.to_string(),
-            },
-        );
-        // 等待决策期间仍要响应取消：select! 两路都检查，conflict_id 不匹配视为过期继续等。
-        let kind = loop {
-            tokio::select! {
-                _ = decision_rx.changed() => {
-                    let decision = *decision_rx.borrow();
-                    if decision.conflict_id == conflict_id {
-                        break decision.kind;
+    // 目标现状：Some(size) 表示已有同名文件（非目录），None 表示不存在或是目录。
+    // 大小直接用于续传判定与冲突弹窗展示，避免多查一次 metadata。
+    let dst_size = match target.metadata(dst_path).await {
+        Ok(m) if !m.file_type().is_dir() => Some(m.size.unwrap_or(0)),
+        _ => None,
+    };
+    // 只有「目标已写了一部分且源大小已知」才谈得上续传：相等视为已完成、更大视为异常
+    let resumable = matches!(dst_size, Some(dst) if dst > 0 && total > 0 && dst < total);
+    let mut resume_from = 0u64;
+
+    if let Some(dst) = dst_size {
+        match *sticky {
+            // 全部覆盖：走 create（截断）从头写
+            Some(FerryDecisionKind::OverwriteAll) => {}
+            // 全部跳过
+            Some(FerryDecisionKind::SkipAll) => {
+                emit_progress(app, ferry_id, target_key, src_path, 0, 0, "skip");
+                return Ok(u64::MAX);
+            }
+            // 全部续传：能续的直接续；空文件从头写；其余（大小已一致 / 目标反而更大）
+            // 一律跳过，宁可少传也不在「全部续传」语义下静默覆盖用户已有数据
+            Some(FerryDecisionKind::ResumeAll) => {
+                if resumable {
+                    resume_from = dst;
+                } else if dst > 0 {
+                    emit_progress(app, ferry_id, target_key, src_path, 0, 0, "skip");
+                    return Ok(u64::MAX);
+                }
+            }
+            // 其余情况（正常只有 None）：逐个文件弹窗确认
+            _ => {
+                let conflict_id = NEXT_CONFLICT_ID.fetch_add(1, Ordering::Relaxed);
+                let _ = app.emit(
+                    "ferry-conflict",
+                    FerryConflict {
+                        ferry_id: ferry_id.to_string(),
+                        conflict_id,
+                        target_key: target_key.to_string(),
+                        path: dst_path.to_string(),
+                        src_size: total,
+                        dst_size: dst,
+                    },
+                );
+                // 等待决策期间仍要响应取消：select! 两路都检查，conflict_id 不匹配视为过期继续等。
+                let kind = loop {
+                    tokio::select! {
+                        _ = decision_rx.changed() => {
+                            let decision = *decision_rx.borrow();
+                            if decision.conflict_id == conflict_id {
+                                break decision.kind;
+                            }
+                        }
+                        _ = cancel_rx.changed(), if *cancel_rx.borrow() => break FerryDecisionKind::Cancel,
+                    }
+                };
+                match kind {
+                    FerryDecisionKind::Skip | FerryDecisionKind::SkipAll => {
+                        if kind == FerryDecisionKind::SkipAll {
+                            *sticky = Some(FerryDecisionKind::SkipAll);
+                        }
+                        emit_progress(app, ferry_id, target_key, src_path, 0, 0, "skip");
+                        return Ok(u64::MAX); // 跳过哨兵：调用方不计入统计
+                    }
+                    FerryDecisionKind::Cancel => return Err("已取消".into()),
+                    FerryDecisionKind::OverwriteAll => {
+                        *sticky = Some(FerryDecisionKind::OverwriteAll);
+                    }
+                    FerryDecisionKind::Overwrite => {}
+                    // 续传：大小条件不满足时按跳过处理，不拿覆盖兜底（避免误删已有数据）
+                    FerryDecisionKind::Resume | FerryDecisionKind::ResumeAll => {
+                        if kind == FerryDecisionKind::ResumeAll {
+                            *sticky = Some(FerryDecisionKind::ResumeAll);
+                        }
+                        if resumable {
+                            resume_from = dst;
+                        } else {
+                            emit_progress(app, ferry_id, target_key, src_path, 0, 0, "skip");
+                            return Ok(u64::MAX);
+                        }
                     }
                 }
-                _ = cancel_rx.changed(), if *cancel_rx.borrow() => break FerryDecisionKind::Cancel,
             }
-        };
-        match kind {
-            FerryDecisionKind::Skip | FerryDecisionKind::SkipAll => {
-                if kind == FerryDecisionKind::SkipAll {
-                    *sticky = Some(FerryDecisionKind::SkipAll);
-                }
-                emit_progress(app, ferry_id, target_key, src_path, 0, 0, "skip");
-                return Ok(u64::MAX); // 跳过哨兵：调用方不计入统计
-            }
-            FerryDecisionKind::Cancel => return Err("已取消".into()),
-            FerryDecisionKind::OverwriteAll => *sticky = Some(FerryDecisionKind::OverwriteAll),
-            FerryDecisionKind::Overwrite => {}
         }
     }
 
@@ -819,14 +903,44 @@ async fn copy_file(
         .open(src_path)
         .await
         .map_err(|e| format!("打开源文件失败: {e}: {src_path}"))?;
-    let mut dst_file = target
-        .create(dst_path)
-        .await
-        .map_err(|e| format!("创建目标文件失败: {e}: {dst_path}"))?;
+    let mut dst_file = if resume_from > 0 {
+        // 续传：目标不截断，把写指针移到已有末尾；源端跳到同一偏移继续读
+        let mut file = target
+            .open_with_flags(dst_path, OpenFlags::WRITE)
+            .await
+            .map_err(|e| format!("打开目标文件失败: {e}: {dst_path}"))?;
+        file.seek(SeekFrom::Start(resume_from))
+            .await
+            .map_err(|e| format!("目标端定位续传位置失败: {e}: {dst_path}"))?;
+        src_file
+            .seek(SeekFrom::Start(resume_from))
+            .await
+            .map_err(|e| format!("源端定位续传位置失败: {e}: {src_path}"))?;
+        file
+    } else {
+        target
+            .create(dst_path)
+            .await
+            .map_err(|e| format!("创建目标文件失败: {e}: {dst_path}"))?
+    };
+
+    // 续传：先推一次断点位置，让面板立刻显示从当前百分比继续，而不是等第一块数据
+    if resume_from > 0 {
+        emit_progress(
+            app,
+            ferry_id,
+            target_key,
+            src_path,
+            resume_from,
+            total,
+            "file",
+        );
+    }
 
     // 栈上预分配的 64KB 缓冲；拷贝循环里零堆分配，内存与文件大小无关。
     let mut buf = vec![0u8; COPY_CHUNK];
-    let mut sent = 0u64;
+    // 续传时从已有末尾起算，百分比与累计字节都接着上次的进度
+    let mut sent = resume_from;
     let mut pending = 0u64;
     let mut last_emit = Instant::now();
     loop {

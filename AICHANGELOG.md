@@ -1,5 +1,34 @@
 # AI 变更记录
 
+## 2026-12-15 数据摆渡：断点续传
+- 背景/动机：380G 级单文件中断后只能从头重传，代价极高。目标端上一次中断留下的半截文件应当可以从断点继续写。
+- 关键改动点：
+  - `src/ferry.rs`：`FerryDecisionKind` 新增 `Resume` / `ResumeAll`（`ferry_resolve` 接受 `resume` / `resume_all`）；`FerryConflict` 事件新增 `src_size` / `dst_size`；`copy_file` 先读目标 `metadata` 拿已有大小，满足 `0 < 目标大小 < 源大小` 时可选续传——源端 `seek` 到断点、目标端用 `open_with_flags(WRITE)` 不截断并 `seek` 到同一偏移，进度与累计从断点继续；目标大小已等于源大小按完成跳过（「全部续传」下自动），目标反而更大一律跳过，不静默覆盖。
+  - 前端：`FerryDecision` 增加 `resume` / `resume_all`，冲突 payload 增加 `srcSize` / `dstSize`；`FerryConflictDialog` 在可续传时展示「目标已有 X，源文件 Y」与续传说明，并新增「续传」「全部续传」按钮；面板与弹窗的字节格式化补 GB 档。
+  - i18n 中英分片新增 `dialog.ferryConflict.sizeInfo` / `resume` / `resumeAll` / `resumeHint`。
+- 约束与权衡：续传只按大小判定、不做内容校验（前提是源文件自中断后未被修改，弹窗已注明）；不引入跨进程的续传记录，断点就是目标端文件当前大小，因此也能续传其他工具写了一半的文件（由用户确认）；「全部续传」遇到目标大小已一致或更大一律跳过，绝不静默覆盖；放弃续传只能选「覆盖」（重新截断从头写），「跳过」则保留目标现状。续传仍走 64KB 分块、取消与冲突机制，内存占用与文件大小无关。
+- 验证：`cargo check`、`cargo clippy -- -D warnings`、`npm run build` 通过；实机需用中断过的大文件验证续传后目标大小与源一致、进度从断点百分比继续。
+
+## 2026-12-15 数据摆渡：停滞可见性与大文件长跑加固
+- 背景/动机：摆渡一个 380G 单文件时进度停在 32% 很久、界面没有任何提示，之后又自行恢复。排查出三类问题：① 失败/结束时不清进度区，错误提示 5 秒自动消失，看起来就像卡死；② 后端 SFTP 沿用 russh-sftp 默认 10 秒请求超时，且计时从「请求入队」开始，慢链路会把队尾请求误判超时（长跑大文件尤其容易）；③ ferry 建连用 `Config::default()`，保活关闭，且任务 panic 后 JoinHandle 被丢弃，前端收不到任何事件。
+- 关键改动点：
+  - `frontend/src/stores/ferryStore.ts`：新增 `stalledSeconds` 与停滞看门狗——传输中每秒比对「最近一次进度事件时间」，≥30 秒才写入计数，收到任何进度事件立即清零；`setNotice` 增加 `sticky` 参数，失败提示不再 5 秒后消失；`start`/`onDone`/`onError` 启停看门狗，`unbindEvents` 统一清计时器。
+  - `frontend/src/components/DataFerryPanel.vue`：非传输态隐藏进度条与「当前 x%」，避免失败后停在 32% 仍像在跑；传输中停滞时显示「已 N 秒没有进度…」并新增 `.ferry-stall` 样式。
+  - `src/ferry.rs`：源/目标 SFTP 会话开好后调用 `set_timeout(60)`，慢链路不再被 10 秒默认值误杀；`ferry_start` 增加监督任务等待 JoinHandle，任务 panic 时补发 `ferry-error` 并摘除任务登记。
+  - `src/session/ssh.rs`：`ferry_connect` 按配置 `keepaliveSecs` 设置 `keepalive_interval`（0 表示禁用）。
+  - `src/config.rs`：新增 `ConfigState::keepalive_secs()` 访问器。
+  - i18n 中英分片新增 `ferry.stalled`。
+- 约束与权衡：只给 ferry 建连启用保活，主会话连接路径未动，设置页「当前版本暂未生效」的说明仍成立；停滞只做提示不主动中断，避免把还能自愈的慢链路直接判死；60 秒请求超时仍能在连接真死时给出错误；本轮不做断点续传，中断后重传仍需从头开始。
+- 验证：`cargo check`、`cargo clippy -- -D warnings`、`npm run build` 通过；`cargo fmt --all` 因仓库存在其他未格式化文件会扩散无关改动，本次只按规范排版了自己改动的行。实机需用户确认：长跑时停滞提示出现且进度恢复后自动消失、失败时提示常驻。
+
+## 2026-12-15 修复数据摆渡进度区累计字节长时间显示 0
+- 背景/动机：摆渡过程中进度区「累计 X」在同步期间一直是 0 B。根因是后端 `done` 进度事件只在该文件 `close()` 落盘确认后才推送，前端 `doneBytes` 只累加已完成文件；传单个大文件（或目录里的第一个大文件）时整个过程都没有「已完成文件」，展示值必然恒为 0。原实现把「当前文件已传字节」单独放在 `bytes` 里，只用于算当前文件百分比。
+- 关键改动点：
+  - `frontend/src/components/DataFerryPanel.vue`：新增 `accumulatedBytes()`，累计展示值 = `doneBytes + (phase === "file" ? bytes : 0)`，模板改用该函数。
+  - `frontend/src/stores/ferryStore.ts`：`doneBytes` 字段注释补明「不含在途文件，面板展示时另加当前文件已传部分」。
+- 约束与权衡：不改后端事件协议与 1MB/100ms 节流，不改 `doneBytes` 语义（保持「已完成文件」口径，与 `files` 计数一致），只在展示层合成。`done` 阶段的同一份字节已计入 `doneBytes`，故不再相加，累计值单调不减；`skip` 阶段不计入。若传输被取消，当前文件已写入部分按后端语义本就可能不完整，展示值随之停在中断处。
+- 验证：`npm run build`（vue-tsc + vite）通过；实机需用户确认传大文件时累计字节随进度增长、文件完成后不再跳变。
+
 ## 2026-12-15 选择即复制加开关控制
 - 背景/动机：终端当前在鼠标释放完成选区时已无条件把选中文本复制到剪贴板（`TerminalCanvas.vue` 的 `onMouseUp` → `copySelection()`），这是经典终端的「选择即复制」行为，但用户无法关闭。需求是让该行为可由设置页开关控制：开启时选中即自动复制，关闭时不自动复制。
 - 关键改动点：

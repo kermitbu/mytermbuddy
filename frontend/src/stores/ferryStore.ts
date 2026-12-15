@@ -74,6 +74,10 @@ interface FerryConflictPayload {
   conflictId: number;
   targetKey: string;
   path: string;
+  /** 源文件大小（0 表示服务端未给出，此时不提供续传） */
+  srcSize: number;
+  /** 目标已有文件大小 */
+  dstSize: number;
 }
 
 /** 单目标结果（与 Rust FerryTargetResult 对应） */
@@ -111,10 +115,21 @@ export interface FerryPendingConflict {
   conflictId: number;
   targetKey: string;
   path: string;
+  /** 源文件大小（0 表示未知） */
+  srcSize: number;
+  /** 目标已有文件大小 */
+  dstSize: number;
 }
 
 /** 冲突决策：与 Rust FerryDecisionKind::parse 的字符串严格对应 */
-export type FerryDecision = "overwrite" | "skip" | "overwrite_all" | "skip_all" | "cancel";
+export type FerryDecision =
+  | "overwrite"
+  | "skip"
+  | "overwrite_all"
+  | "skip_all"
+  | "resume"
+  | "resume_all"
+  | "cancel";
 
 /** 生成一次性 ferry id：时间戳 + 随机段，避免并发任务撞名。 */
 const newFerryId = (): string =>
@@ -156,7 +171,7 @@ export const useFerryStore = defineStore("ferry", () => {
         files: number;
         /** 已跳过条目数 */
         skipped: number;
-        /** 已完成文件的累计字节 */
+        /** 已完成文件的累计字节（不含在途文件；面板展示时另加当前文件已传部分） */
         doneBytes: number;
       }
     >
@@ -164,6 +179,8 @@ export const useFerryStore = defineStore("ferry", () => {
   const results = ref<FerryTargetResult[]>([]);
   const cancelled = ref(false);
   const notice = ref<string>("");
+  /** 连续无进度事件的秒数：仅在传输中且超过 STALL_HINT_SECS 时大于 0，面板据此提示「停滞」 */
+  const stalledSeconds = ref(0);
 
   const showBrowseDialog = ref(false);
   const browseMode = ref<"source" | "target">("source");
@@ -185,16 +202,27 @@ export const useFerryStore = defineStore("ferry", () => {
   const NOTICE_TTL = 5000;
   /** 端点「连接失败」标记存活时长：比通用提示略长，便于对照列表定位失败端点。 */
   const ERROR_TTL = 8000;
+  /** 停滞提示阈值：正常传输时后端每 100ms 最多推一次进度，连续这么久没有任何事件即视为停滞。 */
+  const STALL_HINT_SECS = 30;
 
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   const errorTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** 停滞看门狗：传输中每秒比对「最近一次进度事件时间」，事件恢复后自动清零。 */
+  let watchdogTimer: ReturnType<typeof setInterval> | null = null;
+  /** 最近一次收到进度事件的时间戳（毫秒）；非响应式，只供看门狗计算。 */
+  let lastProgressAt = 0;
 
-  /** 统一提示入口：新提示重置计时，到点自动清空。 */
-  const setNotice = (message: string) => {
+  /**
+   * 统一提示入口：新提示重置计时，到点自动清空。
+   *
+   * `sticky` 用于失败类提示：错误信息不能被 5 秒计时吞掉，否则用户只看到
+   * 进度区停在半路却没有任何原因（失败目标列表在面板下方，容易漏看）。
+   */
+  const setNotice = (message: string, sticky = false) => {
     notice.value = message;
     if (noticeTimer !== null) clearTimeout(noticeTimer);
     noticeTimer = null;
-    if (message) {
+    if (message && !sticky) {
       noticeTimer = setTimeout(() => {
         notice.value = "";
         noticeTimer = null;
@@ -207,6 +235,23 @@ export const useFerryStore = defineStore("ferry", () => {
     if (noticeTimer !== null) clearTimeout(noticeTimer);
     noticeTimer = null;
     notice.value = "";
+  };
+
+  /** 停止停滞看门狗并清空计数（传输结束 / 监听注销时调用）。 */
+  const stopWatchdog = () => {
+    if (watchdogTimer !== null) clearInterval(watchdogTimer);
+    watchdogTimer = null;
+    stalledSeconds.value = 0;
+  };
+
+  /** 启动停滞看门狗：每秒计算距上次进度事件的间隔，只有超过阈值才写入 stalledSeconds。 */
+  const startWatchdog = () => {
+    stopWatchdog();
+    lastProgressAt = Date.now();
+    watchdogTimer = setInterval(() => {
+      const secs = Math.floor((Date.now() - lastProgressAt) / 1000);
+      stalledSeconds.value = secs >= STALL_HINT_SECS ? secs : 0;
+    }, 1000);
   };
 
   /** 标记端点连接失败，同时安排自动恢复为「可连接」；重试时先清旧标记。 */
@@ -372,6 +417,8 @@ export const useFerryStore = defineStore("ferry", () => {
     clearNotice();
     progress.value = {};
     results.value = [];
+    // 传输期间每秒比对进度事件时间：长时间没有任何事件时面板提示「停滞」，事件恢复即自动清零
+    startWatchdog();
     try {
       await invoke("ferry_start", {
         params: {
@@ -383,6 +430,7 @@ export const useFerryStore = defineStore("ferry", () => {
       });
     } catch (err) {
       transferring.value = false;
+      stopWatchdog();
       setNotice(t("ferryStore.startFailed", { msg: String(err) }));
     }
   };
@@ -493,6 +541,9 @@ export const useFerryStore = defineStore("ferry", () => {
 
   const onProgress = (payload: FerryProgressPayload) => {
     if (payload.ferryId !== ferryId.value) return;
+    // 收到任何进度事件（含 done/skip）都说明链路还在动，重置停滞看门狗
+    lastProgressAt = Date.now();
+    if (stalledSeconds.value !== 0) stalledSeconds.value = 0;
     // 每个目标只保留一份聚合状态：文件事件只更新当前文件，done/skip 累加计数。
     const current = progress.value[payload.targetKey] ?? {
       path: "",
@@ -525,6 +576,8 @@ export const useFerryStore = defineStore("ferry", () => {
       conflictId: payload.conflictId,
       targetKey: payload.targetKey,
       path: payload.path,
+      srcSize: payload.srcSize,
+      dstSize: payload.dstSize,
     };
     showConflictDialog.value = true;
   };
@@ -532,22 +585,26 @@ export const useFerryStore = defineStore("ferry", () => {
   const onDone = (payload: FerryDonePayload) => {
     if (payload.ferryId !== ferryId.value) return;
     transferring.value = false;
+    stopWatchdog();
     cancelled.value = payload.cancelled;
     results.value = payload.results;
     const failed = payload.results.filter((r) => !r.ok && r.message !== "已取消").length;
+    // 失败信息常驻（sticky）：进度区会停在最后一个文件的百分比，错误不能再被 5 秒计时吞掉
     setNotice(
       payload.cancelled
         ? t("ferryStore.cancelled")
         : failed > 0
           ? t("ferryStore.finishedWithFailures", { count: failed })
           : t("ferryStore.done"),
+      failed > 0,
     );
   };
 
   const onError = (payload: FerryErrorPayload) => {
     if (payload.ferryId !== ferryId.value) return;
     transferring.value = false;
-    setNotice(t("ferryStore.failed", { msg: payload.message }));
+    stopWatchdog();
+    setNotice(t("ferryStore.failed", { msg: payload.message }), true);
   };
 
   /** 注册 ferry 事件监听（App.vue onMounted 调用一次）。
@@ -575,6 +632,7 @@ export const useFerryStore = defineStore("ferry", () => {
     disposed = true;
     for (const unlisten of unlisteners) unlisten();
     unlisteners = [];
+    stopWatchdog();
     clearNotice();
     for (const key of [...errorTimers.keys()]) clearEndpointError(key);
   };
@@ -599,6 +657,7 @@ export const useFerryStore = defineStore("ferry", () => {
     results,
     cancelled,
     notice,
+    stalledSeconds,
     showBrowseDialog,
     browseMode,
     browseKey,

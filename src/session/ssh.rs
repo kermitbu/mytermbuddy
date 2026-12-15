@@ -634,7 +634,14 @@ pub(crate) async fn ferry_connect(
     app: &AppHandle,
     params: &SshConnectParams,
 ) -> Result<Arc<client::Handle<SshHandler>>, String> {
-    let config = Arc::new(Config::default());
+    // 保活：摆渡大文件时链路可能长时间没有可观测的往返，靠心跳尽早发现半死连接；
+    // 0 表示用户禁用（与设置页「保活间隔」一致），此时保持 russh 默认的 None。
+    let keepalive_secs = app.state::<crate::config::ConfigState>().keepalive_secs();
+    let mut config = Config::default();
+    if keepalive_secs > 0 {
+        config.keepalive_interval = Some(Duration::from_secs(keepalive_secs));
+    }
+    let config = Arc::new(config);
     let handler = SshHandler {
         host: params.host.clone(),
         port: params.port,
