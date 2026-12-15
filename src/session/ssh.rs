@@ -619,6 +619,39 @@ async fn ssh_connect_task(
     }
 }
 
+/// 「永久保持」模式（保活间隔 = -1）下的心跳周期：不取用户配置，固定 60 秒，
+/// 足够短于常见 NAT 回收时间（5 分钟以上），又不会给链路增加可感知负担。
+const FOREVER_KEEPALIVE_SECS: u64 = 60;
+
+/// 构造 SSH 客户端配置：把设置页「保活间隔（分钟）」换算成 russh 的心跳参数。
+///
+/// 语义与设置页一致：
+/// - `0`：不主动保活，`keepalive_interval = None`——连接是否断开完全由服务器的空闲策略
+///   与链路本身决定（russh 默认行为）；
+/// - `-1`：永久保持——仍定期发心跳（否则空闲连接照样会被中间设备回收），但
+///   `keepalive_max = 0` 让 russh 永不因心跳无回应而主动断开；
+/// - `>0`：每隔 N 分钟发一次心跳，连续 `keepalive_max`（默认 3）次无回应才判定失效。
+///
+/// 服务器与中间设备（NAT / 防火墙 / 云负载均衡）对空闲 TCP 普遍有回收超时，常见
+/// 5~30 分钟。终端切走一段时间没有任何数据往来后，连接会被中间设备悄悄回收，
+/// 回来时只剩「连接已断开」。
+///
+/// 保活只在建连时读取一次配置，因此对已建立的会话不生效——改设置后需重连。
+fn client_config(app: &AppHandle) -> Config {
+    let keepalive_minutes = app
+        .state::<crate::config::ConfigState>()
+        .keepalive_minutes();
+    let mut config = Config::default();
+    if keepalive_minutes < 0 {
+        config.keepalive_interval = Some(Duration::from_secs(FOREVER_KEEPALIVE_SECS));
+        // 0 = 不因心跳无回应而断开（russh 语义：连续 keepalive_max 次无回应才断开）
+        config.keepalive_max = 0;
+    } else if keepalive_minutes > 0 {
+        config.keepalive_interval = Some(Duration::from_secs(keepalive_minutes as u64 * 60));
+    }
+    config
+}
+
 /// 数据摆渡专用连接：只完成 TCP + 认证，不开 PTY、不登记会话、不推 session-ended。
 ///
 /// 与 `connect_and_run` 共用 Config/SshHandler/认证逻辑，但返回的 Handle 仅用于开 SFTP
@@ -634,14 +667,7 @@ pub(crate) async fn ferry_connect(
     app: &AppHandle,
     params: &SshConnectParams,
 ) -> Result<Arc<client::Handle<SshHandler>>, String> {
-    // 保活：摆渡大文件时链路可能长时间没有可观测的往返，靠心跳尽早发现半死连接；
-    // 0 表示用户禁用（与设置页「保活间隔」一致），此时保持 russh 默认的 None。
-    let keepalive_secs = app.state::<crate::config::ConfigState>().keepalive_secs();
-    let mut config = Config::default();
-    if keepalive_secs > 0 {
-        config.keepalive_interval = Some(Duration::from_secs(keepalive_secs));
-    }
-    let config = Arc::new(config);
+    let config = Arc::new(client_config(app));
     let handler = SshHandler {
         host: params.host.clone(),
         port: params.port,
@@ -874,7 +900,8 @@ async fn connect_and_run(
     if close_rx.try_recv().is_ok() {
         return Err("ssh 会话在连接建立前已关闭".into());
     }
-    let config = Arc::new(Config::default());
+    // 与 ferry 共用同一套配置：保活间隔来自设置页，防止空闲会话被服务器/NAT 回收
+    let config = Arc::new(client_config(app));
     let handler = SshHandler {
         host: params.host.clone(),
         port: params.port,

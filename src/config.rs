@@ -178,8 +178,10 @@ pub struct AppConfig {
     pub scrollback_lines: usize,
     /// SSH 连接超时（秒）
     pub connect_timeout_secs: u64,
-    /// SSH 保活间隔（秒，0=禁用）
-    pub keepalive_secs: u64,
+    /// SSH 保活间隔（分钟）。语义：0 = 不主动保活，连接是否断开由服务器的空闲策略决定；
+    /// -1 = 永久保持（客户端定期发心跳，且永不主动断开）；>0 = 每隔 N 分钟发一次心跳，
+    /// 连续多次无响应才判定连接失效。默认 0，不在默认路径上改变连接行为。
+    pub keepalive_minutes: i64,
     /// 「新建终端」默认 shell id（powershell / pwsh / cmd / gitbash）
     pub default_shell: String,
     /// 终端左侧显示绝对行号
@@ -241,7 +243,7 @@ impl Default for AppConfig {
             cursor_blink: true,
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             connect_timeout_secs: 10,
-            keepalive_secs: 30,
+            keepalive_minutes: 0,
             default_shell: "powershell".into(),
             show_line_numbers: false,
             show_timestamps: false,
@@ -274,7 +276,8 @@ impl AppConfig {
         // 回滚 1000 ~ 100000 行：低于 1000 几乎不可用，高于 100000 单会话内存过大
         self.scrollback_lines = self.scrollback_lines.clamp(1_000, 100_000);
         self.connect_timeout_secs = self.connect_timeout_secs.clamp(1, 300);
-        self.keepalive_secs = self.keepalive_secs.min(600);
+        // 保活：-1 = 永久保持，0 = 不主动保活，正数按分钟；上限 60 分钟
+        self.keepalive_minutes = self.keepalive_minutes.clamp(-1, 60);
         if !matches!(self.cursor_style.as_str(), "block" | "bar" | "underline") {
             self.cursor_style = "bar".into();
         }
@@ -366,8 +369,8 @@ scrollbackLines: {scrollback_lines}
 # SSH 连接超时（秒），范围 1-300
 connectTimeoutSecs: {connect_timeout_secs}
 
-# SSH 保活间隔（秒），0 = 禁用，范围 0-600
-keepaliveSecs: {keepalive_secs}
+# SSH 保活间隔（分钟）：0 = 不主动保活（由服务器空闲策略决定），-1 = 永久保持，正数 = 心跳间隔；范围 -1~60
+keepaliveMinutes: {keepalive_minutes}
 
 # 「新建终端」默认 shell，可选："" (跟随系统) | powershell | pwsh | cmd | gitbash | wsl-<发行版名>
 defaultShell: {default_shell}
@@ -504,7 +507,7 @@ shortcuts:
             cursor_blink = self.cursor_blink,
             scrollback_lines = self.scrollback_lines,
             connect_timeout_secs = self.connect_timeout_secs,
-            keepalive_secs = self.keepalive_secs,
+            keepalive_minutes = self.keepalive_minutes,
             default_shell = yaml_quoted(&self.default_shell),
             show_line_numbers = self.show_line_numbers,
             show_timestamps = self.show_timestamps,
@@ -914,10 +917,10 @@ impl ConfigState {
             .unwrap_or(false)
     }
 
-    /// 当前 SSH 保活间隔（秒）：0 表示禁用。数据摆渡建连时据此设置 keepalive_interval，
-    /// 避免长时间静默的半死连接一直挂着不报错。
-    pub fn keepalive_secs(&self) -> u64 {
-        self.config.lock().map(|c| c.keepalive_secs).unwrap_or(30)
+    /// 当前 SSH 保活间隔（分钟）：0 = 不主动保活，-1 = 永久保持，正数 = 心跳间隔。
+    /// 建连时由 `client_config` 换算为 russh 的 keepalive 参数；锁中毒时回落到 0（与默认一致）。
+    pub fn keepalive_minutes(&self) -> i64 {
+        self.config.lock().map(|c| c.keepalive_minutes).unwrap_or(0)
     }
 
     /// 当前是否开启诊断日志（cursor-trace 黑匣子）：启动加载配置时同步到收集开关
@@ -1067,6 +1070,7 @@ mod tests {
             terminal_font_size: 1,
             scrollback_lines: 10,
             connect_timeout_secs: 0,
+            keepalive_minutes: -5,
             cursor_style: "bogus".into(),
             history_hint_mode: "bogus".into(),
             ..Default::default()
@@ -1077,6 +1081,12 @@ mod tests {
         assert_eq!(c.scrollback_lines, 1_000);
         // 超时至少 1 秒，避免 0 导致立即失败
         assert_eq!(c.connect_timeout_secs, 1);
+        // 保活下限是 -1（永久保持），比 -1 更小的值收敛到 -1
+        assert_eq!(c.keepalive_minutes, -1);
+        c.keepalive_minutes = 999;
+        c.sanitize();
+        // 上限 60 分钟：再长已经失去「短于 NAT 回收时间」的意义
+        assert_eq!(c.keepalive_minutes, 60);
         assert_eq!(c.cursor_style, "bar");
         assert_eq!(c.history_hint_mode, "list");
     }
