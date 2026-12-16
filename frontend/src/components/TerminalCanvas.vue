@@ -2461,6 +2461,8 @@ const onKeydown = (e: KeyboardEvent) => {
   /** 本次 Enter 的 cd 模糊解析结果；null = 未启用 / 不适用，按原生语义发回车 */
   let fuzzyPlan: Promise<FuzzyCdPlan | null> | null = null;
   let fuzzyOriginalTarget: string | null = null;
+  /** 本次 Enter 的跨平台路径改写；null = 不适用，按用户原命令执行 */
+  let pathPlan: PathAdaptPlan | null = null;
   if (e.key === "Enter") {
     onActualInput();
     // 提交瞬间登记命令粗体段：此刻输入起点 + 按键缓冲都还在，回看历史时按行号稳定定位
@@ -2470,14 +2472,17 @@ const onKeydown = (e: KeyboardEvent) => {
     afterWrite = pendingAcceptWrite;
     pendingAcceptWrite = null;
     ct(`ENTER_GENERIC pending=${!!afterWrite} dismissed=${suggestDismissed}`);
-    // cd 模糊跳转：只有画面命令与按键缓冲完全一致（光标在行尾、shell 未做过补全、
-    // 视口停在实时底部）时才允许按字符数退格改写，否则删错内容风险高于收益。
+    // 按字符数退格改写的前提：画面命令与按键缓冲完全一致（光标在行尾、shell 未做过补全、
+    // 视口停在实时底部），否则删错内容的风险高于收益。
     const gridLine = readInputLine();
-    const canRewrite =
-      cfg.config.cdFuzzyMatch && !afterWrite && !!props.sessionId &&
+    const rewritable =
+      !afterWrite && !!props.sessionId &&
       gridLine !== null && gridLine === lineBuf &&
       !!snapshot && !snapshot.is_alt && snapshot.display_offset === 0;
-    const parsed = canRewrite ? parseFuzzyCdArg(gridLine!) : null;
+    // 跨平台路径适配独立于 cd 模糊跳转开关：只改「另一种平台的绝对路径」，语义确定、无需 IPC
+    pathPlan = rewritable ? planPathAdapt(gridLine!, currentShell.value) : null;
+    const canRewrite = rewritable && cfg.config.cdFuzzyMatch;
+    const parsed = canRewrite && !pathPlan ? parseFuzzyCdArg(gridLine!) : null;
     if (parsed) {
       fuzzyPlan = planFuzzyCd(parsed).catch(() => null);
       fuzzyOriginalTarget = extractCdTarget(gridLine!, currentShell.value);
@@ -2486,7 +2491,8 @@ const onKeydown = (e: KeyboardEvent) => {
       rememberHistoryLine();
       resetInputTracking();
     } else {
-      commitHistoryLine();
+      // 路径已改写时按改写后的目标登记目录，避免原命令的「另一种平台」写法把基准目录算错
+      commitHistoryLine(pathPlan?.target);
     }
     suggestDismissed = false;
   } else if (e.key === "Backspace") {
@@ -2537,7 +2543,16 @@ const onKeydown = (e: KeyboardEvent) => {
     }).catch(() => {});
   };
   const fallbackTarget = fuzzyOriginalTarget;
-  if (e.key === "Enter" && fuzzyPlan) {
+  if (e.key === "Enter" && pathPlan) {
+    // 跨平台路径改写：一次性写入「退格 + 新参数 + 回车」，字节顺序天然正确；
+    // 目录跟踪已在提交时按改写后的目标登记（commitHistoryLine(pathPlan.target)）
+    ct(`ENTER_PATH_ADAPT target=${pathPlan.target}`);
+    if (props.sessionId) {
+      invoke("write_session", { sessionId: props.sessionId, text: pathPlan.text }).catch(() => {});
+    } else {
+      sendKey();
+    }
+  } else if (e.key === "Enter" && fuzzyPlan) {
     // 与「候选后缀写入」同样的兜底：解析失败或超时都按原样发回车，绝不吞掉这次提交。
     // 命中时一次 write_session 写入「退格 + 真实目录名 + 回车」，字节顺序天然正确。
     let sent = false;
@@ -2548,7 +2563,7 @@ const onKeydown = (e: KeyboardEvent) => {
         ct(`ENTER_FUZZY_CD target=${plan.target}`);
         invoke("write_session", { sessionId: props.sessionId, text: plan.text }).catch(() => {});
         advanceCdBase(plan.target);
-        dispatchFuzzyCwd(plan.target);
+        dispatchCdCwd(plan.target);
       } else {
         // 未改写：按用户输入的原目标推算基准目录（失准时最多匹配不到，不会误进目录）
         advanceCdBase(fallbackTarget);
@@ -2934,16 +2949,137 @@ const extractCdTarget = (cmd: string, shell: string): string | null => {
   return arg.replace(/^["'](.*)["']$/, "$1").trim();
 };
 
-/** Enter 提交当前行：优先用终端画面还原的命令（纠正 shell 侧补全导致的残缺），否则回退按键缓冲 */
-const commitHistoryLine = () => {
+// ===== 跨平台路径格式自动适配 =====
+// Windows 上两套 shell 的路径写法互不兼容：Git Bash 用 `/c/abc`、WSL 用 `/mnt/c/abc`，
+// CMD / PowerShell 用 `C:\abc`。应用在 Enter 提交时把「另一种平台」的绝对路径改写成当前
+// shell 认得的写法，换算规则分别对齐 Git Bash 的 `cygpath -u|-d` 与 WSL 的 `wslpath -u|-w`
+// （WSL 不认 cygpath：盘符挂在 `/mnt/<盘符>`，另有 `\\wsl$\<发行版>\...` 形式）。
+// 改写用「逐字退格 + 新参数 + 回车」一次写入 PTY，与用户手按退格的字节完全一致，
+// 不依赖 shell 集成，也不额外起子进程。
+
+/** 运行平台是否为 Windows：盘符换算只在这里成立（Linux 上的 bash / pwsh 没有盘符概念） */
+const IS_WINDOWS_HOST = /win/i.test(navigator.platform);
+
+interface PathAdaptPlan {
+  /** 写回 PTY 的字节：退格删掉原参数 + 空格 + 新参数 + 回车 */
+  text: string;
+  /** 改写后的目标路径（供目录跟踪 / 文件面板跟随） */
+  target: string;
+}
+
+/**
+ * Windows 路径 → POSIX 写法；不适用返回 null。
+ * Git Bash 走 `cygpath -u`（`C:\abc` → `/c/abc`），WSL 走 `wslpath -u`
+ * （`C:\abc` → `/mnt/c/abc`，`\\wsl$\Ubuntu\home` → `/home`）。
+ */
+const winPathToPosix = (p: string, wsl: boolean): string | null => {
+  // WSL 专属：\\wsl$\<发行版>\path、\\wsl.localhost\<发行版>\path 指向该发行版内部的 Linux 路径
+  if (wsl) {
+    const wslUnc = /^\\\\wsl(?:\.localhost)?\$?\\[^\\]+(.*)$/i.exec(p);
+    if (wslUnc) {
+      const segs = wslUnc[1].split(/\\+/).filter(Boolean);
+      return segs.length ? `/${segs.join("/")}` : "/";
+    }
+    // 其余 UNC 共享无法映射进 /mnt，保持原样
+    if (/^\\\\/.test(p)) return null;
+  } else if (/^\\\\/.test(p)) {
+    // Git Bash：\\server\share\a → //server/share/a（与 cygpath -u 一致）
+    const segs = p.replace(/^\\\\+/, "").split(/\\+/).filter(Boolean);
+    return segs.length >= 2 ? `//${segs.join("/")}` : null;
+  }
+  const m = /^([A-Za-z]):(.*)$/.exec(p);
+  if (!m) return null;
+  // 与 cygpath / wslpath 一样按字面消掉 `.` / `..`，不做真实文件系统解析
+  const segs: string[] = [];
+  for (const s of m[2].split(/[\\/]+/)) {
+    if (!s || s === ".") continue;
+    if (s === "..") segs.pop();
+    else segs.push(s);
+  }
+  const head = wsl ? `/mnt/${m[1].toLowerCase()}` : `/${m[1].toLowerCase()}`;
+  return segs.length ? `${head}/${segs.join("/")}` : head;
+};
+
+/**
+ * POSIX 路径 → Windows 写法；不适用返回 null。
+ * 盘符 / UNC 规则对齐 `cygpath -d`；`/mnt/<盘符>` 是 WSL 的盘符挂载点，
+ * 必须先按 `wslpath -w` 还原（否则会被当成 `M:\nt\...` 这种错误路径）。
+ */
+const posixPathToWin = (p: string): string | null => {
+  // WSL：/mnt/d/def → D:\def、/mnt/c → C:\
+  const mnt = /^\/mnt\/([A-Za-z])(?:\/(.*))?$/.exec(p);
+  if (mnt) {
+    const segs = (mnt[2] ?? "").split("/").filter((s) => s && s !== ".");
+    return `${mnt[1].toUpperCase()}:\\${segs.join("\\")}`;
+  }
+  // //server/share/a → \\server\share\a
+  if (/^\/\/[^/]/.test(p)) {
+    const segs = p.replace(/^\/+/, "").split("/").filter(Boolean);
+    return segs.length >= 2 ? `\\\\${segs.join("\\")}` : null;
+  }
+  const m = /^\/([A-Za-z])(?:\/(.*))?$/.exec(p);
+  if (!m) return null;
+  const segs: string[] = [];
+  for (const s of (m[2] ?? "").split("/")) {
+    if (!s || s === ".") continue;
+    if (s === "..") segs.pop();
+    else segs.push(s);
+  }
+  return `${m[1].toUpperCase()}:\\${segs.join("\\")}`;
+};
+
+/**
+ * 生成一次跨平台路径改写计划；null = 不需要 / 不适合改写（原命令按 shell 语义执行）。
+ * 只处理单条 cd 类命令 + 另一种平台的绝对路径：相对路径、`~`、选项、复合命令、
+ * SSH 会话（远端系统未知）一律不动，避免猜错时把用户命令改坏。
+ */
+const planPathAdapt = (cmdLine: string, shell: string): PathAdaptPlan | null => {
+  if (!IS_WINDOWS_HOST) return null;
+  const posixShell = shell === "gitbash" || shell === "wsl";
+  if (!posixShell && shell !== "cmd" && shell !== "powershell") return null;
+  if (/[;&|<>()`$]/.test(cmdLine)) return null;
+  const m = /^\s*(cd|chdir|pushd|set-location|sl)\b(.*)$/i.exec(cmdLine);
+  if (!m) return null;
+  const verb = m[1].toLowerCase();
+  const rawArg = m[2];
+  // 参数以普通空格起头才是用户手敲的字符；Tab 在 shell 行编辑里是补全键，按字符退格会删错
+  if (!rawArg.startsWith(" ")) return null;
+  const arg = rawArg.trim().replace(/^["'](.*)["']$/, "$1").trim();
+  if (!arg) return null;
+
+  let adapted: string | null = null;
+  /** CMD 换盘必须带 /d 开关（pushd 自带换盘语义，不能加） */
+  let flag = "";
+  if (posixShell) {
+    // 只认带分隔符的盘符绝对路径（`C:\x` / `C:/x`）：裸 `C:` 在 bash 里只是相对目录名
+    if (/^[A-Za-z]:[\\/]/.test(arg) || /^\\\\[^\\]/.test(arg)) {
+      adapted = winPathToPosix(arg, shell === "wsl");
+    }
+  } else if (/^\/[A-Za-z](\/|$)/.test(arg) || /^\/\/[^/]/.test(arg)) {
+    // CMD 的 `cd /d` 是开关而不是路径，单独一个 `/d` 不能改写
+    if (!(shell === "cmd" && arg.toLowerCase() === "/d")) {
+      adapted = posixPathToWin(arg);
+      if (adapted && shell === "cmd" && (verb === "cd" || verb === "chdir")) flag = "/d ";
+    }
+  }
+  if (!adapted) return null;
+  // 改写后仍保持原参数是否带引号的语义：含空白就必须带引号
+  const quoted = /\s/.test(adapted) ? `"${adapted}"` : adapted;
+  const deleteCount = Array.from(rawArg).length;
+  return { text: "\x7f".repeat(deleteCount) + " " + flag + quoted + "\r", target: adapted };
+};
+
+/** Enter 提交当前行：优先用终端画面还原的命令（纠正 shell 侧补全导致的残缺），否则回退按键缓冲。
+ *  `cdTarget` 非空时按调用方给的（已换算的）目录登记，供跨平台路径改写后修正基准目录。 */
+const commitHistoryLine = (cdTarget?: string) => {
   const actual = resolveSubmittedText(readInputSpan());
   if (actual) lineBuf = actual;
-  rememberHistoryLine();
+  rememberHistoryLine(cdTarget);
   resetInputTracking();
 };
 
 /** 提交当前命令行（空命令不入库，避免只按回车产生噪声记录） */
-const rememberHistoryLine = () => {
+const rememberHistoryLine = (cdTarget?: string) => {
   const cmd = lineBuf;
   lineBuf = "";
   hideSuggest();
@@ -2956,7 +3092,7 @@ const rememberHistoryLine = () => {
   if (!trimmed) return;
   history.add(cmd, props.sessionId, currentShell.value);
   if (!props.sessionId) return;
-  const target = extractCdTarget(cmd, currentShell.value);
+  const target = cdTarget ?? extractCdTarget(cmd, currentShell.value);
   if (target === null) return;
   // 目录跟踪与「文件面板跟随」开关解耦：固定需要在面板关闭 / 用户关掉跟随时也记住 cd。
   // 先补齐基准目录（SSH 取 sftp home、本地取 local_cwd / 进程 cwd），再走统一路径换算；
@@ -3261,7 +3397,7 @@ const planFuzzyCd = async (parsed: FuzzyCdParsed): Promise<FuzzyCdPlan | null> =
 
 /** 改写后补发真实目录的 cwd 事件：文件面板要跟随实际进入的目录，
  *  而不是用户输入的片段（rememberHistoryLine 已按原命令派发过一次，那次目录校验会失败） */
-const dispatchFuzzyCwd = (target: string) => {
+const dispatchCdCwd = (target: string) => {
   if (!cfg.config.followTerminalCwd || !props.sessionId) return;
   setPendingCwdTarget(props.sessionId, target);
   window.dispatchEvent(

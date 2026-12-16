@@ -1,5 +1,17 @@
 # AI 变更记录
 
+## 2026-12-16 终端：cd 路径跨平台格式自动适配（cygpath / wslpath 等价换算）
+- 背景/动机：Windows 上 Git Bash 用 `/c/abc`、WSL 用 `/mnt/c/abc`，CMD / PowerShell 用 `C:\abc`，各 shell 互不认对方的绝对路径；用户在 Git Bash 里敲 `cd c:\abc`、或在 CMD / PowerShell 里敲 `cd /d/def` 都会失败，希望在应用层自动中转。
+- 关键改动点（`frontend/src/components/TerminalCanvas.vue`）：
+  - 新增 `planPathAdapt()`：Enter 提交时识别单条 cd 类命令（`cd`/`chdir`/`pushd`/`set-location`/`sl`），参数是「另一种平台的绝对路径」时改写成本 shell 的写法；换算规则按 shell 分别对齐 Git Bash 的 `cygpath -u|-d` 与 WSL 的 `wslpath -u|-w`（WSL 不认 cygpath：盘符挂在 `/mnt/<盘符>`），按字面消 `.`/`..`，不访问文件系统、不起子进程。
+  - WSL 专属形式：`\\wsl$\<发行版>\home`、`\\wsl.localhost\<发行版>\home` 按 `wslpath -u` 还原成 `/home`；反向 `posixPathToWin()` 先把 `/mnt/<盘符>/...` 按 `wslpath -w` 还原成盘符路径，避免被当成 `M:\nt\...` 这种错误路径。
+  - 改写方式与既有 cd 模糊跳转一致：一次 `write_session` 写入「逐字退格 + 空格 + 新参数 + 回车」，字节顺序天然正确，不需要 shell 集成。
+  - 示例：Git Bash 里 `cd c:\abc` → `cd /c/abc`；WSL 里 `cd c:\abc` → `cd /mnt/c/abc`；CMD 里 `cd /d/def` → `cd /d D:\def`（`/d` 同时切换盘符与目录）；PowerShell 里 → `cd D:\def`（Set-Location 自带换盘）；CMD / PowerShell 里 `cd /mnt/d/def` → `cd /d D:\def` / `cd D:\def`。
+  - 保守触发：仅当画面命令与按键缓冲完全一致（光标在行尾、无 shell 补全、视口在实时底部）、参数以普通空格起头、且不含复合命令 / 管道 / 重定向字符时改写；相对路径、`~`、选项、SSH 会话（远端系统未知）、非 Windows 平台一律不动。CMD 里单独一个 `/d`（开关本身）不改写；WSL 下普通 UNC 共享无法映射进 `/mnt`，保持原样。
+  - 改写同时把新目录写入 `advanceCdBase()` 与 cwd 事件（`dispatchFuzzyCwd` 更名为通用的 `dispatchCdCwd`），文件面板与固定快照跟随的是实际进入的目录。
+- 约束与权衡：仅在 Enter 时中转，输入过程中不预改写；命令历史仍记录用户原始输入（下次在同 shell 里重打同样路径仍会被自动换算）；候选直选（Alt+Enter）走既有整条命令写入路径，不参与本次改写。改写后终端回显的「命令粗体段」因文本变化不再匹配，可能不显示粗体，属已知外观取舍。
+- 验证：`npm.cmd run build`（vue-tsc 零 error）通过；需实机确认 Git Bash / CMD / PowerShell / WSL 四种 shell 下方向相反的路径写法、带空格（引号）路径与 UNC 路径。
+
 ## 2026-12-16 终端选区：改用绝对内容行号锚定，持续输出滚屏时高亮跟随内容
 - 背景/动机：鼠标划选后，如果是程序持续输出（如 mvn 构建）把内容顶上去，选区高亮停在原屏幕行不动，与上移的文字错位；手动滚轮时反而是正常的。
 - 根因：选区端点此前记录 `line_id = 屏上行 - display_offset`。手动滚动时屏上行随 offset 同步变化、差值恒定；而程序输出是在 `display_offset=0` 时让内容整体上移，屏上行变小、offset 不变，`line_id` 随内容漂移，高亮便贴到了错误的行。
