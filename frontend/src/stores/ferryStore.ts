@@ -5,7 +5,8 @@
  *   选中的源、目标、路径与传输状态，避免组件间出现互相冲突的副本。
  * - 端点按需连接：已连接会话直接复用其 sessionId；未连接主机经 ferry_prepare 建立无 PTY
  *   连接，返回的 fe_ 前缀 sessionId 同时供 sftp_list 浏览与 ferry_start 传输使用。
- * - 后端事件 ferry.progress / ferry.conflict / ferry.done / ferry.error 在此统一接收并转成状态。
+ * - 后端事件 ferry.progress / ferry.done / ferry.error 在此统一接收并转成状态。
+ * - 同名文件冲突由后端按内置策略（续传 / 已完成跳过 / 目标更大保留）处理，不再弹窗询问。
  */
 import { defineStore } from "pinia";
 import { ref } from "vue";
@@ -58,26 +59,24 @@ interface FerryEndpointPayload {
   x11Cookie?: string;
 }
 
-/** 进度事件 payload（与 Rust FerryProgress 对应） */
+/** 进度事件 payload（与 Rust FerryProgress 对应，池化后全部是「该目标的累计值」） */
 interface FerryProgressPayload {
   ferryId: string;
   targetKey: string;
+  /** 最近一次有进展的文件路径 */
   path: string;
+  /** 累计已传字节（已完成 + 在途） */
   bytes: number;
+  /** 已知总量：单文件源为文件大小，目录源为 0 */
   total: number;
+  /** 阶段：file（传输中）/ done（该目标结束） */
   phase: string;
-}
-
-/** 冲突事件 payload（与 Rust FerryConflict 对应） */
-interface FerryConflictPayload {
-  ferryId: string;
-  conflictId: number;
-  targetKey: string;
-  path: string;
-  /** 源文件大小（0 表示服务端未给出，此时不提供续传） */
-  srcSize: number;
-  /** 目标已有文件大小 */
-  dstSize: number;
+  /** 已完成文件数 */
+  files: number;
+  /** 已跳过条目数 */
+  skipped: number;
+  /** 在途文件数（大于 1 表示正在并行传输） */
+  active: number;
 }
 
 /** 单目标结果（与 Rust FerryTargetResult 对应） */
@@ -110,27 +109,6 @@ export interface FerrySftpEntry {
   size: number | null;
 }
 
-/** 冲突弹窗待决策项 */
-export interface FerryPendingConflict {
-  conflictId: number;
-  targetKey: string;
-  path: string;
-  /** 源文件大小（0 表示未知） */
-  srcSize: number;
-  /** 目标已有文件大小 */
-  dstSize: number;
-}
-
-/** 冲突决策：与 Rust FerryDecisionKind::parse 的字符串严格对应 */
-export type FerryDecision =
-  | "overwrite"
-  | "skip"
-  | "overwrite_all"
-  | "skip_all"
-  | "resume"
-  | "resume_all"
-  | "cancel";
-
 /** 生成一次性 ferry id：时间戳 + 随机段，避免并发任务撞名。 */
 const newFerryId = (): string =>
   `ferry-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -154,25 +132,25 @@ export const useFerryStore = defineStore("ferry", () => {
 
   const transferring = ref(false);
   const ferryId = ref<string>("");
-  /** 目标 key → 聚合进度（文件事件高频，只累计计数与当前文件，不保存逐文件列表） */
+  /** 目标 key → 聚合进度（后端按 100ms 节流推送累计值，前端只保存最新快照） */
   const progress = ref<
     Record<
       string,
       {
-        /** 当前/最近一个文件路径 */
+        /** 最近一次有进展的文件路径 */
         path: string;
-        /** 当前文件已传字节 */
+        /** 累计已传字节（已完成 + 在途） */
         bytes: number;
-        /** 当前文件总字节（0 表示未知） */
+        /** 已知总量：单文件源为文件大小，目录源为 0（未知） */
         total: number;
-        /** 当前阶段：file / done / skip */
+        /** 当前阶段：file / done */
         phase: string;
         /** 已完成文件数 */
         files: number;
         /** 已跳过条目数 */
         skipped: number;
-        /** 已完成文件的累计字节（不含在途文件；面板展示时另加当前文件已传部分） */
-        doneBytes: number;
+        /** 在途文件数（大于 1 表示并行传输中） */
+        active: number;
       }
     >
   >({});
@@ -192,8 +170,6 @@ export const useFerryStore = defineStore("ferry", () => {
   const browseKeys = ref<string[]>([]);
   /** 目标 key → 展示名（弹窗多列标题用，由面板打开浏览时传入） */
   const browseLabels = ref<Record<string, string>>({});
-  const showConflictDialog = ref(false);
-  const pendingConflict = ref<FerryPendingConflict | null>(null);
 
   let unlisteners: UnlistenFn[] = [];
   let disposed = false;
@@ -224,12 +200,9 @@ export const useFerryStore = defineStore("ferry", () => {
   /** 指数平滑后的速率（字节/秒）：抵消单次采样窗口内的抖动。 */
   let speedSmoothed = 0;
 
-  /** 全局累计字节：已完成文件之和 + 各目标在途文件，口径与面板展示一致。 */
-  const globalDoneBytes = (): number =>
-    Object.values(progress.value).reduce(
-      (sum, p) => sum + p.doneBytes + (p.phase === "file" ? p.bytes : 0),
-      0,
-    );
+  /** 全局累计字节：各目标累计值之和（后端已含在途部分，前端不再相加）。 */
+  const globalTransferredBytes = (): number =>
+    Object.values(progress.value).reduce((sum, p) => sum + p.bytes, 0);
 
   /**
    * 用累计字节差分更新速率。
@@ -239,7 +212,7 @@ export const useFerryStore = defineStore("ferry", () => {
    */
   const sampleSpeed = () => {
     const now = Date.now();
-    const total = globalDoneBytes();
+    const total = globalTransferredBytes();
     if (speedSampleAt === 0) {
       speedSampleAt = now;
       speedSampleBytes = total;
@@ -498,26 +471,6 @@ export const useFerryStore = defineStore("ferry", () => {
     }
   };
 
-  /** 提交冲突决策，后端任务从挂起处继续。 */
-  const resolveConflict = async (decision: FerryDecision) => {
-    const pending = pendingConflict.value;
-    if (!pending || !ferryId.value) return;
-    showConflictDialog.value = false;
-    pendingConflict.value = null;
-    try {
-      await invoke("ferry_resolve", {
-        ferryId: ferryId.value,
-        conflictId: pending.conflictId,
-        decision,
-      });
-    } catch (err) {
-      // 提交失败时恢复弹窗，避免后端任务一直停在冲突等待处。
-      pendingConflict.value = pending;
-      showConflictDialog.value = true;
-      setNotice(t("ferryStore.resolveFailed", { msg: String(err) }));
-    }
-  };
-
   /** 打开浏览弹窗：target 模式传入全部目标 key，弹窗内按 key 分列同步浏览。 */
   const openBrowse = (
     mode: "source" | "target",
@@ -594,47 +547,22 @@ export const useFerryStore = defineStore("ferry", () => {
 
   const onProgress = (payload: FerryProgressPayload) => {
     if (payload.ferryId !== ferryId.value) return;
-    // 收到任何进度事件（含 done/skip）都说明链路还在动，重置停滞看门狗
+    // 收到任何进度事件都说明链路还在动，重置停滞看门狗
     lastProgressAt = Date.now();
     if (stalledSeconds.value !== 0) stalledSeconds.value = 0;
-    // 每个目标只保留一份聚合状态：文件事件只更新当前文件，done/skip 累加计数。
-    const current = progress.value[payload.targetKey] ?? {
-      path: "",
-      bytes: 0,
-      total: 0,
-      phase: "file",
-      files: 0,
-      skipped: 0,
-      doneBytes: 0,
+    // 后端推的是「该目标的累计快照」（已完成 + 在途、文件数、跳过数、在途数），
+    // 前端不再自增，直接整条替换；路径为空时沿用上一次，保留最后操作的文件名。
+    progress.value[payload.targetKey] = {
+      path: payload.path || progress.value[payload.targetKey]?.path || "",
+      bytes: payload.bytes,
+      total: payload.total,
+      phase: payload.phase,
+      files: payload.files,
+      skipped: payload.skipped,
+      active: payload.active,
     };
-    if (payload.phase === "done") {
-      current.files += 1;
-      current.doneBytes += payload.bytes;
-    } else if (payload.phase === "skip") {
-      current.skipped += 1;
-    } else {
-      // 正在传输：更新当前文件的已传字节与总量
-      current.bytes = payload.bytes;
-      current.total = payload.total;
-    }
-    current.path = payload.path;
-    current.phase = payload.phase;
-    // 整体替换对象，确保 Vue 能感知嵌套字段变化
-    progress.value[payload.targetKey] = { ...current };
     // 任一目标产生进度都会推动全局累计字节，速率据此更新
     sampleSpeed();
-  };
-
-  const onConflict = (payload: FerryConflictPayload) => {
-    if (payload.ferryId !== ferryId.value) return;
-    pendingConflict.value = {
-      conflictId: payload.conflictId,
-      targetKey: payload.targetKey,
-      path: payload.path,
-      srcSize: payload.srcSize,
-      dstSize: payload.dstSize,
-    };
-    showConflictDialog.value = true;
   };
 
   const onDone = (payload: FerryDonePayload) => {
@@ -679,7 +607,6 @@ export const useFerryStore = defineStore("ferry", () => {
     };
     // 进度事件节流由后端控制（1MB/100ms），这里只做一次浅赋值，不合并大对象。
     void add<FerryProgressPayload>("ferry-progress", (e) => onProgress(e.payload));
-    void add<FerryConflictPayload>("ferry-conflict", (e) => onConflict(e.payload));
     void add<FerryDonePayload>("ferry-done", (e) => onDone(e.payload));
     void add<FerryErrorPayload>("ferry-error", (e) => onError(e.payload));
   };
@@ -721,8 +648,6 @@ export const useFerryStore = defineStore("ferry", () => {
     browseKey,
     browseKeys,
     browseLabels,
-    showConflictDialog,
-    pendingConflict,
     // actions
     prepare,
     selectSource,
@@ -731,7 +656,6 @@ export const useFerryStore = defineStore("ferry", () => {
     clearSelection,
     start,
     cancel,
-    resolveConflict,
     openBrowse,
     listDirectory,
     listDirectoryResult,

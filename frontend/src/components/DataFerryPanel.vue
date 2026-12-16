@@ -36,27 +36,11 @@ function formatSpeed(bps: number): string {
   return `${formatBytes(bps)}/s`;
 }
 
-/** 当前文件进度百分比：完成按 100%，跳过不显示进度。 */
-function currentPct(p: { phase: string; bytes: number; total: number }): number {
+/** 该目标的累计进度百分比；返回 -1 表示总量未知（目录源不预扫描），面板显示不确定进度条。 */
+function targetPct(p: { phase: string; bytes: number; total: number }): number {
   if (p.phase === "done") return 100;
-  if (p.phase === "skip") return 0;
-  return p.total > 0 ? Math.min(100, Math.round((p.bytes / p.total) * 100)) : 0;
-}
-
-/**
- * 累计已传字节 = 已完成文件之和 + 当前文件的在途字节。
- *
- * 后端 `done` 事件只在该文件 close 落盘后才推送，`doneBytes` 因此只统计已完成文件；
- * 传单个大文件（或目录里第一个大文件）时，若直接展示 `doneBytes` 会在整个过程中恒为 0。
- * 这里把 `phase === "file"` 时的在途字节并入展示值：`done` 后同一份字节已计入
- * `doneBytes`，故不再重复相加。
- */
-function accumulatedBytes(p: {
-  phase: string;
-  bytes: number;
-  doneBytes: number;
-}): number {
-  return p.doneBytes + (p.phase === "file" ? p.bytes : 0);
+  if (p.total <= 0) return -1;
+  return Math.min(100, Math.round((p.bytes / p.total) * 100));
 }
 
 /** 候选①：主区已打开的 SSH 终端 tab（本地 tab 无 ssh，不能作为摆渡端点）。 */
@@ -317,16 +301,19 @@ onBeforeUnmount(() => {
           </span>
         </div>
         <div v-if="ferry.transferring" class="ferry-bar">
-          <span :style="{ width: `${currentPct(p)}%` }" />
+          <span
+            :class="{ indeterminate: targetPct(p) < 0 }"
+            :style="targetPct(p) < 0 ? undefined : { width: `${targetPct(p)}%` }"
+          />
         </div>
         <div class="ferry-progress-path" :title="p.path">
-          <template v-if="p.phase === 'skip'">{{ t("ferry.skippedPath", { path: p.path }) }}</template>
-          <template v-else-if="p.phase === 'done'">✓ {{ p.path }}</template>
+          <template v-if="p.phase === 'done'">✓ {{ p.path }}</template>
           <template v-else>{{ p.path }}</template>
         </div>
         <div class="ferry-progress-meta">
-          {{ t("ferry.accumulated", { size: formatBytes(accumulatedBytes(p)) }) }}
-          <template v-if="ferry.transferring && p.phase === 'file' && p.total > 0">{{ t("ferry.currentPercent", { pct: currentPct(p) }) }}</template>
+          {{ t("ferry.accumulated", { size: formatBytes(p.bytes) }) }}
+          <template v-if="ferry.transferring && p.active > 1">{{ t("ferry.parallel", { count: p.active }) }}</template>
+          <template v-if="ferry.transferring && targetPct(p) >= 0">{{ t("ferry.currentPercent", { pct: targetPct(p) }) }}</template>
         </div>
         <!-- 停滞提示：进度区停住时给出可解释的原因，而不是让人以为界面卡死 -->
         <div v-if="ferry.transferring && ferry.stalledSeconds > 0" class="ferry-stall">
@@ -588,7 +575,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   font-size: calc(var(--ui-font-size) - 2px);
 }
-/* 当前文件进度条 */
+/* 该目标进度条：总量已知时按百分比推进，目录源（总量未知）显示脉动的不确定态 */
 .ferry-bar {
   height: 4px;
   margin: 4px 0;
@@ -601,6 +588,19 @@ onBeforeUnmount(() => {
   height: 100%;
   background: var(--accent);
   transition: width 0.2s linear;
+}
+.ferry-bar span.indeterminate {
+  width: 100%;
+  animation: ferry-pulse 1.2s ease-in-out infinite;
+}
+@keyframes ferry-pulse {
+  0%,
+  100% {
+    opacity: 0.15;
+  }
+  50% {
+    opacity: 0.45;
+  }
 }
 .ferry-progress-meta {
   color: var(--fg-dim);

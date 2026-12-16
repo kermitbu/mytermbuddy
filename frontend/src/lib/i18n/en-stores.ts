@@ -27,7 +27,6 @@ export const enStores: Record<string, string> = {
   "ferryStore.needTargetPath": "Enter a target path for every target",
   "ferryStore.startFailed": "Failed to start the transfer: {msg}",
   "ferryStore.cancelFailed": "Failed to cancel: {msg}",
-  "ferryStore.resolveFailed": "Failed to submit the decision: {msg}",
   "ferryStore.listDirFailed": "Failed to read the directory: {msg}",
   "ferryStore.cancelled": "Transfer cancelled",
   "ferryStore.finishedWithFailures": "Transfer finished: {count} target(s) failed",

@@ -28,7 +28,6 @@ export const zhStores: Record<string, string> = {
   "ferryStore.needTargetPath": "请填写每个目标的目标路径",
   "ferryStore.startFailed": "启动摆渡失败：{msg}",
   "ferryStore.cancelFailed": "取消失败：{msg}",
-  "ferryStore.resolveFailed": "决策提交失败：{msg}",
   "ferryStore.listDirFailed": "读取目录失败：{msg}",
   "ferryStore.cancelled": "摆渡已取消",
   "ferryStore.finishedWithFailures": "摆渡结束：{count} 个目标失败",

@@ -244,7 +244,7 @@ export const zhPanels: Record<string, string> = {
   "ferry.speed": "速度",
   "ferry.filesDone": "已完成 {count} 个",
   "ferry.skippedInline": " · 跳过 {count}",
-  "ferry.skippedPath": "跳过：{path}",
+  "ferry.parallel": " · 并行 {count} 个",
   "ferry.accumulated": "累计 {size}",
   "ferry.currentPercent": " · 当前 {pct}%",
   "ferry.stalled": "已 {secs} 秒没有进度：可能在等待对端响应或链路重传，任务仍在继续",
@@ -269,23 +269,6 @@ export const zhPanels: Record<string, string> = {
   "dialog.ferry.endpointNotReady": "端点未就绪，无法浏览",
   "dialog.ferry.endpointNotReadyShort": "端点未就绪",
   "dialog.ferry.appliedToAll": "已应用到 {count} 个目标",
-
-  // ===== FerryConflictDialog：同名文件冲突 =====
-  "dialog.ferryConflict.title": "文件已存在",
-  "dialog.ferryConflict.descPrefix": "目标 ",
-  "dialog.ferryConflict.descSuffix":
-    " 上已存在同名文件，请选择处理方式。目录会合并，仅同名文件需要确认。",
-  "dialog.ferryConflict.targetFallback": "目标",
-  "dialog.ferryConflict.cancel": "取消",
-  "dialog.ferryConflict.skip": "跳过",
-  "dialog.ferryConflict.skipAll": "全部跳过",
-  "dialog.ferryConflict.overwrite": "覆盖",
-  "dialog.ferryConflict.overwriteAll": "全部覆盖",
-  "dialog.ferryConflict.sizeInfo": "目标已有 {dst}，源文件 {src}",
-  "dialog.ferryConflict.resume": "续传",
-  "dialog.ferryConflict.resumeAll": "全部续传",
-  "dialog.ferryConflict.resumeHint":
-    "续传从目标文件末尾继续写入（前提：源文件自上次中断后未被修改）。目标大小已等于源文件时按完成处理并跳过。",
 
   // ===== SftpPanel：文件管理 =====
   "sftp.pathPlaceholder": "输入路径后回车跳转",

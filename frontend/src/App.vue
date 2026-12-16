@@ -57,10 +57,9 @@ const BroadcastBar = defineAsyncComponent(() => import("./components/BroadcastBa
 const BroadcastTargetDialog = defineAsyncComponent(() =>
   import("./components/BroadcastTargetDialog.vue"),
 );
-// 数据摆渡的两个弹窗全局挂载（Teleport 到 body），显隐由 ferryStore 布尔控制，
-// 不寄生在侧栏面板内，面板收起时冲突确认仍可见。
+// 数据摆渡的远端路径浏览弹窗全局挂载（Teleport 到 body），显隐由 ferryStore 布尔控制，
+// 不寄生在侧栏面板内，面板收起时仍可见。同名冲突由后端内置策略处理，不再弹窗。
 const FerryBrowseDialog = defineAsyncComponent(() => import("./components/FerryBrowseDialog.vue"));
-const FerryConflictDialog = defineAsyncComponent(() => import("./components/FerryConflictDialog.vue"));
 
 const store = usePanelStore();
 const pane = usePaneStore();
@@ -534,8 +533,6 @@ if (typeof window !== "undefined") {
   <BroadcastTargetDialog v-if="session.showBroadcastDialog" @close="session.showBroadcastDialog = false" />
   <!-- 数据摆渡：远端路径浏览弹窗（点击面板「浏览…」打开） -->
   <FerryBrowseDialog v-if="ferry.showBrowseDialog" />
-  <!-- 数据摆渡：同名文件冲突确认弹窗（后端 ferry.conflict 事件驱动） -->
-  <FerryConflictDialog v-if="ferry.showConflictDialog" />
   <!-- 添加/编辑主机弹窗（全局挂载，独立于侧栏显隐；标题栏与侧栏按钮共用） -->
   <NewHostDialog />
   <!-- 命令中心：Ctrl+Shift+P / 点击状态栏提示时以浮层出现（Teleport 到 body） -->

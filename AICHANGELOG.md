@@ -1,5 +1,27 @@
 # AI 变更记录
 
+## 2026-12-16 数据摆渡：移除冲突弹窗、改用内置冲突策略（修复半截重构不可编译）
+- 背景/动机：上一轮把数据摆渡改成文件池并行传输时，删除了冲突弹窗相关的类型定义与 Tauri command（`ferry_resolve`），但 `copy_file` / `worker_loop` 内的引用和前端调用未同步清理，导致 `cargo check` 出现 28 处错误无法编译。本次按「同名冲突不再弹窗、由后端内置策略处理」的既定设计把残留清干净，保留并行文件池与提速目标。
+- 关键改动点：
+  - `src/ferry.rs`：`worker_loop` / `copy_file` 去掉 `decision_rx`、`conflict_gate`、`sticky` 三个参数及调用点对应实参；删除等待用户决策的整段逻辑，改为内置策略——目标不存在或为空则从头写，`0 < 目标大小 < 源大小` 则从目标末尾续传，目标大小 ≥ 源大小（含源大小未知）则跳过并保留目标，绝不静默覆盖用户已有数据；删除 `read_sticky` / `write_sticky` 与不再使用的 `AtomicU32` 导入。
+  - `src/main.rs`：`invoke_handler` 移除已删除的 `ferry::ferry_resolve` 注册。
+  - 前端：删除 `FerryConflictDialog.vue` 组件与 `App.vue` 中的异步 import / 挂载；`ferryStore.ts` 移除 `FerryConflictPayload` / `FerryPendingConflict` / `FerryDecision` 类型、`showConflictDialog` / `pendingConflict` 状态、`resolveConflict` / `onConflict` 与 `ferry-conflict` 监听及相关导出；en/zh 的 `panels`/`stores` i18n 删除 `dialog.ferryConflict.*` 与 `ferryStore.resolveFailed` 文案。
+- 约束与权衡：并行模型不变——每个目标一个文件池、4 个 worker 各持一对 SFTP 通道，目标之间仍串行；冲突判定只比文件大小、不校验内容，续传正确性依赖「源文件自上次中断后未变」这一前提。内置策略在目标 ≥ 源时选择跳过而非覆盖，牺牲自动续传的激进度换取用户数据安全。
+- 验证：`cargo fmt --all`、`cargo check`、`cargo clippy -- -D warnings`、`npm --prefix ./frontend run build`（vue-tsc 零 error）全部通过；需实机确认同名文件冲突时按内置策略跳过/续传、取消仍正常、并行速率不受影响。
+
+## 2026-12-16 数据摆渡：文件池并行传输（生产者 + N 个 worker）
+- 背景/动机：调参后单通道已达「每块一次往返」的理论上限，但要继续提速只能让服务端并行干活。按用户指定模型落地「文件池」：生产者把遍历到的文件投进有界队列，多个 worker 各自从池里取文件并行发送，而不是把整棵树按文件数切成固定份额。
+- 关键改动点：
+  - `src/ferry.rs`：新增 `FileJob`（源/目标/源大小）、`CopyOutcome`（`Done`/`Skipped`，取代 `u64::MAX` 跳过哨兵）、`TargetProgress`（`done_bytes`/`files`/`skipped`/`active` + 每 worker 在途槽位原子量、`total`、最近路径、推送节流门）、常量 `FILE_WORKERS = 4`、`JOB_QUEUE = 256`、`WORKER_PIPELINE = 8`，以及 `worker_sftp_config()`（写包仍 256KB，读写并发按 worker 摊分）。
+  - `transfer_tree` 改为生产者-消费者：控制通道（源/目标各一条）只做 `metadata` / `read_dir` / `create_dir`；生产者 BFS 遍历、先建目标目录再把文件投进 `mpsc` 池；队列满时 `send().await` 形成天然背压，内存与目录规模无关。`FILE_WORKERS` 个 worker 各自独立打开源/目标 SFTP 通道（服务端由多个 `sftp-server` 进程并行处理，而不是在同一条通道里排队）；单文件源只起 1 个 worker，避免为一个文件多建 8 条通道。
+  - `copy_file`：冲突确认改为「全局 `AsyncMutex` 门 + 门内重读粘性决策」，多个 worker 同时撞到同名文件时只会串行弹一个框，其余在门后重读「全部覆盖 / 全部跳过 / 全部续传」后继续；进度不再自己发事件，只写本 worker 的在途原子量，文件结束由 `worker_loop` 累加 `done_bytes` / `files` / `skipped`。
+  - 进度协议：`FerryProgress` 新增 `files` / `skipped` / `active`，`bytes` 语义改为「该目标的累计值（已完成文件 + 各 worker 在途）」；`TargetProgress::emit` 统一节流（100ms 或增量 1MB，数值未变不推），目标收尾强制推一次最终快照。前端因此不再自增，直接整条替换后端快照。
+  - 错误与取消：目标内 fail-fast——任一 worker 出现真实错误就把目标级 `abort` 置位，其余 worker 在当前块/取任务处退出，最终以第一个错误作为该目标结果，「已取消」不广播；取任务、读数据块、等待冲突决策三处都可被取消中断；生产者阻塞在满队列 `send` 上时依赖「接收端已关闭」退出，故作用域内的队列 `Arc` 必须提前 `drop`（否则全体 worker 退出后生产者会永久挂起）。
+  - `frontend/src/stores/ferryStore.ts`：`FerryProgressPayload` 补 `files`/`skipped`/`active`，`onProgress` 改为保存后端累计快照；`globalTransferredBytes()` 直接对各目标 `bytes` 求和（不再「已完成 + 在途」分项相加），速率采样口径不变。
+  - `frontend/src/components/DataFerryPanel.vue`：进度条改为按目标进度（`done` 为 100%；目录源不预扫描、总量未知时显示脉动不确定态），累计字节直接展示后端值，在途文件数 > 1 时显示「并行 N 个」；移除已废弃的 `accumulatedBytes`/`currentPct` 与 `ferry.skippedPath`，新增中英文 `ferry.parallel`。
+- 约束与权衡：目标之间仍串行——多个目标共用同一条源链路，并发只会互相争抢带宽、总时长不变且更难定位瓶颈；并行只发生在目标内部。4 个 worker 合计流水线深度与调参后的单 worker 持平（8×4 ≈ 32），在途内存不随并行数线性膨胀，代价是单文件大流量上传的并发窗口略窄（下一轮可做成按文件大小自适应）。冲突弹窗刻意串行，避免 4 个框同时弹出把用户淹没。
+- 验证：`cargo check --all-targets`、`cargo clippy --all-targets --all-features -- -D warnings`、`npm.cmd run build`（vue-tsc 零 error）通过；需实机确认海量小文件目录明显提速、单大文件速率不回落、并行下的冲突确认 / 续传 / 取消 / 多目标互不影响四项行为与改造前一致。
+
 ## 2026-12-16 数据摆渡：SFTP 流水线调参 + 面板实时速率
 - 背景/动机：用户实测 380GB 约 1 小时（≈105MB/s），想知道瓶颈在哪、能否并行。复核链路后确认当前实现是「单目标串行 + 单文件串行 + 每块一次往返」，且沿用 russh-sftp 的交互式默认参数（写包 32KB、读写并发各 16），在高 RTT 链路上把上传方向限死在 512KB 在途。
 - 关键改动点：

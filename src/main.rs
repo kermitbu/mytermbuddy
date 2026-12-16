@@ -28,9 +28,9 @@ mod pinned;
 mod quick_commands;
 mod secrets;
 mod session;
-mod skills;
 mod sftp;
 mod shell_integration;
+mod skills;
 mod terminal;
 mod update;
 mod webview2_check;
@@ -261,10 +261,11 @@ fn main() {
             };
             boot_log("db-open");
             // 命令历史与主机配置共用 myterm.db（一个文件、多张表）；建表失败时降级为内存库
-            let history_state = history::HistoryState::load(shared_db.clone()).unwrap_or_else(|e| {
-                log::warn!("history: {e}，改用内存数据库");
-                history::HistoryState::in_memory().expect("内存数据库初始化失败")
-            });
+            let history_state =
+                history::HistoryState::load(shared_db.clone()).unwrap_or_else(|e| {
+                    log::warn!("history: {e}，改用内存数据库");
+                    history::HistoryState::in_memory().expect("内存数据库初始化失败")
+                });
             app.manage(history_state);
             let host_state = hosts::HostState::load(shared_db.clone()).unwrap_or_else(|e| {
                 log::warn!("hosts: {e}，改用内存数据库");
@@ -272,8 +273,8 @@ fn main() {
             });
             app.manage(host_state);
             // 快速命令与历史/主机共用 myterm.db；磁盘不可用时降级内存库，不阻塞启动
-            let quick_state =
-                quick_commands::QuickCommandState::load(shared_db.clone()).unwrap_or_else(|e| {
+            let quick_state = quick_commands::QuickCommandState::load(shared_db.clone())
+                .unwrap_or_else(|e| {
                     log::warn!("quick_commands: {e}，改用内存数据库");
                     quick_commands::QuickCommandState::in_memory().expect("内存数据库初始化失败")
                 });
@@ -381,7 +382,6 @@ fn main() {
             sftp::sftp_edit_list,
             ferry::ferry_prepare,
             ferry::ferry_start,
-            ferry::ferry_resolve,
             ferry::ferry_cancel,
             ferry::ferry_release,
             dir_compare::dir_compare_hash,
