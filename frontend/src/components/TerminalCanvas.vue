@@ -391,8 +391,8 @@ let resizeTimer: ReturnType<typeof setTimeout> | null = null;
  *  `at` 为下发时间：超过 1s 仍未追平则允许重发，避免请求丢失后永久卡在旧尺寸。 */
 let pendingResize: { cols: number; rows: number; at: number } | null = null;
 let resizeObserver: ResizeObserver | null = null;
-/** 文本选择：sr/er 为内容行 line_id（= 屏上行 - display_offset，手动滚动时恒定，高亮粘内容）；
- * sc/ec 为显示列。null=无选区。普通变量，禁入响应式 */
+/** 文本选择：sr/er 为绝对内容行号 line_no（1-based 内容顺序号，输出滚动与手动滚动都保持稳定，
+ *  高亮始终粘原内容）；sc/ec 为显示列。null=无选区。普通变量，禁入响应式 */
 let selection: { sr: number; sc: number; er: number; ec: number } | null = null;
 /** 拖拽选择进行中（mousedown 起、mouseup 止）；与滚动条拖拽互斥 */
 let selecting = false;
@@ -1256,16 +1256,17 @@ const draw = () => {
   if (n) {
     ctx.fillStyle = SELECTION_COLOR;
     for (const line of snapshot.lines) {
-      const lid = line.row - snapshot.display_offset;
-      if (lid < n.r0 || lid > n.r1) continue;
+      // 选区按绝对内容行号定位：持续输出把内容顶上滚时，高亮随内容一起上移
+      const ln = line.line_no;
+      if (ln < n.r0 || ln > n.r1) continue;
       let cs: number, ce: number;
       if (n.r0 === n.r1) {
         cs = n.c0;
         ce = n.c1;
-      } else if (lid === n.r0) {
+      } else if (ln === n.r0) {
         cs = n.c0;
         ce = snapshot.cols;
-      } else if (lid === n.r1) {
+      } else if (ln === n.r1) {
         cs = 0;
         ce = n.c1;
       } else {
@@ -1377,8 +1378,16 @@ const loop = () => {
       const actual = newOff - snap.display_offset;
       if (actual !== 0) {
         pendingScroll += actual; // 复用现有 IPC 合并通道（每帧至多一次 term_scroll）
-        // 焦点粘在视口边界行（滚动后该行的 line_id），选区随内容自动延伸
-        if (selection) selection.er = (dir > 0 ? 0 : snap.rows - 1) - newOff;
+        // 焦点粘在视口边界行（按内容行号 line_no），选区随内容自动延伸；
+        // 边界内容随滚动逐帧变化，下一帧快照到达后会再次校准到新的边界行
+        if (selection) {
+          const edge = dir > 0 ? snap.lines[0] : snap.lines[snap.lines.length - 1];
+          if (edge) {
+            selection.er = edge.line_no;
+            // 向上越界选到边界行行首、向下越界选到行尾（与常见终端拖拽越界行为一致）
+            selection.ec = dir > 0 ? 0 : snap.cols;
+          }
+        }
         scrollbar.lastTouch = performance.now();
         dirty = true;
       }
@@ -2296,7 +2305,14 @@ const onKeydown = (e: KeyboardEvent) => {
   if (comboMatches(e, sc.selectAll)) {
     e.preventDefault();
     e.stopPropagation();
-    selection = { sr: 0, sc: 0, er: rows - 1, ec: cols - 1 };
+    // 可见区域第一行/最后一行的内容行号（不能用屏上行 0..rows-1：回看历史时 lid 会变成负数）
+    const visible = snapshot?.lines;
+    const first = visible?.[0]?.line_no;
+    const last = visible?.[visible.length - 1]?.line_no;
+    selection =
+      first !== undefined && last !== undefined
+        ? { sr: first, sc: 0, er: last, ec: cols - 1 }
+        : null;
     dirty = true; // 标脏后由 rAF 循环统一重绘（无 rerender 这类同步重绘入口）
     return;
   }
@@ -2715,9 +2731,8 @@ const selectWord = (row: number, col: number) => {
   for (let i = 0; i < s; i++) startCol += chars[i].w;
   let endCol = startCol;
   for (let i = s; i <= e; i++) endCol += chars[i].w;
-  // 用内容行 line_id（屏上行 - display_offset）记录，滚动后高亮仍粘原内容
-  const lid = row - snapshot.display_offset;
-  selection = { sr: lid, sc: startCol, er: lid, ec: endCol };
+  // 用绝对内容行号 line_no 记录：持续输出把内容顶上滚时，高亮仍粘原内容行
+  selection = { sr: line.line_no, sc: startCol, er: line.line_no, ec: endCol };
   dirty = true;
 };
 
@@ -2745,9 +2760,9 @@ const copySelection = () => {
   if (!n || !snapshot) return;
   const snap = snapshot; // 固定引用，供 .find 回调闭包安全访问
   const parts: string[] = [];
-  for (let lid = n.r0; lid <= n.r1; lid++) {
-    // 按内容行 line_id 定位当前可见行（lid = 屏上行 - display_offset）；视口外行（已滚出）补空
-    const line = snap.lines.find((l) => l.row - snap.display_offset === lid);
+  for (let ln = n.r0; ln <= n.r1; ln++) {
+    // 按绝对内容行号定位当前可见行；视口外行（已滚出）补空
+    const line = snap.lines.find((l) => l.line_no === ln);
     if (!line) {
       parts.push("");
       continue;
@@ -2756,10 +2771,10 @@ const copySelection = () => {
     if (n.r0 === n.r1) {
       cs = n.c0;
       ce = n.c1;
-    } else if (lid === n.r0) {
+    } else if (ln === n.r0) {
       cs = n.c0;
       ce = snapshot.cols;
-    } else if (lid === n.r1) {
+    } else if (ln === n.r1) {
       cs = 0;
       ce = n.c1;
     } else {
@@ -2845,16 +2860,16 @@ const buildMarkInputs = (): CharMarkInput[] | null => {
   const snap = snapshot;
   const out: CharMarkInput[] = [];
   for (const line of snap.lines) {
-    const lid = line.row - snap.display_offset;
-    if (lid < n.r0 || lid > n.r1) continue;
+    const ln = line.line_no;
+    if (ln < n.r0 || ln > n.r1) continue;
     let c0: number, c1: number;
     if (n.r0 === n.r1) {
       c0 = n.c0;
       c1 = n.c1;
-    } else if (lid === n.r0) {
+    } else if (ln === n.r0) {
       c0 = n.c0;
       c1 = snap.cols;
-    } else if (lid === n.r1) {
+    } else if (ln === n.r1) {
       c0 = 0;
       c1 = n.c1;
     } else {
@@ -2873,7 +2888,7 @@ const buildMarkInputs = (): CharMarkInput[] | null => {
   if (!out.length) return null;
   // 单行选区：连同缓冲区里所有同串一起标（去掉首尾空白；纯空白 / 单字符不展开）
   if (n.r0 === n.r1) {
-    const line = snap.lines.find((l) => l.row - snap.display_offset === n.r0);
+    const line = snap.lines.find((l) => l.line_no === n.r0);
     const sel = line ? rowSubText(line.runs, n.c0, n.c1).trim() : "";
     if (sel.length >= 2) {
       pendingMarkText = sel;
@@ -3600,16 +3615,19 @@ const onMouseDown = (e: MouseEvent) => {
   const cell = cellFromEvent(e, rect);
   if (!cell) return;
   e.preventDefault();
-  const lid = cell.row - snapshot.display_offset; // 内容行 line_id，滚动稳定
+  // 屏上行 → 该行的绝对内容行号；选中区按 line_no 记录，输出滚动时才能粘住原内容
+  const hitLine = snapshot.lines.find((l) => l.row === cell.row);
+  if (!hitLine) return;
+  const ln = hitLine.line_no;
   if (e.detail >= 3) {
-    selection = { sr: lid, sc: 0, er: lid, ec: snapshot.cols };
+    selection = { sr: ln, sc: 0, er: ln, ec: snapshot.cols };
   } else if (e.detail === 2) {
     selectWord(cell.row, cell.col);
   } else {
     selecting = true;
     // 按下即同步拖拽坐标：避免首次 mousemove 前 rAF 自动滚屏用上一轮的旧值误判指针出界
     dragClientY = e.clientY;
-    selection = { sr: lid, sc: cell.col, er: lid, ec: cell.col };
+    selection = { sr: ln, sc: cell.col, er: ln, ec: cell.col };
   }
   dirty = true;
 };
@@ -3667,9 +3685,13 @@ const onMouseMove = (e: MouseEvent) => {
       const snap = snapshot; // 固定引用，避免跨函数调用后 TS 收窄失效
       const cell = cellFromEvent(e, canvasEl.value.getBoundingClientRect());
       if (cell && selection) {
-        selection.er = cell.row - snap.display_offset; // 焦点也用 line_id
-        selection.ec = cell.col;
-        dirty = true; // 仅标脏，重绘由 rAF 合并（每帧至多一次）
+        // 焦点同样按绝对内容行号记录（屏上行 → line_no），输出滚动时选区不会贴错行
+        const hitLine = snap.lines.find((l) => l.row === cell.row);
+        if (hitLine) {
+          selection.er = hitLine.line_no;
+          selection.ec = cell.col;
+          dirty = true; // 仅标脏，重绘由 rAF 合并（每帧至多一次）
+        }
       }
     }
   }
