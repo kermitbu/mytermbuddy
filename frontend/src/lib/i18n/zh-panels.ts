@@ -241,6 +241,7 @@ export const zhPanels: Record<string, string> = {
   "ferry.transferring": "摆渡中…",
   "ferry.start": "开始摆渡",
   "ferry.progress": "传输进度",
+  "ferry.speed": "速度",
   "ferry.filesDone": "已完成 {count} 个",
   "ferry.skippedInline": " · 跳过 {count}",
   "ferry.skippedPath": "跳过：{path}",

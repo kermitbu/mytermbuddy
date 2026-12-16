@@ -181,6 +181,8 @@ export const useFerryStore = defineStore("ferry", () => {
   const notice = ref<string>("");
   /** 连续无进度事件的秒数：仅在传输中且超过 STALL_HINT_SECS 时大于 0，面板据此提示「停滞」 */
   const stalledSeconds = ref(0);
+  /** 全局传输速率（字节/秒）：由各目标累计字节差分估算，约每 600ms 更新一次 */
+  const speedBps = ref(0);
 
   const showBrowseDialog = ref(false);
   const browseMode = ref<"source" | "target">("source");
@@ -204,6 +206,10 @@ export const useFerryStore = defineStore("ferry", () => {
   const ERROR_TTL = 8000;
   /** 停滞提示阈值：正常传输时后端每 100ms 最多推一次进度，连续这么久没有任何事件即视为停滞。 */
   const STALL_HINT_SECS = 30;
+  /** 速率采样窗口：后端进度按 1MB/100ms 节流，取 600ms 做差分既不抖动又能反映真实速率。 */
+  const SPEED_SAMPLE_MS = 600;
+  /** 速率闲置阈值：超过这么久没有任何进度事件即认为流量中断，速率归零。 */
+  const SPEED_IDLE_MS = 1500;
 
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   const errorTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -211,6 +217,50 @@ export const useFerryStore = defineStore("ferry", () => {
   let watchdogTimer: ReturnType<typeof setInterval> | null = null;
   /** 最近一次收到进度事件的时间戳（毫秒）；非响应式，只供看门狗计算。 */
   let lastProgressAt = 0;
+
+  /** 速率采样基线：时刻与当时的全局累计字节（非响应式，只供速率估算）。 */
+  let speedSampleAt = 0;
+  let speedSampleBytes = 0;
+  /** 指数平滑后的速率（字节/秒）：抵消单次采样窗口内的抖动。 */
+  let speedSmoothed = 0;
+
+  /** 全局累计字节：已完成文件之和 + 各目标在途文件，口径与面板展示一致。 */
+  const globalDoneBytes = (): number =>
+    Object.values(progress.value).reduce(
+      (sum, p) => sum + p.doneBytes + (p.phase === "file" ? p.bytes : 0),
+      0,
+    );
+
+  /**
+   * 用累计字节差分更新速率。
+   *
+   * 只在采样窗口（600ms）到达时算一次瞬时速率，再与上一次做 0.5 指数平滑：
+   * 后端进度事件本身按 1MB/100ms 节流，直接按事件间隔算会剧烈跳变。
+   */
+  const sampleSpeed = () => {
+    const now = Date.now();
+    const total = globalDoneBytes();
+    if (speedSampleAt === 0) {
+      speedSampleAt = now;
+      speedSampleBytes = total;
+      return;
+    }
+    const elapsed = now - speedSampleAt;
+    if (elapsed < SPEED_SAMPLE_MS) return;
+    const instant = ((total - speedSampleBytes) * 1000) / elapsed;
+    speedSmoothed = speedSmoothed === 0 ? instant : speedSmoothed * 0.5 + instant * 0.5;
+    speedBps.value = Math.max(0, Math.round(speedSmoothed));
+    speedSampleAt = now;
+    speedSampleBytes = total;
+  };
+
+  /** 清空速率状态：新一轮开始、任务结束或流量中断时调用。 */
+  const resetSpeed = () => {
+    speedSampleAt = 0;
+    speedSampleBytes = 0;
+    speedSmoothed = 0;
+    speedBps.value = 0;
+  };
 
   /**
    * 统一提示入口：新提示重置计时，到点自动清空。
@@ -251,6 +301,8 @@ export const useFerryStore = defineStore("ferry", () => {
     watchdogTimer = setInterval(() => {
       const secs = Math.floor((Date.now() - lastProgressAt) / 1000);
       stalledSeconds.value = secs >= STALL_HINT_SECS ? secs : 0;
+      // 长时间没有进度事件时速率必须归零：否则面板会一直挂着断流前的最后一个读数。
+      if (speedSampleAt !== 0 && Date.now() - speedSampleAt >= SPEED_IDLE_MS) resetSpeed();
     }, 1000);
   };
 
@@ -417,6 +469,7 @@ export const useFerryStore = defineStore("ferry", () => {
     clearNotice();
     progress.value = {};
     results.value = [];
+    resetSpeed();
     // 传输期间每秒比对进度事件时间：长时间没有任何事件时面板提示「停滞」，事件恢复即自动清零
     startWatchdog();
     try {
@@ -435,7 +488,7 @@ export const useFerryStore = defineStore("ferry", () => {
     }
   };
 
-  /** 取消当前摆渡（后端在下一个 64KB 块边界退出）。 */
+  /** 取消当前摆渡（后端在下一个 256KB 块边界退出）。 */
   const cancel = async () => {
     if (!ferryId.value) return;
     try {
@@ -568,6 +621,8 @@ export const useFerryStore = defineStore("ferry", () => {
     current.phase = payload.phase;
     // 整体替换对象，确保 Vue 能感知嵌套字段变化
     progress.value[payload.targetKey] = { ...current };
+    // 任一目标产生进度都会推动全局累计字节，速率据此更新
+    sampleSpeed();
   };
 
   const onConflict = (payload: FerryConflictPayload) => {
@@ -586,6 +641,7 @@ export const useFerryStore = defineStore("ferry", () => {
     if (payload.ferryId !== ferryId.value) return;
     transferring.value = false;
     stopWatchdog();
+    resetSpeed();
     cancelled.value = payload.cancelled;
     results.value = payload.results;
     const failed = payload.results.filter((r) => !r.ok && r.message !== "已取消").length;
@@ -604,6 +660,7 @@ export const useFerryStore = defineStore("ferry", () => {
     if (payload.ferryId !== ferryId.value) return;
     transferring.value = false;
     stopWatchdog();
+    resetSpeed();
     setNotice(t("ferryStore.failed", { msg: payload.message }), true);
   };
 
@@ -658,6 +715,7 @@ export const useFerryStore = defineStore("ferry", () => {
     cancelled,
     notice,
     stalledSeconds,
+    speedBps,
     showBrowseDialog,
     browseMode,
     browseKey,

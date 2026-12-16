@@ -639,7 +639,14 @@ const FOREVER_KEEPALIVE_SECS: u64 = 60;
 /// 保活只在建连时读取一次配置，因此对已建立的会话不生效——改设置后需重连。
 fn client_config(app: &AppHandle) -> Config {
     let keepalive_secs = app.state::<crate::config::ConfigState>().keepalive_secs();
-    let mut config = Config::default();
+    let mut config = Config {
+        // 通道接收窗口：russh 默认 2MB。跨公网摆渡时这 2MB 就是未确认数据的上限，
+        // 100ms RTT 下下载方向会被限到约 20MB/s；放大到 8MB 才能让 SFTP 流水线
+        // （见 `ferry::ferry_sftp_config`）跑满链路。窗口只是流控计数器，
+        // 实际内存随在途数据增长，空闲通道不会预分配。
+        window_size: 8 * 1024 * 1024,
+        ..Config::default()
+    };
     if keepalive_secs < 0 {
         config.keepalive_interval = Some(Duration::from_secs(FOREVER_KEEPALIVE_SECS));
         // 0 = 不因心跳无回应而断开（russh 语义：连续 keepalive_max 次无回应才断开）

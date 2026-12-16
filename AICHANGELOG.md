@@ -1,5 +1,17 @@
 # AI 变更记录
 
+## 2026-12-16 数据摆渡：SFTP 流水线调参 + 面板实时速率
+- 背景/动机：用户实测 380GB 约 1 小时（≈105MB/s），想知道瓶颈在哪、能否并行。复核链路后确认当前实现是「单目标串行 + 单文件串行 + 每块一次往返」，且沿用 russh-sftp 的交互式默认参数（写包 32KB、读写并发各 16），在高 RTT 链路上把上传方向限死在 512KB 在途。
+- 关键改动点：
+  - `src/ferry.rs`：新增 `ferry_sftp_config()`，摆渡两端 SFTP 通道改用 `max_packet_len = 256KB`、`max_write_packet_len = 256KB`（默认 32KB）、读写并发各 32（默认 16）、请求超时 60 秒；服务端 `limits@openssh.com` 声明更小读写长度时由 russh-sftp 自动钳制。
+  - `src/ferry.rs`：`COPY_CHUNK` 64KB → 256KB，与包上限/写包尺寸对齐，每块只有一次往返等待；内存仍与文件大小无关（每文件一块缓冲）。
+  - `src/sftp.rs`：`open_sftp` 拆分出 `open_sftp_inner(handle, cfg)`，新增 `open_sftp_with_config()` 供摆渡传参；文件管理面板仍走默认配置，行为不变。
+  - `src/session/ssh.rs`：`client_config()` 的通道接收窗口 `window_size` 2MB → 8MB（russh 默认 2MB，100ms RTT 下下载方向约 20MB/s 封顶）；窗口只是流控计数器，实际内存随在途数据增长。
+  - `frontend/src/stores/ferryStore.ts`：新增 `speedBps`，按各目标累计字节（`doneBytes + 在途字节`）每 600ms 差分并做 0.5 指数平滑；停滞超过 1.5 秒或任务结束/报错时归零。
+  - `frontend/src/components/DataFerryPanel.vue`：进度区标题右侧显示实时速率（`formatSpeed`，等宽数字），中英文新增 `ferry.speed`。
+- 约束与权衡：本轮只做「调参 + 可观测」，未改并发模型——多目标仍是串行、单目标内仍是单文件串行；海量小文件场景的每文件 4 个往返（metadata/open/write/close）仍需后续文件级并发池解决。速率是全局聚合值（多目标时是各目标之和），不做逐目标速率，避免高频事件下多套采样器。
+- 验证：`cargo check --all-targets`、`npm.cmd run build`（vue-tsc 零 error）通过；需实机确认摆渡速率读数、跨公网链路吞吐提升与小文件目录仍能正常完成。
+
 ## 2026-12-16 终端：cd 路径跨平台格式自动适配（cygpath / wslpath 等价换算）
 - 背景/动机：Windows 上 Git Bash 用 `/c/abc`、WSL 用 `/mnt/c/abc`，CMD / PowerShell 用 `C:\abc`，各 shell 互不认对方的绝对路径；用户在 Git Bash 里敲 `cd c:\abc`、或在 CMD / PowerShell 里敲 `cd /d/def` 都会失败，希望在应用层自动中转。
 - 关键改动点（`frontend/src/components/TerminalCanvas.vue`）：

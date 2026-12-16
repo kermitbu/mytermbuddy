@@ -31,6 +31,11 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }
 
+/** 速率转人类可读文本（字节/秒，与 formatBytes 同口径）。 */
+function formatSpeed(bps: number): string {
+  return `${formatBytes(bps)}/s`;
+}
+
 /** 当前文件进度百分比：完成按 100%，跳过不显示进度。 */
 function currentPct(p: { phase: string; bytes: number; total: number }): number {
   if (p.phase === "done") return 100;
@@ -297,7 +302,13 @@ onBeforeUnmount(() => {
     <div v-if="ferry.notice" class="ferry-notice">{{ ferry.notice }}</div>
 
     <div v-if="Object.keys(ferry.progress).length" class="ferry-group">
-      <div class="ferry-group-title">{{ t("ferry.progress") }}</div>
+      <div class="ferry-group-title">
+        <span>{{ t("ferry.progress") }}</span>
+        <!-- 实时速率：让用户能判断是否已跑满链路带宽，而不是只看百分比猜快慢 -->
+        <span v-if="ferry.transferring" class="ferry-speed">
+          {{ t("ferry.speed") }} {{ formatSpeed(ferry.speedBps) }}
+        </span>
+      </div>
       <div v-for="(p, key) in ferry.progress" :key="key" class="ferry-progress-item">
         <div class="ferry-progress-head">
           <span>{{ labelOf(key) }}</span>
@@ -353,6 +364,16 @@ onBeforeUnmount(() => {
   color: var(--fg-muted);
   font-weight: 600;
   margin-bottom: 4px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+/* 速率读数用等宽数字，数值跳动时不左右抖动 */
+.ferry-speed {
+  font-weight: 500;
+  color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
 }
 .ferry-list {
   border: 1px solid var(--border);

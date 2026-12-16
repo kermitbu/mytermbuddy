@@ -247,6 +247,7 @@ export const enPanels: Record<string, string> = {
   "ferry.transferring": "Transferring…",
   "ferry.start": "Start transfer",
   "ferry.progress": "Progress",
+  "ferry.speed": "Speed",
   "ferry.filesDone": "{count} done",
   "ferry.skippedInline": " · {count} skipped",
   "ferry.skippedPath": "Skipped: {path}",

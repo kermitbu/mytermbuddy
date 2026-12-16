@@ -1,10 +1,11 @@
 //! ferry —— 数据摆渡：把源主机的文件/目录经当前机器流式转发到 1~N 台目标主机。
 //!
-//! 核心约束：中转机**不落磁盘**、**不把整文件读入内存**。每份文件只用一个 64KB 有界缓冲，
+//! 核心约束：中转机**不落磁盘**、**不把整文件读入内存**。每份文件只用一个 256KB 有界缓冲，
 //! 从源 SFTP 读出一块就立刻写进目标 SFTP，内存占用与文件大小无关。
 //! 端点复用已打开的 SSH 会话底层 Handle；未连接主机由 `ferry_prepare` 按需建立无 PTY 连接，
 //! 连接句柄登记在 `SessionRegistry` 中，传输结束后由前端调用 `ferry_release` 回收。
 
+use russh_sftp::client::Config as SftpConfig;
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::OpenFlags;
 use serde::{Deserialize, Serialize};
@@ -19,11 +20,11 @@ use tokio::sync::watch;
 
 use crate::session::ssh::{self, SshConnectParams};
 use crate::session::SessionRegistry;
-use crate::sftp::open_sftp;
+use crate::sftp::open_sftp_with_config;
 
-/// 单次 read 的块大小。64KB 是有界流水的 sweet spot：比终端 4KB 攒包大，
-/// 又不至于撑爆内存；SFTP over SSH 的窗口也足以容纳这一块。
-const COPY_CHUNK: usize = 64 * 1024;
+/// 单次 read 的块大小。256KB 与 SFTP 包上限、写包尺寸对齐：一次读对应一次写包，
+/// 每块只有一次往返等待，链路 RTT 越高收益越明显；内存仍与文件大小无关。
+const COPY_CHUNK: usize = 256 * 1024;
 /// 进度事件节流阈值：每传 1MB 或每 100ms 最多推一次，避免高频 IPC 冲垮 WebView。
 const PROGRESS_BYTES: u64 = 1024 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
@@ -37,6 +38,22 @@ const MAX_PATH_LEN: usize = 4096;
 /// 大文件长跑时链路一旦降速，队尾请求还没轮到就被判超时，整个文件随之中断。
 /// 放宽到 60 秒，让慢链路有足够时间排空队列，同时仍能在连接真死时给出错误。
 const SFTP_REQUEST_TIMEOUT_SECS: u64 = 60;
+/// 摆渡通道的 SFTP 流水线配置（russh-sftp 默认值只适合低延迟交互）。
+///
+/// 默认 `max_write_packet_len = 32KB` + 16 并发写，意味着上传方向最多只有
+/// 512KB 在途：30ms RTT 的链路上理论天花板约 17MB/s，RTT 更大时更差。
+/// 这里把写包放大到 256KB、读写并发提到 32（约 8MB/方向在途），
+/// 让吞吐由链路带宽而不是往返次数决定；服务端 `limits@openssh.com` 扩展
+/// 若声明了更小的读写长度，russh-sftp 会自动钳制到服务端上限。
+fn ferry_sftp_config() -> SftpConfig {
+    SftpConfig {
+        max_packet_len: 256 * 1024,
+        max_concurrent_reads: 32,
+        max_concurrent_writes: 32,
+        max_write_packet_len: 256 * 1024,
+        request_timeout_secs: SFTP_REQUEST_TIMEOUT_SECS,
+    }
+}
 
 /// 冲突决策（前端 `ferry_resolve` 的字符串参数经此枚举收窄，禁止信任任意字符串）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -430,7 +447,7 @@ pub fn ferry_resolve(
     Ok(())
 }
 
-/// 取消摆渡：在下一个 64KB 块边界停下，已写入的文件不会回滚（目标端保持最后一次完整写入）。
+/// 取消摆渡：在下一个 256KB 块边界停下，已写入的文件不会回滚（目标端保持最后一次完整写入）。
 #[tauri::command]
 pub fn ferry_cancel(jobs: State<'_, FerryRegistry>, ferry_id: String) -> Result<(), String> {
     let tasks = jobs
@@ -478,7 +495,7 @@ async fn run_transfer(
         drop_task(&jobs, ferry_id);
         return;
     };
-    let Ok(source_sftp) = open_sftp(&source_handle).await else {
+    let Ok(source_sftp) = open_sftp_with_config(&source_handle, ferry_sftp_config()).await else {
         emit_error(&app, ferry_id, "打开源端 SFTP 失败");
         drop_task(&jobs, ferry_id);
         return;
@@ -556,7 +573,7 @@ async fn transfer_to_target(
         let Some(handle) = registry.get_ssh_handle(&target.session_id) else {
             return Err("目标连接已断开".to_string());
         };
-        let dst_sftp = open_sftp(&handle).await?;
+        let dst_sftp = open_sftp_with_config(&handle, ferry_sftp_config()).await?;
         // 与源端同一口径：慢链路/大文件不应因默认 10 秒请求超时被误杀
         dst_sftp.set_timeout(SFTP_REQUEST_TIMEOUT_SECS);
         let outcome = transfer_tree(
@@ -789,7 +806,7 @@ fn join_sftp_path(base: &str, name: &str) -> Result<String, String> {
     }
 }
 
-/// 复制单个文件：有界 64KB 分块 + 每块 select 取消；目标已存在时等待冲突决策。
+/// 复制单个文件：有界 256KB 分块 + 每块 select 取消；目标已存在时等待冲突决策。
 ///
 /// 断点续传：目标已有同名文件且 `0 < 目标大小 < 源大小` 时可选「续传」——源端 seek 到
 /// 目标末尾、目标端不截断直接续写，进度从已传字节继续累计。判定只比大小、不做内容校验，
@@ -937,7 +954,7 @@ async fn copy_file(
         );
     }
 
-    // 栈上预分配的 64KB 缓冲；拷贝循环里零堆分配，内存与文件大小无关。
+    // 堆上预分配的 256KB 缓冲；拷贝循环里零堆分配，内存与文件大小无关。
     let mut buf = vec![0u8; COPY_CHUNK];
     // 续传时从已有末尾起算，百分比与累计字节都接着上次的进度
     let mut sent = resume_from;

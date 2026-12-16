@@ -5,6 +5,7 @@
 //! 命令均为 `async fn`（Tauri 2 原生支持），直接 `.await` russh 的异步 API（无需 block_on）。
 
 use russh::client::Handle;
+use russh_sftp::client::Config as SftpConfig;
 use russh_sftp::client::SftpSession;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -50,6 +51,25 @@ fn ssh_handle(
 /// 开一个独立 SFTP channel 并初始化（与 PTY / exec 互不干扰），返回高层 SftpSession。
 /// 供 `ferry` 模块复用：摆渡两端各开一个 SFTP channel，不经过本地磁盘。
 pub(crate) async fn open_sftp(handle: &Handle<SshHandler>) -> Result<SftpSession, String> {
+    open_sftp_inner(handle, None).await
+}
+
+/// 按指定配置打开 SFTP 通道；`None` 走 russh-sftp 默认值（交互式浏览够用）。
+///
+/// 摆渡（长跑大流量）需要不同的流水线深度与写包尺寸：默认 16 并发 / 32KB 写包
+/// 只适合低延迟交互，跨公网链路上会成为吞吐瓶颈，故由 `ferry` 传入自己的配置。
+pub(crate) async fn open_sftp_with_config(
+    handle: &Handle<SshHandler>,
+    cfg: SftpConfig,
+) -> Result<SftpSession, String> {
+    open_sftp_inner(handle, Some(cfg)).await
+}
+
+/// 打开 SFTP 通道的公共实现：建 channel → 请求 subsystem → 按 `cfg` 初始化会话。
+async fn open_sftp_inner(
+    handle: &Handle<SshHandler>,
+    cfg: Option<SftpConfig>,
+) -> Result<SftpSession, String> {
     let chan = handle
         .channel_open_session()
         .await
@@ -57,9 +77,12 @@ pub(crate) async fn open_sftp(handle: &Handle<SshHandler>) -> Result<SftpSession
     chan.request_subsystem(true, "sftp")
         .await
         .map_err(|e| format!("请求 SFTP subsystem 失败: {e}"))?;
-    SftpSession::new(chan.into_stream())
-        .await
-        .map_err(|e| format!("初始化 SFTP 会话失败: {e}"))
+    // 两个分支都消费 chan：match 只会走其中一个，所有权转移不冲突。
+    let session = match cfg {
+        Some(cfg) => SftpSession::new_with_config(chan.into_stream(), cfg).await,
+        None => SftpSession::new(chan.into_stream()).await,
+    };
+    session.map_err(|e| format!("初始化 SFTP 会话失败: {e}"))
 }
 
 /// 列出远程目录条目（底层 ReadDir 已自动跳过 `.` / `..`）。
