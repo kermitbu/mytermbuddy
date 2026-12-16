@@ -4,9 +4,11 @@
  *
  * 职责：
  * - 显示 7 个固定面板的 icon
- * - 点击切换该面板在其 dockSide 的 active 状态（VSCode 独占模式，但**不显示持久选中态**）
+ * - 点击切换该面板在其 dockSide 的 active 状态（VSCode 独占模式）
  * - 拖拽 icon 到另一栏 → 改变该面板的 dockSide
- * - 交互反馈：hover 图标轻微放大；点击播放一次缩放回弹脉冲（pulsing），不保留选中高亮/指示条
+ * - 激活态区分：当前正在显示的面板图标加圆角方框底色并染强调色（VSCode 风格），
+ *   其余图标降为次要前景色；侧栏收起 / 主区切到别的 tab 时高亮随之消失
+ * - 交互反馈：hover 图标轻微放大并提亮；点击播放一次缩放回弹脉冲（pulsing）
 
  * 性能注意：
  * - Activity Bar 是纯静态列表（7 个 icon 固定），不依赖深层 watch
@@ -26,6 +28,27 @@ const cfg = useConfigStore();
 
 /** 图标是否禁用：与 panelStore.isPanelEnabled 同一规则（store 内也会拦截 selectPanel） */
 const isPanelDisabled = (id: PanelId): boolean => !store.isPanelEnabled(id);
+
+/** 主区标签页型面板 id → 主区 tab 种类：这类面板「是否正在显示」由主区当前 tab 决定，
+ *  不看 panel.active（panel.active 只描述侧栏独占面板） */
+const TAB_KIND: Partial<Record<PanelId, string>> = {
+  settings: "settings",
+  feedback: "feedback",
+  "dir-compare": "dir-compare",
+};
+
+/**
+ * 图标是否处于激活态（渲染圆角方框底色 + 强调色）：
+ * - 侧栏面板：自身 active、未被隐藏，且所在栏当前可见；页面型标签占满主区时两侧栏收起，
+ *   此时不高亮，保证「图标高亮」与「界面真的显示着该面板」严格一致
+ * - 主区标签页型面板（设置 / 反馈 / 目录对比）：主区当前 tab 就是该页面
+ * 侧栏为独占模式（同侧最多一个 active），因此同侧最多一个图标高亮。
+ */
+const isPanelActive = (panel: Panel): boolean => {
+  if (panel.openIn === "tab") return pane.activeTabKind === TAB_KIND[panel.id];
+  if (!panel.active || store.hiddenIds.has(panel.id)) return false;
+  return panel.dockSide === "left" ? store.showLeftSidebar : store.showRightSidebar;
+};
 
 /** 禁用原因（tooltip）：资源监控跟随活动终端（本地/SSH 均可），需先有终端；其余按主区内容提示 */
 const panelDisabledReason = (id: PanelId): string | null => {
@@ -188,6 +211,7 @@ onUnmounted(() => {
       class="activity-icon"
       :class="{
         hidden: store.hiddenIds.has(panel.id),
+        active: isPanelActive(panel),
         dragging: dragging && dragPanelId === panel.id,
         pulsing: pulseId === panel.id,
         disabled: isPanelDisabled(panel.id),
@@ -254,8 +278,38 @@ onUnmounted(() => {
   justify-content: center;
   width: 48px;
   height: 44px;
+  /* 非激活图标用次要前景色，让激活图标的强调色更突出 */
+  color: var(--fg-dim);
   cursor: default;
-  transition: background-color 0.15s;
+  transition: color 0.15s ease;
+}
+
+/* 激活态圆角方框：用伪元素画底而不是给 .icon-emoji 加背景，
+   这样 hover 放大与点击脉冲（都作用在 .icon-emoji 的 transform 上）不会带着方框一起缩放 */
+.activity-icon::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: transparent;
+  transform: translate(-50%, -50%);
+  transition: background-color 0.15s ease;
+}
+
+/* 激活态：强调色图标 + 弱强调色圆角方框（VSCode 风格），与侧栏当前显示的面板一一对应 */
+.activity-icon.active {
+  color: var(--accent);
+}
+.activity-icon.active::before {
+  background: var(--accent-soft);
+}
+
+/* 非激活图标 hover 时提亮到正文前景色（激活图标保持强调色） */
+.activity-icon:not(.active):hover {
+  color: var(--fg);
 }
 
 .activity-icon.hidden {
@@ -275,13 +329,15 @@ onUnmounted(() => {
 }
 
 .icon-emoji {
+  position: relative;
+  z-index: 1; /* 压在激活态方框底色之上 */
   display: flex;
   align-items: center;
   justify-content: center;
   transition: transform 0.15s ease;
 }
 
-/* hover：图标轻微放大，给出悬停反馈（取代持久选中态） */
+/* hover：图标轻微放大，给出悬停反馈（激活态由方框底色 + 强调色表达，不依赖 hover） */
 .activity-icon:hover .icon-emoji {
   transform: scale(1.12);
 }
