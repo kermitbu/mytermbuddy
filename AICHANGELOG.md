@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-12-16 终端：修复 cd 路径跨平台改写被候选采纳吞掉
+- 背景/动机：上一轮 `7251b87` 加了「cd 路径跨平台格式自动适配」（Git Bash 里 `cd E:\...` 自动改写成 `cd /e/...`），但实测粘贴该路径后回车仍失效、命令原样发给 bash，`\` 被当转义符导致路径错乱卡住。诊断日志（`PATH_ADAPT_DIAG`）证实：`shell=gitbash win=true eq=true gridlen=buflen=44 plan=null`，唯一拦路变量是 `afterWrite=true`。
+- 根因：`TerminalCanvas.vue` 的 `rewritable` 首个条件是 `!afterWrite`。粘贴路径触发了命令历史候选采纳（`acceptSuggest` 设置 `pendingAcceptWrite`），Enter 时 `afterWrite` 非空 → `rewritable=false` → `pathPlan=null`，跨平台改写被整体跳过。路径改写其实自带「整行退格 + 新参数 + 回车」，与候选后缀写入互斥但不受其影响，不该被 `afterWrite` 否决。
+- 关键改动点（`frontend/src/components/TerminalCanvas.vue`）：
+  - `rewritable` 去掉 `!afterWrite`，使 `pathPlan` 在伴随候选采纳时仍能计算；`cd 模糊跳转`（基于输入片段、需避免与 suffix 写入并存）仍保留 `!afterWrite` 门槛。
+  - 历史入库改为 `pathPlan` 优先：命中改写时一律 `commitHistoryLine(pathPlan.target)`，不再因 `afterWrite` 走「只记原命令」分支，避免基准目录算错。
+  - `pathPlan` 发送分支：若 `afterWrite` 在飞行，先等其 `write_session(suffix)` 落盘（带 `ENTER_WRITE_TIMEOUT_MS` 超时兜底）再发改写字节，避免退格数按「画面完整命令」算出却先于 suffix 到达而删错内容；`afterWrite` 的原发送分支因 `else if` 互斥不会再触发。
+  - 移除临时排查用的 `PATH_ADAPT_DIAG` 日志。
+- 约束与权衡：改写仍要求 `gridLine === lineBuf`（画面命令与按键缓冲逐字一致）、视口在实时底部、非 alt 屏；等待 suffix 落盘最多引入一次 IPC 往返，IPC 挂起由超时兜底，不会吞掉回车。
+- 验证：`npm.cmd run build`（vue-tsc 零 error）通过；待实机确认「粘贴 Windows 路径 + 回车」在 Git Bash 下自动改写为 `/e/...`。
+
 ## 2026-12-16 数据摆渡：移除冲突弹窗、改用内置冲突策略（修复半截重构不可编译）
 - 背景/动机：上一轮把数据摆渡改成文件池并行传输时，删除了冲突弹窗相关的类型定义与 Tauri command（`ferry_resolve`），但 `copy_file` / `worker_loop` 内的引用和前端调用未同步清理，导致 `cargo check` 出现 28 处错误无法编译。本次按「同名冲突不再弹窗、由后端内置策略处理」的既定设计把残留清干净，保留并行文件池与提速目标。
 - 关键改动点：

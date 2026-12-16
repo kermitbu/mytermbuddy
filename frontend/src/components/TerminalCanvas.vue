@@ -2476,23 +2476,30 @@ const onKeydown = (e: KeyboardEvent) => {
     // 视口停在实时底部），否则删错内容的风险高于收益。
     const gridLine = readInputLine();
     const rewritable =
-      !afterWrite && !!props.sessionId &&
+      !!props.sessionId &&
       gridLine !== null && gridLine === lineBuf &&
       !!snapshot && !snapshot.is_alt && snapshot.display_offset === 0;
-    // 跨平台路径适配独立于 cd 模糊跳转开关：只改「另一种平台的绝对路径」，语义确定、无需 IPC
+    // 跨平台路径适配独立于 cd 模糊跳转开关：只改「另一种平台的绝对路径」，语义确定、无需 IPC。
+    // 关键：它自带「整行退格 + 新参数 + 回车」，会覆盖当前画面上的完整命令，不依赖候选后缀
+    // 写入（afterWrite）的结果，因此不能被 afterWrite 否决。否则「粘贴路径后回车」一旦伴随
+    // 历史候选采纳，改写就被静默跳过，原 Windows 路径被 bash 当转义串 → 路径错乱卡住。
     pathPlan = rewritable ? planPathAdapt(gridLine!, currentShell.value) : null;
-    const canRewrite = rewritable && cfg.config.cdFuzzyMatch;
+    // cd 模糊跳转基于输入片段改写，仍要求无候选延迟写入（避免与 suffix 写入并存时删错）
+    const canRewrite = rewritable && !afterWrite && cfg.config.cdFuzzyMatch;
     const parsed = canRewrite && !pathPlan ? parseFuzzyCdArg(gridLine!) : null;
     if (parsed) {
       fuzzyPlan = planFuzzyCd(parsed).catch(() => null);
       fuzzyOriginalTarget = extractCdTarget(gridLine!, currentShell.value);
     }
-    if (afterWrite) {
+    // 路径已改写时优先按改写后的目标登记目录（即使伴随候选延迟写入），避免原命令的
+    // 「另一种平台」写法把基准目录算错；无改写时仍按是否有候选延迟写入分别处理。
+    if (pathPlan) {
+      commitHistoryLine(pathPlan.target);
+    } else if (afterWrite) {
       rememberHistoryLine();
       resetInputTracking();
     } else {
-      // 路径已改写时按改写后的目标登记目录，避免原命令的「另一种平台」写法把基准目录算错
-      commitHistoryLine(pathPlan?.target);
+      commitHistoryLine();
     }
     suggestDismissed = false;
   } else if (e.key === "Backspace") {
@@ -2547,10 +2554,23 @@ const onKeydown = (e: KeyboardEvent) => {
     // 跨平台路径改写：一次性写入「退格 + 新参数 + 回车」，字节顺序天然正确；
     // 目录跟踪已在提交时按改写后的目标登记（commitHistoryLine(pathPlan.target)）
     ct(`ENTER_PATH_ADAPT target=${pathPlan.target}`);
-    if (props.sessionId) {
-      invoke("write_session", { sessionId: props.sessionId, text: pathPlan.text }).catch(() => {});
+    const fire = () => {
+      if (props.sessionId) {
+        invoke("write_session", { sessionId: props.sessionId, text: pathPlan.text }).catch(() => {});
+      } else {
+        sendKey();
+      }
+    };
+    // 候选后缀写入（afterWrite）已在飞行中时，等它落盘再发改写字节，
+    // 否则退格数按「画面已有完整命令」算出，可能先于 suffix 到达而删错内容。
+    // 与既有兜底一致加超时，IPC 挂起也不吞掉这次提交。
+    if (afterWrite) {
+      let sent = false;
+      const once = () => { if (!sent) { sent = true; fire(); } };
+      void afterWrite.then(once).catch(once);
+      setTimeout(once, ENTER_WRITE_TIMEOUT_MS);
     } else {
-      sendKey();
+      fire();
     }
   } else if (e.key === "Enter" && fuzzyPlan) {
     // 与「候选后缀写入」同样的兜底：解析失败或超时都按原样发回车，绝不吞掉这次提交。
