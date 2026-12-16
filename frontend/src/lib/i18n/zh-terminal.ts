@@ -26,7 +26,7 @@ export const zhTerminal: Record<string, string> = {
   "term.ctx.splitDown": "向下拆分",
 
   // ===== TerminalCanvas：右键菜单 =====
-  "term.ctxMenu.copy": "复制选区",
+  "term.ctxMenu.copy": "复制",
   "term.ctxMenu.paste": "粘贴",
   "term.ctxMenu.clear": "清屏",
   "term.ctxMenu.lineNumbers": "显示行号",

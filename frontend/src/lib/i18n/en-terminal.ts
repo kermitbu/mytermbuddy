@@ -26,7 +26,7 @@ export const enTerminal: Record<string, string> = {
   "term.ctx.splitDown": "Split down",
 
   // ===== TerminalCanvas: context menu =====
-  "term.ctxMenu.copy": "Copy selection",
+  "term.ctxMenu.copy": "Copy",
   "term.ctxMenu.paste": "Paste",
   "term.ctxMenu.clear": "Clear screen",
   "term.ctxMenu.lineNumbers": "Show line numbers",

@@ -3498,9 +3498,13 @@ const ctxMenuEl = ref<HTMLElement | null>(null);
  * 快照可能已漂移，必须提前算好，否则高亮贴错行。 */
 let pendingMarkInputs: CharMarkInput[] | null = null;
 const ctxCanHighlight = ref(false);
+/** 右键菜单「复制」是否可用：有有效选区即可用（alt-screen 下也能复制，故不复用 ctxCanHighlight） */
+const ctxCanCopy = ref(false);
+/** 右键菜单「粘贴」是否可用：系统剪贴板有非空内容才可用（右键打开时异步探测一次） */
+const ctxCanPaste = ref(false);
 const ctxMarkColors = ref<string[]>([]);
 
-/** 右键：阻止浏览器默认菜单，在鼠标处弹出终端菜单；无选区时「复制」置灰。
+/** 右键：阻止浏览器默认菜单，在鼠标处弹出终端菜单；无选区时「复制」置灰、剪贴板空时「粘贴」置灰。
  * 鼠标上报模式下右键已作为按钮 2 发给应用，这里只吞掉菜单；Shift+右键保留菜单作为逃逸口。 */
 const onContextMenu = (e: MouseEvent) => {
   e.preventDefault();
@@ -3514,6 +3518,17 @@ const onContextMenu = (e: MouseEvent) => {
   // 冻结高亮输入 + 已用色列表（冷路径，仅右键打开时算一次）
   pendingMarkInputs = buildMarkInputs();
   ctxCanHighlight.value = pendingMarkInputs !== null;
+  // 「复制」可用性只看有无有效选区（selection 非响应式，右键打开时快照一次）；
+  // 与高亮不同：alt-screen 下选区仍可复制，故不复用 ctxCanHighlight。
+  ctxCanCopy.value = normSelection() !== null;
+  // 「粘贴」可用性：异步读一次系统剪贴板，仅有非空内容时才开放。
+  // 与粘贴动作同走 Rust 原生 command（绕开 WebView 网页剪贴板权限弹窗）；读取失败按「不可用」处理。
+  void invoke<string>("read_clipboard_text")
+    .then((text) => { ctxCanPaste.value = !!text.trim(); })
+    .catch((err) => {
+      ctxCanPaste.value = false;
+      console.warn("探测剪贴板失败，禁用粘贴：", err);
+    });
   ctxMarkColors.value = getMarkedColors(props.sessionId);
   ctxMenu.value = { x: e.clientX, y: e.clientY };
   imeEl.value?.focus({ preventScroll: true });
@@ -4202,8 +4217,8 @@ const onImeBlur = () => {
       class="term-ctx"
       :style="{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px` }"
     >
-      <button class="ctx-item" @click="ctxCopy">{{ t("term.ctxMenu.copy") }}</button>
-      <button class="ctx-item" @click="ctxPaste">{{ t("term.ctxMenu.paste") }}</button>
+      <button class="ctx-item" :disabled="!ctxCanCopy" @click="ctxCopy">{{ t("term.ctxMenu.copy") }}</button>
+      <button class="ctx-item" :disabled="!ctxCanPaste" @click="ctxPaste">{{ t("term.ctxMenu.paste") }}</button>
       <button class="ctx-item" @click="ctxClear">{{ t("term.ctxMenu.clear") }}</button>
       <div class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
       <label class="ctx-check">

@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-12-16 终端：右键菜单「复制 / 粘贴」按可用性置灰，文案简化
+- 背景/动机：右键菜单的「复制选区」与「粘贴」此前恒定可点，无选区时点复制无内容可复制、剪贴板为空时点粘贴无意义；且「复制选区」措辞冗余（复制即指选区，用户默认理解）。
+- 关键改动点：
+  - `frontend/src/lib/i18n/zh-terminal.ts` / `en-terminal.ts`：`term.ctxMenu.copy` 由「复制选区 / Copy selection」改为「复制 / Copy」。
+  - `frontend/src/components/TerminalCanvas.vue`：新增 `ctxCanCopy` / `ctxCanPaste` 两个 ref；`onContextMenu` 打开菜单时快照 `normSelection() !== null` 定「复制」可用性（不复用 `ctxCanHighlight`——后者额外要求非 alt-screen，而 alt-screen 下选区仍可复制），并异步 `invoke("read_clipboard_text")` 探测剪贴板是否非空定「粘贴」可用性（读取失败按不可用处理并 console.warn）；模板两个按钮加 `:disabled`。
+- 约束与权衡：剪贴板探测为右键打开时的一次异步 IPC（冷路径），与粘贴动作同走 Rust 原生 command 绕开网页剪贴板权限弹窗；沿用既有 `.ctx-item:disabled` 样式（opacity + not-allowed），无新增样式。
+- 验证：`npm.cmd run build`（vue-tsc 零 error）通过；待实机确认无选区/有选区、剪贴板空/非空四种组合下按钮置灰与可点状态正确。
+
 ## 2026-12-16 终端：修复右键菜单粘贴后回车丢失（焦点未还给 IME 承载层）
 - 背景/动机：上一轮修复跨平台路径改写后仍报「粘贴 cd 路径后卡住」。新诊断日志证实这是另一个独立问题：`DIAG_CTX_PASTE active=false`（右键点粘贴时焦点已不在 IME textarea）、`DIAG_GLOBAL_KEYDOWN active=false target=BODY`（回车事件目标是 BODY），而 `onKeydown` 绑在 IME 承载层 `<textarea>` 上，根本收不到这次回车——命令停在提示符，表现为「回车没反应/卡住」。
 - 根因：终端右键菜单项是 `<button>`，点击「粘贴」时浏览器把焦点给该按钮；`ctxPaste()` 调 `pasteFromClipboard()` + `closeCtxMenu()` 后，菜单 `v-if` 移除带焦点的按钮，焦点回落到 `BODY`。后续键盘事件（回车、继续输入）目标是 BODY，textarea 上的 `onKeydown` 收不到。此前 `onContextMenu` 弹菜单时的 `imeEl.focus()` 不足以覆盖「点击菜单项」这一次的焦点转移。
