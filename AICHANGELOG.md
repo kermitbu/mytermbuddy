@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-12-16 终端：修复历史召回等 shell 侧命令行不加粗
+- 背景/动机：上箭头召回历史命令（及方向键编辑、Ctrl+R 等 shell 侧行编辑生成的命令行）不加粗。命令粗体链路完全依赖前端 `lineBuf` + `inputStart` 跟踪画面命令行，而这些命令由 shell 直接回显、不经过逐字 keydown。
+- 根因：上/下箭头走方向键分支，只置 `bufferStale=true`，不调 `beginInput()`、不更新 `lineBuf`，故 `inputStartRow` 保持 -1、`lineBuf` 为空。`session-output` 的 `syncLineBufFromGrid` 因 `inputStartRow<0` 直接 return，画面命令永远同步不进缓冲；Enter 提交 `markSubmittedCommand` 里 `readInputSpan` 锚点（空 lineBuf）失效返回 null、`resolveSubmittedText` 得空串，`if (!text.trim()) return` 直接跳过登记——这类命令始终没有粗体段。
+- 关键改动点（`frontend/src/components/TerminalCanvas.vue`）：方向键/行编辑分支在 `bufferStale=true` 后调 `beginInput()`。按下方向键的瞬间光标仍停在空提示符后（命令起点），据此建立输入起点；`beginInput` 幂等（手输首字符已建起点则不重复），随后 shell 回显的历史命令由 `syncLineBufFromGrid` 从该起点同步进 `lineBuf`，输入时实时粗体与 Enter 提交后的段登记遂一并覆盖。
+- 约束与权衡：`beginInput` 要求 `display_offset===0`（实时底部），历史上方按方向键不建起点（该场景召回后回车原本也不在粗体语义内）；不改后端快照与命令原文，仍走既有「行号+原文」严格校验，贴错行/content 改写时照旧不画。
+- 验证：`npm.cmd run build`（vue-tsc 零 error）通过；待实机确认上箭头召回命令在输入时与提交后均加粗。
+
 ## 2026-12-16 终端：右键菜单「复制 / 粘贴」按可用性置灰，文案简化
 - 背景/动机：右键菜单的「复制选区」与「粘贴」此前恒定可点，无选区时点复制无内容可复制、剪贴板为空时点粘贴无意义；且「复制选区」措辞冗余（复制即指选区，用户默认理解）。
 - 关键改动点：

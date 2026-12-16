@@ -2535,6 +2535,13 @@ const onKeydown = (e: KeyboardEvent) => {
     // 这些键由 shell 行编辑处理（移动光标 / 删词 / 清行），缓冲不再逐字对应命令行；
     // 只影响 Enter 时用缓冲补全回显滞后的判断，画面文本仍以终端为准
     bufferStale = true;
+    // 上/下箭头召回历史时，命令由 shell 直接回显到画面、不经过逐字 keydown，
+    // 此前 lineBuf/inputStart 始终是空的，导致这条命令提交时 markSubmittedCommand
+    // 拿不到文本而不登记粗体（表现为历史召回的命令永不加粗）。
+    // 此刻（shell 回显前）光标正停在空提示符后 = 命令起点，据此建立输入起点；
+    // beginInput 幂等（已有起点则跳过），随后 syncLineBufFromGrid 会把回显的历史命令
+    // 从该起点同步进 lineBuf，输入时实时粗体与提交后登记便都能覆盖。
+    beginInput();
     // 视口停在历史上方时，方向键等行编辑键同样意味着「回到实时交互」：先滚回光标处，
     // 否则 shell 翻历史 / 移动光标的结果发生在实时底部、画面仍停在历史行，像按键没反应。
     // 不清选区（不同于 onActualInput）：选区按内容行记录，滚回后自然不可见。
