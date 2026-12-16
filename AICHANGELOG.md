@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-12-16 终端：修复右键菜单粘贴后回车丢失（焦点未还给 IME 承载层）
+- 背景/动机：上一轮修复跨平台路径改写后仍报「粘贴 cd 路径后卡住」。新诊断日志证实这是另一个独立问题：`DIAG_CTX_PASTE active=false`（右键点粘贴时焦点已不在 IME textarea）、`DIAG_GLOBAL_KEYDOWN active=false target=BODY`（回车事件目标是 BODY），而 `onKeydown` 绑在 IME 承载层 `<textarea>` 上，根本收不到这次回车——命令停在提示符，表现为「回车没反应/卡住」。
+- 根因：终端右键菜单项是 `<button>`，点击「粘贴」时浏览器把焦点给该按钮；`ctxPaste()` 调 `pasteFromClipboard()` + `closeCtxMenu()` 后，菜单 `v-if` 移除带焦点的按钮，焦点回落到 `BODY`。后续键盘事件（回车、继续输入）目标是 BODY，textarea 上的 `onKeydown` 收不到。此前 `onContextMenu` 弹菜单时的 `imeEl.focus()` 不足以覆盖「点击菜单项」这一次的焦点转移。
+- 关键改动点（`frontend/src/components/TerminalCanvas.vue`）：
+  - `ctxPaste()` 在粘贴并关闭菜单后，把焦点还给 IME 承载层：同步 `imeEl.focus()` 立即抢回焦点，`nextTick` 再补一次防止菜单 DOM 移除导致焦点回落。
+- 约束与权衡：仅修改右键「粘贴」菜单项，不影响 Ctrl+V 快捷键路径（该路径焦点本就在 textarea）与其他菜单项；焦点恢复用 `preventScroll` 避免视图跳动。
+- 验证：`npm.cmd run build`（vue-tsc 零 error）通过；诊断日志已全部移除；待实机确认右键粘贴后回车正常执行、跨平台路径被改写为 `/e/...`。
+
 ## 2026-12-16 终端：修复 cd 路径跨平台改写被候选采纳吞掉
 - 背景/动机：上一轮 `7251b87` 加了「cd 路径跨平台格式自动适配」（Git Bash 里 `cd E:\...` 自动改写成 `cd /e/...`），但实测粘贴该路径后回车仍失效、命令原样发给 bash，`\` 被当转义符导致路径错乱卡住。诊断日志（`PATH_ADAPT_DIAG`）证实：`shell=gitbash win=true eq=true gridlen=buflen=44 plan=null`，唯一拦路变量是 `afterWrite=true`。
 - 根因：`TerminalCanvas.vue` 的 `rewritable` 首个条件是 `!afterWrite`。粘贴路径触发了命令历史候选采纳（`acceptSuggest` 设置 `pendingAcceptWrite`），Enter 时 `afterWrite` 非空 → `rewritable=false` → `pathPlan=null`，跨平台改写被整体跳过。路径改写其实自带「整行退格 + 新参数 + 回车」，与候选后缀写入互斥但不受其影响，不该被 `afterWrite` 否决。

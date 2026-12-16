@@ -3587,6 +3587,12 @@ const ctxCopy = () => {
 const ctxPaste = () => {
   void pasteFromClipboard();
   closeCtxMenu();
+  // 菜单项是 <button>：点击后焦点落在按钮上，菜单 v-if 移除后焦点回落到 BODY，
+  // 后续回车事件目标是 BODY，绑在 IME 承载层的 onKeydown 收不到（表现为粘贴后回车卡住）。
+  // 必须把焦点还给 IME 承载层，粘贴后的回车/继续输入才正常。
+  // 同步 focus 一次立即抢回焦点；菜单 DOM 在 nextTick 移除后再补一次，防止移除带焦点元素导致回落。
+  imeEl.value?.focus({ preventScroll: true });
+  void nextTick(() => imeEl.value?.focus({ preventScroll: true }));
 };
 const ctxClear = () => {
   clearScreen();
