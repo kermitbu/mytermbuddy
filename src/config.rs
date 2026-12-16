@@ -226,7 +226,7 @@ pub struct AppConfig {
     pub git_ai_hint_seen: bool,
     /// 启动后自动检查更新：默认开启；发现新版本时弹窗提醒，关闭后仍可手动检查。
     pub auto_check_update: bool,
-    /// 目录对比规则：count = 只按文件存在性/数量判定（不读内容，默认）；
+    /// 文件穿梭规则：count = 只按文件存在性/数量判定（不读内容，默认）；
     /// content = 两侧同名文件在大小相同时再计算流式 SHA-256 判断内容是否一致。
     pub compare_rule: String,
     /// AI 助手（OpenAI 兼容协议）
@@ -289,7 +289,7 @@ impl AppConfig {
         if !matches!(self.history_hint_mode.as_str(), "list" | "ghost" | "ai" | "off") {
             self.history_hint_mode = "list".into();
         }
-        // 目录对比规则：未知值回落到 count，避免启用未预期的重哈希开销
+        // 文件穿梭规则：未知值回落到 count，避免启用未预期的重哈希开销
         if !matches!(self.compare_rule.as_str(), "count" | "content") {
             self.compare_rule = "count".into();
         }
@@ -456,7 +456,7 @@ gitAiHintSeen: {git_ai_hint_seen}
 # 检查失败只写日志，不影响启动与其它功能。
 autoCheckUpdate: {auto_check_update}
 
-# 目录对比规则：count（默认）= 只按文件存在性/数量判定，不读文件内容，最快；
+# 文件穿梭规则：count（默认）= 只按文件存在性/数量判定，不读文件内容，最快；
 # content = 两侧同名文件在大小相同时再算流式 SHA-256，能识别同尺寸但内容不同的文件。
 # 选择 content 时大目录会显著变慢，仅在需要校验内容一致性时使用。
 compareRule: {compare_rule}

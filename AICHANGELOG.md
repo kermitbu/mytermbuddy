@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-12-16 改名：目录对比 → 文件穿梭
+- 背景/动机：该功能实际是「双栏目录差异对比 + 跨端复制/删除」，只叫「目录对比」容易被理解为纯只读比较；按用户要求改名为「文件穿梭」。
+- 关键改动点：
+  - `frontend/src/lib/i18n.ts`：中文 `panel.dir-compare.title` → 「文件穿梭」，设置页固定快捷键说明同步；英文 `Directory Compare` → `File Shuttle`。
+  - `docs/KEYMAP.md` 面板清单、`zh-panels.ts`/`en-panels.ts` 分区注释，以及 `panelStore`/`paneStore`/`PaneView`/`ActivityBar`/`App.vue`/`DirComparePanel`/`icons.ts`/`configStore`/`config.rs`/`dir_compare.rs`/`main.rs`/`Cargo.toml` 中描述该功能的注释统一为新名称。
+- 约束与权衡：只改用户可见名称与注释，内部标识保持原样——`PanelId` `dir-compare`（已持久化在 `ui_layout`，改名会让旧布局失效）、`dirCompare` store/i18n 前缀、`dir_compare_*` command 与 `dir-compare-transfer-*` 事件、`compareRule` 配置键、`DirComparePanel.vue`/`dirCompareStore.ts` 文件名均不变。面板内「对比规则 / 开始对比」等操作文案描述的是比较动作，保留。
+- 验证：`npm run build`（vue-tsc 零 error）通过；需实机确认 dock tooltip、标签页标题、设置页说明显示为「文件穿梭」。
+
 ## 2026-12-16 交互：dock 图标增加激活态（圆角方框 + 强调色）
 - 背景/动机：用户希望 dock 图标在激活状态能明显区分，参考 VSCode 的圆角方框底色或图标变色做法；此前该栏刻意去掉了持久选中态，导致无法看出当前侧栏显示的是哪个面板。
 - 关键改动点：

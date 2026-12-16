@@ -1,4 +1,4 @@
-//! dir_compare —— 目录对比面板的后端支撑：流式 SHA-256 摘要 + 本机/远端统一穿梭传输。
+//! dir_compare —— 文件穿梭面板的后端支撑：流式 SHA-256 摘要 + 本机/远端统一穿梭传输。
 //!
 //! 两类能力共用同一组端点描述（`DirCompareEndpoint`）：`local` 走 `tokio::fs`，
 //! `remote` 走复用 SSH handle 的 SFTP channel。字节全程留在后端，前端只收到进度事件，

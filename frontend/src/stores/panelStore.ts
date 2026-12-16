@@ -251,7 +251,7 @@ export const usePanelStore = defineStore("panel", () => {
     return hasTerminalContent.value;
   };
 
-  /** 页面型标签（设置 / 反馈 / 目录对比）：显示期间两侧栏收起，退出后恢复 */
+  /** 页面型标签（设置 / 反馈 / 文件穿梭）：显示期间两侧栏收起，退出后恢复 */
   const isPageTab = (kind: string | undefined): boolean =>
     kind === "settings" || kind === "feedback" || kind === "dir-compare";
 
@@ -313,7 +313,7 @@ export const usePanelStore = defineStore("panel", () => {
     // 统一拦截：图标点击、快捷键、命令中心都走这里，避免绕过禁用规则打开面板
     if (!isPanelEnabled(id)) return;
 
-    // 主区标签页型面板（设置 / 反馈 / 目录对比）：打开/激活主区里对应 tab。
+    // 主区标签页型面板（设置 / 反馈 / 文件穿梭）：打开/激活主区里对应 tab。
     // 关闭由标签栏的 × 负责，这里不 toggle，重复触发只会把已有 tab 切到前台。
     if (target.openIn === "tab") {
       if (target.id === "settings") pane.openSettingsTab();

@@ -1,5 +1,5 @@
 /**
- * DirCompare Store —— 双栏目录对比/同步的状态与 IPC 封装。
+ * DirCompare Store —— 双栏文件穿梭/同步的状态与 IPC 封装。
  *
  * - 左右端点各自可选「本机」或「SSH 会话/主机」；远端连接复用 ferry_prepare 建立的
  *   fe_ 无 PTY 会话，列目录复用 sftp_list，内容一致性复用 dir_compare_hash 流式摘要。

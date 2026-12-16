@@ -24,7 +24,7 @@ const ICON_PATHS: Record<PanelId | "ai", string> = {
   "resource-monitor": '<path d="M3 12h4l3 8 4-16 3 8h4"/>',
   // 数据摆渡：双向箭头（跨主机中转）
   "data-ferry": '<path d="M3 8h15l-4-4M21 16H6l4 4"/>',
-  // 目录对比：左右两栏 + 中间穿梭箭头
+  // 文件穿梭：左右两栏 + 中间穿梭箭头
   "dir-compare": '<rect x="2" y="4" width="7" height="16" rx="1"/><rect x="15" y="4" width="7" height="16" rx="1"/><path d="M13 9h-3M13 9l-2-2M13 9l-2 2M11 15h3M11 15l2-2M11 15l2 2"/>',
   // 反馈与建议：对话气泡（内含感叹号，区分「反馈」与普通聊天）
   feedback: '<path d="M21 12a8 8 0 0 1-8 8H8l-4 3v-6.4A8 8 0 1 1 21 12z"/><path d="M12 8v5"/><path d="M12 15.6h.01"/>',

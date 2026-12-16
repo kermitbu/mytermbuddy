@@ -382,7 +382,7 @@ export const zhPanels: Record<string, string> = {
   "feedback.recent.loadFailed": "读取本地记录失败",
   "feedback.unknownError": "提交失败：{msg}",
 
-  // ===== 目录对比（双栏对比 / 穿梭同步） =====
+  // ===== 文件穿梭（双栏对比 / 穿梭同步） =====
   "dirCompare.local": "本机",
   "dirCompare.rule": "对比规则",
   "dirCompare.ruleCount": "只比数量/存在性（最快）",

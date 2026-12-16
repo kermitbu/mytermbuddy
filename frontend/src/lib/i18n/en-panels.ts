@@ -398,7 +398,7 @@ export const enPanels: Record<string, string> = {
   "feedback.recent.loadFailed": "Failed to load local records",
   "feedback.unknownError": "Submit failed: {msg}",
 
-  // ===== Directory compare (two-pane compare / shuttle sync) =====
+  // ===== File shuttle (two-pane compare / transfer sync) =====
   "dirCompare.local": "Local",
   "dirCompare.rule": "Compare rule",
   "dirCompare.ruleCount": "Count / existence only (fastest)",

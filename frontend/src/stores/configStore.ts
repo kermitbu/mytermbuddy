@@ -98,7 +98,7 @@ export interface AppConfig {
   gitAiHintSeen: boolean;
   /** 启动后自动检查更新（默认开启）：发现新版本时弹窗提醒；关闭后仍可手动检查 */
   autoCheckUpdate: boolean;
-  /** 目录对比规则：count=只按存在性/数量判定（最快，默认）；content=同尺寸时流式 SHA-256 校验内容 */
+  /** 文件穿梭规则：count=只按存在性/数量判定（最快，默认）；content=同尺寸时流式 SHA-256 校验内容 */
   compareRule: "count" | "content";
   /** AI 助手（OpenAI 兼容协议） */
   ai: AiConfig;

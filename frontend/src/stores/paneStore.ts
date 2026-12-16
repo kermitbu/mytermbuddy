@@ -106,7 +106,7 @@ const TAB_MIME = "application/x-myterm-tab";
 export const BROADCAST_HOST_KEY = "__broadcast__";
 export const SETTINGS_HOST_KEY = "__settings__";
 export const FEEDBACK_HOST_KEY = "__feedback__";
-/** 目录对比页在标题栏分组里的哨兵 key（无对应 SSH/本机会话） */
+/** 文件穿梭页在标题栏分组里的哨兵 key（无对应 SSH/本机会话） */
 export const DIR_COMPARE_HOST_KEY = "__dir_compare__";
 /** 欢迎页占位标签的标题栏分组 key（激活时主标签栏只显示它一个） */
 export const WELCOME_HOST_KEY = "__welcome__";
@@ -830,11 +830,11 @@ export const usePaneStore = defineStore("pane", () => {
     }
   };
 
-  /** 目录对比页 tab 的固定 id（全局唯一，树上只应存在一个） */
+  /** 文件穿梭页 tab 的固定 id（全局唯一，树上只应存在一个） */
   const DIR_COMPARE_TAB_ID = "dir-compare-view";
 
   /**
-   * 打开/激活「目录对比」tab：双栏对比与穿梭同步的主区页面型标签。
+   * 打开/激活「文件穿梭」tab：双栏对比与穿梭同步的主区页面型标签。
    * 已存在时只激活，避免重复开；复用设置/反馈页的建 tab 流程，不关联任何会话。
    */
   const openDirCompareTab = () => {

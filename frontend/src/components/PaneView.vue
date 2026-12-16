@@ -31,10 +31,10 @@ import { t } from "../lib/i18n";
 const SettingsPage = defineAsyncComponent(() => import("./SettingsPage.vue"));
 // 反馈页同理：仅有用户点开活动栏反馈入口时才加载
 const FeedbackPage = defineAsyncComponent(() => import("./FeedbackPage.vue"));
-// 目录对比页：双栏对比/穿梭同步，仅点开对应 tab 时才加载
+// 文件穿梭页：双栏对比/穿梭同步，仅点开对应 tab 时才加载
 const DirComparePanel = defineAsyncComponent(() => import("./DirComparePanel.vue"));
 
-/** 页面型视图 tab（设置 / 反馈 / 目录对比 / 欢迎）：无对应终端会话，不占子标签栏，也不参与新建/复制/固定 */
+/** 页面型视图 tab（设置 / 反馈 / 文件穿梭 / 欢迎）：无对应终端会话，不占子标签栏，也不参与新建/复制/固定 */
 const isViewTab = (tab: TermTab) =>
   tab.kind === "settings" ||
   tab.kind === "feedback" ||
