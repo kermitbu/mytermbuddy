@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-12-16 主机备注：255 字符备注 + 悬停主机项提示
+- 背景/动机：主机数量多时只靠名称与分组不易分辨用途，用户希望为每台主机写一段备注，并在鼠标悬停主机项时直接看到。
+- 关键改动点：
+  - `src/hosts.rs`：`HostRecord` 新增 `remark`（serde 默认空串，与前端 camelCase 对齐）；`hosts` 表新增 `remark TEXT NOT NULL DEFAULT ''`，旧库由 `migrate_columns`（原 `migrate_x11_columns`，现在同时补 `credential_id` 与 `remark`）幂等补列；`list_records`/`upsert_record` 同步读写；`validate` 按字符数限制 ≤255（另限 1024 字节防异常载荷）。
+  - `frontend/src/stores/sessionStore.ts`：`Host`/`HostRecord` 新增 `remark`；`toRecord`/`fromRecord`/`createHost`/`updateHost` 与「复制主机」全链路透传；新增 `HOST_REMARK_MAX` 与 `clampHostRemark()`（去首尾空白、按 Unicode 码点截断 255，避免拆开代理对产生孤立半字符）。
+  - `frontend/src/components/NewHostDialog.vue`：主机名/分组之后新增「备注」输入行（`maxlength=255`），编辑时回填、新建时清空，保存随主机落库。
+  - `GroupTree.vue`（主机列表）与 `SessionPanel.vue`（连接树主机节点）的主机行加 `title`，有备注时悬停显示；无备注不渲染空 tooltip。
+  - `zh-dialogs.ts`/`en-dialogs.ts` 新增备注标签与占位文案。
+- 约束与权衡：备注只存 `hosts` 表，不涉及加密 KV 与连接参数；tooltip 复用原生 `title`（与侧栏既有提示一致），不引入第三方浮层；255 上限由前端 `maxlength`/截断与后端字符校验双重约束，中文按字符而非字节计数。
+- 验证：`npm.cmd run build`、`cargo test hosts`、`cargo clippy --all-targets --all-features -- -D warnings` 通过；需实机确认中英文备注回填/编辑/悬停提示与超长截断。
+
 ## 2026-12-16 文件穿梭：文件类型图标 + 目录右键「进入」
 - 背景/动机：文件穿梭列表原先用 `[+]` 文本标记目录、文件没有类型图标，与文件管理面板体验不一致；同时目录只能双击进入，用户希望右键菜单也能「进入」。
 - 关键改动点：

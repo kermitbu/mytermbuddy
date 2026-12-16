@@ -4,7 +4,7 @@
 //! 与命令历史共用同一个 `myterm.db` 文件（见 `config::DB_FILE`），按模块分表；
 //! Rust `SessionManager` 只维护运行期的会话与连接状态，不持有主机配置。
 //!
-//! 表结构：`hosts` 存主机 id、展示名、分组路径、类型、地址 / 端口 / 用户名、认证方式、
+//! 表结构：`hosts` 存主机 id、展示名、备注、分组路径、类型、地址 / 端口 / 用户名、认证方式、
 //! 图标等非敏感字段；表初始为空，主机由用户在连接管理里手动添加。
 //!
 //! 安全约束：密码 / 内联私钥 / 私钥口令不写入 SQLite，改由 `secrets` 模块的
@@ -27,6 +27,7 @@ const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS hosts (
         host_id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
+        remark TEXT NOT NULL DEFAULT '',
         group_path TEXT NOT NULL DEFAULT '',
         host_type TEXT NOT NULL DEFAULT 'ssh',
         address TEXT NOT NULL DEFAULT '',
@@ -54,6 +55,9 @@ const SCHEMA: &str = "
 pub struct HostRecord {
     pub host_id: String,
     pub name: String,
+    /// 主机备注（≤255 字符）：仅用户可见的说明文字，悬停主机项时展示，不参与连接
+    #[serde(default)]
+    pub remark: String,
     #[serde(default)]
     pub group_path: String,
     #[serde(default)]
@@ -127,17 +131,19 @@ impl HostState {
 /// 建表（含索引），重复调用幂等
 fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(SCHEMA)?;
-    // 增量迁移：旧库 hosts 表尚无 X11 列（CREATE TABLE IF NOT EXISTS 不会补列），逐列补齐。
-    migrate_x11_columns(conn)
+    // 增量迁移：旧库 hosts 表缺少后加的列（CREATE TABLE IF NOT EXISTS 不会补列），逐列补齐。
+    migrate_columns(conn)
 }
 
-/// 为旧版 hosts 表补 X11 转发列（幂等：列已存在则跳过）。
-fn migrate_x11_columns(conn: &Connection) -> rusqlite::Result<()> {
+/// 为旧版 hosts 表补齐后加的列（幂等：列已存在则跳过）。
+fn migrate_columns(conn: &Connection) -> rusqlite::Result<()> {
     for (column, decl) in [
         ("x11_forwarding", "INTEGER NOT NULL DEFAULT 0"),
         ("x11_display", "TEXT NOT NULL DEFAULT ''"),
         // 旧库补列：凭据对引用（auth_method=credential 的主机指向秘钥库凭据 id）
         ("credential_id", "TEXT NOT NULL DEFAULT ''"),
+        // 旧库补列：主机备注（悬停主机项展示）
+        ("remark", "TEXT NOT NULL DEFAULT ''"),
     ] {
         let exists = conn
             .prepare("PRAGMA table_info(hosts)")?
@@ -177,6 +183,10 @@ fn validate(h: &HostRecord) -> Result<(), String> {
     if h.name.is_empty() || h.name.len() > 256 {
         return Err("主机名称为空或过长".into());
     }
+    // 备注按字符数校验（中文 3 字节，不能用 len 判 255）；同时限制字节数防异常载荷
+    if h.remark.chars().count() > 255 || h.remark.len() > 1024 {
+        return Err("主机备注过长".into());
+    }
     if h.group_path.len() > 512
         || h.address.len() > 256
         || h.username.len() > 256
@@ -209,13 +219,14 @@ fn validate(h: &HostRecord) -> Result<(), String> {
 fn list_records(conn: &Connection) -> rusqlite::Result<Vec<HostRecord>> {
     let mut stmt = conn.prepare(
         "SELECT host_id, name, group_path, host_type, address, port, username,
-                auth_method, key_id, credential_id, icon, icon_color, x11_forwarding, x11_display
+                auth_method, key_id, credential_id, icon, icon_color, remark,
+                x11_forwarding, x11_display
          FROM hosts ORDER BY group_path, name",
     )?;
     let rows = stmt.query_map([], |row| {
         let port: i64 = row.get(5)?;
         // 旧库迁移后列默认为 0 / 空串；此处按 i64 读取再转 bool，容忍异常值
-        let x11_forwarding: i64 = row.get(12)?;
+        let x11_forwarding: i64 = row.get(13)?;
         Ok(HostRecord {
             host_id: row.get(0)?,
             name: row.get(1)?,
@@ -230,8 +241,9 @@ fn list_records(conn: &Connection) -> rusqlite::Result<Vec<HostRecord>> {
             credential_id: row.get(9)?,
             icon: row.get(10)?,
             icon_color: row.get(11)?,
+            remark: row.get(12)?,
             x11_forwarding: x11_forwarding != 0,
-            x11_display: row.get(13)?,
+            x11_display: row.get(14)?,
             password: String::new(),
             key_data: String::new(),
             key_passphrase: String::new(),
@@ -245,11 +257,12 @@ fn list_records(conn: &Connection) -> rusqlite::Result<Vec<HostRecord>> {
 fn upsert_record(conn: &Connection, r: &HostRecord) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO hosts
-            (host_id, name, group_path, host_type, address, port, username,
+            (host_id, name, remark, group_path, host_type, address, port, username,
              auth_method, key_id, credential_id, icon, icon_color, x11_forwarding, x11_display, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
          ON CONFLICT(host_id) DO UPDATE SET
              name = excluded.name,
+             remark = excluded.remark,
              group_path = excluded.group_path,
              host_type = excluded.host_type,
              address = excluded.address,
@@ -265,6 +278,7 @@ fn upsert_record(conn: &Connection, r: &HostRecord) -> rusqlite::Result<()> {
         params![
             r.host_id,
             r.name,
+            r.remark,
             r.group_path,
             r.host_type,
             r.address,
@@ -410,6 +424,7 @@ mod tests {
         HostRecord {
             host_id: "h_1".into(),
             name: "测试机".into(),
+            remark: "华东区测试环境".into(),
             group_path: "测试/华东".into(),
             host_type: "ssh".into(),
             address: "10.0.0.1".into(),
@@ -447,6 +462,7 @@ mod tests {
         let rows = list_records(&conn).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name, "测试机");
+        assert_eq!(rows[0].remark, "华东区测试环境");
         assert_eq!(rows[0].group_path, "测试/华东");
         assert_eq!(rows[0].port, 2222);
         assert_eq!(rows[0].icon, Some(0xf17c));
@@ -493,6 +509,9 @@ mod tests {
         assert!(validate(&rec).is_err());
         let mut rec = sample();
         rec.password = "x".repeat(1025);
+        assert!(validate(&rec).is_err());
+        let mut rec = sample();
+        rec.remark = "备".repeat(256);
         assert!(validate(&rec).is_err());
         let rec = sample();
         assert!(validate(&rec).is_ok());

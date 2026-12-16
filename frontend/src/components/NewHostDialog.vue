@@ -8,7 +8,7 @@
  * 添加确认后连接会出现在分组树中，用户打开侧栏即可看到。
  */
 import { ref, watch, computed } from "vue";
-import { useSessionStore, groupDisplayName } from "../stores/sessionStore";
+import { useSessionStore, groupDisplayName, HOST_REMARK_MAX } from "../stores/sessionStore";
 import { useSshKeysStore } from "../stores/sshKeysStore";
 import { usePanelStore } from "../stores/panelStore";
 import { hostGlyphHexColor, LINUX_ICONS, nf } from "../theme/nerdIcons";
@@ -40,6 +40,8 @@ const panel = usePanelStore();
 
 const groupOpen = ref(false);
 const hostName = ref("");
+/** 主机备注：悬停主机项时以 tooltip 展示，可空，上限 255 字符 */
+const hostRemark = ref("");
 const hostGroupName = ref("");
 const hostAddress = ref("");
 const hostUser = ref("");
@@ -164,6 +166,7 @@ watch(
         return;
       }
       hostName.value = h.name ?? "";
+      hostRemark.value = h.remark ?? "";
       hostGroupName.value = session.hostCurrentPath(h.id).join("/") || (session.hostGroups[0]?.name ?? "");
       hostAddress.value = h.address ?? "";
       hostUser.value = h.user ?? "";
@@ -182,6 +185,7 @@ watch(
       // 分组不预填：输入框只显示灰色提示，聚焦后可选择已有分组或直接输入新路径
       hostGroupName.value = "";
       hostName.value = "";
+      hostRemark.value = "";
       hostAddress.value = "";
       hostUser.value = "";
       hostPassword.value = "";
@@ -264,6 +268,8 @@ const saveHost = (connect: boolean) => {
   const payload = {
     // 名称留空时默认用「用户@IP」；未填用户则退回 IP，避免分组树出现空白行
     name: hostName.value.trim() || (hostUser.value.trim() ? `${hostUser.value.trim()}@${targetAddress}` : targetAddress),
+    // 备注归一化（去空白 + 255 字符截断）统一交给 store；这里始终传字符串，空串表示清空已有备注
+    remark: hostRemark.value,
     groupName: hostGroupName.value.trim(),
     address: targetAddress, // 去首尾空格，避免 "192.168.100.137 " 之类被原样传后端导致解析失败 (os error 11001)
     user: hostUser.value.trim(),
@@ -444,6 +450,16 @@ const gotoX11Settings = () => {
                 </div>
               </div>
             </div>
+          </label>
+          <!-- 备注：仅展示用，悬停主机项时以 tooltip 显示；255 字符上限与后端校验一致 -->
+          <label class="modal-row">
+            <span>{{ t("dialog.host.remarkLabel") }}</span>
+            <input
+              v-model="hostRemark"
+              :maxlength="HOST_REMARK_MAX"
+              :placeholder="t('dialog.host.remarkPlaceholder')"
+              @keyup.enter="confirmHost"
+            />
           </label>
           <!-- SSH X11 转发（仅 Windows）：远端 GUI 程序经此连接显示到本地 X Server（仅回环地址） -->
           <div v-if="IS_WINDOWS" class="x11-block">
