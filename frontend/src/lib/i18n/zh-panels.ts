@@ -393,6 +393,7 @@ export const zhPanels: Record<string, string> = {
   "dirCompare.summary": "共 {total} 项：仅左 {leftOnly} · 仅右 {rightOnly} · 内容不同 {diff}",
   "dirCompare.pathPlaceholder": "目录绝对路径，回车对比",
   "dirCompare.up": "上级",
+  "dirCompare.enter": "进入",
   "dirCompare.selectAll": "全选",
   "dirCompare.clear": "清空选择",
   "dirCompare.empty": "暂无条目，输入路径后点「开始对比」",

@@ -31,6 +31,7 @@ export interface CompareEntry {
   relPath: string;
   name: string;
   isDir: boolean;
+  isSymlink: boolean;
   size: number;
   left: boolean;
   right: boolean;
@@ -44,6 +45,7 @@ interface ListedFile {
   relPath: string;
   name: string;
   isDir: boolean;
+  isSymlink: boolean;
   size: number;
 }
 
@@ -275,6 +277,7 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
           relPath: childRel,
           name: item.name,
           isDir: item.is_dir,
+          isSymlink: item.is_symlink,
           size: item.size ?? 0,
         };
         out.set(childRel, listed);
@@ -344,6 +347,7 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
           relPath,
           name: l?.name ?? r?.name ?? relPath,
           isDir: l?.isDir ?? r?.isDir ?? false,
+          isSymlink: l?.isSymlink ?? r?.isSymlink ?? false,
           size: l?.size ?? r?.size ?? 0,
           left: !!l,
           right: !!r,

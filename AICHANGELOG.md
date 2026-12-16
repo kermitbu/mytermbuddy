@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-12-16 文件穿梭：文件类型图标 + 目录右键「进入」
+- 背景/动机：文件穿梭列表原先用 `[+]` 文本标记目录、文件没有类型图标，与文件管理面板体验不一致；同时目录只能双击进入，用户希望右键菜单也能「进入」。
+- 关键改动点：
+  - `frontend/src/components/DirComparePanel.vue`：行内新增 `.dc-ico`（Nerd Font 字形 + `fileGlyphColor` 主题色），复用 `theme/nerdIcons` 的 `fileGlyph`/`fileGlyphColor`，目录/符号链接/扩展名与文件管理面板一致；移除 `[+] ` 文本前缀。
+  - 右键菜单新增「进入」（仅目录条目显示，`dirCompare.enter` 中英文案），行为与双击一致；`enterDir` 改用 `relPath` 拼接目标路径，修正列表把子目录内容扁平展开时进入嵌套目录会落到错误层级的问题。
+  - `frontend/src/stores/dirCompareStore.ts`：`ListedFile`/`CompareEntry` 增加 `isSymlink`（来自 `local_list`/`sftp_list` 的 `is_symlink`），供图标区分符号链接。
+- 约束与权衡：图标只做展示，不改变对比/穿梭数据；右键菜单仍复用同一 `selected` 集合，进入目录会清空选择并重新对比。列表仍是递归扁平结构，未改为逐层展开。
+- 验证：`npm run build`（vue-tsc 零 error）通过；需实机确认本机/SSH 两侧图标与浅色主题配色、嵌套目录右键进入路径正确。
+
 ## 2026-12-16 改名：目录对比 → 文件穿梭
 - 背景/动机：该功能实际是「双栏目录差异对比 + 跨端复制/删除」，只叫「目录对比」容易被理解为纯只读比较；按用户要求改名为「文件穿梭」。
 - 关键改动点：

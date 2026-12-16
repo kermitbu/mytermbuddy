@@ -5,7 +5,8 @@
  * DirComparePanel —— 类 FreeCommander 的双栏文件穿梭与同步视图。
  *
  * - 左右端点下拉：本机 + 已打开 SSH 会话 + 已管理 SSH 主机（SSH 主机显式构造 ssh 对象，不透传 Host）。
- * - 路径栏支持手工输入、「上级」按钮与目录行双击进入；对比结果按差异状态着色并勾选。
+ * - 路径栏支持手工输入、「上级」按钮与目录行双击进入；目录行右键菜单也可「进入」。
+ * - 文件行按 Nerd Font 图标区分目录/类型，与文件管理面板同一套图标与配色。
  * - 穿梭按钮 / 右键菜单：把选中文件复制到另一侧或删除；底部进度区复用 ferry 进度语义。
  *
  * 性能：对比条目由 store 的 shallowRef 持有，组件只读不写深层字段；右键菜单 Teleport 到 body，
@@ -21,6 +22,7 @@ import {
   type CompareEntry,
 } from "../stores/dirCompareStore";
 import type { FerryCandidate } from "../stores/ferryStore";
+import { fileGlyph, fileGlyphColor } from "../theme/nerdIcons";
 import { t } from "../lib/i18n";
 
 const pane = usePaneStore();
@@ -139,11 +141,12 @@ const formatSize = (bytes: number): string => {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
 };
 
-/** 目录行双击进入该目录并重新对比该侧 */
+/** 目录行进入该目录并重新对比：用 relPath 而不是 name，
+ *  保证列表把子目录内容也扁平展开时，双击/右键嵌套目录仍能进入正确位置 */
 const enterDir = (side: "left" | "right", entry: CompareEntry) => {
   if (!entry.isDir) return;
   const root = side === "left" ? store.leftPath : store.rightPath;
-  const next = `${root.replace(/\/+$/, "")}/${entry.name}`;
+  const next = `${root.replace(/\/+$/, "")}/${entry.relPath}`;
   if (side === "left") store.leftPath = next;
   else store.rightPath = next;
   clearSelection();
@@ -181,16 +184,32 @@ const deleteOn = (side: "left" | "right") => {
 };
 
 // ===== 右键菜单（全局挂载，避免被面板裁剪） =====
-const ctx = ref<{ x: number; y: number; rel: string; side: "left" | "right" } | null>(null);
+const ctx = ref<{
+  x: number;
+  y: number;
+  rel: string;
+  side: "left" | "right";
+  isDir: boolean;
+} | null>(null);
 const menuEl = ref<HTMLElement | null>(null);
 
 const openContextMenu = (e: MouseEvent, entry: CompareEntry, side: "left" | "right") => {
   e.preventDefault();
   if (!isSelected(entry.relPath)) toggleSelect(entry.relPath);
-  ctx.value = { x: e.clientX, y: e.clientY, rel: entry.relPath, side };
+  ctx.value = { x: e.clientX, y: e.clientY, rel: entry.relPath, side, isDir: entry.isDir };
 };
 const closeContextMenu = () => {
   ctx.value = null;
+};
+
+/** 右键菜单「进入」：仅目录条目出现，行为与双击一致（切到该目录后重新对比） */
+const enterFromMenu = () => {
+  const menu = ctx.value;
+  if (!menu) return;
+  const entry = store.entries.find((e) => e.relPath === menu.rel);
+  if (!entry || !entry.isDir) return;
+  closeContextMenu();
+  enterDir(menu.side, entry);
 };
 const onGlobalPointerDown = (e: PointerEvent) => {
   if (menuEl.value && e.target instanceof Node && menuEl.value.contains(e.target)) return;
@@ -292,7 +311,11 @@ const progressPercent = (): number => {
               @click.stop
               @change="toggleSelect(entry.relPath)"
             />
-            <span class="dc-name">{{ entry.isDir ? "[+] " : "" }}{{ entry.name }}</span>
+            <span
+              class="dc-ico"
+              :style="{ color: fileGlyphColor(entry.name, entry.isDir, entry.isSymlink) }"
+            >{{ fileGlyph(entry.name, entry.isDir, entry.isSymlink) }}</span>
+            <span class="dc-name">{{ entry.name }}</span>
             <span class="dc-size">{{ entry.isDir ? "" : formatSize(entry.size) }}</span>
             <span class="dc-badge">{{ statusLabel(entry.status) }}</span>
           </div>
@@ -379,7 +402,11 @@ const progressPercent = (): number => {
               @click.stop
               @change="toggleSelect(entry.relPath)"
             />
-            <span class="dc-name">{{ entry.isDir ? "[+] " : "" }}{{ entry.name }}</span>
+            <span
+              class="dc-ico"
+              :style="{ color: fileGlyphColor(entry.name, entry.isDir, entry.isSymlink) }"
+            >{{ fileGlyph(entry.name, entry.isDir, entry.isSymlink) }}</span>
+            <span class="dc-name">{{ entry.name }}</span>
             <span class="dc-size">{{ entry.isDir ? "" : formatSize(entry.size) }}</span>
             <span class="dc-badge">{{ statusLabel(entry.status) }}</span>
           </div>
@@ -438,6 +465,14 @@ const progressPercent = (): number => {
         @pointerdown.stop
         @contextmenu.prevent
       >
+        <button
+          v-if="ctx.isDir"
+          type="button"
+          class="dc-ctx-item"
+          @click="enterFromMenu"
+        >
+          {{ t("dirCompare.enter") }}
+        </button>
         <button
           type="button"
           class="dc-ctx-item"
@@ -580,6 +615,15 @@ const progressPercent = (): number => {
 }
 .dc-check {
   flex-shrink: 0;
+}
+/* 文件/目录图标：与文件管理面板同一套 Nerd Font 字形，颜色由行内 fileGlyphColor 决定 */
+.dc-ico {
+  width: 16px;
+  flex-shrink: 0;
+  text-align: center;
+  font-family: var(--nerd-font);
+  font-size: calc(var(--ui-font-size) + 1px);
+  line-height: 1;
 }
 .dc-name {
   flex: 1;

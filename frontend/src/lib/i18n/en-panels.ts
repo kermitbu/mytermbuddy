@@ -409,6 +409,7 @@ export const enPanels: Record<string, string> = {
   "dirCompare.summary": "{total} items: left-only {leftOnly} · right-only {rightOnly} · different {diff}",
   "dirCompare.pathPlaceholder": "Absolute directory path, Enter to compare",
   "dirCompare.up": "Up",
+  "dirCompare.enter": "Enter",
   "dirCompare.selectAll": "Select all",
   "dirCompare.clear": "Clear selection",
   "dirCompare.empty": "No entries. Enter a path and click Compare.",
