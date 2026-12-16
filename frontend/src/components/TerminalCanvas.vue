@@ -1637,6 +1637,17 @@ const syncLineBufFromGrid = (snap: TermSnapshot) => {
   const line = snap.lines.find((l) => l.row === viewRow);
   if (!line) return;
   const text = rowSubText(line.runs, inputStartCol, snap.cursor_x).trim();
+  if (bufferStale) {
+    // 行编辑态（上/下箭头召回历史、Ctrl+R 等）：命令由 shell 直接回显，与旧 lineBuf
+    // 不是前缀关系（历史命令之间互不为前缀）。此时画面是权威，整体替换而非追加，
+    // 否则 lineBuf 卡在第一条召回的命令，后续切换的命令都同步不进来（表现为命令不加粗）。
+    // 保持 bufferStale=true 直到提交/重新手输，确保连续切换历史命令每次都能整体替换。
+    if (text !== lineBuf) {
+      lineBuf = text;
+      refreshSuggest();
+    }
+    return;
+  }
   if (text.length > lineBuf.length && text.startsWith(lineBuf)) {
     lineBuf = text;
     // 画面已追上并补全缓冲：行编辑留下的陈旧状态结束，缓冲重新可信
@@ -2523,6 +2534,9 @@ const onKeydown = (e: KeyboardEvent) => {
     onActualInput();
     suggestDismissed = false;
     beginInput();
+    // 重新手敲 = 回到逐字累加模式，结束行编辑的整体替换态，
+    // 否则 syncLineBufFromGrid 会用画面文本整体替换、冲掉刚敲的字符。
+    bufferStale = false;
     lineBuf += e.key;
     refreshSuggest();
   } else if (
