@@ -2210,9 +2210,12 @@ const removeSuggest = (idx: number) => {
 
 // ===== 键盘 / IME 输入 =====
 
-/** 浏览器保留组合放行（调试工具 / 刷新），其余全部拦截转发后端 */
+/** 浏览器保留组合放行（调试工具），其余全部拦截转发后端。
+ *  F5 不在此列：WebView2（Chromium 内核）默认把 F5 当「刷新页面」，会清空前端 pane/tab
+ *  响应式状态，而后端会话注册表仍在，表现为「所有 tab 关闭、会话列表还有数字却无具体会话」；
+ *  桌面终端应用没有刷新网页语义，F5 现在作为普通功能键转发给 shell（CSI 序列）。 */
 const RESERVED = (e: KeyboardEvent): boolean =>
-  e.key === "F5" || e.key === "F11" || e.key === "F12" ||
+  e.key === "F11" || e.key === "F12" ||
   (e.ctrlKey && e.shiftKey && ["I", "J", "C", "R"].includes(e.key));
 
 /** 真实输入落地时把视口滚回实时底部（光标/提示符处）。若视口因回看历史

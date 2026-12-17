@@ -188,6 +188,14 @@ const openSearchPanel = () => {
 
 /** 全局快捷键：捕获阶段先于终端 keydown，命中即阻止事件继续下传 */
 const onGlobalShortcut = (e: KeyboardEvent) => {
+  // F5：WebView2（Chromium）默认把 F5 当「刷新页面」。桌面终端应用没有刷新网页语义，
+  // 且刷新会清空前端 pane/tab 状态、让后端会话变成孤儿（列表有数字却无具体终端）。
+  // 放在 isTypingTarget 之前，保证任何焦点下都不刷新；只 preventDefault 不 stopPropagation，
+  // 让终端聚焦时 F5 仍能被 TerminalCanvas 作为功能键转发给 shell。
+  if (e.key === "F5") {
+    e.preventDefault();
+    return;
+  }
   // 输入框（含标题栏命令中心）里不抢全局快捷键；终端 IME 例外见 isTypingTarget
   if (isTypingTarget(e.target)) return;
   if (comboMatches(e, cfg.config.shortcuts.closeTab)) {
