@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-12-17 新增 feature-delivery 技能：需求碰撞 → 设计 → 编码测试 → 收口
+- 背景/动机：既有流程从「读规范、改代码」开始，缺需求澄清环节：用户给出模糊诉求时容易直接进实现，做偏了才发现；验收标准从未被显式写出，交付时只能靠临场判断；knowledge 同步依赖事后回忆。需要把「先想清楚再动手」固化成可执行流程，并让知识库同步成为设计阶段的硬性产出而非收口时的补充。
+- 关键改动点：
+  - 新增 `.agents/skills/feature-delivery/SKILL.md`：五阶段流程——①碰撞需求（复述目标、每轮 1-3 个选项式提问、主动给不同方案与风险，产出含目标/用户可见行为/非目标/AC 编号/约束的需求卡）②确认门（唯一停顿点，确认后连续做完；仅当验收标准口径需变时回来单独确认那一条）③设计（改动落点、IPC 与存储契约、**预计影响的 knowledge 篇目**、风险取舍、验证方案对应 AC、修改清单）④编码与测试（按 myterm-coding-standard，跑交付门槛，实机项列检查点）⑤收口（AC 对照表、knowledge 逐条核对、AICHANGELOG、汇报）。附「常见走偏」纠正表与适用范围（Bug 修复、纯文档微调直接做并说明理由）。
+  - `AGENTS.md`：任务路由表首行加「用户提出新需求、新功能想法」→ 本技能；硬约束新增第 1 条「需求先行」与第 7 条「知识同步」，原 1-7 条顺延为 2-9；目录导航的 skills 清单补 `feature-delivery`。
+  - `.agents/README.md`：目录结构表加本技能行；Windows junction 与 Linux/macOS 符号链接命令补 `feature-delivery`（克隆后需重建链接，已建过旧链接的也要补这一条）。
+  - `.agents/knowledge/development-workflow.md`：「验证与交付」首条改为新需求先走本技能，并新增收口时核对 knowledge 影响清单一条。
+  - `.agents/knowledge/README.md`：「与其他文档的关系」补本技能定位。
+- 约束与权衡：需求卡与设计不落盘，只在对话内产出，最终把需求要点与验收标准摘要压进 AICHANGELOG，避免仓库多出一类需要维护的文档；确认门只设一次，用「确认后连续做完 + 验收标准变更单独回确认」替代逐阶段打断，减少交互成本又不至于擅自改口径；knowledge 同步改为设计阶段先列清单、收口逐条勾，判定标准沿用「写错会跑不对 → knowledge；写错会 Review 打回 → skills」。
+- 验证：纯文档与技能改动，无代码变更，未跑构建命令；已核对 AGENTS.md 路由表、两个 knowledge 文档、`.agents/README.md` 内新增路径均与 `.agents/skills/feature-delivery/SKILL.md` 实际存在一致；技能需在重建 IDE 链接后由 ZCode / Codex / Claude / Trae / Cursor 侧实际触发一次确认可被识别。
+
 ## 2026-12-17 收尾 AI 辅助文件整理：目录定名 .agents 与规范文档校正
 - 背景/动机：上一轮整理新增了 `AGENTS.md` 与知识库，但目录仍叫 `.agent/`，不是 Agent Skills 的跨工具标准位置；同时 `rust-standard.md` 里的事件命名示例与实现矛盾——第 1.4 节写 `{domain}.{action}`，而 Tauri 2 的 `EventName` 校验不接受点号，照示例写事件名会让后端 emit 被拒、前端 listen 失败（上一轮 `sftp.edit` 永不送达即由此而来）。本轮统一目录定名，并按代码现状校正架构原则各节的过期示例。
 - 关键改动点：

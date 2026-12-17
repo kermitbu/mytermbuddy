@@ -17,6 +17,7 @@
 | 文档 | 定位 |
 | --- | --- |
 | `AGENTS.md` | AI 入口：任务路由与硬约束摘要 |
+| `.agents/skills/feature-delivery/` | 需求到交付流程（需求卡 → 设计 → 编码测试 → 收口） |
 | `.agents/skills/myterm-coding-standard/` | 编码规范全文（Rust、Vue/TS） |
 | `docs/KEYMAP.md` | 快捷键权威清单 |
 | `AICHANGELOG.md` | 历史变更记录与决策背景 |
