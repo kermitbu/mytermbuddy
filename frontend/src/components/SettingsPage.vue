@@ -10,6 +10,7 @@
  * - 快捷键：命令面板 / 打开设置 / 搜索 / 新建终端 / 复制 / 粘贴 / 清屏 / 关闭 tab / 切换 tab / 全选
  * - AI 助手：OpenAI 兼容接口地址 / 模型 / API Key（加密存储）/ 采样参数 / 连接测试 / 唤起快捷键
  * - 系统集成：资源管理器右键菜单（写 HKCU 注册表，实时读取状态）
+ * - 文件穿梭：对比规则（只比存在性/数量或流式 SHA-256 校验内容）
  *
  * 关闭方式：设置是主区标签页（入口为标题栏顶层「设置」标签），关闭走该标签的 × / Ctrl+W，
  * 页面自身不提供关闭按钮，也不监听 Esc（Esc 交给 pane 的右键菜单关闭逻辑）。
@@ -228,6 +229,7 @@ const SECTIONS = [
   { id: "connection", label: "settings.section.connection" },
   { id: "x11", label: "settings.section.x11" },
   { id: "system", label: "settings.section.system" },
+  { id: "fileShuttle", label: "settings.section.fileShuttle" },
   { id: "ai", label: "settings.section.ai" },
   { id: "shortcuts", label: "settings.section.shortcuts" },
 ] as const;
@@ -805,6 +807,23 @@ watch(
               {{ t("settings.system.dataDir.save") }}
             </button>
             <span v-if="dataDirMsg" class="setting-hint">{{ dataDirMsg }}</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== 文件穿梭 ===== -->
+      <section class="settings-group" data-section="fileShuttle">
+        <h2 class="group-title">{{ t("settings.section.fileShuttle") }}</h2>
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.fileShuttle.rule.name") }}</div>
+            <div class="setting-desc">{{ t("settings.fileShuttle.rule.desc") }}</div>
+          </div>
+          <div class="setting-control">
+            <select v-model="cfg.config.compareRule">
+              <option value="count">{{ t("dirCompare.ruleCount") }}</option>
+              <option value="content">{{ t("dirCompare.ruleContent") }}</option>
+            </select>
           </div>
         </div>
       </section>

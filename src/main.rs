@@ -390,6 +390,7 @@ fn main() {
             dir_compare::dir_compare_transfer_resolve,
             local_fs::local_cwd,
             local_fs::local_list,
+            local_fs::local_drives,
             local_fs::local_read,
             local_fs::local_write,
             local_fs::local_mkdir,

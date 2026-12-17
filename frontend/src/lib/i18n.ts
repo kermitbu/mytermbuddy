@@ -124,6 +124,7 @@ const baseZh: Record<string, string> = {
   "settings.section.shortcuts": "快捷键",
   "settings.section.ai": "AI 助手",
   "settings.section.system": "系统集成",
+  "settings.section.fileShuttle": "文件穿梭",
 
   // ===== 设置页：外观 =====
   "settings.language.name": "界面语言",
@@ -328,6 +329,11 @@ const baseZh: Record<string, string> = {
   "settings.system.dataDir.browse": "浏览",
   "settings.system.dataDir.save": "保存",
   "settings.system.dataDir.saved": "已保存，重启应用后生效",
+
+  // ===== 设置页：文件穿梭 =====
+  "settings.fileShuttle.rule.name": "对比规则",
+  "settings.fileShuttle.rule.desc":
+    "文件穿梭点击「开始对比」时使用的判定方式：只比存在性/数量最快；校验内容会对同尺寸文件计算流式 SHA-256，能识别大小相同但内容不同的文件，但大目录会明显变慢。",
 };
 
 /** 英文文案：键与中文一一对应（缺键时回退中文） */
@@ -434,6 +440,7 @@ const baseEn: Record<string, string> = {
   "settings.section.shortcuts": "Shortcuts",
   "settings.section.ai": "AI Assistant",
   "settings.section.system": "System Integration",
+  "settings.section.fileShuttle": "File Shuttle",
 
   // ===== Settings: appearance =====
   "settings.language.name": "Interface language",
@@ -661,6 +668,11 @@ const baseEn: Record<string, string> = {
   "settings.system.dataDir.browse": "Browse",
   "settings.system.dataDir.save": "Save",
   "settings.system.dataDir.saved": "Saved. Restart the app to apply.",
+
+  // ===== Settings: file shuttle =====
+  "settings.fileShuttle.rule.name": "Compare rule",
+  "settings.fileShuttle.rule.desc":
+    "How the file shuttle determines differences when Compare is clicked: existence/count only is fastest; content verification computes streaming SHA-256 for same-size files, catching same-size files with different content at the cost of much slower large-directory comparisons.",
 };
 
 /** 中文总表：外壳/设置页 + 各区域分片 */

@@ -144,6 +144,42 @@ pub fn local_list(path: String) -> Result<Vec<LocalEntry>, String> {
     list_dir(&checked_path(&path)?)
 }
 
+/// 本机驱动器/根路径条目（文件穿梭在「我的电脑」虚拟根下列出盘符用）。
+#[derive(Serialize)]
+pub struct LocalDrive {
+    /// 展示名：Windows 为盘符（如 `C:`），其它平台为 `/`
+    pub name: String,
+    /// 可直接传给 `local_list` 的根路径（统一 `/` 风格，如 `C:/`）
+    pub path: String,
+}
+
+/// 列出本机根路径：Windows 返回所有存在的盘符（A-Z 探测，与 `session::local`
+/// 的盘符探测同策略：纯文件系统调用、零进程创建），其它平台返回单一根 `/`。
+#[tauri::command]
+pub fn local_drives() -> Result<Vec<LocalDrive>, String> {
+    #[cfg(windows)]
+    {
+        let mut drives = Vec::new();
+        for letter in b'A'..=b'Z' {
+            let root = format!("{}:\\", letter as char);
+            if Path::new(&root).exists() {
+                drives.push(LocalDrive {
+                    name: format!("{}:", letter as char),
+                    path: format!("{}:/", letter as char),
+                });
+            }
+        }
+        Ok(drives)
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(vec![LocalDrive {
+            name: "/".into(),
+            path: "/".into(),
+        }])
+    }
+}
+
 /// 读取本地小文件（下载）
 #[tauri::command]
 pub fn local_read(path: String) -> Result<Vec<u8>, String> {

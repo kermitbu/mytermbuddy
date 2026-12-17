@@ -1,12 +1,18 @@
 /**
  * DirCompare Store —— 双栏文件穿梭/同步的状态与 IPC 封装。
  *
- * - 左右端点各自可选「本机」或「SSH 会话/主机」；远端连接复用 ferry_prepare 建立的
- *   fe_ 无 PTY 会话，列目录复用 sftp_list，内容一致性复用 dir_compare_hash 流式摘要。
+ * - 左右两侧各自维护端点、当前路径、目录条目与加载状态：任一侧切换机器/进入目录
+ *   只刷新本侧，不触碰另一侧；远端连接复用 ferry_prepare 建立的 fe_ 无 PTY 会话，
+ *   列目录复用 sftp_list，内容一致性复用 dir_compare_hash 流式摘要。
+ * - 本机 Windows 的根用一个虚拟「我的电脑」展示（path 为空串），列表由 local_drives
+ *   返回所有盘符，每个盘符就是一条可进入的路径；其它平台根目录为 `/`。
+ * - 对比按钮显式触发递归配对：两侧当前目录各递归列树，按相对路径配对并按规则判定
+ *   差异；content 规则只对同尺寸文件并发 4 路算摘要。
  * - 穿梭传输统一交给后端 dir_compare_transfer_start：本机 tokio::fs 与远端 SFTP 在后端
  *   按 64KB 分块互传，字节不经过前端 IPC（也就没有 25MB 上限）；本 store 只收进度/冲突/
  *   完成/错误事件并展示，冲突决策通过 dir_compare_transfer_resolve 下发。
- * - 不持有大数组深层响应式：条目列表用 shallowRef 整体替换，哈希并发用 generation 丢弃过期结果。
+ * - 不持有大数组深层响应式：两侧条目列表用 shallowRef 整体替换，哈希并发与单侧列目录
+ *   用各自的 generation 丢弃过期结果。
  */
 import { defineStore } from "pinia";
 import { shallowRef, ref } from "vue";
@@ -18,6 +24,9 @@ import { t } from "../lib/i18n";
 /** 端点类型：本机或远端 */
 export type CompareEndpointKind = "local" | "remote";
 
+/** 左右栏标识 */
+export type SideName = "left" | "right";
+
 /** 一个对比端点（由面板构造，SSH 主机候选已显式构造 ssh 对象） */
 export interface CompareEndpoint {
   key: string;
@@ -26,18 +35,20 @@ export interface CompareEndpoint {
   candidate?: FerryCandidate;
 }
 
-/** 单条差异记录：左右两侧按相对路径配对 */
-export interface CompareEntry {
+/** 单侧条目状态：none 表示尚未对比（普通目录浏览），其余为对比结果 */
+export type CompareStatus = "leftOnly" | "rightOnly" | "same" | "diff" | "none";
+
+/** 单侧列表条目（左右两栏各自维护，互不混用） */
+export interface SideEntry {
+  /** 相对当前选择路径的相对路径：浏览模式即条目名；对比模式为递归相对路径 */
   relPath: string;
   name: string;
   isDir: boolean;
   isSymlink: boolean;
   size: number;
-  left: boolean;
-  right: boolean;
-  status: "leftOnly" | "rightOnly" | "same" | "diff";
-  leftPath: string;
-  rightPath: string;
+  status: CompareStatus;
+  /** 该条目完整路径（浏览时即根路径 + 名称，日志/进入目录/穿梭直接用） */
+  path: string;
 }
 
 /** 目录遍历得到的扁平文件（含相对路径，统一用 `/` 分隔） */
@@ -55,6 +66,12 @@ interface RawEntry {
   is_dir: boolean;
   is_symlink: boolean;
   size: number | null;
+}
+
+/** 后端 local_drives 返回条目 */
+interface LocalDrive {
+  name: string;
+  path: string;
 }
 
 /** ferry_prepare 入参（与 Rust FerryEndpoint 字段严格对应） */
@@ -114,26 +131,48 @@ const MAX_DEPTH = 24;
 /** 内容哈希并发上限：避免一次发出过多 IPC 冲垮 WebView */
 const HASH_CONCURRENCY = 4;
 
+/** 当前前端运行平台是否为 Windows（本机虚拟「我的电脑」盘符列表只在 Windows 成立） */
+const IS_WINDOWS = typeof navigator !== "undefined" && /win/i.test(navigator.platform);
+
 /** 拼接「基础路径 + 相对路径」，两端统一用 `/`，Windows 下 Rust 的 Path 同样接受 */
 const joinRel = (base: string, rel: string): string =>
   `${base.replace(/\/+$/, "")}/${rel.replace(/^\/+/, "")}`;
+
+/** 规范化用户/侧栏传入的路径：Windows 本机统一 `/`，裸盘符 `C:` 补成 `C:/` */
+const normalizePath = (endpoint: CompareEndpoint, raw: string): string => {
+  let path = raw.trim();
+  if (endpoint.kind === "local" && IS_WINDOWS) {
+    path = path.replace(/\\/g, "/");
+    if (/^[A-Za-z]:$/.test(path)) path += "/";
+  }
+  return path;
+};
+
+/** 端点选中的根路径：Windows 本机为虚拟「我的电脑」（空串，列出盘符），其它为 `/` */
+const rootPathFor = (endpoint: CompareEndpoint): string =>
+  endpoint.kind === "local" && IS_WINDOWS ? "" : "/";
 
 /** 生成一次性传输 id（时间戳 + 随机段），避免并发任务撞名 */
 const newTransferId = (): string =>
   `dc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 export const useDirCompareStore = defineStore("dirCompare", () => {
-  // ===== state =====
+  // ===== state：左右两侧各自独立 =====
   const leftKey = ref<string>("local");
   const rightKey = ref<string>("local");
-  const leftPath = ref<string>("");
-  const rightPath = ref<string>("");
+  const initialRoot = IS_WINDOWS ? "" : "/";
+  const leftPath = ref<string>(initialRoot);
+  const rightPath = ref<string>(initialRoot);
+  /** 单侧目录条目：浏览模式为当前目录直接子项，对比模式为递归配对条目（仅本侧存在的条目） */
+  const leftEntries = shallowRef<SideEntry[]>([]);
+  const rightEntries = shallowRef<SideEntry[]>([]);
+  const leftLoading = ref(false);
+  const rightLoading = ref(false);
   /** 已就绪的远端 key → sessionId */
   const prepared = ref<Record<string, string>>({});
   const connecting = ref<string[]>([]);
 
-  /** 对比结果：整体替换，组件用 shallowRef 直接引用，不做深层 watch */
-  const entries = shallowRef<CompareEntry[]>([]);
+  /** 对比统计（最近一次对比结果；切换任一侧目录会清零） */
   const stats = ref({ total: 0, leftOnly: 0, rightOnly: 0, same: 0, diff: 0 });
   const analyzing = ref(false);
   /** content 规则下已完成的哈希对数，用于界面显示进度 */
@@ -160,7 +199,8 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
   } | null>(null);
 
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
-  let generation = 0;
+  let compareGeneration = 0;
+  const sideGeneration: Record<SideName, number> = { left: 0, right: 0 };
   let unlisteners: UnlistenFn[] = [];
   let disposed = false;
 
@@ -175,6 +215,20 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
         noticeTimer = null;
       }, 5000);
     }
+  };
+
+  /** 让在途对比失效：任一侧切换目录时调用，避免旧的递归对比结果覆盖刚打开的目录 */
+  const cancelCompare = () => {
+    compareGeneration += 1;
+    if (analyzing.value) analyzing.value = false;
+  };
+
+  const entriesOf = (side: SideName): SideEntry[] =>
+    side === "left" ? leftEntries.value : rightEntries.value;
+
+  const setEntriesOf = (side: SideName, entries: SideEntry[]) => {
+    if (side === "left") leftEntries.value = entries;
+    else rightEntries.value = entries;
   };
 
   // ===== 端点准备 =====
@@ -240,7 +294,7 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     prepared.value = {};
   };
 
-  // ===== 列目录（递归扁平化） =====
+  // ===== 列目录 =====
 
   /** 单侧目录列举：本机走 local_list，远端走 sftp_list（两者字段一致） */
   const listOne = async (endpoint: CompareEndpoint, path: string): Promise<RawEntry[]> => {
@@ -252,7 +306,7 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     return await invoke<RawEntry[]>("sftp_list", { sessionId: sid, path });
   };
 
-  /** 递归收集一侧文件/目录，扁平化为「相对路径 → 条目」 */
+  /** 递归收集一侧文件/目录，扁平化为「相对路径 → 条目」（仅对比时使用） */
   const listTree = async (
     endpoint: CompareEndpoint,
     root: string,
@@ -289,6 +343,101 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     return out;
   };
 
+  // ===== 单侧浏览（左右互不影响） =====
+
+  /**
+   * 刷新某一侧的目录内容：只更新该侧的 path / 条目 / loading 状态，另一侧完全不动。
+   * - Windows 本机且 path 为空：展示虚拟「我的电脑」，列出所有盘符；
+   * - 其它情况：列当前目录的直接子项（local_list / sftp_list）。
+   * 任一侧开始浏览都会取消在途的递归对比，防止旧对比结果回写覆盖新目录。
+   */
+  const browse = async (side: SideName, endpoint: CompareEndpoint, rawPath: string): Promise<void> => {
+    cancelCompare();
+    sideGeneration[side] += 1;
+    const gen = sideGeneration[side];
+    const path = normalizePath(endpoint, rawPath);
+    if (side === "left") {
+      leftPath.value = path;
+      leftLoading.value = true;
+      leftEntries.value = [];
+    } else {
+      rightPath.value = path;
+      rightLoading.value = true;
+      rightEntries.value = [];
+    }
+    // 目录变化后旧的对比统计不再对应当前视图
+    stats.value = { total: 0, leftOnly: 0, rightOnly: 0, same: 0, diff: 0 };
+    hashedPairs.value = 0;
+    setNotice("");
+
+    const finishLoading = () => {
+      if (sideGeneration[side] !== gen) return;
+      if (side === "left") leftLoading.value = false;
+      else rightLoading.value = false;
+    };
+
+    try {
+      const sid = await prepareEndpoint(endpoint);
+      if (sid === null || sideGeneration[side] !== gen) {
+        finishLoading();
+        return;
+      }
+      let entries: SideEntry[];
+      if (endpoint.kind === "local" && IS_WINDOWS && path === "") {
+        const drives = await invoke<LocalDrive[]>("local_drives");
+        if (sideGeneration[side] !== gen) return;
+        entries = drives.map((drive) => ({
+          relPath: drive.path,
+          name: drive.name,
+          isDir: true,
+          isSymlink: false,
+          size: 0,
+          status: "none" as const,
+          path: drive.path,
+        }));
+      } else {
+        const items = await listOne(endpoint, path);
+        if (sideGeneration[side] !== gen) return;
+        entries = items.map((item) => ({
+          relPath: item.name,
+          name: item.name,
+          isDir: item.is_dir,
+          isSymlink: item.is_symlink,
+          size: item.size ?? 0,
+          status: "none" as const,
+          path: joinRel(path, item.name),
+        }));
+      }
+      if (sideGeneration[side] !== gen) return;
+      setEntriesOf(side, entries);
+    } catch (err) {
+      if (sideGeneration[side] === gen) {
+        setNotice(
+          t("dirCompare.listFailed", {
+            name: endpoint.label,
+            path: path || t("dirCompare.thisPc"),
+            msg: String(err),
+          }),
+        );
+      }
+    } finally {
+      finishLoading();
+    }
+  };
+
+  /** 切换某一侧机器：重置该侧根路径并自动列出根目录内容（另一侧不动） */
+  const selectEndpoint = async (side: SideName, endpoint: CompareEndpoint): Promise<void> => {
+    const root = rootPathFor(endpoint);
+    if (side === "left") leftKey.value = endpoint.key;
+    else rightKey.value = endpoint.key;
+    await browse(side, endpoint, root);
+  };
+
+  /** 手工输入路径回车或点击上级后，只刷新指定侧 */
+  const openPath = async (side: SideName, endpoint: CompareEndpoint): Promise<void> => {
+    await browse(side, endpoint, side === "left" ? leftPath.value : rightPath.value);
+  };
+
   // ===== 对比分析 =====
 
   /** 计算单个文件摘要：本机/远端统一走 dir_compare_hash（流式 SHA-256） */
@@ -300,9 +449,10 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
   };
 
   /**
-   * 执行一次对比：先按相对路径配对，再按规则判定状态。
-   * content 规则下只对「两侧都有且大小相同」的条目算摘要，4 路并发；
-   * generation ++ 后旧任务自动放弃写入，避免快速重开/切路径时结果错乱。
+   * 执行一次对比：对两侧当前目录递归列树，按相对路径配对并按规则判定状态。
+   * content 规则下只对「两侧都有且大小相同」的文件算摘要，4 路并发；
+   * compareGeneration ++ 后旧任务自动放弃写入，避免快速重开/切路径时结果错乱。
+   * 结果分别写回 leftEntries / rightEntries，各自只含本侧存在的条目。
    */
   const analyze = async (find: (key: string) => CompareEndpoint | undefined, rule: string) => {
     if (analyzing.value) return;
@@ -312,111 +462,160 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
       setNotice(t("dirCompare.needEndpoints"));
       return;
     }
+    const leftRoot = normalizePath(left, leftPath.value);
+    const rightRoot = normalizePath(right, rightPath.value);
+    if (!leftRoot || !rightRoot) {
+      setNotice(t("dirCompare.needPath"));
+      return;
+    }
     analyzing.value = true;
-    generation += 1;
-    const gen = generation;
+    compareGeneration += 1;
+    const gen = compareGeneration;
+    // 取消两侧在途的单侧浏览，避免旧目录结果覆盖对比结果
+    sideGeneration.left += 1;
+    sideGeneration.right += 1;
+    leftLoading.value = false;
+    rightLoading.value = false;
     hashedPairs.value = 0;
-    entries.value = [];
+    leftEntries.value = [];
+    rightEntries.value = [];
     stats.value = { total: 0, leftOnly: 0, rightOnly: 0, same: 0, diff: 0 };
     setNotice("");
     try {
       const leftSid = await prepareEndpoint(left);
-      if (leftSid === null || gen !== generation) return;
+      if (leftSid === null || gen !== compareGeneration) return;
       const rightSid = await prepareEndpoint(right);
-      if (rightSid === null || gen !== generation) return;
+      if (rightSid === null || gen !== compareGeneration) return;
       const [leftMap, rightMap] = await Promise.all([
-        listTree(left, leftPath.value.trim()),
-        listTree(right, rightPath.value.trim()),
+        listTree(left, leftRoot),
+        listTree(right, rightRoot),
       ]);
-      if (gen !== generation) return;
+      if (gen !== compareGeneration) return;
 
       const allKeys = new Set([...leftMap.keys(), ...rightMap.keys()]);
-      const result: CompareEntry[] = [];
-      const hashPairs: CompareEntry[] = [];
+      const leftResult: SideEntry[] = [];
+      const rightResult: SideEntry[] = [];
+      const statusRecords: { status: CompareStatus }[] = [];
+      const hashTargets: {
+        relPath: string;
+        leftEntry: SideEntry;
+        rightEntry: SideEntry;
+        record: { status: CompareStatus };
+      }[] = [];
+
       for (const relPath of allKeys) {
         const l = leftMap.get(relPath);
         const r = rightMap.get(relPath);
-        const status: CompareEntry["status"] = !r
+        const status: CompareStatus = !r
           ? "leftOnly"
           : !l
             ? "rightOnly"
             : rule === "content" && l.size === r.size
               ? "diff" // 先标记为待定，哈希完成后改写
               : "same";
-        const entry: CompareEntry = {
-          relPath,
-          name: l?.name ?? r?.name ?? relPath,
-          isDir: l?.isDir ?? r?.isDir ?? false,
-          isSymlink: l?.isSymlink ?? r?.isSymlink ?? false,
-          size: l?.size ?? r?.size ?? 0,
-          left: !!l,
-          right: !!r,
-          status,
-          leftPath: l ? joinRel(leftPath.value.trim(), relPath) : "",
-          rightPath: r ? joinRel(rightPath.value.trim(), relPath) : "",
-        };
-        result.push(entry);
-        if (rule === "content" && l && r && l.size === r.size && !l.isDir) hashPairs.push(entry);
+        const record = { status };
+        statusRecords.push(record);
+        let leftEntry: SideEntry | undefined;
+        let rightEntry: SideEntry | undefined;
+        if (l) {
+          leftEntry = {
+            relPath,
+            name: l.name,
+            isDir: l.isDir,
+            isSymlink: l.isSymlink,
+            size: l.size,
+            status,
+            path: joinRel(leftRoot, relPath),
+          };
+          leftResult.push(leftEntry);
+        }
+        if (r) {
+          rightEntry = {
+            relPath,
+            name: r.name,
+            isDir: r.isDir,
+            isSymlink: r.isSymlink,
+            size: r.size,
+            status,
+            path: joinRel(rightRoot, relPath),
+          };
+          rightResult.push(rightEntry);
+        }
+        if (rule === "content" && l && r && l.size === r.size && !l.isDir && leftEntry && rightEntry) {
+          hashTargets.push({ relPath, leftEntry, rightEntry, record });
+        }
       }
-      entries.value = result;
+      leftEntries.value = leftResult;
+      rightEntries.value = rightResult;
 
-      if (gen === generation && hashPairs.length) {
+      if (gen === compareGeneration && hashTargets.length) {
         let cursor = 0;
-        const workers = Array.from({ length: Math.min(HASH_CONCURRENCY, hashPairs.length) }, () =>
+        const workers = Array.from({ length: Math.min(HASH_CONCURRENCY, hashTargets.length) }, () =>
           (async () => {
-            while (gen === generation && cursor < hashPairs.length) {
-              const entry = hashPairs[cursor++];
+            while (gen === compareGeneration && cursor < hashTargets.length) {
+              const target = hashTargets[cursor++];
               try {
                 const [lh, rh] = await Promise.all([
-                  hashOf(left, entry.leftPath),
-                  hashOf(right, entry.rightPath),
+                  hashOf(left, target.leftEntry.path),
+                  hashOf(right, target.rightEntry.path),
                 ]);
-                if (gen === generation) entry.status = lh === rh ? "same" : "diff";
+                if (gen === compareGeneration) {
+                  const nextStatus: CompareStatus = lh === rh ? "same" : "diff";
+                  target.record.status = nextStatus;
+                  target.leftEntry.status = nextStatus;
+                  target.rightEntry.status = nextStatus;
+                }
               } catch (err) {
-                if (gen === generation) setNotice(t("dirCompare.hashFailed", { path: entry.relPath, msg: String(err) }));
+                if (gen === compareGeneration) {
+                  setNotice(t("dirCompare.hashFailed", { path: target.relPath, msg: String(err) }));
+                }
               }
-              if (gen === generation) {
+              if (gen === compareGeneration) {
                 hashedPairs.value += 1;
-                // 条目对象就地改了 status，整体替换数组以触发 Vue 更新
-                entries.value = [...result];
+                // 条目对象就地改了 status，整体替换数组以触发 Vue 更新（左右各自替换）
+                leftEntries.value = [...leftResult];
+                rightEntries.value = [...rightResult];
               }
             }
           })(),
         );
         await Promise.all(workers);
       }
-      if (gen === generation) recomputeStats();
+      if (gen === compareGeneration) {
+        const next = { total: 0, leftOnly: 0, rightOnly: 0, same: 0, diff: 0 };
+        for (const record of statusRecords) {
+          next.total += 1;
+          if (record.status !== "none") next[record.status] += 1;
+        }
+        stats.value = next;
+      }
     } finally {
-      if (gen === generation) analyzing.value = false;
+      if (gen === compareGeneration) analyzing.value = false;
     }
-  };
-
-  /** 重算差异统计（条目 status 可能被哈希改写） */
-  const recomputeStats = () => {
-    const next = { total: 0, leftOnly: 0, rightOnly: 0, same: 0, diff: 0 };
-    for (const entry of entries.value) {
-      next.total += 1;
-      next[entry.status] += 1;
-    }
-    stats.value = next;
   };
 
   /**
-   * 穿梭：把选中文件从 from 侧复制到另一侧。只发一次命令，后端流式处理全部文件，
+   * 穿梭：把 from 侧选中文件复制到另一侧。只发一次命令，后端流式处理全部文件，
    * 前端不碰文件字节；进度/冲突/完成由 dir-compare-transfer-* 事件驱动。
    */
   const shuttle = async (
     from: CompareEndpoint,
-    fromSide: "left" | "right",
+    fromSide: SideName,
     to: CompareEndpoint,
     selected: string[],
   ): Promise<void> => {
     if (transferring.value) return;
-    const files = entries.value.filter(
-      (e) => !e.isDir && selected.includes(e.relPath) && (fromSide === "left" ? e.left : e.right),
+    const files = entriesOf(fromSide).filter(
+      (e) => !e.isDir && selected.includes(e.relPath),
     );
     if (!files.length) {
       setNotice(t("dirCompare.noSelection"));
+      return;
+    }
+    const sourceRoot = (fromSide === "left" ? leftPath.value : rightPath.value).trim();
+    const targetRoot = (fromSide === "left" ? rightPath.value : leftPath.value).trim();
+    if (!sourceRoot || !targetRoot) {
+      setNotice(t("dirCompare.needPath"));
       return;
     }
     setNotice("");
@@ -425,8 +624,6 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     pendingConflict.value = null;
     transferring.value = true;
     progress.value = { path: "", bytes: 0, total: 0, phase: "file", files: 0 };
-    const sourceRoot = fromSide === "left" ? leftPath.value.trim() : rightPath.value.trim();
-    const targetRoot = fromSide === "left" ? rightPath.value.trim() : leftPath.value.trim();
     try {
       await invoke("dir_compare_transfer_start", {
         params: {
@@ -448,19 +645,21 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
   /** 删除指定侧选中的文件（目录需为空，沿用 local_remove / sftp_remove 语义） */
   const remove = async (
     side: CompareEndpoint,
-    sideName: "left" | "right",
+    sideName: SideName,
     selected: string[],
   ): Promise<void> => {
-    const targets = entries.value.filter(
-      (e) => selected.includes(e.relPath) && (sideName === "left" ? e.left : e.right),
-    );
+    const targets = entriesOf(sideName).filter((e) => selected.includes(e.relPath));
     if (!targets.length) {
       setNotice(t("dirCompare.noSelection"));
       return;
     }
+    const root = (sideName === "left" ? leftPath.value : rightPath.value).trim();
+    if (!root) {
+      setNotice(t("dirCompare.needPath"));
+      return;
+    }
     setNotice("");
     try {
-      const root = sideName === "left" ? leftPath.value.trim() : rightPath.value.trim();
       for (const entry of targets) {
         const path = joinRel(root, entry.relPath);
         if (side.kind === "local") {
@@ -472,6 +671,11 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
           });
         }
       }
+      const removed = new Set(targets.map((entry) => entry.relPath));
+      setEntriesOf(
+        sideName,
+        entriesOf(sideName).filter((entry) => !removed.has(entry.relPath)),
+      );
       setNotice(t("dirCompare.removeDone", { count: targets.length }));
     } catch (err) {
       setNotice(t("dirCompare.removeFailed", { msg: String(err) }), true);
@@ -571,9 +775,13 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     noticeTimer = null;
   };
 
-  /** 清理：面板关闭时回收自建连接 */
+  /** 清理：面板关闭时回收自建连接并取消在途异步任务 */
   const dispose = async () => {
-    generation += 1;
+    cancelCompare();
+    sideGeneration.left += 1;
+    sideGeneration.right += 1;
+    leftLoading.value = false;
+    rightLoading.value = false;
     if (!transferring.value) await releaseEndpoints();
   };
 
@@ -582,9 +790,12 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     rightKey,
     leftPath,
     rightPath,
+    leftEntries,
+    rightEntries,
+    leftLoading,
+    rightLoading,
     prepared,
     connecting,
-    entries,
     stats,
     analyzing,
     hashedPairs,
@@ -597,6 +808,9 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     setNotice,
     prepareEndpoint,
     releaseEndpoints,
+    browse,
+    selectEndpoint,
+    openPath,
     analyze,
     shuttle,
     remove,

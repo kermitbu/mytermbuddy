@@ -1,11 +1,14 @@
-<!-- 组件职责：主区「文件穿梭」标签页内容——左右两栏各自选择本机/SSH 端点，按规则对比目录差异，
-     通过中间穿梭按钮或右键菜单复制/删除文件，并在底部展示同步进度。 -->
+<!-- 组件职责：主区「文件穿梭」标签页内容——左右两栏各自选择本机/SSH 端点并独立浏览目录，
+      中间顶部提供对比按钮，通过穿梭按钮或右键菜单复制/删除文件，并在底部展示同步进度。 -->
 <script setup lang="ts">
 /**
  * DirComparePanel —— 类 FreeCommander 的双栏文件穿梭与同步视图。
  *
  * - 左右端点下拉：本机 + 已打开 SSH 会话 + 已管理 SSH 主机（SSH 主机显式构造 ssh 对象，不透传 Host）。
- * - 路径栏支持手工输入、「上级」按钮与目录行双击进入；目录行右键菜单也可「进入」。
+ * - 左右两栏完全独立：选择机器后自动列出根目录内容（Windows 本机展示「我的电脑」盘符列表，
+ *   每个盘符即一条路径）；路径栏支持手工输入回车、上级按钮与目录行双击/右键「进入」，
+ *   任一操作只刷新本侧列表与选择集，不触碰另一侧。
+ * - 对比按钮固定在两栏中间上方；对比规则在设置中心「文件穿梭」分组配置，改规则后重新点击即生效。
  * - 文件行按 Nerd Font 图标区分目录/类型，与文件管理面板同一套图标与配色。
  * - 穿梭按钮 / 右键菜单：把选中文件复制到另一侧或删除；底部进度区复用 ferry 进度语义。
  *
@@ -19,7 +22,8 @@ import { useConfigStore } from "../stores/configStore";
 import {
   useDirCompareStore,
   type CompareEndpoint,
-  type CompareEntry,
+  type SideEntry,
+  type SideName,
 } from "../stores/dirCompareStore";
 import type { FerryCandidate } from "../stores/ferryStore";
 import { fileGlyph, fileGlyphColor } from "../theme/nerdIcons";
@@ -29,6 +33,9 @@ const pane = usePaneStore();
 const session = useSessionStore();
 const cfg = useConfigStore();
 const store = useDirCompareStore();
+
+/** 运行平台是否为 Windows：本机虚拟「我的电脑」盘符列表只在此成立 */
+const IS_WINDOWS = /win/i.test(navigator.platform);
 
 /** 候选：本机 + 已打开的 SSH 会话 + 已管理的 SSH 主机 */
 const endpoints = computed<CompareEndpoint[]>(() => {
@@ -96,42 +103,78 @@ const endpoints = computed<CompareEndpoint[]>(() => {
 const findEndpoint = (key: string): CompareEndpoint | undefined =>
   endpoints.value.find((e) => e.key === key);
 
-/** 切换端点时预建连，让用户立即看到连接状态 */
-const onEndpointChange = (side: "left" | "right", key: string) => {
-  const endpoint = findEndpoint(key);
-  if (endpoint) void store.prepareEndpoint(endpoint);
+const endpointOf = (side: SideName): CompareEndpoint | undefined =>
+  findEndpoint(side === "left" ? store.leftKey : store.rightKey);
+
+/** 路径占位：Windows 本机虚拟根提示「我的电脑」 */
+const pathPlaceholder = (side: SideName): string => {
+  const endpoint = endpointOf(side);
+  const path = side === "left" ? store.leftPath : store.rightPath;
+  if (endpoint?.kind === "local" && IS_WINDOWS && path === "") return t("dirCompare.thisPc");
+  return t("dirCompare.pathPlaceholder");
 };
 
-/** 执行一次对比（规则读全局配置，改规则后重新点击即生效） */
+/** 切换机器：清空本侧选择并自动列出根目录内容（只更新本侧） */
+const onEndpointChange = (side: SideName, key: string) => {
+  const endpoint = findEndpoint(key);
+  if (!endpoint) return;
+  clearSelectionOn(side);
+  closeContextMenu();
+  void store.selectEndpoint(side, endpoint);
+};
+
+/** 输入路径回车：只刷新本侧目录 */
+const openSidePath = (side: SideName) => {
+  const endpoint = endpointOf(side);
+  if (!endpoint) return;
+  clearSelectionOn(side);
+  closeContextMenu();
+  void store.openPath(side, endpoint);
+};
+
+/** 执行一次对比（只使用设置中心配置的规则，改规则后重新点击即生效） */
 const runAnalyze = () => {
   void store.analyze(findEndpoint, cfg.config.compareRule);
 };
 
-/** 选中条目的相对路径集合；整体替换 Set 以触发响应式 */
-const selected = ref<Set<string>>(new Set());
-const isSelected = (rel: string) => selected.value.has(rel);
-const toggleSelect = (rel: string) => {
-  const next = new Set(selected.value);
+// ===== 每侧独立的选择集：左右同名条目互不影响 =====
+const selectedLeft = ref<Set<string>>(new Set());
+const selectedRight = ref<Set<string>>(new Set());
+const selectionRef = (side: SideName) =>
+  side === "left" ? selectedLeft : selectedRight;
+const selectionOf = (side: SideName): Set<string> => selectionRef(side).value;
+const hasSelection = (side: SideName): boolean => selectionOf(side).size > 0;
+const isSelected = (side: SideName, rel: string) => selectionOf(side).has(rel);
+const toggleSelect = (side: SideName, rel: string) => {
+  const target = selectionRef(side);
+  const next = new Set(target.value);
   if (next.has(rel)) next.delete(rel);
   else next.add(rel);
-  selected.value = next;
+  target.value = next;
 };
-const selectAllOn = (side: "left" | "right") => {
-  const next = new Set(selected.value);
-  for (const entry of visibleOf(side)) next.add(entry.relPath);
-  selected.value = next;
+const selectAllOn = (side: SideName) => {
+  const target = selectionRef(side);
+  const next = new Set(target.value);
+  for (const entry of entriesOf(side)) next.add(entry.relPath);
+  target.value = next;
+};
+const clearSelectionOn = (side: SideName) => {
+  selectionRef(side).value = new Set();
 };
 const clearSelection = () => {
-  selected.value = new Set();
+  selectedLeft.value = new Set();
+  selectedRight.value = new Set();
 };
 
-/** 每栏显示各自存在的文件，沿用同一份对比结果 */
-const visibleOf = (side: "left" | "right"): CompareEntry[] =>
-  store.entries.filter((e) => (side === "left" ? e.left : e.right));
+/** 每栏显示各自条目（浏览模式为当前目录子项，对比模式为各侧存在的配对条目） */
+const entriesOf = (side: SideName): SideEntry[] =>
+  side === "left" ? store.leftEntries : store.rightEntries;
+const loadingOf = (side: SideName): boolean =>
+  side === "left" ? store.leftLoading : store.rightLoading;
 
-/** 状态文案与样式类 */
-const statusLabel = (status: CompareEntry["status"]): string =>
-  t(`dirCompare.status.${status}`);
+/** 状态文案与样式类（浏览模式 status=none 不显示徽标） */
+const statusLabel = (status: SideEntry["status"]): string =>
+  status === "none" ? "" : t(`dirCompare.status.${status}`);
 
 /** 人类可读的文件大小 */
 const formatSize = (bytes: number): string => {
@@ -141,46 +184,57 @@ const formatSize = (bytes: number): string => {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
 };
 
-/** 目录行进入该目录并重新对比：用 relPath 而不是 name，
- *  保证列表把子目录内容也扁平展开时，双击/右键嵌套目录仍能进入正确位置 */
-const enterDir = (side: "left" | "right", entry: CompareEntry) => {
+/** 目录行进入该目录：直接使用条目完整路径，只刷新本侧 */
+const enterDir = (side: SideName, entry: SideEntry) => {
   if (!entry.isDir) return;
-  const root = side === "left" ? store.leftPath : store.rightPath;
-  const next = `${root.replace(/\/+$/, "")}/${entry.relPath}`;
-  if (side === "left") store.leftPath = next;
-  else store.rightPath = next;
-  clearSelection();
-  runAnalyze();
+  const endpoint = endpointOf(side);
+  if (!endpoint) return;
+  clearSelectionOn(side);
+  closeContextMenu();
+  void store.browse(side, endpoint, entry.path);
 };
 
-/** 返回上级目录并重新对比该侧 */
-const goUp = (side: "left" | "right") => {
-  const path = side === "left" ? store.leftPath : store.rightPath;
-  const idx = path.lastIndexOf("/");
-  const parent = idx <= 0 ? "/" : path.slice(0, idx);
-  if (side === "left") store.leftPath = parent;
-  else store.rightPath = parent;
-  clearSelection();
-  runAnalyze();
+/** 计算上一级路径：Windows 盘符根（C:/）的上一级是虚拟「我的电脑」空路径 */
+const parentPath = (path: string, endpoint: CompareEndpoint): string => {
+  if (!path) return path;
+  if (endpoint.kind === "local" && IS_WINDOWS && /^[A-Za-z]:\/?$/.test(path)) return "";
+  if (path === "/") return "/";
+  const trimmed = path.replace(/\/+$/, "");
+  const idx = trimmed.lastIndexOf("/");
+  if (idx < 0) return "";
+  if (idx === 0) return "/";
+  const parent = trimmed.slice(0, idx);
+  return /^[A-Za-z]:$/.test(parent) ? `${parent}/` : parent;
 };
 
-/** 把选中文件从 from 侧复制到 to 侧 */
-const copyTo = (from: "left" | "right", to: "left" | "right") => {
-  const source = findEndpoint(from === "left" ? store.leftKey : store.rightKey);
-  const target = findEndpoint(to === "left" ? store.leftKey : store.rightKey);
+/** 返回上级目录：只刷新本侧 */
+const goUp = (side: SideName) => {
+  const endpoint = endpointOf(side);
+  if (!endpoint) return;
+  const current = side === "left" ? store.leftPath : store.rightPath;
+  clearSelectionOn(side);
+  closeContextMenu();
+  void store.browse(side, endpoint, parentPath(current, endpoint));
+};
+
+/** 把选中文件从 from 侧复制到 to 侧（选择集按侧独立） */
+const copyTo = (from: SideName, to: SideName) => {
+  const source = endpointOf(from);
+  const target = endpointOf(to);
   if (!source || !target) return;
-  const paths = [...selected.value];
+  const paths = [...selectionOf(from)];
   closeContextMenu();
   void store.shuttle(source, from, target, paths);
 };
 
-/** 删除选中文件（先二次确认） */
-const deleteOn = (side: "left" | "right") => {
-  const endpoint = findEndpoint(side === "left" ? store.leftKey : store.rightKey);
+/** 删除本侧选中文件（先二次确认） */
+const deleteOn = (side: SideName) => {
+  const endpoint = endpointOf(side);
   if (!endpoint) return;
   closeContextMenu();
-  if (!window.confirm(t("dirCompare.confirmDelete", { count: selected.value.size }))) return;
-  void store.remove(endpoint, side, [...selected.value]);
+  const paths = [...selectionOf(side)];
+  if (!window.confirm(t("dirCompare.confirmDelete", { count: paths.length }))) return;
+  void store.remove(endpoint, side, paths).then(() => clearSelectionOn(side));
 };
 
 // ===== 右键菜单（全局挂载，避免被面板裁剪） =====
@@ -188,25 +242,25 @@ const ctx = ref<{
   x: number;
   y: number;
   rel: string;
-  side: "left" | "right";
+  side: SideName;
   isDir: boolean;
 } | null>(null);
 const menuEl = ref<HTMLElement | null>(null);
 
-const openContextMenu = (e: MouseEvent, entry: CompareEntry, side: "left" | "right") => {
+const openContextMenu = (e: MouseEvent, entry: SideEntry, side: SideName) => {
   e.preventDefault();
-  if (!isSelected(entry.relPath)) toggleSelect(entry.relPath);
+  if (!isSelected(side, entry.relPath)) toggleSelect(side, entry.relPath);
   ctx.value = { x: e.clientX, y: e.clientY, rel: entry.relPath, side, isDir: entry.isDir };
 };
 const closeContextMenu = () => {
   ctx.value = null;
 };
 
-/** 右键菜单「进入」：仅目录条目出现，行为与双击一致（切到该目录后重新对比） */
+/** 右键菜单「进入」：仅目录条目出现，行为与双击一致（切到该目录后只刷新本侧） */
 const enterFromMenu = () => {
   const menu = ctx.value;
   if (!menu) return;
-  const entry = store.entries.find((e) => e.relPath === menu.rel);
+  const entry = entriesOf(menu.side).find((e) => e.relPath === menu.rel);
   if (!entry || !entry.isDir) return;
   closeContextMenu();
   enterDir(menu.side, entry);
@@ -219,9 +273,18 @@ const onGlobalKeyDown = (e: KeyboardEvent) => {
   if (e.key === "Escape") closeContextMenu();
 };
 
+/** 打开面板时默认两侧都自动列出根目录内容（各自独立触发） */
+const loadInitial = (side: SideName) => {
+  const endpoint = endpointOf(side);
+  if (!endpoint) return;
+  void store.browse(side, endpoint, side === "left" ? store.leftPath : store.rightPath);
+};
+
 onMounted(() => {
   window.addEventListener("pointerdown", onGlobalPointerDown, true);
   window.addEventListener("keydown", onGlobalKeyDown);
+  loadInitial("left");
+  loadInitial("right");
 });
 onUnmounted(() => {
   window.removeEventListener("pointerdown", onGlobalPointerDown, true);
@@ -239,20 +302,7 @@ const progressPercent = (): number => {
 
 <template>
   <div class="dir-compare">
-    <div class="dc-toolbar">
-      <span class="dc-label">{{ t("dirCompare.rule") }}</span>
-      <select v-model="cfg.config.compareRule" class="dc-select">
-        <option value="count">{{ t("dirCompare.ruleCount") }}</option>
-        <option value="content">{{ t("dirCompare.ruleContent") }}</option>
-      </select>
-      <button
-        type="button"
-        class="dc-btn primary"
-        :disabled="store.analyzing"
-        @click="runAnalyze"
-      >
-        {{ store.analyzing ? t("dirCompare.analyzing") : t("dirCompare.compare") }}
-      </button>
+    <div v-if="store.hashedPairs || store.stats.total" class="dc-toolbar">
       <span v-if="store.hashedPairs" class="dc-hint">
         {{ t("dirCompare.hashed", { count: store.hashedPairs }) }}
       </span>
@@ -282,9 +332,9 @@ const progressPercent = (): number => {
             v-model="store.leftPath"
             class="dc-input"
             type="text"
-            :placeholder="t('dirCompare.pathPlaceholder')"
+            :placeholder="pathPlaceholder('left')"
             spellcheck="false"
-            @keyup.enter="runAnalyze"
+            @keyup.enter="openSidePath('left')"
           />
           <button type="button" class="dc-btn tiny" @click="goUp('left')">
             {{ t("dirCompare.up") }}
@@ -294,69 +344,84 @@ const progressPercent = (): number => {
           </button>
         </header>
         <div class="dc-list">
-          <div
-            v-for="entry in visibleOf('left')"
-            :key="entry.relPath"
-            class="dc-row"
-            :class="[`status-${entry.status}`, { selected: isSelected(entry.relPath) }]"
-            :title="entry.relPath"
-            @click="toggleSelect(entry.relPath)"
-            @dblclick="enterDir('left', entry)"
-            @contextmenu="openContextMenu($event, entry, 'left')"
-          >
-            <input
-              type="checkbox"
-              class="dc-check"
-              :checked="isSelected(entry.relPath)"
-              @click.stop
-              @change="toggleSelect(entry.relPath)"
-            />
-            <span
-              class="dc-ico"
-              :style="{ color: fileGlyphColor(entry.name, entry.isDir, entry.isSymlink) }"
-            >{{ fileGlyph(entry.name, entry.isDir, entry.isSymlink) }}</span>
-            <span class="dc-name">{{ entry.name }}</span>
-            <span class="dc-size">{{ entry.isDir ? "" : formatSize(entry.size) }}</span>
-            <span class="dc-badge">{{ statusLabel(entry.status) }}</span>
+          <div v-if="loadingOf('left')" class="dc-empty">
+            {{ t("dirCompare.loading") }}
           </div>
-          <div v-if="!visibleOf('left').length" class="dc-empty">
-            {{ t("dirCompare.empty") }}
-          </div>
+          <template v-else>
+            <div
+              v-for="entry in entriesOf('left')"
+              :key="entry.relPath"
+              class="dc-row"
+              :class="[`status-${entry.status}`, { selected: isSelected('left', entry.relPath) }]"
+              :title="entry.path || entry.relPath"
+              @click="toggleSelect('left', entry.relPath)"
+              @dblclick="enterDir('left', entry)"
+              @contextmenu="openContextMenu($event, entry, 'left')"
+            >
+              <input
+                type="checkbox"
+                class="dc-check"
+                :checked="isSelected('left', entry.relPath)"
+                @click.stop
+                @change="toggleSelect('left', entry.relPath)"
+              />
+              <span
+                class="dc-ico"
+                :style="{ color: fileGlyphColor(entry.name, entry.isDir, entry.isSymlink) }"
+              >{{ fileGlyph(entry.name, entry.isDir, entry.isSymlink) }}</span>
+              <span class="dc-name">{{ entry.name }}</span>
+              <span class="dc-size">{{ entry.isDir ? "" : formatSize(entry.size) }}</span>
+              <span v-if="entry.status !== 'none'" class="dc-badge">{{ statusLabel(entry.status) }}</span>
+            </div>
+            <div v-if="!entriesOf('left').length" class="dc-empty">
+              {{ t("dirCompare.empty") }}
+            </div>
+          </template>
         </div>
       </section>
 
-      <!-- 中间穿梭按钮 -->
-      <div class="dc-shuttle">
+      <!-- 中间：对比按钮在上方，穿梭按钮在中间 -->
+      <div class="dc-center">
         <button
           type="button"
-          class="dc-shuttle-btn"
-          :disabled="store.transferring || !selected.size"
-          :title="t('dirCompare.copyToLeft')"
-          @click="copyTo('right', 'left')"
+          class="dc-btn primary dc-compare-btn"
+          :disabled="store.analyzing"
+          @click="runAnalyze"
         >
-          &laquo;
+          {{ store.analyzing ? t("dirCompare.analyzing") : t("dirCompare.compare") }}
         </button>
-        <button
-          type="button"
-          class="dc-shuttle-btn"
-          :disabled="store.transferring || !selected.size"
-          :title="t('dirCompare.copyToRight')"
-          @click="copyTo('left', 'right')"
-        >
-          &raquo;
-        </button>
-        <button
-          type="button"
-          class="dc-shuttle-btn danger"
-          :disabled="store.transferring || !selected.size"
-          :title="t('dirCompare.deleteSelected')"
-          @click="deleteOn('left')"
-        >
-          &times;
-        </button>
-        <button type="button" class="dc-shuttle-btn" :disabled="store.transferring" @click="clearSelection">
-          {{ t("dirCompare.clear") }}
-        </button>
+        <div class="dc-shuttle">
+          <button
+            type="button"
+            class="dc-shuttle-btn"
+            :disabled="store.transferring || !hasSelection('right')"
+            :title="t('dirCompare.copyToLeft')"
+            @click="copyTo('right', 'left')"
+          >
+            &laquo;
+          </button>
+          <button
+            type="button"
+            class="dc-shuttle-btn"
+            :disabled="store.transferring || !hasSelection('left')"
+            :title="t('dirCompare.copyToRight')"
+            @click="copyTo('left', 'right')"
+          >
+            &raquo;
+          </button>
+          <button
+            type="button"
+            class="dc-shuttle-btn danger"
+            :disabled="store.transferring || !hasSelection('left')"
+            :title="t('dirCompare.deleteSelected')"
+            @click="deleteOn('left')"
+          >
+            &times;
+          </button>
+          <button type="button" class="dc-shuttle-btn" :disabled="store.transferring" @click="clearSelection">
+            {{ t("dirCompare.clear") }}
+          </button>
+        </div>
       </div>
 
       <!-- 右栏 -->
@@ -373,9 +438,9 @@ const progressPercent = (): number => {
             v-model="store.rightPath"
             class="dc-input"
             type="text"
-            :placeholder="t('dirCompare.pathPlaceholder')"
+            :placeholder="pathPlaceholder('right')"
             spellcheck="false"
-            @keyup.enter="runAnalyze"
+            @keyup.enter="openSidePath('right')"
           />
           <button type="button" class="dc-btn tiny" @click="goUp('right')">
             {{ t("dirCompare.up") }}
@@ -385,34 +450,39 @@ const progressPercent = (): number => {
           </button>
         </header>
         <div class="dc-list">
-          <div
-            v-for="entry in visibleOf('right')"
-            :key="entry.relPath"
-            class="dc-row"
-            :class="[`status-${entry.status}`, { selected: isSelected(entry.relPath) }]"
-            :title="entry.relPath"
-            @click="toggleSelect(entry.relPath)"
-            @dblclick="enterDir('right', entry)"
-            @contextmenu="openContextMenu($event, entry, 'right')"
-          >
-            <input
-              type="checkbox"
-              class="dc-check"
-              :checked="isSelected(entry.relPath)"
-              @click.stop
-              @change="toggleSelect(entry.relPath)"
-            />
-            <span
-              class="dc-ico"
-              :style="{ color: fileGlyphColor(entry.name, entry.isDir, entry.isSymlink) }"
-            >{{ fileGlyph(entry.name, entry.isDir, entry.isSymlink) }}</span>
-            <span class="dc-name">{{ entry.name }}</span>
-            <span class="dc-size">{{ entry.isDir ? "" : formatSize(entry.size) }}</span>
-            <span class="dc-badge">{{ statusLabel(entry.status) }}</span>
+          <div v-if="loadingOf('right')" class="dc-empty">
+            {{ t("dirCompare.loading") }}
           </div>
-          <div v-if="!visibleOf('right').length" class="dc-empty">
-            {{ t("dirCompare.empty") }}
-          </div>
+          <template v-else>
+            <div
+              v-for="entry in entriesOf('right')"
+              :key="entry.relPath"
+              class="dc-row"
+              :class="[`status-${entry.status}`, { selected: isSelected('right', entry.relPath) }]"
+              :title="entry.path || entry.relPath"
+              @click="toggleSelect('right', entry.relPath)"
+              @dblclick="enterDir('right', entry)"
+              @contextmenu="openContextMenu($event, entry, 'right')"
+            >
+              <input
+                type="checkbox"
+                class="dc-check"
+                :checked="isSelected('right', entry.relPath)"
+                @click.stop
+                @change="toggleSelect('right', entry.relPath)"
+              />
+              <span
+                class="dc-ico"
+                :style="{ color: fileGlyphColor(entry.name, entry.isDir, entry.isSymlink) }"
+              >{{ fileGlyph(entry.name, entry.isDir, entry.isSymlink) }}</span>
+              <span class="dc-name">{{ entry.name }}</span>
+              <span class="dc-size">{{ entry.isDir ? "" : formatSize(entry.size) }}</span>
+              <span v-if="entry.status !== 'none'" class="dc-badge">{{ statusLabel(entry.status) }}</span>
+            </div>
+            <div v-if="!entriesOf('right').length" class="dc-empty">
+              {{ t("dirCompare.empty") }}
+            </div>
+          </template>
         </div>
       </section>
     </div>
@@ -476,7 +546,7 @@ const progressPercent = (): number => {
         <button
           type="button"
           class="dc-ctx-item"
-          @click="copyTo(ctx.side === 'left' ? 'right' : 'left', ctx.side)"
+          @click="copyTo(ctx.side, ctx.side === 'left' ? 'right' : 'left')"
         >
           {{ ctx.side === 'left' ? t("dirCompare.copyToRight") : t("dirCompare.copyToLeft") }}
         </button>
@@ -555,7 +625,7 @@ const progressPercent = (): number => {
   cursor: default;
 }
 
-/* 左右两栏 + 中间穿梭：各栏独立 contain，避免一栏列表刷新引起全局重排 */
+/* 左右两栏 + 中间对比/穿梭：各栏独立 contain，避免一栏列表刷新引起全局重排 */
 .dc-panes {
   display: flex;
   flex: 1;
@@ -648,12 +718,23 @@ const progressPercent = (): number => {
   color: var(--fg-dim);
 }
 
+.dc-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.dc-compare-btn {
+  padding: 5px 8px;
+  white-space: nowrap;
+}
 .dc-shuttle {
   display: flex;
   flex-direction: column;
-  justify-content: center;
   gap: 10px;
-  flex-shrink: 0;
+  margin-top: auto;
+  margin-bottom: auto;
 }
 .dc-shuttle-btn {
   width: 34px;

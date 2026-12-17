@@ -459,6 +459,7 @@ autoCheckUpdate: {auto_check_update}
 # 文件穿梭规则：count（默认）= 只按文件存在性/数量判定，不读文件内容，最快；
 # content = 两侧同名文件在大小相同时再算流式 SHA-256，能识别同尺寸但内容不同的文件。
 # 选择 content 时大目录会显著变慢，仅在需要校验内容一致性时使用。
+# 可在设置页「文件穿梭」分组调整。
 compareRule: {compare_rule}
 
 # AI 助手（OpenAI 兼容协议）：按 AI 快捷键（默认 Alt+I）唤起底部输入栏，

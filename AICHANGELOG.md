@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-12-17 文件穿梭：规则移入设置中心、左右独立浏览与 Windows 盘符根
+- 背景/动机：文件穿梭原先把对比规则放在面板工具栏，且必须左右都选好端点后点「开始对比」才看到内容；用户希望规则在设置中心统一配置、对比按钮放到两栏中间上方，左右两栏各自选择机器后自动列出目录内容且互不干扰，Windows 本机根目录显示「我的电脑」全部盘符。
+- 关键改动点：
+  - `src/local_fs.rs` / `src/main.rs`：新增并注册 `local_drives` command——Windows 按 A-Z 探测存在的盘符返回 `C:`/`C:/` 条目，其它平台返回 `/`，纯文件系统调用零进程创建。
+  - `frontend/src/stores/dirCompareStore.ts`：状态拆成左右独立两份（`leftEntries`/`rightEntries`、`leftLoading`/`rightLoading`、各自 generation）；新增 `browse`/`selectEndpoint`/`openPath` 只刷新指定一侧，Windows 本机空路径列盘符（虚拟「我的电脑」），其余列当前目录直接子项；任一侧开始浏览只取消在途对比、不触碰另一侧条目；`analyze` 仍做递归配对对比，结果分别写回左右条目；穿梭/删除按侧读取选中条目，虚拟根路径拒绝对比/穿梭/删除并提示先选具体目录。
+  - `frontend/src/components/DirComparePanel.vue`：移除工具栏里的规则下拉，对比按钮移到左右栏中间顶部（穿梭按钮居中）；选择机器/输入路径回车/上级/双击或右键「进入」均只更新本侧并清空本侧选择；左右选择集拆成 `selectedLeft`/`selectedRight`，同名条目互不串联；右键「复制到另一侧」方向与文案对齐（原实现参数颠倒）；Windows 虚拟根路径占位显示「我的电脑」。
+  - `frontend/src/components/SettingsPage.vue` / `frontend/src/lib/i18n.ts`：设置中心新增「文件穿梭」分组配置 `compareRule`（中英文案同步）；`zh-panels.ts`/`en-panels.ts` 更新占位、空态、提示文案并新增 `dirCompare.thisPc`/`loading`/`needPath`。
+  - `src/config.rs`：配置注释补充设置页入口说明。
+- 约束与权衡：普通浏览显示当前目录直接子项（含隐藏条目，保持与对比列表同源），只有点击「开始对比」才递归展开并标记差异；任一侧切换目录会清空对比统计，但另一侧已显示的对比徽标保留到其自身刷新，避免跨侧改动；Windows 盘符枚举仅按 `Path::exists()` 探测，不区分本地盘与映射网络盘。
+- 验证：`cargo check`、`cargo clippy -- -D warnings`、`npm run build`（vue-tsc 零 error）通过；需实机确认左右分别选本机/SSH 自动列目录互不影响、Windows 本机显示盘符并可进入、对比规则在设置中心生效、对比按钮位于中间顶部。
+
 ## 2026-12-16 终端：修复历史召回等 shell 侧命令行不加粗
 - 背景/动机：上箭头召回历史命令（及方向键编辑、Ctrl+R 等 shell 侧行编辑生成的命令行）不加粗。命令粗体链路完全依赖前端 `lineBuf` + `inputStart` 跟踪画面命令行，而这些命令由 shell 直接回显、不经过逐字 keydown。
 - 根因：上/下箭头走方向键分支，只置 `bufferStale=true`，不调 `beginInput()`、不更新 `lineBuf`，故 `inputStartRow` 保持 -1、`lineBuf` 为空。`session-output` 的 `syncLineBufFromGrid` 因 `inputStartRow<0` 直接 return，画面命令永远同步不进缓冲；Enter 提交 `markSubmittedCommand` 里 `readInputSpan` 锚点（空 lineBuf）失效返回 null、`resolveSubmittedText` 得空串，`if (!text.trim()) return` 直接跳过登记——这类命令始终没有粗体段。
