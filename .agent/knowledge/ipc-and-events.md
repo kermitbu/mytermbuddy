@@ -1,0 +1,64 @@
+# IPC 与事件
+
+## Command 约定
+
+- 声明：`#[tauri::command]`，函数名即前端 `invoke` 名称；返回值统一 `Result<T, String>`，错误文本直接作为前端提示展示。
+- 注册：全部集中在 `src/main.rs` 的 `tauri::generate_handler![...]`，按模块分组声明。新增 command 必须同时注册，否则前端调用报 `not found`。
+- 参数名：Rust 参数使用 snake_case，前端 `invoke("name", { sessionId })` 自动按 Tauri 2 规则映射为 camelCase；含嵌套结构体的参数与返回值使用 `#[serde(rename_all = "camelCase")]`，前后端字段名严格一致。
+- 执行模型：遵守规范「command 必须 sync」约束，handler 内不 `.await`；耗时或异步操作 `spawn` 到注入的 `Arc<Runtime>` 后台任务，handler 立即返回；handler 与后台 task 禁止 `.unwrap()`。
+- 前端调用：组件与 store 直接 `import { invoke } from "@tauri-apps/api/core"` 并统一捕获错误；不引入中间封装层，新增调用沿用所在 store 的现有写法。
+
+## Command 分组（按模块）
+
+| 模块 | 命令 |
+| --- | --- |
+| `ai.rs` / `git_ai.rs` | `ai_chat`、`ai_hint`、`ai_test`、`ai_git_commit_message` |
+| `session/mod.rs` | `create_session`、`create_ssh_session`、`list_sessions`、`close_session`、`write_session`、`handle_input`、`resize_session`、`clear_session`、`set_session_encoding`、`session_cwd`、`term_scroll`、`term_scroll_to`、`term_search_buffer`、`add_host`、`remove_host`、`set_host_group`、`create_broadcast`、`close_broadcast`、`broadcast_command` |
+| `session/local.rs` | `detect_local_shells`、`detect_local_shells_deep`、`enable_shell_enhancement` |
+| `secrets.rs` | `secret_kv_get`、`secret_kv_set`、`secret_kv_remove`、`secret_kv_list`、`credential_list`、`credential_create`、`credential_delete`、`credential_get` |
+| `key_manager.rs` | `key_generate`、`key_import`、`key_list`、`key_get`、`key_delete`、`key_push` |
+| `config.rs` | `get_config`、`set_config`、`reset_config`、`get_data_dir`、`set_data_dir` |
+| `hosts.rs` / `history.rs` / `quick_commands.rs` | `host_list`、`host_save`、`host_remove`、`host_set_group`；`history_list`、`history_frequent`、`history_add`、`history_clear`、`history_remove`、`history_remove_many`；`quick_command_list`、`quick_command_save` |
+| `layout.rs` / `pinned.rs` | `get_ui_layout`、`set_ui_layout`；`get_pinned_connections`、`set_pinned_connections` |
+| `sftp.rs` | `sftp_list`、`sftp_read`、`sftp_write`、`sftp_mkdir`、`sftp_remove`、`sftp_rename`、`sftp_cwd`、`sftp_path_exists`、`sftp_edit_open`、`sftp_edit_resolve`、`sftp_edit_close`、`sftp_edit_list` |
+| `local_fs.rs` | `local_cwd`、`local_list`、`local_drives`、`local_read`、`local_write`、`local_mkdir`、`local_remove`、`local_rename`、`local_path_exists`、`local_open`、`fuzzy_cd_pick` |
+| `ferry.rs` | `ferry_prepare`、`ferry_start`、`ferry_cancel`、`ferry_release` |
+| `dir_compare.rs` | `dir_compare_hash`、`dir_compare_transfer_start`、`dir_compare_transfer_cancel`、`dir_compare_transfer_resolve` |
+| `monitor.rs` | `monitor_snapshot`、`local_monitor_snapshot` |
+| `shell_integration.rs` | `shell_integration_status`、`set_shell_integration`、`take_open_directory`、`show_system_context_menu`、`show_open_with_dialog` |
+| `clipboard.rs` | `read_clipboard_text`、`write_clipboard_text` |
+| `feedback.rs` | `feedback_submit`、`feedback_capture`、`feedback_read_image`、`feedback_records` |
+| `update.rs` | `check_update` |
+| `cursor_trace.rs` | `trace_batch`、`trace_event`、`dump_cursor_trace`、`cursor_trace_path` |
+
+## 事件清单
+
+事件名只使用字母、数字与 `-` / `:` / `_`（Tauri v2 禁止 `.`）。每个 `listen` 在组件或 store 卸载时成对 `unlisten`。
+
+| 事件名 | 方向（模块） | 载荷 | 订阅方 |
+| --- | --- | --- | --- |
+| `session-output` | `session/local.rs`、`session/ssh.rs` | 终端游程快照 | `TerminalCanvas.vue` |
+| `session-ended` | `session/local.rs`、`session/ssh.rs` | `sessionId` 字符串 | `App.vue`、`RootWarningOverlay.vue` |
+| `session-list` | `session/mod.rs` | 主机与会话列表快照 | `sessionStore.ts` |
+| `ssh-connect-error` | `session/ssh.rs` | `{ session_id, message }` | `App.vue` |
+| `root-alert` | `session/ssh.rs` | root 会话告警载荷 | `RootWarningOverlay.vue` |
+| `x11-server-missing` | `session/ssh.rs` | X Server 地址字符串 | `X11MissingDialog.vue` |
+| `sftp.edit` | `sftp.rs` | `EditEvent`：`kind`（`synced` / `conflict` / `remote_changed` / `error` / `stopped`）、`watch_id`、`session_id`、`remote_path`、`file_name`、`message` | `SftpPanel.vue` |
+| `ai-stream` | `ai.rs` | 流式对话增量（60ms 冲刷） | `aiStore.ts` |
+| `dir-compare-transfer-progress` | `dir_compare.rs` | 传输进度 | `dirCompareStore.ts` |
+| `dir-compare-transfer-conflict` | `dir_compare.rs` | 冲突待决 | `dirCompareStore.ts` |
+| `dir-compare-transfer-done` | `dir_compare.rs` | 传输完成 | `dirCompareStore.ts` |
+| `dir-compare-transfer-error` | `dir_compare.rs` | 传输失败 | `dirCompareStore.ts` |
+| `ferry-progress` | `ferry.rs` | 汇总结算进度（1MB 聚合节流） | `ferryStore.ts` |
+| `ferry-done` | `ferry.rs` | 摆渡完成 | `ferryStore.ts` |
+| `ferry-error` | `ferry.rs` | 摆渡失败 | `ferryStore.ts` |
+| `open-directory` | `main.rs`（单实例转交） | 目录路径字符串 | `App.vue` |
+| `update-available` | `update.rs` | `UpdateInfo` | `App.vue` |
+
+## 新增或修改 IPC 的检查清单
+
+1. Rust 侧命令加 `#[tauri::command]` 并在 `src/main.rs` 的 `invoke_handler` 注册；事件确认名称合法并说明载荷结构。
+2. 前端 `invoke` / `listen` 的字段名、可选性与 Rust `Serialize` / `Deserialize` 结构体逐字段核对；返回 `Result` 时处理错误分支。
+3. 用户可见文案走 i18n 中英两份（`frontend/src/lib/i18n/` 对应分片），不在组件里写死中文。
+4. 确认是否涉及依赖注册表状态：`main.rs` 已注入 `SessionRegistry`、`SessionManager`、`EditWatchRegistry`、`FerryRegistry`、`DirCompareRegistry`、`XServerManager`、`PendingOpenDirectory`；新增长任务注册表按同一模式 `.manage(...)` 并在任务结束时自摘除。
+5. 同步更新本文件的事件 / 命令表，并在 `AICHANGELOG.md` 置顶记录改动。

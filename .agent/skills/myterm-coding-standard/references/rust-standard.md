@@ -20,7 +20,7 @@
 11. **禁止 lib.rs / main.rs 之外放逻辑**：Rust 入口文件只做装配（初始化 runtime、注册 Tauri command、启动主循环），业务逻辑放进 module。前端 App.vue 只做布局装配，业务逻辑放进 Pinia store 或 composable。
 12. **前后端职责边界清晰**：Rust 后端只负责"字节流终端核心"（Term、PTY、SSH、channel），前端只负责"布局 + 像素绘制"（activity bar、dock、tab、Canvas 2D）。**禁止**前端持有任何 Term 引用、**禁止** Rust 后端操作 DOM、**禁止**用 xterm.js DOM 渲染终端。
 13. **性能硬约束优先级最高**：本项目追求 Xshell/WindTerm 级别的终端渲染速度。第 9.6-9.9 节的所有性能硬约束是**不可违反的红线**，优先级高于代码可读性、高于开发便利性、高于短期交付速度。发现性能问题**立即修复**，不得留"后续优化"。每阶段 DoD 必须通过性能基准测试（见第 20 节检查清单）。
-14. **快捷键改动若与现有键位冲突须二次确认**：新增 / 修改 / 删除任一快捷键（含 `App.vue` 捕获阶段硬编的，如 `Alt+T` 时间戳）前，必须先核对 `../docs/KEYMAP.md` 与当前 shell 默认键位（Bash/Readline/Zsh/PowerShell/CMD）是否冲突；若会与现有应用快捷键或 shell 仍在使用的默认键位冲突，**必须先用 `ask_followup_question` 与用户二次确认**后再改。协作工作流与完整清单见 `../.agent/conventions.md` 第 6 节。
+14. **快捷键改动若与现有键位冲突须二次确认**：新增 / 修改 / 删除任一快捷键（含 `App.vue` 捕获阶段硬编的，如 `Alt+T` 时间戳）前，必须先核对仓库根 `docs/KEYMAP.md` 与当前 shell 默认键位（Bash/Readline/Zsh/PowerShell/CMD）是否冲突；若会与现有应用快捷键或 shell 仍在使用的默认键位冲突，**必须先与用户二次确认**后再改。协作工作流与完整清单见仓库根 `AGENTS.md`「硬约束」与 `docs/KEYMAP.md`。
 
 ---
 

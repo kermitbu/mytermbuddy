@@ -1,5 +1,17 @@
 # AI 变更记录
 
+## 2026-12-17 整理 AI 辅助文件：AGENTS.md 入口与 .agent/knowledge 知识库
+- 背景/动机：AI 辅助资料此前分散在 `.agent/skills/`、`docs/PROMPT_TEMPLATE.md` 与 `AICHANGELOG.md`，仓库没有统一的 AI 入口文件；`PROMPT_TEMPLATE.md` 的 Phase 路线图与部分架构描述（如 bincode、8 个面板）已与现状不符，`rust-standard.md` 引用的 `.agent/conventions.md` 已在 1f29230 删除形成断链。需要统一入口、沉淀当前实现的知识库并清理过期文档。
+- 关键改动点：
+  - 新增 `AGENTS.md`：AI 统一入口，含任务路由表、交付门槛命令、七条硬约束摘要、目录导航。
+  - 新增 `.agent/README.md`：说明 `.agent` 目录结构，以及 `.claude/skills`、`.trae/skills` 本地 junction / 符号链接创建命令。
+  - 新增 `.agent/knowledge/`：`README.md` 索引 + `architecture.md`（线程模型、终端数据流、Rust 模块职责、前端分层）、`data-and-storage.md`（数据目录优先级、文件清单、数据版本升级与备份、SQLite 表、AES-256-GCM 机密存储、`config.yaml` 字段分组）、`ipc-and-events.md`（command 分组、事件清单与订阅方、新增 IPC 检查清单）、`frontend-map.md`（布局模型、Pinia store、组件、lib 工具、主题、快捷键机制）、`development-workflow.md`（环境、常用命令、验证、文档同步、发版入口、工程陷阱、Git 工作流）。
+  - 删除 `docs/PROMPT_TEMPLATE.md`：有效内容提炼进上述知识文档，已完成的 Phase 路线图与过时架构描述不再保留；历史版本可从 git 与 `AICHANGELOG.md` 查阅。
+  - `.agent/skills/myterm-coding-standard/references/rust-standard.md`：第 0 节第 14 条断链路径改为仓库根 `docs/KEYMAP.md` 与 `AGENTS.md`，`ask_followup_question` 改为通用「与用户二次确认」。
+  - `README.md`：参与开发一节增加 AI 协作入口 `AGENTS.md` 的指引。
+- 约束与权衡：技能仍以 `.agent/skills/` 为唯一源头，知识库只记录当前实现事实不复制规范全文；`docs/` 只保留人读的 `KEYMAP.md`；`.claude/`、`.trae/` 维持本地 junction 不入库；`.codebuddy/` 为空目录按既往约定保留。
+- 验证：文档改动，已核对 `AGENTS.md` 与知识库内交叉引用路径均存在、`PROMPT_TEMPLATE` 无遗留活引用（`AICHANGELOG.md` 历史条目除外）；无代码改动，未重跑构建命令。
+
 ## 2026-12-17 文件穿梭：规则移入设置中心、左右独立浏览与 Windows 盘符根
 - 背景/动机：文件穿梭原先把对比规则放在面板工具栏，且必须左右都选好端点后点「开始对比」才看到内容；用户希望规则在设置中心统一配置、对比按钮放到两栏中间上方，左右两栏各自选择机器后自动列出目录内容且互不干扰，Windows 本机根目录显示「我的电脑」全部盘符。
 - 关键改动点：
