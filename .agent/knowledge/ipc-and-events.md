@@ -43,7 +43,7 @@
 | `ssh-connect-error` | `session/ssh.rs` | `{ session_id, message }` | `App.vue` |
 | `root-alert` | `session/ssh.rs` | root 会话告警载荷 | `RootWarningOverlay.vue` |
 | `x11-server-missing` | `session/ssh.rs` | X Server 地址字符串 | `X11MissingDialog.vue` |
-| `sftp.edit` | `sftp.rs` | `EditEvent`：`kind`（`synced` / `conflict` / `remote_changed` / `error` / `stopped`）、`watch_id`、`session_id`、`remote_path`、`file_name`、`message` | `SftpPanel.vue` |
+| `sftp-edit` | `sftp.rs` | `EditEvent`：`kind`（`synced` / `conflict` / `remote_changed` / `error` / `stopped`）、`watch_id`、`session_id`、`remote_path`、`file_name`、`message` | `SftpPanel.vue` |
 | `ai-stream` | `ai.rs` | 流式对话增量（60ms 冲刷） | `aiStore.ts` |
 | `dir-compare-transfer-progress` | `dir_compare.rs` | 传输进度 | `dirCompareStore.ts` |
 | `dir-compare-transfer-conflict` | `dir_compare.rs` | 冲突待决 | `dirCompareStore.ts` |

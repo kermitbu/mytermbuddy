@@ -542,7 +542,7 @@ watch(currentPath, (p) => {
 onMounted(() => {
   void syncWithActiveTab();
   void restoreEditingFiles();
-  listen<EditEventPayload>("sftp.edit", onEditEvent).then((un) => { unlistenEdit = un; });
+  listen<EditEventPayload>("sftp-edit", onEditEvent).then((un) => { unlistenEdit = un; });
   window.addEventListener(SESSION_CWD_EVENT, onSessionCwd);
   window.addEventListener("pointerdown", onCtxGlobalPointerDown, true);
   window.addEventListener("keydown", onCtxGlobalKeyDown);
@@ -829,7 +829,7 @@ function cancelRename() {
 // ========== 远程文件本地编辑（保存自动同步） ==========
 
 /**
- * 远程编辑后端事件（sftp.edit）：kind 见后端 EditEvent 注释。
+ * 远程编辑后端事件（sftp-edit）：kind 见后端 EditEvent 注释。
  * synced=已同步 / conflict=远端被外部修改需确认 / remote_changed=外部修改提醒 /
  * error=单次同步失败 / stopped=同步任务结束。
  */

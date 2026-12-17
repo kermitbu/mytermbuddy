@@ -274,7 +274,7 @@ const EDIT_POLL_INTERVAL: Duration = Duration::from_secs(2);
 /// 远端外部修改巡检频率：每 3 个本地 tick 查一次（约 6s），减少 SFTP channel 开销
 const EDIT_REMOTE_CHECK_EVERY: u32 = 3;
 
-/// 编辑同步事件（`sftp.edit`，推给主窗口前端）：
+/// 编辑同步事件（`sftp-edit`，推给主窗口前端）：
 /// - `synced`：本地保存已成功同步到远端；
 /// - `conflict`：上传前发现远端 mtime 与基线不一致（外部修改过），前端须弹确认框；
 /// - `remote_changed`：编辑期间远端被外部修改（仅提醒，不阻断本地编辑）；
@@ -349,10 +349,12 @@ struct EditTaskCtx {
 }
 
 impl EditTaskCtx {
-    /// 推送同步事件（冷路径，clone 开销可忽略；emit 失败仅表示窗口已关，忽略）
+    /// 推送同步事件（冷路径，clone 开销可忽略；emit 失败仅表示窗口已关，忽略）。
+    /// 事件名用连字符：Tauri v2 校验事件名只允许字母数字与 `-` / `/` / `:` / `_`，
+    /// 点号名会被 emit 拒绝（返回 Err）且前端 listen 反序列化失败，事件永远送不到前端。
     fn emit(&self, kind: &str, message: Option<String>) {
         let _ = self.app.emit(
-            "sftp.edit",
+            "sftp-edit",
             EditEvent {
                 kind: kind.to_string(),
                 watch_id: self.watch_id,

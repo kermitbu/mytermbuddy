@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-12-17 修复远程编辑 sftp.edit 事件名非法导致同步事件永不送达
+- 背景/动机：整理 AI 辅助文档时核对事件清单发现，`sftp.rs` 的远程编辑同步事件名 `sftp.edit` 带点号，而 Tauri 2.12 `EventName` 校验只允许字母数字与 `-` `/` `:` `_`（`src/event/event_name.rs`）。后端 `app.emit("sftp.edit", …)` 返回 `Err(IllegalEventName)` 被调用处 `let _ =` 静默吞掉，前端 `listen("sftp.edit")` 在 `plugin:event|listen` 命令侧反序列化失败——`synced` / `conflict` / `remote_changed` / `error` / `stopped` 五类事件从未送达 `SftpPanel.vue`，远程编辑的冲突确认与同步提示整体失效。
+- 关键改动点：
+  - `src/sftp.rs`：`EditEvent` 文档注释与 `emit` 事件名改为 `sftp-edit`，并注明点号名会被 emit 拒绝且前端 listen 失败的原因；载荷结构不变。
+  - `frontend/src/components/SftpPanel.vue`：`onMounted` 的订阅事件名与接口注释同步改为 `sftp-edit`。
+  - `.agent/knowledge/ipc-and-events.md`：事件清单行同步改名。
+- 约束与权衡：沿用「单一事件 + `kind` 字段区分」的既有设计，只修命名不拆事件；命名风格对齐 `ssh-connect-error` 等连字符事件。该命名风格源自 rust-standard.md 第 1.4 节错误的 `{domain}.{action}` 点号示例，该节随文档整理另行修正。
+- 验证：`cargo check`、`npm --prefix ./frontend run build`（vue-tsc 零 error）通过；需实机确认远程编辑保存后出现「已同步」提示、外部修改时弹出冲突确认框。
+
 ## 2026-12-17 整理 AI 辅助文件：AGENTS.md 入口与 .agent/knowledge 知识库
 - 背景/动机：AI 辅助资料此前分散在 `.agent/skills/`、`docs/PROMPT_TEMPLATE.md` 与 `AICHANGELOG.md`，仓库没有统一的 AI 入口文件；`PROMPT_TEMPLATE.md` 的 Phase 路线图与部分架构描述（如 bincode、8 个面板）已与现状不符，`rust-standard.md` 引用的 `.agent/conventions.md` 已在 1f29230 删除形成断链。需要统一入口、沉淀当前实现的知识库并清理过期文档。
 - 关键改动点：
