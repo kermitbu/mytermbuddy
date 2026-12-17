@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-12-17 终端：修复 F5 触发 WebView 刷新导致所有 tab 关闭
+- 背景/动机：同时打开多个 SSH / 本地 Git Bash 会话后按 F5，所有 tab 全部关闭，左侧会话列表仍显示数字但没有具体会话。从 Web 项目沿用的「浏览器保留键放行」策略在 Tauri 桌面终端里不成立。
+- 根因：`frontend/src/components/TerminalCanvas.vue` 的 `RESERVED` 把 F5 列为浏览器保留键，命中即 `return` 且未 `preventDefault`；WebView2（Chromium 内核）据此执行页面刷新，前端 Pinia 的 pane/tab 状态被重置为初始态（仅剩 welcome tab），而 Rust 后端会话注册表仍存活，于是表现为「tab 全关、会话列表有数字却无具体终端」。
+- 关键改动点：
+  - `frontend/src/components/TerminalCanvas.vue`：`RESERVED` 移除 F5，终端聚焦时 F5 走正常 keydown 链路、作为功能键（CSI 序列）转发给 shell；注释写明 WebView2 刷新根因。
+  - `frontend/src/App.vue`：`onGlobalShortcut` 在 `isTypingTarget` 之前全局拦截 F5 默认行为（`preventDefault`、不 `stopPropagation`），覆盖焦点不在终端的场景，同时保留终端对 F5 的功能键转发。
+- 约束与权衡：只针对 F5，不动 F11/F12（用户未报告，避免扩散）；全局拦截放在捕获阶段且先于输入框判断，确保任何焦点下都不刷新；不 `stopPropagation` 是刻意设计，否则终端收不到 F5 无法转发。F5 不占应用快捷键、不与 Bash/Zsh/PowerShell/CMD 默认键位冲突，无需键位二次确认。
+- 验证：`npm run build`（vue-tsc 零 error）；需实机按 F5 确认 tab/会话不再丢失，且终端内 F5 作为功能键发送。
+
 ## 2026-12-17 文件穿梭：规则移入设置中心、左右独立浏览与 Windows 盘符根
 - 背景/动机：文件穿梭原先把对比规则放在面板工具栏，且必须左右都选好端点后点「开始对比」才看到内容；用户希望规则在设置中心统一配置、对比按钮放到两栏中间上方，左右两栏各自选择机器后自动列出目录内容且互不干扰，Windows 本机根目录显示「我的电脑」全部盘符。
 - 关键改动点：
