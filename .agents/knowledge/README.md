@@ -17,7 +17,7 @@
 | 文档 | 定位 |
 | --- | --- |
 | `AGENTS.md` | AI 入口：任务路由与硬约束摘要 |
-| `.agent/skills/myterm-coding-standard/` | 编码规范全文（Rust、Vue/TS） |
+| `.agents/skills/myterm-coding-standard/` | 编码规范全文（Rust、Vue/TS） |
 | `docs/KEYMAP.md` | 快捷键权威清单 |
 | `AICHANGELOG.md` | 历史变更记录与决策背景 |
 | `README.md` | 面向用户的功能、构建与配置说明 |

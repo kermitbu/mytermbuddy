@@ -6,15 +6,15 @@ MyTerm 是基于 Tauri 2 + Rust + Vue 3 的桌面终端工作台（本地 Shell�
 
 | 任务 | 先读 |
 | --- | --- |
-| 写或改 Rust 后端（`src/**/*.rs`、`Cargo.toml`） | `.agent/skills/myterm-coding-standard/references/rust-standard.md` |
-| 写或改前端（`frontend/src/**`、`frontend/package.json`） | `.agent/skills/myterm-coding-standard/references/frontend-standard.md` |
-| 了解模块划分、线程模型、终端数据流 | `.agent/knowledge/architecture.md` |
-| 查数据目录、`config.yaml` 字段、SQLite 表、加密存储 | `.agent/knowledge/data-and-storage.md` |
-| 新增或修改 Tauri command / event | `.agent/knowledge/ipc-and-events.md` |
-| 定位前端 store、组件、i18n、主题、快捷键 | `.agent/knowledge/frontend-map.md` |
-| 运行、验证、提交、发版、避坑 | `.agent/knowledge/development-workflow.md` |
+| 写或改 Rust 后端（`src/**/*.rs`、`Cargo.toml`） | `.agents/skills/myterm-coding-standard/references/rust-standard.md` |
+| 写或改前端（`frontend/src/**`、`frontend/package.json`） | `.agents/skills/myterm-coding-standard/references/frontend-standard.md` |
+| 了解模块划分、线程模型、终端数据流 | `.agents/knowledge/architecture.md` |
+| 查数据目录、`config.yaml` 字段、SQLite 表、加密存储 | `.agents/knowledge/data-and-storage.md` |
+| 新增或修改 Tauri command / event | `.agents/knowledge/ipc-and-events.md` |
+| 定位前端 store、组件、i18n、主题、快捷键 | `.agents/knowledge/frontend-map.md` |
+| 运行、验证、提交、发版、避坑 | `.agents/knowledge/development-workflow.md` |
 | 新增或修改快捷键前核对键位 | `docs/KEYMAP.md` |
-| 执行发版 | `.agent/skills/release-workflow/SKILL.md` |
+| 执行发版 | `.agents/skills/release-workflow/SKILL.md` |
 | 查历史决策与改动原因 | `AICHANGELOG.md` |
 
 ## 交付门槛
@@ -41,9 +41,9 @@ MyTerm 是基于 Tauri 2 + Rust + Vue 3 的桌面终端工作台（本地 Shell�
 | 路径 | 内容 |
 | --- | --- |
 | `AGENTS.md` | 本文件，AI 统一入口 |
-| `.agent/skills/` | AI 技能唯一源头（`myterm-coding-standard`、`release-workflow`） |
-| `.agent/knowledge/` | 项目知识库（架构、数据、IPC、前端地图、开发流程） |
-| `.agent/README.md` | `.agent` 目录说明与各 IDE 技能链接创建方法 |
+| `.agents/skills/` | AI 技能唯一源头（`myterm-coding-standard`、`release-workflow`） |
+| `.agents/knowledge/` | 项目知识库（架构、数据、IPC、前端地图、开发流程） |
+| `.agents/README.md` | `.agent` 目录说明与各 IDE 技能链接创建方法 |
 | `docs/KEYMAP.md` | 快捷键权威文档 |
 | `AICHANGELOG.md` | AI 变更记录 |
 | `README.md` | 面向用户的项目说明、构建与数据目录 |
@@ -52,4 +52,4 @@ MyTerm 是基于 Tauri 2 + Rust + Vue 3 的桌面终端工作台（本地 Shell�
 | `tools/` | 辅助工具（含 `atomgit-mcp`） |
 | `capabilities/`、`resources/`、`icons/`、`gen/` | Tauri 权限、内置资源、图标、生成文件 |
 
-`.claude/skills/` 与 `.trae/skills/` 是指向 `.agent/skills/` 的本地 junction，已被 `.gitignore` 忽略，不随 git 同步。
+`.agents/skills/` 是 Agent Skills 的跨工具标准位置：ZCode、Codex 等原生扫描该目录；`.claude/`、`.trae/`、`.cursor/` 通过本地 junction 指向它，均已被 `.gitignore` 忽略，不随 git 同步（克隆后按 `.agents/README.md` 重建）。

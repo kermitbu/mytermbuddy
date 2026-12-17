@@ -35,8 +35,8 @@ npm --prefix ./frontend install
 
 1. 改动前完整阅读目标文件，先输出修改清单（文件、改什么、为什么）。
 2. 实现后执行上表对应验证命令，并逐条核对规范文档末尾的自检清单：
-   - Rust：`.agent/skills/myterm-coding-standard/references/rust-standard.md` 第 20 节。
-   - 前端：`.agent/skills/myterm-coding-standard/references/frontend-standard.md` 第 12 节。
+   - Rust：`.agents/skills/myterm-coding-standard/references/rust-standard.md` 第 20 节。
+   - 前端：`.agents/skills/myterm-coding-standard/references/frontend-standard.md` 第 12 节。
 3. 非平凡改动在 `AICHANGELOG.md` 顶部插入记录，四段结构：背景/动机、关键改动点、约束与权衡、验证。
 4. 纯文档改动用全文扫描核对引用路径与措辞，无需运行构建命令。
 5. 提交信息使用简洁中文标题，必要时用正文补充动机与约束；不在未确认的情况下改写历史或强推。
@@ -47,14 +47,14 @@ npm --prefix ./frontend install
 | --- | --- |
 | 快捷键（可配置或硬编） | `docs/KEYMAP.md`；触发快捷键的组件注释；`AICHANGELOG.md` |
 | 设置项、菜单文案、面板文案 | `frontend/src/lib/i18n/` 中英两份对应分片；`SettingsPage.vue` |
-| 命令 / 事件 / 数据表 | `.agent/knowledge/ipc-and-events.md` 或 `data-and-storage.md` |
-| 模块职责或前端组件职责变化 | `.agent/knowledge/architecture.md` 或 `frontend-map.md` |
+| 命令 / 事件 / 数据表 | `.agents/knowledge/ipc-and-events.md` 或 `data-and-storage.md` |
+| 模块职责或前端组件职责变化 | `.agents/knowledge/architecture.md` 或 `frontend-map.md` |
 | 产品功能与构建方式变化 | `README.md` |
 | 任何非平凡改动 | `AICHANGELOG.md`（置顶新条目） |
 
 ## 发版
 
-发版流程封装在 `.agent/skills/release-workflow/SKILL.md`，触发词为「发版」「发布版本」「打版」「开始发版」加版本号。流程包含版本号同步（`scripts/bump_version.py`，同步 6 个文件）、发布说明（`scripts/collect_changes.py` + `assets/RELEASE.template.md`）、合并到 `master`、构建安装包、打 tag 推送、通过 `atomgit-mcp` 在 AtomGit 创建 Release 并上传附件。项目配置表在 `.agent/skills/release-workflow/references/project-config.md`。
+发版流程封装在 `.agents/skills/release-workflow/SKILL.md`，触发词为「发版」「发布版本」「打版」「开始发版」加版本号。流程包含版本号同步（`scripts/bump_version.py`，同步 6 个文件）、发布说明（`scripts/collect_changes.py` + `assets/RELEASE.template.md`）、合并到 `master`、构建安装包、打 tag 推送、通过 `atomgit-mcp` 在 AtomGit 创建 Release 并上传附件。项目配置表在 `.agents/skills/release-workflow/references/project-config.md`。
 
 ## 已知工程陷阱
 
@@ -66,7 +66,7 @@ npm --prefix ./frontend install
 | 修改 `config.yaml` 后配置不生效 | 旧默认值迁移逻辑或字段未加 `#[serde(default)]` | 新字段必须带默认值；盲改默认值时检查 `AppConfig::sanitize` 的迁移条件 |
 | 切换应用标识后密码丢失 | 机密存储跟随数据目录，旧标识目录需迁移 | 新标识变更时在 `secrets.rs` 增加旧目录到 `migrate_legacy_secrets` 候选来源 |
 | 数据被清空 | 应用主/次版本变化触发数据升级 | 旧数据在 `backup/data-<版本>-<时间戳>/`，`data.version` 与 `secrets/` 保留 |
-| `.claude/skills` 或 `.trae/skills` 在克隆后失效 | 它们是本地 junction，已被 `.gitignore` 忽略 | 按 `.agent/README.md` 重新创建链接 |
+| `.claude/skills` 或 `.trae/skills` 在克隆后失效 | 它们是本地 junction，已被 `.gitignore` 忽略 | 按 `.agents/README.md` 重新创建链接 |
 | 群发或大量输出时卡顿 | 逐字符 IPC、热路径 clone、快照全量序列化 | 按性能红线使用 16ms 批量快照与游程编码，热路径零 clone |
 
 ## Git 工作流

@@ -268,7 +268,7 @@ frontmatter 的 `description` 用于让 AI 判断何时套用，正文写具体�
 1. 从 `main` 切出功能分支，保持改动聚焦、单次提交只做一件事。
 2. 提交前至少通过：`npm --prefix ./frontend run build`、`cargo check`、`cargo clippy -- -D warnings`。
 3. 行为或交互有变化时，在提交信息中说明动机、影响范围与验证方式。
-4. 使用 AI 编码助手参与开发时，先阅读仓库根目录 `AGENTS.md`；编码规范在 `.agent/skills/`，项目知识在 `.agent/knowledge/`。
+4. 使用 AI 编码助手参与开发时，先阅读仓库根目录 `AGENTS.md`；编码规范在 `.agents/skills/`，项目知识在 `.agents/knowledge/`。
 
 ## 致谢
 

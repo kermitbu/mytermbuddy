@@ -22,9 +22,10 @@ node_modules
 Thumbs.db
 .vscode/
 
-# ===== IDE skill junction 链接（本地文件系统特性，不随 git 同步；源头在 .agent/skills/）=====
+# ===== IDE skill junction 链接（本地文件系统特性，不随 git 同步；源头在 .agents/skills/，ZCode/Codex 原生扫描）=====
 .claude/
 .trae/
+.cursor/
 
 # ===== 临时文件 =====
 *.tmp

@@ -30,7 +30,7 @@
 | 尺寸 | 前端 `resize_session` → 会话内合并为最终尺寸，在 tick 内先解析已缓冲字节再下发 resize，避免旧尺寸输出按新尺寸解析 |
 | 渲染桥接 | Rust 返回游程快照（连续同色/同属性 cell 合并），前端 Canvas 按行分块绘制并做离屏滚动；Rust 不接触 DOM，前端不持有 Term |
 
-性能红线（规范原文见 `.agent/skills/myterm-coding-standard/references/rust-standard.md` 与 `frontend-standard.md`）：
+性能红线（规范原文见 `.agents/skills/myterm-coding-standard/references/rust-standard.md` 与 `frontend-standard.md`）：
 
 - 热路径（输出攒包、grid 遍历、16ms flush）零 clone；缓冲区预分配容量。
 - IPC 按 16ms 或 ≥4KB 批量推送，禁止逐字符 invoke；键盘输入单次 invoke。
