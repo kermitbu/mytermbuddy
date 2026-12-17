@@ -1,24 +1,35 @@
 # AI 变更记录
 
+## 2026-12-17 收尾 AI 辅助文件整理：目录定名 .agents 与规范文档校正
+- 背景/动机：上一轮整理新增了 `AGENTS.md` 与知识库，但目录仍叫 `.agent/`，不是 Agent Skills 的跨工具标准位置；同时 `rust-standard.md` 里的事件命名示例与实现矛盾——第 1.4 节写 `{domain}.{action}`，而 Tauri 2 的 `EventName` 校验不接受点号，照示例写事件名会让后端 emit 被拒、前端 listen 失败（上一轮 `sftp.edit` 永不送达即由此而来）。本轮统一目录定名，并按代码现状校正架构原则各节的过期示例。
+- 关键改动点：
+  - 目录 `.agent/` → `.agents/`（`README.md`、`skills/`、`knowledge/` 全部随迁）；`AGENTS.md`、`.gitignore`、根 `README.md` 同步新路径，`.gitignore` 补 `.cursor/`（与 `.claude/`、`.trae/` 同为本地链接、不入库）。
+  - `.agents/README.md`：说明 `.agents/skills/` 是 ZCode / Codex 等原生扫描位置；Windows 用目录 junction、Linux / macOS 用符号链接指向它。
+  - `rust-standard.md`：1.1 由「`Session` trait + `Vec<Box<dyn Session>>`」改为代码实际的 `SessionHandle` / `SessionRegistry` / `SessionManager` 句柄注册模型；1.2 `CanvasRenderer::snapshot` 改为 `TermState::snapshot()`；1.4 事件命名由点号 `{domain}.{action}` 改为 kebab-case，补 Tauri v2 EventName 字符集限制与点号失败链路，示例换成真实事件名并指向 `ipc-and-events.md` 为权威清单；1.5 `backend/` 改为 `src/session/`；1.6 示例 command 换成真实存在的 `sftp_list` / `local_list` / `monitor_snapshot` / `key_list`；1.7 `config.json` 改为 `config.yaml` 并写明路径优先级。
+  - `frontend-standard.md`：开头「`CODING_STANDARD.md` 的前端专属补充」改为「`rust-standard.md`」，被引文件早已删除。
+  - 同日两条已有条目的 `.agent/` 路径同步为 `.agents/`，避免活引用指向不存在目录。
+- 约束与权衡：只改文档不动代码；规范中的 Phase 措辞（测试计划、提交模板里的阶段用语）保留，属流程表述而非事实错误，全量改写会掩盖规范演进脉络；知识库仍只记当前实现事实，不重复规范全文。
+- 验证：文档改动，逐条对照 `src/session/mod.rs`（`SessionHandle` / `SessionRegistry` / `SessionManager`）、`src/terminal/mod.rs`（`TermState::snapshot`）、`src/config.rs`（`config.yaml` 路径优先级）、`src/main.rs`（command 注册名）核对新表述，改动涉及的路径均存在；无代码改动，未跑构建命令。
+
 ## 2026-12-17 修复远程编辑 sftp.edit 事件名非法导致同步事件永不送达
 - 背景/动机：整理 AI 辅助文档时核对事件清单发现，`sftp.rs` 的远程编辑同步事件名 `sftp.edit` 带点号，而 Tauri 2.12 `EventName` 校验只允许字母数字与 `-` `/` `:` `_`（`src/event/event_name.rs`）。后端 `app.emit("sftp.edit", …)` 返回 `Err(IllegalEventName)` 被调用处 `let _ =` 静默吞掉，前端 `listen("sftp.edit")` 在 `plugin:event|listen` 命令侧反序列化失败——`synced` / `conflict` / `remote_changed` / `error` / `stopped` 五类事件从未送达 `SftpPanel.vue`，远程编辑的冲突确认与同步提示整体失效。
 - 关键改动点：
   - `src/sftp.rs`：`EditEvent` 文档注释与 `emit` 事件名改为 `sftp-edit`，并注明点号名会被 emit 拒绝且前端 listen 失败的原因；载荷结构不变。
   - `frontend/src/components/SftpPanel.vue`：`onMounted` 的订阅事件名与接口注释同步改为 `sftp-edit`。
-  - `.agent/knowledge/ipc-and-events.md`：事件清单行同步改名。
-- 约束与权衡：沿用「单一事件 + `kind` 字段区分」的既有设计，只修命名不拆事件；命名风格对齐 `ssh-connect-error` 等连字符事件。该命名风格源自 rust-standard.md 第 1.4 节错误的 `{domain}.{action}` 点号示例，该节随文档整理另行修正。
+  - `.agents/knowledge/ipc-and-events.md`：事件清单行同步改名。
+- 约束与权衡：沿用「单一事件 + `kind` 字段区分」的既有设计，只修命名不拆事件；命名风格对齐 `ssh-connect-error` 等连字符事件。该命名风格源自 rust-standard.md 第 1.4 节错误的 `{domain}.{action}` 点号示例，该节已在同日「收尾 AI 辅助文件整理」条目中修正。
 - 验证：`cargo check`、`npm --prefix ./frontend run build`（vue-tsc 零 error）通过；需实机确认远程编辑保存后出现「已同步」提示、外部修改时弹出冲突确认框。
 
-## 2026-12-17 整理 AI 辅助文件：AGENTS.md 入口与 .agent/knowledge 知识库
-- 背景/动机：AI 辅助资料此前分散在 `.agent/skills/`、`docs/PROMPT_TEMPLATE.md` 与 `AICHANGELOG.md`，仓库没有统一的 AI 入口文件；`PROMPT_TEMPLATE.md` 的 Phase 路线图与部分架构描述（如 bincode、8 个面板）已与现状不符，`rust-standard.md` 引用的 `.agent/conventions.md` 已在 1f29230 删除形成断链。需要统一入口、沉淀当前实现的知识库并清理过期文档。
+## 2026-12-17 整理 AI 辅助文件：AGENTS.md 入口与 .agents/knowledge 知识库
+- 背景/动机：AI 辅助资料此前分散在 `.agents/skills/`、`docs/PROMPT_TEMPLATE.md` 与 `AICHANGELOG.md`，仓库没有统一的 AI 入口文件；`PROMPT_TEMPLATE.md` 的 Phase 路线图与部分架构描述（如 bincode、8 个面板）已与现状不符，`rust-standard.md` 引用的 `.agents/conventions.md` 已在 1f29230 删除形成断链。需要统一入口、沉淀当前实现的知识库并清理过期文档。
 - 关键改动点：
   - 新增 `AGENTS.md`：AI 统一入口，含任务路由表、交付门槛命令、七条硬约束摘要、目录导航。
-  - 新增 `.agent/README.md`：说明 `.agent` 目录结构，以及 `.claude/skills`、`.trae/skills` 本地 junction / 符号链接创建命令。
-  - 新增 `.agent/knowledge/`：`README.md` 索引 + `architecture.md`（线程模型、终端数据流、Rust 模块职责、前端分层）、`data-and-storage.md`（数据目录优先级、文件清单、数据版本升级与备份、SQLite 表、AES-256-GCM 机密存储、`config.yaml` 字段分组）、`ipc-and-events.md`（command 分组、事件清单与订阅方、新增 IPC 检查清单）、`frontend-map.md`（布局模型、Pinia store、组件、lib 工具、主题、快捷键机制）、`development-workflow.md`（环境、常用命令、验证、文档同步、发版入口、工程陷阱、Git 工作流）。
+  - 新增 `.agents/README.md`：说明 `.agents` 目录结构，以及 `.claude/skills`、`.trae/skills` 本地 junction / 符号链接创建命令。
+  - 新增 `.agents/knowledge/`：`README.md` 索引 + `architecture.md`（线程模型、终端数据流、Rust 模块职责、前端分层）、`data-and-storage.md`（数据目录优先级、文件清单、数据版本升级与备份、SQLite 表、AES-256-GCM 机密存储、`config.yaml` 字段分组）、`ipc-and-events.md`（command 分组、事件清单与订阅方、新增 IPC 检查清单）、`frontend-map.md`（布局模型、Pinia store、组件、lib 工具、主题、快捷键机制）、`development-workflow.md`（环境、常用命令、验证、文档同步、发版入口、工程陷阱、Git 工作流）。
   - 删除 `docs/PROMPT_TEMPLATE.md`：有效内容提炼进上述知识文档，已完成的 Phase 路线图与过时架构描述不再保留；历史版本可从 git 与 `AICHANGELOG.md` 查阅。
-  - `.agent/skills/myterm-coding-standard/references/rust-standard.md`：第 0 节第 14 条断链路径改为仓库根 `docs/KEYMAP.md` 与 `AGENTS.md`，`ask_followup_question` 改为通用「与用户二次确认」。
+  - `.agents/skills/myterm-coding-standard/references/rust-standard.md`：第 0 节第 14 条断链路径改为仓库根 `docs/KEYMAP.md` 与 `AGENTS.md`，`ask_followup_question` 改为通用「与用户二次确认」。
   - `README.md`：参与开发一节增加 AI 协作入口 `AGENTS.md` 的指引。
-- 约束与权衡：技能仍以 `.agent/skills/` 为唯一源头，知识库只记录当前实现事实不复制规范全文；`docs/` 只保留人读的 `KEYMAP.md`；`.claude/`、`.trae/` 维持本地 junction 不入库；`.codebuddy/` 为空目录按既往约定保留。
+- 约束与权衡：技能仍以 `.agents/skills/` 为唯一源头，知识库只记录当前实现事实不复制规范全文；`docs/` 只保留人读的 `KEYMAP.md`；`.claude/`、`.trae/` 维持本地 junction 不入库；`.codebuddy/` 为空目录按既往约定保留。
 - 验证：文档改动，已核对 `AGENTS.md` 与知识库内交叉引用路径均存在、`PROMPT_TEMPLATE` 无遗留活引用（`AICHANGELOG.md` 历史条目除外）；无代码改动，未重跑构建命令。
 
 ## 2026-12-17 文件穿梭：规则移入设置中心、左右独立浏览与 Windows 盘符根

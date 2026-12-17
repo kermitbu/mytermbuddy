@@ -28,13 +28,13 @@
 
 **核心目标**：添加新功能（如 WebDAV、Telnet、更多面板类型）时，不修改现有模块内部代码，只新增实现。
 
-### 1.1 Session trait 统一抽象
+### 1.1 会话句柄统一抽象
 
-所有后端实现（LocalSession、SshSession、SFTP、未来 WebDAV/Telnet）都实现同一个 `Session` trait。SessionManager 只持有 `Vec<Box<dyn Session>>`，扩展新后端类型**不用改 SessionManager 内部代码**，只新增一个实现 `Session` trait 的文件。
+所有会话后端（本地 PTY、SSH）统一收敛到「句柄 + 注册表」抽象：`SessionHandle`（输入通道、resize 通道、`Arc<Mutex<TermState>>`、可选子进程 / SSH 关闭信号）由 `SessionRegistry` 按 `session_id` 持有，`SessionManager` 只存主机 / 会话元数据并推送 `session-list`。command 层面向 handle 投递输入、调整尺寸、滚动、关闭，不感知底层是 `portable-pty` 还是 `russh` channel。扩展新后端（如 WebDAV / Telnet）应为 handle 补齐所需通道并新增独立模块，**不在 command 层加 `if` 分支**。SFTP、资源监控复用 `SessionRegistry` 里同一 SSH 连接的 russh Handle 开额外 channel，不另建连接。
 
 ### 1.2 Renderer 与 Source 解耦
 
-`CanvasRenderer::snapshot(term)` 只从 `alacritty_terminal::Term` 生成 snapshot，不关心数据来自 PTY 还是 SSH。Source（PTY/SSH/SFTP）和 Renderer（Canvas 2D 遍历绘制）之间唯一接口是 snapshot 数据结构。
+`TermState::snapshot()` 只从 `alacritty_terminal::Term` 生成游程快照（`TermSnapshot`），不关心数据来自 PTY 还是 SSH。输出来源（PTY / SSH）与绘制侧（前端 Canvas 2D）之间唯一接口是 snapshot 数据结构，中间**禁止**再加一层与来源耦合的中间表示。
 
 ### 1.3 前端 TerminalCanvas 纯渲染
 
@@ -42,32 +42,36 @@ TerminalCanvas 组件不知道 PTY、不知道 SSH、不知道本地文件树。
 
 ### 1.4 Tauri event 按 event_name 分类型
 
-事件命名规则：`{domain}.{action}`，如：
-- `session.output`（终端输出字节流）
-- `session.status`（会话状态变更）
-- `session.list`（会话列表全量/增量）
-- `file-tree.ls`（文件树目录列表）
-- `resource.cpu-stats`（资源监控数据）
+事件命名规则：全小写 kebab-case，形如 `{域}-{动作/内容}`，如：
+- `session-output`（终端输出游程快照）
+- `session-ended`（会话结束）
+- `session-list`（会话列表全量快照）
+- `sftp-edit`（远程编辑同步，载荷用 `kind` 字段区分 `synced` / `conflict` 等子类型）
+- `dir-compare-transfer-progress`（目录对比传输进度）
+- `ferry-progress`（文件穿梭进度）
+- `update-available`（发现新版本）
 
-前端按事件名分发到对应面板 store，**不混用**。新增面板只需加新 event_name，不修改现有事件分发逻辑。
+**禁止使用 `.`**：Tauri v2 的 `EventName` 校验只允许字母、数字与 `-` `/` `:` `_`（见 `src/event/event_name.rs`）。带点号的事件名会让后端 `app.emit(...)` 直接返回 `Err(IllegalEventName)`（若调用处 `let _ =` 忽略则静默丢失），前端 `listen` 在 `plugin:event|listen` 命令侧反序列化失败，事件永不送达。同一域内区分多种子类型时，沿用「单一事件 + `kind` 字段」而非拆成多条事件或改点号命名。
+
+前端按事件名分发到对应面板 store，**不混用**。新增面板只需加新 event_name，不修改现有事件分发逻辑。权威事件清单见 `.agents/knowledge/ipc-and-events.md`。
 
 ### 1.5 后端模块独立
 
-backend/ 目录下每个后端一个文件（`local.rs` / `ssh.rs` / `sftp.rs` / 未来 `webdav.rs`），模块内私有、只通过 `Session` trait 暴露。文件之间**禁止**直接互相调用内部函数，统一走 SessionManager + Session trait 间接交互。
+`src/session/` 下每个后端一个文件（`local.rs` / `ssh.rs`），`mod.rs` 放 `SessionHandle`、`SessionRegistry`、`SessionManager` 与会话类 command。文件之间**禁止**直接互相调用内部函数，统一经 `SessionRegistry` 的 handle 间接交互。`src/sftp.rs` 等附属模块复用同一 SSH Handle，不修改 `local.rs` / `ssh.rs` 内部实现。
 
 ### 1.6 面板数据接口一个 command 一个功能
 
 每个面板对应独立 Tauri command，command 只做一件事：
 - 会话面板 → `list_sessions`（返回 HostEntry + SessionInfo 列表）
-- 文件树 → `list_files(path)`（返回指定目录的文件列表）
-- 资源监控 → `server_stats(host_id)`（返回指定主机 CPU/MEM/DISK/NET）
-- SSH 密钥 → `list_ssh_keys`（返回本地密钥列表）
+- 文件树 → `sftp_list(path)` / `local_list(path)`（返回指定目录的文件列表）
+- 资源监控 → `monitor_snapshot(host_id)` / `local_monitor_snapshot()`（返回 CPU / MEM / DISK / NET）
+- SSH 密钥 → `key_list`（返回本地密钥列表）
 
-**禁止** command 内部混入额外逻辑（如 `list_sessions` 里偷偷做 `list_files`），composability 靠前端按顺序调用多个 command 实现。
+**禁止** command 内部混入额外逻辑（如 `list_sessions` 里偷偷做 `local_list`），composability 靠前端按顺序调用多个 command 实现。
 
 ### 1.7 Config 统一反序列化
 
-`Arc<Config>` 全局共享，serde 反序列化一份 `config.json`，所有模块读同一份。**禁止**各模块自己加载配置文件副本、**禁止**硬编码配置值散落在代码里（Phase 7 实现 Config 加载后，前几 Phase 里的硬编码值必须全部迁移到 config.json）。
+`Arc<Config>`（`ConfigState`）全局共享，serde 反序列化一份 `config.yaml`（可执行文件同级优先，其次 `~/.myterm/`），所有模块读同一份。**禁止**各模块自己加载配置文件副本、**禁止**硬编码配置值散落在代码里；新增可配置项须加进 `config.yaml` 字段并在设置页暴露。
 
 ---
 
