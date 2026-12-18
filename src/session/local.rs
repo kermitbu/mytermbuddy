@@ -230,7 +230,7 @@ static GIT_BASH_PATH: OnceLock<Option<String>> = OnceLock::new();
 /// 进程内安装 Git 后需重启才重新探测，属可接受的冷启动语义）。
 /// 调用方：后台深度检测（补 exec_path）与启动命令解析（`shell_command` GitBash 分支）。
 #[cfg(windows)]
-fn find_git_bash_path() -> Option<String> {
+pub(crate) fn find_git_bash_path() -> Option<String> {
     // 冷路径（新建终端时）clone 一次路径字符串，换取零重复进程探测
     GIT_BASH_PATH
         .get_or_init(detect_git_bash_path_slow)
@@ -239,7 +239,7 @@ fn find_git_bash_path() -> Option<String> {
 }
 
 #[cfg(not(windows))]
-fn find_git_bash_path() -> Option<String> {
+pub(crate) fn find_git_bash_path() -> Option<String> {
     None
 }
 

@@ -399,6 +399,7 @@ fn main() {
             local_fs::local_path_exists,
             local_fs::local_open,
             local_fs::fuzzy_cd_pick,
+            local_fs::cd_dir_names,
             monitor::monitor_snapshot,
             monitor::local_monitor_snapshot,
             shell_integration::shell_integration_status,

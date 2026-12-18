@@ -21,7 +21,7 @@
 | `hosts.rs` / `history.rs` / `quick_commands.rs` | `host_list`、`host_save`、`host_remove`、`host_set_group`；`history_list`、`history_frequent`、`history_add`、`history_clear`、`history_remove`、`history_remove_many`；`quick_command_list`、`quick_command_save` |
 | `layout.rs` / `pinned.rs` | `get_ui_layout`、`set_ui_layout`；`get_pinned_connections`、`set_pinned_connections` |
 | `sftp.rs` | `sftp_list`、`sftp_read`、`sftp_write`、`sftp_mkdir`、`sftp_remove`、`sftp_rename`、`sftp_cwd`、`sftp_path_exists`、`sftp_edit_open`、`sftp_edit_resolve`、`sftp_edit_close`、`sftp_edit_list` |
-| `local_fs.rs` | `local_cwd`、`local_list`、`local_drives`、`local_read`、`local_write`、`local_mkdir`、`local_remove`、`local_rename`、`local_path_exists`、`local_open`、`fuzzy_cd_pick` |
+| `local_fs.rs` | `local_cwd`、`local_list`、`local_drives`、`local_read`、`local_write`、`local_mkdir`、`local_remove`、`local_rename`、`local_path_exists`、`local_open`、`fuzzy_cd_pick`、`cd_dir_names`（按 shell 翻译 POSIX/UNC 路径后列出 cd 目标目录的子目录名；SSH 分支复用 `sftp_list`） |
 | `ferry.rs` | `ferry_prepare`、`ferry_start`、`ferry_cancel`、`ferry_release` |
 | `dir_compare.rs` | `dir_compare_hash`、`dir_compare_transfer_start`、`dir_compare_transfer_cancel`、`dir_compare_transfer_resolve` |
 | `monitor.rs` | `monitor_snapshot`、`local_monitor_snapshot` |

@@ -1709,7 +1709,13 @@ let imeEndedAt = 0;
 let imeEndedStamp = 0;
 /** compositionend 后 30ms 内丢弃补发的 input，避免同一段文本重复写入 PTY */
 let imeInputGuardUntil = 0;
-const suggestions = ref<HistoryEntry[]>([]);
+/**
+ * 候选项：历史条目 + 按当前 cd 路径实时列举出的目录项。
+ * 目录项只在提示层存在（不写历史、不可删），command 以当前 lineBuf 为前缀构造，
+ * 这样「采纳 / 幽灵文字」都能沿用 item.command.slice(lineBuf.length) 的后缀计算。
+ */
+type SuggestItem = HistoryEntry & { kind?: "history" | "dir" };
+const suggestions = ref<SuggestItem[]>([]);
 const sugIndex = ref(-1);
 /** 命令历史提示方式：list=候选列表弹窗；ghost=光标后半透明续写文字；off=完全关闭候选 */
 const hintMode = computed(() => cfg.config.historyHintMode);
@@ -1736,8 +1742,18 @@ const sugStyle = computed(() => ({
     : { top: `${sugPos.value.top}px`, bottom: "auto" }),
 }));
 
+/** 取消进行中的 cd 目录候选抓取：关闭提示后迟到的异步结果不得再把列表弹回来 */
+const cancelCdDirFetch = () => {
+  dirFetchVersion += 1;
+  if (dirFetchTimer !== null) {
+    window.clearTimeout(dirFetchTimer);
+    dirFetchTimer = null;
+  }
+};
+
 /** 关闭候选提示（Alt+H / Esc 等触发） */
 const hideSuggest = () => {
+  cancelCdDirFetch();
   if (suggestions.value.length) suggestions.value = [];
   sugIndex.value = -1;
 };
@@ -2051,8 +2067,186 @@ watch(hintMode, () => {
   refreshSuggest();
 });
 
+// ===== cd 路径实时目录候选 =====
+// 历史候选之外，按当前已输入的 cd 路径列出真实子目录名。抓取走防抖 + 短 TTL 缓存 +
+// 同路径并发去重 + 版本号守卫，只在 cd 参数阶段触发，不进绘制热路径。
+
+/** 目录候选 id 起点：与历史的乐观负 id 错开，避免 v-for :key 冲突 */
+const DIR_SUGGEST_ID_BASE = 1_000_000;
+/** 目录名缓存（目标目录 → 目录名数组），TTL 覆盖一次连续输入周期 */
+const dirNamesCache = new Map<string, { names: string[]; ts: number }>();
+const DIR_NAMES_CACHE_TTL = 5000;
+/** 同一路径并发抓取去重 */
+const dirNamesInFlight = new Map<string, Promise<string[]>>();
+/** 目录抓取防抖定时器与版本号（快速连打时只让最后一次结果落地） */
+let dirFetchTimer: number | null = null;
+let dirFetchVersion = 0;
+const DIR_FETCH_DEBOUNCE_MS = 80;
+
+interface CdDirTarget {
+  /** 要列举的目录（shell 视角路径；空串表示按 shell 回退到 home） */
+  dirPath: string;
+  /** 末段前缀过滤词 */
+  query: string;
+}
+
+/** 解析当前 cd 输入，得出要列举的目录与末段过滤词；shell 专属路径翻译交给后端 */
+const parseCdListPath = (prefix: string): CdDirTarget | null => {
+  if (!isCdPrefix(prefix) || !prefix.includes(" ")) return null;
+  const arg = extractCdPathArg(prefix, currentShell.value);
+  // shell 内建目标（回主目录 / 上一次目录 / 当前目录 / 上级目录）不列举
+  if (arg === null || arg === "~" || arg === "-" || arg === "." || arg === "..") return null;
+  // WSL 起始目录在 Windows 侧不可读，空参数直接交给后端映射到该发行版的 home
+  if (!arg && currentShell.value === "wsl") return { dirPath: "", query: "" };
+
+  let raw = arg;
+  if (raw.startsWith("~/")) raw = joinCdPath(cdHomeDir, raw.slice(2));
+  if (/^[a-zA-Z]:$/.test(raw)) raw += "/";
+  // 折叠 . / .. 会吃掉结尾分隔符，先记下「列举该目录本身」的意图
+  const trailingSep = raw === "" || /[\\/]$/.test(raw);
+
+  const absolute = isAbsPath(raw) || raw.startsWith("\\\\") || raw.startsWith("//");
+  const combinedRaw = absolute ? normCdPath(raw) : joinCdPath(cdBaseDir, normCdPath(raw));
+  // 折叠 . / ..，语义与 resolveCdAbsolutePath 一致；盘符映射是后端职责，这里不处理
+  const root = /^([A-Za-z]:\/|\/)/.exec(combinedRaw)?.[1] ?? "";
+  const stack: string[] = [];
+  for (const seg of combinedRaw.slice(root.length).split(/[\\/]/)) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") stack.pop();
+    else stack.push(seg);
+  }
+  const combined = root + stack.join("/");
+  if (!combined) return null;
+
+  // 以分隔符结尾（或空参数）：列举该目录本身；否则列举其父目录，末段作为过滤词
+  if (trailingSep) {
+    return { dirPath: combined || "/", query: "" };
+  }
+  const cut = Math.max(combined.lastIndexOf("/"), combined.lastIndexOf("\\"));
+  if (cut <= 0) return null;
+  return { dirPath: combined.slice(0, cut) || "/", query: combined.slice(cut + 1) };
+};
+
+/** 读取目录名：SSH 走 sftp_list，本地走 cd_dir_names（后端按 shell 翻译 POSIX/UNC 路径） */
+const fetchCdDirNames = async (dirPath: string): Promise<string[]> => {
+  const cached = dirNamesCache.get(dirPath);
+  const now = Date.now();
+  if (cached && now - cached.ts < DIR_NAMES_CACHE_TTL) return cached.names;
+  const inFlight = dirNamesInFlight.get(dirPath);
+  if (inFlight) return inFlight;
+
+  const task = (async () => {
+    let names: string[] = [];
+    try {
+      if (props.ssh && props.sessionId) {
+        const entries = await invoke<{ name: string; is_dir: boolean }[]>("sftp_list", {
+          sessionId: props.sessionId,
+          path: dirPath || ".",
+        });
+        names = entries
+          .filter((entry) => entry.is_dir && !entry.name.startsWith("."))
+          .map((entry) => entry.name);
+      } else {
+        names = await invoke<string[]>("cd_dir_names", {
+          shell: props.shell ?? "",
+          path: dirPath,
+        });
+        names = names.filter((name) => !name.startsWith("."));
+      }
+    } catch (err) {
+      // 列目录失败（WSL1 无 UNC / 无权限 / 连接中）静默降级为无候选
+      console.warn("读取 cd 目录候选失败：", err);
+      names = [];
+    }
+    dirNamesCache.set(dirPath, { names, ts: Date.now() });
+    dirNamesInFlight.delete(dirPath);
+    return names;
+  })();
+  dirNamesInFlight.set(dirPath, task);
+  return task;
+};
+
+/** 按「前缀命中 → 子串命中 → 短名字优先」排序，只保留真正相关的目录名 */
+const rankCdDirs = (names: string[], query: string): string[] => {
+  if (!query) return names.slice(0, SUGGEST_MAX);
+  const lowered = query.toLowerCase();
+  return names
+    .map((name) => {
+      const text = name.toLowerCase();
+      return {
+        name,
+        rank: text.startsWith(lowered) ? 0 : text.includes(lowered) ? 1 : 2,
+        len: name.length,
+      };
+    })
+    .filter((item) => item.rank <= 1)
+    .sort((a, b) => a.rank - b.rank || a.len - b.len || a.name.localeCompare(b.name))
+    .slice(0, SUGGEST_MAX)
+    .map((item) => item.name);
+};
+
+/** 把目录名转成候选项：command 以 lineBuf 为前缀，末尾过滤段用真实目录名替换 */
+const buildCdDirSuggestions = (names: string[], query: string): SuggestItem[] => {
+  // 去掉用户已敲的末段（大小写可能与实际目录名不同），换成真实名字，保证后缀计算正确
+  const keep = query ? lineBuf.slice(0, Math.max(0, lineBuf.length - query.length)) : lineBuf;
+  return rankCdDirs(names, query).map((name, i) => ({
+    id: -(DIR_SUGGEST_ID_BASE + i),
+    command: keep + name,
+    shell: currentShell.value,
+    time: 0,
+    useCount: 0,
+    kind: "dir",
+  }));
+};
+
+/** 异步补齐 cd 目录候选：抓目录 → 过滤历史候选 → 合并去重 → 版本号守卫落地 */
+const scheduleCdDirSuggest = (prefix: string, baseHits: SuggestItem[]) => {
+  const myVersion = ++dirFetchVersion;
+  if (dirFetchTimer !== null) window.clearTimeout(dirFetchTimer);
+  dirFetchTimer = window.setTimeout(() => {
+    dirFetchTimer = null;
+    void (async () => {
+      await resolveCdBase();
+      if (myVersion !== dirFetchVersion) return;
+      const target = parseCdListPath(prefix);
+      if (!target) return;
+      const names = await fetchCdDirNames(target.dirPath);
+      if (myVersion !== dirFetchVersion) return;
+      const dirItems = buildCdDirSuggestions(names, target.query);
+      const historyItems = await filterCdHints(baseHits.filter((hit) => hit.kind !== "dir"));
+      if (myVersion !== dirFetchVersion) return;
+
+      // 目录项置顶（最匹配优先），历史候选补足空位；同名命令只保留一条
+      const seen = new Set<string>();
+      const merged: SuggestItem[] = [];
+      for (const item of [...dirItems, ...historyItems]) {
+        if (seen.has(item.command)) continue;
+        seen.add(item.command);
+        merged.push(item);
+        if (merged.length >= SUGGEST_MAX) break;
+      }
+      if (!merged.length) {
+        hideSuggest();
+        return;
+      }
+      const current = suggestions.value;
+      const unchanged =
+        current.length === merged.length &&
+        current.every(
+          (item, i) => item.id === merged[i].id && item.command === merged[i].command,
+        );
+      if (unchanged) return; // 列表没变就不重设，避免闪烁
+      suggestions.value = merged;
+      sugIndex.value = 0;
+      updateHintPos();
+    })();
+  }, DIR_FETCH_DEBOUNCE_MS);
+};
+
 /** 依据当前命令行缓冲刷新候选：全屏程序（vim/top 等 alt-screen）或回看历史时不打扰 */
 const refreshSuggest = () => {
+  // 每次刷新都作废在途的目录抓取：后续分支若需目录候选会重新排期
+  cancelCdDirFetch();
   // 设置里选了「无提示」：完全关闭候选提示，清空已有候选并退出
   if (cfg.config.historyHintMode === "off") {
     hideSuggest();
@@ -2116,26 +2310,10 @@ const refreshSuggest = () => {
   sugIndex.value = hits.length ? 0 : -1;
   if (hits.length) updateHintPos();
 
-  // cd 命令：异步过滤掉路径已不存在的候选
-  // 只在输入行包含空格（已进入参数阶段）才过滤，避免命令名阶段就误过滤
-  if (isCdPrefix(prefix) && prefix.includes(" ") && hits.length) {
-    void (async () => {
-      // 版本号：快速连续按键时，只让最新一次 refreshSuggest 的结果生效
-      const myVersion = ++filterVersion;
-      const filtered = await filterCdHints(hits);
-      if (myVersion !== filterVersion) return; // 过期结果丢弃
-      // 只有列表真的变了才更新，避免候选弹一下又收回去的闪烁
-      const cur = suggestions.value;
-      const same =
-        cur.length === filtered.length &&
-        cur.every((h, i) => h.id === filtered[i].id);
-      if (!same) {
-        suggestions.value = filtered;
-        sugIndex.value = filtered.length ? 0 : -1;
-        if (filtered.length) updateHintPos();
-        else hideSuggest();
-      }
-    })();
+  // cd 参数阶段：异步补目录候选（历史候选照常过滤不存在的路径），再合并展示。
+  // 只在输入行包含空格时触发，避免命令名阶段就把整条命令名当路径去列目录。
+  if (isCdPrefix(prefix) && prefix.includes(" ")) {
+    scheduleCdDirSuggest(prefix, hits);
   }
 };
 
@@ -2222,6 +2400,8 @@ const acceptAndSubmitSuggest = (idx = sugIndex.value) => {
 const removeSuggest = (idx: number) => {
   const item = suggestions.value[idx];
   if (!item) return;
+  // 目录候选只是提示层数据，Delete 不该试图从历史库删掉它
+  if (item.kind === "dir") return;
   history.remove(item);
   const rest = suggestions.value.filter((_, i) => i !== idx);
   suggestions.value = rest;
@@ -3225,8 +3405,6 @@ const pathExistsCache = new Map<string, { result: boolean; ts: number }>();
 const PATH_EXISTS_CACHE_TTL = 5000;
 /** 正在进行中的路径检查 Promise（同一路径去重并发） */
 const pathInFlight = new Map<string, Promise<boolean>>();
-/** cd 候选过滤的版本号：快速连按时只让最新一次 refreshSuggest 的结果落地 */
-let filterVersion = 0;
 /** 模糊解析等待上限（ms）：正常解析在 IPC 返回时立即发键，这里只兜底防止 IPC 挂起吞掉回车 */
 const FUZZY_CD_TIMEOUT_MS = 300;
 interface FuzzyDirEntry { name: string; is_dir: boolean; }
@@ -4162,6 +4340,7 @@ onUnmounted(() => {
   if (aiActive.value) ai.close();
   ct(`UNMOUNT createReq=${createRequested} rows=${rows} cols=${cols}`);
   clearStartTimers();
+  cancelCdDirFetch();
   unlisten?.();
   unlisten = null;
   cancelAnimationFrame(raf);
@@ -4265,8 +4444,10 @@ const onImeBlur = () => {
       >
         <span class="sug-cmd">{{ s.command }}</span>
         <span class="sug-hotkey" :title="t('term.suggest.hotkeyTitle', { n: i + 1 })">Alt+{{ i + 1 }}</span>
-        <!-- 单条删除：只清理这条历史（比如之前执行失败的误提示），不会采用它 -->
+        <!-- 单条删除：只清理这条历史（比如之前执行失败的误提示），不会采用它；
+             目录候选是实时列出来的真实目录，没有可删的历史记录，故不显示删除入口 -->
         <span
+          v-if="s.kind !== 'dir'"
           class="sug-del"
           :title="t('term.suggest.deleteTitle')"
           @mousedown.prevent.stop="removeSuggest(i)"

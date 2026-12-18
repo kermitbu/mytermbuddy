@@ -1,5 +1,16 @@
 # AI 变更记录
 
+## 2026-12-18 终端：cd 输入按路径实时提示真实子目录（覆盖 CMD/PowerShell/Git Bash/WSL/SSH）
+- 背景/动机：用户希望在现有历史匹配 / 幽灵提示基础上，`cd` 命令按当前已输入的路径实时列出真实子目录：`cd ` 列当前目录，`cd /tmp/` 列 `/tmp` 下的 a/b/c，并把最匹配项排在最前。要求覆盖本地各 shell 与 SSH；WSL 取 UNC 直读（仅 WSL2 可靠）。
+- 关键改动点：
+  - `src/local_fs.rs`：新增 `cd_dir_names(shell, path)`，返回目标目录的子目录名；纯函数 `cd_list_path` 集中做路径翻译——Git Bash `/c`→`C:`、`/home`/`/usr`→Git 安装根；WSL `/mnt/c`→`C:`、POSIX 路径→`\\wsl$\<发行版>\...`；UNC 直通；空路径按 shell 回退 home。复用既有 `list_dir` / `checked_path`，新增 6 个单测。
+  - `src/session/local.rs`：`find_git_bash_path` 改 `pub(crate)`，供路径翻译复用，行为不变。
+  - `src/main.rs`：注册 `cd_dir_names`。
+  - `frontend/src/components/TerminalCanvas.vue`：候选项加 `kind: "dir"` 来源标记；新增解析目录目标、抓取（80ms 防抖 + 5s TTL 缓存 + 并发去重）、前缀/子串排序、与历史候选合并去重（目录项置顶）的流水线；版本号守卫防止过期结果与关闭后回弹；目录项隐藏删除入口且不写历史；采纳 / 幽灵文字沿用既有后缀计算；卸载时清理定时器。
+  - `.agents/knowledge/ipc-and-events.md`：命令表补 `cd_dir_names`。
+- 约束与权衡：不新增依赖、不改键位（复用 Alt+1..5 / J/K / L / Enter / H / Esc）；SSH 复用 `sftp_list`，不让 `local_fs` 反向依赖 SSH 句柄；列目录只在 cd 参数阶段触发、不进绘制热路径；WSL1 无 UNC 时静默无候选；目录项 id 用独立负区段避免与历史乐观 id 冲突。
+- 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo test local_fs`（12 passed）、`npm --prefix ./frontend run build`（vue-tsc 零 error）均通过。需实机确认：①本地 cwd 有 alpha/beta，`cd ` 后出现对应候选；②`/tmp` 有 a/b/c，`cd /tmp/` 出现三条，续输 `cd /tmp/a` 只剩 a 开头且置顶；③目录项与历史项同列表且 Alt+1..5/J/K/L/Enter 行为一致，Delete 不删目录项、历史面板无该条；④Git Bash `cd /c/` 列 C:\、`cd /home/` 列 Git 根 home；⑤WSL2 `cd /home/` 列发行版 home 子目录、`cd /mnt/c/` 列 C:\；⑥SSH `cd ` 列远端 home 子目录；⑦`historyHintMode=off`、alt-screen、回看、断开时无目录提示；⑧快速连打只展示最新结果不闪烁。
+
 ## 2026-12-18 终端：修复 Alt+L 采用候选后回车丢失命令粗体（改写类 cd 命令按最终回显登记）
 - 背景/动机：用户报告输入 `cd ` 弹出历史候选，`Alt+L` 采用后整行显示粗体，按回车执行后粗体消失。2026-12-16 跨平台路径改写曾把「改写后回显文本变化导致粗体不匹配」记为已知外观取舍，本次按缺陷修复。
 - 根因：输入阶段当前行粗体用 `lineBuf`（候选全文）+ 前缀匹配（partial）绘制，所以采用后可见粗体；Enter 时 `markSubmittedCommand()` 按改写前的原文登记 `CommandSpan`，随后 `planPathAdapt`（跨平台路径改写）或 `cdFuzzyMatch`（模糊 cd，异步）用退格改写参数，终端最终回显文本与登记原文不同，`drawCommandBold` 绘制前的严格相等校验失败 → 整段不画，表现为回车后粗体消失。
