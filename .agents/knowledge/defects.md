@@ -45,6 +45,8 @@
 | DEF-08 | P3 | 已修复 | 编码切换重放后清屏点之后的时间戳被改写 | `terminal/mod.rs` |
 | DEF-09 | P2 | 已修复 | 新建子标签「沿用当前目录」取值不稳：不跳/跳错、alt-screen 与嵌套 SSH 识别失败 | `paneStore.ts`、`PaneView.vue`、`TerminalCanvas.vue`、`termRegistry.ts` |
 | DEF-10 | P2 | 已修复 | Alt+L 采用 cd 候选后回车丢失命令粗体（Enter 后路径/模糊改写使回显与登记文本不一致） | `TerminalCanvas.vue`、`termRegistry.ts` |
+| DEF-11 | P2 | 已修复 | 非全屏 TUI（top）按 q 退出后折叠，输出末行漏在折叠提示外 | `TerminalCanvas.vue` |
+| DEF-12 | P2 | 已修复 | top 里按 q 后执行命令，折叠该命令无反应（键击缓冲残留污染命令段文本） | `TerminalCanvas.vue` |
 
 登记基线：2026-12-18，`dev` 分支工作区。
 
@@ -292,3 +294,55 @@
     - `termRegistry.ts`：新增 `removeCommandSpans`，按旧原文切出的行号清除后再登记新段，避免折行残段重叠。
   - 权衡：`drawBoldRange` 的严格相等校验保留，作为行号复用/内容被改写后的安全阀；未新增依赖或 Rust 改动；模糊 cd 解析失败或超时仍发原文回车、保留原登记，不改变既有提交语义。
   - 验证：`npm.cmd --prefix ./frontend run build`（vue-tsc 零 error、vite 构建成功）通过；AC1-AC4 需实机确认——检查点：①Git Bash 输入 `cd ` 后 Alt+L 采用 `cd E:\...` 候选并回车，执行后命令行仍为粗体；②CMD/PowerShell 采用 `/c/...` 候选回车同理；③开启 `cdFuzzyMatch` 手敲 `cd <目录片段>` 回车命中改写后仍为粗体；④不触发改写的普通候选 Alt+L + Enter、手输命令、历史上下键连续切换与超宽折行命令粗体正常。
+
+### DEF-11（P2）非全屏 TUI（top）按 q 退出后折叠最后一条命令，输出末行留在折叠提示外
+
+- 状态：已修复
+- 发现：2026-12-18（来源：用户报告，附截图）
+- 影响范围：折叠功能；最后一条命令之前运行过非 alt-screen 的全屏类 TUI（如 `top` 在 TERM 不支持 alternate screen 的会话/SSH 远端），并在其中按过可打印键（如 `q` 退出）后立即折叠。
+- 涉及位置：
+  - `frontend/src/components/TerminalCanvas.vue`：`beginInput`（登记日 2516 行）、`handleSnapshotFoldTransitions`（登记日 1608 行）
+- 触发条件 / 复现步骤：
+  1. 在终端执行 `top`（非 alt-screen 形态，退出后最后一屏内容留在滚动区）；
+  2. 在 top 里按 `q` 退出，回到 shell 提示符，不要输入任何命令；
+  3. 折叠 `top` 这条命令，观察被隐藏区间的末尾。
+- 实际 vs 预期：
+  - 实际：`已折叠 N 行` 下方残留 top 输出的最后一行（如 `19 root rt … migration/0`），其余行正常折叠。
+  - 预期：从命令行到提示符之上的所有 top 输出行全部折叠，折叠提示行下方直接是提示符。
+- 根因：`top` 非全屏运行时光标停在它输出的末行。按 `q` 走可打印字符分支，`beginInput()` 只校验「在实时底部」就把该行登记为输入起点 `inputStartLineNo`；折叠收尾 `foldTailEndLine` 用 `inputStartLineNo - 1` 保护当前输入行，隐藏区间因此被截到末行之前，末行留在折叠提示外。alt-screen 进出也没有复位输入起点，次屏行号还会串到主屏。
+- 修复方向：输入起点只在该行确实是提示符行时登记；alt-screen 进出时清空输入起点跟踪。
+- 验收标准：
+  - AC1：非全屏 `top` 里按 `q` 退出后不输入命令直接折叠，提示符上方所有输出行都被折叠，折叠提示行下方直接是提示符。
+  - AC2：正常 shell 里输入自动折行的长命令时，折叠最后一条历史命令不会吞掉当前输入的首行（`foldTailEndLine` 保护仍有效）。
+  - AC3：在 alt-screen TUI（如 opencode）里按键退出后折叠，行为与 AC1 一致，不受次屏行号影响。
+  - AC4：回归：普通命令粗体、候选、历史召回与折叠/展开不受影响。
+- 修复记录：
+  - 根因确认：截图与代码链路一致——残留行正是 top 输出末行（光标所在行），`inputStartLineNo` 被该行污染后折叠收尾少折一行。
+  - 实际改动落点：`TerminalCanvas.vue` `beginInput` 增加 `snap.is_alt` 与 `atPromptLine()` 判定（非提示符行的 TUI 按键不再登记输入起点）；`handleSnapshotFoldTransitions` 在 alt-screen 进出时调用 `resetInputTracking()`。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error、vite build 成功）通过；AC1-AC4 需实机确认——检查点：①按复现步骤折叠后，提示符上方无残留输出行；②输入超宽命令（自动折行）后折叠上一条命令，当前输入首行不被折叠；③alt-screen TUI 按键退出后折叠正常；④普通命令粗体/候选/历史召回与折叠展开回归正常。
+
+### DEF-12（P2）在非全屏 TUI 里按过键后，执行的下一条命令折叠无反应
+
+- 状态：已修复
+- 发现：2026-12-18（来源：用户报告）
+- 影响范围：折叠功能；任意在本会话里按过可打印键的非 alt-screen 前台程序（`top`、`less`、`man` 的交互键等）之后执行的第一条及后续命令（缓冲在新提示符首个字符处重新累积，但污染前缀已在）。
+- 涉及位置：
+  - `frontend/src/components/TerminalCanvas.vue`：可打印字符分支的 `beginInput()` / `lineBuf += e.key`（登记日 3807 行）、`readInputSpan`（登记日 2641 行）、`markSubmittedCommand`（登记日 2590 行）、`groupHeaderValid` / `computeFoldLayout`（登记日 1082 / 1093 行）
+- 触发条件 / 复现步骤：
+  1. 执行 `top`（非 alt-screen 形态），在 top 里按 `q` 退出；
+  2. 折叠刚执行的 `top`（正常折叠）；
+  3. 执行 `ss`（输出较多），再折叠 `ss` 这条命令。
+- 实际 vs 预期：
+  - 实际：右键菜单「折叠当前命令」可点击但画面无任何变化；命令历史里该命令被记成 `qss`。启动后直接执行 `ss` 再折叠则正常。
+  - 预期：`ss` 的输出被收拢为「└ 已折叠 N 行」，命令历史记录为 `ss`。
+- 根因：可打印字符分支无条件把按键累加进 `lineBuf`（命令行键入缓冲）。`top` 里按 `q` 使缓冲残留 `q`；随后在提示符输入 `ss`，缓冲变为 `qss`。Enter 提交时 `readInputSpan()` 的①前缀校验（画面 `ss` 不以缓冲 `qss` 开头）与②锚点查找（画面找不到 `qss`）同时失败，`markSubmittedCommand` 退回按键缓冲文本，按 `qss` 在命令首字符处登记命令段。折叠时 `groupHeaderValid` 用 `rowSubText(sp.c0, sp.c1) !== sp.text` 校验命令头，画面是 `ss`、登记是 `qss` → 判为失效（行号复用/内容被改写），`computeFoldLayout` 走 `stale` 分支 `unfoldGroup` 静默取消折叠，视觉上就是「点了没反应」。DEF-11 只收紧了输入起点登记，没有处理同一按键对键入缓冲的污染。
+- 修复方向：键入缓冲只在「确实是 shell 命令行输入」时写入——已有输入起点（同一条命令继续输入）或本次按键在提示符行建立了起点；前台程序/TUI 里的按键不再进入缓冲。
+- 验收标准：
+  - AC1：`top` → `q` 退出 → 折叠 top 正常 → 执行 `ss` → 折叠 ss 立即收拢为「└ 已折叠 N 行」。
+  - AC2：启动后直接执行 `ss` 折叠仍正常（无回归）。
+  - AC3：`top` 里按 `q` 后执行命令，命令历史记录为 `ss` 而非 `qss`。
+  - AC4：回归：普通输入、Tab/shell 侧补全、方向键召回历史、IME 上屏的命令入库与粗体登记不变。
+- 修复记录：
+  - 根因确认：按复现链路推演，`q` 残留使登记文本与画面文本不一致，折叠在 `computeFoldLayout` 的 `stale` 分支被取消；用户确认「重启后仍复现」，排除旧构建因素，同时确认「启动后直接执行 ss 正常」，与缓冲仅在同会话按键后受污染一致。
+  - 实际改动落点：`TerminalCanvas.vue` `beginInput` 改为返回布尔（是否属于命令行输入，含「已有起点」与「刚在提示符行建立起点」两种情况）；可打印字符分支改为 `if (beginInput()) { bufferStale = false; lineBuf += e.key; refreshSuggest(); }`，非提示符位置的按键不再写入键入缓冲。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error、vite build 成功）通过；AC1-AC4 需实机确认——检查点：①按复现步骤折叠 ss 立即收拢且折叠提示行下方直接是提示符；②新开终端直接跑 ss 折叠正常；③命令历史/候选里不再出现 `qss` 这类拼串；④Tab 补全、历史召回粗体、IME 中文输入入库正常。

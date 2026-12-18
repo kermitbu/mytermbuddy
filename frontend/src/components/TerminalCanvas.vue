@@ -159,8 +159,8 @@ let AI_DANGER = getTheme(cfg.config.theme).ui.danger;
 let AI_ROW_BG = getTheme(cfg.config.theme).term.bg;
 let AI_PANEL_BG = getTheme(cfg.config.theme).term.bg;
 let AI_CAND_BG = getTheme(cfg.config.theme).term.bg;
-/** 折叠条底色/文字色（随主题刷新，与终端底色混合避免透明叠色；初值用终端底色，绘制首帧前已由主题初始化） */
-let FOLD_BAR_BG = getTheme(cfg.config.theme).term.bg;
+/** 折叠箭头/收拢提示行颜色：描边取侧栏主机列表箭头同色 fgDim，提示文字用 fgMuted（绘制首帧前已由主题初始化） */
+let FOLD_MARK_FG = getTheme(cfg.config.theme).ui.fgDim;
 let FOLD_BAR_FG = getTheme(cfg.config.theme).ui.fgMuted;
 /** gutter 时间固定位数（HH:MM:SS = 8 字符） */
 const TIME_CHARS = 8;
@@ -702,7 +702,7 @@ const applyTermPalette = () => {
   AI_ROW_BG = mixHex(t.ui.accent, t.term.bg, 0.16);
   AI_PANEL_BG = mixHex(t.ui.accent, t.term.bg, 0.05);
   AI_CAND_BG = mixHex(t.ui.accent, t.term.bg, 0.26);
-  FOLD_BAR_BG = mixHex(t.ui.accent, t.term.bg, 0.12);
+  FOLD_MARK_FG = t.ui.fgDim;
   FOLD_BAR_FG = t.ui.fgMuted;
   // 主题切换可能改了 CSS 变量 --border-strong，同步刷新滚动条色
   SCROLLBAR_COLOR = getComputedStyle(document.documentElement).getPropertyValue("--border-strong").trim() || "#45475a";
@@ -857,7 +857,11 @@ const drawCommandBold = (gw: number) => {
         const line = rowLineBuf[r];
         if (!line) continue;
         const sp = spans.get(line.line_no);
-        if (sp) drawBoldRange(line, sp.c0, sp.c1, sp.text, false, r * cellH, gw);
+        if (sp) {
+          // 折叠命令行有 2 格缩进：粗体叠加层跟随文字一起右移，否则会盖到箭头与错位字符上
+          const shift = foldLineShift(line.line_no, layout) * cellW;
+          drawBoldRange(line, sp.c0, sp.c1, sp.text, false, r * cellH, gw + shift);
+        }
       }
     } else {
       for (const line of snap.lines) {
@@ -879,7 +883,8 @@ const drawCommandBold = (gw: number) => {
         for (let r = 0; r < rows; r++) {
           const line = rowLineBuf[r];
           if (line && line.line_no === sp.lineNo) {
-            drawBoldRange(line, sp.c0, sp.c1, sp.text, true, r * cellH, gw);
+            const shift = foldLineShift(line.line_no, layout) * cellW;
+            drawBoldRange(line, sp.c0, sp.c1, sp.text, true, r * cellH, gw + shift);
             break;
           }
         }
@@ -929,6 +934,8 @@ interface RowLine {
 interface FoldRange {
   /** 所属命令组首行 line_no（折叠状态主键，点击折叠条/右键展开都按它定位） */
   groupStart: number;
+  /** 命令行末行 line_no（命令自动折行时大于 groupStart）：这几行显示时整体右移折叠缩进 */
+  cmdEnd: number;
   /** 隐藏区间起止（含端点） */
   hiddenStart: number;
   hiddenEnd: number;
@@ -958,6 +965,8 @@ interface FetchedLinesPayload {
 
 const FOLD_LINE_CACHE_MAX = 2048;
 const FOLD_FETCH_MAX = 4096;
+/** 折叠命令行右移的格数：左侧留出箭头/折线的缩进区，不给终端永久占宽 */
+const FOLD_INDENT_CELLS = 2;
 
 /** 视口外行的只读缓存：line_no → 行数据（Map 插入序兼做简易淘汰队列） */
 const foldLineCache = new Map<number, RowLine>();
@@ -1123,6 +1132,7 @@ const computeFoldLayout = (): FoldLayout => {
     saved += count - 1;
     folds.push({
       groupStart: g.startLine,
+      cmdEnd: g.endLine,
       hiddenStart,
       hiddenEnd,
       count,
@@ -1194,6 +1204,34 @@ const findHiddenFold = (layout: FoldLayout, lineNo: number): FoldRange | null =>
   return null;
 };
 
+/**
+ * 逻辑行号所属折叠块的命令行（命令行之外的显示行返回 null）：二分 O(log F)。
+ * folds 按命令行首行升序，命中最近的 groupStart 后校验是否落在该命令的折行范围内。
+ */
+const foldOfCommandLine = (layout: FoldLayout, lineNo: number): FoldRange | null => {
+  const folds = layout.folds;
+  if (folds.length === 0 || lineNo <= 0) return null;
+  let lo = 0;
+  let hi = folds.length - 1;
+  let hit = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (folds[mid].groupStart <= lineNo) {
+      hit = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (hit < 0) return null;
+  const f = folds[hit];
+  return lineNo <= f.cmdEnd ? f : null;
+};
+
+/** 折叠命令行绘制时的右移格数（未折叠的行为 0，供文字与叠加层共用同一偏移） */
+const foldLineShift = (lineNo: number, layout?: FoldLayout): number =>
+  foldOfCommandLine(layout ?? ensureFoldLayout(), lineNo) ? FOLD_INDENT_CELLS : 0;
+
 /** 虚拟索引 → 逻辑行号（调用方需先排除折叠条位置；越界返回 0） */
 const lineNoAtVirtual = (layout: FoldLayout, v: number): number => {
   if (v < 0 || v >= layout.totalVirtual) return 0;
@@ -1254,6 +1292,18 @@ const foldBarAtScreenRow = (row: number): FoldRange | null => {
   const v = foldViewTop + row;
   if (v < 0 || v >= layout.totalVirtual) return null;
   return foldAtVirtual(layout, v);
+};
+
+/** 折叠箭头命中：折叠命令行首行左侧缩进区内返回命令组 startLine（点击可展开） */
+const foldChevronAt = (row: number, xPx: number): number | null => {
+  const layout = ensureFoldLayout();
+  if (layout.folds.length === 0) return null;
+  const x0 = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) * cellW;
+  if (xPx < x0 || xPx >= x0 + FOLD_INDENT_CELLS * cellW) return null;
+  const ln = lineNoAtScreenRow(row);
+  if (!ln) return null;
+  const fold = foldOfCommandLine(layout, ln);
+  return fold && fold.groupStart === ln ? fold.groupStart : null;
 };
 
 /** 屏幕行 → 绝对行号（折叠条/越界返回 0） */
@@ -1556,6 +1606,9 @@ const handleSnapshotFoldTransitions = (prev: TermSnapshot | null, next: TermSnap
   const sid = props.sessionId;
   if (!sid) return;
   const enteredAlt = next.is_alt && (!prev || !prev.is_alt);
+  // alt-screen 进出的行号量纲不同（次屏 history_size=0），且 TUI 期间不存在 shell 输入；
+  // 保留旧起点会把主屏提示符行错算，折叠收尾随之少折一段
+  if (next.is_alt !== !!prev?.is_alt) resetInputTracking();
   const dimsChanged =
     !!prev && (prev.cols !== next.cols || prev.rows !== next.rows);
   const historyShrank = !!prev && next.history_rows < prev.history_rows;
@@ -1990,6 +2043,48 @@ watch(
   },
 );
 
+/** 折叠缩进区画箭头：与侧栏主机列表同款描边 chevron，朝右表示该命令已折叠 */
+const drawFoldChevron = (xLeft: number, rowY: number): void => {
+  const c = ctx;
+  if (!c) return;
+  const cx = xLeft + (FOLD_INDENT_CELLS * cellW) / 2;
+  const cy = rowY + cellH / 2;
+  // 尺寸与线宽按行高换算，缩放字号后仍与侧栏 14px chevron 观感一致
+  const halfH = Math.min(cellH * 0.2, FOLD_INDENT_CELLS * cellW * 0.28);
+  const halfW = halfH * 0.55;
+  c.save();
+  c.strokeStyle = FOLD_MARK_FG;
+  c.lineWidth = Math.max(1.5, cellH * 0.12);
+  c.lineCap = "round";
+  c.lineJoin = "round";
+  c.beginPath();
+  c.moveTo(cx - halfW, cy - halfH);
+  c.lineTo(cx + halfW, cy);
+  c.lineTo(cx - halfW, cy + halfH);
+  c.stroke();
+  c.restore();
+};
+
+/** 收拢行折线：竖线自行顶接到箭头中心，再右折到提示文字前，形成 tree 风格的 └ */
+const drawFoldElbow = (xLeft: number, rowY: number): void => {
+  const c = ctx;
+  if (!c) return;
+  const zoneW = FOLD_INDENT_CELLS * cellW;
+  const cx = xLeft + zoneW / 2;
+  const cy = rowY + cellH / 2;
+  c.save();
+  c.strokeStyle = FOLD_MARK_FG;
+  c.lineWidth = Math.max(1.5, cellH * 0.12);
+  c.lineCap = "round";
+  c.lineJoin = "round";
+  c.beginPath();
+  c.moveTo(cx, rowY);
+  c.lineTo(cx, cy);
+  c.lineTo(xLeft + zoneW * 0.85, cy);
+  c.stroke();
+  c.restore();
+};
+
 const draw = () => {
   const canvas = canvasEl.value;
   if (!canvas || !ctx || !snapshot) return;
@@ -2069,21 +2164,24 @@ const draw = () => {
       const rowY = r * cellH;
       const bar = rowFoldBuf[r];
       if (bar) {
-        // 折叠条：整行主题混合底色 + 「▸ 已折叠 N 行输出」；点击/右键归属由 onMouseDown/onContextMenu 处理
-        ctx.fillStyle = FOLD_BAR_BG;
-        ctx.fillRect(0, rowY, viewW, cellH);
+        // 收拢行：不铺底色，只画「└ 已折叠 N 行」折线与弱化文字；点击/右键归属由 onMouseDown/onContextMenu 处理
+        drawFoldElbow(gw, rowY);
         ctx.fillStyle = FOLD_BAR_FG;
         ctx.font = FONT;
         ctx.globalAlpha = 1;
         ctx.textAlign = "left";
-        const maxCells = Math.max(1, Math.floor((viewW - gw) / cellW) - 1);
-        ctx.fillText(truncCells(t("term.fold.bar", { n: bar.count }), maxCells), gw, baseline(rowY));
+        const textX = gw + FOLD_INDENT_CELLS * cellW;
+        const maxCells = Math.max(1, Math.floor((viewW - textX) / cellW));
+        ctx.fillText(truncCells(t("term.fold.bar", { n: bar.count }), maxCells), textX, baseline(rowY));
         continue;
       }
       const line = rowLineBuf[r];
       if (!line) continue;
       if (line.line_no <= cursorLn) drawGutter(line.line_no, line.timestamp, rowY);
-      let x = gw;
+      // 折叠命令行的首行与自动折行续行一起右移，首行缩进区画朝右的折叠箭头
+      const fold = foldOfCommandLine(layout, line.line_no);
+      if (fold && fold.groupStart === line.line_no) drawFoldChevron(gw, rowY);
+      let x = gw + (fold ? FOLD_INDENT_CELLS * cellW : 0);
       for (const run of line.runs) {
         x = drawRun(run, rowY, x);
       }
@@ -2111,6 +2209,8 @@ const draw = () => {
       const c = ctx;
       if (!c) return;
       const fp = lineFingerprint(line);
+      // 折叠命令行整体右移，高亮底块要跟着文字走
+      const shift = foldLineShift(line.line_no) * cellW;
       for (const [hex, byLine] of marks) {
         const mark = byLine.get(line.line_no);
         if (!mark || mark.fingerprint !== fp || mark.ts !== line.timestamp) continue;
@@ -2119,7 +2219,7 @@ const draw = () => {
         c.fillStyle = fill;
         for (const r of mark.ranges) {
           if (r.c1 > r.c0) {
-            c.fillRect(gw + r.c0 * cellW, rowY, (r.c1 - r.c0) * cellW, cellH);
+            c.fillRect(gw + shift + r.c0 * cellW, rowY, (r.c1 - r.c0) * cellW, cellH);
           }
         }
       }
@@ -2145,6 +2245,8 @@ const draw = () => {
       // 选区按绝对内容行号定位：持续输出把内容顶上滚时，高亮随内容一起上移
       const ln = line.line_no;
       if (ln < n.r0 || ln > n.r1) return;
+      // 折叠命令行有缩进，选区底块跟随文字右移
+      const shift = foldLineShift(ln) * cellW;
       let cs: number, ce: number;
       if (n.r0 === n.r1) {
         cs = n.c0;
@@ -2159,7 +2261,7 @@ const draw = () => {
         cs = 0;
         ce = sc.cols;
       }
-      if (ce > cs) c.fillRect(gw + cs * cellW, rowY, (ce - cs) * cellW, cellH);
+      if (ce > cs) c.fillRect(gw + shift + cs * cellW, rowY, (ce - cs) * cellW, cellH);
     };
     if (foldActive) {
       for (let r = 0; r < rows; r++) {
@@ -2211,13 +2313,15 @@ const draw = () => {
       const ranges = sh.byLine.get(line.line_no);
       if (!ranges) return;
       const text = line.runs.map((r) => r.text).join("");
+      // 折叠命令行有缩进，命中底色跟随文字右移
+      const shift = foldLineShift(line.line_no) * cellW;
       for (const m of ranges) {
         const cs = charIndexToCol(text, m.start);
         const ce = charIndexToCol(text, m.end);
         if (ce <= cs) continue;
         const active = sh.active?.lineNo === line.line_no && sh.active.start === m.start;
         c.fillStyle = active ? SEARCH_ACTIVE_COLOR : SEARCH_MATCH_COLOR;
-        c.fillRect(gw + cs * cellW, rowY, (ce - cs) * cellW, cellH);
+        c.fillRect(gw + shift + cs * cellW, rowY, (ce - cs) * cellW, cellH);
       }
     };
     if (foldActive) {
@@ -2408,16 +2512,25 @@ let inputStartCol = 0;
 /** 输入起点所在内容行号（1-based；输出把提示符顶上去后仍稳定，命令粗体靠它定位） */
 let inputStartLineNo = -1;
 
-/** 首个输入字符落下时记录起点（此刻光标正停在待输入位置） */
-const beginInput = () => {
-  if (inputStartRow >= 0) return;
+/**
+ * 首个输入字符落下时记录起点（此刻光标正停在待输入位置）。
+ * 返回本次按键是否属于 shell 命令行输入：已有起点（正在输入同一条命令）或刚在提示符行建立起点为 true；
+ * 光标停在 TUI 输出等非提示符位置时为 false，调用方据此丢弃这次按键的命令行缓冲写入。
+ */
+const beginInput = (): boolean => {
+  if (inputStartRow >= 0) return true;
   const snap = snapshot;
-  if (!snap || !isAtLiveBottom()) return;
+  if (!snap || snap.is_alt || !isAtLiveBottom()) return false;
+  // 只认提示符行的按键：top/less 等非全屏 TUI 里的按键（如按 q 退出）也会走可打印字符
+  // 分支，若照旧登记，光标所在的 TUI 输出末行会被当成输入起点，折叠收尾被截到该行之前，
+  // 表现为「最后一行没折进去」；光标不在提示符时说明这段画面不属于 shell 输入。
+  if (!atPromptLine()) return false;
   inputStartRow = snap.cursor_y;
   inputStartCol = snap.cursor_x;
   const viewRow = inputStartRow - snap.display_offset;
   const line = lineAtSnapshotRow(snap, viewRow);
   inputStartLineNo = line ? line.line_no : -1;
+  return true;
 };
 
 /** 提交/放弃当前行后复位跟踪 */
@@ -3699,12 +3812,16 @@ const onKeydown = (e: KeyboardEvent) => {
   } else if (!e.ctrlKey && !e.altKey && !e.metaKey && e.key.length === 1) {
     onActualInput();
     suggestDismissed = false;
-    beginInput();
-    // 重新手敲 = 回到逐字累加模式，结束行编辑的整体替换态，
-    // 否则 syncLineBufFromGrid 会用画面文本整体替换、冲掉刚敲的字符。
-    bufferStale = false;
-    lineBuf += e.key;
-    refreshSuggest();
+    // 只有落在 shell 提示符行的按键才进命令行缓冲：top/less 等前台程序里的按键（如 top 里
+    // 按 q 退出）同样走可打印字符分支，若照旧累加，缓冲会残留 "q"；下一条输入的命令就被拼成
+    // "qss" 登记成命令段，折叠时命令头校验与画面文本对不上，折叠被当成失效而静默取消（DEF-12）
+    if (beginInput()) {
+      // 重新手敲 = 回到逐字累加模式，结束行编辑的整体替换态，
+      // 否则 syncLineBufFromGrid 会用画面文本整体替换、冲掉刚敲的字符。
+      bufferStale = false;
+      lineBuf += e.key;
+      refreshSuggest();
+    }
   } else if (
     e.key.startsWith("Arrow") ||
     e.key === "Home" || e.key === "End" ||
@@ -3870,9 +3987,13 @@ const cellFromEvent = (e: MouseEvent, rect: DOMRect) => {
   const gwChars = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth);
   const col = Math.floor((e.clientX - rect.left) / cellW) - gwChars;
   const viewRow = Math.floor((e.clientY - rect.top) / cellH);
+  const row = Math.max(0, Math.min((rows || snapshot.rows) - 1, viewRow));
+  // 折叠命令行整体右移了缩进格数：点击列扣回缩进，否则选区起止与双击选词会整体右偏
+  const ln = lineNoAtScreenRow(row);
+  const shiftCells = ln ? foldLineShift(ln) : 0;
   return {
-    row: Math.max(0, Math.min((rows || snapshot.rows) - 1, viewRow)),
-    col: Math.max(0, Math.min(snapshot.cols, col)),
+    row,
+    col: Math.max(0, Math.min(snapshot.cols, col - shiftCells)),
   };
 };
 
@@ -5149,6 +5270,14 @@ const onMouseDown = (e: MouseEvent) => {
     if (bar) {
       e.preventDefault();
       applyFoldMutation(() => unfoldGroup(props.sessionId!, bar.groupStart));
+      scrollbar.lastTouch = performance.now();
+      return;
+    }
+    // 点击命令行左上角的折叠箭头：同样展开该命令，箭头区不参与文本选择
+    const chevronGroup = foldChevronAt(cell.row, e.clientX - rect.left);
+    if (chevronGroup !== null) {
+      e.preventDefault();
+      applyFoldMutation(() => unfoldGroup(props.sessionId!, chevronGroup));
       scrollbar.lastTouch = performance.now();
       return;
     }

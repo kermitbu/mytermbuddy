@@ -1,5 +1,31 @@
 # AI 变更记录
 
+## 2026-12-18 终端：修复 TUI 按键污染键入缓冲导致后续命令折叠无反应（DEF-12）
+- 背景/动机：用户报告「`top` → 退出 → 折叠正常；接着跑 `ss`（大量输出）再折叠，右键菜单可点但画面无变化；启动后直接跑 `ss` 折叠正常」。DEF-11 只收紧了输入起点登记，可打印字符仍无条件累加进 `lineBuf`：top 里按 `q` 让缓冲残留 `q`，随后输入 `ss` 变成 `qss`；Enter 时 `readInputSpan()` 因「画面 `ss` / 缓冲 `qss`」两条策略均失败，最终按 `qss` 登记命令段，折叠时 `groupHeaderValid` 与画面文本对不上 → 该折叠被判失效并 `unfoldGroup`，表现为点了没反应（命令历史也被记成 `qss`）。
+- 关键改动点：
+  - `frontend/src/components/TerminalCanvas.vue`：`beginInput` 改为返回「本次按键是否属于 shell 命令行输入」；可打印字符分支只有 `beginInput()` 成立（已有输入起点或刚在提示符行建立起点）才写 `bufferStale` / `lineBuf` / `refreshSuggest`。顶层 TUI（top/less 等）里的按键不再进入键入缓冲，后续命令按画面原文登记，折叠头校验通过。
+- 约束与权衡：只收紧键入缓冲的写入条件，不改提示符判定规则、折叠区间计算、命令段登记与历史入库逻辑；提示符启发式沿用 DEF-11 的 `atPromptLine()`（`$ # > % ❯ λ :` 结尾），不新增依赖/IPC/配置项。副作用：提示符不以上述字符结尾的自定义提示符不再逐字累积 `lineBuf`（与 DEF-11 已存在的输入起点限制同源）。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error、vite build 成功）通过。需实机确认：①`top` → `q` 退出 → 折叠 top 正常 → 跑 `ss` 后折叠 ss 立即收拢为「└ 已折叠 N 行」；②启动后直接跑 `ss` 折叠仍正常；③top 里按 `q` 后执行历史记录，命令为 `ss` 而不是 `qss`；④在 top/less 里按键期间不出现命令候选幽灵文字；⑤普通输入、Tab 补全、方向键召回历史的粗体与入库不回归。
+- 缺陷登记：`.agents/knowledge/defects.md` 新增 DEF-12 并标注已修复。
+
+## 2026-12-18 终端：修复 TUI 按键污染输入起点导致折叠末行漏折（DEF-11）
+- 背景/动机：用户报告在非全屏形态的 `top` 里按 `q` 退出后折叠该命令，`已折叠 N 行` 下方残留 top 输出的最后一行。截图与代码链路确认：`q` 走可打印字符分支触发 `beginInput()`，把光标所在的 top 输出末行登记成输入起点，`foldTailEndLine` 用它保护当前输入行，折叠收尾被截到末行之前。
+- 关键改动点：
+  - `frontend/src/components/TerminalCanvas.vue`：`beginInput` 增加 `snap.is_alt` 与 `atPromptLine()` 判定，只有光标停在提示符行才登记输入起点，top/less 等非全屏 TUI 里的按键不再污染跟踪；`handleSnapshotFoldTransitions` 在 alt-screen 进出时 `resetInputTracking()`，避免次屏行号（`history_size=0`）串到主屏。
+- 约束与权衡：只收紧输入起点登记条件，不改折叠区间计算、命令粗体登记与 `foldTailEndLine` 的保护语义；提示符判定沿用既有 `atPromptLine()` 启发式（`$ # > % ❯ λ :` 结尾），不新增依赖/IPC/配置项。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error、vite build 成功）通过。需实机确认：①非全屏 `top` 按 `q` 退出后直接折叠，提示符上方无残留输出行；②输入自动折行的长命令后折叠上一条命令，当前输入首行不被吞；③alt-screen TUI 按键退出后折叠正常；④普通命令粗体/候选/历史召回与折叠展开回归正常。
+- 缺陷登记：`.agents/knowledge/defects.md` 新增 DEF-11 并标注已修复。
+
+## 2026-12-18 终端：折叠视觉改为树形（朝右箭头 + `└ 已折叠 N 行`）
+- 背景/动机：原折叠条是整行浅底色 + `▸ 已折叠 N 行输出`，与终端内容割裂；用户要求改成 tree 风格：被折叠的命令行前带箭头、隐藏输出收成一行 `└ 已折叠 N 行`，箭头与侧栏主机列表同款，且不给终端永久占宽。
+- 关键改动点：
+  - `frontend/src/components/TerminalCanvas.vue`：`FoldRange` 增加 `cmdEnd`；新增 `foldOfCommandLine` / `foldLineShift`（按命令行范围二分 O(log F)，供文字与叠加层共用）与 `foldChevronAt` 命中判断；折叠命令行（含自动折行续行）整体右移 `FOLD_INDENT_CELLS`=2 格，首行缩进区用 ctx 描边画朝右 chevron（fgDim、圆角、线宽/尺寸按行高换算，与侧栏 14px 箭头观感一致）；隐藏区间替换成一行「描边 `└` 折线 + 弱化文字 `已折叠 N 行`」，删除整行底色与 `FOLD_BAR_BG`，新增 `FOLD_MARK_FG`。
+  - 叠加层与命中：命令粗体、字符高亮、选区、搜索命中底色统一按 `foldLineShift` 右移；`cellFromEvent` 按行扣回缩进格数，保证拖选/双击选词命中与文字对齐；点击收拢行或命令行左侧箭头都展开该命令。
+  - `frontend/src/lib/i18n/zh-terminal.ts` / `en-terminal.ts`：折叠文案改为「已折叠 {n} 行」/「{n} lines folded」。
+  - `.agents/knowledge/frontend-map.md`、`architecture.md`：同步 tree 折叠视觉、缩进/叠加层映射与收拢行交互。
+- 约束与权衡：仅绘制层改动，折叠区间计算、虚拟滚动、右键菜单、快捷键、持久化均不变；未折叠行坐标与显示不变；缩进只在折叠命令行生效，宽度接近整行的长命令右侧最多被裁 2 格；16ms 绘制路径零 clone，行偏移复用折叠布局缓存做二分查询，不新增 IPC/依赖/配置项。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error、vite build 成功）通过。需实机确认：①折叠命令首行左侧显示朝右描边箭头，命令文字与自动折行续行整体右移 2 格；②隐藏输出只剩一行「└ 已折叠 N 行」、无整行底色，继续输出时 N 实时增长且底部提示符/输入行保留；③点击收拢行或箭头均展开，展开后缩进/箭头/折线全部消失；④折叠命令行上拖选、双击选词、字符高亮、搜索命中高亮、命令粗体与文字对齐；⑤开启行号/时间戳后 gutter 正常、缩进叠加在其右侧；⑥切换主题后箭头/折线与提示文字颜色跟随；⑦未折叠命令与输出行显示、滚动与搜索定位行为不变。
+
 ## 2026-12-18 终端：命令输出折叠（纯前端虚拟视图 + 按行号补取行）
 - 背景/动机：终端长输出会把历史命令与上下文顶出视野，需要在不改变终端缓冲区的前提下折叠命令输出：保留命令行（含自动折行）与底部提示符/输入行，折叠后显示可点击折叠条，右键菜单可折叠/展开当前与全部命令；折叠期间新输出实时计入折叠区，搜索、选区、复制、高亮、命令粗体等既有行为不受破坏。
 - 关键改动点：

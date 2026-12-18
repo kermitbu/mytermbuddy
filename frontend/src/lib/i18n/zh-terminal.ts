@@ -33,7 +33,7 @@ export const zhTerminal: Record<string, string> = {
   "term.ctxMenu.unfoldCurrent": "展开当前命令",
   "term.ctxMenu.foldAll": "折叠所有命令",
   "term.ctxMenu.unfoldAll": "展开所有命令",
-  "term.fold.bar": "▸ 已折叠 {n} 行输出",
+  "term.fold.bar": "已折叠 {n} 行",
   "term.ctxMenu.lineNumbers": "显示行号",
   "term.ctxMenu.timestamps": "显示时间",
   "term.ctxMenu.shellEnhance": "启用 Shell 增强",

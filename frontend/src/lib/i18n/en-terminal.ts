@@ -33,7 +33,7 @@ export const enTerminal: Record<string, string> = {
   "term.ctxMenu.unfoldCurrent": "Expand current command",
   "term.ctxMenu.foldAll": "Fold all commands",
   "term.ctxMenu.unfoldAll": "Expand all commands",
-  "term.fold.bar": "▸ {n} lines of output folded",
+  "term.fold.bar": "{n} lines folded",
   "term.ctxMenu.lineNumbers": "Show line numbers",
   "term.ctxMenu.timestamps": "Show timestamps",
   "term.ctxMenu.shellEnhance": "Enable shell enhancement",
