@@ -11,6 +11,7 @@
 | `ipc-and-events.md` | Tauri command 注册方式与模块分组、event 清单与订阅方、新增 IPC 的检查清单 | 新增或修改 command / event |
 | `frontend-map.md` | 布局模型、Pinia store 职责、组件清单、`lib/` 工具、i18n 分片、主题、快捷键机制 | 找前端文件、加界面文案、改交互 |
 | `development-workflow.md` | 环境要求、常用命令、验证门槛、提交与变更记录、发版入口、已知工程陷阱 | 运行、验证、提交、发版 |
+| `defects.md` | 已登记缺陷的现象、复现、根因与修复方向；修复后直接在原条目上标注状态与验证结果 | 修复已知缺陷、登记新缺陷 |
 
 ## 与其他文档的关系
 

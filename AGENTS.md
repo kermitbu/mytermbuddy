@@ -16,6 +16,7 @@ MyTerm 是基于 Tauri 2 + Rust + Vue 3 的桌面终端工作台（本地 Shell�
 | 运行、验证、提交、发版、避坑 | `.agents/knowledge/development-workflow.md` |
 | 新增或修改快捷键前核对键位 | `docs/KEYMAP.md` |
 | 执行发版 | `.agents/skills/release-workflow/SKILL.md` |
+| 修复已登记缺陷、登记/排查新缺陷 | `.agents/knowledge/defects.md` |
 | 查历史决策与改动原因 | `AICHANGELOG.md` |
 
 ## 交付门槛
@@ -38,6 +39,7 @@ MyTerm 是基于 Tauri 2 + Rust + Vue 3 的桌面终端工作台（本地 Shell�
 7. **知识同步**：设计阶段列出预计影响的 `.agents/knowledge/` 篇目，交付前逐条核对；行为或结构变了而知识库未同步，视为未交付完成。
 8. **注释**：中文，解释意图与「为什么」；公共 API 写参数、返回、边界；禁止「保持历史行为」类措辞。
 9. **依赖**：新增依赖先说明必要性并取得用户确认；禁止 `*` 版本号。
+10. **缺陷标注**：修复 `.agents/knowledge/defects.md` 已登记缺陷时，直接在原条目上标注（状态、根因确认、修复落点、验证结果），条目保留不删除、不另开文档；登记新缺陷按该文件模板追加并更新索引。
 
 ## 目录导航
 
@@ -45,7 +47,7 @@ MyTerm 是基于 Tauri 2 + Rust + Vue 3 的桌面终端工作台（本地 Shell�
 | --- | --- |
 | `AGENTS.md` | 本文件，AI 统一入口 |
 | `.agents/skills/` | AI 技能唯一源头（`feature-delivery`、`myterm-coding-standard`、`release-workflow`） |
-| `.agents/knowledge/` | 项目知识库（架构、数据、IPC、前端地图、开发流程） |
+| `.agents/knowledge/` | 项目知识库（架构、数据、IPC、前端地图、开发流程、缺陷登记） |
 | `.agents/README.md` | `.agent` 目录说明与各 IDE 技能链接创建方法 |
 | `docs/KEYMAP.md` | 快捷键权威文档 |
 | `AICHANGELOG.md` | AI 变更记录 |
