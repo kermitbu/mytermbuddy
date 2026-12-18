@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-12-18 修复 DEF-04：启动空白历史清理不彻底
+- 背景/动机：已登记 DEF-04（P2）——ConPTY 启动帧 `ESC[2J` 与 shell 首段提示符同包到达时，`discard_startup_blank_history` 的「整屏全空」前置条件永不成立，1 行启动空白历史残留、滚动条一启动就出现，构成 DEF-01 的最易触发面。
+- 关键改动点：
+  - `src/terminal/mod.rs`：`TermState` 新增 `seen_real_output` 与阈值 `STARTUP_REAL_OUTPUT_TEXT`（200 字节）；`apply_bytes` 以 `visible_text_len(stream)` 区分启动提示符与真实命令输出并置位（清屏帧/重放不计）；`discard_startup_blank_history` 放宽为 `hist ≤ 2`、历史行纯默认空白、`offset==0` 且未收到真实输出，去掉「可见区全空」条件。
+  - `mod probe` 新增 `startup_blank_history_cleared_with_prompt_in_same_frame`（AC1）与 `startup_cleanup_window_closes_after_real_output`（护栏）。
+  - `.agents/knowledge/defects.md`：DEF-04 标注已修复并记录根因、落点、权衡与验证。
+- 约束与权衡：以可见文本量 200 字节区分启动提示符与命令输出，极长多行提示符可能误判为真实输出而错过一次清理（仅多留一行空白历史）；启动阶段清理令行号前移，但此时行号尚未被命令粗体/搜索引用，且 `snapshot()` 按 `total` 长度差同步收敛 `line_times`/`prev_max`，不留时间戳错位。
+- 验证：`cargo test terminal::probe` 18 passed（含 2 条新增）；需实机确认——新建 PowerShell / CMD / Git Bash tab 不输入任何内容，滚动条不出现、上滚无空白历史露出（DEF-01 修复后该面亦应无时间冒出）。
+
 ## 2026-12-18 重构终端行时间戳同步模型，修复 DEF-01/02/03 三个 P1
 - 背景/动机：已登记缺陷中 DEF-01（未满屏回滚留白冒时间）为 P1 主缺陷，DEF-02（满回滚后新行时间冻结）与 DEF-03（进 alt-screen 清空主屏历史时间）同源——均源于 `TermState::snapshot()` 以 `total = history_size + rows` 维护 `line_times` 的同步模型，叠加前端把 `display_offset > 0` 无条件等同「视口内全是内容行」。按缺陷文件建议一次重构统一解决三者。
 - 关键改动点：

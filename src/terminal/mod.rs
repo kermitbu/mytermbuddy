@@ -53,6 +53,10 @@ const SCROLLBACK_LINES: usize = 10_000;
 /// 只保留最近这段（通常够「当前屏幕 + 近若干屏回滚」），把每会话常驻内存限制在 2MiB。
 const RAW_REPLAY_LIMIT: usize = 2 * 1024 * 1024;
 
+/// 判定「已收到真实命令输出」的可见文本量阈值：启动提示符（含当前路径）通常远小于此值，
+/// 而命令输出一般超过它。超过即关闭启动空白历史的清理窗口（DEF-04）。
+const STARTUP_REAL_OUTPUT_TEXT: usize = 200;
+
 /// 读取屏幕某一行的可见文本（跳过双宽字符占位格，去掉行尾空白）。
 /// 仅用于 resize 自愈的局部判定，不参与快照生成。
 fn screen_row_text(grid: &Grid<Cell>, line: Line) -> String {
@@ -241,6 +245,9 @@ pub struct TermState {
     /// 编码切换重放中：重放只为按新编码重绘字符，行的到达时间语义不变，期间暂停时间戳打标
     /// 与满回滚补偿（见 DEF-08）
     replaying: bool,
+    /// 是否已收到真实命令输出（区别于启动提示符）：只在启动阶段清理 ConPTY `ESC[2J` 多推入
+    /// 的空白历史（DEF-04）；一旦有真实输出就关闭清理窗口，避免误删用户历史
+    seen_real_output: bool,
     /// 诊断用会话标识（多 tab 时区分日志来源）；空串表示未设置
     trace_id: String,
     /// resize 后等待 ConPTY 重绘帧的截止时间（None = 无需等待）。
@@ -307,6 +314,7 @@ impl TermState {
             prev_max_line_no: 0,
             pending_newlines: 0,
             replaying: false,
+            seen_real_output: false,
             trace_id: String::new(),
             await_repaint_until: None,
             resize_heal_until: None,
@@ -700,6 +708,11 @@ impl TermState {
         if !self.replaying && !clear_frame {
             let n = stream.iter().filter(|&&b| b == b'\n').count();
             self.pending_newlines = self.pending_newlines.saturating_add(n);
+            // 启动提示符文本很短，真实命令输出远超阈值；一旦出现即关闭启动清理窗口。
+            // 清屏帧的逐行刷屏不计，重放也不是新到达的输出。
+            if visible_text_len(stream) > STARTUP_REAL_OUTPUT_TEXT {
+                self.seen_real_output = true;
+            }
         }
         if self.decode_encoding == UTF_8 {
             for byte in stream {
@@ -745,48 +758,38 @@ impl TermState {
         self.dirty = true;
     }
 
-    /// 丢弃会话启动时 alacritty 多推入 scrollback 的那 1 行空白。
+    /// 丢弃会话启动时 alacritty 多推入 scrollback 的空白行（最多 2 行）。
     ///
     /// 成因：cmd/ConPTY 启动固定发 `ESC[2J`（= ClearMode::All），alacritty 的
     /// `Grid::clear_viewport` 在空屏上仍会「至少上滚 1 行」，把 1 行空白推进 scrollback。
     /// 此后任意向上滚动都会露出这行空白，使可见内容整体下移一行、光标相对错位。
     ///
-    /// 安全条件（避免误删用户真实历史）：仅在处于实时底部、历史恰好只有这 1 行、该行
-    /// 为空白（全空格且无属性修饰），且可见区还没有任何内容时才清空历史。真实输出产生的
-    /// 历史会令行数 > 1，自然不会命中。
+    /// 安全条件：处于实时底部、历史 1~2 行且每行都是纯默认空白（全空格且无属性修饰），
+    /// 且尚未收到真实命令输出（DEF-04）。真实输出产生的内容行不全空白，自然不会命中。
     ///
-    /// 「可见区全空」这一条不可省略：Git Bash 的提示符以换行开头，首屏第 1 行是空白，
-    /// 直到输出滚动时才进入历史——此时 hist==1 且该行同样全空，若照删就会把其后所有行的
-    /// `line_no` 整体前移一行，前端按行号记录的命令粗体、搜索行号、行时间戳全部错位。
+    /// 不再要求「可见区全空」：DEF-04 的触发场景正是 `ESC[2J` 与 shell 首段提示符同包
+    /// 到达，可见区已有提示符文本，旧条件使清理窗口被永久错过，滚动条一启动就出现。
+    /// 启动阶段行号尚未被命令粗体/搜索引用，清理后 `snapshot()` 按 `total` 长度差同步
+    /// 收敛 `line_times` / `prev_max`，不留时间戳错位。
     fn discard_startup_blank_history(&mut self) {
-        let (offset, hist, cols, rows) = {
+        let (offset, hist, cols) = {
             let grid = self.term.grid();
-            (
-                grid.display_offset(),
-                grid.history_size(),
-                grid.columns(),
-                grid.screen_lines(),
-            )
+            (grid.display_offset(), grid.history_size(), grid.columns())
         };
-        if offset != 0 || hist != 1 {
+        if self.seen_real_output || offset != 0 || hist == 0 || hist > 2 {
             return;
         }
-        let screen_blank = {
+        let history_blank = {
             let grid = self.term.grid();
-            let line = Line(-1);
-            let blank = (0..cols).all(|c| {
-                let cell = &grid[line][Column(c)];
-                cell.c == ' ' && cell.flags.is_empty()
-            });
-            if !blank {
-                return;
-            }
-            (0..rows).all(|r| {
-                let line = Line(r as i32);
-                (0..cols).all(|c| grid[line][Column(c)].c == ' ')
+            (1..=hist).all(|i| {
+                let line = Line(-(i as i32));
+                (0..cols).all(|c| {
+                    let cell = &grid[line][Column(c)];
+                    cell.c == ' ' && cell.flags.is_empty()
+                })
             })
         };
-        if !screen_blank {
+        if !history_blank {
             return;
         }
         self.term.grid_mut().clear_history();
@@ -1459,6 +1462,33 @@ mod probe {
         assert_eq!(after.history_rows, history_rows, "退出后历史行数应恢复");
         let after_ts: Vec<i64> = after.lines.iter().map(|l| l.timestamp).collect();
         assert_eq!(after_ts, timestamps, "主屏历史时间戳应跨 alt-screen 保持不变");
+    }
+
+    /// DEF-04 AC1：`ESC[2J` 与提示符同包到达时启动空白历史仍被清理（可见区不必全空）。
+    #[test]
+    fn startup_blank_history_cleared_with_prompt_in_same_frame() {
+        let mut st = TermState::new_with_history(40, 6, 100);
+        // ConPTY 启动帧：ED2 把空白推入 scrollback，同一包尾随 shell 提示符
+        st.feed_bytes(b"\x1b[2J\x1b[Huser@host:~$ ");
+        let snap = st.snapshot("p");
+        assert_eq!(snap.history_rows, 0, "启动空白历史应被清理，滚动条不出现");
+        assert!(
+            snap.lines[0].runs.iter().any(|r| r.text.contains("user@host")),
+            "同包到达的提示符文本应保留"
+        );
+        assert_eq!(snap.lines[0].line_no, 1, "清理后行号从 1 起");
+    }
+
+    /// DEF-04 护栏：收到真实命令输出后启动清理窗口关闭，历史不再被清。
+    #[test]
+    fn startup_cleanup_window_closes_after_real_output() {
+        let mut st = TermState::new_with_history(40, 6, 100);
+        st.feed_bytes(lines(20, "REAL-").as_bytes());
+        let before = st.snapshot("p").history_rows;
+        assert!(before > 0, "前置：已产生真实历史");
+        st.feed_bytes(b"\x1b[2J\x1b[H");
+        let after = st.snapshot("p").history_rows;
+        assert!(after > 0, "真实输出之后不得再按启动残留清历史");
     }
 
     /// 用户反馈：输出超过 scrollback 上限后执行 `clear`，回滚里的旧内容仍在，

@@ -38,7 +38,7 @@
 | DEF-01 | P1 | 已修复 | 未满屏回滚时提示符下方留白整片显示时间/行号 | `TerminalCanvas.vue`、`terminal/mod.rs` |
 | DEF-02 | P1 | 已修复 | scrollback 满后新输出行时间戳永久冻结 | `terminal/mod.rs` |
 | DEF-03 | P1 | 已修复 | 进 alt-screen 清空主屏历史行时间戳 | `terminal/mod.rs` |
-| DEF-04 | P2 | 待修复 | 启动空白历史未清干净，刚开终端即可触发 DEF-01 | `terminal/mod.rs` |
+| DEF-04 | P2 | 已修复 | 启动空白历史未清干净，刚开终端即可触发 DEF-01 | `terminal/mod.rs` |
 | DEF-05 | P2 | 待修复 | 滚动多入口竞态、滚动条近底不吸附 | `TerminalCanvas.vue`、`session/mod.rs` |
 | DEF-06 | P2 | 待修复 | resize/reflow 错位时间戳；回看历史时 resize 扰动视口 | `terminal/mod.rs` |
 | DEF-07 | P2 | 待修复 | SSH resize 与字节解析时序与本地相反 | `session/ssh.rs` |
@@ -118,7 +118,7 @@
   - 实际改动落点：`src/terminal/mod.rs` `snapshot()` 第二阶段在 `is_alt` 时整体跳过同步、可见行时间戳保持 0（前端 alt 本就不画 gutter），并清零 `pending_newlines`；主屏 `line_times` / `prev_max_line_no` 跨 alt 进出原样保留。
   - 验证：AC 由单测 `alt_screen_keeps_primary_history_timestamps` 覆盖（产生历史 → `ESC[?1049h` 断言 `is_alt` 且 alt 期间时间戳为 0 → `ESC[?1049l` 断言历史行数与逐行时间戳不变），通过；无实机项。
 
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-18（代码审读；判定收紧源自 c51e0cb）
 - 影响范围：本地 ConPTY 会话（PowerShell / CMD / Git Bash / WSL）——SSH 会话无 ConPTY 启动清屏，不涉及
 - 涉及位置：`src/terminal/mod.rs` `TermState::discard_startup_blank_history()`（基线 :740-772）
@@ -131,9 +131,11 @@
 - 验收标准：
   - AC1：后端单测：一次 feed `[2J + 提示符文本]` 后 `history_size == 0`。
   - AC2：实机：新建 PowerShell / CMD / Git Bash tab，不输入任何内容，滚动条不出现；向上滚动无任何空白历史露出。
-- 修复记录：（修复后填写）
-
-### DEF-05（P2）滚动多入口竞态 + 滚动条近底不吸附，视口残留 offset 放大 DEF-01
+- 修复记录：
+  - 根因确认：`discard_startup_blank_history` 要求 `hist == 1` 且整屏全空白；`ESC[2J` 与提示符同包到达时可见区已有提示符文本，「整屏全空」永不成立，清理窗口被永久错过。
+  - 实际改动落点：`src/terminal/mod.rs` 新增 `seen_real_output`（`apply_bytes` 以 `visible_text_len > 200` 区分启动提示符与真实命令输出）；`discard_startup_blank_history` 放宽为 `hist ≤ 2`、历史行纯默认空白、`offset==0` 且尚未收到真实输出，去掉「可见区全空」前置条件。清理后由 `snapshot()` 的 `total` 长度差同步 drain `line_times` / 下调 `prev_max` 自愈。
+  - 权衡：以可见文本量 200 字节区分启动提示符与命令输出；极长多行提示符可能误判为真实输出而错过一次清理（仅保留一行空白历史，不影响其它正确性）。启动阶段清理会让行号前移，但此时行号尚未被命令粗体/搜索引用，且时间戳按 `total` 差同步收敛。
+  - 验证：AC1 由单测 `startup_blank_history_cleared_with_prompt_in_same_frame` 覆盖（`ESC[2J` + 同包提示符 → `history_rows==0`、提示符保留、行号从 1 起），护栏由 `startup_cleanup_window_closes_after_real_output` 覆盖，均通过；AC2 需实机确认——检查点：新建 PowerShell / CMD / Git Bash tab 不输入任何内容，滚动条不出现、上滚无空白历史露出。
 
 - 状态：待修复
 - 发现：2026-12-18（代码审读）
