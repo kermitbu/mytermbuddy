@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-12-18 修复 DEF-06：回看历史时 resize 二次抬升视口
+- 背景/动机：已登记 DEF-06（P2）含三子项。子项2 标注「待探针确认、复现前不进入修复」——回看历史时窗口变高，alacritty `grow_lines` 已下调 `display_offset`，而 `TermState::resize()` 的 SU 回推再 `+pulled`，二次抬升 offset、把错误行推入历史。本项先写探针复现再修；子项1/3 由 DEF-01/02/03 重构部分缓解。
+- 关键改动点：
+  - `src/terminal/mod.rs`：新增探针兼回归单测 `resize_while_scrolled_does_not_double_advance_offset`，先在未修代码上复现（offset=6 拉高后仍为 6，应为 2）；`resize()` 把 `pulled` 计算限制为仅 `display_offset==0`（实时底部）时生效，offset>0 时为 0。
+  - `.agents/knowledge/defects.md`：DEF-06 标注已修复，逐子项记录根因、落点与残留限制。
+- 约束与权衡：子项1（reflow 合并行的时间戳对齐）受 alacritty 公开 API 限制，无法追踪「哪一行内容存活」，DEF-01/02/03 重构已让 `line_times` 按 `total` 差整体滑移、与 `line_no` 语义一致，但合并行的邻近时间戳偏差降级为已知 P3 边缘失真；子项3（变宽钳回视口）由 DEF-01 的留白行不画 gutter 修复消除视觉错乱，alacritty 的 offset 钳制予以保留。
+- 验证：探针先复现失败、修复后 `cargo test terminal::probe` 20 passed（含该探针），`cargo clippy --all-targets --all-features -- -D warnings` 零 warning。需实机确认：回看历史时拖拽 / 最大化窗口，视口不跳到错误行、顶部不冒空白历史行；resize 后历史行号/时间无整片错位。
+
 ## 2026-12-18 修复 DEF-07：SSH resize 与字节解析时序与本地相反
 - 背景/动机：已登记 DEF-07（P2）——SSH 会话 `resize_rx` 分支不排空 `pty_out` 就 `st.resize()`，tick 内又先 resize 再 drain，与本地「先解析旧尺寸字节、再 resize」铁律相反；在途旧尺寸输出按新尺寸解析导致折行/光标错位，表现为高频输出中拖拽窗口后光标漂移、多余提示符行。
 - 关键改动点：

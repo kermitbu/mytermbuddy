@@ -421,9 +421,17 @@ impl TermState {
             "RESIZE_GRID old={}x{} new={}x{}",
             old.1, old.0, cols, rows,
         ));
-        // 与 grow_lines 的 from_history 保持一致：行数增量与当前历史行数取小
+        // 与 grow_lines 的 from_history 保持一致：行数增量与当前历史行数取小。
+        // 但 SU 回推仅限实时底部（offset==0）：回看历史时 alacritty 的 grow_lines 已按
+        // lines_added 下调 display_offset，再喂 SU 会二次抬升 offset，把错误行推入历史 /
+        // 顶部造出空白历史行（DEF-06 子项2，探针 resize_while_scrolled_* 已复现）。
+        let offset = self.term.grid().display_offset();
         let history = self.term.grid().history_size();
-        let pulled = (rows as usize).saturating_sub(old.0).min(history);
+        let pulled = if offset == 0 {
+            (rows as usize).saturating_sub(old.0).min(history)
+        } else {
+            0
+        };
         self.term.resize(GridSize {
             cols: cols as usize,
             rows: rows as usize,
@@ -1373,6 +1381,32 @@ mod probe {
         assert_eq!(after[0], "你好", "切到 GBK 后重放应按新编码解出中文");
         assert_eq!(after[1], "ok", "重放应保留切换前的画面内容（不是清屏）");
         assert!(st.take_dirty(), "切换编码后应置脏以触发重绘");
+    }
+
+    /// DEF-06 子项2 探针/回归：回看历史时窗口变高，alacritty 的 grow_lines 已把
+    /// display_offset 下调 lines_added；若 resize() 再喂 SU 回推，offset 会被二次抬升。
+    #[test]
+    fn resize_while_scrolled_does_not_double_advance_offset() {
+        let mut st = TermState::new_with_history(20, 4, 100);
+        st.feed_bytes(lines(20, "L").as_bytes());
+        let base = st.snapshot("p");
+        assert!(base.history_rows >= 8, "前置：应有足够历史行");
+        st.scroll(6);
+        let scrolled = st.snapshot("p");
+        assert_eq!(scrolled.display_offset, 6, "前置：已回看 6 行");
+        let top = scrolled.lines.first().map(line_text).unwrap_or_default();
+
+        // 窗口从 4 行变 8 行：grow_lines 应把 offset 从 6 调到 6-(8-4)=2
+        st.resize(20, 8);
+        let after = st.snapshot("p");
+        assert_eq!(
+            after.display_offset, 2,
+            "回看时 resize 变高不应二次抬升 offset（SU 回推仅限 offset==0）"
+        );
+        assert!(
+            after.lines.iter().any(|l| line_text(l) == top),
+            "回看中顶部内容行应仍在视口，不应被推入历史或造出空白行"
+        );
     }
 
     /// DEF-01 AC3：未满屏（有历史、光标下方留白）时留白行不得带时间戳。

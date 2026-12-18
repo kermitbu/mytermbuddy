@@ -40,7 +40,7 @@
 | DEF-03 | P1 | 已修复 | 进 alt-screen 清空主屏历史行时间戳 | `terminal/mod.rs` |
 | DEF-04 | P2 | 已修复 | 启动空白历史未清干净，刚开终端即可触发 DEF-01 | `terminal/mod.rs` |
 | DEF-05 | P2 | 已修复 | 滚动多入口竞态、滚动条近底不吸附 | `TerminalCanvas.vue`、`session/mod.rs` |
-| DEF-06 | P2 | 待修复 | resize/reflow 错位时间戳；回看历史时 resize 扰动视口 | `terminal/mod.rs` |
+| DEF-06 | P2 | 已修复 | resize/reflow 错位时间戳；回看历史时 resize 扰动视口 | `terminal/mod.rs` |
 | DEF-07 | P2 | 已修复 | SSH resize 与字节解析时序与本地相反 | `session/ssh.rs` |
 | DEF-08 | P3 | 已修复 | 编码切换重放后清屏点之后的时间戳被改写 | `terminal/mod.rs` |
 | DEF-09 | P2 | 待修复 | 新建子标签「沿用当前目录」取值不稳：不跳/跳错、alt-screen 与嵌套 SSH 识别失败 | `paneStore.ts`、`PaneView.vue`、`TerminalCanvas.vue`、`termRegistry.ts` |
@@ -162,7 +162,7 @@
 
 ### DEF-06（P2）resize/reflow 错位 line_times；回看历史时 resize 扰动视口
 
-- 状态：待修复（子项置信度见内）
+- 状态：已修复（子项 1/3 为缓解，详见修复记录）
 - 发现：2026-12-18（代码审读）
 - 影响范围：回看历史或存在折行内容时改窗口尺寸（拖拽 / 最大化 / 开关侧栏 / Ctrl+滚轮缩放字号）；本地有 ConPTY 整屏重绘兜底，SSH 场景更脆
 - 涉及位置：`src/terminal/mod.rs` `TermState::resize()`（基线 :396-430，SU 序列 :412）、`snapshot()` 第二阶段（:995-1002）；底层 `alacritty_terminal 0.24.2` `grid/resize.rs` 的 `grow_lines` / `shrink_lines` / `grow_columns` / `shrink_columns`
@@ -175,7 +175,11 @@
   - 预期：resize 后时间戳仍按内容行对齐；回看历史时 resize 不额外搬动视口。
 - 修复方向：①`line_times` 同步与 grid 行身份解耦（与 DEF-01/02/03 同一重构）；②`resize()` 的 SU 回推仅在实时底部（offset==0）执行，offset>0 时跳过或先与用户确认交互语义；③先写探针（参照 `probe_reflow_dup` 写 `probe_resize_scrolled`）复现子项 2 后再定修复。
 - 验收标准：按分项在修复立项时各自补充；子项 2 复现前不进入修复。
-- 修复记录：（修复后填写）
+- 修复记录：
+  - 子项2（先复现再修，已修）：探针 `resize_while_scrolled_does_not_double_advance_offset` 先复现——回看 offset=6 时把窗口从 4 行拉高到 8 行，grow_lines 应把 offset 调到 2，实际仍为 6。根因：`resize()` 的 SU 回推不区分 offset，回看时 grow_lines 已下调 offset，SU 再 `+pulled` 二次抬升，把错误行推入历史 / 顶部造出空白行。落点：`src/terminal/mod.rs` `resize()` 把 `pulled` 改为仅 `display_offset==0` 时计算，offset>0 时为 0；探针转为回归断言（after=2、顶部内容行仍在视口）通过。
+  - 子项1（缓解，非完全解耦）：DEF-01/02/03 重构已让 `line_times` 按 `total` 长度差整体左移 / 右移，与 reflow 后 `line_no` 语义一致；但折行合并时「哪一行内容存活」无法从 alacritty 公开 API 追踪，合并行的时间戳可能取到邻近值，属已知边缘失真（降级为 P3）。
+  - 子项3（由 DEF-01 修复缓解）：回看时窗口变宽使 `history_size` 减少、`display_offset` 被 alacritty 钳回，提示符可能进入视口；DEF-01 修复后留白行不再画时间/行号，视觉错乱已消除，视口钳制是 alacritty 合理行为予以保留。
+  - 验证：`cargo test terminal::probe` 20 passed（含子项2回归探针）、`cargo clippy --all-targets --all-features -- -D warnings` 零 warning。需实机确认：回看历史时拖拽 / 最大化窗口，视口不跳到错误行、顶部不冒空白历史行；resize 后历史行号/时间无整片错位。
 
 ### DEF-07（P2）SSH 会话 resize 与字节解析时序与本地会话相反，cursor_y 与提示符行脱节
 
