@@ -829,10 +829,14 @@ impl TermState {
     /// 保证两条路径的历史、行号、滚动位置完全一致。
     fn reset_after_clear(&mut self) {
         self.term.grid_mut().clear_history();
-        // 历史与屏幕同时清空：行时间戳与最大行号回到初始态，
-        // 否则后续输出会落在旧行号区间而不被打时间戳
-        self.line_times.clear();
-        self.prev_max_line_no = 0;
+        // 重放期间的清屏帧只为按新编码重绘字符，行到达时间语义不变：保留时间戳与最大行号，
+        // 否则切编码后同一条内容的 timestamp 会被改写为重放时刻（DEF-08）。
+        if !self.replaying {
+            // 正常清屏：历史与屏幕同时清空，行时间戳与最大行号回初始态，
+            // 否则后续输出会落在旧行号区间而不被打时间戳
+            self.line_times.clear();
+            self.prev_max_line_no = 0;
+        }
         self.pending_newlines = 0;
         self.dirty = true;
     }
@@ -1489,6 +1493,46 @@ mod probe {
         st.feed_bytes(b"\x1b[2J\x1b[H");
         let after = st.snapshot("p").history_rows;
         assert!(after > 0, "真实输出之后不得再按启动残留清历史");
+    }
+
+    /// DEF-08：含真清屏帧的输出流切编码前后，各行到达时间不变。
+    #[test]
+    fn encoding_switch_keeps_timestamps_across_clear_frame() {
+        let mut st = TermState::new_with_history(80, 24, 100);
+        // 首屏输出（超过启动阈值，确保 seen_real_output=true，避免启动清理干扰）
+        st.feed_bytes(format!("{}\r\n", "FIRST-LINE ".repeat(24)).as_bytes());
+        // 真清屏帧：ED2/ED3 + 24 组逐行刷屏，切编码重放时会再次命中 reset_after_clear
+        let mut clear = Vec::new();
+        clear.extend_from_slice(b"\x1b[2J\x1b[3J");
+        for _ in 0..24 {
+            clear.extend_from_slice(b"\x1b[K\r\n");
+        }
+        clear.extend_from_slice(b"\x1b[K\x1b[H");
+        st.feed_bytes(&clear);
+        st.feed_bytes(b"AFTER-CLEAR-MARKER\r\n");
+
+        let before = st.snapshot("p");
+        let before_ts: Vec<i64> = before.lines.iter().map(|l| l.timestamp).collect();
+        assert!(before_ts.iter().any(|&t| t > 0), "前置：应有时间戳");
+        let marker_ts = before
+            .lines
+            .iter()
+            .find(|l| line_text(l).contains("AFTER-CLEAR"))
+            .unwrap()
+            .timestamp;
+
+        st.set_encoding(encoding_rs::GBK);
+
+        let after = st.snapshot("p");
+        let after_ts: Vec<i64> = after.lines.iter().map(|l| l.timestamp).collect();
+        assert_eq!(after_ts, before_ts, "切编码重放不应改写各行到达时间");
+        let marker_after = after
+            .lines
+            .iter()
+            .find(|l| line_text(l).contains("AFTER-CLEAR"))
+            .unwrap()
+            .timestamp;
+        assert_eq!(marker_after, marker_ts, "标记行 timestamp 切编码前后一致");
     }
 
     /// 用户反馈：输出超过 scrollback 上限后执行 `clear`，回滚里的旧内容仍在，

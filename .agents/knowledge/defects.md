@@ -42,7 +42,7 @@
 | DEF-05 | P2 | 待修复 | 滚动多入口竞态、滚动条近底不吸附 | `TerminalCanvas.vue`、`session/mod.rs` |
 | DEF-06 | P2 | 待修复 | resize/reflow 错位时间戳；回看历史时 resize 扰动视口 | `terminal/mod.rs` |
 | DEF-07 | P2 | 待修复 | SSH resize 与字节解析时序与本地相反 | `session/ssh.rs` |
-| DEF-08 | P3 | 待修复 | 编码切换重放后清屏点之后的时间戳被改写 | `terminal/mod.rs` |
+| DEF-08 | P3 | 已修复 | 编码切换重放后清屏点之后的时间戳被改写 | `terminal/mod.rs` |
 | DEF-09 | P2 | 待修复 | 新建子标签「沿用当前目录」取值不稳：不跳/跳错、alt-screen 与嵌套 SSH 识别失败 | `paneStore.ts`、`PaneView.vue`、`TerminalCanvas.vue`、`termRegistry.ts` |
 
 登记基线：2026-12-18，`dev` 分支工作区。
@@ -189,7 +189,7 @@
 
 ### DEF-08（P3）编码切换重放后，清屏点之后行的时间戳被改写为重放时刻
 
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-18（代码审读）
 - 影响范围：输出量超 `RAW_REPLAY_LIMIT`（2MiB）后切编码、且重放序列含真清屏帧的会话
 - 涉及位置：`src/terminal/mod.rs` `set_encoding()`（基线 :319-347）、`record_raw` / `raw_out`（:50-54、:643-652）、`reset_after_clear`（:806-813）
@@ -200,7 +200,10 @@
 - 修复方向：重放期间暂停 `line_times` 打标（重放专用标志），重放完成后按现存 grid 行数对齐，保持重放前各行原时间戳；仅对重放前已丢失（超出 2MiB 截断）的部分按既有「截断丢弃」语义处理。
 - 备注：`discard_startup_blank_history` 的 `clear_history()` 不同步 `line_times` / `prev_max`——经 snapshot 的长度差同步可自愈，此处仅记录该时序依赖，不单独立项；后续重构 DEF-01/02/03 的同步模型时一并覆盖。
 - 验收标准：后端单测：含清屏帧的输出流切编码前后，同一条内容的 `timestamp` 不变。
-- 修复记录：（修复后填写）
+- 修复记录：
+  - 根因确认：切编码重放路径命中 `is_clear_redraw` 时 `reset_after_clear()` 清空 `line_times` / `prev_max`，重放继续喂入的行按「切换编码那一刻」重新打标。
+  - 实际改动落点：`src/terminal/mod.rs` 在 DEF-01/02/03 重构中新增 `replaying` 标志（`set_encoding` 重放期间置位）；本项让 `reset_after_clear()` 在重放期间保留 `line_times` / `prev_max`（`clear_history()` 照常执行以保证画面按新编码重绘正确），`apply_bytes` 重放期间不累加 `pending_newlines` 以免触发满回滚补偿；重放后由 `snapshot()` 按 `total` 差对齐行数。
+  - 验证：AC 由单测 `encoding_switch_keeps_timestamps_across_clear_frame` 覆盖（含真清屏帧的输出流切 GBK 前后逐行 `timestamp` 一致、标记行 timestamp 不变），通过；无实机项。备注中的 `discard_startup_blank_history` 时序依赖已在 DEF-01/02 同步模型重构中覆盖。
 
 ### DEF-09（P2）新建子标签「沿用当前目录」取值不稳：取不到就回家目录、alt-screen 与嵌套 SSH 场景识别失败
 

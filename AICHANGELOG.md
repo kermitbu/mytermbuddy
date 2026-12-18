@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-12-18 修复 DEF-08：编码切换重放改写行时间戳
+- 背景/动机：已登记 DEF-08（P3）——切换输出编码时用原始字节缓冲重放重建 grid，若重放序列含真清屏帧会再次命中 `reset_after_clear()` 清空 `line_times` / `prev_max`，导致清屏点之后各行的到达时间被改写为「切换编码那一刻」，丢失原时间分布。
+- 关键改动点：
+  - `src/terminal/mod.rs`：复用 DEF-01/02/03 重构引入的 `replaying` 标志（`set_encoding()` 重放期间置位）；`reset_after_clear()` 在重放期间保留 `line_times` / `prev_max`（`clear_history()` 仍照常执行以保证画面按新编码重绘正确）；`apply_bytes()` 重放期间不累加 `pending_newlines`，避免误触发满回滚补偿。
+  - `mod probe` 新增 `encoding_switch_keeps_timestamps_across_clear_frame`：含真清屏帧的输出流切 GBK 前后逐行 `timestamp` 一致、标记行 timestamp 不变。
+  - `.agents/knowledge/defects.md`：DEF-08 标注已修复并记录根因、落点、验证。
+- 约束与权衡：重放只为按新编码重绘字符，不改变行到达时间语义；重放后由 `snapshot()` 按 `total` 长度差对齐行数，超出 2MiB 截断部分仍按既有「截断丢弃」语义处理，不额外补时。
+- 验证：`cargo test terminal::probe` 19 passed（含 1 条新增）；纯后端改动无实机项。
+
 ## 2026-12-18 修复 DEF-04：启动空白历史清理不彻底
 - 背景/动机：已登记 DEF-04（P2）——ConPTY 启动帧 `ESC[2J` 与 shell 首段提示符同包到达时，`discard_startup_blank_history` 的「整屏全空」前置条件永不成立，1 行启动空白历史残留、滚动条一启动就出现，构成 DEF-01 的最易触发面。
 - 关键改动点：
