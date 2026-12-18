@@ -41,7 +41,7 @@
 | DEF-04 | P2 | 已修复 | 启动空白历史未清干净，刚开终端即可触发 DEF-01 | `terminal/mod.rs` |
 | DEF-05 | P2 | 已修复 | 滚动多入口竞态、滚动条近底不吸附 | `TerminalCanvas.vue`、`session/mod.rs` |
 | DEF-06 | P2 | 待修复 | resize/reflow 错位时间戳；回看历史时 resize 扰动视口 | `terminal/mod.rs` |
-| DEF-07 | P2 | 待修复 | SSH resize 与字节解析时序与本地相反 | `session/ssh.rs` |
+| DEF-07 | P2 | 已修复 | SSH resize 与字节解析时序与本地相反 | `session/ssh.rs` |
 | DEF-08 | P3 | 已修复 | 编码切换重放后清屏点之后的时间戳被改写 | `terminal/mod.rs` |
 | DEF-09 | P2 | 待修复 | 新建子标签「沿用当前目录」取值不稳：不跳/跳错、alt-screen 与嵌套 SSH 识别失败 | `paneStore.ts`、`PaneView.vue`、`TerminalCanvas.vue`、`termRegistry.ts` |
 
@@ -179,7 +179,7 @@
 
 ### DEF-07（P2）SSH 会话 resize 与字节解析时序与本地会话相反，cursor_y 与提示符行脱节
 
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-18（代码审读）
 - 影响范围：仅 SSH 会话
 - 涉及位置：`src/session/ssh.rs` `session_task` 的 `resize_rx` 分支（基线 :1139-1143）与 16ms tick（:1145-1174）；对照 `src/session/local.rs` `term_task` 的正确时序（:954-990）
@@ -191,7 +191,10 @@
 - 验收标准：
   - AC1：实机：SSH 会话高频输出（如 `cat` 大文件）中连续拖拽窗口，无光标漂移 / 多余提示符行。
   - AC2：顺序逻辑以单测覆盖（drain 与 resize 的相对次序断言）。
-- 修复记录：（修复后填写）
+- 修复记录：
+  - 根因确认：`resize_rx` 分支 await `window_change` 后立即 `st.resize()`，tick 内又先 `st.resize()` 再 `pty_out.drain()`，与本地「先解析已缓冲字节（旧尺寸）→ 再 resize」铁律相反；旧尺寸输出按新尺寸解析导致折行 / 光标错位。
+  - 实际改动落点：`src/session/ssh.rs` 新增 `apply_buffered_and_resize`（先 feed 全部缓冲、后 resize），供主循环与单测共用；`resize_rx` 分支改为只发 `window_change` + 登记 `pending_resize`；tick 内 drain 两批（resize 前二次排空，覆盖 window_change 后到达的旧尺寸字节）后统一调用 helper 应用 resize。OSC 扫描与钩子回显剔除在两批 drain 间共用同一闭包，root 身份上报语义不变。
+  - 验证：AC2 由单测 `ssh_output_is_fed_before_resize` 覆盖（旧尺寸 2 行下 feed 3 行 → history=2；反序先 resize 则 history=0，顺序可区分），通过；`cargo clippy --all-targets --all-features -- -D warnings` 零 warning。AC1 需实机确认——检查点：SSH 会话高频输出（如 `cat` 大文件）中连续拖拽窗口 / 开关侧栏，无光标漂移与多余提示符行。
 
 ### DEF-08（P3）编码切换重放后，清屏点之后行的时间戳被改写为重放时刻
 

@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-12-18 修复 DEF-07：SSH resize 与字节解析时序与本地相反
+- 背景/动机：已登记 DEF-07（P2）——SSH 会话 `resize_rx` 分支不排空 `pty_out` 就 `st.resize()`，tick 内又先 resize 再 drain，与本地「先解析旧尺寸字节、再 resize」铁律相反；在途旧尺寸输出按新尺寸解析导致折行/光标错位，表现为高频输出中拖拽窗口后光标漂移、多余提示符行。
+- 关键改动点：
+  - `src/session/ssh.rs`：新增 `apply_buffered_and_resize`（先 feed 全部缓冲、后 resize），主循环与单测共用；`resize_rx` 分支只发 `window_change` + 登记 `pending_resize`，不再立即 `st.resize()`；tick 内 drain 两批（resize 前二次排空覆盖 window_change 后到达的旧尺寸字节）后统一应用 resize；OSC 扫描与钩子回显剔除共用同一闭包，root 身份上报不变。
+  - `mod tests` 新增 `ssh_output_is_fed_before_resize`（AC2）；`.agents/knowledge/defects.md` DEF-07 标注已修复。
+- 约束与权衡：resize 前二次排空保证尽量多的旧尺寸字节被按旧尺寸解析，但无法完全消除 window_change 之后迟到的旧字节竞态（本地靠 ConPTY 重绘兜底，SSH 无此兜底）；两次 drain 各收集一次 Vec 容器，字节本身 move 无 clone。`window_change` 仍在 resize_rx 分支 await，与本地 master.resize 时机同构。
+- 验证：`cargo test session::ssh::tests` 13 passed（含 AC2）、`cargo clippy --all-targets --all-features -- -D warnings` 零 warning。AC1 需实机确认——SSH 高频输出（如 `cat` 大文件）中连续拖拽窗口 / 开关侧栏，无光标漂移与多余提示符行。
+
 ## 2026-12-18 修复 DEF-05：滚动多入口竞态与近底不吸附
 - 背景/动机：已登记 DEF-05（P2）——滚轮合并、滚动条拖拽、打字回底三个入口均为 fire-and-forget invoke 并发抢 `term.lock()`，`scroll_to(0)` 可被在途相对滚动覆盖；滚动条落点近底无吸附、无历史仍发 IPC、极矮窗口轨道为负，使视口残留 offset 放大 DEF-01。
 - 关键改动点：

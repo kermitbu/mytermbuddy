@@ -537,6 +537,24 @@ fn load_private_key(data: &str, passphrase: Option<&str>) -> Result<PrivateKey, 
 /// 建立 SSH 连接并装配后台 task，返回 command 侧 SessionHandle。
 ///
 /// 连接本身为异步，由调用方（Tauri command）在注入的 tokio runtime 上 spawn 执行，
+/// 按「先解析已缓冲字节，再 resize」的铁律把远端输出与待处理 resize 应用到 Term。
+///
+/// 本地会话的 ConPTY 重绘帧只由我们调 `master.resize` 触发，队列里的字节必然是旧尺寸产生的，
+/// 必须按旧尺寸解析完再 resize；SSH 虽由远端产生输出，同样的顺序也能保证 resize 前到达的
+/// 旧尺寸字节不被按新尺寸错误折行（DEF-07）。抽出供主循环与单测共用，确保顺序可断言。
+fn apply_buffered_and_resize(
+    st: &mut TermState,
+    chunks: impl IntoIterator<Item = Vec<u8>>,
+    resize: Option<(u16, u16)>,
+) {
+    for bytes in chunks {
+        st.feed_bytes(&bytes);
+    }
+    if let Some((cols, rows)) = resize {
+        st.resize(cols, rows);
+    }
+}
+
 /// 本函数只做 channel / TermState 准备与 task 装配，立即返回，不阻塞 command handler。
 pub fn spawn_ssh_session(
     runtime: &tokio::runtime::Runtime,
@@ -1112,6 +1130,9 @@ async fn ssh_session_task(
 
     let pty_out = DropOldQueue::new(CHANNEL_CAP);
     let mut ticker = tokio::time::interval(Duration::from_millis(FLUSH_INTERVAL_MS));
+    // 待应用的 resize：resize_rx 分支只发 window_change + 记录尺寸，真正的 st.resize 推迟到
+    // tick 内 drain 旧尺寸字节之后，与本地会话同构（DEF-07）
+    let mut pending_resize: Option<(u16, u16)> = None;
 
     // root 预警状态：登录身份为初值，OSC 上报（若有）覆盖；仅翻转时 emit
     let mut osc_scanner = OscScanner::new();
@@ -1144,14 +1165,13 @@ async fn ssh_session_task(
                     break;
                 }
             }
-            // resize：同一分支内同时更新两侧——通知远端 PTY + 重排本地 Term。
-            // 缺任一侧都会破坏显示一致性：只通知远端则本地 grid 尺寸不变、dirty 不置位，
-            // 下一 tick 不推快照，前端停留在旧网格（已有内容不重排、新输出按旧宽度排版）；
-            // 只重排本地则远端仍按旧尺寸排版（与本地会话 term_task 的 resize 分支行为对齐）
+            // resize：本分支只通知远端 PTY 并登记尺寸，不重排本地 Term。
+            // 本地 st.resize 推迟到 tick 内先 drain 旧尺寸字节之后——否则在途的旧尺寸输出
+            // 会被按新尺寸 grid 解析，折行 / 光标错位（DEF-07，与本地会话铁律同构）。
+            // 两端仍会一致：登记的尺寸在下一 tick 被应用，resize 内部置 dirty 触发快照推送。
             Some((cols, rows)) = resize_rx.recv() => {
                 let _ = write_half.window_change(cols as u32, rows as u32, 0, 0).await;
-                // resize 内部置 dirty → 下一 tick 推送新快照（快照由 tick 统一 emit，此处不直接发）
-                term_state.lock().expect("term state poisoned").resize(cols, rows);
+                pending_resize = Some((cols, rows));
             }
             Some(req) = scroll_rx.recv() => {
                 // 与本地会话同构：滚动请求按提交序逐个执行（DEF-05），不在此直接发事件，
@@ -1164,27 +1184,29 @@ async fn ssh_session_task(
             }
             // 16ms tick：排空远端输出 → Term → 攒包推快照
             _ = ticker.tick() => {
+                // root 预警扫描 + 钩子回显剔除：resize 前后两批 drain 共用，身份上报保持一致。
+                let mut prepare = |bytes: Vec<u8>| {
+                    if let Some(is_root) = osc_scanner.feed(&bytes) {
+                        current_root = is_root;
+                    }
+                    match echo_filter.as_mut() {
+                        Some(f) => f.feed(&bytes),
+                        None => bytes,
+                    }
+                };
+                let mut buffered: Vec<Vec<u8>> =
+                    pty_out.drain().into_iter().map(&mut prepare).collect();
+                let resize = pending_resize.take();
+                if resize.is_some() {
+                    // resize 前再排空一次：window_change 之后仍可能到达旧尺寸下产生的字节，
+                    // 必须一并按旧尺寸解析，否则 resize 后会按新尺寸错位折行（DEF-07）。
+                    buffered.extend(pty_out.drain().into_iter().map(&mut prepare));
+                }
                 let (snapshot, replies) = {
                     let mut st = term_state.lock().expect("term state poisoned");
-                    // 与本地会话一致：先 resize 再解析字节，避免远端按新尺寸重绘的帧
-                    // 被按旧尺寸 grid 解析导致光标错位。
-                    while let Ok((cols, rows)) = resize_rx.try_recv() {
-                        st.resize(cols, rows);
-                    }
-                    for bytes in pty_out.drain() {
-                        // root 预警：在喂给 Term 前扫描 shell 钩子的 OSC 上报。
-                        // 状态机零分配、跨包保持，不碰 Term 内部，不增加锁竞争。
-                        if let Some(is_root) = osc_scanner.feed(&bytes) {
-                            current_root = is_root;
-                        }
-                        // 剔除注入钩子命令的 PTY 回显（连接瞬间刷屏的一大段脚本文本）。
-                        // 放在 OSC 扫描之后：回显是命令原文、不含真实 ESC，不影响身份上报。
-                        let bytes = match echo_filter.as_mut() {
-                            Some(f) => f.feed(&bytes),
-                            None => bytes,
-                        };
-                        st.feed_bytes(&bytes);
-                    }
+                    // 铁律（DEF-07）：先按旧尺寸解析所有已缓冲字节，再应用 resize。
+                    // 与本地会话 term_task 的「drain → resize」同构，不再在 resize_rx 分支里抢先 resize。
+                    apply_buffered_and_resize(&mut st, buffered, resize);
                     // 终端应答（DSR 光标位置报告等）写回远端，否则远端 readline 定位不到光标
                     let replies = st.take_pty_replies();
                     if st.take_dirty() {
@@ -1251,11 +1273,34 @@ async fn ssh_session_task(
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_x11_display, HookEchoFilter, OscScanner, ROOT_HOOK_CMD};
+    use super::{
+        apply_buffered_and_resize, parse_x11_display, HookEchoFilter, OscScanner, ROOT_HOOK_CMD,
+    };
+    use crate::terminal::TermState;
 
     /// root 上报 OSC 序列：ESC ] 777 ; R|U BEL
     fn osc(payload: u8) -> Vec<u8> {
         vec![0x1b, b']', b'7', b'7', b'7', b';', payload, 0x07]
+    }
+
+    /// DEF-07 AC2：已缓冲输出必须先按旧尺寸解析，再 resize；反序会改变历史行数。
+    #[test]
+    fn ssh_output_is_fed_before_resize() {
+        let feed = b"a\r\nb\r\nc\r\n";
+        // 正确顺序：旧尺寸 2 行下先 feed（3 行输出产生 1 行历史），再 resize 到 4 行
+        let mut ordered = TermState::new_with_history(8, 2, 20);
+        apply_buffered_and_resize(&mut ordered, vec![feed.to_vec()], Some((8, 4)));
+        let ordered_history = ordered.snapshot("p").history_rows;
+
+        // 反序对照：先 resize 再 feed，3 行输出直接落在新尺寸的可见区，不产生历史
+        let mut reversed = TermState::new_with_history(8, 2, 20);
+        reversed.resize(8, 4);
+        reversed.feed_bytes(feed);
+        let reversed_history = reversed.snapshot("p").history_rows;
+
+        assert_eq!(ordered_history, 2, "旧尺寸下 3 行输出产生的历史应保留");
+        assert_eq!(reversed_history, 0, "反序对照：3 行输出直接落在新尺寸可见区");
+        assert_ne!(ordered_history, reversed_history, "顺序影响结果，证明铁律必要");
     }
 
     #[test]
