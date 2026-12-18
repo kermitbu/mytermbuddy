@@ -1,5 +1,5 @@
 <!-- 组件职责：主区「文件穿梭」标签页内容——左右两栏各自选择本机/SSH 端点并独立浏览目录，
-      中间顶部提供对比按钮，通过穿梭按钮或右键菜单复制/删除文件，并在底部展示同步进度。 -->
+      中间按钮列提供对比与穿梭/删除按钮，通过按钮或右键菜单复制/删除文件，并在底部展示同步进度。 -->
 <script setup lang="ts">
 /**
  * DirComparePanel —— 类 FreeCommander 的双栏文件穿梭与同步视图。
@@ -8,7 +8,8 @@
  * - 左右两栏完全独立：选择机器后自动列出根目录内容（Windows 本机展示「我的电脑」盘符列表，
  *   每个盘符即一条路径）；路径栏支持手工输入回车、上级按钮与目录行双击/右键「进入」，
  *   任一操作只刷新本侧列表与选择集，不触碰另一侧。
- * - 对比按钮固定在两栏中间上方；对比规则在设置中心「文件穿梭」分组配置，改规则后重新点击即生效。
+ * - 对比按钮固定在两栏中间按钮列顶部（与穿梭按钮同列同款圆角图标样式）；
+ *   对比规则在设置中心「文件穿梭」分组配置，改规则后重新点击即生效。
  * - 文件行按 Nerd Font 图标区分目录/类型，与文件管理面板同一套图标与配色。
  * - 穿梭按钮 / 右键菜单：把选中文件复制到另一侧或删除；底部进度区复用 ferry 进度语义。
  *
@@ -380,17 +381,20 @@ const progressPercent = (): number => {
         </div>
       </section>
 
-      <!-- 中间：对比按钮在上方，穿梭按钮在中间 -->
+      <!-- 中间：对比与穿梭按钮列（整体垂直居中） -->
       <div class="dc-center">
-        <button
-          type="button"
-          class="dc-btn primary dc-compare-btn"
-          :disabled="store.analyzing"
-          @click="runAnalyze"
-        >
-          {{ store.analyzing ? t("dirCompare.analyzing") : t("dirCompare.compare") }}
-        </button>
         <div class="dc-shuttle">
+          <!-- 对比：无选前置条件，仅对比进行中禁用；进度反馈在顶部 dc-toolbar 的已哈希计数 -->
+          <button
+            type="button"
+            class="dc-shuttle-btn"
+            :disabled="store.analyzing"
+            :title="store.analyzing ? t('dirCompare.analyzing') : t('dirCompare.compare')"
+            :aria-label="t('dirCompare.compare')"
+            @click="runAnalyze"
+          >
+            ?
+          </button>
           <button
             type="button"
             class="dc-shuttle-btn"
@@ -611,11 +615,6 @@ const progressPercent = (): number => {
 .dc-btn:hover:not(:disabled) {
   border-color: var(--accent);
 }
-.dc-btn.primary {
-  background: var(--accent);
-  color: var(--bg);
-  border-color: var(--accent);
-}
 .dc-btn.tiny {
   padding: 4px 7px;
 }
@@ -724,10 +723,6 @@ const progressPercent = (): number => {
   align-items: center;
   gap: 10px;
   flex-shrink: 0;
-}
-.dc-compare-btn {
-  padding: 5px 8px;
-  white-space: nowrap;
 }
 .dc-shuttle {
   display: flex;

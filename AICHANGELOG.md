@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-12-18 文件穿梭：对比按钮移入中间按钮列并改为圆角图标样式
+- 背景/动机：对比按钮此前是两栏中间顶部的一个文字按钮（`dc-btn primary`），与中部垂直居中的穿梭按钮列分离，视觉重心分裂；用户要求与复制按钮一致——放到中间、圆角矩形、内部用问号类图标。
+- 关键改动点（`frontend/src/components/DirComparePanel.vue`）：
+  - 对比按钮从 `dc-center` 顶部移除，改为 `dc-shuttle` 按钮列顶部第一个按钮，复用 `dc-shuttle-btn` 样式（34×34、圆角 6px、hover 描边 accent），内容为 `?`；与既有 `«` / `»` / `×` 字形按钮同字体同风格。
+  - 交互语义不变：无选前置条件、`analyzing` 时禁用；`title` 动态显示「开始对比 / 对比中…」，补 `aria-label`（图标按钮的可访问性标注）；对比进度反馈仍由顶部 `dc-toolbar` 的已哈希计数承担。
+  - 清理随之失效的 `.dc-btn.primary` 与 `.dc-compare-btn` 两条 scoped 样式；组件头注释的位置描述同步更新。
+- 约束与权衡：按钮列整体垂直居中（`margin: auto`）不变，对比加入列首符合「对比 → 复制 → 删除 → 清空」的操作顺序；未保留 primary 强调色以完全对齐复制按钮观感，标签信息由 tooltip 与 `aria-label` 承载；i18n 复用现有 `dirCompare.compare` / `dirCompare.analyzing` 键，无新增键位。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过；需实机确认：中间按钮列垂直居中且对比按钮为圆角 `?` 图标、悬停显示「开始对比」、对比进行中按钮置灰且顶部出现已哈希计数。
+
 ## 2026-12-18 修复 DEF-09：新建子标签「沿用当前目录」取值不稳
 - 背景/动机：用户报告加号新建子标签偶发不跳 / 跳错——取不到目录就静默回家、`cd X && cmd` 复合写法不跟踪、opencode 类 TUI 与嵌套 SSH 场景识别失败。按缺陷文件四子项逐一处理。
 - 关键改动点：
