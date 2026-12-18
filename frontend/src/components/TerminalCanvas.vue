@@ -16,7 +16,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, clearSessionCwd, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget, CHAR_MARK_EVENT, addCharMarks, addMarkText, getMarkTexts, isRangeCovered, clearCharMarkColor, clearAllCharMarks, getCharMarks, getMarkedColors, lineFingerprint, addCommandSpans, getCommandSpans, clearCommandSpans, type CharMarkInput, type CommandSpan } from "../stores/termRegistry";
+import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, clearSessionCwd, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget, CHAR_MARK_EVENT, addCharMarks, addMarkText, getMarkTexts, isRangeCovered, clearCharMarkColor, clearAllCharMarks, getCharMarks, getMarkedColors, lineFingerprint, addCommandSpans, removeCommandSpans, getCommandSpans, clearCommandSpans, type CharMarkInput, type CommandSpan } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { usePaneStore } from "../stores/paneStore";
@@ -1538,19 +1538,28 @@ const buildCommandSpans = (
   return spans;
 };
 
+/** 已登记命令粗体段的定位信息：Enter 后若命令文本被改写，据此覆盖旧段 */
+interface SubmittedCommandMark {
+  lineNo: number;
+  c0: number;
+  cols: number;
+  text: string;
+}
+
 /**
  * Enter 提交时落地命令粗体标记。定位以「光标处的真实画面」为准：命令紧贴光标左侧，
  * 起始行/列从当前快照的输入行反推，不用首字符落下时记录的起点——那一步可能赶上
  * 新提示符尚未回显的旧快照，把起点记到上一行（表现为偶发没有粗体、回看历史也找不到）。
  * 画面只到命令前缀（回显慢于按键）时用按键缓冲补全，标记随快照刷新自然生效。
+ * `overrideText` 用于 Enter 后会被改写的 cd 命令（跨平台路径 / 模糊匹配）：按最终回显文本登记。
  */
-const markSubmittedCommand = () => {
+const markSubmittedCommand = (overrideText?: string): SubmittedCommandMark | null => {
   const sid = props.sessionId;
   const snap = snapshot;
-  if (!sid || !snap || snap.is_alt) return;
+  if (!sid || !snap || snap.is_alt) return null;
   const span = readInputSpan();
-  const text = resolveSubmittedText(span);
-  if (!text.trim()) return;
+  const text = overrideText ?? resolveSubmittedText(span);
+  if (!text.trim()) return null;
   // 画面完全读不出命令时（光标行只剩空白 / 采用候选后回显未到）退回输入起点；
   // 起点也未跟踪（例如空输入直接 Alt+N 采用候选）则以光标所在行、光标列为起点。
   let lineNo = span ? span.lineNo : inputStartLineNo;
@@ -1558,12 +1567,23 @@ const markSubmittedCommand = () => {
   if (!span && lineNo < 0) {
     const viewRow = snap.cursor_y - snap.display_offset;
     const line = snap.lines.find((l) => l.row === viewRow);
-    if (!line) return;
+    if (!line) return null;
     lineNo = line.line_no;
     c0 = snap.cursor_x;
   }
-  if (lineNo < 0) return;
+  if (lineNo < 0) return null;
   addCommandSpans(sid, buildCommandSpans(lineNo, c0, text, snap.cols));
+  dirty = true;
+  return { lineNo, c0, cols: snap.cols, text };
+};
+
+/** 改写后覆盖已登记的命令粗体段：先移除旧原文占用的行号，再按最终文本重新登记 */
+const replaceSubmittedCommandMark = (mark: SubmittedCommandMark, text: string) => {
+  const sid = props.sessionId;
+  if (!sid || !text.trim()) return;
+  const oldSpans = buildCommandSpans(mark.lineNo, mark.c0, mark.text, mark.cols);
+  removeCommandSpans(sid, oldSpans.map((s) => s.lineNo));
+  addCommandSpans(sid, buildCommandSpans(mark.lineNo, mark.c0, text, mark.cols));
   dirty = true;
 };
 
@@ -2483,10 +2503,10 @@ const onKeydown = (e: KeyboardEvent) => {
   let fuzzyOriginalTarget: string | null = null;
   /** 本次 Enter 的跨平台路径改写；null = 不适用，按用户原命令执行 */
   let pathPlan: PathAdaptPlan | null = null;
+  /** 已登记的命令粗体段定位；模糊 cd 异步改写命中时需要据此覆盖为最终文本 */
+  let submittedMark: SubmittedCommandMark | null = null;
   if (e.key === "Enter") {
     onActualInput();
-    // 提交瞬间登记命令粗体段：此刻输入起点 + 按键缓冲都还在，回看历史时按行号稳定定位
-    markSubmittedCommand();
     // →（Alt+L）采用候选后，后缀写入 PTY 尚未完成：回车排在其后（有超时上限），
     // 且此刻画面回显可能还没到，历史入库直接用缓冲里的完整命令
     afterWrite = pendingAcceptWrite;
@@ -2511,6 +2531,10 @@ const onKeydown = (e: KeyboardEvent) => {
       fuzzyPlan = planFuzzyCd(parsed).catch(() => null);
       fuzzyOriginalTarget = extractCdTarget(gridLine!, currentShell.value);
     }
+    // 提交瞬间登记命令粗体段：此刻输入起点 + 按键缓冲都还在，回看历史时按行号稳定定位。
+    // 路径改写已知最终回显文本，直接按改写后登记；模糊 cd 异步出结果后再覆盖（见下方 fire）。
+    // 不改写则按原命令登记；回显文本变化会使绘制前的严格校验不匹配，表现为回车后丢失粗体。
+    submittedMark = markSubmittedCommand(pathPlan?.finalText);
     // 路径已改写时优先按改写后的目标登记目录（即使伴随候选延迟写入），避免原命令的
     // 「另一种平台」写法把基准目录算错；无改写时仍按是否有候选延迟写入分别处理。
     if (pathPlan) {
@@ -2610,6 +2634,8 @@ const onKeydown = (e: KeyboardEvent) => {
       if (sent) return;
       sent = true;
       if (plan && props.sessionId) {
+        // 模糊改写会替换命令行参数：粗体段同步改为最终回显文本，否则严格校验不匹配而失去粗体
+        if (submittedMark) replaceSubmittedCommandMark(submittedMark, plan.finalText);
         ct(`ENTER_FUZZY_CD target=${plan.target}`);
         invoke("write_session", { sessionId: props.sessionId, text: plan.text }).catch(() => {});
         advanceCdBase(plan.target);
@@ -3018,6 +3044,8 @@ interface PathAdaptPlan {
   text: string;
   /** 改写后的目标路径（供目录跟踪 / 文件面板跟随） */
   target: string;
+  /** 改写生效后终端行上最终显示的命令原文（供命令粗体按最终文本登记） */
+  finalText: string;
 }
 
 /**
@@ -3119,7 +3147,13 @@ const planPathAdapt = (cmdLine: string, shell: string): PathAdaptPlan | null => 
   // 改写后仍保持原参数是否带引号的语义：含空白就必须带引号
   const quoted = /\s/.test(adapted) ? `"${adapted}"` : adapted;
   const deleteCount = Array.from(rawArg).length;
-  return { text: "\x7f".repeat(deleteCount) + " " + flag + quoted + "\r", target: adapted };
+  // 回显最终内容 = 原命令去掉旧参数 + 新参数（与 PTY 写入字节一致，不含退格）
+  const prefix = cmdLine.slice(0, cmdLine.length - rawArg.length);
+  return {
+    text: "\x7f".repeat(deleteCount) + " " + flag + quoted + "\r",
+    target: adapted,
+    finalText: `${prefix} ${flag}${quoted}`,
+  };
 };
 
 /** Enter 提交当前行：优先用终端画面还原的命令（纠正 shell 侧补全导致的残缺），否则回退按键缓冲。
@@ -3196,8 +3230,8 @@ let filterVersion = 0;
 /** 模糊解析等待上限（ms）：正常解析在 IPC 返回时立即发键，这里只兜底防止 IPC 挂起吞掉回车 */
 const FUZZY_CD_TIMEOUT_MS = 300;
 interface FuzzyDirEntry { name: string; is_dir: boolean; }
-interface FuzzyCdParsed { query: string; rawArg: string; }
-interface FuzzyCdPlan { text: string; target: string; }
+interface FuzzyCdParsed { query: string; rawArg: string; prefix: string; }
+interface FuzzyCdPlan { text: string; target: string; finalText: string; }
 
 const normCdPath = (p: string): string => p.replace(/\\/g, "/");
 const joinCdPath = (base: string, name: string): string =>
@@ -3435,7 +3469,7 @@ const parseFuzzyCdArg = (cmdLine: string): FuzzyCdParsed | null => {
   if (!query || query.startsWith(".") || query.startsWith("-")) return null;
   // 单段目录名，且只含字母数字（含中文）/ _ / - / .，写回时无需任何 shell 转义
   if (!/^[\p{L}\p{N}_.-]+$/u.test(query)) return null;
-  return { query, rawArg };
+  return { query, rawArg, prefix: cmdLine.slice(0, cmdLine.length - rawArg.length) };
 };
 
 /** 列当前目录的子目录 → 交给 Rust 做 ble 风格匹配 → 生成改写字节 */
@@ -3451,7 +3485,11 @@ const planFuzzyCd = async (parsed: FuzzyCdParsed): Promise<FuzzyCdPlan | null> =
   // 逐字退格删掉原参数（0x7f 与 handle_input 的 Backspace 一致），再写回真实目录名并回车。
   // 一次 write_session 保证字节顺序；按 Unicode 码点数退格，中文目录名同样正确。
   const deleteCount = Array.from(parsed.rawArg).length;
-  return { text: "\x7f".repeat(deleteCount) + " " + hit + "\r", target: hit };
+  return {
+    text: "\x7f".repeat(deleteCount) + " " + hit + "\r",
+    target: hit,
+    finalText: `${parsed.prefix} ${hit}`,
+  };
 };
 
 /** 改写后补发真实目录的 cwd 事件：文件面板要跟随实际进入的目录，

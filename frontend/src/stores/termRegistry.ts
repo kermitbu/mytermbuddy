@@ -299,6 +299,17 @@ export const addCommandSpans = (sessionId: string, spans: CommandSpan[]): void =
   }
 };
 
+/**
+ * 移除某条已登记命令占用的粗体段（按行号删除）：供 Enter 后命令文本被改写时先清旧段，
+ * 再按最终文本重新登记，避免旧折行残段与改写后的新段重叠。
+ */
+export const removeCommandSpans = (sessionId: string, lineNos: number[]): void => {
+  const byLine = commandSpans.get(sessionId);
+  if (!byLine) return;
+  for (const ln of lineNos) byLine.delete(ln);
+  if (byLine.size === 0) commandSpans.delete(sessionId);
+};
+
 /** 画布每帧读取（返回内部 Map 引用，仅只读遍历，勿在外部修改） */
 export const getCommandSpans = (sessionId: string): Map<number, CommandSpan> | null =>
   commandSpans.get(sessionId) ?? null;

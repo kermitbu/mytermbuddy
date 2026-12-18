@@ -44,6 +44,7 @@
 | DEF-07 | P2 | 已修复 | SSH resize 与字节解析时序与本地相反 | `session/ssh.rs` |
 | DEF-08 | P3 | 已修复 | 编码切换重放后清屏点之后的时间戳被改写 | `terminal/mod.rs` |
 | DEF-09 | P2 | 已修复 | 新建子标签「沿用当前目录」取值不稳：不跳/跳错、alt-screen 与嵌套 SSH 识别失败 | `paneStore.ts`、`PaneView.vue`、`TerminalCanvas.vue`、`termRegistry.ts` |
+| DEF-10 | P2 | 已修复 | Alt+L 采用 cd 候选后回车丢失命令粗体（Enter 后路径/模糊改写使回显与登记文本不一致） | `TerminalCanvas.vue`、`termRegistry.ts` |
 
 登记基线：2026-12-18，`dev` 分支工作区。
 
@@ -261,3 +262,33 @@
   - 子项3（PEB 优先 + alt-screen 污染，已修/缓解）：`termRegistry.ts` `sessionCwd` 改存 `{ path, at }`，新增 `getSessionCwdInfo` / `clearSessionCwd`；`resolveLiveCwd` 仅在跟踪值陈旧（>2s）时才用 PEB 进程 cwd 更正，否则信任最近一次有效 cd；`readInputSpan` / `rememberHistoryLine` 在 `snapshot.is_alt` 时直接返回，TUI 期间不读画面、不记命令、不污染 `lineBuf`（`markSubmittedCommand` 原已有 alt 守卫）。TUI 内部自行切目录无法跟踪（需 OSC 7，另行立项），属残留限制。
   - 子项4（嵌套 SSH，缓解为明确回退）：`rememberHistoryLine` 检测到提交 `ssh <host>` 即 `clearSessionCwd`，旧外层主机目录不再沿用到内层；AC4 按缺陷文件允许取「明确回退到 A 的家目录且不报错」这一退化（前端无法可靠解析嵌套 SSH 目标主机）。
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过；沿用既有 `duplicateTab` 分支逻辑保证 AC5。AC1-AC4 需实机确认——检查点：①`cd /tmp && echo ok` 后点「+」落 `/tmp`（Git Bash/WSL/SSH 各测）；②没敲过 cd 的会话点「+」落源会话提示符目录、不回家；③opencode 类 TUI 期间输入不进历史、退出后点「+」目录一致；④本地→SSH A→SSH B 后在 B cd 再点「+」，明确回退到 A 的家目录且不报错。AC5：双击空白仍家目录、右键复制仍沿用创建时 cwd。
+
+### DEF-10（P2）Alt+L 采用 cd 候选后回车丢失命令粗体
+
+- 状态：已修复
+- 发现：2026-12-18（用户报告：「我输入了cd  然后弹出提示，我输入alt+l 选择，都显示的粗体，在我输入回车之后，变成不是粗体了」）
+- 影响范围：Windows 本地的 Git Bash / WSL / CMD / PowerShell 会话，候选文本被 Enter 后的跨平台路径改写（`planPathAdapt`）或模糊 cd（`cdFuzzyMatch`，默认关闭）改写的命令；其他平台/未触发改写的命令不受影响。
+- 涉及位置：
+  - `frontend/src/components/TerminalCanvas.vue`：`markSubmittedCommand`、`replaceSubmittedCommandMark`（新增）、`planPathAdapt`、`PathAdaptPlan`、`parseFuzzyCdArg`、`FuzzyCdPlan`、`planFuzzyCd`、Enter 提交分支
+  - `frontend/src/stores/termRegistry.ts`：`removeCommandSpans`（新增）、`addCommandSpans`、`getCommandSpans`
+- 触发条件 / 复现步骤：
+  1. 在 Git Bash 输入 `cd ` 弹出历史候选（候选为 `cd E:\...` 这类 Windows 绝对路径），按 `Alt+L` 采用，当前行显示粗体；
+  2. 按回车执行；
+  3. 观察命令回显行（或上滚回看）是否仍为粗体。CMD/PowerShell 采用 `/c/...` 候选同理；开启 `cdFuzzyMatch` 后手敲 `cd <目录片段>` 命中改写同理。
+- 实际 vs 预期：
+  - 实际：采用后输入行显示粗体；回车执行、终端按改写后的命令回显后，该命令不再是粗体。
+  - 预期：命令被执行并显示在终端中时仍为粗体。
+- 根因（代码审读确认触发链路；用户当时选中的候选是否命中改写需实机确认）：输入阶段当前行粗体按 `lineBuf`（候选全文）+ 前缀匹配（`partial=true`）实时绘制，所以采用后能看到粗体。Enter 时旧实现先按改写前原文登记 `CommandSpan`，随后 `planPathAdapt` / `planFuzzyCd` 用退格改写参数并回车，最终回显文本与登记文本不一致；`drawCommandBold` 对已提交命令要求 `rowSubText(c0,c1)` 严格等于 `text`，不匹配即整段不画，粗体消失。
+- 修复方向：登记粗体段时使用「改写后最终回显文本」；改写结果在提交时未知的（模糊 cd 异步解析）在命中后覆盖旧段；同时保持严格校验不变。
+- 验收标准：
+  - AC1：Git Bash 采用 `cd E:\...` 路径候选后回车，命令行为改写后的 `/e/...` 且整段保持粗体；CMD/PowerShell 采用 `/c/...` 候选回车同理。
+  - AC2：开启 `cdFuzzyMatch` 手敲 `cd <目录片段>` 命中目录改写后，回显的真实目录命令保持粗体；未命中/超时按原文回车仍正常。
+  - AC3：回归：普通候选（未改写）Alt+L + Enter、手输命令、历史上下键召回与连续切换历史命令的粗体不受影响。
+  - AC4：长命令在终端列宽处折行时（含改写后长度变化）各折行段均按最终文本登记与绘制。
+- 修复记录：
+  - 根因确认：代码链路确认「Enter 后改写命令行参数」会导致旧登记原文与最终回显不一致，严格校验失败而丢失粗体；用户报告场景是否正是路径改写候选需按 AC1 实机核对。
+  - 实际改动落点：
+    - `TerminalCanvas.vue`：`PathAdaptPlan` / `FuzzyCdPlan` 增加 `finalText`，按实际写入 PTY 的退格后内容（原命令前缀 + 空格 + 新参数，保留 CMD `/d` 与含空白参数引号）生成最终回显文本；`markSubmittedCommand` 增加 `overrideText` 并返回定位信息（`SubmittedCommandMark`）；Enter 分支在算出 `pathPlan` 后登记，路径改写直接按 `finalText` 登记，模糊 cd 初始按原文登记、命中后由 `replaceSubmittedCommandMark` 移除旧段并按 `finalText` 重新登记。
+    - `termRegistry.ts`：新增 `removeCommandSpans`，按旧原文切出的行号清除后再登记新段，避免折行残段重叠。
+  - 权衡：`drawBoldRange` 的严格相等校验保留，作为行号复用/内容被改写后的安全阀；未新增依赖或 Rust 改动；模糊 cd 解析失败或超时仍发原文回车、保留原登记，不改变既有提交语义。
+  - 验证：`npm.cmd --prefix ./frontend run build`（vue-tsc 零 error、vite 构建成功）通过；AC1-AC4 需实机确认——检查点：①Git Bash 输入 `cd ` 后 Alt+L 采用 `cd E:\...` 候选并回车，执行后命令行仍为粗体；②CMD/PowerShell 采用 `/c/...` 候选回车同理；③开启 `cdFuzzyMatch` 手敲 `cd <目录片段>` 回车命中改写后仍为粗体；④不触发改写的普通候选 Alt+L + Enter、手输命令、历史上下键连续切换与超宽折行命令粗体正常。

@@ -1,5 +1,18 @@
 # AI 变更记录
 
+## 2026-12-18 终端：修复 Alt+L 采用候选后回车丢失命令粗体（改写类 cd 命令按最终回显登记）
+- 背景/动机：用户报告输入 `cd ` 弹出历史候选，`Alt+L` 采用后整行显示粗体，按回车执行后粗体消失。2026-12-16 跨平台路径改写曾把「改写后回显文本变化导致粗体不匹配」记为已知外观取舍，本次按缺陷修复。
+- 根因：输入阶段当前行粗体用 `lineBuf`（候选全文）+ 前缀匹配（partial）绘制，所以采用后可见粗体；Enter 时 `markSubmittedCommand()` 按改写前的原文登记 `CommandSpan`，随后 `planPathAdapt`（跨平台路径改写）或 `cdFuzzyMatch`（模糊 cd，异步）用退格改写参数，终端最终回显文本与登记原文不同，`drawCommandBold` 绘制前的严格相等校验失败 → 整段不画，表现为回车后粗体消失。
+- 关键改动点：
+  - `frontend/src/components/TerminalCanvas.vue`：
+    - `PathAdaptPlan` / `FuzzyCdPlan` 增加 `finalText`（原命令前缀 + 空格 + 写入 PTY 的新参数，含 CMD `/d` 与引号规则），与最终回显逐字一致。
+    - Enter 分支把 `markSubmittedCommand` 移到 `pathPlan` / `fuzzyPlan` 计算之后：路径改写同步按 `pathPlan.finalText` 登记；模糊 cd 先按原文登记，解析命中后由 `replaceSubmittedCommandMark` 覆盖为最终文本。
+    - `markSubmittedCommand` 返回定位信息（行号、起始列、列宽、已登记文本）；`parseFuzzyCdArg` 返回命令前缀。
+  - `frontend/src/stores/termRegistry.ts`：新增 `removeCommandSpans(sessionId, lineNos)`，改写覆盖前按旧原文算出占用行号并清除，避免旧折行残段残留。
+  - `.agents/knowledge/defects.md`：登记 DEF-10 并标注已修复。
+- 约束与权衡：不动 Rust 快照内容，保持热路径零 clone；`drawBoldRange` 严格校验保留（行号复用或内容被改时仍不贴错）；只在确定性改写（路径改写同步 `finalText`、模糊 cd 命中后覆盖）时更新登记，模糊 cd 解析失败/超时仍按原文，不改变 Enter 语义。
+- 验证：`npm.cmd --prefix ./frontend run build`（vue-tsc 零 error、vite 构建成功）通过。需实机确认：①Git Bash 输入 `cd ` 出现候选，Alt+L 采用一条带 Windows 路径的 `cd E:\...` 候选后回车，执行后该命令行仍为粗体；②CMD/PowerShell 采用 `/c/...` 候选回车同理；③开启 `cdFuzzyMatch` 手敲 `cd <目录片段>` 回车，目录被改写进入后命令行仍为粗体；④无改写的普通候选（如 `cd project`）Alt+L + Enter、手输命令、历史上下键召回仍正常加粗。
+
 ## 2026-12-18 文件穿梭：对比按钮移入中间按钮列并改为圆角图标样式
 - 背景/动机：对比按钮此前是两栏中间顶部的一个文字按钮（`dc-btn primary`），与中部垂直居中的穿梭按钮列分离，视觉重心分裂；用户要求与复制按钮一致——放到中间、圆角矩形、内部用问号类图标。
 - 关键改动点（`frontend/src/components/DirComparePanel.vue`）：
