@@ -20,8 +20,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { useSessionStore } from "./sessionStore";
 import { useConfigStore } from "./configStore";
 import { usePinnedStore } from "./pinnedStore";
-import { emitSessionMeta, getSessionCwd, PEB_CWD_SHELLS } from "./termRegistry";
+import { emitSessionMeta, getSessionCwdInfo, PEB_CWD_SHELLS } from "./termRegistry";
 import { t } from "../lib/i18n";
+
+/** cd 跟踪值陈旧阈值：超过此时长才用 PEB 进程 cwd 覆盖最近一次 cd 跟踪（DEF-09） */
+const CWD_TRACK_STALE_MS = 2000;
 
 /** 终端 tab（每个 tab 对应一个真实后端会话/PTY，sessionId 全局唯一） */
 export interface TermTab {
@@ -634,24 +637,30 @@ export const usePaneStore = defineStore("pane", () => {
     tab.title.replace(/^\d+\.\s*/, "") || t("paneStore.defaultTabName");
 
   /**
-   * 读取会话的当前工作目录，供「加号新建子标签沿用当前目录」使用（尽力而为，取不到返回空串＝家目录）。
-   * - CMD / PowerShell / pwsh（PEB 类）：进程真实 cwd 会随 cd 同步，现查 session_cwd 最准；
-   * - SSH / Git Bash / WSL：进程 cwd 不随 chdir 变化（SSH 的 sftp_cwd 也只返回远端 home），
-   *   只能用前端提交 cd 时记录的 getSessionCwd。
+   * 读取会话的当前工作目录，供「加号新建子标签沿用当前目录」使用（尽力而为）。
+   * - CMD / PowerShell / pwsh（PEB 类）：进程 cwd 随 cd 同步，现查 session_cwd；但最近一次
+   *   有效 cd 跟踪值更晚时以跟踪值为准（alt-screen 期间进程 cwd 会停住，DEF-09）。
+   * - SSH / Git Bash / WSL：进程 cwd 不随 chdir 变化，只能用前端提交 cd 时记录的跟踪值。
+   * - 以上都取不到：回退到源 tab 创建时目录（tab.cwd），不静默回家目录（DEF-09）。
    * invoke 失败只 console.warn 不弹 toast：这是尽力而为的取值，不该打断新建交互。
    */
   const resolveLiveCwd = async (tab: TermTab): Promise<string> => {
     const sid = tab.sessionId ?? tab.id;
+    const tracked = getSessionCwdInfo(sid);
     try {
       if (!tab.ssh && tab.shell && PEB_CWD_SHELLS.has(tab.shell)) {
         const live = await invoke<string | null>("session_cwd", { sessionId: sid });
-        if (live && live.trim()) return live;
+        if (live && live.trim()) {
+          // 仅当跟踪值明显更旧（如 TUI 期间停住）才用进程 cwd 更正；否则信任最近一次有效 cd
+          if (!tracked || Date.now() - tracked.at > CWD_TRACK_STALE_MS) return live;
+          return tracked.path;
+        }
       }
     } catch (err) {
       console.warn(`session_cwd failed for ${sid}, fallback to tracked cwd:`, err);
     }
-    // 按需求：加号入口取不到「当前目录」时直接回家目录，不回退到创建时记录的 cwd
-    return getSessionCwd(sid) || "";
+    // 取不到「当前目录」时回退到源 tab 创建时目录，不再静默回家（DEF-09）
+    return tracked?.path ?? tab.cwd ?? "";
   };
 
   /**

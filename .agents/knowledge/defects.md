@@ -43,7 +43,7 @@
 | DEF-06 | P2 | 已修复 | resize/reflow 错位时间戳；回看历史时 resize 扰动视口 | `terminal/mod.rs` |
 | DEF-07 | P2 | 已修复 | SSH resize 与字节解析时序与本地相反 | `session/ssh.rs` |
 | DEF-08 | P3 | 已修复 | 编码切换重放后清屏点之后的时间戳被改写 | `terminal/mod.rs` |
-| DEF-09 | P2 | 待修复 | 新建子标签「沿用当前目录」取值不稳：不跳/跳错、alt-screen 与嵌套 SSH 识别失败 | `paneStore.ts`、`PaneView.vue`、`TerminalCanvas.vue`、`termRegistry.ts` |
+| DEF-09 | P2 | 已修复 | 新建子标签「沿用当前目录」取值不稳：不跳/跳错、alt-screen 与嵌套 SSH 识别失败 | `paneStore.ts`、`PaneView.vue`、`TerminalCanvas.vue`、`termRegistry.ts` |
 
 登记基线：2026-12-18，`dev` 分支工作区。
 
@@ -220,7 +220,7 @@
 
 ### DEF-09（P2）新建子标签「沿用当前目录」取值不稳：取不到就回家目录、alt-screen 与嵌套 SSH 场景识别失败
 
-- 状态：待修复（子项置信度见内）
+- 状态：已修复（子项 3/4 为缓解，详见修复记录）
 - 发现：2026-12-18（用户报告：「新打开的子 tab 自动跳转到同一主机当前激活 tab 的所在路径感觉有缺陷，偶发跳转不正确或不跳，好像我如果前一个会话打开了类似 opencode 交互的窗体，然后就识别不了了，或者二次 ssh 到其他主机好像也可能存在问题」）
 - 影响范围：开启 `newTabInheritCwd`（默认 true）时，点「+」新建子标签的起始目录；右键「复制」与双击 tabbar 空白不受影响（前者沿用创建时 cwd，后者固定家目录）。Git Bash / WSL / SSH 全量依赖前端 cd 跟踪；cmd / PowerShell / pwsh 额外叠加 `session_cwd` 进程 cwd。
 - 涉及位置（基线 2026-12-18）：
@@ -255,4 +255,9 @@
   - AC3：打开 opencode 类 alt-screen TUI、在其中切换目录后退出/未退出点「+」，新 tab 目录与源会话提示符目录一致；TUI 期间的输入不进命令历史、`lineBuf` 不被污染。
   - AC4：本地 → SSH A → SSH B，在 B 里 cd 后点「+」，新 tab 连到 B 且起始目录为 B 中 cd 的目录；若产品上不支持解析嵌套 SSH，则行为为「明确回退到 A 的家目录且不报错」。
   - AC5：回归：双击 tabbar 空白仍固定家目录；右键「复制」仍沿用源 tab 创建时 cwd。
-- 修复记录：（修复后填写）
+- 修复记录：
+  - 子项1（取不到即回家，已修）：`paneStore.ts` `resolveLiveCwd` 末行由 `getSessionCwd(sid) || ""` 改为 `tracked?.path ?? tab.cwd ?? ""`，取不到时回退源 tab 创建时目录而非静默回家；`duplicateTab` 的 `cwdOverride` 语义不变，双击空白仍传 null（家目录）、右键复制仍省略第三参（沿用创建时 cwd）。
+  - 子项2（复合 cd 不跟踪，已修）：`TerminalCanvas.vue` `extractCdTarget` 不再因 `&&` / `;` 整行放弃，而是按 `&&`/`;` 取首段识别 cd；管道 / 重定向 / 反引号仍放弃（子 shell 或语义不确定）。
+  - 子项3（PEB 优先 + alt-screen 污染，已修/缓解）：`termRegistry.ts` `sessionCwd` 改存 `{ path, at }`，新增 `getSessionCwdInfo` / `clearSessionCwd`；`resolveLiveCwd` 仅在跟踪值陈旧（>2s）时才用 PEB 进程 cwd 更正，否则信任最近一次有效 cd；`readInputSpan` / `rememberHistoryLine` 在 `snapshot.is_alt` 时直接返回，TUI 期间不读画面、不记命令、不污染 `lineBuf`（`markSubmittedCommand` 原已有 alt 守卫）。TUI 内部自行切目录无法跟踪（需 OSC 7，另行立项），属残留限制。
+  - 子项4（嵌套 SSH，缓解为明确回退）：`rememberHistoryLine` 检测到提交 `ssh <host>` 即 `clearSessionCwd`，旧外层主机目录不再沿用到内层；AC4 按缺陷文件允许取「明确回退到 A 的家目录且不报错」这一退化（前端无法可靠解析嵌套 SSH 目标主机）。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过；沿用既有 `duplicateTab` 分支逻辑保证 AC5。AC1-AC4 需实机确认——检查点：①`cd /tmp && echo ok` 后点「+」落 `/tmp`（Git Bash/WSL/SSH 各测）；②没敲过 cd 的会话点「+」落源会话提示符目录、不回家；③opencode 类 TUI 期间输入不进历史、退出后点「+」目录一致；④本地→SSH A→SSH B 后在 B cd 再点「+」，明确回退到 A 的家目录且不报错。AC5：双击空白仍家目录、右键复制仍沿用创建时 cwd。

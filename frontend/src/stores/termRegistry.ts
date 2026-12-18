@@ -378,19 +378,34 @@ export const emitSessionMeta = (change: SessionMetaChange): void => {
  */
 export const PEB_CWD_SHELLS = new Set(["cmd", "powershell", "pwsh"]);
 
+/** cd 跟踪记录：目录 + 最近生效时刻。与进程 cwd 实时值比较新旧，统一「当前目录」真值源（DEF-09） */
+export interface SessionCwdRecord {
+  path: string;
+  at: number;
+}
+
 /** 每个会话最近一次生效的 cd 目录（切 tab 时恢复；非响应式，由事件显式通知） */
-const sessionCwd = new Map<string, string>();
+const sessionCwd = new Map<string, SessionCwdRecord>();
 
 /** 记录会话当前目录（仅目录校验通过后写入），并派发元数据事件通知固定快照等订阅方 */
 export const setSessionCwd = (sessionId: string, path: string): void => {
   if (!sessionId) return;
-  sessionCwd.set(sessionId, path);
+  sessionCwd.set(sessionId, { path, at: Date.now() });
   emitSessionMeta({ sessionId, cwd: path });
 };
 
 /** 读取会话当前目录（无 cd 记录返回 null） */
 export const getSessionCwd = (sessionId: string): string | null =>
+  sessionCwd.get(sessionId)?.path ?? null;
+
+/** 读取带时间戳的 cd 跟踪记录：resolveLiveCwd 据此判断跟踪值与进程 cwd 的新旧（DEF-09） */
+export const getSessionCwdInfo = (sessionId: string): SessionCwdRecord | null =>
   sessionCwd.get(sessionId) ?? null;
+
+/** 重置会话的 cd 跟踪：进入嵌套 SSH 后旧目录属于外层主机，不可再沿用到内层会话（DEF-09） */
+export const clearSessionCwd = (sessionId: string): void => {
+  sessionCwd.delete(sessionId);
+};
 
 /**
  * 每个会话最近一次「尚未被文件面板消费」的 cd 目标（原样保存）。

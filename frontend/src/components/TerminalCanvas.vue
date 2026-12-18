@@ -16,7 +16,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget, CHAR_MARK_EVENT, addCharMarks, addMarkText, getMarkTexts, isRangeCovered, clearCharMarkColor, clearAllCharMarks, getCharMarks, getMarkedColors, lineFingerprint, addCommandSpans, getCommandSpans, clearCommandSpans, type CharMarkInput, type CommandSpan } from "../stores/termRegistry";
+import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, clearSessionCwd, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget, CHAR_MARK_EVENT, addCharMarks, addMarkText, getMarkTexts, isRangeCovered, clearCharMarkColor, clearAllCharMarks, getCharMarks, getMarkedColors, lineFingerprint, addCommandSpans, getCommandSpans, clearCommandSpans, type CharMarkInput, type CommandSpan } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { usePaneStore } from "../stores/paneStore";
@@ -1584,7 +1584,9 @@ interface InputSpan {
  */
 const readInputSpan = (): InputSpan | null => {
   const snap = snapshot;
-  if (!snap) return null;
+  // alt-screen（opencode/vim 等 TUI）下画面不是 shell 提示符，光标行是 TUI 内容：
+  // 据此还原的「输入行」会污染 lineBuf 与 cd 跟踪（DEF-09）
+  if (!snap || snap.is_alt) return null;
   // 屏上行 = 光标绝对行 - 滚动偏移（滚动时 cursor_y 与 lines.row 不同坐标系）
   const viewRow = snap.cursor_y - snap.display_offset;
   const line = snap.lines.find((l) => l.row === viewRow);
@@ -2982,15 +2984,18 @@ const rememberTypedText = (text: string) => {
 
 /**
  * 从 Enter 提交的整条命令里识别目录切换，返回目标参数（空串 = cd 回起始目录）。
- * 只认单条 cd 类命令：复合命令 / 管道 / 重定向不跟随；真正是否切换由文件面板
- * 调用 local_list / sftp_list 校验目录可访问后再落地（Enter 时命令尚未执行）。
+ * `&&` / `;` 在当前 shell 顺序执行，首个 cd 段即本行最终目录，可安全提取（DEF-09）；
+ * 管道 / 重定向 / 反引号会改变 cd 的生效语义或作用域（子 shell / 文件），无法确定时放弃。
  * `shell` 用于区分 CMD 的 `cd /d X`（`/d` 是开关）与 Git Bash 的 `cd /d`
  * （`/d` 本身就是 D 盘根，剥掉会变成「cd 回家目录」）。
  */
 const extractCdTarget = (cmd: string, shell: string): string | null => {
   const text = cmd.trim();
-  if (!text || /[;&|<>]`/.test(text)) return null;
-  const m = /^(?:cd|chdir|pushd|set-location|sl)\b(.*)$/i.exec(text);
+  if (!text || /[|<>]`]/.test(text)) return null;
+  // 只取第一段：cd X && cmd / cd X ; cmd 的目录由首个 cd 决定；
+  // echo x && cd Y 这类「cd 不在首段」的语义不靠猜，返回 null。
+  const first = text.split(/\s*(?:&&|;)\s*/)[0]?.trim() ?? "";
+  const m = /^(?:cd|chdir|pushd|set-location|sl)\b(.*)$/i.exec(first);
   if (!m) return null;
   let arg = m[1].trim();
   if (shell === "cmd" && /^\/d\b/i.test(arg)) arg = arg.replace(/^\/d\s*/i, ""); // CMD 的 cd /d
@@ -3128,6 +3133,9 @@ const commitHistoryLine = (cdTarget?: string) => {
 
 /** 提交当前命令行（空命令不入库，避免只按回车产生噪声记录） */
 const rememberHistoryLine = (cdTarget?: string) => {
+  const snap = snapshot;
+  // TUI 期间按键与画面都不属于 shell 提示符：不记命令、不跟踪目录、不清空 lineBuf（DEF-09）
+  if (snap?.is_alt) return;
   const cmd = lineBuf;
   lineBuf = "";
   hideSuggest();
@@ -3138,6 +3146,9 @@ const rememberHistoryLine = (cdTarget?: string) => {
     recentAiCommands.value = [...recentAiCommands.value, trimmed].slice(-AI_HINT_COMMAND_LINES);
   }
   if (!trimmed) return;
+  // 嵌套 SSH：本会话后续 cd 属于内层主机，旧跟踪目录属于外层主机，不可沿用。
+  // 重置后加号新建走「明确回退到源 tab 创建时目录」，不再把外层路径传给内层连接（DEF-09）。
+  if (/^\s*ssh\s+\S/i.test(trimmed) && props.sessionId) clearSessionCwd(props.sessionId);
   history.add(cmd, props.sessionId, currentShell.value);
   if (!props.sessionId) return;
   const target = cdTarget ?? extractCdTarget(cmd, currentShell.value);

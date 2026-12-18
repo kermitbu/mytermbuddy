@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-18 修复 DEF-09：新建子标签「沿用当前目录」取值不稳
+- 背景/动机：用户报告加号新建子标签偶发不跳 / 跳错——取不到目录就静默回家、`cd X && cmd` 复合写法不跟踪、opencode 类 TUI 与嵌套 SSH 场景识别失败。按缺陷文件四子项逐一处理。
+- 关键改动点：
+  - `frontend/src/stores/termRegistry.ts`：`sessionCwd` 改存 `{ path, at }`，新增 `getSessionCwdInfo` / `clearSessionCwd`。
+  - `frontend/src/stores/paneStore.ts`：`resolveLiveCwd` 末行改回退 `tab.cwd`（不再静默回家）；PEB 类仅在跟踪值陈旧（>2s、`CWD_TRACK_STALE_MS`）时才用 `session_cwd` 更正。
+  - `frontend/src/components/TerminalCanvas.vue`：`extractCdTarget` 按 `&&`/`;` 取首段识别 cd（管道/重定向/反引号仍放弃）；`readInputSpan` / `rememberHistoryLine` 在 `snapshot.is_alt` 时直接返回；提交 `ssh <host>` 时 `clearSessionCwd`，避免外层目录沿用到内层。
+  - `.agents/knowledge/defects.md` DEF-09 标注已修复并逐子项记录。
+- 约束与权衡：TUI 内部自行切目录无法从画面跟踪（需 OSC 7 shell 集成，另行立项），残留限制；嵌套 SSH 前端无法可靠解析目标主机，按缺陷文件允许退化为「明确回退到源 tab 创建时目录、不报错」；双击空白 / 右键复制的既有语义由 `duplicateTab` 的 `cwdOverride` 分支保持不变。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC4 需实机确认——`cd /tmp && echo ok` 后点「+」落 `/tmp`；没敲过 cd 的会话点「+」落提示符目录不回家；TUI 期间输入不进历史；本地→SSH A→SSH B 后点「+」明确回退到 A 目录。AC5：双击空白家目录、右键复制沿用创建时 cwd。
+
 ## 2026-12-18 修复 DEF-06：回看历史时 resize 二次抬升视口
 - 背景/动机：已登记 DEF-06（P2）含三子项。子项2 标注「待探针确认、复现前不进入修复」——回看历史时窗口变高，alacritty `grow_lines` 已下调 `display_offset`，而 `TermState::resize()` 的 SU 回推再 `+pulled`，二次抬升 offset、把错误行推入历史。本项先写探针复现再修；子项1/3 由 DEF-01/02/03 重构部分缓解。
 - 关键改动点：
