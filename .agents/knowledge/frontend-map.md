@@ -18,7 +18,7 @@
 | `sessionStore.ts` | 主机与会话视图模型：消费 `session-list`，主机分组、状态、当前选中主机与活动会话联动 |
 | `configStore.ts` | 应用配置前端镜像：`load()` 从 `get_config` 读取，变更后 `set_config` 持久化并应用到主题、语言、字号、快捷键 |
 | `panelStore.ts` | 固定面板 dock 状态、显隐、宽度、布局快照持久化、`PANEL_SHORTCUTS` 固定映射、更新信息 |
-| `termRegistry.ts` | 终端非响应式注册表：当前可见终端的只读文本、字符标记、cwd 等，供面板与快捷键读取 |
+| `termRegistry.ts` | 终端非响应式注册表：当前可见终端的只读文本、字符标记、命令粗体段与命令组、折叠状态（按会话隔离）、cwd 等，供面板与快捷键读取；派发前端可取消定位事件 `SEARCH_LOCATE_EVENT`（`detail: { sessionId, lineNo }`，搜索点击时通知折叠画布先展开并定位） |
 | `commandHistoryStore.ts` | 命令历史、按 pane 建议与一键重新执行、历史提示前缀匹配 |
 | `quickCommandStore.ts` | 快速命令分组与条目（SQLite 读写）、发送到活动终端 |
 | `dirCompareStore.ts` | 文件穿梭：左右独立的端点/路径/条目/加载状态（各带 generation）、递归对比结果、传输与冲突处理、`dir-compare-transfer-*` 订阅 |
@@ -39,12 +39,12 @@
 | `MainArea.vue` | 主区 pane 树渲染、空态欢迎页、页面型 tab 视图切换 |
 | `PaneView.vue` | 单个 pane：子标签栏、终端或页面内容、拖拽分屏、右键菜单与标签颜色色板 |
 | `SplitBar.vue` | 分屏与侧栏宽度分割条 |
-| `TerminalCanvas.vue` | 终端 Canvas 2D 渲染、键盘/输入法/粘贴处理、选区与滚动、右键菜单、命令提示与 AI 提示栏 |
+| `TerminalCanvas.vue` | 终端 Canvas 2D 渲染、键盘/输入法/粘贴处理、选区与滚动、右键菜单（含折叠/展开当前与全部命令）、命令输出折叠虚拟视图、命令提示与 AI 提示栏 |
 | `TerminalCanvas.vue` 配套 | `RootWarningOverlay.vue`（root 警告遮罩）、`X11MissingDialog.vue`（X11 缺失提示）、`GitAiToast.vue`（AI 提交气泡）、`BroadcastBar.vue`（群发输入栏） |
 | `SessionPanel.vue` / `GroupTree.vue` / `NewHostDialog.vue` | 会话管理双层面板（主机列表 + 会话详情）、主机分组树、新建主机对话框 |
 | `SftpPanel.vue` | 文件管理：本地/SFTP 目录树、文件操作、远程编辑冲突提示 |
 | `SshKeysPanel.vue` | SSH 密钥与凭据对管理 |
-| `SearchPanel.vue` | 终端缓冲区搜索面板 |
+| `SearchPanel.vue` | 终端缓冲区搜索面板；点击命中先派发可取消的 `SEARCH_LOCATE_EVENT`，画布受理（命中在折叠区时自动展开所属命令并定位）则不再发 `term_scroll_to`，否则回退后端滚动 |
 | `CommandHistoryPanel.vue` | 命令历史面板 |
 | `QuickCommandsPanel.vue` | 快速命令面板 |
 | `ResourceMonitorPanel.vue` | 资源监控面板（绑定活动会话，群发时隐藏） |
@@ -57,6 +57,13 @@
 | `AboutDialog.vue` / `UpdateDialog.vue` | 关于对话框、更新提示对话框 |
 | `WelcomeView.vue` | 无打开 tab 时的欢迎页 |
 | `icons.ts` | 面板与功能 SVG 图标定义 |
+
+## 终端命令输出折叠
+
+- 状态：`termRegistry` 维护 `commandGroups`（按命令 `startLine` 升序）与 `foldedGroups`（`sessionId → Set<startLine>`，每会话隔离、不持久化、不新增快捷键）。折叠隐藏区间按下一命令首行计算；最后一条命令隐藏到光标输入行之上（`foldTailEndLine` 用 `inputStartLineNo` 保护自动折行的当前输入），新输出持续并入隐藏区并实时更新折叠条 `N`。
+- 视图：`TerminalCanvas.vue` 在折叠态按 `FoldLayout`（虚拟行索引 + `foldViewTop` / `foldPinnedBottom`）渲染与滚动（滚轮 / 滚动条 / 翻页 / 拖拽自动滚屏 / 搜索定位均在虚拟坐标），行数据由快照窗口 + `foldLineCache`（`term_fetch_lines` 批量取回，上限 2048 行缓存、4096 行/次）提供；无折叠时仍走原快照与后端 `display_offset` 路径。折叠标脏后重算布局，折叠条点击可展开，右键菜单提供折叠/展开当前与全部命令。
+- 不变式：折叠只改显示，不改后端缓冲；后端在折叠态保持 `display_offset=0`。清屏、进入 alt-screen、resize 重排、SSH 断线/重绑会话、历史缩短与 ring buffer 行号复用（内容指纹变化）自动取消折叠；折叠切换与本地复位会清空 `pendingScroll`，避免跨滚动模式串扰。
+- 交互映射：选区/复制/高亮/命令粗体/搜索高亮按可见行映射（复制仅含可见行），搜索命中隐藏区时自动展开所属命令并定位；不折叠 alt-screen/TUI。
 
 ## 工具层（`frontend/src/lib/`）
 

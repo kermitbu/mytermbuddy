@@ -29,6 +29,7 @@
 | 输入 | `TerminalCanvas.vue` 捕获键盘（含输入法组合）→ `invoke` 写入会话（`write_session` / `handle_input`）→ 纯函数 `terminal/keys.rs` 把按键映射成终端字节 → 输入通道 → PTY stdin / SSH channel |
 | 尺寸 | 前端 `resize_session` → 会话内合并为最终尺寸，在 tick 内先解析已缓冲字节再下发 resize，避免旧尺寸输出按新尺寸解析 |
 | 渲染桥接 | Rust 返回游程快照（连续同色/同属性 cell 合并），前端 Canvas 按行分块绘制并做离屏滚动；Rust 不接触 DOM，前端不持有 Term |
+| 命令输出折叠 | 纯前端虚拟视图：折叠只改屏幕可见行，不改后端缓冲。折叠态后端保持 `display_offset=0`，前端按命令组把隐藏区间替换成一张折叠条并按虚拟行号滚动；视口外历史行经 `term_fetch_lines` 按 1-based 绝对行号批量取回并缓存。清屏 / alt-screen / resize / 断线 / 换绑 / ring 行号复用自动取消折叠 |
 
 性能红线（规范原文见 `.agents/skills/myterm-coding-standard/references/rust-standard.md` 与 `frontend-standard.md`）：
 
@@ -42,7 +43,7 @@
 | --- | --- |
 | `main.rs` | 入口：模块声明、插件注册（单实例 / 剪贴板 / 对话框 / opener）、State 注入、`setup`（配置加载、数据版本校验、数据库打开、种子 shell、启动更新检查）、`invoke_handler` 命令注册 |
 | `channel.rs` | 每个 pane 的通道对实现，容量硬上限 256（`CHANNEL_CAP`）：后端→Term 丢旧、前端→后端丢新 |
-| `terminal/mod.rs` | `TermState`：`alacritty_terminal::Term` 封装、字节喂入、resize、PTY 应答（DSR 等）、grid 游程快照、缓冲区搜索、脏标记 |
+| `terminal/mod.rs` | `TermState`：`alacritty_terminal::Term` 封装、字节喂入、resize、PTY 应答（DSR 等）、grid 游程快照（`snapshot` 与 `fetch_lines` 共用 `row_runs`）、按绝对行号取行、缓冲区搜索、脏标记 |
 | `terminal/keys.rs` | 按键事件到终端字节序列的纯函数映射，不做 I/O |
 | `session/mod.rs` | `SessionManager` + `SessionRegistry`：主机/会话列表状态、会话归属与群发、会话类 Tauri command、`session-list` 推送 |
 | `session/local.rs` | 本地 PTY 会话：shell 探测（PowerShell / pwsh / CMD / Git Bash / WSL）、启动、16ms `term_task`、编码转换、shell 增强脚本注入 |

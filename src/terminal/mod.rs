@@ -284,6 +284,49 @@ pub struct TermState {
     raw_out_len: usize,
 }
 
+/// 把 grid 某一行的 cell 压缩成颜色游程，跳过双宽字符占位格。
+///
+/// `snapshot()` 与按行号取行（`fetch_lines`）共用同一实现，保证折叠视口拿到的
+/// 文本/颜色与正常快照逐格一致；内部 `take` 转移字符串，不在热路径 clone。
+fn row_runs(grid: &Grid<Cell>, line: Line, cols: usize) -> Vec<RunSnapshot> {
+    let mut runs: Vec<RunSnapshot> = Vec::new();
+    // 当前游程状态（哨兵值保证首个 cell 必然触发新开游程）
+    let (mut cur_fg, mut cur_bg, mut cur_flags) = (u32::MAX, u32::MAX, u8::MAX);
+    let mut text = String::new();
+    for col in 0..cols {
+        let cell = &grid[line][Column(col)];
+        // 双宽字符的第二格是占位 spacer，不产出文本（宽度由前端按字符宽度渲染）
+        if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+            continue;
+        }
+        let (fg, bg, flags) = (color_id(cell.fg), color_id(cell.bg), flags_id(cell.flags));
+        if fg != cur_fg || bg != cur_bg || flags != cur_flags {
+            if !text.is_empty() {
+                // 颜色切换前把已积累的游程推走（take 零 clone 移交）
+                runs.push(RunSnapshot {
+                    fg: cur_fg,
+                    bg: cur_bg,
+                    flags: cur_flags,
+                    text: std::mem::take(&mut text),
+                });
+            }
+            cur_fg = fg;
+            cur_bg = bg;
+            cur_flags = flags;
+        }
+        text.push(cell.c);
+    }
+    if !text.is_empty() {
+        runs.push(RunSnapshot {
+            fg: cur_fg,
+            bg: cur_bg,
+            flags: cur_flags,
+            text,
+        });
+    }
+    runs
+}
+
 impl TermState {
     /// 测试专用默认构造（生产走 `new_with_history`，历史行数由配置决定）
     #[cfg(test)]
@@ -732,7 +775,8 @@ impl TermState {
             let mut text = String::with_capacity(stream.len() * 3 + 8);
             let mut src = stream;
             while !src.is_empty() {
-                let (result, read, _had_errors) = self.decoder.decode_to_string(src, &mut text, false);
+                let (result, read, _had_errors) =
+                    self.decoder.decode_to_string(src, &mut text, false);
                 src = &src[read..];
                 if result == encoding_rs::CoderResult::OutputFull {
                     // 输出缓冲不够（异常字节会膨胀成 U+FFFD）：扩容后继续消费剩余输入
@@ -952,41 +996,7 @@ impl TermState {
         let mut line_nos: Vec<u32> = Vec::with_capacity(rows);
         for row in 0..rows {
             let line = Line(window_top + row as i32);
-            let mut runs: Vec<RunSnapshot> = Vec::new();
-            // 当前游程状态（哨兵值保证首个 cell 必然触发新开游程）
-            let (mut cur_fg, mut cur_bg, mut cur_flags) = (u32::MAX, u32::MAX, u8::MAX);
-            let mut text = String::new();
-            for col in 0..cols {
-                let cell = &grid[line][Column(col)];
-                // 双宽字符的第二格是占位 spacer，不产出文本（宽度由前端按字符宽度渲染）
-                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                    continue;
-                }
-                let (fg, bg, flags) = (color_id(cell.fg), color_id(cell.bg), flags_id(cell.flags));
-                if fg != cur_fg || bg != cur_bg || flags != cur_flags {
-                    if !text.is_empty() {
-                        // 颜色切换前把已积累的游程推走（take 零 clone 移交）
-                        runs.push(RunSnapshot {
-                            fg: cur_fg,
-                            bg: cur_bg,
-                            flags: cur_flags,
-                            text: std::mem::take(&mut text),
-                        });
-                    }
-                    cur_fg = fg;
-                    cur_bg = bg;
-                    cur_flags = flags;
-                }
-                text.push(cell.c);
-            }
-            if !text.is_empty() {
-                runs.push(RunSnapshot {
-                    fg: cur_fg,
-                    bg: cur_bg,
-                    flags: cur_flags,
-                    text,
-                });
-            }
+            let runs = row_runs(grid, line, cols);
             // 绝对内容行号：窗口行对应的 grid Line 索引平移到 [1, history_size+rows]
             let line_no = (((window_top + row as i32) + history_size as i32 + 1).max(0)) as u32;
             line_nos.push(line_no);
@@ -1110,6 +1120,46 @@ impl TermState {
             lines,
         }
     }
+
+    /// 按绝对内容行号取行（颜色游程 + 时间戳），供前端折叠视图补齐当前快照窗口之外的行。
+    ///
+    /// 参数：
+    /// - `line_nos`：1-based 绝对行号（与快照 `line_no` 同源）；越界行直接忽略，
+    ///   重复行号原样返回（由调用方按需索引）。
+    ///
+    /// 返回：仅包含合法行号的 `FetchedLine`，按入参顺序排列。
+    ///
+    /// 约束：只读 grid，不改滚动偏移、不改 dirty、不触碰时间戳同步状态；调用方
+    /// 每次只应传视口缺失的少量行（`SessionRegistry::fetch_lines` 会限制批量上限）。
+    pub fn fetch_lines(&self, line_nos: &[u32]) -> Vec<FetchedLine> {
+        let grid = self.term.grid();
+        let cols = grid.columns();
+        let rows = grid.screen_lines();
+        let history_size = grid.history_size();
+        let max_line_no = history_size + rows;
+        let mut out = Vec::with_capacity(line_nos.len());
+        for &line_no in line_nos {
+            // 行号 1..=history_size+rows 对应 grid Line(-history_size)..Line(rows)
+            if line_no == 0 || (line_no as usize) > max_line_no {
+                continue;
+            }
+            let grid_line = line_no as i32 - 1 - history_size as i32;
+            let runs = row_runs(grid, Line(grid_line), cols);
+            out.push(FetchedLine {
+                line_no,
+                runs,
+                timestamp: 0,
+            });
+        }
+        // grid 借用结束后再回填时间戳（与 line_times 字段不重叠借用）
+        for line in out.iter_mut() {
+            let idx = line.line_no as usize - 1;
+            if let Some(&ts) = self.line_times.get(idx) {
+                line.timestamp = ts;
+            }
+        }
+        out
+    }
 }
 
 /// 单个游程：同 fg/bg/flags 的连续文本段
@@ -1130,6 +1180,23 @@ pub struct LineSnapshot {
     pub line_no: u32,
     /// 该行内容到达时间（毫秒，Unix epoch；0=早于统计起点/未知）
     pub timestamp: i64,
+}
+
+/// 按行号取回的单行（折叠视图补充行缓存用）：不含 `row`，由前端按 line_no 定位
+#[derive(Serialize, Clone)]
+pub struct FetchedLine {
+    /// 1-based 绝对内容行号（与 LineSnapshot::line_no 同源）
+    pub line_no: u32,
+    pub runs: Vec<RunSnapshot>,
+    /// 该行内容到达时间（毫秒，Unix epoch；0=未知/alt 期间）
+    pub timestamp: i64,
+}
+
+/// `term_fetch_lines` 的返回载荷
+#[derive(Serialize, Clone)]
+pub struct TermLines {
+    pub session_id: String,
+    pub lines: Vec<FetchedLine>,
 }
 
 /// 终端快照（Tauri event `session.output` 的 payload）
@@ -1291,6 +1358,31 @@ mod probe {
         // snapshot() 会跳过 WIDE_CHAR_SPACER；搜索缓冲区必须同源，
         // 否则 CJK 行的字符索引会与画布游程文本错位
         assert_eq!(hit.text.trim_end(), "中文AB");
+    }
+
+    /// 按绝对行号取行必须与快照同源：文本游程一致、越界行号忽略，
+    /// 且时间戳与快照回填结果一致（折叠视图取历史行依赖此接口）。
+    #[test]
+    fn fetch_lines_matches_snapshot_and_ignores_out_of_range() {
+        let mut st = TermState::new_with_history(20, 3, 100);
+        st.feed_bytes(b"a0\r\na1\r\na2\r\na3\r\na4\r\na5\r\na6\r\n");
+        let snap = st.snapshot("p");
+        assert!(snap.history_rows > 0, "前置条件：应产生回滚历史");
+        let line_nos: Vec<u32> = snap.lines.iter().map(|l| l.line_no).collect();
+        let fetched = st.fetch_lines(&line_nos);
+        assert_eq!(fetched.len(), snap.lines.len(), "合法行号应全部返回");
+        for (snap_line, got) in snap.lines.iter().zip(fetched.iter()) {
+            assert_eq!(got.line_no, snap_line.line_no);
+            let got_text: String = got.runs.iter().map(|r| r.text.as_str()).collect();
+            let snap_text: String = snap_line.runs.iter().map(|r| r.text.as_str()).collect();
+            assert_eq!(got_text, snap_text, "行 {} 文本应一致", snap_line.line_no);
+            assert_eq!(got.timestamp, snap_line.timestamp, "时间戳应与快照一致");
+        }
+        // 历史最早行（line_no=1）也能按行号取到，越界行号被忽略
+        let history = st.fetch_lines(&[0, 1, 9999, snap.lines[0].line_no]);
+        assert_eq!(history.len(), 2, "0 与越界行号应被忽略");
+        assert_eq!(history[0].line_no, 1);
+        assert_eq!(history[1].line_no, snap.lines[0].line_no);
     }
 
     /// 切换显示编码：GBK 字节先转成 UTF-8 再进 grid，且被拆到两次 read 的多字节
@@ -1470,7 +1562,8 @@ mod probe {
             old_last_ts
         );
         assert_eq!(
-            after.lines[n - 2].timestamp, old_last_ts,
+            after.lines[n - 2].timestamp,
+            old_last_ts,
             "原末行时间戳应随内容移到倒数第二行"
         );
     }
@@ -1499,7 +1592,10 @@ mod probe {
         assert!(!after.is_alt, "应退出 alt-screen");
         assert_eq!(after.history_rows, history_rows, "退出后历史行数应恢复");
         let after_ts: Vec<i64> = after.lines.iter().map(|l| l.timestamp).collect();
-        assert_eq!(after_ts, timestamps, "主屏历史时间戳应跨 alt-screen 保持不变");
+        assert_eq!(
+            after_ts, timestamps,
+            "主屏历史时间戳应跨 alt-screen 保持不变"
+        );
     }
 
     /// DEF-04 AC1：`ESC[2J` 与提示符同包到达时启动空白历史仍被清理（可见区不必全空）。
@@ -1511,7 +1607,10 @@ mod probe {
         let snap = st.snapshot("p");
         assert_eq!(snap.history_rows, 0, "启动空白历史应被清理，滚动条不出现");
         assert!(
-            snap.lines[0].runs.iter().any(|r| r.text.contains("user@host")),
+            snap.lines[0]
+                .runs
+                .iter()
+                .any(|r| r.text.contains("user@host")),
             "同包到达的提示符文本应保留"
         );
         assert_eq!(snap.lines[0].line_no, 1, "清理后行号从 1 起");

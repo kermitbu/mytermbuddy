@@ -352,6 +352,7 @@ fn main() {
             session::term_scroll,
             session::term_scroll_to,
             session::term_search_buffer,
+            session::term_fetch_lines,
             secrets::secret_kv_get,
             secrets::secret_kv_set,
             secrets::secret_kv_remove,

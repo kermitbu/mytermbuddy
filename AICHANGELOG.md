@@ -1,5 +1,23 @@
 # AI 变更记录
 
+## 2026-12-18 终端：命令输出折叠（纯前端虚拟视图 + 按行号补取行）
+- 背景/动机：终端长输出会把历史命令与上下文顶出视野，需要在不改变终端缓冲区的前提下折叠命令输出：保留命令行（含自动折行）与底部提示符/输入行，折叠后显示可点击折叠条，右键菜单可折叠/展开当前与全部命令；折叠期间新输出实时计入折叠区，搜索、选区、复制、高亮、命令粗体等既有行为不受破坏。
+- 关键改动点：
+  - `src/terminal/mod.rs`：抽取 `row_runs` 供 `snapshot()` 与新增 `fetch_lines()` 共用（保证文本/颜色逐格一致）；新增 `FetchedLine` / `TermLines` 与只读 grid 的 `TermState::fetch_lines`（按 1-based 绝对行号取回，越界行忽略，动态回填时间戳，不改滚动/脏状态）；新增单测 `fetch_lines_matches_snapshot_and_ignores_out_of_range`。
+  - `src/session/mod.rs` / `src/main.rs`：新增 `TERM_FETCH_LINES_MAX = 4096`、`SessionRegistry::fetch_lines`（短锁只读、超限报错）与 `term_fetch_lines` command 并注册。
+  - `frontend/src/stores/termRegistry.ts`：`addCommandSpans` 同步生成按 `startLine` 升序的命令组 `CommandGroup`（重叠去重、上限 2048），`removeCommandSpans` / `clearCommandSpans` 同步维护；新增按会话隔离且不持久化的 `foldedGroups` 与 `getCommandGroups` / `getFoldedGroups` / `hasAnyFold` / `isGroupFolded` / `foldGroup` / `foldGroups` / `unfoldGroup` / `unfoldAllGroups`；新增前端可取消事件 `SEARCH_LOCATE_EVENT`（`SearchLocateDetail { sessionId, lineNo }`）。
+  - `frontend/src/components/TerminalCanvas.vue`：
+    - 折叠虚拟视图：按命令组计算隐藏区间（下一条命令首行之前；最后一条命令用 `foldTailEndLine` 隐藏到光标行之上，并用 `inputStartLineNo` 保护正在编辑的自动折行输入），新输出持续并入最后一条折叠区并实时更新条上 `N`；`FoldLayout` / `FoldRange` 缓存（脏标记驱动），折叠条/隐藏区按虚拟索引二分 `O(log F)` 定位，绘制折叠条与主题色；视口外历史行经 `term_fetch_lines` 批量取回并缓存（上限 2048 行、单批 4096 行、在途合并、越界/失败保留防重时间戳）。
+    - 视口与交互：折叠态后端保持 `display_offset=0`，滚轮 / 滚动条 / 翻页 / 拖拽自动滚屏 / 搜索定位全部在本地虚拟坐标（`foldViewTop` / `foldPinnedBottom`）运作；折叠条点击展开并保持顶行锚点；切换折叠模式与本地复位清理 `pendingScroll` 防跨模式滚动串扰；离开底部收起候选与 AI 浮层。
+    - 右键菜单：新增折叠当前命令 / 展开当前命令 / 折叠所有命令 / 展开所有命令四项；打开时按右键位置所属命令行、输出区或折叠条冻结启用状态，无法归属时置灰；动作后焦点还给 IME 承载层。
+    - 既有能力适配：选区 / 复制 / 全选 / 选词 / 字符高亮 / 搜索高亮 / 命令粗体 / 提示定位 / gutter 均按可见行或绝对行号映射；复制只包含可见行；输入跟踪改按快照 grid 行（`lineAtSnapshotRow`）取值，方向键分支先 `scrollToPrompt()` 再 `beginInput()`；`syncWatchedMarks` 折叠态签名扫描零数组分配。
+    - 失效与清理：清屏、进入 alt-screen、resize / 几何变化、SSH 断线或激活、重绑新会话、历史缩短、ring buffer 轮转（行号复用：命令头内容指纹校验 + 快照首行指纹变化）自动取消折叠并清取行缓存；无折叠路径不增加布局/取行/IPC 开销；卸载时复位本地折叠视图。
+  - `frontend/src/components/SearchPanel.vue`：点击搜索结果先派发可取消的 `SEARCH_LOCATE_EVENT`；画布受理（命中折叠区时自动展开所属命令并在虚拟视口居中，或折叠态下直接定位）则不再调用 `term_scroll_to`，无折叠时仍走原后端滚动。
+  - `frontend/src/lib/i18n/zh-terminal.ts` / `en-terminal.ts`：新增折叠菜单四项与折叠条文案（`term.ctxMenu.foldCurrent` 等、`term.fold.bar`）。
+  - `.agents/knowledge/`：`architecture.md`、`ipc-and-events.md`、`frontend-map.md` 同步折叠数据流、`term_fetch_lines` 契约与职责。
+- 约束与权衡：折叠只影响显示、不修改后端缓冲区；不新增依赖、不新增或修改快捷键、不折叠 alt-screen/TUI、不持久化折叠状态、按会话隔离。折叠态通过本地虚拟滚动避免后端滚动 IPC；无折叠时布局走 `ensureFoldLayout` 缓存 O(1)，16ms 快照推送路径不增加 clone/IPC。折叠布局失效点覆盖命令提交/改写、快照变化、展开全部、清屏与失效条件；取行请求失败或后端忽略越界行时不立即清防重标记，避免每帧重发。
+- 验证：`cargo check`、`cargo clippy --target-dir target/check --all-targets --all-features -- -D warnings`（零 warning）、`cargo test --target-dir target/check --bin myterm fetch_lines`（1 passed）、`npm --prefix ./frontend run build`（vue-tsc 零 error、vite build 成功）均通过；`rustfmt` 已格式化本次改动的 Rust 文件。需实机确认：①终端执行输出后右键菜单四项启用/置灰正确，点击折叠/展开当前与全部命令生效；②折叠条显示 `▸ 已折叠 N 行输出` 且点击展开，最后一条命令折叠保留底部提示符与输入行，新输出期间 N 实时增长；③折叠态滚轮、滚动条拖拽、Shift+PageUp/PageDown、拖拽选区自动滚屏正常，选区/复制/全选只作用于可见行；④搜索命中折叠区并点击后自动展开对应命令并定位高亮；⑤长命令自动折行时折叠当前命令不吞掉正在输入的行；⑥清屏、进入 vim/top 等 alt-screen、resize、SSH 断线重连后折叠自动取消；⑦不同会话折叠状态互不影响，重启应用不保留折叠；⑧切换主题后折叠条配色跟随，行号/时间 gutter、命令粗体与高亮渲染正常。
+
 ## 2026-12-18 终端：cd 输入按路径实时提示真实子目录（覆盖 CMD/PowerShell/Git Bash/WSL/SSH）
 - 背景/动机：用户希望在现有历史匹配 / 幽灵提示基础上，`cd` 命令按当前已输入的路径实时列出真实子目录：`cd ` 列当前目录，`cd /tmp/` 列 `/tmp` 下的 a/b/c，并把最匹配项排在最前。要求覆盖本地各 shell 与 SSH；WSL 取 UNC 直读（仅 WSL2 可靠）。
 - 关键改动点：

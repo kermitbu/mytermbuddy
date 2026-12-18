@@ -16,7 +16,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, clearSessionCwd, SEARCH_HIGHLIGHT_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget, CHAR_MARK_EVENT, addCharMarks, addMarkText, getMarkTexts, isRangeCovered, clearCharMarkColor, clearAllCharMarks, getCharMarks, getMarkedColors, lineFingerprint, addCommandSpans, removeCommandSpans, getCommandSpans, clearCommandSpans, type CharMarkInput, type CommandSpan } from "../stores/termRegistry";
+import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, clearSessionCwd, SEARCH_HIGHLIGHT_EVENT, SEARCH_LOCATE_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget, CHAR_MARK_EVENT, addCharMarks, addMarkText, getMarkTexts, isRangeCovered, clearCharMarkColor, clearAllCharMarks, getCharMarks, getMarkedColors, lineFingerprint, addCommandSpans, removeCommandSpans, getCommandSpans, clearCommandSpans, getCommandGroups, getFoldedGroups, hasAnyFold, isGroupFolded, foldGroup, foldGroups, unfoldGroup, unfoldAllGroups, type CharMarkInput, type CommandSpan, type CommandGroup, type SearchLocateDetail } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { usePaneStore } from "../stores/paneStore";
@@ -159,6 +159,9 @@ let AI_DANGER = getTheme(cfg.config.theme).ui.danger;
 let AI_ROW_BG = getTheme(cfg.config.theme).term.bg;
 let AI_PANEL_BG = getTheme(cfg.config.theme).term.bg;
 let AI_CAND_BG = getTheme(cfg.config.theme).term.bg;
+/** 折叠条底色/文字色（随主题刷新，与终端底色混合避免透明叠色；初值用终端底色，绘制首帧前已由主题初始化） */
+let FOLD_BAR_BG = getTheme(cfg.config.theme).term.bg;
+let FOLD_BAR_FG = getTheme(cfg.config.theme).ui.fgMuted;
 /** gutter 时间固定位数（HH:MM:SS = 8 字符） */
 const TIME_CHARS = 8;
 /** gutter 占用字符宽（含行号/时间区与右留白）；未开启任何增强返回 0；行号宽度由 lnWidth 动态给定 */
@@ -497,8 +500,11 @@ const reconnect = async () => {
   const oldId = props.sessionId ?? "";
   const newId = pane.rebindSession(oldId);
   if (!newId) return;
-  // 旧会话的网格已不存在：命令粗体登记按旧 sessionId 一并丢弃，避免残留
-  if (oldId) clearCommandSpans(oldId);
+  // 旧会话的网格已不存在：命令粗体登记与折叠状态按旧 sessionId 一并丢弃，避免残留
+  if (oldId) {
+    cancelFoldsForSession(oldId);
+    clearCommandSpans(oldId);
+  }
   reconnecting = true;
   try {
     await nextTick(); // paneStore 已换绑，此刻 props.sessionId 才是新 id
@@ -524,6 +530,11 @@ watch(
     if (dead) {
       hideSuggest();
       hideStarting();
+      // 断线进入冻结画面：自动取消折叠，让完整画面可见，重连后从干净状态开始
+      if (props.sessionId) {
+        cancelFoldsForSession(props.sessionId);
+        dirty = true;
+      }
     }
     // 断开那一刻 act 仍为 true，becameActive 为 false，保留原有画面等用户主动重连
     if (becameActive && dead) void reconnect();
@@ -593,6 +604,10 @@ const fitCanvas = (rect: DOMRect, sendResize = true) => {
   const changed = nc !== cols || nr !== rows;
   cols = nc;
   rows = nr;
+  // resize 会触发后端 reflow 重排历史行，折叠区间随即失效：几何变化即取消本会话折叠
+  if (changed && hasAnyFold(props.sessionId ?? "")) {
+    cancelFoldsForSession(props.sessionId ?? "");
+  }
   dirty = true; // 物理尺寸变了必须重绘
   // 位图尺寸 = 容器 CSS 尺寸 × dpr，与 CSS width/height:100% 严格 1:1，不发生任何拉伸。
   // 不能按 rows*cellH 设高度：缩放后 cellH 变化而后端 rows 尚未同步时，两者差距会被
@@ -687,6 +702,8 @@ const applyTermPalette = () => {
   AI_ROW_BG = mixHex(t.ui.accent, t.term.bg, 0.16);
   AI_PANEL_BG = mixHex(t.ui.accent, t.term.bg, 0.05);
   AI_CAND_BG = mixHex(t.ui.accent, t.term.bg, 0.26);
+  FOLD_BAR_BG = mixHex(t.ui.accent, t.term.bg, 0.12);
+  FOLD_BAR_FG = t.ui.fgMuted;
   // 主题切换可能改了 CSS 变量 --border-strong，同步刷新滚动条色
   SCROLLBAR_COLOR = getComputedStyle(document.documentElement).getPropertyValue("--border-strong").trim() || "#45475a";
   dirty = true;
@@ -777,7 +794,7 @@ const sliceRunCells = (text: string, a: number, b: number): string => {
  * 字体只打包了 Regular，粗体由浏览器合成为伪粗体，字宽推进不变，网格不会错位。
  */
 const drawBoldRange = (
-  line: LineSnapshot,
+  line: RowLine,
   c0: number,
   c1: number,
   expected: string,
@@ -830,23 +847,48 @@ const drawCommandBold = (gw: number) => {
   const snap = snapshot;
   const sid = props.sessionId;
   if (!snap || snap.is_alt || !sid || aiActive.value) return;
+  const layout = ensureFoldLayout();
+  const foldActive = layout.folds.length > 0;
   const spans = getCommandSpans(sid);
   if (spans) {
-    for (const line of snap.lines) {
-      const sp = spans.get(line.line_no);
-      if (sp) drawBoldRange(line, sp.c0, sp.c1, sp.text, false, line.row * cellH, gw);
+    if (foldActive) {
+      // 折叠态：rowLineBuf/rowFoldBuf 已由 draw() 的 prepareFoldRows 填好，行 y 直接取屏行 * cellH
+      for (let r = 0; r < rows; r++) {
+        const line = rowLineBuf[r];
+        if (!line) continue;
+        const sp = spans.get(line.line_no);
+        if (sp) drawBoldRange(line, sp.c0, sp.c1, sp.text, false, r * cellH, gw);
+      }
+    } else {
+      for (const line of snap.lines) {
+        const sp = spans.get(line.line_no);
+        if (sp) drawBoldRange(line, sp.c0, sp.c1, sp.text, false, line.row * cellH, gw);
+      }
     }
   }
   // 当前输入行只在实时区绘制：回看历史时提示符不可见，粗体范围也没有意义
-  if (snap.display_offset === 0 && inputStartLineNo >= 0 && lineBuf) {
+  const atBottom = foldActive ? isFoldAtBottom(layout) : snap.display_offset === 0;
+  if (atBottom && inputStartLineNo >= 0 && lineBuf) {
     const sig = `${inputStartLineNo}:${inputStartCol}:${snap.cols}:${lineBuf}`;
     if (sig !== curSpanSig) {
       curSpanSig = sig;
       curSpans = buildCommandSpans(inputStartLineNo, inputStartCol, lineBuf, snap.cols);
     }
-    for (const sp of curSpans) {
-      const line = snap.lines.find((l) => l.line_no === sp.lineNo);
-      if (line) drawBoldRange(line, sp.c0, sp.c1, sp.text, true, line.row * cellH, gw);
+    if (foldActive) {
+      for (const sp of curSpans) {
+        for (let r = 0; r < rows; r++) {
+          const line = rowLineBuf[r];
+          if (line && line.line_no === sp.lineNo) {
+            drawBoldRange(line, sp.c0, sp.c1, sp.text, true, r * cellH, gw);
+            break;
+          }
+        }
+      }
+    } else {
+      for (const sp of curSpans) {
+        const line = snap.lines.find((l) => l.line_no === sp.lineNo);
+        if (line) drawBoldRange(line, sp.c0, sp.c1, sp.text, true, line.row * cellH, gw);
+      }
     }
   }
 };
@@ -864,6 +906,799 @@ const scrollbarThumb = (viewH: number, history: number, offset: number, rows: nu
   const pos = (history - offset) / history;
   // 轨道长度 clamp 到非负：thumb 高于视口时贴顶，不产生负 y（DEF-05）
   return { y: pos * Math.max(0, viewH - thumbH), h: thumbH };
+};
+
+// ===== 命令输出折叠（纯前端虚拟视图） =====
+// 设计要点：
+// - 折叠只改「屏幕显示哪些行」，不改后端 Terminal 缓冲区：折叠视图激活时，后端固定在
+//   display_offset=0（实时底部），前端把 1..history_rows+rows 的逻辑行按折叠区间替换成
+//   「命令行 + 折叠条」，视口偏移与滚动全部在本地虚拟坐标上计算。
+// - 无折叠时仍走原有快照行与后端 display_offset 路径，不增加热路径开销。
+// - 折叠区间按命令组动态计算：非最后一条命令隐藏到下一命令首行之前；最后一条命令隐藏
+//   到当前光标行之前（保留底部提示符/输入行，新输出持续并入隐藏区，折叠条 N 实时增长）。
+// - 折叠视图视口之外的历史行通过 term_fetch_lines 按绝对行号批量取回并缓存，避免整段拉取。
+
+/** 绘制/交互统一使用的行数据（快照行或多取行缓存行均可赋值） */
+interface RowLine {
+  line_no: number;
+  runs: RunSnapshot[];
+  timestamp: number;
+}
+
+/** 一个生效中的折叠区间（逻辑行号 1-based） */
+interface FoldRange {
+  /** 所属命令组首行 line_no（折叠状态主键，点击折叠条/右键展开都按它定位） */
+  groupStart: number;
+  /** 隐藏区间起止（含端点） */
+  hiddenStart: number;
+  hiddenEnd: number;
+  /** 被隐藏的逻辑行数（折叠条展示的 N） */
+  count: number;
+  /** 折叠条在虚拟行序列中的 0-based 位置（隐藏区间被替换成一行折叠条） */
+  barVirt: number;
+  /** 本折叠之前累计减少的虚拟行数 */
+  savedBefore: number;
+  /** 含本折叠累计减少的虚拟行数 */
+  savedAfter: number;
+}
+
+interface FoldLayout {
+  /** 按 hiddenStart/barVirt 升序的生效折叠区间 */
+  folds: FoldRange[];
+  totalLogical: number;
+  totalVirtual: number;
+  /** 虚拟视图最大 top 索引（0 = 顶；maxTop = 实时底部） */
+  maxTop: number;
+}
+
+interface FetchedLinesPayload {
+  session_id: string;
+  lines: RowLine[];
+}
+
+const FOLD_LINE_CACHE_MAX = 2048;
+const FOLD_FETCH_MAX = 4096;
+
+/** 视口外行的只读缓存：line_no → 行数据（Map 插入序兼做简易淘汰队列） */
+const foldLineCache = new Map<number, RowLine>();
+/** 最近请求过的行号 → 请求时间：防止后端忽略越界行时每帧重复发 IPC */
+const foldRequested = new Map<number, number>();
+/** 缓存代际：清缓存/切换会话后递增，用于丢弃迟到的 term_fetch_lines 响应 */
+let foldCacheGen = 0;
+let foldFetchInFlight = false;
+
+/** 折叠视图本地视口 top（虚拟行索引）与「是否贴底」标记；非响应式，标脏后由 rAF 重绘 */
+let foldViewTop = 0;
+let foldPinnedBottom = true;
+let foldLayoutCache: FoldLayout | null = null;
+let foldLayoutDirty = true;
+
+/** 绘制时复用的行缓冲（每帧按 rows 覆写引用，不 clone 行数据） */
+const rowLineBuf: (RowLine | null)[] = [];
+const rowFoldBuf: (FoldRange | null)[] = [];
+const missingLineScratch: number[] = [];
+
+/** 当前快照光标所在绝对行号（与 line_no 同源；alt 时也返回公式值，调用方按需排除） */
+const cursorLineNoOf = (s: TermSnapshot): number => s.history_rows + s.cursor_y + 1;
+
+/** 清空取行缓存并作废在途请求（不触碰折叠状态） */
+const resetFoldCache = (): void => {
+  foldLineCache.clear();
+  foldRequested.clear();
+  foldCacheGen += 1;
+};
+
+/** 复位折叠视图本地状态（切换会话/重连/断开/卸载时调用） */
+const resetFoldViewLocal = (): void => {
+  resetFoldCache();
+  foldLayoutCache = null;
+  foldLayoutDirty = true;
+  foldViewTop = 0;
+  foldPinnedBottom = true;
+  pendingScroll = 0;
+};
+
+/** 按绝对行号取行：优先当前快照窗口（O(1) 下标），其次取行缓存 */
+const getLineEntry = (lineNo: number): RowLine | null => {
+  const snap = snapshot;
+  if (snap) {
+    const first = snap.history_rows + 1 - snap.display_offset;
+    const idx = lineNo - first;
+    if (idx >= 0 && idx < snap.lines.length) {
+      const line = snap.lines[idx];
+      if (line && line.line_no === lineNo) return line;
+    }
+  }
+  return foldLineCache.get(lineNo) ?? null;
+};
+
+/** 把缺失行号批量排队到后端取行（一次视口缺失量 <= rows，上限 FOLD_FETCH_MAX） */
+const scheduleFoldFetch = (lineNos: number[]): void => {
+  const sid = props.sessionId;
+  if (!sid || lineNos.length === 0) return;
+  if (foldFetchInFlight) return;
+  // 近期已请求过仍缺失的行不重复请求：后端对越界行会静默忽略，避免每帧循环 IPC
+  const now = performance.now();
+  if (foldRequested.size > FOLD_FETCH_MAX) {
+    for (const [ln, ts] of foldRequested) {
+      if (now - ts >= 2000) foldRequested.delete(ln);
+    }
+  }
+  const ids: number[] = [];
+  for (const ln of lineNos) {
+    if (ids.length >= FOLD_FETCH_MAX) break;
+    const askedAt = foldRequested.get(ln);
+    if (askedAt !== undefined && now - askedAt < 2000) continue;
+    foldRequested.set(ln, now);
+    ids.push(ln);
+  }
+  if (ids.length === 0) return;
+  foldFetchInFlight = true;
+  const gen = foldCacheGen;
+  invoke<FetchedLinesPayload>("term_fetch_lines", { sessionId: sid, lineNos: ids })
+    .then((res) => {
+      if (disposed || gen !== foldCacheGen || props.sessionId !== sid) return;
+      const returned = new Set<number>();
+      for (const line of res.lines) {
+        returned.add(line.line_no);
+        // 重新插入到队尾，保持 Map 尾部是最新使用
+        foldLineCache.delete(line.line_no);
+        foldLineCache.set(line.line_no, { line_no: line.line_no, runs: line.runs, timestamp: line.timestamp });
+      }
+      // 只有确实取回的行才清除防重复标记；后端忽略的越界行保留时间戳，避免每帧重发
+      for (const ln of ids) {
+        if (returned.has(ln)) foldRequested.delete(ln);
+      }
+      if (foldLineCache.size > FOLD_LINE_CACHE_MAX) {
+        let drop = foldLineCache.size - FOLD_LINE_CACHE_MAX;
+        for (const key of foldLineCache.keys()) {
+          if (drop <= 0) break;
+          foldLineCache.delete(key);
+          drop -= 1;
+        }
+      }
+      // 新取回的行可能暴露命令头内容已被复用（行号复用校验）→ 触发布局重算
+      foldLayoutDirty = true;
+      dirty = true;
+    })
+    .catch((err) => {
+      console.warn(`term_fetch_lines failed for ${sid}:`, err);
+    })
+    .finally(() => {
+      foldFetchInFlight = false;
+    });
+};
+
+/** 命令组各命令行内容是否仍与登记文本一致（行号复用后失效校验） */
+const groupHeaderValid = (group: CommandGroup): boolean => {
+  for (const sp of group.spans) {
+    const line = getLineEntry(sp.lineNo);
+    // 不在当前快照/缓存中的命令行无法校验，暂按有效（取回后再校验）
+    if (!line) continue;
+    if (rowSubText(line.runs, sp.c0, sp.c1) !== sp.text) return false;
+  }
+  return true;
+};
+
+/** 按当前快照 + 折叠状态计算虚拟布局；不修改视口位置 */
+const computeFoldLayout = (): FoldLayout => {
+  const snap = snapshot;
+  if (!snap) {
+    return { folds: [], totalLogical: 0, totalVirtual: 0, maxTop: 0 };
+  }
+  const totalLogical = snap.history_rows + snap.rows;
+  const sid = props.sessionId;
+  const empty: FoldLayout = {
+    folds: [],
+    totalLogical,
+    totalVirtual: totalLogical,
+    maxTop: Math.max(0, totalLogical - rows),
+  };
+  if (!sid || snap.is_alt) return empty;
+  const groups = getCommandGroups(sid);
+  const folded = getFoldedGroups(sid);
+  if (!groups || groups.length === 0 || !folded || folded.size === 0) return empty;
+  const cursorLn = cursorLineNoOf(snap);
+  const folds: FoldRange[] = [];
+  const stale: number[] = [];
+  let saved = 0;
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i];
+    if (!folded.has(g.startLine)) continue;
+    if (!groupHeaderValid(g)) {
+      stale.push(g.startLine);
+      continue;
+    }
+    const hiddenStart = g.endLine + 1;
+    const next = groups[i + 1];
+    const hiddenEnd = next ? next.startLine - 1 : foldTailEndLine(cursorLn);
+    // 没有输出可隐藏（如刚提交还没输出/空命令）时不产出折叠条
+    if (hiddenEnd < hiddenStart) {
+      stale.push(g.startLine);
+      continue;
+    }
+    const count = hiddenEnd - hiddenStart + 1;
+    const savedBefore = saved;
+    const barVirt = hiddenStart - 1 - savedBefore;
+    saved += count - 1;
+    folds.push({
+      groupStart: g.startLine,
+      hiddenStart,
+      hiddenEnd,
+      count,
+      barVirt,
+      savedBefore,
+      savedAfter: saved,
+    });
+  }
+  if (stale.length) {
+    // 失效折叠（内容已被覆盖/无输出）自动取消，避免继续隐藏无关行
+    for (const ln of stale) unfoldGroup(sid, ln);
+  }
+  const totalVirtual = totalLogical - saved;
+  return {
+    folds,
+    totalLogical,
+    totalVirtual,
+    maxTop: Math.max(0, totalVirtual - rows),
+  };
+};
+
+/** 重新计算折叠布局并同步本地视口（贴底时始终对齐实时底部） */
+const ensureFoldLayout = (): FoldLayout => {
+  if (foldLayoutDirty || !foldLayoutCache) {
+    foldLayoutCache = computeFoldLayout();
+    foldLayoutDirty = false;
+  }
+  const layout = foldLayoutCache;
+  if (layout.folds.length > 0) {
+    if (foldPinnedBottom) foldViewTop = layout.maxTop;
+    if (foldViewTop < 0) foldViewTop = 0;
+    else if (foldViewTop > layout.maxTop) foldViewTop = layout.maxTop;
+    // 顶行被布局变化钳到底部时视为回到底部，后续新输出继续贴底跟随
+    if (foldViewTop >= layout.maxTop) foldPinnedBottom = true;
+  } else {
+    foldViewTop = 0;
+    foldPinnedBottom = true;
+  }
+  return layout;
+};
+
+/** 虚拟索引 v 处是否为折叠条：返回对应区间或 null（二分 O(log F)） */
+const foldAtVirtual = (layout: FoldLayout, v: number): FoldRange | null => {
+  const folds = layout.folds;
+  let lo = 0;
+  let hi = folds.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const bv = folds[mid].barVirt;
+    if (bv === v) return folds[mid];
+    if (bv < v) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return null;
+};
+
+/** 逻辑行号 lineNo 是否落在某个折叠隐藏区间内（二分 O(log F)） */
+const findHiddenFold = (layout: FoldLayout, lineNo: number): FoldRange | null => {
+  const folds = layout.folds;
+  let lo = 0;
+  let hi = folds.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const f = folds[mid];
+    if (lineNo > f.hiddenEnd) lo = mid + 1;
+    else if (lineNo < f.hiddenStart) hi = mid - 1;
+    else return f;
+  }
+  return null;
+};
+
+/** 虚拟索引 → 逻辑行号（调用方需先排除折叠条位置；越界返回 0） */
+const lineNoAtVirtual = (layout: FoldLayout, v: number): number => {
+  if (v < 0 || v >= layout.totalVirtual) return 0;
+  const folds = layout.folds;
+  if (folds.length === 0) return v + 1;
+  let lo = 0;
+  let hi = folds.length - 1;
+  let hit = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (folds[mid].barVirt <= v) {
+      hit = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (hit < 0) return v + 1;
+  const f = folds[hit];
+  if (f.barVirt === v) return 0;
+  return f.hiddenEnd + (v - f.barVirt);
+};
+
+/** 逻辑行号 → 它在虚拟序列中的位置（隐藏行映射到所属折叠条位置） */
+const virtOfLine = (layout: FoldLayout, lineNo: number): number => {
+  const hidden = findHiddenFold(layout, lineNo);
+  if (hidden) return hidden.barVirt;
+  const folds = layout.folds;
+  let lo = 0;
+  let hi = folds.length - 1;
+  let hit = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (folds[mid].hiddenEnd < lineNo) {
+      hit = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  const saved = hit >= 0 ? folds[hit].savedAfter : 0;
+  return lineNo - 1 - saved;
+};
+
+/** 虚拟视口顶行对应的逻辑行号（顶行是折叠条时取隐藏区间起始行） */
+const logicalForTop = (layout: FoldLayout, topVirt: number): number => {
+  if (layout.folds.length === 0) return topVirt + 1;
+  const v = Math.max(0, Math.min(Math.max(0, layout.totalVirtual - 1), topVirt));
+  const bar = foldAtVirtual(layout, v);
+  if (bar) return bar.hiddenStart;
+  return lineNoAtVirtual(layout, v);
+};
+
+/** 屏幕行 → 折叠条（非折叠条返回 null） */
+const foldBarAtScreenRow = (row: number): FoldRange | null => {
+  const layout = ensureFoldLayout();
+  if (layout.folds.length === 0) return null;
+  const v = foldViewTop + row;
+  if (v < 0 || v >= layout.totalVirtual) return null;
+  return foldAtVirtual(layout, v);
+};
+
+/** 屏幕行 → 绝对行号（折叠条/越界返回 0） */
+const lineNoAtScreenRow = (row: number): number => {
+  const layout = ensureFoldLayout();
+  if (layout.folds.length === 0) {
+    const snap = snapshot;
+    if (!snap) return 0;
+    const direct = snap.lines[row];
+    if (direct && direct.row === row) return direct.line_no;
+    const found = snap.lines.find((l) => l.row === row);
+    return found ? found.line_no : 0;
+  }
+  const v = foldViewTop + row;
+  if (v < 0 || v >= layout.totalVirtual) return 0;
+  if (foldAtVirtual(layout, v)) return 0;
+  return lineNoAtVirtual(layout, v);
+};
+
+/** 屏幕行 → 行数据（折叠条/越界返回 null） */
+const lineAtScreenRow = (row: number): RowLine | null => {
+  const ln = lineNoAtScreenRow(row);
+  return ln > 0 ? getLineEntry(ln) : null;
+};
+
+/** 快照网格行（后端 0-based 屏上行）→ 行数据；输入跟踪按后端行号取行，与虚拟屏行无关 */
+const lineAtSnapshotRow = (snap: TermSnapshot, row: number): RowLine | null => {
+  const direct = snap.lines[row];
+  if (direct && direct.row === row) return direct;
+  return snap.lines.find((l) => l.row === row) ?? null;
+};
+
+/**
+ * 最后一条命令折叠时隐藏区的结束行：光标行之上，且不吞掉正在编辑的输入行。
+ * 长命令自动折行时光标会落到下一行，若只看 cursorLn-1 会把当前输入的前几行折进
+ * 上一条命令的输出区，表现为「照着打字却看不到自己前面敲了什么」。
+ */
+const foldTailEndLine = (cursorLn: number): number => {
+  let end = cursorLn - 1;
+  if (inputStartLineNo > 0 && inputStartLineNo <= cursorLn) {
+    end = Math.min(end, inputStartLineNo - 1);
+  }
+  return end;
+};
+
+/**
+ * 填充一帧的虚拟行缓冲（draw 调用，热路径零 clone：只存行引用）。
+ * 缺失行累计到 missingLineScratch 后一次性批量取回，并下一帧补画。
+ */
+const prepareFoldRows = (layout: FoldLayout): void => {
+  rowLineBuf.length = rows;
+  rowFoldBuf.length = rows;
+  missingLineScratch.length = 0;
+  for (let r = 0; r < rows; r++) {
+    rowFoldBuf[r] = null;
+    rowLineBuf[r] = null;
+    const v = foldViewTop + r;
+    if (v < 0 || v >= layout.totalVirtual) continue;
+    const bar = foldAtVirtual(layout, v);
+    if (bar) {
+      rowFoldBuf[r] = bar;
+      continue;
+    }
+    const ln = lineNoAtVirtual(layout, v);
+    if (!ln) continue;
+    const line = getLineEntry(ln);
+    rowLineBuf[r] = line;
+    if (!line) missingLineScratch.push(ln);
+  }
+  if (missingLineScratch.length) scheduleFoldFetch(missingLineScratch);
+};
+
+/** 某逻辑行当前显示的屏幕行（不可见返回 -1） */
+const screenRowOfLine = (layout: FoldLayout, lineNo: number): number => {
+  if (findHiddenFold(layout, lineNo)) return -1;
+  const v = virtOfLine(layout, lineNo);
+  const row = v - foldViewTop;
+  return row >= 0 && row < rows ? row : -1;
+};
+
+/** 折叠视图是否处于实时底部（普通视图对应 display_offset === 0） */
+const isFoldAtBottom = (layout: FoldLayout): boolean => layout.maxTop <= 0 || foldViewTop >= layout.maxTop;
+
+/** 当前是否位于实时底部（光标闪烁/候选提示/光标绘制共用判据） */
+const isAtLiveBottom = (): boolean => {
+  const snap = snapshot;
+  if (!snap) return false;
+  const layout = ensureFoldLayout();
+  if (layout.folds.length > 0) return isFoldAtBottom(layout);
+  return snap.display_offset === 0;
+};
+
+/** 光标所在屏幕行（不可见或非实时区返回 -1） */
+const cursorScreenRow = (): number => {
+  const snap = snapshot;
+  if (!snap) return -1;
+  const layout = ensureFoldLayout();
+  if (layout.folds.length > 0) {
+    if (!isFoldAtBottom(layout)) return -1;
+    const ln = cursorLineNoOf(snap);
+    if (findHiddenFold(layout, ln)) return -1;
+    const row = virtOfLine(layout, ln) - foldViewTop;
+    return row >= 0 && row < rows ? row : -1;
+  }
+  const row = snap.cursor_y - snap.display_offset;
+  return row >= 0 && row < snap.rows ? row : -1;
+};
+
+/** 当前可见行的行数据列表（冷路径：复制/高亮/右键/补标使用） */
+const collectVisibleLines = (): RowLine[] => {
+  const out: RowLine[] = [];
+  const snap = snapshot;
+  if (!snap) return out;
+  const layout = ensureFoldLayout();
+  if (layout.folds.length === 0) return snap.lines as RowLine[];
+  for (let r = 0; r < rows; r++) {
+    const line = lineAtScreenRow(r);
+    if (line) out.push(line);
+  }
+  return out;
+};
+
+/** 需要遍历可见行的操作（高亮/补标）取行来源：折叠态只含可见行，普通态保持快照原数组 */
+const visibleLinesForOps = (snap: TermSnapshot): RowLine[] => {
+  const layout = ensureFoldLayout();
+  return layout.folds.length > 0 ? collectVisibleLines() : (snap.lines as RowLine[]);
+};
+
+/** 当前可见视口的首/末逻辑行号（折叠视图跳过折叠条与空行） */
+const visibleLineEdges = (): { first: number; last: number } | null => {
+  const snap = snapshot;
+  if (!snap) return null;
+  const layout = ensureFoldLayout();
+  if (layout.folds.length === 0) {
+    const first = snap.lines[0]?.line_no;
+    const last = snap.lines[snap.lines.length - 1]?.line_no;
+    return first !== undefined && last !== undefined ? { first, last } : null;
+  }
+  let first = 0;
+  let last = 0;
+  for (let r = 0; r < rows; r++) {
+    const ln = lineNoAtScreenRow(r);
+    if (!ln) continue;
+    if (!first) first = ln;
+    last = ln;
+  }
+  return first ? { first, last } : null;
+};
+
+/** 折叠虚拟滚动条几何（无滚动空间返回 null） */
+const foldScrollbarThumb = (viewH: number, layout: FoldLayout) => {
+  if (layout.maxTop <= 0) return null;
+  const total = Math.max(1, layout.totalVirtual);
+  const thumbH = Math.max(24, (rows / total) * viewH);
+  // top=0（顶）→ pos=0 贴顶；top=maxTop（底）→ pos=1 贴底（与普通滚动条方向一致）
+  const pos = layout.maxTop > 0 ? foldViewTop / layout.maxTop : 1;
+  return { y: pos * Math.max(0, viewH - thumbH), h: thumbH };
+};
+
+/** 当前会话是否可滚动（供滚动条绘制/亮度动画判断） */
+const hasScrollableContent = (): boolean => {
+  if (!snapshot) return false;
+  const layout = ensureFoldLayout();
+  if (layout.folds.length > 0) return layout.maxTop > 0;
+  return snapshot.history_rows > 0;
+};
+
+/**
+ * 折叠状态变更统一入口：记录变更前后的虚拟视口锚点，完成普通视图 ↔ 折叠视图切换。
+ * - 首次进入折叠视图：保持当前顶行位置；原先在实时底部则贴底；并让后端回到 offset=0，
+ *   使后续新输出持续更新快照底部窗口。
+ * - 折叠视图内增减折叠：保持顶行逻辑位置（贴底时继续贴底）。
+ * - 全部展开回到普通视图：按原顶行换算出后端 display_offset；原先贴底则回到底部。
+ */
+const applyFoldMutation = (mutate: () => void, opts?: { preserveVirt?: number }): void => {
+  const oldLayout = ensureFoldLayout();
+  const wasActive = oldLayout.folds.length > 0;
+  const oldPinned = foldPinnedBottom;
+  const oldTopLine = wasActive ? logicalForTop(oldLayout, foldViewTop) : 0;
+  mutate();
+  foldLayoutDirty = true;
+  const newLayout = computeFoldLayout();
+  foldLayoutCache = newLayout;
+  foldLayoutDirty = false;
+  const nowActive = newLayout.folds.length > 0;
+  const sid = props.sessionId;
+  if (nowActive && wasActive) {
+    if (oldPinned) {
+      foldPinnedBottom = true;
+      foldViewTop = newLayout.maxTop;
+    } else {
+      const v = opts?.preserveVirt ?? virtOfLine(newLayout, oldTopLine);
+      foldViewTop = Math.max(0, Math.min(newLayout.maxTop, v));
+      foldPinnedBottom = foldViewTop >= newLayout.maxTop;
+    }
+  } else if (nowActive && !wasActive) {
+    const snap = snapshot;
+    const offset = snap?.display_offset ?? 0;
+    if (!snap || offset === 0) {
+      foldPinnedBottom = true;
+      foldViewTop = newLayout.maxTop;
+    } else {
+      const topLine = snap.history_rows + 1 - offset;
+      const v = virtOfLine(newLayout, topLine);
+      foldViewTop = Math.max(0, Math.min(newLayout.maxTop, v));
+      foldPinnedBottom = foldViewTop >= newLayout.maxTop;
+      if (sid) {
+        pendingScroll = 0;
+        invoke("term_scroll_to", { sessionId: sid, offset: 0 }).catch((err) =>
+          console.warn(`term_scroll_to(0) failed for ${sid}:`, err),
+        );
+      }
+    }
+  } else if (!nowActive && wasActive) {
+    foldViewTop = 0;
+    foldPinnedBottom = true;
+    const snap = snapshot;
+    if (snap && sid) {
+      // 原先在底部：直接回实时底部；否则把原虚拟顶行换算成后端 offset 保持阅读位置
+      const offset = oldPinned
+        ? 0
+        : Math.max(0, Math.min(snap.history_rows, snap.history_rows + 1 - oldTopLine));
+      if (offset !== snap.display_offset) {
+        pendingScroll = 0;
+        invoke("term_scroll_to", { sessionId: sid, offset }).catch((err) =>
+          console.warn(`term_scroll_to(${offset}) failed for ${sid}:`, err),
+        );
+      }
+    }
+  } else {
+    foldViewTop = 0;
+    foldPinnedBottom = true;
+  }
+  // 折叠切换会改变滚动模式（本地虚拟视口 ↔ 后端 offset），丢弃未 flush 的旧累积避免串模式滚动
+  pendingScroll = 0;
+  dirty = true;
+};
+
+/** 取消某会话全部折叠并复位本地折叠视图（清屏/alt/断线/换绑/resize 使用） */
+const cancelFoldsForSession = (sid: string): void => {
+  if (!sid) return;
+  const had = hasAnyFold(sid);
+  unfoldAllGroups(sid);
+  if (sid === props.sessionId) {
+    resetFoldViewLocal();
+  }
+  if (had) dirty = true;
+};
+
+/** 本地虚拟视口滚动（正 delta 向历史/上，负 delta 向底部/下；与后端 term_scroll 符号一致） */
+const scrollFoldView = (delta: number): boolean => {
+  const layout = ensureFoldLayout();
+  if (layout.folds.length === 0) return false;
+  if (delta === 0) return true;
+  // 正 delta = 向上回看 = top 减小
+  const next = Math.max(0, Math.min(layout.maxTop, foldViewTop - delta));
+  if (next !== foldViewTop) {
+    foldViewTop = next;
+    foldPinnedBottom = foldViewTop >= layout.maxTop;
+    // 折叠视图不回灌快照，离开底部时主动收起依赖提示符位置的浮层
+    if (!foldPinnedBottom) {
+      if (suggestions.value.length) hideSuggest();
+      if (aiActive.value) ai.close();
+    }
+    scrollbar.lastTouch = performance.now();
+    dirty = true;
+  }
+  return true;
+};
+
+/** 折叠视口定位到指定逻辑行并尽量居中（搜索跳转用） */
+const positionFoldViewAtLine = (layout: FoldLayout, lineNo: number): void => {
+  const v = virtOfLine(layout, lineNo);
+  const prev = foldViewTop;
+  const next = Math.max(0, Math.min(layout.maxTop, v - Math.floor(rows / 2)));
+  foldViewTop = next;
+  foldPinnedBottom = next >= layout.maxTop;
+  if (next !== prev) scrollbar.lastTouch = performance.now();
+  dirty = true;
+};
+
+/** 普通视图下把指定逻辑行滚动到视口中部（后端 offset 坐标） */
+const scrollBackendToLine = (lineNo: number, snap: TermSnapshot): void => {
+  const sid = props.sessionId;
+  if (!sid) return;
+  const offset = Math.max(
+    0,
+    Math.min(snap.history_rows, snap.history_rows + 1 - lineNo + Math.floor(snap.rows / 2)),
+  );
+  if (offset !== snap.display_offset) {
+    pendingScroll = 0;
+    invoke("term_scroll_to", { sessionId: sid, offset }).catch((err) =>
+      console.warn(`term_scroll_to(${offset}) failed for ${sid}:`, err),
+    );
+  }
+};
+
+/** 快照变化时处理折叠失效条件（alt/清屏/resize/历史行号复用）并标脏布局 */
+const handleSnapshotFoldTransitions = (prev: TermSnapshot | null, next: TermSnapshot): void => {
+  const sid = props.sessionId;
+  if (!sid) return;
+  const enteredAlt = next.is_alt && (!prev || !prev.is_alt);
+  const dimsChanged =
+    !!prev && (prev.cols !== next.cols || prev.rows !== next.rows);
+  const historyShrank = !!prev && next.history_rows < prev.history_rows;
+  if (enteredAlt || dimsChanged || historyShrank) {
+    resetFoldCache();
+    cancelFoldsForSession(sid);
+  } else if (next.is_alt && hasAnyFold(sid)) {
+    resetFoldCache();
+    cancelFoldsForSession(sid);
+  }
+  // 历史区满后继续输出会发生 ring buffer 轮转：line_no 映射整体平移（旧行被复用）。
+  // 仅当历史行数不变、视口顶行号不变而内容指纹变化时判定为轮转，取消折叠并按需清缓存。
+  if (
+    prev &&
+    hasAnyFold(sid) &&
+    !next.is_alt &&
+    next.history_rows > 0 &&
+    prev.history_rows === next.history_rows &&
+    prev.cols === next.cols &&
+    prev.rows === next.rows &&
+    prev.display_offset === next.display_offset
+  ) {
+    const prevTopNo = prev.history_rows + 1 - prev.display_offset;
+    const nextTopNo = next.history_rows + 1 - next.display_offset;
+    const a = prev.lines[0];
+    const b = next.lines[0];
+    if (
+      prevTopNo === nextTopNo &&
+      a &&
+      b &&
+      a.line_no === prevTopNo &&
+      b.line_no === nextTopNo &&
+      lineFingerprint(a) !== lineFingerprint(b)
+    ) {
+      resetFoldCache();
+      cancelFoldsForSession(sid);
+    }
+  }
+  // 折叠视图要求后端停在实时底部（display_offset=0）：任何来源把后端滚走时拉回，
+  // 保持快照窗口始终是实时底部坐标系，折叠布局与取行索引不漂移。
+  if (hasAnyFold(sid) && !next.is_alt && next.display_offset > 0) {
+    pendingScroll = 0;
+    invoke("term_scroll_to", { sessionId: sid, offset: 0 }).catch((err) =>
+      console.warn(`term_scroll_to(0) failed for ${sid}:`, err),
+    );
+  }
+  // 无折叠且上一帧布局也无折叠时不标脏：保持无折叠路径零布局重算开销
+  if (hasAnyFold(sid) || (foldLayoutCache && foldLayoutCache.folds.length > 0)) {
+    foldLayoutDirty = true;
+  }
+};
+
+/** 计算某命令在当前快照下的输出范围（含最后一个命令动态到光标行之上）；不可折叠返回 null */
+const outputRangeOfGroup = (group: CommandGroup, groups: readonly CommandGroup[], index: number, cursorLn: number) => {
+  if (!groupHeaderValid(group)) return null;
+  const outStart = group.endLine + 1;
+  const next = groups[index + 1];
+  const outEnd = next ? next.startLine - 1 : foldTailEndLine(cursorLn);
+  if (outEnd < outStart) return null;
+  return { outStart, outEnd, count: outEnd - outStart + 1 };
+};
+
+/** 列出当前所有可折叠命令（用于「折叠所有命令」与菜单启用判断） */
+const listFoldableGroups = (): { group: CommandGroup; count: number }[] => {
+  const snap = snapshot;
+  const sid = props.sessionId;
+  if (!snap || !sid || snap.is_alt) return [];
+  const groups = getCommandGroups(sid);
+  if (!groups || groups.length === 0) return [];
+  const cursorLn = cursorLineNoOf(snap);
+  const out: { group: CommandGroup; count: number }[] = [];
+  for (let i = 0; i < groups.length; i++) {
+    const range = outputRangeOfGroup(groups[i], groups, i, cursorLn);
+    if (range) out.push({ group: groups[i], count: range.count });
+  }
+  return out;
+};
+
+/** 右键位置所属命令：命令行、输出区或折叠条；无法归属返回 null */
+const commandGroupAtScreenRow = (
+  row: number,
+): { group: CommandGroup; folded: boolean; canFold: boolean } | null => {
+  const snap = snapshot;
+  const sid = props.sessionId;
+  if (!snap || !sid || snap.is_alt) return null;
+  const groups = getCommandGroups(sid);
+  if (!groups || groups.length === 0) return null;
+  const layout = ensureFoldLayout();
+  // 折叠条直接按 groupStart 定位所属命令
+  const bar = layout.folds.length ? foldBarAtScreenRow(row) : null;
+  if (bar) {
+    const g = groups.find((it) => it.startLine === bar.groupStart);
+    if (!g) return null;
+    return { group: g, folded: true, canFold: false };
+  }
+  const ln = lineNoAtScreenRow(row);
+  if (!ln) return null;
+  const cursorLn = cursorLineNoOf(snap);
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i];
+    const range = outputRangeOfGroup(g, groups, i, cursorLn);
+    if (ln >= g.startLine && ln <= g.endLine) {
+      const folded = isGroupFolded(sid, g.startLine);
+      return { group: g, folded, canFold: !folded && range !== null };
+    }
+    if (range && ln >= range.outStart && ln <= range.outEnd) {
+      const folded = isGroupFolded(sid, g.startLine);
+      return { group: g, folded, canFold: !folded };
+    }
+  }
+  return null;
+};
+
+/** 搜索定位事件：命中在折叠区先展开所属命令，再在虚拟/普通视口中居中 */
+const onSearchLocate = (ev: Event) => {
+  const e = ev as CustomEvent<SearchLocateDetail>;
+  if (!e.detail || e.detail.sessionId !== props.sessionId) return;
+  const sid = props.sessionId;
+  const snap = snapshot;
+  if (!sid || !snap) return;
+  const layout = ensureFoldLayout();
+  if (layout.folds.length === 0) return; // 无折叠视图：交回 SearchPanel 走 term_scroll_to
+  const lineNo = e.detail.lineNo;
+  const hidden = findHiddenFold(layout, lineNo);
+  if (hidden) {
+    // 直接展开该命令；若展开后已无折叠则只发一次后端定位，避免与中间态滚动 IPC 竞态
+    unfoldGroup(sid, hidden.groupStart);
+    foldLayoutDirty = true;
+    const after = computeFoldLayout();
+    foldLayoutCache = after;
+    foldLayoutDirty = false;
+    if (after.folds.length === 0) {
+      foldViewTop = 0;
+      foldPinnedBottom = true;
+      scrollBackendToLine(lineNo, snap);
+    } else {
+      positionFoldViewAtLine(after, lineNo);
+    }
+  } else {
+    positionFoldViewAtLine(layout, lineNo);
+  }
+  e.preventDefault();
+  dirty = true;
 };
 
 /**
@@ -1007,7 +1842,9 @@ const drawAiOverlay = (context: CanvasRenderingContext2D, gw: number, viewW: num
   if (!aiActive.value || !snap) return;
   // 全屏程序 / 回看历史时提示符不在实时区，不绘制（键盘侧也会同步退出 AI 模式）
   if (snap.is_alt || snap.display_offset > 0) return;
-  const row = Math.max(0, snap.cursor_y);
+  const layout = ensureFoldLayout();
+  if (layout.folds.length > 0 && !isFoldAtBottom(layout)) return;
+  const row = layout.folds.length > 0 ? cursorScreenRow() : Math.max(0, snap.cursor_y);
   if (row < 0 || row >= snap.rows) return;
   const width = Math.max(0, viewW - gw);
   const cols = Math.max(1, Math.floor(width / cellW));
@@ -1175,6 +2012,11 @@ const draw = () => {
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
 
+  // 折叠布局：无折叠走原快照行路径；有折叠时按虚拟行缓冲绘制（零 clone）
+  const layout = ensureFoldLayout();
+  const foldActive = layout.folds.length > 0;
+  if (foldActive) prepareFoldRows(layout);
+
   // 行号宽度已在会话创建时按「回滚上限 + 最大行数」一次性预留（见 computeLineNoWidth），
   // 会话内不再随最大行号增长而改宽：中途加宽会缩小 cols → resize_session → ConPTY reflow
   // 与 readline 重画，导致命令输出中途出现空白行、重复提示符（行号 99→100 时必现）。
@@ -1191,6 +2033,28 @@ const draw = () => {
   const gw = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) * cellW;
   const baseline = (rh: number) => rh + cellH - (cellH - fontPx) / 2 - 2;
   const showGutter = !snapshot.is_alt && (panel.showLineNumbers || panel.showTimestamps);
+  /** 绘制单行 gutter：时间（最左侧）+ 行号（右对齐）；rowY 为屏上行像素 y */
+  const drawGutter = (lineNo: number, timestamp: number, rowY: number) => {
+    const c = ctx;
+    if (!showGutter || !c) return;
+    c.font = FONT;
+    c.globalAlpha = 1;
+    const rightEdge = gw - cellW; // 右留白 1 格
+    if (panel.showLineNumbers) {
+      c.fillStyle = GUTTER_LN_COLOR;
+      c.textAlign = "right";
+      c.fillText(lineNo.toString(), rightEdge, baseline(rowY));
+      c.textAlign = "left";
+    }
+    if (panel.showTimestamps) {
+      const t = fmtTime(timestamp);
+      if (t) {
+        c.fillStyle = GUTTER_TS_COLOR;
+        c.textAlign = "left";
+        c.fillText(`[${t}]`, 0, baseline(rowY));
+      }
+    }
+  };
   // gutter 下界（按屏上行 line.row 判断）= 光标在当前视口内的屏上行，滚出视口底时钳到底：
   // 光标屏上行 = cursor_y + display_offset（cursor_y 是实时底部坐标系的光标行，回看时视口整体上移
   // display_offset 行）。offset=0 时退化为 cursor_y。仅标注该行及其之上，光标下方从未写入的
@@ -1199,33 +2063,40 @@ const draw = () => {
   // 更早实现用 `cursor_y - display_offset` 则是「内容行」量纲、与 line.row 不同源，导致只有视口
   // 顶部一小段有行号。本式以 snapshot.window_top 推导的坐标约定统一两者。
   const inputRow = Math.min(snapshot.rows - 1, snapshot.cursor_y + snapshot.display_offset);
-  for (const line of snapshot.lines) {
-    const rowY = line.row * cellH;
-    // gutter：时间（最左侧，方括号括起）+ 行号（右对齐）；alt-screen 或关闭时不画
-    if (showGutter && line.row <= inputRow) {
-      ctx.font = FONT;
-      ctx.globalAlpha = 1;
-      const rightEdge = gw - cellW; // 右留白 1 格
-      // 行号：用 textAlign=right 精确右对齐到 rightEdge，避免依赖 cellW 估算产生偏差
-      if (panel.showLineNumbers) {
-        ctx.fillStyle = GUTTER_LN_COLOR;
-        ctx.textAlign = "right";
-        ctx.fillText(line.line_no.toString(), rightEdge, baseline(rowY));
+  if (foldActive) {
+    const cursorLn = cursorLineNoOf(snapshot);
+    for (let r = 0; r < rows; r++) {
+      const rowY = r * cellH;
+      const bar = rowFoldBuf[r];
+      if (bar) {
+        // 折叠条：整行主题混合底色 + 「▸ 已折叠 N 行输出」；点击/右键归属由 onMouseDown/onContextMenu 处理
+        ctx.fillStyle = FOLD_BAR_BG;
+        ctx.fillRect(0, rowY, viewW, cellH);
+        ctx.fillStyle = FOLD_BAR_FG;
+        ctx.font = FONT;
+        ctx.globalAlpha = 1;
         ctx.textAlign = "left";
+        const maxCells = Math.max(1, Math.floor((viewW - gw) / cellW) - 1);
+        ctx.fillText(truncCells(t("term.fold.bar", { n: bar.count }), maxCells), gw, baseline(rowY));
+        continue;
       }
-      // 时间：最左侧，方括号 [HH:MM:SS] 括起，左对齐紧贴 gutter 左缘，稍亮以可辨识
-      if (panel.showTimestamps) {
-        const t = fmtTime(line.timestamp);
-        if (t) {
-          ctx.fillStyle = GUTTER_TS_COLOR;
-          ctx.textAlign = "left";
-          ctx.fillText(`[${t}]`, 0, baseline(rowY));
-        }
+      const line = rowLineBuf[r];
+      if (!line) continue;
+      if (line.line_no <= cursorLn) drawGutter(line.line_no, line.timestamp, rowY);
+      let x = gw;
+      for (const run of line.runs) {
+        x = drawRun(run, rowY, x);
       }
     }
-    let x = gw;
-    for (const run of line.runs) {
-      x = drawRun(run, rowY, x);
+  } else {
+    for (const line of snapshot.lines) {
+      const rowY = line.row * cellH;
+      // gutter：时间（最左侧，方括号括起）+ 行号（右对齐）；alt-screen 或关闭时不画
+      if (line.row <= inputRow) drawGutter(line.line_no, line.timestamp, rowY);
+      let x = gw;
+      for (const run of line.runs) {
+        x = drawRun(run, rowY, x);
+      }
     }
   }
 
@@ -1236,20 +2107,30 @@ const draw = () => {
   // 防止 line_no 在 scrollback 满后被复用于别的内容时高亮贴错行。零分配：指纹逐码元算。
   const marks = getCharMarks(props.sessionId ?? "");
   if (marks) {
-    for (const line of snapshot.lines) {
+    const paintMarks = (line: RowLine, rowY: number) => {
+      const c = ctx;
+      if (!c) return;
       const fp = lineFingerprint(line);
       for (const [hex, byLine] of marks) {
         const mark = byLine.get(line.line_no);
         if (!mark || mark.fingerprint !== fp || mark.ts !== line.timestamp) continue;
         const fill = MARK_FILL.get(hex);
         if (!fill) continue;
-        ctx.fillStyle = fill;
+        c.fillStyle = fill;
         for (const r of mark.ranges) {
           if (r.c1 > r.c0) {
-            ctx.fillRect(gw + r.c0 * cellW, line.row * cellH, (r.c1 - r.c0) * cellW, cellH);
+            c.fillRect(gw + r.c0 * cellW, rowY, (r.c1 - r.c0) * cellW, cellH);
           }
         }
       }
+    };
+    if (foldActive) {
+      for (let r = 0; r < rows; r++) {
+        const line = rowLineBuf[r];
+        if (line) paintMarks(line, r * cellH);
+      }
+    } else {
+      for (const line of snapshot.lines) paintMarks(line, line.row * cellH);
     }
   }
 
@@ -1257,32 +2138,45 @@ const draw = () => {
   const n = normSelection();
   if (n) {
     ctx.fillStyle = SELECTION_COLOR;
-    for (const line of snapshot.lines) {
+    const paintSelection = (line: RowLine, rowY: number) => {
+      const c = ctx;
+      const sc = snapshot;
+      if (!c || !sc) return;
       // 选区按绝对内容行号定位：持续输出把内容顶上滚时，高亮随内容一起上移
       const ln = line.line_no;
-      if (ln < n.r0 || ln > n.r1) continue;
+      if (ln < n.r0 || ln > n.r1) return;
       let cs: number, ce: number;
       if (n.r0 === n.r1) {
         cs = n.c0;
         ce = n.c1;
       } else if (ln === n.r0) {
         cs = n.c0;
-        ce = snapshot.cols;
+        ce = sc.cols;
       } else if (ln === n.r1) {
         cs = 0;
         ce = n.c1;
       } else {
         cs = 0;
-        ce = snapshot.cols;
+        ce = sc.cols;
       }
-      if (ce > cs) ctx.fillRect(gw + cs * cellW, line.row * cellH, (ce - cs) * cellW, cellH);
+      if (ce > cs) c.fillRect(gw + cs * cellW, rowY, (ce - cs) * cellW, cellH);
+    };
+    if (foldActive) {
+      for (let r = 0; r < rows; r++) {
+        const line = rowLineBuf[r];
+        if (line) paintSelection(line, r * cellH);
+      }
+    } else {
+      for (const line of snapshot.lines) paintSelection(line, line.row * cellH);
     }
   }
 
   // 滚动条：视觉对齐侧栏 overlayScrollbar —— 10px 宽、贴右边界、胶囊圆角
   // 位置用 canvas.clientWidth（实际 CSS 显示宽度）而非 canvas.width/dpr（位图尺寸），
   // 避免 Math.floor + DPR 取整造成的右边界亚像素缝隙
-  const thumb = scrollbarThumb(viewH, snapshot.history_rows, snapshot.display_offset, snapshot.rows);
+  const thumb = foldActive
+    ? foldScrollbarThumb(viewH, layout)
+    : scrollbarThumb(viewH, snapshot.history_rows, snapshot.display_offset, snapshot.rows);
   if (thumb) {
     const scrollbarW = 10;
     const radius = scrollbarW / 2;
@@ -1311,18 +2205,28 @@ const draw = () => {
   // 搜索命中高亮：按 1-based 绝对行号粘附内容（滚动时跟随）；全部命中淡色、当前跳转项更醒目。
   const sh = getSearchHighlights(props.sessionId ?? "");
   if (sh) {
-    for (const line of snapshot.lines) {
+    const paintSearch = (line: RowLine, rowY: number) => {
+      const c = ctx;
+      if (!c) return;
       const ranges = sh.byLine.get(line.line_no);
-      if (!ranges) continue;
+      if (!ranges) return;
       const text = line.runs.map((r) => r.text).join("");
       for (const m of ranges) {
         const cs = charIndexToCol(text, m.start);
         const ce = charIndexToCol(text, m.end);
         if (ce <= cs) continue;
         const active = sh.active?.lineNo === line.line_no && sh.active.start === m.start;
-        ctx.fillStyle = active ? SEARCH_ACTIVE_COLOR : SEARCH_MATCH_COLOR;
-        ctx.fillRect(gw + cs * cellW, line.row * cellH, (ce - cs) * cellW, cellH);
+        c.fillStyle = active ? SEARCH_ACTIVE_COLOR : SEARCH_MATCH_COLOR;
+        c.fillRect(gw + cs * cellW, rowY, (ce - cs) * cellW, cellH);
       }
+    };
+    if (foldActive) {
+      for (let r = 0; r < rows; r++) {
+        const line = rowLineBuf[r];
+        if (line) paintSearch(line, r * cellH);
+      }
+    } else {
+      for (const line of snapshot.lines) paintSearch(line, line.row * cellH);
     }
   }
 
@@ -1331,8 +2235,11 @@ const draw = () => {
   // （越界时画到末行并 term_scroll_to(0)）会在 resize/重绘瞬间主动搬动视口，
   // 反而造成「发现时位置已经错了」。越界那一帧干脆不画，等下一帧快照自愈。
   const cx = snapshot.cursor_x;
-  const cy = snapshot.cursor_y - snapshot.display_offset;
-  if (cx >= 0 && cx < snapshot.cols && cy >= 0 && cy < snapshot.rows && snapshot.display_offset === 0) {
+  const cy = foldActive ? cursorScreenRow() : snapshot.cursor_y - snapshot.display_offset;
+  const cursorVisible = foldActive
+    ? cy >= 0 && cy < snapshot.rows
+    : snapshot.display_offset === 0;
+  if (cx >= 0 && cx < snapshot.cols && cy >= 0 && cy < snapshot.rows && cursorVisible) {
     // 光标显示条件：普通 tab 靠 props.active；群发分块 active 恒 false（避免挂载抢焦点），
     // 改为实时读 DOM 焦点（document.activeElement），不依赖组件自己维护的焦点状态——后者在群发分块间
     // 切换时 blur 可能丢失导致多个分块同时判定为聚焦、同时闪光标。
@@ -1365,6 +2272,9 @@ const draw = () => {
 
 /** rAF 循环：入口先 flush 滚轮累积 + 查脏标记，无事直接跳过（9.7.4 禁止每帧重画） */
 const loop = () => {
+  // 折叠布局每帧取缓存引用（未标脏时 O(1)），供自动滚屏 / 滚轮路由 / 闪烁判断共用
+  const loopLayout = snapshot ? ensureFoldLayout() : null;
+  const loopFoldActive = !!loopLayout && loopLayout.folds.length > 0;
   // 拖拽选择自动滚屏：鼠标停在视口顶/底外且有屏幕外内容时，逐帧滚动并扩展选区焦点
   if (selecting && snapshot && canvasEl.value) {
     const snap = snapshot;
@@ -1375,28 +2285,42 @@ const loop = () => {
       const dir = overTop > 0 ? 1 : -1; // 1=向上(看历史,delta>0)；-1=向下(实时,delta<0)
       const overPx = Math.max(overTop, overBottom);
       const step = Math.min(8, Math.max(1, Math.round(overPx / cellH))); // 离边界越远滚越快
-      // 预测滚动后的 offset 并 clamp 到 [0, history_rows]
-      const newOff = Math.min(snap.history_rows, Math.max(0, snap.display_offset + dir * step));
-      const actual = newOff - snap.display_offset;
-      if (actual !== 0) {
-        pendingScroll += actual; // 复用现有 IPC 合并通道（每帧至多一次 term_scroll）
-        // 焦点粘在视口边界行（按内容行号 line_no），选区随内容自动延伸；
-        // 边界内容随滚动逐帧变化，下一帧快照到达后会再次校准到新的边界行
-        if (selection) {
-          const edge = dir > 0 ? snap.lines[0] : snap.lines[snap.lines.length - 1];
-          if (edge) {
-            selection.er = edge.line_no;
-            // 向上越界选到边界行行首、向下越界选到行尾（与常见终端拖拽越界行为一致）
+      if (loopFoldActive) {
+        const beforeTop = foldViewTop;
+        scrollFoldView(dir * step);
+        if (foldViewTop !== beforeTop) {
+          const edges = visibleLineEdges();
+          if (selection && edges) {
+            selection.er = dir > 0 ? edges.first : edges.last;
             selection.ec = dir > 0 ? 0 : snap.cols;
           }
+          scrollbar.lastTouch = performance.now();
+          dirty = true;
         }
-        scrollbar.lastTouch = performance.now();
-        dirty = true;
+      } else {
+        // 预测滚动后的 offset 并 clamp 到 [0, history_rows]
+        const newOff = Math.min(snap.history_rows, Math.max(0, snap.display_offset + dir * step));
+        const actual = newOff - snap.display_offset;
+        if (actual !== 0) {
+          pendingScroll += actual; // 复用现有 IPC 合并通道（每帧至多一次 term_scroll）
+          // 焦点粘在视口边界行（按内容行号 line_no），选区随内容自动延伸；
+          // 边界内容随滚动逐帧变化，下一帧快照到达后会再次校准到新的边界行
+          if (selection) {
+            const edge = dir > 0 ? snap.lines[0] : snap.lines[snap.lines.length - 1];
+            if (edge) {
+              selection.er = edge.line_no;
+              // 向上越界选到边界行行首、向下越界选到行尾（与常见终端拖拽越界行为一致）
+              selection.ec = dir > 0 ? 0 : snap.cols;
+            }
+          }
+          scrollbar.lastTouch = performance.now();
+          dirty = true;
+        }
       }
     }
   }
   // 光标闪烁：实时区按 530ms 周期翻转可见性；回看历史时强制常亮（避免滚动时闪烁干扰阅读）
-  if (snapshot && snapshot.display_offset === 0 && cfg.config.cursorBlink) {
+  if (snapshot && isAtLiveBottom() && cfg.config.cursorBlink) {
     const now = performance.now();
     if (now - lastBlinkToggle >= 530) {
       lastBlinkToggle = now;
@@ -1409,10 +2333,15 @@ const loop = () => {
   if (pendingScroll !== 0) {
     const delta = pendingScroll;
     pendingScroll = 0;
-    // 一帧内的多次滚轮合并为一次 IPC（正 delta 回看历史，负 delta 向实时区）
-    invoke("term_scroll", { sessionId: props.sessionId, delta }).catch((err) =>
-      console.warn(`term_scroll failed for ${props.sessionId}:`, err),
-    );
+    if (loopFoldActive) {
+      // 折叠态滚动只动本地虚拟视口，不发 IPC（后端保持实时底部）
+      scrollFoldView(delta);
+    } else {
+      // 一帧内的多次滚轮合并为一次 IPC（正 delta 回看历史，负 delta 向实时区）
+      invoke("term_scroll", { sessionId: props.sessionId, delta }).catch((err) =>
+        console.warn(`term_scroll failed for ${props.sessionId}:`, err),
+      );
+    }
   }
   // AI 思考中：状态行的转圈与计时需要持续重绘（约 12fps，仅 AI 模式开启时）
   if (aiActive.value && ai.loading) {
@@ -1443,11 +2372,7 @@ const loop = () => {
     scrollbar.alpha += (target - scrollbar.alpha) * 0.2;
     // 还没稳定就强制重绘（滚动条正在变亮/变暗）；snapshot 在首帧输出前为 null，
     // 必须先判空再取 history_rows，否则可选链会让比较右侧变成 number | undefined
-    if (
-      Math.abs(target - scrollbar.alpha) > 0.005 &&
-      snapshot !== null &&
-      snapshot.history_rows > 0
-    ) {
+    if (Math.abs(target - scrollbar.alpha) > 0.005 && hasScrollableContent()) {
       draw();
     }
   }
@@ -1487,10 +2412,11 @@ let inputStartLineNo = -1;
 const beginInput = () => {
   if (inputStartRow >= 0) return;
   const snap = snapshot;
-  if (!snap || snap.display_offset > 0) return;
+  if (!snap || !isAtLiveBottom()) return;
   inputStartRow = snap.cursor_y;
   inputStartCol = snap.cursor_x;
-  const line = snap.lines.find((l) => l.row === inputStartRow - snap.display_offset);
+  const viewRow = inputStartRow - snap.display_offset;
+  const line = lineAtSnapshotRow(snap, viewRow);
   inputStartLineNo = line ? line.line_no : -1;
 };
 
@@ -1566,13 +2492,14 @@ const markSubmittedCommand = (overrideText?: string): SubmittedCommandMark | nul
   let c0 = span ? span.c0 : inputStartCol;
   if (!span && lineNo < 0) {
     const viewRow = snap.cursor_y - snap.display_offset;
-    const line = snap.lines.find((l) => l.row === viewRow);
+    const line = lineAtSnapshotRow(snap, viewRow);
     if (!line) return null;
     lineNo = line.line_no;
     c0 = snap.cursor_x;
   }
   if (lineNo < 0) return null;
   addCommandSpans(sid, buildCommandSpans(lineNo, c0, text, snap.cols));
+  foldLayoutDirty = true;
   dirty = true;
   return { lineNo, c0, cols: snap.cols, text };
 };
@@ -1584,6 +2511,7 @@ const replaceSubmittedCommandMark = (mark: SubmittedCommandMark, text: string) =
   const oldSpans = buildCommandSpans(mark.lineNo, mark.c0, mark.text, mark.cols);
   removeCommandSpans(sid, oldSpans.map((s) => s.lineNo));
   addCommandSpans(sid, buildCommandSpans(mark.lineNo, mark.c0, text, mark.cols));
+  foldLayoutDirty = true;
   dirty = true;
 };
 
@@ -1609,7 +2537,7 @@ const readInputSpan = (): InputSpan | null => {
   if (!snap || snap.is_alt) return null;
   // 屏上行 = 光标绝对行 - 滚动偏移（滚动时 cursor_y 与 lines.row 不同坐标系）
   const viewRow = snap.cursor_y - snap.display_offset;
-  const line = snap.lines.find((l) => l.row === viewRow);
+  const line = lineAtSnapshotRow(snap, viewRow);
   if (!line) return null;
   // 只看光标左侧：右侧可能是 PSReadLine 预测「幽灵文本」或行内编辑残留，不属于已输入命令
   const before = rowSubText(line.runs, 0, snap.cursor_x).trimEnd();
@@ -1658,7 +2586,7 @@ const resolveSubmittedText = (span: InputSpan | null): string => {
 const syncLineBufFromGrid = (snap: TermSnapshot) => {
   if (inputStartRow < 0) return;
   const viewRow = snap.cursor_y - snap.display_offset;
-  const line = snap.lines.find((l) => l.row === viewRow);
+  const line = lineAtSnapshotRow(snap, viewRow);
   if (!line) return;
   const text = rowSubText(line.runs, inputStartCol, snap.cursor_x).trim();
   if (bufferStale) {
@@ -1895,7 +2823,9 @@ const updateHintPos = () => {
   const rect = canvas.getBoundingClientRect();
   const gw = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) * cellW;
   const cursorX = gw + snapshot.cursor_x * cellW;
-  const cursorY = (snapshot.cursor_y - snapshot.display_offset) * cellH;
+  const cursorRow = cursorScreenRow();
+  const cursorY =
+    (cursorRow >= 0 ? cursorRow : snapshot.cursor_y - snapshot.display_offset) * cellH;
   // 光标本身占一格：续写文字右移一格，才不会与光标 / 已输入内容挤在同一格
   const ghostLeft = cursorX + cellW;
   const ghost = ghostPos.value;
@@ -1963,15 +2893,19 @@ watch(
     // 新会话的网格行列号与旧会话无关，输入起点跟踪必须从零开始
     resetInputTracking();
     resetAiHint();
+    // 会话换绑（SSH 重连等）：折叠视图本地视口/取行缓存复位，折叠注册状态按旧 id 已在 reconnect 清理
+    resetFoldViewLocal();
+    lastWatchSig = "";
+    dirty = true;
   },
 );
 
 /** 光标所在行文本（可见区），用于判断是否停在提示符行 */
 const cursorLineText = (): string => {
-  const s = snapshot;
-  if (!s) return "";
-  const row = s.cursor_y - s.display_offset;
-  const line = s.lines.find((l) => l.row === row);
+  if (!snapshot) return "";
+  const row = cursorScreenRow();
+  if (row < 0) return "";
+  const line = lineAtScreenRow(row);
   return line ? line.runs.map((r) => r.text).join("") : "";
 };
 
@@ -1986,7 +2920,7 @@ const atPromptLine = (): boolean => {
 };
 
 /** 可见区尾部文本：取最后若干行非空内容，供模型判断上下文 */
-const snapshotTailText = (lines: LineSnapshot[]): string => {
+const snapshotTailText = (lines: readonly RowLine[]): string => {
   const picked: string[] = [];
   for (const line of lines) {
     const text = line.runs.map((r) => r.text).join("").trimEnd();
@@ -2001,7 +2935,7 @@ const requestAiHint = async () => {
   const sid = props.sessionId;
   if (!s || !sid || aiHintInFlight) return;
   const recent = recentAiCommands.value.slice(-AI_HINT_COMMAND_LINES);
-  const recentOutput = snapshotTailText(s.lines);
+  const recentOutput = snapshotTailText(visibleLinesForOps(s));
   // 没有任何上下文（刚打开的空终端）不值得花一次请求
   if (!recent.length && !recentOutput) {
     aiHintSkipped = true;
@@ -2263,7 +3197,7 @@ const refreshSuggest = () => {
     hideSuggest();
     return;
   }
-  if (!snapshot || snapshot.is_alt || snapshot.display_offset > 0) {
+  if (!snapshot || snapshot.is_alt || !isAtLiveBottom()) {
     hideSuggest();
     return;
   }
@@ -2433,7 +3367,27 @@ const scrollToPrompt = () => {
   if (!props.sessionId) return;
   // 用模块级 snapshot（完整 TermSnapshot，含 cursor_y）；registry 的 TermSnap 精简版无 cursor 信息
   const snap = snapshot;
-  if (snap && (snap.display_offset > 0 || snap.cursor_y >= snap.rows)) {
+  if (!snap) return;
+  const layout = ensureFoldLayout();
+  if (layout.folds.length > 0) {
+    // 折叠态：后端本就停在 offset=0，只需把本地虚拟视口贴回底部并丢弃在途滚轮累积
+    pendingScroll = 0;
+    foldPinnedBottom = true;
+    if (!isFoldAtBottom(layout)) {
+      foldViewTop = layout.maxTop;
+      scrollbar.lastTouch = performance.now();
+    }
+    if (snap.cursor_y >= snap.rows) {
+      // 与普通视图一致：光标越界时补一次回底请求，让后端重推对齐后的快照
+      pendingScroll = 0;
+      invoke("term_scroll_to", { sessionId: props.sessionId, offset: 0 }).catch((err) =>
+        console.warn(`term_scroll_to(0) failed for ${props.sessionId}:`, err),
+      );
+    }
+    dirty = true;
+    return;
+  }
+  if (snap.display_offset > 0 || snap.cursor_y >= snap.rows) {
     // 回底优先：丢弃在途滚轮累积，避免下一帧 flush 的 term_scroll(delta) 覆盖本次回底（DEF-05）
     pendingScroll = 0;
     invoke("term_scroll_to", { sessionId: props.sessionId, offset: 0 }).catch((err) =>
@@ -2525,14 +3479,10 @@ const onKeydown = (e: KeyboardEvent) => {
   if (comboMatches(e, sc.selectAll)) {
     e.preventDefault();
     e.stopPropagation();
-    // 可见区域第一行/最后一行的内容行号（不能用屏上行 0..rows-1：回看历史时 lid 会变成负数）
-    const visible = snapshot?.lines;
-    const first = visible?.[0]?.line_no;
-    const last = visible?.[visible.length - 1]?.line_no;
-    selection =
-      first !== undefined && last !== undefined
-        ? { sr: first, sc: 0, er: last, ec: cols - 1 }
-        : null;
+    // 可见区域第一行/最后一行的内容行号（不能用屏上行 0..rows-1：回看历史时 lid 会变成负数）；
+    // 折叠态按虚拟视口可见行取首尾，避免把隐藏区间也纳入选区
+    const edges = visibleLineEdges();
+    selection = edges ? { sr: edges.first, sc: 0, er: edges.last, ec: cols - 1 } : null;
     dirty = true; // 标脏后由 rAF 循环统一重绘（无 rerender 这类同步重绘入口）
     return;
   }
@@ -2661,9 +3611,12 @@ const onKeydown = (e: KeyboardEvent) => {
     e.preventDefault();
     e.stopPropagation();
     const delta = e.key === "PageUp" ? rows : -rows;
-    invoke("term_scroll", { sessionId: props.sessionId, delta }).catch((err) =>
-      console.warn(`term_scroll(PageUp/Down) failed for ${props.sessionId}:`, err),
-    );
+    // 折叠态翻页只动本地虚拟视口（scrollFoldView 返回 false 表示无折叠，走原后端滚动）
+    if (!scrollFoldView(delta)) {
+      invoke("term_scroll", { sessionId: props.sessionId, delta }).catch((err) =>
+        console.warn(`term_scroll(PageUp/Down) failed for ${props.sessionId}:`, err),
+      );
+    }
     return;
   }
   // 终端聚焦时接管所有按键：阻止浏览器默认行为（空格滚动、' 查找等）。
@@ -2765,14 +3718,15 @@ const onKeydown = (e: KeyboardEvent) => {
     // 上/下箭头召回历史时，命令由 shell 直接回显到画面、不经过逐字 keydown，
     // 此前 lineBuf/inputStart 始终是空的，导致这条命令提交时 markSubmittedCommand
     // 拿不到文本而不登记粗体（表现为历史召回的命令永不加粗）。
+    // 视口停在历史上方时，方向键等行编辑键同样意味着「回到实时交互」：先滚回光标处，
+    // 否则 shell 翻历史 / 移动光标的结果发生在实时底部、画面仍停在历史行，像按键没反应。
+    // 不清选区（不同于 onActualInput）：选区按内容行记录，滚回后自然不可见。
+    // 必须先滚回再记录输入起点：折叠视图离开实时底部时 beginInput 会跳过，顺序反了会漏记。
+    scrollToPrompt();
     // 此刻（shell 回显前）光标正停在空提示符后 = 命令起点，据此建立输入起点；
     // beginInput 幂等（已有起点则跳过），随后 syncLineBufFromGrid 会把回显的历史命令
     // 从该起点同步进 lineBuf，输入时实时粗体与提交后登记便都能覆盖。
     beginInput();
-    // 视口停在历史上方时，方向键等行编辑键同样意味着「回到实时交互」：先滚回光标处，
-    // 否则 shell 翻历史 / 移动光标的结果发生在实时底部、画面仍停在历史行，像按键没反应。
-    // 不清选区（不同于 onActualInput）：选区按内容行记录，滚回后自然不可见。
-    scrollToPrompt();
   }
   const sendKey = () => {
     invoke("handle_input", {
@@ -2917,7 +3871,7 @@ const cellFromEvent = (e: MouseEvent, rect: DOMRect) => {
   const col = Math.floor((e.clientX - rect.left) / cellW) - gwChars;
   const viewRow = Math.floor((e.clientY - rect.top) / cellH);
   return {
-    row: Math.max(0, Math.min(snapshot.rows - 1, viewRow)),
+    row: Math.max(0, Math.min((rows || snapshot.rows) - 1, viewRow)),
     col: Math.max(0, Math.min(snapshot.cols, col)),
   };
 };
@@ -2978,7 +3932,7 @@ const rowSubText = (runs: RunSnapshot[], c0: number, c1: number): string => {
 /** 双击选词：以点击列为中心向两侧扩展至空白/行界 */
 const selectWord = (row: number, col: number) => {
   if (!snapshot) return;
-  const line = snapshot.lines.find((l) => l.row === row);
+  const line = lineAtScreenRow(row);
   if (!line) return;
   const chars: { ch: string; w: number }[] = [];
   for (const run of line.runs) {
@@ -3031,30 +3985,44 @@ const copySelection = () => {
   if (!n || !snapshot) return;
   const snap = snapshot; // 固定引用，供 .find 回调闭包安全访问
   const parts: string[] = [];
-  for (let ln = n.r0; ln <= n.r1; ln++) {
-    // 按绝对内容行号定位当前可见行；视口外行（已滚出）补空
-    const line = snap.lines.find((l) => l.line_no === ln);
-    if (!line) {
-      parts.push("");
-      continue;
-    }
+  const sliceSel = (line: RowLine, ln: number): string => {
     let cs: number, ce: number;
     if (n.r0 === n.r1) {
       cs = n.c0;
       ce = n.c1;
     } else if (ln === n.r0) {
       cs = n.c0;
-      ce = snapshot.cols;
+      ce = snap.cols;
     } else if (ln === n.r1) {
       cs = 0;
       ce = n.c1;
     } else {
       cs = 0;
-      ce = snapshot.cols;
+      ce = snap.cols;
     }
     // 去行尾空白（可在设置中关闭），贴近常见终端复制习惯
     const raw = rowSubText(line.runs, cs, ce);
-    parts.push(cfg.config.copyTrimTrailing ? raw.replace(/[ \t]+$/, "") : raw);
+    return cfg.config.copyTrimTrailing ? raw.replace(/[ \t]+$/, "") : raw;
+  };
+  const layout = ensureFoldLayout();
+  if (layout.folds.length > 0) {
+    // 折叠态：仅按可见屏行顺序复制，隐藏行与折叠条不进入剪贴板
+    for (let r = 0; r < rows; r++) {
+      const line = lineAtScreenRow(r);
+      if (!line) continue;
+      if (line.line_no < n.r0 || line.line_no > n.r1) continue;
+      parts.push(sliceSel(line, line.line_no));
+    }
+  } else {
+    for (let ln = n.r0; ln <= n.r1; ln++) {
+      // 按绝对内容行号定位当前可见行；视口外行（已滚出）补空
+      const line = snap.lines.find((l) => l.line_no === ln);
+      if (!line) {
+        parts.push("");
+        continue;
+      }
+      parts.push(sliceSel(line, ln));
+    }
   }
   const text = parts.join("\n");
   // 写剪贴板同样走 Rust 原生实现，避免 WebView 的网页 clipboard 权限策略
@@ -3070,7 +4038,7 @@ const copySelection = () => {
 const buildSameTextInputs = (text: string, snap: TermSnapshot): CharMarkInput[] => {
   const out: CharMarkInput[] = [];
   const width = charIndexToCol(text, text.length);
-  for (const line of snap.lines) {
+  for (const line of visibleLinesForOps(snap)) {
     const full = rowSubText(line.runs, 0, snap.cols);
     if (!full.includes(text)) continue;
     const fp = lineFingerprint(line);
@@ -3097,9 +4065,33 @@ const syncWatchedMarks = (snap: TermSnapshot) => {
   if (!sid || snap.is_alt) return;
   const texts = getMarkTexts(sid);
   if (!texts || texts.size === 0) return;
-  // 可见窗口没变化时不必重扫（每次输出都整屏找一遍太浪费）
-  const last = snap.lines[snap.lines.length - 1];
-  const sig = `${snap.display_offset}:${snap.lines[0]?.line_no ?? 0}:${last?.line_no ?? 0}:${last?.timestamp ?? 0}`;
+  // 可见窗口没变化时不必重扫（每次输出都整屏找一遍太浪费）；折叠态按虚拟视口可见行生成签名
+  const layout = ensureFoldLayout();
+  let sig: string;
+  if (layout.folds.length > 0) {
+    // 折叠态每帧（每次输出）都会调用到这里，直接按虚拟行索引扫描首末行生成签名，
+    // 不分配可见行数组；只有签名变化（视口实际换行）才进入下面的整屏补标冷路径。
+    let first = 0;
+    let last = 0;
+    let lastTs = 0;
+    let count = 0;
+    for (let r = 0; r < rows; r++) {
+      const v = foldViewTop + r;
+      if (v < 0 || v >= layout.totalVirtual) continue;
+      if (foldAtVirtual(layout, v)) continue;
+      const ln = lineNoAtVirtual(layout, v);
+      if (!ln) continue;
+      if (!first) first = ln;
+      last = ln;
+      count += 1;
+    }
+    const lastLine = last ? getLineEntry(last) : null;
+    if (lastLine) lastTs = lastLine.timestamp;
+    sig = `F:${foldViewTop}:${layout.totalVirtual}:${first}:${last}:${lastTs}:${count}`;
+  } else {
+    const last = snap.lines[snap.lines.length - 1];
+    sig = `${snap.display_offset}:${snap.lines[0]?.line_no ?? 0}:${last?.line_no ?? 0}:${last?.timestamp ?? 0}`;
+  }
   if (sig === lastWatchSig) return;
   lastWatchSig = sig;
   for (const [hex, set] of texts) {
@@ -3130,7 +4122,8 @@ const buildMarkInputs = (): CharMarkInput[] | null => {
   if (!n || !snapshot || snapshot.is_alt) return null;
   const snap = snapshot;
   const out: CharMarkInput[] = [];
-  for (const line of snap.lines) {
+  const lines = visibleLinesForOps(snap);
+  for (const line of lines) {
     const ln = line.line_no;
     if (ln < n.r0 || ln > n.r1) continue;
     let c0: number, c1: number;
@@ -3159,7 +4152,7 @@ const buildMarkInputs = (): CharMarkInput[] | null => {
   if (!out.length) return null;
   // 单行选区：连同缓冲区里所有同串一起标（去掉首尾空白；纯空白 / 单字符不展开）
   if (n.r0 === n.r1) {
-    const line = snap.lines.find((l) => l.line_no === n.r0);
+    const line = lines.find((l) => l.line_no === n.r0);
     const sel = line ? rowSubText(line.runs, n.c0, n.c1).trim() : "";
     if (sel.length >= 2) {
       pendingMarkText = sel;
@@ -3733,9 +4726,11 @@ const clearScreen = async () => {
   lineBuf = "";
   resetInputTracking();
   hideSuggest();
-  // 清屏后行号重排，旧标记会贴到无关新行；先清掉本会话的字符高亮与命令粗体登记
+  // 清屏后行号重排，旧标记会贴到无关新行；先清掉本会话的字符高亮、命令粗体登记与折叠状态
   clearAllCharMarks(sid);
   clearCommandSpans(sid);
+  resetFoldViewLocal();
+  dirty = true;
   try {
     await invoke("clear_session", { sessionId: sid });
     await invoke("write_session", { sessionId: sid, text: "\u000c" });
@@ -3758,6 +4753,13 @@ const ctxCanCopy = ref(false);
 /** 右键菜单「粘贴」是否可用：系统剪贴板有非空内容才可用（右键打开时异步探测一次） */
 const ctxCanPaste = ref(false);
 const ctxMarkColors = ref<string[]>([]);
+/** 右键菜单折叠项启用态：右键位置所属命令 + 全部折叠状态在打开时冻结 */
+const ctxCanFoldCurrent = ref(false);
+const ctxCanUnfoldCurrent = ref(false);
+const ctxCanFoldAll = ref(false);
+const ctxCanUnfoldAll = ref(false);
+/** 右键位置所属命令的 startLine（点击菜单时按它执行折叠/展开） */
+let ctxFoldStartLine: number | null = null;
 
 /** 右键：阻止浏览器默认菜单，在鼠标处弹出终端菜单；无选区时「复制」置灰、剪贴板空时「粘贴」置灰。
  * 鼠标上报模式下右键已作为按钮 2 发给应用，这里只吞掉菜单；Shift+右键保留菜单作为逃逸口。 */
@@ -3785,6 +4787,26 @@ const onContextMenu = (e: MouseEvent) => {
       console.warn("探测剪贴板失败，禁用粘贴：", err);
     });
   ctxMarkColors.value = getMarkedColors(props.sessionId);
+  // 命令折叠：按右键位置的屏上行归属命令（命令行 / 输出区 / 折叠条），无法归属则两项置灰
+  {
+    const sid = props.sessionId;
+    const canvas = canvasEl.value;
+    let hit: { group: CommandGroup; folded: boolean; canFold: boolean } | null = null;
+    if (canvas && snapshot) {
+      const rect = canvas.getBoundingClientRect();
+      const totalRows = rows || snapshot.rows;
+      const rawRow = Math.floor((e.clientY - rect.top) / cellH);
+      if (rawRow >= 0 && rawRow < totalRows) {
+        hit = commandGroupAtScreenRow(Math.min(totalRows - 1, rawRow));
+      }
+    }
+    ctxFoldStartLine = hit ? hit.group.startLine : null;
+    ctxCanFoldCurrent.value = !!hit && hit.canFold;
+    ctxCanUnfoldCurrent.value = !!hit && hit.folded;
+    const foldables = listFoldableGroups();
+    ctxCanFoldAll.value = foldables.some((it) => !isGroupFolded(sid, it.group.startLine));
+    ctxCanUnfoldAll.value = hasAnyFold(sid);
+  }
   ctxMenu.value = { x: e.clientX, y: e.clientY };
   imeEl.value?.focus({ preventScroll: true });
   // 菜单加高后做边界收敛：量一次真实尺寸，clamp 到视口内，避免右下角右键菜单溢出被截断
@@ -3806,6 +4828,11 @@ const closeCtxMenu = () => {
   ctxMenu.value = null;
   pendingMarkInputs = null;
   pendingMarkText = "";
+  ctxFoldStartLine = null;
+  ctxCanFoldCurrent.value = false;
+  ctxCanUnfoldCurrent.value = false;
+  ctxCanFoldAll.value = false;
+  ctxCanUnfoldAll.value = false;
 };
 const onGlobalPointerDown = (e: PointerEvent) => {
   if (!ctxMenu.value) return;
@@ -3839,6 +4866,7 @@ onMounted(() => {
   window.addEventListener("keydown", onGlobalKeydown, true);
   window.addEventListener("blur", closeCtxMenu);
   window.addEventListener(SEARCH_HIGHLIGHT_EVENT, onSearchHighlight);
+  window.addEventListener(SEARCH_LOCATE_EVENT, onSearchLocate);
   window.addEventListener(CHAR_MARK_EVENT, onCharMark);
 });
 onUnmounted(() => {
@@ -3846,6 +4874,7 @@ onUnmounted(() => {
   window.removeEventListener("keydown", onGlobalKeydown, true);
   window.removeEventListener("blur", closeCtxMenu);
   window.removeEventListener(SEARCH_HIGHLIGHT_EVENT, onSearchHighlight);
+  window.removeEventListener(SEARCH_LOCATE_EVENT, onSearchLocate);
   window.removeEventListener(CHAR_MARK_EVENT, onCharMark);
 });
 
@@ -3867,6 +4896,44 @@ const ctxPaste = () => {
 const ctxClear = () => {
   clearScreen();
   closeCtxMenu();
+};
+
+/** 折叠菜单动作收尾：关闭菜单并把焦点还给 IME 承载层（避免按钮移除后焦点回落到 body） */
+const finishFoldMenu = () => {
+  closeCtxMenu();
+  imeEl.value?.focus({ preventScroll: true });
+  void nextTick(() => imeEl.value?.focus({ preventScroll: true }));
+};
+/** 折叠右键位置所属命令（无归属/无输出时置灰，点击也会再校验一次） */
+const ctxFoldCurrent = () => {
+  const sid = props.sessionId;
+  const start = ctxFoldStartLine;
+  if (sid && start !== null) applyFoldMutation(() => foldGroup(sid, start));
+  finishFoldMenu();
+};
+/** 展开右键位置所属命令 */
+const ctxUnfoldCurrent = () => {
+  const sid = props.sessionId;
+  const start = ctxFoldStartLine;
+  if (sid && start !== null) applyFoldMutation(() => unfoldGroup(sid, start));
+  finishFoldMenu();
+};
+/** 折叠当前所有可折叠命令（已有折叠的跳过） */
+const ctxFoldAll = () => {
+  const sid = props.sessionId;
+  if (sid) {
+    const starts = listFoldableGroups()
+      .filter((it) => !isGroupFolded(sid, it.group.startLine))
+      .map((it) => it.group.startLine);
+    if (starts.length) applyFoldMutation(() => foldGroups(sid, starts));
+  }
+  finishFoldMenu();
+};
+/** 展开当前所有折叠命令 */
+const ctxUnfoldAll = () => {
+  const sid = props.sessionId;
+  if (sid) applyFoldMutation(() => unfoldAllGroups(sid));
+  finishFoldMenu();
 };
 
 /** 用冻结的选区输入 + 指定颜色打标；无有效输入（无选区/alt-screen）时不操作。
@@ -3959,7 +5026,13 @@ const onWheel = (e: WheelEvent) => {
   // 一格滚 3 行：deltaY<0（向上滚）回看历史 = 正 delta。
   // 无历史、或已回到底部时继续下滚都不产生有效滚动：短路不发 IPC（DEF-05），
   // 避免空会话/近底微滚也触发 fire-and-forget 请求，与回底命令竞态。
-  if (snapshot && snapshot.history_rows > 0 && (e.deltaY < 0 || snapshot.display_offset > 0)) {
+  const wheelLayout = ensureFoldLayout();
+  if (wheelLayout.folds.length > 0) {
+    // 折叠态：本地虚拟视口滚动，仍有可滚空间才累积（loop 帧内合并调用 scrollFoldView）
+    const up = e.deltaY < 0;
+    const canScroll = up ? foldViewTop > 0 : foldViewTop < wheelLayout.maxTop;
+    if (wheelLayout.maxTop > 0 && canScroll) pendingScroll += up ? 3 : -3;
+  } else if (snapshot && snapshot.history_rows > 0 && (e.deltaY < 0 || snapshot.display_offset > 0)) {
     pendingScroll += e.deltaY < 0 ? 3 : -3;
   }
   // 回看历史时提示符离开实时区，AI 提示符行无处可画，直接退出 AI 模式
@@ -3992,6 +5065,24 @@ const scrollToTrackY = (clientY: number) => {
   const canvas = canvasEl.value;
   if (!canvas || !snapshot || !props.sessionId) return;
   const rect = canvas.getBoundingClientRect();
+  const layout = ensureFoldLayout();
+  if (layout.folds.length > 0) {
+    // 折叠视图滚动条：本地虚拟 top 与 thumb 位置线性对应（0=顶，maxTop=实时底部），不发 IPC
+    const thumb = foldScrollbarThumb(rect.height, layout);
+    if (!thumb) return;
+    const trackH = Math.max(1, rect.height - thumb.h);
+    const ratio = Math.min(1, Math.max(0, (clientY - rect.top - thumb.h / 2) / trackH));
+    const target = ratio >= 0.995 ? layout.maxTop : Math.round(layout.maxTop * ratio);
+    foldViewTop = Math.max(0, Math.min(layout.maxTop, target));
+    foldPinnedBottom = foldViewTop >= layout.maxTop;
+    if (!foldPinnedBottom) {
+      if (suggestions.value.length) hideSuggest();
+      if (aiActive.value) ai.close();
+    }
+    scrollbar.lastTouch = performance.now();
+    dirty = true;
+    return;
+  }
   const thumb = scrollbarThumb(rect.height, snapshot.history_rows, snapshot.display_offset, snapshot.rows);
   if (!thumb) return;
   // 极矮窗口下 viewH - thumb.h 可能为负：clamp 到最小正轨道，避免 ratio 失真的拖拽手感（DEF-05）
@@ -4034,8 +5125,8 @@ const onMouseDown = (e: MouseEvent) => {
     return;
   }
 
-  // 命中右缘滚动条区（12px 命中带）有历史即进入拖拽（与 scrollbarThumb 的 history===0 判据一致）
-  if (snapshot.history_rows > 0 && e.clientX - rect.left > rect.width - 12) {
+  // 命中右缘滚动条区（12px 命中带）有可滚内容即进入拖拽（折叠态按虚拟视口总行数判断）
+  if (hasScrollableContent() && e.clientX - rect.left > rect.width - 12) {
     e.preventDefault();
     imeEl.value?.focus({ preventScroll: true });
     draggingScrollbar = true;
@@ -4043,7 +5134,7 @@ const onMouseDown = (e: MouseEvent) => {
     return;
   }
 
-  // 仅左键参与选择；右键用于上下文菜单，若也走选择逻辑会把点击处重置成零宽选区
+  // 仅左键参与选择/展开；右键用于上下文菜单，若也走选择逻辑会把点击处重置成零宽选区
   if (e.button !== 0) return;
   // preventDefault 会连带取消浏览器「点击聚焦」默认行为：终端必须点一下就能打字，
   // 否则从侧栏/搜索框/别的 pane 点回终端后 IME 承载层没有 DOM 焦点，keydown 不再派发
@@ -4052,11 +5143,20 @@ const onMouseDown = (e: MouseEvent) => {
   // 文本选择：三击选整行 / 双击选词 / 单击拖拽选区域
   const cell = cellFromEvent(e, rect);
   if (!cell) return;
+  // 点击折叠条：展开对应命令，折叠条行不参与文本选择
+  if (props.sessionId) {
+    const bar = foldBarAtScreenRow(cell.row);
+    if (bar) {
+      e.preventDefault();
+      applyFoldMutation(() => unfoldGroup(props.sessionId!, bar.groupStart));
+      scrollbar.lastTouch = performance.now();
+      return;
+    }
+  }
   e.preventDefault();
   // 屏上行 → 该行的绝对内容行号；选中区按 line_no 记录，输出滚动时才能粘住原内容
-  const hitLine = snapshot.lines.find((l) => l.row === cell.row);
-  if (!hitLine) return;
-  const ln = hitLine.line_no;
+  const ln = lineNoAtScreenRow(cell.row);
+  if (!ln) return;
   if (e.detail >= 3) {
     selection = { sr: ln, sc: 0, er: ln, ec: snapshot.cols };
   } else if (e.detail === 2) {
@@ -4120,13 +5220,12 @@ const onMouseMove = (e: MouseEvent) => {
   if (selecting) {
     dragClientY = e.clientY; // 记录位置，供 loop 判断出界自动滚屏
     if (snapshot && canvasEl.value) {
-      const snap = snapshot; // 固定引用，避免跨函数调用后 TS 收窄失效
       const cell = cellFromEvent(e, canvasEl.value.getBoundingClientRect());
       if (cell && selection) {
-        // 焦点同样按绝对内容行号记录（屏上行 → line_no），输出滚动时选区不会贴错行
-        const hitLine = snap.lines.find((l) => l.row === cell.row);
-        if (hitLine) {
-          selection.er = hitLine.line_no;
+        // 焦点同样按绝对内容行号记录（屏上行 → line_no），输出滚动/折叠映射时选区不会贴错行
+        const ln = lineNoAtScreenRow(cell.row);
+        if (ln) {
+          selection.er = ln;
           selection.ec = cell.col;
           dirty = true; // 仅标脏，重绘由 rAF 合并（每帧至多一次）
         }
@@ -4185,6 +5284,8 @@ onMounted(async () => {
 
   // 字体度量：以 'W' 为基准 cell，行高 1.25 倍（随缩放重算）
   updateMetrics();
+  // 按当前主题初始化全部 Canvas 派生色（含混合底色），不等首次主题切换
+  applyTermPalette();
 
   // 打包字体用 font-display: swap：必须**先等字体就绪再量行列、创建会话**。
   // 否则会先用 fallback 字宽度量出偏大的 cols 去 spawn PTY，字体就绪后再补一次 resize，
@@ -4266,6 +5367,8 @@ onMounted(async () => {
       if (e.payload.session_id !== props.sessionId) return;
       const prevSnap = snapshot;
       snapshot = e.payload;
+      // 折叠失效条件（alt / resize / 清屏 / 历史行号复用）与布局标脏
+      handleSnapshotFoldTransitions(prevSnap, e.payload);
       // 后端已追平当前几何：解除「等待中的 resize」标记，后续尺寸变化才会再下发
       if (e.payload.cols === cols && e.payload.rows === rows) pendingResize = null;
       // 诊断：只在光标/视口/行数变化时记录，避免每 16ms 刷屏
@@ -4310,13 +5413,14 @@ onMounted(async () => {
       }
       // shell 侧补全回显后同步命令行缓冲（只追加），保证建议与提交都用完整命令
       syncLineBufFromGrid(e.payload);
-      // 历史提示跟随光标与滚动状态：进入全屏程序/回看历史时收起，否则重新定位
+      // 历史提示跟随光标与滚动状态：进入全屏程序/回看历史（含折叠虚拟视口离开底部）时收起
+      const atLiveBottom = isAtLiveBottom();
       if (suggestions.value.length) {
-        if (snapshot.is_alt || snapshot.display_offset > 0) hideSuggest();
+        if (snapshot.is_alt || !atLiveBottom) hideSuggest();
         else updateHintPos();
       }
       // 回看历史 / 进入全屏程序时退出 AI 模式：提示符已不在实时区，状态区会错位
-      if (aiActive.value && (snapshot.is_alt || snapshot.display_offset > 0)) ai.close();
+      if (aiActive.value && (snapshot.is_alt || !atLiveBottom)) ai.close();
       dirty = true;
     });
   } catch (err) {
@@ -4354,6 +5458,7 @@ onUnmounted(() => {
   window.removeEventListener("mouseup", onMouseUp);
   window.removeEventListener("resize", onWindowResize);
   if (resizeTimer) clearTimeout(resizeTimer);
+  resetFoldViewLocal();
   if (props.sessionId) dropSnapshot(props.sessionId);
   // 注意：这里不 close_session —— tab 拖拽分屏也会销毁重建本组件，
   // 会话关闭由 PaneView 的显式「× 关闭 tab」处理器负责。
@@ -4484,6 +5589,11 @@ const onImeBlur = () => {
       <button class="ctx-item" :disabled="!ctxCanCopy" @click="ctxCopy">{{ t("term.ctxMenu.copy") }}</button>
       <button class="ctx-item" :disabled="!ctxCanPaste" @click="ctxPaste">{{ t("term.ctxMenu.paste") }}</button>
       <button class="ctx-item" @click="ctxClear">{{ t("term.ctxMenu.clear") }}</button>
+      <div class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
+      <button class="ctx-item" :disabled="!ctxCanFoldCurrent" @click="ctxFoldCurrent">{{ t("term.ctxMenu.foldCurrent") }}</button>
+      <button class="ctx-item" :disabled="!ctxCanUnfoldCurrent" @click="ctxUnfoldCurrent">{{ t("term.ctxMenu.unfoldCurrent") }}</button>
+      <button class="ctx-item" :disabled="!ctxCanFoldAll" @click="ctxFoldAll">{{ t("term.ctxMenu.foldAll") }}</button>
+      <button class="ctx-item" :disabled="!ctxCanUnfoldAll" @click="ctxUnfoldAll">{{ t("term.ctxMenu.unfoldAll") }}</button>
       <div class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
       <label class="ctx-check">
         <input type="checkbox" v-model="panel.showLineNumbers" @change="ctxFinishToggle" />

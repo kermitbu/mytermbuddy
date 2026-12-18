@@ -27,7 +27,7 @@ use tokio::sync::mpsc::Sender;
 use crate::session::local::LocalShell;
 use crate::session::local::ShellKind;
 use crate::terminal::keys::{key_event_to_bytes, KeyEvent};
-use crate::terminal::{build_full_buffer, TermBuffer};
+use crate::terminal::{build_full_buffer, TermBuffer, TermLines};
 
 /// 终端滚动请求：统一走会话内有序通道（与 input/resize 同构）。
 ///
@@ -73,6 +73,9 @@ pub struct SessionRegistry {
     ssh_handles:
         Mutex<HashMap<String, Arc<russh::client::Handle<crate::session::ssh::SshHandler>>>>,
 }
+
+/// 单次 `term_fetch_lines` 的最大行数上限：视口补行一次只缺几十行，超过上限视为异常调用。
+pub const TERM_FETCH_LINES_MAX: usize = 4096;
 
 impl SessionRegistry {
     pub fn new() -> Self {
@@ -247,6 +250,27 @@ impl SessionRegistry {
             let st = h.term.lock().expect("term state poisoned");
             build_full_buffer(st.term(), session_id)
         })
+    }
+
+    /// 按绝对行号取行（折叠视图补齐视口外行）：短锁读取 Term grid，不改变滚动/脏状态。
+    ///
+    /// 边界：单次最多 `TERM_FETCH_LINES_MAX` 行，超出直接拒绝，避免前端异常请求一次性
+    /// 锁住 term 长时间序列化整段历史。
+    pub fn fetch_lines(&self, session_id: &str, line_nos: &[u32]) -> Result<TermLines, String> {
+        if line_nos.len() > TERM_FETCH_LINES_MAX {
+            return Err(format!(
+                "too many lines requested: {} > {TERM_FETCH_LINES_MAX}",
+                line_nos.len()
+            ));
+        }
+        self.with_handle(session_id, |h| {
+            let st = h.term.lock().expect("term state poisoned");
+            TermLines {
+                session_id: session_id.to_string(),
+                lines: st.fetch_lines(line_nos),
+            }
+        })
+        .ok_or_else(|| format!("session not found: {session_id}"))
     }
 
     /// 清屏：清可见区与回滚历史（与 shell clear 的屏幕效果一致，不写入 PTY）
@@ -1421,4 +1445,24 @@ pub fn term_search_buffer(
     session_id: String,
 ) -> Option<TermBuffer> {
     registry.search_buffer(&session_id)
+}
+
+/// 按绝对内容行号取行（前端折叠视图补齐当前快照窗口外的行）。
+///
+/// # 参数
+/// - `session_id`：会话 id
+/// - `line_nos`：1-based 绝对行号列表；越界行忽略，单次上限 4096 行
+///
+/// # 返回
+/// 合法行号的游程与时间戳；会话不存在或请求超限返回错误字符串。
+///
+/// # 性能
+/// 只在折叠视图视口缺行时低频触发，短锁只读 grid，不影响 16ms 推送热路径。
+#[tauri::command]
+pub fn term_fetch_lines(
+    registry: State<'_, SessionRegistry>,
+    session_id: String,
+    line_nos: Vec<u32>,
+) -> Result<TermLines, String> {
+    registry.fetch_lines(&session_id, &line_nos)
 }
