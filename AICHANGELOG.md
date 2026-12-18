@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-18 修复 DEF-05：滚动多入口竞态与近底不吸附
+- 背景/动机：已登记 DEF-05（P2）——滚轮合并、滚动条拖拽、打字回底三个入口均为 fire-and-forget invoke 并发抢 `term.lock()`，`scroll_to(0)` 可被在途相对滚动覆盖；滚动条落点近底无吸附、无历史仍发 IPC、极矮窗口轨道为负，使视口残留 offset 放大 DEF-01。
+- 关键改动点：
+  - `src/session/mod.rs`：新增 `ScrollRequest`（Delta/To）与 `SessionHandle::scroll_tx`；`term_scroll` / `term_scroll_to` 改为向同一 FIFO 通道投递，不再直接抢 `term.lock()`。
+  - `src/session/local.rs`、`src/session/ssh.rs`：各建 `scroll_rx`，主循环 select! 新增分支按提交序逐个应用到 TermState；两个 SSH 装配函数按既有惯例加 `#[allow(clippy::too_many_arguments)]`。
+  - `frontend/src/components/TerminalCanvas.vue`：`onWheel` 无历史/已到底短路；`scrollToPrompt` 回底前清 `pendingScroll`；`scrollToTrackY` 近底吸附（`ratio≥0.995 → 0`）与 `trackH` clamp；`scrollbarThumb` 轨道长度 clamp 非负。
+  - `mod tests` 新增 `scroll_requests_execute_in_submission_order`（AC3）；`.agents/knowledge/defects.md` DEF-05 标注已修复。
+- 约束与权衡：滚动请求走容量 64 的 mpsc 通道，满时 `try_send` 由前端 warn（极端高频滚轮可能丢一次请求但无竞态）；滚动仍置 dirty 由 tick 统一推快照；前后端本次同改，需一起验证。
+- 验证：`cargo test session::tests` 3 passed（含 AC3）、`cargo clippy --all-targets --all-features -- -D warnings` 零 warning、`npm --prefix ./frontend run build` 通过。AC1/AC2 需实机确认——滚动条拖到底 `SNAP off=0`；回看历史中直接打字视口回底且不被在途滚动拉回。
+
 ## 2026-12-18 修复 DEF-08：编码切换重放改写行时间戳
 - 背景/动机：已登记 DEF-08（P3）——切换输出编码时用原始字节缓冲重放重建 grid，若重放序列含真清屏帧会再次命中 `reset_after_clear()` 清空 `line_times` / `prev_max`，导致清屏点之后各行的到达时间被改写为「切换编码那一刻」，丢失原时间分布。
 - 关键改动点：

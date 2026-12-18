@@ -21,7 +21,7 @@ use tokio::net::TcpStream;
 use tokio::sync::mpsc::Receiver;
 
 use crate::channel::{DropOldQueue, CHANNEL_CAP};
-use crate::session::SessionHandle;
+use crate::session::{ScrollRequest, SessionHandle};
 use crate::terminal::TermState;
 
 /// tick 间隔：终端输出批量攒包周期（16ms ≈ 一帧），与本地会话一致
@@ -547,6 +547,8 @@ pub fn spawn_ssh_session(
     // channel 对：输入（tokio mpsc，丢新）+ resize 控制 + 关闭信号（容量小，关闭为一次性）
     let (input_tx, input_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(CHANNEL_CAP);
     let (resize_tx, resize_rx) = tokio::sync::mpsc::channel::<(u16, u16)>(16);
+    // 滚动请求有序通道：与本地会话同构，滚轮 / 滚动条 / 打字回底按提交序执行（DEF-05）
+    let (scroll_tx, scroll_rx) = tokio::sync::mpsc::channel::<ScrollRequest>(64);
     let (close_tx, close_rx) = tokio::sync::mpsc::channel::<()>(1);
 
     let mut ts = TermState::new_with_history(params.cols, params.rows, params.scrollback);
@@ -563,13 +565,14 @@ pub fn spawn_ssh_session(
     let handle = SessionHandle {
         input_tx: input_tx.clone(),
         resize_tx: resize_tx.clone(),
+        scroll_tx,
         term: Arc::clone(&term_state),
         child: None,
         ssh_close_tx: Some(close_tx),
     };
 
     runtime.spawn(ssh_connect_task(
-        app, session_id, params, term_state, input_rx, resize_rx, close_rx,
+        app, session_id, params, term_state, input_rx, resize_rx, scroll_rx, close_rx,
     ));
 
     handle
@@ -577,6 +580,8 @@ pub fn spawn_ssh_session(
 
 /// 异步连接 + 装配 SSH 会话后台 task（读/写/攒包三合一）。连接失败仅记日志，
 /// 主机状态由调用方在 ensure_ssh_host 置 connecting，失败路径按剩余会话数重新推导。
+// 参数较多但拆 builder 反而更糟（CODING_STANDARD §17 明确允许 too_many_arguments）。
+#[allow(clippy::too_many_arguments)]
 async fn ssh_connect_task(
     app: AppHandle,
     session_id: String,
@@ -584,6 +589,7 @@ async fn ssh_connect_task(
     term_state: Arc<std::sync::Mutex<TermState>>,
     input_rx: Receiver<Vec<u8>>,
     resize_rx: Receiver<(u16, u16)>,
+    scroll_rx: Receiver<ScrollRequest>,
     close_rx: Receiver<()>,
 ) {
     if let Err(e) = connect_and_run(
@@ -593,6 +599,7 @@ async fn ssh_connect_task(
         term_state,
         input_rx,
         resize_rx,
+        scroll_rx,
         close_rx,
     )
     .await
@@ -891,6 +898,8 @@ impl OscScanner {
 }
 
 /// 完成 TCP 连接 → 密码认证 → 开 shell 通道 → 启动读/写/攒包 task。
+// 参数较多但拆 builder 反而更糟（CODING_STANDARD §17 明确允许 too_many_arguments）。
+#[allow(clippy::too_many_arguments)]
 async fn connect_and_run(
     app: &AppHandle,
     session_id: &str,
@@ -898,6 +907,7 @@ async fn connect_and_run(
     term_state: Arc<std::sync::Mutex<TermState>>,
     input_rx: Receiver<Vec<u8>>,
     resize_rx: Receiver<(u16, u16)>,
+    scroll_rx: Receiver<ScrollRequest>,
     mut close_rx: Receiver<()>,
 ) -> Result<(), String> {
     // 用户可能在 TCP/认证完成前就关掉 tab；关闭信号平时由 ssh_session_task 消费，
@@ -1067,6 +1077,7 @@ async fn connect_and_run(
         term_state,
         input_rx,
         resize_rx,
+        scroll_rx,
         close_rx,
     )
     .await;
@@ -1093,6 +1104,7 @@ async fn ssh_session_task(
     term_state: Arc<std::sync::Mutex<TermState>>,
     mut input_rx: Receiver<Vec<u8>>,
     mut resize_rx: Receiver<(u16, u16)>,
+    mut scroll_rx: Receiver<ScrollRequest>,
     mut close_rx: Receiver<()>,
 ) {
     // split 为读/写半端：读端 wait() 需 &mut，写端 data/window_change 只需 &self
@@ -1140,6 +1152,15 @@ async fn ssh_session_task(
                 let _ = write_half.window_change(cols as u32, rows as u32, 0, 0).await;
                 // resize 内部置 dirty → 下一 tick 推送新快照（快照由 tick 统一 emit，此处不直接发）
                 term_state.lock().expect("term state poisoned").resize(cols, rows);
+            }
+            Some(req) = scroll_rx.recv() => {
+                // 与本地会话同构：滚动请求按提交序逐个执行（DEF-05），不在此直接发事件，
+                // scroll/scroll_to 置 dirty 后由 tick 统一推快照。
+                let mut st = term_state.lock().expect("term state poisoned");
+                match req {
+                    ScrollRequest::Delta(d) => st.scroll(d),
+                    ScrollRequest::To(off) => st.scroll_to(off),
+                }
             }
             // 16ms tick：排空远端输出 → Term → 攒包推快照
             _ = ticker.tick() => {

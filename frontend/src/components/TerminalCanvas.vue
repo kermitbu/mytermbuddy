@@ -862,7 +862,8 @@ const scrollbarThumb = (viewH: number, history: number, offset: number, rows: nu
   const thumbH = Math.max(24, (rows / total) * viewH);
   // offset=0（实时底部）→ thumb 贴底；offset=history（滚到顶）→ thumb 贴顶
   const pos = (history - offset) / history;
-  return { y: pos * (viewH - thumbH), h: thumbH };
+  // 轨道长度 clamp 到非负：thumb 高于视口时贴顶，不产生负 y（DEF-05）
+  return { y: pos * Math.max(0, viewH - thumbH), h: thumbH };
 };
 
 /**
@@ -2231,6 +2232,8 @@ const scrollToPrompt = () => {
   // 用模块级 snapshot（完整 TermSnapshot，含 cursor_y）；registry 的 TermSnap 精简版无 cursor 信息
   const snap = snapshot;
   if (snap && (snap.display_offset > 0 || snap.cursor_y >= snap.rows)) {
+    // 回底优先：丢弃在途滚轮累积，避免下一帧 flush 的 term_scroll(delta) 覆盖本次回底（DEF-05）
+    pendingScroll = 0;
     invoke("term_scroll_to", { sessionId: props.sessionId, offset: 0 }).catch((err) =>
       console.warn(`term_scroll_to(0) failed for ${props.sessionId}:`, err),
     );
@@ -3726,8 +3729,12 @@ const onWheel = (e: WheelEvent) => {
     }
     return;
   }
-  // 一格滚 3 行：deltaY<0（向上滚）回看历史 = 正 delta
-  pendingScroll += e.deltaY < 0 ? 3 : -3;
+  // 一格滚 3 行：deltaY<0（向上滚）回看历史 = 正 delta。
+  // 无历史、或已回到底部时继续下滚都不产生有效滚动：短路不发 IPC（DEF-05），
+  // 避免空会话/近底微滚也触发 fire-and-forget 请求，与回底命令竞态。
+  if (snapshot && snapshot.history_rows > 0 && (e.deltaY < 0 || snapshot.display_offset > 0)) {
+    pendingScroll += e.deltaY < 0 ? 3 : -3;
+  }
   // 回看历史时提示符离开实时区，AI 提示符行无处可画，直接退出 AI 模式
   if (aiActive.value && e.deltaY < 0) ai.close();
   scrollbar.lastTouch = performance.now();
@@ -3760,10 +3767,12 @@ const scrollToTrackY = (clientY: number) => {
   const rect = canvas.getBoundingClientRect();
   const thumb = scrollbarThumb(rect.height, snapshot.history_rows, snapshot.display_offset, snapshot.rows);
   if (!thumb) return;
-  const trackH = rect.height - thumb.h;
+  // 极矮窗口下 viewH - thumb.h 可能为负：clamp 到最小正轨道，避免 ratio 失真的拖拽手感（DEF-05）
+  const trackH = Math.max(1, rect.height - thumb.h);
   const ratio = Math.min(1, Math.max(0, (clientY - rect.top - thumb.h / 2) / trackH));
-  // 比例 0=滚到顶（offset=history），1=实时底部（offset=0）
-  const target = Math.round(snapshot.history_rows * (1 - ratio));
+  // 比例 0=滚到顶（offset=history），1=实时底部（offset=0）。
+  // 近底吸附：ratio≥0.995（距底几像素）直接回实时底部，避免微偏残留 offset 放大 DEF-01（DEF-05）
+  const target = ratio >= 0.995 ? 0 : Math.round(snapshot.history_rows * (1 - ratio));
   invoke("term_scroll_to", { sessionId: props.sessionId, offset: target }).catch((err) =>
     console.warn(`term_scroll_to failed for ${props.sessionId}:`, err),
   );

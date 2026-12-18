@@ -29,6 +29,19 @@ use crate::session::local::ShellKind;
 use crate::terminal::keys::{key_event_to_bytes, KeyEvent};
 use crate::terminal::{build_full_buffer, TermBuffer};
 
+/// 终端滚动请求：统一走会话内有序通道（与 input/resize 同构）。
+///
+/// 前端有多个滚动入口（滚轮合并、滚动条拖拽、打字回底），此前都是 fire-and-forget
+/// invoke 并发抢 `term.lock()`，`scroll_to(0)` 可能被在途相对滚动覆盖（DEF-05）。
+/// 收进同一 FIFO 后，按提交序执行，先到先处理。
+#[derive(Clone, Copy, Debug)]
+pub enum ScrollRequest {
+    /// 相对滚动：正 delta 回看历史，负 delta 向实时区
+    Delta(i32),
+    /// 绝对滚动到 offset：0=实时底部，max=历史最顶
+    To(usize),
+}
+
 /// 一个活会话的句柄：command 侧通过它投递输入 / 调整尺寸 / 滚动 / 终止进程。
 ///
 /// 本地 PTY 与 SSH 复用同一结构：PTY 用 `child` 持有进程句柄，master 由 term_task
@@ -39,6 +52,8 @@ pub struct SessionHandle {
     pub input_tx: Sender<Vec<u8>>,
     /// Term 尺寸调整通道（cols, rows）
     pub resize_tx: Sender<(u16, u16)>,
+    /// 滚动请求通道（有序 FIFO）：滚轮 / 滚动条 / 打字回底按提交序执行，避免竞态覆盖（DEF-05）
+    pub scroll_tx: Sender<ScrollRequest>,
     /// Term 状态共享句柄（term_task 持锁攒包/快照；滚动 command 短锁访问，
     /// std Mutex 锁段内无 await，不阻塞 tick 排空）
     pub term: Arc<Mutex<crate::terminal::TermState>>,
@@ -206,23 +221,24 @@ impl SessionRegistry {
         .is_some()
     }
 
-    /// 终端滚动（相对）：正 delta 回看历史，负 delta 向实时区；置脏由 term_task 快照重推
+    /// 终端滚动（相对）：正 delta 回看历史，负 delta 向实时区。
+    /// 投递到会话内有序通道而非直接抢 term 锁，保证与 scroll_to 的提交序（DEF-05）。
     pub fn term_scroll(&self, session_id: &str, delta: i32) -> Result<(), String> {
-        self.with_handle(session_id, |h| {
-            h.term.lock().expect("term state poisoned").scroll(delta);
-        })
-        .ok_or_else(|| format!("session not found: {session_id}"))
+        let tx = self
+            .with_handle(session_id, |h| h.scroll_tx.clone())
+            .ok_or_else(|| format!("session not found: {session_id}"))?;
+        tx.try_send(ScrollRequest::Delta(delta))
+            .map_err(|e| format!("enqueue scroll failed: {e}"))
     }
 
-    /// 终端滚动（绝对）：offset 0=实时底部，max=历史最顶；滚动条拖拽用
+    /// 终端滚动（绝对）：offset 0=实时底部，max=历史最顶；滚动条拖拽用。
+    /// 与相对滚动共用同一有序通道，后发先至时按提交序执行（DEF-05）。
     pub fn term_scroll_to(&self, session_id: &str, offset: usize) -> Result<(), String> {
-        self.with_handle(session_id, |h| {
-            h.term
-                .lock()
-                .expect("term state poisoned")
-                .scroll_to(offset);
-        })
-        .ok_or_else(|| format!("session not found: {session_id}"))
+        let tx = self
+            .with_handle(session_id, |h| h.scroll_tx.clone())
+            .ok_or_else(|| format!("session not found: {session_id}"))?;
+        tx.try_send(ScrollRequest::To(offset))
+            .map_err(|e| format!("enqueue scroll_to failed: {e}"))
     }
 
     /// 导出完整缓冲区（历史+可见）供搜索：短锁访问 Term 状态构建，不依赖事件流快照
@@ -380,6 +396,37 @@ fn local_shell_order(host_id: &str) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::{local_shell_order, LOCAL_ENV_GROUP};
+
+    /// DEF-05 AC3：滚动请求经同一 FIFO 通道按提交序执行，`scroll_to(0)` 不被在途 delta 覆盖。
+    #[test]
+    fn scroll_requests_execute_in_submission_order() {
+        use super::ScrollRequest;
+        use crate::terminal::TermState;
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<ScrollRequest>(8);
+        // 提交序：回看 5 行 → 打字回底 → 再回看 2 行
+        tx.try_send(ScrollRequest::Delta(5)).unwrap();
+        tx.try_send(ScrollRequest::To(0)).unwrap();
+        tx.try_send(ScrollRequest::Delta(2)).unwrap();
+
+        let mut st = TermState::new_with_history(20, 4, 20);
+        for i in 0..20 {
+            st.feed_bytes(format!("line-{i:02}\r\n").as_bytes());
+        }
+        let _ = st.snapshot("p"); // 消费批次时间，只关心滚动状态
+
+        while let Ok(req) = rx.try_recv() {
+            match req {
+                ScrollRequest::Delta(d) => st.scroll(d),
+                ScrollRequest::To(off) => st.scroll_to(off),
+            }
+        }
+        assert_eq!(
+            st.snapshot("p").display_offset,
+            2,
+            "最终 offset 应反映提交序最后一条请求（回看 2 行）"
+        );
+    }
 
     #[test]
     fn local_shell_order_groups_cmd_powershell_gitbash_wsl() {

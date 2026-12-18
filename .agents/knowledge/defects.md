@@ -39,7 +39,7 @@
 | DEF-02 | P1 | 已修复 | scrollback 满后新输出行时间戳永久冻结 | `terminal/mod.rs` |
 | DEF-03 | P1 | 已修复 | 进 alt-screen 清空主屏历史行时间戳 | `terminal/mod.rs` |
 | DEF-04 | P2 | 已修复 | 启动空白历史未清干净，刚开终端即可触发 DEF-01 | `terminal/mod.rs` |
-| DEF-05 | P2 | 待修复 | 滚动多入口竞态、滚动条近底不吸附 | `TerminalCanvas.vue`、`session/mod.rs` |
+| DEF-05 | P2 | 已修复 | 滚动多入口竞态、滚动条近底不吸附 | `TerminalCanvas.vue`、`session/mod.rs` |
 | DEF-06 | P2 | 待修复 | resize/reflow 错位时间戳；回看历史时 resize 扰动视口 | `terminal/mod.rs` |
 | DEF-07 | P2 | 待修复 | SSH resize 与字节解析时序与本地相反 | `session/ssh.rs` |
 | DEF-08 | P3 | 已修复 | 编码切换重放后清屏点之后的时间戳被改写 | `terminal/mod.rs` |
@@ -137,7 +137,7 @@
   - 权衡：以可见文本量 200 字节区分启动提示符与命令输出；极长多行提示符可能误判为真实输出而错过一次清理（仅保留一行空白历史，不影响其它正确性）。启动阶段清理会让行号前移，但此时行号尚未被命令粗体/搜索引用，且时间戳按 `total` 差同步收敛。
   - 验证：AC1 由单测 `startup_blank_history_cleared_with_prompt_in_same_frame` 覆盖（`ESC[2J` + 同包提示符 → `history_rows==0`、提示符保留、行号从 1 起），护栏由 `startup_cleanup_window_closes_after_real_output` 覆盖，均通过；AC2 需实机确认——检查点：新建 PowerShell / CMD / Git Bash tab 不输入任何内容，滚动条不出现、上滚无空白历史露出。
 
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-18（代码审读）
 - 影响范围：所有会话；主要后果是让视口停在 `display_offset = 1..N` 而用户以为已到底，使 DEF-01 的错乱画面持续可见且不自愈
 - 涉及位置：
@@ -152,7 +152,13 @@
   - AC1：实机：滚动条拖到底松手，诊断日志 `SNAP off=0`。
   - AC2：实机：回看历史中直接打字，视口回底且不被在途滚动拉回历史。
   - AC3：单测（有序通道落地后）：乱序 scroll / scroll_to 请求按提交序执行。
-- 修复记录：（修复后填写）
+- 修复记录：
+  - 根因确认：三个滚动入口均为 fire-and-forget invoke，Tauri command 并发抢 `term.lock()`，`scroll_to(0)` 可被在途相对滚动覆盖；滚动条 `target = round(history*(1-ratio))` 无近底吸附；`history_rows==0` 仍发 IPC；极矮窗口 `trackH = viewH - thumb.h` 可为负。
+  - 实际改动落点：
+    - 后端 `src/session/mod.rs`：新增 `ScrollRequest`（Delta/To），`SessionHandle` 加 `scroll_tx`，`term_scroll` / `term_scroll_to` 改为向同一 FIFO 通道投递；`src/session/local.rs` 与 `src/session/ssh.rs` 各建 `scroll_rx`，在主循环 select! 中按提交序逐个应用到 TermState。
+    - 前端 `TerminalCanvas.vue`：`onWheel` 在无历史或已到底时短路不发 IPC；`scrollToPrompt` 回底前清空 `pendingScroll`；`scrollToTrackY` 近底吸附（`ratio≥0.995 → target=0`）并把 `trackH` clamp 到 ≥1；`scrollbarThumb` 轨道长度 clamp 到非负。
+  - 权衡：滚动请求走 mpsc 通道（容量 64），满时 `try_send` 返回错误由前端 warn——极端高频滚轮可能丢一次请求，但不再产生竞态；滚动仍置 dirty 由 tick 统一推快照，不额外发事件。
+  - 验证：AC3 由单测 `scroll_requests_execute_in_submission_order` 覆盖（Delta(5)→To(0)→Delta(2) 按序执行，最终 offset=2），通过；`cargo clippy` 零 warning、前端 build 通过。AC1/AC2 需实机确认——检查点：①滚动条拖到底松手，诊断日志 `SNAP off=0` 且视口贴底；②回看历史中直接打字，视口回底且不被在途滚轮拉回历史。
 
 ### DEF-06（P2）resize/reflow 错位 line_times；回看历史时 resize 扰动视口
 
