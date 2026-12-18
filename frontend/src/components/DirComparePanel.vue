@@ -115,6 +115,11 @@ const pathPlaceholder = (side: SideName): string => {
   return t("dirCompare.pathPlaceholder");
 };
 
+/** 某侧是否已选择端点：未选时该侧输入/按钮禁用，列表区显示引导提示 */
+const hasEndpoint = (side: SideName): boolean => !!endpointOf(side);
+/** 对比前置条件：两侧都已选择端点（store 内 needEndpoints 提示作为兜底保留） */
+const canCompare = computed(() => hasEndpoint("left") && hasEndpoint("right"));
+
 /** 切换机器：清空本侧选择并自动列出根目录内容（只更新本侧） */
 const onEndpointChange = (side: SideName, key: string) => {
   const endpoint = findEndpoint(key);
@@ -274,18 +279,9 @@ const onGlobalKeyDown = (e: KeyboardEvent) => {
   if (e.key === "Escape") closeContextMenu();
 };
 
-/** 打开面板时默认两侧都自动列出根目录内容（各自独立触发） */
-const loadInitial = (side: SideName) => {
-  const endpoint = endpointOf(side);
-  if (!endpoint) return;
-  void store.browse(side, endpoint, side === "left" ? store.leftPath : store.rightPath);
-};
-
 onMounted(() => {
   window.addEventListener("pointerdown", onGlobalPointerDown, true);
   window.addEventListener("keydown", onGlobalKeyDown);
-  loadInitial("left");
-  loadInitial("right");
 });
 onUnmounted(() => {
   window.removeEventListener("pointerdown", onGlobalPointerDown, true);

@@ -158,11 +158,12 @@ const newTransferId = (): string =>
 
 export const useDirCompareStore = defineStore("dirCompare", () => {
   // ===== state：左右两侧各自独立 =====
-  const leftKey = ref<string>("local");
-  const rightKey = ref<string>("local");
-  const initialRoot = IS_WINDOWS ? "" : "/";
-  const leftPath = ref<string>(initialRoot);
-  const rightPath = ref<string>(initialRoot);
+  // 端点默认未选择（下拉显示「选择主机」占位，与数据摆渡一致），选择后才列出该侧根目录；
+  // 本机不再预选，避免打开面板即隐式访问本机盘符
+  const leftKey = ref<string>("");
+  const rightKey = ref<string>("");
+  const leftPath = ref<string>("");
+  const rightPath = ref<string>("");
   /** 单侧目录条目：浏览模式为当前目录直接子项，对比模式为递归配对条目（仅本侧存在的条目） */
   const leftEntries = shallowRef<SideEntry[]>([]);
   const rightEntries = shallowRef<SideEntry[]>([]);
