@@ -43,6 +43,7 @@
 | DEF-06 | P2 | 待修复 | resize/reflow 错位时间戳；回看历史时 resize 扰动视口 | `terminal/mod.rs` |
 | DEF-07 | P2 | 待修复 | SSH resize 与字节解析时序与本地相反 | `session/ssh.rs` |
 | DEF-08 | P3 | 待修复 | 编码切换重放后清屏点之后的时间戳被改写 | `terminal/mod.rs` |
+| DEF-09 | P2 | 待修复 | 新建子标签「沿用当前目录」取值不稳：不跳/跳错、alt-screen 与嵌套 SSH 识别失败 | `paneStore.ts`、`PaneView.vue`、`TerminalCanvas.vue`、`termRegistry.ts` |
 
 登记基线：2026-12-18，`dev` 分支工作区。
 
@@ -193,4 +194,43 @@
 - 修复方向：重放期间暂停 `line_times` 打标（重放专用标志），重放完成后按现存 grid 行数对齐，保持重放前各行原时间戳；仅对重放前已丢失（超出 2MiB 截断）的部分按既有「截断丢弃」语义处理。
 - 备注：`discard_startup_blank_history` 的 `clear_history()` 不同步 `line_times` / `prev_max`——经 snapshot 的长度差同步可自愈，此处仅记录该时序依赖，不单独立项；后续重构 DEF-01/02/03 的同步模型时一并覆盖。
 - 验收标准：后端单测：含清屏帧的输出流切编码前后，同一条内容的 `timestamp` 不变。
+- 修复记录：（修复后填写）
+
+### DEF-09（P2）新建子标签「沿用当前目录」取值不稳：取不到就回家目录、alt-screen 与嵌套 SSH 场景识别失败
+
+- 状态：待修复（子项置信度见内）
+- 发现：2026-12-18（用户报告：「新打开的子 tab 自动跳转到同一主机当前激活 tab 的所在路径感觉有缺陷，偶发跳转不正确或不跳，好像我如果前一个会话打开了类似 opencode 交互的窗体，然后就识别不了了，或者二次 ssh 到其他主机好像也可能存在问题」）
+- 影响范围：开启 `newTabInheritCwd`（默认 true）时，点「+」新建子标签的起始目录；右键「复制」与双击 tabbar 空白不受影响（前者沿用创建时 cwd，后者固定家目录）。Git Bash / WSL / SSH 全量依赖前端 cd 跟踪；cmd / PowerShell / pwsh 额外叠加 `session_cwd` 进程 cwd。
+- 涉及位置（基线 2026-12-18）：
+  - `frontend/src/components/PaneView.vue`：`createSubTab`（:265-284）、`prepareNewSubTab`（:246-256）
+  - `frontend/src/stores/paneStore.ts`：`resolveLiveCwd`（:643-655）、`duplicateTab`（:667-696，cwdOverride 语义 :686）
+  - `frontend/src/stores/termRegistry.ts`：`PEB_CWD_SHELLS`（:379）、`sessionCwd` Map 与 `setSessionCwd` / `getSessionCwd`（:382-393）
+  - `frontend/src/components/TerminalCanvas.vue`：`rememberHistoryLine`（:3126-3156）、`extractCdTarget`（:2986-2994）、`advanceCdBase`（:3347-3379）、Enter 提交（:2480-2517）、`readInputSpan`（:1583-1611）
+  - `src/session/mod.rs`：`process_cwd`（:84-102）、Tauri 命令 `session_cwd`（:1236-1241）；`src/session/local.rs`：`process_cwd` / `win_cwd`（:1078-1214）
+- 触发条件 / 复现步骤（按子项）：
+  1. 【已确认·代码审读】`cd` 走复合命令：在任意 shell 执行 `cd /some/path && <任意命令>`（`:`、管道、重定向、反引号同样），再点「+」。
+  2. 【已确认·代码审读】cd 由非「用户手敲的独立 cd 行」触发：脚本内 `cd`、交互式 TUI（opencode 等 alt-screen 程序）内部切换、文件面板导航后再点「+」。
+  3. 【待探针确认】cmd / PowerShell / pwsh 下先打开 opencode 类 TUI、退出（或未退出）后点「+」，对比此时 `session_cwd` 返回值与 `getSessionCwd` 值。
+  4. 【待探针确认】本地 shell → SSH 到主机 A → 在 A 内再次 SSH 到主机 B（二次 SSH），在 B 里 `cd` 后点「+」，观察新 tab 连的是 A 还是 B、起始目录是哪台机器的路径。
+- 实际 vs 预期：
+  - 实际：偶发跳到家目录（「不跳」）、跳到上一次被跟踪的旧目录（「跳错」）；嵌套 SSH 时把 B 的路径传给连 A 的新 tab，路径在 A 不存在。
+  - 预期：加号新建的 tab 起始目录等于点击那一刻源会话提示符所在的当前目录；取不到时行为明确（回退到源 tab 创建时 cwd 或明确告知用户），不静默回家。
+- 根因（四个子项独立或叠加）：
+  1. 【已确认】**取不到即回家，是「不跳」的直接来源**。`resolveLiveCwd` 末行 `return getSessionCwd(sid) || ""`；空串经 `duplicateTab` 的 `cwdOverride || undefined` 变成 `cwd: undefined`，后端 `spawn_local_session` 走 `default_shell_cwd()`（家目录）。这是 7f340bd / AICHANGELOG 2026-12-14 的明确设计取舍（「取不到一律回家目录，不回退旧目录」），但与用户「沿用当前路径」的预期冲突，且让所有跟踪盲区都表现为「不跳」。
+  2. 【已确认】**cd 跟踪只认行首独立 cd 命令**。`extractCdTarget` 用 `/^(?:cd|chdir|pushd|set-location|sl)\b/` 匹配，且行内含分号、`&`、管道、重定向或反引号时整行放弃；`cd X && cmd` 这类最常见的复合写法永远不进 `sessionCwd`。Git Bash / WSL / SSH 完全依赖这条链路（进程 cwd 不随 chdir 变化，`sftp_cwd` 也只回远端 home），因此这些会话在复合 cd 后必然跳到旧目录或家目录。
+  3. 【已确认机制，opencode 的具体表现待探针确认】**PEB 进程 cwd 无条件优先，且 alt-screen 下输入捕获与目录跟踪脱钩**。`resolveLiveCwd` 对 PEB_CWD_SHELLS 无条件优先 `session_cwd`（后端读 shell 进程 PEB / `/proc/<pid>/cwd`），只有 invoke 失败或空串才回退 `getSessionCwd`。而交互式 TUI 作为子进程运行：其内部目录切换不回写父 shell 的 PEB，也不产生能被 `extractCdTarget` 识别的独立 cd 行；同时 `rememberHistoryLine` / `markSubmittedCommand` 在 Enter 时被调用但不判断 `snapshot.is_alt`（`readInputSpan` 无 alt 守卫，读的是 TUI 画面而非 shell 提示符），`lineBuf` 会被 TUI 按键污染，后续真实 cd 的 `gridLine === lineBuf` / `startsWith` 校验失败而漏跟踪。两路目录都停在进入 TUI 前的值，表现为「识别不了」。
+  4. 【待探针确认】**嵌套 SSH 的 sessionId/hostId 错配**。`resolveLiveCwd` 对 SSH 用 `getSessionCwd(sid)`（sid 是外层 tab 的会话），嵌套 SSH 中在 B 上的 cd 被记到 A 的 session 名下；`duplicateTab` 复制的却是 A 的 `hostId` / `ssh` 连接参数，于是新 tab 在 A 上尝试进入 B 的路径，失败后落家目录。`advanceCdBase` 对本地 `/mnt/...` 直接置空 `cdBaseDir`（:3357-3361），也会放大 WSL 场景的丢目录。
+- 修复方向：
+  - 统一「当前目录」真值源：PEB 进程 cwd 与前端 cd 跟踪冲突时，优先取「最近一次有效 cd 跟踪值」，并给 `sessionCwd` 加时间戳/来源标记；`session_cwd` 成功时只更正（不无条件覆盖）明显早于跟踪值的结果。若要根治 TUI 内部目录，需引入 OSC 7 目录上报（shell 集成），属新能力，另行立项。
+  - `extractCdTarget` 放宽复合命令：从 `cd X && cmd` 中提取首个 cd 段；仅对无法确定语义的分隔符放弃，并补单测。
+  - Enter / `rememberTypedText` 在 `snapshot.is_alt === true` 时跳过 `rememberHistoryLine` / `markSubmittedCommand`，TUI 期间不污染 `lineBuf`。
+  - `resolveLiveCwd` 取不到时回退到 `tab.cwd`（源 tab 创建时目录）而不是空串/家目录，并在 UI/日志中说明；若坚持「回家」需用户确认该取舍。
+  - 嵌套 SSH：目录按「会话 + 当前实际连接主机」联合记录（或在检测到 session 内二次 ssh 时重置/标记跟踪源），新 tab 的 cwd 与目标主机匹配后才能使用。
+  - 修复必须保留双击空白固定家目录、右键复制沿用创建时 cwd 的既有语义。
+- 验收标准：
+  - AC1：`cd /tmp && echo ok` 后点「+」，新 tab 起始目录为 `/tmp`（不再是家目录/旧目录）；Git Bash / WSL / SSH 各测一遍。
+  - AC2：完全没敲过 cd 的会话点「+」，新 tab 起始目录等于源 tab 当前提示符目录（PEB 类读进程 cwd；其余用可靠回退），不再静默回家。
+  - AC3：打开 opencode 类 alt-screen TUI、在其中切换目录后退出/未退出点「+」，新 tab 目录与源会话提示符目录一致；TUI 期间的输入不进命令历史、`lineBuf` 不被污染。
+  - AC4：本地 → SSH A → SSH B，在 B 里 cd 后点「+」，新 tab 连到 B 且起始目录为 B 中 cd 的目录；若产品上不支持解析嵌套 SSH，则行为为「明确回退到 A 的家目录且不报错」。
+  - AC5：回归：双击 tabbar 空白仍固定家目录；右键「复制」仍沿用源 tab 创建时 cwd。
 - 修复记录：（修复后填写）
