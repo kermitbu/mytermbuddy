@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-18 重构终端行时间戳同步模型，修复 DEF-01/02/03 三个 P1
+- 背景/动机：已登记缺陷中 DEF-01（未满屏回滚留白冒时间）为 P1 主缺陷，DEF-02（满回滚后新行时间冻结）与 DEF-03（进 alt-screen 清空主屏历史时间）同源——均源于 `TermState::snapshot()` 以 `total = history_size + rows` 维护 `line_times` 的同步模型，叠加前端把 `display_offset > 0` 无条件等同「视口内全是内容行」。按缺陷文件建议一次重构统一解决三者。
+- 关键改动点：
+  - `src/terminal/mod.rs`：`TermState` 新增 `pending_newlines`（`apply_bytes` 统计本批 `\n`，清屏帧与重放不计）与 `replaying`（编码重放期间暂停同步）；`snapshot()` 第二阶段重构为三分支——`is_alt` 整体跳过同步（可见行时间戳 0）；常规推进把打标上界从 `history_size + rows` 收窄为 `history_size + cursor_y + 1`（光标行 line_no）；满回滚（`offset==0 && history_size>=上限`）按换行数 k 左移 `line_times`、末 k 行打当前时间。`reset_after_clear` 同步清 `pending_newlines`；`set_encoding` 重放期间置 `replaying`。
+  - `frontend/src/components/TerminalCanvas.vue` `draw()`：`inputRow` 由 `display_offset > 0 ? rows-1 : cursor_y` 改为 `Math.min(rows-1, cursor_y + display_offset)`，按 `snapshot()` 的 `window_top` 坐标约定统一实底/回看，注释同步校正。
+  - `mod probe` 新增三条 AC 单测：`blank_lines_below_cursor_have_no_timestamp`、`full_scrollback_new_lines_get_fresh_timestamps`、`alt_screen_keeps_primary_history_timestamps`。
+  - `.agents/knowledge/defects.md`：DEF-01/02/03 标注已修复，记录根因确认、改动落点、权衡与逐条验证结果。
+- 约束与权衡：alacritty ring buffer 的 rotate 行数无公开 API（满回滚后 `history_size` 恒定），以换行数作推进量近似——实时底部每个 `\n` 基本对应一行滚动，常规准确；自动换行（无 `\n`）的极少数行可能少打一行时间。alt-screen 期间可见行时间戳一律 0（前端本就不画 gutter），主屏 `line_times` 原样保留；同一 tick 多行共用批次时间，避免逐行取系统时间。DEF-08 的编码重放改写由 `replaying` 暂停补偿，完整保存/恢复另项处理。
+- 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`npm --prefix ./frontend run build`（vue-tsc 零 error）均通过；`cargo test terminal::probe` 16 passed（含 3 条新增 AC）。需实机确认：①开「显示时间」后 `clear` + 1~2 条短命令，上滚时提示符下方留白无时间/行号；②满屏 `ls -l` 后上滚任意偏移，行号/时间整屏正常、不回归「仅顶部一段」；③满回滚会话静置数分钟后执行命令，新行显示当前到达时间。
+
 ## 2026-12-18 登记终端时间戳/行号 gutter 滚动错乱等 8 项缺陷
 - 背景/动机：用户报告「左侧显示时间偶发错乱，屏幕提示符下面一直到底端都显示出时间，滚动的时候触发，偶发」。经全链路代码审读（TerminalCanvas.vue 渲染与滚动状态机、src/terminal/mod.rs 快照与 line_times 同步、src/session/{local,ssh,mod}.rs、alacritty_terminal 0.24.2 grid 源码）定位主缺陷与 7 项关联漏洞；本次只登记不修复，为后续修复提供唯一事实源。
 - 关键改动点：

@@ -35,9 +35,9 @@
 
 | 编号 | 优先级 | 状态 | 现象摘要 | 主要涉及 |
 | --- | --- | --- | --- | --- |
-| DEF-01 | P1 | 待修复 | 未满屏回滚时提示符下方留白整片显示时间/行号 | `TerminalCanvas.vue`、`terminal/mod.rs` |
-| DEF-02 | P1 | 待修复 | scrollback 满后新输出行时间戳永久冻结 | `terminal/mod.rs` |
-| DEF-03 | P1 | 待修复 | 进 alt-screen 清空主屏历史行时间戳 | `terminal/mod.rs` |
+| DEF-01 | P1 | 已修复 | 未满屏回滚时提示符下方留白整片显示时间/行号 | `TerminalCanvas.vue`、`terminal/mod.rs` |
+| DEF-02 | P1 | 已修复 | scrollback 满后新输出行时间戳永久冻结 | `terminal/mod.rs` |
+| DEF-03 | P1 | 已修复 | 进 alt-screen 清空主屏历史行时间戳 | `terminal/mod.rs` |
 | DEF-04 | P2 | 待修复 | 启动空白历史未清干净，刚开终端即可触发 DEF-01 | `terminal/mod.rs` |
 | DEF-05 | P2 | 待修复 | 滚动多入口竞态、滚动条近底不吸附 | `TerminalCanvas.vue`、`session/mod.rs` |
 | DEF-06 | P2 | 待修复 | resize/reflow 错位时间戳；回看历史时 resize 扰动视口 | `terminal/mod.rs` |
@@ -53,7 +53,7 @@
 
 ### DEF-01（P1）未满屏回滚时，提示符下方留白区整片显示时间戳/行号
 
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-18（用户报告：「左侧显示时间偶发错乱，屏幕提示符下面一直到底端都显示出时间，滚动的时候触发，偶发」）
 - 影响范围：开启 `showTimestamps` 或 `showLineNumbers` 的本地与 SSH 会话；本地 ConPTY 会话叠加 DEF-04 的放大面
 - 涉及位置：
@@ -78,11 +78,12 @@
   - AC1：`clear` 后短输出（未满屏）向上滚动 `1..=history_size` 行，提示符之下所有留白行无时间/行号；滚回底部（offset=0）行为不变。
   - AC2：满屏回滚（`history_size ≥ rows`）向上滚动任意偏移，整屏历史行号/时间正常，不回归「仅顶部一段」问题。
   - AC3：后端单测：rows=24 仅写入 3 行时，`snapshot()` 中 row 4..23 的 `timestamp == 0`；`display_offset=1..3` 时对应留白行仍为 0。
-- 修复记录：（修复后填写）
+- 修复记录：
+  - 根因确认：两半都成立。后端旧 `snapshot()` 以 `total = history_size + rows` 为上界给光标下方留白行也打了时间戳；前端 `inputRow = display_offset > 0 ? rows - 1 : cursor_y` 回看时无条件放开下界，让这些留白行进入视口后被画出。
+  - 实际改动落点：`src/terminal/mod.rs` `snapshot()` 第二阶段把打标上界改为 `history_size + cursor_y + 1`（光标行 line_no），留白行保持 0；`frontend/src/components/TerminalCanvas.vue` `draw()` 的 `inputRow` 改为 `Math.min(rows-1, cursor_y + display_offset)`，按 `window_top` 推导的坐标约定统一实底/回看两种情形，并同步注释（原 `-` 号表述一并校正）。
+  - 验证：AC3 由后端单测 `blank_lines_below_cursor_have_no_timestamp` 覆盖（rows 拉高后未满屏 + 回看 1..2 格，留白行 line_no 时间戳恒为 0），通过；AC1（clear 后短输出向上滚动）与 AC2（满屏回滚行号正常）需实机确认——检查点：开「显示时间」后 `clear` + 1~2 条短命令，上滚时提示符下方留白无时间/行号；满屏 `ls -l` 后上滚任意偏移，整屏历史行号/时间正常且不回归「仅顶部一段」。
 
-### DEF-02（P1）scrollback 达到配置上限后，新输出行时间戳永久冻结
-
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-18（代码审读）
 - 影响范围：输出总行数超过 `scrollbackLines + rows` 的长会话（本地与 SSH）；同时污染按 `mark.ts !== line.timestamp` 校验行身份的字符高亮（`TerminalCanvas.vue` 基线 :1241）
 - 涉及位置：`src/terminal/mod.rs` `TermState::snapshot()` 第二阶段（基线 :995-1018）
@@ -95,11 +96,13 @@
 - 验收标准：
   - AC1：后端单测：history=20、rows=24，写入 100 行后再写入新行，最后一行 `timestamp` 为当前时间，早于它的行保持原值。
   - AC2：实机：满回滚会话静置数分钟后执行命令，新行时间正确。
-- 修复记录：（修复后填写）
+- 修复记录：
+  - 根因确认：`history_size` 被 `max_scroll_limit` 钳住后 `total` 恒定，`line_times.len() > total` 与 `new_bottom > prev_max_line_no` 永假，满回滚后既不淘汰也不打标；ring buffer 只 rotate，公开 API 不暴露推进行数。
+  - 实际改动落点：`src/terminal/mod.rs` 新增 `pending_newlines`（`apply_bytes` 统计本批 `\n`，清屏帧与重放不计）；`snapshot()` 满回滚分支（`offset==0 && history_size>=上限`）以换行数为推进量近似：`line_times` 头部 drain k 行、末 k 行打当前时间，使时间戳随内容左移；`replaying` 标志使编码重放不触发该补偿。
+  - 权衡：alacritty ring buffer 的 rotate 行数无公开 API，采用换行数近似——实时底部每个 `\n` 基本对应一行滚动，常规场景准确；自动换行（无 `\n`）的极少数行可能少打一行时间。
+  - 验证：AC1 由单测 `full_scrollback_new_lines_get_fresh_timestamps` 覆盖（history=20、rows=24、写 100 行后再写 `FRESH`，末行时间戳晚于旧值、倒二行保留旧值），通过；AC2 需实机确认——检查点：满回滚会话静置数分钟后执行命令，新行显示当前到达时间。
 
-### DEF-03（P1）进入 alt-screen（vim/top/less）会清空主屏全部历史行时间戳
-
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-18（代码审读）
 - 影响范围：有回滚历史的主屏会话进入 / 退出 alt-screen 的场景（本地与 SSH）
 - 涉及位置：`src/terminal/mod.rs` `TermState::snapshot()`（基线 :965-1027，第二阶段未按 `is_alt` 分流）
@@ -110,9 +113,10 @@
 - 根因：`snapshot()` 未按 `is_alt` 跳过第二阶段 `line_times` 同步；alt grid 与主 grid 共用同一份 `line_times`，而二者的 `total` 量纲完全不同。
 - 修复方向：`is_alt` 时跳过 drain / resize / 打标，可见行 `timestamp` 一律回 0（前端 alt-screen 本就不画 gutter，无可见影响）；与 DEF-01 / DEF-02 一并重构。
 - 验收标准：后端单测：产生历史 → feed `ESC[?1049h` → snapshot 断言 `line_times` 未被清空；feed `ESC[?1049l` 后历史行 `timestamp` 保持原值。
-- 修复记录：（修复后填写）
-
-### DEF-04（P2）启动空白历史清理不彻底，刚打开终端即可触发 DEF-01
+- 修复记录：
+  - 根因确认：`snapshot()` 第二阶段未按 `is_alt` 分流，进 alt 时活动 grid 切为 `history_size==0` 的次屏，`total` 骤降触发 drain 清空主屏 `line_times`；退出后 `resize(total,0)` 全 0。
+  - 实际改动落点：`src/terminal/mod.rs` `snapshot()` 第二阶段在 `is_alt` 时整体跳过同步、可见行时间戳保持 0（前端 alt 本就不画 gutter），并清零 `pending_newlines`；主屏 `line_times` / `prev_max_line_no` 跨 alt 进出原样保留。
+  - 验证：AC 由单测 `alt_screen_keeps_primary_history_timestamps` 覆盖（产生历史 → `ESC[?1049h` 断言 `is_alt` 且 alt 期间时间戳为 0 → `ESC[?1049l` 断言历史行数与逐行时间戳不变），通过；无实机项。
 
 - 状态：待修复
 - 发现：2026-12-18（代码审读；判定收紧源自 c51e0cb）

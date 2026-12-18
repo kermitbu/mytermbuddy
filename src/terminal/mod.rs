@@ -233,6 +233,14 @@ pub struct TermState {
     line_times: Vec<i64>,
     /// 已见过的最大绝对行号（line_no）；用于判断哪些行是「本次新输出」需打时间戳
     prev_max_line_no: u32,
+    /// 本批输出中换行符（`\n`）的个数：满回滚后 `history_size` 被钳住、alacritty 的 ring buffer
+    /// 只 rotate 不增长，无法从公开 API 得知推进了多少行；换行数是其近似推进量，供 snapshot
+    /// 同步 `line_times` 头部淘汰用（见 DEF-02）。仅在实时底部时统计，回看历史时 alacritty 只
+    /// 增加 display_offset 不产生新行，故不计。每帧 snapshot 后清零。
+    pending_newlines: usize,
+    /// 编码切换重放中：重放只为按新编码重绘字符，行的到达时间语义不变，期间暂停时间戳打标
+    /// 与满回滚补偿（见 DEF-08）
+    replaying: bool,
     /// 诊断用会话标识（多 tab 时区分日志来源）；空串表示未设置
     trace_id: String,
     /// resize 后等待 ConPTY 重绘帧的截止时间（None = 无需等待）。
@@ -297,6 +305,8 @@ impl TermState {
             dirty: true, // 首帧强制推送
             line_times: Vec::new(),
             prev_max_line_no: 0,
+            pending_newlines: 0,
+            replaying: false,
             trace_id: String::new(),
             await_repaint_until: None,
             resize_heal_until: None,
@@ -333,12 +343,16 @@ impl TermState {
             self.pty_replies.clone(),
         );
         self.parser = alacritty_terminal::vte::ansi::Processor::new();
-        // 按原包边界重放（与实时同一路径、同样的包切分），保证清屏帧/ED3 等判定一致
+        // 按原包边界重放（与实时同一路径、同样的包切分），保证清屏帧/ED3 等判定一致。
+        // 重放期间暂停时间戳同步：重放只是把已有输出按新编码重绘一次，并非新到达的行，
+        // 若照常打标（尤其重放序列含清屏帧时）会把行时间改写成切换编码这一刻。
         let chunks = std::mem::take(&mut self.raw_out);
         let saved_len = std::mem::take(&mut self.raw_out_len);
+        self.replaying = true;
         for chunk in &chunks {
             self.apply_bytes(chunk);
         }
+        self.replaying = false;
         self.raw_out = chunks;
         self.raw_out_len = saved_len;
         self.pty_replies.take();
@@ -680,6 +694,13 @@ impl TermState {
             downgrade_saved_clear(bytes)
         };
         let stream: &[u8] = guarded.as_deref().unwrap_or(bytes);
+        // 统计本批换行数：满回滚后 alacritty 的 ring buffer 只 rotate、history_size 不再增长，
+        // 公开 API 无法得知推进行数，换行数是其近似值（实时底部每 `\n` 基本对应一行滚动）。
+        // 清屏帧的 `\n` 是逐行刷屏而非内容推进，重放则不是新到达的行，均不计。
+        if !self.replaying && !clear_frame {
+            let n = stream.iter().filter(|&&b| b == b'\n').count();
+            self.pending_newlines = self.pending_newlines.saturating_add(n);
+        }
         if self.decode_encoding == UTF_8 {
             for byte in stream {
                 self.parser.advance(&mut self.term, *byte);
@@ -809,6 +830,7 @@ impl TermState {
         // 否则后续输出会落在旧行号区间而不被打时间戳
         self.line_times.clear();
         self.prev_max_line_no = 0;
+        self.pending_newlines = 0;
         self.dirty = true;
     }
 
@@ -987,43 +1009,77 @@ impl TermState {
             bits
         };
 
-        // 第二阶段：维护行时间戳（与 scrollback 同步后，回填到 lines）
-        // 取巧方案：不逐行记时，只在有输出的 dirty tick 取一次 now（批次时间）；并给「本次产生的
-        // 所有行」打时间戳——含已滚入历史区、当前不可见的行。否则一次性大量输出（如 ss）时，中间行
-        // 从未进入可见窗口，只有最后留在屏上的几十行被打时间，滚动看历史就「只有最后一屏有」。
-        // 行号 line_no 是自会话开始的绝对内容顺序号（与搜索一致），稳定不漂移，line_times[ln-1] 索引稳定。
-        let total = history_size + rows;
-        if self.line_times.len() > total {
-            let drained = self.line_times.len() - total;
-            self.line_times.drain(0..drained);
-            self.prev_max_line_no = self.prev_max_line_no.saturating_sub(drained as u32);
-        } else if self.line_times.len() < total {
-            self.line_times.resize(total, 0);
-        }
-        // 本次新增行的下界 = 上次记录的最大行号 +1，上界 = 实时底行（history_size + rows，与滚动无关）
-        let new_bottom = (history_size + rows) as u32;
-        if new_bottom > self.prev_max_line_no {
-            // 仅当确有新输出时取一次系统时间（批次时间：同一 tick 产生的多行时间一致，即「一样就都一样」）
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_millis() as i64)
-                .unwrap_or(0);
-            for ln in (self.prev_max_line_no + 1)..=new_bottom {
-                let idx = ln as usize - 1;
-                if idx < self.line_times.len() {
-                    self.line_times[idx] = now;
+        // 第二阶段：维护行时间戳（回填到 lines）。
+        // alt-screen：主/次 grid 共用同一份 line_times，进 alt 时活动 grid 切为 history_size==0
+        // 的次屏，二者 total 量纲完全不同；照常同步会把主屏历史整体 drain 掉，退出后 resize 全 0
+        // （DEF-03）。alt 期间完全跳过同步、可见行时间戳保持 0（前端 alt 本就不画 gutter）。
+        if is_alt {
+            self.pending_newlines = 0;
+        } else {
+            let total = history_size + rows;
+            // 已写入内容行的上界 = 光标行 line_no。光标下方从未写入的留白行保持 0，即便回看时
+            // 它们进入视口也不会被画出时间/行号（DEF-01）。注意用光标行而非 rows：未满屏时
+            // cursor_y < rows-1，下方留白不应被打标。
+            let new_bottom = (history_size + cursor.line.0.max(0) as usize + 1) as u32;
+
+            if self.line_times.len() > total {
+                let drained = self.line_times.len() - total;
+                self.line_times.drain(0..drained);
+                self.prev_max_line_no = self.prev_max_line_no.saturating_sub(drained as u32);
+            } else if self.line_times.len() < total {
+                self.line_times.resize(total, 0);
+            }
+
+            // 取巧方案：不逐行记时，只在有输出的 dirty tick 取一次 now（批次时间）；并给「本次
+            // 产生的所有行」打时间戳——含已滚入历史区、当前不可见的行。否则一次性大量输出时中间
+            // 行从未进入可见窗口，滚动看历史就「只有最后一屏有」。同一 tick 多行时间一致。
+            let now = || {
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0)
+            };
+
+            if new_bottom > self.prev_max_line_no {
+                // 常规推进：line_no 上界增长（未满回滚 / 内容增加），给这些新行打当前时间。
+                let now = now();
+                for ln in (self.prev_max_line_no + 1)..=new_bottom {
+                    let idx = ln as usize - 1;
+                    if idx < self.line_times.len() {
+                        self.line_times[idx] = now;
+                    }
+                }
+                self.prev_max_line_no = new_bottom;
+            } else if offset == 0
+                && self.history > 0
+                && history_size >= self.history
+                && self.pending_newlines > 0
+                && !self.replaying
+            {
+                // 满回滚补偿：history_size 被配置上限钳住、line_no 上界不再增长，但 alacritty 的
+                // ring buffer 实际已 rotate，旧行被淘汰、新行进入。公开 API 不暴露 rotate 行数，
+                // 以本批换行数 k 作为推进量近似（实时底部每个 \n 基本对应一行滚动）：line_times
+                // 跟着内容左移 k 行，末 k 行打当前时间（DEF-02）。这样「时间跟着内容走」，旧行
+                // 保留其产生时间，新行拿到到达时间。
+                let k = self.pending_newlines.min(total);
+                let now = now();
+                self.line_times.drain(0..k);
+                self.line_times.resize(total, 0);
+                for ln in (total - k + 1)..=total {
+                    self.line_times[ln - 1] = now;
                 }
             }
-            self.prev_max_line_no = new_bottom;
-        }
-        // 回填可见行时间戳（历史/可见行均从 line_times 取；已产生的行都有值，未产生的为 0）
-        for (ln, ls) in line_nos.iter().zip(lines.iter_mut()) {
-            let idx = (*ln as usize).saturating_sub(1);
-            ls.timestamp = if idx < self.line_times.len() {
-                self.line_times[idx]
-            } else {
-                0
-            };
+            self.pending_newlines = 0;
+
+            // 回填可见行时间戳（时间戳随 line_no 与 grid 内容对齐）
+            for (ln, ls) in line_nos.iter().zip(lines.iter_mut()) {
+                let idx = (*ln as usize).saturating_sub(1);
+                ls.timestamp = if idx < self.line_times.len() {
+                    self.line_times[idx]
+                } else {
+                    0
+                };
+            }
         }
 
         TermSnapshot {
@@ -1310,6 +1366,99 @@ mod probe {
         assert_eq!(after[0], "你好", "切到 GBK 后重放应按新编码解出中文");
         assert_eq!(after[1], "ok", "重放应保留切换前的画面内容（不是清屏）");
         assert!(st.take_dirty(), "切换编码后应置脏以触发重绘");
+    }
+
+    /// DEF-01 AC3：未满屏（有历史、光标下方留白）时留白行不得带时间戳。
+    #[test]
+    fn blank_lines_below_cursor_have_no_timestamp() {
+        let mut st = TermState::new_with_history(20, 4, 100);
+        st.feed_bytes(b"1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n");
+        assert!(st.snapshot("p").history_rows >= 1, "前置：应产生回滚历史");
+        // 拉高窗口：内容停留在上部，光标下方出现大片留白
+        st.resize(20, 12);
+        let snap = st.snapshot("p");
+        assert!(
+            (snap.cursor_y as usize) < snap.rows - 1,
+            "前置：应未满屏，cursor_y={} rows={}",
+            snap.cursor_y,
+            snap.rows
+        );
+        let content_bottom = snap.history_rows + snap.cursor_y as usize + 1;
+        for ls in &snap.lines {
+            if (ls.line_no as usize) > content_bottom {
+                assert_eq!(ls.timestamp, 0, "留白 line_no={} 不应有时间", ls.line_no);
+            }
+        }
+        // 回看：留白行进入视口后仍不得有时间
+        for _ in 0..2 {
+            st.scroll(1);
+            let snap = st.snapshot("p");
+            if snap.display_offset == 0 {
+                continue;
+            }
+            for ls in &snap.lines {
+                if (ls.line_no as usize) > content_bottom {
+                    assert_eq!(
+                        ls.timestamp, 0,
+                        "offset={} 留白 line_no={} 不应有时间",
+                        snap.display_offset, ls.line_no
+                    );
+                }
+            }
+        }
+    }
+
+    /// DEF-02 AC1：满回滚后新输出行拿到当前到达时间，旧行时间跟着内容保留。
+    #[test]
+    fn full_scrollback_new_lines_get_fresh_timestamps() {
+        let mut st = TermState::new_with_history(80, 24, 20);
+        st.feed_bytes(lines(100, "L").as_bytes());
+        let before = st.snapshot("p");
+        assert_eq!(before.history_rows, 20, "前置：回滚已满");
+        let n = before.lines.len();
+        let old_last_ts = before.lines[n - 1].timestamp;
+        assert!(old_last_ts > 0, "前置：末行应有时间戳");
+        // Windows 时钟精度有限，留足余量让「当前时间」区别于批次时间
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        st.feed_bytes(b"FRESH\r\n");
+        let after = st.snapshot("p");
+        assert!(
+            after.lines[n - 1].timestamp > old_last_ts,
+            "新行时间戳 {} 应晚于旧值 {}",
+            after.lines[n - 1].timestamp,
+            old_last_ts
+        );
+        assert_eq!(
+            after.lines[n - 2].timestamp, old_last_ts,
+            "原末行时间戳应随内容移到倒数第二行"
+        );
+    }
+
+    /// DEF-03：进入/退出 alt-screen 不得清空主屏历史时间戳。
+    #[test]
+    fn alt_screen_keeps_primary_history_timestamps() {
+        let mut st = TermState::new_with_history(80, 24, 100);
+        st.feed_bytes(lines(40, "L").as_bytes());
+        let before = st.snapshot("p");
+        let history_rows = before.history_rows;
+        let timestamps: Vec<i64> = before.lines.iter().map(|l| l.timestamp).collect();
+        assert!(history_rows > 0, "前置：应有回滚历史");
+        assert!(timestamps.iter().any(|&t| t > 0), "前置：历史行应有时间戳");
+
+        st.feed_bytes(b"\x1b[?1049h");
+        let in_alt = st.snapshot("p");
+        assert!(in_alt.is_alt, "应进入 alt-screen");
+        assert!(
+            in_alt.lines.iter().all(|l| l.timestamp == 0),
+            "alt 期间不显示时间戳"
+        );
+
+        st.feed_bytes(b"\x1b[?1049l");
+        let after = st.snapshot("p");
+        assert!(!after.is_alt, "应退出 alt-screen");
+        assert_eq!(after.history_rows, history_rows, "退出后历史行数应恢复");
+        let after_ts: Vec<i64> = after.lines.iter().map(|l| l.timestamp).collect();
+        assert_eq!(after_ts, timestamps, "主屏历史时间戳应跨 alt-screen 保持不变");
     }
 
     /// 用户反馈：输出超过 scrollback 上限后执行 `clear`，回滚里的旧内容仍在，

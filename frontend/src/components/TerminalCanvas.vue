@@ -1190,13 +1190,14 @@ const draw = () => {
   const gw = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) * cellW;
   const baseline = (rh: number) => rh + cellH - (cellH - fontPx) / 2 - 2;
   const showGutter = !snapshot.is_alt && (panel.showLineNumbers || panel.showTimestamps);
-  // gutter 下界（按屏上行 line.row 判断）：
-  // - 停在实时底部（display_offset=0）：光标所在屏行即输入行，只标注输入行及其之上，
-  //   输入行下方的屏幕留白不画（此时 cursor_y = 光标屏上行）。
-  // - 向上回看历史（display_offset>0）：可见行都是真实历史内容行，整屏都标注。
-  // （旧实现用 `cursor_y - display_offset` 作下界，那是「内容行」量纲，却与屏上行 line.row
-  //  比较；回看时该值随滚动变小，导致只有视口顶部一小段标行号/时间、下方全空。）
-  const inputRow = snapshot.display_offset > 0 ? snapshot.rows - 1 : snapshot.cursor_y;
+  // gutter 下界（按屏上行 line.row 判断）= 光标在当前视口内的屏上行，滚出视口底时钳到底：
+  // 光标屏上行 = cursor_y + display_offset（cursor_y 是实时底部坐标系的光标行，回看时视口整体上移
+  // display_offset 行）。offset=0 时退化为 cursor_y。仅标注该行及其之上，光标下方从未写入的
+  // 留白行不画——即便回看时留白进入视口也不能冒出时间/行号（DEF-01）。
+  // 旧实现用 `display_offset > 0 ? rows-1 : cursor_y` 无条件放开下界，回看时把留白行整片画上时间；
+  // 更早实现用 `cursor_y - display_offset` 则是「内容行」量纲、与 line.row 不同源，导致只有视口
+  // 顶部一小段有行号。本式以 snapshot.window_top 推导的坐标约定统一两者。
+  const inputRow = Math.min(snapshot.rows - 1, snapshot.cursor_y + snapshot.display_offset);
   for (const line of snapshot.lines) {
     const rowY = line.row * cellH;
     // gutter：时间（最左侧，方括号括起）+ 行号（右对齐）；alt-screen 或关闭时不画
