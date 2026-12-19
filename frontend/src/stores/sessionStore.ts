@@ -163,20 +163,17 @@ export type DropPosition = "into" | "before" | "after";
 
 /**
  * 会话显示名（主区子标签与连接列表共用）：
- * 开启「主机子标签栏」时，自动生成的「序号. 主机名」去掉与父级重复的主机名，
- * 只保留「会话 N / 连接 N」；自定义改名或未开启时原样返回。
+ * 自动生成的「序号. 主机名」去掉与父级重复的主机名，只保留「会话 N / 连接 N」；
+ * 自定义改名时原样返回。
  * @param name 会话标题（tab.title / s.name）
  * @param hostName 所属主机名，用于判断原标题是否只是「序号. 主机名」
  * @param isSsh 是否 SSH 连接（决定前缀用「连接」还是「会话」）
- * @param hostSubTabs 是否开启主机子标签栏
  */
 export const sessionTabLabel = (
   name: string,
   hostName: string | undefined,
   isSsh: boolean,
-  hostSubTabs: boolean,
 ): string => {
-  if (!hostSubTabs) return name;
   const m = /^(\d+)\.\s+(.+)$/.exec(name);
   // 仅改写「序号. 主机名」这种自动标题；改名后的自定义名称原样展示
   if (!m || !hostName || m[2] !== hostName) return name;

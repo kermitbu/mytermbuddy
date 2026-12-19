@@ -127,11 +127,11 @@ const tabColor = (t: TermTab): string => {
 };
 
 /**
- * 子标签显示文案：开启「主机子标签栏」后，标签栏只列当前主机的会话，
+ * 子标签显示文案：标签栏只列当前主机的会话，
  * 自动生成的「序号. 主机名」里的主机名与标题栏主标签重复，这里改为「会话 N / 连接 N」：
  * - 本地 shell → 会话 N
  * - SSH → 连接 N
- * 用户自定义改名（不再匹配自动命名规则）、群发视图或关闭子标签模式时，保持原标题。
+ * 用户自定义改名（不再匹配自动命名规则）或群发视图时，保持原标题。
  * 设置 tab 的文案直接取 i18n，随界面语言切换实时更新。
  */
 const subTabTitle = (tab: TermTab): string => {
@@ -139,10 +139,10 @@ const subTabTitle = (tab: TermTab): string => {
   if (tab.kind === "feedback") return t("feedback.title");
   if (tab.kind === "dir-compare") return t("panel.dir-compare.title");
   if (tab.kind === "welcome") return t("welcome.tabTitle");
-  if (!cfg.config.hostSubTabs || tab.kind === "broadcast") return tab.title;
+  if (tab.kind === "broadcast") return tab.title;
   const host = tab.hostId ? session.findHostById(tab.hostId) : null;
   // 与连接列表共用同一套命名规则，保证两处显示一致
-  return sessionTabLabel(tab.title, host?.name, !!tab.ssh, true);
+  return sessionTabLabel(tab.title, host?.name, !!tab.ssh);
 };
 
 defineOptions({ name: "PaneView" });
@@ -156,7 +156,7 @@ const cfg = useConfigStore();
 /**
  * TabBar 渲染列表：被隐藏主机的 tab 不展示标签，仅激活中的那个例外
  * （用户在连接列表点选该主机具体会话 → activateTab 激活 → 临时可见，切走即再次隐藏）。
- * 开启「主机子标签栏」后，只保留与当前 pane 活动标签同主机的会话（子标签）。
+ * 标签栏只保留与当前 pane 活动标签同主机的会话（子标签）。
  * 显示区的 TerminalCanvas 循环【不做】此过滤——全部画布保持挂载 + v-show 切换，
  * 过滤会导致后台终端组件销毁重建、丢失输出订阅（性能红线，见 TerminalCanvas 挂载注释）。
  */
@@ -169,7 +169,6 @@ const barTabs = computed(() => {
       !isViewTab(t) &&
       !(t.hostId && store.hiddenHostTabs.has(t.hostId) && t.id !== n.activeTabId),
   );
-  if (!cfg.config.hostSubTabs) return visible;
   // 子标签模式：以本 pane 活动标签所属主机为准，仅展示同主机会话
   const active = n.tabs.find((t) => t.id === n.activeTabId);
   if (!active) return visible;

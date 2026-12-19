@@ -22,7 +22,7 @@ const pinnedStore = usePinnedStore();
 
 /** 连接列表会话名：复用主区子标签命名规则（会话 N / 连接 N），保证两处显示一致 */
 const sessionLabel = (s: Session, host: Host) =>
-  sessionTabLabel(s.name, host.name, host.hostType === "ssh", cfg.config.hostSubTabs);
+  sessionTabLabel(s.name, host.name, host.hostType === "ssh");
 
 /**
  * 点击主机项以外的位置（分组标题、空白、连接树、其他面板）时取消主机列表选中态。

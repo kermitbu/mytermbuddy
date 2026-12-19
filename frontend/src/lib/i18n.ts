@@ -160,10 +160,6 @@ const baseZh: Record<string, string> = {
   "settings.tabDoubleClick.duplicate": "复制会话（默认）",
   "settings.tabDoubleClick.rename": "重命名会话",
   "settings.tabDoubleClick.none": "无动作",
-  "settings.hostSubTabs.name": "主机子标签栏",
-  "settings.hostSubTabs.desc":
-    "默认开启：每个分屏窗格的标签栏只显示「当前主机」（该窗格活动标签所属主机）的会话；关闭后显示该窗格内的全部标签。标题栏始终按主机分组展示标签，不受此项影响。",
-  "settings.hostSubTabs.toggle": "切换主机子标签栏",
   "settings.newTabInheritCwd.name": "新建子标签沿用当前目录",
   "settings.newTabInheritCwd.desc":
     "默认开启：点「+」新建子标签时，新会话进入当前会话所在的目录；关闭后则沿用该标签创建时记录的目录。双击标签栏空白新建始终进入家目录，不受此项影响。",
@@ -469,10 +465,6 @@ const baseEn: Record<string, string> = {
   "settings.tabDoubleClick.duplicate": "Duplicate session (default)",
   "settings.tabDoubleClick.rename": "Rename session",
   "settings.tabDoubleClick.none": "Do nothing",
-  "settings.hostSubTabs.name": "Host sub-tab bar",
-  "settings.hostSubTabs.desc":
-    "Enabled by default: each split pane only lists sessions of the current host (the host of its active tab). Disable to list every tab in the pane. The title bar always groups tabs by host and is unaffected.",
-  "settings.hostSubTabs.toggle": "Toggle host sub-tab bar",
   "settings.newTabInheritCwd.name": "New tab inherits current directory",
   "settings.newTabInheritCwd.desc":
     "Enabled by default: clicking \"+\" starts the new tab in the current session's working directory. Disable to use the directory recorded when the tab was created. Double-clicking empty tab-bar space always opens the home directory, regardless of this setting.",

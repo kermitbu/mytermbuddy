@@ -1,5 +1,17 @@
 # AI 变更记录
 
+## 2026-12-19 移除「主机子标签栏」设置项，子标签模式固定开启
+- 背景/动机：「主机子标签栏」开关关闭时，分屏窗格的标签栏会列出该窗格内多个主机的全部标签，与标题栏按主机分组的表达重复且难以分辨当前在看哪台机器。该行为固定为「标签栏只列当前主机（活动标签所属主机）的会话」，设置项失去存在意义，直接移除。
+- 关键改动点：
+  - `frontend/src/components/SettingsPage.vue`：删除「主机子标签栏」设置行；`frontend/src/lib/i18n.ts` 删除中英 `settings.hostSubTabs.*` 三条文案。
+  - `frontend/src/stores/configStore.ts`：`Config` 类型与默认值移除 `hostSubTabs`。
+  - `frontend/src/components/PaneView.vue`：`barTabs` 去掉「关闭子标签模式」分支，始终按活动标签所属主机过滤；`subTabTitle` 去掉该开关判断，群发视图与自定义改名仍保持原标题。
+  - `frontend/src/stores/sessionStore.ts`：`sessionTabLabel` 删除 `hostSubTabs` 参数，自动标题恒定改写为「会话 N / 连接 N」；`SessionPanel.vue`、`PaneView.vue` 两处调用同步去掉实参。
+  - `src/config.rs`：删除 `host_sub_tabs` 字段、默认值、YAML 模板行与序列化变量。
+- 约束与权衡：行为取「开启」分支，功能无回退入口；旧 `config.yaml` 里残留的 `hostSubTabs` 在反序列化时被忽略（结构体未声明 `deny_unknown_fields`），下次写回配置时消失，无需迁移。未新增依赖、快捷键或配置字段。
+- 知识同步：`.agents/knowledge/data-and-storage.md` 配置字段表移除 `hostSubTabs` 已同步；`frontend-map.md` 未描述该项，无变更。
+- 验证：`cargo check` 通过；`cargo clippy --all-targets --all-features -- -D warnings` 零 warning；`vue-tsc` 零 error、`vite build` 通过。需实机确认：①设置中心终端分组不再有「主机子标签栏」；②分屏窗格标签栏只列活动标签所属主机的会话，切换主机标签后子标签随之切换；③子标签与连接列表会话名显示「会话 N / 连接 N」，自定义改名保持原样；④旧配置含 `hostSubTabs: false` 时启动正常，保存后该行从 `config.yaml` 消失。
+
 ## 2026-12-19 Windows 卸载时清理资源管理器右键集成注册项
 - 背景/动机：资源管理器右键集成由应用写入 `HKCU\Software\Classes\Directory\shell\MyTerm` 与 `HKCU\Software\Classes\Directory\Background\shell\MyTerm`，但 Tauri 的 NSIS 卸载流程只清自己的安装目录、开始菜单与卸载项，卸载后这两个键仍指向已删除的 exe，资源管理器里留下点了没反应的失效菜单项。
 - 关键改动点：

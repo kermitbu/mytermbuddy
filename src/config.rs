@@ -207,9 +207,6 @@ pub struct AppConfig {
     pub enable_diagnostics: bool,
     /// 双击 tab / 连接树会话节点的行为：none（无动作）/ duplicate（复制开新 tab，默认）/ rename（进入重命名）
     pub tab_double_click_action: String,
-    /// 主机子标签栏：true（默认）时 pane 内标签栏只列当前主机（活动标签所属主机）的会话；
-    /// false 时仍列该 pane 内全部标签。标题栏始终按主机分组展示标签。
-    pub host_sub_tabs: bool,
     /// 点「+」新建子标签时是否沿用当前激活会话的当前工作目录（默认 true）：
     /// true 时用源会话 live cwd 作为新会话起始目录，取不到则不指定（回家目录）；
     /// false 时保持原行为，沿用源 tab 创建时记录的 cwd。双击标签栏空白新建始终回家目录，不受此项影响。
@@ -253,7 +250,6 @@ impl Default for AppConfig {
             shell_enhancement: false,
             enable_diagnostics: false,
             tab_double_click_action: "duplicate".into(),
-            host_sub_tabs: true,
             new_tab_inherit_cwd: true,
             x11_xserver_path: String::new(),
             warn_root: true,
@@ -407,10 +403,6 @@ enableDiagnostics: {enable_diagnostics}
 # rename=进入重命名；改名入口始终保留在右键菜单里，不受此项影响。
 tabDoubleClickAction: {tab_double_click_action}
 
-# 主机子标签栏：true（默认）=每个分屏窗格的标签栏只显示「当前主机」（该窗格活动标签所属主机）的会话；
-# false=仍显示该窗格内的全部标签。标题栏始终按主机分组展示标签，不受此项影响。
-hostSubTabs: {host_sub_tabs}
-
 # 点「+」新建子标签时是否沿用当前激活会话的当前工作目录（默认 true）：
 # true=用源会话当前目录作为新会话起始目录，取不到则不指定（回家目录）；
 # false=沿用源标签创建时记录的目录。双击标签栏空白新建始终回家目录，不受此项影响。
@@ -506,7 +498,6 @@ shortcuts:
             shell_enhancement = self.shell_enhancement,
             enable_diagnostics = self.enable_diagnostics,
             tab_double_click_action = yaml_quoted(&self.tab_double_click_action),
-            host_sub_tabs = self.host_sub_tabs,
             new_tab_inherit_cwd = self.new_tab_inherit_cwd,
             x11_xserver_path = yaml_quoted(&self.x11_xserver_path),
             warn_root = self.warn_root,

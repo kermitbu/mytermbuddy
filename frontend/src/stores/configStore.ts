@@ -80,9 +80,6 @@ export interface AppConfig {
   enableDiagnostics: boolean;
   /** 双击 tab 标题 / 连接树会话节点的行为：none=无动作；duplicate=复制开新 tab（默认）；rename=进入重命名 */
   tabDoubleClickAction: "none" | "duplicate" | "rename";
-  /** 主机子标签栏：true（默认）时 pane 内标签栏只列当前主机的会话；false 时列该 pane 内全部标签。
-   *  标题栏始终按主机分组展示标签，不受此项影响。 */
-  hostSubTabs: boolean;
   /** 点「+」新建子标签时是否沿用当前激活会话的当前工作目录（默认 true）：
    *  true 时用源会话 live cwd 作为新会话起始目录，取不到则不指定（回家目录）；
    *  false 时保持原行为，沿用源 tab 创建时记录的 cwd。双击标签栏空白新建始终回家目录，不受此项影响。 */
@@ -122,7 +119,6 @@ export const DEFAULT_CONFIG: AppConfig = {
   shellEnhancement: false,
   enableDiagnostics: false,
   tabDoubleClickAction: "duplicate",
-  hostSubTabs: true,
   newTabInheritCwd: true,
   x11XserverPath: "",
   warnRoot: true,
