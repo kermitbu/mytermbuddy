@@ -62,7 +62,6 @@ MyTerm 是基于 Tauri 2 + Rust + Vue 3 的桌面终端工作台，面向本地 
 **Linux（x86_64）**
 
 - `MyTerm_0.10.0_amd64.deb`（Debian / Ubuntu 系）
-- `MyTerm_0.10.0_amd64.AppImage`（通用免安装）
 - `MyTerm-0.10.0-1.x86_64.rpm`（Fedora / openSUSE 等）
 
 **Windows**

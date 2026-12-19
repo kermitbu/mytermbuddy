@@ -124,8 +124,7 @@ python <SKILL_DIR>/scripts/bump_version.py <version> --root <repo>
 | --- | --- |
 | Windows（安装版） | `MyTerm_<version>_x64-setup.exe`（NSIS）、`MyTerm_<version>_x64_en-US.msi` |
 | Windows（免安装） | `MyTerm_<version>_x64_portable.zip`：解压即用，配置、数据库与凭据写在 exe 同级 `.config` |
-| Linux | `myterm_<version>_amd64.deb`、`myterm_<version>_amd64.AppImage` |
-| macOS | `MyTerm_<version>_aarch64.dmg`（Apple 芯片）、`MyTerm_<version>_x64.dmg`（Intel） |
+| Linux | `myterm_<version>_amd64.deb`、`myterm_<version>_amd64.rpm` |
 
 ## 步骤 6：提交版本变更并合并到 master
 
