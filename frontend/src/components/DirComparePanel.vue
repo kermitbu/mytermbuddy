@@ -233,7 +233,7 @@ const copyTo = (from: SideName, to: SideName) => {
   void store.shuttle(tab.value, source, from, target, paths);
 };
 
-/** 删除本侧选中文件（先二次确认） */
+/** 删除本侧选中文件（先二次确认）；右键菜单按点击侧调用 */
 const deleteOn = (side: SideName) => {
   const endpoint = endpointOf(side);
   if (!endpoint) return;
@@ -241,6 +241,30 @@ const deleteOn = (side: SideName) => {
   const paths = [...selectionOf(side)];
   if (!window.confirm(t("dirCompare.confirmDelete", { count: paths.length }))) return;
   void store.remove(tab.value, endpoint, side, paths).then(() => clearSelectionOn(side));
+};
+
+/**
+ * 中间删除按钮：删除左右两侧所有已勾选条目。
+ * 选择集按侧独立，但删除动作不区分左右——一次确认后两侧并行执行，
+ * 避免出现「只有左侧选中才能删」的错觉。
+ */
+const deleteSelected = () => {
+  closeContextMenu();
+  const left = endpointOf("left");
+  const right = endpointOf("right");
+  const leftPaths = [...selectionOf("left")];
+  const rightPaths = [...selectionOf("right")];
+  const total = leftPaths.length + rightPaths.length;
+  if (!total) return;
+  if (!window.confirm(t("dirCompare.confirmDelete", { count: total }))) return;
+  const jobs: Promise<void>[] = [];
+  if (left && leftPaths.length) {
+    jobs.push(store.remove(tab.value, left, "left", leftPaths).then(() => clearSelectionOn("left")));
+  }
+  if (right && rightPaths.length) {
+    jobs.push(store.remove(tab.value, right, "right", rightPaths).then(() => clearSelectionOn("right")));
+  }
+  void Promise.all(jobs);
 };
 
 // ===== 子标签操作 =====
@@ -533,10 +557,10 @@ const progressPercent = (): number => {
           <button
             type="button"
             class="dc-icon-btn danger"
-            :disabled="tab.transferring || !hasSelection('left')"
+            :disabled="tab.transferring || (!hasSelection('left') && !hasSelection('right'))"
             :title="t('dirCompare.deleteSelected')"
             :aria-label="t('dirCompare.deleteSelected')"
-            @click="deleteOn('left')"
+            @click="deleteSelected"
           >
             {{ nf(NERD.trash) }}
           </button>
