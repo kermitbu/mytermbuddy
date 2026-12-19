@@ -3012,7 +3012,7 @@ const ghostText = computed(() => {
 });
 
 /**
- * 一次算好两种提示的位置：幽灵文字从光标右侧一格起，列表弹窗展开在光标下一行
+ * 一次算好两种提示的位置：幽灵文字落在光标格（紧贴已输入文字），列表弹窗展开在光标下一行
  * （底部空间不足时翻到光标上方）。两者都随光标 / 滚动 / pane 宽度实时更新。
  */
 const updateHintPos = () => {
@@ -3024,8 +3024,9 @@ const updateHintPos = () => {
   const cursorRow = cursorScreenRow();
   const cursorY =
     (cursorRow >= 0 ? cursorRow : snapshot.cursor_y - snapshot.display_offset) * cellH;
-  // 光标本身占一格：续写文字右移一格，才不会与光标 / 已输入内容挤在同一格
-  const ghostLeft = cursorX + cellW;
+  // 幽灵文字直接落在光标所在格：该格是尚未输入内容的空白格，与已输入文字紧贴，
+  // 视觉上就是「接着往后写」；再右移一格会与已输入字符之间空出一格，观感断裂。
+  const ghostLeft = cursorX;
   const ghost = ghostPos.value;
   if (ghost.left !== ghostLeft || ghost.top !== cursorY) {
     ghostPos.value = { left: ghostLeft, top: cursorY };
@@ -3112,7 +3113,8 @@ interface CdDirTarget {
 
 /** 解析当前 cd 输入，得出要列举的目录与末段过滤词；shell 专属路径翻译交给后端 */
 const parseCdListPath = (prefix: string): CdDirTarget | null => {
-  if (!isCdPrefix(prefix) || !prefix.includes(" ")) return null;
+  // 只在命令后已经敲了空白（`cd ` / `cd a/`）时解析：只敲 `cd` 不提示路径补全
+  if (!isCdPrefix(prefix) || !/\s/.test(prefix)) return null;
   const arg = extractCdPathArg(prefix, currentShell.value);
   // shell 内建目标（回主目录 / 上一次目录 / 当前目录 / 上级目录）不列举
   if (arg === null || arg === "~" || arg === "-" || arg === "." || arg === "..") return null;
@@ -3297,14 +3299,15 @@ const refreshSuggest = () => {
     .slice(0, SUGGEST_MAX);
   suggestions.value = hits;
   sugIndex.value = hits.length ? 0 : -1;
-  // cd 参数阶段的幽灵由路径补全决定（只提示当前目录下最匹配的子目录），先清掉历史幽灵；
-  // 其余阶段的幽灵取匹配最高的历史条目。
-  const cdStage = isCdPrefix(prefix) && prefix.includes(" ");
-  ghostItem.value = cdStage ? null : hits[0] ?? null;
+  // cd 类命令的幽灵只来自路径补全，绝不把历史命令续写到 cd 后面；
+  // 只敲了 `cd`、还没敲空格时连路径补全也不提示（此时补全会在命令与目录之间凭空补空格，
+  // 视觉上像把 cd 和内容粘在一起），列表仍照常列历史。
+  const cdCmd = isCdPrefix(prefix);
+  const cdStage = cdCmd && /\s/.test(prefix);
+  ghostItem.value = cdCmd ? null : hits[0] ?? null;
   if (hits.length || ghostItem.value) updateHintPos();
 
-  // cd 参数阶段：只让路径补全刷新幽灵文字，候选列表保持历史匹配结果。
-  // 只在输入行包含空格时触发，避免命令名阶段就把整条命令名当路径去列目录。
+  // 列表仍只列历史匹配；cd 参数阶段额外异步列目录刷新幽灵文字
   if (cdStage) scheduleCdDirSuggest(prefix);
 };
 
@@ -5796,9 +5799,9 @@ const onImeBlur = () => {
   z-index: 5;
   display: flex;
   align-items: center;
-  /* DOM 行盒按 line-height 居中的基线与 Canvas alphabetic 基线有 1~2px 差，
-     按字号比例下移补偿；用 em 让偏移量随 Ctrl+滚轮缩放同步变化 */
-  transform: translateY(0.14em);
+  /* DOM 行盒按 line-height 居中的基线与 Canvas alphabetic 基线有细微差，按字号比例
+     轻微下移补偿；用 em 让偏移量随 Ctrl+滚轮缩放同步变化 */
+  transform: translateY(0.07em);
   /* 不拦截输入/选择，纯提示层 */
   pointer-events: none;
   user-select: none;

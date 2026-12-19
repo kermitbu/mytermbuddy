@@ -1,15 +1,28 @@
 # AI 变更记录
 
+## 2026-12-19 修复开发态启动报错与 Linux/macOS 原生 bash 的 cd 目录补全
+- 背景/动机：`npm run tauri dev` 启动后页面被 Vite 错误遮罩覆盖：`[plugin:vite:vue] Cannot read properties of undefined (reading 'scoped')`，指向 `frontend/src/components/tab-bar-shared.css`。原因是上一轮把子标签条样式抽成共享文件后，`PaneView.vue` 与 `DirComparePanel.vue` 都用 `<style scoped src="./tab-bar-shared.css">` 引入同一份 `.css`；开发态下 `@vitejs/plugin-vue` 会把带 `?vue&type=style` 的 CSS 请求当 SFC 样式块处理，却拿不到组件 descriptor，于是读 `descriptor.scoped` 崩溃（生产构建不走该路径，故 `vite build` 正常）。
+- 关键改动点：
+  - `frontend/src/main.ts`：全局引入一次 `./components/tab-bar-shared.css`（与 `nerd-font.css` 同层），不再由组件以 `<style scoped src>` 引入共享 CSS。
+  - `frontend/src/components/PaneView.vue`、`frontend/src/components/DirComparePanel.vue`：删除 `<style scoped src="./tab-bar-shared.css">` 整块，仅保留注释指向共享文件；组件内 scoped 状态样式（拖放目标、断线红点、重命名输入框等）不变，选择器优先级仍高于全局基础样式。
+  - `tab-bar-shared.css` 文件头注释同步为「由 main.ts 全局引入一次，类名仅这两个组件使用」。
+  - `src/local_fs.rs` 的 `cd_list_path`：Git Bash 路径映射只在 Windows 上对裸 `bash` 生效（`cfg!(windows) && lower == "bash"`）。此前把 Linux/macOS 的原生 `bash` 也当 Git Bash，去探测 `git-bash.exe` 必然失败，`cd_dir_names` 返回 Err，终端里表现为 `cd ` / `cd /tmp/` 完全没有目录补全。
+  - 新增 Unix 单测 `cd_list_path_keeps_posix_paths_for_native_bash`：`bash` / `zsh` / `sh` 的 POSIX 路径原样直通。
+- 约束与权衡：共享样式从 scoped 变为全局，依据是这些类名（`tabbar-wrap` / `pane-tabbar` / `t-tab` / `tab-new` / `tab-arrow` 等）只被这两个组件使用（`HostTabs.vue` 用 `ht-` 前缀不会冲突）；换取开发态不再崩溃、样式仍只有一份。`cd_list_path` 只调整 shell 分类，不改路径折叠与护栏逻辑；未新增依赖、配置或快捷键。
+- 知识同步：`.agents/knowledge/frontend-map.md` 对 `tab-bar-shared.css` 的「样式取自共享文件」描述仍成立，无变更。
+- 验证：`vite dev` 启动后请求 `PaneView.vue` / `DirComparePanel.vue` 均返回 200，控制台不再出现 plugin-vue `scoped` 报错，日志无错误；`vue-tsc --noEmit` 与 `vite build` 通过；`cargo test local_fs::` 12 项通过；`cargo clippy --all-targets --all-features -- -D warnings` 零 warning。需实机确认：①`npm run tauri dev` 启动不再弹 Vite 错误遮罩；②会话子标签与文件穿梭子标签的外观（高度、圆角、选中/悬停配色、新建与关闭按钮、溢出箭头）与修改前一致；③Linux/macOS 下输入 `cd ` 幽灵提示当前目录最匹配的子目录、输入 `cd /tmp/` 幽灵提示 `/tmp` 下子目录；④Windows Git Bash 的 `/c/Users` 一类路径补全仍正常。
+
 ## 2026-12-19 终端命令提示：幽灵 + 列表同时展示，移除「提示方式」设置与 AI 提示
 - 背景/动机：命令提示方式做成设置项（列表 / 幽灵 / AI / 无）让用户先要在设置里选一种才能用；实际需求是「输入时既看到最匹配的一条续写，也能从历史列表里挑」。同时 cd 参数阶段的路径补全此前混进候选列表，列表把当前目录内容与历史混排，反而不像「历史记录」。按需求固定为「幽灵提示最匹配一条 + 列表只列历史」，并整体移除提示方式设置与 AI 提示链路。
 - 关键改动点：
   - `frontend/src/components/TerminalCanvas.vue`：删除 `hintMode` computed 与全部 AI 提示子系统（`AI_HINT_*` 常量、`aiHint` / `recentAiCommands` / 定时器与版本号、`resetAiHint`、`snapshotTailText`、`requestAiHint`、`refreshAiSuggest`、`watch(hintMode)`）；新增 `ghostItem` 作为幽灵提示的唯一来源，`ghostText` 由 `ghostItem.command.slice(lineBuf.length)` 计算。
-  - 提示逻辑：`refreshSuggest()` 固定按历史刷新列表（前缀至少 2 字符），排序规则不变（当前会话 → 近 24h → 使用次数 → 最近时间），列表只放历史、上限 `SUGGEST_MAX` 条；普通阶段的幽灵取 `hits[0]`。`scheduleCdDirSuggest()` 不再把目录项并入列表、也不再过滤历史，cd 参数阶段的幽灵只取「当前输入路径下最匹配的子目录」（`dirItems[0]`，没有匹配项就不提示，不回退历史），因此 `cd a/` 时幽灵直接续写 `a` 下最匹配的子目录，列表仍从历史匹配开始列。`filterCdHints`、`checkPathExists`、`resolveCdAbsolutePath`、路径存在性缓存等只服务「过滤 cd 历史」的代码一并删除。
+  - 提示逻辑：`refreshSuggest()` 固定按历史刷新列表（前缀至少 2 字符），排序规则不变（当前会话 → 近 24h → 使用次数 → 最近时间），列表只放历史、上限 `SUGGEST_MAX` 条；普通阶段的幽灵取 `hits[0]`。`scheduleCdDirSuggest()` 不再把目录项并入列表、也不再过滤历史，cd 参数阶段（命令后已敲空白，如 `cd ` / `cd /tmp/`）的幽灵只取「当前输入路径下最匹配的子目录」（`dirItems[0]`，没有匹配项就不提示，绝不回退历史）；只敲了 `cd`、还没敲空格时既不提示路径补全也不提示历史幽灵（此时凭空补空格会让 `cd` 与内容粘在一起），列表仍照常列历史。`filterCdHints`、`checkPathExists`、`resolveCdAbsolutePath`、路径存在性缓存等只服务「过滤 cd 历史」的代码一并删除。
   - 交互：`acceptSuggest` 拆出可接受任意条目的 `acceptItem`；→ / Alt+L 采用幽灵条目，Alt+Enter 未指定下标时执行幽灵条目，Alt+1..9 仍严格采用对应列表条目；↑↓ / Alt+J/K 切换列表选中时幽灵同步跟随，Delete 删除选中历史；列表与幽灵任一存在即接管提示键位。模板改为列表与幽灵各自独立 `v-if` 同时渲染。
+  - 幽灵位置：`updateHintPos()` 中幽灵左边界由「光标右侧一格」改为光标所在格（`cursorX`）。该格本来就没有内容（光标停在这里等输入），幽灵文字直接落在这一格上，与已输入字符紧贴，视觉上是连续续写，不再空出一格。同时把 `.term-ghost` 的基线补偿从 `0.14em` 降到 `0.07em`，修正幽灵文字比画布文字偏下的观感。
   - 设置与后端：删除 `historyHintMode`（`configStore.ts` 类型与默认值、`config.rs` 字段/默认值/`sanitize` 白名单/YAML 模板与测试）；`SettingsPage.vue` 删除「命令历史提示方式」设置行，`i18n.ts` 删除中英文 `settings.historyHint.*`；删除后端 `ai_hint` 命令、`HINT_SYSTEM_PROMPT`、`AiHintRequest`、`sanitize_hint` 与对应测试，`main.rs` 移除命令注册。
 - 约束与权衡：AI 智能提示与「无提示」选项随设置项一起移除（AI 聊天、git commit AI 辅助不受影响）；旧 `config.yaml` 里的 `historyHintMode` 字段在反序列化时被忽略（结构体未声明 `deny_unknown_fields`），下次写回配置时消失，无需迁移。cd 路径补全只出现在幽灵层，列表保持纯历史，因此同名路径不会在列表里重复出现；未新增依赖、快捷键或配置字段。
 - 知识同步：`.agents/knowledge/data-and-storage.md`（配置字段表移除 `historyHintMode`）、`.agents/knowledge/ipc-and-events.md`（命令表移除 `ai_hint`）、`docs/KEYMAP.md`（提示键位改为幽灵 + 列表同时展示、去除「无提示」设置说明）、`README.md`（补全特性描述）已同步；`frontend-map.md` 中幽灵文字位移描述仍准确，无变更。
-- 验证：`vue-tsc --noEmit` 与 `vite build` 通过；`cargo check` 通过；`cargo clippy --all-targets --all-features -- -D warnings` 零 warning；`cargo test config::` 12 项通过。需实机确认：①设置中心「终端」分组不再有「命令历史提示方式」，无 AI 智能提示 / 无提示选项；②输入超过 2 个字符即出现幽灵续写与历史列表，两者可同时可见；③输入 `cd a/` 时幽灵提示 `a` 下最匹配的子目录、列表只列历史 `cd …` 命令且不出现当前目录内容；④→ / Alt+L 采用幽灵条目，Alt+Enter 执行幽灵条目，Alt+1..9 执行对应列表条目；⑤↑↓ / Alt+J/K 切换选中时幽灵文字跟随变化，Delete 删除选中历史；⑥cd 路径不存在或没有匹配子目录时幽灵不显示、不报错，候选列表仍列历史；⑦旧配置含 `historyHintMode` 时启动正常，保存后该字段从 `config.yaml` 消失。
+- 验证：`vue-tsc --noEmit` 与 `vite build` 通过；`cargo check` 通过；`cargo clippy --all-targets --all-features -- -D warnings` 零 warning；`cargo test config::` 12 项通过。需实机确认：①设置中心「终端」分组不再有「命令历史提示方式」，无 AI 智能提示 / 无提示选项；②输入超过 2 个字符即出现幽灵续写与历史列表，两者可同时可见；③只敲 `cd` 时不出现幽灵提示（列表仍列历史），敲下空格后幽灵提示当前目录最匹配的子目录，输入 `cd /tmp/` 时幽灵提示 `/tmp` 下最匹配的子目录，列表只列历史 `cd …` 命令且不出现当前目录内容；④→ / Alt+L 采用幽灵条目，Alt+Enter 执行幽灵条目，Alt+1..9 执行对应列表条目；⑤↑↓ / Alt+J/K 切换选中时幽灵文字跟随变化，Delete 删除选中历史；⑥cd 路径不存在或没有匹配子目录时幽灵不显示、不报错，候选列表仍列历史；⑦旧配置含 `historyHintMode` 时启动正常，保存后该字段从 `config.yaml` 消失；⑧输入 `cd W` 时幽灵 `orkspace` 紧贴 `W`、中间无空格，且与已输入文字同一基线、不下沉，缩放字号与开启行号/时间戳后仍对齐。
 
 ## 2026-12-19 文件穿梭整合数据摆渡：移除独立摆渡面板，文件穿梭支持多子标签
 - 背景/动机：数据摆渡（一个源 → 多个目标）与文件穿梭（成对双向）在交互与代码上高度重叠，保留两套入口让用户难以判断该用哪个。按需求把「成对主机之间传文件」收敛到文件穿梭：每个子标签管理一对主机，移除数据摆渡面板与一对多分发。

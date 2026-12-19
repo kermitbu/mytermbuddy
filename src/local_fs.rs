@@ -518,7 +518,10 @@ fn cd_list_path(shell: &str, path: &str) -> Result<PathBuf, String> {
         return Ok(PathBuf::from(format!(r"\\wsl$\{distro}\{relative}")));
     }
 
-    if lower.contains("gitbash") || lower == "bash" {
+    // Windows 上的 "bash" 通常指 Git Bash（会话标识也可能直接写 bash），需要做 MSYS 路径映射；
+    // Linux / macOS 的 bash / zsh 是原生 shell，POSIX 路径可直接列举，不能走 Git Bash 分支
+    // （否则会因找不到 git-bash.exe 而报错，前端表现为 cd 后没有目录补全）。
+    if lower.contains("gitbash") || (cfg!(windows) && lower == "bash") {
         // Git Bash 的 home 通常就是 `%USERPROFILE%`，与默认 shell 起始目录一致。
         if raw.is_empty() || raw == "~" {
             return Ok(default_shell_cwd());
@@ -692,9 +695,17 @@ mod tests {
         assert!(!msys_drive_path("/home/user").is_some_and(|(d, _)| d == 'H'));
     }
 
+    #[cfg(not(windows))]
     #[test]
-    fn cd_list_path_maps_wsl_mount_and_unc() {
-        assert_eq!(
+    fn cd_list_path_keeps_posix_paths_for_native_bash() {
+        // Linux / macOS 原生 bash / zsh：按本地 POSIX 路径直接列举，不能当 Git Bash 翻译
+        for shell in ["bash", "zsh", "sh"] {
+            assert_eq!(cd_list_path(shell, "/tmp").unwrap(), PathBuf::from("/tmp"));
+        }
+    }
+
+    #[test]
+    fn cd_list_path_maps_wsl_mount_and_unc() {        assert_eq!(
             cd_list_path("wsl-Ubuntu-22.04", "/mnt/c/Users")
                 .unwrap()
                 .to_string_lossy(),

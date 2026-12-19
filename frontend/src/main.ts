@@ -8,6 +8,10 @@ import { createApp } from "vue";
 import { createPinia } from "pinia";
 import App from "./App.vue";
 import "./theme/nerd-font.css";
+// 会话子标签 / 文件穿梭子标签共用样式：全局引入一次。此前各组件用
+// `<style scoped src>` 引入同一文件，会让 @vitejs/plugin-vue 在开发态误把
+// .css 当 SFC 样式模块解析并报 "Cannot read properties of undefined (reading 'scoped')"。
+import "./components/tab-bar-shared.css";
 import { installFastTooltip } from "./lib/fastTooltip";
 import { vEscClose } from "./lib/escClose";
 

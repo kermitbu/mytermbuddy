@@ -779,7 +779,7 @@ onUnmounted(() => {
 }
 
 /* TabBar：VSCode 风格，活动 tab 顶部蓝条 */
-/* 通用标签条/标签/新建按钮/滚动箭头样式由 tab-bar-shared.css 提供 */
+/* 通用标签条/标签/新建按钮/滚动箭头样式由全局引入的 tab-bar-shared.css 提供 */
 /* 以下为终端专属状态：拖放目标、断线标记、内联改名 */
 .t-tab.is-drop-target {
   outline: 2px solid var(--accent);
@@ -869,8 +869,6 @@ onUnmounted(() => {
   height: 50%;
 }
 </style>
-
-<style scoped src="./tab-bar-shared.css"></style>
 
 <!-- 右键菜单：Teleport 到 body，需非 scoped 样式 -->
 <style>

@@ -1111,8 +1111,6 @@ const progressPercent = (): number => {
 }
 </style>
 
-<style scoped src="./tab-bar-shared.css"></style>
-
 <!-- 右键菜单 Teleport 到 body，需非 scoped 样式 -->
 <style>
 .dc-ctx-menu {
