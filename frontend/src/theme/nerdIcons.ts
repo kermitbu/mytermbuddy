@@ -23,6 +23,7 @@
  *   eraser     = nf-fa-eraser       (橡皮擦，0xf12d) —— 文件穿梭「清空选择」
  *   arrowUp    = nf-fa-arrow_up     (上箭头，0xf062) —— 文件穿梭「上级目录」
  *   checkSquare = nf-fa-check_square_o (勾选方框，0xf046) —— 文件穿梭「全选」
+ *   square     = nf-fa-square_o     (空方框，0xf096) —— 文件穿梭已全选时切换为「取消全选」
  *   exchange   = nf-fa-exchange     (双向箭头，0xf0ec) —— 文件穿梭主标签 / 双栏穿梭
  */
 export const NERD = {
@@ -44,6 +45,7 @@ export const NERD = {
   eraser: 0xf12d,
   arrowUp: 0xf062,
   checkSquare: 0xf046,
+  square: 0xf096,
   exchange: 0xf0ec,
 } as const;
 

@@ -172,6 +172,17 @@ const selectAllOn = (side: SideName) =>
 const clearSelectionOn = (side: SideName) => store.clearSelection(tab.value, side);
 const clearSelection = () => store.clearSelection(tab.value);
 
+/** 某侧是否已全选：有条目且全部命中该侧选择集（全选后按钮要切换成取消） */
+const isAllSelected = (side: SideName): boolean => {
+  const entries = entriesOf(side);
+  return entries.length > 0 && entries.every((entry) => selectionOf(side).has(entry.relPath));
+};
+/** 全选 / 取消全选切换：已全选则清空该侧选择，否则选中该侧当前列出的全部条目 */
+const toggleSelectAll = (side: SideName) => {
+  if (isAllSelected(side)) clearSelectionOn(side);
+  else selectAllOn(side);
+};
+
 /** 每栏显示各自条目（浏览模式为当前目录子项，对比模式为各侧存在的配对条目） */
 const entriesOf = (side: SideName): SideEntry[] =>
   side === "left" ? tab.value.leftEntries : tab.value.rightEntries;
@@ -476,11 +487,11 @@ const progressPercent = (): number => {
           <button
             type="button"
             class="dc-icon-btn sm"
-            :title="t('dirCompare.selectAll')"
-            :aria-label="t('dirCompare.selectAll')"
-            @click="selectAllOn('left')"
+            :title="isAllSelected('left') ? t('dirCompare.clear') : t('dirCompare.selectAll')"
+            :aria-label="isAllSelected('left') ? t('dirCompare.clear') : t('dirCompare.selectAll')"
+            @click="toggleSelectAll('left')"
           >
-            {{ nf(NERD.checkSquare) }}
+            {{ nf(isAllSelected('left') ? NERD.square : NERD.checkSquare) }}
           </button>
         </header>
         <div class="dc-list">
@@ -607,11 +618,11 @@ const progressPercent = (): number => {
           <button
             type="button"
             class="dc-icon-btn sm"
-            :title="t('dirCompare.selectAll')"
-            :aria-label="t('dirCompare.selectAll')"
-            @click="selectAllOn('right')"
+            :title="isAllSelected('right') ? t('dirCompare.clear') : t('dirCompare.selectAll')"
+            :aria-label="isAllSelected('right') ? t('dirCompare.clear') : t('dirCompare.selectAll')"
+            @click="toggleSelectAll('right')"
           >
-            {{ nf(NERD.checkSquare) }}
+            {{ nf(isAllSelected('right') ? NERD.square : NERD.checkSquare) }}
           </button>
         </header>
         <div class="dc-list">
