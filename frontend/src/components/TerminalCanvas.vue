@@ -1555,6 +1555,15 @@ const applyFoldMutation = (mutate: () => void, opts?: { preserveVirt?: number })
   // 折叠切换会改变滚动模式（本地虚拟视口 ↔ 后端 offset），丢弃未 flush 的旧累积避免串模式滚动
   pendingScroll = 0;
   dirty = true;
+  // 折叠状态变化会让隐藏行重新露出、也让下方内容挤进视口：强制做一次追踪串补标，
+  // 使「折叠时取色 → 展开」新露出的同样文字立即带色，而不必等下一条输出。
+  // 清空 lastWatchSig 的原因：折叠、取色、再展开后视口首末行可能回到折叠前的同一签名，
+  // 不强制重扫就会被 syncWatchedMarks 的签名短路跳过。
+  const snap = snapshot;
+  if (sid && snap) {
+    lastWatchSig = "";
+    syncWatchedMarks(snap);
+  }
 };
 
 /** 取消某会话全部折叠并复位本地折叠视图（清屏/alt/断线/换绑/resize 使用） */
@@ -4703,6 +4712,15 @@ const ctxCanFoldAll = ref(false);
 const ctxCanUnfoldAll = ref(false);
 /** 右键位置所属命令的 startLine（点击菜单时按它执行折叠/展开） */
 let ctxFoldStartLine: number | null = null;
+/** 折叠组是否有可显示项：四项全不可用时整组隐藏（含其上方分隔线），
+ * 避免一条命令都没输出完时菜单里堆着四个灰项占位。 */
+const ctxHasFoldItems = computed(
+  () =>
+    ctxCanFoldCurrent.value ||
+    ctxCanUnfoldCurrent.value ||
+    ctxCanFoldAll.value ||
+    ctxCanUnfoldAll.value,
+);
 
 /** 右键：阻止浏览器默认菜单，在鼠标处弹出终端菜单；无选区时「复制」置灰、剪贴板空时「粘贴」置灰。
  * 鼠标上报模式下右键已作为按钮 2 发给应用，这里只吞掉菜单；Shift+右键保留菜单作为逃逸口。 */
@@ -5554,11 +5572,13 @@ const onImeBlur = () => {
       <button class="ctx-item" :disabled="!ctxCanCopy" @click="ctxCopy">{{ t("term.ctxMenu.copy") }}</button>
       <button class="ctx-item" :disabled="!ctxCanPaste" @click="ctxPaste">{{ t("term.ctxMenu.paste") }}</button>
       <button class="ctx-item" @click="ctxClear">{{ t("term.ctxMenu.clear") }}</button>
-      <div class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
-      <button class="ctx-item" :disabled="!ctxCanFoldCurrent" @click="ctxFoldCurrent">{{ t("term.ctxMenu.foldCurrent") }}</button>
-      <button class="ctx-item" :disabled="!ctxCanUnfoldCurrent" @click="ctxUnfoldCurrent">{{ t("term.ctxMenu.unfoldCurrent") }}</button>
-      <button class="ctx-item" :disabled="!ctxCanFoldAll" @click="ctxFoldAll">{{ t("term.ctxMenu.foldAll") }}</button>
-      <button class="ctx-item" :disabled="!ctxCanUnfoldAll" @click="ctxUnfoldAll">{{ t("term.ctxMenu.unfoldAll") }}</button>
+      <!-- 折叠组：只渲染当前真正可执行的项；全不可用时连上方分隔线一起隐藏，
+           不留空档，也不与下方分隔线连成双线 -->
+      <div v-if="ctxHasFoldItems" class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
+      <button v-if="ctxCanFoldCurrent" class="ctx-item" @click="ctxFoldCurrent">{{ t("term.ctxMenu.foldCurrent") }}</button>
+      <button v-if="ctxCanUnfoldCurrent" class="ctx-item" @click="ctxUnfoldCurrent">{{ t("term.ctxMenu.unfoldCurrent") }}</button>
+      <button v-if="ctxCanFoldAll" class="ctx-item" @click="ctxFoldAll">{{ t("term.ctxMenu.foldAll") }}</button>
+      <button v-if="ctxCanUnfoldAll" class="ctx-item" @click="ctxUnfoldAll">{{ t("term.ctxMenu.unfoldAll") }}</button>
       <div class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
       <label class="ctx-check">
         <input type="checkbox" v-model="panel.showLineNumbers" @change="ctxFinishToggle" />

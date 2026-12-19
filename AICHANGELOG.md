@@ -1,5 +1,23 @@
 # AI 变更记录
 
+## 2026-12-19 展开折叠时同串高亮跟随，不必等下一条输出
+- 背景/动机：字符高亮会把单行选区登记成「追踪串」，之后靠 `syncWatchedMarks` 在滚动 / 新输出把同样文字带进视口时补标；但该函数只在 `session-output` 事件里调用。折叠态下取色时被隐藏的行不参与扫描，展开折叠又不会触发补标，于是新露出的同样文字一直没有底色，用户必须等下一条命令输出才「长」出高亮。
+- 关键改动点：
+  - `frontend/src/components/TerminalCanvas.vue` 的 `applyFoldMutation`（折叠/展开的唯一入口，含右键菜单四项与点击折叠条）：布局重算并标脏后，若当前有会话与快照，清空 `lastWatchSig` 再调一次 `syncWatchedMarks`，让新进入视口的行按已登记追踪串补标。
+  - 清空 `lastWatchSig` 是针对「折叠 → 取色 → 展开」后视口首末行又回到折叠前同一签名的场景；不强制重扫会被签名短路跳过，正好漏掉用户最常走的那条路径。
+- 约束与权衡：补标只在用户点击折叠/展开时执行一次（冷路径），不进 draw 与输出热路径；不新增状态、不改标记表结构与颜色清除逻辑。按色清除 / 清除全部高亮本来就整表删除并连带清掉追踪串，因此清掉后即使再折叠展开也不会重新长回来，无需额外改动。只做同串跟随，不做「选区跨折叠条时隐藏行整行跟随」；无 IPC/存储/配置/快捷键变更。
+- 知识同步：`.agents/knowledge/frontend-map.md` 对 `TerminalCanvas.vue` 的描述仍准确，无变更。
+- 验证：`vue-tsc` 零 error、`vite build` 通过。需实机确认：①折叠一条命令后在可见区选中文字取色，展开折叠后隐藏区内含同样文字的行立即出现同色；②重复「折叠 → 取色 → 展开」多次仍能补标（签名相同不被跳过）；③清除某色后再折叠展开，隐藏区不再出现该色；④未取过色时折叠/展开无额外标记、无卡顿；⑤折叠块超出当前快照窗口（较早的历史命令）时展开，取回行后才见高亮的行需再确认是否跟随。
+
+## 2026-12-19 终端右键菜单折叠/展开项不可用时隐藏，不再置灰占位
+- 背景/动机：右键菜单里「折叠当前命令 / 展开当前命令 / 折叠所有命令 / 展开所有命令」四项始终渲染，只在不可用时置灰。新会话没有任何可折叠命令、或没有任何折叠内容时，用户看到的是四个灰项占位，既不能点也不传达有用信息，反而不如不显示。
+- 关键改动点：
+  - `frontend/src/components/TerminalCanvas.vue`：新增 `ctxHasFoldItems` computed，判定四个可用态（`ctxCanFoldCurrent` / `ctxCanUnfoldCurrent` / `ctxCanFoldAll` / `ctxCanUnfoldAll`）是否有任一为真。
+  - 菜单模板：四个折叠/展开按钮由 `:disabled` 改为各自的 `v-if`，只渲染当前可执行的项；折叠组上方的分隔线随 `ctxHasFoldItems` 一起隐藏，避免整组消失后与下方分隔线连成双线；下方分隔线保留，保证「清屏」与复选项之间始终只有一条分隔线。
+- 约束与权衡：只调整折叠组，复制/粘贴仍保持置灰——这两项的不可用原因（无选区 / 剪贴板为空）靠位置稳定更易理解，且不在本次需求范围。可用态仍在右键打开时一次性冻结，仅渲染条件变化，不新增状态、不改折叠算法、菜单打开后的 nextTick 边界收敛逻辑无需变动；无 IPC/存储/配置/快捷键变更。
+- 知识同步：`.agents/knowledge/frontend-map.md` 对 `TerminalCanvas.vue`「右键菜单（含折叠/展开当前与全部命令）」的描述仍成立，无变更。
+- 验证：`vue-tsc` 零 error、`vite build` 通过（`frontend/` 下用 `./node_modules/.bin/vue-tsc && ./node_modules/.bin/vite build`）。需实机确认：①新会话右键点在普通输出区，菜单不出现任何折叠/展开项，且「清屏」下方只有一条分隔线；②右键点在一条已结束的可折叠命令行，「折叠当前命令」「折叠所有命令」出现；③折叠一条命令后右键点在折叠条上，「展开当前命令」「展开所有命令」出现；④同时存在可折叠命令与已折叠命令时四项同时出现，菜单高度与点击边界收敛正常。
+
 ## 2026-12-19 修复开发态启动报错与 Linux/macOS 原生 bash 的 cd 目录补全
 - 背景/动机：`npm run tauri dev` 启动后页面被 Vite 错误遮罩覆盖：`[plugin:vite:vue] Cannot read properties of undefined (reading 'scoped')`，指向 `frontend/src/components/tab-bar-shared.css`。原因是上一轮把子标签条样式抽成共享文件后，`PaneView.vue` 与 `DirComparePanel.vue` 都用 `<style scoped src="./tab-bar-shared.css">` 引入同一份 `.css`；开发态下 `@vitejs/plugin-vue` 会把带 `?vue&type=style` 的 CSS 请求当 SFC 样式块处理，却拿不到组件 descriptor，于是读 `descriptor.scoped` 崩溃（生产构建不走该路径，故 `vite build` 正常）。
 - 关键改动点：
