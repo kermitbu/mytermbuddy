@@ -61,9 +61,9 @@
 ## 终端命令输出折叠
 
 - 状态：`termRegistry` 维护 `commandGroups`（按命令 `startLine` 升序）与 `foldedGroups`（`sessionId → Set<startLine>`，每会话隔离、不持久化、不新增快捷键）。折叠隐藏区间按下一命令首行计算；最后一条命令隐藏到光标输入行之上（`foldTailEndLine` 用 `inputStartLineNo` 保护自动折行的当前输入，该起点只在光标停在提示符行时才登记，TUI 按键不会污染；alt-screen 进出会复位跟踪），新输出持续并入隐藏区并实时更新收拢提示行的 `N`。命令段文本由 Enter 时从画面还原并逐字校验（`groupHeaderValid`），因此按键缓冲 `lineBuf` 也只在提示符行写入——TUI 里的按键若混入缓冲，下一条命令会被登记成拼串（如 `qss`），折叠因命令头校验失败被静默取消（DEF-12）。
-- 视图：`TerminalCanvas.vue` 在折叠态按 `FoldLayout`（虚拟行索引 + `foldViewTop` / `foldPinnedBottom`）渲染与滚动（滚轮 / 滚动条 / 翻页 / 拖拽自动滚屏 / 搜索定位均在虚拟坐标），行数据由快照窗口 + `foldLineCache`（`term_fetch_lines` 批量取回，上限 2048 行缓存、4096 行/次）提供；无折叠时仍走原快照与后端 `display_offset` 路径。折叠标脏后重算布局。折叠视觉为 tree 风格：被折叠命令行（含自动折行续行）右移 `FOLD_INDENT_CELLS`=2 格，首行缩进区用 ctx 描边画朝右 chevron（与侧栏主机列表箭头同款 fgDim、圆角、线宽按行高换算），隐藏区间换成一行「描边折线 `└` + 弱化文字 `已折叠 N 行`」的收拢行（不再铺整行底色）；点击收拢行或箭头均可展开，右键菜单提供折叠/展开当前与全部命令。
+- 视图：`TerminalCanvas.vue` 在折叠态按 `FoldLayout`（虚拟行索引 + `foldViewTop` / `foldPinnedBottom`）渲染与滚动（滚轮 / 滚动条 / 翻页 / 拖拽自动滚屏 / 搜索定位均在虚拟坐标），行数据由快照窗口 + `foldLineCache`（`term_fetch_lines` 批量取回，上限 2048 行缓存、4096 行/次）提供；无折叠时仍走原快照与后端 `display_offset` 路径。折叠标脏后重算布局。视觉为 tree 风格：整屏内容统一右移 `FOLD_INDENT_CELLS`=2 格作左侧标记区（`contentShiftX`，alt-screen 不缩进以保住 TUI 整列宽），标记区内命令行首行画代码块风格的圆角方框按钮——展开态「－」、折叠态「＋」（fgDim，尺寸/线宽按行高换算），命令块的输出行画同竖轴的层级竖线 `│`，无输出可收起的命令（`cd`/`clear`）只留缩进不画按钮；隐藏区间换成一行「描边折线 `└` + 弱化文字 `已折叠 N 行`」的收拢行（不铺整行底色）。竖线只画在命令的输出区间内（最后一条止于当前输入行之上，当前提示符行不画）。点击收拢行或「＋」展开、点「－」折叠，右键菜单提供折叠/展开当前与全部命令。
 - 不变式：折叠只改显示，不改后端缓冲；后端在折叠态保持 `display_offset=0`。清屏、进入 alt-screen、resize 重排、SSH 断线/重绑会话、历史缩短与 ring buffer 行号复用（内容指纹变化）自动取消折叠；折叠切换与本地复位会清空 `pendingScroll`，避免跨滚动模式串扰。
-- 交互映射：选区/复制/高亮/命令粗体/搜索高亮按可见行映射（复制仅含可见行），搜索命中隐藏区时自动展开所属命令并定位；折叠命令行上的文字与各类叠加层按 `foldLineShift` 统一右移 2 格，`cellFromEvent` 同步扣回缩进格数，保证点击列/选区/高亮与文字对齐；不折叠 alt-screen/TUI。
+- 交互映射：选区/复制/高亮/命令粗体/搜索高亮按可见行映射（复制仅含可见行），搜索命中隐藏区时自动展开所属命令并定位；整屏文字与各类叠加层统一按 `contentShiftX`（2 格标记区，alt-screen 为 0）右移，`cellFromEvent` 用 `contentShiftCells` 同步扣回，保证点击列/选区/高亮与文字对齐；光标、IME 承载层、补全幽灵文字与 AI 提示符/状态区同样右移；不折叠 alt-screen/TUI。
 
 ## 工具层（`frontend/src/lib/`）
 
