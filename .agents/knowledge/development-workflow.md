@@ -26,7 +26,7 @@ npm --prefix ./frontend install
 | 前端类型检查与构建 | `npm --prefix ./frontend run build` | 先 `vue-tsc` 再 `vite build`，交付前必跑 |
 | Rust 编译检查 | `cargo check` | 交付前必跑 |
 | Rust 静态分析 | `cargo clippy --all-targets --all-features -- -D warnings` | 零 warning |
-| 前端打包 | `npm run tauri build` | 产物在 `target/release/`，安装包在 `target/release/bundle/` |
+| 前端打包 | `npm run tauri build` | 产物在 `target/release/`，安装包在 `target/release/bundle/`；Windows NSIS 安装包经 `tauri.conf.json` 的 `bundle.windows.nsis.installerHooks` 引入 `installer/nsis-hooks.nsh`，卸载时删除资源管理器右键集成注册项 |
 | 单元测试 | `cargo test` | Rust 侧含 `#[cfg(test)]` 单测；前端无单测、无 lint 脚本 |
 
 不要在 `frontend/` 目录执行 `cargo run` 或 `cargo tauri`：前者不启动开发服务器，后者需要额外安装 Rust 版 CLI。Tauri CLI 从仓库根目录启动。

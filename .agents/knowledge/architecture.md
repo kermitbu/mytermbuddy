@@ -67,7 +67,7 @@
 | `git_ai.rs` | 根据 `git commit` 暂存差异生成提交信息 |
 | `feedback.rs` | 反馈：界面截图、本地反馈记录（`feedback_records` 表）、提交到 AtomGit |
 | `update.rs` | 更新检查：读取 AtomGit Release 信息，启动后延迟检查并推送 `update-available` |
-| `shell_integration.rs` | Windows 资源管理器右键集成、系统原生右键菜单、启动目录参数解析 |
+| `shell_integration.rs` | Windows 资源管理器右键集成（HKCU 两个 `Directory\shell\MyTerm` 键）、系统原生右键菜单、启动目录参数解析；卸载态清理由 `installer/nsis-hooks.nsh` 的 NSIS 卸载钩子负责 |
 | `webview2_check.rs` | 启动前检查 Microsoft Edge WebView2 运行时，缺失时提示并退出 |
 | `clipboard.rs` | 系统剪贴板读写封装 |
 | `cursor_trace.rs` | 诊断黑匣子：内存环形缓冲（`enableDiagnostics` 开关控制），导出时写 `cursor-trace.log` |

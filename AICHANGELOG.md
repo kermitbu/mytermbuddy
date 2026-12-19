@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-12-19 Windows 卸载时清理资源管理器右键集成注册项
+- 背景/动机：资源管理器右键集成由应用写入 `HKCU\Software\Classes\Directory\shell\MyTerm` 与 `HKCU\Software\Classes\Directory\Background\shell\MyTerm`，但 Tauri 的 NSIS 卸载流程只清自己的安装目录、开始菜单与卸载项，卸载后这两个键仍指向已删除的 exe，资源管理器里留下点了没反应的失效菜单项。
+- 关键改动点：
+  - 新增 `installer/nsis-hooks.nsh`：只定义 `NSIS_HOOK_POSTUNINSTALL` 宏，`DeleteRegKey` 递归删除上述两个 HKCU 键（含 `command` 子键、菜单文字与图标）。
+  - `tauri.conf.json` 的 `bundle.windows.nsis.installerHooks` 指向该文件，由 Tauri 在生成安装脚本时通过 `!ifmacrodef` 插入；不定义其余三个钩子，避免升级安装时误清用户已启用的集成。
+- 约束与权衡：键不存在时 `DeleteRegKey` 不报错，从未启用过集成的用户卸载同样安全；只删这两个键，不动 `HKCU\Software\Classes` 下其它内容、不改应用内注册逻辑与键名。MSI 安装包无法注入卸载动作、绿色免安装版没有卸载器，两者仍会残留失效项（本次不在范围）。未新增依赖、配置字段或快捷键。
+- 知识同步：`.agents/knowledge/architecture.md`（`shell_integration.rs` 条目补卸载清理由谁负责）、`.agents/knowledge/development-workflow.md`（打包一行补 installerHooks 与钩子文件）已同步。
+- 验证：`cargo check` 通过（`tauri.conf.json` 经 tauri-build 反序列化，字段名与路径合法）；已确认本机 Tauri CLI 的 NSIS 模板用 `!ifmacrodef NSIS_HOOK_POSTUNINSTALL` 插入宏，只定义该宏可正常生效。需实机确认（Windows）：①以 setup.exe 安装并在设置中启用右键集成，卸载后 `HKCU\Software\Classes\Directory\shell\MyTerm` 与 `...\Directory\Background\shell\MyTerm` 消失、资源管理器菜单项不再出现；②未启用过集成时卸载不报错；③覆盖升级后右键菜单项仍可用；④MSI 与绿色版卸载/删目录后仍会残留（已知，需按发布说明手动清理）。
+
 ## 2026-12-19 展开折叠时同串高亮跟随，不必等下一条输出
 - 背景/动机：字符高亮会把单行选区登记成「追踪串」，之后靠 `syncWatchedMarks` 在滚动 / 新输出把同样文字带进视口时补标；但该函数只在 `session-output` 事件里调用。折叠态下取色时被隐藏的行不参与扫描，展开折叠又不会触发补标，于是新露出的同样文字一直没有底色，用户必须等下一条命令输出才「长」出高亮。
 - 关键改动点：
