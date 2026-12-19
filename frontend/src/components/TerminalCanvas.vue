@@ -1580,7 +1580,7 @@ const scrollFoldView = (delta: number): boolean => {
     foldPinnedBottom = foldViewTop >= layout.maxTop;
     // 折叠视图不回灌快照，离开底部时主动收起依赖提示符位置的浮层
     if (!foldPinnedBottom) {
-      if (suggestions.value.length) hideSuggest();
+      if (suggestions.value.length || ghostItem.value) hideSuggest();
       if (aiActive.value) ai.close();
     }
     scrollbar.lastTouch = performance.now();
@@ -2836,15 +2836,15 @@ let imeEndedStamp = 0;
 /** compositionend 后 30ms 内丢弃补发的 input，避免同一段文本重复写入 PTY */
 let imeInputGuardUntil = 0;
 /**
- * 候选项：历史条目 + 按当前 cd 路径实时列举出的目录项。
+ * 候选项：历史条目；cd 参数阶段的路径补全项只进入幽灵提示，不进候选列表。
  * 目录项只在提示层存在（不写历史、不可删），command 以当前 lineBuf 为前缀构造，
  * 这样「采纳 / 幽灵文字」都能沿用 item.command.slice(lineBuf.length) 的后缀计算。
  */
 type SuggestItem = HistoryEntry & { kind?: "history" | "dir" };
 const suggestions = ref<SuggestItem[]>([]);
 const sugIndex = ref(-1);
-/** 命令历史提示方式：list=候选列表弹窗；ghost=光标后半透明续写文字；off=完全关闭候选 */
-const hintMode = computed(() => cfg.config.historyHintMode);
+/** 幽灵提示的唯一最佳条目：普通阶段取历史第一条，cd 参数阶段只取当前目录下最匹配的子目录 */
+const ghostItem = ref<SuggestItem | null>(null);
 /**
  * 列表弹窗相对 .term-body 的定位（CSS px）。
  * - below（默认，光标下方空间够）：用 top 锚定顶边，高度变化时底边下移；
@@ -2882,6 +2882,7 @@ const hideSuggest = () => {
   cancelCdDirFetch();
   if (suggestions.value.length) suggestions.value = [];
   sugIndex.value = -1;
+  ghostItem.value = null;
 };
 
 /**
@@ -3003,17 +3004,16 @@ const onAiKeydown = (e: KeyboardEvent) => {
   }
 };
 
-/** 当前选中候选「尚未输入的后半段」，以半透明幽灵文字叠在光标后提示 */
+/** 最佳条目「尚未输入的后半段」，以半透明幽灵文字叠在光标后提示 */
 const ghostText = computed(() => {
-  const item = suggestions.value[sugIndex.value];
+  const item = ghostItem.value;
   if (!item) return "";
   return item.command.slice(lineBuf.length);
 });
 
 /**
  * 一次算好两种提示的位置：幽灵文字从光标右侧一格起，列表弹窗展开在光标下一行
- * （底部空间不足时翻到光标上方）。两者都随光标 / 滚动 / pane 宽度实时更新，
- * 切换提示方式时无需等待下一次输出即可正确落位。
+ * （底部空间不足时翻到光标上方）。两者都随光标 / 滚动 / pane 宽度实时更新。
  */
 const updateHintPos = () => {
   const canvas = canvasEl.value;
@@ -3054,43 +3054,12 @@ const updateHintPos = () => {
   }
 };
 
-/** AI 智能提示（hintMode="ai"）：提示符空闲时请模型预测下一条命令，以幽灵文字展示 */
-const AI_HINT_DEBOUNCE_MS = 900;
-/** 喂给模型的输出尾部行数上限（太长既费 token 也没必要） */
-const AI_HINT_OUTPUT_LINES = 30;
-/** 请求里带的最近命令条数 */
-const AI_HINT_COMMAND_LINES = 10;
-
-const aiHint = ref<HistoryEntry | null>(null);
-/** 本会话最近提交的命令（旧→新），作为 AI 提示的上下文 */
-const recentAiCommands = ref<string[]>([]);
-let aiHintTimer: number | null = null;
-let aiHintInFlight = false;
-/** 本轮提示已无结果/失败：同一提示符不再重复请求（提交下一条命令时复位） */
-let aiHintSkipped = false;
-/** 过期回包版本号：输入 / 提交命令 / 切换会话时递增 */
-let aiHintVersion = 0;
-
-/** 复位 AI 提示：取消定时器与在途回包，下次提示符重新预测 */
-const resetAiHint = () => {
-  aiHintVersion += 1;
-  aiHintInFlight = false;
-  aiHintSkipped = false;
-  if (aiHint.value) aiHint.value = null;
-  if (aiHintTimer !== null) {
-    window.clearTimeout(aiHintTimer);
-    aiHintTimer = null;
-  }
-};
-
-/** 切换会话（SSH 重连换绑新 sessionId）：最近命令窗口按新会话重来 */
+/** 切换会话（SSH 重连换绑新 sessionId）：输入跟踪与折叠视图按新会话重来 */
 watch(
   () => props.sessionId,
   () => {
-    recentAiCommands.value = [];
     // 新会话的网格行列号与旧会话无关，输入起点跟踪必须从零开始
     resetInputTracking();
-    resetAiHint();
     // 会话换绑（SSH 重连等）：折叠视图本地视口/取行缓存复位，折叠注册状态按旧 id 已在 reconnect 清理
     resetFoldViewLocal();
     lastWatchSig = "";
@@ -3117,87 +3086,6 @@ const atPromptLine = (): boolean => {
   return !!text && /[$#%>❯λ:]$/.test(text);
 };
 
-/** 可见区尾部文本：取最后若干行非空内容，供模型判断上下文 */
-const snapshotTailText = (lines: readonly RowLine[]): string => {
-  const picked: string[] = [];
-  for (const line of lines) {
-    const text = line.runs.map((r) => r.text).join("").trimEnd();
-    if (text.trim()) picked.push(text);
-  }
-  return picked.slice(-AI_HINT_OUTPUT_LINES).join("\n");
-};
-
-/** 发起一次 AI 提示请求（非流式，后端负责提示词与清洗，只回一条命令） */
-const requestAiHint = async () => {
-  const s = snapshot;
-  const sid = props.sessionId;
-  if (!s || !sid || aiHintInFlight) return;
-  const recent = recentAiCommands.value.slice(-AI_HINT_COMMAND_LINES);
-  const recentOutput = snapshotTailText(visibleLinesForOps(s));
-  // 没有任何上下文（刚打开的空终端）不值得花一次请求
-  if (!recent.length && !recentOutput) {
-    aiHintSkipped = true;
-    return;
-  }
-  aiHintInFlight = true;
-  const version = aiHintVersion;
-  try {
-    const hint = await invoke<string>("ai_hint", {
-      request: { recentCommands: recent, recentOutput, shell: currentShell.value ?? "" },
-    });
-    // 期间已提交命令 / 切换会话 / 主动关闭：丢弃过期结果
-    if (version !== aiHintVersion) return;
-    const command = hint.trim();
-    if (!command) {
-      aiHintSkipped = true;
-      return;
-    }
-    aiHint.value = {
-      id: -1,
-      command,
-      sessionId: sid,
-      shell: currentShell.value,
-      time: Date.now(),
-      useCount: 1,
-    };
-    // 回包期间状态可能已变（开始输入 / 进入 alt-screen），交给 refreshSuggest 统一复核
-    refreshSuggest();
-  } catch (err) {
-    // AI 未配置 / 网络失败：本轮静默跳过，下一次提交命令后再试
-    aiHintSkipped = true;
-    ct(`AI_HINT_FAIL ${String(err)}`);
-  } finally {
-    if (version === aiHintVersion) aiHintInFlight = false;
-  }
-};
-
-/** hintMode=ai 的候选刷新：只做提示符空闲态预测，不混入历史候选 */const refreshAiSuggest = () => {
-  if (props.disconnected || lineBuf.trim() !== "" || aiHintSkipped || !atPromptLine()) {
-    hideSuggest();
-    return;
-  }
-  if (aiHint.value) {
-    suggestions.value = [aiHint.value];
-    sugIndex.value = 0;
-    updateHintPos();
-    return;
-  }
-  hideSuggest();
-  if (aiHintInFlight || aiHintTimer !== null) return;
-  aiHintTimer = window.setTimeout(() => {
-    aiHintTimer = null;
-    // 静默期结束再复核：期间可能有新输出（命令仍在跑）或用户已开始输入
-    if (lineBuf.trim() !== "" || !atPromptLine() || props.disconnected) return;
-    void requestAiHint();
-  }, AI_HINT_DEBOUNCE_MS);
-};
-
-/** 设置页切换提示方式时立即按新方式重新定位，已打开的候选不必等下一次快照 */
-watch(hintMode, () => {
-  // 切到「无提示」由 refreshSuggest 内部守卫收起；切到 ghost 时若当前还在命令名阶段
-  // （无空格）也应立即隐藏，而非沿用 list 已展开的候选，故统一重算而非只重定位。
-  refreshSuggest();
-});
 
 // ===== cd 路径实时目录候选 =====
 // 历史候选之外，按当前已输入的 cd 路径列出真实子目录名。抓取走防抖 + 短 TTL 缓存 +
@@ -3331,8 +3219,11 @@ const buildCdDirSuggestions = (names: string[], query: string): SuggestItem[] =>
   }));
 };
 
-/** 异步补齐 cd 目录候选：抓目录 → 过滤历史候选 → 合并去重 → 版本号守卫落地 */
-const scheduleCdDirSuggest = (prefix: string, baseHits: SuggestItem[]) => {
+/**
+ * 异步补齐 cd 路径幽灵提示：抓到目录后取最匹配的一条作为幽灵文字。
+ * 候选列表只放历史匹配，不混入当前目录内容，因此这里不改动列表。
+ */
+const scheduleCdDirSuggest = (prefix: string) => {
   const myVersion = ++dirFetchVersion;
   if (dirFetchTimer !== null) window.clearTimeout(dirFetchTimer);
   dirFetchTimer = window.setTimeout(() => {
@@ -3344,32 +3235,15 @@ const scheduleCdDirSuggest = (prefix: string, baseHits: SuggestItem[]) => {
       if (!target) return;
       const names = await fetchCdDirNames(target.dirPath);
       if (myVersion !== dirFetchVersion) return;
+      // cd 参数阶段的幽灵只取「当前目录下最匹配的子目录」，不回退历史：
+      // 目录里没有匹配项时宁可不提示，也不把一条历史命令续写到正在输入的路径后面
       const dirItems = buildCdDirSuggestions(names, target.query);
-      const historyItems = await filterCdHints(baseHits.filter((hit) => hit.kind !== "dir"));
-      if (myVersion !== dirFetchVersion) return;
-
-      // 目录项置顶（最匹配优先），历史候选补足空位；同名命令只保留一条
-      const seen = new Set<string>();
-      const merged: SuggestItem[] = [];
-      for (const item of [...dirItems, ...historyItems]) {
-        if (seen.has(item.command)) continue;
-        seen.add(item.command);
-        merged.push(item);
-        if (merged.length >= SUGGEST_MAX) break;
-      }
-      if (!merged.length) {
+      const best = dirItems[0] ?? null;
+      if (!best && !suggestions.value.length) {
         hideSuggest();
         return;
       }
-      const current = suggestions.value;
-      const unchanged =
-        current.length === merged.length &&
-        current.every(
-          (item, i) => item.id === merged[i].id && item.command === merged[i].command,
-        );
-      if (unchanged) return; // 列表没变就不重设，避免闪烁
-      suggestions.value = merged;
-      sugIndex.value = 0;
+      ghostItem.value = best;
       updateHintPos();
     })();
   }, DIR_FETCH_DEBOUNCE_MS);
@@ -3377,13 +3251,8 @@ const scheduleCdDirSuggest = (prefix: string, baseHits: SuggestItem[]) => {
 
 /** 依据当前命令行缓冲刷新候选：全屏程序（vim/top 等 alt-screen）或回看历史时不打扰 */
 const refreshSuggest = () => {
-  // 每次刷新都作废在途的目录抓取：后续分支若需目录候选会重新排期
+  // 每次刷新都作废在途的目录抓取：后续分支若需目录补全会重新排期
   cancelCdDirFetch();
-  // 设置里选了「无提示」：完全关闭候选提示，清空已有候选并退出
-  if (cfg.config.historyHintMode === "off") {
-    hideSuggest();
-    return;
-  }
   // SSH 断开态：快照已冻结、会话不存在，不再弹候选
   if (props.disconnected) {
     hideSuggest();
@@ -3399,21 +3268,9 @@ const refreshSuggest = () => {
     hideSuggest();
     return;
   }
-  // AI 智能提示：只预测「提示符空闲态」的下一条命令；输入行有内容即收起，
-  // 不与历史候选混合（历史候选需要用户先输入 2 个字符）。
-  if (hintMode.value === "ai") {
-    refreshAiSuggest();
-    return;
-  }
   // 至少 2 个字符才提示：单字符候选过多且噪音大
   const prefix = lineBuf.trimStart();
   if (prefix.length < 2) {
-    hideSuggest();
-    return;
-  }
-  // 幽灵文字只在「第一个空格之后」（命令名已输入完）才提示，避免在命令名阶段
-  // 用历史把整条命令名续写出来干扰输入；列表模式仍可在命令名阶段补全命令名。
-  if (hintMode.value === "ghost" && !prefix.includes(" ")) {
     hideSuggest();
     return;
   }
@@ -3440,13 +3297,15 @@ const refreshSuggest = () => {
     .slice(0, SUGGEST_MAX);
   suggestions.value = hits;
   sugIndex.value = hits.length ? 0 : -1;
-  if (hits.length) updateHintPos();
+  // cd 参数阶段的幽灵由路径补全决定（只提示当前目录下最匹配的子目录），先清掉历史幽灵；
+  // 其余阶段的幽灵取匹配最高的历史条目。
+  const cdStage = isCdPrefix(prefix) && prefix.includes(" ");
+  ghostItem.value = cdStage ? null : hits[0] ?? null;
+  if (hits.length || ghostItem.value) updateHintPos();
 
-  // cd 参数阶段：异步补目录候选（历史候选照常过滤不存在的路径），再合并展示。
+  // cd 参数阶段：只让路径补全刷新幽灵文字，候选列表保持历史匹配结果。
   // 只在输入行包含空格时触发，避免命令名阶段就把整条命令名当路径去列目录。
-  if (isCdPrefix(prefix) && prefix.includes(" ")) {
-    scheduleCdDirSuggest(prefix, hits);
-  }
+  if (cdStage) scheduleCdDirSuggest(prefix);
 };
 
 /** ↑/↓ 在候选间循环切换 */
@@ -3454,16 +3313,15 @@ const moveSuggest = (delta: number) => {
   const n = suggestions.value.length;
   if (!n) return;
   sugIndex.value = (sugIndex.value + delta + n) % n;
+  // 幽灵文字跟随选中项，避免「列表高亮 A、幽灵显示 B」
+  ghostItem.value = suggestions.value[sugIndex.value] ?? null;
+  updateHintPos();
 };
 
-/** 采用候选：只把光标后缺失的后半段写入 PTY，避免重复发送已输入的字符 */
-const acceptSuggest = (idx = sugIndex.value) => {
-  if (!props.sessionId) return;
+/** 采用任意候选项：只把光标后缺失的后半段写入 PTY，避免重复发送已输入的字符 */
+const acceptItem = (item: SuggestItem | null | undefined) => {
+  if (!props.sessionId || !item) return;
   onActualInput();
-  const item = suggestions.value[idx];
-  if (!item) return;
-  // 采用了提示：清掉 AI 缓存，避免删空输入行后又弹回同一条
-  resetAiHint();
   const suffix = item.command.slice(lineBuf.length);
   lineBuf = item.command;
   dismissSuggest("accept");
@@ -3479,6 +3337,11 @@ const acceptSuggest = (idx = sugIndex.value) => {
   }
 };
 
+/** 采用候选列表第 idx 项（默认当前选中） */
+const acceptSuggest = (idx = sugIndex.value) => {
+  acceptItem(suggestions.value[idx]);
+};
+
 /**
  * Alt+Enter / Alt+N：采用（指定下标或当前）候选并立即执行（普通 Enter 只提交已输入内容）。
  * 后缀与回车合并为一次 write_session 写入，字节顺序天然正确：
@@ -3486,10 +3349,15 @@ const acceptSuggest = (idx = sugIndex.value) => {
  * 旧实现在候选失效或写入失败时直接 return，会把这一次回车静默吞掉。
  * 历史入库用候选全文——此刻终端回显尚未刷新，readInputLine() 会读到补全前的旧行。
  */
-const acceptAndSubmitSuggest = (idx = sugIndex.value) => {
+const acceptAndSubmitSuggest = (idx?: number) => {
   if (!props.sessionId) return;
   onActualInput();
-  const item = suggestions.value[idx];
+  // 未指定下标（Alt+Enter）：执行幽灵提示的最佳条目（cd 阶段可能是路径补全），
+  // 没有幽灵时退回列表选中项；Alt+数字指定下标时严格执行该条列表候选。
+  const item =
+    idx === undefined
+      ? ghostItem.value ?? suggestions.value[sugIndex.value]
+      : suggestions.value[idx] ?? ghostItem.value;
   if (!item) {
     // 候选恰好在本次 keydown 前失效：按普通回车提交当前输入，绝不静默吞键
     ct("ENTER_SUGGEST_FALLBACK");
@@ -3540,7 +3408,13 @@ const removeSuggest = (idx: number) => {
   // 选中项跟随列表变化：删掉选中项之前的项时前移一位，删到越界则回落到新末尾
   if (idx < sugIndex.value) sugIndex.value -= 1;
   else if (sugIndex.value >= rest.length) sugIndex.value = rest.length - 1;
-  if (!rest.length) hideSuggest();
+  if (!rest.length) {
+    hideSuggest();
+  } else {
+    // 幽灵文字跟随删除后的选中项（选中项本身被删时落到新的当前项）
+    ghostItem.value = rest[Math.max(0, sugIndex.value)] ?? null;
+    updateHintPos();
+  }
   imeEl.value?.focus({ preventScroll: true });
 };
 
@@ -3684,11 +3558,11 @@ const onKeydown = (e: KeyboardEvent) => {
     dirty = true; // 标脏后由 rAF 循环统一重绘（无 rerender 这类同步重绘入口）
     return;
   }
-  // 历史提示（列表 / 幽灵文字均可）激活时：Alt+Enter 采用并执行、Alt+J/K（↑↓）切换候选、
+  // 历史提示（幽灵 + 列表同时展示）激活时：Alt+Enter 采用并执行、Alt+J/K（↑↓）切换候选、
   // Alt+L（→）补全、Alt+H 取消提示、Delete 从历史删除；
-  // 列表弹窗额外让 Alt+1..5 直接采用并执行对应条目；普通 Enter 不拦截，按终端语义直接提交当前输入。
+  // 列表额外让 Alt+1..9 直接采用并执行对应条目；普通 Enter 不拦截，按终端语义直接提交当前输入。
   // Tab 不拦截：始终透传给 shell 原生补全（用户需要 bash 式 Tab 补全）；采用候选用 → / Alt+L
-  if (suggestions.value.length) {
+  if (suggestions.value.length || ghostItem.value) {
     if (e.key === "Enter" && e.altKey) {
       e.preventDefault();
       e.stopPropagation();
@@ -3699,7 +3573,6 @@ const onKeydown = (e: KeyboardEvent) => {
     // 用物理键位 e.code 判定，避免 Alt+数字在不同键盘布局下 e.key 变形；
     // 只对实际存在的候选拦截，超出列表长度的 Alt+N 仍交给终端（shell 的数字参数键）。
     if (
-      hintMode.value === "list" &&
       e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey &&
       /^Digit[1-9]$/.test(e.code)
     ) {
@@ -3714,7 +3587,7 @@ const onKeydown = (e: KeyboardEvent) => {
     if ((e.key === "ArrowRight" && !e.altKey) || (e.altKey && e.key.toLowerCase() === "l")) {
       e.preventDefault();
       e.stopPropagation();
-      acceptSuggest();
+      acceptItem(ghostItem.value ?? suggestions.value[sugIndex.value]);
       return;
     }
     // Alt+H / Esc：只关闭提示，保留已输入内容。Esc 不再把 ESC 发给 shell：
@@ -3729,8 +3602,8 @@ const onKeydown = (e: KeyboardEvent) => {
       return;
     }
     const isAltJK = e.altKey && (e.key.toLowerCase() === "j" || e.key.toLowerCase() === "k");
-    // AI 提示只有一条且不是历史条目：↑/↓ 必须留给 shell 翻历史，不能被「切换候选」吞掉
-    if (hintMode.value !== "ai" && (isAltJK || e.key === "ArrowUp" || e.key === "ArrowDown")) {
+    // ↑/↓ 与 Alt+J/K：在候选列表内循环，幽灵文字跟随选中项
+    if (isAltJK || e.key === "ArrowUp" || e.key === "ArrowDown") {
       e.preventDefault();
       e.stopPropagation();
       const dir = isAltJK
@@ -3739,11 +3612,8 @@ const onKeydown = (e: KeyboardEvent) => {
       moveSuggest(dir);
       return;
     }
-    // Delete：删除当前选中的候选历史（AI 提示不是历史条目，不可删）
-    if (
-      hintMode.value !== "ai" &&
-      e.key === "Delete" && !e.ctrlKey && !e.altKey && !e.metaKey
-    ) {
+    // Delete：删除当前选中的候选历史（目录补全不是历史条目，不可删）
+    if (e.key === "Delete" && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault();
       e.stopPropagation();
       removeSuggest(sugIndex.value);
@@ -4553,11 +4423,6 @@ const rememberHistoryLine = (cdTarget?: string) => {
   lineBuf = "";
   hideSuggest();
   const trimmed = cmd.trim();
-  if (trimmed) {
-    // 命令已提交：AI 提示针对下一条提示符重新预测，最近命令窗口同步更新
-    resetAiHint();
-    recentAiCommands.value = [...recentAiCommands.value, trimmed].slice(-AI_HINT_COMMAND_LINES);
-  }
   if (!trimmed) return;
   // 嵌套 SSH：本会话后续 cd 属于内层主机，旧跟踪目录属于外层主机，不可沿用。
   // 重置后加号新建走「明确回退到源 tab 创建时目录」，不再把外层路径传给内层连接（DEF-09）。
@@ -4595,15 +4460,6 @@ let cdBaseDir = "";
 /** 会话起始目录：`cd` / `cd ~` 回到这里 */
 let cdHomeDir = "";
 
-// ===== cd 候选路径存在性过滤 =====
-// 历史里可能记录了当前已经不存在的目录（别的会话创建后已删除、或换了机器），
-// cd 命令提示时需要过滤掉这些幽灵候选。过滤只在提示层面，不删历史数据库条目。
-
-/** 路径存在性检查结果缓存（绝对路径 → 是否存在），TTL 5 秒 */
-const pathExistsCache = new Map<string, { result: boolean; ts: number }>();
-const PATH_EXISTS_CACHE_TTL = 5000;
-/** 正在进行中的路径检查 Promise（同一路径去重并发） */
-const pathInFlight = new Map<string, Promise<boolean>>();
 /** 模糊解析等待上限（ms）：正常解析在 IPC 返回时立即发键，这里只兜底防止 IPC 挂起吞掉回车 */
 const FUZZY_CD_TIMEOUT_MS = 300;
 interface FuzzyDirEntry { name: string; is_dir: boolean; }
@@ -4616,14 +4472,13 @@ const joinCdPath = (base: string, name: string): string =>
 
 // ---- cd 候选路径过滤的辅助函数 ----
 
-/** 判断输入前缀是否以 cd 类命令开头（用于决定是否需要做路径存在性过滤） */
+/** 判断输入前缀是否以 cd 类命令开头（决定是否把参数当路径做目录补全） */
 const isCdPrefix = (prefix: string): boolean =>
   /^(?:cd|chdir|pushd|set-location|sl)\b/i.test(prefix.trim());
 
 /**
  * 从一条完整的 cd 类命令里提取路径参数（空串=cd 回 home；null=不是 cd 或复合命令）。
- * 规则与 extractCdTarget 基本一致，但额外处理了 `cd -`、`cd ~`、`cd .`、`cd ..`
- * 这些特殊目标（它们的存在性不需要检查）——调用方应自行跳过。
+ * 规则与 extractCdTarget 基本一致，额外处理 `cd /d` 与引号包裹的写法。
  */
 const extractCdPathArg = (cmd: string, shell: string): string | null => {
   const text = cmd.trim();
@@ -4644,127 +4499,6 @@ const isAbsPath = (p: string): boolean => {
   // 类 Unix / SSH 远端：以 / 开头（但不是 Git Bash 的 /c/... 形式，那也是绝对）
   if (p.startsWith("/")) return true;
   return false;
-};
-
-/** 判断路径是否是 `~` / `~user` 形式（需要展开成 home 才能检查） */
-const isHomePath = (p: string): boolean => !!p && p.startsWith("~");
-
-/**
- * 把任意 cd 参数解析成绝对路径（纯前端逻辑，不触碰后端）。
- * 复用 advanceCdBase 的路径换算规则：
- *  - `~/xxx` → home/xxx
- *  - Win `C:` → `C:/`
- *  - 相对路径 → base/name
- *  - `.` / `..` 做栈运算
- */
-const resolveCdAbsolutePath = (
-  arg: string,
-  base: string,
-  home: string,
-  isSsh: boolean,
-): string => {
-  if (!arg || arg === "~" || arg === "-") return home || base;
-  if (arg.startsWith("~/")) arg = joinCdPath(home || base, arg.slice(2));
-  if (!isSsh) {
-    if (/^\/mnt\/[a-zA-Z](\/|$)/.test(arg)) {
-      // WSL 的 /mnt/x 保持原样（无法映射 Win32，但也是绝对路径）
-    } else {
-      arg = arg.replace(
-        /^\/([a-zA-Z])(\/.*)?$/,
-        (_m, d: string, rest?: string) => `${d.toUpperCase()}:${rest ?? "/"}`,
-      );
-    }
-  }
-  if (/^[a-zA-Z]:$/.test(arg)) arg += "/";
-  const absolute = isAbsPath(arg);
-  const combined = absolute ? normCdPath(arg) : joinCdPath(base, normCdPath(arg));
-  const root = /^([A-Za-z]:\/|\/)/.exec(combined)?.[1] ?? "";
-  const stack: string[] = [];
-  for (const s of combined.slice(root.length).split("/")) {
-    if (!s || s === ".") continue;
-    if (s === "..") stack.pop();
-    else stack.push(s);
-  }
-  return root + stack.join("/");
-};
-
-/**
- * 异步检查绝对路径是否为存在的目录，带缓存 + 并发去重。
- * 缓存 TTL 5 秒（足够覆盖用户一次连续输入周期，又不会让删除后的路径永久残留）。
- */
-const checkPathExists = async (absPath: string): Promise<boolean> => {
-  // 1. 查缓存
-  const cached = pathExistsCache.get(absPath);
-  const now = Date.now();
-  if (cached && now - cached.ts < PATH_EXISTS_CACHE_TTL) return cached.result;
-
-  // 2. 并发去重：同一路径已有检查在跑就复用
-  const inFlight = pathInFlight.get(absPath);
-  if (inFlight) return inFlight;
-
-  // 3. 发起新检查
-  const promise = (async () => {
-    let result = false;
-    try {
-      if (props.ssh && props.sessionId) {
-        result = await invoke<boolean>("sftp_path_exists", {
-          sessionId: props.sessionId,
-          path: absPath,
-        }).catch(() => false);
-      } else {
-        result = await invoke<boolean>("local_path_exists", {
-          path: absPath,
-        }).catch(() => false);
-      }
-    } catch {
-      result = false;
-    }
-    // 写入缓存
-    pathExistsCache.set(absPath, { result, ts: Date.now() });
-    pathInFlight.delete(absPath);
-    return result;
-  })();
-
-  pathInFlight.set(absPath, promise);
-  return promise;
-};
-
-/**
- * 批量过滤 cd 候选：只保留路径确实存在的历史命令。
- * 纯 cd 参数（`cd` 无参 / `cd ~` / `cd -` / `cd .` / `cd ..` / 复合命令）不过滤，
- * 它们的目标要么是 shell 内建语义、要么路径不在前端控制范围内。
- */
-const filterCdHints = async (hits: HistoryEntry[]): Promise<HistoryEntry[]> => {
-  if (!hits.length) return hits;
-  const shell = currentShell.value;
-  const isSsh = !!props.ssh;
-
-  // 确保 cwd 已就位（复用 cd 模糊跳转的基准目录获取逻辑）
-  await resolveCdBase();
-
-  const results: HistoryEntry[] = [];
-  for (const hit of hits) {
-    const arg = extractCdPathArg(hit.command, shell);
-    if (arg === null) {
-      // 不是 cd 命令或复合命令，保留
-      results.push(hit);
-      continue;
-    }
-    // 空 / ~ / - / . / ..：不做路径检查
-    if (!arg || arg === "~" || arg === "-" || arg === "." || arg === "..") {
-      results.push(hit);
-      continue;
-    }
-    // 含分隔符的复杂路径（如 cd foo/bar）也需要检查
-    const abs = resolveCdAbsolutePath(arg, cdBaseDir, cdHomeDir, isSsh);
-    if (!abs) {
-      results.push(hit); // 无法解析时保留，宁滥勿缺
-      continue;
-    }
-    const exists = await checkPathExists(abs);
-    if (exists) results.push(hit);
-  }
-  return results;
 };
 
 /** 把一次 cd 目标折算成新的基准目录（路径换算规则与 SftpPanel 一致）。
@@ -5282,7 +5016,7 @@ const scrollToTrackY = (clientY: number) => {
     foldViewTop = Math.max(0, Math.min(layout.maxTop, target));
     foldPinnedBottom = foldViewTop >= layout.maxTop;
     if (!foldPinnedBottom) {
-      if (suggestions.value.length) hideSuggest();
+      if (suggestions.value.length || ghostItem.value) hideSuggest();
       if (aiActive.value) ai.close();
     }
     scrollbar.lastTouch = performance.now();
@@ -5645,7 +5379,7 @@ onMounted(async () => {
       syncLineBufFromGrid(e.payload);
       // 历史提示跟随光标与滚动状态：进入全屏程序/回看历史（含折叠虚拟视口离开底部）时收起
       const atLiveBottom = isAtLiveBottom();
-      if (suggestions.value.length) {
+      if (suggestions.value.length || ghostItem.value) {
         if (snapshot.is_alt || !atLiveBottom) hideSuggest();
         else updateHintPos();
       }
@@ -5761,11 +5495,10 @@ const onImeBlur = () => {
     />
     <!-- AI 模式不走 DOM：提示符行与状态区都在 Canvas 内绘制（见 drawAiOverlay），
          与正常敲命令的观感一致，没有额外输入框 / 浮层。 -->
-    <!-- 命令历史提示：list=候选列表弹窗（按当前 tab/最近/频度排序，最多 5 条）；
-         ghost=光标后半透明续写文字；ai=提示符空闲时由模型预测下一条命令（同样以幽灵文字展示）。
-         三者共用同一套候选与键位，由设置项 historyHintMode 切换。 -->
+    <!-- 命令历史提示：幽灵文字（匹配最高的 1 条，cd 参数阶段优先路径补全）与候选列表
+         （纯粹的历史匹配，按当前 tab / 最近 / 频度排序，最多 5 条）同时展示。 -->
     <div
-      v-if="!aiActive && hintMode === 'list' && suggestions.length"
+      v-if="!aiActive && suggestions.length"
       class="term-suggest"
       :style="sugStyle"
     >
@@ -5780,9 +5513,8 @@ const onImeBlur = () => {
         <span class="sug-cmd">{{ s.command }}</span>
         <span class="sug-hotkey" :title="t('term.suggest.hotkeyTitle', { n: i + 1 })">Alt+{{ i + 1 }}</span>
         <!-- 单条删除：只清理这条历史（比如之前执行失败的误提示），不会采用它；
-             目录候选是实时列出来的真实目录，没有可删的历史记录，故不显示删除入口 -->
+             目录补全只出现在幽灵文字里，不在列表中，故此处不需要按 kind 区分 -->
         <span
-          v-if="s.kind !== 'dir'"
           class="sug-del"
           :title="t('term.suggest.deleteTitle')"
           @mousedown.prevent.stop="removeSuggest(i)"
@@ -5796,7 +5528,7 @@ const onImeBlur = () => {
       </div>
     </div>
     <div
-      v-else-if="!aiActive && (hintMode === 'ghost' || hintMode === 'ai') && suggestions.length && ghostText"
+      v-if="!aiActive && ghostText"
       class="term-ghost"
       :style="{
         left: `${ghostPos.left}px`,

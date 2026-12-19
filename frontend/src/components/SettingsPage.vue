@@ -512,21 +512,6 @@ watch(
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">{{ t("settings.historyHint.name") }}</div>
-            <div class="setting-desc">{{ t("settings.historyHint.desc") }}</div>
-          </div>
-          <div class="setting-control">
-            <select v-model="cfg.config.historyHintMode">
-              <option value="list">{{ t("settings.historyHint.list") }}</option>
-              <option value="ghost">{{ t("settings.historyHint.ghost") }}</option>
-              <option value="ai">{{ t("settings.historyHint.ai") }}</option>
-              <option value="off">{{ t("settings.historyHint.off") }}</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
             <div class="setting-name">{{ t("settings.tabDoubleClick.name") }}</div>
             <div class="setting-desc">{{ t("settings.tabDoubleClick.desc") }}</div>
           </div>

@@ -78,9 +78,6 @@ export interface AppConfig {
   shellEnhancement: boolean;
   /** 前端诊断日志（光标跟踪黑匣子 ct()）：默认关闭；排查光标/渲染问题时在设置页开启 */
   enableDiagnostics: boolean;
-  /** 命令历史提示方式：list=候选列表弹窗（按频度列 5 条）；ghost=光标后半透明幽灵文字；
-   *  ai=提示符空闲时由模型预测下一条命令并以幽灵文字提示；off=完全关闭候选提示 */
-  historyHintMode: "list" | "ghost" | "ai" | "off";
   /** 双击 tab 标题 / 连接树会话节点的行为：none=无动作；duplicate=复制开新 tab（默认）；rename=进入重命名 */
   tabDoubleClickAction: "none" | "duplicate" | "rename";
   /** 主机子标签栏：true（默认）时 pane 内标签栏只列当前主机的会话；false 时列该 pane 内全部标签。
@@ -124,7 +121,6 @@ export const DEFAULT_CONFIG: AppConfig = {
   cdFuzzyMatch: false,
   shellEnhancement: false,
   enableDiagnostics: false,
-  historyHintMode: "list",
   tabDoubleClickAction: "duplicate",
   hostSubTabs: true,
   newTabInheritCwd: true,

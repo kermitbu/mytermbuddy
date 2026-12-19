@@ -154,13 +154,6 @@ const baseZh: Record<string, string> = {
   "settings.theme.previewText": "终端",
 
   // ===== 设置页：终端 =====
-  "settings.historyHint.name": "命令历史提示方式",
-  "settings.historyHint.desc":
-    "输入命令时如何展示历史候选：列表弹窗一次列出最多 5 条并按使用频度从高到低排序；幽灵文字只在光标后叠半透明续写文本，不遮挡输出；AI 智能提示在提示符空闲时把最近执行的命令与输出交给模型，预测下一条命令并以幽灵文字提示（需先配置 AI）；也可选择「无提示」完全关闭候选。有提示的几种方式共用同一套选择 / 采用 / 删除键位。",
-  "settings.historyHint.list": "候选列表",
-  "settings.historyHint.ghost": "幽灵文字",
-  "settings.historyHint.ai": "AI 智能提示",
-  "settings.historyHint.off": "无提示",
   "settings.tabDoubleClick.name": "双击 tab / 会话节点行为",
   "settings.tabDoubleClick.desc":
     "双击主区 tab 标题或连接树里的会话条目时执行什么操作。重命名入口始终保留在右键菜单，不受此项影响。",
@@ -470,13 +463,6 @@ const baseEn: Record<string, string> = {
   "settings.theme.previewText": "Term",
 
   // ===== Settings: terminal =====
-  "settings.historyHint.name": "Command history hints",
-  "settings.historyHint.desc":
-    "How hints are shown while typing: a popup listing up to five history entries ordered by usage frequency, ghost text that appends a translucent completion after the cursor without covering output, or AI suggestions that send recent commands and output to the model at an idle prompt and show the predicted next command as ghost text (requires AI setup). Hints can also be turned off. All hint modes share the same keys for selecting, accepting and deleting.",
-  "settings.historyHint.list": "Candidate list",
-  "settings.historyHint.ghost": "Ghost text",
-  "settings.historyHint.ai": "AI suggestions",
-  "settings.historyHint.off": "No hints",
   "settings.tabDoubleClick.name": "Double-click on tab / session",
   "settings.tabDoubleClick.desc":
     "What happens when you double-click a tab in the main area or a session in the connection tree. Rename stays available in the context menu regardless of this setting.",

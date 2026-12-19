@@ -67,7 +67,7 @@
 | 分组 | 字段 |
 | --- | --- |
 | 外观与布局 | `theme`、`language`、`uiFontSize`、`terminalFontSize`、`showLineNumbers`、`showTimestamps`、`tabDoubleClickAction`、`hostSubTabs` |
-| 终端行为 | `terminalFontSize`、`cursorStyle`、`cursorBlink`、`scrollbackLines`（默认 10000）、`copyTrimTrailing`、`copyOnSelect`、`confirmCloseRunning`、`followTerminalCwd`、`cdFuzzyMatch`、`shellEnhancement`、`defaultShell`、`historyHintMode`、`newTabInheritCwd`、`warnRoot` |
+| 终端行为 | `terminalFontSize`、`cursorStyle`、`cursorBlink`、`scrollbackLines`（默认 10000）、`copyTrimTrailing`、`copyOnSelect`、`confirmCloseRunning`、`followTerminalCwd`、`cdFuzzyMatch`、`shellEnhancement`、`defaultShell`、`newTabInheritCwd`、`warnRoot` |
 | 连接 | `connectTimeoutSecs`、`keepaliveSecs` |
 | 效率功能 | `gitAiHintSeen` |
 | 诊断与更新 | `enableDiagnostics`、`autoCheckUpdate` |
