@@ -78,7 +78,7 @@ const baseZh: Record<string, string> = {
   "panel.feedback.title": "反馈与建议",
   "panel.ssh-keys.title": "SSH 密钥",
   "panel.resource-monitor.title": "资源监控",
-  "panel.data-ferry.title": "数据摆渡",
+  "panel.dir-compare.title": "文件穿梭",
   "activityBar.tooltip": "{name}（{shortcut}）",
   "activityBar.needTerminal": "请先打开一个终端会话",
   "activityBar.needTerminalFromSettings": "当前显示设置标签页，请先回到终端",
@@ -154,13 +154,6 @@ const baseZh: Record<string, string> = {
   "settings.theme.previewText": "终端",
 
   // ===== 设置页：终端 =====
-  "settings.historyHint.name": "命令历史提示方式",
-  "settings.historyHint.desc":
-    "输入命令时如何展示历史候选：列表弹窗一次列出最多 5 条并按使用频度从高到低排序；幽灵文字只在光标后叠半透明续写文本，不遮挡输出；AI 智能提示在提示符空闲时把最近执行的命令与输出交给模型，预测下一条命令并以幽灵文字提示（需先配置 AI）；也可选择「无提示」完全关闭候选。有提示的几种方式共用同一套选择 / 采用 / 删除键位。",
-  "settings.historyHint.list": "候选列表",
-  "settings.historyHint.ghost": "幽灵文字",
-  "settings.historyHint.ai": "AI 智能提示",
-  "settings.historyHint.off": "无提示",
   "settings.tabDoubleClick.name": "双击 tab / 会话节点行为",
   "settings.tabDoubleClick.desc":
     "双击主区 tab 标题或连接树里的会话条目时执行什么操作。重命名入口始终保留在右键菜单，不受此项影响。",
@@ -195,6 +188,8 @@ const baseZh: Record<string, string> = {
     "应用启动后在后台检查 AtomGit 上的最新版本，发现新版本时弹窗提醒；检查失败只写日志，不打扰使用。关闭后仍可在应用菜单中手动「检查更新」。",
   "settings.copyTrim.name": "复制时去掉行尾空白",
   "settings.copyTrim.desc": "复制选中文本时裁剪每行行尾空格，避免粘贴后带出多余空白。",
+  "settings.copyOnSelect.name": "选择即复制",
+  "settings.copyOnSelect.desc": "在终端中用鼠标选中文本后自动复制到剪贴板；关闭后仍可通过右键菜单「复制」或复制快捷键手动复制。",
   "settings.confirmClose.name": "关闭运行中会话时确认",
   "settings.confirmClose.desc": "关闭仍在运行命令的终端 tab 时弹出确认，防止误关导致任务中断。",
   "settings.warnRoot.name": "root 权限预警",
@@ -208,7 +203,8 @@ const baseZh: Record<string, string> = {
   "settings.timeout.name": "连接超时（秒）",
   "settings.timeout.desc": "建立 SSH 连接的最长等待时间，超时视为连接失败（当前版本暂未生效，预留给后续接入）。",
   "settings.keepalive.name": "保活间隔（秒）",
-  "settings.keepalive.desc": "定期发送心跳防止空闲连接被断开，0 表示禁用（当前版本暂未生效，预留给后续接入）。",
+  "settings.keepalive.desc":
+    "0 = 不主动保活，连接是否断开由服务器的空闲策略决定；-1 = 永久保持（客户端定期发心跳，永不主动断开）；正数 = 每隔多少秒发一次心跳，连续 3 次无响应才判定连接失效。范围 -1~3600，默认 0；对新建连接生效，已连接的会话需重连。",
 
   // ===== 设置页：X11 转发 =====
   "settings.x11.notePrefix": "MyTerm 不内置 X Server（GPL，需自行下载安装：",
@@ -224,7 +220,7 @@ const baseZh: Record<string, string> = {
   "settings.shortcuts.noteFormat":
     "格式为修饰键 + 主键，如 <code>Ctrl+Shift+P</code>；留空表示禁用该快捷键。",
   "settings.shortcuts.noteFixed":
-    "左侧 Dock 图标固定快捷键（不可配置）：<code>Alt+Shift+S</code> 连接管理、<code>Alt+Shift+F</code> 文件管理、<code>Alt+Shift+Q</code> 搜索、<code>Alt+Shift+D</code> SSH 密钥、<code>Alt+Shift+C</code> 快速命令、<code>Alt+Shift+H</code> 命令历史、<code>Alt+Shift+M</code> 资源监控、<code>Alt+Shift+V</code> 数据摆渡；「打开设置」在下方单独配置（默认 <code>Alt+,</code>）。",
+    "左侧 Dock 图标固定快捷键（不可配置）：<code>Alt+Shift+S</code> 连接管理、<code>Alt+Shift+F</code> 文件管理、<code>Alt+Shift+Q</code> 搜索、<code>Alt+Shift+D</code> SSH 密钥、<code>Alt+Shift+C</code> 快速命令、<code>Alt+Shift+H</code> 命令历史、<code>Alt+Shift+M</code> 资源监控、<code>Alt+Shift+E</code> 文件穿梭；「打开设置」在下方单独配置（默认 <code>Alt+,</code>）。",
   "settings.shortcut.commandPalette.name": "命令中心",
   "settings.shortcut.commandPalette.desc":
     "呼出命令中心（搜索命令 / 主机 / 会话 / 历史命令；默认 Ctrl+Shift+P，也可点击标题栏搜索框）。",
@@ -383,7 +379,7 @@ const baseEn: Record<string, string> = {
   "panel.feedback.title": "Feedback",
   "panel.ssh-keys.title": "SSH Keys",
   "panel.resource-monitor.title": "Resource Monitor",
-  "panel.data-ferry.title": "Data Ferry",
+  "panel.dir-compare.title": "File Shuttle",
   "activityBar.tooltip": "{name} ({shortcut})",
   "activityBar.needTerminal": "Open a terminal session first",
   "activityBar.needTerminalFromSettings": "The settings tab is active — return to the terminal first",
@@ -467,13 +463,6 @@ const baseEn: Record<string, string> = {
   "settings.theme.previewText": "Term",
 
   // ===== Settings: terminal =====
-  "settings.historyHint.name": "Command history hints",
-  "settings.historyHint.desc":
-    "How hints are shown while typing: a popup listing up to five history entries ordered by usage frequency, ghost text that appends a translucent completion after the cursor without covering output, or AI suggestions that send recent commands and output to the model at an idle prompt and show the predicted next command as ghost text (requires AI setup). Hints can also be turned off. All hint modes share the same keys for selecting, accepting and deleting.",
-  "settings.historyHint.list": "Candidate list",
-  "settings.historyHint.ghost": "Ghost text",
-  "settings.historyHint.ai": "AI suggestions",
-  "settings.historyHint.off": "No hints",
   "settings.tabDoubleClick.name": "Double-click on tab / session",
   "settings.tabDoubleClick.desc":
     "What happens when you double-click a tab in the main area or a session in the connection tree. Rename stays available in the context menu regardless of this setting.",
@@ -509,6 +498,9 @@ const baseEn: Record<string, string> = {
   "settings.copyTrim.name": "Trim trailing whitespace on copy",
   "settings.copyTrim.desc":
     "Trim trailing spaces on each copied line so pasted text carries no extra whitespace.",
+  "settings.copyOnSelect.name": "Copy on select",
+  "settings.copyOnSelect.desc":
+    "Automatically copy text to the clipboard once you select it in the terminal. When disabled, you can still copy manually via the context menu or the copy shortcut.",
   "settings.confirmClose.name": "Confirm closing running sessions",
   "settings.confirmClose.desc":
     "Ask before closing a terminal tab that is still running a command, so a task is not interrupted by accident.",
@@ -525,7 +517,7 @@ const baseEn: Record<string, string> = {
     "Maximum time to establish an SSH connection before it counts as failed (not applied yet; reserved for a later integration).",
   "settings.keepalive.name": "Keepalive interval (s)",
   "settings.keepalive.desc":
-    "Send a heartbeat periodically so idle connections stay open; 0 disables it (not applied yet; reserved for a later integration).",
+    "0 = no client keepalive; the server's idle policy decides whether the connection is dropped. -1 = keep alive forever (the client sends heartbeats and never disconnects on its own). A positive value = send a heartbeat every N seconds; the connection is closed only after 3 unanswered heartbeats. Range -1..3600, default 0; applies to new connections, reconnect existing sessions to take effect.",
 
   // ===== Settings: X11 forwarding =====
   "settings.x11.notePrefix": "MyTerm does not bundle an X server (GPL — install it yourself: ",
@@ -542,7 +534,7 @@ const baseEn: Record<string, string> = {
   "settings.shortcuts.noteFormat":
     "Format is modifiers + key, e.g. <code>Ctrl+Shift+P</code>; leave empty to disable the shortcut.",
   "settings.shortcuts.noteFixed":
-    "Fixed shortcuts of the left dock icons (not configurable): <code>Alt+Shift+S</code> Connections, <code>Alt+Shift+F</code> File Manager, <code>Alt+Shift+Q</code> Search, <code>Alt+Shift+D</code> SSH Keys, <code>Alt+Shift+C</code> Quick Commands, <code>Alt+Shift+H</code> Command History, <code>Alt+Shift+M</code> Resource Monitor, <code>Alt+Shift+V</code> Data Ferry. \"Open settings\" is configured separately below (default <code>Alt+,</code>).",
+    "Fixed shortcuts of the left dock icons (not configurable): <code>Alt+Shift+S</code> Connections, <code>Alt+Shift+F</code> File Manager, <code>Alt+Shift+Q</code> Search, <code>Alt+Shift+D</code> SSH Keys, <code>Alt+Shift+C</code> Quick Commands, <code>Alt+Shift+H</code> Command History, <code>Alt+Shift+M</code> Resource Monitor, <code>Alt+Shift+E</code> File Shuttle. \"Open settings\" is configured separately below (default <code>Alt+,</code>).",
   "settings.shortcut.commandPalette.name": "Command palette",
   "settings.shortcut.commandPalette.desc":
     "Open the command palette (commands / hosts / sessions / command history; default Ctrl+Shift+P, or click the search box in the title bar).",

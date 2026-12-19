@@ -44,7 +44,7 @@ import { getPanelIconSvg } from "./components/icons";
 import { useQuickCommandStore } from "./stores/quickCommandStore";
 import { useConfigStore } from "./stores/configStore";
 import { usePinnedStore } from "./stores/pinnedStore";
-import { useFerryStore } from "./stores/ferryStore";
+import { useDirCompareStore } from "./stores/dirCompareStore";
 import { useAiStore } from "./stores/aiStore";
 import { requestPanelFocus } from "./lib/panelFocus";
 import { t } from "./lib/i18n";
@@ -56,16 +56,11 @@ const BroadcastBar = defineAsyncComponent(() => import("./components/BroadcastBa
 const BroadcastTargetDialog = defineAsyncComponent(() =>
   import("./components/BroadcastTargetDialog.vue"),
 );
-// 数据摆渡的两个弹窗全局挂载（Teleport 到 body），显隐由 ferryStore 布尔控制，
-// 不寄生在侧栏面板内，面板收起时冲突确认仍可见。
-const FerryBrowseDialog = defineAsyncComponent(() => import("./components/FerryBrowseDialog.vue"));
-const FerryConflictDialog = defineAsyncComponent(() => import("./components/FerryConflictDialog.vue"));
-
 const store = usePanelStore();
 const pane = usePaneStore();
 const session = useSessionStore();
 const cfg = useConfigStore();
-const ferry = useFerryStore();
+const dirCompare = useDirCompareStore();
 const ai = useAiStore();
 
 // 启动后检测本机可用 shell，在「连接管理」生成「本地环境」子分组；
@@ -154,14 +149,14 @@ onMounted(async () => {
   }
 });
 
-// 数据摆渡事件监听：进度/冲突/完成/错误统一由 ferryStore 接收，onUnmounted 对称注销。
+// 文件穿梭的穿梭进度/冲突/完成由后端 dir-compare-transfer-* 事件推送，按 transferId 过滤。
 onMounted(() => {
-  ferry.bindEvents();
+  dirCompare.bindEvents();
   // AI 流式增量：全局只订阅一次，事件按请求 id 过滤（见 aiStore.bindStream）
   void ai.bindStream();
 });
 onUnmounted(() => {
-  ferry.unbindEvents();
+  dirCompare.unbindEvents();
   ai.unbindStream();
 });
 
@@ -184,6 +179,14 @@ const openSearchPanel = () => {
 
 /** 全局快捷键：捕获阶段先于终端 keydown，命中即阻止事件继续下传 */
 const onGlobalShortcut = (e: KeyboardEvent) => {
+  // F5：WebView2（Chromium）默认把 F5 当「刷新页面」。桌面终端应用没有刷新网页语义，
+  // 且刷新会清空前端 pane/tab 状态、让后端会话变成孤儿（列表有数字却无具体终端）。
+  // 放在 isTypingTarget 之前，保证任何焦点下都不刷新；只 preventDefault 不 stopPropagation，
+  // 让终端聚焦时 F5 仍能被 TerminalCanvas 作为功能键转发给 shell。
+  if (e.key === "F5") {
+    e.preventDefault();
+    return;
+  }
   // 输入框（含标题栏命令中心）里不抢全局快捷键；终端 IME 例外见 isTypingTarget
   if (isTypingTarget(e.target)) return;
   if (comboMatches(e, cfg.config.shortcuts.closeTab)) {
@@ -527,10 +530,6 @@ if (typeof window !== "undefined") {
   </div>
   <!-- 群发目标选择弹窗（全局挂载，由顶部「会话」菜单触发，挂载点无关，内部 Teleport 到 body） -->
   <BroadcastTargetDialog v-if="session.showBroadcastDialog" @close="session.showBroadcastDialog = false" />
-  <!-- 数据摆渡：远端路径浏览弹窗（点击面板「浏览…」打开） -->
-  <FerryBrowseDialog v-if="ferry.showBrowseDialog" />
-  <!-- 数据摆渡：同名文件冲突确认弹窗（后端 ferry.conflict 事件驱动） -->
-  <FerryConflictDialog v-if="ferry.showConflictDialog" />
   <!-- 添加/编辑主机弹窗（全局挂载，独立于侧栏显隐；标题栏与侧栏按钮共用） -->
   <NewHostDialog />
   <!-- 命令中心：Ctrl+Shift+P / 点击状态栏提示时以浮层出现（Teleport 到 body） -->

@@ -58,7 +58,7 @@ python <SKILL_DIR>/scripts/collect_changes.py --repo <repo>
 
 - 当前版本 → 目标版本，tag 名
 - 将修改的版本文件清单（MyTerm 为 6 个）
-- 自上一个 tag 以来的提交数量与分类统计
+- 自上一个 tag 以来的提交数量与分类统计（仅用于评估改动范围，最终发布说明按步骤 5 整合撰写）
 - 即将执行的操作序列：提交 → 合并 master → 构建 → 打 tag → 推送 master 与 tag → 通过 MCP 创建 Release 并上传安装包
 - 远程仓库地址与 Release 归属：`<AtomGit 空间地址>/<仓库名>`（MyTerm 为 `kermit-buxk/myterm`）
 
@@ -100,7 +100,14 @@ python <SKILL_DIR>/scripts/bump_version.py <version> --root <repo>
 
 **发布说明范围**：只写「本版本相对上一版本的变化」，不要罗列产品现有功能、技术栈、平台支持或构建方式——这些属于 README 与文档。读者关心的是升级后自己会遇到什么不同。
 
-**变更履历**：按 `collect_changes.py` 输出的 `groups` 分类，用中文自然语言撰写，不要直接罗列原始提交信息。分类顺序为「新增 / 修复 / 优化 / 重构 / 其他」。每条以动词开头，说明做了什么、对使用者的影响。没有对应分类时省略该段落；`commit_count` 为 0 时写明「本次无代码变更，仅版本迭代」。涉及升级影响（数据结构、存储位置、配置项变更）时必须单独写清，包括用户需要做的动作。
+**变更履历**：`collect_changes.py` 输出的提交列表与分类统计只是撰写素材，不能直接搬运或逐条转写。必须先读懂本次版本内的全部提交（必要时结合 `git show`、diff、`AICHANGELOG.md` 与 `.agents/knowledge/defects.md`），按「用户可见的功能 / 问题」重新整合，再按「新增 / 修复 / 优化 / 重构 / 其他」分类输出：
+
+- **同一能力合并为一条**：本版本新加的功能，以及随后针对该功能的缺陷修复、交互调整、细节补丁，统一并入「新增」下的同一条目，描述该功能最终交付的完整形态，不再单独列「修复了某新功能的 xx 问题」。
+- **修复只写既有问题**：只有针对上一个已发布版本就存在的缺陷的修复，才单独放进「修复」；判断不清时查看代码演进或 `defects.md` 记录确认，不要仅凭提交类型是 `fix` 就归类。
+- **合并重复与过程性提交**：同一问题的多次修补、回退再实现、重命名、文档 / 测试 / 构建 / 依赖等过程性提交，不单独成条；若其最终结果对使用者无感知，则不出现在发布说明中，多个提交只描述一个最终效果。
+- **以结果而非过程表述**：用中文自然语言说明最终交付了什么、对使用者的影响，不出现提交哈希、提交原文、分支或「再次修复」「补充修改」之类过程词。
+
+每条以动词开头。没有对应分类时省略该段落；`commit_count` 为 0 时写明「本次无代码变更，仅版本迭代」。涉及升级影响（数据结构、存储位置、配置项变更）时必须单独写清，包括用户需要做的动作。
 
 **版本号说明**：比较当前版本与目标版本，说明变化含义：
 
@@ -240,7 +247,7 @@ git -C <repo> push origin v<version>
 ## 资源
 
 - `scripts/bump_version.py`：版本号同步，内置 MyTerm 预设，支持 `--dry-run` 和 `--config`
-- `scripts/collect_changes.py`：变更履历收集，按 Conventional Commits 分类，输出 JSON
+- `scripts/collect_changes.py`：变更履历素材收集，按 Conventional Commits 分类，输出 JSON；结果需按步骤 5「变更履历」规则整合，不直接作为发布说明
 - `assets/RELEASE.template.md`：发布说明模板，动态部分用 `{{ }}` 占位符
 - `references/project-config.md`：MyTerm 项目预设、AtomGit 发布配置、自定义配置格式、安全红线
 - `tools/atomgit-mcp/README.md`：发版 MCP 的安装、环境变量与 MCP 客户端配置

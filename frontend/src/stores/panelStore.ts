@@ -1,7 +1,7 @@
 /**
  * Panel Store —— 管理固定 Dock 面板的状态
  *
- * - 维护全部固定面板（会话/文件/快速命令/搜索/历史/设置/密钥/资源监控/数据摆渡）
+ * - 维护全部固定面板（会话/文件/快速命令/搜索/历史/设置/密钥/资源监控/文件穿梭）
  * - 每个面板独立维护 dockSide（'left' | 'right'）和 active（是否独占显示）
  * - 左栏/右栏各最多显示一个面板（VSCode 独占模式）
  * - 左/右栏宽度可拖拽调整
@@ -48,7 +48,7 @@ export type PanelId =
   | "feedback"
   | "ssh-keys"
   | "resource-monitor"
-  | "data-ferry";
+  | "dir-compare";
 
 /** 单个面板的状态 */
 export interface Panel {
@@ -97,7 +97,7 @@ export const PANEL_SHORTCUTS: Partial<Record<PanelId, string>> = {
   "quick-commands": "Alt+Shift+C",
   "command-history": "Alt+Shift+H",
   "resource-monitor": "Alt+Shift+M",
-  "data-ferry": "Alt+Shift+V",
+  "dir-compare": "Alt+Shift+E",
   feedback: "Alt+Shift+I",
 };
 // 注：设置面板的快捷键沿用可配置项 config.shortcuts.openSettings（默认 Alt+,），
@@ -114,7 +114,7 @@ const INITIAL_PANELS: Panel[] = [
   { id: "quick-commands",   icon: "⚡", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "command-history", icon: "🐚", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "resource-monitor", icon: "💻", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
-  { id: "data-ferry",       icon: "🚢", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
+  { id: "dir-compare",      icon: "⇄",  defaultSide: "right", dockSide: "right", active: false, openIn: "tab" },
   { id: "ssh-keys",         icon: "🔑", defaultSide: "right", dockSide: "right", active: false, openIn: "sidebar" },
   { id: "settings",         icon: "⚙️", defaultSide: "right", dockSide: "right", active: false, openIn: "tab" },
   { id: "feedback",         icon: "💬", defaultSide: "right", dockSide: "right", active: false, openIn: "tab" },
@@ -230,7 +230,7 @@ export const usePanelStore = defineStore("panel", () => {
   const pendingSettingsSection = ref<string | null>(null);
 
   /** 面板启用规则：连接管理是打开终端的入口，设置 / 反馈是主区标签页，
-   *  SSH 密钥管理（生成/导入密钥）与数据摆渡也不依赖终端，因此这些面板始终可用；
+   *  SSH 密钥管理（生成/导入密钥）与文件穿梭也不依赖终端，因此这些面板始终可用；
    *  搜索依赖终端缓冲区、资源监控跟随活动终端；其余面板（文件管理、命令历史、
    *  快速命令）同样需要主区有终端内容。无 tab 时 Activity Bar 图标禁用，
    *  已打开的面板在最后一个会话关闭时自动收起。 */
@@ -239,7 +239,7 @@ export const usePanelStore = defineStore("panel", () => {
     "settings",
     "feedback",
     "ssh-keys",
-    "data-ferry",
+    "dir-compare",
   ];
   const isPanelEnabled = (id: PanelId): boolean => {
     if (ALWAYS_AVAILABLE.includes(id)) return true;
@@ -247,9 +247,9 @@ export const usePanelStore = defineStore("panel", () => {
     return hasTerminalContent.value;
   };
 
-  /** 页面型标签（设置 / 反馈）：显示期间两侧栏收起，退出后恢复 */
+  /** 页面型标签（设置 / 反馈 / 文件穿梭）：显示期间两侧栏收起，退出后恢复 */
   const isPageTab = (kind: string | undefined): boolean =>
-    kind === "settings" || kind === "feedback";
+    kind === "settings" || kind === "feedback" || kind === "dir-compare";
 
   /** 所有终端会话关闭时，依附主窗体的 sidebar 面板随之关闭（dock 图标此时也已禁用）：
    *  active 置空后 activeLeft/RightPanel 变 null，SidePanel 与分隔条一起消失。
@@ -309,10 +309,11 @@ export const usePanelStore = defineStore("panel", () => {
     // 统一拦截：图标点击、快捷键、命令中心都走这里，避免绕过禁用规则打开面板
     if (!isPanelEnabled(id)) return;
 
-    // 主区标签页型面板（设置 / 反馈）：打开/激活主区里对应 tab。
+    // 主区标签页型面板（设置 / 反馈 / 文件穿梭）：打开/激活主区里对应 tab。
     // 关闭由标签栏的 × 负责，这里不 toggle，重复触发只会把已有 tab 切到前台。
     if (target.openIn === "tab") {
       if (target.id === "settings") pane.openSettingsTab();
+      else if (target.id === "dir-compare") pane.openDirCompareTab();
       else if (target.id === "feedback") {
         if (pane.activeTabKind === "feedback") {
           pane.openFeedbackTab();

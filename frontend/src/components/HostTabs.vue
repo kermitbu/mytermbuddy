@@ -15,7 +15,7 @@
  * 标签条的空白区域仍放行冒泡，保证窗口可以拖动。
  */
 import { computed } from "vue";
-import { usePaneStore, BROADCAST_HOST_KEY, SETTINGS_HOST_KEY, FEEDBACK_HOST_KEY, WELCOME_HOST_KEY, OTHER_HOST_KEY, type HostTabGroup } from "../stores/paneStore";
+import { usePaneStore, BROADCAST_HOST_KEY, SETTINGS_HOST_KEY, FEEDBACK_HOST_KEY, DIR_COMPARE_HOST_KEY, WELCOME_HOST_KEY, OTHER_HOST_KEY, type HostTabGroup } from "../stores/paneStore";
 import { useSessionStore, type Host } from "../stores/sessionStore";
 import { glyphColor, hostGlyph, hostGlyphColor, NERD, nf } from "../theme/nerdIcons";
 import { t } from "../lib/i18n";
@@ -32,6 +32,7 @@ const groupLabel = (g: HostTabGroup): string => {
   if (g.key === BROADCAST_HOST_KEY) return g.tabs[0]?.tab.title ?? t("hostTabs.broadcast");
   if (g.key === SETTINGS_HOST_KEY) return t("settings.title");
   if (g.key === FEEDBACK_HOST_KEY) return t("feedback.title");
+  if (g.key === DIR_COMPARE_HOST_KEY) return t("panel.dir-compare.title");
   if (g.key === WELCOME_HOST_KEY) return t("welcome.tabTitle");
   if (g.key === OTHER_HOST_KEY) return t("hostTabs.other");
   const host = groupHost(g);
@@ -45,6 +46,7 @@ const groupGlyph = (g: HostTabGroup): number => {
   if (g.key === BROADCAST_HOST_KEY) return NERD.bullhorn;
   if (g.key === SETTINGS_HOST_KEY) return NERD.gear;
   if (g.key === FEEDBACK_HOST_KEY) return NERD.comment;
+  if (g.key === DIR_COMPARE_HOST_KEY) return NERD.exchange;
   if (g.key === WELCOME_HOST_KEY) return NERD.robot;
   const host = groupHost(g);
   return host ? hostGlyph(host) : hostGlyph(g.tabs[0]?.tab ?? {});
@@ -54,6 +56,7 @@ const groupIconColor = (g: HostTabGroup): string => {
   if (g.key === BROADCAST_HOST_KEY) return glyphColor(NERD.bullhorn);
   if (g.key === SETTINGS_HOST_KEY) return "var(--accent)";
   if (g.key === FEEDBACK_HOST_KEY) return "var(--accent)";
+  if (g.key === DIR_COMPARE_HOST_KEY) return "var(--accent)";
   if (g.key === WELCOME_HOST_KEY) return "var(--accent)";
   const host = groupHost(g);
   return host ? hostGlyphColor(host) : glyphColor(groupGlyph(g));

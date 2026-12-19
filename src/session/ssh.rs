@@ -21,7 +21,7 @@ use tokio::net::TcpStream;
 use tokio::sync::mpsc::Receiver;
 
 use crate::channel::{DropOldQueue, CHANNEL_CAP};
-use crate::session::SessionHandle;
+use crate::session::{ScrollRequest, SessionHandle};
 use crate::terminal::TermState;
 
 /// tick 间隔：终端输出批量攒包周期（16ms ≈ 一帧），与本地会话一致
@@ -484,7 +484,7 @@ fn persist_known_hosts(app: &AppHandle, map: &HashMap<String, String>) {
 }
 
 /// SSH 认证：优先公钥（public_key 引用），否则密码（保留现有方案）。
-/// `pub(crate)` 供 ferry 的无 PTY 连接复用同一套认证逻辑。
+/// `pub(crate)` 供文件穿梭的临时 SFTP 连接复用同一套认证逻辑。
 pub(crate) async fn authenticate(
     session: &mut client::Handle<SshHandler>,
     params: &SshConnectParams,
@@ -537,6 +537,24 @@ fn load_private_key(data: &str, passphrase: Option<&str>) -> Result<PrivateKey, 
 /// 建立 SSH 连接并装配后台 task，返回 command 侧 SessionHandle。
 ///
 /// 连接本身为异步，由调用方（Tauri command）在注入的 tokio runtime 上 spawn 执行，
+/// 按「先解析已缓冲字节，再 resize」的铁律把远端输出与待处理 resize 应用到 Term。
+///
+/// 本地会话的 ConPTY 重绘帧只由我们调 `master.resize` 触发，队列里的字节必然是旧尺寸产生的，
+/// 必须按旧尺寸解析完再 resize；SSH 虽由远端产生输出，同样的顺序也能保证 resize 前到达的
+/// 旧尺寸字节不被按新尺寸错误折行（DEF-07）。抽出供主循环与单测共用，确保顺序可断言。
+fn apply_buffered_and_resize(
+    st: &mut TermState,
+    chunks: impl IntoIterator<Item = Vec<u8>>,
+    resize: Option<(u16, u16)>,
+) {
+    for bytes in chunks {
+        st.feed_bytes(&bytes);
+    }
+    if let Some((cols, rows)) = resize {
+        st.resize(cols, rows);
+    }
+}
+
 /// 本函数只做 channel / TermState 准备与 task 装配，立即返回，不阻塞 command handler。
 pub fn spawn_ssh_session(
     runtime: &tokio::runtime::Runtime,
@@ -547,6 +565,8 @@ pub fn spawn_ssh_session(
     // channel 对：输入（tokio mpsc，丢新）+ resize 控制 + 关闭信号（容量小，关闭为一次性）
     let (input_tx, input_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(CHANNEL_CAP);
     let (resize_tx, resize_rx) = tokio::sync::mpsc::channel::<(u16, u16)>(16);
+    // 滚动请求有序通道：与本地会话同构，滚轮 / 滚动条 / 打字回底按提交序执行（DEF-05）
+    let (scroll_tx, scroll_rx) = tokio::sync::mpsc::channel::<ScrollRequest>(64);
     let (close_tx, close_rx) = tokio::sync::mpsc::channel::<()>(1);
 
     let mut ts = TermState::new_with_history(params.cols, params.rows, params.scrollback);
@@ -563,13 +583,14 @@ pub fn spawn_ssh_session(
     let handle = SessionHandle {
         input_tx: input_tx.clone(),
         resize_tx: resize_tx.clone(),
+        scroll_tx,
         term: Arc::clone(&term_state),
         child: None,
         ssh_close_tx: Some(close_tx),
     };
 
     runtime.spawn(ssh_connect_task(
-        app, session_id, params, term_state, input_rx, resize_rx, close_rx,
+        app, session_id, params, term_state, input_rx, resize_rx, scroll_rx, close_rx,
     ));
 
     handle
@@ -577,6 +598,8 @@ pub fn spawn_ssh_session(
 
 /// 异步连接 + 装配 SSH 会话后台 task（读/写/攒包三合一）。连接失败仅记日志，
 /// 主机状态由调用方在 ensure_ssh_host 置 connecting，失败路径按剩余会话数重新推导。
+// 参数较多但拆 builder 反而更糟（CODING_STANDARD §17 明确允许 too_many_arguments）。
+#[allow(clippy::too_many_arguments)]
 async fn ssh_connect_task(
     app: AppHandle,
     session_id: String,
@@ -584,6 +607,7 @@ async fn ssh_connect_task(
     term_state: Arc<std::sync::Mutex<TermState>>,
     input_rx: Receiver<Vec<u8>>,
     resize_rx: Receiver<(u16, u16)>,
+    scroll_rx: Receiver<ScrollRequest>,
     close_rx: Receiver<()>,
 ) {
     if let Err(e) = connect_and_run(
@@ -593,6 +617,7 @@ async fn ssh_connect_task(
         term_state,
         input_rx,
         resize_rx,
+        scroll_rx,
         close_rx,
     )
     .await
@@ -619,22 +644,59 @@ async fn ssh_connect_task(
     }
 }
 
-/// 数据摆渡专用连接：只完成 TCP + 认证，不开 PTY、不登记会话、不推 session-ended。
+/// 「永久保持」模式（保活间隔 = -1）下的心跳周期：不取用户配置，固定 60 秒，
+/// 足够短于常见 NAT 回收时间（5 分钟以上），又不会给链路增加可感知负担。
+const FOREVER_KEEPALIVE_SECS: u64 = 60;
+
+/// 构造 SSH 客户端配置：把设置页「保活间隔（秒）」换算成 russh 的心跳参数。
+///
+/// 语义与设置页一致：
+/// - `0`：不主动保活，`keepalive_interval = None`——连接是否断开完全由服务器的空闲策略
+///   与链路本身决定（russh 默认行为）；
+/// - `-1`：永久保持——仍定期发心跳（否则空闲连接照样会被中间设备回收），但
+///   `keepalive_max = 0` 让 russh 永不因心跳无回应而主动断开；
+/// - `>0`：每隔 N 秒发一次心跳，连续 `keepalive_max`（默认 3）次无回应才判定失效。
+///
+/// 服务器与中间设备（NAT / 防火墙 / 云负载均衡）对空闲 TCP 普遍有回收超时，常见
+/// 5~30 分钟。终端切走一段时间没有任何数据往来后，连接会被中间设备悄悄回收，
+/// 回来时只剩「连接已断开」。
+///
+/// 保活只在建连时读取一次配置，因此对已建立的会话不生效——改设置后需重连。
+fn client_config(app: &AppHandle) -> Config {
+    let keepalive_secs = app.state::<crate::config::ConfigState>().keepalive_secs();
+    let mut config = Config {
+        // 通道接收窗口：russh 默认 2MB。跨公网传输时这 2MB 就是未确认数据的上限，
+        // 100ms RTT 下下载方向会被限到约 20MB/s；放大到 8MB 才能让 SFTP 流水线
+        // 跑满链路。窗口只是流控计数器，实际内存随在途数据增长，空闲通道不会预分配。
+        window_size: 8 * 1024 * 1024,
+        ..Config::default()
+    };
+    if keepalive_secs < 0 {
+        config.keepalive_interval = Some(Duration::from_secs(FOREVER_KEEPALIVE_SECS));
+        // 0 = 不因心跳无回应而断开（russh 语义：连续 keepalive_max 次无回应才断开）
+        config.keepalive_max = 0;
+    } else if keepalive_secs > 0 {
+        config.keepalive_interval = Some(Duration::from_secs(keepalive_secs as u64));
+    }
+    config
+}
+
+/// 文件穿梭的临时 SFTP 连接：只完成 TCP + 认证，不开 PTY、不登记会话、不推 session-ended。
 ///
 /// 与 `connect_and_run` 共用 Config/SshHandler/认证逻辑，但返回的 Handle 仅用于开 SFTP
 /// channel。russh 的 `client::connect` 内部已 spawn `session.run`，拿到 Handle 即可直接使用；
-/// 调用方把 Handle 登记到 `SessionRegistry::ssh_handles`，用完由 `ferry_release` 摘除并 drop。
+/// 调用方把 Handle 登记到 `SessionRegistry::ssh_handles`，用完由 `sftp_release` 摘除并 drop。
 ///
 /// # 参数
-/// - `params`：由 ferry 端点构造（cols/rows/cwd 对无 PTY 连接无意义）。
+/// - `params`：由 SFTP 端点构造（cols/rows/cwd 对无 PTY 连接无意义）。
 ///
 /// # 返回
 /// 底层 russh Handle 的 Arc（便宜的引用计数 clone，可被多处持有）。
-pub(crate) async fn ferry_connect(
+pub(crate) async fn connect_sftp_endpoint(
     app: &AppHandle,
     params: &SshConnectParams,
 ) -> Result<Arc<client::Handle<SshHandler>>, String> {
-    let config = Arc::new(Config::default());
+    let config = Arc::new(client_config(app));
     let handler = SshHandler {
         host: params.host.clone(),
         port: params.port,
@@ -853,6 +915,8 @@ impl OscScanner {
 }
 
 /// 完成 TCP 连接 → 密码认证 → 开 shell 通道 → 启动读/写/攒包 task。
+// 参数较多但拆 builder 反而更糟（CODING_STANDARD §17 明确允许 too_many_arguments）。
+#[allow(clippy::too_many_arguments)]
 async fn connect_and_run(
     app: &AppHandle,
     session_id: &str,
@@ -860,6 +924,7 @@ async fn connect_and_run(
     term_state: Arc<std::sync::Mutex<TermState>>,
     input_rx: Receiver<Vec<u8>>,
     resize_rx: Receiver<(u16, u16)>,
+    scroll_rx: Receiver<ScrollRequest>,
     mut close_rx: Receiver<()>,
 ) -> Result<(), String> {
     // 用户可能在 TCP/认证完成前就关掉 tab；关闭信号平时由 ssh_session_task 消费，
@@ -867,7 +932,8 @@ async fn connect_and_run(
     if close_rx.try_recv().is_ok() {
         return Err("ssh 会话在连接建立前已关闭".into());
     }
-    let config = Arc::new(Config::default());
+    // 与临时 SFTP 连接共用同一套配置：保活间隔来自设置页，防止空闲会话被服务器/NAT 回收
+    let config = Arc::new(client_config(app));
     let handler = SshHandler {
         host: params.host.clone(),
         port: params.port,
@@ -1028,6 +1094,7 @@ async fn connect_and_run(
         term_state,
         input_rx,
         resize_rx,
+        scroll_rx,
         close_rx,
     )
     .await;
@@ -1054,6 +1121,7 @@ async fn ssh_session_task(
     term_state: Arc<std::sync::Mutex<TermState>>,
     mut input_rx: Receiver<Vec<u8>>,
     mut resize_rx: Receiver<(u16, u16)>,
+    mut scroll_rx: Receiver<ScrollRequest>,
     mut close_rx: Receiver<()>,
 ) {
     // split 为读/写半端：读端 wait() 需 &mut，写端 data/window_change 只需 &self
@@ -1061,6 +1129,9 @@ async fn ssh_session_task(
 
     let pty_out = DropOldQueue::new(CHANNEL_CAP);
     let mut ticker = tokio::time::interval(Duration::from_millis(FLUSH_INTERVAL_MS));
+    // 待应用的 resize：resize_rx 分支只发 window_change + 记录尺寸，真正的 st.resize 推迟到
+    // tick 内 drain 旧尺寸字节之后，与本地会话同构（DEF-07）
+    let mut pending_resize: Option<(u16, u16)> = None;
 
     // root 预警状态：登录身份为初值，OSC 上报（若有）覆盖；仅翻转时 emit
     let mut osc_scanner = OscScanner::new();
@@ -1093,38 +1164,48 @@ async fn ssh_session_task(
                     break;
                 }
             }
-            // resize：同一分支内同时更新两侧——通知远端 PTY + 重排本地 Term。
-            // 缺任一侧都会破坏显示一致性：只通知远端则本地 grid 尺寸不变、dirty 不置位，
-            // 下一 tick 不推快照，前端停留在旧网格（已有内容不重排、新输出按旧宽度排版）；
-            // 只重排本地则远端仍按旧尺寸排版（与本地会话 term_task 的 resize 分支行为对齐）
+            // resize：本分支只通知远端 PTY 并登记尺寸，不重排本地 Term。
+            // 本地 st.resize 推迟到 tick 内先 drain 旧尺寸字节之后——否则在途的旧尺寸输出
+            // 会被按新尺寸 grid 解析，折行 / 光标错位（DEF-07，与本地会话铁律同构）。
+            // 两端仍会一致：登记的尺寸在下一 tick 被应用，resize 内部置 dirty 触发快照推送。
             Some((cols, rows)) = resize_rx.recv() => {
                 let _ = write_half.window_change(cols as u32, rows as u32, 0, 0).await;
-                // resize 内部置 dirty → 下一 tick 推送新快照（快照由 tick 统一 emit，此处不直接发）
-                term_state.lock().expect("term state poisoned").resize(cols, rows);
+                pending_resize = Some((cols, rows));
+            }
+            Some(req) = scroll_rx.recv() => {
+                // 与本地会话同构：滚动请求按提交序逐个执行（DEF-05），不在此直接发事件，
+                // scroll/scroll_to 置 dirty 后由 tick 统一推快照。
+                let mut st = term_state.lock().expect("term state poisoned");
+                match req {
+                    ScrollRequest::Delta(d) => st.scroll(d),
+                    ScrollRequest::To(off) => st.scroll_to(off),
+                }
             }
             // 16ms tick：排空远端输出 → Term → 攒包推快照
             _ = ticker.tick() => {
+                // root 预警扫描 + 钩子回显剔除：resize 前后两批 drain 共用，身份上报保持一致。
+                let mut prepare = |bytes: Vec<u8>| {
+                    if let Some(is_root) = osc_scanner.feed(&bytes) {
+                        current_root = is_root;
+                    }
+                    match echo_filter.as_mut() {
+                        Some(f) => f.feed(&bytes),
+                        None => bytes,
+                    }
+                };
+                let mut buffered: Vec<Vec<u8>> =
+                    pty_out.drain().into_iter().map(&mut prepare).collect();
+                let resize = pending_resize.take();
+                if resize.is_some() {
+                    // resize 前再排空一次：window_change 之后仍可能到达旧尺寸下产生的字节，
+                    // 必须一并按旧尺寸解析，否则 resize 后会按新尺寸错位折行（DEF-07）。
+                    buffered.extend(pty_out.drain().into_iter().map(&mut prepare));
+                }
                 let (snapshot, replies) = {
                     let mut st = term_state.lock().expect("term state poisoned");
-                    // 与本地会话一致：先 resize 再解析字节，避免远端按新尺寸重绘的帧
-                    // 被按旧尺寸 grid 解析导致光标错位。
-                    while let Ok((cols, rows)) = resize_rx.try_recv() {
-                        st.resize(cols, rows);
-                    }
-                    for bytes in pty_out.drain() {
-                        // root 预警：在喂给 Term 前扫描 shell 钩子的 OSC 上报。
-                        // 状态机零分配、跨包保持，不碰 Term 内部，不增加锁竞争。
-                        if let Some(is_root) = osc_scanner.feed(&bytes) {
-                            current_root = is_root;
-                        }
-                        // 剔除注入钩子命令的 PTY 回显（连接瞬间刷屏的一大段脚本文本）。
-                        // 放在 OSC 扫描之后：回显是命令原文、不含真实 ESC，不影响身份上报。
-                        let bytes = match echo_filter.as_mut() {
-                            Some(f) => f.feed(&bytes),
-                            None => bytes,
-                        };
-                        st.feed_bytes(&bytes);
-                    }
+                    // 铁律（DEF-07）：先按旧尺寸解析所有已缓冲字节，再应用 resize。
+                    // 与本地会话 term_task 的「drain → resize」同构，不再在 resize_rx 分支里抢先 resize。
+                    apply_buffered_and_resize(&mut st, buffered, resize);
                     // 终端应答（DSR 光标位置报告等）写回远端，否则远端 readline 定位不到光标
                     let replies = st.take_pty_replies();
                     if st.take_dirty() {
@@ -1191,11 +1272,34 @@ async fn ssh_session_task(
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_x11_display, HookEchoFilter, OscScanner, ROOT_HOOK_CMD};
+    use super::{
+        apply_buffered_and_resize, parse_x11_display, HookEchoFilter, OscScanner, ROOT_HOOK_CMD,
+    };
+    use crate::terminal::TermState;
 
     /// root 上报 OSC 序列：ESC ] 777 ; R|U BEL
     fn osc(payload: u8) -> Vec<u8> {
         vec![0x1b, b']', b'7', b'7', b'7', b';', payload, 0x07]
+    }
+
+    /// DEF-07 AC2：已缓冲输出必须先按旧尺寸解析，再 resize；反序会改变历史行数。
+    #[test]
+    fn ssh_output_is_fed_before_resize() {
+        let feed = b"a\r\nb\r\nc\r\n";
+        // 正确顺序：旧尺寸 2 行下先 feed（3 行输出产生 1 行历史），再 resize 到 4 行
+        let mut ordered = TermState::new_with_history(8, 2, 20);
+        apply_buffered_and_resize(&mut ordered, vec![feed.to_vec()], Some((8, 4)));
+        let ordered_history = ordered.snapshot("p").history_rows;
+
+        // 反序对照：先 resize 再 feed，3 行输出直接落在新尺寸的可见区，不产生历史
+        let mut reversed = TermState::new_with_history(8, 2, 20);
+        reversed.resize(8, 4);
+        reversed.feed_bytes(feed);
+        let reversed_history = reversed.snapshot("p").history_rows;
+
+        assert_eq!(ordered_history, 2, "旧尺寸下 3 行输出产生的历史应保留");
+        assert_eq!(reversed_history, 0, "反序对照：3 行输出直接落在新尺寸可见区");
+        assert_ne!(ordered_history, reversed_history, "顺序影响结果，证明铁律必要");
     }
 
     #[test]

@@ -27,7 +27,20 @@ use tokio::sync::mpsc::Sender;
 use crate::session::local::LocalShell;
 use crate::session::local::ShellKind;
 use crate::terminal::keys::{key_event_to_bytes, KeyEvent};
-use crate::terminal::{build_full_buffer, TermBuffer};
+use crate::terminal::{build_full_buffer, TermBuffer, TermLines};
+
+/// 终端滚动请求：统一走会话内有序通道（与 input/resize 同构）。
+///
+/// 前端有多个滚动入口（滚轮合并、滚动条拖拽、打字回底），此前都是 fire-and-forget
+/// invoke 并发抢 `term.lock()`，`scroll_to(0)` 可能被在途相对滚动覆盖（DEF-05）。
+/// 收进同一 FIFO 后，按提交序执行，先到先处理。
+#[derive(Clone, Copy, Debug)]
+pub enum ScrollRequest {
+    /// 相对滚动：正 delta 回看历史，负 delta 向实时区
+    Delta(i32),
+    /// 绝对滚动到 offset：0=实时底部，max=历史最顶
+    To(usize),
+}
 
 /// 一个活会话的句柄：command 侧通过它投递输入 / 调整尺寸 / 滚动 / 终止进程。
 ///
@@ -39,6 +52,8 @@ pub struct SessionHandle {
     pub input_tx: Sender<Vec<u8>>,
     /// Term 尺寸调整通道（cols, rows）
     pub resize_tx: Sender<(u16, u16)>,
+    /// 滚动请求通道（有序 FIFO）：滚轮 / 滚动条 / 打字回底按提交序执行，避免竞态覆盖（DEF-05）
+    pub scroll_tx: Sender<ScrollRequest>,
     /// Term 状态共享句柄（term_task 持锁攒包/快照；滚动 command 短锁访问，
     /// std Mutex 锁段内无 await，不阻塞 tick 排空）
     pub term: Arc<Mutex<crate::terminal::TermState>>,
@@ -58,6 +73,9 @@ pub struct SessionRegistry {
     ssh_handles:
         Mutex<HashMap<String, Arc<russh::client::Handle<crate::session::ssh::SshHandler>>>>,
 }
+
+/// 单次 `term_fetch_lines` 的最大行数上限：视口补行一次只缺几十行，超过上限视为异常调用。
+pub const TERM_FETCH_LINES_MAX: usize = 4096;
 
 impl SessionRegistry {
     pub fn new() -> Self {
@@ -206,23 +224,24 @@ impl SessionRegistry {
         .is_some()
     }
 
-    /// 终端滚动（相对）：正 delta 回看历史，负 delta 向实时区；置脏由 term_task 快照重推
+    /// 终端滚动（相对）：正 delta 回看历史，负 delta 向实时区。
+    /// 投递到会话内有序通道而非直接抢 term 锁，保证与 scroll_to 的提交序（DEF-05）。
     pub fn term_scroll(&self, session_id: &str, delta: i32) -> Result<(), String> {
-        self.with_handle(session_id, |h| {
-            h.term.lock().expect("term state poisoned").scroll(delta);
-        })
-        .ok_or_else(|| format!("session not found: {session_id}"))
+        let tx = self
+            .with_handle(session_id, |h| h.scroll_tx.clone())
+            .ok_or_else(|| format!("session not found: {session_id}"))?;
+        tx.try_send(ScrollRequest::Delta(delta))
+            .map_err(|e| format!("enqueue scroll failed: {e}"))
     }
 
-    /// 终端滚动（绝对）：offset 0=实时底部，max=历史最顶；滚动条拖拽用
+    /// 终端滚动（绝对）：offset 0=实时底部，max=历史最顶；滚动条拖拽用。
+    /// 与相对滚动共用同一有序通道，后发先至时按提交序执行（DEF-05）。
     pub fn term_scroll_to(&self, session_id: &str, offset: usize) -> Result<(), String> {
-        self.with_handle(session_id, |h| {
-            h.term
-                .lock()
-                .expect("term state poisoned")
-                .scroll_to(offset);
-        })
-        .ok_or_else(|| format!("session not found: {session_id}"))
+        let tx = self
+            .with_handle(session_id, |h| h.scroll_tx.clone())
+            .ok_or_else(|| format!("session not found: {session_id}"))?;
+        tx.try_send(ScrollRequest::To(offset))
+            .map_err(|e| format!("enqueue scroll_to failed: {e}"))
     }
 
     /// 导出完整缓冲区（历史+可见）供搜索：短锁访问 Term 状态构建，不依赖事件流快照
@@ -231,6 +250,27 @@ impl SessionRegistry {
             let st = h.term.lock().expect("term state poisoned");
             build_full_buffer(st.term(), session_id)
         })
+    }
+
+    /// 按绝对行号取行（折叠视图补齐视口外行）：短锁读取 Term grid，不改变滚动/脏状态。
+    ///
+    /// 边界：单次最多 `TERM_FETCH_LINES_MAX` 行，超出直接拒绝，避免前端异常请求一次性
+    /// 锁住 term 长时间序列化整段历史。
+    pub fn fetch_lines(&self, session_id: &str, line_nos: &[u32]) -> Result<TermLines, String> {
+        if line_nos.len() > TERM_FETCH_LINES_MAX {
+            return Err(format!(
+                "too many lines requested: {} > {TERM_FETCH_LINES_MAX}",
+                line_nos.len()
+            ));
+        }
+        self.with_handle(session_id, |h| {
+            let st = h.term.lock().expect("term state poisoned");
+            TermLines {
+                session_id: session_id.to_string(),
+                lines: st.fetch_lines(line_nos),
+            }
+        })
+        .ok_or_else(|| format!("session not found: {session_id}"))
     }
 
     /// 清屏：清可见区与回滚历史（与 shell clear 的屏幕效果一致，不写入 PTY）
@@ -380,6 +420,37 @@ fn local_shell_order(host_id: &str) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::{local_shell_order, LOCAL_ENV_GROUP};
+
+    /// DEF-05 AC3：滚动请求经同一 FIFO 通道按提交序执行，`scroll_to(0)` 不被在途 delta 覆盖。
+    #[test]
+    fn scroll_requests_execute_in_submission_order() {
+        use super::ScrollRequest;
+        use crate::terminal::TermState;
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<ScrollRequest>(8);
+        // 提交序：回看 5 行 → 打字回底 → 再回看 2 行
+        tx.try_send(ScrollRequest::Delta(5)).unwrap();
+        tx.try_send(ScrollRequest::To(0)).unwrap();
+        tx.try_send(ScrollRequest::Delta(2)).unwrap();
+
+        let mut st = TermState::new_with_history(20, 4, 20);
+        for i in 0..20 {
+            st.feed_bytes(format!("line-{i:02}\r\n").as_bytes());
+        }
+        let _ = st.snapshot("p"); // 消费批次时间，只关心滚动状态
+
+        while let Ok(req) = rx.try_recv() {
+            match req {
+                ScrollRequest::Delta(d) => st.scroll(d),
+                ScrollRequest::To(off) => st.scroll_to(off),
+            }
+        }
+        assert_eq!(
+            st.snapshot("p").display_offset,
+            2,
+            "最终 offset 应反映提交序最后一条请求（回看 2 行）"
+        );
+    }
 
     #[test]
     fn local_shell_order_groups_cmd_powershell_gitbash_wsl() {
@@ -952,7 +1023,7 @@ pub fn create_session(
 /// 凭据对 → 明文密码：id 长度校验后从加密 KV 取回，明文只在本函数内存存在。
 ///
 /// `credential_id` 为空 / None 时原样返回传入密码；非空但凭据缺失 / 未设密码直接报错，
-/// 避免拿着空密码去触发服务端认证失败。SSH 会话与 ferry 按需连接共用此护栏。
+/// 避免拿着空密码去触发服务端认证失败。SSH 会话与临时 SFTP 连接共用此护栏。
 pub(crate) fn resolve_credential_password(
     app: &tauri::AppHandle,
     password: String,
@@ -1034,7 +1105,7 @@ pub fn create_ssh_session(
     if password.len() > 256 {
         return Err("password too long".into());
     }
-    // 凭据对解析抽成 helper，供 ferry 按需连接复用同一套护栏与解密流程。
+    // 凭据对解析抽成 helper，供临时 SFTP 连接复用同一套护栏与解密流程。
     let password = resolve_credential_password(&app, password, credential_id.as_deref())?;
     // 公钥引用护栏：内联私钥长度上限、key_id 长度（过大直接拒绝，避免异常内存占用）
     if let Some(pk) = &public_key {
@@ -1374,4 +1445,24 @@ pub fn term_search_buffer(
     session_id: String,
 ) -> Option<TermBuffer> {
     registry.search_buffer(&session_id)
+}
+
+/// 按绝对内容行号取行（前端折叠视图补齐当前快照窗口外的行）。
+///
+/// # 参数
+/// - `session_id`：会话 id
+/// - `line_nos`：1-based 绝对行号列表；越界行忽略，单次上限 4096 行
+///
+/// # 返回
+/// 合法行号的游程与时间戳；会话不存在或请求超限返回错误字符串。
+///
+/// # 性能
+/// 只在折叠视图视口缺行时低频触发，短锁只读 grid，不影响 16ms 推送热路径。
+#[tauri::command]
+pub fn term_fetch_lines(
+    registry: State<'_, SessionRegistry>,
+    session_id: String,
+    line_nos: Vec<u32>,
+) -> Result<TermLines, String> {
+    registry.fetch_lines(&session_id, &line_nos)
 }

@@ -14,8 +14,8 @@ mod clipboard;
 mod config;
 mod cursor_trace;
 mod db;
+mod dir_compare;
 mod feedback;
-mod ferry;
 mod git_ai;
 mod history;
 mod hosts;
@@ -27,9 +27,10 @@ mod pinned;
 mod quick_commands;
 mod secrets;
 mod session;
-mod skills;
 mod sftp;
+mod sftp_endpoint;
 mod shell_integration;
+mod skills;
 mod terminal;
 mod update;
 mod webview2_check;
@@ -165,8 +166,8 @@ fn main() {
         .manage(session::SessionManager::new())
         // 「编辑中」远程文件的自动同步任务注册表（文件管理右键编辑入口）
         .manage(sftp::EditWatchRegistry::new())
-        // 数据摆渡任务注册表：下发取消/冲突决策，任务结束自摘除
-        .manage(ferry::FerryRegistry::new())
+        // 文件穿梭任务注册表：下发取消/冲突决策，任务结束自摘除
+        .manage(dir_compare::DirCompareRegistry::new())
         // 本机 X Server 生命周期（X11 转发需要时按需拉起用户已安装的 VcXsrv，进程退出时 Drop 回收）
         .manage(session::ssh::XServerManager::new())
         .manage(shell_integration::PendingOpenDirectory::new(
@@ -258,10 +259,11 @@ fn main() {
             };
             boot_log("db-open");
             // 命令历史与主机配置共用 myterm.db（一个文件、多张表）；建表失败时降级为内存库
-            let history_state = history::HistoryState::load(shared_db.clone()).unwrap_or_else(|e| {
-                log::warn!("history: {e}，改用内存数据库");
-                history::HistoryState::in_memory().expect("内存数据库初始化失败")
-            });
+            let history_state =
+                history::HistoryState::load(shared_db.clone()).unwrap_or_else(|e| {
+                    log::warn!("history: {e}，改用内存数据库");
+                    history::HistoryState::in_memory().expect("内存数据库初始化失败")
+                });
             app.manage(history_state);
             let host_state = hosts::HostState::load(shared_db.clone()).unwrap_or_else(|e| {
                 log::warn!("hosts: {e}，改用内存数据库");
@@ -269,8 +271,8 @@ fn main() {
             });
             app.manage(host_state);
             // 快速命令与历史/主机共用 myterm.db；磁盘不可用时降级内存库，不阻塞启动
-            let quick_state =
-                quick_commands::QuickCommandState::load(shared_db.clone()).unwrap_or_else(|e| {
+            let quick_state = quick_commands::QuickCommandState::load(shared_db.clone())
+                .unwrap_or_else(|e| {
                     log::warn!("quick_commands: {e}，改用内存数据库");
                     quick_commands::QuickCommandState::in_memory().expect("内存数据库初始化失败")
                 });
@@ -319,7 +321,6 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             ai::ai_chat,
-            ai::ai_hint,
             ai::ai_test,
             git_ai::ai_git_commit_message,
             session::create_session,
@@ -348,6 +349,7 @@ fn main() {
             session::term_scroll,
             session::term_scroll_to,
             session::term_search_buffer,
+            session::term_fetch_lines,
             secrets::secret_kv_get,
             secrets::secret_kv_set,
             secrets::secret_kv_remove,
@@ -376,13 +378,14 @@ fn main() {
             sftp::sftp_edit_resolve,
             sftp::sftp_edit_close,
             sftp::sftp_edit_list,
-            ferry::ferry_prepare,
-            ferry::ferry_start,
-            ferry::ferry_resolve,
-            ferry::ferry_cancel,
-            ferry::ferry_release,
+            sftp_endpoint::sftp_prepare,
+            sftp_endpoint::sftp_release,
+            dir_compare::dir_compare_transfer_start,
+            dir_compare::dir_compare_transfer_cancel,
+            dir_compare::dir_compare_transfer_resolve,
             local_fs::local_cwd,
             local_fs::local_list,
+            local_fs::local_drives,
             local_fs::local_read,
             local_fs::local_write,
             local_fs::local_mkdir,
@@ -391,6 +394,7 @@ fn main() {
             local_fs::local_path_exists,
             local_fs::local_open,
             local_fs::fuzzy_cd_pick,
+            local_fs::cd_dir_names,
             monitor::monitor_snapshot,
             monitor::local_monitor_snapshot,
             shell_integration::shell_integration_status,

@@ -1,5 +1,3 @@
-# MyTerm
-
 <p align="center">
   <img src="icons/icon.png" width="96" height="96" alt="MyTerm" />
 </p>
@@ -14,7 +12,7 @@
 
 | 项目 | 说明 |
 | --- | --- |
-| 当前版本 | 0.9.5 |
+| 当前版本 | 0.10.0 |
 | 应用标识 | `com.myterm.terminal` |
 | 核心栈 | Tauri 2.12 · Rust 2021 · Vue 3.5 · TypeScript · Pinia · Vite 7 |
 | 终端内核 | alacritty_terminal 0.24（VT 解析）· portable-pty 0.8（本地 PTY）· russh 0.62（SSH） |
@@ -39,7 +37,7 @@ MyTerm 是一款面向开发者与运维人员的桌面终端工具。它把「�
 - 多窗格分屏：标签拖到窗格边缘即分屏，支持左右 / 上下布局，分割条比例可拖动。
 - 标签管理：重命名、复制、自定义标签色、跨窗格拖拽移动。
 - 终端内容搜索：支持区分大小写、全词、正则，范围覆盖完整回滚缓冲区，命中项可跳转定位。
-- 命令历史补全：列表 / 幽灵文本 / 关闭三种提示模式，`Alt+1`…`Alt+9` 可直接执行对应候选。
+- 命令历史补全：幽灵文字提示最匹配的一条（`cd` 参数阶段优先路径补全）+ 历史候选列表同时展示，`Alt+1`…`Alt+9` 可直接执行对应候选。
 - 复制自动去除尾随空白、关闭运行中会话二次确认等行为均可配置。
 
 ### SSH 与主机管理
@@ -253,7 +251,7 @@ frontmatter 的 `description` 用于让 AI 判断何时套用，正文写具体�
 | `Alt+,` | 打开设置 |
 | `Ctrl+B` / `Ctrl+Shift+B` / `Ctrl+Alt+B` | 切换主侧栏 / 活动栏 / 辅助侧栏 |
 | `Alt+F1` | 一键收起或恢复三栏 |
-| `Alt+Shift+S/F/Q/D/C/H/M/V` | 切换会话 / 文件 / 搜索 / SSH 密钥 / 快速命令 / 命令历史 / 资源监控 / 数据摆渡 |
+| `Alt+Shift+S/F/Q/D/C/H/M/E` | 切换会话 / 文件 / 搜索 / SSH 密钥 / 快速命令 / 命令历史 / 资源监控 / 文件穿梭 |
 
 完整键位（含终端内导航与 Shell 自带快捷键）可在应用内「设置 → 快捷键」查看与修改。
 
@@ -270,6 +268,7 @@ frontmatter 的 `description` 用于让 AI 判断何时套用，正文写具体�
 1. 从 `main` 切出功能分支，保持改动聚焦、单次提交只做一件事。
 2. 提交前至少通过：`npm --prefix ./frontend run build`、`cargo check`、`cargo clippy -- -D warnings`。
 3. 行为或交互有变化时，在提交信息中说明动机、影响范围与验证方式。
+4. 使用 AI 编码助手参与开发时，先阅读仓库根目录 `AGENTS.md`；编码规范在 `.agents/skills/`，项目知识在 `.agents/knowledge/`。
 
 ## 致谢
 

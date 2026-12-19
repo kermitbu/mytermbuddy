@@ -20,8 +20,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { useSessionStore } from "./sessionStore";
 import { useConfigStore } from "./configStore";
 import { usePinnedStore } from "./pinnedStore";
-import { emitSessionMeta, getSessionCwd, PEB_CWD_SHELLS } from "./termRegistry";
+import { emitSessionMeta, getSessionCwdInfo, PEB_CWD_SHELLS } from "./termRegistry";
 import { t } from "../lib/i18n";
+
+/** cd 跟踪值陈旧阈值：超过此时长才用 PEB 进程 cwd 覆盖最近一次 cd 跟踪（DEF-09） */
+const CWD_TRACK_STALE_MS = 2000;
 
 /** 终端 tab（每个 tab 对应一个真实后端会话/PTY，sessionId 全局唯一） */
 export interface TermTab {
@@ -63,7 +66,7 @@ export interface TermTab {
   /** tab 类型：terminal=普通终端；broadcast=命令群发分块视图；settings=设置页视图；
    *  feedback=反馈与建议页视图；welcome=启动占位欢迎页（无会话，打开连接时被复用替换）。
    *  后四者无对应单会话，关闭时不调 close_session */
-  kind?: "terminal" | "broadcast" | "settings" | "feedback" | "welcome";
+  kind?: "terminal" | "broadcast" | "settings" | "feedback" | "dir-compare" | "welcome";
   /** 用户为这个标签单独设置的强调色（hex）；不设置时图标/色条沿用主机品牌色与主题 accent */
   tagColor?: string;
   /** SSH 会话已断开（远程主动断线 / 连接失败）：tab 保留展示冻结画面，不清列表；
@@ -106,6 +109,8 @@ const TAB_MIME = "application/x-myterm-tab";
 export const BROADCAST_HOST_KEY = "__broadcast__";
 export const SETTINGS_HOST_KEY = "__settings__";
 export const FEEDBACK_HOST_KEY = "__feedback__";
+/** 文件穿梭页在标题栏分组里的哨兵 key（无对应 SSH/本机会话） */
+export const DIR_COMPARE_HOST_KEY = "__dir_compare__";
 /** 欢迎页占位标签的标题栏分组 key（激活时主标签栏只显示它一个） */
 export const WELCOME_HOST_KEY = "__welcome__";
 export const OTHER_HOST_KEY = "__other__";
@@ -251,6 +256,7 @@ export const usePaneStore = defineStore("pane", () => {
     if (tab.kind === "broadcast") return BROADCAST_HOST_KEY;
     if (tab.kind === "settings") return SETTINGS_HOST_KEY;
     if (tab.kind === "feedback") return FEEDBACK_HOST_KEY;
+    if (tab.kind === "dir-compare") return DIR_COMPARE_HOST_KEY;
     if (tab.kind === "welcome") return WELCOME_HOST_KEY;
     if (tab.hostId) return tab.hostId;
     if (tab.sessionId) {
@@ -283,6 +289,7 @@ export const usePaneStore = defineStore("pane", () => {
               key === BROADCAST_HOST_KEY ||
               key === SETTINGS_HOST_KEY ||
               key === FEEDBACK_HOST_KEY ||
+              key === DIR_COMPARE_HOST_KEY ||
               key === WELCOME_HOST_KEY ||
               key === OTHER_HOST_KEY
                 ? null
@@ -315,6 +322,7 @@ export const usePaneStore = defineStore("pane", () => {
       key === BROADCAST_HOST_KEY ||
       key === SETTINGS_HOST_KEY ||
       key === FEEDBACK_HOST_KEY ||
+      key === DIR_COMPARE_HOST_KEY ||
       key === WELCOME_HOST_KEY ||
       key === OTHER_HOST_KEY
     )
@@ -629,24 +637,30 @@ export const usePaneStore = defineStore("pane", () => {
     tab.title.replace(/^\d+\.\s*/, "") || t("paneStore.defaultTabName");
 
   /**
-   * 读取会话的当前工作目录，供「加号新建子标签沿用当前目录」使用（尽力而为，取不到返回空串＝家目录）。
-   * - CMD / PowerShell / pwsh（PEB 类）：进程真实 cwd 会随 cd 同步，现查 session_cwd 最准；
-   * - SSH / Git Bash / WSL：进程 cwd 不随 chdir 变化（SSH 的 sftp_cwd 也只返回远端 home），
-   *   只能用前端提交 cd 时记录的 getSessionCwd。
+   * 读取会话的当前工作目录，供「加号新建子标签沿用当前目录」使用（尽力而为）。
+   * - CMD / PowerShell / pwsh（PEB 类）：进程 cwd 随 cd 同步，现查 session_cwd；但最近一次
+   *   有效 cd 跟踪值更晚时以跟踪值为准（alt-screen 期间进程 cwd 会停住，DEF-09）。
+   * - SSH / Git Bash / WSL：进程 cwd 不随 chdir 变化，只能用前端提交 cd 时记录的跟踪值。
+   * - 以上都取不到：回退到源 tab 创建时目录（tab.cwd），不静默回家目录（DEF-09）。
    * invoke 失败只 console.warn 不弹 toast：这是尽力而为的取值，不该打断新建交互。
    */
   const resolveLiveCwd = async (tab: TermTab): Promise<string> => {
     const sid = tab.sessionId ?? tab.id;
+    const tracked = getSessionCwdInfo(sid);
     try {
       if (!tab.ssh && tab.shell && PEB_CWD_SHELLS.has(tab.shell)) {
         const live = await invoke<string | null>("session_cwd", { sessionId: sid });
-        if (live && live.trim()) return live;
+        if (live && live.trim()) {
+          // 仅当跟踪值明显更旧（如 TUI 期间停住）才用进程 cwd 更正；否则信任最近一次有效 cd
+          if (!tracked || Date.now() - tracked.at > CWD_TRACK_STALE_MS) return live;
+          return tracked.path;
+        }
       }
     } catch (err) {
       console.warn(`session_cwd failed for ${sid}, fallback to tracked cwd:`, err);
     }
-    // 按需求：加号入口取不到「当前目录」时直接回家目录，不回退到创建时记录的 cwd
-    return getSessionCwd(sid) || "";
+    // 取不到「当前目录」时回退到源 tab 创建时目录，不再静默回家（DEF-09）
+    return tracked?.path ?? tab.cwd ?? "";
   };
 
   /**
@@ -825,6 +839,47 @@ export const usePaneStore = defineStore("pane", () => {
     }
   };
 
+  /** 文件穿梭页 tab 的固定 id（全局唯一，树上只应存在一个） */
+  const DIR_COMPARE_TAB_ID = "dir-compare-view";
+
+  /**
+   * 打开/激活「文件穿梭」tab：双栏对比与穿梭同步的主区页面型标签。
+   * 已存在时只激活，避免重复开；复用设置/反馈页的建 tab 流程，不关联任何会话。
+   */
+  const openDirCompareTab = () => {
+    const slot: { v: { paneId: string; tabId: string } | null } = { v: null };
+    const walk = (node: PaneNode | null) => {
+      if (!node || slot.v) return;
+      if (node.kind === "leaf") {
+        const t = node.tabs.find((x) => x.kind === "dir-compare");
+        if (t) slot.v = { paneId: node.id, tabId: t.id };
+      } else {
+        walk(node.children[0]);
+        walk(node.children[1]);
+      }
+    };
+    walk(root.value);
+    if (slot.v) {
+      activateTab(slot.v.paneId, slot.v.tabId);
+      return;
+    }
+    const tab: TermTab = {
+      id: DIR_COMPARE_TAB_ID,
+      title: t("panel.dir-compare.title"),
+      kind: "dir-compare",
+    };
+    const target =
+      (activePaneId.value ? findLeaf(root.value, activePaneId.value) : null) ?? firstLeaf(root.value);
+    if (target) {
+      putTab(target.id, tab);
+      activateTab(target.id, tab.id);
+    } else {
+      const leaf = makeLeaf([tab]);
+      root.value = leaf;
+      activePaneId.value = leaf.id;
+    }
+  };
+
   /** 当前活动会话 id（活动 pane 的选中 tab；无活动 pane 时取首个 leaf 的选中 tab），快速命令发送目标用 */
   const activeSessionId = computed<string | null>(() => {
     const leaf = activePaneId.value ? findLeaf(root.value, activePaneId.value) : firstLeaf(root.value);
@@ -871,6 +926,7 @@ export const usePaneStore = defineStore("pane", () => {
       clearPin &&
       tab?.kind !== "settings" &&
       tab?.kind !== "feedback" &&
+      tab?.kind !== "dir-compare" &&
       tab?.kind !== "welcome"
     ) {
       // 主动关闭终端 tab → 同步清理固定（会话 id：本地 = tab.id，SSH = tab.sessionId）
@@ -1364,6 +1420,7 @@ export const usePaneStore = defineStore("pane", () => {
     closeBroadcastTab,
     openSettingsTab,
     openFeedbackTab,
+    openDirCompareTab,
     closeTab,
     closeActiveTab,
     nextTab,

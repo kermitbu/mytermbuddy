@@ -34,6 +34,8 @@ export const zhDialogs: Record<string, string> = {
   "dialog.host.namePlaceholder": "如 prod-web-01（留空则用户@IP）",
   "dialog.host.groupLabel": "分组",
   "dialog.host.groupPlaceholder": "分组（可选，留空放在最外层；可 / 多级，如 环境/区域）",
+  "dialog.host.remarkLabel": "备注",
+  "dialog.host.remarkPlaceholder": "备注（可选，悬停主机项时显示，最多 255 字）",
   "dialog.host.x11Label": "X11 转发",
   "dialog.host.x11HintPrefix": "转到",
   "dialog.host.x11HintLink": "设置中心",

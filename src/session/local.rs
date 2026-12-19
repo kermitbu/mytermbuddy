@@ -25,7 +25,7 @@ use tokio::runtime::Runtime;
 use tokio::sync::mpsc::Receiver;
 
 use crate::channel::{DropOldQueue, CHANNEL_CAP};
-use crate::session::SessionRegistry;
+use crate::session::{ScrollRequest, SessionRegistry};
 use crate::terminal::TermState;
 
 /// tick 间隔：终端输出批量攒包周期（16ms ≈ 一帧）
@@ -230,7 +230,7 @@ static GIT_BASH_PATH: OnceLock<Option<String>> = OnceLock::new();
 /// 进程内安装 Git 后需重启才重新探测，属可接受的冷启动语义）。
 /// 调用方：后台深度检测（补 exec_path）与启动命令解析（`shell_command` GitBash 分支）。
 #[cfg(windows)]
-fn find_git_bash_path() -> Option<String> {
+pub(crate) fn find_git_bash_path() -> Option<String> {
     // 冷路径（新建终端时）clone 一次路径字符串，换取零重复进程探测
     GIT_BASH_PATH
         .get_or_init(detect_git_bash_path_slow)
@@ -239,7 +239,7 @@ fn find_git_bash_path() -> Option<String> {
 }
 
 #[cfg(not(windows))]
-fn find_git_bash_path() -> Option<String> {
+pub(crate) fn find_git_bash_path() -> Option<String> {
     None
 }
 
@@ -851,6 +851,8 @@ pub fn spawn_local_session(
     // channel 对：输出（丢旧队列）+ 输入（tokio mpsc，丢新）+ resize 控制通道
     let (input_tx, input_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(PTY_QUEUE_CAP);
     let (resize_tx, resize_rx) = tokio::sync::mpsc::channel::<(u16, u16)>(16);
+    // 滚动请求有序通道：滚轮 / 滚动条 / 打字回底按提交序执行（DEF-05）
+    let (scroll_tx, scroll_rx) = tokio::sync::mpsc::channel::<ScrollRequest>(64);
     let pty_out = std::sync::Arc::new(DropOldQueue::new(PTY_QUEUE_CAP));
 
     // Term 状态共享句柄：term_task 独占锁做攒包/快照；滚动 command 短锁改 display_offset。
@@ -885,6 +887,7 @@ pub fn spawn_local_session(
         pty_out,
         input_rx,
         resize_rx,
+        scroll_rx,
         dead_rx,
         startup_inject,
     ));
@@ -892,6 +895,7 @@ pub fn spawn_local_session(
     Ok(super::SessionHandle {
         input_tx,
         resize_tx,
+        scroll_tx,
         term: term_state,
         child: Some(std::sync::Mutex::new(child)),
         ssh_close_tx: None,
@@ -939,6 +943,7 @@ async fn term_task(
     pty_out: std::sync::Arc<DropOldQueue>,
     mut input_rx: Receiver<Vec<u8>>,
     mut resize_rx: Receiver<(u16, u16)>,
+    mut scroll_rx: Receiver<ScrollRequest>,
     mut dead_rx: Receiver<()>,
     mut startup_inject: Option<Vec<u8>>,
 ) {
@@ -1047,6 +1052,16 @@ async fn term_task(
                 // 键盘输入即时写入（不等 tick，保证回显延迟最低）；写失败 = PTY 已死
                 if writer.write_all(&bytes).and_then(|_| writer.flush()).is_err() {
                     break;
+                }
+            }
+            Some(req) = scroll_rx.recv() => {
+                // 滚动请求按提交序逐个执行（同一 FIFO 通道），避免打字回底的 scroll_to(0)
+                // 被在途滚轮 delta 覆盖（DEF-05）。scroll/scroll_to 内部置 dirty，下一 tick
+                // 统一推快照，不在此直接发事件。
+                let mut st = state.lock().expect("term state poisoned");
+                match req {
+                    ScrollRequest::Delta(d) => st.scroll(d),
+                    ScrollRequest::To(off) => st.scroll_to(off),
                 }
             }
             // PTY 死亡（shell 退出 / 读错误）：会话已终结，跳出主循环收尾

@@ -309,6 +309,7 @@ const onLeaveRoot = () => {
           <div
             class="sp-item sp-tree-host"
             :class="{ sel: session.selectedHostId === node.host.id && !isExpanded(node.host.id) }"
+            :title="node.host.remark || undefined"
             @click="toggleHost(node.host.id)"
             @contextmenu.prevent.stop="openMenu($event, { kind: 'host', host: node.host })"
           >

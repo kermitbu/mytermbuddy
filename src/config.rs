@@ -178,8 +178,10 @@ pub struct AppConfig {
     pub scrollback_lines: usize,
     /// SSH 连接超时（秒）
     pub connect_timeout_secs: u64,
-    /// SSH 保活间隔（秒，0=禁用）
-    pub keepalive_secs: u64,
+    /// SSH 保活间隔（秒）。语义：0 = 不主动保活，连接是否断开由服务器的空闲策略决定；
+    /// -1 = 永久保持（客户端定期发心跳，且永不主动断开）；>0 = 每隔 N 秒发一次心跳，
+    /// 连续多次无响应才判定连接失效。默认 0，不在默认路径上改变连接行为。
+    pub keepalive_secs: i64,
     /// 「新建终端」默认 shell id（powershell / pwsh / cmd / gitbash）
     pub default_shell: String,
     /// 终端左侧显示绝对行号
@@ -188,6 +190,9 @@ pub struct AppConfig {
     pub show_timestamps: bool,
     /// 复制时去掉每行行尾空白（终端习惯）
     pub copy_trim_trailing: bool,
+    /// 鼠标选中终端文本后是否自动复制到剪贴板（选择即复制，默认开启）。
+    /// 关闭后仅停止自动复制，右键菜单「复制」与复制快捷键仍可手动复制。
+    pub copy_on_select: bool,
     /// 关闭仍在运行的会话 tab 时二次确认
     pub confirm_close_running: bool,
     /// 终端执行 cd 类命令后，文件管理面板自动切到新目录（校验目录可访问才切换）
@@ -200,8 +205,6 @@ pub struct AppConfig {
     /// 诊断日志（前后端黑匣子）：默认关闭，开启后才收集（前端 ct() 事件 + 后端
     /// 窗口缩放 / PTY 流等埋点），排查光标错位、换屏渲染等问题用
     pub enable_diagnostics: bool,
-    /// 命令历史提示方式：list（候选列表弹窗）/ ghost（光标后半透明续写文字）/ off（完全关闭候选提示）
-    pub history_hint_mode: String,
     /// 双击 tab / 连接树会话节点的行为：none（无动作）/ duplicate（复制开新 tab，默认）/ rename（进入重命名）
     pub tab_double_click_action: String,
     /// 主机子标签栏：true（默认）时 pane 内标签栏只列当前主机（活动标签所属主机）的会话；
@@ -238,17 +241,17 @@ impl Default for AppConfig {
             cursor_blink: true,
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             connect_timeout_secs: 10,
-            keepalive_secs: 30,
+            keepalive_secs: 0,
             default_shell: "powershell".into(),
             show_line_numbers: false,
             show_timestamps: false,
             copy_trim_trailing: true,
+            copy_on_select: true,
             confirm_close_running: true,
             follow_terminal_cwd: true,
             cd_fuzzy_match: false,
             shell_enhancement: false,
             enable_diagnostics: false,
-            history_hint_mode: "list".into(),
             tab_double_click_action: "duplicate".into(),
             host_sub_tabs: true,
             new_tab_inherit_cwd: true,
@@ -270,13 +273,10 @@ impl AppConfig {
         // 回滚 1000 ~ 100000 行：低于 1000 几乎不可用，高于 100000 单会话内存过大
         self.scrollback_lines = self.scrollback_lines.clamp(1_000, 100_000);
         self.connect_timeout_secs = self.connect_timeout_secs.clamp(1, 300);
-        self.keepalive_secs = self.keepalive_secs.min(600);
+        // 保活：-1 = 永久保持，0 = 不主动保活，正数按秒；上限 3600 秒（60 分钟）
+        self.keepalive_secs = self.keepalive_secs.clamp(-1, 3600);
         if !matches!(self.cursor_style.as_str(), "block" | "bar" | "underline") {
             self.cursor_style = "bar".into();
-        }
-        // 手改 config.yaml 写出未知提示方式时回落到列表，避免前端两种渲染都不命中
-        if !matches!(self.history_hint_mode.as_str(), "list" | "ghost" | "ai" | "off") {
-            self.history_hint_mode = "list".into();
         }
         // 双击行为：未知值回落到 duplicate（安全默认）
         if !matches!(
@@ -362,7 +362,7 @@ scrollbackLines: {scrollback_lines}
 # SSH 连接超时（秒），范围 1-300
 connectTimeoutSecs: {connect_timeout_secs}
 
-# SSH 保活间隔（秒），0 = 禁用，范围 0-600
+# SSH 保活间隔（秒）：0 = 不主动保活（由服务器空闲策略决定），-1 = 永久保持，正数 = 心跳间隔；范围 -1~3600
 keepaliveSecs: {keepalive_secs}
 
 # 「新建终端」默认 shell，可选："" (跟随系统) | powershell | pwsh | cmd | gitbash | wsl-<发行版名>
@@ -376,6 +376,10 @@ showTimestamps: {show_timestamps}
 
 # 复制终端选区时去掉每行行尾空白
 copyTrimTrailing: {copy_trim_trailing}
+
+# 鼠标选中终端文本后是否自动复制到剪贴板（选择即复制，默认开启）。
+# 关闭后仅停止自动复制，仍可用右键菜单「复制」或复制快捷键手动复制。
+copyOnSelect: {copy_on_select}
 
 # 关闭仍有前台进程的 tab 时二次确认
 confirmCloseRunning: {confirm_close_running}
@@ -398,12 +402,6 @@ shellEnhancement: {shell_enhancement}
 # 与后端窗口缩放 / PTY 流等埋点，用于排查光标错位等渲染问题。
 # 开启后于终端右键菜单「导出光标诊断日志」获取文件。
 enableDiagnostics: {enable_diagnostics}
-
-# 命令历史提示方式：list（默认）= 跟随光标的候选列表，按使用频度从高到低列 5 条；
-# ghost = 光标后叠半透明续写文字，不弹窗、不遮挡输出；
-# ai = 提示符空闲时把最近命令与输出交给 AI 预测下一条命令，以幽灵文字提示（需要配置 AI）；
-# off = 完全关闭候选提示。有提示的几种方式键位操作一致。
-historyHintMode: {history_hint_mode}
 
 # 双击 tab 标题或连接树会话节点的行为：none=无动作；duplicate=为同一主机开新会话 tab（默认）；
 # rename=进入重命名；改名入口始终保留在右键菜单里，不受此项影响。
@@ -501,12 +499,12 @@ shortcuts:
             show_line_numbers = self.show_line_numbers,
             show_timestamps = self.show_timestamps,
             copy_trim_trailing = self.copy_trim_trailing,
+            copy_on_select = self.copy_on_select,
             confirm_close_running = self.confirm_close_running,
             follow_terminal_cwd = self.follow_terminal_cwd,
             cd_fuzzy_match = self.cd_fuzzy_match,
             shell_enhancement = self.shell_enhancement,
             enable_diagnostics = self.enable_diagnostics,
-            history_hint_mode = yaml_quoted(&self.history_hint_mode),
             tab_double_click_action = yaml_quoted(&self.tab_double_click_action),
             host_sub_tabs = self.host_sub_tabs,
             new_tab_inherit_cwd = self.new_tab_inherit_cwd,
@@ -855,13 +853,61 @@ pub fn reset_data_if_outdated(app: &AppHandle) -> bool {
     true
 }
 
+/// 解析 config.yaml 文本，并把旧版保活键迁移为新键。
+///
+/// 保活间隔的单位从分钟改为秒后，旧键 `keepaliveMinutes` 不再被 serde 识别；
+/// 若直接反序列化，用户已经设置的有效值会静默回落为 0。这里在反序列化前先做键迁移，
+/// 让升级后的连接仍按用户设置的间隔发送心跳。
+///
+/// # 返回
+/// `(配置, 是否迁移了旧键)`；`migrated = true` 时调用方应把配置回写到磁盘，
+/// 否则旧键会一直留在文件里，每次启动都要重新迁移。
+///
+/// # 错误
+/// YAML 语法错误、顶层不是映射或字段类型不匹配时返回 serde 错误，由调用方回退默认配置。
+fn parse_config_yaml(text: &str) -> Result<(AppConfig, bool), serde_yaml::Error> {
+    let mut value: serde_yaml::Value = serde_yaml::from_str(text)?;
+    let migrated = migrate_legacy_keepalive(&mut value);
+    let config = serde_yaml::from_value(value)?;
+    Ok((config, migrated))
+}
+
+/// 把 YAML 映射里的旧键 `keepaliveMinutes` 就地换算为 `keepaliveSecs`。
+///
+/// - 新键已存在时以新键为准，不迁移（避免覆盖用户手改的新值）；
+/// - `-1` 是「永久保持」的哨兵值，原样保留，不参与 ×60 换算；
+/// - 旧值不是整数时放弃迁移，由 serde 的 `default` 补 0。
+///
+/// 返回是否真的写入了新键。
+fn migrate_legacy_keepalive(value: &mut serde_yaml::Value) -> bool {
+    let Some(map) = value.as_mapping_mut() else {
+        return false;
+    };
+    let new_key = serde_yaml::Value::String("keepaliveSecs".into());
+    if map.contains_key(&new_key) {
+        return false;
+    }
+    let legacy_key = serde_yaml::Value::String("keepaliveMinutes".into());
+    let Some(minutes) = map.get(&legacy_key).and_then(serde_yaml::Value::as_i64) else {
+        return false;
+    };
+    let secs = if minutes < 0 {
+        -1
+    } else {
+        minutes.saturating_mul(60)
+    };
+    map.remove(&legacy_key);
+    map.insert(new_key, serde_yaml::Value::from(secs));
+    true
+}
+
 impl ConfigState {
     /// 加载配置：文件缺失（首次启动）或解析失败 → 用默认值，并补写一份可编辑模板
     pub fn load(app: &AppHandle) -> Self {
         let path = resolve_config_path(app);
         let (mut config, need_write) = match std::fs::read_to_string(&path) {
-            Ok(text) => match serde_yaml::from_str::<AppConfig>(&text) {
-                Ok(c) => (c, false),
+            Ok(text) => match parse_config_yaml(&text) {
+                Ok((c, migrated)) => (c, migrated),
                 Err(e) => {
                     log::warn!("config: 解析 {} 失败，回退默认配置: {e}", path.display());
                     (AppConfig::default(), true)
@@ -903,6 +949,12 @@ impl ConfigState {
             .lock()
             .map(|c| c.shell_enhancement)
             .unwrap_or(false)
+    }
+
+    /// 当前 SSH 保活间隔（秒）：0 = 不主动保活，-1 = 永久保持，正数 = 心跳间隔。
+    /// 建连时由 `client_config` 直接换算为 russh 的 keepalive 参数；锁中毒时回落到 0（与默认一致）。
+    pub fn keepalive_secs(&self) -> i64 {
+        self.config.lock().map(|c| c.keepalive_secs).unwrap_or(0)
     }
 
     /// 当前是否开启诊断日志（cursor-trace 黑匣子）：启动加载配置时同步到收集开关
@@ -1052,8 +1104,8 @@ mod tests {
             terminal_font_size: 1,
             scrollback_lines: 10,
             connect_timeout_secs: 0,
+            keepalive_secs: -5,
             cursor_style: "bogus".into(),
-            history_hint_mode: "bogus".into(),
             ..Default::default()
         };
         c.sanitize();
@@ -1062,8 +1114,32 @@ mod tests {
         assert_eq!(c.scrollback_lines, 1_000);
         // 超时至少 1 秒，避免 0 导致立即失败
         assert_eq!(c.connect_timeout_secs, 1);
+        // 保活下限是 -1（永久保持），比 -1 更小的值收敛到 -1
+        assert_eq!(c.keepalive_secs, -1);
+        c.keepalive_secs = 99999;
+        c.sanitize();
+        // 上限 3600 秒（60 分钟）：再长已经失去「短于 NAT 回收时间」的意义
+        assert_eq!(c.keepalive_secs, 3600);
         assert_eq!(c.cursor_style, "bar");
-        assert_eq!(c.history_hint_mode, "list");
+    }
+
+    #[test]
+    fn parse_config_migrates_legacy_keepalive_minutes() {
+        // 旧键按分钟记录，迁移后换算成秒
+        let (c, migrated) = parse_config_yaml("keepaliveMinutes: 2\n").expect("YAML 应可解析");
+        assert!(migrated);
+        assert_eq!(c.keepalive_secs, 120);
+
+        // -1 是「永久保持」的哨兵值，不参与 ×60 换算
+        let (c, migrated) = parse_config_yaml("keepaliveMinutes: -1\n").expect("YAML 应可解析");
+        assert!(migrated);
+        assert_eq!(c.keepalive_secs, -1);
+
+        // 新键已存在时以新键为准，旧键不再覆盖
+        let (c, migrated) =
+            parse_config_yaml("keepaliveMinutes: 2\nkeepaliveSecs: 30\n").expect("YAML 应可解析");
+        assert!(!migrated);
+        assert_eq!(c.keepalive_secs, 30);
     }
 
     #[test]
@@ -1148,7 +1224,6 @@ mod tests {
         assert_eq!(cfg.theme, "latte");
         assert_eq!(cfg.terminal_font_size, 14);
         assert_eq!(cfg.shortcuts.command_palette, "Ctrl+Shift+P");
-        assert_eq!(cfg.history_hint_mode, "list");
         assert!(
             cfg.warn_root,
             "root 预警默认开启，旧配置缺字段时应补默认值 true"
@@ -1166,14 +1241,12 @@ mod tests {
         assert!(text.contains(&format!("  paste: \"{}\"", cfg.shortcuts.paste)));
         assert!(text.contains("shellEnhancement: false"));
         assert!(text.contains("cdFuzzyMatch: false"));
-        assert!(text.contains("historyHintMode: \"list\""));
         assert!(text.contains("warnRoot: true"));
         assert!(text.contains("baseUrl: \"\""));
         assert!(text.contains(&format!("  aiMode: \"{}\"", cfg.shortcuts.ai_mode)));
         let back: AppConfig = serde_yaml::from_str(&text).unwrap();
         assert_eq!(back.theme, cfg.theme);
         assert_eq!(back.terminal_font_size, cfg.terminal_font_size);
-        assert_eq!(back.history_hint_mode, cfg.history_hint_mode);
         assert_eq!(back.shortcuts.paste, cfg.shortcuts.paste);
         assert_eq!(back.shortcuts.ai_mode, cfg.shortcuts.ai_mode);
         assert_eq!(back.warn_root, cfg.warn_root);

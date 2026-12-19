@@ -1,0 +1,205 @@
+/*
+ * 主区子标签栏通用样式：会话子标签与文件穿梭子标签共用，保证两处视觉完全一致。
+ * 由 main.ts 全局引入一次；这些类名只在这两个组件里使用，组件内仍有 scoped
+ * 状态样式（拖放目标、断线红点、重命名输入框等）在其之上覆盖。
+ */
+
+/* 包裹层：左右箭头作为独立 flex 项占位，tabbar 自身负责横向滚动（箭头不遮挡 tab 内容） */
+.tabbar-wrap {
+  display: flex;
+  align-items: stretch;
+  flex-shrink: 0;
+  /* 栏底分隔线放包裹层：tabbar 自身不带 border，标签下沿直接贴这条线；
+     颜色用 --bg-base，让选中子标签和下方内容连成一体 */
+  border-bottom: 1px solid var(--bg-base);
+}
+.tabbar-wrap .pane-tabbar {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 新建子标签按钮：紧跟最后一个标签（浏览器式），与滚动箭头同高同底色 */
+.tab-new {
+  flex-shrink: 0;
+  width: 26px;
+  padding: 0;
+  border: none;
+  background: var(--bg-panel);
+  color: var(--fg-muted);
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  cursor: default;
+  user-select: none;
+}
+.tab-new svg {
+  width: 12px;
+  height: 12px;
+  transition: transform 0.12s ease;
+}
+.tab-new:active svg {
+  /* 点击时加号直接放大，松手回弹 */
+  transform: scale(1.4);
+}
+.tab-new svg path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.tab-new:hover {
+  /* 与普通标签的悬停色一致 */
+  background: var(--tab-hover-bg, var(--hover));
+  color: var(--fg);
+}
+.tab-new:active:not(:disabled) {
+  /* 按下时与选中标签同色，形成“按进去”的反馈 */
+  background: var(--bg-base);
+  color: var(--fg);
+}
+.tab-new:disabled {
+  color: var(--fg-subtle);
+}
+.tab-new:disabled:hover {
+  background: var(--bg-panel);
+  color: var(--fg-subtle);
+}
+
+/* 左右滚动箭头：与标签条同高同底色，hover 提亮（仅在标签溢出时渲染） */
+.tab-arrow {
+  flex-shrink: 0;
+  width: 20px;
+  padding: 0;
+  border: none;
+  background: var(--bg-panel);
+  color: var(--fg-muted);
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
+  user-select: none;
+}
+.tab-arrow svg {
+  width: 12px;
+  height: 12px;
+}
+/* SVG chevron：线条箭头，比字符更规整、不同字体下也不会走形 */
+.tab-arrow svg path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tab-arrow:hover {
+  background: var(--bg-panel);
+  color: var(--fg);
+}
+/* 溢出出现左右箭头时，首个子标签与左侧箭头之间留出呼吸间距 */
+.pane-tabbar.has-overflow {
+  padding-left: 6px;
+}
+/* 滚到边界：按钮保留占位但禁用，避免箭头消失后连点误触最右 tab 的 × 关闭 */
+.tab-arrow:disabled {
+  color: var(--fg-subtle);
+}
+.tab-arrow:disabled:hover {
+  background: var(--bg-panel);
+  color: var(--fg-subtle);
+}
+
+/* 标签条：横向滚动，滚动条隐藏，由滚轮/触控板驱动 */
+.pane-tabbar {
+
+  display: flex;
+  align-items: stretch;
+  gap: 1px;
+  /* 顶部不留内边距：子标签直接贴住卡片上沿；左侧默认不留白，首个子标签与容器左缘齐平 */
+  padding: 0 6px 0 0;
+  /* 取 --bg-panel 对应 VSCode 的「编辑器组标签栏底色」，与标题栏和编辑区都不同 */
+  background: var(--bg-panel);
+  overflow-x: auto;
+  /* tab 栏不显示滚动条：横向滚动由滚轮/触控板驱动，无需拖拽滚动条 */
+}
+/* Chromium/WebView2：原生条压成 0 高，完全隐藏 */
+.pane-tabbar::-webkit-scrollbar {
+  height: 0;
+}
+.pane-tabbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.pane-tabbar::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 3px;
+}
+/* 隐藏滚动条两端的三角形箭头按钮（原生样式的主要违和来源） */
+.pane-tabbar::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* 单个子标签 */
+.t-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  /* 子标签栏高度收窄：垂直内边距 5px → 3px，行高压到 1.3 */
+  padding: 3px 7px 3px 9px;
+  max-width: 180px;
+  font-size: calc(var(--ui-font-size) - 1px);
+  line-height: 1.3;
+  color: var(--fg-muted);
+  /* 未选中标签：介于标签栏与选中色之间的过渡色，与主标签栏共用同一组主题变量 */
+  background: var(--tab-inactive-bg, var(--bg-elevated));
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  cursor: default;
+  user-select: none;
+  white-space: nowrap;
+}
+.t-tab:hover {
+  /* 悬停再向选中色靠近一步，反馈比未选中态更亮 */
+  background: var(--hover);
+  background: var(--tab-hover-bg, var(--hover));
+}
+.t-tab.is-active {
+  color: var(--fg);
+  /* 与主窗体/内容背景同色（深色主题更暗、浅色主题更亮），未选中标签用过渡色 */
+  background: var(--bg-base);
+  border-color: transparent;
+  border-radius: 8px 8px 0 0;
+}
+.t-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* tab 标题前的 Nerd Fonts 图标，需本机装有 Nerd Font */
+.t-ico {
+  flex-shrink: 0;
+  font-family: var(--nerd-font);
+  font-size: var(--ui-font-size);
+  color: var(--accent);
+  line-height: 1;
+}
+.t-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  font-size: calc(var(--ui-font-size) + 1px);
+  line-height: 1;
+  color: var(--fg-dim);
+  flex-shrink: 0;
+}
+.t-close:hover {
+  background: var(--border-strong);
+  color: var(--fg);
+}

@@ -34,6 +34,8 @@ export const enDialogs: Record<string, string> = {
   "dialog.host.namePlaceholder": "e.g. prod-web-01 (defaults to user@IP)",
   "dialog.host.groupLabel": "Group",
   "dialog.host.groupPlaceholder": "Group (optional; empty = top level; / for levels, e.g. env/region)",
+  "dialog.host.remarkLabel": "Remark",
+  "dialog.host.remarkPlaceholder": "Remark (optional; shown when hovering the host, up to 255 characters)",
   "dialog.host.x11Label": "X11 forwarding",
   "dialog.host.x11HintPrefix": "Open",
   "dialog.host.x11HintLink": "Settings",
