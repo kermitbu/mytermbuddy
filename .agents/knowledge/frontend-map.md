@@ -21,7 +21,7 @@
 | `termRegistry.ts` | 终端非响应式注册表：当前可见终端的只读文本、字符标记、命令粗体段与命令组、折叠状态（按会话隔离）、cwd 等，供面板与快捷键读取；派发前端可取消定位事件 `SEARCH_LOCATE_EVENT`（`detail: { sessionId, lineNo }`，搜索点击时通知折叠画布先展开并定位） |
 | `commandHistoryStore.ts` | 命令历史、按 pane 建议与一键重新执行、历史提示前缀匹配 |
 | `quickCommandStore.ts` | 快速命令分组与条目（SQLite 读写）、发送到活动终端 |
-| `dirCompareStore.ts` | 文件穿梭：页面内多子标签（每个子标签一对主机），子标签内左右独立的端点/路径/条目/选择集/加载状态（各带 generation）、递归对比结果、传输与冲突处理、按 transferId 派发 `dir-compare-transfer-*` |
+| `dirCompareStore.ts` | 文件穿梭：页面内多子标签（每个子标签一对主机），子标签内左右独立的端点/路径/条目/选择集/加载状态（各带 generation）、同步进入开关、传输与冲突处理、按 transferId 派发 `dir-compare-transfer-*` |
 | `aiStore.ts` | AI 模式：输入栏状态、流式回复（`ai-stream`）、在终端展示与执行建议 |
 | `gitAiStore.ts` | `git commit` 时 AI 提交信息气泡状态与动作 |
 | `pinnedStore.ts` | 固定连接快照；新窗口启动时按快照自动恢复 |
@@ -47,7 +47,7 @@
 | `CommandHistoryPanel.vue` | 命令历史面板 |
 | `QuickCommandsPanel.vue` | 快速命令面板 |
 | `ResourceMonitorPanel.vue` | 资源监控面板（绑定活动会话，群发时隐藏） |
-| `DirComparePanel.vue` | 文件穿梭面板：顶部子标签条（新建/关闭/切换一对主机，样式与滚动行为与会话子标签共用 `tab-bar-shared.css` / `lib/tabBarScroll.ts`）、左右双栏浏览与对比、中间对比/穿梭按钮、右键复制到另一侧 |
+| `DirComparePanel.vue` | 文件穿梭面板：顶部子标签条（新建/关闭/切换一对主机，样式与滚动行为与会话子标签共用 `tab-bar-shared.css` / `lib/tabBarScroll.ts`）、左右双栏浏览（列表虚拟滚动）、中间同步/穿梭/删除/清空按钮、右键复制到另一侧 |
 | `BroadcastView.vue` / `BroadcastTargetDialog.vue` | 群发主区网格视图与目标选择对话框 |
 | `SettingsPage.vue` / `FeedbackPage.vue` | 主区标签型页面：设置中心（含外观、终端、快捷键、文件穿梭等分组）、反馈页 |
 | `CommandCenter.vue` / `ShortcutConflictToast.vue` / `StatusTips.vue` | 标题栏命令中心、快捷键冲突提示、标题栏提示轮播 |

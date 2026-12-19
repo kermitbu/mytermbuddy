@@ -381,7 +381,6 @@ fn main() {
             sftp::sftp_edit_list,
             sftp_endpoint::sftp_prepare,
             sftp_endpoint::sftp_release,
-            dir_compare::dir_compare_hash,
             dir_compare::dir_compare_transfer_start,
             dir_compare::dir_compare_transfer_cancel,
             dir_compare::dir_compare_transfer_resolve,

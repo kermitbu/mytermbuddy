@@ -229,7 +229,6 @@ const SECTIONS = [
   { id: "connection", label: "settings.section.connection" },
   { id: "x11", label: "settings.section.x11" },
   { id: "system", label: "settings.section.system" },
-  { id: "fileShuttle", label: "settings.section.fileShuttle" },
   { id: "ai", label: "settings.section.ai" },
   { id: "shortcuts", label: "settings.section.shortcuts" },
 ] as const;
@@ -807,23 +806,6 @@ watch(
               {{ t("settings.system.dataDir.save") }}
             </button>
             <span v-if="dataDirMsg" class="setting-hint">{{ dataDirMsg }}</span>
-          </div>
-        </div>
-      </section>
-
-      <!-- ===== 文件穿梭 ===== -->
-      <section class="settings-group" data-section="fileShuttle">
-        <h2 class="group-title">{{ t("settings.section.fileShuttle") }}</h2>
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">{{ t("settings.fileShuttle.rule.name") }}</div>
-            <div class="setting-desc">{{ t("settings.fileShuttle.rule.desc") }}</div>
-          </div>
-          <div class="setting-control">
-            <select v-model="cfg.config.compareRule">
-              <option value="count">{{ t("dirCompare.ruleCount") }}</option>
-              <option value="content">{{ t("dirCompare.ruleContent") }}</option>
-            </select>
           </div>
         </div>
       </section>

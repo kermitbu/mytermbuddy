@@ -2,14 +2,13 @@
  * DirCompare Store —— 双栏文件穿梭/同步的状态与 IPC 封装。
  *
  * - 页面内支持多个子标签：每个子标签独立管理一对主机，拥有自己的左右端点、路径、
- *   目录条目、勾选、对比统计、传输进度与冲突决策；切换子标签不串状态。
+ *   目录条目、勾选、同步进入开关、传输进度与冲突决策；切换子标签不串状态。
  * - 左右两侧各自维护端点、当前路径、目录条目与加载状态：任一侧切换机器/进入目录
  *   只刷新本侧，不触碰另一侧；远端连接复用 sftp_prepare 建立的 ep_ 无 PTY 会话，
- *   列目录复用 sftp_list，内容一致性复用 dir_compare_hash 流式摘要。
+ *   列目录复用 sftp_list。
  * - 本机 Windows 的根用一个虚拟「我的电脑」展示（path 为空串），列表由 local_drives
  *   返回所有盘符，每个盘符就是一条可进入的路径；其它平台根目录为 `/`。
- * - 对比按钮显式触发递归配对：两侧当前目录各递归列树，按相对路径配对并按规则判定
- *   差异；content 规则只对同尺寸文件并发 4 路算摘要。
+ * - 同步进入由面板层实现：一侧进入直接子目录时，按另一侧当前目录的同名子目录跟随。
  * - 穿梭传输统一交给后端 dir_compare_transfer_start：本机 tokio::fs 与远端 SFTP 在后端
  *   按 64KB 分块互传，字节不经过前端 IPC（也就没有 25MB 上限）；本 store 只收进度/冲突/
  *   完成/错误事件并按 transferId 派发给对应子标签，冲突决策通过
@@ -62,29 +61,16 @@ export interface CompareEndpoint {
   candidate?: RemoteCandidate;
 }
 
-/** 单侧条目状态：none 表示尚未对比（普通目录浏览），其余为对比结果 */
-export type CompareStatus = "leftOnly" | "rightOnly" | "same" | "diff" | "none";
-
 /** 单侧列表条目（左右两栏各自维护，互不混用） */
 export interface SideEntry {
-  /** 相对当前选择路径的相对路径：浏览模式即条目名；对比模式为递归相对路径 */
+  /** 相对当前选择路径的相对路径：即条目名（同名目录同步按它匹配） */
   relPath: string;
   name: string;
   isDir: boolean;
   isSymlink: boolean;
   size: number;
-  status: CompareStatus;
   /** 该条目完整路径（浏览时即根路径 + 名称，日志/进入目录/穿梭直接用） */
   path: string;
-}
-
-/** 对比统计（最近一次对比结果；切换任一侧目录会清零） */
-export interface CompareStats {
-  total: number;
-  leftOnly: number;
-  rightOnly: number;
-  same: number;
-  diff: number;
 }
 
 /** 穿梭进度（完全由后端事件驱动） */
@@ -119,10 +105,8 @@ export interface DirCompareTab {
   /** 已就绪的远端 key → sessionId */
   prepared: Record<string, string>;
   connecting: string[];
-  stats: CompareStats;
-  analyzing: boolean;
-  /** content 规则下已完成的哈希对数，用于界面显示进度 */
-  hashedPairs: number;
+  /** 同步进入：一侧进入子目录时，另一侧自动跟随进入同名子目录（每个子标签独立开关） */
+  syncFollow: boolean;
   notice: string;
   progress: CompareProgress | null;
   transferring: boolean;
@@ -132,15 +116,6 @@ export interface DirCompareTab {
   /** 每侧独立的选择集：左右同名条目互不影响 */
   selectedLeft: Set<string>;
   selectedRight: Set<string>;
-}
-
-/** 目录遍历得到的扁平文件（含相对路径，统一用 `/` 分隔） */
-interface ListedFile {
-  relPath: string;
-  name: string;
-  isDir: boolean;
-  isSymlink: boolean;
-  size: number;
 }
 
 /** 后端列目录条目字段（local_list 与 sftp_list 完全一致，均 snake_case） */
@@ -208,12 +183,6 @@ interface TransferErrorPayload {
 /** 冲突决策字符串（与 Rust TransferDecisionKind::parse 严格对应） */
 export type DirCompareDecision = "overwrite" | "skip" | "overwrite_all" | "skip_all" | "cancel";
 
-/** 目录遍历护栏：防止异常软链/深层目录让对比无限进行 */
-const MAX_ENTRIES = 5000;
-const MAX_DEPTH = 24;
-/** 内容哈希并发上限：避免一次发出过多 IPC 冲垮 WebView */
-const HASH_CONCURRENCY = 4;
-
 /** 当前前端运行平台是否为 Windows（本机虚拟「我的电脑」盘符列表只在 Windows 成立） */
 const IS_WINDOWS = typeof navigator !== "undefined" && /win/i.test(navigator.platform);
 
@@ -239,18 +208,8 @@ const rootPathFor = (endpoint: CompareEndpoint): string =>
 const newTransferId = (): string =>
   `dc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
-/** 空对比统计 */
-const emptyStats = (): CompareStats => ({
-  total: 0,
-  leftOnly: 0,
-  rightOnly: 0,
-  same: 0,
-  diff: 0,
-});
-
-/** 子标签内部运行时（不参与渲染：generation 与提示计时器） */
+/** 子标签内部运行时（不参与渲染：代数与提示计时器） */
 interface TabRuntime {
-  compareGeneration: number;
   sideGeneration: Record<SideName, number>;
   /** 连接回收代数：释放在途时自增，用于丢弃“回收之后才连上”的临时连接 */
   releaseGeneration: number;
@@ -271,7 +230,6 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     const existing = runtimes.get(tab);
     if (existing) return existing;
     const created: TabRuntime = {
-      compareGeneration: 0,
       sideGeneration: { left: 0, right: 0 },
       releaseGeneration: 0,
       noticeTimer: null,
@@ -297,9 +255,7 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
       rightLoading: false,
       prepared: {},
       connecting: [],
-      stats: emptyStats(),
-      analyzing: false,
-      hashedPairs: 0,
+      syncFollow: false,
       notice: "",
       progress: null,
       transferring: false,
@@ -346,13 +302,6 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
         runtime.noticeTimer = null;
       }, 5000);
     }
-  };
-
-  /** 让在途对比失效：任一侧切换目录时调用，避免旧的递归对比结果覆盖刚打开的目录 */
-  const cancelCompare = (tab: DirCompareTab) => {
-    const runtime = runtimeOf(tab);
-    runtime.compareGeneration += 1;
-    if (tab.analyzing) tab.analyzing = false;
   };
 
   const entriesOf = (tab: DirCompareTab, side: SideName): SideEntry[] =>
@@ -493,54 +442,12 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     return await invoke<RawEntry[]>("sftp_list", { sessionId: sid, path });
   };
 
-  /** 递归收集一侧文件/目录，扁平化为「相对路径 → 条目」（仅对比时使用） */
-  const listTree = async (
-    tab: DirCompareTab,
-    endpoint: CompareEndpoint,
-    root: string,
-  ): Promise<Map<string, ListedFile>> => {
-    const out = new Map<string, ListedFile>();
-    const stack: { path: string; rel: string; depth: number }[] = [
-      { path: root, rel: "", depth: 0 },
-    ];
-    while (stack.length && out.size < MAX_ENTRIES) {
-      const { path, rel, depth } = stack.pop()!;
-      let items: RawEntry[];
-      try {
-        items = await listOne(tab, endpoint, path);
-      } catch (err) {
-        setNotice(
-          tab,
-          t("dirCompare.listFailed", { name: endpoint.label, path, msg: String(err) }),
-        );
-        break;
-      }
-      for (const item of items) {
-        if (out.size >= MAX_ENTRIES) break;
-        const childRel = rel ? `${rel}/${item.name}` : item.name;
-        const listed: ListedFile = {
-          relPath: childRel,
-          name: item.name,
-          isDir: item.is_dir,
-          isSymlink: item.is_symlink,
-          size: item.size ?? 0,
-        };
-        out.set(childRel, listed);
-        if (item.is_dir && depth < MAX_DEPTH) {
-          stack.push({ path: joinRel(path, item.name), rel: childRel, depth: depth + 1 });
-        }
-      }
-    }
-    return out;
-  };
-
   // ===== 单侧浏览（左右互不影响） =====
 
   /**
    * 刷新某一侧的目录内容：只更新该子标签的该侧 path / 条目 / loading 状态，另一侧完全不动。
    * - Windows 本机且 path 为空：展示虚拟「我的电脑」，列出所有盘符；
    * - 其它情况：列当前目录的直接子项（local_list / sftp_list）。
-   * 任一侧开始浏览都会取消该子标签在途的递归对比，防止旧对比结果回写覆盖新目录。
    */
   const browse = async (
     tab: DirCompareTab,
@@ -548,7 +455,6 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     endpoint: CompareEndpoint,
     rawPath: string,
   ): Promise<void> => {
-    cancelCompare(tab);
     const runtime = runtimeOf(tab);
     runtime.sideGeneration[side] += 1;
     const gen = runtime.sideGeneration[side];
@@ -562,9 +468,6 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
       tab.rightLoading = true;
       tab.rightEntries = [];
     }
-    // 目录变化后旧的对比统计不再对应当前视图
-    tab.stats = emptyStats();
-    tab.hashedPairs = 0;
     setNotice(tab, "");
 
     const finishLoading = () => {
@@ -589,7 +492,6 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
           isDir: true,
           isSymlink: false,
           size: 0,
-          status: "none" as const,
           path: drive.path,
         }));
       } else {
@@ -601,7 +503,6 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
           isDir: item.is_dir,
           isSymlink: item.is_symlink,
           size: item.size ?? 0,
-          status: "none" as const,
           path: joinRel(path, item.name),
         }));
       }
@@ -633,180 +534,6 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     if (side === "left") tab.leftKey = endpoint.key;
     else tab.rightKey = endpoint.key;
     await browse(tab, side, endpoint, rootPathFor(endpoint));
-  };
-
-  /** 手工输入路径回车或点击上级后，只刷新指定侧 */
-  const openPath = async (
-    tab: DirCompareTab,
-    side: SideName,
-    endpoint: CompareEndpoint,
-  ): Promise<void> => {
-    await browse(tab, side, endpoint, side === "left" ? tab.leftPath : tab.rightPath);
-  };
-
-  // ===== 对比分析 =====
-
-  /** 计算单个文件摘要：本机/远端统一走 dir_compare_hash（流式 SHA-256） */
-  const hashOf = async (
-    tab: DirCompareTab,
-    endpoint: CompareEndpoint,
-    fullPath: string,
-  ): Promise<string> => {
-    return await invoke<string>("dir_compare_hash", {
-      endpoint: transferEndpointOf(tab, endpoint),
-      path: fullPath,
-    });
-  };
-
-  /**
-   * 执行一次对比：对两侧当前目录递归列树，按相对路径配对并按规则判定状态。
-   * content 规则下只对「两侧都有且大小相同」的文件算摘要，4 路并发；
-   * generation ++ 后旧任务自动放弃写入，避免快速重开/切路径时结果错乱。
-   * 结果分别写回该子标签的 leftEntries / rightEntries，各自只含本侧存在的条目。
-   */
-  const analyze = async (
-    tab: DirCompareTab,
-    find: (key: string) => CompareEndpoint | undefined,
-    rule: string,
-  ) => {
-    if (tab.analyzing) return;
-    const left = find(tab.leftKey);
-    const right = find(tab.rightKey);
-    if (!left || !right) {
-      setNotice(tab, t("dirCompare.needEndpoints"));
-      return;
-    }
-    const leftRoot = normalizePath(left, tab.leftPath);
-    const rightRoot = normalizePath(right, tab.rightPath);
-    if (!leftRoot || !rightRoot) {
-      setNotice(tab, t("dirCompare.needPath"));
-      return;
-    }
-    const runtime = runtimeOf(tab);
-    tab.analyzing = true;
-    runtime.compareGeneration += 1;
-    const gen = runtime.compareGeneration;
-    // 取消两侧在途的单侧浏览，避免旧目录结果覆盖对比结果
-    runtime.sideGeneration.left += 1;
-    runtime.sideGeneration.right += 1;
-    tab.leftLoading = false;
-    tab.rightLoading = false;
-    tab.hashedPairs = 0;
-    tab.leftEntries = [];
-    tab.rightEntries = [];
-    tab.stats = emptyStats();
-    setNotice(tab, "");
-    try {
-      const leftSid = await prepareEndpoint(tab, left);
-      if (leftSid === null || gen !== runtime.compareGeneration) return;
-      const rightSid = await prepareEndpoint(tab, right);
-      if (rightSid === null || gen !== runtime.compareGeneration) return;
-      const [leftMap, rightMap] = await Promise.all([
-        listTree(tab, left, leftRoot),
-        listTree(tab, right, rightRoot),
-      ]);
-      if (gen !== runtime.compareGeneration) return;
-
-      const allKeys = new Set([...leftMap.keys(), ...rightMap.keys()]);
-      const leftResult: SideEntry[] = [];
-      const rightResult: SideEntry[] = [];
-      const statusRecords: { status: CompareStatus }[] = [];
-      const hashTargets: {
-        relPath: string;
-        leftEntry: SideEntry;
-        rightEntry: SideEntry;
-        record: { status: CompareStatus };
-      }[] = [];
-
-      for (const relPath of allKeys) {
-        const l = leftMap.get(relPath);
-        const r = rightMap.get(relPath);
-        const status: CompareStatus = !r
-          ? "leftOnly"
-          : !l
-            ? "rightOnly"
-            : rule === "content" && l.size === r.size
-              ? "diff" // 先标记为待定，哈希完成后改写
-              : "same";
-        const record = { status };
-        statusRecords.push(record);
-        let leftEntry: SideEntry | undefined;
-        let rightEntry: SideEntry | undefined;
-        if (l) {
-          leftEntry = {
-            relPath,
-            name: l.name,
-            isDir: l.isDir,
-            isSymlink: l.isSymlink,
-            size: l.size,
-            status,
-            path: joinRel(leftRoot, relPath),
-          };
-          leftResult.push(leftEntry);
-        }
-        if (r) {
-          rightEntry = {
-            relPath,
-            name: r.name,
-            isDir: r.isDir,
-            isSymlink: r.isSymlink,
-            size: r.size,
-            status,
-            path: joinRel(rightRoot, relPath),
-          };
-          rightResult.push(rightEntry);
-        }
-        if (rule === "content" && l && r && l.size === r.size && !l.isDir && leftEntry && rightEntry) {
-          hashTargets.push({ relPath, leftEntry, rightEntry, record });
-        }
-      }
-      tab.leftEntries = leftResult;
-      tab.rightEntries = rightResult;
-
-      if (gen === runtime.compareGeneration && hashTargets.length) {
-        let cursor = 0;
-        const workers = Array.from({ length: Math.min(HASH_CONCURRENCY, hashTargets.length) }, () =>
-          (async () => {
-            while (gen === runtime.compareGeneration && cursor < hashTargets.length) {
-              const target = hashTargets[cursor++];
-              try {
-                const [lh, rh] = await Promise.all([
-                  hashOf(tab, left, target.leftEntry.path),
-                  hashOf(tab, right, target.rightEntry.path),
-                ]);
-                if (gen === runtime.compareGeneration) {
-                  const nextStatus: CompareStatus = lh === rh ? "same" : "diff";
-                  target.record.status = nextStatus;
-                  target.leftEntry.status = nextStatus;
-                  target.rightEntry.status = nextStatus;
-                }
-              } catch (err) {
-                if (gen === runtime.compareGeneration) {
-                  setNotice(tab, t("dirCompare.hashFailed", { path: target.relPath, msg: String(err) }));
-                }
-              }
-              if (gen === runtime.compareGeneration) {
-                tab.hashedPairs += 1;
-                // 条目对象就地改了 status，整体替换数组以触发 Vue 更新（左右各自替换）
-                tab.leftEntries = [...leftResult];
-                tab.rightEntries = [...rightResult];
-              }
-            }
-          })(),
-        );
-        await Promise.all(workers);
-      }
-      if (gen === runtime.compareGeneration) {
-        const next = emptyStats();
-        for (const record of statusRecords) {
-          next.total += 1;
-          if (record.status !== "none") next[record.status] += 1;
-        }
-        tab.stats = next;
-      }
-    } finally {
-      if (gen === runtime.compareGeneration) tab.analyzing = false;
-    }
   };
 
   /**
@@ -902,9 +629,8 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
 
   // ===== 子标签关闭与页面清理 =====
 
-  /** 清理单个子标签：取消在途对比/列目录并回收自建连接（传输任务持有 Arc，可安全摘除） */
+  /** 清理单个子标签：取消在途列目录并回收自建连接（传输任务持有 Arc，可安全摘除） */
   const releaseTab = async (tab: DirCompareTab) => {
-    cancelCompare(tab);
     const runtime = runtimeOf(tab);
     runtime.sideGeneration.left += 1;
     runtime.sideGeneration.right += 1;
@@ -1059,9 +785,7 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     selectAll,
     clearSelection,
     selectEndpoint,
-    openPath,
     browse,
-    analyze,
     shuttle,
     remove,
     resolveConflict,

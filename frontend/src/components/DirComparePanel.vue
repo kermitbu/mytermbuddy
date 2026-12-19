@@ -22,7 +22,6 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { usePaneStore, type PaneNode } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
-import { useConfigStore } from "../stores/configStore";
 import {
   useDirCompareStore,
   type CompareEndpoint,
@@ -37,7 +36,6 @@ import { useTabBarScroll } from "../lib/tabBarScroll";
 
 const pane = usePaneStore();
 const session = useSessionStore();
-const cfg = useConfigStore();
 const store = useDirCompareStore();
 /** 当前激活子标签：模板内直接读写其状态，切换子标签即切换整组状态 */
 const tab = computed<DirCompareTab>(() => store.activeTab);
@@ -124,18 +122,52 @@ const pathPlaceholder = (side: SideName): string => {
 
 /** 某侧是否已选择端点：未选时该侧输入/按钮禁用，列表区显示引导提示 */
 const hasEndpoint = (side: SideName): boolean => !!endpointOf(side);
+
+/** 同步进入开关：状态随子标签保存，切换子标签互不影响 */
+const toggleSyncFollow = () => {
+  tab.value.syncFollow = !tab.value.syncFollow;
+};
+
+/** 目标路径是否为 from 的直接子目录；是则返回子目录名，否则 null */
+const directChildName = (from: string, target: string): string | null => {
+  const base = from.replace(/\/+$/, "");
+  const full = target.replace(/\/+$/, "");
+  if (!full) return null;
+  if (base) {
+    if (!full.startsWith(`${base}/`)) return null;
+    const rest = full.slice(base.length + 1);
+    return rest && !rest.includes("/") ? rest : null;
+  }
+  // 根目录（POSIX "/"）：/name 视作直接子目录
+  if (from === "/") {
+    const rest = full.replace(/^\/+/, "");
+    return rest && !rest.includes("/") ? rest : null;
+  }
+  return null;
+};
+
 /**
- * 对比前置条件：两侧都已选择端点、且都已列出文件（空目录没有可对比内容），
- * 对比进行中同样禁用，避免重复触发。
+ * 单侧导航统一入口（双击进入 / 路径回车 / 右键「进入」）：
+ * 先刷新本侧；若开启了同步进入且目标正是本侧当前目录的直接子目录，
+ * 再让另一侧进入其当前目录下的同名子目录——另一侧没有同名目录就不做任何动作。
+ * 只在「两侧当前所在目录的子目录」范围内匹配，不跨层猜测。
  */
-const canCompare = computed(
-  () =>
-    hasEndpoint("left") &&
-    hasEndpoint("right") &&
-    tab.value.leftEntries.length > 0 &&
-    tab.value.rightEntries.length > 0 &&
-    !tab.value.analyzing,
-);
+const navigateSide = (side: SideName, endpoint: CompareEndpoint, target: string) => {
+  const childName = directChildName(
+    side === "left" ? tab.value.leftPath : tab.value.rightPath,
+    target,
+  );
+  const otherSide: SideName = side === "left" ? "right" : "left";
+  const otherEndpoint = endpointOf(otherSide);
+  const follow =
+    tab.value.syncFollow && childName && otherEndpoint
+      ? entriesOf(otherSide).find((entry) => entry.isDir && entry.name === childName)
+      : undefined;
+  void store.browse(tab.value, side, endpoint, target);
+  if (follow && otherEndpoint) {
+    void store.browse(tab.value, otherSide, otherEndpoint, follow.path);
+  }
+};
 
 /** 切换机器：清空本侧选择并自动列出根目录内容（只更新本侧） */
 const onEndpointChange = (side: SideName, key: string) => {
@@ -146,18 +178,13 @@ const onEndpointChange = (side: SideName, key: string) => {
   void store.selectEndpoint(tab.value, side, endpoint);
 };
 
-/** 输入路径回车：只刷新本侧目录 */
+/** 输入路径回车：只刷新本侧目录（同步开启时另一侧跟随同名子目录） */
 const openSidePath = (side: SideName) => {
   const endpoint = endpointOf(side);
   if (!endpoint) return;
   clearSelectionOn(side);
   closeContextMenu();
-  void store.openPath(tab.value, side, endpoint);
-};
-
-/** 执行一次对比（只使用设置中心配置的规则，改规则后重新点击即生效） */
-const runAnalyze = () => {
-  void store.analyze(tab.value, findEndpoint, cfg.config.compareRule);
+  navigateSide(side, endpoint, side === "left" ? tab.value.leftPath : tab.value.rightPath);
 };
 
 // ===== 每侧独立的选择集：左右同名条目互不影响（随子标签保存） =====
@@ -229,10 +256,6 @@ const visibleEntries = (side: SideName): SideEntry[] => {
   return entriesOf(side).slice(start, end);
 };
 
-/** 状态文案与样式类（浏览模式 status=none 不显示徽标） */
-const statusLabel = (status: SideEntry["status"]): string =>
-  status === "none" ? "" : t(`dirCompare.status.${status}`);
-
 /** 人类可读的文件大小 */
 const formatSize = (bytes: number): string => {
   if (bytes < 1024) return `${bytes} B`;
@@ -241,14 +264,14 @@ const formatSize = (bytes: number): string => {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
 };
 
-/** 目录行进入该目录：直接使用条目完整路径，只刷新本侧 */
+/** 目录行进入该目录：使用条目完整路径；同步开启时另一侧跟随同名子目录 */
 const enterDir = (side: SideName, entry: SideEntry) => {
   if (!entry.isDir) return;
   const endpoint = endpointOf(side);
   if (!endpoint) return;
   clearSelectionOn(side);
   closeContextMenu();
-  void store.browse(tab.value, side, endpoint, entry.path);
+  navigateSide(side, endpoint, entry.path);
 };
 
 /** 计算上一级路径：Windows 盘符根（C:/）的上一级是虚拟「我的电脑」空路径 */
@@ -513,21 +536,6 @@ const progressPercent = (): number => {
     </div>
 
     <div class="dc-body">
-    <div v-if="tab.hashedPairs || tab.stats.total" class="dc-toolbar">
-      <span v-if="tab.hashedPairs" class="dc-hint">
-        {{ t("dirCompare.hashed", { count: tab.hashedPairs }) }}
-      </span>
-      <span class="dc-spacer" />
-      <span v-if="tab.stats.total" class="dc-hint">
-        {{ t("dirCompare.summary", {
-          total: tab.stats.total,
-          leftOnly: tab.stats.leftOnly,
-          rightOnly: tab.stats.rightOnly,
-          diff: tab.stats.diff,
-        }) }}
-      </span>
-    </div>
-
     <div class="dc-panes">
       <!-- 左栏 -->
       <section class="dc-pane">
@@ -586,7 +594,7 @@ const progressPercent = (): number => {
                 v-for="entry in visibleEntries('left')"
                 :key="entry.relPath"
                 class="dc-row"
-                :class="[`status-${entry.status}`, { selected: isSelected('left', entry.relPath) }]"
+                :class="{ selected: isSelected('left', entry.relPath) }"
                 :title="entry.path || entry.relPath"
                 @click="toggleSelect('left', entry.relPath)"
                 @dblclick="enterDir('left', entry)"
@@ -605,7 +613,6 @@ const progressPercent = (): number => {
                 >{{ fileGlyph(entry.name, entry.isDir, entry.isSymlink) }}</span>
                 <span class="dc-name">{{ entry.name }}</span>
                 <span class="dc-size">{{ entry.isDir ? "" : formatSize(entry.size) }}</span>
-                <span v-if="entry.status !== 'none'" class="dc-badge">{{ statusLabel(entry.status) }}</span>
               </div>
             </div>
           </div>
@@ -615,16 +622,17 @@ const progressPercent = (): number => {
       <!-- 中间：对比与穿梭按钮列（整体垂直居中） -->
       <div class="dc-center">
         <div class="dc-shuttle">
-          <!-- 对比：两侧都列出文件后才可点击；进度反馈在顶部 dc-toolbar 的已哈希计数 -->
+          <!-- 同步进入：开启后一侧进入子目录，另一侧跟随同名子目录（选中态用强调色） -->
           <button
             type="button"
             class="dc-icon-btn"
-            :disabled="!canCompare"
-            :title="tab.analyzing ? t('dirCompare.analyzing') : t('dirCompare.compare')"
-            :aria-label="t('dirCompare.compare')"
-            @click="runAnalyze"
+            :class="{ 'is-on': tab.syncFollow }"
+            :aria-pressed="tab.syncFollow"
+            :title="t('dirCompare.syncFollow')"
+            :aria-label="t('dirCompare.syncFollow')"
+            @click="toggleSyncFollow"
           >
-            {{ nf(NERD.compare) }}
+            {{ nf(NERD.link) }}
           </button>
           <button
             type="button"
@@ -726,7 +734,7 @@ const progressPercent = (): number => {
                 v-for="entry in visibleEntries('right')"
                 :key="entry.relPath"
                 class="dc-row"
-                :class="[`status-${entry.status}`, { selected: isSelected('right', entry.relPath) }]"
+                :class="{ selected: isSelected('right', entry.relPath) }"
                 :title="entry.path || entry.relPath"
                 @click="toggleSelect('right', entry.relPath)"
                 @dblclick="enterDir('right', entry)"
@@ -745,7 +753,6 @@ const progressPercent = (): number => {
                 >{{ fileGlyph(entry.name, entry.isDir, entry.isSymlink) }}</span>
                 <span class="dc-name">{{ entry.name }}</span>
                 <span class="dc-size">{{ entry.isDir ? "" : formatSize(entry.size) }}</span>
-                <span v-if="entry.status !== 'none'" class="dc-badge">{{ statusLabel(entry.status) }}</span>
               </div>
             </div>
           </div>
@@ -844,7 +851,6 @@ const progressPercent = (): number => {
   padding: 10px 12px;
 }
 
-.dc-toolbar,
 .dc-bottom {
   display: flex;
   align-items: center;
@@ -855,9 +861,6 @@ const progressPercent = (): number => {
 .dc-hint {
   color: var(--fg-dim);
   font-size: calc(var(--ui-font-size) - 1px);
-}
-.dc-spacer {
-  flex: 1;
 }
 /* 端点选择与路径输入：与文件管理顶部路径输入同款——透明底、仅下边框、聚焦加粗为强调色 */
 .dc-select,
@@ -972,18 +975,6 @@ const progressPercent = (): number => {
 .dc-row.selected {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
-.dc-row.status-leftOnly {
-  border-left-color: #e0af68;
-}
-.dc-row.status-rightOnly {
-  border-left-color: #7aa2f7;
-}
-.dc-row.status-diff {
-  border-left-color: #f7768e;
-}
-.dc-row.status-same {
-  border-left-color: transparent;
-}
 .dc-check {
   flex-shrink: 0;
 }
@@ -1006,11 +997,6 @@ const progressPercent = (): number => {
 .dc-size {
   color: var(--fg-dim);
   font-size: calc(var(--ui-font-size) - 2px);
-  flex-shrink: 0;
-}
-.dc-badge {
-  font-size: calc(var(--ui-font-size) - 3px);
-  color: var(--fg-dim);
   flex-shrink: 0;
 }
 .dc-empty {
@@ -1056,6 +1042,13 @@ const progressPercent = (): number => {
 }
 .dc-icon-btn.danger:hover:not(:disabled) {
   color: #f7768e;
+}
+/* 开关型按钮的选中态：与活动栏一致用强调色，不额外加底色块 */
+.dc-icon-btn.is-on {
+  color: var(--accent);
+}
+.dc-icon-btn.is-on:hover:not(:disabled) {
+  color: var(--accent);
 }
 /* 栏头工具按钮（上级 / 全选）：同一套图标风格，尺寸压到与 26px 路径输入同高 */
 .dc-icon-btn.sm {

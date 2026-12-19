@@ -69,7 +69,7 @@
 | 外观与布局 | `theme`、`language`、`uiFontSize`、`terminalFontSize`、`showLineNumbers`、`showTimestamps`、`tabDoubleClickAction`、`hostSubTabs` |
 | 终端行为 | `terminalFontSize`、`cursorStyle`、`cursorBlink`、`scrollbackLines`（默认 10000）、`copyTrimTrailing`、`copyOnSelect`、`confirmCloseRunning`、`followTerminalCwd`、`cdFuzzyMatch`、`shellEnhancement`、`defaultShell`、`historyHintMode`、`newTabInheritCwd`、`warnRoot` |
 | 连接 | `connectTimeoutSecs`、`keepaliveSecs` |
-| 效率功能 | `compareRule`（文件穿梭对比规则）、`gitAiHintSeen` |
+| 效率功能 | `gitAiHintSeen` |
 | 诊断与更新 | `enableDiagnostics`、`autoCheckUpdate` |
 | AI | `ai.baseUrl`、`ai.model`、`ai.temperature`、`ai.maxTokens`、`ai.commitFormat`、`ai.commitIssue`；API Key 存于加密存储命名空间 `ai`，不写入 YAML |
 | 快捷键 | `shortcuts.*`（见 `frontend-map.md` 与 `docs/KEYMAP.md`） |

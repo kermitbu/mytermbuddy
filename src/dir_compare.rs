@@ -10,7 +10,6 @@
 use russh_sftp::client::fs::File as SftpFile;
 use russh_sftp::client::SftpSession;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io;
 use std::path::{Component, Path};
@@ -24,9 +23,7 @@ use tokio::sync::watch;
 use crate::session::SessionRegistry;
 use crate::sftp::open_sftp;
 
-/// 单次读取块大小：64KB 是流式的有界缓冲，与分块复制口径一致。
-const HASH_CHUNK: usize = 64 * 1024;
-/// 传输分块大小：与摘要同口径，64KB 缓冲一次性分配后循环复用。
+/// 传输分块大小：64KB 缓冲一次性分配后循环复用。
 const COPY_CHUNK: usize = 64 * 1024;
 /// 进度事件节流阈值：每传 1MB 或每 100ms 最多推一次，避免高频 IPC 冲垮 WebView。
 const PROGRESS_BYTES: u64 = 1024 * 1024;
@@ -67,118 +64,6 @@ fn checked_local_path(path: &str) -> Result<(), String> {
         return Err("路径含非法组件".into());
     }
     Ok(())
-}
-
-/// 计算单个文件内容的 SHA-256 十六进制摘要。
-///
-/// # 参数
-/// - `endpoint`：文件路径所属的端点（本机或远端 SSH 会话）。
-/// - `path`：文件绝对路径；本机侧会拒绝 NUL 与 `..` 组件，远端侧仅做长度护栏。
-///   （`sftp` 端点的路径安全由 SFTP 服务端与既有 `sftp_*` command 同口径处理。）
-///
-/// # 返回
-/// 64 位小写十六进制摘要字符串；文件打不开、读取失败或端点非法时返回 `Err`。
-///
-/// # 性能
-/// async command：本地用 `tokio::fs::File`、远端用 SFTP channel，均按 64KB 分块读取，
-/// 缓冲区一次性分配后循环复用，内存恒定；不把文件字节经 IPC 传给前端。
-#[tauri::command]
-pub async fn dir_compare_hash(
-    registry: State<'_, SessionRegistry>,
-    endpoint: DirCompareEndpoint,
-    path: String,
-) -> Result<String, String> {
-    if path.is_empty() || path.len() > MAX_PATH_LEN {
-        return Err("invalid path".into());
-    }
-    match endpoint.kind.as_str() {
-        "local" => hash_local(&path).await,
-        "remote" => hash_remote(&registry, &endpoint, &path).await,
-        other => Err(format!("unknown endpoint kind: {other}")),
-    }
-}
-
-/// 本机文件摘要：使用 tokio 异步文件 IO，避免阻塞 tokio worker 线程。
-async fn hash_local(path: &str) -> Result<String, String> {
-    // 路径护栏：与 local_fs::checked_path 同规则（见 checked_local_path）
-    checked_local_path(path)?;
-    let mut file = tokio::fs::File::open(path)
-        .await
-        .map_err(|e| format!("打开本地文件失败: {e}: {path}"))?;
-    // 预分配 64KB 缓冲，循环里零堆分配。
-    let mut buf = vec![0u8; HASH_CHUNK];
-    let mut hasher = Sha256::new();
-    loop {
-        let read = file
-            .read(&mut buf)
-            .await
-            .map_err(|e| format!("读取本地文件失败: {e}: {path}"))?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buf[..read]);
-    }
-    Ok(hex_digest(hasher.finalize()))
-}
-
-/// 远端文件摘要：复用会话底层 handle 新开一条 SFTP channel，读完即关闭，
-/// 与 PTY / exec 互不干扰；不修改原 SSH 会话状态。
-async fn hash_remote(
-    registry: &SessionRegistry,
-    endpoint: &DirCompareEndpoint,
-    path: &str,
-) -> Result<String, String> {
-    let session_id = endpoint
-        .session_id
-        .as_deref()
-        .ok_or_else(|| "远端端点缺少 sessionId".to_string())?;
-    if session_id.is_empty() || session_id.len() > MAX_SESSION_ID_LEN {
-        return Err("invalid session_id".into());
-    }
-    let handle = registry
-        .get_ssh_handle(session_id)
-        .ok_or_else(|| format!("远端会话未连接或已结束: {}", endpoint.display_name))?;
-    let sftp = open_sftp(&handle).await?;
-    // 慢链路/大文件不应因默认 10 秒请求超时被误杀。
-    sftp.set_timeout(SFTP_REQUEST_TIMEOUT_SECS);
-    let result = hash_via_sftp(&sftp, path).await;
-    let _ = sftp.close().await;
-    result
-}
-
-/// 在给定 SFTP 会话上分块读取并计算摘要。
-async fn hash_via_sftp(
-    sftp: &russh_sftp::client::SftpSession,
-    path: &str,
-) -> Result<String, String> {
-    let mut file = sftp
-        .open(path)
-        .await
-        .map_err(|e| format!("打开远端文件失败: {e}: {path}"))?;
-    let mut buf = vec![0u8; HASH_CHUNK];
-    let mut hasher = Sha256::new();
-    loop {
-        let read = file
-            .read(&mut buf)
-            .await
-            .map_err(|e| format!("读取远端文件失败: {e}: {path}"))?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buf[..read]);
-    }
-    Ok(hex_digest(hasher.finalize()))
-}
-
-/// 把 32 字节摘要转成 64 位小写 hex 字符串，少量分配发生在冷路径，可接受。
-fn hex_digest(digest: sha2::digest::Output<Sha256>) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut text = String::with_capacity(64);
-    for byte in digest.iter() {
-        text.push(HEX[(byte >> 4) as usize] as char);
-        text.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    text
 }
 
 // ===== 统一流式穿梭传输 =====
@@ -891,33 +776,6 @@ async fn run_transfer(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn hash_local_matches_sha256_of_known_bytes() {
-        let path = std::env::temp_dir().join(format!("myterm-dir-compare-{}", std::process::id()));
-        std::fs::write(&path, b"hello world").unwrap();
-        let got = hash_local(path.to_str().unwrap()).await.unwrap();
-        // "hello world" 的标准 SHA-256
-        assert_eq!(
-            got,
-            "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
-        );
-        std::fs::remove_file(&path).unwrap();
-    }
-
-    #[test]
-    fn hex_digest_is_lower_case_64_chars() {
-        let text = hex_digest(Sha256::digest(b"abc"));
-        assert_eq!(text.len(), 64);
-        assert!(text
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
-    }
-
-    #[tokio::test]
-    async fn hash_local_rejects_parent_dir() {
-        assert!(hash_local("../secret").await.is_err());
-    }
 
     #[test]
     fn join_transfer_path_rejects_unsafe_relative_paths() {

@@ -25,7 +25,7 @@
 | `sftp.rs` | `sftp_list`、`sftp_read`、`sftp_write`、`sftp_mkdir`、`sftp_remove`、`sftp_rename`、`sftp_cwd`、`sftp_path_exists`、`sftp_edit_open`、`sftp_edit_resolve`、`sftp_edit_close`、`sftp_edit_list` |
 | `local_fs.rs` | `local_cwd`、`local_list`、`local_drives`、`local_read`、`local_write`、`local_mkdir`、`local_remove`、`local_rename`、`local_path_exists`、`local_open`、`fuzzy_cd_pick`、`cd_dir_names`（按 shell 翻译 POSIX/UNC 路径后列出 cd 目标目录的子目录名；SSH 分支复用 `sftp_list`） |
 | `sftp_endpoint.rs` | `sftp_prepare`、`sftp_release`（文件穿梭的临时 SFTP 连接，`ep_` 前缀） |
-| `dir_compare.rs` | `dir_compare_hash`、`dir_compare_transfer_start`、`dir_compare_transfer_cancel`、`dir_compare_transfer_resolve` |
+| `dir_compare.rs` | `dir_compare_transfer_start`、`dir_compare_transfer_cancel`、`dir_compare_transfer_resolve` |
 | `monitor.rs` | `monitor_snapshot`、`local_monitor_snapshot` |
 | `shell_integration.rs` | `shell_integration_status`、`set_shell_integration`、`take_open_directory`、`show_system_context_menu`、`show_open_with_dialog` |
 | `clipboard.rs` | `read_clipboard_text`、`write_clipboard_text` |
