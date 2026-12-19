@@ -138,10 +138,26 @@ pub fn local_cwd() -> Result<String, String> {
     Ok(display_path(&checked_path("")?))
 }
 
-/// 列出本地目录
+/// 列出本地目录条目。
+///
+/// # 参数
+/// - `path`：目录绝对路径；空串按 `checked_path` 规则回落到当前用户目录。
+///
+/// # 返回
+/// 目录直接子项，目录在前、同类按名称排序。
+///
+/// # 性能
+/// 文件系统调用放进 `spawn_blocking`：文件穿梭的递归对比会对同一棵树连续调用
+/// 上千次，同步 command 在主线程执行会持续占用主线程，表现为点「开始对比」后
+/// 整个窗口无响应。改到阻塞线程池后主线程只负责派发 IPC。
 #[tauri::command]
-pub fn local_list(path: String) -> Result<Vec<LocalEntry>, String> {
-    list_dir(&checked_path(&path)?)
+pub async fn local_list(path: String) -> Result<Vec<LocalEntry>, String> {
+    tokio::task::spawn_blocking(move || {
+        let dir = checked_path(&path)?;
+        list_dir(&dir)
+    })
+    .await
+    .map_err(|e| format!("列目录任务失败: {e}"))?
 }
 
 /// 本机驱动器/根路径条目（文件穿梭在「我的电脑」虚拟根下列出盘符用）。

@@ -19,7 +19,7 @@
  * 性能：对比条目由 store 的 shallowReactive 子标签持有，组件只读不写深层字段；
  * 右键菜单 Teleport 到 body，全局 pointerdown 监听在 onUnmounted 对称移除。
  */
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { usePaneStore, type PaneNode } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { useConfigStore } from "../stores/configStore";
@@ -189,6 +189,46 @@ const entriesOf = (side: SideName): SideEntry[] =>
 const loadingOf = (side: SideName): boolean =>
   side === "left" ? tab.value.leftLoading : tab.value.rightLoading;
 
+// ===== 列表虚拟滚动 =====
+// 递归对比单侧最多收集 MAX_ENTRIES 条，一次性塞进 DOM 会让窗口长时间无响应；
+// 这里只渲染可视区 ± 若干行，其余用占位高度撑开滚动条。
+/** 行高（px）：必须与 .dc-row 的固定高度一致 */
+const ROW_H = 22;
+/** 可视区上下各多渲染几行，快速滚动时不露白 */
+const OVERSCAN = 8;
+const leftListEl = ref<HTMLElement | null>(null);
+const rightListEl = ref<HTMLElement | null>(null);
+const listViewport = reactive({
+  left: { top: 0, height: 0 },
+  right: { top: 0, height: 0 },
+});
+
+/** 读取某侧滚动位置与可视高度（滚动、尺寸变化时调用） */
+const measureList = (side: SideName) => {
+  const el = side === "left" ? leftListEl.value : rightListEl.value;
+  if (!el) return;
+  listViewport[side].top = el.scrollTop;
+  listViewport[side].height = el.clientHeight;
+};
+
+/** 某侧当前应渲染的下标区间（含 overscan） */
+const visibleRange = (side: SideName): { start: number; end: number } => {
+  const total = entriesOf(side).length;
+  const vp = listViewport[side];
+  // 首次挂载还没量到高度时按 600px 估算，避免先渲染一片空白
+  const height = vp.height || 600;
+  return {
+    start: Math.max(0, Math.floor(vp.top / ROW_H) - OVERSCAN),
+    end: Math.min(total, Math.ceil((vp.top + height) / ROW_H) + OVERSCAN),
+  };
+};
+
+/** 某侧当前应渲染的条目（只有可视区内的行进入 DOM） */
+const visibleEntries = (side: SideName): SideEntry[] => {
+  const { start, end } = visibleRange(side);
+  return entriesOf(side).slice(start, end);
+};
+
 /** 状态文案与样式类（浏览模式 status=none 不显示徽标） */
 const statusLabel = (status: SideEntry["status"]): string =>
   status === "none" ? "" : t(`dirCompare.status.${status}`);
@@ -351,16 +391,48 @@ const onGlobalKeyDown = (e: KeyboardEvent) => {
 /** 切换子标签时收起右键菜单，避免菜单继续操作上一个子标签的条目 */
 watch(
   () => store.activeTabId,
-  () => closeContextMenu(),
+  () => {
+    closeContextMenu();
+    // 子标签切换后两栏内容整体替换，滚动位置回到顶部再重算可视区
+    if (leftListEl.value) leftListEl.value.scrollTop = 0;
+    if (rightListEl.value) rightListEl.value.scrollTop = 0;
+    nextTick(() => {
+      measureList("left");
+      measureList("right");
+    });
+  },
 );
+
+// 条目数量变化（浏览换目录 / 对比完成）后重算可视区，必要时让浏览器收起越界的 scrollTop
+watch(
+  () => [tab.value.leftEntries.length, tab.value.rightEntries.length],
+  () =>
+    nextTick(() => {
+      measureList("left");
+      measureList("right");
+    }),
+);
+
+/** 列表尺寸观察器：分屏拖动 / 窗口缩放后重算可视区行数 */
+let listResizeObserver: ResizeObserver | null = null;
 
 onMounted(() => {
   window.addEventListener("pointerdown", onGlobalPointerDown, true);
   window.addEventListener("keydown", onGlobalKeyDown);
+  measureList("left");
+  measureList("right");
+  listResizeObserver = new ResizeObserver(() => {
+    measureList("left");
+    measureList("right");
+  });
+  if (leftListEl.value) listResizeObserver.observe(leftListEl.value);
+  if (rightListEl.value) listResizeObserver.observe(rightListEl.value);
 });
 onUnmounted(() => {
   window.removeEventListener("pointerdown", onGlobalPointerDown, true);
   window.removeEventListener("keydown", onGlobalKeyDown);
+  listResizeObserver?.disconnect();
+  listResizeObserver = null;
   void store.disposeAll();
 });
 
@@ -494,40 +566,49 @@ const progressPercent = (): number => {
             {{ nf(isAllSelected('left') ? NERD.square : NERD.checkSquare) }}
           </button>
         </header>
-        <div class="dc-list">
+        <div ref="leftListEl" class="dc-list" @scroll="measureList('left')">
           <div v-if="loadingOf('left')" class="dc-empty">
             {{ t("dirCompare.loading") }}
           </div>
-          <template v-else>
+          <div v-else-if="!entriesOf('left').length" class="dc-empty">
+            {{ t("dirCompare.empty") }}
+          </div>
+          <div
+            v-else
+            class="dc-vspacer"
+            :style="{ height: entriesOf('left').length * ROW_H + 'px' }"
+          >
             <div
-              v-for="entry in entriesOf('left')"
-              :key="entry.relPath"
-              class="dc-row"
-              :class="[`status-${entry.status}`, { selected: isSelected('left', entry.relPath) }]"
-              :title="entry.path || entry.relPath"
-              @click="toggleSelect('left', entry.relPath)"
-              @dblclick="enterDir('left', entry)"
-              @contextmenu="openContextMenu($event, entry, 'left')"
+              class="dc-vrows"
+              :style="{ transform: `translateY(${visibleRange('left').start * ROW_H}px)` }"
             >
-              <input
-                type="checkbox"
-                class="dc-check"
-                :checked="isSelected('left', entry.relPath)"
-                @click.stop
-                @change="toggleSelect('left', entry.relPath)"
-              />
-              <span
-                class="dc-ico"
-                :style="{ color: fileGlyphColor(entry.name, entry.isDir, entry.isSymlink) }"
-              >{{ fileGlyph(entry.name, entry.isDir, entry.isSymlink) }}</span>
-              <span class="dc-name">{{ entry.name }}</span>
-              <span class="dc-size">{{ entry.isDir ? "" : formatSize(entry.size) }}</span>
-              <span v-if="entry.status !== 'none'" class="dc-badge">{{ statusLabel(entry.status) }}</span>
+              <div
+                v-for="entry in visibleEntries('left')"
+                :key="entry.relPath"
+                class="dc-row"
+                :class="[`status-${entry.status}`, { selected: isSelected('left', entry.relPath) }]"
+                :title="entry.path || entry.relPath"
+                @click="toggleSelect('left', entry.relPath)"
+                @dblclick="enterDir('left', entry)"
+                @contextmenu="openContextMenu($event, entry, 'left')"
+              >
+                <input
+                  type="checkbox"
+                  class="dc-check"
+                  :checked="isSelected('left', entry.relPath)"
+                  @click.stop
+                  @change="toggleSelect('left', entry.relPath)"
+                />
+                <span
+                  class="dc-ico"
+                  :style="{ color: fileGlyphColor(entry.name, entry.isDir, entry.isSymlink) }"
+                >{{ fileGlyph(entry.name, entry.isDir, entry.isSymlink) }}</span>
+                <span class="dc-name">{{ entry.name }}</span>
+                <span class="dc-size">{{ entry.isDir ? "" : formatSize(entry.size) }}</span>
+                <span v-if="entry.status !== 'none'" class="dc-badge">{{ statusLabel(entry.status) }}</span>
+              </div>
             </div>
-            <div v-if="!entriesOf('left').length" class="dc-empty">
-              {{ t("dirCompare.empty") }}
-            </div>
-          </template>
+          </div>
         </div>
       </section>
 
@@ -625,40 +706,49 @@ const progressPercent = (): number => {
             {{ nf(isAllSelected('right') ? NERD.square : NERD.checkSquare) }}
           </button>
         </header>
-        <div class="dc-list">
+        <div ref="rightListEl" class="dc-list" @scroll="measureList('right')">
           <div v-if="loadingOf('right')" class="dc-empty">
             {{ t("dirCompare.loading") }}
           </div>
-          <template v-else>
+          <div v-else-if="!entriesOf('right').length" class="dc-empty">
+            {{ t("dirCompare.empty") }}
+          </div>
+          <div
+            v-else
+            class="dc-vspacer"
+            :style="{ height: entriesOf('right').length * ROW_H + 'px' }"
+          >
             <div
-              v-for="entry in entriesOf('right')"
-              :key="entry.relPath"
-              class="dc-row"
-              :class="[`status-${entry.status}`, { selected: isSelected('right', entry.relPath) }]"
-              :title="entry.path || entry.relPath"
-              @click="toggleSelect('right', entry.relPath)"
-              @dblclick="enterDir('right', entry)"
-              @contextmenu="openContextMenu($event, entry, 'right')"
+              class="dc-vrows"
+              :style="{ transform: `translateY(${visibleRange('right').start * ROW_H}px)` }"
             >
-              <input
-                type="checkbox"
-                class="dc-check"
-                :checked="isSelected('right', entry.relPath)"
-                @click.stop
-                @change="toggleSelect('right', entry.relPath)"
-              />
-              <span
-                class="dc-ico"
-                :style="{ color: fileGlyphColor(entry.name, entry.isDir, entry.isSymlink) }"
-              >{{ fileGlyph(entry.name, entry.isDir, entry.isSymlink) }}</span>
-              <span class="dc-name">{{ entry.name }}</span>
-              <span class="dc-size">{{ entry.isDir ? "" : formatSize(entry.size) }}</span>
-              <span v-if="entry.status !== 'none'" class="dc-badge">{{ statusLabel(entry.status) }}</span>
+              <div
+                v-for="entry in visibleEntries('right')"
+                :key="entry.relPath"
+                class="dc-row"
+                :class="[`status-${entry.status}`, { selected: isSelected('right', entry.relPath) }]"
+                :title="entry.path || entry.relPath"
+                @click="toggleSelect('right', entry.relPath)"
+                @dblclick="enterDir('right', entry)"
+                @contextmenu="openContextMenu($event, entry, 'right')"
+              >
+                <input
+                  type="checkbox"
+                  class="dc-check"
+                  :checked="isSelected('right', entry.relPath)"
+                  @click.stop
+                  @change="toggleSelect('right', entry.relPath)"
+                />
+                <span
+                  class="dc-ico"
+                  :style="{ color: fileGlyphColor(entry.name, entry.isDir, entry.isSymlink) }"
+                >{{ fileGlyph(entry.name, entry.isDir, entry.isSymlink) }}</span>
+                <span class="dc-name">{{ entry.name }}</span>
+                <span class="dc-size">{{ entry.isDir ? "" : formatSize(entry.size) }}</span>
+                <span v-if="entry.status !== 'none'" class="dc-badge">{{ statusLabel(entry.status) }}</span>
+              </div>
             </div>
-            <div v-if="!entriesOf('right').length" class="dc-empty">
-              {{ t("dirCompare.empty") }}
-            </div>
-          </template>
+          </div>
         </div>
       </section>
     </div>
@@ -854,11 +944,24 @@ const progressPercent = (): number => {
   overflow: auto;
   padding: 2px 0;
 }
+/* 虚拟滚动：外层按条目数撑出完整高度产生真实滚动条，内层只放当前可视行 */
+.dc-vspacer {
+  position: relative;
+}
+.dc-vrows {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+}
 .dc-row {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 8px;
+  /* 固定行高：虚拟滚动按 ROW_H=22px 换算可视区间，这里必须与之一致 */
+  box-sizing: border-box;
+  height: 22px;
+  padding: 0 8px;
   cursor: default;
   user-select: none;
   border-left: 2px solid transparent;
