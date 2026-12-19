@@ -24,7 +24,7 @@
 | `layout.rs` / `pinned.rs` | `get_ui_layout`、`set_ui_layout`；`get_pinned_connections`、`set_pinned_connections` |
 | `sftp.rs` | `sftp_list`、`sftp_read`、`sftp_write`、`sftp_mkdir`、`sftp_remove`、`sftp_rename`、`sftp_cwd`、`sftp_path_exists`、`sftp_edit_open`、`sftp_edit_resolve`、`sftp_edit_close`、`sftp_edit_list` |
 | `local_fs.rs` | `local_cwd`、`local_list`、`local_drives`、`local_read`、`local_write`、`local_mkdir`、`local_remove`、`local_rename`、`local_path_exists`、`local_open`、`fuzzy_cd_pick`、`cd_dir_names`（按 shell 翻译 POSIX/UNC 路径后列出 cd 目标目录的子目录名；SSH 分支复用 `sftp_list`） |
-| `ferry.rs` | `ferry_prepare`、`ferry_start`、`ferry_cancel`、`ferry_release` |
+| `sftp_endpoint.rs` | `sftp_prepare`、`sftp_release`（文件穿梭的临时 SFTP 连接，`ep_` 前缀） |
 | `dir_compare.rs` | `dir_compare_hash`、`dir_compare_transfer_start`、`dir_compare_transfer_cancel`、`dir_compare_transfer_resolve` |
 | `monitor.rs` | `monitor_snapshot`、`local_monitor_snapshot` |
 | `shell_integration.rs` | `shell_integration_status`、`set_shell_integration`、`take_open_directory`、`show_system_context_menu`、`show_open_with_dialog` |
@@ -51,9 +51,6 @@
 | `dir-compare-transfer-conflict` | `dir_compare.rs` | 冲突待决 | `dirCompareStore.ts` |
 | `dir-compare-transfer-done` | `dir_compare.rs` | 传输完成 | `dirCompareStore.ts` |
 | `dir-compare-transfer-error` | `dir_compare.rs` | 传输失败 | `dirCompareStore.ts` |
-| `ferry-progress` | `ferry.rs` | 汇总结算进度（1MB 聚合节流） | `ferryStore.ts` |
-| `ferry-done` | `ferry.rs` | 摆渡完成 | `ferryStore.ts` |
-| `ferry-error` | `ferry.rs` | 摆渡失败 | `ferryStore.ts` |
 | `open-directory` | `main.rs`（单实例转交） | 目录路径字符串 | `App.vue` |
 | `update-available` | `update.rs` | `UpdateInfo` | `App.vue` |
 
@@ -62,5 +59,5 @@
 1. Rust 侧命令加 `#[tauri::command]` 并在 `src/main.rs` 的 `invoke_handler` 注册；事件确认名称合法并说明载荷结构。
 2. 前端 `invoke` / `listen` 的字段名、可选性与 Rust `Serialize` / `Deserialize` 结构体逐字段核对；返回 `Result` 时处理错误分支。
 3. 用户可见文案走 i18n 中英两份（`frontend/src/lib/i18n/` 对应分片），不在组件里写死中文。
-4. 确认是否涉及依赖注册表状态：`main.rs` 已注入 `SessionRegistry`、`SessionManager`、`EditWatchRegistry`、`FerryRegistry`、`DirCompareRegistry`、`XServerManager`、`PendingOpenDirectory`；新增长任务注册表按同一模式 `.manage(...)` 并在任务结束时自摘除。
+4. 确认是否涉及依赖注册表状态：`main.rs` 已注入 `SessionRegistry`、`SessionManager`、`EditWatchRegistry`、`DirCompareRegistry`、`XServerManager`、`PendingOpenDirectory`；新增长任务注册表按同一模式 `.manage(...)` 并在任务结束时自摘除。
 5. 同步更新本文件的事件 / 命令表，并在 `AICHANGELOG.md` 置顶记录改动。

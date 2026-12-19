@@ -1,9 +1,12 @@
-<!-- 组件职责：主区「文件穿梭」标签页内容——左右两栏各自选择本机/SSH 端点并独立浏览目录，
-      中间按钮列提供对比与穿梭/删除按钮，通过按钮或右键菜单复制/删除文件，并在底部展示同步进度。 -->
+<!-- 组件职责：主区「文件穿梭」标签页内容——顶部子标签各自管理一对主机，
+      每对主机左右两栏独立浏览目录，中间按钮列提供对比与穿梭/删除按钮，
+      通过按钮或右键菜单复制/删除文件，并在底部展示同步进度。 -->
 <script setup lang="ts">
 /**
  * DirComparePanel —— 类 FreeCommander 的双栏文件穿梭与同步视图。
  *
+ * - 顶部子标签：每个子标签管理一对主机，独立保存左右端点、路径、勾选、对比结果与进度；
+ *   关闭最后一个子标签时自动补一个空白标签。
  * - 左右端点下拉：本机 + 已打开 SSH 会话 + 已管理 SSH 主机（SSH 主机显式构造 ssh 对象，不透传 Host）。
  * - 左右两栏完全独立：选择机器后自动列出根目录内容（Windows 本机展示「我的电脑」盘符列表，
  *   每个盘符即一条路径）；路径栏支持手工输入回车、上级按钮与目录行双击/右键「进入」，
@@ -11,29 +14,33 @@
  * - 对比按钮固定在两栏中间按钮列顶部（与穿梭按钮同列同款圆角图标样式）；
  *   对比规则在设置中心「文件穿梭」分组配置，改规则后重新点击即生效。
  * - 文件行按 Nerd Font 图标区分目录/类型，与文件管理面板同一套图标与配色。
- * - 穿梭按钮 / 右键菜单：把选中文件复制到另一侧或删除；底部进度区复用 ferry 进度语义。
+ * - 穿梭按钮 / 右键菜单：把选中文件复制到另一侧或删除。
  *
- * 性能：对比条目由 store 的 shallowRef 持有，组件只读不写深层字段；右键菜单 Teleport 到 body，
- * 全局 pointerdown 监听在 onUnmounted 对称移除。
+ * 性能：对比条目由 store 的 shallowReactive 子标签持有，组件只读不写深层字段；
+ * 右键菜单 Teleport 到 body，全局 pointerdown 监听在 onUnmounted 对称移除。
  */
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { usePaneStore, type PaneNode } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { useConfigStore } from "../stores/configStore";
 import {
   useDirCompareStore,
   type CompareEndpoint,
+  type DirCompareTab,
+  type RemoteCandidate,
   type SideEntry,
   type SideName,
 } from "../stores/dirCompareStore";
-import type { FerryCandidate } from "../stores/ferryStore";
-import { fileGlyph, fileGlyphColor } from "../theme/nerdIcons";
+import { fileGlyph, fileGlyphColor, NERD, nf } from "../theme/nerdIcons";
 import { t } from "../lib/i18n";
+import { useTabBarScroll } from "../lib/tabBarScroll";
 
 const pane = usePaneStore();
 const session = useSessionStore();
 const cfg = useConfigStore();
 const store = useDirCompareStore();
+/** 当前激活子标签：模板内直接读写其状态，切换子标签即切换整组状态 */
+const tab = computed<DirCompareTab>(() => store.activeTab);
 
 /** 运行平台是否为 Windows：本机虚拟「我的电脑」盘符列表只在此成立 */
 const IS_WINDOWS = /win/i.test(navigator.platform);
@@ -48,7 +55,7 @@ const endpoints = computed<CompareEndpoint[]>(() => {
     if (node.kind === "leaf") {
       for (const tab of node.tabs) {
         if (tab.kind === "broadcast" || !tab.sessionId || !tab.ssh) continue;
-        const candidate: FerryCandidate = {
+        const candidate: RemoteCandidate = {
           key: tab.sessionId,
           kind: "session",
           label: tab.title,
@@ -73,7 +80,7 @@ const endpoints = computed<CompareEndpoint[]>(() => {
   walk(pane.root);
   for (const host of session.allHosts) {
     if (host.hostType !== "ssh" || !host.address) continue;
-    const candidate: FerryCandidate = {
+    const candidate: RemoteCandidate = {
       key: `host:${host.id}`,
       kind: "host",
       label: host.name,
@@ -105,20 +112,30 @@ const findEndpoint = (key: string): CompareEndpoint | undefined =>
   endpoints.value.find((e) => e.key === key);
 
 const endpointOf = (side: SideName): CompareEndpoint | undefined =>
-  findEndpoint(side === "left" ? store.leftKey : store.rightKey);
+  findEndpoint(side === "left" ? tab.value.leftKey : tab.value.rightKey);
 
 /** 路径占位：Windows 本机虚拟根提示「我的电脑」 */
 const pathPlaceholder = (side: SideName): string => {
   const endpoint = endpointOf(side);
-  const path = side === "left" ? store.leftPath : store.rightPath;
+  const path = side === "left" ? tab.value.leftPath : tab.value.rightPath;
   if (endpoint?.kind === "local" && IS_WINDOWS && path === "") return t("dirCompare.thisPc");
   return t("dirCompare.pathPlaceholder");
 };
 
 /** 某侧是否已选择端点：未选时该侧输入/按钮禁用，列表区显示引导提示 */
 const hasEndpoint = (side: SideName): boolean => !!endpointOf(side);
-/** 对比前置条件：两侧都已选择端点（store 内 needEndpoints 提示作为兜底保留） */
-const canCompare = computed(() => hasEndpoint("left") && hasEndpoint("right"));
+/**
+ * 对比前置条件：两侧都已选择端点、且都已列出文件（空目录没有可对比内容），
+ * 对比进行中同样禁用，避免重复触发。
+ */
+const canCompare = computed(
+  () =>
+    hasEndpoint("left") &&
+    hasEndpoint("right") &&
+    tab.value.leftEntries.length > 0 &&
+    tab.value.rightEntries.length > 0 &&
+    !tab.value.analyzing,
+);
 
 /** 切换机器：清空本侧选择并自动列出根目录内容（只更新本侧） */
 const onEndpointChange = (side: SideName, key: string) => {
@@ -126,7 +143,7 @@ const onEndpointChange = (side: SideName, key: string) => {
   if (!endpoint) return;
   clearSelectionOn(side);
   closeContextMenu();
-  void store.selectEndpoint(side, endpoint);
+  void store.selectEndpoint(tab.value, side, endpoint);
 };
 
 /** 输入路径回车：只刷新本侧目录 */
@@ -135,48 +152,31 @@ const openSidePath = (side: SideName) => {
   if (!endpoint) return;
   clearSelectionOn(side);
   closeContextMenu();
-  void store.openPath(side, endpoint);
+  void store.openPath(tab.value, side, endpoint);
 };
 
 /** 执行一次对比（只使用设置中心配置的规则，改规则后重新点击即生效） */
 const runAnalyze = () => {
-  void store.analyze(findEndpoint, cfg.config.compareRule);
+  void store.analyze(tab.value, findEndpoint, cfg.config.compareRule);
 };
 
-// ===== 每侧独立的选择集：左右同名条目互不影响 =====
-const selectedLeft = ref<Set<string>>(new Set());
-const selectedRight = ref<Set<string>>(new Set());
-const selectionRef = (side: SideName) =>
-  side === "left" ? selectedLeft : selectedRight;
-const selectionOf = (side: SideName): Set<string> => selectionRef(side).value;
+// ===== 每侧独立的选择集：左右同名条目互不影响（随子标签保存） =====
+const selectionOf = (side: SideName): Set<string> =>
+  side === "left" ? tab.value.selectedLeft : tab.value.selectedRight;
 const hasSelection = (side: SideName): boolean => selectionOf(side).size > 0;
 const isSelected = (side: SideName, rel: string) => selectionOf(side).has(rel);
-const toggleSelect = (side: SideName, rel: string) => {
-  const target = selectionRef(side);
-  const next = new Set(target.value);
-  if (next.has(rel)) next.delete(rel);
-  else next.add(rel);
-  target.value = next;
-};
-const selectAllOn = (side: SideName) => {
-  const target = selectionRef(side);
-  const next = new Set(target.value);
-  for (const entry of entriesOf(side)) next.add(entry.relPath);
-  target.value = next;
-};
-const clearSelectionOn = (side: SideName) => {
-  selectionRef(side).value = new Set();
-};
-const clearSelection = () => {
-  selectedLeft.value = new Set();
-  selectedRight.value = new Set();
-};
+const toggleSelect = (side: SideName, rel: string) =>
+  store.toggleSelect(tab.value, side, rel);
+const selectAllOn = (side: SideName) =>
+  store.selectAll(tab.value, side, entriesOf(side));
+const clearSelectionOn = (side: SideName) => store.clearSelection(tab.value, side);
+const clearSelection = () => store.clearSelection(tab.value);
 
 /** 每栏显示各自条目（浏览模式为当前目录子项，对比模式为各侧存在的配对条目） */
 const entriesOf = (side: SideName): SideEntry[] =>
-  side === "left" ? store.leftEntries : store.rightEntries;
+  side === "left" ? tab.value.leftEntries : tab.value.rightEntries;
 const loadingOf = (side: SideName): boolean =>
-  side === "left" ? store.leftLoading : store.rightLoading;
+  side === "left" ? tab.value.leftLoading : tab.value.rightLoading;
 
 /** 状态文案与样式类（浏览模式 status=none 不显示徽标） */
 const statusLabel = (status: SideEntry["status"]): string =>
@@ -197,7 +197,7 @@ const enterDir = (side: SideName, entry: SideEntry) => {
   if (!endpoint) return;
   clearSelectionOn(side);
   closeContextMenu();
-  void store.browse(side, endpoint, entry.path);
+  void store.browse(tab.value, side, endpoint, entry.path);
 };
 
 /** 计算上一级路径：Windows 盘符根（C:/）的上一级是虚拟「我的电脑」空路径 */
@@ -217,10 +217,10 @@ const parentPath = (path: string, endpoint: CompareEndpoint): string => {
 const goUp = (side: SideName) => {
   const endpoint = endpointOf(side);
   if (!endpoint) return;
-  const current = side === "left" ? store.leftPath : store.rightPath;
+  const current = side === "left" ? tab.value.leftPath : tab.value.rightPath;
   clearSelectionOn(side);
   closeContextMenu();
-  void store.browse(side, endpoint, parentPath(current, endpoint));
+  void store.browse(tab.value, side, endpoint, parentPath(current, endpoint));
 };
 
 /** 把选中文件从 from 侧复制到 to 侧（选择集按侧独立） */
@@ -230,7 +230,7 @@ const copyTo = (from: SideName, to: SideName) => {
   if (!source || !target) return;
   const paths = [...selectionOf(from)];
   closeContextMenu();
-  void store.shuttle(source, from, target, paths);
+  void store.shuttle(tab.value, source, from, target, paths);
 };
 
 /** 删除本侧选中文件（先二次确认） */
@@ -240,8 +240,42 @@ const deleteOn = (side: SideName) => {
   closeContextMenu();
   const paths = [...selectionOf(side)];
   if (!window.confirm(t("dirCompare.confirmDelete", { count: paths.length }))) return;
-  void store.remove(endpoint, side, paths).then(() => clearSelectionOn(side));
+  void store.remove(tab.value, endpoint, side, paths).then(() => clearSelectionOn(side));
 };
+
+// ===== 子标签操作 =====
+
+/** 子标签标题：左右主机名，未选择时显示占位文案 */
+const tabTitle = (item: DirCompareTab): string => {
+  const left = findEndpoint(item.leftKey)?.label ?? t("dirCompare.tabUnselected");
+  const right = findEndpoint(item.rightKey)?.label ?? t("dirCompare.tabUnselected");
+  return `${left} ⇄ ${right}`;
+};
+const addTab = () => {
+  closeContextMenu();
+  store.addTab();
+};
+const closeTab = (id: string) => {
+  closeContextMenu();
+  store.closeTab(id);
+};
+
+// 子标签栏横向滚动：与会话子标签栏共用 useTabBarScroll，溢出箭头与滚轮横滚行为一致
+const {
+  tabbarEl: dirTabbarEl,
+  hasOverflow: hasTabOverflow,
+  canScrollLeft,
+  canScrollRight,
+  updateScrollHints: updateTabScrollHints,
+  scrollTabs,
+  onWheel: onTabWheel,
+} = useTabBarScroll({
+  // 子标签标题由左右端点名拼成，端点变化同样会改变标签宽度
+  contentKey: () =>
+    store.tabs.map((item) => `${item.id}:${item.leftKey}:${item.rightKey}`).join("|"),
+  // 新开 / 切换的子标签若在视口外，自动滚入可视区
+  activeKey: () => store.activeTabId,
+});
 
 // ===== 右键菜单（全局挂载，避免被面板裁剪） =====
 const ctx = ref<{
@@ -279,6 +313,12 @@ const onGlobalKeyDown = (e: KeyboardEvent) => {
   if (e.key === "Escape") closeContextMenu();
 };
 
+/** 切换子标签时收起右键菜单，避免菜单继续操作上一个子标签的条目 */
+watch(
+  () => store.activeTabId,
+  () => closeContextMenu(),
+);
+
 onMounted(() => {
   window.addEventListener("pointerdown", onGlobalPointerDown, true);
   window.addEventListener("keydown", onGlobalKeyDown);
@@ -286,12 +326,12 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener("pointerdown", onGlobalPointerDown, true);
   window.removeEventListener("keydown", onGlobalKeyDown);
-  void store.dispose();
+  void store.disposeAll();
 });
 
 /** 底部进度百分比：按字节计算，总量为 0 时显示不确定态 */
 const progressPercent = (): number => {
-  const p = store.progress;
+  const p = tab.value.progress;
   if (!p || p.total <= 0) return 0;
   return Math.min(100, Math.round((p.bytes / p.total) * 100));
 };
@@ -299,17 +339,84 @@ const progressPercent = (): number => {
 
 <template>
   <div class="dir-compare">
-    <div v-if="store.hashedPairs || store.stats.total" class="dc-toolbar">
-      <span v-if="store.hashedPairs" class="dc-hint">
-        {{ t("dirCompare.hashed", { count: store.hashedPairs }) }}
+    <!-- 子标签条：与会话子标签完全同款（共用 tab-bar-shared.css 与 useTabBarScroll），
+         每个子标签管理一对主机；溢出时同样出现左右滚动箭头 -->
+    <div class="tabbar-wrap">
+      <template v-if="hasTabOverflow">
+        <button
+          class="tab-arrow is-left"
+          :disabled="!canScrollLeft"
+          :title="t('term.tabbar.scrollLeft')"
+          @click="scrollTabs(-1)"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M10 3 L5 8 L10 13" />
+          </svg>
+        </button>
+      </template>
+      <div
+        ref="dirTabbarEl"
+        class="pane-tabbar"
+        :class="{ 'has-overflow': hasTabOverflow }"
+        @scroll="updateTabScrollHints"
+        @wheel="onTabWheel"
+        @dblclick.self="addTab"
+      >
+        <div
+          v-for="item in store.tabs"
+          :key="item.id"
+          class="t-tab"
+          :class="{ 'is-active': item.id === store.activeTabId }"
+          :title="tabTitle(item)"
+          @click="store.setActiveTab(item.id)"
+        >
+          <span class="t-ico">⇄</span>
+          <span class="t-title">{{ tabTitle(item) }}</span>
+          <span
+            class="t-close"
+            :title="t('dirCompare.closeTab')"
+            :aria-label="t('dirCompare.closeTab')"
+            @click.stop="closeTab(item.id)"
+          >×</span>
+        </div>
+        <button
+          type="button"
+          class="tab-new"
+          :title="t('dirCompare.addTab')"
+          :aria-label="t('dirCompare.addTab')"
+          @click="addTab"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 3 V13 M3 8 H13" />
+          </svg>
+        </button>
+      </div>
+      <template v-if="hasTabOverflow">
+        <button
+          class="tab-arrow is-right"
+          :disabled="!canScrollRight"
+          :title="t('term.tabbar.scrollRight')"
+          @click="scrollTabs(1)"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M6 3 L11 8 L6 13" />
+          </svg>
+        </button>
+      </template>
+    </div>
+
+    <div class="dc-body">
+    <div v-if="tab.hashedPairs || tab.stats.total" class="dc-toolbar">
+      <span v-if="tab.hashedPairs" class="dc-hint">
+        {{ t("dirCompare.hashed", { count: tab.hashedPairs }) }}
       </span>
       <span class="dc-spacer" />
-      <span v-if="store.stats.total" class="dc-hint">
+      <span v-if="tab.stats.total" class="dc-hint">
         {{ t("dirCompare.summary", {
-          total: store.stats.total,
-          leftOnly: store.stats.leftOnly,
-          rightOnly: store.stats.rightOnly,
-          diff: store.stats.diff,
+          total: tab.stats.total,
+          leftOnly: tab.stats.leftOnly,
+          rightOnly: tab.stats.rightOnly,
+          diff: tab.stats.diff,
         }) }}
       </span>
     </div>
@@ -320,24 +427,36 @@ const progressPercent = (): number => {
         <header class="dc-pane-head">
           <select
             class="dc-select"
-            :value="store.leftKey"
+            :value="tab.leftKey"
             @change="onEndpointChange('left', ($event.target as HTMLSelectElement).value)"
           >
             <option v-for="ep in endpoints" :key="ep.key" :value="ep.key">{{ ep.label }}</option>
           </select>
           <input
-            v-model="store.leftPath"
+            v-model="tab.leftPath"
             class="dc-input"
             type="text"
             :placeholder="pathPlaceholder('left')"
             spellcheck="false"
             @keyup.enter="openSidePath('left')"
           />
-          <button type="button" class="dc-btn tiny" @click="goUp('left')">
-            {{ t("dirCompare.up") }}
+          <button
+            type="button"
+            class="dc-icon-btn sm"
+            :title="t('dirCompare.up')"
+            :aria-label="t('dirCompare.up')"
+            @click="goUp('left')"
+          >
+            {{ nf(NERD.arrowUp) }}
           </button>
-          <button type="button" class="dc-btn tiny" @click="selectAllOn('left')">
-            {{ t("dirCompare.selectAll") }}
+          <button
+            type="button"
+            class="dc-icon-btn sm"
+            :title="t('dirCompare.selectAll')"
+            :aria-label="t('dirCompare.selectAll')"
+            @click="selectAllOn('left')"
+          >
+            {{ nf(NERD.checkSquare) }}
           </button>
         </header>
         <div class="dc-list">
@@ -380,46 +499,56 @@ const progressPercent = (): number => {
       <!-- 中间：对比与穿梭按钮列（整体垂直居中） -->
       <div class="dc-center">
         <div class="dc-shuttle">
-          <!-- 对比：无选前置条件，仅对比进行中禁用；进度反馈在顶部 dc-toolbar 的已哈希计数 -->
+          <!-- 对比：两侧都列出文件后才可点击；进度反馈在顶部 dc-toolbar 的已哈希计数 -->
           <button
             type="button"
-            class="dc-shuttle-btn"
-            :disabled="store.analyzing"
-            :title="store.analyzing ? t('dirCompare.analyzing') : t('dirCompare.compare')"
+            class="dc-icon-btn"
+            :disabled="!canCompare"
+            :title="tab.analyzing ? t('dirCompare.analyzing') : t('dirCompare.compare')"
             :aria-label="t('dirCompare.compare')"
             @click="runAnalyze"
           >
-            ?
+            {{ nf(NERD.compare) }}
           </button>
           <button
             type="button"
-            class="dc-shuttle-btn"
-            :disabled="store.transferring || !hasSelection('right')"
+            class="dc-icon-btn"
+            :disabled="tab.transferring || !hasSelection('right')"
             :title="t('dirCompare.copyToLeft')"
+            :aria-label="t('dirCompare.copyToLeft')"
             @click="copyTo('right', 'left')"
           >
-            &laquo;
+            {{ nf(NERD.anglesLeft) }}
           </button>
           <button
             type="button"
-            class="dc-shuttle-btn"
-            :disabled="store.transferring || !hasSelection('left')"
+            class="dc-icon-btn"
+            :disabled="tab.transferring || !hasSelection('left')"
             :title="t('dirCompare.copyToRight')"
+            :aria-label="t('dirCompare.copyToRight')"
             @click="copyTo('left', 'right')"
           >
-            &raquo;
+            {{ nf(NERD.anglesRight) }}
           </button>
           <button
             type="button"
-            class="dc-shuttle-btn danger"
-            :disabled="store.transferring || !hasSelection('left')"
+            class="dc-icon-btn danger"
+            :disabled="tab.transferring || !hasSelection('left')"
             :title="t('dirCompare.deleteSelected')"
+            :aria-label="t('dirCompare.deleteSelected')"
             @click="deleteOn('left')"
           >
-            &times;
+            {{ nf(NERD.trash) }}
           </button>
-          <button type="button" class="dc-shuttle-btn" :disabled="store.transferring" @click="clearSelection">
-            {{ t("dirCompare.clear") }}
+          <button
+            type="button"
+            class="dc-icon-btn"
+            :disabled="tab.transferring"
+            :title="t('dirCompare.clear')"
+            :aria-label="t('dirCompare.clear')"
+            @click="clearSelection"
+          >
+            {{ nf(NERD.eraser) }}
           </button>
         </div>
       </div>
@@ -429,24 +558,36 @@ const progressPercent = (): number => {
         <header class="dc-pane-head">
           <select
             class="dc-select"
-            :value="store.rightKey"
+            :value="tab.rightKey"
             @change="onEndpointChange('right', ($event.target as HTMLSelectElement).value)"
           >
             <option v-for="ep in endpoints" :key="ep.key" :value="ep.key">{{ ep.label }}</option>
           </select>
           <input
-            v-model="store.rightPath"
+            v-model="tab.rightPath"
             class="dc-input"
             type="text"
             :placeholder="pathPlaceholder('right')"
             spellcheck="false"
             @keyup.enter="openSidePath('right')"
           />
-          <button type="button" class="dc-btn tiny" @click="goUp('right')">
-            {{ t("dirCompare.up") }}
+          <button
+            type="button"
+            class="dc-icon-btn sm"
+            :title="t('dirCompare.up')"
+            :aria-label="t('dirCompare.up')"
+            @click="goUp('right')"
+          >
+            {{ nf(NERD.arrowUp) }}
           </button>
-          <button type="button" class="dc-btn tiny" @click="selectAllOn('right')">
-            {{ t("dirCompare.selectAll") }}
+          <button
+            type="button"
+            class="dc-icon-btn sm"
+            :title="t('dirCompare.selectAll')"
+            :aria-label="t('dirCompare.selectAll')"
+            @click="selectAllOn('right')"
+          >
+            {{ nf(NERD.checkSquare) }}
           </button>
         </header>
         <div class="dc-list">
@@ -487,34 +628,34 @@ const progressPercent = (): number => {
       </section>
     </div>
 
-    <!-- 远端摆渡的同名文件冲突（ferryStore 只处理自己发起的任务，这里就地确认） -->
-    <div v-if="store.pendingConflict" class="dc-conflict">
+    <!-- 同名文件冲突：只处理当前子标签发起的任务，这里就地确认 -->
+    <div v-if="tab.pendingConflict" class="dc-conflict">
       <span class="dc-conflict-path">
-        {{ t("dirCompare.conflict", { path: store.pendingConflict.path }) }}
+        {{ t("dirCompare.conflict", { path: tab.pendingConflict.path }) }}
       </span>
-      <button type="button" class="dc-btn tiny" @click="store.resolveConflict('overwrite')">
+      <button type="button" class="dc-btn tiny" @click="store.resolveConflict(tab, 'overwrite')">
         {{ t("dirCompare.overwrite") }}
       </button>
-      <button type="button" class="dc-btn tiny" @click="store.resolveConflict('skip')">
+      <button type="button" class="dc-btn tiny" @click="store.resolveConflict(tab, 'skip')">
         {{ t("dirCompare.skip") }}
       </button>
-      <button type="button" class="dc-btn tiny" @click="store.resolveConflict('overwrite_all')">
+      <button type="button" class="dc-btn tiny" @click="store.resolveConflict(tab, 'overwrite_all')">
         {{ t("dirCompare.overwriteAll") }}
       </button>
-      <button type="button" class="dc-btn tiny" @click="store.resolveConflict('skip_all')">
+      <button type="button" class="dc-btn tiny" @click="store.resolveConflict(tab, 'skip_all')">
         {{ t("dirCompare.skipAll") }}
       </button>
-      <button type="button" class="dc-btn tiny" @click="store.resolveConflict('cancel')">
+      <button type="button" class="dc-btn tiny" @click="store.resolveConflict(tab, 'cancel')">
         {{ t("dirCompare.cancelDecision") }}
       </button>
     </div>
 
     <!-- 底部进度区 -->
     <footer class="dc-bottom">
-      <template v-if="store.progress">
-        <span class="dc-progress-path">{{ store.progress.path || t("dirCompare.done") }}</span>
+      <template v-if="tab.progress">
+        <span class="dc-progress-path">{{ tab.progress.path || t("dirCompare.done") }}</span>
         <span class="dc-progress-count">
-          {{ t("dirCompare.filesDone", { count: store.progress.files }) }}
+          {{ t("dirCompare.filesDone", { count: tab.progress.files }) }}
         </span>
         <div class="dc-bar">
           <span :style="{ width: `${progressPercent()}%` }" />
@@ -523,7 +664,8 @@ const progressPercent = (): number => {
       </template>
       <span v-else class="dc-hint">{{ t("dirCompare.hint") }}</span>
     </footer>
-    <div v-if="store.notice" class="dc-notice">{{ store.notice }}</div>
+    <div v-if="tab.notice" class="dc-notice">{{ tab.notice }}</div>
+    </div>
 
     <!-- 右键菜单全局挂载 -->
     <Teleport to="body">
@@ -564,11 +706,19 @@ const progressPercent = (): number => {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  padding: 10px 12px;
-  gap: 8px;
   font-size: var(--ui-font-size);
   color: var(--fg);
 }
+/* 标签条贴住内容区上沿（与会话子标签一致），其余内容统一由内层留白 */
+.dc-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
 .dc-toolbar,
 .dc-bottom {
   display: flex;
@@ -584,20 +734,38 @@ const progressPercent = (): number => {
 .dc-spacer {
   flex: 1;
 }
+/* 端点选择与路径输入：与文件管理顶部路径输入同款——透明底、仅下边框、聚焦加粗为强调色 */
 .dc-select,
 .dc-input {
-  background: var(--bg-elevated);
+  height: 26px;
+  padding: 2px 2px 3px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
   color: var(--fg);
-  border: 1px solid var(--border-strong);
-  border-radius: 5px;
-  padding: 4px 6px;
+  font-family: inherit;
   font-size: calc(var(--ui-font-size) - 1px);
   outline: none;
+  user-select: text;
+  transition: border-color 0.15s ease, border-width 0.15s ease;
+}
+.dc-select {
+  /* 原生下拉箭头需要右侧留白 */
+  padding-right: 18px;
+}
+.dc-select:focus,
+.dc-input:focus {
+  border-bottom: 2px solid var(--accent);
+  padding-bottom: 2px; /* 补偿加粗 1px，避免聚焦时文字上跳 */
 }
 .dc-input {
   flex: 1;
   min-width: 80px;
-  font-family: var(--mono-font, monospace);
+}
+.dc-input::placeholder {
+  color: var(--fg-dim);
+  opacity: 0.7;
 }
 .dc-btn {
   background: var(--bg-elevated);
@@ -615,7 +783,7 @@ const progressPercent = (): number => {
   padding: 4px 7px;
 }
 .dc-btn:disabled,
-.dc-shuttle-btn:disabled {
+.dc-icon-btn:disabled {
   opacity: 0.45;
   cursor: default;
 }
@@ -727,23 +895,36 @@ const progressPercent = (): number => {
   margin-top: auto;
   margin-bottom: auto;
 }
-.dc-shuttle-btn {
+/* 图标按钮：沿用活动栏 dock 图标的观感——Nerd Font 字形、无边框无底色块，
+   hover 提亮到正文前景色并轻微放大（与 ActivityBar 图标一致） */
+.dc-icon-btn {
   width: 34px;
   height: 34px;
-  border-radius: 6px;
-  border: 1px solid var(--border-strong);
-  background: var(--bg-elevated);
+  border: none;
+  background: transparent;
+  color: var(--fg-dim);
+  font-family: var(--nerd-font);
+  font-size: 20px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
+  transition: color 0.15s ease, transform 0.15s ease;
+}
+.dc-icon-btn:hover:not(:disabled) {
   color: var(--fg);
-  font-size: 16px;
-  cursor: pointer;
+  transform: scale(1.12);
 }
-.dc-shuttle-btn:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-.dc-shuttle-btn.danger:hover:not(:disabled) {
-  border-color: #f7768e;
+.dc-icon-btn.danger:hover:not(:disabled) {
   color: #f7768e;
+}
+/* 栏头工具按钮（上级 / 全选）：同一套图标风格，尺寸压到与 26px 路径输入同高 */
+.dc-icon-btn.sm {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  font-size: 15px;
 }
 
 .dc-conflict {
@@ -798,6 +979,8 @@ const progressPercent = (): number => {
   font-size: calc(var(--ui-font-size) - 1px);
 }
 </style>
+
+<style scoped src="./tab-bar-shared.css"></style>
 
 <!-- 右键菜单 Teleport 到 body，需非 scoped 样式 -->
 <style>

@@ -3,8 +3,8 @@
 ## 布局模型
 
 - 窗口为三栏：左侧 Activity Bar + 左栏（主侧栏）+ 主区 + 右栏（辅助侧栏）。左右栏宽度可拖拽调整，每栏最多显示一个面板（VSCode 独占模式）。
-- `panelStore` 维护 11 个固定面板，每个面板有 `dockSide`（`left` / `right`）、`active`、`openIn`（`sidebar` / `tab`）：
-  - 侧栏型（`sidebar`）：`sessions`（连接管理）、`file-tree`（文件管理）、`search`、`quick-commands`、`command-history`、`resource-monitor`、`data-ferry`、`ssh-keys`。
+- `panelStore` 维护 10 个固定面板，每个面板有 `dockSide`（`left` / `right`）、`active`、`openIn`（`sidebar` / `tab`）：
+  - 侧栏型（`sidebar`）：`sessions`（连接管理）、`file-tree`（文件管理）、`search`、`quick-commands`、`command-history`、`resource-monitor`、`ssh-keys`。
   - 主区标签型（`tab`）：`settings`、`dir-compare`（文件穿梭）、`feedback`；复用标题栏主机标签区域，显示期间收起两侧栏，不可 dock 到侧栏。
 - 面板顺序以 `panelStore.ts` 中 `PANEL_SHORTCUTS` 与面板定义为准；隐藏面板不渲染。
 - 主区由 `paneStore` 管理二叉树分屏：叶子 `PaneLeaf` 持有若干 tab（终端会话 tab 或页面型 tab 如设置、文件穿梭），分裂节点 `PaneSplit` 按 `horizontal`（左右）/ `vertical`（上下）与 `ratio` 排布；拆分即把 tab 所在 leaf 替换为 split，关闭清空 leaf 时自动收缩。
@@ -21,8 +21,7 @@
 | `termRegistry.ts` | 终端非响应式注册表：当前可见终端的只读文本、字符标记、命令粗体段与命令组、折叠状态（按会话隔离）、cwd 等，供面板与快捷键读取；派发前端可取消定位事件 `SEARCH_LOCATE_EVENT`（`detail: { sessionId, lineNo }`，搜索点击时通知折叠画布先展开并定位） |
 | `commandHistoryStore.ts` | 命令历史、按 pane 建议与一键重新执行、历史提示前缀匹配 |
 | `quickCommandStore.ts` | 快速命令分组与条目（SQLite 读写）、发送到活动终端 |
-| `dirCompareStore.ts` | 文件穿梭：左右独立的端点/路径/条目/加载状态（各带 generation）、递归对比结果、传输与冲突处理、`dir-compare-transfer-*` 订阅 |
-| `ferryStore.ts` | 数据摆渡：源与多目标准备、开始/取消/释放、`ferry-*` 事件订阅与进度聚合 |
+| `dirCompareStore.ts` | 文件穿梭：页面内多子标签（每个子标签一对主机），子标签内左右独立的端点/路径/条目/选择集/加载状态（各带 generation）、递归对比结果、传输与冲突处理、按 transferId 派发 `dir-compare-transfer-*` |
 | `aiStore.ts` | AI 模式：输入栏状态、流式回复（`ai-stream`）、在终端展示与执行建议 |
 | `gitAiStore.ts` | `git commit` 时 AI 提交信息气泡状态与动作 |
 | `pinnedStore.ts` | 固定连接快照；新窗口启动时按快照自动恢复 |
@@ -37,7 +36,7 @@
 | `ActivityBar.vue` | 活动栏面板图标、点击切换、拖拽 dock 到另一栏 |
 | `SidePanel.vue` | 侧栏容器：标题、面板 dock 切换、宽度拖拽、面板内容插槽 |
 | `MainArea.vue` | 主区 pane 树渲染、空态欢迎页、页面型 tab 视图切换 |
-| `PaneView.vue` | 单个 pane：子标签栏、终端或页面内容、拖拽分屏、右键菜单与标签颜色色板 |
+| `PaneView.vue` | 单个 pane：子标签栏、终端或页面内容、拖拽分屏、右键菜单与标签颜色色板；子标签条样式取自 `tab-bar-shared.css`、滚动行为取自 `lib/tabBarScroll.ts` |
 | `SplitBar.vue` | 分屏与侧栏宽度分割条 |
 | `TerminalCanvas.vue` | 终端 Canvas 2D 渲染、键盘/输入法/粘贴处理、选区与滚动、右键菜单（含折叠/展开当前与全部命令）、命令输出折叠虚拟视图、命令提示与 AI 提示栏 |
 | `TerminalCanvas.vue` 配套 | `RootWarningOverlay.vue`（root 警告遮罩）、`X11MissingDialog.vue`（X11 缺失提示）、`GitAiToast.vue`（AI 提交气泡）、`BroadcastBar.vue`（群发输入栏） |
@@ -48,8 +47,7 @@
 | `CommandHistoryPanel.vue` | 命令历史面板 |
 | `QuickCommandsPanel.vue` | 快速命令面板 |
 | `ResourceMonitorPanel.vue` | 资源监控面板（绑定活动会话，群发时隐藏） |
-| `DataFerryPanel.vue` / `FerryBrowseDialog.vue` | 数据摆渡面板与路径浏览对话框 |
-| `DirComparePanel.vue` | 文件穿梭面板：左右双栏浏览与对比、中间对比/穿梭按钮、右键复制到另一侧 |
+| `DirComparePanel.vue` | 文件穿梭面板：顶部子标签条（新建/关闭/切换一对主机，样式与滚动行为与会话子标签共用 `tab-bar-shared.css` / `lib/tabBarScroll.ts`）、左右双栏浏览与对比、中间对比/穿梭按钮、右键复制到另一侧 |
 | `BroadcastView.vue` / `BroadcastTargetDialog.vue` | 群发主区网格视图与目标选择对话框 |
 | `SettingsPage.vue` / `FeedbackPage.vue` | 主区标签型页面：设置中心（含外观、终端、快捷键、文件穿梭等分组）、反馈页 |
 | `CommandCenter.vue` / `ShortcutConflictToast.vue` / `StatusTips.vue` | 标题栏命令中心、快捷键冲突提示、标题栏提示轮播 |
@@ -75,6 +73,7 @@
 | `statusTips.ts` | 状态栏 / 标题栏提示轮播文案，按 shell 过滤 |
 | `panelFocus.ts` | 面板聚焦请求（打开面板后定位输入焦点） |
 | `overlayScrollbar.ts` | 自绘滚动条 |
+| `tabBarScroll.ts` | 子标签栏横向滚动（溢出箭头显隐、滚轮横滚、激活标签自动滚入可视区），会话子标签栏与文件穿梭子标签栏共用 |
 | `fastTooltip.ts` | 轻量 tooltip |
 | `escClose.ts` | Esc 关闭浮层工具 |
 | `historyTrie.ts` | 历史提示前缀匹配 |

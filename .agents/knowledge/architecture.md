@@ -61,7 +61,7 @@
 | `pinned.rs` | 固定连接快照持久化（`pinned.json`） |
 | `monitor.rs` | 资源监控：远端 SSH 采集与本地快照 |
 | `dir_compare.rs` | 文件穿梭（目录对比与同步）：递归枚举、流式 SHA-256 对比、批量/单文件传输、进度与冲突事件、取消 |
-| `ferry.rs` | 数据摆渡：源（本机/SSH）到 1~N 个目标的文件/目录传输，进度、完成、错误事件与取消 |
+| `sftp_endpoint.rs` | 按需建立无 PTY 的 SSH 连接供文件穿梭等 SFTP 操作复用（`ep_` 前缀临时会话，用完回收） |
 | `ai.rs` | AI 模式：OpenAI 兼容 `/chat/completions` 流式对话、命令提示（`ai-stream` 事件，60ms 冲刷） |
 | `skills.rs` | 用户技能加载：读取 `<data_dir>/skills/`，把技能描述与正文注入 AI 系统提示词 |
 | `git_ai.rs` | 根据 `git commit` 暂存差异生成提交信息 |

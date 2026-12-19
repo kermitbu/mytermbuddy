@@ -1,5 +1,5 @@
 /**
- * 中文文案分片：功能面板（会话 / 分组树 / 搜索 / 命令历史 / 快速命令 / SSH 密钥 / 资源监控 / 数据摆渡 / SFTP）
+ * 中文文案分片：功能面板（会话 / 分组树 / 搜索 / 命令历史 / 快速命令 / SSH 密钥 / 资源监控 / 文件穿梭 / SFTP）
  * 由 i18n.ts 合并进主字典；中文是源语言，英文分片必须与之一一对应。
  */
 export const zhPanels: Record<string, string> = {
@@ -221,55 +221,6 @@ export const zhPanels: Record<string, string> = {
   "monitor.uptimeHours": "{h}时 {m}分",
   "monitor.uptimeMinutes": "{m}分",
 
-  // ===== DataFerryPanel：数据摆渡 =====
-  "ferry.tip": "源主机 → 多目标主机，经本机流式转发，不落本地磁盘。",
-  "ferry.source": "源",
-  "ferry.selectSource": "选择源主机…",
-  "ferry.connecting": "连接中…",
-  "ferry.connectFailed": "连接失败",
-  "ferry.ready": "已就绪",
-  "ferry.connected": "已连接",
-  "ferry.connectable": "可连接",
-  "ferry.noCandidates": "暂无 SSH 会话或主机，请先在「连接管理」添加连接。",
-  "ferry.browse": "浏览…",
-  "ferry.targets": "目标（{count}）",
-  "ferry.addTarget": "+ 添加目标",
-  "ferry.removeTarget": "移除目标",
-  "ferry.targetPathPlaceholder": "目标父目录，如 /tmp",
-  "ferry.emptyTargets": "点「+ 添加目标」选择接收文件的主机。",
-  "ferry.cancel": "取消",
-  "ferry.transferring": "摆渡中…",
-  "ferry.start": "开始摆渡",
-  "ferry.progress": "传输进度",
-  "ferry.speed": "速度",
-  "ferry.filesDone": "已完成 {count} 个",
-  "ferry.skippedInline": " · 跳过 {count}",
-  "ferry.parallel": " · 并行 {count} 个",
-  "ferry.accumulated": "累计 {size}",
-  "ferry.currentPercent": " · 当前 {pct}%",
-  "ferry.stalled": "已 {secs} 秒没有进度：可能在等待对端响应或链路重传，任务仍在继续",
-  "ferry.failedTargets": "失败目标",
-  "ferry.selectSourceFirst": "请先选择源端点",
-
-  // ===== FerryBrowseDialog：摆渡路径浏览 =====
-  "dialog.ferry.titleSource": "浏览远端路径",
-  "dialog.ferry.titleSingle": "选择目标路径 · {name}",
-  "dialog.ferry.titleMulti": "分别选择各目标路径（{count} 台）",
-  "dialog.ferry.up": "上级目录",
-  "dialog.ferry.refresh": "刷新",
-  "dialog.ferry.loading": "加载中…",
-  "dialog.ferry.symlink": "链接",
-  "dialog.ferry.emptyDir": "空目录",
-  "dialog.ferry.sourceHint": "点击目录进入，点击文件选中；直接确定则使用当前目录。",
-  "dialog.ferry.applyAllTitle": "把此路径应用到全部目标",
-  "dialog.ferry.applyAll": "应用到全部",
-  "dialog.ferry.targetHint": "每列独立选择；点「应用到全部」统一路径；未浏览的目标沿用默认路径。",
-  "dialog.ferry.cancel": "取消",
-  "dialog.ferry.ok": "确定",
-  "dialog.ferry.endpointNotReady": "端点未就绪，无法浏览",
-  "dialog.ferry.endpointNotReadyShort": "端点未就绪",
-  "dialog.ferry.appliedToAll": "已应用到 {count} 个目标",
-
   // ===== SftpPanel：文件管理 =====
   "sftp.pathPlaceholder": "输入路径后回车跳转",
   "sftp.noSessionPlaceholder": "未打开终端会话",
@@ -368,6 +319,9 @@ export const zhPanels: Record<string, string> = {
 
   // ===== 文件穿梭（双栏对比 / 穿梭同步） =====
   "dirCompare.local": "本机",
+  "dirCompare.tabUnselected": "未选择",
+  "dirCompare.addTab": "新建穿梭",
+  "dirCompare.closeTab": "关闭子标签",
   "dirCompare.rule": "对比规则",
   "dirCompare.ruleCount": "只比数量/存在性（最快）",
   "dirCompare.ruleContent": "校验内容一致（流式 SHA-256）",
@@ -403,9 +357,7 @@ export const zhPanels: Record<string, string> = {
   "dirCompare.needPath": "请先为左右两栏选择具体目录（盘符列表不能直接对比）",
   "dirCompare.hashFailed": "计算 {path} 摘要失败：{msg}",
   "dirCompare.noSelection": "请先勾选要操作的文件",
-  "dirCompare.tooLarge": "{path} 超过 25MB；涉及本机的穿梭暂不支持，请改用远端↔远端摆渡",
   "dirCompare.shuttleDone": "已复制 {count} 个文件",
-  "dirCompare.shuttleDoneFerry": "远端摆渡完成",
   "dirCompare.shuttleFailed": "穿梭失败：{msg}",
   "dirCompare.removeDone": "已删除 {count} 项",
   "dirCompare.removeFailed": "删除失败：{msg}",

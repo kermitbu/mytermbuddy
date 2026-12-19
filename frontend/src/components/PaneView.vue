@@ -26,6 +26,7 @@ import WelcomeView from "./WelcomeView.vue";
 import BroadcastView from "./BroadcastView.vue";
 import { glyphColor, hostGlyph, hostGlyphColor, NERD, nf } from "../theme/nerdIcons";
 import { t } from "../lib/i18n";
+import { useTabBarScroll } from "../lib/tabBarScroll";
 
 // 设置页只在打开设置 tab 后才需要，异步加载避免拖累主区首屏 bundle
 const SettingsPage = defineAsyncComponent(() => import("./SettingsPage.vue"));
@@ -445,39 +446,25 @@ const applyTabColor = (hex: string | null) => {
   closeTabMenu();
 };
 
-// ========== 激活 tab 自动滚入可视区（VSCode 行为） ==========
-// tab 开多后标签会横向溢出：新开/切换的 tab 若在视口外，需要自动滚动，避免用户手动拖滚动条
-const tabbarEl = ref<HTMLElement | null>(null);
-
-/**
- * 让当前激活 tab 完整露出：左侧被裁则向左滚、右侧被裁则向右滚，
- * 仅做最小幅度滚动（已可见时不动），两端留 6px 与 tabbar 内边距一致。
- */
-const revealActiveTab = () => {
-  const bar = tabbarEl.value;
-  if (!bar) return;
-  const active = bar.querySelector<HTMLElement>(".t-tab.is-active");
-  if (!active) return;
-  const barRect = bar.getBoundingClientRect();
-  const tabRect = active.getBoundingClientRect();
-  const EDGE = 6;
-  // 向左被裁：反向补齐左侧差值
-  if (tabRect.left < barRect.left + EDGE) {
-    bar.scrollLeft -= barRect.left + EDGE - tabRect.left;
-    return;
-  }
-  // 向右被裁：正向补齐右侧差值
-  if (tabRect.right > barRect.right - EDGE) {
-    bar.scrollLeft += tabRect.right - (barRect.right - EDGE);
-  }
-};
-
-// 只在 leaf 节点有 tabbar；nextTick 等新 tab 的 DOM 插入后再测量（否则量不到新标签）
-watch(
-  () => (props.node.kind === "leaf" ? props.node.activeTabId : null),
-  () => nextTick(revealActiveTab),
-  { immediate: true },
-);
+// ========== 子标签栏横向滚动（溢出箭头 / 滚轮横滚 / 激活标签自动露出） ==========
+// 与文件穿梭子标签栏共用同一套实现，保证两处行为与外观一致
+const {
+  tabbarEl,
+  hasOverflow: hasTabOverflow,
+  canScrollLeft,
+  canScrollRight,
+  updateScrollHints: updateTabScrollHints,
+  scrollTabs,
+  onWheel: onTabWheel,
+} = useTabBarScroll({
+  // 只在 leaf 节点有 tabbar；tab 增删或改名都会改变总宽度
+  contentKey: () =>
+    props.node.kind === "leaf"
+      ? props.node.tabs.map((t) => `${t.id}:${t.title}`).join("|")
+      : "",
+  // 新开 / 切换的 tab 若在视口外，自动滚入可视区（VSCode 行为）
+  activeKey: () => (props.node.kind === "leaf" ? props.node.activeTabId : null),
+});
 
 // ========== 全局监听：点击任意处 / Esc 关闭右键菜单（随实例卸载移除，避免树收缩后监听泄漏） ==========
 /** 菜单 DOM 引用：用于区分「点在菜单内部」还是「点在菜单外」 */
@@ -502,71 +489,11 @@ window.addEventListener("pointerdown", onGlobalPointerDown, true); // 捕获阶�
 window.addEventListener("keydown", onGlobalKeyDown);
 
 // ========== tab 溢出时的左右滚动箭头 ==========
-/** 箭头显隐：仅在对应方向还有未露出的 tab 时显示 */
-const canScrollLeft = ref(false);
-const canScrollRight = ref(false);
-/** 是否存在横向溢出：决定两侧箭头是否出现（无溢出时完全不渲染） */
-const hasTabOverflow = ref(false);
-/** 单次点击的滚动步长（约 3 个标签宽度） */
-const TAB_SCROLL_STEP = 180;
-
-const updateTabScrollHints = () => {
-  const bar = tabbarEl.value;
-  if (!bar) return;
-  const max = bar.scrollWidth - bar.clientWidth;
-  hasTabOverflow.value = max > 1;
-  canScrollLeft.value = bar.scrollLeft > 1;
-  canScrollRight.value = max > 1 && bar.scrollLeft < max - 1;
-};
-
-/** 点击箭头：固定步长平滑滚动（滚动事件会回头刷新箭头显隐） */
-const scrollTabs = (dir: -1 | 1) => {
-  tabbarEl.value?.scrollBy({ left: dir * TAB_SCROLL_STEP, behavior: "smooth" });
-};
-
-/**
- * tab 栏滚轮：鼠标停在标签上时，垂直滚轮转为水平滚动（VSCode 风格）。
- * - 内容未溢出时不拦截，避免无意义地吞掉滚轮；
- * - 触控板横向滚动（|deltaX| 占优）交给浏览器原生处理，避免重复滚动；
- * - deltaMode 0=像素 / 1=行 / 2=页，统一折算成像素再改 scrollLeft。
- */
-const onTabWheel = (e: WheelEvent) => {
-  const bar = tabbarEl.value;
-  if (!bar || bar.scrollWidth - bar.clientWidth <= 1) return;
-  if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
-  const delta = e.deltaY;
-  if (!delta) return;
-  e.preventDefault();
-  const factor = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? bar.clientWidth : 1;
-  bar.scrollLeft += delta * factor;
-};
-
-/** tab 增删/改名会改变总宽度，重新判断箭头显隐 */
-watch(
-  () =>
-    props.node.kind === "leaf"
-      ? props.node.tabs.map((t) => `${t.id}:${t.title}`).join("|")
-      : "",
-  () => nextTick(updateTabScrollHints),
-);
-
-// tab 栏不显示滚动条：原生条压成 0 高，滚动完全由滚轮 onTabWheel / 左右箭头驱动。
-/** tab 栏宽度变化（窗口缩放 / 侧栏开合 / 箭头出现占位）时刷新箭头显隐 */
-let tabbarResizeObserver: ResizeObserver | null = null;
-watch(tabbarEl, (el) => {
-  tabbarResizeObserver?.disconnect();
-  tabbarResizeObserver = null;
-  if (el) {
-    tabbarResizeObserver = new ResizeObserver(updateTabScrollHints);
-    tabbarResizeObserver.observe(el);
-    nextTick(updateTabScrollHints);
-  }
-});
+// 显隐与滚动逻辑由 useTabBarScroll 统一提供（与文件穿梭子标签栏共用）
 
 onUnmounted(() => {
   window.removeEventListener("pointerdown", onGlobalPointerDown, true);
   window.removeEventListener("keydown", onGlobalKeyDown);
-  tabbarResizeObserver?.disconnect();
 });
 </script>
 
@@ -852,180 +779,12 @@ onUnmounted(() => {
 }
 
 /* TabBar：VSCode 风格，活动 tab 顶部蓝条 */
-/* 包裹层：左右箭头作为独立 flex 项占位，tabbar 自身负责横向滚动（箭头不遮挡 tab 内容） */
-.tabbar-wrap {
-  display: flex;
-  align-items: stretch;
-  flex-shrink: 0;
-  /* 栏底分隔线放包裹层：tabbar 自身不带 border，标签下沿直接贴这条线；
-     颜色用 --bg-base，让选中子标签和下方终端内容连成一体 */
-  border-bottom: 1px solid var(--bg-base);
-}
-.tabbar-wrap .pane-tabbar {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-/* 左右滚动箭头：与 tab 栏同高同底色，hover 提亮（仅在 tab 溢出时渲染） */
-.tab-arrow {
-  flex-shrink: 0;
-  width: 20px;
-  padding: 0;
-  border: none;
-  background: var(--bg-panel);
-  color: var(--fg-muted);
-  line-height: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: default;
-  user-select: none;
-}
-.tab-arrow svg {
-  width: 12px;
-  height: 12px;
-}
-/* SVG chevron：线条箭头，比字符更规整、不同字体下也不会走形 */
-.tab-arrow svg path {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.tab-arrow:hover {
-  background: var(--bg-panel);
-  color: var(--fg);
-}
-/* 新建子标签按钮：紧跟最后一个标签（浏览器式），与滚动箭头同高同底色 */
-.tab-new {
-  flex-shrink: 0;
-  width: 26px;
-  padding: 0;
-  border: none;
-  background: var(--bg-panel);
-  color: var(--fg-muted);
-  line-height: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 6px;
-  cursor: default;
-  user-select: none;
-}
-.tab-new svg {
-  width: 12px;
-  height: 12px;
-  transition: transform 0.12s ease;
-}
-.tab-new:active svg {
-  /* 点击时加号直接放大，松手回弹 */
-  transform: scale(1.4);
-}
-.tab-new svg path {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-}
-.tab-new:hover {
-  /* 与普通标签的悬停色一致 */
-  background: var(--tab-hover-bg, var(--hover));
-  color: var(--fg);
-}
-.tab-new:active:not(:disabled) {
-  /* 按下时与选中标签同色，形成"按进去"的反馈 */
-  background: var(--bg-base);
-  color: var(--fg);
-}
-.tab-new:disabled {
-  color: var(--fg-subtle);
-}
-.tab-new:disabled:hover {
-  background: var(--bg-panel);
-  color: var(--fg-subtle);
-}
-/* 滚到边界：按钮保留占位但禁用，避免箭头消失后连点误触最右 tab 的 × 关闭 */
-.tab-arrow:disabled {
-  color: var(--fg-subtle);
-}
-.tab-arrow:disabled:hover {
-  background: var(--bg-panel);
-  color: var(--fg-subtle);
-}
-.pane-tabbar {
-  display: flex;
-  align-items: stretch;
-  gap: 1px;
-  /* 顶部不留内边距：子标签直接贴住卡片上沿；左侧默认不留白，首个子标签与容器左缘齐平 */
-  padding: 0 6px 0 0;
-  /* 不用 --tabbar-bg（标题栏色）：主区是一张与标题栏之间留 2px 间隙的圆角卡片，
-     若标签栏也用标题栏色，间隙和标签栏会连成一片，卡片上沿就看不出来。
-     取 --bg-panel 对应 VSCode 的「编辑器组标签栏底色」，与标题栏和编辑区都不同。 */
-  background: var(--bg-panel);
-  overflow-x: auto;
-  /* tab 栏不显示滚动条：横向滚动由滚轮 onTabWheel / 左右箭头驱动，无需拖拽滚动条 */
-}
-/* 溢出出现左右箭头时，首个子标签与左侧箭头之间留出呼吸间距 */
-.pane-tabbar.has-overflow {
-  padding-left: 6px;
-}
-/* Chromium/WebView2：原生条压成 0 高，完全隐藏 */
-.pane-tabbar::-webkit-scrollbar {
-  height: 0;
-}
-.pane-tabbar::-webkit-scrollbar-track {
-  background: transparent;
-}
-.pane-tabbar::-webkit-scrollbar-thumb {
-  background: transparent;
-  border-radius: 3px;
-}
-/* 隐藏滚动条两端的三角形箭头按钮（原生样式的主要违和来源） */
-.pane-tabbar::-webkit-scrollbar-button {
-  display: none;
-  width: 0;
-  height: 0;
-}
-.t-tab {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  /* 子标签栏高度收窄：垂直内边距 5px → 3px，行高压到 1.3 */
-  padding: 3px 7px 3px 9px;
-  max-width: 180px;
-  font-size: calc(var(--ui-font-size) - 1px);
-  line-height: 1.3;
-  color: var(--fg-muted);
-  /* 未选中标签：介于标签栏与选中色之间的过渡色，与主标签栏共用同一组主题变量 */
-  background: var(--tab-inactive-bg, var(--bg-elevated));
-  border: 1px solid transparent;
-  border-bottom: none;
-  border-radius: 6px 6px 0 0;
-  cursor: default;
-  user-select: none;
-  white-space: nowrap;
-}
-.t-tab:hover {
-  /* 悬停再向选中色靠近一步，反馈比未选中态更亮 */
-  background: var(--hover);
-  background: var(--tab-hover-bg, var(--hover));
-}
-.t-tab.is-active {
-  color: var(--fg);
-  /* 与主窗体/终端背景同色（深色主题更暗、浅色主题更亮），未选中标签用过渡色 */
-  background: var(--bg-base);
-  border-color: transparent;
-  border-radius: 8px 8px 0 0;
-}
+/* 通用标签条/标签/新建按钮/滚动箭头样式由 tab-bar-shared.css 提供 */
+/* 以下为终端专属状态：拖放目标、断线标记、内联改名 */
 .t-tab.is-drop-target {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
   background: var(--hover);
-}
-.t-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 /* SSH 断开态 tab：标题降透明 + 红点标记，激活该 tab 即自动重连 */
 .t-tab.is-dead .t-title {
@@ -1039,14 +798,6 @@ onUnmounted(() => {
   border-radius: 50%;
   background: var(--danger);
 }
-/* tab 标题前的 Nerd Fonts 图标（linux 企鹅 / windows / 终端 / 喇叭），需本机装有 Nerd Font */
-.t-ico {
-  flex-shrink: 0;
-  font-family: var(--nerd-font);
-  font-size: var(--ui-font-size);
-  color: var(--accent);
-  line-height: 1;
-}
 .t-rename {
   flex: 0 1 auto;
   min-width: 40px;
@@ -1059,23 +810,6 @@ onUnmounted(() => {
   padding: 1px 4px;
   outline: none;
 }
-.t-close {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  font-size: calc(var(--ui-font-size) + 1px);
-  line-height: 1;
-  color: var(--fg-dim);
-  flex-shrink: 0;
-}
-.t-close:hover {
-  background: var(--border-strong);
-  color: var(--fg);
-}
-
 /* 显示区：TerminalCanvas 占满（自带背景与绘制），拖放指示覆盖其上 */
 .pane-body {
   position: relative;
@@ -1135,6 +869,8 @@ onUnmounted(() => {
   height: 50%;
 }
 </style>
+
+<style scoped src="./tab-bar-shared.css"></style>
 
 <!-- 右键菜单：Teleport 到 body，需非 scoped 样式 -->
 <style>

@@ -17,6 +17,12 @@
  *   gear       = nf-fa-cog          (齿轮，0xf013)  —— 设置页视图 tab
  *   comment    = nf-fa-comment      (对话气泡，0xf0e5) —— 反馈与建议视图 tab
  *   robot      = nf-md-robot        (机器人，0xf06a9) —— AI 模式的提示符前缀（画布内绘制）
+ *   compare    = nf-cod-git_compare (对比，0xeafd)  —— 文件穿梭「对比」
+ *   anglesLeft / anglesRight = nf-fa-angles_left / right (0xf100 / 0xf101) —— 文件穿梭「复制到左/右」
+ *   trash      = nf-fa-trash        (垃圾桶，0xf1f8) —— 文件穿梭「删除选中」
+ *   eraser     = nf-fa-eraser       (橡皮擦，0xf12d) —— 文件穿梭「清空选择」
+ *   arrowUp    = nf-fa-arrow_up     (上箭头，0xf062) —— 文件穿梭「上级目录」
+ *   checkSquare = nf-fa-check_square_o (勾选方框，0xf046) —— 文件穿梭「全选」
  */
 export const NERD = {
   linux: 0xf17c,
@@ -30,6 +36,13 @@ export const NERD = {
   gear: 0xf013,
   comment: 0xf0e5,
   robot: 0xf06a9,
+  compare: 0xeafd,
+  anglesLeft: 0xf100,
+  anglesRight: 0xf101,
+  trash: 0xf1f8,
+  eraser: 0xf12d,
+  arrowUp: 0xf062,
+  checkSquare: 0xf046,
 } as const;
 
 /** codepoint → 可渲染字符串 */

@@ -44,7 +44,6 @@ import { getPanelIconSvg } from "./components/icons";
 import { useQuickCommandStore } from "./stores/quickCommandStore";
 import { useConfigStore } from "./stores/configStore";
 import { usePinnedStore } from "./stores/pinnedStore";
-import { useFerryStore } from "./stores/ferryStore";
 import { useDirCompareStore } from "./stores/dirCompareStore";
 import { useAiStore } from "./stores/aiStore";
 import { requestPanelFocus } from "./lib/panelFocus";
@@ -57,15 +56,10 @@ const BroadcastBar = defineAsyncComponent(() => import("./components/BroadcastBa
 const BroadcastTargetDialog = defineAsyncComponent(() =>
   import("./components/BroadcastTargetDialog.vue"),
 );
-// 数据摆渡的远端路径浏览弹窗全局挂载（Teleport 到 body），显隐由 ferryStore 布尔控制，
-// 不寄生在侧栏面板内，面板收起时仍可见。同名冲突由后端内置策略处理，不再弹窗。
-const FerryBrowseDialog = defineAsyncComponent(() => import("./components/FerryBrowseDialog.vue"));
-
 const store = usePanelStore();
 const pane = usePaneStore();
 const session = useSessionStore();
 const cfg = useConfigStore();
-const ferry = useFerryStore();
 const dirCompare = useDirCompareStore();
 const ai = useAiStore();
 
@@ -155,16 +149,13 @@ onMounted(async () => {
   }
 });
 
-// 数据摆渡事件监听：进度/冲突/完成/错误统一由 ferryStore 接收，onUnmounted 对称注销。
 // 文件穿梭的穿梭进度/冲突/完成由后端 dir-compare-transfer-* 事件推送，按 transferId 过滤。
 onMounted(() => {
-  ferry.bindEvents();
   dirCompare.bindEvents();
   // AI 流式增量：全局只订阅一次，事件按请求 id 过滤（见 aiStore.bindStream）
   void ai.bindStream();
 });
 onUnmounted(() => {
-  ferry.unbindEvents();
   dirCompare.unbindEvents();
   ai.unbindStream();
 });
@@ -539,8 +530,6 @@ if (typeof window !== "undefined") {
   </div>
   <!-- 群发目标选择弹窗（全局挂载，由顶部「会话」菜单触发，挂载点无关，内部 Teleport 到 body） -->
   <BroadcastTargetDialog v-if="session.showBroadcastDialog" @close="session.showBroadcastDialog = false" />
-  <!-- 数据摆渡：远端路径浏览弹窗（点击面板「浏览…」打开） -->
-  <FerryBrowseDialog v-if="ferry.showBrowseDialog" />
   <!-- 添加/编辑主机弹窗（全局挂载，独立于侧栏显隐；标题栏与侧栏按钮共用） -->
   <NewHostDialog />
   <!-- 命令中心：Ctrl+Shift+P / 点击状态栏提示时以浮层出现（Teleport 到 body） -->

@@ -1,5 +1,19 @@
 # AI 变更记录
 
+## 2026-12-19 文件穿梭整合数据摆渡：移除独立摆渡面板，文件穿梭支持多子标签
+- 背景/动机：数据摆渡（一个源 → 多个目标）与文件穿梭（成对双向）在交互与代码上高度重叠，保留两套入口让用户难以判断该用哪个。按需求把「成对主机之间传文件」收敛到文件穿梭：每个子标签管理一对主机，移除数据摆渡面板与一对多分发。
+- 关键改动点：
+  - 后端：删除 `src/ferry.rs`（`ferry_start` / `ferry_cancel`、传输 worker、`ferry-*` 事件与目标进度聚合）；新增 `src/sftp_endpoint.rs`，把仍被文件穿梭依赖的临时连接能力改名为 `sftp_prepare` / `sftp_release`（`ep_` 前缀、20 秒连接超时、凭据对解析、不启用 X11），临时 session id 用「毫秒 + 原子序号」保证同毫秒多子标签连接同一主机也唯一；`main.rs` 更新模块与命令注册；`session/ssh.rs` 的 `ferry_connect` 改名 `connect_sftp_endpoint` 并同步注释；`sftp.rs` 删除只服务摆渡自定义流水线的 `open_sftp_with_config`。
+  - 前端：`panelStore` 移除 `data-ferry` 面板、`Alt+Shift+V` 与默认 Dock 项；删除 `DataFerryPanel.vue`、`FerryBrowseDialog.vue`、`ferryStore.ts`；`App.vue`、`SidePanel.vue`、`icons.ts` 移除对应挂载/图标；i18n 删除 ferry 文案并补充子标签文案。
+  - `dirCompareStore`：由单实例状态改为「子标签列表 + 激活子标签」；每个子标签独立持有左右主机/路径/条目/勾选/统计/连接/进度/冲突，传输事件按 `transferId` 派发给所属子标签；关闭子标签释放该标签自建的 `ep_` 连接，关闭最后一个自动补空白标签；页面卸载释放全部连接但保留子标签状态。
+  - `DirComparePanel.vue`：顶部新增子标签条（标题为「左主机 ⇄ 右主机」、`+` 新建、`×` 关闭），所有读写切到激活子标签；切换子标签时收起右键菜单。
+  - 子标签条与会话子标签完全同款：抽取 `frontend/src/components/tab-bar-shared.css`（标签条 / 标签 / 关闭 / 新建 / 溢出滚动箭头）与 `frontend/src/lib/tabBarScroll.ts`（溢出判定、滚轮横滚、激活标签自动滚入可视区），`PaneView.vue` 与 `DirComparePanel.vue` 各自 `<style scoped src>` 引入并调用同一 composable；两端结构、类名、配色、圆角、高度、溢出箭头与双击空白新建行为一致，不再各写一份。
+  - 功能按钮统一为 dock 图标风格：`dc-shuttle-btn` 更名为 `dc-icon-btn`，去掉边框与底色块，使用 Nerd Font 字形（`nerdIcons.ts` 新增 `compare` / `anglesLeft` / `anglesRight` / `trash` / `eraser` / `arrowUp` / `checkSquare`，码位按打包字体 cmap 与字形名校对），hover 提亮到正文色并放大 1.12；栏头「上级 / 全选」由文字按钮改为同一套 `.dc-icon-btn.sm`（24px，与 26px 路径输入同高），「清空选择」改为橡皮擦图标；对比按钮在左右两栏都列出文件前禁用（`canCompare` 增加两侧条目非空判断）。
+  - 端点选择框与路径输入框改为与文件管理顶部路径输入同款：透明底、仅下边框、无圆角，聚焦时下边框加粗为强调色（`padding-bottom` 补偿 1px 防文字上跳），占位文案弱化，输入框字体改为继承 UI 字体。
+- 约束与权衡：一对多分发、逐目标路径与摆渡路径浏览弹窗随面板一起移除；子标签状态只存内存，不写布局/数据库，应用重启回到一个空白标签；关闭子标签会摘除临时连接（在途传输任务持有 handle 的 Arc，不受影响）；允许跨子标签并发传输，冲突决策按 `transferId` 隔离；旧 `ui_layout` 中的 `data-ferry` 记录在加载时按未知面板忽略，无需数据迁移；未新增依赖、快捷键或配置字段。
+- 知识同步：`.agents/knowledge/architecture.md`、`frontend-map.md`、`ipc-and-events.md`、`docs/KEYMAP.md`、`README.md` 已同步；`data-and-storage.md` 与 `development-workflow.md` 无变更。
+- 验证：`cargo check` 通过；`cargo clippy --all-targets --all-features -- -D warnings` 零 warning；`npm --prefix ./frontend run build`（vue-tsc 零 error、vite build 成功）通过。AC 摘要：AC1 Dock 无数据摆渡且 `Alt+Shift+V` 无反应、`Alt+Shift+E` 打开文件穿梭；AC2 子标签新建/切换/关闭、关闭最后一个后补空白标签；AC3 子标签间主机/路径/列表/勾选隔离；AC4 对比统计与进度不串标签；AC5 两标签并发传输与冲突决策互不影响；AC6 关闭子标签回收 `ep_` 连接、已打开终端不受影响、重开页面保留子标签状态；AC7 ferry 命令/事件不存在且编译门槛通过。需实机确认：①Dock 与快捷键行为；②子标签增删切与标题；③两对主机交替操作状态不串；④两个子标签同时穿梭各自进度与冲突；⑤关闭子标签后连接回收（无 `sftp_release` 告警）、已打开 SSH 终端不断；⑥关闭文件穿梭标签再打开，子标签与路径仍在；⑦文件穿梭子标签与终端会话子标签外观完全一致（高度、圆角、未选中/选中/悬停配色、图标、关闭与新建按钮），标签溢出时两侧出现同样的滚动箭头，双击标签条空白处新建子标签；⑧左右两栏未列出文件时对比按钮置灰不可点、任一侧为空目录仍禁用，中间五个按钮与栏头「上级 / 全选」均为无底色图标、hover 提亮放大，「清空选择」显示橡皮擦图标；⑨端点选择框与路径输入框与文件管理路径输入观感一致（透明底、下划线、聚焦加粗强调色）。
+
 ## 2026-12-19 终端：折叠标记改为「－/＋」方框按钮 + 左侧 2 格层级标记区（竖线）
 - 背景/动机：用户反馈折叠命令行前的箭头辨识度一般，希望改成代码块折叠那样的加减号（展开「－」、折叠「＋」，圆角方框描边）；随后又要求「所有输出内容前面加竖线标识」，并选定「全局 2 格标记区」方案：整屏内容统一右移 2 格，命令行画折叠按钮、命令块输出行画层级竖线。
 - 关键改动点：

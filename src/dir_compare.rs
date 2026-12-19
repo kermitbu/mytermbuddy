@@ -24,14 +24,14 @@ use tokio::sync::watch;
 use crate::session::SessionRegistry;
 use crate::sftp::open_sftp;
 
-/// 单次读取块大小：64KB 是流式的有界缓冲，与 ferry 的 COPY_CHUNK 同口径。
+/// 单次读取块大小：64KB 是流式的有界缓冲，与分块复制口径一致。
 const HASH_CHUNK: usize = 64 * 1024;
 /// 传输分块大小：与摘要同口径，64KB 缓冲一次性分配后循环复用。
 const COPY_CHUNK: usize = 64 * 1024;
 /// 进度事件节流阈值：每传 1MB 或每 100ms 最多推一次，避免高频 IPC 冲垮 WebView。
 const PROGRESS_BYTES: u64 = 1024 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
-/// 远端 SFTP 单请求超时（秒）：与 ferry 一致，避免慢链路被默认 10 秒超时误杀。
+/// 远端 SFTP 单请求超时（秒）：避免慢链路被默认 10 秒超时误杀。
 const SFTP_REQUEST_TIMEOUT_SECS: u64 = 60;
 /// 路径长度上限（IPC 护栏）。
 const MAX_PATH_LEN: usize = 4096;
@@ -48,7 +48,7 @@ const MAX_TRANSFER_ID_LEN: usize = 64;
 pub struct DirCompareEndpoint {
     /// 端点类型：仅接受 `local` / `remote`，其它值一律拒绝。
     pub kind: String,
-    /// 远端端点已就绪的会话 id（`ferry_prepare` 返回的会话 id 或已打开的 SSH 会话 id）。
+    /// 远端端点已就绪的会话 id（`sftp_prepare` 返回的会话 id 或已打开的 SSH 会话 id）。
     #[serde(default)]
     pub session_id: Option<String>,
     /// 展示名，仅用于错误信息上下文，不参与逻辑。
@@ -139,7 +139,7 @@ async fn hash_remote(
         .get_ssh_handle(session_id)
         .ok_or_else(|| format!("远端会话未连接或已结束: {}", endpoint.display_name))?;
     let sftp = open_sftp(&handle).await?;
-    // 与 ferry 同口径：慢链路/大文件不应因默认 10 秒请求超时被误杀。
+    // 慢链路/大文件不应因默认 10 秒请求超时被误杀。
     sftp.set_timeout(SFTP_REQUEST_TIMEOUT_SECS);
     let result = hash_via_sftp(&sftp, path).await;
     let _ = sftp.close().await;

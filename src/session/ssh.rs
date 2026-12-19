@@ -484,7 +484,7 @@ fn persist_known_hosts(app: &AppHandle, map: &HashMap<String, String>) {
 }
 
 /// SSH 认证：优先公钥（public_key 引用），否则密码（保留现有方案）。
-/// `pub(crate)` 供 ferry 的无 PTY 连接复用同一套认证逻辑。
+/// `pub(crate)` 供文件穿梭的临时 SFTP 连接复用同一套认证逻辑。
 pub(crate) async fn authenticate(
     session: &mut client::Handle<SshHandler>,
     params: &SshConnectParams,
@@ -665,10 +665,9 @@ const FOREVER_KEEPALIVE_SECS: u64 = 60;
 fn client_config(app: &AppHandle) -> Config {
     let keepalive_secs = app.state::<crate::config::ConfigState>().keepalive_secs();
     let mut config = Config {
-        // 通道接收窗口：russh 默认 2MB。跨公网摆渡时这 2MB 就是未确认数据的上限，
+        // 通道接收窗口：russh 默认 2MB。跨公网传输时这 2MB 就是未确认数据的上限，
         // 100ms RTT 下下载方向会被限到约 20MB/s；放大到 8MB 才能让 SFTP 流水线
-        // （见 `ferry::ferry_sftp_config`）跑满链路。窗口只是流控计数器，
-        // 实际内存随在途数据增长，空闲通道不会预分配。
+        // 跑满链路。窗口只是流控计数器，实际内存随在途数据增长，空闲通道不会预分配。
         window_size: 8 * 1024 * 1024,
         ..Config::default()
     };
@@ -682,18 +681,18 @@ fn client_config(app: &AppHandle) -> Config {
     config
 }
 
-/// 数据摆渡专用连接：只完成 TCP + 认证，不开 PTY、不登记会话、不推 session-ended。
+/// 文件穿梭的临时 SFTP 连接：只完成 TCP + 认证，不开 PTY、不登记会话、不推 session-ended。
 ///
 /// 与 `connect_and_run` 共用 Config/SshHandler/认证逻辑，但返回的 Handle 仅用于开 SFTP
 /// channel。russh 的 `client::connect` 内部已 spawn `session.run`，拿到 Handle 即可直接使用；
-/// 调用方把 Handle 登记到 `SessionRegistry::ssh_handles`，用完由 `ferry_release` 摘除并 drop。
+/// 调用方把 Handle 登记到 `SessionRegistry::ssh_handles`，用完由 `sftp_release` 摘除并 drop。
 ///
 /// # 参数
-/// - `params`：由 ferry 端点构造（cols/rows/cwd 对无 PTY 连接无意义）。
+/// - `params`：由 SFTP 端点构造（cols/rows/cwd 对无 PTY 连接无意义）。
 ///
 /// # 返回
 /// 底层 russh Handle 的 Arc（便宜的引用计数 clone，可被多处持有）。
-pub(crate) async fn ferry_connect(
+pub(crate) async fn connect_sftp_endpoint(
     app: &AppHandle,
     params: &SshConnectParams,
 ) -> Result<Arc<client::Handle<SshHandler>>, String> {
@@ -933,7 +932,7 @@ async fn connect_and_run(
     if close_rx.try_recv().is_ok() {
         return Err("ssh 会话在连接建立前已关闭".into());
     }
-    // 与 ferry 共用同一套配置：保活间隔来自设置页，防止空闲会话被服务器/NAT 回收
+    // 与临时 SFTP 连接共用同一套配置：保活间隔来自设置页，防止空闲会话被服务器/NAT 回收
     let config = Arc::new(client_config(app));
     let handler = SshHandler {
         host: params.host.clone(),

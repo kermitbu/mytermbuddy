@@ -19,17 +19,4 @@ export const enStores: Record<string, string> = {
   "ai.needSession": "Open a terminal session first",
   "ai.sessionClosed": "This session is closed — reopen a terminal and try again",
 
-  // ===== ferryStore: data ferry hints =====
-  "ferryStore.connectFailed": "Failed to connect to {name}: {msg}",
-  "ferryStore.needSource": "Select a source endpoint first",
-  "ferryStore.needSourcePath": "Enter the source path",
-  "ferryStore.needTarget": "Select at least one target endpoint",
-  "ferryStore.needTargetPath": "Enter a target path for every target",
-  "ferryStore.startFailed": "Failed to start the transfer: {msg}",
-  "ferryStore.cancelFailed": "Failed to cancel: {msg}",
-  "ferryStore.listDirFailed": "Failed to read the directory: {msg}",
-  "ferryStore.cancelled": "Transfer cancelled",
-  "ferryStore.finishedWithFailures": "Transfer finished: {count} target(s) failed",
-  "ferryStore.done": "Transfer complete",
-  "ferryStore.failed": "Transfer failed: {msg}",
 };

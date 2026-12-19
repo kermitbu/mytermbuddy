@@ -1023,7 +1023,7 @@ pub fn create_session(
 /// 凭据对 → 明文密码：id 长度校验后从加密 KV 取回，明文只在本函数内存存在。
 ///
 /// `credential_id` 为空 / None 时原样返回传入密码；非空但凭据缺失 / 未设密码直接报错，
-/// 避免拿着空密码去触发服务端认证失败。SSH 会话与 ferry 按需连接共用此护栏。
+/// 避免拿着空密码去触发服务端认证失败。SSH 会话与临时 SFTP 连接共用此护栏。
 pub(crate) fn resolve_credential_password(
     app: &tauri::AppHandle,
     password: String,
@@ -1105,7 +1105,7 @@ pub fn create_ssh_session(
     if password.len() > 256 {
         return Err("password too long".into());
     }
-    // 凭据对解析抽成 helper，供 ferry 按需连接复用同一套护栏与解密流程。
+    // 凭据对解析抽成 helper，供临时 SFTP 连接复用同一套护栏与解密流程。
     let password = resolve_credential_password(&app, password, credential_id.as_deref())?;
     // 公钥引用护栏：内联私钥长度上限、key_id 长度（过大直接拒绝，避免异常内存占用）
     if let Some(pk) = &public_key {

@@ -16,7 +16,6 @@ mod cursor_trace;
 mod db;
 mod dir_compare;
 mod feedback;
-mod ferry;
 mod git_ai;
 mod history;
 mod hosts;
@@ -29,6 +28,7 @@ mod quick_commands;
 mod secrets;
 mod session;
 mod sftp;
+mod sftp_endpoint;
 mod shell_integration;
 mod skills;
 mod terminal;
@@ -166,8 +166,6 @@ fn main() {
         .manage(session::SessionManager::new())
         // 「编辑中」远程文件的自动同步任务注册表（文件管理右键编辑入口）
         .manage(sftp::EditWatchRegistry::new())
-        // 数据摆渡任务注册表：下发取消/冲突决策，任务结束自摘除
-        .manage(ferry::FerryRegistry::new())
         // 文件穿梭任务注册表：下发取消/冲突决策，任务结束自摘除
         .manage(dir_compare::DirCompareRegistry::new())
         // 本机 X Server 生命周期（X11 转发需要时按需拉起用户已安装的 VcXsrv，进程退出时 Drop 回收）
@@ -381,10 +379,8 @@ fn main() {
             sftp::sftp_edit_resolve,
             sftp::sftp_edit_close,
             sftp::sftp_edit_list,
-            ferry::ferry_prepare,
-            ferry::ferry_start,
-            ferry::ferry_cancel,
-            ferry::ferry_release,
+            sftp_endpoint::sftp_prepare,
+            sftp_endpoint::sftp_release,
             dir_compare::dir_compare_hash,
             dir_compare::dir_compare_transfer_start,
             dir_compare::dir_compare_transfer_cancel,

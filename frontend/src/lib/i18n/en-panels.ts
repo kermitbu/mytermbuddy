@@ -1,5 +1,5 @@
 /**
- * 英文文案分片：功能面板（与会话 / 分组树 / 搜索 / 命令历史 / 快速命令 / SSH 密钥 / 资源监控 / 数据摆渡 / SFTP）
+ * 英文文案分片：功能面板（与会话 / 分组树 / 搜索 / 命令历史 / 快速命令 / SSH 密钥 / 资源监控 / 文件穿梭 / SFTP）
  * 键必须与 zh-panels.ts 完全一致。
  */
 export const enPanels: Record<string, string> = {
@@ -226,58 +226,6 @@ export const enPanels: Record<string, string> = {
   "monitor.uptimeHours": "{h}h {m}m",
   "monitor.uptimeMinutes": "{m}m",
 
-  // ===== DataFerryPanel =====
-  "ferry.tip":
-    "Source host → multiple target hosts, streamed through this machine without touching the local disk.",
-  "ferry.source": "Source",
-  "ferry.selectSource": "Select source host…",
-  "ferry.connecting": "Connecting…",
-  "ferry.connectFailed": "Connection failed",
-  "ferry.ready": "Ready",
-  "ferry.connected": "Connected",
-  "ferry.connectable": "Available",
-  "ferry.noCandidates": "No SSH sessions or hosts yet — add a connection in Connections first.",
-  "ferry.browse": "Browse…",
-  "ferry.targets": "Targets ({count})",
-  "ferry.addTarget": "+ Add target",
-  "ferry.removeTarget": "Remove target",
-  "ferry.targetPathPlaceholder": "Target parent directory, e.g. /tmp",
-  "ferry.emptyTargets": "Click \"+ Add target\" to pick the hosts that receive the files.",
-  "ferry.cancel": "Cancel",
-  "ferry.transferring": "Transferring…",
-  "ferry.start": "Start transfer",
-  "ferry.progress": "Progress",
-  "ferry.speed": "Speed",
-  "ferry.filesDone": "{count} done",
-  "ferry.skippedInline": " · {count} skipped",
-  "ferry.parallel": " · {count} in parallel",
-  "ferry.accumulated": "Total {size}",
-  "ferry.currentPercent": " · {pct}% now",
-  "ferry.stalled": "No progress for {secs}s: waiting for the remote side or link retransmission; the transfer is still running",
-  "ferry.failedTargets": "Failed targets",
-  "ferry.selectSourceFirst": "Select a source endpoint first",
-
-  // ===== FerryBrowseDialog =====
-  "dialog.ferry.titleSource": "Browse remote path",
-  "dialog.ferry.titleSingle": "Choose target path · {name}",
-  "dialog.ferry.titleMulti": "Choose each target path ({count} hosts)",
-  "dialog.ferry.up": "Parent directory",
-  "dialog.ferry.refresh": "Refresh",
-  "dialog.ferry.loading": "Loading…",
-  "dialog.ferry.symlink": "link",
-  "dialog.ferry.emptyDir": "Empty directory",
-  "dialog.ferry.sourceHint":
-    "Click a directory to open it, click a file to select it; confirming right away uses the current directory.",
-  "dialog.ferry.applyAllTitle": "Apply this path to every target",
-  "dialog.ferry.applyAll": "Apply to all",
-  "dialog.ferry.targetHint":
-    "Each column is independent; use \"Apply to all\" to unify the path; targets you did not browse keep the default path.",
-  "dialog.ferry.cancel": "Cancel",
-  "dialog.ferry.ok": "OK",
-  "dialog.ferry.endpointNotReady": "Endpoint is not ready, cannot browse",
-  "dialog.ferry.endpointNotReadyShort": "Endpoint not ready",
-  "dialog.ferry.appliedToAll": "Applied to {count} targets",
-
   // ===== SftpPanel =====
   "sftp.pathPlaceholder": "Type a path and press Enter",
   "sftp.noSessionPlaceholder": "No terminal session",
@@ -384,6 +332,9 @@ export const enPanels: Record<string, string> = {
 
   // ===== File shuttle (two-pane compare / transfer sync) =====
   "dirCompare.local": "Local",
+  "dirCompare.tabUnselected": "Not selected",
+  "dirCompare.addTab": "New shuttle",
+  "dirCompare.closeTab": "Close sub-tab",
   "dirCompare.rule": "Compare rule",
   "dirCompare.ruleCount": "Count / existence only (fastest)",
   "dirCompare.ruleContent": "Verify content (streaming SHA-256)",
@@ -419,9 +370,7 @@ export const enPanels: Record<string, string> = {
   "dirCompare.needPath": "Choose a specific directory for both sides first (drive lists cannot be compared directly)",
   "dirCompare.hashFailed": "Failed to hash {path}: {msg}",
   "dirCompare.noSelection": "Select files to operate on first",
-  "dirCompare.tooLarge": "{path} exceeds 25MB; shuttle involving the local machine is not supported (use remote-to-remote ferry instead)",
   "dirCompare.shuttleDone": "Copied {count} files",
-  "dirCompare.shuttleDoneFerry": "Remote transfer complete",
   "dirCompare.shuttleFailed": "Transfer failed: {msg}",
   "dirCompare.removeDone": "Deleted {count} item(s)",
   "dirCompare.removeFailed": "Delete failed: {msg}",

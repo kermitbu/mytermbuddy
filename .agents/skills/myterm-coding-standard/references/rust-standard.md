@@ -47,8 +47,7 @@ TerminalCanvas 组件不知道 PTY、不知道 SSH、不知道本地文件树。
 - `session-ended`（会话结束）
 - `session-list`（会话列表全量快照）
 - `sftp-edit`（远程编辑同步，载荷用 `kind` 字段区分 `synced` / `conflict` 等子类型）
-- `dir-compare-transfer-progress`（目录对比传输进度）
-- `ferry-progress`（文件穿梭进度）
+- `dir-compare-transfer-progress`（文件穿梭进度）
 - `update-available`（发现新版本）
 
 **禁止使用 `.`**：Tauri v2 的 `EventName` 校验只允许字母、数字与 `-` `/` `:` `_`（见 `src/event/event_name.rs`）。带点号的事件名会让后端 `app.emit(...)` 直接返回 `Err(IllegalEventName)`（若调用处 `let _ =` 忽略则静默丢失），前端 `listen` 在 `plugin:event|listen` 命令侧反序列化失败，事件永不送达。同一域内区分多种子类型时，沿用「单一事件 + `kind` 字段」而非拆成多条事件或改点号命名。
