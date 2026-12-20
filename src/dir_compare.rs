@@ -669,8 +669,23 @@ async fn transfer_one(
 
     let src_path = join_transfer_path(&shared.source_root, rel)?;
     let dst_path = join_transfer_path(&shared.target_root, rel)?;
-    let Some(total) = stat_file(&shared.source, shared.source_sftp.as_deref(), &src_path).await?
-    else {
+
+    // 源 stat、目标 stat、建目标父目录三者互不依赖：并发发起，每文件省 1~2 个 RTT。
+    // 父目录可能被提前建好（即使随后跳过该文件），但建目录幂等、命中缓存后几乎零成本，
+    // 空目录无可观察副作用；跳过分支会显式忽略其结果，维持原串行版「跳过即不报错」的语义。
+    let (src_size, dst_size, parent_result) = tokio::join!(
+        stat_file(&shared.source, shared.source_sftp.as_deref(), &src_path),
+        stat_file(&shared.target, shared.target_sftp.as_deref(), &dst_path),
+        ensure_parent(
+            &shared.target,
+            shared.target_sftp.as_deref(),
+            &dst_path,
+            &shared.known_dirs,
+        ),
+    );
+
+    let Some(total) = src_size? else {
+        let _ = parent_result;
         shared.skipped.fetch_add(1, Ordering::Relaxed);
         emit_progress(
             app,
@@ -683,7 +698,7 @@ async fn transfer_one(
         );
         return Ok(FileOutcome::Skipped);
     };
-    let dst_size = stat_file(&shared.target, shared.target_sftp.as_deref(), &dst_path).await?;
+    let dst_size = dst_size?;
 
     // 只有「目标已存在文件」才谈冲突；SkipAll 之后仍复制不冲突的文件。
     if dst_size.is_some() {
@@ -728,13 +743,8 @@ async fn transfer_one(
         }
     }
 
-    ensure_parent(
-        &shared.target,
-        shared.target_sftp.as_deref(),
-        &dst_path,
-        &shared.known_dirs,
-    )
-    .await?;
+    // 走到这里说明确实要复制，此时才让并发建目录的结果生效。
+    parent_result?;
     let mut reader = open_reader(&shared.source, shared.source_sftp.as_deref(), &src_path).await?;
     let mut writer =
         match open_writer(&shared.target, shared.target_sftp.as_deref(), &dst_path).await {
