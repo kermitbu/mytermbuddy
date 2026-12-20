@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-12-20 文件穿梭增加「显示隐藏文件」勾选框
+- 背景/动机：文件穿梭面板此前没有隐藏文件开关，后端 `local_list` / `sftp_list` 虽已返回 `hidden` 字段，但前端 `RawEntry` / `SideEntry` 未接收，`.` 开头与 Windows 隐藏属性文件始终不显示也无法切换。
+- 关键改动点：
+  - `frontend/src/stores/dirCompareStore.ts`：`RawEntry` / `SideEntry` 增加 `hidden` 字段并透传；`DirCompareTab` 增加左右独立的 `showHiddenLeft` / `showHiddenRight`（新建时从 localStorage 读取）；`browse` 在构造条目时按该侧开关过滤 `hidden`，使全选/穿梭/删除与显示一致；新增 `setShowHidden`（更新状态 + 持久化）。
+  - `frontend/src/components/DirComparePanel.vue`：左右栏头全选按钮旁各加一个「显示隐藏文件」勾选框，切换时只刷新本侧当前目录、不触发同步跟随，并清空该侧旧选择；新增 `.dc-hidden-toggle` 样式。
+  - i18n 中英文案 `dirCompare.showHidden`；知识文档同步两处条目。
+- 约束与权衡：过滤放在 `browse` 源头而非渲染层，保证全选/穿梭/删除与显示完全一致；开关状态每子标签、每侧独立并持久化到 localStorage；隐藏文件关闭时不进入选择集，避免误穿梭。无后端/IPC 变更、无新依赖。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 `.` 开头文件默认不显示、勾选后显示；AC2 Windows 隐藏属性文件同理；AC3 勾选框状态重启后保留、左右独立；AC4 关闭开关后全选/穿梭不含隐藏文件。
+
 ## 2026-12-20 文件穿梭端点只列已管理主机
 - 背景/动机：端点下拉此前混入「已打开的 SSH 会话」，用户希望只按已管理主机选择——已连接但未保存为主机的会话不应作为穿梭端点，避免连接状态与主机管理两套来源混杂。
 - 关键改动点：

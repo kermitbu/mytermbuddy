@@ -181,6 +181,22 @@ const toggleSelectAll = (side: SideName) => {
   else selectAllOn(side);
 };
 
+/** 显示隐藏文件开关：只刷新本侧当前目录（不触发同步跟随），并清空该侧旧选择 */
+const toggleShowHidden = (side: SideName) => {
+  const endpoint = endpointOf(side);
+  if (!endpoint) return;
+  const next = side === "left" ? !tab.value.showHiddenLeft : !tab.value.showHiddenRight;
+  store.setShowHidden(tab.value, side, next);
+  clearSelectionOn(side);
+  closeContextMenu();
+  void store.browse(
+    tab.value,
+    side,
+    endpoint,
+    side === "left" ? tab.value.leftPath : tab.value.rightPath,
+  );
+};
+
 /** 每栏显示各自条目（浏览模式为当前目录子项，对比模式为各侧存在的配对条目） */
 const entriesOf = (side: SideName): SideEntry[] =>
   side === "left" ? tab.value.leftEntries : tab.value.rightEntries;
@@ -546,6 +562,15 @@ const progressPercent = (): number => {
           >
             {{ nf(isAllSelected('left') ? NERD.square : NERD.checkSquare) }}
           </button>
+          <label class="dc-hidden-toggle" :title="t('dirCompare.showHidden')">
+            <input
+              type="checkbox"
+              class="dc-check"
+              :checked="tab.showHiddenLeft"
+              @change="toggleShowHidden('left')"
+            />
+            <span>{{ t("dirCompare.showHidden") }}</span>
+          </label>
         </header>
         <div ref="leftListEl" class="dc-list" @scroll="measureList('left')">
           <div v-if="loadingOf('left')" class="dc-empty">
@@ -686,6 +711,15 @@ const progressPercent = (): number => {
           >
             {{ nf(isAllSelected('right') ? NERD.square : NERD.checkSquare) }}
           </button>
+          <label class="dc-hidden-toggle" :title="t('dirCompare.showHidden')">
+            <input
+              type="checkbox"
+              class="dc-check"
+              :checked="tab.showHiddenRight"
+              @change="toggleShowHidden('right')"
+            />
+            <span>{{ t("dirCompare.showHidden") }}</span>
+          </label>
         </header>
         <div ref="rightListEl" class="dc-list" @scroll="measureList('right')">
           <div v-if="loadingOf('right')" class="dc-empty">
@@ -950,6 +984,18 @@ const progressPercent = (): number => {
 }
 .dc-check {
   flex-shrink: 0;
+}
+/* 栏头「隐藏文件」勾选：与全选按钮同高，文字弱化避免抢路径输入的视觉权重 */
+.dc-hidden-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  height: 24px;
+  font-size: calc(var(--ui-font-size) - 1px);
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
 }
 /* 文件/目录图标：与文件管理面板同一套 Nerd Font 字形，颜色由行内 fileGlyphColor 决定 */
 .dc-ico {

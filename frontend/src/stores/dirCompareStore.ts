@@ -22,6 +22,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { t } from "../lib/i18n";
 
+/** 隐藏文件开关的持久化键：左右各自独立，重启后保留用户上次的选择 */
+const SHOW_HIDDEN_LEFT_KEY = "dirCompare.showHiddenLeft";
+const SHOW_HIDDEN_RIGHT_KEY = "dirCompare.showHiddenRight";
+const readShowHidden = (key: string): boolean => localStorage.getItem(key) === "1";
+
 /** 端点类型：本机或远端 */
 export type CompareEndpointKind = "local" | "remote";
 
@@ -71,6 +76,8 @@ export interface SideEntry {
   size: number;
   /** 该条目完整路径（浏览时即根路径 + 名称，日志/进入目录/穿梭直接用） */
   path: string;
+  /** 是否隐藏条目（`.` 开头或 Windows 隐藏属性）：由后端判定，展示层据此过滤 */
+  hidden: boolean;
 }
 
 /** 穿梭进度（完全由后端事件驱动） */
@@ -107,6 +114,9 @@ export interface DirCompareTab {
   connecting: string[];
   /** 同步进入：一侧进入子目录时，另一侧自动跟随进入同名子目录（每个子标签独立开关） */
   syncFollow: boolean;
+  /** 是否显示隐藏文件：左右各自独立（每个子标签独立开关），切换时重新列目录生效 */
+  showHiddenLeft: boolean;
+  showHiddenRight: boolean;
   notice: string;
   progress: CompareProgress | null;
   transferring: boolean;
@@ -124,6 +134,7 @@ interface RawEntry {
   is_dir: boolean;
   is_symlink: boolean;
   size: number | null;
+  hidden: boolean;
 }
 
 /** 后端 local_drives 返回条目 */
@@ -256,6 +267,8 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
       prepared: {},
       connecting: [],
       syncFollow: false,
+      showHiddenLeft: readShowHidden(SHOW_HIDDEN_LEFT_KEY),
+      showHiddenRight: readShowHidden(SHOW_HIDDEN_RIGHT_KEY),
       notice: "",
       progress: null,
       transferring: false,
@@ -493,18 +506,26 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
           isSymlink: false,
           size: 0,
           path: drive.path,
+          hidden: false,
         }));
       } else {
         const items = await listOne(tab, endpoint, path);
         if (runtime.sideGeneration[side] !== gen) return;
-        entries = items.map((item) => ({
-          relPath: item.name,
-          name: item.name,
-          isDir: item.is_dir,
-          isSymlink: item.is_symlink,
-          size: item.size ?? 0,
-          path: joinRel(path, item.name),
-        }));
+        // 隐藏文件开关关闭时直接不进列表：全选/穿梭/删除都基于 entries，
+        // 在源头过滤可保证三者与显示完全一致，无需各处重复判断。
+        const showHidden =
+          side === "left" ? tab.showHiddenLeft : tab.showHiddenRight;
+        entries = items
+          .filter((item) => showHidden || !item.hidden)
+          .map((item) => ({
+            relPath: item.name,
+            name: item.name,
+            isDir: item.is_dir,
+            isSymlink: item.is_symlink,
+            size: item.size ?? 0,
+            path: joinRel(path, item.name),
+            hidden: item.hidden,
+          }));
       }
       if (runtime.sideGeneration[side] !== gen) return;
       setEntriesOf(tab, side, entries);
@@ -766,6 +787,14 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     void add<TransferErrorPayload>("dir-compare-transfer-error", (e) => onError(e.payload));
   };
 
+  /** 切换某侧隐藏文件开关：更新子标签状态并持久化，调用方随后重新 browse 当前路径生效 */
+  const setShowHidden = (tab: DirCompareTab, side: SideName, value: boolean) => {
+    const key = side === "left" ? SHOW_HIDDEN_LEFT_KEY : SHOW_HIDDEN_RIGHT_KEY;
+    if (side === "left") tab.showHiddenLeft = value;
+    else tab.showHiddenRight = value;
+    localStorage.setItem(key, value ? "1" : "0");
+  };
+
   /** 对称注销监听与计时（App.vue onUnmounted 调用） */
   const unbindEvents = () => {
     disposed = true;
@@ -787,6 +816,7 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     addTab,
     closeTab,
     setActiveTab,
+    setShowHidden,
     toggleSelect,
     selectAll,
     clearSelection,

@@ -346,6 +346,7 @@ export const enPanels: Record<string, string> = {
   "dirCompare.up": "Up",
   "dirCompare.enter": "Enter",
   "dirCompare.selectAll": "Select all",
+  "dirCompare.showHidden": "Show hidden",
   "dirCompare.clear": "Clear selection",
   "dirCompare.syncFollow": "Follow into same-name folder on the other side",
   "dirCompare.empty": "No entries. Pick an endpoint or enter a path and press Enter.",

@@ -333,6 +333,7 @@ export const zhPanels: Record<string, string> = {
   "dirCompare.up": "上级",
   "dirCompare.enter": "进入",
   "dirCompare.selectAll": "全选",
+  "dirCompare.showHidden": "显示隐藏文件",
   "dirCompare.clear": "清空选择",
   "dirCompare.syncFollow": "同步进入：一侧进入子目录时，另一侧跟随同名子目录",
   "dirCompare.empty": "暂无条目，选择机器或输入路径后回车打开",
