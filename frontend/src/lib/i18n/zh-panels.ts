@@ -324,6 +324,7 @@ export const zhPanels: Record<string, string> = {
 
   // ===== 文件穿梭（双栏对比 / 穿梭同步） =====
   "dirCompare.local": "本机",
+  "dirCompare.selectHost": "请选择主机",
   "dirCompare.tabUnselected": "未选择",
   "dirCompare.addTab": "新建穿梭",
   "dirCompare.closeTab": "关闭子标签",
@@ -341,7 +342,7 @@ export const zhPanels: Record<string, string> = {
   "dirCompare.copyToRight": "复制到右侧",
   "dirCompare.deleteSelected": "删除选中",
   "dirCompare.deleteOnSide": "删除本侧选中项",
-  "dirCompare.confirmDelete": "确定删除选中的 {count} 项吗？此操作不可撤销。",
+  "dirCompare.confirmDelete": "确定删除选中的 {count} 项吗？目录会连同其中的所有内容一起删除，此操作不可撤销。",
   "dirCompare.hint": "选择机器后自动列出根目录内容；双击目录进入并显示内容。勾选文件后用中间按钮穿梭，或右键单条操作。",
   "dirCompare.done": "同步完成",
   "dirCompare.filesDone": "已完成 {count} 个文件",
@@ -352,6 +353,10 @@ export const zhPanels: Record<string, string> = {
   "dirCompare.needPath": "请先为左右两栏选择具体目录",
   "dirCompare.noSelection": "请先勾选要操作的文件",
   "dirCompare.shuttleDone": "已复制 {count} 个文件",
+  "dirCompare.shuttleDoneLinks": "已复制 {count} 个文件，其中软链 {links} 个",
+  "dirCompare.shuttleDoneSkipped": "已复制 {count} 个文件，跳过 {skipped} 个（悬空/成环链接或同名冲突）",
+  "dirCompare.shuttleDoneLinksSkipped":
+    "已复制 {count} 个文件，其中软链 {links} 个，跳过 {skipped} 个（悬空/成环链接或同名冲突）",
   "dirCompare.shuttleFailed": "穿梭失败：{msg}",
   "dirCompare.removeDone": "已删除 {count} 项",
   "dirCompare.removeFailed": "删除失败：{msg}",

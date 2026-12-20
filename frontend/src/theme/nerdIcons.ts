@@ -25,6 +25,8 @@
  *   square     = nf-fa-square_o     (空方框，0xf096) —— 文件穿梭已全选时切换为「取消全选」
  *   exchange   = nf-fa-exchange     (双向箭头，0xf0ec) —— 文件穿梭主标签 / 双栏穿梭
  *   link       = nf-fa-link         (链条，0xf0c1) —— 文件穿梭「同步进入」开关
+ *   eye        = nf-fa-eye          (眼睛，0xf06e) —— 文件穿梭「显示隐藏文件」开启
+ *   eyeSlash   = nf-fa-eye_slash    (眼睛划线，0xf070) —— 文件穿梭「显示隐藏文件」关闭
  */
 export const NERD = {
   linux: 0xf17c,
@@ -47,6 +49,8 @@ export const NERD = {
   square: 0xf096,
   exchange: 0xf0ec,
   link: 0xf0c1,
+  eye: 0xf06e,
+  eyeSlash: 0xf070,
 } as const;
 
 /** codepoint → 可渲染字符串 */

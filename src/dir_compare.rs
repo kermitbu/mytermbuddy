@@ -12,8 +12,6 @@ use russh_sftp::client::SftpSession;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io;
-#[cfg(windows)]
-use std::os::windows::fs::MetadataExt;
 use std::path::{Component, Path};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -46,9 +44,9 @@ const MAX_SESSION_ID_LEN: usize = 64;
 const MAX_TRANSFER_ID_LEN: usize = 64;
 /// 目录递归展开上限（文件 + 目录总数）：防止病态目录树耗尽内存、拖垮 WebView。
 const MAX_EXPANDED_ENTRIES: usize = 20_000;
-/// Windows DOS 隐藏属性位，与 `local_fs` 的隐藏判定保持一致。
-#[cfg(windows)]
-const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+/// 软链跟随深度上限：目标端不能建链时按实体内容复制，指向目录的链接会递归进入目标目录，
+/// 深度上限用于打断「链接成环」（如 `a -> .`），超过即计入跳过而不是无限展开。
+const MAX_LINK_DEPTH: usize = 16;
 
 /// 对比端点描述：由前端传入，`local` 走本机文件系统，`remote` 走已登记的 SSH 会话。
 ///
@@ -113,6 +111,10 @@ struct TransferDecision {
 
 /// 冲突 id 全局单调计数，只需应用生命周期内唯一，Relaxed 足够。
 static NEXT_CONFLICT_ID: AtomicU32 = AtomicU32::new(1);
+
+/// 建链探测的临时名后缀：多个子标签可能同时对同一目录发起穿梭，
+/// 用单调计数 + 进程 id 保证探测链接名不撞车。
+static NEXT_PROBE_ID: AtomicU32 = AtomicU32::new(1);
 
 /// 单个传输任务的 channel 端点。
 struct DirCompareTask {
@@ -184,6 +186,8 @@ impl TransferWriter {
 /// `dir_compare_transfer_start` 入参：一个起点、一个终点、一组相对路径。
 /// 普通文件与目录分开传：后端只递归展开目录，文件沿用既有的单文件流式复制；
 /// 所有条目共用一个 transferId，进度/完成事件按该 id 归组。
+///
+/// 隐藏项没有开关：源侧「显示隐藏文件」只影响列表展示，穿梭一律原样带走。
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirCompareTransferParams {
@@ -197,9 +201,6 @@ pub struct DirCompareTransferParams {
     /// 选中的目录相对路径：后端递归展开，前端不逐层列举、不回传文件清单。
     #[serde(default)]
     pub dir_paths: Vec<String>,
-    /// 源侧「显示隐藏文件」开关：关闭时递归跳过隐藏条目，与浏览列表保持一致。
-    #[serde(default)]
-    pub include_hidden: bool,
 }
 
 /// 进度事件。total=0 表示当前文件大小未知；files 为已完成文件数。
@@ -232,8 +233,12 @@ pub struct DirCompareTransferConflict {
 pub struct DirCompareTransferDone {
     pub transfer_id: String,
     pub cancelled: bool,
+    /// 按实体内容复制的文件数（不含软链）。
     pub files: u64,
     pub bytes: u64,
+    /// 原样重建的软链数：前端把它与 `files` 分开提示，避免「复制 N 个文件」掩盖链接条目。
+    pub links: u64,
+    /// 跳过条目数：含悬空/成环/超深链接、同名冲突跳过与无法读取的条目。
     pub skipped: u64,
 }
 
@@ -399,6 +404,7 @@ fn emit_done(
     cancelled: bool,
     files: u64,
     bytes: u64,
+    links: u64,
     skipped: u64,
 ) {
     let _ = app.emit(
@@ -408,6 +414,7 @@ fn emit_done(
             cancelled,
             files,
             bytes,
+            links,
             skipped,
         },
     );
@@ -472,12 +479,37 @@ async fn sftp_for(
 
 // ===== 目录递归展开 =====
 
+/// 待传输条目：普通文件按内容复制，软链按 `LinkSpec` 在目标端重建。
+#[derive(Clone, Debug)]
+struct TransferEntry {
+    /// 相对源根的路径，同时决定目标端落点。
+    rel: String,
+    /// `Some` 表示该条目是软链，需要建链；`None` 表示按字节复制。
+    link: Option<LinkSpec>,
+}
+
+impl TransferEntry {
+    fn file(rel: String) -> Self {
+        Self { rel, link: None }
+    }
+
+    fn link(rel: String, spec: LinkSpec) -> Self {
+        Self {
+            rel,
+            link: Some(spec),
+        }
+    }
+}
+
 /// 递归展开结果：`files` 交给并行传输，`dirs` 在目标端显式创建（含空目录）。
 struct ExpandedPaths {
-    files: Vec<String>,
+    files: Vec<TransferEntry>,
     dirs: Vec<String>,
     /// 已收集的相对路径，避免目录与文件重叠时重复传输。
     seen: HashSet<String>,
+    /// 展开阶段就判定为不可复制的条目数（悬空链接、成环/超深链接、链接目标不可读）：
+    /// 并入完成事件的 skipped，让「目录里明明有文件却只复制了一部分」有可解释的数字。
+    skipped: u64,
 }
 
 impl ExpandedPaths {
@@ -486,45 +518,55 @@ impl ExpandedPaths {
             files: Vec::new(),
             dirs: Vec::new(),
             seen: HashSet::new(),
+            skipped: 0,
         }
     }
 
-    /// 收一条相对路径，重复项直接忽略；超过展开上限即报错，防止病态目录树拖垮传输。
-    fn push(&mut self, rel: String, is_dir: bool) -> Result<(), String> {
-        if !self.seen.insert(rel.clone()) {
-            return Ok(());
+    /// 记录一条相对路径；重复项返回 false（调用方直接忽略），超过展开上限即报错。
+    fn mark_seen(&mut self, rel: &str) -> Result<bool, String> {
+        if !self.seen.insert(rel.to_string()) {
+            return Ok(false);
         }
         if self.seen.len() > MAX_EXPANDED_ENTRIES {
             return Err(format!("目录展开条目数超过上限 {MAX_EXPANDED_ENTRIES}"));
         }
-        if is_dir {
+        Ok(true)
+    }
+
+    fn push_dir(&mut self, rel: String) -> Result<(), String> {
+        if self.mark_seen(&rel)? {
             self.dirs.push(rel);
-        } else {
-            self.files.push(rel);
         }
         Ok(())
+    }
+
+    fn push_file(&mut self, rel: String) -> Result<(), String> {
+        if self.mark_seen(&rel)? {
+            self.files.push(TransferEntry::file(rel));
+        }
+        Ok(())
+    }
+
+    fn push_link(&mut self, rel: String, spec: LinkSpec) -> Result<(), String> {
+        if self.mark_seen(&rel)? {
+            self.files.push(TransferEntry::link(rel, spec));
+        }
+        Ok(())
+    }
+
+    /// 记一次「无法复制」。
+    fn skip(&mut self) {
+        self.skipped += 1;
     }
 }
 
 /// 单条目录条目的最小信息，本地与远端列目录统一成这个形状供递归使用。
+///
+/// 不再携带隐藏标记：隐藏项在穿梭里始终复制，「显示隐藏文件」只影响列表展示。
 struct ListedEntry {
     name: String,
     is_dir: bool,
     is_symlink: bool,
-    hidden: bool,
-}
-
-/// 隐藏判定：与 `local_fs` / `sftp` 的列目录规则一致——`.` 开头一律隐藏；
-/// Windows 本机额外取 DOS 隐藏属性位，远端 SFTP 协议只透出名字规则。
-fn entry_is_hidden(name: &str, meta: Option<&std::fs::Metadata>) -> bool {
-    #[cfg(windows)]
-    let dos_hidden = meta.is_some_and(|m| m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0);
-    #[cfg(not(windows))]
-    let dos_hidden = {
-        let _ = meta;
-        false
-    };
-    dos_hidden || name.starts_with('.')
 }
 
 /// 列出某一级目录的直接子项。本机走 tokio 异步 IO，远端复用已开的 SFTP channel。
@@ -549,12 +591,11 @@ async fn list_dir_entries(
             if name == "." || name == ".." {
                 continue;
             }
-            // tokio 的 metadata 不跟随软链，正好用来识别需要跳过的链接项。
+            // tokio 的 metadata 不跟随软链，正好用来识别需要单独处理的链接项。
             let meta = item.metadata().await.ok();
             out.push(ListedEntry {
                 is_dir: meta.as_ref().is_some_and(|m| m.is_dir()),
                 is_symlink: meta.as_ref().is_some_and(|m| m.file_type().is_symlink()),
-                hidden: entry_is_hidden(&name, meta.as_ref()),
                 name,
             });
         }
@@ -573,7 +614,6 @@ async fn list_dir_entries(
             ListedEntry {
                 is_dir: file_type.is_dir(),
                 is_symlink: file_type.is_symlink(),
-                hidden: name.starts_with('.'),
                 name,
             }
         })
@@ -602,51 +642,225 @@ async fn is_real_dir(
     Ok(meta.file_type().is_dir() && !meta.file_type().is_symlink())
 }
 
-/// 递归展开选中的目录：栈式前序遍历，文件与子目录分别收集。
+// ===== 软链处理 =====
+
+/// 软链复制模式：由「两端端点类型 + 目标端探测结果」一次性决定，整批任务共用。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LinkMode {
+    /// 目标端能建链：软链按「同名同目标字符串」原样重建，不展开实体。
+    Preserve,
+    /// 目标端不能建链（跨平台或探测失败）：软链退化为复制其指向的实体内容。
+    Follow,
+}
+
+/// 一条软链的静态描述。
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LinkSpec {
+    /// 链接目标字符串，按原样写回目标端（相对路径仍相对链接所在目录）。
+    target: String,
+    /// 目标是否为目录：本机 Windows 建链要区分文件链与目录链。
+    is_dir: bool,
+}
+
+/// 决定整批软链的处理方式。
 ///
-/// 软链项（含顶层目录）一律跳过，避免成环或跟随链接越界；`include_hidden=false` 时跳过
-/// 隐藏项，与源侧「显示隐藏文件」关闭时的列表一致。每到一级目录检查一次取消信号，
-/// 中途取消返回 `None`，已收集的路径不会落盘。
+/// 只有「两端同类（都本机或都远端）且目标端实测能建链」才保留链接。本机↔远端一律实体化：
+/// 链接里的目标字符串在另一端很可能根本不存在（如 Windows 盘符路径、`/usr/...`），
+/// 建链只会得到一个悬空链接，不如把内容带过去。
+fn link_mode_for(
+    source: &DirCompareEndpoint,
+    target: &DirCompareEndpoint,
+    target_supports_link: bool,
+) -> LinkMode {
+    if target_supports_link && source.kind == target.kind {
+        LinkMode::Preserve
+    } else {
+        LinkMode::Follow
+    }
+}
+
+/// 拼接目录全路径与子项名：内部展开统一用 `/` 分隔，Windows 的 Path 同样接受。
+fn join_child(dir: &str, name: &str) -> String {
+    format!("{}/{}", dir.trim_end_matches('/'), name)
+}
+
+/// 消解 `.` / `..`：纯字符串归一化（远端路径无法 canonicalize），保留前导 `/` 与 Windows 盘符。
+fn normalize_path_components(path: &str) -> String {
+    let mut prefix = String::new();
+    let mut rest = path;
+    if let Some(stripped) = rest.strip_prefix('/') {
+        prefix.push('/');
+        rest = stripped;
+    } else if rest.len() >= 2 && rest.as_bytes()[1] == b':' {
+        // `C:/...`：盘符保留原样，后面的分隔符归一成 `/`
+        prefix.push_str(&rest[..2]);
+        rest = &rest[2..];
+        if let Some(stripped) = rest.strip_prefix('/') {
+            prefix.push('/');
+            rest = stripped;
+        }
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in rest.split('/') {
+        match part {
+            "" | "." => {}
+            // 越出根的 `..` 直接丢弃：链接目标越界时按「指向根」处理，不 panic 也不报错
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    format!("{prefix}{}", parts.join("/"))
+}
+
+/// 把软链的目标字符串解析成可直接访问的全路径：绝对路径直接归一化，相对路径相对链接
+/// 所在目录拼接。远端路径没有 canonicalize，只能做字符串级归一化。
+fn resolve_link_path(link_path: &str, target: &str) -> String {
+    // Windows 的 read_link 可能给出反斜杠路径，统一成 `/` 后才好按层级归一
+    let target = target.replace('\\', "/");
+    let absolute = target.starts_with('/') || (target.len() >= 2 && target.as_bytes()[1] == b':');
+    if absolute {
+        return normalize_path_components(&target);
+    }
+    let parent = link_path.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
+    if parent.is_empty() {
+        return normalize_path_components(&target);
+    }
+    normalize_path_components(&format!("{parent}/{target}"))
+}
+
+/// 读一条软链：返回目标字符串与「指向目录」标记。
+///
+/// 非软链与悬空链接都返回 `None`（用 metadata 跟随链接来判定存活）：调用方会把它们按
+/// 普通文件收集，悬空的那条在传输阶段自然计入跳过，不中断整批复制。
+async fn read_link_spec(
+    endpoint: &DirCompareEndpoint,
+    sftp: Option<&SftpSession>,
+    path: &str,
+) -> Option<LinkSpec> {
+    if endpoint.kind == "local" {
+        checked_local_path(path).ok()?;
+        let target = tokio::fs::read_link(path).await.ok()?;
+        let is_dir = tokio::fs::metadata(path).await.ok()?.is_dir();
+        return Some(LinkSpec {
+            target: target.to_string_lossy().into_owned(),
+            is_dir,
+        });
+    }
+    let sftp = sftp?;
+    let target = sftp.read_link(path).await.ok()?;
+    let is_dir = sftp.metadata(path).await.ok()?.file_type().is_dir();
+    Some(LinkSpec { target, is_dir })
+}
+
+/// 处理一条「不是真实目录」的条目：可建链时收集为链接条目；实体化时文件链按普通文件、
+/// 目录链返回待展开的 `(相对路径, 链接目标全路径, 深度)` 交给调用方压栈。
+async fn collect_link_entry(
+    endpoint: &DirCompareEndpoint,
+    sftp: Option<&SftpSession>,
+    rel: &str,
+    full: &str,
+    mode: LinkMode,
+    depth: usize,
+    out: &mut ExpandedPaths,
+) -> Result<Option<(String, String, usize)>, String> {
+    let Some(spec) = read_link_spec(endpoint, sftp, full).await else {
+        // 普通文件，或目标已不存在的悬空链接：按普通文件收集，后者在 stat 阶段计跳过
+        out.push_file(rel.to_string())?;
+        return Ok(None);
+    };
+    if mode == LinkMode::Preserve {
+        out.push_link(rel.to_string(), spec)?;
+        return Ok(None);
+    }
+    if !spec.is_dir {
+        // 文件链实体化：stat 与 open 都会跟随链接，直接按普通文件复制即可
+        out.push_file(rel.to_string())?;
+        return Ok(None);
+    }
+    if depth >= MAX_LINK_DEPTH {
+        // 链接链过深或成环（如 `loop -> .`）：到此为止，计入跳过
+        out.skip();
+        return Ok(None);
+    }
+    let target_full = resolve_link_path(full, &spec.target);
+    if !is_real_dir(endpoint, sftp, &target_full)
+        .await
+        .unwrap_or(false)
+    {
+        // 目标目录不可访问（越权、中途被删）：计跳过而不是让整批失败
+        out.skip();
+        return Ok(None);
+    }
+    out.push_dir(rel.to_string())?;
+    Ok(Some((rel.to_string(), target_full, depth + 1)))
+}
+
+/// 递归展开选中项：目录用栈式前序遍历，文件与软链直接收集。
+///
+/// 隐藏项**始终**复制——源侧「显示隐藏文件」只影响列表展示，不影响穿梭结果。软链按 `mode`
+/// 处理：`Preserve` 收集为待建链条目（同名同目标字符串）；`Follow` 退化为实体内容，指向
+/// 目录的链接把链接目标当子树继续展开（深度上限 `MAX_LINK_DEPTH` 打断成环）。
+/// 每到一级目录检查一次取消信号，中途取消返回 `None`，已收集的路径不会落盘。
 async fn expand_dirs(
     endpoint: &DirCompareEndpoint,
     sftp: Option<&SftpSession>,
     root: &str,
+    rel_paths: &[String],
     dir_paths: &[String],
-    include_hidden: bool,
+    mode: LinkMode,
     cancel_rx: &watch::Receiver<bool>,
 ) -> Result<Option<ExpandedPaths>, String> {
     let mut out = ExpandedPaths::new();
-    for rel in dir_paths {
+    // 待遍历目录栈：(相对路径前缀, 该目录的真实全路径, 软链跟随深度)
+    let mut stack: Vec<(String, String, usize)> = Vec::new();
+    // 顶层选中项统一分类：前端按 is_dir 分成两组，但软链目录会落在 rel_paths 里，
+    // 这里按 LSTAT 重新判定，避免把链接目录当文件打开。
+    for rel in dir_paths.iter().chain(rel_paths.iter()) {
         if *cancel_rx.borrow() {
             return Ok(None);
         }
         let full = join_transfer_path(root, rel)?;
-        if !is_real_dir(endpoint, sftp, &full).await? {
+        if is_real_dir(endpoint, sftp, &full).await.unwrap_or(false) {
+            // 父目录先入集合、子目录随后，目标端建目录时天然有序
+            out.push_dir(rel.clone())?;
+            stack.push((rel.clone(), full, 0));
             continue;
         }
-        out.push(rel.clone(), true)?;
-        // 父目录先入集合、子目录随后，目标端建目录时天然有序。
-        let mut stack = vec![(rel.clone(), full)];
-        while let Some((dir_rel, dir_full)) = stack.pop() {
-            if *cancel_rx.borrow() {
-                return Ok(None);
+        if let Some(job) = collect_link_entry(endpoint, sftp, rel, &full, mode, 0, &mut out).await?
+        {
+            stack.push(job);
+        }
+    }
+    while let Some((dir_rel, dir_full, depth)) = stack.pop() {
+        if *cancel_rx.borrow() {
+            return Ok(None);
+        }
+        for entry in list_dir_entries(endpoint, sftp, &dir_full).await? {
+            let child_rel = format!("{dir_rel}/{}", entry.name);
+            let child_full = join_child(&dir_full, &entry.name);
+            if entry.is_symlink {
+                if let Some(job) = collect_link_entry(
+                    endpoint,
+                    sftp,
+                    &child_rel,
+                    &child_full,
+                    mode,
+                    depth,
+                    &mut out,
+                )
+                .await?
+                {
+                    stack.push(job);
+                }
+                continue;
             }
-            for entry in list_dir_entries(endpoint, sftp, &dir_full).await? {
-                if entry.is_symlink || (!include_hidden && entry.hidden) {
-                    continue;
-                }
-                let child_rel = if dir_rel.is_empty() {
-                    entry.name
-                } else {
-                    format!("{dir_rel}/{}", entry.name)
-                };
-                if entry.is_dir {
-                    out.push(child_rel.clone(), true)?;
-                    let child_full = join_transfer_path(root, &child_rel)?;
-                    stack.push((child_rel, child_full));
-                } else {
-                    out.push(child_rel, false)?;
-                }
+            if entry.is_dir {
+                out.push_dir(child_rel.clone())?;
+                stack.push((child_rel, child_full, depth));
+            } else {
+                out.push_file(child_rel)?;
             }
         }
     }
@@ -686,7 +900,7 @@ async fn cancel_setup(
     target: Option<&Arc<SftpSession>>,
 ) {
     close_sftp_pair(source, target).await;
-    emit_done(app, transfer_id, true, 0, 0, 0);
+    emit_done(app, transfer_id, true, 0, 0, 0, 0);
     drop_task(jobs, transfer_id);
 }
 
@@ -776,6 +990,135 @@ async fn ensure_parent(
     ensure_dir(endpoint, sftp, parent, known_dirs).await
 }
 
+/// 判断目标端路径是否已存在（LSTAT，不跟随软链）：悬空的同名链接也要算作冲突，
+/// 否则建链会因为目录项已存在而失败。
+async fn path_exists(
+    endpoint: &DirCompareEndpoint,
+    sftp: Option<&SftpSession>,
+    path: &str,
+) -> Result<bool, String> {
+    if endpoint.kind == "local" {
+        checked_local_path(path)?;
+        return Ok(tokio::fs::symlink_metadata(path).await.is_ok());
+    }
+    let sftp = sftp.ok_or_else(|| "远端 SFTP 未就绪".to_string())?;
+    Ok(sftp.symlink_metadata(path).await.is_ok())
+}
+
+/// 探测用的临时链接名：`进程 id + 单调序号`，避免并发探测互相踩到同一个名字。
+fn link_probe_name() -> String {
+    let seq = NEXT_PROBE_ID.fetch_add(1, Ordering::Relaxed);
+    format!(".myterm-link-probe-{}-{seq}", std::process::id())
+}
+
+/// 探测目标端能否建链：远端在目标根下建一个临时链接后立刻删除；本机 Unix 恒支持，
+/// Windows 实测 `symlink_file`（未开开发者模式且非管理员时会失败）。
+///
+/// 探测失败一律按「不支持」处理：整批软链退化为实体复制，避免逐条建链失败再回退。
+async fn probe_link_support(
+    endpoint: &DirCompareEndpoint,
+    sftp: Option<&SftpSession>,
+    target_root: &str,
+) -> bool {
+    if endpoint.kind == "local" {
+        #[cfg(windows)]
+        {
+            let root = target_root.to_string();
+            return tokio::task::spawn_blocking(move || probe_local_link(&root))
+                .await
+                .unwrap_or(false);
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = target_root;
+            return true;
+        }
+    }
+    let Some(sftp) = sftp else {
+        return false;
+    };
+    let probe = join_child(target_root, &link_probe_name());
+    // SFTP 建链的参数顺序是 (目标字符串, 链接路径)
+    if sftp
+        .symlink("myterm-link-probe", probe.as_str())
+        .await
+        .is_err()
+    {
+        return false;
+    }
+    let _ = sftp.remove_file(&probe).await;
+    true
+}
+
+/// Windows 本机建链探测：临时文件链建好后立即删除，权限不足或策略禁止时返回 false。
+#[cfg(windows)]
+fn probe_local_link(root: &str) -> bool {
+    let probe = Path::new(root).join(link_probe_name());
+    if std::os::windows::fs::symlink_file("myterm-link-probe", &probe).is_err() {
+        return false;
+    }
+    let _ = std::fs::remove_file(&probe);
+    true
+}
+
+/// 在目标端创建软链：`spec.target` 原样写入（同名同目标字符串）。
+///
+/// 注意 SFTP 的参数顺序：russh-sftp 的 `symlink(目标, 链接路径)` 与其示例、以及 OpenSSH
+/// 服务端实际解析顺序一致，与 Rust 本机 `symlink(target, link)` 的方向相同。
+async fn create_link(
+    endpoint: &DirCompareEndpoint,
+    sftp: Option<&SftpSession>,
+    link_path: &str,
+    spec: &LinkSpec,
+) -> Result<(), String> {
+    if endpoint.kind == "local" {
+        checked_local_path(link_path)?;
+        let link_path = link_path.to_string();
+        let spec = spec.clone();
+        // 本机建链是阻塞系统调用，放 spawn_blocking，避免占用 tokio worker
+        return tokio::task::spawn_blocking(move || create_local_link(&link_path, &spec))
+            .await
+            .map_err(|e| format!("创建本机软链任务失败: {e}"))?;
+    }
+    let sftp = sftp.ok_or_else(|| "远端 SFTP 未就绪".to_string())?;
+    sftp.symlink(spec.target.as_str(), link_path)
+        .await
+        .map_err(|e| format!("创建远端软链失败: {e}: {link_path}"))
+}
+
+/// 本机建链：Windows 要区分文件链与目录链，Unix 的 `symlink` 不区分目标类型。
+fn create_local_link(link_path: &str, spec: &LinkSpec) -> Result<(), String> {
+    #[cfg(windows)]
+    let result = if spec.is_dir {
+        std::os::windows::fs::symlink_dir(&spec.target, link_path)
+    } else {
+        std::os::windows::fs::symlink_file(&spec.target, link_path)
+    };
+    #[cfg(not(windows))]
+    let result = {
+        let _ = spec.is_dir;
+        std::os::unix::fs::symlink(&spec.target, link_path)
+    };
+    result.map_err(|e| format!("创建本机软链失败: {e}: {link_path}"))
+}
+
+/// 建链前清掉同名残留（文件 / 空目录 / 旧链接）。失败不单独上报：
+/// 真正的错误会由随后的建链调用给出，这里只是尽力让目录项空出来。
+async fn remove_existing(endpoint: &DirCompareEndpoint, sftp: Option<&SftpSession>, path: &str) {
+    if endpoint.kind == "local" {
+        if checked_local_path(path).is_err() {
+            return;
+        }
+        let _ = tokio::fs::remove_file(path).await;
+        let _ = tokio::fs::remove_dir(path).await;
+        return;
+    }
+    if let Some(sftp) = sftp {
+        let _ = sftp.remove_file(path).await;
+        let _ = sftp.remove_dir(path).await;
+    }
+}
+
 async fn open_reader(
     endpoint: &DirCompareEndpoint,
     sftp: Option<&SftpSession>,
@@ -844,7 +1187,7 @@ struct TransferShared {
     target_root: String,
     source_sftp: Option<Arc<SftpSession>>,
     target_sftp: Option<Arc<SftpSession>>,
-    rel_paths: Vec<String>,
+    rel_paths: Vec<TransferEntry>,
     next: AtomicUsize,
     decision: TokioMutex<DecisionState>,
     /// 已确认存在的远端父目录集合，跨 worker 共享，避免同目录多文件重复 metadata。
@@ -852,6 +1195,8 @@ struct TransferShared {
     abort_tx: watch::Sender<bool>,
     files: AtomicU64,
     bytes: AtomicU64,
+    /// 原样重建的软链数，与 `files` 分开统计（完成提示里单独说「其中软链 N 个」）。
+    links: AtomicU64,
     skipped: AtomicU64,
     /// 是否因用户取消 / 冲突决策取消而中止，用于 done 事件的 cancelled 字段。
     /// 与 `abort_tx` 区分：错误中止不发 done，不能计入 cancelled。
@@ -922,11 +1267,162 @@ async fn wait_decision(
     }
 }
 
-/// 复制单个文件：`stat → 冲突决策 → 建父目录 → 流式读写 → 关闭`。
+/// 单条目分发：软链走建链，普通文件走内容复制。
+async fn transfer_one(
+    shared: &Arc<TransferShared>,
+    entry: &TransferEntry,
+    buf: &mut [u8],
+    cancel_rx: &mut watch::Receiver<bool>,
+    abort_rx: &mut watch::Receiver<bool>,
+) -> Result<FileOutcome, String> {
+    match &entry.link {
+        Some(spec) => transfer_link(shared, &entry.rel, spec, buf, cancel_rx, abort_rx).await,
+        None => copy_content(shared, &entry.rel, buf, cancel_rx, abort_rx).await,
+    }
+}
+
+/// 目标已存在时的冲突决策：`None` 表示继续复制，`Some(outcome)` 表示已跳过或已取消。
+///
+/// 持锁覆盖「读 sticky → emit 冲突 → 等决策 → 写 sticky」全过程，避免两个 worker 同时弹窗，
+/// 也保证「应用到全部」对后续条目立即生效；tokio 锁的 guard 可以跨 await。
+async fn confirm_overwrite(
+    shared: &Arc<TransferShared>,
+    rel: &str,
+    dst_path: &str,
+    src_size: u64,
+    dst_size: u64,
+    cancel_rx: &mut watch::Receiver<bool>,
+    abort_rx: &mut watch::Receiver<bool>,
+) -> Result<Option<FileOutcome>, String> {
+    let kind = {
+        let mut state = shared.decision.lock().await;
+        wait_decision(
+            &shared.app,
+            &shared.transfer_id,
+            dst_path,
+            src_size,
+            dst_size,
+            &mut state,
+            cancel_rx,
+            abort_rx,
+        )
+        .await
+    };
+    match kind {
+        TransferDecisionKind::Overwrite => Ok(None),
+        TransferDecisionKind::OverwriteAll => {
+            shared.decision.lock().await.sticky = Some(TransferDecisionKind::OverwriteAll);
+            Ok(None)
+        }
+        TransferDecisionKind::Skip | TransferDecisionKind::SkipAll => {
+            if kind == TransferDecisionKind::SkipAll {
+                shared.decision.lock().await.sticky = Some(TransferDecisionKind::SkipAll);
+            }
+            shared.skipped.fetch_add(1, Ordering::Relaxed);
+            emit_progress(
+                &shared.app,
+                &shared.transfer_id,
+                rel,
+                0,
+                0,
+                "skip",
+                shared.files.load(Ordering::Relaxed),
+            );
+            Ok(Some(FileOutcome::Skipped))
+        }
+        TransferDecisionKind::Cancel => Ok(Some(FileOutcome::Cancelled)),
+    }
+}
+
+/// 把一条软链原样重建到目标端（同名同目标字符串）。
+///
+/// 冲突语义与普通文件一致：目标已有同名条目时先问用户。建链失败按类型分流：目录链计入
+/// 跳过（不再递归实体化，避免与已展开的目录树冲突）；文件链回退为复制实体内容，
+/// 这是「目标端建不了链也要把内容带过去」的最后一道保险。
+async fn transfer_link(
+    shared: &Arc<TransferShared>,
+    rel: &str,
+    spec: &LinkSpec,
+    buf: &mut [u8],
+    cancel_rx: &mut watch::Receiver<bool>,
+    abort_rx: &mut watch::Receiver<bool>,
+) -> Result<FileOutcome, String> {
+    if *cancel_rx.borrow() || *abort_rx.borrow() {
+        return Ok(FileOutcome::Cancelled);
+    }
+    let dst_path = join_transfer_path(&shared.target_root, rel)?;
+    if path_exists(&shared.target, shared.target_sftp.as_deref(), &dst_path).await? {
+        // 链接「大小」按目标字符串长度展示，足够让用户认出是哪一条
+        let dst_size = stat_file(&shared.target, shared.target_sftp.as_deref(), &dst_path)
+            .await?
+            .unwrap_or(0);
+        if let Some(outcome) = confirm_overwrite(
+            shared,
+            rel,
+            &dst_path,
+            spec.target.len() as u64,
+            dst_size,
+            cancel_rx,
+            abort_rx,
+        )
+        .await?
+        {
+            return Ok(outcome);
+        }
+    }
+    ensure_parent(
+        &shared.target,
+        shared.target_sftp.as_deref(),
+        &dst_path,
+        &shared.known_dirs,
+    )
+    .await?;
+    // symlink 本身没有覆盖语义：同名残留先清掉，否则建链会因目录项已存在而失败
+    remove_existing(&shared.target, shared.target_sftp.as_deref(), &dst_path).await;
+    match create_link(
+        &shared.target,
+        shared.target_sftp.as_deref(),
+        &dst_path,
+        spec,
+    )
+    .await
+    {
+        Ok(()) => {
+            shared.links.fetch_add(1, Ordering::Relaxed);
+            emit_progress(
+                &shared.app,
+                &shared.transfer_id,
+                rel,
+                0,
+                0,
+                "done",
+                shared.files.load(Ordering::Relaxed),
+            );
+            Ok(FileOutcome::Done)
+        }
+        Err(_) if spec.is_dir => {
+            shared.skipped.fetch_add(1, Ordering::Relaxed);
+            emit_progress(
+                &shared.app,
+                &shared.transfer_id,
+                rel,
+                0,
+                0,
+                "skip",
+                shared.files.load(Ordering::Relaxed),
+            );
+            Ok(FileOutcome::Skipped)
+        }
+        // 文件链建链失败：退化为复制链接指向的实体内容
+        Err(_) => copy_content(shared, rel, buf, cancel_rx, abort_rx).await,
+    }
+}
+
+/// 复制单个文件的内容：`stat → 冲突决策 → 建父目录 → 流式读写 → 关闭`。
 ///
 /// 所有错误以 `Err` 返回，由 worker 记录首个错误并广播中止；取消与冲突取消统一返回
 /// `FileOutcome::Cancelled`，不视为错误。进度事件沿用串行版的字段语义：`files` 是已完成数。
-async fn transfer_one(
+async fn copy_content(
     shared: &Arc<TransferShared>,
     rel: &str,
     buf: &mut [u8],
@@ -974,45 +1470,11 @@ async fn transfer_one(
     let dst_size = dst_size?;
 
     // 只有「目标已存在文件」才谈冲突；SkipAll 之后仍复制不冲突的文件。
-    if dst_size.is_some() {
-        // 持锁覆盖「读 sticky → emit 冲突 → 等决策 → 写 sticky」全过程，避免两个 worker
-        // 同时弹窗，也保证 sticky 决策对所有后续文件立即生效。tokio 锁的 guard 可跨 await。
-        let kind = {
-            let mut state = shared.decision.lock().await;
-            wait_decision(
-                app,
-                transfer_id,
-                &dst_path,
-                total,
-                dst_size.unwrap_or(0),
-                &mut state,
-                cancel_rx,
-                abort_rx,
-            )
-            .await
-        };
-        match kind {
-            TransferDecisionKind::Skip | TransferDecisionKind::SkipAll => {
-                if kind == TransferDecisionKind::SkipAll {
-                    shared.decision.lock().await.sticky = Some(TransferDecisionKind::SkipAll);
-                }
-                shared.skipped.fetch_add(1, Ordering::Relaxed);
-                emit_progress(
-                    app,
-                    transfer_id,
-                    rel,
-                    0,
-                    0,
-                    "skip",
-                    shared.files.load(Ordering::Relaxed),
-                );
-                return Ok(FileOutcome::Skipped);
-            }
-            TransferDecisionKind::Cancel => return Ok(FileOutcome::Cancelled),
-            TransferDecisionKind::OverwriteAll => {
-                shared.decision.lock().await.sticky = Some(TransferDecisionKind::OverwriteAll);
-            }
-            TransferDecisionKind::Overwrite => {}
+    if let Some(dst_size) = dst_size {
+        if let Some(outcome) =
+            confirm_overwrite(shared, rel, &dst_path, total, dst_size, cancel_rx, abort_rx).await?
+        {
+            return Ok(outcome);
         }
     }
 
@@ -1102,10 +1564,10 @@ async fn transfer_worker(
     let mut buf = vec![0u8; COPY_CHUNK];
     loop {
         let idx = shared.next.fetch_add(1, Ordering::Relaxed);
-        let Some(rel) = shared.rel_paths.get(idx) else {
+        let Some(entry) = shared.rel_paths.get(idx) else {
             break;
         };
-        match transfer_one(&shared, rel, &mut buf, &mut cancel_rx, &mut abort_rx).await {
+        match transfer_one(&shared, entry, &mut buf, &mut cancel_rx, &mut abort_rx).await {
             Ok(FileOutcome::Done) | Ok(FileOutcome::Skipped) => {}
             Ok(FileOutcome::Cancelled) => {
                 shared.cancelled.store(true, Ordering::Relaxed);
@@ -1163,12 +1625,19 @@ async fn run_transfer(
     };
 
     let known_dirs = StdMutex::new(HashSet::new());
-    let mut expanded = match expand_dirs(
+    // 目标端建链能力一次性探测：探测失败整批实体化，避免每条链接各失败一次再回退。
+    let link_mode = link_mode_for(
+        &params.source,
+        &params.target,
+        probe_link_support(&params.target, target_sftp.as_deref(), &params.target_root).await,
+    );
+    let expanded = match expand_dirs(
         &params.source,
         source_sftp.as_deref(),
         &params.source_root,
+        &params.rel_paths,
         &params.dir_paths,
-        params.include_hidden,
+        link_mode,
         &cancel_rx,
     )
     .await
@@ -1198,33 +1667,6 @@ async fn run_transfer(
             return;
         }
     };
-    // 顶层选中的普通文件不额外 stat（沿用 transfer_one 的源 stat），直接并入展开结果。
-    for rel in &params.rel_paths {
-        if let Err(message) = join_transfer_path(&params.source_root, rel) {
-            fail_setup(
-                &app,
-                &jobs,
-                &transfer_id,
-                &message,
-                source_sftp.as_ref(),
-                target_sftp.as_ref(),
-            )
-            .await;
-            return;
-        }
-        if let Err(message) = expanded.push(rel.clone(), false) {
-            fail_setup(
-                &app,
-                &jobs,
-                &transfer_id,
-                &message,
-                source_sftp.as_ref(),
-                target_sftp.as_ref(),
-            )
-            .await;
-            return;
-        }
-    }
     // 先建目标目录树（含空目录）：ensure_dir 会补齐所有祖先且幂等；后续文件传输
     // 用 ensure_parent 走同一份 known_dirs 缓存，几乎不增加远端往返。
     for dir in &expanded.dirs {
@@ -1295,7 +1737,9 @@ async fn run_transfer(
         abort_tx,
         files: AtomicU64::new(0),
         bytes: AtomicU64::new(0),
-        skipped: AtomicU64::new(0),
+        links: AtomicU64::new(0),
+        // 展开阶段已判定不可复制的条目与传输阶段的跳过项共用同一计数
+        skipped: AtomicU64::new(expanded.skipped),
         cancelled: AtomicBool::new(false),
         first_error: StdMutex::new(None),
     });
@@ -1337,6 +1781,7 @@ async fn run_transfer(
             shared.cancelled.load(Ordering::Relaxed),
             shared.files.load(Ordering::Relaxed),
             shared.bytes.load(Ordering::Relaxed),
+            shared.links.load(Ordering::Relaxed),
             shared.skipped.load(Ordering::Relaxed),
         );
     }
@@ -1369,16 +1814,10 @@ mod tests {
     }
 
     #[test]
-    fn entry_is_hidden_uses_dot_name() {
-        assert!(entry_is_hidden(".gitignore", None));
-        assert!(!entry_is_hidden("notes.txt", None));
-    }
-
-    #[test]
     fn expanded_paths_dedupes_by_relative_path() {
         let mut out = ExpandedPaths::new();
-        out.push("a.txt".into(), false).unwrap();
-        out.push("a.txt".into(), false).unwrap();
+        out.push_file("a.txt".into()).unwrap();
+        out.push_file("a.txt".into()).unwrap();
         assert_eq!(out.files.len(), 1);
         assert!(out.dirs.is_empty());
     }
@@ -1387,8 +1826,160 @@ mod tests {
     fn expanded_paths_rejects_overflow() {
         let mut out = ExpandedPaths::new();
         for i in 0..MAX_EXPANDED_ENTRIES {
-            out.push(format!("dir/{i}.txt"), false).unwrap();
+            out.push_file(format!("dir/{i}.txt")).unwrap();
         }
-        assert!(out.push("overflow.txt".into(), false).is_err());
+        assert!(out.push_file("overflow.txt".into()).is_err());
+    }
+
+    #[test]
+    fn link_mode_needs_same_endpoint_kind_and_probe_success() {
+        let local = DirCompareEndpoint {
+            kind: "local".into(),
+            session_id: None,
+            display_name: "本机".into(),
+        };
+        let remote = DirCompareEndpoint {
+            kind: "remote".into(),
+            session_id: Some("s1".into()),
+            display_name: "主机".into(),
+        };
+        // 同端同类且能建链：保留链接
+        assert_eq!(link_mode_for(&local, &local, true), LinkMode::Preserve);
+        assert_eq!(link_mode_for(&remote, &remote, true), LinkMode::Preserve);
+        // 目标端探测失败：实体化
+        assert_eq!(link_mode_for(&local, &local, false), LinkMode::Follow);
+        // 跨平台：链接目标字符串在另一端没有意义，即使能建链也实体化
+        assert_eq!(link_mode_for(&local, &remote, true), LinkMode::Follow);
+        assert_eq!(link_mode_for(&remote, &local, true), LinkMode::Follow);
+    }
+
+    #[test]
+    fn resolve_link_path_handles_relative_and_absolute_targets() {
+        // 相对目标按链接所在目录拼接，`..` 在字符串层面消解
+        assert_eq!(resolve_link_path("/a/b/link", "../c/d"), "/a/c/d");
+        assert_eq!(resolve_link_path("/a/b/link", "./d"), "/a/b/d");
+        // 绝对目标直接归一化
+        assert_eq!(resolve_link_path("/a/b/link", "/x/y"), "/x/y");
+        // Windows 风格目标：反斜杠归一，盘符保留
+        assert_eq!(resolve_link_path("C:/base/link", "..\\d\\e"), "C:/d/e");
+        // 越出根的 `..` 丢弃，不 panic
+        assert_eq!(resolve_link_path("/a/link", "../../../etc"), "/etc");
+    }
+
+    /// 递归展开必须收集目录下的全部层级，且隐藏项**始终**复制（隐藏开关只影响列表展示）。
+    #[tokio::test]
+    async fn expand_dirs_collects_nested_local_files() {
+        let root = std::env::temp_dir().join(format!("myterm-dc-expand-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("folder/sub")).unwrap();
+        std::fs::create_dir_all(root.join("folder/.hidden")).unwrap();
+        std::fs::write(root.join("folder/a.txt"), b"a").unwrap();
+        std::fs::write(root.join("folder/.dot.txt"), b"d").unwrap();
+        std::fs::write(root.join("folder/sub/b.txt"), b"b").unwrap();
+        std::fs::write(root.join("folder/.hidden/c.txt"), b"c").unwrap();
+        let endpoint = DirCompareEndpoint {
+            kind: "local".into(),
+            session_id: None,
+            display_name: "本机".into(),
+        };
+        let root_str = root.to_string_lossy().replace('\\', "/");
+        let (_cancel_tx, cancel_rx) = watch::channel(false);
+        let dirs = ["folder".to_string()];
+
+        // 隐藏项（含隐藏目录及其内容）一并收集，没有任何跳过
+        let out = expand_dirs(
+            &endpoint,
+            None,
+            &root_str,
+            &[],
+            &dirs,
+            LinkMode::Follow,
+            &cancel_rx,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(out.files.len(), 4, "files={:?}", out.files);
+        assert_eq!(out.dirs.len(), 3, "dirs={:?}", out.dirs);
+        assert_eq!(out.skipped, 0);
+        assert!(out.files.iter().all(|entry| entry.link.is_none()));
+    }
+
+    /// 软链：保留模式收集为建链条目（含指向目录的链接），悬空链接按普通文件收集
+    /// 以便传输阶段计入跳过；实体化模式把目录链展开成整棵实体目录。
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn expand_dirs_handles_symlinks_per_mode() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("myterm-dc-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src/real")).unwrap();
+        std::fs::write(root.join("src/a.txt"), b"a").unwrap();
+        std::fs::write(root.join("src/real/b.txt"), b"b").unwrap();
+        symlink("a.txt", root.join("src/link.txt")).unwrap();
+        symlink("real", root.join("src/linkdir")).unwrap();
+        symlink("missing", root.join("src/dangling")).unwrap();
+        let endpoint = DirCompareEndpoint {
+            kind: "local".into(),
+            session_id: None,
+            display_name: "本机".into(),
+        };
+        let root_str = root.to_string_lossy().replace('\\', "/");
+        let (_cancel_tx, cancel_rx) = watch::channel(false);
+        let dirs = ["src".to_string()];
+
+        // 保留模式：文件链与目录链各一条，悬空链接仍按文件收集（传输阶段计跳过）
+        let out = expand_dirs(
+            &endpoint,
+            None,
+            &root_str,
+            &[],
+            &dirs,
+            LinkMode::Preserve,
+            &cancel_rx,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let links: Vec<&TransferEntry> = out
+            .files
+            .iter()
+            .filter(|entry| entry.link.is_some())
+            .collect();
+        assert_eq!(links.len(), 2, "files={:?}", out.files);
+        assert!(links
+            .iter()
+            .all(|entry| entry.link.as_ref().unwrap().target != "missing"));
+        assert_eq!(out.dirs.len(), 2, "dirs={:?}", out.dirs);
+
+        // 实体化模式：目录链展开成实体目录，文件链按普通文件复制
+        let out = expand_dirs(
+            &endpoint,
+            None,
+            &root_str,
+            &[],
+            &dirs,
+            LinkMode::Follow,
+            &cancel_rx,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(out.files.iter().all(|entry| entry.link.is_none()));
+        assert!(
+            out.dirs.iter().any(|dir| dir == "src/linkdir"),
+            "dirs={:?}",
+            out.dirs
+        );
+        assert!(
+            out.files
+                .iter()
+                .any(|entry| entry.rel == "src/linkdir/b.txt"),
+            "files={:?}",
+            out.files
+        );
+        assert_eq!(out.skipped, 0);
     }
 }

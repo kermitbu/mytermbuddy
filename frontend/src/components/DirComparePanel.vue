@@ -531,9 +531,11 @@ const progressPercent = (): number => {
         <header class="dc-pane-head">
           <select
             class="dc-select"
+            :class="{ 'is-placeholder': !tab.leftKey }"
             :value="tab.leftKey"
             @change="onEndpointChange('left', ($event.target as HTMLSelectElement).value)"
           >
+            <option value="" disabled>{{ t("dirCompare.selectHost") }}</option>
             <option v-for="ep in endpoints" :key="ep.key" :value="ep.key">{{ ep.label }}</option>
           </select>
           <input
@@ -562,15 +564,17 @@ const progressPercent = (): number => {
           >
             {{ nf(isAllSelected('left') ? NERD.square : NERD.checkSquare) }}
           </button>
-          <label class="dc-hidden-toggle" :title="t('dirCompare.showHidden')">
-            <input
-              type="checkbox"
-              class="dc-check"
-              :checked="tab.showHiddenLeft"
-              @change="toggleShowHidden('left')"
-            />
-            <span>{{ t("dirCompare.showHidden") }}</span>
-          </label>
+          <button
+            type="button"
+            class="dc-icon-btn sm"
+            :class="{ 'is-on': tab.showHiddenLeft }"
+            :title="t('dirCompare.showHidden')"
+            :aria-label="t('dirCompare.showHidden')"
+            :aria-pressed="tab.showHiddenLeft"
+            @click="toggleShowHidden('left')"
+          >
+            {{ nf(tab.showHiddenLeft ? NERD.eye : NERD.eyeSlash) }}
+          </button>
         </header>
         <div ref="leftListEl" class="dc-list" @scroll="measureList('left')">
           <div v-if="loadingOf('left')" class="dc-empty">
@@ -680,9 +684,11 @@ const progressPercent = (): number => {
         <header class="dc-pane-head">
           <select
             class="dc-select"
+            :class="{ 'is-placeholder': !tab.rightKey }"
             :value="tab.rightKey"
             @change="onEndpointChange('right', ($event.target as HTMLSelectElement).value)"
           >
+            <option value="" disabled>{{ t("dirCompare.selectHost") }}</option>
             <option v-for="ep in endpoints" :key="ep.key" :value="ep.key">{{ ep.label }}</option>
           </select>
           <input
@@ -711,15 +717,17 @@ const progressPercent = (): number => {
           >
             {{ nf(isAllSelected('right') ? NERD.square : NERD.checkSquare) }}
           </button>
-          <label class="dc-hidden-toggle" :title="t('dirCompare.showHidden')">
-            <input
-              type="checkbox"
-              class="dc-check"
-              :checked="tab.showHiddenRight"
-              @change="toggleShowHidden('right')"
-            />
-            <span>{{ t("dirCompare.showHidden") }}</span>
-          </label>
+          <button
+            type="button"
+            class="dc-icon-btn sm"
+            :class="{ 'is-on': tab.showHiddenRight }"
+            :title="t('dirCompare.showHidden')"
+            :aria-label="t('dirCompare.showHidden')"
+            :aria-pressed="tab.showHiddenRight"
+            @click="toggleShowHidden('right')"
+          >
+            {{ nf(tab.showHiddenRight ? NERD.eye : NERD.eyeSlash) }}
+          </button>
         </header>
         <div ref="rightListEl" class="dc-list" @scroll="measureList('right')">
           <div v-if="loadingOf('right')" class="dc-empty">
@@ -985,17 +993,9 @@ const progressPercent = (): number => {
 .dc-check {
   flex-shrink: 0;
 }
-/* 栏头「隐藏文件」勾选：与全选按钮同高，文字弱化避免抢路径输入的视觉权重 */
-.dc-hidden-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  flex-shrink: 0;
-  height: 24px;
-  font-size: calc(var(--ui-font-size) - 1px);
-  color: var(--text-muted);
-  cursor: pointer;
-  white-space: nowrap;
+/* 未选端点时下拉显示占位项：文字弱化，避免看起来像已选好「本机」 */
+.dc-select.is-placeholder {
+  color: var(--fg-muted);
 }
 /* 文件/目录图标：与文件管理面板同一套 Nerd Font 字形，颜色由行内 fileGlyphColor 决定 */
 .dc-ico {

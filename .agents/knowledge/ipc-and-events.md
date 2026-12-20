@@ -52,7 +52,7 @@
 | `ai-stream` | `ai.rs` | 流式对话增量（60ms 冲刷） | `aiStore.ts` |
 | `dir-compare-transfer-progress` | `dir_compare.rs` | 传输进度 | `dirCompareStore.ts` |
 | `dir-compare-transfer-conflict` | `dir_compare.rs` | 冲突待决 | `dirCompareStore.ts` |
-| `dir-compare-transfer-done` | `dir_compare.rs` | 传输完成 | `dirCompareStore.ts` |
+| `dir-compare-transfer-done` | `dir_compare.rs` | 传输完成：`files`（按字节复制的文件数）、`links`（原样重建的软链数）、`skipped`（悬空/成环链接、同名冲突等）、`bytes`、`cancelled`；三者分开统计，前端据此组合提示 | `dirCompareStore.ts` |
 | `dir-compare-transfer-error` | `dir_compare.rs` | 传输失败 | `dirCompareStore.ts` |
 | `open-directory` | `main.rs`（单实例转交） | 目录路径字符串 | `App.vue` |
 | `update-available` | `update.rs` | `UpdateInfo` | `App.vue` |

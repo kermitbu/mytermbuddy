@@ -114,7 +114,8 @@ export interface DirCompareTab {
   connecting: string[];
   /** 同步进入：一侧进入子目录时，另一侧自动跟随进入同名子目录（每个子标签独立开关） */
   syncFollow: boolean;
-  /** 是否显示隐藏文件：左右各自独立（每个子标签独立开关），切换时重新列目录生效 */
+  /** 是否显示隐藏文件：左右各自独立（每个子标签独立开关），切换时重新列目录生效；
+   *  只影响列表展示，穿梭复制始终包含隐藏项 */
   showHiddenLeft: boolean;
   showHiddenRight: boolean;
   notice: string;
@@ -184,6 +185,8 @@ interface TransferDonePayload {
   cancelled: boolean;
   files: number;
   bytes: number;
+  /** 原样重建的软链数：与 files 分开统计 */
+  links: number;
   skipped: number;
 }
 interface TransferErrorPayload {
@@ -225,6 +228,9 @@ interface TabRuntime {
   /** 连接回收代数：释放在途时自增，用于丢弃“回收之后才连上”的临时连接 */
   releaseGeneration: number;
   noticeTimer: ReturnType<typeof setTimeout> | null;
+  /** 最近一次穿梭的落点（目标侧 / 端点 / 当时的目标路径）：
+   *  传输结束后据此刷新目标侧列表，避免「复制成功但右栏还是旧内容」 */
+  transferTarget: { side: SideName; endpoint: CompareEndpoint; path: string } | null;
 }
 
 export const useDirCompareStore = defineStore("dirCompare", () => {
@@ -244,6 +250,7 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
       sideGeneration: { left: 0, right: 0 },
       releaseGeneration: 0,
       noticeTimer: null,
+      transferTarget: null,
     };
     runtimes.set(tab, created);
     return created;
@@ -461,12 +468,14 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
    * 刷新某一侧的目录内容：只更新该子标签的该侧 path / 条目 / loading 状态，另一侧完全不动。
    * - Windows 本机且 path 为空：展示虚拟「我的电脑」，列出所有盘符；
    * - 其它情况：列当前目录的直接子项（local_list / sftp_list）。
+   * - `keepNotice`：传输结束后台刷新用，保留「已复制 N 个文件」提示不被清空。
    */
   const browse = async (
     tab: DirCompareTab,
     side: SideName,
     endpoint: CompareEndpoint,
     rawPath: string,
+    options?: { keepNotice?: boolean },
   ): Promise<void> => {
     const runtime = runtimeOf(tab);
     runtime.sideGeneration[side] += 1;
@@ -481,7 +490,7 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
       tab.rightLoading = true;
       tab.rightEntries = [];
     }
-    setNotice(tab, "");
+    if (!options?.keepNotice) setNotice(tab, "");
 
     const finishLoading = () => {
       if (runtime.sideGeneration[side] !== gen) return;
@@ -589,6 +598,9 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     tab.pendingConflict = null;
     tab.transferring = true;
     tab.progress = { path: "", bytes: 0, total: 0, phase: "file", files: 0 };
+    // 记录落点：完成/失败事件回来后据此刷新目标侧列表，否则界面仍停留在复制前的目录内容
+    const toSide: SideName = fromSide === "left" ? "right" : "left";
+    runtimeOf(tab).transferTarget = { side: toSide, endpoint: to, path: targetRoot };
     try {
       await invoke("dir_compare_transfer_start", {
         params: {
@@ -599,17 +611,20 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
           targetRoot,
           relPaths: files,
           dirPaths,
-          includeHidden: fromSide === "left" ? tab.showHiddenLeft : tab.showHiddenRight,
         },
       });
     } catch (err) {
       tab.transferring = false;
       tab.transferId = "";
+      runtimeOf(tab).transferTarget = null;
       setNotice(tab, t("dirCompare.shuttleFailed", { msg: String(err) }), true);
     }
   };
 
-  /** 删除指定侧选中的文件（目录需为空，沿用 local_remove / sftp_remove 语义） */
+  /**
+   * 删除指定侧选中的条目：目录按递归删除处理（连同其中的文件与子目录），
+   * 与面板确认弹窗「目录会连同内容一起删除」的提示一致。
+   */
   const remove = async (
     tab: DirCompareTab,
     side: CompareEndpoint,
@@ -630,12 +645,14 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     try {
       for (const entry of targets) {
         const path = joinRel(root, entry.relPath);
+        // recursive=true：目录连同内容一起删除，避免「目录不为空」直接失败
         if (side.kind === "local") {
-          await invoke("local_remove", { path });
+          await invoke("local_remove", { path, recursive: true });
         } else {
           await invoke("sftp_remove", {
             sessionId: tab.prepared[side.key],
             path,
+            recursive: true,
           });
         }
       }
@@ -743,6 +760,35 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     }
   };
 
+  /**
+   * 传输收尾后刷新目标侧列表：复制/失败都可能已在目标落盘（部分成功），
+   * 不刷新会让右栏继续显示复制前的内容，看起来像「提示成功但没复制」。
+   * 用 keepNotice 保留结果提示，避免刷新把它清掉。
+   */
+  const refreshAfterTransfer = (tab: DirCompareTab) => {
+    const runtime = runtimeOf(tab);
+    const target = runtime.transferTarget;
+    runtime.transferTarget = null;
+    if (!target) return;
+    void browse(tab, target.side, target.endpoint, target.path, { keepNotice: true });
+  };
+
+  /**
+   * 完成提示：软链条数与被跳过条数各自独立成句，四种组合分别对应一条文案，
+   * 只有确实发生时才追加对应从句，避免出现「跳过 0 个」这类噪音。
+   */
+  const transferDoneMessage = (payload: TransferDonePayload): string => {
+    const count = payload.files;
+    const links = payload.links ?? 0;
+    const skipped = payload.skipped;
+    if (links > 0 && skipped > 0) {
+      return t("dirCompare.shuttleDoneLinksSkipped", { count, links, skipped });
+    }
+    if (links > 0) return t("dirCompare.shuttleDoneLinks", { count, links });
+    if (skipped > 0) return t("dirCompare.shuttleDoneSkipped", { count, skipped });
+    return t("dirCompare.shuttleDone", { count });
+  };
+
   const onDone = (payload: TransferDonePayload) => {
     const tab = tabByTransfer(payload.transferId);
     if (!tab) return;
@@ -756,12 +802,10 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
       phase: "done",
       files: payload.files,
     };
-    setNotice(
-      tab,
-      payload.cancelled
-        ? t("dirCompare.cancelled")
-        : t("dirCompare.shuttleDone", { count: payload.files }),
-    );
+    // 软链与跳过项各自独立成句：只有在确实发生时才追加对应从句，避免提示里出现「0 个」
+    const message = payload.cancelled ? t("dirCompare.cancelled") : transferDoneMessage(payload);
+    setNotice(tab, message);
+    refreshAfterTransfer(tab);
   };
 
   const onError = (payload: TransferErrorPayload) => {
@@ -771,6 +815,8 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     tab.transferId = "";
     tab.pendingConflict = null;
     setNotice(tab, t("dirCompare.shuttleFailed", { msg: payload.message }), true);
+    // 出错前可能已写入部分文件，目标侧同样需要重新列目录
+    refreshAfterTransfer(tab);
   };
 
   /** 注册传输事件（App.vue onMounted 调用一次），单个失败不影响其它监听 */

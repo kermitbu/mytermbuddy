@@ -49,6 +49,9 @@
 | DEF-12 | P2 | 已修复 | top 里按 q 后执行命令，折叠该命令无反应（键击缓冲残留污染命令段文本） | `TerminalCanvas.vue` |
 | DEF-13 | P2 | 已修复 | Linux 本地 bash 会话模糊 cd 基准目录失准，`cd R` 不命中 RustWork | `TerminalCanvas.vue` |
 | DEF-14 | P2 | 已修复 | 文件穿梭只剩一个子标签时 × 无反应，无法关闭 | `dirCompareStore.ts`、`DirComparePanel.vue`、`PaneView.vue` |
+| DEF-15 | P2 | 已修复 | 文件穿梭复制完成后目标侧列表不刷新，提示与目录内容不一致 | `dirCompareStore.ts`、`i18n`、`dir_compare.rs` |
+| DEF-16 | P2 | 已修复 | 文件穿梭删除非空目录失败：提示目录不为空 | `local_fs.rs`、`sftp.rs`、`dirCompareStore.ts` |
+| DEF-17 | P1 | 已修复 | 文件穿梭漏复制隐藏项与软链：隐藏文件被开关连带丢弃、软链一律跳过 | `dir_compare.rs`、`dirCompareStore.ts`、`i18n` |
 
 登记基线：2026-12-18，`dev` 分支工作区。
 
@@ -397,3 +400,83 @@
   - 根因确认：代码链路确认 `closeTab` 的「补空白标签」分支必然生效，`activeTabId` 也指向新空白标签，故 × 无可观察效果。
   - 实际改动落点：`dirCompareStore.closeTab` 返回 `closedLast`（`next.length === 0`），仍 `push(createTab())`；`DirComparePanel` 新增 `emit("close-panel")` 并在 `closedLast` 为真时抛出；`PaneView` 以 `@close-panel="closeTabAndSession(t)"` 复用会话标签关闭逻辑（含空窗格收缩与欢迎标签补位）。
   - 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 零 error）；AC1-AC3 需实机确认——检查点：①只剩一个子标签点 ×，主标签消失且窗格回退正确；②多个子标签时逐个关闭只减当前项、连接正常回收；③重开面板为空白子标签。
+
+### DEF-15（P2）文件穿梭复制完成后目标侧列表不刷新，成功提示与目录内容不一致
+
+- 状态：已修复
+- 发现：2026-12-20（用户报告：「文件穿梭，我选择了一个文件夹，同步到右侧，现在显示复制成功了，结果右侧显示没有更新，我实际进入到文件夹查看，发现只复制过去文件夹中的一个文件」）
+- 影响范围：文件穿梭面板的任意穿梭/复制；目标侧正在显示该目录时必现（本机与远端目标都受影响）。
+- 涉及位置：`frontend/src/stores/dirCompareStore.ts`：`shuttle`、`onDone`、`onError`、`browse`（基线 commit 4443a17）。
+- 触发条件 / 复现步骤：
+  1. 左右两栏各自选好端点并进入具体目录；
+  2. 在源侧勾选一个目录（或若干文件），点中间穿梭按钮复制到另一侧；
+  3. 观察目标侧列表与提示文案。
+- 实际 vs 预期：
+  - 实际：右下提示「已复制 N 个文件」，目标侧列表仍是复制前的内容；用户再手动进入同名目录，看到的内容与提示数量对不上。
+  - 预期：复制结束（成功或失败）后目标侧列表自动重新列目录，提示与目录内容一致。
+- 根因：`onDone` / `onError` 只更新 `progress` 与提示，从未重新列目标侧目录，目标侧条目仍是复制前的快照；用户再点开的往往是快照里的旧同名目录。「只复制了一个文件」的观感还叠加两点：同名冲突/非普通文件被后端计入 `skipped`，但完成提示只显示复制数、不显示跳过数（置信度：刷新缺失为确定根因；「一个文件」的计数差异待用户按新提示复测确认）。
+- 修复方向：穿梭时记录目标侧、端点与目标路径；完成/失败事件回来后用 `keepNotice` 静默刷新目标侧；递归展开阶段跳过的软链/隐藏项计入完成事件 `skipped`，并在提示中显示跳过数量。
+- 验收标准：
+  - AC1：穿梭目录/文件后，目标侧列表自动出现新内容，无需手动回车或重新进入目录。
+  - AC2：自动刷新不清空「已复制 N 个文件」提示。
+  - AC3：存在跳过项（隐藏项、软链、同名冲突、非普通文件）时提示为「已复制 N 个文件，跳过 M 个（隐藏项、同名冲突或非普通文件）」。
+  - AC4：传输失败时同样刷新目标侧，失败提示保持为常驻错误。
+- 修复记录：
+  - 根因确认：代码链路确认 `onDone` / `onError` 无任何列目录调用，`browse` 只在用户导航时触发；另外展开阶段跳过的隐藏/软链项未计入 `skipped`，完成提示无法解释「目录里还有文件却没复制」。
+  - 实际改动落点：`dirCompareStore.ts` 新增 `TabRuntime.transferTarget`（目标侧/端点/路径），`shuttle` 写入、`onDone` / `onError` 通过 `refreshAfterTransfer` 调用 `browse(..., { keepNotice: true })`；`browse` 增加 `keepNotice` 选项；`i18n` 补 `dirCompare.shuttleDoneSkipped`（中/英）；`dir_compare.rs` 的 `ExpandedPaths` 新增 `skipped` 并把展开阶段的软链/隐藏项计入 `done.skipped`。
+  - 附带：`src/dir_compare.rs` 补 `expand_dirs_collects_nested_local_files` 单测（临时目录覆盖顶层文件、子目录、隐藏文件与隐藏目录，验证隐藏开关开/关的收集结果与跳过计数），排除「目录展开只收到一个文件」的后端可能。
+  - 验证：`cargo test dir_compare` 6 项通过；`cargo clippy --all-targets --all-features -- -D warnings` 通过；`npm --prefix ./frontend run build` 通过；AC1-AC4 需实机确认——检查点：①复制含子目录的文件夹后右栏立即出现新目录；②提示不消失；③隐藏文件/同名冲突被跳过时提示带跳过数；④断开远端制造失败后右栏仍刷新且错误提示常驻。
+  - 后续变更：DEF-17 起隐藏项与软链不再被跳过（隐藏项始终复制、软链建链或实体化），本条目 AC3 中的「隐藏项」已由 DEF-17 取代，`shuttleDoneSkipped` 文案随之改为「悬空/成环链接或同名冲突」。
+
+### DEF-16（P2）文件穿梭删除非空目录失败，提示「目录不为空」
+
+- 状态：已修复
+- 发现：2026-12-20（用户报告：「右侧选择后点击删除，提示删除失败，目录不为空需要递归删除」）
+- 影响范围：文件穿梭面板的删除操作；选中的目录内只要含任意条目即失败（本机与远端目标都受影响）。
+- 涉及位置：`src/local_fs.rs`：`local_remove`；`src/sftp.rs`：`sftp_remove`；`frontend/src/stores/dirCompareStore.ts`：`remove`（基线 commit 4443a17）。
+- 触发条件 / 复现步骤：
+  1. 在文件穿梭任一侧进入一个含文件/子目录的目录；
+  2. 勾选其中某个目录，点中间删除按钮并确认；
+  3. 观察提示与目录是否被删除。
+- 实际 vs 预期：
+  - 实际：提示「删除失败：删除目录失败（目录需为空）」，目录仍在。
+  - 预期：目录连同其中的文件与子目录一起删除；确认弹窗提前说明这一点。
+- 根因：`local_remove` 用 `fs::remove_dir`、`sftp_remove` 用 `remove_dir`，都只支持空目录；面板没有递归删除能力。
+- 修复方向：删除命令增加 `recursive` 开关（默认关闭，保持文件管理面板「空目录才可删」语义）；文件穿梭传 `true`，本地走 `remove_dir_all`，远端递归「先删子项再删目录」，软链只删链接本身。
+- 验收标准：
+  - AC1：本机与远端两侧删除非空目录成功，删除后该条目从列表消失、重新进入确认已不存在。
+  - AC2：文件管理面板（SFTP 面板）删除非空目录仍失败并提示目录需为空（原语义未被改变）。
+  - AC3：目录内软链只删除链接本身，不跟随删除链接目标。
+  - AC4：删除失败（无权限等）时提示常驻并显示具体原因。
+- 修复记录：
+  - 根因确认：两条删除命令都直接调用 `remove_dir`，无递归分支。
+  - 实际改动落点：`local_remove(path, recursive: Option<bool>)` 改为 async，删除逻辑抽成 `remove_path` 并放入 `spawn_blocking`（`recursive=true` 用 `fs::remove_dir_all`）；`sftp_remove(session_id, path, recursive: Option<bool>)` 新增 `remove_remote_tree`（`read_dir` → 子项递归/删文件 → `remove_dir`）；`dirCompareStore.remove` 两个分支均传 `recursive: true`；确认文案改为「目录会连同其中的所有内容一起删除」；`local_fs.rs` 补 `local_remove_recursive_deletes_non_empty_directory` 单测（非递归失败、递归成功后目录不存在）。
+  - 验证：`cargo test local_fs` 15 项与 `cargo test dir_compare` 6 项通过；`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`npm --prefix ./frontend run build` 通过；AC1-AC4 需实机确认——检查点：①任一侧删除含子目录的目录成功且列表更新；②文件管理面板删除非空目录仍报「目录需为空」；③含软链的目录删除后链接目标保留；④只读目录删除失败时提示带系统原因。
+
+### DEF-17（P1）文件穿梭漏复制隐藏项与软链
+
+- 状态：已修复
+- 发现：2026-12-20（用户报告：「隐藏文件或软链接的文件需要原样复制过去呀，如果系统一个是 linux 另一个是 windows 的时候，需要将软链接也复制过去，最差也得复制过去一个链接指向的实体文件呀」）
+- 影响范围：文件穿梭面板的目录递归复制；源目录内含 `.` 开头/Windows 隐藏属性条目，或含软链（文件链、目录链）时结果不完整（本机与远端两侧均受影响）。
+- 涉及位置：`src/dir_compare.rs`：`expand_dirs`、`transfer_one`、`run_transfer`（基线 commit 4443a17）。
+- 触发条件 / 复现步骤：
+  1. 源侧勾选一个含隐藏文件（如 `.env`）或软链的目录；
+  2. 点中间穿梭按钮复制到另一侧；
+  3. 对比目标目录内容。
+- 实际 vs 预期：
+  - 实际：隐藏项在「显示隐藏文件」关闭时被后端连同跳过；软链一律跳过，只在完成提示的 `skipped` 里留一个数字；指向目录的软链在顶层被选中时还会被当普通文件打开而报错。
+  - 预期：隐藏项无论如何都复制（开关只管展示）；软链在同平台且目标端能建链时原样重建为软链，跨平台或建链不可用时退化为复制链接指向的实体内容（目录链递归整棵目录）；悬空/成环链接计跳过且不中断。
+- 根因：`expand_dirs` 用 `include_hidden` 与 `entry.is_symlink` 两个条件直接 `continue`，没有任何建链或实体化分支；前端还把源侧显示开关当作 `includeHidden` 传给后端，把「是否显示」与「是否复制」耦合在一起。
+- 修复方向：移除 `includeHidden`；`expand_dirs` 改为按目标端能力分两种软链模式（保留 / 实体化），隐藏项始终包含；新增软链探测、建链、冲突与回退链路；完成事件增加 `links`。
+- 验收标准：
+  - AC1：源目录内的隐藏文件与隐藏目录（含其中内容）无论显示开关如何都出现在目标侧。
+  - AC2：同平台且目标端支持建链时，目标侧得到同名、同目标字符串的软链。
+  - AC3：本机↔远端穿梭时软链落地为实体内容；指向目录的链接递归复制整棵目录。
+  - AC4：目标端建链探测失败（权限/服务端不支持）时整批软链退化为实体复制。
+  - AC5：悬空链接、成环或超过 16 层的链接链计入 `skipped`，不中断整批复制。
+  - AC6：完成提示区分四种组合：仅文件、文件+软链、文件+跳过、文件+软链+跳过。
+- 修复记录：
+  - 根因确认：`expand_dirs` 中 `if entry.is_symlink || (!include_hidden && entry.hidden) { skipped += 1; continue; }`，无任何链接重建或实体化路径；`run_transfer` 把顶层 `rel_paths` 无条件当普通文件 push。
+  - 实际改动落点：`dir_compare.rs` 新增 `LinkMode` / `LinkSpec` / `TransferEntry`、`link_mode_for`（同端同类 + 探测通过才保留）、`resolve_link_path` / `normalize_path_components`（字符串级消解 `..`）、`read_link_spec`、`collect_link_entry`、`probe_link_support`、`create_link` / `create_local_link`、`remove_existing`、`path_exists`、`confirm_overwrite`（抽出冲突决策）、`copy_content`（原 `transfer_one` 的内容复制分支）、`transfer_link`（建链失败按类型分流：文件链回退复制内容、目录链计跳过）；`expand_dirs` 同时接收 `rel_paths` 与 `dir_paths` 并按 LSTAT 重新分类顶层项，隐藏项无条件收集，`Follow` 模式下指向目录的链接把目标当子树继续展开（`MAX_LINK_DEPTH = 16` 打断成环）；`DirCompareTransferDone` 增加 `links`；`DirCompareTransferParams` 删除 `include_hidden`。
+  - 前端：`dirCompareStore.ts` 移除 `includeHidden` 入参、`TransferDonePayload` 增加 `links`、新增 `transferDoneMessage` 四选一模板；`i18n` 中/英新增 `dirCompare.shuttleDoneLinks`、`dirCompare.shuttleDoneLinksSkipped` 并把 `shuttleDoneSkipped` 的括号说明改为「悬空/成环链接或同名冲突」。
+  - 验证：`cargo test dir_compare` 7 项（Windows 上跳过 `#[cfg(unix)]` 的软链展开用例）通过；`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`npm --prefix ./frontend run build` 通过；AC1-AC6 需实机确认——检查点：①关闭「显示隐藏文件」后穿梭含 `.env` 的目录，目标侧仍有该文件；②本机→本机穿梭软链后目标侧为链接且指向同一目标；③本机 Windows→Linux 主机穿梭软链后落地为实体文件/目录；④Linux 主机→本机 Windows 穿梭软链同上；⑤创建 `loop -> .` 后穿梭，任务完成不卡死且提示带跳过数；⑥四种提示组合分别出现。

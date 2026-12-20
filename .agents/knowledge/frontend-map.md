@@ -21,7 +21,7 @@
 | `termRegistry.ts` | 终端非响应式注册表：当前可见终端的只读文本、字符标记、命令粗体段与命令组、折叠状态（按会话隔离）、cwd 等，供面板与快捷键读取；派发前端可取消定位事件 `SEARCH_LOCATE_EVENT`（`detail: { sessionId, lineNo }`，搜索点击时通知折叠画布先展开并定位） |
 | `commandHistoryStore.ts` | 命令历史、按 pane 建议与一键重新执行、历史提示前缀匹配 |
 | `quickCommandStore.ts` | 快速命令分组与条目（SQLite 读写）、发送到活动终端 |
-| `dirCompareStore.ts` | 文件穿梭：页面内多子标签（每个子标签一对主机），子标签内左右独立的端点/路径/条目/选择集/加载状态（各带 generation）、同步进入开关、左右独立的隐藏文件开关（localStorage 持久化，`browse` 在源头过滤 `hidden` 条目）、传输与冲突处理（`shuttle` 把选中项拆成文件 `relPaths` 与目录 `dirPaths` 下发，并带源侧 `includeHidden`，目录由后端递归）、按 transferId 派发 `dir-compare-transfer-*` |
+| `dirCompareStore.ts` | 文件穿梭：页面内多子标签（每个子标签一对主机），子标签内左右独立的端点/路径/条目/选择集/加载状态（各带 generation）、同步进入开关、左右独立的隐藏文件开关（localStorage 持久化，`browse` 只在展示层过滤 `hidden`；穿梭始终复制隐藏项）、传输与冲突处理（`shuttle` 把选中项拆成文件 `relPaths` 与目录 `dirPaths` 下发，目录与软链由后端按目标端能力递归/建链）、完成提示按 `files`/`links`/`skipped` 组合四选一、按 transferId 派发 `dir-compare-transfer-*` |
 | `aiStore.ts` | AI 模式：输入栏状态、流式回复（`ai-stream`）、在终端展示与执行建议 |
 | `gitAiStore.ts` | `git commit` 时 AI 提交信息气泡状态与动作 |
 | `pinnedStore.ts` | 固定连接快照；新窗口启动时按快照自动恢复 |

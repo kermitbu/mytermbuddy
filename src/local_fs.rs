@@ -227,16 +227,30 @@ pub fn local_mkdir(path: String) -> Result<(), String> {
     fs::create_dir(checked_path(&path)?).map_err(|e| format!("新建目录失败: {e}"))
 }
 
-/// 删除本地文件或空目录（与 SFTP 分支一致，目录需为空）
-#[tauri::command]
-pub fn local_remove(path: String) -> Result<(), String> {
-    let p = checked_path(&path)?;
-    let meta = fs::symlink_metadata(&p).map_err(|e| format!("读取文件信息失败: {e}"))?;
-    if meta.is_dir() {
-        fs::remove_dir(&p).map_err(|e| format!("删除目录失败（目录需为空）: {e}"))
-    } else {
-        fs::remove_file(&p).map_err(|e| format!("删除文件失败: {e}"))
+/// 删除本地路径的同步实现：`recursive` 决定目录是否连同内容一起删。
+/// 用 symlink_metadata 判定类型：指向目录的软链只删链接本身，不会递归进入链接目标。
+fn remove_path(p: &Path, recursive: bool) -> Result<(), String> {
+    let meta = fs::symlink_metadata(p).map_err(|e| format!("读取文件信息失败: {e}"))?;
+    if !meta.is_dir() {
+        return fs::remove_file(p).map_err(|e| format!("删除文件失败: {e}"));
     }
+    if recursive {
+        fs::remove_dir_all(p).map_err(|e| format!("递归删除目录失败: {e}"))
+    } else {
+        fs::remove_dir(p).map_err(|e| format!("删除目录失败（目录需为空）: {e}"))
+    }
+}
+
+/// 删除本地文件或目录。`recursive` 为 true 时目录连同内容一起删除（文件穿梭面板用）；
+/// 为 false / 缺省时保持「目录需为空」语义（文件管理面板沿用原行为）。
+/// 递归删除可能涉及大量文件，放阻塞线程池执行，避免卡住 async runtime。
+#[tauri::command]
+pub async fn local_remove(path: String, recursive: Option<bool>) -> Result<(), String> {
+    let p = checked_path(&path)?;
+    let recursive = recursive.unwrap_or(false);
+    tokio::task::spawn_blocking(move || remove_path(&p, recursive))
+        .await
+        .map_err(|e| format!("删除任务异常终止: {e}"))?
 }
 
 /// 重命名 / 移动本地条目
@@ -560,7 +574,8 @@ fn cd_list_path(shell: &str, path: &str) -> Result<PathBuf, String> {
         }
         // `/home`、`/usr` 等 POSIX 根映射到 Git 安装根，与 shell 自身的 MSYS 挂载一致。
         // find_git_bash_path 内部有 OnceLock 缓存（含 None），冷路径之外零探测开销。
-        let quoted = crate::session::local::find_git_bash_path().ok_or("未找到 Git Bash 安装路径")?;
+        let quoted =
+            crate::session::local::find_git_bash_path().ok_or("未找到 Git Bash 安装路径")?;
         let bash = Path::new(quoted.trim_matches('"'));
         let root = msys_root(bash).ok_or("无法解析 Git 安装根")?;
         return Ok(root.join(raw.trim_start_matches('/')));
@@ -631,6 +646,24 @@ mod tests {
         assert!(dot.hidden);
         let normal = entries.iter().find(|e| e.name == "a.txt").unwrap();
         assert!(!normal.hidden);
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn local_remove_recursive_deletes_non_empty_directory() {
+        let dir = std::env::temp_dir().join(format!("myterm-local-remove-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("tree/sub")).unwrap();
+        fs::write(dir.join("tree/a.txt"), b"a").unwrap();
+        fs::write(dir.join("tree/sub/b.txt"), b"b").unwrap();
+        let target = dir.join("tree").to_string_lossy().into_owned();
+
+        // 非递归调用（文件管理面板路径）：非空目录删除失败，保持原语义
+        assert!(remove_path(Path::new(&target), false).is_err());
+        // 递归调用（文件穿梭面板）：整棵目录树被删除
+        remove_path(Path::new(&target), true).unwrap();
+        assert!(!dir.join("tree").exists());
 
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -732,7 +765,9 @@ mod tests {
     #[test]
     fn cd_list_path_maps_git_bash_drives() {
         assert_eq!(
-            cd_list_path("gitbash", "/c/Users/demo").unwrap().to_string_lossy(),
+            cd_list_path("gitbash", "/c/Users/demo")
+                .unwrap()
+                .to_string_lossy(),
             "C:/Users/demo"
         );
         assert_eq!(
@@ -759,7 +794,8 @@ mod tests {
     }
 
     #[test]
-    fn cd_list_path_maps_wsl_mount_and_unc() {        assert_eq!(
+    fn cd_list_path_maps_wsl_mount_and_unc() {
+        assert_eq!(
             cd_list_path("wsl-Ubuntu-22.04", "/mnt/c/Users")
                 .unwrap()
                 .to_string_lossy(),
@@ -778,7 +814,9 @@ mod tests {
     #[test]
     fn cd_list_path_passes_through_local_paths_and_rejects_empty() {
         assert_eq!(
-            cd_list_path("cmd", "C:/Users/demo").unwrap().to_string_lossy(),
+            cd_list_path("cmd", "C:/Users/demo")
+                .unwrap()
+                .to_string_lossy(),
             "C:/Users/demo"
         );
         assert_eq!(

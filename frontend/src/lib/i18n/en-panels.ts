@@ -337,6 +337,7 @@ export const enPanels: Record<string, string> = {
 
   // ===== File shuttle (two-pane compare / transfer sync) =====
   "dirCompare.local": "Local",
+  "dirCompare.selectHost": "Select a host",
   "dirCompare.tabUnselected": "Not selected",
   "dirCompare.addTab": "New shuttle",
   "dirCompare.closeTab": "Close sub-tab",
@@ -354,7 +355,7 @@ export const enPanels: Record<string, string> = {
   "dirCompare.copyToRight": "Copy to right",
   "dirCompare.deleteSelected": "Delete selected",
   "dirCompare.deleteOnSide": "Delete selected on this side",
-  "dirCompare.confirmDelete": "Delete {count} selected item(s)? This cannot be undone.",
+  "dirCompare.confirmDelete": "Delete {count} selected item(s)? Directories and everything inside will be removed. This cannot be undone.",
   "dirCompare.hint": "Choosing an endpoint automatically lists its root; double-click a directory to enter and list it. Select files and use the middle buttons, or right-click a row.",
   "dirCompare.done": "Sync complete",
   "dirCompare.filesDone": "{count} files done",
@@ -365,6 +366,10 @@ export const enPanels: Record<string, string> = {
   "dirCompare.needPath": "Choose a specific directory for both sides first",
   "dirCompare.noSelection": "Select files to operate on first",
   "dirCompare.shuttleDone": "Copied {count} files",
+  "dirCompare.shuttleDoneLinks": "Copied {count} files, including {links} symlink(s)",
+  "dirCompare.shuttleDoneSkipped": "Copied {count} files, skipped {skipped} (dangling/cyclic links or name conflicts)",
+  "dirCompare.shuttleDoneLinksSkipped":
+    "Copied {count} files, including {links} symlink(s), skipped {skipped} (dangling/cyclic links or name conflicts)",
   "dirCompare.shuttleFailed": "Transfer failed: {msg}",
   "dirCompare.removeDone": "Deleted {count} item(s)",
   "dirCompare.removeFailed": "Delete failed: {msg}",

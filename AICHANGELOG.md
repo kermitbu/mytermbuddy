@@ -1,5 +1,36 @@
 # AI 变更记录
 
+## 2026-12-20 文件穿梭原样复制隐藏项与软链
+- 背景/动机：穿梭目录时隐藏文件被「显示隐藏文件」开关连带丢弃、软链一律跳过，用户要求「隐藏文件或软链接的文件需要原样复制过去」，跨平台（Linux ↔ Windows）时「最差也得复制过去一个链接指向的实体文件」。
+- 关键改动点：
+  - `src/dir_compare.rs`：新增 `LinkMode`（`Preserve` / `Follow`）、`LinkSpec`、`TransferEntry`（普通文件 / 软链）；`link_mode_for` 只在「两端同类且目标端探测通过」时保留链接，本机↔远端一律实体化；`probe_link_support` 一次性探测目标端建链能力（远端建临时链接后删除、Windows 实测 `symlink_file`、本机 Unix 恒支持），探测失败整批实体化；`read_link_spec` 读目标字符串与「指向目录」标记（悬空链接返回 `None`）；`resolve_link_path` + `normalize_path_components` 字符串级消解相对目标的 `.` / `..`；`expand_dirs` 改为按 LSTAT 统一分类 `rel_paths` / `dir_paths`，隐藏项无条件收集，`Follow` 模式下指向目录的链接把目标当子树继续展开（`MAX_LINK_DEPTH = 16` 打断成环，超深/成环/目标不可读计入跳过）；新增 `create_link` / `create_local_link`（Windows 区分文件链与目录链）、`remove_existing`、`path_exists`、`confirm_overwrite`（从 `transfer_one` 抽出的冲突决策）、`copy_content`（原内容复制分支）、`transfer_link`（建链失败时文件链回退复制实体内容、目录链计跳过）；`DirCompareTransferDone` 增加 `links`，`DirCompareTransferParams` 删除 `include_hidden`。
+  - `frontend/src/stores/dirCompareStore.ts`：`shuttle` 不再下发 `includeHidden`；`TransferDonePayload` 增加 `links`；`onDone` 改用 `transferDoneMessage` 的四种模板（仅文件 / 文件+软链 / 文件+跳过 / 文件+软链+跳过），不再出现「跳过 0 个」这类从句。
+  - `i18n`（中/英）：新增 `dirCompare.shuttleDoneLinks`、`dirCompare.shuttleDoneLinksSkipped`；`shuttleDoneSkipped` 的括号说明由「隐藏项、同名冲突或非普通文件」改为「悬空/成环链接或同名冲突」。
+  - 单测：`link_mode_needs_same_endpoint_kind_and_probe_success`、`resolve_link_path_handles_relative_and_absolute_targets`、`expand_dirs_handles_symlinks_per_mode`（`#[cfg(unix)]`，覆盖保留/实体化两种模式与悬空链接）；`expand_dirs_collects_nested_local_files` 改为断言隐藏项始终被收集。
+- 约束与权衡：SFTP 的 `symlink` 参数顺序按 russh-sftp 与 OpenSSH 的实际语义调用（`symlink(目标, 链接路径)`），已在函数注释中标明；探测在目标根目录建一条临时链接后立即删除，只读目录会让探测失败并按实体化处理（这是有意的降级）；本机建链走 `spawn_blocking`，不占用 async worker；不保留权限位/时间戳/硬链接，不改 SFTP 文件面板行为；展开上限与深度上限沿用/新增，防止病态目录树与环状链接耗尽内存。
+- 知识同步：`.agents/knowledge/ipc-and-events.md` 补充 `dir-compare-transfer-done` 载荷字段（`files` / `links` / `skipped` 分开统计）；`.agents/knowledge/frontend-map.md` 更新 `dirCompareStore.ts` 条目（隐藏开关只影响展示、软链与目录由后端按目标端能力处理）；`.agents/knowledge/defects.md` 登记 DEF-17 并给 DEF-15 加后续变更说明。
+- 验证：`cargo test dir_compare` 7 项通过；`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`npm --prefix ./frontend run build` 通过。需实机确认：AC1 关闭「显示隐藏文件」后穿梭含 `.env` 的目录目标侧仍有该文件；AC2 本机→本机软链落地为链接且指向一致；AC3 本机 Windows↔Linux 主机软链落地为实体内容（目录链复制整棵目录）；AC4 目标端不支持建链（只读目录/服务端拒绝）时整批实体化；AC5 `loop -> .` 与悬空链接计跳过、任务不卡死；AC6 四种完成提示组合分别出现。
+
+## 2026-12-20 文件穿梭支持递归删除目录
+- 背景/动机：文件穿梭面板里选中含内容的目录点删除，提示「删除目录失败（目录需为空）」，无法删除非空目录；面板的删除语义应与确认弹窗一致——目录连同其中内容一起删掉。
+- 关键改动点：
+  - `src/local_fs.rs`：`local_remove` 改为 async 并增加 `recursive: Option<bool>`，删除逻辑抽成 `remove_path` 放入 `spawn_blocking`（递归删除大目录不占用 async runtime）；`recursive=true` 用 `fs::remove_dir_all`，缺省保持「空目录才可删」（文件管理面板沿用）；软链按非目录处理，只删链接本身。
+  - `src/sftp.rs`：`sftp_remove` 同样增加 `recursive` 参数；新增 `remove_remote_tree` 递归删除（`read_dir` → 子目录递归 / 文件 `remove_file` → `remove_dir`），不跟随软链。
+  - `frontend/src/stores/dirCompareStore.ts`：删除本机/远端条目时传 `recursive: true`。
+  - `i18n`（中/英）：确认删除文案补充「目录会连同其中的所有内容一起删除」。
+  - 单测：`local_remove_recursive_deletes_non_empty_directory`（非递归失败、递归后目录不存在）。
+- 约束与权衡：递归删除只对文件穿梭面板开放，文件管理面板（SFTP 面板）行为不变；远端递归逐项串行删除，实现简单、错误信息具体，删除超大目录会比并行慢；不跟随软链避免误删链接目标。
+- 验证：`cargo test local_fs` 15 项、`cargo test dir_compare` 6 项通过；`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`npm --prefix ./frontend run build` 通过；需实机确认非空目录在两侧的删除与软链处理，检查点见 `.agents/knowledge/defects.md` DEF-16。
+
+## 2026-12-20 修复文件穿梭复制后目标侧列表不刷新
+- 背景/动机：用户反馈选中一个文件夹穿梭到右侧后提示「已复制 N 个文件」，但右侧列表没有更新，手动进入目录还发现内容与提示对不上。定位到前端完成/失败事件只更新进度与提示，从未重新列目标侧目录，用户点开的往往是刷新前快照里的旧同名目录。
+- 关键改动点：
+  - `frontend/src/stores/dirCompareStore.ts`：`TabRuntime` 新增 `transferTarget`（目标侧 / 端点 / 目标路径），`shuttle` 发起时记录；`onDone` / `onError` 通过 `refreshAfterTransfer` 静默刷新目标侧列表；`browse` 增加 `keepNotice` 选项，后台刷新不会清掉「已复制 N 个文件」提示；存在跳过项时提示同时给出跳过数量。
+  - `frontend/src/lib/i18n/zh-panels.ts`、`en-panels.ts`：新增 `dirCompare.shuttleDoneSkipped`（已复制 N 个文件，跳过 M 个），让隐藏项、同名冲突与非普通文件的跳过可见。
+  - `src/dir_compare.rs`：递归展开阶段跳过的软链/隐藏项计入 `ExpandedPaths.skipped` 并并入完成事件的 `skipped`，完成提示因此能解释「目录里还有文件却没复制」；补 `expand_dirs_collects_nested_local_files` 单测（临时目录覆盖顶层文件、子目录、隐藏文件与隐藏目录，分别验证隐藏开关开/关的收集结果与跳过计数）。
+- 约束与权衡：只刷新目标侧（源侧内容未变），保留该侧选择集与路径；刷新复用既有 `browse` 与 `prepareEndpoint`，不新增 IPC 与事件；后端只把「跳过项计入 skipped」补齐到展开阶段，复制与跳过行为本身不变。
+- 验证：`cargo test dir_compare` 6 项通过；`npm --prefix ./frontend run build` 通过；AC1-AC4 需实机确认，检查点见 `.agents/knowledge/defects.md` DEF-15。
+
 ## 2026-12-20 文件穿梭支持目录递归复制
 - 背景/动机：勾选目录后点穿梭按钮无反应——`dirCompareStore.ts` 的 `shuttle` 把目录条目全部过滤掉，后端 `dir_compare.rs` 也只按单文件 stat，目录会被跳过。用户要求选中目录即复制整棵目录树（含空目录），并保持既有冲突决策与取消语义。
 - 关键改动点：

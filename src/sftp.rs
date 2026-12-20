@@ -191,23 +191,57 @@ pub async fn sftp_mkdir(
     Ok(())
 }
 
-/// 删除远程文件或目录（按元数据类型自动选择 remove_file / remove_dir；空目录才可被删）。
+/// 递归删除远端目录：先删子项再删目录自身。软链按「非目录」处理，只删链接本身、
+/// 不跟随目标，因此不会出现环路；目录层级由用户选择决定，不额外限制深度。
+async fn remove_remote_tree(sftp: &SftpSession, path: &str) -> Result<(), String> {
+    let entries = sftp
+        .read_dir(path)
+        .await
+        .map_err(|e| format!("读取目录失败: {e}: {path}"))?;
+    for entry in entries {
+        let name = entry.file_name();
+        if name == "." || name == ".." {
+            continue;
+        }
+        let child = format!("{}/{}", path.trim_end_matches('/'), name);
+        if entry.file_type().is_dir() {
+            // async fn 递归需要装箱，否则返回类型尺寸无法收敛
+            Box::pin(remove_remote_tree(sftp, &child)).await?;
+        } else {
+            sftp.remove_file(&child)
+                .await
+                .map_err(|e| format!("删除文件失败: {e}: {child}"))?;
+        }
+    }
+    sftp.remove_dir(path)
+        .await
+        .map_err(|e| format!("删除目录失败: {e}: {path}"))
+}
+
+/// 删除远程文件或目录。`recursive` 为 true 时目录连同内容一起删除（文件穿梭面板用）；
+/// 为 false / 缺省时保持「空目录才可删」语义（文件管理面板沿用原行为）。
 #[tauri::command]
 pub async fn sftp_remove(
     registry: State<'_, SessionRegistry>,
     session_id: String,
     path: String,
+    recursive: Option<bool>,
 ) -> Result<(), String> {
     let handle = ssh_handle(&registry, &session_id)?;
     let sftp = open_sftp(&handle).await?;
-    let meta = sftp.metadata(&path).await;
-    let result = match meta {
-        Ok(m) if m.file_type().is_dir() => sftp.remove_dir(&path).await,
-        _ => sftp.remove_file(&path).await,
+    let is_dir = matches!(sftp.metadata(&path).await, Ok(m) if m.file_type().is_dir());
+    let result = if is_dir && recursive.unwrap_or(false) {
+        remove_remote_tree(&sftp, &path).await
+    } else {
+        let raw = if is_dir {
+            sftp.remove_dir(&path).await
+        } else {
+            sftp.remove_file(&path).await
+        };
+        raw.map_err(|e| format!("删除失败: {e}"))
     };
-    result.map_err(|e| format!("删除失败: {e}"))?;
     let _ = sftp.close().await;
-    Ok(())
+    result
 }
 
 /// 重命名 / 移动远程文件或目录。
