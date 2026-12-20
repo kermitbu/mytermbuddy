@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-12-20 文件穿梭端点只列已管理主机
+- 背景/动机：端点下拉此前混入「已打开的 SSH 会话」，用户希望只按已管理主机选择——已连接但未保存为主机的会话不应作为穿梭端点，避免连接状态与主机管理两套来源混杂。
+- 关键改动点：
+  - `frontend/src/components/DirComparePanel.vue`：`endpoints` 计算属性删除遍历 `pane.root` 收集已打开 SSH 会话的整段，只保留「本机 + `sessionStore.allHosts` 中已管理 SSH 主机」；移除不再使用的 `usePaneStore` / `PaneNode` import 与 `pane` 变量；组件头注释同步。
+- 约束与权衡：选中已管理主机统一走 `sftp_prepare`——已有 handle 则复用、否则新建 `ep_` 临时连接，对用户透明（方案 A：不显示连接状态标记）；已打开但未纳入主机管理的会话需先保存到主机管理才能穿梭。无 IPC / 存储 / 后端改动，`dirCompareStore.ts` 的类型与 `sftp_prepare` 逻辑不变。
+- 知识同步：`.agents/knowledge/frontend-map.md` 的 `DirComparePanel.vue` 条目未描述端点来源，无需改动；其余篇目无影响。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 打开一个未保存到主机管理的 SSH 会话后，文件穿梭下拉不出现该会话；AC2 本机仍在首位、已保存 SSH 主机全部可选；AC3 选中已管理主机后左右栏可列目录、穿梭与删除正常。
+
 ## 2026-12-20 规范固化：每次改动后编译告警必须清零
 - 背景/动机：多次用 `-A clippy::needless_range_loop` 绕过基线告警，与「零 warning」门槛冲突。用户要求把「编译警告每次修改后必须清零」写入 skill，作为硬约束固化。
 - 关键改动点：

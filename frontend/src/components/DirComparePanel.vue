@@ -7,7 +7,8 @@
  *
  * - 顶部子标签：每个子标签管理一对主机，独立保存左右端点、路径、勾选、对比结果与进度；
  *   关掉最后一个子标签时连本面板的主标签一起关闭（与会话标签一致）。
- * - 左右端点下拉：本机 + 已打开 SSH 会话 + 已管理 SSH 主机（SSH 主机显式构造 ssh 对象，不透传 Host）。
+ * - 左右端点下拉：本机 + 已管理 SSH 主机（SSH 主机显式构造 ssh 对象，不透传 Host；
+ *   已打开但未纳入主机管理的会话不列出，选中主机统一走 sftp_prepare 按需建连）。
  * - 左右两栏完全独立：选择机器后自动列出根目录内容（Windows 本机展示「我的电脑」盘符列表，
  *   每个盘符即一条路径）；路径栏支持手工输入回车、上级按钮与目录行双击/右键「进入」，
  *   任一操作只刷新本侧列表与选择集，不触碰另一侧。
@@ -20,7 +21,6 @@
  * 右键菜单 Teleport 到 body，全局 pointerdown 监听在 onUnmounted 对称移除。
  */
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
-import { usePaneStore, type PaneNode } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
 import {
   useDirCompareStore,
@@ -34,7 +34,6 @@ import { fileGlyph, fileGlyphColor, NERD, nf } from "../theme/nerdIcons";
 import { t } from "../lib/i18n";
 import { useTabBarScroll } from "../lib/tabBarScroll";
 
-const pane = usePaneStore();
 const session = useSessionStore();
 const store = useDirCompareStore();
 /** 当前激活子标签：模板内直接读写其状态，切换子标签即切换整组状态 */
@@ -43,39 +42,11 @@ const tab = computed<DirCompareTab>(() => store.activeTab);
 /** 运行平台是否为 Windows：本机虚拟「我的电脑」盘符列表只在此成立 */
 const IS_WINDOWS = /win/i.test(navigator.platform);
 
-/** 候选：本机 + 已打开的 SSH 会话 + 已管理的 SSH 主机 */
+/** 候选：本机 + 已管理的 SSH 主机（已打开但未纳入主机管理的会话不列出） */
 const endpoints = computed<CompareEndpoint[]>(() => {
   const out: CompareEndpoint[] = [
     { key: "local", kind: "local", label: t("dirCompare.local") },
   ];
-  const walk = (node: PaneNode | null) => {
-    if (!node) return;
-    if (node.kind === "leaf") {
-      for (const tab of node.tabs) {
-        if (tab.kind === "broadcast" || !tab.sessionId || !tab.ssh) continue;
-        const candidate: RemoteCandidate = {
-          key: tab.sessionId,
-          kind: "session",
-          label: tab.title,
-          hostId: tab.hostId ?? "",
-          sessionId: tab.sessionId,
-          connected: true,
-          ssh: { ...tab.ssh },
-          credentialId: tab.ssh.credentialId,
-        };
-        out.push({
-          key: tab.sessionId,
-          kind: "remote",
-          label: tab.title,
-          candidate,
-        });
-      }
-    } else {
-      walk(node.children[0]);
-      walk(node.children[1]);
-    }
-  };
-  walk(pane.root);
   for (const host of session.allHosts) {
     if (host.hostType !== "ssh" || !host.address) continue;
     const candidate: RemoteCandidate = {
