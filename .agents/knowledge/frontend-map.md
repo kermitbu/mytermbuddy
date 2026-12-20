@@ -47,7 +47,7 @@
 | `CommandHistoryPanel.vue` | 命令历史面板 |
 | `QuickCommandsPanel.vue` | 快速命令面板（含分组、快捷键、命令编辑弹窗） |
 | `ResourceMonitorPanel.vue` | 资源监控面板（绑定活动会话，群发时隐藏） |
-| `DirComparePanel.vue` | 文件穿梭面板：顶部子标签条（新建/关闭/切换一对主机，样式与滚动行为与会话子标签共用 `tab-bar-shared.css` / `lib/tabBarScroll.ts`；关掉最后一个子标签时 emit `close-panel`，由 `PaneView` 关闭本面板主标签）、左右双栏浏览（列表虚拟滚动；栏头主机下拉未选时显示「请选择主机」占位；每侧一个眼睛图标按钮切换「显示隐藏文件」，选中态用 `is-on` 强调色，状态存 localStorage）、中间同步/穿梭/删除/清空按钮、右键复制到另一侧；底栏无进度时显示操作提示（含「两端主机无需网络互通、文件经本机中转」），传输中显示「已完成 x/总数 · 进行中 n · 已用 · 速度」并由 store 的 500ms 计时器驱动耗时，完成后显示「复制完成 · 条目数 · 总耗时 · 平均速度」 |
+| `DirComparePanel.vue` | 文件穿梭面板：顶部子标签条（新建/关闭/切换一对主机，样式与滚动行为与会话子标签共用 `tab-bar-shared.css` / `lib/tabBarScroll.ts`；关掉最后一个子标签时 emit `close-panel`，由 `PaneView` 关闭本面板主标签）、左右双栏浏览（列表虚拟滚动；栏头主机下拉未选时显示「请选择主机」占位；每侧一个眼睛图标按钮切换「显示隐藏文件」，选中态用 `is-on` 强调色，状态存 localStorage）、中间同步/穿梭/删除/清空按钮、右键复制到另一侧；底栏无进度时显示操作提示（含「两端主机无需网络互通、文件经本机中转」）；有进度时两行：第一行总体进度条（已完成条目/已发现条目，完成态 100%）+ 百分比 + 传输中的「取消复制」按钮（二次确认后调 `dir_compare_transfer_cancel`），第二行左侧「正在复制」的相对路径（单行省略）与右侧「已完成 x/总数 · 进行中 n · 已用 · 速度」（耗时由 store 的 500ms 计时器驱动），结束后第二行左侧显示「复制完成 / 复制已取消 / 已中止」 |
 | `BroadcastView.vue` / `BroadcastTargetDialog.vue` | 群发主区网格视图与目标选择对话框 |
 | `SettingsPage.vue` / `FeedbackPage.vue` | 主区标签型页面：设置中心（含外观、终端、快捷键、文件穿梭等分组）、反馈页 |
 | `CommandCenter.vue` / `ShortcutConflictToast.vue` / `StatusTips.vue` | 标题栏命令中心、快捷键冲突提示、标题栏提示轮播 |

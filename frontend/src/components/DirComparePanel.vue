@@ -324,6 +324,13 @@ const deleteOn = (side: SideName) => {
   void store.remove(tab.value, endpoint, side, paths).then(() => clearSelectionOn(side));
 };
 
+/** 取消复制：二次确认后通知后端；已写入的文件保留，不回滚 */
+const cancelCopy = () => {
+  if (!tab.value.transferring) return;
+  if (!window.confirm(t("dirCompare.confirmCancelCopy"))) return;
+  void store.cancelTransfer(tab.value);
+};
+
 /**
  * 中间删除按钮：删除左右两侧所有已勾选条目。
  * 选择集按侧独立，但删除动作不区分左右——一次确认后两侧并行执行，
@@ -468,11 +475,18 @@ onUnmounted(() => {
   void store.disposeAll();
 });
 
-/** 底部进度百分比：按字节计算，总量为 0 时显示不确定态 */
+/**
+ * 总体进度：已完成条目 / 已发现条目。
+ * 边展开边传时分母会随展开增长（百分比可能短暂回落），但反映的是整批任务的真实完成率；
+ * 全部结束后固定 100%，取消/失败保留实际比例，避免把「已中止」画成满格。
+ */
 const progressPercent = (): number => {
   const p = tab.value.progress;
-  if (!p || p.total <= 0) return 0;
-  return Math.min(100, Math.round((p.bytes / p.total) * 100));
+  if (!p) return 0;
+  if (p.phase === "done") return 100;
+  if (p.totalFiles <= 0) return 0;
+  const done = p.files + p.links;
+  return Math.min(100, Math.round((done / p.totalFiles) * 100));
 };
 
 /**
@@ -887,15 +901,28 @@ const progressStat = (): string => {
       </button>
     </div>
 
-    <!-- 底部进度区 -->
+    <!-- 底部进度区：第一行总体进度条，第二行「正在复制 + 实时统计」 -->
     <footer class="dc-bottom">
       <template v-if="tab.progress">
-        <span class="dc-progress-path">{{ progressLabel() }}</span>
-        <span class="dc-progress-count">{{ progressStat() }}</span>
-        <div class="dc-bar">
-          <span :style="{ width: `${progressPercent()}%` }" />
+        <div class="dc-progress-line">
+          <div class="dc-bar">
+            <span :style="{ width: `${progressPercent()}%` }" />
+          </div>
+          <span class="dc-progress-pct">{{ progressPercent() }}%</span>
+          <!-- 取消复制：只在传输进行中出现，二次确认后才通知后端 -->
+          <button
+            v-if="tab.transferring"
+            type="button"
+            class="dc-btn tiny"
+            @click="cancelCopy"
+          >
+            {{ t("dirCompare.cancelCopy") }}
+          </button>
         </div>
-        <span class="dc-progress-pct">{{ progressPercent() }}%</span>
+        <div class="dc-progress-line">
+          <span class="dc-progress-path" :title="tab.progress.path">{{ progressLabel() }}</span>
+          <span class="dc-progress-count">{{ progressStat() }}</span>
+        </div>
       </template>
       <span v-else class="dc-hint">
         {{ t("dirCompare.hint") }}
@@ -961,11 +988,18 @@ const progressStat = (): string => {
   padding: 10px 12px;
 }
 
+/* 底栏两行：第一行总体进度条 + 百分比，第二行「正在复制 + 实时统计」 */
 .dc-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.dc-progress-line {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-shrink: 0;
+  min-width: 0;
 }
 .dc-label,
 .dc-hint {
@@ -1204,11 +1238,15 @@ const progressStat = (): string => {
   border-top: 1px solid var(--border-strong);
   padding-top: 6px;
 }
+/* 第二行的文件路径：占满左侧剩余宽度，长路径单行省略（完整路径放 title） */
 .dc-progress-path {
-  max-width: 45%;
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--fg-dim);
+  font-size: calc(var(--ui-font-size) - 1px);
 }
 .dc-progress-count,
 .dc-progress-pct {

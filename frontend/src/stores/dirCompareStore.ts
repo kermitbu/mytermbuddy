@@ -827,6 +827,21 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
   };
 
   /**
+   * 取消当前传输：后端在下一个块边界停下，已写入的文件保留（不回滚）。
+   * 只发取消信号，真正的收尾（清空 transferring、发 done(cancelled)）仍由事件驱动，
+   * 保证界面状态与后端一致。
+   */
+  const cancelTransfer = async (tab: DirCompareTab) => {
+    const transferId = tab.transferId;
+    if (!transferId) return;
+    try {
+      await invoke("dir_compare_transfer_cancel", { transferId });
+    } catch (err) {
+      setNotice(tab, t("dirCompare.cancelFailed", { msg: String(err) }), true);
+    }
+  };
+
+  /**
    * 传输收尾后刷新目标侧列表：复制/失败都可能已在目标落盘（部分成功），
    * 不刷新会让右栏继续显示复制前的内容，看起来像「提示成功但没复制」。
    * 用 keepNotice 保留结果提示，避免刷新把它清掉。
@@ -956,6 +971,7 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     shuttle,
     remove,
     resolveConflict,
+    cancelTransfer,
     bindEvents,
     unbindEvents,
     disposeAll,

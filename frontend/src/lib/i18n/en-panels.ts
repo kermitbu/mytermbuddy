@@ -376,10 +376,14 @@ export const enPanels: Record<string, string> = {
   "dirCompare.shuttleDoneSkipped": "Copied {count} files, skipped {skipped} (dangling/cyclic links or name conflicts)",
   "dirCompare.shuttleDoneLinksSkipped":
     "Copied {count} files, including {links} symlink(s), skipped {skipped} (dangling/cyclic links or name conflicts)",
-  "dirCompare.shuttleFailed": "Transfer failed: {msg}",
+  "dirCompare.shuttleFailed": "Copy failed: {msg}",
   "dirCompare.removeDone": "Deleted {count} item(s)",
   "dirCompare.removeFailed": "Delete failed: {msg}",
   "dirCompare.cancelled": "Copy cancelled",
+  "dirCompare.cancelCopy": "Cancel copy",
+  "dirCompare.confirmCancelCopy":
+    "Cancel this copy? Files already copied are kept; nothing is rolled back or deleted.",
+  "dirCompare.cancelFailed": "Cancel failed: {msg}",
   "dirCompare.conflict": "Target already has a file with the same name: {path}",
   "dirCompare.overwrite": "Overwrite",
   "dirCompare.skip": "Skip",

@@ -344,7 +344,7 @@ export const zhPanels: Record<string, string> = {
   "dirCompare.deleteOnSide": "删除本侧选中项",
   "dirCompare.confirmDelete": "确定删除选中的 {count} 项吗？目录会连同其中的所有内容一起删除，此操作不可撤销。",
   "dirCompare.hint":
-    "选择机器后自动列出根目录内容；双击目录进入并显示内容。勾选文件后用中间按钮穿梭，或右键单条操作。",
+    "选择机器后自动列出根目录内容；双击目录进入并显示内容。勾选文件后用中间按钮复制，或右键单条操作。",
   "dirCompare.hintRelay":
     "两端主机无需网络互通：文件先读回本机、再写给对端（A → 本机 → B），两个远端之间不必能互相访问。",
   "dirCompare.done": "复制完成",
@@ -364,10 +364,14 @@ export const zhPanels: Record<string, string> = {
   "dirCompare.shuttleDoneSkipped": "已复制 {count} 个文件，跳过 {skipped} 个（悬空/成环链接或同名冲突）",
   "dirCompare.shuttleDoneLinksSkipped":
     "已复制 {count} 个文件，其中软链 {links} 个，跳过 {skipped} 个（悬空/成环链接或同名冲突）",
-  "dirCompare.shuttleFailed": "穿梭失败：{msg}",
+  "dirCompare.shuttleFailed": "复制失败：{msg}",
   "dirCompare.removeDone": "已删除 {count} 项",
   "dirCompare.removeFailed": "删除失败：{msg}",
   "dirCompare.cancelled": "复制已取消",
+  "dirCompare.cancelCopy": "取消复制",
+  "dirCompare.confirmCancelCopy":
+    "确定取消本次复制？已复制完成的文件会保留，不会回滚或删除。",
+  "dirCompare.cancelFailed": "取消失败：{msg}",
   "dirCompare.conflict": "目标已存在同名文件：{path}",
   "dirCompare.overwrite": "覆盖",
   "dirCompare.skip": "跳过",
