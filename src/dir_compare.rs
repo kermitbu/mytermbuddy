@@ -216,7 +216,8 @@ pub struct DirCompareTransferProgress {
     pub path: String,
     pub bytes: u64,
     pub total: u64,
-    /// `file`=传输中，`skip`=跳过，`done`=单文件完成
+    /// `file`=传输中，`skip`=跳过，`copied`=单条目完成。
+    /// 注意不要用 `done` 表示单条目完成——前端用它标记「整批任务结束」。
     pub phase: String,
     /// 按内容复制完成的文件数（不含软链）
     pub files: u64,
@@ -1453,7 +1454,7 @@ async fn transfer_link(
     {
         Ok(()) => {
             shared.links.fetch_add(1, Ordering::Relaxed);
-            shared.progress(rel, 0, 0, "done");
+            shared.progress(rel, 0, 0, "copied");
             Ok(FileOutcome::Done)
         }
         Err(_) if spec.is_dir => {
@@ -1580,7 +1581,7 @@ async fn copy_content(
 
     shared.files.fetch_add(1, Ordering::Relaxed);
     shared.bytes.fetch_add(sent, Ordering::Relaxed);
-    shared.progress(rel, sent, total, "done");
+    shared.progress(rel, sent, total, "copied");
     Ok(FileOutcome::Done)
 }
 

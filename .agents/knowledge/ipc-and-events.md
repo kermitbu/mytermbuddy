@@ -50,7 +50,7 @@
 | `x11-server-missing` | `session/ssh.rs` | X Server 地址字符串 | `X11MissingDialog.vue` |
 | `sftp-edit` | `sftp.rs` | `EditEvent`：`kind`（`synced` / `conflict` / `remote_changed` / `error` / `stopped`）、`watch_id`、`session_id`、`remote_path`、`file_name`、`message` | `SftpPanel.vue` |
 | `ai-stream` | `ai.rs` | 流式对话增量（60ms 冲刷） | `aiStore.ts` |
-| `dir-compare-transfer-progress` | `dir_compare.rs` | 传输进度：`path`/`bytes`/`total` 描述当前文件，`files`（已完成文件数）、`links`（已建软链数）、`active`（并行传输中的条目数）、`totalFiles`（已发现条目数，边展开边增长，直到生产者结束才是最终值）、`moved`（累计已写字节，用于折算速度）、`phase` | `dirCompareStore.ts` |
+| `dir-compare-transfer-progress` | `dir_compare.rs` | 传输进度：`path`/`bytes`/`total` 描述当前文件，`files`（已完成文件数）、`links`（已建软链数）、`active`（并行传输中的条目数）、`totalFiles`（已发现条目数，边展开边增长，直到生产者结束才是最终值）、`moved`（累计已写字节，用于折算速度）、`phase`（`file` 传输中 / `skip` 跳过 / `copied` 单条目完成；`done` 只表示整批任务结束，由前端在 done 事件后写入） | `dirCompareStore.ts` |
 | `dir-compare-transfer-conflict` | `dir_compare.rs` | 冲突待决 | `dirCompareStore.ts` |
 | `dir-compare-transfer-done` | `dir_compare.rs` | 传输完成：`files`（按字节复制的文件数）、`links`（原样重建的软链数）、`skipped`（悬空/成环链接、同名冲突等）、`bytes`、`cancelled`；三者分开统计，前端据此组合提示 | `dirCompareStore.ts` |
 | `dir-compare-transfer-error` | `dir_compare.rs` | 传输失败 | `dirCompareStore.ts` |

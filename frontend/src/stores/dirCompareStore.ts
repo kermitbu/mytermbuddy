@@ -783,6 +783,10 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
   const onProgress = (payload: TransferProgressPayload) => {
     const tab = tabByTransfer(payload.transferId);
     if (!tab) return;
+    // 终态之后到达的进度事件一律丢弃：否则底栏会被最后一条「单条目完成」覆盖成
+    // 文件路径、统计与进度条也会跟着退回，看起来像还在传单文件。
+    const current = tab.progress?.phase;
+    if (current === "done" || current === "cancelled" || current === "error") return;
     tab.progress = {
       path: payload.path,
       bytes: payload.bytes,
