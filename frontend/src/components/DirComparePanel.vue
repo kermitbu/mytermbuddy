@@ -203,6 +203,26 @@ const entriesOf = (side: SideName): SideEntry[] =>
 const loadingOf = (side: SideName): boolean =>
   side === "left" ? tab.value.leftLoading : tab.value.rightLoading;
 
+// ===== 栏头按钮可用性 =====
+// 未选主机（或正在列目录）时这些按钮点了也不会有结果，统一置灰；
+// 只有「显示隐藏」不依赖条目数——否则「目录里只有隐藏项、列表为空」时按钮被禁用，
+// 用户永远没机会打开开关。
+
+/** 上级：需已选主机，且当前路径确实有更上层（根 `/` 与盘符列表没有） */
+const canGoUp = (side: SideName): boolean => {
+  const endpoint = endpointOf(side);
+  if (!endpoint) return false;
+  const current = side === "left" ? tab.value.leftPath : tab.value.rightPath;
+  return !!current && parentPath(current, endpoint) !== current;
+};
+
+/** 全选：需要已连接、不在加载中，且本侧确实有可勾选的条目 */
+const canSelectAll = (side: SideName): boolean =>
+  hasEndpoint(side) && !loadingOf(side) && entriesOf(side).length > 0;
+
+/** 显示隐藏：只要求已连接且不在加载中，允许在空目录里切换 */
+const canToggleHidden = (side: SideName): boolean => hasEndpoint(side) && !loadingOf(side);
+
 // ===== 列表虚拟滚动 =====
 // 递归对比单侧最多收集 MAX_ENTRIES 条，一次性塞进 DOM 会让窗口长时间无响应；
 // 这里只渲染可视区 ± 若干行，其余用占位高度撑开滚动条。
@@ -454,6 +474,70 @@ const progressPercent = (): number => {
   if (!p || p.total <= 0) return 0;
   return Math.min(100, Math.round((p.bytes / p.total) * 100));
 };
+
+/**
+ * 底栏左侧文案：传输中显示当前文件路径；结束后按结果给「复制完成 / 已取消 / 已中止」。
+ * 之前无条件用 `path || 复制完成`，失败时也会显示「复制完成」，与实际状态矛盾。
+ */
+const progressLabel = (): string => {
+  const p = tab.value.progress;
+  if (!p) return "";
+  if (p.path) return p.path;
+  switch (p.phase) {
+    case "done":
+      return t("dirCompare.done");
+    case "cancelled":
+      return t("dirCompare.cancelled");
+    case "error":
+      return t("dirCompare.stopped");
+    default:
+      return t("dirCompare.copying");
+  }
+};
+
+/** 已用时长：`mm:ss`，超过 1 小时补 `h:` */
+const formatDuration = (ms: number): string => {
+  const total = Math.max(0, Math.round(ms / 1000));
+  const pad = (v: number) => String(v).padStart(2, "0");
+  const hours = Math.floor(total / 3600);
+  const clock = `${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`;
+  return hours > 0 ? `${hours}:${clock}` : clock;
+};
+
+/** 平均速度：按「累计已写字节 / 已用时长」折算，保留一位小数便于看小文件批量场景 */
+const formatSpeed = (bytes: number, ms: number): string => {
+  if (bytes <= 0 || ms <= 0) return "0 B/s";
+  const units = ["B/s", "KB/s", "MB/s", "GB/s"];
+  let value = bytes / (ms / 1000);
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
+};
+
+/**
+ * 底部统计行：传输中给「已完成 x/总数 · 进行中 n · 已用 · 速度」，
+ * 完成后给「条目数 · 总耗时 · 平均速度」。总数未知（仍在展开目录）时省略分母。
+ */
+const progressStat = (): string => {
+  const p = tab.value.progress;
+  if (!p) return "";
+  const done = p.files + p.links;
+  const time = formatDuration(p.elapsedMs);
+  const speed = formatSpeed(p.moved, p.elapsedMs);
+  if (p.phase === "done") return t("dirCompare.doneStat", { count: done, time, speed });
+  return p.totalFiles > 0
+    ? t("dirCompare.progressStat", {
+        done,
+        total: p.totalFiles,
+        active: p.active,
+        time,
+        speed,
+      })
+    : t("dirCompare.progressStatNoTotal", { done, active: p.active, time, speed });
+};
 </script>
 
 <template>
@@ -549,6 +633,7 @@ const progressPercent = (): number => {
           <button
             type="button"
             class="dc-icon-btn sm"
+            :disabled="!canGoUp('left')"
             :title="t('dirCompare.up')"
             :aria-label="t('dirCompare.up')"
             @click="goUp('left')"
@@ -558,6 +643,7 @@ const progressPercent = (): number => {
           <button
             type="button"
             class="dc-icon-btn sm"
+            :disabled="!canSelectAll('left')"
             :title="isAllSelected('left') ? t('dirCompare.clear') : t('dirCompare.selectAll')"
             :aria-label="isAllSelected('left') ? t('dirCompare.clear') : t('dirCompare.selectAll')"
             @click="toggleSelectAll('left')"
@@ -568,6 +654,7 @@ const progressPercent = (): number => {
             type="button"
             class="dc-icon-btn sm"
             :class="{ 'is-on': tab.showHiddenLeft }"
+            :disabled="!canToggleHidden('left')"
             :title="t('dirCompare.showHidden')"
             :aria-label="t('dirCompare.showHidden')"
             :aria-pressed="tab.showHiddenLeft"
@@ -702,6 +789,7 @@ const progressPercent = (): number => {
           <button
             type="button"
             class="dc-icon-btn sm"
+            :disabled="!canGoUp('right')"
             :title="t('dirCompare.up')"
             :aria-label="t('dirCompare.up')"
             @click="goUp('right')"
@@ -711,6 +799,7 @@ const progressPercent = (): number => {
           <button
             type="button"
             class="dc-icon-btn sm"
+            :disabled="!canSelectAll('right')"
             :title="isAllSelected('right') ? t('dirCompare.clear') : t('dirCompare.selectAll')"
             :aria-label="isAllSelected('right') ? t('dirCompare.clear') : t('dirCompare.selectAll')"
             @click="toggleSelectAll('right')"
@@ -721,6 +810,7 @@ const progressPercent = (): number => {
             type="button"
             class="dc-icon-btn sm"
             :class="{ 'is-on': tab.showHiddenRight }"
+            :disabled="!canToggleHidden('right')"
             :title="t('dirCompare.showHidden')"
             :aria-label="t('dirCompare.showHidden')"
             :aria-pressed="tab.showHiddenRight"
@@ -800,16 +890,21 @@ const progressPercent = (): number => {
     <!-- 底部进度区 -->
     <footer class="dc-bottom">
       <template v-if="tab.progress">
-        <span class="dc-progress-path">{{ tab.progress.path || t("dirCompare.done") }}</span>
-        <span class="dc-progress-count">
-          {{ t("dirCompare.filesDone", { count: tab.progress.files }) }}
-        </span>
+        <span class="dc-progress-path">{{ progressLabel() }}</span>
+        <span class="dc-progress-count">{{ progressStat() }}</span>
         <div class="dc-bar">
           <span :style="{ width: `${progressPercent()}%` }" />
         </div>
         <span class="dc-progress-pct">{{ progressPercent() }}%</span>
       </template>
-      <span v-else class="dc-hint">{{ t("dirCompare.hint") }}</span>
+      <span v-else class="dc-hint">
+        {{ t("dirCompare.hint") }}
+        <!-- 中转说明单独一行：这是本面板的核心能力，混在操作提示里容易被忽略 -->
+        <span class="dc-hint-relay">
+          <span class="dc-relay-glyph">{{ nf(NERD.exchange) }}</span>
+          {{ t("dirCompare.hintRelay") }}
+        </span>
+      </span>
     </footer>
     <div v-if="tab.notice" class="dc-notice">{{ tab.notice }}</div>
     </div>
@@ -876,6 +971,17 @@ const progressPercent = (): number => {
 .dc-hint {
   color: var(--fg-dim);
   font-size: calc(var(--ui-font-size) - 1px);
+}
+/* 「经本机中转」说明：独占一行并弱化，与上方操作提示区分开 */
+.dc-hint-relay {
+  display: block;
+  margin-top: 2px;
+  color: var(--fg-muted);
+}
+/* 仅图标用 Nerd 字体，避免整行（含中文）跟着换字体 */
+.dc-relay-glyph {
+  font-family: var(--nerd-font);
+  margin-right: 4px;
 }
 /* 端点选择与路径输入：与文件管理顶部路径输入同款——透明底、仅下边框、聚焦加粗为强调色 */
 .dc-select,

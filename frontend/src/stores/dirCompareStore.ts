@@ -87,6 +87,16 @@ export interface CompareProgress {
   total: number;
   phase: string;
   files: number;
+  /** 已原样重建的软链数：与 files 一起构成「已完成条目数」 */
+  links: number;
+  /** 当前处于传输中的条目数（后端并行 worker 活跃数） */
+  active: number;
+  /** 本批任务的条目总数（后端展开后确定），0 表示尚未确定 */
+  totalFiles: number;
+  /** 本批任务累计已写字节，用于折算实时速度 */
+  moved: number;
+  /** 已用时长（毫秒）：传输中由前端计时器每 500ms 刷新，完成后固定为总耗时 */
+  elapsedMs: number;
 }
 
 /** 待用户决策的冲突 */
@@ -172,6 +182,10 @@ interface TransferProgressPayload {
   total: number;
   phase: string;
   files: number;
+  links: number;
+  active: number;
+  totalFiles: number;
+  moved: number;
 }
 interface TransferConflictPayload {
   transferId: string;
@@ -228,6 +242,9 @@ interface TabRuntime {
   /** 连接回收代数：释放在途时自增，用于丢弃“回收之后才连上”的临时连接 */
   releaseGeneration: number;
   noticeTimer: ReturnType<typeof setTimeout> | null;
+  /** 传输耗时计时器与开始时刻：进度事件不一定每秒都来，靠定时器让「已用」持续走表 */
+  elapsedTimer: ReturnType<typeof setInterval> | null;
+  startedAt: number;
   /** 最近一次穿梭的落点（目标侧 / 端点 / 当时的目标路径）：
    *  传输结束后据此刷新目标侧列表，避免「复制成功但右栏还是旧内容」 */
   transferTarget: { side: SideName; endpoint: CompareEndpoint; path: string } | null;
@@ -250,6 +267,8 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
       sideGeneration: { left: 0, right: 0 },
       releaseGeneration: 0,
       noticeTimer: null,
+      elapsedTimer: null,
+      startedAt: 0,
       transferTarget: null,
     };
     runtimes.set(tab, created);
@@ -324,9 +343,38 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     }
   };
 
+  // ===== 传输计时 =====
+
+  /** 停止计时并返回本次耗时（毫秒）；重复调用幂等，未开始过则返回进度里的旧值 */
+  const stopElapsed = (tab: DirCompareTab): number => {
+    const runtime = runtimeOf(tab);
+    if (runtime.elapsedTimer !== null) {
+      clearInterval(runtime.elapsedTimer);
+      runtime.elapsedTimer = null;
+    }
+    const elapsed = runtime.startedAt ? Date.now() - runtime.startedAt : 0;
+    runtime.startedAt = 0;
+    return elapsed || tab.progress?.elapsedMs || 0;
+  };
+
+  /**
+   * 开始计时：每 500ms 把已用时长写回进度对象。
+   * 进度事件只随数据块到来，列表/建目录阶段可能长时间没有事件，靠定时器让「已用」持续走表。
+   */
+  const startElapsed = (tab: DirCompareTab) => {
+    const runtime = runtimeOf(tab);
+    stopElapsed(tab);
+    runtime.startedAt = Date.now();
+    runtime.elapsedTimer = setInterval(() => {
+      const progress = tab.progress;
+      // 完成态由 onDone 固定总耗时，这里不再覆盖
+      if (!progress || progress.phase === "done" || !runtime.startedAt) return;
+      tab.progress = { ...progress, elapsedMs: Date.now() - runtime.startedAt };
+    }, 500);
+  };
+
   const entriesOf = (tab: DirCompareTab, side: SideName): SideEntry[] =>
     side === "left" ? tab.leftEntries : tab.rightEntries;
-
   const setEntriesOf = (tab: DirCompareTab, side: SideName, entries: SideEntry[]) => {
     if (side === "left") tab.leftEntries = entries;
     else tab.rightEntries = entries;
@@ -597,7 +645,19 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     tab.transferId = id;
     tab.pendingConflict = null;
     tab.transferring = true;
-    tab.progress = { path: "", bytes: 0, total: 0, phase: "file", files: 0 };
+    tab.progress = {
+      path: "",
+      bytes: 0,
+      total: 0,
+      phase: "file",
+      files: 0,
+      links: 0,
+      active: 0,
+      totalFiles: 0,
+      moved: 0,
+      elapsedMs: 0,
+    };
+    startElapsed(tab);
     // 记录落点：完成/失败事件回来后据此刷新目标侧列表，否则界面仍停留在复制前的目录内容
     const toSide: SideName = fromSide === "left" ? "right" : "left";
     runtimeOf(tab).transferTarget = { side: toSide, endpoint: to, path: targetRoot };
@@ -677,6 +737,7 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     runtime.sideGeneration.right += 1;
     // 先推进回收代数：正在建连的 prepare 返回后会看到代数变化并自行释放
     runtime.releaseGeneration += 1;
+    stopElapsed(tab);
     tab.leftLoading = false;
     tab.rightLoading = false;
     await releasePrepared(tab);
@@ -713,7 +774,6 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
       }
     }
   };
-
   // ===== 后端事件 =====
 
   /** 按 transferId 找到所属子标签；关闭/结束后找不到则忽略 */
@@ -729,6 +789,12 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
       total: payload.total,
       phase: payload.phase,
       files: payload.files,
+      links: payload.links,
+      active: payload.active,
+      totalFiles: payload.totalFiles,
+      moved: payload.moved,
+      // 计时由 startElapsed 的定时器维护，进度事件只覆盖后端字段
+      elapsedMs: tab.progress?.elapsedMs ?? 0,
     };
   };
 
@@ -795,12 +861,21 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     tab.transferring = false;
     tab.transferId = "";
     tab.pendingConflict = null;
+    const elapsedMs = stopElapsed(tab);
+    const previous = tab.progress;
     tab.progress = {
       path: "",
       bytes: payload.bytes,
       total: payload.bytes,
-      phase: "done",
+      // 用户取消也走 done 事件：phase 区分开，底栏才不会把「已取消」写成「复制完成」
+      phase: payload.cancelled ? "cancelled" : "done",
       files: payload.files,
+      links: payload.links,
+      active: 0,
+      // 总数沿用传输中的值；缺失时用「完成 + 跳过」回填，避免完成态显示 0/0
+      totalFiles: previous?.totalFiles || payload.files + payload.links + payload.skipped,
+      moved: payload.bytes,
+      elapsedMs,
     };
     // 软链与跳过项各自独立成句：只有在确实发生时才追加对应从句，避免提示里出现「0 个」
     const message = payload.cancelled ? t("dirCompare.cancelled") : transferDoneMessage(payload);
@@ -814,6 +889,12 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     tab.transferring = false;
     tab.transferId = "";
     tab.pendingConflict = null;
+    const elapsedMs = stopElapsed(tab);
+    // 失败不是「复制完成」：把进度标成 error 并清空进行中计数，底栏据此显示「已中止」，
+    // 同时保留已完成的条目数与耗时，便于判断失败前已经复制了多少
+    if (tab.progress) {
+      tab.progress = { ...tab.progress, path: "", phase: "error", active: 0, elapsedMs };
+    }
     setNotice(tab, t("dirCompare.shuttleFailed", { msg: payload.message }), true);
     // 出错前可能已写入部分文件，目标侧同样需要重新列目录
     refreshAfterTransfer(tab);
@@ -851,6 +932,7 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     unlisteners = [];
     for (const tab of tabs.value) {
       const runtime = runtimeOf(tab);
+      stopElapsed(tab);
       if (runtime.noticeTimer !== null) {
         clearTimeout(runtime.noticeTimer);
         runtime.noticeTimer = null;

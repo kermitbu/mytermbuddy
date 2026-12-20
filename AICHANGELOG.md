@@ -1,5 +1,52 @@
 # AI 变更记录
 
+## 2026-12-20 文件穿梭栏头按钮按可用性置灰
+- 背景/动机：未选择主机或列表还没内容时，「上级 / 全选 / 显示隐藏」仍可点击，点了没有任何反应，容易误以为功能失效。
+- 关键改动点：`frontend/src/components/DirComparePanel.vue` 新增 `canGoUp` / `canSelectAll` / `canToggleHidden`，左右两栏三个图标按钮加 `:disabled`（复用既有 `.dc-icon-btn:disabled` 降透明度样式）：上级要求已选主机且 `parentPath(current) !== current`（根 `/` 与盘符列表没有更上层）；全选要求已连接、不在加载中且本侧有条目；显示隐藏只要求已连接且不在加载中。
+- 约束与权衡：显示隐藏**不**依赖条目数——若依赖，当目录里只有隐藏项、列表为空时按钮会一直禁用，用户反而永远打不开开关；路径输入框不置灰（未选主机时回车由 `openSidePath` 自行拦截）。
+- 知识同步：`frontend-map.md` 已描述的栏头行为不含禁用条件，无需改动；其余篇目无影响。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①新建子标签时两侧三个按钮均为灰色不可点；②选中主机并列出根目录后「全选」可用；③进入子目录后「上级」可用，停在盘符列表/根目录时不可用；④空目录里「显示隐藏」仍可点击并能切换。
+
+## 2026-12-20 文件穿梭改为边展开边传输，去掉条目数上限
+- 背景/动机：复制大目录时报「目录展开条目数超过上限 20000」而整批失败，且展开期间没有任何进度，用户会长时间看到「转圈」。原实现把整棵树的相对路径清单攒在内存里再开始传，上限本意是护栏，但它并不能真正约束内存（4 个 worker 与内存无关，清单才是），却挡住了正常的大目录。
+- 关键改动点：
+  - `src/dir_compare.rs`：删除 `ExpandedPaths`/`MAX_EXPANDED_ENTRIES` 与一次性展开，改为「生产者 + 有界队列 + 4 worker」：`produce_items` 边遍历边把 `TransferItem::Dir/File` 投进 `mpsc::channel(4096)`，队列满即背压，内存不随目录规模增长；`TransferShared` 用 `queue` 替代 `rel_paths`+`next`，`total_files` 改为原子计数（已发现条目数，随展开增长）；目录也走队列，空目录不丢；`produce_items` 通过 `ProduceCtx`（端点/源/根路径/计数）与 `TransferShared` 解耦以便单测；新增 `send_item`/`wait_stop` 在队列满时同时监听取消与中止；worker 取任务时也监听取消/中止，取消时补记 `cancelled`。
+  - 失败与取消：展开阶段的读目录错误改走 `record_error`（首个错误 + 广播 abort），与传输阶段共用同一收尾；取消/中止时生产者停止投递、关闭队列，worker 处理完手头条目后退出。
+  - `frontend/src/components/DirComparePanel.vue` + store：失败时底栏显示「已中止」而非「复制完成」（`progressLabel()` 按 `phase` 区分 done/cancelled/error），取消文案由「同步已取消」改为「复制已取消」，新增 `copying`/`stopped` 文案。
+- 约束与权衡：`skipped` 计数改由生产者直接累加，与传输阶段共用同一原子；`total_files` 语义从「固定总数」变为「已发现数」，前端进度分母会随展开增长（完成后为最终值）；`seen` 去重集合仍随遍历规模增长（这是「选中项重叠不重复复制」的必要信息），但队列与 worker 内存恒定；未引入新的流式依赖。
+- 知识同步：`architecture.md` 更新 `dir_compare.rs` 描述；`ipc-and-events.md` 更新 progress 事件 `totalFiles` 语义；`frontend-map.md` 已在前序条目更新底栏统计。
+- 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo test dir_compare` 6 项通过（含「隐项始终复制」的展开用例）；`npm --prefix ./frontend run build` 通过。需实机确认：①复制超过 2 万条的目录不再报上限错误、传输随即开始；②展开超大目录时底栏「已完成 x/y」的分母逐步增长；③中途取消/出错立即停止且显示对应状态；④空目录仍被创建；⑤软链在两种模式下行为不变。
+
+## 2026-12-20 文件穿梭底栏实时统计：完成数 / 进行中 / 耗时 / 速度
+- 背景/动机：用户要求把「数据同步完成」改称「数据复制完成」，并在多文件复制时实时看到完成的文件个数、正在复制的文件个数与耗时等信息。
+- 关键改动点：
+  - `src/dir_compare.rs`：新增 `TransferShared::progress()` 统一推送进度事件（替代原自由函数 `emit_progress`），事件增加 `links`、`active`（并行 worker 活跃条目数，worker 领取任务时 +1 / 处理完 -1）、`total_files`（展开后条目总数）、`moved`（累计已写字节，每 256KB 块累加，用于折算速度）；`bytes`/`total` 仍只描述当前文件；完成事件与跳过分支的计数口径不变。
+  - `frontend/src/stores/dirCompareStore.ts`：`CompareProgress` 扩展 `links`/`active`/`totalFiles`/`moved`/`elapsedMs`；新增 `startElapsed` / `stopElapsed`（500ms 定时器刷新已用时长，完成、失败、关闭子标签、注销监听时停表）；`onProgress` 只覆盖后端字段、保留前端耗时；`onDone` 写入总条目数、总耗时与平均速度（`moved = done.bytes`）。
+  - `frontend/src/components/DirComparePanel.vue`：底栏统计行改为 `progressStat()`（传输中「已完成 x/总数 · 进行中 n · 已用 mm:ss · x MB/s」，总数未知时省略分母；完成态「N 项 · 耗时 · 速度」），新增 `formatDuration` / `formatSpeed`。
+  - `i18n`（中/英）：`dirCompare.done` 由「同步完成」改为「复制完成」；新增 `dirCompare.progressStat`、`progressStatNoTotal`、`doneStat`；删除不再使用的 `dirCompare.filesDone`。
+- 约束与权衡：速度用「累计已写字节 / 前端计时」折算，属于近似平均速度，不单独引入后端计时以保持事件轻量；`active` 计数覆盖整个条目处理过程（stat/冲突/复制/建链），与「已完成」互补；进度事件仍按 1MB 或 100ms 节流，新增字段不增加事件频率；`moved` 只在每块写入后做一次原子加，未进入字节级热路径。
+- 知识同步：`.agents/knowledge/ipc-and-events.md` 补充 progress 事件字段；`.agents/knowledge/frontend-map.md` 更新 `DirComparePanel.vue` 底栏统计描述。
+- 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo test dir_compare` 7 项通过；`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①多文件穿梭时底栏「已完成 x/y」「进行中 n」随复制变化；②耗时持续走表、完成后固定为总耗时；③速度非 0 并与实际吞吐量级相符；④完成后左侧显示「复制完成」、右侧显示条目数与平均速度；⑤取消/失败/关闭子标签后计时器停止（不再有后台刷新）。
+
+## 2026-12-20 文件穿梭底栏提示补充「经本机中转」
+- 背景/动机：用户希望一进入文件穿梭面板就能知道两侧主机**不需要网络互通**——穿梭由本机中转完成，避免误以为必须两端直连才能用。
+- 关键改动点：
+  - `frontend/src/components/DirComparePanel.vue`：底栏无进度时的提示改为两行，第二行（`dc-hint-relay`，弱化色 + 双向箭头图标）单独说明「两端主机无需网络互通：文件先读回本机、再写给对端（A → 本机 → B），两个远端之间不必能互相访问」；新增 `.dc-hint-relay`、`.dc-relay-glyph` 样式，图标单独用 Nerd 字体，避免整行中文跟着换字体。
+  - `i18n`（中/英）：新增 `dirCompare.hintRelay`。
+- 约束与权衡：只改文案与呈现，传输链路未变——后端本来就是两侧各自 SFTP/本机 IO 读写、字节流经本机内存转发，从不要求两端互通；文案按真实链路描述（先读回本机再写给对端），不夸大也不承诺额外能力。
+- 知识同步：`.agents/knowledge/frontend-map.md` 的 `DirComparePanel.vue` 条目补充底栏中转说明。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①进入面板即看到两行提示，第二行前有双向箭头图标；②面板变窄时提示换行不溢出、不遮挡左侧提示文字。
+
+## 2026-12-20 文件穿梭栏头：主机下拉加占位提示、隐藏文件开关改为图标按钮
+- 背景/动机：用户反馈两点——主机下拉初始为空、看不出要选什么；「显示隐藏文件」带文字标签占掉栏头宽度，和相邻的纯图标按钮风格不一致。
+- 关键改动点：
+  - `frontend/src/components/DirComparePanel.vue`：左右两栏主机 `<select>` 增加 `value=""` 的 `disabled` 占位项「请选择主机」，未选端点时加 `is-placeholder` 类把文字弱化为 `--fg-muted`；「显示隐藏文件」由「勾选框 + 文字」改为 `dc-icon-btn sm` 图标按钮（开启显示眼睛、关闭显示划线眼睛，选中态复用既有 `is-on` 强调色，`title`/`aria-label`/`aria-pressed` 保留可访问性）；删除不再使用的 `.dc-hidden-toggle` 样式。
+  - `frontend/src/theme/nerdIcons.ts`：新增 `eye`（nf-fa-eye, 0xf06e）与 `eyeSlash`（nf-fa-eye_slash, 0xf070），与文件图标同属打包字体的 fa 段。
+  - `i18n`（中/英）：新增 `dirCompare.selectHost`。
+- 约束与权衡：只动栏头呈现与图标，不改隐藏开关的过滤/刷新/清空选择逻辑（`toggleShowHidden` 未变）；`onEndpointChange` 对空 key 已有 `!endpoint` 早退，占位项被选中也不会触发连接；图标按钮宽度从文字标签收敛到 24px，为路径输入让出空间。
+- 知识同步：`.agents/knowledge/frontend-map.md` 更新 `DirComparePanel.vue` 条目；其余篇目无影响。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①新开子标签时两侧下拉显示灰色「请选择主机」；②选中任一机器后文字恢复正常色并列出根目录；③眼睛按钮点击切换隐藏文件显示、选中态高亮、hover 有 tooltip；④左右两侧开关仍互相独立且重启后保留。
+
 ## 2026-12-20 文件穿梭原样复制隐藏项与软链
 - 背景/动机：穿梭目录时隐藏文件被「显示隐藏文件」开关连带丢弃、软链一律跳过，用户要求「隐藏文件或软链接的文件需要原样复制过去」，跨平台（Linux ↔ Windows）时「最差也得复制过去一个链接指向的实体文件」。
 - 关键改动点：
