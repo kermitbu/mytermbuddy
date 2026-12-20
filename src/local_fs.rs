@@ -268,8 +268,8 @@ pub fn local_open(path: String) -> Result<(), String> {
 
 // ===== cd 模糊跳转的目录名匹配 =====
 //
-// 规则对齐项目内置 ble.sh 的 ambiguous 补全（lib/core-complete.sh L4399-4411 的逐级 fallback）：
-// 精确前缀 → 子串(:m:) → 首字符锚定子序列(:a:) → 纯子序列(:A:)，某一级有候选就不再放宽。
+// 匹配规则分四级逐级放宽：精确前缀 → 子串 → 首字符相同的子序列 → 任意子序列，
+// 某一级有候选就不再放宽。
 // 匹配只针对「目录名数组」，不关心目录来自本机 local_list 还是远端 sftp_list；
 // 结果会被前端写回 PTY 当作 cd 参数，故这里同时负责把不安全名字挡在候选之外。
 
@@ -320,8 +320,8 @@ fn fuzzy_subseq(query: &[char], name: &[char], head_fixed: bool) -> Option<Fuzzy
     Some((span, segments, first, name.len()))
 }
 
-/// ble.sh 某一级规则下的打分；不匹配返回 None。
-/// stage: 0=前缀、1=子串、2=首字符锚定子序列、3=纯子序列。
+/// 指定匹配级别的打分；不匹配返回 None。
+/// stage: 0=前缀、1=子串、2=首字符相同的子序列、3=任意子序列。
 fn fuzzy_stage_score(query: &[char], name: &[char], stage: u8) -> Option<FuzzyScore> {
     if query.is_empty() || name.len() < query.len() {
         return None;
@@ -383,7 +383,7 @@ pub fn pick_fuzzy_dir(query: &str, names: &[String]) -> Option<String> {
     None
 }
 
-/// IPC：终端 Enter 提交 cd 命令时，前端把当前目录的子目录名交给本命令做 ble 风格匹配。
+/// IPC：终端 Enter 提交 cd 命令时，前端把当前目录的子目录名交给本命令做逐级模糊匹配。
 /// 纯字符串逻辑，不触碰文件系统，本地与 SSH 会话共用同一套规则。
 #[tauri::command]
 pub fn fuzzy_cd_pick(query: String, names: Vec<String>) -> Option<String> {
@@ -619,9 +619,9 @@ mod tests {
     }
 
     #[test]
-    fn fuzzy_cd_matches_substring_like_blesh_ambiguous() {
+    fn fuzzy_cd_matches_substring_level() {
         let names = vec!["src".into(), "README.md".into(), "dev_action".into()];
-        // `action` 是 dev_action 的子串（ble.sh 的 :m: 级）
+        // `action` 是 dev_action 的子串（第二级：子串匹配）
         assert_eq!(
             pick_fuzzy_dir("action", &names).as_deref(),
             Some("dev_action")

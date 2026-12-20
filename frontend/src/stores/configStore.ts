@@ -72,7 +72,7 @@ export interface AppConfig {
   copyOnSelect: boolean;
   confirmCloseRunning: boolean;
   followTerminalCwd: boolean;
-  /** cd 模糊跳转：按 ble.sh 模糊补全规则把单段目录名匹配到当前目录的子目录，默认关闭 */
+  /** cd 模糊跳转：按「前缀 → 子串 → 首字符相同的子序列 → 任意子序列」逐级放宽，把单段目录名匹配到当前目录的子目录，默认关闭 */
   cdFuzzyMatch: boolean;
   /** 终端 Shell 增强（ble.sh）：新建 Git Bash 会话自动 source ble.sh（语法高亮 / 补全增强） */
   shellEnhancement: boolean;

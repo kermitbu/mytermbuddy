@@ -197,7 +197,8 @@ pub struct AppConfig {
     pub confirm_close_running: bool,
     /// 终端执行 cd 类命令后，文件管理面板自动切到新目录（校验目录可访问才切换）
     pub follow_terminal_cwd: bool,
-    /// cd 模糊跳转：Enter 提交时把单段相对目录名按 ble.sh 风格规则匹配到当前目录的子目录
+    /// cd 模糊跳转：Enter 提交时把单段相对目录名按「前缀 → 子串 → 首字符相同的子序列 → 任意子序列」
+    /// 逐级放宽匹配到当前目录的子目录
     pub cd_fuzzy_match: bool,
     /// 终端 Shell 增强（ble.sh）：新建 bash 会话（Windows 的 Git Bash / Linux-macOS 的 bash）时
     /// 自动 source ble.sh，提供语法高亮 / 补全增强
@@ -397,8 +398,9 @@ confirmCloseRunning: {confirm_close_running}
 followTerminalCwd: {follow_terminal_cwd}
 
 # cd 模糊跳转：false=关闭（默认，终端保持原生 cd 语义）；true=提交单条 cd / Set-Location 时，
-# 若目标不是当前目录下真实存在的子目录，按 ble.sh 模糊补全规则（前缀 → 子串 → 首字符锚定
-# 子序列 → 纯子序列）匹配子目录并改写命令进入，如 `cd action` 命中 `dev_action`。
+# 若目标不是当前目录下真实存在的子目录，按四级逐级放宽的规则匹配子目录并改写命令进入：
+# 前缀 → 子串 → 首字符相同的子序列 → 任意子序列，某一级命中候选就不再放宽，
+# 如 `cd action` 匹配到 `dev_action`。
 # 只处理不含路径分隔符的单段目录名；多个候选同等匹配时不改写，避免猜错目录。
 cdFuzzyMatch: {cd_fuzzy_match}
 

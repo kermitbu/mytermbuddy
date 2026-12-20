@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-20 设置与注释文案去除对比软件表述，改为规则客观描述
+- 背景/动机：用户要求模糊跳转的说明只从规则上描述、不要提及 ble，其它描述同样不提对比软件，只客观说明功能本身。
+- 关键改动点：
+  - `frontend/src/lib/i18n.ts`（中英）：`settings.cdFuzzy.desc` 去掉「ble.sh 模糊补全规则」/「ble.sh style fuzzy matching」，改为四级逐级放宽的顺序描述（前缀 → 子串 → 首字符相同的子序列 → 任意子序列，某一级命中即停止）；`settings.ai.note` 去掉「参考 opencode 的终端助手风格」，改为「围绕自然语言描述 → 可直接执行的命令定制」。
+  - `src/config.rs`：`cd_fuzzy_match` 字段注释与 `config.yaml` 模板注释同步改为规则描述。
+  - `src/local_fs.rs`：模糊匹配模块头、`fuzzy_stage_score`、`fuzzy_cd_pick` 注释改为规则化表述；测试 `fuzzy_cd_matches_substring_like_blesh_ambiguous` 更名为 `fuzzy_cd_matches_substring_level`。
+  - `frontend/src/stores/configStore.ts`、`frontend/src/components/TerminalCanvas.vue`：相关注释同步改为规则描述。
+- 约束与权衡：只改文案与注释，不改任何匹配/改写逻辑与原测试用例；Shell 增强项的 `ble.sh` 字样保留——那里指的是随应用内置并真实 source 的脚本资源，不是功能对比。`AICHANGELOG.md` 与 `resources/blesh/README.txt` 的历史/来源记录保持原样。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 零 error）；`cargo clippy --all-targets --all-features -- -D warnings` 零 warning。文案为纯展示内容，需实机确认设置页「cd 模糊跳转」「AI 助手」两处说明文字显示正常。
+
 ## 2026-12-20 修复 Linux 本地 bash 模糊 cd 基准目录失准（DEF-13）
 - 背景/动机：用户新开本地标签、`cd Workspace` 后输入 `cd R`，回车报 `bash: cd: R: 没有那个文件或目录`，没有命中 `RustWork`。排查发现模糊匹配算法本身正常（大小写不敏感、前缀优先），失败点是「基准目录」用了错误的推算值。
 - 关键改动点：

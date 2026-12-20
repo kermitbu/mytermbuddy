@@ -4786,7 +4786,7 @@ const parseFuzzyCdArg = (cmdLine: string): FuzzyCdParsed | null => {
   return { query, rawArg, prefix: cmdLine.slice(0, cmdLine.length - rawArg.length) };
 };
 
-/** 列当前目录的子目录 → 交给 Rust 做 ble 风格匹配 → 生成改写字节 */
+/** 列当前目录的子目录 → 交给 Rust 做逐级模糊匹配 → 生成改写字节 */
 const planFuzzyCd = async (parsed: FuzzyCdParsed): Promise<FuzzyCdPlan | null> => {
   const base = await resolveCdBase();
   if (!base) return null;

@@ -172,7 +172,7 @@ const baseZh: Record<string, string> = {
     "终端执行 cd / Set-Location 后，文件管理自动切到新目录（目录可访问才切换）。仅识别单条目录命令，不跟随脚本内部切换；WSL 的 /mnt 路径暂不支持。",
   "settings.cdFuzzy.name": "cd 模糊跳转",
   "settings.cdFuzzy.desc":
-    "开启后输入 `cd action` 回车，若当前目录没有名为 action 的子目录，会按 ble.sh 模糊补全规则（前缀 → 子串 → 首字符锚定子序列 → 子序列）匹配并进入，例如 dev_action。只处理单条 cd / Set-Location 的单段相对目录名，多个候选同等匹配时不改写；关闭时终端保持原生 cd 语义。",
+    "开启后输入 `cd action` 回车，若当前目录没有名为 action 的子目录，会按四级逐级放宽的规则匹配最接近的子目录并进入：前缀 → 子串 → 首字符相同的子序列 → 任意子序列，某一级命中候选就不再放宽，例如 action 匹配到 dev_action。只处理单条 cd / Set-Location 的单段相对目录名，多个候选同等匹配时不改写；关闭时终端保持原生 cd 语义。",
   "settings.shellEnhancement.name": "Shell 增强 (ble.sh)",
   "settings.shellEnhancement.desc":
     "为新建的 bash 会话（Windows 的 Git Bash、Linux / macOS 的 bash）自动 source ble.sh，提供语法高亮、补全增强等体验；zsh / fish 等其它 shell 不支持。需将 blesh 放到内置资源 resources/blesh 或 ~/.local/share/blesh 等常见路径。",
@@ -271,7 +271,7 @@ const baseZh: Record<string, string> = {
   // ===== 设置页：AI 助手 =====
   "settings.ai.title": "AI 助手（OpenAI 兼容）",
   "settings.ai.note":
-    "在终端中按唤起快捷键进入 AI 模式：当前提示符行显示机器人图标，输入内容直接发送给大模型，返回的命令需确认后才会写入终端。内置提示词参考 opencode 的终端助手风格。",
+    "在终端中按唤起快捷键进入 AI 模式：当前提示符行显示机器人图标，输入内容直接发送给大模型，返回的命令需确认后才会写入终端。内置提示词围绕「自然语言描述 → 可直接执行的命令」定制，只输出命令本身与必要说明。",
   "settings.ai.baseUrl.name": "接口地址",
   "settings.ai.baseUrl.desc":
     "必填，留空则 AI 功能不可用。填到 <code>/v1</code> 即可，调用时会自动追加 <code>/chat/completions</code>。例如 OpenAI：<code>https://api.openai.com/v1</code>；Ollama：<code>http://127.0.0.1:11434/v1</code>。",
@@ -482,7 +482,7 @@ const baseEn: Record<string, string> = {
     "After cd / Set-Location in the terminal, the file manager switches to the new directory (only when it is accessible). Only single directory commands are detected and script-internal changes are ignored; WSL /mnt paths are not supported yet.",
   "settings.cdFuzzy.name": "Fuzzy cd",
   "settings.cdFuzzy.desc":
-    "When enabled, `cd action` falls back to ble.sh style fuzzy matching (prefix, substring, initial-anchored subsequence, subsequence) if no child directory named action exists, e.g. dev_action. Only single-segment relative names in a single cd / Set-Location are handled and ambiguous matches are left untouched. When disabled, the terminal keeps native cd semantics.",
+    "When enabled, `cd action` matches the closest child directory by four progressively relaxed rules if no directory named action exists: prefix, then substring, then subsequence sharing the same first character, then any subsequence. Matching stops at the first rule that yields candidates, e.g. action resolves to dev_action. Only single-segment relative names in a single cd / Set-Location are handled and ambiguous matches are left untouched. When disabled, the terminal keeps native cd semantics.",
   "settings.shellEnhancement.name": "Shell enhancement (ble.sh)",
   "settings.shellEnhancement.desc":
     "Automatically source ble.sh for new bash sessions (Git Bash on Windows, bash on Linux / macOS) to get syntax highlighting and enhanced completion. Other shells such as zsh / fish are not supported. Requires blesh in a common location such as the bundled resources/blesh or ~/.local/share/blesh.",
@@ -594,7 +594,7 @@ const baseEn: Record<string, string> = {
   // ===== Settings: AI assistant =====
   "settings.ai.title": "AI assistant (OpenAI compatible)",
   "settings.ai.note":
-    "Press the AI shortcut in a terminal to enter AI mode: the prompt line shows a robot icon, your input goes straight to the model, and returned commands are only written to the terminal after you confirm. The built-in prompt follows the opencode terminal assistant style.",
+    "Press the AI shortcut in a terminal to enter AI mode: the prompt line shows a robot icon, your input goes straight to the model, and returned commands are only written to the terminal after you confirm. The built-in prompt is tailored to turn a natural-language description into a runnable command and outputs only the command with the necessary notes.",
   "settings.ai.baseUrl.name": "Endpoint",
   "settings.ai.baseUrl.desc":
     "Required; AI is unavailable while empty. Fill in up to <code>/v1</code>; <code>/chat/completions</code> is appended automatically. For example OpenAI: <code>https://api.openai.com/v1</code>, Ollama: <code>http://127.0.0.1:11434/v1</code>.",
