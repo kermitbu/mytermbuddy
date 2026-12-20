@@ -47,6 +47,7 @@
 | DEF-10 | P2 | 已修复 | Alt+L 采用 cd 候选后回车丢失命令粗体（Enter 后路径/模糊改写使回显与登记文本不一致） | `TerminalCanvas.vue`、`termRegistry.ts` |
 | DEF-11 | P2 | 已修复 | 非全屏 TUI（top）按 q 退出后折叠，输出末行漏在折叠提示外 | `TerminalCanvas.vue` |
 | DEF-12 | P2 | 已修复 | top 里按 q 后执行命令，折叠该命令无反应（键击缓冲残留污染命令段文本） | `TerminalCanvas.vue` |
+| DEF-13 | P2 | 已修复 | Linux 本地 bash 会话模糊 cd 基准目录失准，`cd R` 不命中 RustWork | `TerminalCanvas.vue` |
 
 登记基线：2026-12-18，`dev` 分支工作区。
 
@@ -346,3 +347,29 @@
   - 根因确认：按复现链路推演，`q` 残留使登记文本与画面文本不一致，折叠在 `computeFoldLayout` 的 `stale` 分支被取消；用户确认「重启后仍复现」，排除旧构建因素，同时确认「启动后直接执行 ss 正常」，与缓冲仅在同会话按键后受污染一致。
   - 实际改动落点：`TerminalCanvas.vue` `beginInput` 改为返回布尔（是否属于命令行输入，含「已有起点」与「刚在提示符行建立起点」两种情况）；可打印字符分支改为 `if (beginInput()) { bufferStale = false; lineBuf += e.key; refreshSuggest(); }`，非提示符位置的按键不再写入键入缓冲。
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error、vite build 成功）通过；AC1-AC4 需实机确认——检查点：①按复现步骤折叠 ss 立即收拢且折叠提示行下方直接是提示符；②新开终端直接跑 ss 折叠正常；③命令历史/候选里不再出现 `qss` 这类拼串；④Tab 补全、历史召回粗体、IME 中文输入入库正常。
+
+### DEF-13（P2）Linux 本地 bash 会话模糊 cd 基准目录失准，`cd R` 匹配不到 RustWork
+
+- 状态：已修复
+- 发现：2026-12-20（来源：用户报告「我进入 Workspace 目录下，里面有 RustWork，我输入 cd R 回车没有进入 RustWork」，实际报 `bash: cd: R: 没有那个文件或目录`）
+- 影响范围：开启 `cdFuzzyMatch`（用户配置已开启）的本地会话；Linux / macOS 上的 bash / zsh 等非 CMD / PowerShell shell——旧实现只对 cmd / powershell 取进程 cwd。SSH 会话与 Windows 的 Git Bash / WSL 仍走推算与 shell 类型限定，不在本次修复面。
+- 涉及位置：`frontend/src/components/TerminalCanvas.vue`：`resolveCdBase`、新增 `IS_WIN`；`src/session/local.rs`：`process_cwd`（unix 分支已存在，读 `/proc/<pid>/cwd`）
+- 触发条件 / 复现步骤：
+  1. 新开本地 bash 标签，其 shell 实际起始目录与 `props.cwd` / `local_cwd()` 推算基准不一致（或先 `cd ~/Workspace` 这类含 `~` 的路径）；
+  2. 进入目标目录的父目录（如 `/home/kermit/Workspace`）；
+  3. 输入 `cd <目录首字母>` 回车。
+- 实际 vs 预期：
+  - 实际：bash 执行原始 `cd R`，报「没有那个文件或目录」；若推算基准恰有同字母目录（如 `myterm/resources`）则会跳进错误目录。
+  - 预期：模糊匹配命中 `RustWork` 并改写为 `cd RustWork` 后回车。
+- 根因：`resolveCdBase` 只在 `shellClass` 为 cmd / powershell 时调用 `session_cwd`，bash 完全依赖 `advanceCdBase` 的按键推算；推算中 `~` 按「会话起始目录」展开（shell 的 `~` 是 HOME）、`cd -` 固定回起始目录，且基准初值取 `props.cwd || local_cwd()` 未必等于 shell 实际起始目录。基准偏离后 `local_list` 列的是别处目录，`fuzzy_cd_pick` 无命中 → `planFuzzyCd` 返回 null → 发原文回车，表现为命令根本没生效。后端 `process_cwd` 的 unix 分支本已可读 `/proc/<pid>/cwd`，仅前端未调用。
+- 修复方向：本地会话统一优先取进程真实 cwd，取不到再回退推算；Windows 的 Git Bash / WSL 因 PEB 返回 Windows 路径与 bash 视图不一致，保持按 shell 类型限定。
+- 验收标准：
+  - AC1：Linux 本地 bash 新标签 `cd Workspace` 后输入 `cd R` 回车，命中 `RustWork` 并进入。
+  - AC2：`cd ~/Workspace` 后再 `cd R` 同样命中（不再依赖 `~` 推算）。
+  - AC3：在 `myterm` 目录输入 `cd R` 进入 `resources`（真实 cwd 生效，而非报错）。
+  - AC4：Windows CMD / PowerShell 模糊 cd 不回归；Git Bash / WSL 行为不变。
+- 修复记录：
+  - 根因确认：代码链路确认 bash 分支从不调用 `session_cwd`；用户现象「原文执行并报错」与「基准目录失准导致无命中、不改写」一致。
+  - 实际改动落点：`TerminalCanvas.vue` 新增 `IS_WIN`（`navigator.platform`）；`resolveCdBase` 查询条件改为 `!!props.sessionId && !props.ssh && (!IS_WIN || cls === "cmd" || cls === "powershell")`，命中后直接以进程 cwd 为基准。
+  - 权衡：每次 Enter 多一次 `session_cwd` IPC（原 cmd / powershell 已如此，Linux 读 `/proc` 开销极小）；SSH 远端 shell 无同步 cwd 查询，维持推算，属残留限制。
+  - 验证：`npm --prefix ./frontend run build` 通过；AC1-AC4 需实机确认——检查点：①新标签 `cd Workspace` 后 `cd R` 进入 RustWork；②`cd ~/Workspace` 后 `cd R` 同样命中；③在 myterm 目录 `cd R` 进入 resources；④Windows CMD / PowerShell、Git Bash 行为不变。

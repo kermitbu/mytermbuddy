@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-12-20 修复 Linux 本地 bash 模糊 cd 基准目录失准（DEF-13）
+- 背景/动机：用户新开本地标签、`cd Workspace` 后输入 `cd R`，回车报 `bash: cd: R: 没有那个文件或目录`，没有命中 `RustWork`。排查发现模糊匹配算法本身正常（大小写不敏感、前缀优先），失败点是「基准目录」用了错误的推算值。
+- 关键改动点：
+  - `frontend/src/components/TerminalCanvas.vue`：新增 `IS_WIN`；`resolveCdBase` 的真实 cwd 查询从「仅 CMD / PowerShell」放宽为「所有本地会话」（Linux 读 `/proc/<pid>/cwd`），取不到再回退按键推算。Windows 的 Git Bash / WSL 仍按 shell 类型限定——PEB 返回的是 Windows 路径，与 bash 看到的目录不一致。
+- 约束与权衡：旧实现中 bash 完全依赖 `advanceCdBase` 推算，而 `~` 按「会话起始目录」展开（shell 的 `~` 是 HOME）、`cd -` 固定回起始目录、起始基准取 `props.cwd || local_cwd()` 未必等于 shell 实际起始目录，任一偏差都会让 `local_list` 列错目录，进而无命中、发原文回车。改后每次 Enter 多一次 `session_cwd` IPC（原 cmd / powershell 已如此，Linux 读 `/proc` 开销极小）。SSH 远端 shell 无法同步查询 cwd，仍走推算，属残留限制。未改后端、未新增依赖、未动快捷键。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error、vite 构建成功）通过。需实机确认：①新标签 `cd Workspace` 后 `cd R` 进入 RustWork；②`cd ~/Workspace` 后 `cd R` 同样命中；③在 myterm 目录 `cd R` 进入 resources；④Windows CMD / PowerShell 与 Git Bash 模糊 cd 不回归。缺陷已在 `.agents/knowledge/defects.md` 登记为 DEF-13 并标注修复。
+
 ## 2026-12-20 终端密码提示识别 + 「已保存密码」候选快速填入
 - 背景/动机：本地 `sudo`、`ssh` 登录、`git` 拉取等场景都要手输密码，秘钥库里已有凭据对却只能人工复制；且密码属于敏感输入，不适合让前端持有明文。目标是在终端停下等密码时，按提示行自动弹出已保存密码候选，选中后由后端直接写入并回车。
 - 关键改动点：

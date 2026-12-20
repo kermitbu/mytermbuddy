@@ -38,6 +38,9 @@ interface PasswordPromptPayload {
   prompt: string;
 }
 
+/** 运行平台：Windows 上进程 cwd 的读取规则与 Unix 不同（见 resolveCdBase） */
+const IS_WIN = typeof navigator !== "undefined" && /win/i.test(navigator.platform);
+
 const props = defineProps<{
   /** 关联的后端会话 id（= TermTab.sessionId）；群发视图 tab 不渲染本组件，故允许缺省 */
   sessionId?: string;
@@ -4742,13 +4745,19 @@ const ensureCdHome = async () => {
   cdBaseDir = cdHomeDir;
 };
 
-/** 解析基准目录：CMD / PowerShell 可直接查进程 cwd（脚本内 cd 也能覆盖）；
- *  Git Bash / WSL / SSH 的进程 cwd 不随 chdir 变化，回退到文件面板跟随记录
- *  或本组件按提交过的 cd 命令推算的目录。 */
+/** 解析基准目录：优先取进程真实 cwd（Linux 读 /proc/<pid>/cwd、Windows 读 PEB），
+ *  取不到再回退到文件面板跟随记录或按提交过的 cd 命令推算的目录。
+ *  旧实现只对 CMD / PowerShell 查真实 cwd，bash 完全依赖按键推算：`cd ~`、`cd -`、
+ *  或 tab 起始目录与推算基准不一致时，基准会偏离真实目录，模糊匹配就在错误目录里
+ *  找（表现为 `cd R` 匹配不到 `RustWork`）。Linux 上进程 cwd 可靠，故对所有本地
+ *  shell 生效；Windows 的 Git Bash / WSL 例外——PEB 返回的是 Windows 路径，与 bash
+ *  看到的目录不一致，仍按 shell 类型限定。SSH 远端 shell 无法同步查询 cwd。 */
 const resolveCdBase = async (): Promise<string> => {
   await ensureCdHome();
   const cls = shellClass(props.shell ?? "");
-  if (!props.ssh && (cls === "cmd" || cls === "powershell") && props.sessionId) {
+  const canReadLive =
+    !!props.sessionId && !props.ssh && (!IS_WIN || cls === "cmd" || cls === "powershell");
+  if (canReadLive) {
     const live = await invoke<string | null>("session_cwd", { sessionId: props.sessionId }).catch(() => null);
     if (live) {
       cdBaseDir = normCdPath(live);
