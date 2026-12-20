@@ -27,8 +27,16 @@ import { comboMatches } from "../lib/shortcuts";
 import { ct, setTraceSession, markCursorIssue, dumpCursorTrace } from "../lib/cursorTrace";
 import { useAiStore } from "../stores/aiStore";
 import { useGitAiStore } from "../stores/gitAiStore";
+import { useSshKeysStore, type CredentialMeta } from "../stores/sshKeysStore";
 import { nf, NERD } from "../theme/nerdIcons";
 import { t } from "../lib/i18n";
+
+/** 后端 password-prompt 事件载荷（字段与 Rust 侧结构体一致，snake_case） */
+interface PasswordPromptPayload {
+  session_id: string;
+  /** 命中提示的光标行文本；空串表示提示结束 */
+  prompt: string;
+}
 
 const props = defineProps<{
   /** 关联的后端会话 id（= TermTab.sessionId）；群发视图 tab 不渲染本组件，故允许缺省 */
@@ -277,6 +285,8 @@ const computeLineNoWidth = () => {
 const bodyEl = ref<HTMLElement | null>(null);
 
 let unlisten: UnlistenFn | null = null;
+/** 密码提示事件的反注册句柄（session-output 之外独立订阅） */
+let unlistenPassword: UnlistenFn | null = null;
 let disposed = false;
 let snapshot: TermSnapshot | null = null;
 let dirty = false;
@@ -2886,6 +2896,109 @@ const cancelCdDirFetch = () => {
   }
 };
 
+// ===== 密码提示候选（后端 password-prompt 事件驱动）=====
+/** 当前命中的密码提示文本；空串 = 无提示 */
+const passwordPrompt = ref("");
+/** 用户已关闭的提示文本：同一条提示不再自动弹出，直到提示行内容变化 */
+let passwordPromptDismissed = "";
+/** 密码候选：只列秘钥库里已设置密码的凭据对（脱敏元数据，前端不接触明文） */
+const passwordCandidates = ref<CredentialMeta[]>([]);
+const passwordIndex = ref(-1);
+/** 该提示期间用户是否已手输字符：已手输时 Enter 交还终端，避免把手输密码替换成凭据密码 */
+let passwordTyped = false;
+const sshKeys = useSshKeysStore();
+
+/** 当前浮层行数：密码候选优先（同一时刻只展示一种提示） */
+const hintRowCount = () =>
+  passwordCandidates.value.length || suggestions.value.length;
+
+/** 拉取候选：秘钥库没有可用密码时不弹层，终端行为保持原样 */
+const loadPasswordCandidates = async (prompt: string) => {
+  await sshKeys.loadCredentials();
+  // 异步返回时提示可能已结束 / 已换行，丢弃过期结果
+  if (passwordPrompt.value !== prompt) return;
+  const list = sshKeys.credentials
+    .filter((c) => c.has_password)
+    // 单次最多列 8 条：浮层高度受 pane 限制，超出的凭据保持未展示，避免溢出到画布外
+    .slice(0, 8);
+  if (!list.length) {
+    passwordPrompt.value = "";
+    passwordCandidates.value = [];
+    passwordIndex.value = -1;
+    return;
+  }
+  passwordCandidates.value = list;
+  passwordIndex.value = 0;
+  // 列表内容变化后重排队列位置（行数可能不同）
+  updateHintPos();
+};
+
+/** 收起候选（不改关闭态）：提示结束时用 */
+const closePasswordSuggest = () => {
+  passwordPrompt.value = "";
+  passwordCandidates.value = [];
+  passwordIndex.value = -1;
+  passwordTyped = false;
+};
+
+/** 处理后端提示事件：空串 = 提示结束 */
+const applyPasswordPrompt = (prompt: string) => {
+  if (!prompt) {
+    closePasswordSuggest();
+    // 提示结束即视为新一轮：下一次同样的提示（如再次 sudo）仍应弹出，
+    // 否则「Esc 关闭过一次」会让此后所有同文本提示永久失效
+    passwordPromptDismissed = "";
+    return;
+  }
+  passwordPrompt.value = prompt;
+  passwordTyped = false;
+  passwordIndex.value = -1;
+  // 同一提示被用户关掉后不再弹，要求提示行内容变化才重置
+  if (passwordPromptDismissed === prompt) {
+    passwordCandidates.value = [];
+    return;
+  }
+  passwordPromptDismissed = "";
+  // 密码提示期间不展示命令历史候选，避免两个浮层叠加
+  hideSuggest();
+  void loadPasswordCandidates(prompt);
+};
+
+/** 用户主动关闭（Esc / Alt+H）：静默当前提示，直到提示行变化 */
+const dismissPasswordPrompt = () => {
+  passwordPromptDismissed = passwordPrompt.value;
+  passwordCandidates.value = [];
+  passwordIndex.value = -1;
+  passwordTyped = false;
+  if (document.activeElement !== imeEl.value) imeEl.value?.focus({ preventScroll: true });
+};
+
+const movePasswordIndex = (dir: number) => {
+  const n = passwordCandidates.value.length;
+  if (!n) return;
+  passwordIndex.value = (passwordIndex.value + dir + n) % n;
+};
+
+/** 采用候选：由后端解密并写入 PTY（明文不经过前端） */
+const acceptPasswordCandidate = async (idx: number) => {
+  const item = passwordCandidates.value[idx];
+  if (!item || !props.sessionId) return;
+  const prompt = passwordPrompt.value;
+  passwordCandidates.value = [];
+  passwordIndex.value = -1;
+  passwordTyped = false;
+  // 与 Esc 关闭同语义：这条提示已经用过，后续回显不得再把它弹回来
+  passwordPromptDismissed = prompt;
+  try {
+    await invoke("credential_fill_password", {
+      sessionId: props.sessionId,
+      credentialId: item.id,
+    });
+  } catch (err) {
+    console.error("credential_fill_password failed:", err);
+  }
+};
+
 /** 关闭候选提示（Alt+H / Esc 等触发） */
 const hideSuggest = () => {
   cancelCdDirFetch();
@@ -3043,7 +3156,7 @@ const updateHintPos = () => {
   // 列表宽度自适应 pane（240~560px）；左边界跟随光标格，但保证右侧不超出 pane
   const width = Math.min(560, Math.max(240, rect.width - 8));
   const left = Math.min(cursorX, Math.max(0, rect.width - width - 4));
-  const boxH = suggestions.value.length * SUGGEST_ROW_H + 24; // 24 ≈ 内边距 + 底部提示行
+  const boxH = hintRowCount() * SUGGEST_ROW_H + 24; // 24 ≈ 内边距 + 底部提示行
   const above = cursorY + cellH + 4 + boxH > rect.height;
   // 向上弹出：锚定「底边」到光标上方一格（bottom 固定），高度变化时底角不动；
   // 向下弹出：锚定「顶边」到光标下方一格（top 固定），高度变化时顶角不动。
@@ -3070,6 +3183,9 @@ watch(
   () => {
     // 新会话的网格行列号与旧会话无关，输入起点跟踪必须从零开始
     resetInputTracking();
+    // 会话换绑后旧会话的密码提示与会话无关，状态整体复位
+    closePasswordSuggest();
+    passwordPromptDismissed = "";
     // 会话换绑（SSH 重连等）：折叠视图本地视口/取行缓存复位，折叠注册状态按旧 id 已在 reconnect 清理
     resetFoldViewLocal();
     lastWatchSig = "";
@@ -3267,6 +3383,8 @@ const refreshSuggest = () => {
   // SSH 断开态：快照已冻结、会话不存在，不再弹候选
   if (props.disconnected) {
     hideSuggest();
+    // 会话已不存在：密码候选同样收起，重连后由新事件重新弹出
+    closePasswordSuggest();
     return;
   }
   // 用户刚关闭/采用过候选：快照回显触发的同步刷新不得把列表重新弹开，
@@ -3275,8 +3393,19 @@ const refreshSuggest = () => {
     hideSuggest();
     return;
   }
+  // 密码提示期间不展示命令历史候选：避免两个浮层叠加，也避免 Enter 被历史候选误拦
+  if (passwordCandidates.value.length) {
+    hideSuggest();
+    return;
+  }
   if (!snapshot || snapshot.is_alt || !isAtLiveBottom()) {
     hideSuggest();
+    // 密码候选同样只在实时底部展示：翻历史 / 进全屏程序时收起，回到实时底部后
+    // 由下一次 password-prompt 事件（提示行变化）重新弹出，不做额外的恢复轮询
+    if (passwordCandidates.value.length) {
+      passwordCandidates.value = [];
+      passwordIndex.value = -1;
+    }
     return;
   }
   // 至少 2 个字符才提示：单字符候选过多且噪音大
@@ -3570,6 +3699,55 @@ const onKeydown = (e: KeyboardEvent) => {
     dirty = true; // 标脏后由 rAF 循环统一重绘（无 rerender 这类同步重绘入口）
     return;
   }
+  // ===== 密码提示候选（优先级高于历史提示）=====
+  // 光标行命中后端 password-prompt 时展示秘钥库里的密码候选：
+  // ↑/↓ 或 Alt+J/K 切换、Enter 或 Alt+L 填入、Alt+1..9 直选、Esc 或 Alt+H 关闭。
+  // 用户已手输字符时 Enter 交还终端：避免把手输密码替换成凭据密码（sudo 失败次数有限）。
+  if (passwordCandidates.value.length) {
+    const isAltJkPwd =
+      e.altKey && !e.ctrlKey && !e.metaKey &&
+      (e.key.toLowerCase() === "j" || e.key.toLowerCase() === "k");
+    if (isAltJkPwd || e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      e.stopPropagation();
+      const down = isAltJkPwd
+        ? e.key.toLowerCase() === "j"
+        : e.key === "ArrowDown";
+      movePasswordIndex(down ? 1 : -1);
+      updateHintPos();
+      return;
+    }
+    // Alt+1..9：物理键位判定（与历史候选一致），超出列表长度仍交给终端
+    if (
+      e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey &&
+      /^Digit[1-9]$/.test(e.code)
+    ) {
+      const idx = Number(e.code.slice(5)) - 1;
+      if (idx < passwordCandidates.value.length) {
+        e.preventDefault();
+        e.stopPropagation();
+        void acceptPasswordCandidate(idx);
+        return;
+      }
+    }
+    if ((e.key === "Enter" && !e.altKey) || (e.altKey && e.key.toLowerCase() === "l")) {
+      if (!passwordTyped) {
+        e.preventDefault();
+        e.stopPropagation();
+        void acceptPasswordCandidate(passwordIndex.value);
+        return;
+      }
+    }
+    if (
+      (e.altKey && e.key.toLowerCase() === "h") ||
+      (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.metaKey)
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      dismissPasswordPrompt();
+      return;
+    }
+  }
   // 历史提示（幽灵 + 列表同时展示）激活时：Alt+Enter 采用并执行、Alt+J/K（↑↓）切换候选、
   // Alt+L（→）补全、Alt+H 取消提示、Delete 从历史删除；
   // 列表额外让 Alt+1..9 直接采用并执行对应条目；普通 Enter 不拦截，按终端语义直接提交当前输入。
@@ -3704,6 +3882,8 @@ const onKeydown = (e: KeyboardEvent) => {
   // 使焦点不在终端时也能缩放，与 Ctrl+滚轮效果一致。
   e.preventDefault();
   e.stopPropagation();
+  // 密码提示期间用户开始手输：此后 Enter 交还终端（见上方密码候选分支）
+  if (passwordCandidates.value.length) passwordTyped = true;
   // 方向键 / 功能键 / Esc / Ctrl+C 等虽会转发给 shell，但不写入新的命令行内容，
   // 不清选区；只有下面确实改变输入的分支才调用 onActualInput()。
   // 视口停在历史上方时例外：这些键仍要滚回光标处，否则 shell 的动作发生在
@@ -3941,6 +4121,8 @@ const onImeInput = (e: Event) => {
   onActualInput();
   beginInput();
   rememberTypedText(text);
+  // 密码提示期间用户开始手输（含输入法上屏）：此后 Enter 交还终端
+  if (passwordCandidates.value.length) passwordTyped = true;
   invoke("write_session", { sessionId: props.sessionId, text }).catch(() => {});
 };
 
@@ -4637,6 +4819,8 @@ const writePastedText = (text: string) => {
   }
   if (!props.sessionId) return;
   onActualInput();
+  // 密码提示期间用户开始手输：此后 Enter 交还终端（避免覆盖手输内容）
+  if (passwordCandidates.value.length) passwordTyped = true;
   const normalized = text.replace(/\r\n/g, "\n").replace(/\n/g, "\r");
   // 单行粘贴等同手输：记录输入起点，提交时才能把整条命令标成粗体；
   // 多行粘贴会连续执行多条命令、行号无法按单起点推算，放弃跟踪并清掉旧起点
@@ -5404,12 +5588,30 @@ onMounted(async () => {
         if (snapshot.is_alt || !atLiveBottom) hideSuggest();
         else updateHintPos();
       }
+      // 密码候选同样只在实时底部展示：翻历史 / 进全屏程序时收起，回到实时底部由新的事件重新弹出
+      if (passwordCandidates.value.length) {
+        if (snapshot.is_alt || !atLiveBottom) {
+          passwordCandidates.value = [];
+          passwordIndex.value = -1;
+        } else {
+          updateHintPos();
+        }
+      }
       // 回看历史 / 进入全屏程序时退出 AI 模式：提示符已不在实时区，状态区会错位
       if (aiActive.value && (snapshot.is_alt || !atLiveBottom)) ai.close();
       dirty = true;
     });
   } catch (err) {
     console.error("session-output listen failed:", err);
+  }
+  // 密码提示事件：后端只在「命中 / 提示文本变化 / 提示结束」时推送，普通输出不产生事件
+  try {
+    unlistenPassword = await listen<PasswordPromptPayload>("password-prompt", (e) => {
+      if (e.payload.session_id !== props.sessionId) return;
+      applyPasswordPrompt(e.payload.prompt);
+    });
+  } catch (err) {
+    console.error("password-prompt listen failed:", err);
   }
   if (disposed) {
     unlisten?.();
@@ -5432,6 +5634,8 @@ onUnmounted(() => {
   cancelCdDirFetch();
   unlisten?.();
   unlisten = null;
+  unlistenPassword?.();
+  unlistenPassword = null;
   cancelAnimationFrame(raf);
   resizeObserver?.disconnect();
   const canvas = canvasEl.value;
@@ -5546,6 +5750,29 @@ const onImeBlur = () => {
           {{ t("term.suggest.history", { shell: shellLabel(currentShell) }) }}
         </span>
         <span class="sug-hint-keys" :title="t('term.suggest.keysTitle')">{{ t("term.suggest.keys") }}</span>
+      </div>
+    </div>
+    <!-- 密码提示候选：后端命中密码提示时在光标处列出秘钥库里已设置密码的凭据；
+         只显示用户名 / 短标识（脱敏），选中后由后端解密并写入 PTY，前端不接触明文 -->
+    <div
+      v-if="!aiActive && passwordCandidates.length"
+      class="term-suggest term-password"
+      :style="sugStyle"
+    >
+      <button
+        v-for="(c, i) in passwordCandidates"
+        :key="c.id"
+        class="sug-item"
+        :class="{ active: i === passwordIndex }"
+        :title="t('term.password.itemTitle', { user: c.username || c.id })"
+        @mousedown.prevent="acceptPasswordCandidate(i)"
+      >
+        <span class="sug-cmd">{{ c.username || c.id }}</span>
+        <span class="sug-hotkey">Alt+{{ i + 1 }}</span>
+      </button>
+      <div class="sug-hint">
+        <span class="sug-hint-shell">{{ t("term.password.title") }}</span>
+        <span class="sug-hint-keys">{{ t("term.password.keys") }}</span>
       </div>
     </div>
     <div

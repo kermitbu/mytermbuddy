@@ -1139,6 +1139,14 @@ async fn ssh_session_task(
     let mut echo_filter = warn_root.then(HookEchoFilter::new);
     let mut current_root = initial_root;
     let mut last_emitted: Option<bool> = None;
+    // 密码提示识别：规则在会话启动时读一次（设置页修改后对新开终端生效）；
+    // 群发专用会话（bc_ 前缀）是分块执行容器，不参与密码提示交互。
+    let prompt_matcher = crate::password_prompt::PromptMatcher::new(
+        &app.state::<crate::config::ConfigState>().password_prompt_rules(),
+    );
+    let detect_prompt = !session_id.starts_with("bc_");
+    let mut prompt_line = String::new();
+    let mut last_prompt: Option<String> = None;
     if initial_root {
         let _ = app.emit(
             "root-alert",
@@ -1201,21 +1209,38 @@ async fn ssh_session_task(
                     // 必须一并按旧尺寸解析，否则 resize 后会按新尺寸错位折行（DEF-07）。
                     buffered.extend(pty_out.drain().into_iter().map(&mut prepare));
                 }
-                let (snapshot, replies) = {
+                let (snapshot, replies, scan_prompt) = {
                     let mut st = term_state.lock().expect("term state poisoned");
                     // 铁律（DEF-07）：先按旧尺寸解析所有已缓冲字节，再应用 resize。
                     // 与本地会话 term_task 的「drain → resize」同构，不再在 resize_rx 分支里抢先 resize。
+                    let had_output = !buffered.is_empty();
                     apply_buffered_and_resize(&mut st, buffered, resize);
                     // 终端应答（DSR 光标位置报告等）写回远端，否则远端 readline 定位不到光标
                     let replies = st.take_pty_replies();
-                    if st.take_dirty() {
-                        (Some(st.snapshot(&session_id)), replies)
-                    } else {
-                        (None, replies)
+                    // 密码提示识别：只在本 tick 有输出时取一次光标行；alt-screen 跳过。
+                    let scan_prompt = had_output && detect_prompt && !st.is_alt_screen();
+                    if scan_prompt {
+                        st.cursor_line_text_into(&mut prompt_line);
                     }
+                    let snapshot = st.take_dirty().then(|| st.snapshot(&session_id));
+                    (snapshot, replies, scan_prompt)
                 };
                 if !replies.is_empty() {
                     let _ = write_half.data(std::io::Cursor::new(replies)).await;
+                }
+                // 仅在命中状态或提示文本变化时推 IPC（与 root-alert 同策略）
+                if scan_prompt {
+                    let next = prompt_matcher.is_prompt(&prompt_line).then(|| prompt_line.clone());
+                    if next != last_prompt {
+                        let _ = app.emit(
+                            "password-prompt",
+                            crate::password_prompt::PasswordPrompt {
+                                session_id: session_id.clone(),
+                                prompt: next.clone().unwrap_or_default(),
+                            },
+                        );
+                        last_prompt = next;
+                    }
                 }
                 // root 状态翻转才 emit，避免每个提示符都推一次 IPC
                 if last_emitted != Some(current_root) {

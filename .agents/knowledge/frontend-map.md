@@ -38,7 +38,7 @@
 | `MainArea.vue` | 主区 pane 树渲染、空态欢迎页、页面型 tab 视图切换 |
 | `PaneView.vue` | 单个 pane：子标签栏、终端或页面内容、拖拽分屏、右键菜单与标签颜色色板；子标签条样式取自 `tab-bar-shared.css`、滚动行为取自 `lib/tabBarScroll.ts` |
 | `SplitBar.vue` | 分屏与侧栏宽度分割条 |
-| `TerminalCanvas.vue` | 终端 Canvas 2D 渲染、键盘/输入法/粘贴处理、选区与滚动、右键菜单（含折叠/展开当前与全部命令）、命令输出折叠虚拟视图、命令提示与 AI 提示栏 |
+| `TerminalCanvas.vue` | 终端 Canvas 2D 渲染、键盘/输入法/粘贴处理、选区与滚动、右键菜单（含折叠/展开当前与全部命令）、命令输出折叠虚拟视图、命令提示与 AI 提示栏、密码提示候选（订阅 `password-prompt`，候选只显示脱敏用户名，采用后调 `credential_fill_password` 由后端写入） |
 | `TerminalCanvas.vue` 配套 | `RootWarningOverlay.vue`（root 警告遮罩）、`X11MissingDialog.vue`（X11 缺失提示）、`GitAiToast.vue`（AI 提交气泡）、`BroadcastBar.vue`（群发输入栏） |
 | `SessionPanel.vue` / `GroupTree.vue` / `NewHostDialog.vue` | 会话管理双层面板（主机列表 + 会话详情）、主机分组树、新建主机对话框 |
 | `SftpPanel.vue` | 文件管理：本地/SFTP 目录树、文件操作、远程编辑冲突提示 |

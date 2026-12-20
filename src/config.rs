@@ -217,6 +217,10 @@ pub struct AppConfig {
     /// SSH 会话处于 root 时在界面四周显示红色光晕预警（默认开启）。
     /// 关闭后不探测远端身份、不注入 shell 钩子，前端也不渲染光晕。
     pub warn_root: bool,
+    /// 密码提示自定义匹配规则：每行一条正则（编译时统一大小写不敏感）。
+    /// 内置规则已覆盖 sudo / su / ssh / git 与中文「密码 / 口令」提示，这里只补充特殊场景；
+    /// 空列表 = 仅用内置规则。会话启动时读取，修改后对新开终端生效。
+    pub password_prompt_rules: Vec<String>,
     /// 「git commit 时 AI 辅助」提示是否已使用过：用过一次后不再自动弹气泡（默认 false）。
     pub git_ai_hint_seen: bool,
     /// 启动后自动检查更新：默认开启；发现新版本时弹窗提醒，关闭后仍可手动检查。
@@ -253,6 +257,7 @@ impl Default for AppConfig {
             new_tab_inherit_cwd: true,
             x11_xserver_path: String::new(),
             warn_root: true,
+            password_prompt_rules: Vec::new(),
             git_ai_hint_seen: false,
             auto_check_update: true,
             ai: AiConfig::default(),
@@ -285,6 +290,14 @@ impl AppConfig {
         if self.x11_xserver_path.trim().len() > 1024 {
             self.x11_xserver_path.clear();
         }
+        // 密码提示自定义规则：去首尾空白、丢弃空行；条数与单条长度设上限，
+        // 避免手改 config.yaml 塞入超长正则拖慢 16ms tick 内的匹配。
+        self.password_prompt_rules = std::mem::take(&mut self.password_prompt_rules)
+            .into_iter()
+            .map(|rule| rule.trim().to_string())
+            .filter(|rule| !rule.is_empty() && rule.chars().count() <= 256)
+            .take(32)
+            .collect();
         // AI 配置：去空白；地址留空表示未配置（提交时提示用户先填写），超长视为误填清空
         self.ai.base_url = self.ai.base_url.trim().to_string();
         self.ai.model = self.ai.model.trim().to_string();
@@ -418,6 +431,12 @@ x11XserverPath: {x11_xserver_path}
 # 仅影响新建立的连接；会话内 su - / sudo -i 无法可靠感知。
 warnRoot: {warn_root}
 
+# 密码提示自定义匹配规则：每行一条正则（编译时统一按大小写不敏感处理）。
+# 终端光标行命中时弹出「已保存密码」候选列表，选中后由后端直接写入，前端不接触明文。
+# 内置规则已覆盖 sudo / su / ssh / git 与中文「密码 / 口令」提示，这里只补充特殊场景；
+# 留空 `[]` = 仅使用内置规则。会话启动时读取，修改后对新开终端生效。
+passwordPromptRules: {password_prompt_rules}
+
 # 「git commit 时 AI 辅助」气泡是否已使用过：false=下次提交仍会提示（默认），
 # true=使用过一次 AI 生成提交信息后不再自动提示。
 gitAiHintSeen: {git_ai_hint_seen}
@@ -501,6 +520,7 @@ shortcuts:
             new_tab_inherit_cwd = self.new_tab_inherit_cwd,
             x11_xserver_path = yaml_quoted(&self.x11_xserver_path),
             warn_root = self.warn_root,
+            password_prompt_rules = yaml_string_list(&self.password_prompt_rules),
             git_ai_hint_seen = self.git_ai_hint_seen,
             auto_check_update = self.auto_check_update,
             ai_base_url = yaml_quoted(&self.ai.base_url),
@@ -530,6 +550,19 @@ shortcuts:
 /// 字符串统一输出为 YAML 双引号标量：空串与含特殊字符的值都不会产生解析歧义
 fn yaml_quoted(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// 字符串列表渲染为 YAML 块列表；空列表输出 `[]`（单行，避免留下空行）。
+fn yaml_string_list(values: &[String]) -> String {
+    if values.is_empty() {
+        return "[]".to_string();
+    }
+    let mut out = String::new();
+    for value in values {
+        out.push_str("\n  - ");
+        out.push_str(&yaml_quoted(value));
+    }
+    out
 }
 
 /// 配置状态：文件路径 + 内存中的当前配置
@@ -981,6 +1014,14 @@ impl ConfigState {
     /// 只在新建 SSH 连接时读取；缺失/锁异常时回退到默认值 true（与 AppConfig::default 一致）。
     pub fn warn_root(&self) -> bool {
         self.config.lock().map(|c| c.warn_root).unwrap_or(true)
+    }
+
+    /// 当前密码提示自定义规则（会话启动时读取一次；锁异常时按「无自定义规则」处理）。
+    pub fn password_prompt_rules(&self) -> Vec<String> {
+        self.config
+            .lock()
+            .map(|c| c.password_prompt_rules.clone())
+            .unwrap_or_default()
     }
 
     /// 当前是否开启启动自动检查更新（默认 true，锁异常时按默认开启处理）

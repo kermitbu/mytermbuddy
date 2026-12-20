@@ -13,7 +13,9 @@
 | 模块 | 命令 |
 | --- | --- |
 | `ai.rs` / `git_ai.rs` | `ai_chat`、`ai_test`、`ai_git_commit_message` |
-| `session/mod.rs` | `create_session`、`create_ssh_session`、`list_sessions`、`close_session`、`write_session`、`handle_input`、`resize_session`、`clear_session`、`set_session_encoding`、`session_cwd`、`term_scroll`、`term_scroll_to`、`term_search_buffer`、`term_fetch_lines`、`add_host`、`remove_host`、`set_host_group`、`create_broadcast`、`close_broadcast`、`broadcast_command` |
+| `session/mod.rs` | `create_session`、`create_ssh_session`、`list_sessions`、`close_session`、`write_session`、`handle_input`、`resize_session`、`clear_session`、`set_session_encoding`、`session_cwd`、`term_scroll`、`term_scroll_to`、`term_search_buffer`、`term_fetch_lines`、`credential_fill_password`、`add_host`、`remove_host`、`set_host_group`、`create_broadcast`、`close_broadcast`、`broadcast_command` |
+
+- `credential_fill_password(sessionId, credentialId)`：密码提示候选采用。后端从 `credentials` 命名空间取回明文密码，拼 `\r` 写入会话 stdin；返回值与事件都不含密码（明文不出后端）。凭据 id 非法 / 密码为空 / 会话不存在或输入队列满时返回错误。
 
 - `term_fetch_lines(sessionId, lineNos)`：折叠视图补齐当前快照窗口外的行。`lineNos` 为 1-based 绝对行号（与快照 `line_no` 同源），越界行静默忽略，单次上限 `TERM_FETCH_LINES_MAX = 4096`（超限返回错误）；返回 `TermLines { session_id, lines: [{ line_no, runs, timestamp }] }`。只读 Term grid、不改滚动/脏状态。
 | `session/local.rs` | `detect_local_shells`、`detect_local_shells_deep`、`enable_shell_enhancement` |
@@ -44,6 +46,7 @@
 | `session-list` | `session/mod.rs` | 主机与会话列表快照 | `sessionStore.ts` |
 | `ssh-connect-error` | `session/ssh.rs` | `{ session_id, message }` | `App.vue` |
 | `root-alert` | `session/ssh.rs` | root 会话告警载荷 | `RootWarningOverlay.vue` |
+| `password-prompt` | `session/local.rs`、`session/ssh.rs` | `PasswordPrompt { session_id, prompt }`：`prompt` 为命中提示的光标行文本，空串表示提示结束；只在命中 / 文本变化 / 结束时推送 | `TerminalCanvas.vue` |
 | `x11-server-missing` | `session/ssh.rs` | X Server 地址字符串 | `X11MissingDialog.vue` |
 | `sftp-edit` | `sftp.rs` | `EditEvent`：`kind`（`synced` / `conflict` / `remote_changed` / `error` / `stopped`）、`watch_id`、`session_id`、`remote_path`、`file_name`、`message` | `SftpPanel.vue` |
 | `ai-stream` | `ai.rs` | 流式对话增量（60ms 冲刷） | `aiStore.ts` |

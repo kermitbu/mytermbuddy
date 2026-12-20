@@ -58,6 +58,41 @@ const othersOf = (ids: string[], self: keyof ShortcutConfig): string =>
     .map((id) => shortcutEntries.value.find((e) => e.id === id)?.name ?? id)
     .join(t("settings.shortcut.conflictOthersSep"));
 
+/** 密码提示规则编辑缓冲：按行编辑，改动即同步到配置（空行自动丢弃） */
+const passwordPromptRulesText = ref((cfg.config.passwordPromptRules ?? []).join("\n"));
+
+/** 非法正则的行号（1-based）：只做提示不阻断保存——非法规则在匹配侧被忽略 */
+const invalidRuleLines = computed(() => {
+  const out: number[] = [];
+  passwordPromptRulesText.value.split("\n").forEach((line, i) => {
+    const pattern = line.trim();
+    if (!pattern) return;
+    try {
+      new RegExp(pattern);
+    } catch {
+      out.push(i + 1);
+    }
+  });
+  return out;
+});
+
+/** 编辑缓冲 → 配置：去掉空行后整体替换（deep watch 负责防抖落盘） */
+watch(passwordPromptRulesText, (text) => {
+  cfg.config.passwordPromptRules = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+});
+
+/** 配置 → 编辑缓冲：后端读回 / 恢复默认后同步，避免覆盖用户正在输入的内容 */
+watch(
+  () => cfg.config.passwordPromptRules,
+  (rules) => {
+    const text = (rules ?? []).join("\n");
+    if (text !== passwordPromptRulesText.value) passwordPromptRulesText.value = text;
+  },
+);
+
 /** 默认 Shell 只列本机已安装项（来源同会话侧栏「本地环境」分组） */
 const shellOptions = computed(() => session.localShells);
 /** 配置里残留的未安装 shell（如换机后的 pwsh）自动回退，避免下拉框空选且新建终端失败 */
@@ -661,6 +696,26 @@ watch(
               <input type="checkbox" v-model="cfg.config.warnRoot" />
               <span class="sp-switch-track" />
             </label>
+          </div>
+        </div>
+
+        <div class="setting-row setting-row-stack">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.passwordPromptRules.name") }}</div>
+            <div class="setting-desc">{{ t("settings.passwordPromptRules.desc") }}</div>
+          </div>
+          <div class="setting-control setting-control-stack">
+            <textarea
+              v-model="passwordPromptRulesText"
+              class="rule-textarea"
+              :class="{ 'is-invalid': invalidRuleLines.length > 0 }"
+              rows="3"
+              spellcheck="false"
+              :placeholder="t('settings.passwordPromptRules.placeholder')"
+            />
+            <div v-if="invalidRuleLines.length" class="key-conflict">
+              {{ t("settings.passwordPromptRules.invalid", { lines: invalidRuleLines.join(", ") }) }}
+            </div>
           </div>
         </div>
 
@@ -1318,6 +1373,35 @@ watch(
   font-size: calc(var(--ui-font-size) - 1px);
   line-height: 1.5;
   color: var(--fg-dim);
+}
+
+/* 多行规则编辑：整行铺开（说明在上、输入框在下），不与左侧说明挤在同一行 */
+.setting-row-stack {
+  flex-direction: column;
+  align-items: stretch;
+}
+.setting-row-stack .setting-control-stack {
+  width: 100%;
+}
+.rule-textarea {
+  width: 100%;
+  min-height: 62px;
+  resize: vertical;
+  background: var(--bg-base);
+  border: 1px solid var(--border-strong);
+  color: var(--fg);
+  border-radius: 4px;
+  font-family: var(--nerd-font);
+  font-size: calc(var(--ui-font-size) - 1px);
+  line-height: 1.5;
+  padding: 6px 8px;
+  outline: none;
+}
+.rule-textarea:focus {
+  border-color: var(--accent);
+}
+.rule-textarea.is-invalid {
+  border-color: var(--danger);
 }
 
 .setting-control select,

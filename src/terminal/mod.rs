@@ -57,19 +57,28 @@ const RAW_REPLAY_LIMIT: usize = 2 * 1024 * 1024;
 /// 而命令输出一般超过它。超过即关闭启动空白历史的清理窗口（DEF-04）。
 const STARTUP_REAL_OUTPUT_TEXT: usize = 200;
 
-/// 读取屏幕某一行的可见文本（跳过双宽字符占位格，去掉行尾空白）。
-/// 仅用于 resize 自愈的局部判定，不参与快照生成。
-fn screen_row_text(grid: &Grid<Cell>, line: Line) -> String {
+/// 把 grid 某一行的可见文本写入 `buf`（跳过双宽字符占位格，去掉行尾空白）。
+/// 复用调用方缓冲，供 resize 自愈与密码提示识别共用，避免重复分配。
+fn row_text_into(grid: &Grid<Cell>, line: Line, buf: &mut String) {
+    buf.clear();
     let cols = grid.columns();
-    let mut s = String::with_capacity(cols);
     for col in 0..cols {
         let cell = &grid[line][Column(col)];
         if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
             continue;
         }
-        s.push(cell.c);
+        buf.push(cell.c);
     }
-    s.trim_end().to_string()
+    let keep = buf.trim_end().len();
+    buf.truncate(keep);
+}
+
+/// 读取屏幕某一行的可见文本（跳过双宽字符占位格，去掉行尾空白）。
+/// 仅用于 resize 自愈的局部判定，不参与快照生成。
+fn screen_row_text(grid: &Grid<Cell>, line: Line) -> String {
+    let mut s = String::with_capacity(grid.columns());
+    row_text_into(grid, line, &mut s);
+    s
 }
 
 /// 是否是「输入行」常见的提示符尾字符（Git Bash `$`、root `#`、PowerShell/CMD `>` 等）
@@ -966,6 +975,21 @@ impl TermState {
         &self.term
     }
 
+    /// 取光标所在行的可见文本（去尾部空白）写入复用缓冲，供密码提示识别。
+    ///
+    /// 只在会话任务「本 tick 有输出」时调用，且缓冲由调用方跨 tick 复用，
+    /// 不在 16ms 热路径上反复分配。
+    pub fn cursor_line_text_into(&self, buf: &mut String) {
+        let grid = self.term.grid();
+        row_text_into(grid, grid.cursor.point.line, buf);
+    }
+
+    /// 是否处于 alt-screen（vim / less / top 等全屏程序）。
+    /// 全屏程序的光标行常是随机内容，参与密码提示识别会频繁误弹，识别侧直接跳过。
+    pub fn is_alt_screen(&self) -> bool {
+        self.term.mode().contains(TermMode::ALT_SCREEN)
+    }
+
     /// 取走自上次调用以来 alacritty 产生的 PTY 应答（DSR 光标位置报告等）。
     /// `term_task` 在排空 PTY 输出后调用，把应答写回 PTY，shell 才能正确定位光标。
     pub fn take_pty_replies(&self) -> Vec<u8> {
@@ -1343,6 +1367,29 @@ mod probe {
             s.push('\n');
         }
         s
+    }
+
+    /// 光标行文本：去尾部空白、跟随光标所在行，供密码提示识别使用。
+    #[test]
+    fn cursor_line_text_tracks_cursor_row() {
+        let mut st = TermState::new(30, 4);
+        st.feed_bytes(b"first line\r\nPassword:   ");
+        let mut buf = String::new();
+        st.cursor_line_text_into(&mut buf);
+        assert_eq!(buf, "Password:");
+        // 换行后光标离开提示行，取到的是新的空行
+        st.feed_bytes(b"\r\n");
+        st.cursor_line_text_into(&mut buf);
+        assert_eq!(buf, "");
+    }
+
+    /// alt-screen（vim / less 等）判定：识别侧据此跳过，避免全屏程序内误弹
+    #[test]
+    fn alt_screen_is_detected() {
+        let mut st = TermState::new(30, 4);
+        assert!(!st.is_alt_screen());
+        st.feed_bytes(b"\x1b[?1049h");
+        assert!(st.is_alt_screen());
     }
 
     #[test]

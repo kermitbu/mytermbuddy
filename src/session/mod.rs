@@ -1230,6 +1230,36 @@ pub fn write_session(
     Ok(())
 }
 
+/// 密码提示候选采用：取回凭据对密码，直接写入会话 stdin 并回车。
+///
+/// 为什么放在后端：明文不经过前端（返回值与事件都不含密码），避免密码停留在 WebView
+/// 内存或开发者工具里；与 `write_session` 共用同一条输入通道，保证幂等有序。
+///
+/// - `session_id`：目标会话（密码提示所在的本地 / SSH 会话）
+/// - `credential_id`：秘钥库 `credentials` 命名空间的凭据 id
+#[tauri::command]
+pub fn credential_fill_password(
+    app: AppHandle,
+    registry: State<'_, SessionRegistry>,
+    session_id: String,
+    credential_id: String,
+) -> Result<(), String> {
+    if credential_id.is_empty() || credential_id.len() > 128 {
+        return Err("invalid credential id".into());
+    }
+    let password = resolve_credential_password(&app, String::new(), Some(&credential_id))?;
+    // 凭据创建时已限制 1024 字符；这里再兜一次，避免异常数据写爆通道
+    if password.is_empty() || password.len() > 1024 {
+        return Err("invalid credential password".into());
+    }
+    let mut bytes = password.into_bytes();
+    bytes.push(b'\r');
+    if !registry.send_input(&session_id, bytes) {
+        return Err(format!("session not found or queue full: {session_id}"));
+    }
+    Ok(())
+}
+
 /// 切换会话显示编码（状态栏「编码」菜单）：返回后端规范化后的编码名。
 ///
 /// 编码按会话独立：每个会话有自己的 TermState 与解码器，互不影响。

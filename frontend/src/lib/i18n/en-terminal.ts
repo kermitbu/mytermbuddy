@@ -75,6 +75,11 @@ export const enTerminal: Record<string, string> = {
   "term.suggest.keysTitle":
     "→/Alt+L only accepts the current candidate (inserted into the input line, not run); ↑↓ or Alt+K (up) / Alt+J (down) moves the selection; Alt+Enter accepts and runs the selected candidate at once; Alt+H or Esc closes the list; Tab always passes through to native shell completion and never accepts a candidate; Del removes this entry from history",
 
+  // ===== TerminalCanvas: password prompt candidates (backend password-prompt event) =====
+  "term.password.title": "Saved passwords",
+  "term.password.keys": "↑↓/Alt+K·J select · Enter/Alt+L fill · Alt+1..9 pick · Esc close",
+  "term.password.itemTitle": "{user} (written by the backend; the frontend never sees the plaintext)",
+
   // ===== TerminalCanvas: AI mode (drawn on canvas) =====
   "term.ai.thinking": "AI thinking {secs}s",
   "term.ai.commandsReady": "Generated {n} command suggestions",

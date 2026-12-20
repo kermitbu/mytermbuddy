@@ -88,6 +88,9 @@ export interface AppConfig {
   x11XserverPath: string;
   /** SSH 会话处于 root 时显示红色光晕预警（默认开启）；关闭后不探测、不注入钩子、不渲染光晕 */
   warnRoot: boolean;
+  /** 密码提示自定义匹配规则：每行一条正则（大小写不敏感），空数组 = 仅用内置规则；
+   *  会话启动时读取，修改后对新开终端生效 */
+  passwordPromptRules: string[];
   /** 「git commit 时 AI 辅助」气泡是否已使用过：用过一次后不再自动提示 */
   gitAiHintSeen: boolean;
   /** 启动后自动检查更新（默认开启）：发现新版本时弹窗提醒；关闭后仍可手动检查 */
@@ -122,6 +125,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   newTabInheritCwd: true,
   x11XserverPath: "",
   warnRoot: true,
+  passwordPromptRules: [],
   gitAiHintSeen: false,
   autoCheckUpdate: true,
   ai: {

@@ -23,6 +23,7 @@ mod key_manager;
 mod layout;
 mod local_fs;
 mod monitor;
+mod password_prompt;
 mod pinned;
 mod quick_commands;
 mod secrets;
@@ -360,6 +361,7 @@ fn main() {
             secrets::credential_create,
             secrets::credential_delete,
             secrets::credential_get,
+            session::credential_fill_password,
             key_manager::key_generate,
             key_manager::key_import,
             key_manager::key_list,

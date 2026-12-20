@@ -191,6 +191,11 @@ const baseZh: Record<string, string> = {
   "settings.warnRoot.name": "root 权限预警",
   "settings.warnRoot.desc":
     "SSH 会话处于 root 时主界面四周显示红色光晕。可可靠识别「以 root 登录」；会话内 su - / sudo -i 因环境重置无法可靠感知。关闭后不探测、不注入钩子，光晕也不显示（仅影响新连接）。",
+  "settings.passwordPromptRules.name": "密码提示自定义规则",
+  "settings.passwordPromptRules.desc":
+    "终端出现密码提示时光标行会弹出「已保存密码」候选，选中后由后端直接写入。内置规则已覆盖 sudo / su / ssh / git 与中文「密码 / 口令」提示，这里每行补一条正则（大小写不敏感）；留空只用内置规则，非法正则会标红并被忽略。修改后对新开终端生效。",
+  "settings.passwordPromptRules.placeholder": "每行一条正则，例如 ^请输入动态码：",
+  "settings.passwordPromptRules.invalid": "第 {lines} 行正则无效，将被忽略",
   "settings.defaultShell.name": "默认 Shell",
   "settings.defaultShell.desc":
     "新建本地终端时使用的 shell，只列本机已安装项（资源管理器右键打开时同样使用）。",
@@ -499,6 +504,11 @@ const baseEn: Record<string, string> = {
   "settings.warnRoot.name": "Root privilege warning",
   "settings.warnRoot.desc":
     "Shows a red glow around the main window when an SSH session runs as root. Logging in as root is detected reliably; su - / sudo -i inside a session cannot be detected because the environment is reset. When disabled, nothing is probed or injected and no glow is shown (new connections only).",
+  "settings.passwordPromptRules.name": "Custom password prompt rules",
+  "settings.passwordPromptRules.desc":
+    "When a password prompt appears, a list of saved credentials pops up at the cursor; picking one writes it from the backend directly. Built-in rules already cover sudo / su / ssh / git and Chinese prompts. Add one case-insensitive regex per line, or leave empty to use built-in rules only. Invalid regexes are highlighted and ignored. Changes apply to new terminals.",
+  "settings.passwordPromptRules.placeholder": "One regex per line, e.g. ^Enter OTP:",
+  "settings.passwordPromptRules.invalid": "Line {lines}: invalid regex, will be ignored",
   "settings.defaultShell.name": "Default shell",
   "settings.defaultShell.desc":
     "Shell used for new local terminals; only installed shells are listed (also used when opening from the Explorer context menu).",

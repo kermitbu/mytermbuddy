@@ -1,5 +1,20 @@
 # AI 变更记录
 
+## 2026-12-20 终端密码提示识别 + 「已保存密码」候选快速填入
+- 背景/动机：本地 `sudo`、`ssh` 登录、`git` 拉取等场景都要手输密码，秘钥库里已有凭据对却只能人工复制；且密码属于敏感输入，不适合让前端持有明文。目标是在终端停下等密码时，按提示行自动弹出已保存密码候选，选中后由后端直接写入并回车。
+- 关键改动点：
+  - 新增 `src/password_prompt.rs`：`PromptMatcher` 把内置规则（`password…:`、`passphrase…:`、中文「密码 / 口令：」）与用户自定义正则统一按大小写不敏感编译；自定义规则非法只告警并跳过。`PasswordPrompt { session_id, prompt }` 为事件载荷，`prompt` 为空串表示提示结束。
+  - `src/terminal/mod.rs`：新增 `TermState::cursor_line_text_into`（复用调用方缓冲取光标行可见文本）与 `is_alt_screen`；`screen_row_text` 抽出 `row_text_into` 共用，不重复实现。
+  - `src/session/local.rs`、`src/session/ssh.rs`：仅在「本 tick 有新输出」时取一次光标行，alt-screen 跳过；命中状态或提示文本变化才 `emit("password-prompt")`，普通输出不产生事件。`bc_` 前缀的群发专用会话不参与检测。
+  - `src/config.rs`：新增 `passwordPromptRules: Vec<String>`（默认空 = 仅内置规则），`sanitize` 去空行、单条 ≤256 字符、最多 32 条，YAML 模板输出块列表；`ConfigState::password_prompt_rules()` 供会话启动时读取一次。
+  - `src/session/mod.rs` + `src/main.rs`：新增 `credential_fill_password(sessionId, credentialId)`，后端解密凭据并把 `密码 + \r` 写入会话 stdin，返回值与事件都不含明文。
+  - `Cargo.toml`：声明 `regex = "1"`（已由 tauri 间接引入并锁定版本，不新增 lock 包）。
+  - `frontend/src/components/TerminalCanvas.vue`：订阅 `password-prompt`，复用历史候选的画布浮层与键位（↑↓/Alt+K·J、Enter/Alt+L、Alt+1..9、Esc/Alt+H，不新增快捷键）；候选只显示用户名 / 短 id；用户在该提示下手输过字符后 Enter 交还终端，避免把手输密码替换成凭据密码；同一提示被 Esc 关闭后要等提示行内容变化才再弹。
+  - `frontend/src/stores/configStore.ts`、`SettingsPage.vue`、`src/lib/i18n.ts`（中英）与 `zh-terminal.ts` / `en-terminal.ts`：设置中心终端分组新增多行规则编辑，非法正则标红提示但不阻断保存。
+- 约束与权衡：识别只认「行尾是冒号」的光标行，避免 `grep password` 之类输出误弹；alt-screen（vim / less）跳过，TUI 内嵌套的 sudo 提示需手输；规则在会话启动时读取，设置页修改后对新开终端生效；候选只在实时底部展示，翻历史时收起；秘钥库无含密码条目时不弹层。不改凭据库存储结构、不自动填充、不新增手动唤出入口与快捷键。
+- 知识同步：`architecture.md`（新增 `password_prompt.rs`、local/ssh 职责）、`ipc-and-events.md`（`credential_fill_password` 与 `password-prompt` 事件）、`frontend-map.md`（TerminalCanvas 密码候选）、`data-and-storage.md`（`passwordPromptRules` 字段）已同步。
+- 验证：`cargo check` 通过；`cargo clippy --all-targets --all-features -- -D warnings` 零 warning；新增单测覆盖内置规则命中/不命中、自定义规则与非法规则忽略、光标行文本与 alt-screen 判定；`npm --prefix ./frontend run build` 结果见交付汇报。需实机确认：①本地 `sudo -k; sudo ls` 弹出候选且条目数等于秘钥库含密码条目数；②Enter 填入后命令继续执行，前端事件/DOM 无明文；③Alt+2 直选生效，Esc 关闭后同一提示不再弹、新提示恢复；④SSH 会话远端 `sudo` 与 `ssh` 登录提示同样触发；⑤手输 2 个字符后 Enter 不插入凭据密码；⑥秘钥库为空时不弹层无报错；⑦自定义规则命中、非法正则标红且被忽略；⑧`echo "password: ok"` 等普通输出不弹层。
+
 ## 2026-12-19 移除「主机子标签栏」设置项，子标签模式固定开启
 - 背景/动机：「主机子标签栏」开关关闭时，分屏窗格的标签栏会列出该窗格内多个主机的全部标签，与标题栏按主机分组的表达重复且难以分辨当前在看哪台机器。该行为固定为「标签栏只列当前主机（活动标签所属主机）的会话」，设置项失去存在意义，直接移除。
 - 关键改动点：

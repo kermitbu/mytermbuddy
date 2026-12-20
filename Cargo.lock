@@ -3416,6 +3416,7 @@ dependencies = [
  "portable-pty",
  "rand",
  "raw-window-handle",
+ "regex",
  "reqwest",
  "ring",
  "rusqlite",

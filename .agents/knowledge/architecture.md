@@ -45,9 +45,10 @@
 | `channel.rs` | 每个 pane 的通道对实现，容量硬上限 256（`CHANNEL_CAP`）：后端→Term 丢旧、前端→后端丢新 |
 | `terminal/mod.rs` | `TermState`：`alacritty_terminal::Term` 封装、字节喂入、resize、PTY 应答（DSR 等）、grid 游程快照（`snapshot` 与 `fetch_lines` 共用 `row_runs`）、按绝对行号取行、缓冲区搜索、脏标记 |
 | `terminal/keys.rs` | 按键事件到终端字节序列的纯函数映射，不做 I/O |
+| `password_prompt.rs` | 密码提示识别：内置正则（sudo / su / ssh / git / 中英文密码）与用户自定义规则编译为 `PromptMatcher`，供会话 tick 比对光标行；`PasswordPrompt` 事件载荷；非法自定义规则忽略并告警 |
 | `session/mod.rs` | `SessionManager` + `SessionRegistry`：主机/会话列表状态、会话归属与群发、会话类 Tauri command、`session-list` 推送 |
-| `session/local.rs` | 本地 PTY 会话：shell 探测（PowerShell / pwsh / CMD / Git Bash / WSL）、启动、16ms `term_task`、编码转换、shell 增强脚本注入 |
-| `session/ssh.rs` | SSH 会话（russh）：密码/密钥认证、known_hosts、保活、X11 转发、`root-alert` 与 `ssh-connect-error` 推送 |
+| `session/local.rs` | 本地 PTY 会话：shell 探测（PowerShell / pwsh / CMD / Git Bash / WSL）、启动、16ms `term_task`、编码转换、shell 增强脚本注入、密码提示检测（`password-prompt`，与 SSH 侧同策略） |
+| `session/ssh.rs` | SSH 会话（russh）：密码/密钥认证、known_hosts、保活、X11 转发、`root-alert` / `password-prompt` 与 `ssh-connect-error` 推送 |
 | `sftp.rs` | 远端文件操作、远程编辑监视与自动同步（`conflict` / `synced` / `error` 事件） |
 | `local_fs.rs` | 本机文件系统命令：列目录、读写、新建目录、改名、删除、打开、路径存在性、`local_drives`（Windows 盘符枚举），单文件传输上限 25MB |
 | `config.rs` | `AppConfig` / `ShortcutConfig` / `AiConfig` 的 YAML 读写与数值收敛、数据目录解析（便携/自定义/默认）、数据版本升级与备份、旧库改名、`ConfigState` |

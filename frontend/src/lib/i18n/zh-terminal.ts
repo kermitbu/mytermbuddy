@@ -75,6 +75,11 @@ export const zhTerminal: Record<string, string> = {
   "term.suggest.keysTitle":
     "→/Alt+L 只采用当前候选（补到输入行，不执行）；↑↓ 或 Alt+K（上）/Alt+J（下）移动选中；Alt+Enter 采用并立即执行选中候选；Alt+H 或 Esc 关闭列表；Tab 始终透传给 shell 原生补全，不采用候选；Del 从历史上删除这条",
 
+  // ===== TerminalCanvas：密码提示候选（后端 password-prompt 事件） =====
+  "term.password.title": "已保存密码",
+  "term.password.keys": "↑↓/Alt+K·J 选择 · Enter/Alt+L 填入 · Alt+1..9 直选 · Esc 关闭",
+  "term.password.itemTitle": "{user}（由后端直接写入，前端不接触明文）",
+
   // ===== TerminalCanvas：AI 模式（Canvas 内绘制） =====
   "term.ai.thinking": "AI 思考中 {secs}s",
   "term.ai.commandsReady": "已生成 {n} 条候选命令",

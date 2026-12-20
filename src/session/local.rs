@@ -948,13 +948,22 @@ async fn term_task(
     mut startup_inject: Option<Vec<u8>>,
 ) {
     let mut ticker = tokio::time::interval(Duration::from_millis(FLUSH_INTERVAL_MS));
+    // 密码提示识别：规则只在会话启动时读一次（设置页修改后对新开终端生效）；
+    // 群发专用会话（bc_ 前缀）是分块执行容器，不参与密码提示交互。
+    let prompt_matcher = crate::password_prompt::PromptMatcher::new(
+        &app.state::<crate::config::ConfigState>().password_prompt_rules(),
+    );
+    let detect_prompt = !session_id.starts_with("bc_");
+    // 跨 tick 复用的光标行缓冲与「上次命中的提示」，仅状态翻转时推 IPC
+    let mut prompt_line = String::new();
+    let mut last_prompt: Option<String> = None;
     // 临时诊断：resize 后的屏幕内容是否在 ConPTY 重绘后仍残留脏字符
     let mut digest_pending = false;
     loop {
         tokio::select! {
             _ = ticker.tick() => {
                 // 锁段：排空 PTY 字节 + resize + 快照生成（dirty 由 TermState 内部标记）
-                let (snapshot, had_output, replies) = {
+                let (snapshot, had_output, replies, scan_prompt) = {
                     let mut st = state.lock().expect("term state poisoned");
                     // 顺序铁律：先解析【已缓冲】字节，再应用 resize。
                     // ConPTY 的重绘帧只由我们调 master.resize 触发，因此此刻队列里的字节
@@ -1012,12 +1021,31 @@ async fn term_task(
                     // alacritty 在解析 `ESC[6n` 等查询时产生的应答（DSR 光标位置报告等），
                     // 必须写回 PTY 才能让 shell/readline 获知真实光标位置。
                     let replies = st.take_pty_replies();
-                    if st.take_dirty() {
-                        (Some(st.snapshot(&session_id)), had_output, replies)
-                    } else {
-                        (None, had_output, replies)
+                    // 密码提示识别：只在本 tick 有新输出时取一次光标行；全屏程序（alt-screen）
+                    // 的光标行是随机内容，参与匹配会频繁误弹，直接跳过。文本比对放到锁外。
+                    let scan_prompt = had_output && detect_prompt && !st.is_alt_screen();
+                    if scan_prompt {
+                        st.cursor_line_text_into(&mut prompt_line);
                     }
+                    let snapshot = st
+                        .take_dirty()
+                        .then(|| st.snapshot(&session_id));
+                    (snapshot, had_output, replies, scan_prompt)
                 };
+                // 仅在「命中状态或提示文本变化」时推 IPC，普通命令输出不会产生额外事件
+                if scan_prompt {
+                    let next = prompt_matcher.is_prompt(&prompt_line).then(|| prompt_line.clone());
+                    if next != last_prompt {
+                        let _ = app.emit(
+                            "password-prompt",
+                            crate::password_prompt::PasswordPrompt {
+                                session_id: session_id.clone(),
+                                prompt: next.clone().unwrap_or_default(),
+                            },
+                        );
+                        last_prompt = next;
+                    }
+                }
                 if !replies.is_empty() {
                     log::debug!("term_task: 写回终端应答 {} 字节", replies.len());
                     crate::cursor_trace::log(
