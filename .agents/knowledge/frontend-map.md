@@ -52,7 +52,7 @@
 | `SettingsPage.vue` / `FeedbackPage.vue` | 主区标签型页面：设置中心（含外观、终端、快捷键、文件穿梭等分组）、反馈页 |
 | `CommandCenter.vue` / `ShortcutConflictToast.vue` / `StatusTips.vue` | 标题栏命令中心、快捷键冲突提示、标题栏提示轮播 |
 | `StatusBar.vue` | 状态栏：编码切换、界面语言、活动会话、群发状态、AI 模式入口 |
-| `AboutDialog.vue` / `UpdateDialog.vue` / `QuickCommandArgsDialog.vue` | 关于对话框、更新提示对话框、快速命令参数（`{{参数:默认值}}`）填写对话框 |
+| `AboutDialog.vue` / `UpdateDialog.vue` / `QuickCommandArgsDialog.vue` | 关于对话框、更新提示对话框（发现新版本时附「参与开发」入口：应用内反馈页 / AtomGit 仓库）、快速命令参数（`{{参数:默认值}}`）填写对话框 |
 | `WelcomeView.vue` | 无打开 tab 时的欢迎页 |
 | `icons.ts` | 面板与功能 SVG 图标定义 |
 

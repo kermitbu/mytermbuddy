@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-20 更新弹窗发现新版本时给出「参与开发」入口
+- 背景/动机：应用只在发版时被打开一次更新弹窗，用户看到新版本说明后除了下载没有别的动作可做；希望在这一次触点上告诉用户项目是开源的、问题与需求可以直接提、代码也可以一起改。
+- 关键改动点：
+  - `frontend/src/components/UpdateDialog.vue`：发布说明下方新增 `.update-contrib` 区块，仅在 `info.hasUpdate` 为真时渲染（已是最新、检查中、检查失败都不占位）；文案 + 两个入口——「反馈问题或提需求」调用 `paneStore.openFeedbackTab()`（先关弹窗，避免遮住反馈页），「参与开发」用 `openUrl` 打开 `https://atomgit.com/kermit-buxk/myterm`（README 内含参与开发说明）；新增 `REPO_URL` 常量并注明与 `src/update.rs` 的 `OWNER` / `REPO` 保持一致。
+  - `frontend/src/lib/i18n/zh-dialogs.ts`、`en-dialogs.ts`：新增 `update.contribText` / `update.contribFeedback` / `update.contribRepo`。
+  - 样式：虚线描边 + 弱化文字，颜色与正文区分，不与「下载更新 / 关闭」抢视觉权重。
+- 约束与权衡：不做贡献者列表、不弹二次提醒、不改更新检查链路与后端；入口只在「发现新版本」这一路径出现，避免每次手动检查更新都被打断；仓库地址是前端常量，改仓库坐标时需同步 `src/update.rs` 与 `src/feedback.rs`。
+- 知识同步：`.agents/knowledge/frontend-map.md` 的对话框条目补充更新弹窗的参与开发入口。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 零 error）。需实机确认：①发现新版本时弹窗底部出现提示与两个入口，已是最新 / 检查失败时不显示；②点「反馈问题或提需求」弹窗关闭并打开应用内反馈页（已存在时直接激活）；③点「参与开发」用系统浏览器打开仓库页；④深浅色主题下文案与链接对比度正常，长文案换行不撑破弹窗。
+
 ## 2026-12-20 文件穿梭关闭最后一个子标签时连主标签一起关闭
 - 背景/动机：文件穿梭的子标签 × 在只剩一个时点了没有反应。旧实现把「关掉最后一个子标签」处理成「补一个空白标签」，页面始终留着一个子标签，用户看到的就是按钮失效，只能靠关掉整个主标签才退出。
 - 关键改动点：
