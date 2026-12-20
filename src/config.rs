@@ -406,6 +406,7 @@ cdFuzzyMatch: {cd_fuzzy_match}
 
 # 终端 Shell 增强（ble.sh）：新建 bash 会话（Windows 的 Git Bash / Linux、macOS 的 bash）自动
 # source ble.sh（语法高亮 / 补全增强）；zsh / fish 等其它 shell 不支持。
+# 开启后这些会话的补全与行内提示由 ble.sh 提供，应用自带的命令历史 / 目录候选浮层不再显示。
 # 需将 blesh 放到内置资源 resources/blesh，或 ~/.local/share/blesh、~/blesh 等常见路径。
 shellEnhancement: {shell_enhancement}
 

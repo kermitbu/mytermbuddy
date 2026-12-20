@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-12-20 Shell 增强会话关闭应用侧候选浮层，并在设置项写明
+- 背景/动机：设置里已没有候选提示开关；开启 Shell 增强后 ble.sh 在 shell 侧已提供补全与行内提示，应用侧再叠一层命令历史 / 目录候选浮层会出现两套提示。要求开启 ble 时关闭候选浮层，并在增强设置上补说明。
+- 关键改动点：
+  - `frontend/src/components/TerminalCanvas.vue`：新增 `bleCompletes`（`shellEnhancement` 开启且会话为本地 Git Bash / bash，判定与 `ctxOnEnhance`、后端 `enhancement_applicable` 一致）；`refreshSuggest` 命中时直接收起候选浮层并返回；`watch(bleCompletes)` 让开关切换即时生效（开→收起，关→按当前输入恢复）。密码候选走独立分支，不受影响；模糊 cd 与其它输入逻辑不变。
+  - `frontend/src/lib/i18n.ts`（中英）、`src/config.rs` 模板注释、`frontend/src/stores/configStore.ts` 注释：Shell 增强说明补充「这些会话的补全由 ble.sh 提供，应用侧命令历史 / 目录候选浮层关闭，密码候选不受影响」。
+- 约束与权衡：只对会真正挂载 ble 的会话让位——SSH 会话不注入 ble，候选浮层保持；Linux 上 shell id 为 bash 而 `$SHELL` 指向 zsh 这类标签与实际不一致的极端情况，按标签判定会多收起一层提示（不影响命令执行）。未新增配置项、未改快捷键、未动后端逻辑。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 零 error）；`cargo clippy --all-targets --all-features -- -D warnings` 零 warning。需实机确认：①本地 bash / Git Bash 开启 Shell 增强后输入命令不再出现应用侧候选列表与幽灵文字，ble 的补全提示正常；②关闭开关后候选提示恢复；③zsh / SSH 会话候选提示不受影响。
+
 ## 2026-12-20 设置与注释文案去除对比软件表述，改为规则客观描述
 - 背景/动机：用户要求模糊跳转的说明只从规则上描述、不要提及 ble，其它描述同样不提对比软件，只客观说明功能本身。
 - 关键改动点：

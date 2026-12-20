@@ -3379,6 +3379,16 @@ const scheduleCdDirSuggest = (prefix: string) => {
   }, DIR_FETCH_DEBOUNCE_MS);
 };
 
+/** Shell 增强（ble.sh）是否接管本会话的补全：判定与 ctxOnEnhance、后端的
+ *  enhancement_applicable 一致——仅本地 Git Bash / bash，SSH 会话不注入 ble。
+ *  命中时不再叠加应用侧候选浮层，避免同一行出现两套补全提示。 */
+const bleCompletes = computed(
+  () =>
+    cfg.config.shellEnhancement &&
+    !props.ssh &&
+    (props.shell === "gitbash" || props.shell === "bash"),
+);
+
 /** 依据当前命令行缓冲刷新候选：全屏程序（vim/top 等 alt-screen）或回看历史时不打扰 */
 const refreshSuggest = () => {
   // 每次刷新都作废在途的目录抓取：后续分支若需目录补全会重新排期
@@ -3388,6 +3398,11 @@ const refreshSuggest = () => {
     hideSuggest();
     // 会话已不存在：密码候选同样收起，重连后由新事件重新弹出
     closePasswordSuggest();
+    return;
+  }
+  // Shell 增强会话的补全由 ble.sh 在 shell 侧完成，这里整体让位（密码候选走独立分支，不受影响）
+  if (bleCompletes.value) {
+    hideSuggest();
     return;
   }
   // 用户刚关闭/采用过候选：快照回显触发的同步刷新不得把列表重新弹开，
@@ -3451,6 +3466,12 @@ const refreshSuggest = () => {
   // 列表仍只列历史匹配；cd 参数阶段额外异步列目录刷新幽灵文字
   if (cdStage) scheduleCdDirSuggest(prefix);
 };
+
+/** Shell 增强开关切换后立即生效：开启时收起候选浮层，关闭时按当前输入恢复提示 */
+watch(bleCompletes, (on) => {
+  if (on) hideSuggest();
+  else refreshSuggest();
+});
 
 /** ↑/↓ 在候选间循环切换 */
 const moveSuggest = (delta: number) => {

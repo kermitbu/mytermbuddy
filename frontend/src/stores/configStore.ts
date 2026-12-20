@@ -74,7 +74,8 @@ export interface AppConfig {
   followTerminalCwd: boolean;
   /** cd 模糊跳转：按「前缀 → 子串 → 首字符相同的子序列 → 任意子序列」逐级放宽，把单段目录名匹配到当前目录的子目录，默认关闭 */
   cdFuzzyMatch: boolean;
-  /** 终端 Shell 增强（ble.sh）：新建 Git Bash 会话自动 source ble.sh（语法高亮 / 补全增强） */
+  /** 终端 Shell 增强（ble.sh）：新建 Git Bash 会话自动 source ble.sh（语法高亮 / 补全增强）；
+   *  开启后这些会话的补全由 ble.sh 提供，应用侧候选浮层关闭 */
   shellEnhancement: boolean;
   /** 前端诊断日志（光标跟踪黑匣子 ct()）：默认关闭；排查光标/渲染问题时在设置页开启 */
   enableDiagnostics: boolean;
