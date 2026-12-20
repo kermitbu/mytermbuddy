@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-20 文件穿梭性能 2/5：批量文件有界并行传输
+- 背景/动机：原 `run_transfer` 逐文件串行，每个文件的 stat / open / close 都是一次远端往返，批量小文件时延迟线性累加；本机中转两端都走 SFTP，往返成本尤其明显。
+- 关键改动点：
+  - `src/dir_compare.rs`：新增 `TransferShared`（原子任务下标 `next`、完成/字节/跳过计数器、取消标记、首错槽、`decision` 锁）与 `transfer_worker`；`run_transfer` 起 4 个 worker 从共享下标领取文件，冲突决策经 `tokio::Mutex<DecisionState>` 串行化（覆盖 sticky 读写与弹窗等待），取消 / 错误经 `abort` watch 广播，worker 在下一个块边界停下；单文件逻辑抽为 `transfer_one`。
+  - 远端建父目录在 `create_dir` 失败后复查 metadata，容忍并行 worker 同时创建同一目录；进度 `files` 字段保持「已完成文件数」语义，由原子计数器统计。
+  - `cancelled` 用独立 `AtomicBool`，与错误中止区分：用户/冲突取消发 `done(cancelled=true)`，致命错误发 `error`，不再混淆。
+- 约束与权衡：并行度固定 4，换取小文件批量吞吐，代价是同一连接上多文件句柄并发（russh-sftp 内部 DashMap 管理请求 ID，线程安全）；冲突仍一次只弹一个窗、sticky 决策对所有 worker 立即生效；取消在块边界生效、已写入文件不回滚；事件契约与前端字段不变，前端无需改动。worker panic 通过 JoinHandle 兜底上报 error。
+- 知识同步：`.agents/knowledge/architecture.md` 的 `dir_compare.rs` 条目补充「批量有界并行、冲突决策串行化」。
+- 验证：`cargo check` 通过；`cargo clippy --all-targets --all-features -- -D warnings -A clippy::needless_range_loop` 通过（仅豁免基线既有 `terminal/mod.rs` 告警），`cargo test dir_compare` 2 项通过。需实机确认：批量穿梭进度连续、冲突弹窗一次一个且 sticky 生效、取消在块边界停下、无重复 error 事件。
+
 ## 2026-12-20 文件穿梭性能 1/5：SFTP 传输写包 32KB → 256KB
 - 背景/动机：russh-sftp 默认首选写包 32KB，一个 64KB 块被拆成两个 WRITE，高延迟链路下往返次数翻倍，拖慢本机中转的远端写入侧。
 - 关键改动点：

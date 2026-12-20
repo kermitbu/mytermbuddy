@@ -13,16 +13,20 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io;
 use std::path::{Component, Path};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::watch;
+use tokio::sync::{watch, Mutex as TokioMutex};
 
 use crate::session::SessionRegistry;
 use crate::sftp::open_sftp_for_transfer;
 
+/// 单任务内的并行 worker 数：多文件传输时隐藏 stat/open/close 的往返延迟。
+/// 取 4 是在「小文件批量收益」与「远端连接/内存压力」之间的折中；冲突弹窗由全局
+/// 决策锁串行化，因此并发不影响用户一次只处理一个冲突的体验。
+const TRANSFER_WORKERS: usize = 4;
 /// 传输分块大小：64KB 缓冲一次性分配后循环复用。
 const COPY_CHUNK: usize = 64 * 1024;
 /// 进度事件节流阈值：每传 1MB 或每 100ms 最多推一次，避免高频 IPC 冲垮 WebView。
@@ -469,9 +473,12 @@ async fn ensure_parent(
             if matches!(sftp.metadata(&current).await, Ok(m) if m.file_type().is_dir()) {
                 continue;
             }
-            sftp.create_dir(&current)
-                .await
-                .map_err(|e| format!("创建远端目录失败: {e}: {current}"))?;
+            // 并行 worker 可能同时创建同一父目录：失败后复查，已被别的 worker 建好就继续。
+            if let Err(err) = sftp.create_dir(&current).await {
+                if !matches!(sftp.metadata(&current).await, Ok(m) if m.file_type().is_dir()) {
+                    return Err(format!("创建远端目录失败: {err}: {current}"));
+                }
+            }
         }
         Ok(())
     }
@@ -523,19 +530,73 @@ async fn open_writer(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// 冲突决策的共享状态：`sticky` 记住「全部覆盖/全部跳过」，避免每个冲突都打断用户；
+/// `decision_rx` 只在持有 `TransferShared::decision` 锁时访问，保证同时只有一个文件在等决策。
+struct DecisionState {
+    sticky: Option<TransferDecisionKind>,
+    decision_rx: watch::Receiver<TransferDecision>,
+}
+
+/// 并行传输的共享上下文。
+///
+/// - `next` 用原子下标动态分工：worker 取下一个索引即用即走，无需锁队列，天然负载均衡。
+/// - `abort_tx` 由取消或任一文件的致命错误置位；其余 worker 在下一个块边界停下，
+///   已写入的文件不回滚（与原串行实现的取消语义一致）。
+/// - 计数器用原子累加，进度事件的 `files` 字段表示已完成文件数，语义与串行版一致。
+struct TransferShared {
+    app: AppHandle,
+    transfer_id: String,
+    source: DirCompareEndpoint,
+    source_root: String,
+    target: DirCompareEndpoint,
+    target_root: String,
+    source_sftp: Option<Arc<SftpSession>>,
+    target_sftp: Option<Arc<SftpSession>>,
+    rel_paths: Vec<String>,
+    next: AtomicUsize,
+    decision: TokioMutex<DecisionState>,
+    abort_tx: watch::Sender<bool>,
+    files: AtomicU64,
+    bytes: AtomicU64,
+    skipped: AtomicU64,
+    /// 是否因用户取消 / 冲突决策取消而中止，用于 done 事件的 cancelled 字段。
+    /// 与 `abort_tx` 区分：错误中止不发 done，不能计入 cancelled。
+    cancelled: AtomicBool,
+    /// 首个致命错误：并行 worker 可能同时失败，只上报第一个，避免多个 error 事件。
+    first_error: StdMutex<Option<String>>,
+}
+
+impl TransferShared {
+    /// 请求所有 worker 中止（幂等）：用户取消、冲突决策取消或任一文件出错时调用。
+    fn request_abort(&self) {
+        self.abort_tx.send_replace(true);
+    }
+}
+
+/// 单文件处理结果。`Cancelled` 与致命错误分开，便于任务结束时决定发 done 还是 error。
+enum FileOutcome {
+    Done,
+    Skipped,
+    Cancelled,
+}
+
+/// 等待一次冲突决策；取消与全局中止都映射为 `Cancel`。
+///
+/// 调用方须持有 `DecisionState` 的 tokio 互斥锁：函数内部 emit 冲突事件后等待前端
+/// `dir_compare_transfer_resolve`，持锁期间不阻塞其它工作线程（tokio 锁的 guard 可跨 await）。
+#[allow(clippy::too_many_arguments)] // 决策所需上下文（路径、两端大小、三组共享状态）拆结构体只会增加调用噪音
 async fn wait_decision(
     app: &AppHandle,
     transfer_id: &str,
     path: &str,
     src_size: u64,
     dst_size: u64,
-    sticky: &Option<TransferDecisionKind>,
-    decision_rx: &mut watch::Receiver<TransferDecision>,
+    state: &mut DecisionState,
     cancel_rx: &mut watch::Receiver<bool>,
-) -> Result<TransferDecisionKind, String> {
-    if let Some(kind) = sticky {
-        return Ok(*kind);
+    abort_rx: &mut watch::Receiver<bool>,
+) -> TransferDecisionKind {
+    if let Some(kind) = state.sticky {
+        return kind;
     }
     let conflict_id = NEXT_CONFLICT_ID.fetch_add(1, Ordering::Relaxed);
     let _ = app.emit(
@@ -548,225 +609,314 @@ async fn wait_decision(
             dst_size,
         },
     );
-    // 等待期间仍要响应取消：两路都检查，conflict_id 不匹配视为过期继续等。
+    // 三路都检查：conflict_id 不匹配的决策视为过期继续等；取消/中止立即退出等待。
     loop {
         tokio::select! {
-            _ = decision_rx.changed() => {
-                let decision = *decision_rx.borrow();
+            _ = state.decision_rx.changed() => {
+                let decision = *state.decision_rx.borrow();
                 if decision.conflict_id == conflict_id {
-                    return Ok(decision.kind);
+                    return decision.kind;
                 }
             }
             _ = cancel_rx.changed(), if *cancel_rx.borrow() => {
-                return Ok(TransferDecisionKind::Cancel);
+                return TransferDecisionKind::Cancel;
+            }
+            _ = abort_rx.changed(), if *abort_rx.borrow() => {
+                return TransferDecisionKind::Cancel;
             }
         }
     }
 }
 
-/// 任务主流程：开两端 SFTP（如需要）→ 逐文件流式复制 → 汇总完成事件。
-async fn run_transfer(
-    app: AppHandle,
-    jobs: DirCompareRegistry,
-    params: DirCompareTransferParams,
-    mut cancel_rx: watch::Receiver<bool>,
-    mut decision_rx: watch::Receiver<TransferDecision>,
-) {
-    let transfer_id = params.transfer_id.as_str();
-    let registry = app.state::<SessionRegistry>();
-    let source_sftp = match sftp_for(&registry, &params.source).await {
-        Ok(sftp) => sftp,
-        Err(message) => {
-            emit_error(&app, transfer_id, &message);
-            drop_task(&jobs, transfer_id);
-            return;
-        }
+/// 复制单个文件：`stat → 冲突决策 → 建父目录 → 流式读写 → 关闭`。
+///
+/// 所有错误以 `Err` 返回，由 worker 记录首个错误并广播中止；取消与冲突取消统一返回
+/// `FileOutcome::Cancelled`，不视为错误。进度事件沿用串行版的字段语义：`files` 是已完成数。
+async fn transfer_one(
+    shared: &Arc<TransferShared>,
+    rel: &str,
+    cancel_rx: &mut watch::Receiver<bool>,
+    abort_rx: &mut watch::Receiver<bool>,
+) -> Result<FileOutcome, String> {
+    let app = &shared.app;
+    let transfer_id = shared.transfer_id.as_str();
+
+    if *cancel_rx.borrow() || *abort_rx.borrow() {
+        return Ok(FileOutcome::Cancelled);
+    }
+
+    let src_path = join_transfer_path(&shared.source_root, rel)?;
+    let dst_path = join_transfer_path(&shared.target_root, rel)?;
+    let Some(total) = stat_file(&shared.source, shared.source_sftp.as_deref(), &src_path).await?
+    else {
+        shared.skipped.fetch_add(1, Ordering::Relaxed);
+        emit_progress(
+            app,
+            transfer_id,
+            rel,
+            0,
+            0,
+            "skip",
+            shared.files.load(Ordering::Relaxed),
+        );
+        return Ok(FileOutcome::Skipped);
     };
-    let target_sftp = match sftp_for(&registry, &params.target).await {
-        Ok(sftp) => sftp,
-        Err(message) => {
-            emit_error(&app, transfer_id, &message);
-            drop_task(&jobs, transfer_id);
-            return;
-        }
-    };
+    let dst_size = stat_file(&shared.target, shared.target_sftp.as_deref(), &dst_path).await?;
 
-    let mut files = 0u64;
-    let mut bytes_total = 0u64;
-    let mut skipped = 0u64;
-    let mut sticky: Option<TransferDecisionKind> = None;
-    let mut cancelled = false;
-    let mut outcome: Result<(), String> = Ok(());
-
-    for rel in &params.rel_paths {
-        if *cancel_rx.borrow() {
-            cancelled = true;
-            break;
-        }
-        let src_path = match join_transfer_path(&params.source_root, rel) {
-            Ok(path) => path,
-            Err(message) => {
-                outcome = Err(message);
-                break;
-            }
-        };
-        let dst_path = match join_transfer_path(&params.target_root, rel) {
-            Ok(path) => path,
-            Err(message) => {
-                outcome = Err(message);
-                break;
-            }
-        };
-        let src_size = match stat_file(&params.source, source_sftp.as_ref(), &src_path).await {
-            Ok(size) => size,
-            Err(message) => {
-                outcome = Err(message);
-                break;
-            }
-        };
-        let Some(total) = src_size else {
-            skipped += 1;
-            emit_progress(&app, transfer_id, rel, 0, 0, "skip", files);
-            continue;
-        };
-
-        let dst_size = match stat_file(&params.target, target_sftp.as_ref(), &dst_path).await {
-            Ok(size) => size,
-            Err(message) => {
-                outcome = Err(message);
-                break;
-            }
-        };
-        // 只有「目标已存在文件」才谈冲突；SkipAll 之后仍复制不冲突的文件。
-        if dst_size.is_some() {
-            let kind = match wait_decision(
-                &app,
+    // 只有「目标已存在文件」才谈冲突；SkipAll 之后仍复制不冲突的文件。
+    if dst_size.is_some() {
+        // 持锁覆盖「读 sticky → emit 冲突 → 等决策 → 写 sticky」全过程，避免两个 worker
+        // 同时弹窗，也保证 sticky 决策对所有后续文件立即生效。tokio 锁的 guard 可跨 await。
+        let kind = {
+            let mut state = shared.decision.lock().await;
+            wait_decision(
+                app,
                 transfer_id,
                 &dst_path,
                 total,
                 dst_size.unwrap_or(0),
-                &sticky,
-                &mut decision_rx,
-                &mut cancel_rx,
+                &mut state,
+                cancel_rx,
+                abort_rx,
             )
             .await
-            {
-                Ok(kind) => kind,
-                Err(message) => {
-                    outcome = Err(message);
-                    break;
-                }
-            };
-            match kind {
-                TransferDecisionKind::Skip | TransferDecisionKind::SkipAll => {
-                    if kind == TransferDecisionKind::SkipAll {
-                        sticky = Some(TransferDecisionKind::SkipAll);
-                    }
-                    skipped += 1;
-                    emit_progress(&app, transfer_id, rel, 0, 0, "skip", files);
-                    continue;
-                }
-                TransferDecisionKind::Cancel => {
-                    cancelled = true;
-                    break;
-                }
-                TransferDecisionKind::OverwriteAll => {
-                    sticky = Some(TransferDecisionKind::OverwriteAll);
-                }
-                TransferDecisionKind::Overwrite => {}
-            }
-        }
-
-        if let Err(message) = ensure_parent(&params.target, target_sftp.as_ref(), &dst_path).await {
-            outcome = Err(message);
-            break;
-        }
-        let mut reader = match open_reader(&params.source, source_sftp.as_ref(), &src_path).await {
-            Ok(reader) => reader,
-            Err(message) => {
-                outcome = Err(message);
-                break;
-            }
         };
-        let mut writer = match open_writer(&params.target, target_sftp.as_ref(), &dst_path).await {
+        match kind {
+            TransferDecisionKind::Skip | TransferDecisionKind::SkipAll => {
+                if kind == TransferDecisionKind::SkipAll {
+                    shared.decision.lock().await.sticky = Some(TransferDecisionKind::SkipAll);
+                }
+                shared.skipped.fetch_add(1, Ordering::Relaxed);
+                emit_progress(
+                    app,
+                    transfer_id,
+                    rel,
+                    0,
+                    0,
+                    "skip",
+                    shared.files.load(Ordering::Relaxed),
+                );
+                return Ok(FileOutcome::Skipped);
+            }
+            TransferDecisionKind::Cancel => return Ok(FileOutcome::Cancelled),
+            TransferDecisionKind::OverwriteAll => {
+                shared.decision.lock().await.sticky = Some(TransferDecisionKind::OverwriteAll);
+            }
+            TransferDecisionKind::Overwrite => {}
+        }
+    }
+
+    ensure_parent(&shared.target, shared.target_sftp.as_deref(), &dst_path).await?;
+    let mut reader = open_reader(&shared.source, shared.source_sftp.as_deref(), &src_path).await?;
+    let mut writer =
+        match open_writer(&shared.target, shared.target_sftp.as_deref(), &dst_path).await {
             Ok(writer) => writer,
             Err(message) => {
                 reader.close().await;
-                outcome = Err(message);
-                break;
+                return Err(message);
             }
         };
 
-        let mut buf = vec![0u8; COPY_CHUNK];
-        let mut sent = 0u64;
-        let mut pending = 0u64;
-        let mut last_emit = Instant::now();
-        let mut file_cancelled = false;
-        loop {
-            tokio::select! {
-                _ = cancel_rx.changed(), if *cancel_rx.borrow() => {
-                    file_cancelled = true;
-                    break;
-                }
-                read = reader.read(&mut buf) => {
-                    let read = match read {
-                        Ok(read) => read,
-                        Err(err) => {
-                            outcome = Err(format!("读取源文件失败: {err}: {src_path}"));
-                            break;
-                        }
-                    };
-                    if read == 0 { break; }
-                    if let Err(err) = writer.write_all(&buf[..read]).await {
-                        outcome = Err(format!("写入目标文件失败: {err}: {dst_path}"));
+    let mut buf = vec![0u8; COPY_CHUNK];
+    let mut sent = 0u64;
+    let mut pending = 0u64;
+    let mut last_emit = Instant::now();
+    let mut file_cancelled = false;
+    let mut outcome: Result<(), String> = Ok(());
+    loop {
+        tokio::select! {
+            _ = cancel_rx.changed(), if *cancel_rx.borrow() => {
+                file_cancelled = true;
+                break;
+            }
+            _ = abort_rx.changed(), if *abort_rx.borrow() => {
+                file_cancelled = true;
+                break;
+            }
+            read = reader.read(&mut buf) => {
+                let read = match read {
+                    Ok(read) => read,
+                    Err(err) => {
+                        outcome = Err(format!("读取源文件失败: {err}: {src_path}"));
                         break;
                     }
-                    sent += read as u64;
-                    pending += read as u64;
-                    if pending >= PROGRESS_BYTES || last_emit.elapsed() >= PROGRESS_INTERVAL {
-                        emit_progress(&app, transfer_id, rel, sent, total, "file", files);
-                        pending = 0;
-                        last_emit = Instant::now();
-                    }
+                };
+                if read == 0 { break; }
+                if let Err(err) = writer.write_all(&buf[..read]).await {
+                    outcome = Err(format!("写入目标文件失败: {err}: {dst_path}"));
+                    break;
+                }
+                sent += read as u64;
+                pending += read as u64;
+                if pending >= PROGRESS_BYTES || last_emit.elapsed() >= PROGRESS_INTERVAL {
+                    emit_progress(
+                        app,
+                        transfer_id,
+                        rel,
+                        sent,
+                        total,
+                        "file",
+                        shared.files.load(Ordering::Relaxed),
+                    );
+                    pending = 0;
+                    last_emit = Instant::now();
                 }
             }
         }
-        if let Err(err) = writer.close().await {
-            if outcome.is_ok() {
-                outcome = Err(format!("关闭目标文件失败: {err}: {dst_path}"));
+    }
+    if let Err(err) = writer.close().await {
+        if outcome.is_ok() {
+            outcome = Err(format!("关闭目标文件失败: {err}: {dst_path}"));
+        }
+    }
+    reader.close().await;
+    if file_cancelled {
+        return Ok(FileOutcome::Cancelled);
+    }
+    outcome?;
+
+    let completed = shared.files.fetch_add(1, Ordering::Relaxed) + 1;
+    shared.bytes.fetch_add(sent, Ordering::Relaxed);
+    emit_progress(app, transfer_id, rel, sent, total, "done", completed);
+    Ok(FileOutcome::Done)
+}
+
+/// 并行 worker：从共享下标领取文件，直到队列取尽或收到中止。
+/// 每个 worker 持有独立的取消/中止 receiver，watch 是广播语义，所有副本都会被唤醒。
+async fn transfer_worker(
+    shared: Arc<TransferShared>,
+    mut cancel_rx: watch::Receiver<bool>,
+    mut abort_rx: watch::Receiver<bool>,
+) {
+    loop {
+        let idx = shared.next.fetch_add(1, Ordering::Relaxed);
+        let Some(rel) = shared.rel_paths.get(idx) else {
+            break;
+        };
+        match transfer_one(&shared, rel, &mut cancel_rx, &mut abort_rx).await {
+            Ok(FileOutcome::Done) | Ok(FileOutcome::Skipped) => {}
+            Ok(FileOutcome::Cancelled) => {
+                shared.cancelled.store(true, Ordering::Relaxed);
+                shared.request_abort();
+            }
+            Err(message) => {
+                // 首个错误胜出：其它 worker 可能同时失败，避免多条 error 事件。
+                if let Ok(mut first) = shared.first_error.lock() {
+                    if first.is_none() {
+                        *first = Some(message);
+                    }
+                }
+                shared.request_abort();
             }
         }
-        reader.close().await;
-        if file_cancelled {
-            cancelled = true;
+        // 用户取消在 worker 取任务前就置位时不会经过 Cancelled 分支，这里补记 cancelled。
+        if *cancel_rx.borrow() {
+            shared.cancelled.store(true, Ordering::Relaxed);
+        }
+        if *cancel_rx.borrow() || *abort_rx.borrow() {
             break;
         }
-        if outcome.is_err() {
-            break;
+    }
+}
+
+/// 任务主流程：开两端 SFTP（如需要）→ 有界并行逐文件流式复制 → 汇总完成事件。
+///
+/// 并行度固定为 `TRANSFER_WORKERS`，冲突弹窗由决策锁串行化；用户取消或任一文件失败
+/// 都会通过 `abort` watch 广播，让其余 worker 在下一个块边界停下。
+async fn run_transfer(
+    app: AppHandle,
+    jobs: DirCompareRegistry,
+    params: DirCompareTransferParams,
+    cancel_rx: watch::Receiver<bool>,
+    decision_rx: watch::Receiver<TransferDecision>,
+) {
+    let transfer_id = params.transfer_id.clone();
+    let registry = app.state::<SessionRegistry>();
+    let source_sftp = match sftp_for(&registry, &params.source).await {
+        Ok(sftp) => sftp.map(Arc::new),
+        Err(message) => {
+            emit_error(&app, &transfer_id, &message);
+            drop_task(&jobs, &transfer_id);
+            return;
         }
-        files += 1;
-        bytes_total += sent;
-        emit_progress(&app, transfer_id, rel, sent, total, "done", files);
+    };
+    let target_sftp = match sftp_for(&registry, &params.target).await {
+        Ok(sftp) => sftp.map(Arc::new),
+        Err(message) => {
+            emit_error(&app, &transfer_id, &message);
+            drop_task(&jobs, &transfer_id);
+            return;
+        }
+    };
+
+    let (abort_tx, abort_rx) = watch::channel(false);
+    let shared = Arc::new(TransferShared {
+        app: app.clone(),
+        transfer_id,
+        source: params.source,
+        source_root: params.source_root,
+        target: params.target,
+        target_root: params.target_root,
+        source_sftp,
+        target_sftp,
+        rel_paths: params.rel_paths,
+        next: AtomicUsize::new(0),
+        decision: TokioMutex::new(DecisionState {
+            sticky: None,
+            decision_rx,
+        }),
+        abort_tx,
+        files: AtomicU64::new(0),
+        bytes: AtomicU64::new(0),
+        skipped: AtomicU64::new(0),
+        cancelled: AtomicBool::new(false),
+        first_error: StdMutex::new(None),
+    });
+
+    let worker_count = TRANSFER_WORKERS.min(shared.rel_paths.len());
+    let mut handles = Vec::with_capacity(worker_count);
+    for _ in 0..worker_count {
+        handles.push(tauri::async_runtime::spawn(transfer_worker(
+            Arc::clone(&shared),
+            cancel_rx.clone(),
+            abort_rx.clone(),
+        )));
+    }
+    for handle in handles {
+        if handle.await.is_err() {
+            if let Ok(mut first) = shared.first_error.lock() {
+                if first.is_none() {
+                    *first = Some("目录传输工作线程异常终止（内部错误）".to_string());
+                }
+            }
+            shared.request_abort();
+        }
     }
 
-    if let Some(sftp) = source_sftp {
+    if let Some(sftp) = shared.source_sftp.as_deref() {
         let _ = sftp.close().await;
     }
-    if let Some(sftp) = target_sftp {
+    if let Some(sftp) = shared.target_sftp.as_deref() {
         let _ = sftp.close().await;
     }
 
-    if let Err(message) = outcome {
+    let transfer_id = shared.transfer_id.as_str();
+    let first_error = shared
+        .first_error
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take());
+    if let Some(message) = first_error {
         emit_error(&app, transfer_id, &message);
     } else {
         let _ = app.emit(
             "dir-compare-transfer-done",
             DirCompareTransferDone {
                 transfer_id: transfer_id.to_string(),
-                cancelled,
-                files,
-                bytes: bytes_total,
-                skipped,
+                cancelled: shared.cancelled.load(Ordering::Relaxed),
+                files: shared.files.load(Ordering::Relaxed),
+                bytes: shared.bytes.load(Ordering::Relaxed),
+                skipped: shared.skipped.load(Ordering::Relaxed),
             },
         );
     }
