@@ -12,6 +12,8 @@ use russh_sftp::client::SftpSession;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io;
+#[cfg(windows)]
+use std::os::windows::fs::MetadataExt;
 use std::path::{Component, Path};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -42,6 +44,11 @@ const MAX_PATH_LEN: usize = 4096;
 const MAX_SESSION_ID_LEN: usize = 64;
 /// 传输 id 长度上限（IPC 护栏）。
 const MAX_TRANSFER_ID_LEN: usize = 64;
+/// 目录递归展开上限（文件 + 目录总数）：防止病态目录树耗尽内存、拖垮 WebView。
+const MAX_EXPANDED_ENTRIES: usize = 20_000;
+/// Windows DOS 隐藏属性位，与 `local_fs` 的隐藏判定保持一致。
+#[cfg(windows)]
+const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
 
 /// 对比端点描述：由前端传入，`local` 走本机文件系统，`remote` 走已登记的 SSH 会话。
 ///
@@ -175,7 +182,8 @@ impl TransferWriter {
 }
 
 /// `dir_compare_transfer_start` 入参：一个起点、一个终点、一组相对路径。
-/// 后端逐个复制，所有文件共用一个 transferId，进度/完成事件按该 id 归组。
+/// 普通文件与目录分开传：后端只递归展开目录，文件沿用既有的单文件流式复制；
+/// 所有条目共用一个 transferId，进度/完成事件按该 id 归组。
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirCompareTransferParams {
@@ -184,7 +192,14 @@ pub struct DirCompareTransferParams {
     pub source_root: String,
     pub target: DirCompareEndpoint,
     pub target_root: String,
+    /// 选中的普通文件相对路径。
     pub rel_paths: Vec<String>,
+    /// 选中的目录相对路径：后端递归展开，前端不逐层列举、不回传文件清单。
+    #[serde(default)]
+    pub dir_paths: Vec<String>,
+    /// 源侧「显示隐藏文件」开关：关闭时递归跳过隐藏条目，与浏览列表保持一致。
+    #[serde(default)]
+    pub include_hidden: bool,
 }
 
 /// 进度事件。total=0 表示当前文件大小未知；files 为已完成文件数。
@@ -248,8 +263,13 @@ pub fn dir_compare_transfer_start(
     if params.target_root.is_empty() || params.target_root.len() > MAX_PATH_LEN {
         return Err("invalid target_root".into());
     }
-    if params.rel_paths.is_empty() || params.rel_paths.len() > 5000 {
-        return Err("invalid rel_paths".into());
+    let selection_count = params.rel_paths.len() + params.dir_paths.len();
+    if selection_count == 0 || selection_count > 5000 {
+        return Err("invalid selection".into());
+    }
+    // 在 handler 内就把越界相对路径挡掉，避免任务起来后才发 error 事件。
+    for rel in params.rel_paths.iter().chain(params.dir_paths.iter()) {
+        join_transfer_path(&params.source_root, rel).map_err(|_| format!("非法相对路径: {rel}"))?;
     }
     for endpoint in [&params.source, &params.target] {
         match endpoint.kind.as_str() {
@@ -372,6 +392,27 @@ fn emit_error(app: &AppHandle, transfer_id: &str, message: &str) {
     );
 }
 
+/// 推送任务完成事件；目录展开阶段的中止与正常结束共用此出口，保证前端只收一次 done。
+fn emit_done(
+    app: &AppHandle,
+    transfer_id: &str,
+    cancelled: bool,
+    files: u64,
+    bytes: u64,
+    skipped: u64,
+) {
+    let _ = app.emit(
+        "dir-compare-transfer-done",
+        DirCompareTransferDone {
+            transfer_id: transfer_id.to_string(),
+            cancelled,
+            files,
+            bytes,
+            skipped,
+        },
+    );
+}
+
 fn emit_progress(
     app: &AppHandle,
     transfer_id: &str,
@@ -429,6 +470,226 @@ async fn sftp_for(
     Ok(Some(sftp))
 }
 
+// ===== 目录递归展开 =====
+
+/// 递归展开结果：`files` 交给并行传输，`dirs` 在目标端显式创建（含空目录）。
+struct ExpandedPaths {
+    files: Vec<String>,
+    dirs: Vec<String>,
+    /// 已收集的相对路径，避免目录与文件重叠时重复传输。
+    seen: HashSet<String>,
+}
+
+impl ExpandedPaths {
+    fn new() -> Self {
+        Self {
+            files: Vec::new(),
+            dirs: Vec::new(),
+            seen: HashSet::new(),
+        }
+    }
+
+    /// 收一条相对路径，重复项直接忽略；超过展开上限即报错，防止病态目录树拖垮传输。
+    fn push(&mut self, rel: String, is_dir: bool) -> Result<(), String> {
+        if !self.seen.insert(rel.clone()) {
+            return Ok(());
+        }
+        if self.seen.len() > MAX_EXPANDED_ENTRIES {
+            return Err(format!("目录展开条目数超过上限 {MAX_EXPANDED_ENTRIES}"));
+        }
+        if is_dir {
+            self.dirs.push(rel);
+        } else {
+            self.files.push(rel);
+        }
+        Ok(())
+    }
+}
+
+/// 单条目录条目的最小信息，本地与远端列目录统一成这个形状供递归使用。
+struct ListedEntry {
+    name: String,
+    is_dir: bool,
+    is_symlink: bool,
+    hidden: bool,
+}
+
+/// 隐藏判定：与 `local_fs` / `sftp` 的列目录规则一致——`.` 开头一律隐藏；
+/// Windows 本机额外取 DOS 隐藏属性位，远端 SFTP 协议只透出名字规则。
+fn entry_is_hidden(name: &str, meta: Option<&std::fs::Metadata>) -> bool {
+    #[cfg(windows)]
+    let dos_hidden = meta.is_some_and(|m| m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0);
+    #[cfg(not(windows))]
+    let dos_hidden = {
+        let _ = meta;
+        false
+    };
+    dos_hidden || name.starts_with('.')
+}
+
+/// 列出某一级目录的直接子项。本机走 tokio 异步 IO，远端复用已开的 SFTP channel。
+/// 远端 `read_dir` 已自动跳过 `.` / `..`，本机再显式挡一次异常文件系统条目。
+async fn list_dir_entries(
+    endpoint: &DirCompareEndpoint,
+    sftp: Option<&SftpSession>,
+    path: &str,
+) -> Result<Vec<ListedEntry>, String> {
+    if endpoint.kind == "local" {
+        checked_local_path(path)?;
+        let mut rd = tokio::fs::read_dir(path)
+            .await
+            .map_err(|e| format!("读取目录失败: {e}: {path}"))?;
+        let mut out = Vec::new();
+        while let Some(item) = rd
+            .next_entry()
+            .await
+            .map_err(|e| format!("遍历目录失败: {e}: {path}"))?
+        {
+            let name = item.file_name().to_string_lossy().into_owned();
+            if name == "." || name == ".." {
+                continue;
+            }
+            // tokio 的 metadata 不跟随软链，正好用来识别需要跳过的链接项。
+            let meta = item.metadata().await.ok();
+            out.push(ListedEntry {
+                is_dir: meta.as_ref().is_some_and(|m| m.is_dir()),
+                is_symlink: meta.as_ref().is_some_and(|m| m.file_type().is_symlink()),
+                hidden: entry_is_hidden(&name, meta.as_ref()),
+                name,
+            });
+        }
+        return Ok(out);
+    }
+    let sftp = sftp.ok_or_else(|| "远端 SFTP 未就绪".to_string())?;
+    let dir = sftp
+        .read_dir(path)
+        .await
+        .map_err(|e| format!("读取远端目录失败: {e}: {path}"))?;
+    Ok(dir
+        .into_iter()
+        .map(|entry| {
+            let name = entry.file_name();
+            let file_type = entry.file_type();
+            ListedEntry {
+                is_dir: file_type.is_dir(),
+                is_symlink: file_type.is_symlink(),
+                hidden: name.starts_with('.'),
+                name,
+            }
+        })
+        .collect())
+}
+
+/// 判定顶层选中路径是否为「真实目录」；软链目录整体跳过，避免成环与越界读取。
+/// 用 LSTAT 而非 STAT：STAT 会跟随软链，把链接指向的目录误判为普通目录。
+async fn is_real_dir(
+    endpoint: &DirCompareEndpoint,
+    sftp: Option<&SftpSession>,
+    path: &str,
+) -> Result<bool, String> {
+    if endpoint.kind == "local" {
+        checked_local_path(path)?;
+        let meta = tokio::fs::symlink_metadata(path)
+            .await
+            .map_err(|e| format!("读取目录属性失败: {e}: {path}"))?;
+        return Ok(meta.is_dir() && !meta.file_type().is_symlink());
+    }
+    let sftp = sftp.ok_or_else(|| "远端 SFTP 未就绪".to_string())?;
+    let meta = sftp
+        .symlink_metadata(path)
+        .await
+        .map_err(|e| format!("读取远端目录属性失败: {e}: {path}"))?;
+    Ok(meta.file_type().is_dir() && !meta.file_type().is_symlink())
+}
+
+/// 递归展开选中的目录：栈式前序遍历，文件与子目录分别收集。
+///
+/// 软链项（含顶层目录）一律跳过，避免成环或跟随链接越界；`include_hidden=false` 时跳过
+/// 隐藏项，与源侧「显示隐藏文件」关闭时的列表一致。每到一级目录检查一次取消信号，
+/// 中途取消返回 `None`，已收集的路径不会落盘。
+async fn expand_dirs(
+    endpoint: &DirCompareEndpoint,
+    sftp: Option<&SftpSession>,
+    root: &str,
+    dir_paths: &[String],
+    include_hidden: bool,
+    cancel_rx: &watch::Receiver<bool>,
+) -> Result<Option<ExpandedPaths>, String> {
+    let mut out = ExpandedPaths::new();
+    for rel in dir_paths {
+        if *cancel_rx.borrow() {
+            return Ok(None);
+        }
+        let full = join_transfer_path(root, rel)?;
+        if !is_real_dir(endpoint, sftp, &full).await? {
+            continue;
+        }
+        out.push(rel.clone(), true)?;
+        // 父目录先入集合、子目录随后，目标端建目录时天然有序。
+        let mut stack = vec![(rel.clone(), full)];
+        while let Some((dir_rel, dir_full)) = stack.pop() {
+            if *cancel_rx.borrow() {
+                return Ok(None);
+            }
+            for entry in list_dir_entries(endpoint, sftp, &dir_full).await? {
+                if entry.is_symlink || (!include_hidden && entry.hidden) {
+                    continue;
+                }
+                let child_rel = if dir_rel.is_empty() {
+                    entry.name
+                } else {
+                    format!("{dir_rel}/{}", entry.name)
+                };
+                if entry.is_dir {
+                    out.push(child_rel.clone(), true)?;
+                    let child_full = join_transfer_path(root, &child_rel)?;
+                    stack.push((child_rel, child_full));
+                } else {
+                    out.push(child_rel, false)?;
+                }
+            }
+        }
+    }
+    Ok(Some(out))
+}
+
+/// 关闭两端 SFTP channel：正常完成与展开/建目录阶段的提前退出都走这里。
+async fn close_sftp_pair(source: Option<&Arc<SftpSession>>, target: Option<&Arc<SftpSession>>) {
+    if let Some(sftp) = source {
+        let _ = sftp.close().await;
+    }
+    if let Some(sftp) = target {
+        let _ = sftp.close().await;
+    }
+}
+
+/// 展开/建目录阶段出错：关连接、上报 error、摘除任务登记。
+async fn fail_setup(
+    app: &AppHandle,
+    jobs: &DirCompareRegistry,
+    transfer_id: &str,
+    message: &str,
+    source: Option<&Arc<SftpSession>>,
+    target: Option<&Arc<SftpSession>>,
+) {
+    close_sftp_pair(source, target).await;
+    emit_error(app, transfer_id, message);
+    drop_task(jobs, transfer_id);
+}
+
+/// 展开/建目录阶段被取消：关连接、按 0 文件发 done(cancelled)、摘除任务登记。
+async fn cancel_setup(
+    app: &AppHandle,
+    jobs: &DirCompareRegistry,
+    transfer_id: &str,
+    source: Option<&Arc<SftpSession>>,
+    target: Option<&Arc<SftpSession>>,
+) {
+    close_sftp_pair(source, target).await;
+    emit_done(app, transfer_id, true, 0, 0, 0);
+    drop_task(jobs, transfer_id);
+}
+
 /// stat 文件：返回Some(大小)表示存在且是文件；目录/不存在返回 None。
 async fn stat_file(
     endpoint: &DirCompareEndpoint,
@@ -450,12 +711,58 @@ async fn stat_file(
     }
 }
 
-/// 逐级确保目标父目录存在。本机用 `create_dir_all`；远端 SFTP 无 mkdir -p，
-/// 逐级 metadata + create_dir。
+/// 确保 `dir` 本身及其所有祖先存在。本机用 `create_dir_all`；远端 SFTP 无 mkdir -p，
+/// 逐级 metadata + create_dir。递归复制用它创建空目录，文件传输用它创建父目录。
 ///
 /// `known_dirs` 记录本次传输中已经确认存在的远端目录：同一目录下批量复制时，后续文件
 /// 不再对每一级重复 metadata，省去每个文件 1~N 次往返。并行 worker 共享该集合，
 /// 重复确认与创建都是幂等的（见下方 create_dir 失败后的复查）。
+async fn ensure_dir(
+    endpoint: &DirCompareEndpoint,
+    sftp: Option<&SftpSession>,
+    dir: &str,
+    known_dirs: &StdMutex<HashSet<String>>,
+) -> Result<(), String> {
+    if endpoint.kind == "local" {
+        checked_local_path(dir)?;
+        return tokio::fs::create_dir_all(dir)
+            .await
+            .map_err(|e| format!("创建本地目录失败: {e}: {dir}"));
+    }
+    let sftp = sftp.ok_or_else(|| "远端 SFTP 未就绪".to_string())?;
+    let mut current = String::new();
+    for segment in dir.split('/').filter(|s| !s.is_empty()) {
+        current.push('/');
+        current.push_str(segment);
+        // 缓存命中即跳过 metadata：锁只覆盖一次查询，不跨越 await。
+        let known = known_dirs
+            .lock()
+            .map(|dirs| dirs.contains(&current))
+            .unwrap_or(false);
+        if known {
+            continue;
+        }
+        if matches!(sftp.metadata(&current).await, Ok(m) if m.file_type().is_dir()) {
+            // 冷路径：每个远端目录只入集合一次，clone 小字符串可接受。
+            if let Ok(mut dirs) = known_dirs.lock() {
+                dirs.insert(current.clone());
+            }
+            continue;
+        }
+        // 并行 worker 可能同时创建同一父目录：失败后复查，已被别的 worker 建好就继续。
+        if let Err(err) = sftp.create_dir(&current).await {
+            if !matches!(sftp.metadata(&current).await, Ok(m) if m.file_type().is_dir()) {
+                return Err(format!("创建远端目录失败: {err}: {current}"));
+            }
+        }
+        if let Ok(mut dirs) = known_dirs.lock() {
+            dirs.insert(current.clone());
+        }
+    }
+    Ok(())
+}
+
+/// 为文件确保目标父目录存在：算出父路径后委托 `ensure_dir`。
 async fn ensure_parent(
     endpoint: &DirCompareEndpoint,
     sftp: Option<&SftpSession>,
@@ -466,44 +773,7 @@ async fn ensure_parent(
         .rsplit_once('/')
         .map(|(p, _)| if p.is_empty() { "/" } else { p })
         .unwrap_or("/");
-    if endpoint.kind == "local" {
-        checked_local_path(parent)?;
-        tokio::fs::create_dir_all(parent)
-            .await
-            .map_err(|e| format!("创建本地目录失败: {e}: {parent}"))
-    } else {
-        let sftp = sftp.ok_or_else(|| "远端 SFTP 未就绪".to_string())?;
-        let mut current = String::new();
-        for segment in parent.split('/').filter(|s| !s.is_empty()) {
-            current.push('/');
-            current.push_str(segment);
-            // 缓存命中即跳过 metadata：锁只覆盖一次查询，不跨越 await。
-            let known = known_dirs
-                .lock()
-                .map(|dirs| dirs.contains(&current))
-                .unwrap_or(false);
-            if known {
-                continue;
-            }
-            if matches!(sftp.metadata(&current).await, Ok(m) if m.file_type().is_dir()) {
-                // 冷路径：每个远端目录只入集合一次，clone 小字符串可接受。
-                if let Ok(mut dirs) = known_dirs.lock() {
-                    dirs.insert(current.clone());
-                }
-                continue;
-            }
-            // 并行 worker 可能同时创建同一父目录：失败后复查，已被别的 worker 建好就继续。
-            if let Err(err) = sftp.create_dir(&current).await {
-                if !matches!(sftp.metadata(&current).await, Ok(m) if m.file_type().is_dir()) {
-                    return Err(format!("创建远端目录失败: {err}: {current}"));
-                }
-            }
-            if let Ok(mut dirs) = known_dirs.lock() {
-                dirs.insert(current.clone());
-            }
-        }
-        Ok(())
-    }
+    ensure_dir(endpoint, sftp, parent, known_dirs).await
 }
 
 async fn open_reader(
@@ -861,10 +1131,11 @@ async fn transfer_worker(
     }
 }
 
-/// 任务主流程：开两端 SFTP（如需要）→ 有界并行逐文件流式复制 → 汇总完成事件。
+/// 任务主流程：开两端 SFTP（如需要）→ 后端递归展开目录 → 建目标目录树 → 有界并行逐文件流式复制。
 ///
-/// 并行度固定为 `TRANSFER_WORKERS`，冲突弹窗由决策锁串行化；用户取消或任一文件失败
-/// 都会通过 `abort` watch 广播，让其余 worker 在下一个块边界停下。
+/// 目录清单与文件字节全程留在后端，前端只收进度/冲突/完成事件。并行度固定为
+/// `TRANSFER_WORKERS`，冲突弹窗由决策锁串行化；用户取消或任一文件失败都会通过
+/// `abort` watch 广播，让其余 worker 在下一个块边界停下。
 async fn run_transfer(
     app: AppHandle,
     jobs: DirCompareRegistry,
@@ -891,6 +1162,119 @@ async fn run_transfer(
         }
     };
 
+    let known_dirs = StdMutex::new(HashSet::new());
+    let mut expanded = match expand_dirs(
+        &params.source,
+        source_sftp.as_deref(),
+        &params.source_root,
+        &params.dir_paths,
+        params.include_hidden,
+        &cancel_rx,
+    )
+    .await
+    {
+        Ok(Some(expanded)) => expanded,
+        Ok(None) => {
+            cancel_setup(
+                &app,
+                &jobs,
+                &transfer_id,
+                source_sftp.as_ref(),
+                target_sftp.as_ref(),
+            )
+            .await;
+            return;
+        }
+        Err(message) => {
+            fail_setup(
+                &app,
+                &jobs,
+                &transfer_id,
+                &message,
+                source_sftp.as_ref(),
+                target_sftp.as_ref(),
+            )
+            .await;
+            return;
+        }
+    };
+    // 顶层选中的普通文件不额外 stat（沿用 transfer_one 的源 stat），直接并入展开结果。
+    for rel in &params.rel_paths {
+        if let Err(message) = join_transfer_path(&params.source_root, rel) {
+            fail_setup(
+                &app,
+                &jobs,
+                &transfer_id,
+                &message,
+                source_sftp.as_ref(),
+                target_sftp.as_ref(),
+            )
+            .await;
+            return;
+        }
+        if let Err(message) = expanded.push(rel.clone(), false) {
+            fail_setup(
+                &app,
+                &jobs,
+                &transfer_id,
+                &message,
+                source_sftp.as_ref(),
+                target_sftp.as_ref(),
+            )
+            .await;
+            return;
+        }
+    }
+    // 先建目标目录树（含空目录）：ensure_dir 会补齐所有祖先且幂等；后续文件传输
+    // 用 ensure_parent 走同一份 known_dirs 缓存，几乎不增加远端往返。
+    for dir in &expanded.dirs {
+        if *cancel_rx.borrow() {
+            cancel_setup(
+                &app,
+                &jobs,
+                &transfer_id,
+                source_sftp.as_ref(),
+                target_sftp.as_ref(),
+            )
+            .await;
+            return;
+        }
+        let dst_dir = match join_transfer_path(&params.target_root, dir) {
+            Ok(path) => path,
+            Err(message) => {
+                fail_setup(
+                    &app,
+                    &jobs,
+                    &transfer_id,
+                    &message,
+                    source_sftp.as_ref(),
+                    target_sftp.as_ref(),
+                )
+                .await;
+                return;
+            }
+        };
+        if let Err(message) = ensure_dir(
+            &params.target,
+            target_sftp.as_deref(),
+            &dst_dir,
+            &known_dirs,
+        )
+        .await
+        {
+            fail_setup(
+                &app,
+                &jobs,
+                &transfer_id,
+                &message,
+                source_sftp.as_ref(),
+                target_sftp.as_ref(),
+            )
+            .await;
+            return;
+        }
+    }
+
     let (abort_tx, abort_rx) = watch::channel(false);
     let shared = Arc::new(TransferShared {
         app: app.clone(),
@@ -901,13 +1285,13 @@ async fn run_transfer(
         target_root: params.target_root,
         source_sftp,
         target_sftp,
-        rel_paths: params.rel_paths,
+        rel_paths: expanded.files,
         next: AtomicUsize::new(0),
         decision: TokioMutex::new(DecisionState {
             sticky: None,
             decision_rx,
         }),
-        known_dirs: StdMutex::new(HashSet::new()),
+        known_dirs,
         abort_tx,
         files: AtomicU64::new(0),
         bytes: AtomicU64::new(0),
@@ -936,12 +1320,7 @@ async fn run_transfer(
         }
     }
 
-    if let Some(sftp) = shared.source_sftp.as_deref() {
-        let _ = sftp.close().await;
-    }
-    if let Some(sftp) = shared.target_sftp.as_deref() {
-        let _ = sftp.close().await;
-    }
+    close_sftp_pair(shared.source_sftp.as_ref(), shared.target_sftp.as_ref()).await;
 
     let transfer_id = shared.transfer_id.as_str();
     let first_error = shared
@@ -952,15 +1331,13 @@ async fn run_transfer(
     if let Some(message) = first_error {
         emit_error(&app, transfer_id, &message);
     } else {
-        let _ = app.emit(
-            "dir-compare-transfer-done",
-            DirCompareTransferDone {
-                transfer_id: transfer_id.to_string(),
-                cancelled: shared.cancelled.load(Ordering::Relaxed),
-                files: shared.files.load(Ordering::Relaxed),
-                bytes: shared.bytes.load(Ordering::Relaxed),
-                skipped: shared.skipped.load(Ordering::Relaxed),
-            },
+        emit_done(
+            &app,
+            transfer_id,
+            shared.cancelled.load(Ordering::Relaxed),
+            shared.files.load(Ordering::Relaxed),
+            shared.bytes.load(Ordering::Relaxed),
+            shared.skipped.load(Ordering::Relaxed),
         );
     }
     drop_task(&jobs, transfer_id);
@@ -989,5 +1366,29 @@ mod tests {
             TransferDecisionKind::OverwriteAll
         );
         assert!(TransferDecisionKind::parse("whatever").is_err());
+    }
+
+    #[test]
+    fn entry_is_hidden_uses_dot_name() {
+        assert!(entry_is_hidden(".gitignore", None));
+        assert!(!entry_is_hidden("notes.txt", None));
+    }
+
+    #[test]
+    fn expanded_paths_dedupes_by_relative_path() {
+        let mut out = ExpandedPaths::new();
+        out.push("a.txt".into(), false).unwrap();
+        out.push("a.txt".into(), false).unwrap();
+        assert_eq!(out.files.len(), 1);
+        assert!(out.dirs.is_empty());
+    }
+
+    #[test]
+    fn expanded_paths_rejects_overflow() {
+        let mut out = ExpandedPaths::new();
+        for i in 0..MAX_EXPANDED_ENTRIES {
+            out.push(format!("dir/{i}.txt"), false).unwrap();
+        }
+        assert!(out.push("overflow.txt".into(), false).is_err());
     }
 }

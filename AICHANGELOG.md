@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-20 文件穿梭支持目录递归复制
+- 背景/动机：勾选目录后点穿梭按钮无反应——`dirCompareStore.ts` 的 `shuttle` 把目录条目全部过滤掉，后端 `dir_compare.rs` 也只按单文件 stat，目录会被跳过。用户要求选中目录即复制整棵目录树（含空目录），并保持既有冲突决策与取消语义。
+- 关键改动点：
+  - `frontend/src/stores/dirCompareStore.ts`：`shuttle` 不再过滤目录，把选中条目拆成 `relPaths`（文件）与 `dirPaths`（目录）下发；`includeHidden` 取源侧「显示隐藏文件」开关，保证递归时隐藏项与该侧列表一致。
+  - `src/dir_compare.rs`：新增 `dir_paths` / `include_hidden` 入参并在 handler 内校验相对路径；新增 `expand_dirs` 在后端栈式前序递归选中目录，分别收集文件与目录相对路径，跳过软链项避免成环与越界，按源侧开关跳过隐藏项，展开总数上限 20000；`ensure_parent` 拆出 `ensure_dir`，先建目标整棵目录树（含空目录），再把文件交给原有 4 路并行传输；取消/错误在展开与建目录阶段也关闭 SFTP 并只推一次 done/error。
+  - 单测补 `entry_is_hidden`、展开去重与超上限；知识文档同步两处描述。
+- 约束与权衡：递归清单与文件字节全程留在后端，前端只传用户选中的少量路径，不回传逐层文件清单；软链一律跳过（不跟随、不复制），避免环路与越界读取；展开上限防止病态目录树耗尽内存，超限按任务错误处理。隐藏项是否复制由源侧开关显式决定，不假设「目录内全量复制」；删除操作仍不支持非空目录，本次不改。无新依赖、无事件契约变更。
+- 知识同步：`.agents/knowledge/architecture.md`、`.agents/knowledge/frontend-map.md` 更新目录穿梭描述；`.agents/knowledge/ipc-and-events.md` 只列命令名、无参数表，无需改动。
+- 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`（无豁免）、`cargo test dir_compare`、`npm --prefix ./frontend run build` 均通过。需实机确认：AC1 选中含子目录的目录穿梭后目标结构与相对路径一致；AC2 空目录被创建；AC3 同名文件冲突弹窗与「全部覆盖/全部跳过」仍正确；AC4 取消在块边界停止且已复制文件保留；AC5 源侧隐藏开关关闭时目录内隐藏文件不复制、开启时复制；AC6 软链不进入目标且无死循环。
+
 ## 2026-12-20 文件穿梭增加「显示隐藏文件」勾选框
 - 背景/动机：文件穿梭面板此前没有隐藏文件开关，后端 `local_list` / `sftp_list` 虽已返回 `hidden` 字段，但前端 `RawEntry` / `SideEntry` 未接收，`.` 开头与 Windows 隐藏属性文件始终不显示也无法切换。
 - 关键改动点：

@@ -558,8 +558,8 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
   };
 
   /**
-   * 穿梭：把 from 侧选中文件复制到另一侧。只发一次命令，后端流式处理全部文件，
-   * 前端不碰文件字节；进度/冲突/完成由 dir-compare-transfer-* 事件按 transferId 派发。
+   * 穿梭：把 from 侧选中的文件/目录复制到另一侧。只发一次命令，目录由后端递归展开，
+   * 前端不传文件清单也不碰字节；进度/冲突/完成由 dir-compare-transfer-* 事件按 transferId 派发。
    */
   const shuttle = async (
     tab: DirCompareTab,
@@ -569,10 +569,11 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     selected: string[],
   ): Promise<void> => {
     if (tab.transferring) return;
-    const files = entriesOf(tab, fromSide).filter(
-      (entry) => !entry.isDir && selected.includes(entry.relPath),
-    );
-    if (!files.length) {
+    const selectedSet = new Set(selected);
+    const chosen = entriesOf(tab, fromSide).filter((entry) => selectedSet.has(entry.relPath));
+    const files = chosen.filter((entry) => !entry.isDir).map((entry) => entry.relPath);
+    const dirPaths = chosen.filter((entry) => entry.isDir).map((entry) => entry.relPath);
+    if (!files.length && !dirPaths.length) {
       setNotice(tab, t("dirCompare.noSelection"));
       return;
     }
@@ -596,7 +597,9 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
           sourceRoot,
           target: transferEndpointOf(tab, to),
           targetRoot,
-          relPaths: files.map((entry) => entry.relPath),
+          relPaths: files,
+          dirPaths,
+          includeHidden: fromSide === "left" ? tab.showHiddenLeft : tab.showHiddenRight,
         },
       });
     } catch (err) {

@@ -61,7 +61,7 @@
 | `layout.rs` | 界面布局快照持久化（SQLite `ui_layout` 单行） |
 | `pinned.rs` | 固定连接快照持久化（`pinned.json`） |
 | `monitor.rs` | 资源监控：远端 SSH 采集与本地快照 |
-| `dir_compare.rs` | 文件穿梭（双栏同步与穿梭）：批量/单文件流式传输（批量有界并行 4 路、冲突决策串行化）、进度与冲突事件、取消 |
+| `dir_compare.rs` | 文件穿梭（双栏同步与穿梭）：后端递归展开选中目录（含空目录、跳过软链、按源侧隐藏开关过滤、展开上限 20000）、批量/单文件流式传输（批量有界并行 4 路、冲突决策串行化）、进度与冲突事件、取消 |
 | `sftp_endpoint.rs` | 按需建立无 PTY 的 SSH 连接供文件穿梭等 SFTP 操作复用（`ep_` 前缀临时会话，用完回收） |
 | `ai.rs` | AI 模式：OpenAI 兼容 `/chat/completions` 流式对话、命令提示（`ai-stream` 事件，60ms 冲刷） |
 | `skills.rs` | 用户技能加载：读取 `<data_dir>/skills/`，把技能描述与正文注入 AI 系统提示词 |
