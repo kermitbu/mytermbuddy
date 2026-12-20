@@ -27,6 +27,10 @@ const SHOW_HIDDEN_LEFT_KEY = "dirCompare.showHiddenLeft";
 const SHOW_HIDDEN_RIGHT_KEY = "dirCompare.showHiddenRight";
 const readShowHidden = (key: string): boolean => localStorage.getItem(key) === "1";
 
+/** 穿梭过程中目标侧列表的刷新间隔（毫秒）：让新落盘条目及时出现，
+ *  又不会把远端目标目录的 READDIR 打成高频轮询拖慢传输本身 */
+const LIVE_REFRESH_INTERVAL_MS = 800;
+
 /** 端点类型：本机或远端 */
 export type CompareEndpointKind = "local" | "remote";
 
@@ -246,8 +250,11 @@ interface TabRuntime {
   elapsedTimer: ReturnType<typeof setInterval> | null;
   startedAt: number;
   /** 最近一次穿梭的落点（目标侧 / 端点 / 当时的目标路径）：
-   *  传输结束后据此刷新目标侧列表，避免「复制成功但右栏还是旧内容」 */
+   *  传输过程中与结束后据此刷新目标侧列表，避免「复制成功但右栏还是旧内容」 */
   transferTarget: { side: SideName; endpoint: CompareEndpoint; path: string } | null;
+  /** 传输中目标侧刷新的节流状态：在途定时器与上次实际刷新时刻 */
+  liveRefreshTimer: ReturnType<typeof setTimeout> | null;
+  lastLiveRefreshAt: number;
 }
 
 export const useDirCompareStore = defineStore("dirCompare", () => {
@@ -270,6 +277,8 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
       elapsedTimer: null,
       startedAt: 0,
       transferTarget: null,
+      liveRefreshTimer: null,
+      lastLiveRefreshAt: 0,
     };
     runtimes.set(tab, created);
     return created;
@@ -517,26 +526,31 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
    * - Windows 本机且 path 为空：展示虚拟「我的电脑」，列出所有盘符；
    * - 其它情况：列当前目录的直接子项（local_list / sftp_list）。
    * - `keepNotice`：传输结束后台刷新用，保留「已复制 N 个文件」提示不被清空。
+   * - `silent`：复制过程中的静默刷新，不动 path / loading、不清空旧条目、失败不提示，
+   *   避免目标栏在复制过程中反复闪 loading 或把用户滚走的视图拽回顶部。
    */
   const browse = async (
     tab: DirCompareTab,
     side: SideName,
     endpoint: CompareEndpoint,
     rawPath: string,
-    options?: { keepNotice?: boolean },
+    options?: { keepNotice?: boolean; silent?: boolean },
   ): Promise<void> => {
     const runtime = runtimeOf(tab);
     runtime.sideGeneration[side] += 1;
     const gen = runtime.sideGeneration[side];
     const path = normalizePath(endpoint, rawPath);
-    if (side === "left") {
-      tab.leftPath = path;
-      tab.leftLoading = true;
-      tab.leftEntries = [];
-    } else {
-      tab.rightPath = path;
-      tab.rightLoading = true;
-      tab.rightEntries = [];
+    const silent = options?.silent === true;
+    if (!silent) {
+      if (side === "left") {
+        tab.leftPath = path;
+        tab.leftLoading = true;
+        tab.leftEntries = [];
+      } else {
+        tab.rightPath = path;
+        tab.rightLoading = true;
+        tab.rightEntries = [];
+      }
     }
     if (!options?.keepNotice) setNotice(tab, "");
 
@@ -587,7 +601,8 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
       if (runtime.sideGeneration[side] !== gen) return;
       setEntriesOf(tab, side, entries);
     } catch (err) {
-      if (runtime.sideGeneration[side] === gen) {
+      // 静默刷新失败不打扰用户：原位保留旧列表，等下一次进度事件再试
+      if (!silent && runtime.sideGeneration[side] === gen) {
         setNotice(
           tab,
           t("dirCompare.listFailed", {
@@ -612,6 +627,55 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     if (side === "left") tab.leftKey = endpoint.key;
     else tab.rightKey = endpoint.key;
     await browse(tab, side, endpoint, rootPathFor(endpoint));
+  };
+
+  // ===== 传输中的目标侧刷新 =====
+
+  /** 停止传输中目标侧刷新的待执行计时（结束/取消/释放时调用） */
+  const stopLiveRefresh = (tab: DirCompareTab) => {
+    const runtime = runtimeOf(tab);
+    if (runtime.liveRefreshTimer !== null) {
+      clearTimeout(runtime.liveRefreshTimer);
+      runtime.liveRefreshTimer = null;
+    }
+  };
+
+  /**
+   * 静默刷新目标侧：复制过程中让新落盘的目录/文件逐步出现在目标栏。
+   * 只在目标栏仍停留在落点目录、且该侧没有其它列目录在途时执行——
+   * 否则会把用户主动导航到的目录拽回落点，或与用户自己的刷新互相覆盖。
+   */
+  const refreshTargetQuietly = (tab: DirCompareTab) => {
+    const runtime = runtimeOf(tab);
+    const target = runtime.transferTarget;
+    if (!target || !tab.transferring) return;
+    const current = (target.side === "left" ? tab.leftPath : tab.rightPath).trim();
+    if (current !== target.path.trim()) return;
+    if (target.side === "left" ? tab.leftLoading : tab.rightLoading) return;
+    runtime.lastLiveRefreshAt = Date.now();
+    void browse(tab, target.side, target.endpoint, target.path, {
+      keepNotice: true,
+      silent: true,
+    });
+  };
+
+  /**
+   * 按节流间隔排队一次目标侧刷新：进度事件每完成一个文件就来一条，
+   * 不能每条都列目录；计时器在途时直接复用，同一时刻最多一次待执行刷新。
+   */
+  const scheduleTargetRefresh = (tab: DirCompareTab) => {
+    const runtime = runtimeOf(tab);
+    if (!runtime.transferTarget || !tab.transferring) return;
+    if (runtime.liveRefreshTimer !== null) return;
+    const wait = LIVE_REFRESH_INTERVAL_MS - (Date.now() - runtime.lastLiveRefreshAt);
+    if (wait <= 0) {
+      refreshTargetQuietly(tab);
+      return;
+    }
+    runtime.liveRefreshTimer = setTimeout(() => {
+      runtime.liveRefreshTimer = null;
+      refreshTargetQuietly(tab);
+    }, wait);
   };
 
   /**
@@ -678,7 +742,12 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
       tab.transferId = "";
       runtimeOf(tab).transferTarget = null;
       setNotice(tab, t("dirCompare.shuttleFailed", { msg: String(err) }), true);
+      return;
     }
+    // 复制已启动：先静默刷一次落点目录，之后随进度事件按节流间隔持续刷新，
+    // 让新落盘的目录/文件在复制过程中就出现在目标栏，而不是等整批结束才可见。
+    // 保留 transferTarget，刷新不得清掉结束时的落点信息。
+    scheduleTargetRefresh(tab);
   };
 
   /**
@@ -738,6 +807,8 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     // 先推进回收代数：正在建连的 prepare 返回后会看到代数变化并自行释放
     runtime.releaseGeneration += 1;
     stopElapsed(tab);
+    stopLiveRefresh(tab);
+    runtime.transferTarget = null;
     tab.leftLoading = false;
     tab.rightLoading = false;
     await releasePrepared(tab);
@@ -800,6 +871,8 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
       // 计时由 startElapsed 的定时器维护，进度事件只覆盖后端字段
       elapsedMs: tab.progress?.elapsedMs ?? 0,
     };
+    // 每来一条进度就排队一次目标侧刷新（内部节流），让新条目边传边出现
+    scheduleTargetRefresh(tab);
   };
 
   const onConflict = (payload: TransferConflictPayload) => {
@@ -877,6 +950,7 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
   const onDone = (payload: TransferDonePayload) => {
     const tab = tabByTransfer(payload.transferId);
     if (!tab) return;
+    stopLiveRefresh(tab);
     tab.transferring = false;
     tab.transferId = "";
     tab.pendingConflict = null;
@@ -905,6 +979,7 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
   const onError = (payload: TransferErrorPayload) => {
     const tab = tabByTransfer(payload.transferId);
     if (!tab) return;
+    stopLiveRefresh(tab);
     tab.transferring = false;
     tab.transferId = "";
     tab.pendingConflict = null;
@@ -952,6 +1027,7 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     for (const tab of tabs.value) {
       const runtime = runtimeOf(tab);
       stopElapsed(tab);
+      stopLiveRefresh(tab);
       if (runtime.noticeTimer !== null) {
         clearTimeout(runtime.noticeTimer);
         runtime.noticeTimer = null;

@@ -535,11 +535,17 @@ struct ListedEntry {
 
 /// 列出某一级目录的直接子项。本机走 tokio 异步 IO，远端复用已开的 SFTP channel。
 /// 远端 `read_dir` 已自动跳过 `.` / `..`，本机再显式挡一次异常文件系统条目。
+/// 列出一级目录条目；`Ok(None)` 表示等待期间被取消。
+///
+/// 远端 `read_dir` 在超大目录上需要多次 READDIR 往返，期间无法感知取消信号，
+/// 因此这里用 `select!` 与取消竞争：取消时立刻放弃等待（在途请求随连接关闭结束），
+/// 而不是等整棵目录列完才响应。
 async fn list_dir_entries(
     endpoint: &DirCompareEndpoint,
     sftp: Option<&SftpSession>,
     path: &str,
-) -> Result<Vec<ListedEntry>, String> {
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> Result<Option<Vec<ListedEntry>>, String> {
     if endpoint.kind == "local" {
         checked_local_path(path)?;
         let mut rd = tokio::fs::read_dir(path)
@@ -551,6 +557,9 @@ async fn list_dir_entries(
             .await
             .map_err(|e| format!("遍历目录失败: {e}: {path}"))?
         {
+            if *cancel_rx.borrow() {
+                return Ok(None);
+            }
             let name = item.file_name().to_string_lossy().into_owned();
             if name == "." || name == ".." {
                 continue;
@@ -563,25 +572,28 @@ async fn list_dir_entries(
                 name,
             });
         }
-        return Ok(out);
+        return Ok(Some(out));
     }
     let sftp = sftp.ok_or_else(|| "远端 SFTP 未就绪".to_string())?;
-    let dir = sftp
-        .read_dir(path)
-        .await
-        .map_err(|e| format!("读取远端目录失败: {e}: {path}"))?;
-    Ok(dir
-        .into_iter()
-        .map(|entry| {
-            let name = entry.file_name();
-            let file_type = entry.file_type();
-            ListedEntry {
-                is_dir: file_type.is_dir(),
-                is_symlink: file_type.is_symlink(),
-                name,
-            }
-        })
-        .collect())
+    let dir = tokio::select! {
+        result = sftp.read_dir(path) => {
+            result.map_err(|e| format!("读取远端目录失败: {e}: {path}"))?
+        }
+        _ = cancel_rx.changed() => return Ok(None),
+    };
+    Ok(Some(
+        dir.into_iter()
+            .map(|entry| {
+                let name = entry.file_name();
+                let file_type = entry.file_type();
+                ListedEntry {
+                    is_dir: file_type.is_dir(),
+                    is_symlink: file_type.is_symlink(),
+                    name,
+                }
+            })
+            .collect(),
+    ))
 }
 
 /// 判定顶层选中路径是否为「真实目录」；软链目录整体跳过，避免成环与越界读取。
@@ -895,7 +907,11 @@ async fn produce_items(
         if *cancel_rx.borrow() || *abort_rx.borrow() {
             return Ok(false);
         }
-        for entry in list_dir_entries(endpoint, sftp, &dir_full).await? {
+        let Some(entries) = list_dir_entries(endpoint, sftp, &dir_full, cancel_rx).await? else {
+            // 列目录期间被取消：直接结束生产，已投递的条目由 worker 处理完当前块后退出
+            return Ok(false);
+        };
+        for entry in entries {
             let child_rel = format!("{dir_rel}/{}", entry.name);
             let child_full = join_child(&dir_full, &entry.name);
             if entry.is_symlink {
@@ -1322,6 +1338,7 @@ async fn wait_decision(
         },
     );
     // 三路都检查：conflict_id 不匹配的决策视为过期继续等；取消/中止立即退出等待。
+    // 取消/中止分支不加 guard，否则信号到达前分支被禁用，取消会一直卡在冲突弹窗上。
     loop {
         tokio::select! {
             _ = state.decision_rx.changed() => {
@@ -1330,11 +1347,15 @@ async fn wait_decision(
                     return decision.kind;
                 }
             }
-            _ = cancel_rx.changed(), if *cancel_rx.borrow() => {
-                return TransferDecisionKind::Cancel;
+            _ = cancel_rx.changed() => {
+                if *cancel_rx.borrow() {
+                    return TransferDecisionKind::Cancel;
+                }
             }
-            _ = abort_rx.changed(), if *abort_rx.borrow() => {
-                return TransferDecisionKind::Cancel;
+            _ = abort_rx.changed() => {
+                if *abort_rx.borrow() {
+                    return TransferDecisionKind::Cancel;
+                }
             }
         }
     }
@@ -1535,13 +1556,19 @@ async fn copy_content(
     let mut outcome: Result<(), String> = Ok(());
     loop {
         tokio::select! {
-            _ = cancel_rx.changed(), if *cancel_rx.borrow() => {
-                file_cancelled = true;
-                break;
+            // 两个监听分支不加 guard：让 changed() 始终参与竞争，取消才能立刻打断
+            // 正在等待的一块读写（加 guard 时分支在取消前被禁用，只能等这一块传完）。
+            _ = cancel_rx.changed() => {
+                if *cancel_rx.borrow() {
+                    file_cancelled = true;
+                    break;
+                }
             }
-            _ = abort_rx.changed(), if *abort_rx.borrow() => {
-                file_cancelled = true;
-                break;
+            _ = abort_rx.changed() => {
+                if *abort_rx.borrow() {
+                    file_cancelled = true;
+                    break;
+                }
             }
             read = reader.read(&mut buf[..]) => {
                 let read = match read {
