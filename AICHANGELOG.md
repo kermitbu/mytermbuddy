@@ -1,5 +1,15 @@
 # AI 变更记录
 
+## 2026-12-20 文件穿梭关闭最后一个子标签时连主标签一起关闭
+- 背景/动机：文件穿梭的子标签 × 在只剩一个时点了没有反应。旧实现把「关掉最后一个子标签」处理成「补一个空白标签」，页面始终留着一个子标签，用户看到的就是按钮失效，只能靠关掉整个主标签才退出。
+- 关键改动点：
+  - `frontend/src/stores/dirCompareStore.ts`：`closeTab` 返回「被关的是否为最后一个」（`closedLast`），仍补空白标签以维持「至少一个子标签」的不变量（`activeTab` computed 等多处依赖该前提），再次打开面板即是可用的空白标签。
+  - `frontend/src/components/DirComparePanel.vue`：新增 `emit("close-panel")`，`closeTab` 在 `store.closeTab(id)` 返回 `true` 时抛出；组件头注释同步改为「关掉最后一个子标签时连主标签一起关闭」。
+  - `frontend/src/components/PaneView.vue`：`<DirComparePanel>` 监听 `close-panel` 并复用 `closeTabAndSession(t)`，与会话标签的 × 走同一条关闭路径（窗格无其他标签时按既有规则收缩并补欢迎标签）。
+- 约束与权衡：只改「最后一个子标签」的关闭语义，其余子标签关闭行为、连接回收（`releaseTab`）与页面卸载时的 `disposeAll` 均不变；面板内子标签仍不写布局与数据库，重开面板是一个新的空白子标签。未改后端、未新增依赖、快捷键与文案。
+- 知识同步：`.agents/knowledge/frontend-map.md` 的 `DirComparePanel.vue` 条目补充「关掉最后一个子标签时 emit `close-panel`，由 `PaneView` 关闭主标签」；缺陷已登记为 `.agents/knowledge/defects.md` 的 DEF-14 并标注修复。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 零 error）。需实机确认：①只剩一个子标签时点 ×，文件穿梭主标签关闭、窗格回退到其他标签或欢迎页；②多个子标签时点 × 仍只关当前子标签、连接正常回收；③关闭后再次打开文件穿梭，显示空白子标签且左右端点未复用旧连接。
+
 ## 2026-12-20 快速命令支持 {{参数}} 占位符，发送前弹表单填写
 - 背景/动机：同一条快速命令经常只差一个参数（分支名、端口、关键字），过去只能为每种参数各存一条，或者发送后再手动改命令行。目标是把可变部分写成占位符，执行前一次性问清。
 - 关键改动点：

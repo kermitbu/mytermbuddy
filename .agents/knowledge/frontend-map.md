@@ -47,7 +47,7 @@
 | `CommandHistoryPanel.vue` | 命令历史面板 |
 | `QuickCommandsPanel.vue` | 快速命令面板（含分组、快捷键、命令编辑弹窗） |
 | `ResourceMonitorPanel.vue` | 资源监控面板（绑定活动会话，群发时隐藏） |
-| `DirComparePanel.vue` | 文件穿梭面板：顶部子标签条（新建/关闭/切换一对主机，样式与滚动行为与会话子标签共用 `tab-bar-shared.css` / `lib/tabBarScroll.ts`）、左右双栏浏览（列表虚拟滚动）、中间同步/穿梭/删除/清空按钮、右键复制到另一侧 |
+| `DirComparePanel.vue` | 文件穿梭面板：顶部子标签条（新建/关闭/切换一对主机，样式与滚动行为与会话子标签共用 `tab-bar-shared.css` / `lib/tabBarScroll.ts`；关掉最后一个子标签时 emit `close-panel`，由 `PaneView` 关闭本面板主标签）、左右双栏浏览（列表虚拟滚动）、中间同步/穿梭/删除/清空按钮、右键复制到另一侧 |
 | `BroadcastView.vue` / `BroadcastTargetDialog.vue` | 群发主区网格视图与目标选择对话框 |
 | `SettingsPage.vue` / `FeedbackPage.vue` | 主区标签型页面：设置中心（含外观、终端、快捷键、文件穿梭等分组）、反馈页 |
 | `CommandCenter.vue` / `ShortcutConflictToast.vue` / `StatusTips.vue` | 标题栏命令中心、快捷键冲突提示、标题栏提示轮播 |

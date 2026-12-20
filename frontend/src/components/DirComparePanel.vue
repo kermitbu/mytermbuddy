@@ -6,7 +6,7 @@
  * DirComparePanel —— 类 FreeCommander 的双栏文件穿梭与同步视图。
  *
  * - 顶部子标签：每个子标签管理一对主机，独立保存左右端点、路径、勾选、对比结果与进度；
- *   关闭最后一个子标签时自动补一个空白标签。
+ *   关掉最后一个子标签时连本面板的主标签一起关闭（与会话标签一致）。
  * - 左右端点下拉：本机 + 已打开 SSH 会话 + 已管理 SSH 主机（SSH 主机显式构造 ssh 对象，不透传 Host）。
  * - 左右两栏完全独立：选择机器后自动列出根目录内容（Windows 本机展示「我的电脑」盘符列表，
  *   每个盘符即一条路径）；路径栏支持手工输入回车、上级按钮与目录行双击/右键「进入」，
@@ -353,9 +353,11 @@ const addTab = () => {
   closeContextMenu();
   store.addTab();
 };
+/** 关掉最后一个子标签时通知 PaneView 关闭本面板所在的主标签（与会话标签关闭语义一致） */
+const emit = defineEmits<{ (e: "close-panel"): void }>();
 const closeTab = (id: string) => {
   closeContextMenu();
-  store.closeTab(id);
+  if (store.closeTab(id)) emit("close-panel");
 };
 
 // 子标签栏横向滚动：与会话子标签栏共用 useTabBarScroll，溢出箭头与滚轮横滚行为一致

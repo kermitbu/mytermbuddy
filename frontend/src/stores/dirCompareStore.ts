@@ -641,18 +641,24 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     await releasePrepared(tab);
   };
 
-  /** 关闭子标签：释放连接；关闭最后一个时补一个空白标签，保证页面始终有内容 */
-  const closeTab = (id: string) => {
+  /**
+   * 关闭子标签：释放连接，返回被关的是否是最后一个子标签。
+   * 关掉最后一个时由调用方连「文件穿梭」主标签一起关闭（与会话标签关掉最后一个即关掉容器的语义一致），
+   * 这里仍补一个空白标签维持「始终有一个子标签」的不变量，再次打开面板直接可用。
+   */
+  const closeTab = (id: string): boolean => {
     const index = tabs.value.findIndex((tab) => tab.id === id);
-    if (index < 0) return;
+    if (index < 0) return false;
     const target = tabs.value[index];
     void releaseTab(target);
     const next = tabs.value.filter((tab) => tab.id !== id);
-    if (!next.length) next.push(createTab());
+    const closedLast = next.length === 0;
+    if (closedLast) next.push(createTab());
     tabs.value = next;
     if (activeTabId.value === id) {
       activeTabId.value = next[Math.min(index, next.length - 1)].id;
     }
+    return closedLast;
   };
 
   /** 页面关闭：所有子标签释放连接，但保留状态供下次打开时继续 */

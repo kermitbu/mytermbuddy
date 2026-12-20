@@ -48,6 +48,7 @@
 | DEF-11 | P2 | 已修复 | 非全屏 TUI（top）按 q 退出后折叠，输出末行漏在折叠提示外 | `TerminalCanvas.vue` |
 | DEF-12 | P2 | 已修复 | top 里按 q 后执行命令，折叠该命令无反应（键击缓冲残留污染命令段文本） | `TerminalCanvas.vue` |
 | DEF-13 | P2 | 已修复 | Linux 本地 bash 会话模糊 cd 基准目录失准，`cd R` 不命中 RustWork | `TerminalCanvas.vue` |
+| DEF-14 | P2 | 已修复 | 文件穿梭只剩一个子标签时 × 无反应，无法关闭 | `dirCompareStore.ts`、`DirComparePanel.vue`、`PaneView.vue` |
 
 登记基线：2026-12-18，`dev` 分支工作区。
 
@@ -373,3 +374,26 @@
   - 实际改动落点：`TerminalCanvas.vue` 新增 `IS_WIN`（`navigator.platform`）；`resolveCdBase` 查询条件改为 `!!props.sessionId && !props.ssh && (!IS_WIN || cls === "cmd" || cls === "powershell")`，命中后直接以进程 cwd 为基准。
   - 权衡：每次 Enter 多一次 `session_cwd` IPC（原 cmd / powershell 已如此，Linux 读 `/proc` 开销极小）；SSH 远端 shell 无同步 cwd 查询，维持推算，属残留限制。
   - 验证：`npm --prefix ./frontend run build` 通过；AC1-AC4 需实机确认——检查点：①新标签 `cd Workspace` 后 `cd R` 进入 RustWork；②`cd ~/Workspace` 后 `cd R` 同样命中；③在 myterm 目录 `cd R` 进入 resources；④Windows CMD / PowerShell、Git Bash 行为不变。
+
+### DEF-14（P2）文件穿梭只剩一个子标签时，× 点了没有反应
+
+- 状态：已修复
+- 发现：2026-12-20（来源：用户报告「文件穿梭的最后一个子tab无法关闭，应该改成和正常的会话tab行为一致」）
+- 影响范围：文件穿梭面板的子标签条；任意子标签数量为 1 的情况（含刚打开面板、逐个关到只剩一个）。
+- 涉及位置：`frontend/src/stores/dirCompareStore.ts`：`closeTab`；`frontend/src/components/DirComparePanel.vue`：`closeTab`、`defineEmits`；`frontend/src/components/PaneView.vue`：`<DirComparePanel>` 监听。
+- 触发条件 / 复现步骤：
+  1. 打开文件穿梭面板，使其只有一个子标签；
+  2. 点击该子标签右侧的 ×。
+- 实际 vs 预期：
+  - 实际：画面无变化，子标签仍在，× 形同失效；用户只能去关整个「文件穿梭」主标签。
+  - 预期：与会话标签一致——关掉最后一个即关掉容器，主标签关闭、窗格回退到其他标签或欢迎页。
+- 根因：`dirCompareStore.closeTab` 把「关掉最后一个子标签」处理成「补一个空白标签」，`tabs` 长度恒 ≥1，被关的标签随即被空白标签顶替，视觉上等于没有关闭。
+- 修复方向：关闭动作返回「是否为最后一个」，由面板通知 `PaneView` 复用会话标签的关闭路径；store 侧仍保留空白标签以维持「至少一个子标签」的不变量。
+- 验收标准：
+  - AC1：只剩一个子标签时点 ×，「文件穿梭」主标签关闭，窗格回退到其他标签，没有其他标签时回到欢迎页。
+  - AC2：存在多个子标签时点 × 只关闭当前子标签，其余子标签与连接不受影响。
+  - AC3：关闭后重新打开文件穿梭，显示空白子标签，不复用旧连接。
+- 修复记录：
+  - 根因确认：代码链路确认 `closeTab` 的「补空白标签」分支必然生效，`activeTabId` 也指向新空白标签，故 × 无可观察效果。
+  - 实际改动落点：`dirCompareStore.closeTab` 返回 `closedLast`（`next.length === 0`），仍 `push(createTab())`；`DirComparePanel` 新增 `emit("close-panel")` 并在 `closedLast` 为真时抛出；`PaneView` 以 `@close-panel="closeTabAndSession(t)"` 复用会话标签关闭逻辑（含空窗格收缩与欢迎标签补位）。
+  - 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 零 error）；AC1-AC3 需实机确认——检查点：①只剩一个子标签点 ×，主标签消失且窗格回退正确；②多个子标签时逐个关闭只减当前项、连接正常回收；③重开面板为空白子标签。

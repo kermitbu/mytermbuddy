@@ -620,7 +620,11 @@ onUnmounted(() => {
         <BroadcastView v-if="t.kind === 'broadcast'" v-show="t.id === node.activeTabId" />
         <SettingsPage v-else-if="t.kind === 'settings'" v-show="t.id === node.activeTabId" />
         <FeedbackPage v-else-if="t.kind === 'feedback'" v-show="t.id === node.activeTabId" />
-        <DirComparePanel v-else-if="t.kind === 'dir-compare'" v-show="t.id === node.activeTabId" />
+        <DirComparePanel
+          v-else-if="t.kind === 'dir-compare'"
+          v-show="t.id === node.activeTabId"
+          @close-panel="closeTabAndSession(t)"
+        />
         <!-- 欢迎标签：与主区空态共用 WelcomeView（应用介绍 + 常用快捷键），打开连接时被新 tab 顶替 -->
         <WelcomeView v-else-if="t.kind === 'welcome'" v-show="t.id === node.activeTabId" />
         <TerminalCanvas
