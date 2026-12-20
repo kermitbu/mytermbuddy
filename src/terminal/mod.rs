@@ -2332,8 +2332,16 @@ mod probe {
             "--- {tag}: cursor=({},{}) rows={} hist={}",
             snap.cursor_x, snap.cursor_y, snap.rows, snap.history_rows
         );
-        for row in cy.saturating_sub(2)..=cy.min(snap.lines.len().saturating_sub(1)) {
-            let text = line_text(&snap.lines[row]);
+        // 用 enumerate + take/skip 遍历光标行及上两行，避免按索引访问触发 needless_range_loop。
+        // row 仍用于标记当前行，直接由 enumerate 提供。
+        for (row, line) in snap
+            .lines
+            .iter()
+            .enumerate()
+            .take(cy.min(snap.lines.len().saturating_sub(1)) + 1)
+            .skip(cy.saturating_sub(2))
+        {
+            let text = line_text(line);
             println!(
                 "{:>2}{}|{}",
                 row,

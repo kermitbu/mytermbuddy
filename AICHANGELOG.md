@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-12-20 清零基线编译告警（不再用 -A 豁免）
+- 背景/动机：此前多次用 `cargo clippy ... -A clippy::needless_range_loop` 绕过基线告警，违背「改后零 warning」门槛。用户要求编译警告每次修改后清零，先把现存两条清掉。
+- 关键改动点：
+  - `src/terminal/mod.rs`：`probe_cursor_rows` 的按索引区间循环改为 `iter().enumerate()` + `take/skip`，保留当前行标记逻辑，消除 `needless_range_loop`。
+  - `Cargo.toml` / `Cargo.lock`：删除未使用的 `sha2 = "0.10"` 直接依赖（`src/` 无 `use sha2`，`HashAlg::Sha256` 属 russh），消除 `unused dependency` 告警；sha2 包条目因 tauri-codegen 间接依赖仍留在 lock。
+- 约束与权衡：只改告警涉及的两处，不扩散重构；删除依赖后若将来恢复内容哈希须重新声明。全程未用 `#[allow]` 或 `-A` 豁免。
+- 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`（不带任何 `-A`）均零告警通过；`cargo test` 138 passed / 0 failed。
+
 ## 2026-12-20 数据清理只在主版本变化时触发
 - 背景/动机：原规则把次版本（y）变化也当作不兼容，每次升 minor 都清空业务数据，用户主机、命令历史、快速命令全部丢失。项目已具备向后兼容能力——各表 `ensure_schema` 对旧库 `ALTER TABLE ADD COLUMN`，`config.yaml` 有 keepalive 与快捷键键迁移——次版本沿用数据是安全的。用户明确要求只有主版本 x 变化才算不兼容。
 - 关键改动点：

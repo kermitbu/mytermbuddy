@@ -47,9 +47,6 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 # 反馈页截图：平台抓屏实现见 src/feedback.rs；PNG 编码用纯 Rust 的 png，无系统库依赖。
 base64 = "0.22"
 png = "0.17"
-# 文件穿梭：内容一致性判定用流式 SHA-256（按 64KB 分块喂给哈希器，内存恒定）。
-# 0.10.9 已由 tauri-codegen 间接引入且 Cargo.lock 有条目，声明为直接依赖不新增 lock 包。
-sha2 = "0.10"
 # 密码提示识别：内置/自定义规则按正则匹配光标行（regex 1 已由 tauri 传递引入并锁定版本，
 # 声明为直接依赖不新增 lock 包，无需额外构建依赖）。
 regex = "1"
