@@ -7,7 +7,7 @@
 
 ## 0. 总则（AI 必须遵守）
 
-1. **代码必须可校验**：Rust 交付前须通过 `cargo check` 与 `cargo clippy -- -D warnings`；前端交付前须通过 `npm run build`（TypeScript 无 error）。存在报错须先修复再交付，不得带着 warning 提交。
+1. **代码必须可校验，每次改动后告警清零**：每完成一次修改（不只交付前），Rust 须通过 `cargo check` 与 `cargo clippy --all-targets --all-features -- -D warnings`，输出零 error、零 warning；前端须通过 `npm run build`（TypeScript 无 error）。禁止用 `-A <lint>` 或 `#[allow(...)]` 豁免现存告警来假装清零，基线告警也须修复，不得带着 warning 提交。详见第 17 节。
 2. **clone 有成本，禁止无脑使用**：所有 clone 必须经过第 9 节的「决策顺序」校验，按引用 → move → Arc → clone 的顺序选方案。热路径（终端输出攒包循环、grid 遍历、每 16ms 定时 flush）**禁止**任何 `.clone()` / `.to_owned()`；冷路径里能引用就不 clone，能 move 就不 clone。详见第 9 节。
 3. **不臆造 API**：不确定某 crate 的方法签名、trait 定义、feature flag 是否存在时，先查 `cargo doc --open` 或 `grep -r` 源码，不得编造看似合理的 API。Tauri invoke_handler 的 command 签名必须与前端 invoke 参数类型严格匹配（Tauri 会做序列化校验）。
 4. **Rust 注释默认中文**（技术术语、标识符保留英文）；前端 Vue/TS 注释也用中文。
@@ -769,7 +769,11 @@ pub fn key_event_to_bytes(key: &str, code: &str, shift: bool, ctrl: bool, alt: b
 ### clippy
 `cargo clippy --all-targets --all-features -- -D warnings` — warning 零容忍。
 
-**允许的 clippy 例外**：`too_many_arguments`（构造函数参数多但拆 builder 更糟）、`needless_doctest_main`（示例代码有 `fn main`）。**禁止**全局 `#![allow(clippy::all)]`。
+**每次改动后必须清零**：每完成一次修改就重跑本命令，输出必须零 error、零 warning，不能以「交付前再查」为由跳过。
+
+- 禁止 `-A <lint>`（含 `-A clippy::xxx`）与 `#[allow(...)]` 用来绕过现存告警；正确做法是修代码、删无用代码/依赖。
+- 基线告警（非本次引入）同样必须修掉；工具链升级新增的 lint 告警同样修，不得豁免。
+- 唯一允许的例外：`too_many_arguments`（构造函数参数多但拆 builder 更糟）、`needless_doctest_main`（示例代码有 `fn main`），且必须在代码里注释豁免原因。**禁止**全局 `#![allow(clippy::all)]`。
 
 ### 前端
 `npm run lint`（ESLint）+ `npm run build`（TypeScript 类型检查）。零 error。
@@ -831,7 +835,8 @@ pub fn key_event_to_bytes(key: &str, code: &str, shift: bool, ctrl: bool, alt: b
 
 ### Rust 编译与 lint
 - [ ] `cargo check` 通过，无 error
-- [ ] `cargo clippy -- -D warnings` 通过，零 warning
+- [ ] `cargo clippy --all-targets --all-features -- -D warnings` 通过，零 error、零 warning
+- [ ] 未用 `-A <lint>` / `#[allow(...)]` 豁免现存告警（规范列明的例外除外且已注释原因）
 - [ ] `cargo fmt --all` 已执行
 - [ ] `cargo tauri dev` 启动后不 panic
 

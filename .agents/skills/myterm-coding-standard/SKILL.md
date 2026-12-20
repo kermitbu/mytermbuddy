@@ -20,6 +20,13 @@ description: Enforce MyTerm repo coding standards for Rust backend and Vue/TS fr
 - Rust：`cargo check` + `cargo clippy -- -D warnings` 零 warning，`cargo fmt --all` 已执行。
 - 前端：`npm run build`（vue-tsc）零 **error**（warning 允许，须说明原因；禁止 `// @ts-ignore` / `const _unused = xxx` 垃圾代码）。
 
+**每次改动后告警清零（强约束）**：每完成一次修改（不只交付前），都要重跑 Rust 的 `cargo check` 与 `cargo clippy --all-targets --all-features -- -D warnings`，输出必须零 error、零 warning。
+
+- 禁止用 `-A <lint>` / `#[allow(...)]` 豁免现存告警来"假装清零"；告警要么修代码、要么删无用代码/依赖。
+- 遇到基线（非本次改动引入）告警也必须顺手修掉，不能因为"不是我引入的"就保留或豁免——门禁只看当前工作树是否零告警。
+- 唯一允许的例外是规范明确列出的少数 lint（`too_many_arguments`、`needless_doctest_main`），且必须在代码注释里写明豁免原因；禁止全局 `#![allow(clippy::all)]`。
+- 若因工具链升级出现新 lint 告警，同样按上条修复，不得豁免。
+
 ## 行为约束（AI 默认习惯与本规范冲突时以本规范为准）
 
 1. **一次只做一件事**：不顺手重构、不擅自加依赖、不自动扩散修改。旁边代码再丑也别动。

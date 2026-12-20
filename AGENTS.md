@@ -23,7 +23,7 @@ MyTerm 是基于 Tauri 2 + Rust + Vue 3 的桌面终端工作台（本地 Shell�
 
 | 范围 | 命令 | 门槛 |
 | --- | --- | --- |
-| Rust | `cargo check`、`cargo clippy --all-targets --all-features -- -D warnings` | 零 warning；本次改动文件已格式化 |
+| Rust | `cargo check`、`cargo clippy --all-targets --all-features -- -D warnings` | 每次改动后零 error、零 warning；禁止 `-A` / `#[allow]` 豁免现存告警（规范列明例外除外且须注释原因），基线告警也须修复；本次改动文件已格式化 |
 | 前端 | `npm --prefix ./frontend run build` | `vue-tsc` 零 error |
 
 无法自动验证的实机行为（终端渲染、快捷键、原生窗口 / 拖拽）在 `AICHANGELOG.md` 的「验证」项注明需用户实机确认，并列出检查点。

@@ -1,5 +1,14 @@
 # AI 变更记录
 
+## 2026-12-20 规范固化：每次改动后编译告警必须清零
+- 背景/动机：多次用 `-A clippy::needless_range_loop` 绕过基线告警，与「零 warning」门槛冲突。用户要求把「编译警告每次修改后必须清零」写入 skill，作为硬约束固化。
+- 关键改动点：
+  - `.agents/skills/myterm-coding-standard/SKILL.md`：交付门槛下新增「每次改动后告警清零」强约束——每次修改重跑 check + clippy，禁止 `-A` / `#[allow]` 豁免现存告警，基线告警也须修，工具链新增 lint 同样修。
+  - `.agents/skills/myterm-coding-standard/references/rust-standard.md`：总则第 1 条、第 17 节 clippy、第 20 节自检清单同步该规则，自检清单加「未用豁免绕过」一项。
+  - `AGENTS.md`：交付门槛表格的 Rust 行同步「每次改动后零 error/零 warning、禁止豁免、基线告警须修」。
+- 约束与权衡：只改规范文档，不动代码；与已清零的基线告警（`1296f4a`）配套，规则现在可执行。前端 warning 政策保持不变（仅 error 为硬门槛）。
+- 验证：纯文档改动，全文核对引用路径与措辞一致；当前工作树 `cargo clippy --all-targets --all-features -- -D warnings` 不带豁免零告警通过。
+
 ## 2026-12-20 清零基线编译告警（不再用 -A 豁免）
 - 背景/动机：此前多次用 `cargo clippy ... -A clippy::needless_range_loop` 绕过基线告警，违背「改后零 warning」门槛。用户要求编译警告每次修改后清零，先把现存两条清掉。
 - 关键改动点：
