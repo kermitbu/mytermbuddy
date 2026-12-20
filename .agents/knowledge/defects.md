@@ -52,6 +52,7 @@
 | DEF-15 | P2 | 已修复 | 文件穿梭复制完成后目标侧列表不刷新，提示与目录内容不一致 | `dirCompareStore.ts`、`i18n`、`dir_compare.rs` |
 | DEF-16 | P2 | 已修复 | 文件穿梭删除非空目录失败：提示目录不为空 | `local_fs.rs`、`sftp.rs`、`dirCompareStore.ts` |
 | DEF-17 | P1 | 已修复 | 文件穿梭漏复制隐藏项与软链：隐藏文件被开关连带丢弃、软链一律跳过 | `dir_compare.rs`、`dirCompareStore.ts`、`i18n` |
+| DEF-18 | P2 | 已修复 | SSH 会话按空格光标不前进：钩子回显过滤器把末尾空格无限期缓冲 | `session/ssh.rs` |
 
 登记基线：2026-12-18，`dev` 分支工作区。
 
@@ -480,3 +481,29 @@
   - 实际改动落点：`dir_compare.rs` 新增 `LinkMode` / `LinkSpec` / `TransferEntry`、`link_mode_for`（同端同类 + 探测通过才保留）、`resolve_link_path` / `normalize_path_components`（字符串级消解 `..`）、`read_link_spec`、`collect_link_entry`、`probe_link_support`、`create_link` / `create_local_link`、`remove_existing`、`path_exists`、`confirm_overwrite`（抽出冲突决策）、`copy_content`（原 `transfer_one` 的内容复制分支）、`transfer_link`（建链失败按类型分流：文件链回退复制内容、目录链计跳过）；`expand_dirs` 同时接收 `rel_paths` 与 `dir_paths` 并按 LSTAT 重新分类顶层项，隐藏项无条件收集，`Follow` 模式下指向目录的链接把目标当子树继续展开（`MAX_LINK_DEPTH = 16` 打断成环）；`DirCompareTransferDone` 增加 `links`；`DirCompareTransferParams` 删除 `include_hidden`。
   - 前端：`dirCompareStore.ts` 移除 `includeHidden` 入参、`TransferDonePayload` 增加 `links`、新增 `transferDoneMessage` 四选一模板；`i18n` 中/英新增 `dirCompare.shuttleDoneLinks`、`dirCompare.shuttleDoneLinksSkipped` 并把 `shuttleDoneSkipped` 的括号说明改为「悬空/成环链接或同名冲突」。
   - 验证：`cargo test dir_compare` 7 项（Windows 上跳过 `#[cfg(unix)]` 的软链展开用例）通过；`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`npm --prefix ./frontend run build` 通过；AC1-AC6 需实机确认——检查点：①关闭「显示隐藏文件」后穿梭含 `.env` 的目录，目标侧仍有该文件；②本机→本机穿梭软链后目标侧为链接且指向同一目标；③本机 Windows→Linux 主机穿梭软链后落地为实体文件/目录；④Linux 主机→本机 Windows 穿梭软链同上；⑤创建 `loop -> .` 后穿梭，任务完成不卡死且提示带跳过数；⑥四种提示组合分别出现。
+
+### DEF-18（P2）SSH 会话按空格光标不前进：钩子回显过滤器把末尾空格无限期缓冲
+
+- 状态：已修复
+- 发现：2026-12-20（用户报告：「我输入了cd没有幽灵提示，继续输入空格，开始有幽灵提示，但是光标的位置感觉不太对，还跟cd连在一起呢」；随后：「输入一个空格之后，在cd后面还有一个闪烁的光标，在空格后面感觉还有一个不闪的光标」）
+- 影响范围：默认开启 root 预警（`warnRoot: true`）时建立的全部 SSH 会话；敲空格后终端随即空闲的场景。表现为画布光标停在空格所在格（闪烁），提示层补画的光标（不闪）在其右侧一格；此前该现象表现为幽灵提示「粘在 cd 后面」。
+- 涉及位置：`src/session/ssh.rs`：`HookEchoFilter::feed`、`ssh_session_task` 的 `prepare` 闭包（基线 commit 5e0b272）。
+- 触发条件 / 复现步骤：
+  1. 开启 root 预警（默认开启），SSH 连接一台 Linux 主机；
+  2. 提示符处输入 `cd`，再按一次空格；
+  3. 观察光标是否右移一格；此时输入 `Mu` 可见空格其实是生效的，但敲空格当下光标不动。
+- 实际 vs 预期：
+  - 实际：空格回显被过滤器挂起，终端状态里的光标停在 `d` 后面；幽灵提示按缓冲推算落在空格之后，于是同屏出现两枚光标（一闪烁一常亮）。
+  - 预期：空格回显即时进入终端状态，光标前进一格；提示层补画的光标与之重合。
+- 根因：`HookEchoFilter` 的匹配目标 `ROOT_HOOK_CMD` 以空格开头。`feed` 在未进入匹配时遇到与 `target[0]` 相同的字节（即任何空格）会置 `matched = 1` 且**不输出**，等下一个字节到达才判定失配、把空格补回。用户敲空格时远端只回显这一个空格、之后通道空闲，字节永远等不到后续输出 → 终端状态与快照都不前进；而 `remaining` 只有整段回显命中才递减，正常连接后仍有余量，过滤器长期处于匹配状态。空格本身不可见，用户感知为「光标没动」。
+- 修复方向：给回显过滤加时间窗，窗口内保留跨包匹配能力，过期后一律直通并补回滞留前缀。
+- 验收标准：
+  - AC1：root 预警开启的 SSH 会话里，按空格后画布光标立即右移一格，不再出现两枚光标。
+  - AC2：注入钩子的回显仍被剔除（连接瞬间不刷出注入命令原文）。
+  - AC3：回显被拆包时仍能跨包剔除（窗口内）。
+  - AC4：窗口过期瞬间若仍有滞留前缀，该前缀原样出现在输出里，不静默丢字节。
+- 修复记录：
+  - 根因确认：`HookEchoFilter` 字段 `target` 首字节为空格（`ROOT_HOOK_CMD` 以 `" __mt_uid(){"` 开头），`feed` 的 `else if b == self.target[0] { self.matched = 1; }` 分支不输出该字节，且无超时补齐机制。本地会话无此过滤器，故只在 SSH 复现。
+  - 实际改动落点：`src/session/ssh.rs` 的 `HookEchoFilter` 新增 `until: Instant` 与 `WINDOW = 3s`（钩子在连接后约 120ms 注入，回显紧随其后，3s 覆盖慢链路）；`feed` 入口判断窗口过期时，先把 `matched` 滞留的前缀原样补回，再置 `remaining = 0` 直通。新增单测 `hook_echo_filter_passes_trailing_space_after_window`、`hook_echo_filter_flushes_pending_on_expiry`。
+  - 配套前端：`TerminalCanvas.vue` 的提示层锚点改为「画面文本定位的已输入内容末尾」（`typedEndCol`），不再只信快照光标，回显落后时提示不会粘在已输入文字上（见 AICHANGELOG 同日条目）。
+  - 验证：`cargo test session::ssh` 15 项通过（含 2 项新增）；`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo fmt --check` 通过；`npm --prefix ./frontend run build` 通过。AC1/AC2 需实机确认——检查点：①root 预警开启的 SSH 会话按空格光标立即右移、只出现一枚光标；②连接瞬间不出现注入钩子的命令原文；③连续输入 `cd Mu` 等字符回显正常、幽灵提示逐格右移。

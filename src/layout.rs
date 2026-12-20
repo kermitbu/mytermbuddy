@@ -63,7 +63,10 @@ impl LayoutState {
     /// 建表并持有共享连接；连接由 main 统一打开
     pub fn load(db: std::sync::Arc<crate::db::Db>) -> Result<Self, String> {
         {
-            let conn = db.conn.lock().map_err(|_| "界面布局数据库锁失败".to_string())?;
+            let conn = db
+                .conn
+                .lock()
+                .map_err(|_| "界面布局数据库锁失败".to_string())?;
             ensure_schema(&conn).map_err(|e| format!("初始化界面布局表失败: {e}"))?;
         }
         Ok(Self { db })
@@ -72,7 +75,10 @@ impl LayoutState {
     /// 内存库降级：磁盘不可用时布局仍能在本次会话内保存，不阻塞启动
     pub fn in_memory() -> Result<Self, String> {
         let db = std::sync::Arc::new(crate::db::Db::in_memory()?);
-        let conn = db.conn.lock().map_err(|_| "界面布局数据库锁失败".to_string())?;
+        let conn = db
+            .conn
+            .lock()
+            .map_err(|_| "界面布局数据库锁失败".to_string())?;
         ensure_schema(&conn).map_err(|e| e.to_string())?;
         drop(conn);
         Ok(Self { db })
@@ -130,10 +136,7 @@ pub fn get_ui_layout(state: State<'_, LayoutState>) -> Result<Option<LayoutSnaps
 
 /// 保存界面布局（前端布局变化后防抖调用）
 #[tauri::command]
-pub fn set_ui_layout(
-    state: State<'_, LayoutState>,
-    layout: LayoutSnapshot,
-) -> Result<(), String> {
+pub fn set_ui_layout(state: State<'_, LayoutState>, layout: LayoutSnapshot) -> Result<(), String> {
     let conn = lock(&state)?;
     write(&conn, &layout).map_err(|e| format!("保存界面布局失败: {e}"))
 }
@@ -200,8 +203,11 @@ mod tests {
     #[test]
     fn broken_json_falls_back_to_none() {
         let conn = mem();
-        conn.execute("INSERT INTO ui_layout (id, data) VALUES (1, 'not-json')", [])
-            .expect("写入脏数据");
+        conn.execute(
+            "INSERT INTO ui_layout (id, data) VALUES (1, 'not-json')",
+            [],
+        )
+        .expect("写入脏数据");
         assert!(read(&conn).is_none(), "解析失败应按无记录处理");
     }
 }

@@ -32,7 +32,10 @@ fn runtime_version() -> Option<String> {
 
     const CLIENT: &str = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
     let candidates = [
-        (HKEY_LOCAL_MACHINE, format!(r"SOFTWARE\WOW6432Node\{CLIENT}")),
+        (
+            HKEY_LOCAL_MACHINE,
+            format!(r"SOFTWARE\WOW6432Node\{CLIENT}"),
+        ),
         (HKEY_LOCAL_MACHINE, format!(r"SOFTWARE\{CLIENT}")),
         (HKEY_CURRENT_USER, format!(r"Software\{CLIENT}")),
     ];
@@ -80,9 +83,7 @@ fn read_pv(root: windows::Win32::System::Registry::HKEY, subkey: &str) -> Option
 #[cfg(windows)]
 fn prompt_install() -> bool {
     use windows::core::PCWSTR;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO};
 
     let text = to_wide(
         "未检测到 Microsoft Edge WebView2 运行时，MyTerm 无法启动。\n\n\

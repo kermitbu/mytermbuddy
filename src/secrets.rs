@@ -198,7 +198,11 @@ fn cleanup_source(source: &Path) {
     };
     // 只删确定为空的旧配置文件，避免误删用户手动放入的内容
     let legacy_json = parent.join("config.json");
-    if legacy_json.metadata().map(|m| m.len() == 0).unwrap_or(false) {
+    if legacy_json
+        .metadata()
+        .map(|m| m.len() == 0)
+        .unwrap_or(false)
+    {
         let _ = std::fs::remove_file(&legacy_json);
     }
     // remove_dir 仅在目录为空时成功，非空则保留

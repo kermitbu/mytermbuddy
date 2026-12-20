@@ -334,7 +334,7 @@ pub fn show_open_with_dialog(path: String) -> Result<(), String> {
             CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
         };
         use windows::Win32::UI::Shell::{
-            OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OPENASINFO, SHOpenWithDialog,
+            SHOpenWithDialog, OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OPENASINFO,
         };
 
         let shell_path = normalize_shell_path(&path);
@@ -360,7 +360,10 @@ pub fn show_open_with_dialog(path: String) -> Result<(), String> {
             }
             let _com = ComGuard(true);
 
-            let wide: Vec<u16> = shell_path.encode_utf16().chain(std::iter::once(0)).collect();
+            let wide: Vec<u16> = shell_path
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
             let info = OPENASINFO {
                 pcszFile: PCWSTR(wide.as_ptr()),
                 // pcszClass 留空：按文件扩展名（而非 ProgID）确定候选应用列表

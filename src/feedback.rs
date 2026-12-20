@@ -454,10 +454,12 @@ pub fn feedback_read_image(paths: Vec<String>) -> Result<Vec<String>, String> {
             .map(|e| e.to_ascii_lowercase())
             .filter(|e| ALLOWED.contains(&e.as_str()))
             .ok_or_else(|| format!("不支持的图片格式：{path}"))?;
-        let meta =
-            std::fs::metadata(file).map_err(|e| format!("读取图片失败（{path}）：{e}"))?;
+        let meta = std::fs::metadata(file).map_err(|e| format!("读取图片失败（{path}）：{e}"))?;
         if meta.len() as usize > MAX_SHOT_BYTES {
-            let name = file.file_name().and_then(|n| n.to_str()).unwrap_or(path.as_str());
+            let name = file
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(path.as_str());
             return Err(format!("图片超过 10MB：{name}"));
         }
         let bytes = std::fs::read(file).map_err(|e| format!("读取图片失败（{path}）：{e}"))?;

@@ -1,5 +1,57 @@
 # AI 变更记录
 
+## 2026-12-20 SSH 模糊 cd 基准确认只认 POSIX 绝对路径，并补诊断埋点
+- 背景/动机：SSH 会话里 `cd R` / `cd Ru` / `cd Py` 都按原命令执行、shell 报「没有那个文件或目录」，本地 Git Bash 同样操作能命中。本地会通过 `session_cwd` 取进程真实 cwd（绝对路径），SSH 没有这个来源，基准来自「tab 上的 cwd → 会话起始 home → 逐条 cd 推算」。若 tab 的 cwd 不是 POSIX 绝对路径，基准会变成相对路径或本地盘符，`sftp_list` 直接失败 → 候选为空 → 模糊跳转静默退化为原命令。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue`
+  - `ensureCdHome`：SSH 会话只在 tab 的 cwd 以 `/` 开头时才采用，否则退回 `sftp_cwd` 的会话 home；
+  - `resolveCdBase`：SSH 会话丢弃非 POSIX 绝对的跟踪结果（`getSessionCwd`），避免污染基准；
+  - `planFuzzyCd` 与回车超时分支增加 `ct()` 诊断埋点（`FUZZY_CD base=… names=… hits=…`、`FUZZY_CD_TIMEOUT`），开启 `enableDiagnostics` 后可从 `cursor-trace.log` 直接看出基准、候选数与是否解析超时。
+- 约束与权衡：只改变「什么时候信任 cwd 来源」，不做路径猜测；诊断日志受 `enableDiagnostics` 开关门控，关闭时零开销。
+- 知识同步：无结构变化；排查方法沿用 `defects.md` 里的诊断工具约定。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①SSH 会话在 `~/Workspace` 下 `cd Ru` 能改写为 `cd RustWork`；②若仍不生效，开启诊断后复现一次，日志里 `FUZZY_CD base=` 应显示为 `/home/...` 绝对路径。
+
+## 2026-12-20 SSH 钩子回显过滤器挂起末尾空格，导致按空格光标不前进（DEF-18）
+- 背景/动机：SSH 会话里输入 `cd` 再敲空格，画布光标停在 `d` 后面不动，而提示层补画的光标已经落在空格之后，同屏出现两枚光标（一闪烁一常亮）；幽灵提示也因此看起来「粘在 cd 上」。本地会话正常，仅 SSH 复现。
+- 根因：默认开启 root 预警时会给远端注入 shell 钩子，注入串 `ROOT_HOOK_CMD` 以空格开头。`HookEchoFilter::feed` 在未进入匹配状态时，遇到与 `target[0]` 相同的字节（任何空格）就置 `matched = 1` 且不输出，等下一个字节到达判失配才把空格补回。用户敲空格时远端只回显这一个空格、随后通道空闲，字节永远等不到「下一个字节」→ 终端状态与快照的光标都不前进（空格不可见，表现为「按空格光标没动」）。
+- 关键改动点：`src/session/ssh.rs`
+  - `HookEchoFilter` 新增 `until: Instant` 字段与 `WINDOW = 3s`：钩子在连接后约 120ms 注入、回显紧随其后，窗口内保留跨包匹配能力，过期后不再匹配用户输入；
+  - `feed` 入口在窗口过期时先把 `matched` 滞留的前缀原样补回输出（过滤失败只退化成显示原文，不静默丢字节），再置 `remaining = 0` 直通；
+  - 新增单测 `hook_echo_filter_passes_trailing_space_after_window`、`hook_echo_filter_flushes_pending_on_expiry`。
+- 约束与权衡：窗口 3s 足以覆盖慢链路下的回显，又远短于用户开始输入的时间；极端情况下回显晚于 3s 到达会退化成显示注入命令原文（与既有「失败只退化成显示原文」策略一致，仅一次连接瞬间的观感问题）。
+- 知识同步：`.agents/knowledge/defects.md` 登记 DEF-18（含根因、改动落点、验收与验证）。
+- 验证：`cargo test session::ssh` 15 项通过（含 2 项新增）；`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo fmt --check` 通过；`npm --prefix ./frontend run build` 通过。需实机确认：①root 预警开启的 SSH 会话按空格后光标立即右移一格、只出现一枚光标；②连接瞬间不出现注入钩子的命令原文；③继续输入 `cd Mu` 等字符回显正常、幽灵提示逐格右移。
+
+## 2026-12-20 幽灵提示锚点改用「已输入内容末尾」，回显落后时不再粘住已输入文字
+- 背景/动机：SSH 会话里输入 `cd` 再敲空格后，幽灵提示与它的补画光标仍紧贴 `d` 后面（`cd|Music`），看不到空格占位，观感像「空格没让光标前移、提示粘在 cd 上」。根因是 `updateHintPos` 以快照光标做锚点：`snapshot.cursor_x` 来自远端回显，按键（含空格）先于回显进入前端，锚点就落在最后一个已回显的字符之后，正好是空格所在的格。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue`
+  - 新增 `typedEndCol()`：在光标所在行用画面文本定位 `lineBuf`（缓存最近 24 个前缀，兼容只有尾部未回显的情况），返回「已回显部分 + 未回显尾部」的结束列；行编辑态（方向键/Home 等）、alt-screen、命令已折行时返回 -1，交由快照光标兜底。
+  - `updateHintPos` 的横向锚点改为 `max(typedEndCol, snapshot.cursor_x)`：回显落后时按缓冲推算出空格之后那一格；shell 侧补全让行内容更长时仍以光标为准；回显追上后锚点不回跳。
+- 约束与权衡：只改提示层（幽灵文字与候选浮层共用的锚点）的横向位置，不动光标绘制、不动后端快照；`typedEndCol` 仅在提示可见时调用，单次开销为一行文本扫描 + 最多 24 次子串查找，不进 16ms 绘制热路径。
+- 知识同步：无结构变化，`.agents/knowledge/frontend-map.md` 的既有说明（幽灵文字随提示层右移）仍然成立。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①SSH 会话输入 `cd` 再敲空格，幽灵显示为 `cd Music`（`cd` 与 `Music` 之间留出空格位）；②继续输入 `cd Mu`、`cd Mus` 时幽灵位置逐格右移、不重叠；③按下 ←/Home 等行编辑键后提示位置随光标而非按缓冲推算；④本地 Git Bash / PowerShell 会话行为与之前一致。
+
+## 2026-12-20 幽灵提示保留续写空格并在提示层补画光标
+- 背景/动机：输入 `cd` 后提示 `cd Music`，续写部分是「 Music」；幽灵文字按 DOM 文本渲染时开头的空格被折叠，显示成 `cdMusic`，与本机一致的行内间距对不上。用户敲下空格后，幽灵的首个可见字符仍停在原列（空格被建议文本吸收），加上幽灵文字盖住了画布光标，看起来像「空格没有让光标前移」。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue`
+  - 空格被 IME 守卫吞掉：部分输入法（微软拼音等）在无组字状态下也会给空格带上 `isComposing` / `keyCode 229`，原逻辑一律丢弃，导致命令行里敲不出空格（表现为「按空格光标不前进」）。改为以组件自己的 `composing` 标记为组字权威，未组字时空格按普通字符下发；组字中仍被拦截；
+  - `syncLineBufFromGrid` 不再 `trim` 回显文本，命令行末尾的空格（`cd `）能同步进按键缓冲，幽灵提示与光标位置不再少算一格；`resolveSubmittedText` 在解析前统一裁掉行尾空格，避免尾随空格被当成参数；
+  - `.term-ghost-text` 增加 `white-space: pre`，保留续写文本开头的空格；
+  - 新增 `ghostCaretStyle()` 与 `.term-ghost-caret`：提示可见时在幽灵起点（即光标格）按设置里的光标样式（bar / underline / block，块状用半透明避免盖住首字）与主题光标色补画一枚光标，输入任何字符（含空格）都能看到光标前进一格。
+- 约束与权衡：只在该 pane 处于激活态时补画，群发分块等未激活 pane 不显示；补画的光标不参与画布闪烁（提示显示期间光标为常亮），避免与画布光标同时闪烁出现两枚光标；提示层的纵向基线补偿（`translateY(0.07em)`）同样作用于这枚光标。
+- 知识同步：`.agents/knowledge/frontend-map.md` 的 `TerminalCanvas.vue` 条目补充「提示浮层补画光标」。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①输入 `cd` 时幽灵显示为 `cd Music`（与已输入内容之间有一个空格）；②敲空格后光标可见地右移一格，幽灵文字位置不再显得「粘住」；③bar / underline / block 三种光标样式下补画的光标外观与设置一致。
+
+## 2026-12-20 SSH 会话的幽灵提示 / cd 路径补全 / 模糊跳转对齐本机体验
+- 需求要点：SSH 会话里幽灵提示不出现或明显滞后、cd 模糊跳转不生效或跳错目录、浮层与幽灵文字定位和本机不一致；要求在不注入远端 shell 的前提下对齐到本机体验（用户确认：不改远端环境，只把可推断信息做到最好；远端默认 bash）。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue`
+  - 模糊 cd 的目录清单改为复用 cd 补全缓存 `fetchCdDirNames`（只含目录、已按 shell 翻译路径），不再每次回车都新开 SFTP 通道 `sftp_list`；SSH 解析等待上限由 300ms 放宽到 `FUZZY_CD_TIMEOUT_SSH_MS`（800ms），本机仍是 300ms；
+  - 回车改写的判定不再要求「画面文本 === 按键缓冲」：改用 `resolveSubmittedText` 合成「画面为权威 + 按键缓冲补齐回显尾部」的完整命令，SSH 回显滞后时模糊跳转与跨平台路径改写不再静默失效；新增 `tabSinceInput`，回显滞后期间按过 Tab（shell 可能已改写输入行）时保守放弃改写，避免退格数算错删坏命令；
+  - 基准目录未知（SSH 首帧 `sftp_cwd` 失败等）时不再把相对路径拼成根目录：`parseCdListPath` 空参数回退「交给后端取 home」、带子路径放弃列举，`advanceCdBase` 保持基准为空等下次重试；`fetchCdDirNames` 失败结果不再写缓存，下一次输入即可重试；
+  - `updateHintPos` 在回显落后于按键时（光标仍停在输入起点行、画面文本短于缓冲）按「输入起点 + 缓冲显示宽度」推算幽灵文字与浮层锚点，命令行折行时回退光标位置，消除 SSH 下「先画在旧位置再跳一格」。
+- 约束与权衡：不注入 OSC 7 / PROMPT_COMMAND，SSH 远端 cwd 仍靠会话起始目录 + `cd` 推算（复合命令已支持），shell 内的别名 / 函数 / 子 shell 改目录无法感知，属残留限制；SSH 解析上限放宽后，最坏情况下回车被推迟最多 0.8s，且只在模糊解析确实在途时发生；目录清单只含目录（旧实现本机侧会把文件也送去匹配），`cd` 结果只会是目录。
+- 知识同步：`.agents/knowledge/frontend-map.md` 的 `TerminalCanvas.vue` 条目补充模糊 cd 的基准目录退化、缓存复用、SSH 等待上限与改写判定口径；`ipc-and-events.md` 无 command / event 变化，无需改动。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认（AC）：①SSH `cd ` 出现远端当前目录下的子目录幽灵提示，与本机一致；②SSH `cd /tmp && ls` 后再 `cd ` 列出 `/tmp` 子目录；③SSH 单独命中时直接进入目标目录、并列时弹「选一个目录」，慢链路下仍生效；④SSH 快速输入后立即回车（回显未追上）仍命中模糊跳转；⑤打字时幽灵/浮层始终贴合已输入内容末尾；⑥远端 SFTP 不可用时不做改写、回车正常执行原命令。
+
 ## 2026-12-20 文件穿梭复制过程中实时刷新目标侧
 - 背景/动机：复制大目录（node_modules 量级）要跑数分钟，而目标栏只在「下发任务瞬间」与「整批结束」各刷新一次；下发瞬间的刷新往往早于后端建目录，于是用户看到的是「进度已 65%、右边还是复制前的旧内容」，误以为没有复制过去。
 - 关键改动点：`frontend/src/stores/dirCompareStore.ts`

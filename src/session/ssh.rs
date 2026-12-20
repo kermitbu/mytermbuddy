@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ring::rand::SecureRandom;
 use russh::client::{self, ChannelOpenHandle, Config, Handler, Msg, Session};
@@ -772,11 +772,22 @@ struct HookEchoFilter {
     swallow_eol: bool,
     /// 剩余可剔除次数，用尽后直通。
     remaining: usize,
+    /// 匹配窗口截止时刻：回显在注入后极短时间内到达，过期后一律直通。
+    ///
+    /// 必须有这个窗口：`target` 以空格开头（注入串首个字节就是空格），过滤器会把
+    /// 「末尾的空格」当成潜在回显缓冲起来，等下一字节到达才原样吐出。用户敲空格时
+    /// 远端只回显一个空格、之后终端空闲，这个空格被无限期挂起，进不了终端状态——
+    /// 光标不前进（空格本身不可见，表现为「按了空格光标没动」），此时幽灵提示与
+    /// 画布光标会分列两格。窗口过后不再匹配，用户输入的空格照常显示。
+    until: Instant,
 }
 
 impl HookEchoFilter {
     /// 注入串通常回显两次（line discipline 一次、readline 一次），留一倍余量。
     const MAX_ECHOES: usize = 4;
+    /// 匹配窗口：钩子在连接后约 120ms 注入，回显紧随其后；3s 足够覆盖慢链路，
+    /// 又远短于用户开始输入的时间。
+    const WINDOW: Duration = Duration::from_secs(3);
 
     fn new() -> Self {
         Self {
@@ -784,11 +795,23 @@ impl HookEchoFilter {
             matched: 0,
             swallow_eol: false,
             remaining: Self::MAX_ECHOES,
+            until: Instant::now() + Self::WINDOW,
         }
     }
 
     /// 喂入一段远端输出，返回剔除回显后的字节；跨包保持匹配状态。
     fn feed(&mut self, chunk: &[u8]) -> Vec<u8> {
+        // 窗口过期：把可能滞留的前缀原样吐出（过滤失败只退化成显示原文），此后全部直通。
+        // 不做这一步的话，空闲时最后到达的那个空格会永远卡在过滤器里。
+        if Instant::now() >= self.until {
+            let mut out = Vec::with_capacity(chunk.len() + self.matched);
+            out.extend_from_slice(&self.target[..self.matched]);
+            self.matched = 0;
+            self.swallow_eol = false;
+            self.remaining = 0;
+            out.extend_from_slice(chunk);
+            return out;
+        }
         let mut out = Vec::with_capacity(chunk.len());
         let mut i = 0;
         while i < chunk.len() {
@@ -1142,7 +1165,8 @@ async fn ssh_session_task(
     // 密码提示识别：规则在会话启动时读一次（设置页修改后对新开终端生效）；
     // 群发专用会话（bc_ 前缀）是分块执行容器，不参与密码提示交互。
     let prompt_matcher = crate::password_prompt::PromptMatcher::new(
-        &app.state::<crate::config::ConfigState>().password_prompt_rules(),
+        &app.state::<crate::config::ConfigState>()
+            .password_prompt_rules(),
     );
     let detect_prompt = !session_id.starts_with("bc_");
     let mut prompt_line = String::new();
@@ -1301,6 +1325,7 @@ mod tests {
         apply_buffered_and_resize, parse_x11_display, HookEchoFilter, OscScanner, ROOT_HOOK_CMD,
     };
     use crate::terminal::TermState;
+    use std::time::Instant;
 
     /// root 上报 OSC 序列：ESC ] 777 ; R|U BEL
     fn osc(payload: u8) -> Vec<u8> {
@@ -1323,8 +1348,14 @@ mod tests {
         let reversed_history = reversed.snapshot("p").history_rows;
 
         assert_eq!(ordered_history, 2, "旧尺寸下 3 行输出产生的历史应保留");
-        assert_eq!(reversed_history, 0, "反序对照：3 行输出直接落在新尺寸可见区");
-        assert_ne!(ordered_history, reversed_history, "顺序影响结果，证明铁律必要");
+        assert_eq!(
+            reversed_history, 0,
+            "反序对照：3 行输出直接落在新尺寸可见区"
+        );
+        assert_ne!(
+            ordered_history, reversed_history,
+            "顺序影响结果，证明铁律必要"
+        );
     }
 
     #[test]
@@ -1472,5 +1503,26 @@ mod tests {
         broken.push(b'X');
         let out = f.feed(&broken);
         assert_eq!(out, broken, "不完整回显应原样保留，不误删正文");
+    }
+
+    /// 窗口过期后末尾空格必须直通：用户敲空格时远端只回显一个空格、终端随即空闲，
+    /// 若仍按「潜在回显」挂起，这个空格永远到不了终端状态 → 光标不前进。
+    #[test]
+    fn hook_echo_filter_passes_trailing_space_after_window() {
+        let mut f = HookEchoFilter::new();
+        f.until = Instant::now(); // 窗口已过期（注入回显早已过去）
+        let line = b"kermit@host:~$ cd ";
+        assert_eq!(f.feed(line), line, "窗口过期后空格应原样下发");
+        assert_eq!(f.feed(b" "), b" ", "后续空格同样不得被挂起");
+    }
+
+    /// 过期瞬间仍有滞留前缀（回显还没到）：把它原样补回输出，不静默丢字节。
+    #[test]
+    fn hook_echo_filter_flushes_pending_on_expiry() {
+        let mut f = HookEchoFilter::new();
+        // 空格等于 target 首字符：窗口内先挂起，等下一字节判定
+        assert!(f.feed(b" ").is_empty(), "窗口内应挂起待判定");
+        f.until = Instant::now();
+        assert_eq!(f.feed(b"ok"), b" ok", "过期后补回滞留前缀并直通");
     }
 }

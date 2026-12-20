@@ -776,28 +776,29 @@ pub fn spawn_local_session(
     // 改为在 PTY 首帧输出后由 term_task 写入一次 `source ble.sh`（官方支持的运行中 attach），
     // 既不改启动语义、也不污染用户 ~/.bashrc。zsh / fish 等非 bash shell 完全不受影响。
     let mut command = resolve_command(shell, &exec_override);
-    let startup_inject: Option<Vec<u8>> =
-        if shell_enhancement && enhancement_applicable(shell, exec_override.as_deref()) {
-            match resolve_blesh_path(&app) {
-                Some(ble) => {
-                    // ble.sh 需要 256 色以上终端能力声明
-                    command.env("TERM", "xterm-256color");
-                    Some(ble_source_command(&ble))
-                }
-                None => {
-                    log::warn!(
+    let startup_inject: Option<Vec<u8>> = if shell_enhancement
+        && enhancement_applicable(shell, exec_override.as_deref())
+    {
+        match resolve_blesh_path(&app) {
+            Some(ble) => {
+                // ble.sh 需要 256 色以上终端能力声明
+                command.env("TERM", "xterm-256color");
+                Some(ble_source_command(&ble))
+            }
+            None => {
+                log::warn!(
                         "Shell 增强已开启但未找到 ble.sh：请将其放到 resources/blesh 或 ~/.local/share/blesh"
                     );
-                    None
-                }
+                None
             }
-        } else {
-            if shell_enhancement {
-                // ble.sh 只支持 bash：zsh / fish / cmd / powershell 等保持原生行为，不注入
-                log::debug!("Shell 增强仅支持 bash，当前 shell={shell:?} 跳过注入");
-            }
-            None
-        };
+        }
+    } else {
+        if shell_enhancement {
+            // ble.sh 只支持 bash：zsh / fish / cmd / powershell 等保持原生行为，不注入
+            log::debug!("Shell 增强仅支持 bash，当前 shell={shell:?} 跳过注入");
+        }
+        None
+    };
     // 中文 Windows（尤其 Win10 1809）的 Git Bash/MSYS2 若落在 C/GBK locale，bash readline
     // 会按字节处理 UTF-8 中文：退格一次只删 1/3 字节并只回退 1 列（中文宽 2 列），
     // 表现为「删掉半个字、后续整体错乱」——而输入本身经 write_session 写完整 UTF-8 字节、
@@ -951,7 +952,8 @@ async fn term_task(
     // 密码提示识别：规则只在会话启动时读一次（设置页修改后对新开终端生效）；
     // 群发专用会话（bc_ 前缀）是分块执行容器，不参与密码提示交互。
     let prompt_matcher = crate::password_prompt::PromptMatcher::new(
-        &app.state::<crate::config::ConfigState>().password_prompt_rules(),
+        &app.state::<crate::config::ConfigState>()
+            .password_prompt_rules(),
     );
     let detect_prompt = !session_id.starts_with("bc_");
     // 跨 tick 复用的光标行缓冲与「上次命中的提示」，仅状态翻转时推 IPC

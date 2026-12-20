@@ -2597,6 +2597,9 @@ let lineBuf = "";
 /** 缓冲是否已不可信：方向键 / Home / End / 删除 / Ctrl 编辑键由 shell 处理，
  *  会移动光标或改写行内容，缓冲不再与画面逐字对应（Enter 时只拿它补全回显滞后） */
 let bufferStale = false;
+/** 本次输入期间是否按过 Tab：Shell 侧补全会改写输入行，回显滞后时无法确认行上内容，
+ *  回车改写的退格数会算错，故此时保守放弃改写（见 Enter 分支的 rewritable） */
+let tabSinceInput = false;
 const history = useCommandHistoryStore();
 /** 当前会话的 shell 类别（cmd / powershell / gitbash / wsl / ssh）：
  *  SSH 会话统一记为 ssh，本地按主机 shell 标识归类（WSL 各发行版归为 wsl）。
@@ -2646,6 +2649,7 @@ const resetInputTracking = () => {
   inputStartCol = 0;
   inputStartLineNo = -1;
   bufferStale = false;
+  tabSinceInput = false;
   curSpanSig = "";
   curSpans = [];
 };
@@ -2782,9 +2786,11 @@ const readInputLine = (): string | null => readInputSpan()?.text ?? null;
 const resolveSubmittedText = (span: InputSpan | null): string => {
   const buf = lineBuf.replace(/\s+$/, "");
   if (!span) return buf;
-  return !bufferStale && buf.length > span.text.length && buf.startsWith(span.text)
+  // 画面文本保留行尾空格（同步缓冲用），提交/解析前统一裁掉，避免把 `cd ` 的尾随空格当参数
+  const shown = span.text.replace(/\s+$/, "");
+  return !bufferStale && buf.length > shown.length && buf.startsWith(shown)
     ? buf
-    : span.text;
+    : shown;
 };
 
 /**
@@ -2797,7 +2803,9 @@ const syncLineBufFromGrid = (snap: TermSnapshot) => {
   const viewRow = snap.cursor_y - snap.display_offset;
   const line = lineAtSnapshotRow(snap, viewRow);
   if (!line) return;
-  const text = rowSubText(line.runs, inputStartCol, snap.cursor_x).trim();
+  // 不 trim：命令行末尾的空格是真实输入（`cd ` 后面的空格），截掉会让幽灵提示与光标
+  // 少算一格，表现为「敲了空格但提示不动」；这里只取光标之前的内容，不含行尾填充
+  const text = rowSubText(line.runs, inputStartCol, snap.cursor_x);
   if (bufferStale) {
     // 行编辑态（上/下箭头召回历史、Ctrl+R 等）：命令由 shell 直接回显，与旧 lineBuf
     // 不是前缀关系（历史命令之间互不为前缀）。此时画面是权威，整体替换而非追加，
@@ -3136,28 +3144,93 @@ const ghostText = computed(() => {
 });
 
 /**
- * 一次算好两种提示的位置：幽灵文字落在光标格（紧贴已输入文字），列表弹窗展开在光标下一行
- * （底部空间不足时翻到光标上方）。两者都随光标 / 滚动 / pane 宽度实时更新。
+ * 提示层补画的光标样式：幽灵文字从光标所在格开始绘制，会把画布上的光标盖住——
+ * SSH 回显慢或敲空格时，用户看不出光标有没有前进。这里按设置里的光标样式与主题光标色
+ * 在提示层补一枚，位置就是光标格，保证「输入一个字符 → 光标前进一格」始终可见。
+ */
+const ghostCaretStyle = () => {
+  // 直接取主题光标色：主题切换后重新求值，不依赖启动时缓存的 CURSOR_COLOR
+  const color = getTheme(cfg.config.theme).term.cursor;
+  const style = cfg.config.cursorStyle;
+  if (style === "bar") {
+    return {
+      width: `${Math.max(1, Math.round(cellW * 0.14))}px`,
+      height: `${cellH}px`,
+      top: "0",
+      background: color,
+    };
+  }
+  if (style === "underline") {
+    return {
+      width: `${cellW}px`,
+      height: "2px",
+      top: `${Math.max(0, cellH - 2)}px`,
+      background: color,
+    };
+  }
+  // 块状：半透明，避免完全盖住续写文本的首字
+  return {
+    width: `${cellW}px`,
+    height: `${cellH}px`,
+    top: "0",
+    background: color,
+    opacity: "0.35",
+  };
+};
+
+/**
+ * 已输入内容末尾之后那一格的内容区列号（不含 gutter）；无法判断时返回 -1。
+ *
+ * 优先用画面文本定位：SSH 回显落后于按键时快照光标还停在已输入的字符里，敲下空格也只是
+ * 「空格回显还没到」，按光标定位会把幽灵/浮层画在空格所在的格上，看起来像「空格没生效、
+ * 提示粘在 cd 后面」；提示符末尾的空格偶尔也会让输入起点记早一格，按「起点 + 缓冲宽度」
+ * 推算同样会偏。画面文本 + 缓冲里尚未回显的尾部合起来算，两种情况都能落到正确格。
+ */
+const typedEndCol = (snap: TermSnapshot, row: number): number => {
+  if (snap.is_alt || bufferStale || inputStartRow < 0 || row !== inputStartRow) return -1;
+  // 折行后命令已跨行，缓冲宽度推算会跑出画布，交给快照光标
+  if (inputStartCol + textCells(lineBuf) >= cols) return -1;
+  const line = lineAtSnapshotRow(snap, row);
+  if (!line) return -1;
+  const shown = rowSubText(line.runs, 0, cols);
+  // 回显通常只落后最后几个字符：从整段缓冲往前退，最多试 24 次，长命令粘贴也不放大开销
+  const stop = Math.max(0, lineBuf.length - 24);
+  for (let n = lineBuf.length; n >= stop; n--) {
+    const typed = lineBuf.slice(0, n);
+    if (!typed.trim()) break;
+    const at = shown.lastIndexOf(typed);
+    if (at < 0) continue;
+    // 画面里找到的那一段 + 缓冲里尚未回显的尾部（敲了空格还没回显时正是这 1 格）
+    return textCells(shown.slice(0, at)) + textCells(typed) + textCells(lineBuf.slice(n));
+  }
+  // 画面还没有任何已输入字符（首字符回显未到）：按输入起点 + 缓冲宽度推算
+  return inputStartCol + textCells(lineBuf);
+};
+
+/**
+ * 一次算好两种提示的位置：幽灵文字落在已输入内容末尾的空白格（紧贴已输入文字），
+ * 列表弹窗展开在光标下一行（底部空间不足时翻到光标上方）。两者都随光标 / 滚动 / pane 宽度实时更新。
  */
 const updateHintPos = () => {
   const canvas = canvasEl.value;
   if (!canvas || !snapshot) return;
   const rect = canvas.getBoundingClientRect();
   const gw = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) * cellW;
-  const cursorX = gw + snapshot.cursor_x * cellW + contentShiftX();
   const cursorRow = cursorScreenRow();
   const cursorY =
     (cursorRow >= 0 ? cursorRow : snapshot.cursor_y - snapshot.display_offset) * cellH;
-  // 幽灵文字直接落在光标所在格：该格是尚未输入内容的空白格，与已输入文字紧贴，
-  // 视觉上就是「接着往后写」；再右移一格会与已输入字符之间空出一格，观感断裂。
-  const ghostLeft = cursorX;
+  // 锚点 = 已输入内容末尾的空白格（该格尚未输入内容，与已输入文字紧贴，视觉上就是「接着往后写」）；
+  // 与快照光标取较大者：shell 侧补全让行内容比缓冲更长时光标更靠右，仍以光标为准
+  const endCol = typedEndCol(snapshot, cursorRow);
+  const anchorCol = endCol >= 0 ? Math.max(endCol, snapshot.cursor_x) : snapshot.cursor_x;
+  const ghostLeft = gw + anchorCol * cellW + contentShiftX();
   const ghost = ghostPos.value;
   if (ghost.left !== ghostLeft || ghost.top !== cursorY) {
     ghostPos.value = { left: ghostLeft, top: cursorY };
   }
-  // 列表宽度自适应 pane（240~560px）；左边界跟随光标格，但保证右侧不超出 pane
+  // 列表宽度自适应 pane（240~560px）；左边界跟随锚点，但保证右侧不超出 pane
   const width = Math.min(560, Math.max(240, rect.width - 8));
-  const left = Math.min(cursorX, Math.max(0, rect.width - width - 4));
+  const left = Math.min(ghostLeft, Math.max(0, rect.width - width - 4));
   const boxH = hintRowCount() * SUGGEST_ROW_H + 24; // 24 ≈ 内边距 + 底部提示行
   const above = cursorY + cellH + 4 + boxH > rect.height;
   // 向上弹出：锚定「底边」到光标上方一格（bottom 固定），高度变化时底角不动；
@@ -3251,12 +3324,17 @@ const parseCdListPath = (prefix: string): CdDirTarget | null => {
   if (!arg && currentShell.value === "wsl") return { dirPath: "", query: "" };
 
   let raw = arg;
+  // 起始目录未知时无法展开 `~/x`：宁可不列，也不要把 x 拼到根目录下
+  if (!cdHomeDir && raw.startsWith("~/")) return null;
   if (raw.startsWith("~/")) raw = joinCdPath(cdHomeDir, raw.slice(2));
   if (/^[a-zA-Z]:$/.test(raw)) raw += "/";
   // 折叠 . / .. 会吃掉结尾分隔符，先记下「列举该目录本身」的意图
   const trailingSep = raw === "" || /[\\/]$/.test(raw);
 
   const absolute = isAbsPath(raw) || raw.startsWith("\\\\") || raw.startsWith("//");
+  // 基准目录未知（SSH 首发 sftp_cwd 失败 / 本地取 cwd 失败）：相对路径不能拼成根目录，
+  // 空参数照旧交给后端回退到 home，带子路径则放弃列举，避免列到错误目录
+  if (!absolute && !cdBaseDir) return raw ? null : { dirPath: "", query: "" };
   const combinedRaw = absolute ? normCdPath(raw) : joinCdPath(cdBaseDir, normCdPath(raw));
   // 折叠 . / ..，语义与 resolveCdAbsolutePath 一致；盘符映射是后端职责，这里不处理
   const root = /^([A-Za-z]:\/|\/)/.exec(combinedRaw)?.[1] ?? "";
@@ -3288,6 +3366,7 @@ const fetchCdDirNames = async (dirPath: string): Promise<string[]> => {
 
   const task = (async () => {
     let names: string[] = [];
+    let failed = false;
     try {
       if (props.ssh && props.sessionId) {
         const entries = await invoke<{ name: string; is_dir: boolean }[]>("sftp_list", {
@@ -3305,11 +3384,13 @@ const fetchCdDirNames = async (dirPath: string): Promise<string[]> => {
         names = names.filter((name) => !name.startsWith("."));
       }
     } catch (err) {
-      // 列目录失败（WSL1 无 UNC / 无权限 / 连接中）静默降级为无候选
+      // 列目录失败（WSL1 无 UNC / 无权限 / SSH 刚连接）静默降级为无候选；
+      // 失败结果不入缓存，下一次输入即可重试（SSH 建连竞态下首帧常失败）
       console.warn("读取 cd 目录候选失败：", err);
+      failed = true;
       names = [];
     }
-    dirNamesCache.set(dirPath, { names, ts: Date.now() });
+    if (!failed) dirNamesCache.set(dirPath, { names, ts: Date.now() });
     dirNamesInFlight.delete(dirPath);
     return names;
   })();
@@ -3741,8 +3822,13 @@ const onKeydown = (e: KeyboardEvent) => {
     return;
   }
   // IME 组字中（拼音/仮名尚未上屏）：不能 preventDefault，否则输入法候选窗与上屏被打断，
-  // 表现为「无法输入中文」。keyCode 229 是部分浏览器组字期间 keydown 的标记
-  if (composing || e.isComposing || e.keyCode === 229) return;
+  // 表现为「无法输入中文」。keyCode 229 是部分浏览器组字期间 keydown 的标记。
+  // 例外：空格。部分输入法（如微软拼音）在「无组字」状态下也会给空格打上 229/isComposing，
+  // 按 229 一律丢弃会导致命令行里敲不出空格（表现为「按空格光标不前进」）；
+  // 组件自己的 composing 标记才是组字权威（compositionstart/end 维护），
+  // 没有真实组字时空格照常作为普通字符下发，组字中仍由 composing 拦下。
+  if (composing) return;
+  if ((e.isComposing || e.keyCode === 229) && e.key !== " ") return;
   // 用回车从输入法候选窗选词：compositionend 会紧跟一个 Enter keydown，必须吞掉。
   // 只在「刚有文本上屏」+「与 compositionend 属于同一手势」时吞一次：
   // 选词上屏（空格/数字）后用户紧接着按下的真实回车是独立手势，不能被误吞；
@@ -4050,24 +4136,43 @@ const onKeydown = (e: KeyboardEvent) => {
     afterWrite = pendingAcceptWrite;
     pendingAcceptWrite = null;
     ct(`ENTER_GENERIC pending=${!!afterWrite} dismissed=${suggestDismissed}`);
-    // 按字符数退格改写的前提：画面命令与按键缓冲完全一致（光标在行尾、shell 未做过补全、
-    // 视口停在实时底部），否则删错内容的风险高于收益。
-    const gridLine = readInputLine();
+    // 改写前提：能得到「shell 输入行上真实存在的完整命令」。SSH 回显常落后于按键，
+    // 直接用画面文本会判定不可改写，模糊跳转与跨平台路径改写都会静默失效；
+    // 因此以画面为权威、用按键缓冲补齐回显缺的尾部（两者一致时与旧行为等价）。
+    const liveBottom =
+      !!props.sessionId && !!snapshot && !snapshot.is_alt && snapshot.display_offset === 0;
+    const inputSpan = liveBottom ? readInputSpan() : null;
+    // 纯回显滞后：画面只是按键缓冲的前缀。shell 侧 Tab 补全会让两者不再是前缀关系，
+    // 因此该判定天然把「命令已被 shell 改写」的情形排除在外。
+    const echoLagging =
+      !!inputSpan && !bufferStale &&
+      lineBuf.length > inputSpan.text.length && lineBuf.startsWith(inputSpan.text);
+    // 光标必须停在输入行末尾：按过 ← / Home 后再输入时，缓冲仍按「逐字追加」记录，
+    // 与 shell 行上的实际内容不再对应，按字符数退格会删坏命令，一律不改写。
+    const cursorRowLine = liveBottom
+      ? lineAtSnapshotRow(snapshot!, snapshot!.cursor_y - snapshot!.display_offset)
+      : null;
+    const atLineEnd =
+      !!cursorRowLine && !rowSubText(cursorRowLine.runs, snapshot!.cursor_x, cols).trim();
+    const editLine = inputSpan ? resolveSubmittedText(inputSpan) : null;
+    // 回显滞后期间按过 Tab：shell 行上可能已被补全成别的文本，按字符数退格会删错，
+    // 此时退回「不可改写」，命令按原样提交（与旧行为一致）。
     const rewritable =
-      !!props.sessionId &&
-      gridLine !== null && gridLine === lineBuf &&
-      !!snapshot && !snapshot.is_alt && snapshot.display_offset === 0;
+      lineBuf.trim().length > 0 &&
+      atLineEnd &&
+      !!editLine && editLine.trim().length > 0 &&
+      !(echoLagging && tabSinceInput);
     // 跨平台路径适配独立于 cd 模糊跳转开关：只改「另一种平台的绝对路径」，语义确定、无需 IPC。
     // 关键：它自带「整行退格 + 新参数 + 回车」，会覆盖当前画面上的完整命令，不依赖候选后缀
     // 写入（afterWrite）的结果，因此不能被 afterWrite 否决。否则「粘贴路径后回车」一旦伴随
     // 历史候选采纳，改写就被静默跳过，原 Windows 路径被 bash 当转义串 → 路径错乱卡住。
-    pathPlan = rewritable ? planPathAdapt(gridLine!, currentShell.value) : null;
+    pathPlan = rewritable ? planPathAdapt(editLine!, currentShell.value) : null;
     // cd 模糊跳转基于输入片段改写，仍要求无候选延迟写入（避免与 suffix 写入并存时删错）
     const canRewrite = rewritable && !afterWrite && cfg.config.cdFuzzyMatch;
-    const parsed = canRewrite && !pathPlan ? parseFuzzyCdArg(gridLine!) : null;
+    const parsed = canRewrite && !pathPlan ? parseFuzzyCdArg(editLine!) : null;
     if (parsed) {
       fuzzyPlan = planFuzzyCd(parsed).catch(() => null);
-      fuzzyOriginalTarget = extractCdTarget(gridLine!, currentShell.value);
+      fuzzyOriginalTarget = extractCdTarget(editLine!, currentShell.value);
     }
     // 提交瞬间登记命令粗体段：此刻输入起点 + 按键缓冲都还在，回看历史时按行号稳定定位。
     // 路径改写已知最终回显文本，直接按改写后登记；不改写则按原命令登记。
@@ -4212,7 +4317,11 @@ const onKeydown = (e: KeyboardEvent) => {
       }
     };
     void fuzzyPlan.then(fire).catch(() => fire(null));
-    setTimeout(() => fire(null), FUZZY_CD_TIMEOUT_MS);
+    setTimeout(() => {
+      // 超时兜底按原命令提交：诊断日志区分「结果为 null」与「解析没赶上回车」
+      if (!sent) ct("FUZZY_CD_TIMEOUT");
+      fire(null);
+    }, props.ssh ? FUZZY_CD_TIMEOUT_SSH_MS : FUZZY_CD_TIMEOUT_MS);
   } else if (e.key === "Enter" && afterWrite) {
     // 后缀先到 shell 的串行保证不能变成「无限等待」：IPC 挂起时超时也发回车，
     // 幂等标志保证只发一次。这是「第一次回车无响应、第二次才触发」的关键兜底。
@@ -4225,6 +4334,8 @@ const onKeydown = (e: KeyboardEvent) => {
     void afterWrite.then(fire);
     setTimeout(fire, ENTER_WRITE_TIMEOUT_MS);
   } else {
+    // Tab 由 shell 侧补全：输入行可能被 shell 改写，标记后供回车改写时保守判断
+    if (e.key === "Tab") tabSinceInput = true;
     sendKey();
   }
 };
@@ -4821,9 +4932,11 @@ let cdBaseDir = "";
 /** 会话起始目录：`cd` / `cd ~` 回到这里 */
 let cdHomeDir = "";
 
-/** 模糊解析等待上限（ms）：正常解析在 IPC 返回时立即发键，这里只兜底防止 IPC 挂起吞掉回车 */
+/** 模糊解析等待上限（ms）：正常解析在 IPC 返回时立即发键，这里只兜底防止 IPC 挂起吞掉回车。
+ *  SSH 需要列远端目录 + 一次往返，固定 300ms 会把正常解析误判为超时（表现为模糊跳转不生效），
+ *  故 SSH 单独放宽；本地仍用短上限，避免回车被无谓拖延。 */
 const FUZZY_CD_TIMEOUT_MS = 300;
-interface FuzzyDirEntry { name: string; is_dir: boolean; }
+const FUZZY_CD_TIMEOUT_SSH_MS = 800;
 interface FuzzyCdParsed { query: string; rawArg: string; prefix: string; }
 /** 模糊匹配结果：唯一最佳直接改写命令；并列最高分则先让用户选目录再执行 */
 type FuzzyCdResult =
@@ -4890,6 +5003,9 @@ const advanceCdBase = (target: string | null) => {
   }
   if (/^[a-zA-Z]:$/.test(arg)) arg += "/";
   const absolute = /^[A-Za-z]:[\\/]/.test(arg) || arg.startsWith("/");
+  // 基准未知时不能凭空把相对路径拼成根目录（SSH 首次取 home 失败的情形）：
+  // 保持基准为空，由下一次 resolveCdBase 重新补齐，避免把后续 cd 都算到错误目录
+  if (!absolute && !cdBaseDir) return;
   const combined = absolute ? normCdPath(arg) : joinCdPath(cdBaseDir, normCdPath(arg));
   const root = /^([A-Za-z]:\/|\/)/.exec(combined)?.[1] ?? "";
   const stack: string[] = [];
@@ -4908,7 +5024,12 @@ const ensureCdHome = async () => {
   const fallback = props.ssh
     ? await invoke<string>("sftp_cwd", { sessionId: props.sessionId }).catch(() => "")
     : await invoke<string>("local_cwd").catch(() => "");
-  cdHomeDir = normCdPath(props.cwd || fallback);
+  // SSH 远端只认 POSIX 绝对路径：tab 上带的 cwd 可能来自本地标签或主机配置（相对路径 /
+  // Windows 盘符），拿它当基准会让 sftp_list 直接失败——模糊跳转与 cd 补全全部拿不到候选，
+  // 表现为「cd R 永远按原命令执行」。这类值必须丢弃，退回会话起始 home。
+  const fromTab = normCdPath(props.cwd || "");
+  const usable = props.ssh ? fromTab.startsWith("/") : !!fromTab;
+  cdHomeDir = usable ? fromTab : normCdPath(fallback);
   cdBaseDir = cdHomeDir;
 };
 
@@ -4932,7 +5053,8 @@ const resolveCdBase = async (): Promise<string> => {
     }
   }
   const tracked = props.sessionId ? getSessionCwd(props.sessionId) : null;
-  if (tracked) cdBaseDir = normCdPath(tracked);
+  // SSH 远端同样只认 POSIX 绝对路径（见 ensureCdHome）：非绝对值的跟踪结果会污染基准
+  if (tracked && (!props.ssh || tracked.startsWith("/"))) cdBaseDir = normCdPath(tracked);
   return cdBaseDir;
 };
 
@@ -4956,12 +5078,17 @@ const parseFuzzyCdArg = (cmdLine: string): FuzzyCdParsed | null => {
 /** 列当前目录的子目录 → 交给 Rust 做逐级模糊匹配 → 生成改写字节或候选列表 */
 const planFuzzyCd = async (parsed: FuzzyCdParsed): Promise<FuzzyCdResult | null> => {
   const base = await resolveCdBase();
+  ct(`FUZZY_CD base=${base || "-"} query=${parsed.query}`);
   if (!base) return null;
-  const entries = props.ssh
-    ? await invoke<FuzzyDirEntry[]>("sftp_list", { sessionId: props.sessionId, path: base })
-    : await invoke<FuzzyDirEntry[]>("local_list", { path: base });
-  const names = entries.filter((e) => e.is_dir).map((e) => e.name);
+  // 复用 cd 路径补全的目录缓存：SSH 每次 sftp_list 都要新开通道 + 往返，首帧解析常常
+  // 慢于等待上限；用户输入 `cd X` 时补全已把当前目录列进缓存，这里直接命中即可。
+  // 本地同样受益：`cd_dir_names` 会按 shell 翻译 POSIX/UNC 路径（Git Bash / WSL），
+  // 比直接 local_list 更贴合 shell 视角。
+  const names = await fetchCdDirNames(base);
+  ct(`FUZZY_CD names=${names.length}`);
+  if (!names.length) return null;
   const hits = await invoke<string[]>("fuzzy_cd_candidates", { query: parsed.query, names });
+  ct(`FUZZY_CD hits=${hits.length}`);
   if (!hits.length) return null;
   // 最高分并列：无凭据替用户决定进哪个目录，改为弹候选让其选（Esc 仍按原文执行）
   if (hits.length > 1) return { kind: "choose", parsed, names: hits };
@@ -6118,6 +6245,11 @@ const onImeBlur = () => {
         letterSpacing: `${termGlyphSpacing}px`,
       }"
     >
+      <span
+        v-if="props.active"
+        class="term-ghost-caret"
+        :style="ghostCaretStyle()"
+      />
       <span class="term-ghost-text">{{ ghostText }}</span>
     </div>
     <!-- 右键菜单：复制 / 粘贴 / 清屏 + 三个 checkbox 开关 + 诊断（fixed 定位在鼠标处，点击外部关闭） -->
@@ -6389,11 +6521,21 @@ const onImeBlur = () => {
   font-variant-ligatures: none;
 }
 .term-ghost-text {
+  /* 保留续写文本里的空格：历史补全常在整词后接一个空格（输入 `cd` 提示 `cd Music`，
+     续写部分是「 Music」），按 nowrap 折叠后空格消失，幽灵会紧贴已输入内容显示成
+     `cdMusic`，与本机一致的行内间距就对不上了 */
+  white-space: pre;
   /* 已输入内容由终端画布按主题前景色渲染；续写部分改用主题强调色（掺入背景降饱和），
      色相与前景色明显不同，不再只是把同一个前景色调淡 */
   /* 旧版 WebView2 回退：color-mix 不支持时直接用强调色，保证幽灵文字可辨 */
   color: var(--accent);
   color: color-mix(in srgb, var(--accent) 75%, var(--bg-base));
+}
+/* 提示层补画的光标：幽灵文字从光标格起绘制会盖住画布光标，这里在同一格叠一枚 */
+.term-ghost-caret {
+  position: absolute;
+  left: 0;
+  pointer-events: none;
 }
 /* 启动/连接提示遮罩：覆盖在画布上，纯展示、不拦截输入（pointer-events:none） */
 .term-starting {
