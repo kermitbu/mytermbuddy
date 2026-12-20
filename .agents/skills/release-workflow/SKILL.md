@@ -59,7 +59,7 @@ python <SKILL_DIR>/scripts/collect_changes.py --repo <repo>
 向用户展示计划摘要并等待确认：
 
 - 当前版本 → 目标版本，tag 名
-- 将修改的版本文件清单（MyTerm 为 6 个）
+- 将修改的版本文件清单（MyTerm 为 8 个，含 `package-lock.json` 与 `frontend/package-lock.json`）
 - 自上一个 tag 以来的提交数量与分类统计（仅用于评估改动范围，最终发布说明按步骤 5 整合撰写）
 - 即将执行的操作序列：提交 → 合并 master → 构建 → 打 tag → 推送 master 与 tag → 通过 MCP 创建 Release 并上传安装包
 - 远程仓库地址与 Release 归属：`<AtomGit 空间地址>/<仓库名>`（MyTerm 为 `kermit-buxk/myterm`）
@@ -77,7 +77,7 @@ python <SKILL_DIR>/scripts/bump_version.py <version> --root <repo>
 
 检查脚本输出的 JSON：
 
-- `ok` 为 `true` 且每个文件的 `replacements` 为 1 时继续。
+- `ok` 为 `true` 且每个文件的 `replacements` 符合预期时继续：普通版本文件为 1，两个 npm lock 为 2（顶层 `version` 与 `packages[""].version`）。
 - 出现 `missing` 或 `no_match` 时中止，向用户报告具体文件，不要手工猜测修改。
 - 其他项目改用 `--config <json>` 传入自定义配置。
 
@@ -133,7 +133,7 @@ python <SKILL_DIR>/scripts/bump_version.py <version> --root <repo>
 提交版本号文件和发布说明：
 
 ```bash
-git -C <repo> add Cargo.toml Cargo.lock package.json tauri.conf.json frontend/package.json README.md RELEASE.md
+git -C <repo> add Cargo.toml Cargo.lock package.json package-lock.json tauri.conf.json frontend/package.json frontend/package-lock.json README.md RELEASE.md
 git -C <repo> commit -m "chore(release): 发布 v<version>"
 ```
 

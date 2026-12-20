@@ -14,7 +14,7 @@ import re
 import sys
 from pathlib import Path
 
-# MyTerm 项目预设：版本号散落在 6 个文件中，必须同步修改
+# MyTerm 项目预设：版本号散落在 8 个文件中，必须同步修改
 MYTERM_CONFIG = {
     "project": "myterm",
     "version_files": [
@@ -37,6 +37,20 @@ MYTERM_CONFIG = {
             "path": "frontend/package.json",
             "pattern": r'"version":\s*"[^"]+"',
             "template": '"version": "{version}"',
+        },
+        {
+            # npm 的 lock 只改根版本元数据：前两处依次是顶层 version 与 packages[""].version，
+            # 都位于依赖清单之前，用 count=2 限定范围，避免误改同名依赖版本
+            "path": "package-lock.json",
+            "pattern": r'"version":\s*"[^"]+"',
+            "template": '"version": "{version}"',
+            "count": 2,
+        },
+        {
+            "path": "frontend/package-lock.json",
+            "pattern": r'"version":\s*"[^"]+"',
+            "template": '"version": "{version}"',
+            "count": 2,
         },
         {
             "path": "README.md",
@@ -119,7 +133,8 @@ def main():
 
         text = read_text_keep_newline(path)
         replacement = item["template"].replace("{version}", version)
-        new_text, count = re.subn(item["pattern"], replacement, text)
+        # count 限制替换次数（0 表示不限），lock 文件用它只改根版本、不碰依赖版本
+        new_text, count = re.subn(item["pattern"], replacement, text, count=item.get("count", 0))
         if count == 0:
             results.append({"file": relative_path, "status": "no_match", "replacements": 0})
             has_failure = True

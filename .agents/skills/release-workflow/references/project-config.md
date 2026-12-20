@@ -18,18 +18,22 @@
 
 ## 版本文件清单
 
-版本号散落在 6 个文件，必须同步修改。`scripts/bump_version.py` 已内置以下规则：
+版本号散落在 8 个文件，必须同步修改。`scripts/bump_version.py` 已内置以下规则：
 
-| 文件 | 匹配模式 | 替换模板 |
-| --- | --- | --- |
-| `Cargo.toml` | `(?m)^version = "[^"]+"` | `version = "{version}"` |
-| `package.json` | `"version":\s*"[^"]+"` | `"version": "{version}"` |
-| `tauri.conf.json` | `"version":\s*"[^"]+"` | `"version": "{version}"` |
-| `frontend/package.json` | `"version":\s*"[^"]+"` | `"version": "{version}"` |
-| `README.md` | `\|\s*当前版本\s*\|\s*[^|]+\s*\|` | `\| 当前版本 \| {version} \|` |
-| `Cargo.lock` | `(?s)(name = "myterm"\r?\nversion = ")[^"]+(")` | `\g<1>{version}\g<2>` |
+| 文件 | 匹配模式 | 替换模板 | 替换次数 |
+| --- | --- | --- | --- |
+| `Cargo.toml` | `(?m)^version = "[^"]+"` | `version = "{version}"` | 全部 |
+| `package.json` | `"version":\s*"[^"]+"` | `"version": "{version}"` | 全部 |
+| `tauri.conf.json` | `"version":\s*"[^"]+"` | `"version": "{version}"` | 全部 |
+| `frontend/package.json` | `"version":\s*"[^"]+"` | `"version": "{version}"` | 全部 |
+| `package-lock.json` | `"version":\s*"[^"]+"` | `"version": "{version}"` | 2 |
+| `frontend/package-lock.json` | `"version":\s*"[^"]+"` | `"version": "{version}"` | 2 |
+| `README.md` | `\|\s*当前版本\s*\|\s*[^|]+\s*\|` | `\| 当前版本 \| {version} \|` | 全部 |
+| `Cargo.lock` | `(?s)(name = "myterm"\r?\nversion = ")[^"]+(")` | `\g<1>{version}\g<2>` | 全部 |
 
 `Cargo.lock` 只匹配 `name = "myterm"` 后的版本，避免误改依赖版本。
+
+两个 npm lock 用 `count: 2` 限定替换范围：文件前两处 `version` 依次是顶层字段与 `packages[""].version`（都排在依赖清单之前），依赖自身的版本号不会被改。这两个字段属于 npm 的元数据，与 `package.json` 同步即可，不影响依赖树的解析。
 
 ## 自定义项目配置
 
@@ -42,13 +46,14 @@
     {
       "path": "相对仓库根目录的路径",
       "pattern": "Python 正则表达式，匹配旧版本号",
-      "template": "替换文本，用 {version} 表示新版本号"
+      "template": "替换文本，用 {version} 表示新版本号",
+      "count": 2
     }
   ]
 }
 ```
 
-注意：JSON 中反斜杠需要转义（如正则 `\d` 写成 `\\d`）；`template` 支持 `\g<1>` 形式的分组引用。
+注意：JSON 中反斜杠需要转义（如正则 `\d` 写成 `\\d`）；`template` 支持 `\g<1>` 形式的分组引用；`count` 可选，缺省表示替换所有匹配，用于 lock 一类「同一字段会命中多处」的文件。
 
 ## 构建与产物
 
