@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-12-20 数据清理只在主版本变化时触发
+- 背景/动机：原规则把次版本（y）变化也当作不兼容，每次升 minor 都清空业务数据，用户主机、命令历史、快速命令全部丢失。项目已具备向后兼容能力——各表 `ensure_schema` 对旧库 `ALTER TABLE ADD COLUMN`，`config.yaml` 有 keepalive 与快捷键键迁移——次版本沿用数据是安全的。用户明确要求只有主版本 x 变化才算不兼容。
+- 关键改动点：
+  - `src/config.rs`：`data_version_compatible` 从 `major && minor` 相同放宽为仅 `major` 相同；同步 `reset_data_if_outdated` 文档、普通/兼容分支注释与日志文案；单测 `data_version_compatible_only_keeps_same_major_minor` 改名 `_only_keeps_same_major` 并覆盖「0.10.1→0.11.0 沿用、0.9.0→1.0.0 清空」。
+- 约束与权衡：无标记 / 无法解析版本仍按不兼容处理，首启清一次；清理范围、备份策略、便携模式名单、机密保留均不变。跨次版本沿用依赖增量迁移覆盖所有 schema 变化——今后新增字段必须继续写 `ALTER TABLE ADD COLUMN`（或 JSON 字段如 `ui_layout` 那样无需迁移），不可只改结构体。
+- 知识同步：`.agents/knowledge/data-and-storage.md`、`.agents/knowledge/development-workflow.md` 的规则描述同步为「仅主版本变化触发」。
+- 验证：`cargo test config` 与 `cargo clippy`（仅豁免基线既有告警）通过。需实机确认：以 `data.version=0.10.1` 的旧数据目录启动当前构建，业务数据保留且标记刷新；手动把标记改成 `1.0.0` 再启动，业务数据移入 `backup/` 且机密保留。
+
 ## 2026-12-20 文件穿梭性能 5/5：缓冲区跨文件复用 + 分块增大到 256KB
 - 背景/动机：原 `transfer_one` 每个文件都 `vec![0u8; COPY_CHUNK]` 重新分配；且 64KB 读块与优化 1 的 256KB 写包大小错配，russh-sftp 还要把一次读再拆成多个 WRITE。
 - 关键改动点：

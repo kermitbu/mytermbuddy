@@ -326,10 +326,16 @@ impl AppConfig {
         // Ctrl+PgDn / Ctrl+PgUp（WebView 里不生效），现改为 Ctrl+Right / Ctrl+Left。
         // 只有整串仍等于历史默认值时才替换，用户自定义过的组合（哪怕含 Ctrl+Tab）
         // 保持原样，由设置页冲突提示兜底。
-        if LEGACY_NEXT_TABS.iter().any(|v| self.shortcuts.next_tab == *v) {
+        if LEGACY_NEXT_TABS
+            .iter()
+            .any(|v| self.shortcuts.next_tab == *v)
+        {
             self.shortcuts.next_tab = ShortcutConfig::default().next_tab;
         }
-        if LEGACY_PREV_TABS.iter().any(|v| self.shortcuts.prev_tab == *v) {
+        if LEGACY_PREV_TABS
+            .iter()
+            .any(|v| self.shortcuts.prev_tab == *v)
+        {
             self.shortcuts.prev_tab = ShortcutConfig::default().prev_tab;
         }
         // 打开设置：旧默认 Ctrl+, 在 Windows 上被输入法抢占，迁移到 Alt+,
@@ -751,11 +757,12 @@ fn parse_semver(version: &str) -> Option<(u64, u64, u64)> {
     Some((major, minor, patch))
 }
 
-/// 数据是否可沿用：主版本与次版本都相同才兼容（`y` 变化即视为不兼容要清空），
-/// 只有补丁号 `z` 变化时保留数据。版本号解析失败的标记一律视为不兼容。
+/// 数据是否可沿用：只有主版本 `x` 变化才算不兼容要清空，次版本 `y` 与补丁 `z`
+/// 变化都沿用数据（各表 `ensure_schema` 会对旧库补列，配置文件有键迁移，故 y 可向后兼容）。
+/// 版本号解析失败的标记一律视为不兼容。
 fn data_version_compatible(stored: &str, current: &str) -> bool {
     match (parse_semver(stored), parse_semver(current)) {
-        (Some(a), Some(b)) => a.0 == b.0 && a.1 == b.1,
+        (Some(a), Some(b)) => a.0 == b.0,
         _ => false,
     }
 }
@@ -826,9 +833,9 @@ fn clear_data_dir(dir: &Path, old_version: Option<&str>, owned_dir: bool) -> Res
     Ok(handled)
 }
 
-/// 启动时校验数据版本：与上次运行的应用版本**主/次版本不同**（含旧版本没有标记文件）
+/// 启动时校验数据版本：与上次运行的应用版本**主版本不同**（含旧版本没有标记文件）
 /// 就清空配置 / 数据库 / 固定列表等全部业务数据，只保留加密机密（密码、SSH 私钥、known_hosts）。
-/// 只有补丁号 `z` 变化时沿用数据，只刷新标记。
+/// 次版本 `y` 与补丁 `z` 变化都沿用数据，只刷新标记。
 ///
 /// 必须在 `ConfigState::load` 与打开任何数据库连接之前调用：否则旧库已被打开，
 /// 清理后连接仍指向被移走的文件，后续写入会落到备份里。
@@ -840,7 +847,7 @@ pub fn reset_data_if_outdated(app: &AppHandle) -> bool {
         .as_deref()
         .is_some_and(|old| data_version_compatible(old, APP_VERSION))
     {
-        // 补丁号差异（0.8.3 → 0.8.4）沿用数据，顺手把标记刷到当前版本
+        // 次版本/补丁差异（0.10.1 → 0.11.0）沿用数据，顺手把标记刷到当前版本
         let _ = write_data_version(&dir);
         return false;
     }
@@ -855,7 +862,7 @@ pub fn reset_data_if_outdated(app: &AppHandle) -> bool {
     match clear_data_dir(&dir, Some(old.as_str()), !portable) {
         Ok(0) => log::info!("应用版本 {old} → {APP_VERSION}：无历史数据需要清理"),
         Ok(n) => log::warn!(
-            "应用版本 {old} → {APP_VERSION}（主/次版本变化）：已清空 {n} 项旧数据\
+            "应用版本 {old} → {APP_VERSION}（主版本变化）：已清空 {n} 项旧数据\
              （主机/历史/快速命令/固定/配置），密码与密钥保留，旧数据已备份到 backup/"
         ),
         Err(e) => {
@@ -1390,13 +1397,15 @@ mod tests {
     }
 
     #[test]
-    fn data_version_compatible_only_keeps_same_major_minor() {
-        // 主/次版本相同：补丁号差异沿用数据
+    fn data_version_compatible_only_keeps_same_major() {
+        // 主版本相同：次版本与补丁差异都沿用数据
         assert!(data_version_compatible("0.8.3", "0.8.4"));
         assert!(data_version_compatible("1.2.0-beta.1", "1.2.0"));
-        // 次版本或主版本变化：清空
-        assert!(!data_version_compatible("0.8.9", "0.9.0"));
+        assert!(data_version_compatible("0.8.9", "0.9.0"));
+        assert!(data_version_compatible("0.10.1", "0.11.0"));
+        // 主版本变化：清空
         assert!(!data_version_compatible("0.9.0", "1.0.0"));
+        assert!(!data_version_compatible("1.2.3", "2.0.0"));
         // 旧标记无法解析（例如旧版写的是纯数字）：按不兼容处理
         assert!(!data_version_compatible("1", "0.8.3"));
         assert!(!data_version_compatible("garbage", "0.8.3"));

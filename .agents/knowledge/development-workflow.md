@@ -67,7 +67,7 @@ npm --prefix ./frontend install
 | 事件监听无效 | Tauri v2 事件名不允许 `.` | 事件名只用字母、数字与 `-` / `_` / `:` |
 | 修改 `config.yaml` 后配置不生效 | 旧默认值迁移逻辑或字段未加 `#[serde(default)]` | 新字段必须带默认值；盲改默认值时检查 `AppConfig::sanitize` 的迁移条件 |
 | 切换应用标识后密码丢失 | 机密存储跟随数据目录，旧标识目录需迁移 | 新标识变更时在 `secrets.rs` 增加旧目录到 `migrate_legacy_secrets` 候选来源 |
-| 数据被清空 | 应用主/次版本变化触发数据升级 | 旧数据在 `backup/data-<版本>-<时间戳>/`，`data.version` 与 `secrets/` 保留 |
+| 数据被清空 | 仅应用主版本变化触发数据升级（次版本/补丁沿用） | 旧数据在 `backup/data-<版本>-<时间戳>/`，`data.version` 与 `secrets/` 保留 |
 | `.claude/skills` 或 `.trae/skills` 在克隆后失效 | 它们是本地 junction，已被 `.gitignore` 忽略 | 按 `.agents/README.md` 重新创建链接 |
 | 群发或大量输出时卡顿 | 逐字符 IPC、热路径 clone、快照全量序列化 | 按性能红线使用 16ms 批量快照与游程编码，热路径零 clone |
 
