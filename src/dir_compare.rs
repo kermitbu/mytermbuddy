@@ -21,7 +21,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 
 use crate::session::SessionRegistry;
-use crate::sftp::open_sftp;
+use crate::sftp::open_sftp_for_transfer;
 
 /// 传输分块大小：64KB 缓冲一次性分配后循环复用。
 const COPY_CHUNK: usize = 64 * 1024;
@@ -418,7 +418,7 @@ async fn sftp_for(
     let handle = registry
         .get_ssh_handle(session_id)
         .ok_or_else(|| format!("端点 {} 未连接", endpoint.display_name))?;
-    let sftp = open_sftp(&handle).await?;
+    let sftp = open_sftp_for_transfer(&handle).await?;
     sftp.set_timeout(SFTP_REQUEST_TIMEOUT_SECS);
     Ok(Some(sftp))
 }

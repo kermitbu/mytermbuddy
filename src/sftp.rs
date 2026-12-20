@@ -5,7 +5,7 @@
 //! 命令均为 `async fn`（Tauri 2 原生支持），直接 `.await` russh 的异步 API（无需 block_on）。
 
 use russh::client::Handle;
-use russh_sftp::client::SftpSession;
+use russh_sftp::client::{Config, SftpSession};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -58,6 +58,32 @@ pub(crate) async fn open_sftp(handle: &Handle<SshHandler>) -> Result<SftpSession
         .await
         .map_err(|e| format!("请求 SFTP subsystem 失败: {e}"))?;
     SftpSession::new(chan.into_stream())
+        .await
+        .map_err(|e| format!("初始化 SFTP 会话失败: {e}"))
+}
+
+/// 批量穿梭专用 SFTP 会话：把单个 WRITE 包的首选长度从库默认 32KB 提到 256KB。
+///
+/// russh-sftp 默认 `max_write_packet_len = 32KB`，一个 64KB 块会被拆成两个 WRITE，
+/// 高延迟链路下每个包都要等服务端确认，吞吐受往返次数限制。这里只放大「首选写包长度」，
+/// 不改 `max_packet_len`（库默认已是 256KB），避免同时抬高读包上限。服务端若通过
+/// `limits@openssh.com` 声明更小的 `write_len`，库会按服务端上限收敛，不会越界发包。
+/// 仅用于流式传输；文件管理器等低频操作继续走 `open_sftp`，不受影响。
+pub(crate) async fn open_sftp_for_transfer(
+    handle: &Handle<SshHandler>,
+) -> Result<SftpSession, String> {
+    let chan = handle
+        .channel_open_session()
+        .await
+        .map_err(|e| format!("开 SFTP 通道失败: {e}"))?;
+    chan.request_subsystem(true, "sftp")
+        .await
+        .map_err(|e| format!("请求 SFTP subsystem 失败: {e}"))?;
+    let config = Config {
+        max_write_packet_len: 256 * 1024,
+        ..Config::default()
+    };
+    SftpSession::new_with_config(chan.into_stream(), config)
         .await
         .map_err(|e| format!("初始化 SFTP 会话失败: {e}"))
 }

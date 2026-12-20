@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-12-20 文件穿梭性能 1/5：SFTP 传输写包 32KB → 256KB
+- 背景/动机：russh-sftp 默认首选写包 32KB，一个 64KB 块被拆成两个 WRITE，高延迟链路下往返次数翻倍，拖慢本机中转的远端写入侧。
+- 关键改动点：
+  - `src/sftp.rs`：新增 `open_sftp_for_transfer`，用 `SftpSession::new_with_config` 把 `max_write_packet_len` 提到 256KB；`max_packet_len` 沿用库默认（已 256KB），不抬高读包上限；既有 `open_sftp` 不变。
+  - `src/dir_compare.rs`：`sftp_for` 改用新构造器，穿梭两端的 SFTP 会话都放大写包。
+- 约束与权衡：只改传输专用连接，文件管理器等低频 SFTP 操作不受影响；服务端若经 `limits@openssh.com` 声明更小的 `write_len`，russh-sftp 会按服务端上限收敛，不会越界发包，因此实际收益取决于服务端支持。无新依赖、无协议变更。
+- 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo fmt --all --check` 通过；需实机确认：高延迟 SSH 链路上远端↔远端/远端→本机穿梭吞吐较此前提升，且不出现 `write_len` 相关的服务端拒绝。
+
 ## 2026-12-20 更新弹窗发现新版本时给出「参与开发」入口
 - 背景/动机：应用只在发版时被打开一次更新弹窗，用户看到新版本说明后除了下载没有别的动作可做；希望在这一次触点上告诉用户项目是开源的、问题与需求可以直接提、代码也可以一起改。
 - 关键改动点：
