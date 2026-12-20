@@ -1,5 +1,12 @@
 # AI 变更记录
 
+## 2026-12-20 文件穿梭性能 5/5：缓冲区跨文件复用 + 分块增大到 256KB
+- 背景/动机：原 `transfer_one` 每个文件都 `vec![0u8; COPY_CHUNK]` 重新分配；且 64KB 读块与优化 1 的 256KB 写包大小错配，russh-sftp 还要把一次读再拆成多个 WRITE。
+- 关键改动点：
+  - `src/dir_compare.rs`：`COPY_CHUNK` 64KB → 256KB，与传输写包对齐，一次读满即一个 SFTP WRITE；`transfer_one` 改为接收 `buf: &mut [u8]`，删除内部逐文件分配；`transfer_worker` 每 worker 分配一次缓冲，跨文件循环复用。
+- 约束与权衡：缓冲从「每文件 64KB」变为「每 worker 256KB」，4 路并行总缓冲约 1MB，仍与文件大小无关；复用靠同一 worker 顺序处理多个文件实现，worker 间缓冲互不共享（无锁、无交叉写入）；取消在块边界生效的语义不变（块变大后单次取消粒度到 256KB）。
+- 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings -A clippy::needless_range_loop`、`cargo test dir_compare` 均通过。需实机确认：吞吐较此前提升、取消响应在可接受范围、大文件（>25MB）穿梭进度连续。
+
 ## 2026-12-20 文件穿梭性能 4/5：合并单文件内独立往返
 - 背景/动机：`transfer_one` 里源 stat、目标 stat、建目标父目录互不依赖却顺序执行，每个文件串行承受三次远端往返；本机中转两端都是 SFTP 时尤其明显。
 - 关键改动点：

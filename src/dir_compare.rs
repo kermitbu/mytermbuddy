@@ -27,8 +27,10 @@ use crate::sftp::open_sftp_for_transfer;
 /// 取 4 是在「小文件批量收益」与「远端连接/内存压力」之间的折中；冲突弹窗由全局
 /// 决策锁串行化，因此并发不影响用户一次只处理一个冲突的体验。
 const TRANSFER_WORKERS: usize = 4;
-/// 传输分块大小：64KB 缓冲一次性分配后循环复用。
-const COPY_CHUNK: usize = 64 * 1024;
+/// 传输分块大小：256KB，与 `open_sftp_for_transfer` 的 256KB 首选写包对齐——
+/// 一次读满即一个 SFTP WRITE 包，避免读块与写包大小错配导致的二次拆包。
+/// 缓冲由每个 worker 分配一次后跨文件循环复用。
+const COPY_CHUNK: usize = 256 * 1024;
 /// 进度事件节流阈值：每传 1MB 或每 100ms 最多推一次，避免高频 IPC 冲垮 WebView。
 const PROGRESS_BYTES: u64 = 1024 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
@@ -657,6 +659,7 @@ async fn wait_decision(
 async fn transfer_one(
     shared: &Arc<TransferShared>,
     rel: &str,
+    buf: &mut [u8],
     cancel_rx: &mut watch::Receiver<bool>,
     abort_rx: &mut watch::Receiver<bool>,
 ) -> Result<FileOutcome, String> {
@@ -755,7 +758,6 @@ async fn transfer_one(
             }
         };
 
-    let mut buf = vec![0u8; COPY_CHUNK];
     let mut sent = 0u64;
     let mut pending = 0u64;
     let mut last_emit = Instant::now();
@@ -771,7 +773,7 @@ async fn transfer_one(
                 file_cancelled = true;
                 break;
             }
-            read = reader.read(&mut buf) => {
+            read = reader.read(&mut buf[..]) => {
                 let read = match read {
                     Ok(read) => read,
                     Err(err) => {
@@ -826,12 +828,14 @@ async fn transfer_worker(
     mut cancel_rx: watch::Receiver<bool>,
     mut abort_rx: watch::Receiver<bool>,
 ) {
+    // 每 worker 分配一次缓冲，跨文件循环复用，避免每个文件重复分配 256KB。
+    let mut buf = vec![0u8; COPY_CHUNK];
     loop {
         let idx = shared.next.fetch_add(1, Ordering::Relaxed);
         let Some(rel) = shared.rel_paths.get(idx) else {
             break;
         };
-        match transfer_one(&shared, rel, &mut cancel_rx, &mut abort_rx).await {
+        match transfer_one(&shared, rel, &mut buf, &mut cancel_rx, &mut abort_rx).await {
             Ok(FileOutcome::Done) | Ok(FileOutcome::Skipped) => {}
             Ok(FileOutcome::Cancelled) => {
                 shared.cancelled.store(true, Ordering::Relaxed);
