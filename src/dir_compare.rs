@@ -10,7 +10,7 @@
 use russh_sftp::client::fs::File as SftpFile;
 use russh_sftp::client::SftpSession;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Component, Path};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -450,10 +450,15 @@ async fn stat_file(
 
 /// 逐级确保目标父目录存在。本机用 `create_dir_all`；远端 SFTP 无 mkdir -p，
 /// 逐级 metadata + create_dir。
+///
+/// `known_dirs` 记录本次传输中已经确认存在的远端目录：同一目录下批量复制时，后续文件
+/// 不再对每一级重复 metadata，省去每个文件 1~N 次往返。并行 worker 共享该集合，
+/// 重复确认与创建都是幂等的（见下方 create_dir 失败后的复查）。
 async fn ensure_parent(
     endpoint: &DirCompareEndpoint,
     sftp: Option<&SftpSession>,
     path: &str,
+    known_dirs: &StdMutex<HashSet<String>>,
 ) -> Result<(), String> {
     let parent = path
         .rsplit_once('/')
@@ -470,7 +475,19 @@ async fn ensure_parent(
         for segment in parent.split('/').filter(|s| !s.is_empty()) {
             current.push('/');
             current.push_str(segment);
+            // 缓存命中即跳过 metadata：锁只覆盖一次查询，不跨越 await。
+            let known = known_dirs
+                .lock()
+                .map(|dirs| dirs.contains(&current))
+                .unwrap_or(false);
+            if known {
+                continue;
+            }
             if matches!(sftp.metadata(&current).await, Ok(m) if m.file_type().is_dir()) {
+                // 冷路径：每个远端目录只入集合一次，clone 小字符串可接受。
+                if let Ok(mut dirs) = known_dirs.lock() {
+                    dirs.insert(current.clone());
+                }
                 continue;
             }
             // 并行 worker 可能同时创建同一父目录：失败后复查，已被别的 worker 建好就继续。
@@ -478,6 +495,9 @@ async fn ensure_parent(
                 if !matches!(sftp.metadata(&current).await, Ok(m) if m.file_type().is_dir()) {
                     return Err(format!("创建远端目录失败: {err}: {current}"));
                 }
+            }
+            if let Ok(mut dirs) = known_dirs.lock() {
+                dirs.insert(current.clone());
             }
         }
         Ok(())
@@ -555,6 +575,8 @@ struct TransferShared {
     rel_paths: Vec<String>,
     next: AtomicUsize,
     decision: TokioMutex<DecisionState>,
+    /// 已确认存在的远端父目录集合，跨 worker 共享，避免同目录多文件重复 metadata。
+    known_dirs: StdMutex<HashSet<String>>,
     abort_tx: watch::Sender<bool>,
     files: AtomicU64,
     bytes: AtomicU64,
@@ -706,7 +728,13 @@ async fn transfer_one(
         }
     }
 
-    ensure_parent(&shared.target, shared.target_sftp.as_deref(), &dst_path).await?;
+    ensure_parent(
+        &shared.target,
+        shared.target_sftp.as_deref(),
+        &dst_path,
+        &shared.known_dirs,
+    )
+    .await?;
     let mut reader = open_reader(&shared.source, shared.source_sftp.as_deref(), &src_path).await?;
     let mut writer =
         match open_writer(&shared.target, shared.target_sftp.as_deref(), &dst_path).await {
@@ -865,6 +893,7 @@ async fn run_transfer(
             sticky: None,
             decision_rx,
         }),
+        known_dirs: StdMutex::new(HashSet::new()),
         abort_tx,
         files: AtomicU64::new(0),
         bytes: AtomicU64::new(0),

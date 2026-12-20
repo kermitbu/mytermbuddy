@@ -1,5 +1,13 @@
 # AI 变更记录
 
+## 2026-12-20 文件穿梭性能 3/5：缓存远端已确认父目录
+- 背景/动机：并行化后 `ensure_parent` 对每个文件的每一级远端路径都做一次 `metadata`；同一目录下批量复制几十上百个文件时，这些往返完全重复，是本机中转延迟的主要来源之一。
+- 关键改动点：
+  - `src/dir_compare.rs`：`ensure_parent` 增加 `known_dirs: &StdMutex<HashSet<String>>` 参数，命中缓存直接跳过 `metadata`，逐级确认后把该级目录写入集合；`TransferShared` 新增 `known_dirs` 并在 `transfer_one` 传入。
+  - `HashSet` 只用路径字符串作键：单次传输只有一个目标端点，路径唯一标识目录；锁仅覆盖查询与插入，不跨越 await；并行 worker 同时建同一目录仍是幂等（create_dir 失败后复查 metadata）。
+- 约束与权衡：缓存为 transfer 级生命周期，任务结束随 `TransferShared` 一起释放；只缓存「已确认存在」的目录，不缓存失败状态，避免一次失败污染后续文件；本机端点沿用 `create_dir_all`，无需缓存。内存开销与目录层级数成正比，远小于文件字节缓冲。
+- 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings -A clippy::needless_range_loop`、`cargo test dir_compare` 均通过。需实机确认：同一远端目录下批量穿梭的进度连续、无「目录已存在」类错误、目标目录结构正确。
+
 ## 2026-12-20 文件穿梭性能 2/5：批量文件有界并行传输
 - 背景/动机：原 `run_transfer` 逐文件串行，每个文件的 stat / open / close 都是一次远端往返，批量小文件时延迟线性累加；本机中转两端都走 SFTP，往返成本尤其明显。
 - 关键改动点：
