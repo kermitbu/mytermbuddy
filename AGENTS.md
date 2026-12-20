@@ -35,7 +35,7 @@ MyTerm 是基于 Tauri 2 + Rust + Vue 3 的桌面终端工作台（本地 Shell�
 3. **先读后改**：完整阅读目标文件后再改；改前给出本次修改清单（文件、改什么、为什么）。
 4. **性能红线**：终端热路径（输出攒包、grid 遍历、16ms flush）零 clone；IPC 按 16ms 或 ≥4KB 批量推送；每个 pane 的 Term 只在所属后台 task 内操作。完整条款见 `myterm-coding-standard`。
 5. **快捷键**：新增、修改、删除快捷键前核对 `docs/KEYMAP.md` 与 shell 默认键位；有冲突先与用户确认。改完同步 `docs/KEYMAP.md`。
-6. **AICHANGELOG**：非平凡改动（新增功能、改行为、调结构、改依赖、修 Bug）在仓库根 `AICHANGELOG.md` 顶部插入一条，含背景/动机、关键改动点、约束与权衡、验证；新条目置顶，条目间空一行，无分隔线。
+6. **AICHANGELOG**：非平凡改动（新增功能、改行为、调结构、改依赖、修 Bug）在仓库根 `AICHANGELOG.md` 顶部插入一条，含背景/动机、关键改动点、约束与权衡、验证；新条目置顶，条目间空一行，无分隔线。该文件只保留最近 30 条，超出部分按月份归档到 `docs/changelog/YYYY-MM.md` 并更新主文件末尾的「归档索引」；查历史只读主文件顶部，或按索引只读对应月份文件，禁止整文件读取。
 7. **知识同步**：设计阶段列出预计影响的 `.agents/knowledge/` 篇目，交付前逐条核对；行为或结构变了而知识库未同步，视为未交付完成。
 8. **注释**：中文，解释意图与「为什么」；公共 API 写参数、返回、边界；禁止「保持历史行为」类措辞。
 9. **依赖**：新增依赖先说明必要性并取得用户确认；禁止 `*` 版本号。
@@ -50,7 +50,7 @@ MyTerm 是基于 Tauri 2 + Rust + Vue 3 的桌面终端工作台（本地 Shell�
 | `.agents/knowledge/` | 项目知识库（架构、数据、IPC、前端地图、开发流程、缺陷登记） |
 | `.agents/README.md` | `.agent` 目录说明与各 IDE 技能链接创建方法 |
 | `docs/KEYMAP.md` | 快捷键权威文档 |
-| `AICHANGELOG.md` | AI 变更记录 |
+| `AICHANGELOG.md` | AI 变更记录（最近 30 条；更早的按月归档在 `docs/changelog/`） |
 | `README.md` | 面向用户的项目说明、构建与数据目录 |
 | `src/` | Rust 后端（Tauri 入口、会话、终端、存储、功能模块） |
 | `frontend/` | Vue 3 + TypeScript 前端（组件、Pinia store、i18n、主题） |
