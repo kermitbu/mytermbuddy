@@ -126,6 +126,8 @@ export const zhPanels: Record<string, string> = {
   "quickCmd.namePlaceholder": "如 清理日志（可空）",
   "quickCmd.command": "命令",
   "quickCmd.commandPlaceholder": "如 sudo journalctl --vacuum-time=7d",
+  "quickCmd.placeholderHint":
+    "可变部分写成 {{参数}} 或 {{参数:默认值}}：执行前会弹表单逐项填写（默认值已预填），同名参数只填一次，取消则不发送。",
   "quickCmd.shortcut": "快捷键",
   "quickCmd.shortcutPlaceholder": "点击后按下组合键（Esc 清除）",
   "quickCmd.clearShortcut": "清除快捷键",
@@ -256,6 +258,9 @@ export const zhPanels: Record<string, string> = {
   "sftp.systemMenuEntryTitle": "悬停展开 Windows 资源管理器原生菜单（打开方式、属性等）",
   "sftp.copyDirPath": "复制当前目录路径",
   "sftp.systemMenuDirTitle": "悬停展开当前目录的 Windows 资源管理器原生菜单",
+  "sftp.insertPath": "插入路径到终端",
+  "sftp.insertPathTitle":
+    "把该路径按当前 shell 的引号规则插入到终端命令行光标处（不执行）；空白处为当前目录，也可直接把文件拖到终端",
   "sftp.enterPath": "进入路径",
   "sftp.enterPathTitle": "在主窗体终端执行 cd 进入该路径（绝对路径）；空白处为当前目录",
   "sftp.openInNewTab": "在新标签打开",

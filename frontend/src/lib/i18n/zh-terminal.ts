@@ -80,6 +80,14 @@ export const zhTerminal: Record<string, string> = {
   "term.password.keys": "↑↓/Alt+K·J 选择 · Enter/Alt+L 填入 · Alt+1..9 直选 · Esc 关闭",
   "term.password.itemTitle": "{user}（由后端直接写入，前端不接触明文）",
 
+  // ===== TerminalCanvas：cd 模糊跳转的并列候选 =====
+  "term.cdChoice.title": "选择一个目录",
+  "term.cdChoice.keys": "↑↓/Alt+K·J 选择 · Enter/Alt+L 进入 · Alt+1..9 直选 · Esc 按原文执行",
+  "term.cdChoice.keysTitle":
+    "回车时模糊匹配出现多个同分目录：↑↓ 或 Alt+K（上）/Alt+J（下）移动选中；Enter 或 Alt+L 进入选中目录；Alt+数字直接进入对应目录；Esc 或 Alt+H 关闭候选，按你输入的原文照常执行这条命令",
+  "term.cdChoice.itemTitle": "进入 {name}（Alt+{n} 直接进入）",
+  "term.cdChoice.hotkeyTitle": "按 Alt+{n} 直接进入这个目录",
+
   // ===== TerminalCanvas：AI 模式（Canvas 内绘制） =====
   "term.ai.thinking": "AI 思考中 {secs}s",
   "term.ai.commandsReady": "已生成 {n} 条候选命令",

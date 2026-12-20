@@ -38,21 +38,21 @@
 | `MainArea.vue` | 主区 pane 树渲染、空态欢迎页、页面型 tab 视图切换 |
 | `PaneView.vue` | 单个 pane：子标签栏、终端或页面内容、拖拽分屏、右键菜单与标签颜色色板；子标签条样式取自 `tab-bar-shared.css`、滚动行为取自 `lib/tabBarScroll.ts` |
 | `SplitBar.vue` | 分屏与侧栏宽度分割条 |
-| `TerminalCanvas.vue` | 终端 Canvas 2D 渲染、键盘/输入法/粘贴处理、选区与滚动、右键菜单（含折叠/展开当前与全部命令）、命令输出折叠虚拟视图、命令提示与 AI 提示栏、密码提示候选（订阅 `password-prompt`，候选只显示脱敏用户名，采用后调 `credential_fill_password` 由后端写入）、候选浮层在 Shell 增强（`shellEnhancement`，本地 bash / Git Bash）会话关闭以免与 ble.sh 重复、模糊 cd（`cdFuzzyMatch`，基准目录优先取进程真实 cwd——Linux `/proc`、Windows CMD/PowerShell PEB，其余回退按键推算） |
+| `TerminalCanvas.vue` | 终端 Canvas 2D 渲染、键盘/输入法/粘贴处理、选区与滚动、右键菜单（含折叠/展开当前与全部命令）、命令输出折叠虚拟视图、命令提示与 AI 提示栏、密码提示候选（订阅 `password-prompt`，候选只显示脱敏用户名，采用后调 `credential_fill_password` 由后端写入）、候选浮层在 Shell 增强（`shellEnhancement`，本地 bash / Git Bash）会话关闭以免与 ble.sh 重复、模糊 cd（`cdFuzzyMatch`，基准目录优先取进程真实 cwd——Linux `/proc`、Windows CMD/PowerShell PEB，其余回退按键推算；最高分并列时弹「选一个目录」浮层，Esc 按原文执行）、参数级补全（第二词起按「首词命令 + 参数」历史频次提示，复用同一套候选浮层与键位）、路径插入（订阅 `PATH_INSERT_EVENT` 与 `.term-body` 私有 MIME 拖放，按 shell 引号规则写到光标处、不发回车） |
 | `TerminalCanvas.vue` 配套 | `RootWarningOverlay.vue`（root 警告遮罩）、`X11MissingDialog.vue`（X11 缺失提示）、`GitAiToast.vue`（AI 提交气泡）、`BroadcastBar.vue`（群发输入栏） |
 | `SessionPanel.vue` / `GroupTree.vue` / `NewHostDialog.vue` | 会话管理双层面板（主机列表 + 会话详情）、主机分组树、新建主机对话框 |
-| `SftpPanel.vue` | 文件管理：本地/SFTP 目录树、文件操作、远程编辑冲突提示 |
+| `SftpPanel.vue` | 文件管理：本地/SFTP 目录树、文件操作、右键「插入路径到终端」与拖拽到终端插入路径（本地与远端路径都走终端侧引号规则）、远程编辑冲突提示 |
 | `SshKeysPanel.vue` | SSH 密钥与凭据对管理 |
 | `SearchPanel.vue` | 终端缓冲区搜索面板；点击命中先派发可取消的 `SEARCH_LOCATE_EVENT`，画布受理（命中在折叠区时自动展开所属命令并定位）则不再发 `term_scroll_to`，否则回退后端滚动 |
 | `CommandHistoryPanel.vue` | 命令历史面板 |
-| `QuickCommandsPanel.vue` | 快速命令面板 |
+| `QuickCommandsPanel.vue` | 快速命令面板（含分组、快捷键、命令编辑弹窗） |
 | `ResourceMonitorPanel.vue` | 资源监控面板（绑定活动会话，群发时隐藏） |
 | `DirComparePanel.vue` | 文件穿梭面板：顶部子标签条（新建/关闭/切换一对主机，样式与滚动行为与会话子标签共用 `tab-bar-shared.css` / `lib/tabBarScroll.ts`）、左右双栏浏览（列表虚拟滚动）、中间同步/穿梭/删除/清空按钮、右键复制到另一侧 |
 | `BroadcastView.vue` / `BroadcastTargetDialog.vue` | 群发主区网格视图与目标选择对话框 |
 | `SettingsPage.vue` / `FeedbackPage.vue` | 主区标签型页面：设置中心（含外观、终端、快捷键、文件穿梭等分组）、反馈页 |
 | `CommandCenter.vue` / `ShortcutConflictToast.vue` / `StatusTips.vue` | 标题栏命令中心、快捷键冲突提示、标题栏提示轮播 |
 | `StatusBar.vue` | 状态栏：编码切换、界面语言、活动会话、群发状态、AI 模式入口 |
-| `AboutDialog.vue` / `UpdateDialog.vue` | 关于对话框、更新提示对话框 |
+| `AboutDialog.vue` / `UpdateDialog.vue` / `QuickCommandArgsDialog.vue` | 关于对话框、更新提示对话框、快速命令参数（`{{参数:默认值}}`）填写对话框 |
 | `WelcomeView.vue` | 无打开 tab 时的欢迎页 |
 | `icons.ts` | 面板与功能 SVG 图标定义 |
 

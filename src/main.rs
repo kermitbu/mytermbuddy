@@ -395,7 +395,7 @@ fn main() {
             local_fs::local_rename,
             local_fs::local_path_exists,
             local_fs::local_open,
-            local_fs::fuzzy_cd_pick,
+            local_fs::fuzzy_cd_candidates,
             local_fs::cd_dir_names,
             monitor::monitor_snapshot,
             monitor::local_monitor_snapshot,

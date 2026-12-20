@@ -47,8 +47,10 @@
         :key="e.name"
         class="sp-item sftp-row"
         :class="{ sel: selected === e.name }"
+        draggable="true"
         @click="selected = e.name"
         @dblclick="onDblClick(e)"
+        @dragstart="onRowDragStart($event, e)"
         @contextmenu.stop="onContextMenu($event, e)"
       >
         <span
@@ -182,6 +184,13 @@
         <!-- 仅当上方分组有菜单项时才分隔：SSH 远端空白处上方分组为空（复制路径/系统菜单均已隐藏），
              无条件渲染会让分隔线成为菜单第一项，表现为「顶部一条横线」 -->
         <div v-if="ctxMenu.entry || !isRemote" class="ctx-sep" />
+        <!-- 插入路径到终端：只把路径写到命令行光标处、不回车执行；文件与目录都适用，
+             远端会话插入的是远端路径（引号规则由终端按自己的 shell 处理） -->
+        <button
+          class="ctx-item"
+          :title="t('sftp.insertPathTitle')"
+          @click="insertPathFromMenu"
+        >{{ t("sftp.insertPath") }}</button>
         <button
           v-if="!ctxMenu.entry || ctxMenu.entry.is_dir"
           class="ctx-item"
@@ -232,6 +241,8 @@ import {
   takePendingCwdTarget,
   clearPendingCwdTarget,
   SESSION_CWD_EVENT,
+  PATH_INSERT_EVENT,
+  PATH_DRAG_MIME,
 } from "../stores/termRegistry";
 import { t } from "../lib/i18n";
 
@@ -1087,6 +1098,42 @@ function renameFromMenu() {
 function removeFromMenu() {
   closeCtxMenu();
   void removeSelected();
+}
+
+/**
+ * 右键目标（空白处 = 当前目录，条目 = 该条目）的完整路径；无法解析时返回空串。
+ */
+function ctxTargetPath(): string {
+  const entry = ctxMenu.value?.entry;
+  return entry ? joinPath(currentPath.value, entry.name) : currentPath.value;
+}
+
+/**
+ * 菜单项：插入路径到终端——只把路径写到命令行光标处，不回车执行。
+ * 引号规则（bash 单引号、CMD 双引号、PowerShell 单引号转义）依赖 shell 种类，
+ * 统一交给终端组件处理，面板只负责给出「插哪些路径」。
+ */
+function insertPathFromMenu() {
+  const path = ctxTargetPath();
+  const sid = sessionId.value;
+  closeCtxMenu();
+  if (!path || !sid) return;
+  window.dispatchEvent(
+    new CustomEvent(PATH_INSERT_EVENT, { detail: { sessionId: sid, paths: [path] } }),
+  );
+}
+
+/**
+ * 从列表拖到终端：只带私有 MIME，普通文本 / 外部文件拖放不受影响；
+ * 终端侧据此按自己的 shell 加引号并插入命令行。
+ */
+function onRowDragStart(e: DragEvent, entry: FileEntry) {
+  const path = joinPath(currentPath.value, entry.name);
+  if (!path || !e.dataTransfer) return;
+  // 拖拽同时把该行设为选中，视觉上与「按住这一行拖」一致
+  selected.value = entry.name;
+  e.dataTransfer.setData(PATH_DRAG_MIME, JSON.stringify([path]));
+  e.dataTransfer.effectAllowed = "copy";
 }
 
 /**

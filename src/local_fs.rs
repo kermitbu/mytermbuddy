@@ -339,9 +339,16 @@ fn fuzzy_stage_score(query: &[char], name: &[char], stage: u8) -> Option<FuzzySc
     }
 }
 
-/// 从候选目录名里挑出唯一最佳匹配；无需改写（同名目录已存在 / 无匹配 / 并列）时返回 None。
+/// 单次最多返回的并列候选数：与前端候选浮层的 Alt+1..9 直选键位一致。
+pub const FUZZY_CD_MAX_CANDIDATES: usize = 9;
+
+/// 按四级规则给候选目录名排名，只返回「最高分并列组」：
+/// - 唯一最佳 → 长度为 1，调用方可直接静默改写命令；
+/// - 并列 → 返回全部并列项（按名字排序，最多 [`FUZZY_CD_MAX_CANDIDATES`] 条），交给用户选择；
+/// - 无匹配 / 同名目录已存在 → 空，调用方按用户原命令执行。
+///
 /// 大小写不敏感，与 Windows 文件系统语义一致；返回的是原始名字，保留真实大小写。
-pub fn pick_fuzzy_dir(query: &str, names: &[String]) -> Option<String> {
+fn rank_fuzzy_dirs(query: &str, names: &[String]) -> Vec<String> {
     let lowered_query = query.to_lowercase();
     let q: Vec<char> = lowered_query.chars().collect();
     if q.is_empty()
@@ -349,45 +356,67 @@ pub fn pick_fuzzy_dir(query: &str, names: &[String]) -> Option<String> {
             .iter()
             .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
     {
-        return None;
+        return Vec::new();
     }
     // 同名子目录真实存在时 shell 自己就能进入，再改写会破坏用户明确的意图。
     // 这里按原样比较而非忽略大小写：远端 Linux 区分大小写，`cd action` 遇到 `Action`
     // 仍应能靠模糊匹配纠正大小写；Windows 上真有 `action` 时同样会被这条挡住。
     if names.iter().any(|n| n == query) {
-        return None;
+        return Vec::new();
     }
-    let candidates: Vec<(String, Vec<char>)> = names
+    let candidates: Vec<(&str, Vec<char>)> = names
         .iter()
         .filter(|n| safe_fuzzy_name(n))
-        .map(|n| (n.clone(), n.to_lowercase().chars().collect()))
+        .map(|n| (n.as_str(), n.to_lowercase().chars().collect()))
         .collect();
 
     for stage in 0..4u8 {
         let mut hits: Vec<(&str, FuzzyScore)> = Vec::new();
         for (original, lowered) in &candidates {
             if let Some(score) = fuzzy_stage_score(&q, lowered, stage) {
-                hits.push((original.as_str(), score));
+                hits.push((*original, score));
             }
         }
         if hits.is_empty() {
             continue;
         }
+        // sort_by_key 稳定：同分项保持目录列举顺序，take_while 才能安全地取到整组并列项
         hits.sort_by_key(|hit| hit.1);
-        // 两个同等匹配的候选无法分辨用户意图时不猜，让原命令按 shell 语义执行
-        if hits.len() > 1 && hits[0].1 == hits[1].1 {
-            return None;
-        }
-        return Some(hits[0].0.to_string());
+        let best = hits[0].1;
+        let mut top: Vec<&str> = hits
+            .iter()
+            .take_while(|hit| hit.1 == best)
+            .map(|hit| hit.0)
+            .collect();
+        // 并列项按名字排序：同一目录内容每次列举顺序可能不同，固定顺序才能让
+        // 「Alt+2 选第二条」在两次回车之间保持一致
+        top.sort_unstable();
+        top.truncate(FUZZY_CD_MAX_CANDIDATES);
+        return top.into_iter().map(str::to_string).collect();
     }
-    None
+    Vec::new()
 }
 
-/// IPC：终端 Enter 提交 cd 命令时，前端把当前目录的子目录名交给本命令做逐级模糊匹配。
-/// 纯字符串逻辑，不触碰文件系统，本地与 SSH 会话共用同一套规则。
+/// 唯一最佳匹配：排名结果只有一条时返回它。
+/// 前端已改为调用 `fuzzy_cd_candidates` 自行判断长度（需要区分「唯一」与「并列」两种语义），
+/// 保留此函数只为让单测能直接断言四级匹配规则本身。
+#[cfg(test)]
+fn pick_fuzzy_dir(query: &str, names: &[String]) -> Option<String> {
+    let hits = rank_fuzzy_dirs(query, names);
+    if hits.len() == 1 {
+        hits.into_iter().next()
+    } else {
+        None
+    }
+}
+
+/// IPC：cd 模糊匹配的候选目录。
+/// 返回唯一最佳（长度 1：前端静默改写）或并列最高分的全部候选（长度 ≥2：前端弹层让用户选），
+/// 空数组表示无需改写 / 无匹配。与前端「按原文回车」的分支共用同一套四级规则，判定不会分叉。
+/// 纯字符串逻辑，不触碰文件系统，本地与 SSH 会话共用。
 #[tauri::command]
-pub fn fuzzy_cd_pick(query: String, names: Vec<String>) -> Option<String> {
-    pick_fuzzy_dir(&query, &names)
+pub fn fuzzy_cd_candidates(query: String, names: Vec<String>) -> Vec<String> {
+    rank_fuzzy_dirs(&query, &names)
 }
 
 // ===== cd 目录候选：按 shell 视角翻译路径并列举子目录 =====
@@ -673,6 +702,31 @@ mod tests {
         assert_eq!(pick_fuzzy_dir("action", &names), None);
         assert_eq!(pick_fuzzy_dir("", &names), None);
         assert_eq!(pick_fuzzy_dir("../etc", &names), None);
+    }
+
+    #[test]
+    fn fuzzy_cd_candidates_separates_unique_and_tied() {
+        let names = vec!["x_act".into(), "y_act".into(), "act_new".into()];
+        // 前缀级比子串级严格：唯一最佳时只返回一条，前端静默改写
+        assert_eq!(fuzzy_cd_candidates("act".into(), names).len(), 1);
+        assert_eq!(
+            fuzzy_cd_candidates("act".into(), vec!["x_act".into(), "y_act".into()]).as_slice(),
+            ["x_act", "y_act"]
+        );
+        // 同名目录真实存在 / 不安全名字 / 无匹配：交给 shell 原命令
+        assert!(fuzzy_cd_candidates("action".into(), vec!["action".into()]).is_empty());
+        assert!(fuzzy_cd_candidates("action".into(), vec!["a;rm".into()]).is_empty());
+        assert!(fuzzy_cd_candidates("zzz".into(), vec!["src".into()]).is_empty());
+    }
+
+    #[test]
+    fn fuzzy_cd_candidates_caps_tied_group() {
+        // 12 个同分候选：只取前 9 条，与候选浮层的 Alt+1..9 直选键位对齐
+        let names: Vec<String> = (0..12).map(|i| format!("act_{i:02}")).collect();
+        let hits = fuzzy_cd_candidates("act".into(), names);
+        assert_eq!(hits.len(), FUZZY_CD_MAX_CANDIDATES);
+        assert_eq!(hits.first().map(String::as_str), Some("act_00"));
+        assert_eq!(hits.last().map(String::as_str), Some("act_08"));
     }
 
     #[test]

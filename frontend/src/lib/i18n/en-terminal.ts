@@ -80,6 +80,14 @@ export const enTerminal: Record<string, string> = {
   "term.password.keys": "↑↓/Alt+K·J select · Enter/Alt+L fill · Alt+1..9 pick · Esc close",
   "term.password.itemTitle": "{user} (written by the backend; the frontend never sees the plaintext)",
 
+  // ===== TerminalCanvas: tied candidates of fuzzy cd =====
+  "term.cdChoice.title": "Pick a directory",
+  "term.cdChoice.keys": "↑↓/Alt+K·J select · Enter/Alt+L enter · Alt+1..9 pick · Esc run as typed",
+  "term.cdChoice.keysTitle":
+    "Fuzzy matching found several equally good directories when you pressed Enter: ↑↓ or Alt+K (up) / Alt+J (down) moves the selection; Enter or Alt+L enters the selected directory; Alt+digit enters that directory directly; Esc or Alt+H closes the list and runs the command exactly as typed",
+  "term.cdChoice.itemTitle": "Enter {name} (Alt+{n} enters it directly)",
+  "term.cdChoice.hotkeyTitle": "Press Alt+{n} to enter this directory",
+
   // ===== TerminalCanvas: AI mode (drawn on canvas) =====
   "term.ai.thinking": "AI thinking {secs}s",
   "term.ai.commandsReady": "Generated {n} command suggestions",

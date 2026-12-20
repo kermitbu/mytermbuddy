@@ -16,7 +16,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, clearSessionCwd, SEARCH_HIGHLIGHT_EVENT, SEARCH_LOCATE_EVENT, SESSION_CWD_EVENT, setPendingCwdTarget, CHAR_MARK_EVENT, addCharMarks, addMarkText, getMarkTexts, isRangeCovered, clearCharMarkColor, clearAllCharMarks, getCharMarks, getMarkedColors, lineFingerprint, addCommandSpans, removeCommandSpans, getCommandSpans, clearCommandSpans, getCommandGroups, getFoldedGroups, hasAnyFold, isGroupFolded, foldGroup, foldGroups, unfoldGroup, unfoldAllGroups, type CharMarkInput, type CommandSpan, type CommandGroup, type SearchLocateDetail } from "../stores/termRegistry";
+import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, clearSessionCwd, SEARCH_HIGHLIGHT_EVENT, SEARCH_LOCATE_EVENT, SESSION_CWD_EVENT, PATH_INSERT_EVENT, PATH_DRAG_MIME, type PathInsertDetail, setPendingCwdTarget, CHAR_MARK_EVENT, addCharMarks, addMarkText, getMarkTexts, isRangeCovered, clearCharMarkColor, clearAllCharMarks, getCharMarks, getMarkedColors, lineFingerprint, addCommandSpans, removeCommandSpans, getCommandSpans, clearCommandSpans, getCommandGroups, getFoldedGroups, hasAnyFold, isGroupFolded, foldGroup, foldGroups, unfoldGroup, unfoldAllGroups, type CharMarkInput, type CommandSpan, type CommandGroup, type SearchLocateDetail } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { usePaneStore } from "../stores/paneStore";
@@ -2724,17 +2724,6 @@ const markSubmittedCommand = (overrideText?: string): SubmittedCommandMark | nul
   return { lineNo, c0, cols: snap.cols, text };
 };
 
-/** 改写后覆盖已登记的命令粗体段：先移除旧原文占用的行号，再按最终文本重新登记 */
-const replaceSubmittedCommandMark = (mark: SubmittedCommandMark, text: string) => {
-  const sid = props.sessionId;
-  if (!sid || !text.trim()) return;
-  const oldSpans = buildCommandSpans(mark.lineNo, mark.c0, mark.text, mark.cols);
-  removeCommandSpans(sid, oldSpans.map((s) => s.lineNo));
-  addCommandSpans(sid, buildCommandSpans(mark.lineNo, mark.c0, text, mark.cols));
-  foldLayoutDirty = true;
-  dirty = true;
-};
-
 interface InputSpan {
   /** 光标左侧、从命令首字符开始的原文（已去尾部空白） */
   text: string;
@@ -2878,6 +2867,16 @@ const sugPos = ref({ left: 0, top: 0, bottom: 0, width: 320, above: false });
 /** 幽灵文字相对 .term-body 的左上角（CSS px），起点为光标右侧一格 */
 const ghostPos = ref({ left: 0, top: 0 });
 
+// ===== cd 模糊并列候选（后端给出多个同分目录，由用户选一个）=====
+/** 并列候选目录名：非空表示这一次回车已按下、命令尚未发送，等用户选目录 */
+const cdChoices = ref<string[]>([]);
+const cdChoiceIndex = ref(0);
+/**
+ * 待确认上下文（非响应式）：参数决定退格数，原目标用于放弃时按哪个目录记录基准。
+ * 退出候选后立即清空，避免下一次回车误用旧上下文。
+ */
+let cdChoiceCtx: { parsed: FuzzyCdParsed; originalTarget: string | null } | null = null;
+
 /**
  * 候选列表的行内样式：向上弹出用 bottom 锚底边、向下弹出用 top 锚顶边，
  * 二者只取其一（CSS 同时给 top + bottom 且高度 auto 会把元素拉伸满容器）。
@@ -2911,9 +2910,9 @@ const passwordIndex = ref(-1);
 let passwordTyped = false;
 const sshKeys = useSshKeysStore();
 
-/** 当前浮层行数：密码候选优先（同一时刻只展示一种提示） */
+/** 当前浮层行数：密码候选优先，其次 cd 并列候选，最后历史候选（同一时刻只展示一种） */
 const hintRowCount = () =>
-  passwordCandidates.value.length || suggestions.value.length;
+  passwordCandidates.value.length || cdChoices.value.length || suggestions.value.length;
 
 /** 拉取候选：秘钥库没有可用密码时不弹层，终端行为保持原样 */
 const loadPasswordCandidates = async (prompt: string) => {
@@ -3189,6 +3188,8 @@ watch(
     // 会话换绑后旧会话的密码提示与会话无关，状态整体复位
     closePasswordSuggest();
     passwordPromptDismissed = "";
+    // 待确认的 cd 候选属于旧会话的目录树，换绑后作废
+    closeCdChoice();
     // 会话换绑（SSH 重连等）：折叠视图本地视口/取行缓存复位，折叠注册状态按旧 id 已在 reconnect 清理
     resetFoldViewLocal();
     lastWatchSig = "";
@@ -3349,6 +3350,62 @@ const buildCdDirSuggestions = (names: string[], query: string): SuggestItem[] =>
   }));
 };
 
+/** 参数级补全的识别结果：首词命令 + 正在输入的参数前缀（只认第二词及以后） */
+interface ArgCtx { firstWord: string; argPrefix: string; }
+
+/**
+ * 识别「正在输入第二个及以后的参数」：`git st` → { git, st }。
+ * 末尾是空格（准备输入新参数）或只有首词时返回 null——此时用户还没给出任何参数前缀，
+ * 补全只能瞎猜，不弹。
+ */
+const parseArgCtx = (prefix: string): ArgCtx | null => {
+  if (!/\S$/.test(prefix)) return null;
+  const tokens = prefix.split(/\s+/);
+  if (tokens.length < 2) return null;
+  const argPrefix = tokens[tokens.length - 1];
+  return argPrefix ? { firstWord: tokens[0], argPrefix } : null;
+};
+
+/**
+ * 参数级补全：按「首词命令 + 后续词」统计历史（不要求整条命令曾被完整输入过），
+ * 取以当前参数前缀开头、且尚未完全输入的同名参数，按「累计次数 → 最近使用」排序。
+ * 返回项的 command 以当前 lineBuf 为前缀构造，采纳/幽灵文字沿用
+ * `item.command.slice(lineBuf.length)` 的后缀计算，不必另开一套接受逻辑。
+ */
+const buildArgSuggestions = (ctx: ArgCtx, lineBufText: string): SuggestItem[] => {
+  // 首次补全时兜底触发加载：本次可能返回空，加载完成后下一次按键即可用
+  void history.ensureLoaded();
+  const cls = currentShell.value;
+  const stat = new Map<string, { count: number; time: number; entry: HistoryEntry }>();
+  for (const entry of history.entries) {
+    // AI 提示词不参与 shell 补全；按 shell 类别隔离，与整条命令补全口径一致
+    if (entry.ai || entry.shell !== cls) continue;
+    const tokens = entry.command.split(/\s+/);
+    if (tokens.length < 2 || tokens[0] !== ctx.firstWord) continue;
+    const weight = entry.useCount || 1;
+    for (const arg of tokens.slice(1)) {
+      // 已经完整输入该参数时再提示没有意义；前缀不符直接跳过
+      if (arg === ctx.argPrefix || !arg.startsWith(ctx.argPrefix)) continue;
+      const prev = stat.get(arg);
+      if (prev) {
+        prev.count += weight;
+        if (entry.time > prev.time) {
+          prev.time = entry.time;
+          prev.entry = entry;
+        }
+      } else {
+        stat.set(arg, { count: weight, time: entry.time, entry });
+      }
+    }
+  }
+  // 前缀：保留 lineBuf 的原文与引号，只把末尾正在输入的那一段换成历史参数
+  const keep = lineBufText.slice(0, Math.max(0, lineBufText.length - ctx.argPrefix.length));
+  return [...stat.entries()]
+    .sort((a, b) => b[1].count - a[1].count || b[1].time - a[1].time)
+    .slice(0, SUGGEST_MAX)
+    .map(([arg, s]) => ({ ...s.entry, command: keep + arg }));
+};
+
 /**
  * 异步补齐 cd 路径幽灵提示：抓到目录后取最匹配的一条作为幽灵文字。
  * 候选列表只放历史匹配，不混入当前目录内容，因此这里不改动列表。
@@ -3398,6 +3455,7 @@ const refreshSuggest = () => {
     hideSuggest();
     // 会话已不存在：密码候选同样收起，重连后由新事件重新弹出
     closePasswordSuggest();
+    closeCdChoice();
     return;
   }
   // Shell 增强会话的补全由 ble.sh 在 shell 侧完成，这里整体让位（密码候选走独立分支，不受影响）
@@ -3416,6 +3474,11 @@ const refreshSuggest = () => {
     hideSuggest();
     return;
   }
+  // cd 并列候选期间同理：这一次回车还没发给 shell，浮层只能有一个
+  if (cdChoices.value.length) {
+    hideSuggest();
+    return;
+  }
   if (!snapshot || snapshot.is_alt || !isAtLiveBottom()) {
     hideSuggest();
     // 密码候选同样只在实时底部展示：翻历史 / 进全屏程序时收起，回到实时底部后
@@ -3431,6 +3494,20 @@ const refreshSuggest = () => {
   if (prefix.length < 2) {
     hideSuggest();
     return;
+  }
+  // 参数级补全（第二词起）：`git st` 只要历史里出现过 `git status ...` 就能补出 status，
+  // 不要求整条命令曾被完整输入过。cd 的实参仍走目录补全，不参与这里。
+  if (!isCdPrefix(prefix)) {
+    const argCtx = parseArgCtx(prefix);
+    if (argCtx) {
+      const items = buildArgSuggestions(argCtx, lineBuf);
+      suggestions.value = items;
+      sugIndex.value = items.length ? 0 : -1;
+      ghostItem.value = items[0] ?? null;
+      if (items.length) updateHintPos();
+      else hideSuggest();
+      return;
+    }
   }
   // 前缀树按使用次数返回候选，此处再显式按频度降序（次数相同则最近执行的在前），
   // 保证列表自上而下就是「最常用 → 最少用」，并固定只展示前 SUGGEST_MAX 条。
@@ -3772,6 +3849,52 @@ const onKeydown = (e: KeyboardEvent) => {
       return;
     }
   }
+  // ===== cd 并列候选（回车时最高分并列，等用户选一个目录）=====
+  // ↑↓/Alt+J·K 选择、Enter/Alt+L 进入选中目录、Alt+1..9 直选、Esc/Alt+H 收起并按原文执行。
+  // 其余按键视为放弃候选：先收起再继续按终端语义处理，用户可以接着编辑同一行原文。
+  if (cdChoices.value.length) {
+    const isAltJkCd =
+      e.altKey && !e.ctrlKey && !e.metaKey &&
+      (e.key.toLowerCase() === "j" || e.key.toLowerCase() === "k");
+    if (isAltJkCd || e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      e.stopPropagation();
+      const n = cdChoices.value.length;
+      const down = isAltJkCd ? e.key.toLowerCase() === "j" : e.key === "ArrowDown";
+      cdChoiceIndex.value = (cdChoiceIndex.value + (down ? 1 : -1) + n) % n;
+      updateHintPos();
+      return;
+    }
+    // Alt+1..9：物理键位判定（与历史候选一致），超出列表长度仍交给终端
+    if (
+      e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey &&
+      /^Digit[1-9]$/.test(e.code)
+    ) {
+      const idx = Number(e.code.slice(5)) - 1;
+      if (idx < cdChoices.value.length) {
+        e.preventDefault();
+        e.stopPropagation();
+        acceptCdChoice(idx);
+        return;
+      }
+    }
+    if (e.key === "Enter" || (e.altKey && e.key.toLowerCase() === "l")) {
+      e.preventDefault();
+      e.stopPropagation();
+      acceptCdChoice(cdChoiceIndex.value);
+      return;
+    }
+    if (
+      e.key === "Escape" ||
+      (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "h")
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      cancelCdChoice();
+      return;
+    }
+    closeCdChoice();
+  }
   // 历史提示（幽灵 + 列表同时展示）激活时：Alt+Enter 采用并执行、Alt+J/K（↑↓）切换候选、
   // Alt+L（→）补全、Alt+H 取消提示、Delete 从历史删除；
   // 列表额外让 Alt+1..9 直接采用并执行对应条目；普通 Enter 不拦截，按终端语义直接提交当前输入。
@@ -3916,12 +4039,10 @@ const onKeydown = (e: KeyboardEvent) => {
   // 保证回车作用于实时底部而非历史
   let afterWrite: Promise<void> | null = null;
   /** 本次 Enter 的 cd 模糊解析结果；null = 未启用 / 不适用，按原生语义发回车 */
-  let fuzzyPlan: Promise<FuzzyCdPlan | null> | null = null;
+  let fuzzyPlan: Promise<FuzzyCdResult | null> | null = null;
   let fuzzyOriginalTarget: string | null = null;
   /** 本次 Enter 的跨平台路径改写；null = 不适用，按用户原命令执行 */
   let pathPlan: PathAdaptPlan | null = null;
-  /** 已登记的命令粗体段定位；模糊 cd 异步改写命中时需要据此覆盖为最终文本 */
-  let submittedMark: SubmittedCommandMark | null = null;
   if (e.key === "Enter") {
     onActualInput();
     // →（Alt+L）采用候选后，后缀写入 PTY 尚未完成：回车排在其后（有超时上限），
@@ -3949,20 +4070,26 @@ const onKeydown = (e: KeyboardEvent) => {
       fuzzyOriginalTarget = extractCdTarget(gridLine!, currentShell.value);
     }
     // 提交瞬间登记命令粗体段：此刻输入起点 + 按键缓冲都还在，回看历史时按行号稳定定位。
-    // 路径改写已知最终回显文本，直接按改写后登记；模糊 cd 异步出结果后再覆盖（见下方 fire）。
-    // 不改写则按原命令登记；回显文本变化会使绘制前的严格校验不匹配，表现为回车后丢失粗体。
-    submittedMark = markSubmittedCommand(pathPlan?.finalText);
-    // 路径已改写时优先按改写后的目标登记目录（即使伴随候选延迟写入），避免原命令的
-    // 「另一种平台」写法把基准目录算错；无改写时仍按是否有候选延迟写入分别处理。
-    if (pathPlan) {
-      commitHistoryLine(pathPlan.target);
-    } else if (afterWrite) {
-      rememberHistoryLine();
-      resetInputTracking();
+    // 路径改写已知最终回显文本，直接按改写后登记；不改写则按原命令登记。
+    // 回显文本变化会使绘制前的严格校验不匹配，表现为回车后丢失粗体。
+    // 模糊 cd 有解析在途时整段推迟到结果出来（见 fire）：并列候选要先让用户选目录，
+    // 否则历史会先记下一条实际没执行过的 `cd <片段>`。
+    if (fuzzyPlan) {
+      suggestDismissed = false;
     } else {
-      commitHistoryLine();
+      markSubmittedCommand(pathPlan?.finalText);
+      // 路径已改写时优先按改写后的目标登记目录（即使伴随候选延迟写入），避免原命令的
+      // 「另一种平台」写法把基准目录算错；无改写时仍按是否有候选延迟写入分别处理。
+      if (pathPlan) {
+        commitHistoryLine(pathPlan.target);
+      } else if (afterWrite) {
+        rememberHistoryLine();
+        resetInputTracking();
+      } else {
+        commitHistoryLine();
+      }
+      suggestDismissed = false;
     }
-    suggestDismissed = false;
   } else if (e.key === "Backspace") {
     onActualInput();
     suggestDismissed = false;
@@ -4052,20 +4179,36 @@ const onKeydown = (e: KeyboardEvent) => {
     // 与「候选后缀写入」同样的兜底：解析失败或超时都按原样发回车，绝不吞掉这次提交。
     // 命中时一次 write_session 写入「退格 + 真实目录名 + 回车」，字节顺序天然正确。
     let sent = false;
-    const fire = (plan: FuzzyCdPlan | null) => {
+    /** 按用户原文提交：先补上被推迟的登记（粗体段 + 历史），再发回车 */
+    const submitOriginal = () => {
+      markSubmittedCommand();
+      commitHistoryLine();
+      // 未改写：按用户输入的原目标推算基准目录（失准时最多匹配不到，不会误进目录）
+      advanceCdBase(fallbackTarget);
+      suggestDismissed = false;
+      sendKey();
+    };
+    const fire = (res: FuzzyCdResult | null) => {
       if (sent) return;
       sent = true;
-      if (plan && props.sessionId) {
-        // 模糊改写会替换命令行参数：粗体段同步改为最终回显文本，否则严格校验不匹配而失去粗体
-        if (submittedMark) replaceSubmittedCommandMark(submittedMark, plan.finalText);
-        ct(`ENTER_FUZZY_CD target=${plan.target}`);
-        invoke("write_session", { sessionId: props.sessionId, text: plan.text }).catch(() => {});
-        advanceCdBase(plan.target);
-        dispatchCdCwd(plan.target);
+      // 并列候选：这次回车先不发送，等用户选目录（Esc 再按原文执行）。
+      // Shell 增强会话的补全由 ble.sh 在 shell 侧完成，不叠加应用侧浮层，按原文提交。
+      if (res?.kind === "choose" && !bleCompletes.value) {
+        showCdChoice(res.parsed, res.names, fallbackTarget);
+        return;
+      }
+      if (res?.kind === "rewrite" && props.sessionId) {
+        // 改写会替换命令行参数：历史与粗体段都按最终执行的命令登记（用户敲的片段从未提交过）。
+        // 不能走 commitHistoryLine：它会用画面回读覆盖 lineBuf，把没执行过的片段记进历史。
+        lineBuf = res.finalText;
+        markSubmittedCommand(res.finalText);
+        rememberHistoryLine(res.target);
+        resetInputTracking();
+        suggestDismissed = false;
+        ct(`ENTER_FUZZY_CD target=${res.target}`);
+        invoke("write_session", { sessionId: props.sessionId, text: res.text }).catch(() => {});
       } else {
-        // 未改写：按用户输入的原目标推算基准目录（失准时最多匹配不到，不会误进目录）
-        advanceCdBase(fallbackTarget);
-        sendKey();
+        submitOriginal();
       }
     };
     void fuzzyPlan.then(fire).catch(() => fire(null));
@@ -4682,7 +4825,10 @@ let cdHomeDir = "";
 const FUZZY_CD_TIMEOUT_MS = 300;
 interface FuzzyDirEntry { name: string; is_dir: boolean; }
 interface FuzzyCdParsed { query: string; rawArg: string; prefix: string; }
-interface FuzzyCdPlan { text: string; target: string; finalText: string; }
+/** 模糊匹配结果：唯一最佳直接改写命令；并列最高分则先让用户选目录再执行 */
+type FuzzyCdResult =
+  | { kind: "rewrite"; text: string; target: string; finalText: string }
+  | { kind: "choose"; parsed: FuzzyCdParsed; names: string[] };
 
 const normCdPath = (p: string): string => p.replace(/\\/g, "/");
 const joinCdPath = (base: string, name: string): string =>
@@ -4807,36 +4953,94 @@ const parseFuzzyCdArg = (cmdLine: string): FuzzyCdParsed | null => {
   return { query, rawArg, prefix: cmdLine.slice(0, cmdLine.length - rawArg.length) };
 };
 
-/** 列当前目录的子目录 → 交给 Rust 做逐级模糊匹配 → 生成改写字节 */
-const planFuzzyCd = async (parsed: FuzzyCdParsed): Promise<FuzzyCdPlan | null> => {
+/** 列当前目录的子目录 → 交给 Rust 做逐级模糊匹配 → 生成改写字节或候选列表 */
+const planFuzzyCd = async (parsed: FuzzyCdParsed): Promise<FuzzyCdResult | null> => {
   const base = await resolveCdBase();
   if (!base) return null;
   const entries = props.ssh
     ? await invoke<FuzzyDirEntry[]>("sftp_list", { sessionId: props.sessionId, path: base })
     : await invoke<FuzzyDirEntry[]>("local_list", { path: base });
   const names = entries.filter((e) => e.is_dir).map((e) => e.name);
-  const hit = await invoke<string | null>("fuzzy_cd_pick", { query: parsed.query, names });
-  if (!hit) return null;
+  const hits = await invoke<string[]>("fuzzy_cd_candidates", { query: parsed.query, names });
+  if (!hits.length) return null;
+  // 最高分并列：无凭据替用户决定进哪个目录，改为弹候选让其选（Esc 仍按原文执行）
+  if (hits.length > 1) return { kind: "choose", parsed, names: hits };
+  const hit = hits[0];
   // 逐字退格删掉原参数（0x7f 与 handle_input 的 Backspace 一致），再写回真实目录名并回车。
   // 一次 write_session 保证字节顺序；按 Unicode 码点数退格，中文目录名同样正确。
   const deleteCount = Array.from(parsed.rawArg).length;
   return {
+    kind: "rewrite",
     text: "\x7f".repeat(deleteCount) + " " + hit + "\r",
     target: hit,
     finalText: `${parsed.prefix} ${hit}`,
   };
 };
 
-/** 改写后补发真实目录的 cwd 事件：文件面板要跟随实际进入的目录，
- *  而不是用户输入的片段（rememberHistoryLine 已按原命令派发过一次，那次目录校验会失败） */
-const dispatchCdCwd = (target: string) => {
-  if (!cfg.config.followTerminalCwd || !props.sessionId) return;
-  setPendingCwdTarget(props.sessionId, target);
-  window.dispatchEvent(
-    new CustomEvent(SESSION_CWD_EVENT, {
-      detail: { sessionId: props.sessionId, target },
-    }),
-  );
+// ===== cd 并列候选：回车已按下但命令尚未发送，等用户选一个目录 =====
+
+/** 收起候选：不发任何字节，也不改动 shell 输入行上仍在的原文 */
+const closeCdChoice = () => {
+  if (cdChoices.value.length) cdChoices.value = [];
+  cdChoiceIndex.value = 0;
+  cdChoiceCtx = null;
+};
+
+/** 展示并列候选：此刻终端上只有用户输入的原命令（未回车），先收起历史候选避免叠层 */
+const showCdChoice = (parsed: FuzzyCdParsed, names: string[], originalTarget: string | null) => {
+  hideSuggest();
+  cdChoiceCtx = { parsed, originalTarget };
+  // 上限与后端返回上限、Alt+1..9 直选键位一致
+  cdChoices.value = names.slice(0, 9);
+  cdChoiceIndex.value = 0;
+  updateHintPos();
+};
+
+/**
+ * 采用第 idx 个目录：一次写入「退格删原参数 + 空格 + 真实目录名 + 回车」，字节顺序天然正确。
+ * 命令粗体段与历史都按最终执行的命令登记——用户敲的原参数从未真正提交过，
+ * 若沿用回车瞬间的登记，历史里会留下一条实际没执行过的 `cd <片段>`。
+ */
+const acceptCdChoice = (idx: number) => {
+  const name = cdChoices.value[idx];
+  const ctx = cdChoiceCtx;
+  closeCdChoice();
+  if (!name || !ctx || !props.sessionId) return;
+  lineBuf = `${ctx.parsed.prefix} ${name}`;
+  markSubmittedCommand(lineBuf);
+  // 直接按最终命令入库并传真实目录名：此刻画面还是用户敲的片段，
+  // 用画面回读会把一条没执行过的 `cd <片段>` 记进历史
+  rememberHistoryLine(name);
+  resetInputTracking();
+  suggestDismissed = false;
+  const deleteCount = Array.from(ctx.parsed.rawArg).length;
+  ct(`ENTER_FUZZY_CD_CHOICE target=${name}`);
+  invoke("write_session", {
+    sessionId: props.sessionId,
+    text: "\x7f".repeat(deleteCount) + " " + name + "\r",
+  }).catch(() => {});
+};
+
+/**
+ * 放弃候选（Esc / Alt+H）：按用户原文提交，与「未命中模糊匹配」完全一致。
+ * 收起浮层不等于吞掉这次回车——用户按回车的意图仍然成立。
+ */
+const cancelCdChoice = () => {
+  const ctx = cdChoiceCtx;
+  closeCdChoice();
+  if (!props.sessionId) return;
+  markSubmittedCommand();
+  commitHistoryLine();
+  // 原命令的 cd 目标：失准时最多匹配不到，不会误进别的目录
+  advanceCdBase(ctx?.originalTarget ?? null);
+  suggestDismissed = false;
+  invoke("handle_input", {
+    sessionId: props.sessionId,
+    key: "Enter",
+    ctrl: false,
+    alt: false,
+    shift: false,
+  }).catch(() => {});
 };
 
 /** 把粘贴文本写入会话：换行统一为 \r（PTY 只有收到回车才会执行，\n 不会） */
@@ -4858,6 +5062,72 @@ const writePastedText = (text: string) => {
   else beginInput();
   rememberTypedText(normalized);
   invoke("write_session", { sessionId: props.sessionId, text: normalized }).catch(() => {});
+};
+
+/**
+ * 按当前 shell 的引号规则包住路径：目录名含空格 / 中文时才能作为一个参数交出去。
+ * - bash / zsh / WSL / SSH 远端：单引号包裹，内部 `'` 用 `'\''` 断开重开；
+ * - PowerShell：单引号字符串内 `''` 表示一个单引号；
+ * - CMD：不吃单引号，用双引号（Windows 文件名不允许 `"`），并把分隔符换成反斜杠，
+ *   与面板「进入路径」/ 新标签打开的换算规则一致。
+ */
+const quotePath = (path: string): string => {
+  const cls = currentShell.value;
+  if (cls === "cmd") return `"${path.replace(/\//g, "\\")}"`;
+  if (cls === "powershell") return `'${path.replace(/'/g, "''")}'`;
+  return `'${path.replace(/'/g, "'\\''")}'`;
+};
+
+/**
+ * 把路径插入到命令行光标处：只写文本、不发回车，由用户确认后再执行。
+ * 多条路径用空格拼接（文件面板拖拽 / 多选都走这里）。
+ */
+const insertPaths = (paths: string[]) => {
+  if (!props.sessionId || !paths.length) return;
+  // AI 模式：插入 AI 输入行，折叠换行保持单行提示符
+  if (aiActive.value) {
+    ai.input += paths.map(quotePath).join(" ");
+    return;
+  }
+  const text = paths.map(quotePath).join(" ");
+  onActualInput();
+  // 密码提示期间用户开始手输：此后 Enter 交还终端（与粘贴同语义）
+  if (passwordCandidates.value.length) passwordTyped = true;
+  beginInput();
+  rememberTypedText(text);
+  invoke("write_session", { sessionId: props.sessionId, text }).catch(() => {});
+};
+
+/** 文件面板请求插入路径：只受理目标会话（面板跟随活动终端，一次只投递给一块画布） */
+const onPathInsert = (e: Event) => {
+  const detail = (e as CustomEvent<PathInsertDetail>).detail;
+  if (!detail || detail.sessionId !== props.sessionId) return;
+  insertPaths(detail.paths);
+};
+
+/**
+ * 拖拽文件到终端：只受理本应用自己的私有 MIME（见 PATH_DRAG_MIME），
+ * 普通文本 / 外部文件的拖放保持默认行为，不会被当成路径插入。
+ */
+const onPathDragOver = (e: DragEvent) => {
+  if (!e.dataTransfer?.types.includes(PATH_DRAG_MIME)) return;
+  // 只对路径拖拽 preventDefault：否则会连带阻止文本拖放的默认落点行为
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "copy";
+};
+
+const onPathDrop = (e: DragEvent) => {
+  const raw = e.dataTransfer?.getData(PATH_DRAG_MIME) ?? "";
+  if (!raw) return;
+  e.preventDefault();
+  let paths: string[] = [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) paths = parsed.filter((p): p is string => typeof p === "string");
+  } catch {
+    return;
+  }
+  insertPaths(paths);
 };
 
 /** 粘贴：由 Rust 侧读取系统剪贴板（navigator.clipboard 会触发 WebView 的网页式权限弹窗） */
@@ -5043,6 +5313,7 @@ onMounted(() => {
   window.addEventListener(SEARCH_HIGHLIGHT_EVENT, onSearchHighlight);
   window.addEventListener(SEARCH_LOCATE_EVENT, onSearchLocate);
   window.addEventListener(CHAR_MARK_EVENT, onCharMark);
+  window.addEventListener(PATH_INSERT_EVENT, onPathInsert);
 });
 onUnmounted(() => {
   window.removeEventListener("pointerdown", onGlobalPointerDown, true);
@@ -5051,6 +5322,7 @@ onUnmounted(() => {
   window.removeEventListener(SEARCH_HIGHLIGHT_EVENT, onSearchHighlight);
   window.removeEventListener(SEARCH_LOCATE_EVENT, onSearchLocate);
   window.removeEventListener(CHAR_MARK_EVENT, onCharMark);
+  window.removeEventListener(PATH_INSERT_EVENT, onPathInsert);
 });
 
 /** 菜单动作：复制选区 / 粘贴 / 清屏 */
@@ -5723,7 +5995,13 @@ const onImeBlur = () => {
 </script>
 
 <template>
-  <div ref="bodyEl" class="term-body">
+  <!-- 拖拽文件到此插入路径：只受理本应用的私有 MIME，文本/外部文件拖放保持默认行为 -->
+  <div
+    ref="bodyEl"
+    class="term-body"
+    @dragover="onPathDragOver"
+    @drop="onPathDrop"
+  >
     <canvas
       ref="canvasEl"
       class="term-canvas"
@@ -5803,6 +6081,29 @@ const onImeBlur = () => {
       <div class="sug-hint">
         <span class="sug-hint-shell">{{ t("term.password.title") }}</span>
         <span class="sug-hint-keys">{{ t("term.password.keys") }}</span>
+      </div>
+    </div>
+    <!-- cd 模糊并列候选：回车时最高分并列，列出同分目录让用户选一个再执行。
+         Esc/Alt+H 关闭并按原文执行，绝不吞掉这次回车 -->
+    <div
+      v-if="!aiActive && cdChoices.length"
+      class="term-suggest term-cd"
+      :style="sugStyle"
+    >
+      <button
+        v-for="(name, i) in cdChoices"
+        :key="name"
+        class="sug-item"
+        :class="{ active: i === cdChoiceIndex }"
+        :title="t('term.cdChoice.itemTitle', { name })"
+        @mousedown.prevent="acceptCdChoice(i)"
+      >
+        <span class="sug-cmd">{{ name }}</span>
+        <span class="sug-hotkey" :title="t('term.cdChoice.hotkeyTitle', { n: i + 1 })">Alt+{{ i + 1 }}</span>
+      </button>
+      <div class="sug-hint">
+        <span class="sug-hint-shell">{{ t("term.cdChoice.title") }}</span>
+        <span class="sug-hint-keys" :title="t('term.cdChoice.keysTitle')">{{ t("term.cdChoice.keys") }}</span>
       </div>
     </div>
     <div

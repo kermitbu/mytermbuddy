@@ -98,6 +98,14 @@ export const zhDialogs: Record<string, string> = {
   "dialog.x11.openSettings": "打开设置",
   "dialog.x11.gotIt": "知道了",
 
+  // ===== QuickCommandArgsDialog（快速命令参数填写）=====
+  "dialog.qcArgs.title": "填写参数：{name}",
+  "dialog.qcArgs.desc":
+    "这条快速命令里有 {{参数}} / {{参数:默认值}} 占位符，填写后才会发送。同名参数只需填一次；留空则替换为空串，取消不发送。",
+  "dialog.qcArgs.emptyHint": "输入值",
+  "dialog.qcArgs.cancel": "取消",
+  "dialog.qcArgs.send": "发送",
+
   // ===== BroadcastTargetDialog（选择群发目标）=====
   "dialog.broadcastTarget.title": "选择群发目标",
   "dialog.broadcastTarget.desc":

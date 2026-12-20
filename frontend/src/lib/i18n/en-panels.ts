@@ -128,6 +128,8 @@ export const enPanels: Record<string, string> = {
   "quickCmd.namePlaceholder": "e.g. Clean logs (optional)",
   "quickCmd.command": "Command",
   "quickCmd.commandPlaceholder": "e.g. sudo journalctl --vacuum-time=7d",
+  "quickCmd.placeholderHint":
+    "Write {{name}} or {{name:default}} for the variable part: a form pops up before sending (defaults prefilled), the same name is asked once, and cancelling sends nothing.",
   "quickCmd.shortcut": "Shortcut",
   "quickCmd.shortcutPlaceholder": "Click, then press a key combination (Esc clears)",
   "quickCmd.clearShortcut": "Clear shortcut",
@@ -265,6 +267,9 @@ export const enPanels: Record<string, string> = {
   "sftp.copyDirPath": "Copy current directory path",
   "sftp.systemMenuDirTitle":
     "Hover to expand the native Windows Explorer menu for the current directory",
+  "sftp.insertPath": "Insert path into terminal",
+  "sftp.insertPathTitle":
+    "Insert this path at the terminal cursor using the current shell's quoting rules (does not run it); on blank space it is the current directory. You can also drag a file onto the terminal",
   "sftp.enterPath": "Enter path",
   "sftp.enterPathTitle":
     "Run cd in the main terminal to enter this path (absolute); on blank space it is the current directory",

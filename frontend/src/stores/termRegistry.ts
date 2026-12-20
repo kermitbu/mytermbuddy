@@ -58,6 +58,23 @@ export interface SearchLocateDetail {
 /** 字符高亮标记变化时通知画布重绘（与搜索高亮同构，画布自行按 sessionId 过滤） */
 export const CHAR_MARK_EVENT = "myterm:char-mark";
 
+/**
+ * 把文件路径插入到命令行光标处：由文件管理面板 / 搜索结果派发，
+ * 目标会话的 TerminalCanvas 按自己的 shell 规则加引号后写入 PTY（只写文本、不发回车）。
+ * 引号规则依赖 shell 种类，故统一收在终端侧，面板不重复实现。
+ */
+export const PATH_INSERT_EVENT = "myterm:path-insert";
+export interface PathInsertDetail {
+  sessionId: string;
+  paths: string[];
+}
+
+/**
+ * 文件条目拖拽到终端时使用的私有 MIME：只认本应用自己的拖拽，
+ * 普通文本 / 外部文件拖放仍按各自默认行为处理，不会被当成路径插入。
+ */
+export const PATH_DRAG_MIME = "application/x-myterm-paths";
+
 /** 一条搜索命中：列索引基于后端缓冲行文本的 JS 字符串（与画布游程文本同源） */
 export interface SearchMatch {
   /** 1-based 绝对内容行号，滚动时稳定 */

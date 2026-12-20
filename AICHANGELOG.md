@@ -1,5 +1,46 @@
 # AI 变更记录
 
+## 2026-12-20 快速命令支持 {{参数}} 占位符，发送前弹表单填写
+- 背景/动机：同一条快速命令经常只差一个参数（分支名、端口、关键字），过去只能为每种参数各存一条，或者发送后再手动改命令行。目标是把可变部分写成占位符，执行前一次性问清。
+- 关键改动点：
+  - `frontend/src/stores/quickCommandStore.ts`：新增 `parsePlaceholders` / `fillPlaceholders` 与 `{{参数}}`、`{{参数:默认值}}` 语法解析（同名占位符按首次出现去重，一次输入替换所有位置）；`sendCommand(id, values?)` 命中占位符且没拿到填写值时置位 `pendingPrompt` 并返回 `needInput`，命令不发送；新增 `cancelPrompt`（什么都不发）与 `submitPrompt`（填值后走同一条发送流程并广播 `quick-command-triggered`）。
+  - 新增 `frontend/src/components/QuickCommandArgsDialog.vue`：全局挂载的参数填写弹窗（`App.vue` 中与 `AboutDialog` 并列，`Teleport` 到 body）。默认值预填、打开即聚焦首个输入框、回车提交、Esc / 点遮罩 / 取消均不发送。
+  - `frontend/src/components/QuickCommandsPanel.vue`：▶ 收到 `needInput` 时不再弹「未发送」提示；命令编辑弹窗在命令输入行下方新增占位符语法说明。
+  - `frontend/src/lib/i18n/*`：新增 `dialog.qcArgs.*` 与 `quickCmd.placeholderHint`（中英）。
+- 约束与权衡：不做类型校验、不保存填写历史、不自动转义（原样替换，引用与转义仍由用户负责）；占位符只在发送链路（▶ 与全局快捷键）生效，编辑、预览仍是原文；`{{` `}}` 是唯一语法，普通命令里若确实需要这两个花括号字符需自行规避。未改 IPC / 存储 / 键位，未新增依赖。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 零 error）。需实机确认：①命令含 `{{branch}}` 时 ▶ 与全局快捷键都会弹表单且默认值预填；②同名占位符只出现一行、填一次全部替换；③取消 / Esc 不发送任何内容；④无占位符的命令行为与改动前一致（原样发送）；⑤表单里回车直接发送、首个输入框自动获得焦点。
+
+## 2026-12-20 参数级历史补全：第二词起按前缀提示
+- 背景/动机：原有的历史补全以「整条命令」为单位做前缀匹配，`git st` 只有在你曾经完整敲过一条以 `git st` 开头的命令时才有候选，`git status` 单独敲过并不管用；`docker run ng` 这类参数位置更是完全无提示。目标是把补全下沉到参数级：只要首词命令出现过，后续参数就能按前缀提示。
+- 关键改动点（`frontend/src/components/TerminalCanvas.vue`，无 IPC / 存储变更）：
+  - 新增 `parseArgCtx`：识别「正在输入第二词及以后」——末段非空且至少两段；末尾是空格（准备输入新参数）或只有首词时返回 null，不弹。
+  - 新增 `buildArgSuggestions`：遍历历史条目，按「首词命令等于当前首词」筛选，收集其后所有以当前参数前缀开头、且未完全输入的同名参数，按「累计使用次数 → 最近使用时间」排序取前 `SUGGEST_MAX` 条；沿用整条命令补全的 shell 类别隔离与「AI 提示词不参与」口径。
+  - 候选项的 `command` 以当前 `lineBuf` 为前缀构造（保留原文与引号，只替换末尾正在输入的一段），因此采纳、幽灵文字、Esc 收起等既有逻辑无需改动。
+  - `refreshSuggest` 在 cd 类命令之外优先走参数级补全；`cd` 的实参仍走路径补全。
+- 约束与权衡：只做历史统计，不做白名单语义（不区分 `git` 的子命令 / 分支 / 文件），也不解释 `--help`；参数按空白切分，含引号的参数按原文切段，前缀判断仍是纯字符串比较；统计范围是已加载的历史条目（≤500 条），每次按键成本是一次线性扫描，不会因历史总量增长而变慢。未新增依赖、未改键位。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 零 error）。需实机确认：①历史里有 `git status` 时，输入 `git st` 出现 `status` 候选且按频次→最近使用排序；②`git `（末尾空格）不弹；③采纳候选只补后半段、不执行；④`cd <片段>` 仍走目录补全与并列候选浮层。
+
+## 2026-12-20 文件面板右键 / 拖拽把路径插入命令行
+- 背景/动机：在命令行里引用某个文件或目录，过去只能手敲或复制路径，碰上含空格的中文目录还得自己补引号；文件面板与终端分处两侧，来回切换成本高。目标是一步把面板里的路径放到命令行光标处，且按当前 shell 的引号规则自动转义。
+- 关键改动点：
+  - `frontend/src/stores/termRegistry.ts`：新增前端事件 `PATH_INSERT_EVENT`（`PathInsertDetail { sessionId, paths }`）与私有拖拽 MIME `PATH_DRAG_MIME`。引号规则依赖 shell 种类，故统一由终端组件实现，面板只负责给「插哪些路径」。
+  - `frontend/src/components/SftpPanel.vue`：右键菜单新增「插入路径到终端」（条目取其路径，空白处取当前目录，本地与 SSH 远端同入口）；文件行改为可拖拽，`dragstart` 写入私有 MIME 并同步选中该行。
+  - `frontend/src/components/TerminalCanvas.vue`：监听 `PATH_INSERT_EVENT`（只受理本会话）；新增 `quotePath`（bash/zsh/WSL/SSH 单引号 + 内部 `'` 转 `'\''`；PowerShell 单引号 + 内部 `'` 转 `''`；CMD 双引号并把 `/` 换成 `\`）与 `insertPaths`（多路径空格拼接、只写文本不发回车，走 `beginInput` + `rememberTypedText` 与粘贴同一条输入跟踪路径）；`.term-body` 增加 `dragover` / `drop`，只受理私有 MIME。
+  - `frontend/src/lib/i18n/zh-panels.ts`、`en-panels.ts`：新增 `sftp.insertPath` / `sftp.insertPathTitle`。
+- 约束与权衡：只插入不执行（回到用户确认的「插入并执行」非目标）；不新增快捷键；拖拽用私有 MIME，普通文本与外部文件拖放保持原行为，不会被当成路径；插入位置由 shell 行编辑器决定，因此前台有程序运行（vim 等）时等同键入。需求卡里的「多选空格拼接」本次未覆盖——文件面板当前只有单选，插入函数已按多路径实现，面板支持多选后可直接复用（已与用户确认按单选交付）。
+- 验证：`npm --prefix ./frontend run build` 通过（vue-tsc 零 error）；本次无 IPC / 存储变更，Rust 侧未改动。需实机确认：①本地 bash 右键文件插入得到 `'…'`，含空格路径仍是一个参数；②CMD 得到 `"C:\…"`、PowerShell 得到 `'…'`；③SSH 会话插入的是远端路径；④插入后不执行，回车才执行；⑤把文件从面板拖到终端插入同一路径；⑥把外部文本拖到终端仍按原行为。
+
+## 2026-12-20 模糊 cd 的最高分并列改为弹层让用户选目录
+- 背景/动机：`cd R` 同时命中 `RustWork` 与 `Resources` 这类同分目录时，旧实现判定「无法分辨意图」直接按原文回车，用户只能看到 `cd: 没有那个文件或目录`，还得手动补全重敲。目标是把「猜不准」变成「让用户选一下」，唯一最佳时行为完全不变。
+- 关键改动点：
+  - `src/local_fs.rs`：从 `pick_fuzzy_dir` 拆出 `rank_fuzzy_dirs`（返回最高分并列组，按名字排序，上限 `FUZZY_CD_MAX_CANDIDATES = 9`）；新增 IPC `fuzzy_cd_candidates(query, names) -> Vec<String>` 取代 `fuzzy_cd_pick`；`pick_fuzzy_dir` 收为单测断言入口（四级匹配规则原样保留）。
+  - `src/main.rs`：注册 `fuzzy_cd_candidates`，移除 `fuzzy_cd_pick`。
+  - `frontend/src/components/TerminalCanvas.vue`：`planFuzzyCd` 返回 `FuzzyCdResult`（`rewrite` / `choose`）；并列时这一次回车不发送，弹 `term-suggest term-cd` 浮层，键位复用现有候选（↑↓/Alt+K·J、Enter/Alt+L、Alt+1..9、Esc/Alt+H，不新增快捷键）；选中后一次写入「退格 + 空格 + 目录名 + 回车」；Esc/Alt+H 收起并按原文发回车；Shell 增强（ble.sh）会话不弹层，按原文执行；其他按键先收起浮层再按终端语义处理，原文仍在 shell 输入行上可继续编辑。
+  - 命令粗体段与历史改为「模糊解析出结果后再登记」：并列候选期间用户敲的片段从未提交，历史与粗体都按最终执行的 `cd <目录>` 落地，不再留下一条没执行过的 `cd R`。因此删除失效的 `replaceSubmittedCommandMark` 与 `dispatchCdCwd`（`rememberHistoryLine(target)` 已覆盖同样的 cwd 事件派发）。
+  - `frontend/src/lib/i18n/zh-terminal.ts`、`en-terminal.ts`：新增 `term.cdChoice.*` 四项文案。
+- 约束与权衡：只在「最高分并列」时弹层；候选安全性（仅字母数字/`_`/`-`/`.`、非隐藏目录）、同名目录不改写、四级逐级放宽等规则全部留在后端，前端不重复判定。并列上限 9 条对齐 Alt+1..9。浮层只在实时底部、非 alt-screen、无密码候选时出现；300ms 内拿不到解析结果仍按原文回车，不吞键。未新增依赖、未改键位、未改存储。
+- 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零 warning；`cargo test --bin myterm local_fs` 14 passed（新增 `fuzzy_cd_candidates_separates_unique_and_tied`、`fuzzy_cd_candidates_caps_tied_group`）；`npm --prefix ./frontend run build` 通过（vue-tsc 零 error）。需实机确认：①存在两个同分目录时 `cd <片段>` 回车弹候选，Alt+1..9 与 ↑↓+Enter 都能进入正确目录；②Esc / Alt+H 收起后原命令照常执行；③唯一命中时静默改写、不弹层；④开启 Shell 增强的 bash / Git Bash 会话不弹层；⑤候选期间按其他字符会收起浮层并可继续编辑同一行。
+
 ## 2026-12-20 Shell 增强会话关闭应用侧候选浮层，并在设置项写明
 - 背景/动机：设置里已没有候选提示开关；开启 Shell 增强后 ble.sh 在 shell 侧已提供补全与行内提示，应用侧再叠一层命令历史 / 目录候选浮层会出现两套提示。要求开启 ble 时关闭候选浮层，并在增强设置上补说明。
 - 关键改动点：

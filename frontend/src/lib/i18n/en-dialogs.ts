@@ -98,6 +98,14 @@ export const enDialogs: Record<string, string> = {
   "dialog.x11.openSettings": "Open settings",
   "dialog.x11.gotIt": "Got it",
 
+  // ===== QuickCommandArgsDialog =====
+  "dialog.qcArgs.title": "Fill parameters: {name}",
+  "dialog.qcArgs.desc":
+    "This quick command contains {{name}} / {{name:default}} placeholders and is only sent after you fill them. The same name is asked once; leaving it empty substitutes an empty string, and cancelling sends nothing.",
+  "dialog.qcArgs.emptyHint": "Value",
+  "dialog.qcArgs.cancel": "Cancel",
+  "dialog.qcArgs.send": "Send",
+
   // ===== BroadcastTargetDialog =====
   "dialog.broadcastTarget.title": "Choose broadcast targets",
   "dialog.broadcastTarget.desc":
