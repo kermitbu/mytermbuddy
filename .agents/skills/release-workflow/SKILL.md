@@ -44,7 +44,9 @@ git -C <repo> describe --tags --abbrev=0 2>/dev/null || true
 - 从 `Cargo.toml` 读取当前版本，目标版本必须大于当前版本；否则中止。
 - 记录当前分支名：若不是 `master`，步骤 6 需要合并；若是 `master`，跳过合并。
 - 核对远程地址：`git -C <repo> remote get-url origin` 应指向 AtomGit（MyTerm 为 `git@atomgit.com:kermit-buxk/myterm.git` 或同名 HTTPS 地址）。不一致时中止，让用户自行执行 `git remote set-url origin <AtomGit 地址>`，不要代为修改 remote 或 git config。
-- 确认 `atomgit-mcp` 可用：能成功调用 `list_tags` 或 `get_latest_release` 即视为已连接。不可用时告知用户按 `tools/atomgit-mcp/README.md` 配置，并询问是中止发版，还是仅推送代码与 tag、跳过 Release 发布。
+- 确认 `atomgit-mcp` 可用：能成功调用 `list_tags` 或 `get_latest_release` 即视为已连接。令牌与仓库信息就在 `tools/atomgit-mcp/.env.local`（`ATOMGIT_TOKEN` / `ATOMGIT_OWNER` / `ATOMGIT_REPO`，已被 git 忽略，MCP 启动时自动加载），先查这个文件即可判断，不要默认让用户去配置，也不要索要令牌明文。
+- 当前会话未注册 `atomgit-mcp` 工具时，视为「工具未挂载」而非「未配置」：可直接用 stdio 启动 `tools/atomgit-mcp/dist/index.js`（工作目录为该目录，`dist` 缺失先 `npm run build`）调用同名工具，它读取的仍是 `.env.local`；只有当该文件缺 `ATOMGIT_TOKEN` 或调用返回 401/403 时，才需要用户处理凭据，其余情况不要因此提示用户重配 MCP 客户端。
+- 既无工具、也无法本地启动（如缺 Node）时，才询问用户：中止发版，或仅推送代码与 tag、跳过 Release 发布。
 
 ## 步骤 3：发版计划确认
 
@@ -213,6 +215,7 @@ git -C <repo> push origin v<version>
 
 - Release 创建失败时中止上传，保留已推送的 tag 与提交，报告错误原文与 HTTP 状态码。
 - 部分附件上传失败时保留已成功的结果，列出失败文件并补传；不要因此回滚或重推 tag。
+- MCP 客户端单次请求默认 60 秒超时，十几 MB 以上的安装包上传容易超时，而超时那一刻 Release 与附件通常已经建好。遇到超时不要重跑 `publish_release`，先 `get_release` 核对已有附件，再只对缺失项逐个 `upload_release_asset`，并把单次超时放宽到 10 分钟。
 - 令牌只存在于 MCP 环境变量中，不要绕过 MCP 用 curl 直接调 `api.atomgit.com`，避免令牌进入命令历史与日志。
 
 ## 步骤 10：输出发版总结
@@ -238,7 +241,7 @@ git -C <repo> push origin v<version>
 | 构建失败 | 中止，不打 tag 不推送，报告错误 |
 | 推送被拒绝 | 保留本地状态，报告原因，不强制推送 |
 | origin 不是 AtomGit | 中止，让用户自行 `git remote set-url`，不代为修改 remote |
-| MCP 未连接 | 询问用户：中止发版，或跳过 Release 仅推送；按 `tools/atomgit-mcp/README.md` 引导配置 |
+| MCP 未连接 | 先查 `tools/atomgit-mcp/.env.local` 与工具是否挂载：未挂载时直接 stdio 启动 `dist/index.js` 调用同名工具；仅缺 `ATOMGIT_TOKEN` 时才需要用户处理凭据，其余不中止发版 |
 | MCP 返回 401/403 | 令牌失效或权限不足，中止上传，提示重新生成 PAT 并重启 MCP |
 | 附件上传部分失败 | 保留成功项，列出失败文件，用 `upload_release_asset` 补传 |
 | Release 已存在 | `publish_release` 自动走更新分支，覆盖说明；无需手动删除 |
@@ -249,4 +252,5 @@ git -C <repo> push origin v<version>
 - `scripts/collect_changes.py`：变更履历素材收集，按 Conventional Commits 分类，输出 JSON；结果需按步骤 5「变更履历」规则整合，不直接作为发布说明
 - `assets/RELEASE.template.md`：发布说明模板，动态部分用 `{{ }}` 占位符
 - `references/project-config.md`：MyTerm 项目预设、AtomGit 发布配置、自定义配置格式、安全红线
+- `tools/atomgit-mcp/.env.local`：发版 MCP 的令牌与仓库配置（`ATOMGIT_TOKEN` / `ATOMGIT_OWNER` / `ATOMGIT_REPO`），已停用 git 跟踪，改动后无需重启客户端以外的手动步骤
 - `tools/atomgit-mcp/README.md`：发版 MCP 的安装、环境变量与 MCP 客户端配置
