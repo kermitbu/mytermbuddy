@@ -154,8 +154,7 @@ pub async fn ai_git_commit_message(
 
     let (stdout, stderr) = if let Some(handle) = ssh_handle {
         let range = if all { "HEAD" } else { "--staged" };
-        let mut cmd =
-            format!("git -c core.quotepath=false diff {range} --no-color --no-ext-diff");
+        let mut cmd = format!("git -c core.quotepath=false diff {range} --no-color --no-ext-diff");
         if !cwd.trim().is_empty() {
             cmd = format!("cd -- {} && {cmd}", sh_quote(cwd.trim()));
         }
@@ -208,20 +207,14 @@ mod tests {
     #[test]
     fn sanitize_strips_fences_and_quotes() {
         assert_eq!(sanitize_message("feat: 新增登录页"), "feat: 新增登录页");
-        assert_eq!(
-            sanitize_message("```\nfix: 修复崩溃\n```"),
-            "fix: 修复崩溃"
-        );
+        assert_eq!(sanitize_message("```\nfix: 修复崩溃\n```"), "fix: 修复崩溃");
         assert_eq!(sanitize_message("\"chore: 清理日志\"\n"), "chore: 清理日志");
         assert_eq!(sanitize_message("  \n\n"), "");
     }
 
     #[test]
     fn sanitize_keeps_first_non_empty_line() {
-        assert_eq!(
-            sanitize_message("feat: 第一行\n第二行说明"),
-            "feat: 第一行"
-        );
+        assert_eq!(sanitize_message("feat: 第一行\n第二行说明"), "feat: 第一行");
     }
 
     #[test]

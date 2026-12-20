@@ -1,6 +1,6 @@
 [package]
 name = "myterm"
-version = "0.9.5"
+version = "0.10.2"
 edition = "2021"
 description = "MyTerm 一款基于 Tauri 的终端应用"
 authors = ["MyTerm Team"]
@@ -47,6 +47,9 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 # 反馈页截图：平台抓屏实现见 src/feedback.rs；PNG 编码用纯 Rust 的 png，无系统库依赖。
 base64 = "0.22"
 png = "0.17"
+# 密码提示识别：内置/自定义规则按正则匹配光标行（regex 1 已由 tauri 传递引入并锁定版本，
+# 声明为直接依赖不新增 lock 包，无需额外构建依赖）。
+regex = "1"
 
 # 应用内弹出 Windows 资源管理器的原生右键菜单（文件面板「系统右键菜单」入口）。
 # 仅 Windows 编译；版本与 Tauri 2.12.1 内部依赖一致，复用 Cargo.lock 既有条目，不引入新的 lock 包。

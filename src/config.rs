@@ -178,8 +178,10 @@ pub struct AppConfig {
     pub scrollback_lines: usize,
     /// SSH 连接超时（秒）
     pub connect_timeout_secs: u64,
-    /// SSH 保活间隔（秒，0=禁用）
-    pub keepalive_secs: u64,
+    /// SSH 保活间隔（秒）。语义：0 = 不主动保活，连接是否断开由服务器的空闲策略决定；
+    /// -1 = 永久保持（客户端定期发心跳，且永不主动断开）；>0 = 每隔 N 秒发一次心跳，
+    /// 连续多次无响应才判定连接失效。默认 0，不在默认路径上改变连接行为。
+    pub keepalive_secs: i64,
     /// 「新建终端」默认 shell id（powershell / pwsh / cmd / gitbash）
     pub default_shell: String,
     /// 终端左侧显示绝对行号
@@ -188,11 +190,15 @@ pub struct AppConfig {
     pub show_timestamps: bool,
     /// 复制时去掉每行行尾空白（终端习惯）
     pub copy_trim_trailing: bool,
+    /// 鼠标选中终端文本后是否自动复制到剪贴板（选择即复制，默认开启）。
+    /// 关闭后仅停止自动复制，右键菜单「复制」与复制快捷键仍可手动复制。
+    pub copy_on_select: bool,
     /// 关闭仍在运行的会话 tab 时二次确认
     pub confirm_close_running: bool,
     /// 终端执行 cd 类命令后，文件管理面板自动切到新目录（校验目录可访问才切换）
     pub follow_terminal_cwd: bool,
-    /// cd 模糊跳转：Enter 提交时把单段相对目录名按 ble.sh 风格规则匹配到当前目录的子目录
+    /// cd 模糊跳转：Enter 提交时把单段相对目录名按「前缀 → 子串 → 首字符相同的子序列 → 任意子序列」
+    /// 逐级放宽匹配到当前目录的子目录
     pub cd_fuzzy_match: bool,
     /// 终端 Shell 增强（ble.sh）：新建 bash 会话（Windows 的 Git Bash / Linux-macOS 的 bash）时
     /// 自动 source ble.sh，提供语法高亮 / 补全增强
@@ -200,13 +206,8 @@ pub struct AppConfig {
     /// 诊断日志（前后端黑匣子）：默认关闭，开启后才收集（前端 ct() 事件 + 后端
     /// 窗口缩放 / PTY 流等埋点），排查光标错位、换屏渲染等问题用
     pub enable_diagnostics: bool,
-    /// 命令历史提示方式：list（候选列表弹窗）/ ghost（光标后半透明续写文字）/ off（完全关闭候选提示）
-    pub history_hint_mode: String,
     /// 双击 tab / 连接树会话节点的行为：none（无动作）/ duplicate（复制开新 tab，默认）/ rename（进入重命名）
     pub tab_double_click_action: String,
-    /// 主机子标签栏：true（默认）时 pane 内标签栏只列当前主机（活动标签所属主机）的会话；
-    /// false 时仍列该 pane 内全部标签。标题栏始终按主机分组展示标签。
-    pub host_sub_tabs: bool,
     /// 点「+」新建子标签时是否沿用当前激活会话的当前工作目录（默认 true）：
     /// true 时用源会话 live cwd 作为新会话起始目录，取不到则不指定（回家目录）；
     /// false 时保持原行为，沿用源 tab 创建时记录的 cwd。双击标签栏空白新建始终回家目录，不受此项影响。
@@ -217,6 +218,10 @@ pub struct AppConfig {
     /// SSH 会话处于 root 时在界面四周显示红色光晕预警（默认开启）。
     /// 关闭后不探测远端身份、不注入 shell 钩子，前端也不渲染光晕。
     pub warn_root: bool,
+    /// 密码提示自定义匹配规则：每行一条正则（编译时统一大小写不敏感）。
+    /// 内置规则已覆盖 sudo / su / ssh / git 与中文「密码 / 口令」提示，这里只补充特殊场景；
+    /// 空列表 = 仅用内置规则。会话启动时读取，修改后对新开终端生效。
+    pub password_prompt_rules: Vec<String>,
     /// 「git commit 时 AI 辅助」提示是否已使用过：用过一次后不再自动弹气泡（默认 false）。
     pub git_ai_hint_seen: bool,
     /// 启动后自动检查更新：默认开启；发现新版本时弹窗提醒，关闭后仍可手动检查。
@@ -238,22 +243,22 @@ impl Default for AppConfig {
             cursor_blink: true,
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             connect_timeout_secs: 10,
-            keepalive_secs: 30,
+            keepalive_secs: 0,
             default_shell: "powershell".into(),
             show_line_numbers: false,
             show_timestamps: false,
             copy_trim_trailing: true,
+            copy_on_select: true,
             confirm_close_running: true,
             follow_terminal_cwd: true,
             cd_fuzzy_match: false,
             shell_enhancement: false,
             enable_diagnostics: false,
-            history_hint_mode: "list".into(),
             tab_double_click_action: "duplicate".into(),
-            host_sub_tabs: true,
             new_tab_inherit_cwd: true,
             x11_xserver_path: String::new(),
             warn_root: true,
+            password_prompt_rules: Vec::new(),
             git_ai_hint_seen: false,
             auto_check_update: true,
             ai: AiConfig::default(),
@@ -270,13 +275,10 @@ impl AppConfig {
         // 回滚 1000 ~ 100000 行：低于 1000 几乎不可用，高于 100000 单会话内存过大
         self.scrollback_lines = self.scrollback_lines.clamp(1_000, 100_000);
         self.connect_timeout_secs = self.connect_timeout_secs.clamp(1, 300);
-        self.keepalive_secs = self.keepalive_secs.min(600);
+        // 保活：-1 = 永久保持，0 = 不主动保活，正数按秒；上限 3600 秒（60 分钟）
+        self.keepalive_secs = self.keepalive_secs.clamp(-1, 3600);
         if !matches!(self.cursor_style.as_str(), "block" | "bar" | "underline") {
             self.cursor_style = "bar".into();
-        }
-        // 手改 config.yaml 写出未知提示方式时回落到列表，避免前端两种渲染都不命中
-        if !matches!(self.history_hint_mode.as_str(), "list" | "ghost" | "ai" | "off") {
-            self.history_hint_mode = "list".into();
         }
         // 双击行为：未知值回落到 duplicate（安全默认）
         if !matches!(
@@ -289,6 +291,14 @@ impl AppConfig {
         if self.x11_xserver_path.trim().len() > 1024 {
             self.x11_xserver_path.clear();
         }
+        // 密码提示自定义规则：去首尾空白、丢弃空行；条数与单条长度设上限，
+        // 避免手改 config.yaml 塞入超长正则拖慢 16ms tick 内的匹配。
+        self.password_prompt_rules = std::mem::take(&mut self.password_prompt_rules)
+            .into_iter()
+            .map(|rule| rule.trim().to_string())
+            .filter(|rule| !rule.is_empty() && rule.chars().count() <= 256)
+            .take(32)
+            .collect();
         // AI 配置：去空白；地址留空表示未配置（提交时提示用户先填写），超长视为误填清空
         self.ai.base_url = self.ai.base_url.trim().to_string();
         self.ai.model = self.ai.model.trim().to_string();
@@ -316,10 +326,16 @@ impl AppConfig {
         // Ctrl+PgDn / Ctrl+PgUp（WebView 里不生效），现改为 Ctrl+Right / Ctrl+Left。
         // 只有整串仍等于历史默认值时才替换，用户自定义过的组合（哪怕含 Ctrl+Tab）
         // 保持原样，由设置页冲突提示兜底。
-        if LEGACY_NEXT_TABS.iter().any(|v| self.shortcuts.next_tab == *v) {
+        if LEGACY_NEXT_TABS
+            .iter()
+            .any(|v| self.shortcuts.next_tab == *v)
+        {
             self.shortcuts.next_tab = ShortcutConfig::default().next_tab;
         }
-        if LEGACY_PREV_TABS.iter().any(|v| self.shortcuts.prev_tab == *v) {
+        if LEGACY_PREV_TABS
+            .iter()
+            .any(|v| self.shortcuts.prev_tab == *v)
+        {
             self.shortcuts.prev_tab = ShortcutConfig::default().prev_tab;
         }
         // 打开设置：旧默认 Ctrl+, 在 Windows 上被输入法抢占，迁移到 Alt+,
@@ -362,7 +378,7 @@ scrollbackLines: {scrollback_lines}
 # SSH 连接超时（秒），范围 1-300
 connectTimeoutSecs: {connect_timeout_secs}
 
-# SSH 保活间隔（秒），0 = 禁用，范围 0-600
+# SSH 保活间隔（秒）：0 = 不主动保活（由服务器空闲策略决定），-1 = 永久保持，正数 = 心跳间隔；范围 -1~3600
 keepaliveSecs: {keepalive_secs}
 
 # 「新建终端」默认 shell，可选："" (跟随系统) | powershell | pwsh | cmd | gitbash | wsl-<发行版名>
@@ -377,6 +393,10 @@ showTimestamps: {show_timestamps}
 # 复制终端选区时去掉每行行尾空白
 copyTrimTrailing: {copy_trim_trailing}
 
+# 鼠标选中终端文本后是否自动复制到剪贴板（选择即复制，默认开启）。
+# 关闭后仅停止自动复制，仍可用右键菜单「复制」或复制快捷键手动复制。
+copyOnSelect: {copy_on_select}
+
 # 关闭仍有前台进程的 tab 时二次确认
 confirmCloseRunning: {confirm_close_running}
 
@@ -384,13 +404,15 @@ confirmCloseRunning: {confirm_close_running}
 followTerminalCwd: {follow_terminal_cwd}
 
 # cd 模糊跳转：false=关闭（默认，终端保持原生 cd 语义）；true=提交单条 cd / Set-Location 时，
-# 若目标不是当前目录下真实存在的子目录，按 ble.sh 模糊补全规则（前缀 → 子串 → 首字符锚定
-# 子序列 → 纯子序列）匹配子目录并改写命令进入，如 `cd action` 命中 `dev_action`。
+# 若目标不是当前目录下真实存在的子目录，按四级逐级放宽的规则匹配子目录并改写命令进入：
+# 前缀 → 子串 → 首字符相同的子序列 → 任意子序列，某一级命中候选就不再放宽，
+# 如 `cd action` 匹配到 `dev_action`。
 # 只处理不含路径分隔符的单段目录名；多个候选同等匹配时不改写，避免猜错目录。
 cdFuzzyMatch: {cd_fuzzy_match}
 
 # 终端 Shell 增强（ble.sh）：新建 bash 会话（Windows 的 Git Bash / Linux、macOS 的 bash）自动
 # source ble.sh（语法高亮 / 补全增强）；zsh / fish 等其它 shell 不支持。
+# 开启后这些会话的补全与行内提示由 ble.sh 提供，应用自带的命令历史 / 目录候选浮层不再显示。
 # 需将 blesh 放到内置资源 resources/blesh，或 ~/.local/share/blesh、~/blesh 等常见路径。
 shellEnhancement: {shell_enhancement}
 
@@ -399,19 +421,9 @@ shellEnhancement: {shell_enhancement}
 # 开启后于终端右键菜单「导出光标诊断日志」获取文件。
 enableDiagnostics: {enable_diagnostics}
 
-# 命令历史提示方式：list（默认）= 跟随光标的候选列表，按使用频度从高到低列 5 条；
-# ghost = 光标后叠半透明续写文字，不弹窗、不遮挡输出；
-# ai = 提示符空闲时把最近命令与输出交给 AI 预测下一条命令，以幽灵文字提示（需要配置 AI）；
-# off = 完全关闭候选提示。有提示的几种方式键位操作一致。
-historyHintMode: {history_hint_mode}
-
 # 双击 tab 标题或连接树会话节点的行为：none=无动作；duplicate=为同一主机开新会话 tab（默认）；
 # rename=进入重命名；改名入口始终保留在右键菜单里，不受此项影响。
 tabDoubleClickAction: {tab_double_click_action}
-
-# 主机子标签栏：true（默认）=每个分屏窗格的标签栏只显示「当前主机」（该窗格活动标签所属主机）的会话；
-# false=仍显示该窗格内的全部标签。标题栏始终按主机分组展示标签，不受此项影响。
-hostSubTabs: {host_sub_tabs}
 
 # 点「+」新建子标签时是否沿用当前激活会话的当前工作目录（默认 true）：
 # true=用源会话当前目录作为新会话起始目录，取不到则不指定（回家目录）；
@@ -427,6 +439,12 @@ x11XserverPath: {x11_xserver_path}
 # 关闭后不探测远端身份、不注入 shell 钩子，预警光晕也不显示。
 # 仅影响新建立的连接；会话内 su - / sudo -i 无法可靠感知。
 warnRoot: {warn_root}
+
+# 密码提示自定义匹配规则：每行一条正则（编译时统一按大小写不敏感处理）。
+# 终端光标行命中时弹出「已保存密码」候选列表，选中后由后端直接写入，前端不接触明文。
+# 内置规则已覆盖 sudo / su / ssh / git 与中文「密码 / 口令」提示，这里只补充特殊场景；
+# 留空 `[]` = 仅使用内置规则。会话启动时读取，修改后对新开终端生效。
+passwordPromptRules: {password_prompt_rules}
 
 # 「git commit 时 AI 辅助」气泡是否已使用过：false=下次提交仍会提示（默认），
 # true=使用过一次 AI 生成提交信息后不再自动提示。
@@ -501,17 +519,17 @@ shortcuts:
             show_line_numbers = self.show_line_numbers,
             show_timestamps = self.show_timestamps,
             copy_trim_trailing = self.copy_trim_trailing,
+            copy_on_select = self.copy_on_select,
             confirm_close_running = self.confirm_close_running,
             follow_terminal_cwd = self.follow_terminal_cwd,
             cd_fuzzy_match = self.cd_fuzzy_match,
             shell_enhancement = self.shell_enhancement,
             enable_diagnostics = self.enable_diagnostics,
-            history_hint_mode = yaml_quoted(&self.history_hint_mode),
             tab_double_click_action = yaml_quoted(&self.tab_double_click_action),
-            host_sub_tabs = self.host_sub_tabs,
             new_tab_inherit_cwd = self.new_tab_inherit_cwd,
             x11_xserver_path = yaml_quoted(&self.x11_xserver_path),
             warn_root = self.warn_root,
+            password_prompt_rules = yaml_string_list(&self.password_prompt_rules),
             git_ai_hint_seen = self.git_ai_hint_seen,
             auto_check_update = self.auto_check_update,
             ai_base_url = yaml_quoted(&self.ai.base_url),
@@ -541,6 +559,19 @@ shortcuts:
 /// 字符串统一输出为 YAML 双引号标量：空串与含特殊字符的值都不会产生解析歧义
 fn yaml_quoted(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// 字符串列表渲染为 YAML 块列表；空列表输出 `[]`（单行，避免留下空行）。
+fn yaml_string_list(values: &[String]) -> String {
+    if values.is_empty() {
+        return "[]".to_string();
+    }
+    let mut out = String::new();
+    for value in values {
+        out.push_str("\n  - ");
+        out.push_str(&yaml_quoted(value));
+    }
+    out
 }
 
 /// 配置状态：文件路径 + 内存中的当前配置
@@ -726,11 +757,12 @@ fn parse_semver(version: &str) -> Option<(u64, u64, u64)> {
     Some((major, minor, patch))
 }
 
-/// 数据是否可沿用：主版本与次版本都相同才兼容（`y` 变化即视为不兼容要清空），
-/// 只有补丁号 `z` 变化时保留数据。版本号解析失败的标记一律视为不兼容。
+/// 数据是否可沿用：只有主版本 `x` 变化才算不兼容要清空，次版本 `y` 与补丁 `z`
+/// 变化都沿用数据（各表 `ensure_schema` 会对旧库补列，配置文件有键迁移，故 y 可向后兼容）。
+/// 版本号解析失败的标记一律视为不兼容。
 fn data_version_compatible(stored: &str, current: &str) -> bool {
     match (parse_semver(stored), parse_semver(current)) {
-        (Some(a), Some(b)) => a.0 == b.0 && a.1 == b.1,
+        (Some(a), Some(b)) => a.0 == b.0,
         _ => false,
     }
 }
@@ -801,9 +833,9 @@ fn clear_data_dir(dir: &Path, old_version: Option<&str>, owned_dir: bool) -> Res
     Ok(handled)
 }
 
-/// 启动时校验数据版本：与上次运行的应用版本**主/次版本不同**（含旧版本没有标记文件）
+/// 启动时校验数据版本：与上次运行的应用版本**主版本不同**（含旧版本没有标记文件）
 /// 就清空配置 / 数据库 / 固定列表等全部业务数据，只保留加密机密（密码、SSH 私钥、known_hosts）。
-/// 只有补丁号 `z` 变化时沿用数据，只刷新标记。
+/// 次版本 `y` 与补丁 `z` 变化都沿用数据，只刷新标记。
 ///
 /// 必须在 `ConfigState::load` 与打开任何数据库连接之前调用：否则旧库已被打开，
 /// 清理后连接仍指向被移走的文件，后续写入会落到备份里。
@@ -815,7 +847,7 @@ pub fn reset_data_if_outdated(app: &AppHandle) -> bool {
         .as_deref()
         .is_some_and(|old| data_version_compatible(old, APP_VERSION))
     {
-        // 补丁号差异（0.8.3 → 0.8.4）沿用数据，顺手把标记刷到当前版本
+        // 次版本/补丁差异（0.10.1 → 0.11.0）沿用数据，顺手把标记刷到当前版本
         let _ = write_data_version(&dir);
         return false;
     }
@@ -830,7 +862,7 @@ pub fn reset_data_if_outdated(app: &AppHandle) -> bool {
     match clear_data_dir(&dir, Some(old.as_str()), !portable) {
         Ok(0) => log::info!("应用版本 {old} → {APP_VERSION}：无历史数据需要清理"),
         Ok(n) => log::warn!(
-            "应用版本 {old} → {APP_VERSION}（主/次版本变化）：已清空 {n} 项旧数据\
+            "应用版本 {old} → {APP_VERSION}（主版本变化）：已清空 {n} 项旧数据\
              （主机/历史/快速命令/固定/配置），密码与密钥保留，旧数据已备份到 backup/"
         ),
         Err(e) => {
@@ -855,13 +887,61 @@ pub fn reset_data_if_outdated(app: &AppHandle) -> bool {
     true
 }
 
+/// 解析 config.yaml 文本，并把旧版保活键迁移为新键。
+///
+/// 保活间隔的单位从分钟改为秒后，旧键 `keepaliveMinutes` 不再被 serde 识别；
+/// 若直接反序列化，用户已经设置的有效值会静默回落为 0。这里在反序列化前先做键迁移，
+/// 让升级后的连接仍按用户设置的间隔发送心跳。
+///
+/// # 返回
+/// `(配置, 是否迁移了旧键)`；`migrated = true` 时调用方应把配置回写到磁盘，
+/// 否则旧键会一直留在文件里，每次启动都要重新迁移。
+///
+/// # 错误
+/// YAML 语法错误、顶层不是映射或字段类型不匹配时返回 serde 错误，由调用方回退默认配置。
+fn parse_config_yaml(text: &str) -> Result<(AppConfig, bool), serde_yaml::Error> {
+    let mut value: serde_yaml::Value = serde_yaml::from_str(text)?;
+    let migrated = migrate_legacy_keepalive(&mut value);
+    let config = serde_yaml::from_value(value)?;
+    Ok((config, migrated))
+}
+
+/// 把 YAML 映射里的旧键 `keepaliveMinutes` 就地换算为 `keepaliveSecs`。
+///
+/// - 新键已存在时以新键为准，不迁移（避免覆盖用户手改的新值）；
+/// - `-1` 是「永久保持」的哨兵值，原样保留，不参与 ×60 换算；
+/// - 旧值不是整数时放弃迁移，由 serde 的 `default` 补 0。
+///
+/// 返回是否真的写入了新键。
+fn migrate_legacy_keepalive(value: &mut serde_yaml::Value) -> bool {
+    let Some(map) = value.as_mapping_mut() else {
+        return false;
+    };
+    let new_key = serde_yaml::Value::String("keepaliveSecs".into());
+    if map.contains_key(&new_key) {
+        return false;
+    }
+    let legacy_key = serde_yaml::Value::String("keepaliveMinutes".into());
+    let Some(minutes) = map.get(&legacy_key).and_then(serde_yaml::Value::as_i64) else {
+        return false;
+    };
+    let secs = if minutes < 0 {
+        -1
+    } else {
+        minutes.saturating_mul(60)
+    };
+    map.remove(&legacy_key);
+    map.insert(new_key, serde_yaml::Value::from(secs));
+    true
+}
+
 impl ConfigState {
     /// 加载配置：文件缺失（首次启动）或解析失败 → 用默认值，并补写一份可编辑模板
     pub fn load(app: &AppHandle) -> Self {
         let path = resolve_config_path(app);
         let (mut config, need_write) = match std::fs::read_to_string(&path) {
-            Ok(text) => match serde_yaml::from_str::<AppConfig>(&text) {
-                Ok(c) => (c, false),
+            Ok(text) => match parse_config_yaml(&text) {
+                Ok((c, migrated)) => (c, migrated),
                 Err(e) => {
                     log::warn!("config: 解析 {} 失败，回退默认配置: {e}", path.display());
                     (AppConfig::default(), true)
@@ -905,6 +985,12 @@ impl ConfigState {
             .unwrap_or(false)
     }
 
+    /// 当前 SSH 保活间隔（秒）：0 = 不主动保活，-1 = 永久保持，正数 = 心跳间隔。
+    /// 建连时由 `client_config` 直接换算为 russh 的 keepalive 参数；锁中毒时回落到 0（与默认一致）。
+    pub fn keepalive_secs(&self) -> i64 {
+        self.config.lock().map(|c| c.keepalive_secs).unwrap_or(0)
+    }
+
     /// 当前是否开启诊断日志（cursor-trace 黑匣子）：启动加载配置时同步到收集开关
     pub fn enable_diagnostics(&self) -> bool {
         self.config
@@ -938,6 +1024,14 @@ impl ConfigState {
     /// 只在新建 SSH 连接时读取；缺失/锁异常时回退到默认值 true（与 AppConfig::default 一致）。
     pub fn warn_root(&self) -> bool {
         self.config.lock().map(|c| c.warn_root).unwrap_or(true)
+    }
+
+    /// 当前密码提示自定义规则（会话启动时读取一次；锁异常时按「无自定义规则」处理）。
+    pub fn password_prompt_rules(&self) -> Vec<String> {
+        self.config
+            .lock()
+            .map(|c| c.password_prompt_rules.clone())
+            .unwrap_or_default()
     }
 
     /// 当前是否开启启动自动检查更新（默认 true，锁异常时按默认开启处理）
@@ -1052,8 +1146,8 @@ mod tests {
             terminal_font_size: 1,
             scrollback_lines: 10,
             connect_timeout_secs: 0,
+            keepalive_secs: -5,
             cursor_style: "bogus".into(),
-            history_hint_mode: "bogus".into(),
             ..Default::default()
         };
         c.sanitize();
@@ -1062,8 +1156,32 @@ mod tests {
         assert_eq!(c.scrollback_lines, 1_000);
         // 超时至少 1 秒，避免 0 导致立即失败
         assert_eq!(c.connect_timeout_secs, 1);
+        // 保活下限是 -1（永久保持），比 -1 更小的值收敛到 -1
+        assert_eq!(c.keepalive_secs, -1);
+        c.keepalive_secs = 99999;
+        c.sanitize();
+        // 上限 3600 秒（60 分钟）：再长已经失去「短于 NAT 回收时间」的意义
+        assert_eq!(c.keepalive_secs, 3600);
         assert_eq!(c.cursor_style, "bar");
-        assert_eq!(c.history_hint_mode, "list");
+    }
+
+    #[test]
+    fn parse_config_migrates_legacy_keepalive_minutes() {
+        // 旧键按分钟记录，迁移后换算成秒
+        let (c, migrated) = parse_config_yaml("keepaliveMinutes: 2\n").expect("YAML 应可解析");
+        assert!(migrated);
+        assert_eq!(c.keepalive_secs, 120);
+
+        // -1 是「永久保持」的哨兵值，不参与 ×60 换算
+        let (c, migrated) = parse_config_yaml("keepaliveMinutes: -1\n").expect("YAML 应可解析");
+        assert!(migrated);
+        assert_eq!(c.keepalive_secs, -1);
+
+        // 新键已存在时以新键为准，旧键不再覆盖
+        let (c, migrated) =
+            parse_config_yaml("keepaliveMinutes: 2\nkeepaliveSecs: 30\n").expect("YAML 应可解析");
+        assert!(!migrated);
+        assert_eq!(c.keepalive_secs, 30);
     }
 
     #[test]
@@ -1148,7 +1266,6 @@ mod tests {
         assert_eq!(cfg.theme, "latte");
         assert_eq!(cfg.terminal_font_size, 14);
         assert_eq!(cfg.shortcuts.command_palette, "Ctrl+Shift+P");
-        assert_eq!(cfg.history_hint_mode, "list");
         assert!(
             cfg.warn_root,
             "root 预警默认开启，旧配置缺字段时应补默认值 true"
@@ -1166,14 +1283,12 @@ mod tests {
         assert!(text.contains(&format!("  paste: \"{}\"", cfg.shortcuts.paste)));
         assert!(text.contains("shellEnhancement: false"));
         assert!(text.contains("cdFuzzyMatch: false"));
-        assert!(text.contains("historyHintMode: \"list\""));
         assert!(text.contains("warnRoot: true"));
         assert!(text.contains("baseUrl: \"\""));
         assert!(text.contains(&format!("  aiMode: \"{}\"", cfg.shortcuts.ai_mode)));
         let back: AppConfig = serde_yaml::from_str(&text).unwrap();
         assert_eq!(back.theme, cfg.theme);
         assert_eq!(back.terminal_font_size, cfg.terminal_font_size);
-        assert_eq!(back.history_hint_mode, cfg.history_hint_mode);
         assert_eq!(back.shortcuts.paste, cfg.shortcuts.paste);
         assert_eq!(back.shortcuts.ai_mode, cfg.shortcuts.ai_mode);
         assert_eq!(back.warn_root, cfg.warn_root);
@@ -1282,13 +1397,15 @@ mod tests {
     }
 
     #[test]
-    fn data_version_compatible_only_keeps_same_major_minor() {
-        // 主/次版本相同：补丁号差异沿用数据
+    fn data_version_compatible_only_keeps_same_major() {
+        // 主版本相同：次版本与补丁差异都沿用数据
         assert!(data_version_compatible("0.8.3", "0.8.4"));
         assert!(data_version_compatible("1.2.0-beta.1", "1.2.0"));
-        // 次版本或主版本变化：清空
-        assert!(!data_version_compatible("0.8.9", "0.9.0"));
+        assert!(data_version_compatible("0.8.9", "0.9.0"));
+        assert!(data_version_compatible("0.10.1", "0.11.0"));
+        // 主版本变化：清空
         assert!(!data_version_compatible("0.9.0", "1.0.0"));
+        assert!(!data_version_compatible("1.2.3", "2.0.0"));
         // 旧标记无法解析（例如旧版写的是纯数字）：按不兼容处理
         assert!(!data_version_compatible("1", "0.8.3"));
         assert!(!data_version_compatible("garbage", "0.8.3"));

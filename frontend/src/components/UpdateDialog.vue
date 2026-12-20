@@ -23,9 +23,14 @@ import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { version as pkgVersion } from "../../package.json";
 import { usePanelStore, type UpdateInfo } from "../stores/panelStore";
+import { usePaneStore } from "../stores/paneStore";
 import { t } from "../lib/i18n";
 
 const store = usePanelStore();
+const pane = usePaneStore();
+
+/** 仓库地址：与后端 `src/update.rs` 的 OWNER / REPO 保持一致，README 内含「参与开发」说明 */
+const REPO_URL = "https://atomgit.com/kermit-buxk/myterm";
 
 type CheckState = "idle" | "checking" | "ok" | "failed";
 const state = ref<CheckState>("idle");
@@ -119,6 +124,15 @@ const openRelease = () => {
 
 const close = () => (store.showUpdateDialog = false);
 
+/** 参与开发入口一：打开应用内「反馈与建议」页（与 Alt+Shift+I 同一入口，先关弹窗避免遮挡） */
+const openFeedback = () => {
+  close();
+  pane.openFeedbackTab();
+};
+
+/** 参与开发入口二：用系统浏览器打开仓库首页，README 里有「参与开发」说明 */
+const openRepo = () => void openUrl(REPO_URL);
+
 /** Esc 在捕获阶段关闭，避免事件继续到达终端 IME 承载层 */
 const onGlobalKeydown = (e: KeyboardEvent) => {
   if (!store.showUpdateDialog || e.key !== "Escape") return;
@@ -187,6 +201,19 @@ onUnmounted(() => window.removeEventListener("keydown", onGlobalKeydown, true));
             <div v-if="notesHtml" class="update-notes" @click="onNotesClick" v-html="notesHtml"></div>
             <div v-else class="update-notes is-empty">{{ t("update.notesEmpty") }}</div>
           </template>
+          <!-- 参与开发引导：只在发现新版本时出现，入口分别为应用内反馈页与仓库说明 -->
+          <div v-if="info?.hasUpdate" class="update-contrib">
+            <span class="update-contrib-text">{{ t("update.contribText") }}</span>
+            <div class="update-contrib-actions">
+              <button type="button" class="update-contrib-link" @click="openFeedback">
+                {{ t("update.contribFeedback") }}
+              </button>
+              <span class="update-contrib-sep">·</span>
+              <button type="button" class="update-contrib-link" @click="openRepo">
+                {{ t("update.contribRepo") }}
+              </button>
+            </div>
+          </div>
         </div>
         <div class="modal-actions">
           <button class="btn" :disabled="!info?.url" @click="openRelease">
@@ -404,5 +431,39 @@ onUnmounted(() => window.removeEventListener("keydown", onGlobalKeydown, true));
   line-height: 1.5;
   word-break: break-word;
   user-select: text;
+}
+/* 参与开发引导：新版本时在发布说明下方给一条轻量提示与两个入口，不与操作按钮抢视觉权重 */
+.update-contrib {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-base);
+  font-size: calc(var(--ui-font-size) - 2px);
+  line-height: 1.6;
+}
+.update-contrib-text {
+  color: var(--fg-muted);
+}
+.update-contrib-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.update-contrib-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font-size: inherit;
+  cursor: pointer;
+}
+.update-contrib-link:hover {
+  text-decoration: underline;
+}
+.update-contrib-sep {
+  color: var(--fg-muted);
 }
 </style>

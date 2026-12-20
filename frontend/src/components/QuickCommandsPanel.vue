@@ -75,6 +75,8 @@ const onSend = (command: QuickCommand) => {
     return;
   }
   void qc.sendCommand(command.id).then((res) => {
+    // 含占位符的命令已弹出参数填写表单，这一次没有发送，结果提示交给提交后的事件
+    if (res.needInput) return;
     if (!res.ok && !res.target) {
       showTip(t("quickCmd.noTerminalSend"));
       return;
@@ -355,6 +357,8 @@ onUnmounted(() => {
             <span>{{ t("quickCmd.command") }}</span>
             <input v-model="cmdCommand" :placeholder="t('quickCmd.commandPlaceholder')" @keyup.enter="confirmCommand" />
           </label>
+          <!-- 占位符说明放在表单里：语法只能从这里被发现，写进提示比写进文档更有效 -->
+          <p class="qc-arg-hint">{{ t("quickCmd.placeholderHint") }}</p>
           <label class="modal-row">
             <span>{{ t("quickCmd.shortcut") }}</span>
             <div class="shortcut-box">
@@ -477,6 +481,14 @@ onUnmounted(() => {
   margin-left: auto;
   font-size: calc(var(--ui-font-size) - 3px);
   color: var(--fg-muted);
+}
+
+/* 占位符说明：紧贴命令输入行下方，弱化色以不抢表单主体 */
+.qc-arg-hint {
+  margin: -2px 0 8px;
+  color: var(--fg-muted);
+  font-size: calc(var(--ui-font-size) - 3px);
+  line-height: 1.5;
 }
 
 /* 命令行：与历史面板 .ch-row 同款（斑马纹 / 底分隔线 / 选中态），组内仅用缩进表达层级

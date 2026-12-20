@@ -1,6 +1,6 @@
 # TS / Vue 前端代码规约
 
-> 本文件是 `CODING_STANDARD.md` 的前端专属补充。总则（可校验、注释中文、详细注释、一次只做一件事、非必要不创建文件、前后端边界、AICHANGELOG）以母规约为准，本文件细化 TypeScript + Vue 3 + Pinia + Canvas 2D + Tauri IPC 的规则。
+> 本文件是 `rust-standard.md` 的前端专属补充。总则（可校验、注释中文、详细注释、一次只做一件事、非必要不创建文件、前后端边界、AICHANGELOG）以母规约为准，本文件细化 TypeScript + Vue 3 + Pinia + Canvas 2D + Tauri IPC 的规则。
 > 母规约第 9.6/9.7/9.8 节的性能红线（channel 容量、rAF 跳过、Canvas 禁用抗锯齿、snapshot `markRaw`、禁止深度 watch 等）在本文件直接复用并扩展，冲突时以母规约为准。
 
 本项目追求 Xshell/WindTerm 级别的终端渲染速度，前端布局层（Vue 响应式 + DOM + Canvas）是渲染链路的一环，**性能硬约束是不可违反的红线**，优先级高于可读性、便利性、短期交付速度。

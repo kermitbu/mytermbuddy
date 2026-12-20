@@ -78,7 +78,7 @@ const baseZh: Record<string, string> = {
   "panel.feedback.title": "反馈与建议",
   "panel.ssh-keys.title": "SSH 密钥",
   "panel.resource-monitor.title": "资源监控",
-  "panel.data-ferry.title": "数据摆渡",
+  "panel.dir-compare.title": "文件穿梭",
   "activityBar.tooltip": "{name}（{shortcut}）",
   "activityBar.needTerminal": "请先打开一个终端会话",
   "activityBar.needTerminalFromSettings": "当前显示设置标签页，请先回到终端",
@@ -154,23 +154,12 @@ const baseZh: Record<string, string> = {
   "settings.theme.previewText": "终端",
 
   // ===== 设置页：终端 =====
-  "settings.historyHint.name": "命令历史提示方式",
-  "settings.historyHint.desc":
-    "输入命令时如何展示历史候选：列表弹窗一次列出最多 5 条并按使用频度从高到低排序；幽灵文字只在光标后叠半透明续写文本，不遮挡输出；AI 智能提示在提示符空闲时把最近执行的命令与输出交给模型，预测下一条命令并以幽灵文字提示（需先配置 AI）；也可选择「无提示」完全关闭候选。有提示的几种方式共用同一套选择 / 采用 / 删除键位。",
-  "settings.historyHint.list": "候选列表",
-  "settings.historyHint.ghost": "幽灵文字",
-  "settings.historyHint.ai": "AI 智能提示",
-  "settings.historyHint.off": "无提示",
   "settings.tabDoubleClick.name": "双击 tab / 会话节点行为",
   "settings.tabDoubleClick.desc":
     "双击主区 tab 标题或连接树里的会话条目时执行什么操作。重命名入口始终保留在右键菜单，不受此项影响。",
   "settings.tabDoubleClick.duplicate": "复制会话（默认）",
   "settings.tabDoubleClick.rename": "重命名会话",
   "settings.tabDoubleClick.none": "无动作",
-  "settings.hostSubTabs.name": "主机子标签栏",
-  "settings.hostSubTabs.desc":
-    "默认开启：每个分屏窗格的标签栏只显示「当前主机」（该窗格活动标签所属主机）的会话；关闭后显示该窗格内的全部标签。标题栏始终按主机分组展示标签，不受此项影响。",
-  "settings.hostSubTabs.toggle": "切换主机子标签栏",
   "settings.newTabInheritCwd.name": "新建子标签沿用当前目录",
   "settings.newTabInheritCwd.desc":
     "默认开启：点「+」新建子标签时，新会话进入当前会话所在的目录；关闭后则沿用该标签创建时记录的目录。双击标签栏空白新建始终进入家目录，不受此项影响。",
@@ -183,10 +172,10 @@ const baseZh: Record<string, string> = {
     "终端执行 cd / Set-Location 后，文件管理自动切到新目录（目录可访问才切换）。仅识别单条目录命令，不跟随脚本内部切换；WSL 的 /mnt 路径暂不支持。",
   "settings.cdFuzzy.name": "cd 模糊跳转",
   "settings.cdFuzzy.desc":
-    "开启后输入 `cd action` 回车，若当前目录没有名为 action 的子目录，会按 ble.sh 模糊补全规则（前缀 → 子串 → 首字符锚定子序列 → 子序列）匹配并进入，例如 dev_action。只处理单条 cd / Set-Location 的单段相对目录名，多个候选同等匹配时不改写；关闭时终端保持原生 cd 语义。",
+    "开启后输入 `cd action` 回车，若当前目录没有名为 action 的子目录，会按四级逐级放宽的规则匹配最接近的子目录并进入：前缀 → 子串 → 首字符相同的子序列 → 任意子序列，某一级命中候选就不再放宽，例如 action 匹配到 dev_action。只处理单条 cd / Set-Location 的单段相对目录名，多个候选同等匹配时不改写；关闭时终端保持原生 cd 语义。",
   "settings.shellEnhancement.name": "Shell 增强 (ble.sh)",
   "settings.shellEnhancement.desc":
-    "为新建的 bash 会话（Windows 的 Git Bash、Linux / macOS 的 bash）自动 source ble.sh，提供语法高亮、补全增强等体验；zsh / fish 等其它 shell 不支持。需将 blesh 放到内置资源 resources/blesh 或 ~/.local/share/blesh 等常见路径。",
+    "为新建的 bash 会话（Windows 的 Git Bash、Linux / macOS 的 bash）自动 source ble.sh，提供语法高亮、补全增强等体验；zsh / fish 等其它 shell 不支持。开启后这些会话的补全与行内提示由 ble.sh 提供，MyTerm 自带的命令历史 / 目录候选浮层会关闭，避免两套提示重叠；密码候选不受影响。需将 blesh 放到内置资源 resources/blesh 或 ~/.local/share/blesh 等常见路径。",
   "settings.diagnostics.name": "诊断日志（黑匣子）",
   "settings.diagnostics.desc":
     "开启后才记录诊断事件（前端光标/缩放/快照 + 后端窗口缩放、终端数据流等埋点），用于排查光标错位、换屏渲染等问题；默认关闭，零开销。开启并复现问题后，在终端右键菜单「导出光标诊断日志」获取文件。",
@@ -195,11 +184,18 @@ const baseZh: Record<string, string> = {
     "应用启动后在后台检查 AtomGit 上的最新版本，发现新版本时弹窗提醒；检查失败只写日志，不打扰使用。关闭后仍可在应用菜单中手动「检查更新」。",
   "settings.copyTrim.name": "复制时去掉行尾空白",
   "settings.copyTrim.desc": "复制选中文本时裁剪每行行尾空格，避免粘贴后带出多余空白。",
+  "settings.copyOnSelect.name": "选择即复制",
+  "settings.copyOnSelect.desc": "在终端中用鼠标选中文本后自动复制到剪贴板；关闭后仍可通过右键菜单「复制」或复制快捷键手动复制。",
   "settings.confirmClose.name": "关闭运行中会话时确认",
   "settings.confirmClose.desc": "关闭仍在运行命令的终端 tab 时弹出确认，防止误关导致任务中断。",
   "settings.warnRoot.name": "root 权限预警",
   "settings.warnRoot.desc":
     "SSH 会话处于 root 时主界面四周显示红色光晕。可可靠识别「以 root 登录」；会话内 su - / sudo -i 因环境重置无法可靠感知。关闭后不探测、不注入钩子，光晕也不显示（仅影响新连接）。",
+  "settings.passwordPromptRules.name": "密码提示自定义规则",
+  "settings.passwordPromptRules.desc":
+    "终端出现密码提示时光标行会弹出「已保存密码」候选，选中后由后端直接写入。内置规则已覆盖 sudo / su / ssh / git 与中文「密码 / 口令」提示，这里每行补一条正则（大小写不敏感）；留空只用内置规则，非法正则会标红并被忽略。修改后对新开终端生效。",
+  "settings.passwordPromptRules.placeholder": "每行一条正则，例如 ^请输入动态码：",
+  "settings.passwordPromptRules.invalid": "第 {lines} 行正则无效，将被忽略",
   "settings.defaultShell.name": "默认 Shell",
   "settings.defaultShell.desc":
     "新建本地终端时使用的 shell，只列本机已安装项（资源管理器右键打开时同样使用）。",
@@ -208,7 +204,8 @@ const baseZh: Record<string, string> = {
   "settings.timeout.name": "连接超时（秒）",
   "settings.timeout.desc": "建立 SSH 连接的最长等待时间，超时视为连接失败（当前版本暂未生效，预留给后续接入）。",
   "settings.keepalive.name": "保活间隔（秒）",
-  "settings.keepalive.desc": "定期发送心跳防止空闲连接被断开，0 表示禁用（当前版本暂未生效，预留给后续接入）。",
+  "settings.keepalive.desc":
+    "0 = 不主动保活，连接是否断开由服务器的空闲策略决定；-1 = 永久保持（客户端定期发心跳，永不主动断开）；正数 = 每隔多少秒发一次心跳，连续 3 次无响应才判定连接失效。范围 -1~3600，默认 0；对新建连接生效，已连接的会话需重连。",
 
   // ===== 设置页：X11 转发 =====
   "settings.x11.notePrefix": "MyTerm 不内置 X Server（GPL，需自行下载安装：",
@@ -224,7 +221,7 @@ const baseZh: Record<string, string> = {
   "settings.shortcuts.noteFormat":
     "格式为修饰键 + 主键，如 <code>Ctrl+Shift+P</code>；留空表示禁用该快捷键。",
   "settings.shortcuts.noteFixed":
-    "左侧 Dock 图标固定快捷键（不可配置）：<code>Alt+Shift+S</code> 连接管理、<code>Alt+Shift+F</code> 文件管理、<code>Alt+Shift+Q</code> 搜索、<code>Alt+Shift+D</code> SSH 密钥、<code>Alt+Shift+C</code> 快速命令、<code>Alt+Shift+H</code> 命令历史、<code>Alt+Shift+M</code> 资源监控、<code>Alt+Shift+V</code> 数据摆渡；「打开设置」在下方单独配置（默认 <code>Alt+,</code>）。",
+    "左侧 Dock 图标固定快捷键（不可配置）：<code>Alt+Shift+S</code> 连接管理、<code>Alt+Shift+F</code> 文件管理、<code>Alt+Shift+Q</code> 搜索、<code>Alt+Shift+D</code> SSH 密钥、<code>Alt+Shift+C</code> 快速命令、<code>Alt+Shift+H</code> 命令历史、<code>Alt+Shift+M</code> 资源监控、<code>Alt+Shift+E</code> 文件穿梭；「打开设置」在下方单独配置（默认 <code>Alt+,</code>）。",
   "settings.shortcut.commandPalette.name": "命令中心",
   "settings.shortcut.commandPalette.desc":
     "呼出命令中心（搜索命令 / 主机 / 会话 / 历史命令；默认 Ctrl+Shift+P，也可点击标题栏搜索框）。",
@@ -274,7 +271,7 @@ const baseZh: Record<string, string> = {
   // ===== 设置页：AI 助手 =====
   "settings.ai.title": "AI 助手（OpenAI 兼容）",
   "settings.ai.note":
-    "在终端中按唤起快捷键进入 AI 模式：当前提示符行显示机器人图标，输入内容直接发送给大模型，返回的命令需确认后才会写入终端。内置提示词参考 opencode 的终端助手风格。",
+    "在终端中按唤起快捷键进入 AI 模式：当前提示符行显示机器人图标，输入内容直接发送给大模型，返回的命令需确认后才会写入终端。内置提示词围绕「自然语言描述 → 可直接执行的命令」定制，只输出命令本身与必要说明。",
   "settings.ai.baseUrl.name": "接口地址",
   "settings.ai.baseUrl.desc":
     "必填，留空则 AI 功能不可用。填到 <code>/v1</code> 即可，调用时会自动追加 <code>/chat/completions</code>。例如 OpenAI：<code>https://api.openai.com/v1</code>；Ollama：<code>http://127.0.0.1:11434/v1</code>。",
@@ -383,7 +380,7 @@ const baseEn: Record<string, string> = {
   "panel.feedback.title": "Feedback",
   "panel.ssh-keys.title": "SSH Keys",
   "panel.resource-monitor.title": "Resource Monitor",
-  "panel.data-ferry.title": "Data Ferry",
+  "panel.dir-compare.title": "File Shuttle",
   "activityBar.tooltip": "{name} ({shortcut})",
   "activityBar.needTerminal": "Open a terminal session first",
   "activityBar.needTerminalFromSettings": "The settings tab is active — return to the terminal first",
@@ -467,23 +464,12 @@ const baseEn: Record<string, string> = {
   "settings.theme.previewText": "Term",
 
   // ===== Settings: terminal =====
-  "settings.historyHint.name": "Command history hints",
-  "settings.historyHint.desc":
-    "How hints are shown while typing: a popup listing up to five history entries ordered by usage frequency, ghost text that appends a translucent completion after the cursor without covering output, or AI suggestions that send recent commands and output to the model at an idle prompt and show the predicted next command as ghost text (requires AI setup). Hints can also be turned off. All hint modes share the same keys for selecting, accepting and deleting.",
-  "settings.historyHint.list": "Candidate list",
-  "settings.historyHint.ghost": "Ghost text",
-  "settings.historyHint.ai": "AI suggestions",
-  "settings.historyHint.off": "No hints",
   "settings.tabDoubleClick.name": "Double-click on tab / session",
   "settings.tabDoubleClick.desc":
     "What happens when you double-click a tab in the main area or a session in the connection tree. Rename stays available in the context menu regardless of this setting.",
   "settings.tabDoubleClick.duplicate": "Duplicate session (default)",
   "settings.tabDoubleClick.rename": "Rename session",
   "settings.tabDoubleClick.none": "Do nothing",
-  "settings.hostSubTabs.name": "Host sub-tab bar",
-  "settings.hostSubTabs.desc":
-    "Enabled by default: each split pane only lists sessions of the current host (the host of its active tab). Disable to list every tab in the pane. The title bar always groups tabs by host and is unaffected.",
-  "settings.hostSubTabs.toggle": "Toggle host sub-tab bar",
   "settings.newTabInheritCwd.name": "New tab inherits current directory",
   "settings.newTabInheritCwd.desc":
     "Enabled by default: clicking \"+\" starts the new tab in the current session's working directory. Disable to use the directory recorded when the tab was created. Double-clicking empty tab-bar space always opens the home directory, regardless of this setting.",
@@ -496,10 +482,10 @@ const baseEn: Record<string, string> = {
     "After cd / Set-Location in the terminal, the file manager switches to the new directory (only when it is accessible). Only single directory commands are detected and script-internal changes are ignored; WSL /mnt paths are not supported yet.",
   "settings.cdFuzzy.name": "Fuzzy cd",
   "settings.cdFuzzy.desc":
-    "When enabled, `cd action` falls back to ble.sh style fuzzy matching (prefix, substring, initial-anchored subsequence, subsequence) if no child directory named action exists, e.g. dev_action. Only single-segment relative names in a single cd / Set-Location are handled and ambiguous matches are left untouched. When disabled, the terminal keeps native cd semantics.",
+    "When enabled, `cd action` matches the closest child directory by four progressively relaxed rules if no directory named action exists: prefix, then substring, then subsequence sharing the same first character, then any subsequence. Matching stops at the first rule that yields candidates, e.g. action resolves to dev_action. Only single-segment relative names in a single cd / Set-Location are handled and ambiguous matches are left untouched. When disabled, the terminal keeps native cd semantics.",
   "settings.shellEnhancement.name": "Shell enhancement (ble.sh)",
   "settings.shellEnhancement.desc":
-    "Automatically source ble.sh for new bash sessions (Git Bash on Windows, bash on Linux / macOS) to get syntax highlighting and enhanced completion. Other shells such as zsh / fish are not supported. Requires blesh in a common location such as the bundled resources/blesh or ~/.local/share/blesh.",
+    "Automatically source ble.sh for new bash sessions (Git Bash on Windows, bash on Linux / macOS) to get syntax highlighting and enhanced completion. Other shells such as zsh / fish are not supported. While enabled, completion and inline hints for these sessions come from ble.sh, so MyTerm's own command history / directory candidate overlay is turned off to avoid duplicate hints; password candidates are unaffected. Requires blesh in a common location such as the bundled resources/blesh or ~/.local/share/blesh.",
   "settings.diagnostics.name": "Diagnostics log (black box)",
   "settings.diagnostics.desc":
     "Records diagnostic events (frontend cursor/zoom/snapshot and backend window resize, terminal data flow) to investigate cursor misalignment and screen rendering issues. Off by default and zero-cost. After reproducing a problem, use \"Export cursor diagnostics\" in the terminal context menu to get the file.",
@@ -509,12 +495,20 @@ const baseEn: Record<string, string> = {
   "settings.copyTrim.name": "Trim trailing whitespace on copy",
   "settings.copyTrim.desc":
     "Trim trailing spaces on each copied line so pasted text carries no extra whitespace.",
+  "settings.copyOnSelect.name": "Copy on select",
+  "settings.copyOnSelect.desc":
+    "Automatically copy text to the clipboard once you select it in the terminal. When disabled, you can still copy manually via the context menu or the copy shortcut.",
   "settings.confirmClose.name": "Confirm closing running sessions",
   "settings.confirmClose.desc":
     "Ask before closing a terminal tab that is still running a command, so a task is not interrupted by accident.",
   "settings.warnRoot.name": "Root privilege warning",
   "settings.warnRoot.desc":
     "Shows a red glow around the main window when an SSH session runs as root. Logging in as root is detected reliably; su - / sudo -i inside a session cannot be detected because the environment is reset. When disabled, nothing is probed or injected and no glow is shown (new connections only).",
+  "settings.passwordPromptRules.name": "Custom password prompt rules",
+  "settings.passwordPromptRules.desc":
+    "When a password prompt appears, a list of saved credentials pops up at the cursor; picking one writes it from the backend directly. Built-in rules already cover sudo / su / ssh / git and Chinese prompts. Add one case-insensitive regex per line, or leave empty to use built-in rules only. Invalid regexes are highlighted and ignored. Changes apply to new terminals.",
+  "settings.passwordPromptRules.placeholder": "One regex per line, e.g. ^Enter OTP:",
+  "settings.passwordPromptRules.invalid": "Line {lines}: invalid regex, will be ignored",
   "settings.defaultShell.name": "Default shell",
   "settings.defaultShell.desc":
     "Shell used for new local terminals; only installed shells are listed (also used when opening from the Explorer context menu).",
@@ -525,7 +519,7 @@ const baseEn: Record<string, string> = {
     "Maximum time to establish an SSH connection before it counts as failed (not applied yet; reserved for a later integration).",
   "settings.keepalive.name": "Keepalive interval (s)",
   "settings.keepalive.desc":
-    "Send a heartbeat periodically so idle connections stay open; 0 disables it (not applied yet; reserved for a later integration).",
+    "0 = no client keepalive; the server's idle policy decides whether the connection is dropped. -1 = keep alive forever (the client sends heartbeats and never disconnects on its own). A positive value = send a heartbeat every N seconds; the connection is closed only after 3 unanswered heartbeats. Range -1..3600, default 0; applies to new connections, reconnect existing sessions to take effect.",
 
   // ===== Settings: X11 forwarding =====
   "settings.x11.notePrefix": "MyTerm does not bundle an X server (GPL — install it yourself: ",
@@ -542,7 +536,7 @@ const baseEn: Record<string, string> = {
   "settings.shortcuts.noteFormat":
     "Format is modifiers + key, e.g. <code>Ctrl+Shift+P</code>; leave empty to disable the shortcut.",
   "settings.shortcuts.noteFixed":
-    "Fixed shortcuts of the left dock icons (not configurable): <code>Alt+Shift+S</code> Connections, <code>Alt+Shift+F</code> File Manager, <code>Alt+Shift+Q</code> Search, <code>Alt+Shift+D</code> SSH Keys, <code>Alt+Shift+C</code> Quick Commands, <code>Alt+Shift+H</code> Command History, <code>Alt+Shift+M</code> Resource Monitor, <code>Alt+Shift+V</code> Data Ferry. \"Open settings\" is configured separately below (default <code>Alt+,</code>).",
+    "Fixed shortcuts of the left dock icons (not configurable): <code>Alt+Shift+S</code> Connections, <code>Alt+Shift+F</code> File Manager, <code>Alt+Shift+Q</code> Search, <code>Alt+Shift+D</code> SSH Keys, <code>Alt+Shift+C</code> Quick Commands, <code>Alt+Shift+H</code> Command History, <code>Alt+Shift+M</code> Resource Monitor, <code>Alt+Shift+E</code> File Shuttle. \"Open settings\" is configured separately below (default <code>Alt+,</code>).",
   "settings.shortcut.commandPalette.name": "Command palette",
   "settings.shortcut.commandPalette.desc":
     "Open the command palette (commands / hosts / sessions / command history; default Ctrl+Shift+P, or click the search box in the title bar).",
@@ -600,7 +594,7 @@ const baseEn: Record<string, string> = {
   // ===== Settings: AI assistant =====
   "settings.ai.title": "AI assistant (OpenAI compatible)",
   "settings.ai.note":
-    "Press the AI shortcut in a terminal to enter AI mode: the prompt line shows a robot icon, your input goes straight to the model, and returned commands are only written to the terminal after you confirm. The built-in prompt follows the opencode terminal assistant style.",
+    "Press the AI shortcut in a terminal to enter AI mode: the prompt line shows a robot icon, your input goes straight to the model, and returned commands are only written to the terminal after you confirm. The built-in prompt is tailored to turn a natural-language description into a runnable command and outputs only the command with the necessary notes.",
   "settings.ai.baseUrl.name": "Endpoint",
   "settings.ai.baseUrl.desc":
     "Required; AI is unavailable while empty. Fill in up to <code>/v1</code>; <code>/chat/completions</code> is appended automatically. For example OpenAI: <code>https://api.openai.com/v1</code>, Ollama: <code>http://127.0.0.1:11434/v1</code>.",

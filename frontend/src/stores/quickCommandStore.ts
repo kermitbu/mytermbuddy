@@ -48,6 +48,36 @@ export interface QuickCommandGroup {
 let idSeq = 0;
 const nextId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${++idSeq}`;
 
+/** 占位符语法：{{参数}} 与 {{参数:默认值}}；名字不允许含花括号与冒号，默认值可含除花括号外的任意字符 */
+const PLACEHOLDER_RE = /\{\{\s*([^{}:]+?)\s*(?::([^{}]*))?\s*\}\}/g;
+
+/** 一个待填写的参数：同名占位符共用一项（一次输入替换所有同名位置） */
+export interface PlaceholderField {
+  name: string;
+  default: string;
+}
+
+/**
+ * 解析命令里的占位符，按首次出现顺序返回去重后的参数列表。
+ * 没有占位符返回空数组（调用方据此原样发送）。
+ */
+export const parsePlaceholders = (command: string): PlaceholderField[] => {
+  const fields = new Map<string, string>();
+  for (const m of command.matchAll(PLACEHOLDER_RE)) {
+    const name = m[1].trim();
+    if (!name || fields.has(name)) continue;
+    fields.set(name, (m[2] ?? "").trim());
+  }
+  return [...fields].map(([name, def]) => ({ name, default: def }));
+};
+
+/** 用填写值替换所有占位符：未提供值的参数回落到默认值（无默认值则为空串） */
+export const fillPlaceholders = (command: string, values: Record<string, string>): string =>
+  command.replace(PLACEHOLDER_RE, (_all, rawName: string, def?: string) => {
+    const name = rawName.trim();
+    return values[name] ?? (def ?? "").trim();
+  });
+
 /** 旧版本预置数据的 id 前缀：现在不再预置任何命令，读取时清掉遗留项 */
 const LEGACY_SEED_PREFIXES = ["qc-seed-", "qg-seed-"];
 const isLegacySeed = (id: string) => LEGACY_SEED_PREFIXES.some((p) => id.startsWith(p));
@@ -68,6 +98,15 @@ export const useQuickCommandStore = defineStore("quickCommand", () => {
   const selectedCommandId = ref<string | null>(null);
   /** 最近一次成功发送的快速命令（用于面板轻提示） */
   const lastSent = ref<{ name: string } | null>(null);
+  /**
+   * 等待用户填写参数的请求（命令里含 {{参数}}）：非空时由全局对话框渲染表单。
+   * 纯 UI 状态，不入库；取消即清空、不发送。
+   */
+  const pendingPrompt = ref<{
+    commandId: string;
+    name: string;
+    fields: PlaceholderField[];
+  } | null>(null);
 
   // --- SQLite 持久化 ---
   let hydrating = false;
@@ -242,14 +281,29 @@ export const useQuickCommandStore = defineStore("quickCommand", () => {
    */
   const sendCommand = async (
     id: string,
-  ): Promise<{ ok: boolean; name: string; target: string | null; error?: string }> => {
+    values?: Record<string, string>,
+  ): Promise<{
+    ok: boolean;
+    name: string;
+    target: string | null;
+    error?: string;
+    /** true = 命令含占位符、已弹表单等待填写，本次没有发送 */
+    needInput?: boolean;
+  }> => {
     const command = commands.value.find((c) => c.id === id);
     if (!command) return { ok: false, name: "", target: null };
     const pane = usePaneStore();
     const sid = pane.activeSessionId;
     const target = pane.activeTabTitle;
     if (!sid) return { ok: false, name: command.name, target: null };
-    const input = /[\r\n]$/.test(command.command) ? command.command : command.command + "\r";
+    // 含占位符且尚未拿到填写值：先弹表单，命令暂不发送（取消则彻底不发）
+    const fields = parsePlaceholders(command.command);
+    if (fields.length && !values) {
+      pendingPrompt.value = { commandId: id, name: command.name, fields };
+      return { ok: false, name: command.name, target, needInput: true };
+    }
+    const text = fields.length && values ? fillPlaceholders(command.command, values) : command.command;
+    const input = /[\r\n]$/.test(text) ? text : text + "\r";
     try {
       await invoke("write_session", { sessionId: sid, text: input });
       lastSent.value = { name: command.name };
@@ -285,15 +339,38 @@ export const useQuickCommandStore = defineStore("quickCommand", () => {
       const command = commands.value.find((c) => c.shortcut === combo);
       if (!command) return;
       e.preventDefault();
-      void sendCommand(command.id).then((res) =>
+      void sendCommand(command.id).then((res) => {
+        // 含占位符的命令已经弹出填写表单，结果提示交给表单提交后再广播
+        if (res.needInput) return;
         window.dispatchEvent(
           new CustomEvent("quick-command-triggered", {
             detail: { name: res.name, ok: res.ok, target: res.target, error: res.error },
           }),
-        ),
-      );
+        );
+      });
     };
     window.addEventListener("keydown", onShortcutKeydown);
+  };
+
+  /** 取消填写参数：什么都不发送 */
+  const cancelPrompt = () => {
+    pendingPrompt.value = null;
+  };
+
+  /**
+   * 提交参数表单：用填写值替换占位符后走同一条发送流程（▶ 与全局快捷键共用）。
+   * 发送结果按快捷键触发事件广播，面板收起时也不会漏提示。
+   */
+  const submitPrompt = async (values: Record<string, string>) => {
+    const req = pendingPrompt.value;
+    pendingPrompt.value = null;
+    if (!req) return;
+    const res = await sendCommand(req.commandId, values);
+    window.dispatchEvent(
+      new CustomEvent("quick-command-triggered", {
+        detail: { name: res.name, ok: res.ok, target: res.target, error: res.error },
+      }),
+    );
   };
 
   return {
@@ -315,6 +392,9 @@ export const useQuickCommandStore = defineStore("quickCommand", () => {
     clearSelect,
     sendCommand,
     lastSent,
+    pendingPrompt,
+    cancelPrompt,
+    submitPrompt,
     bindShortcutTrigger,
   };
 });

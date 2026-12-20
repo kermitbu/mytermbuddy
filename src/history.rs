@@ -72,7 +72,10 @@ impl HistoryState {
     /// 建表并持有共享连接；连接由 main 统一打开，避免每个模块各开一次
     pub fn load(db: std::sync::Arc<crate::db::Db>) -> Result<Self, String> {
         {
-            let conn = db.conn.lock().map_err(|_| "命令历史数据库锁失败".to_string())?;
+            let conn = db
+                .conn
+                .lock()
+                .map_err(|_| "命令历史数据库锁失败".to_string())?;
             ensure_schema(&conn).map_err(|e| format!("初始化命令历史表失败: {e}"))?;
         }
         Ok(Self { db })
@@ -81,7 +84,10 @@ impl HistoryState {
     /// 内存库降级：磁盘不可用时历史仍能在本次会话内使用，不阻塞终端功能
     pub fn in_memory() -> Result<Self, String> {
         let db = std::sync::Arc::new(crate::db::Db::in_memory()?);
-        let conn = db.conn.lock().map_err(|_| "命令历史数据库锁失败".to_string())?;
+        let conn = db
+            .conn
+            .lock()
+            .map_err(|_| "命令历史数据库锁失败".to_string())?;
         ensure_schema(&conn).map_err(|e| e.to_string())?;
         drop(conn);
         Ok(Self { db })

@@ -321,6 +321,7 @@ const onDropPos = (e: DragEvent, id: string, type: "host" | "group") => {
         }"
         :style="{ paddingLeft: (isRootGroup(g) ? ROOT_HOST_INDENT : HOST_INDENT + depth * INDENT_STEP) + 'px' }"
         :draggable="!h.shell"
+        :title="h.remark || undefined"
         @click="onHostClick(h)"
         @contextmenu="onHostContextMenu($event, h)"
         @dragstart="onDragStart($event, h.id, 'host')"

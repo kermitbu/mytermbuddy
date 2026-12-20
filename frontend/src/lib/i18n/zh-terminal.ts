@@ -26,9 +26,14 @@ export const zhTerminal: Record<string, string> = {
   "term.ctx.splitDown": "向下拆分",
 
   // ===== TerminalCanvas：右键菜单 =====
-  "term.ctxMenu.copy": "复制选区",
+  "term.ctxMenu.copy": "复制",
   "term.ctxMenu.paste": "粘贴",
   "term.ctxMenu.clear": "清屏",
+  "term.ctxMenu.foldCurrent": "折叠当前命令",
+  "term.ctxMenu.unfoldCurrent": "展开当前命令",
+  "term.ctxMenu.foldAll": "折叠所有命令",
+  "term.ctxMenu.unfoldAll": "展开所有命令",
+  "term.fold.bar": "已折叠 {n} 行",
   "term.ctxMenu.lineNumbers": "显示行号",
   "term.ctxMenu.timestamps": "显示时间",
   "term.ctxMenu.shellEnhance": "启用 Shell 增强",
@@ -69,6 +74,19 @@ export const zhTerminal: Record<string, string> = {
   "term.suggest.keys": "→/Alt+L 采用 · ↑↓/Alt+K·J 选择 · Alt+H/Esc 关闭 · Del 删除",
   "term.suggest.keysTitle":
     "→/Alt+L 只采用当前候选（补到输入行，不执行）；↑↓ 或 Alt+K（上）/Alt+J（下）移动选中；Alt+Enter 采用并立即执行选中候选；Alt+H 或 Esc 关闭列表；Tab 始终透传给 shell 原生补全，不采用候选；Del 从历史上删除这条",
+
+  // ===== TerminalCanvas：密码提示候选（后端 password-prompt 事件） =====
+  "term.password.title": "已保存密码",
+  "term.password.keys": "↑↓/Alt+K·J 选择 · Enter/Alt+L 填入 · Alt+1..9 直选 · Esc 关闭",
+  "term.password.itemTitle": "{user}（由后端直接写入，前端不接触明文）",
+
+  // ===== TerminalCanvas：cd 模糊跳转的并列候选 =====
+  "term.cdChoice.title": "选择一个目录",
+  "term.cdChoice.keys": "↑↓/Alt+K·J 选择 · Enter/Alt+L 进入 · Alt+1..9 直选 · Esc 按原文执行",
+  "term.cdChoice.keysTitle":
+    "回车时模糊匹配出现多个同分目录：↑↓ 或 Alt+K（上）/Alt+J（下）移动选中；Enter 或 Alt+L 进入选中目录；Alt+数字直接进入对应目录；Esc 或 Alt+H 关闭候选，按你输入的原文照常执行这条命令",
+  "term.cdChoice.itemTitle": "进入 {name}（Alt+{n} 直接进入）",
+  "term.cdChoice.hotkeyTitle": "按 Alt+{n} 直接进入这个目录",
 
   // ===== TerminalCanvas：AI 模式（Canvas 内绘制） =====
   "term.ai.thinking": "AI 思考中 {secs}s",

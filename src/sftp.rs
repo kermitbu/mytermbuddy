@@ -5,7 +5,7 @@
 //! 命令均为 `async fn`（Tauri 2 原生支持），直接 `.await` russh 的异步 API（无需 block_on）。
 
 use russh::client::Handle;
-use russh_sftp::client::SftpSession;
+use russh_sftp::client::{Config, SftpSession};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -48,7 +48,7 @@ fn ssh_handle(
 }
 
 /// 开一个独立 SFTP channel 并初始化（与 PTY / exec 互不干扰），返回高层 SftpSession。
-/// 供 `ferry` 模块复用：摆渡两端各开一个 SFTP channel，不经过本地磁盘。
+/// 供文件穿梭等模块复用：远端两端各开一个 SFTP channel，不经过本地磁盘。
 pub(crate) async fn open_sftp(handle: &Handle<SshHandler>) -> Result<SftpSession, String> {
     let chan = handle
         .channel_open_session()
@@ -58,6 +58,32 @@ pub(crate) async fn open_sftp(handle: &Handle<SshHandler>) -> Result<SftpSession
         .await
         .map_err(|e| format!("请求 SFTP subsystem 失败: {e}"))?;
     SftpSession::new(chan.into_stream())
+        .await
+        .map_err(|e| format!("初始化 SFTP 会话失败: {e}"))
+}
+
+/// 批量穿梭专用 SFTP 会话：把单个 WRITE 包的首选长度从库默认 32KB 提到 256KB。
+///
+/// russh-sftp 默认 `max_write_packet_len = 32KB`，一个 64KB 块会被拆成两个 WRITE，
+/// 高延迟链路下每个包都要等服务端确认，吞吐受往返次数限制。这里只放大「首选写包长度」，
+/// 不改 `max_packet_len`（库默认已是 256KB），避免同时抬高读包上限。服务端若通过
+/// `limits@openssh.com` 声明更小的 `write_len`，库会按服务端上限收敛，不会越界发包。
+/// 仅用于流式传输；文件管理器等低频操作继续走 `open_sftp`，不受影响。
+pub(crate) async fn open_sftp_for_transfer(
+    handle: &Handle<SshHandler>,
+) -> Result<SftpSession, String> {
+    let chan = handle
+        .channel_open_session()
+        .await
+        .map_err(|e| format!("开 SFTP 通道失败: {e}"))?;
+    chan.request_subsystem(true, "sftp")
+        .await
+        .map_err(|e| format!("请求 SFTP subsystem 失败: {e}"))?;
+    let config = Config {
+        max_write_packet_len: 256 * 1024,
+        ..Config::default()
+    };
+    SftpSession::new_with_config(chan.into_stream(), config)
         .await
         .map_err(|e| format!("初始化 SFTP 会话失败: {e}"))
 }
@@ -165,23 +191,57 @@ pub async fn sftp_mkdir(
     Ok(())
 }
 
-/// 删除远程文件或目录（按元数据类型自动选择 remove_file / remove_dir；空目录才可被删）。
+/// 递归删除远端目录：先删子项再删目录自身。软链按「非目录」处理，只删链接本身、
+/// 不跟随目标，因此不会出现环路；目录层级由用户选择决定，不额外限制深度。
+async fn remove_remote_tree(sftp: &SftpSession, path: &str) -> Result<(), String> {
+    let entries = sftp
+        .read_dir(path)
+        .await
+        .map_err(|e| format!("读取目录失败: {e}: {path}"))?;
+    for entry in entries {
+        let name = entry.file_name();
+        if name == "." || name == ".." {
+            continue;
+        }
+        let child = format!("{}/{}", path.trim_end_matches('/'), name);
+        if entry.file_type().is_dir() {
+            // async fn 递归需要装箱，否则返回类型尺寸无法收敛
+            Box::pin(remove_remote_tree(sftp, &child)).await?;
+        } else {
+            sftp.remove_file(&child)
+                .await
+                .map_err(|e| format!("删除文件失败: {e}: {child}"))?;
+        }
+    }
+    sftp.remove_dir(path)
+        .await
+        .map_err(|e| format!("删除目录失败: {e}: {path}"))
+}
+
+/// 删除远程文件或目录。`recursive` 为 true 时目录连同内容一起删除（文件穿梭面板用）；
+/// 为 false / 缺省时保持「空目录才可删」语义（文件管理面板沿用原行为）。
 #[tauri::command]
 pub async fn sftp_remove(
     registry: State<'_, SessionRegistry>,
     session_id: String,
     path: String,
+    recursive: Option<bool>,
 ) -> Result<(), String> {
     let handle = ssh_handle(&registry, &session_id)?;
     let sftp = open_sftp(&handle).await?;
-    let meta = sftp.metadata(&path).await;
-    let result = match meta {
-        Ok(m) if m.file_type().is_dir() => sftp.remove_dir(&path).await,
-        _ => sftp.remove_file(&path).await,
+    let is_dir = matches!(sftp.metadata(&path).await, Ok(m) if m.file_type().is_dir());
+    let result = if is_dir && recursive.unwrap_or(false) {
+        remove_remote_tree(&sftp, &path).await
+    } else {
+        let raw = if is_dir {
+            sftp.remove_dir(&path).await
+        } else {
+            sftp.remove_file(&path).await
+        };
+        raw.map_err(|e| format!("删除失败: {e}"))
     };
-    result.map_err(|e| format!("删除失败: {e}"))?;
     let _ = sftp.close().await;
-    Ok(())
+    result
 }
 
 /// 重命名 / 移动远程文件或目录。
@@ -251,7 +311,7 @@ const EDIT_POLL_INTERVAL: Duration = Duration::from_secs(2);
 /// 远端外部修改巡检频率：每 3 个本地 tick 查一次（约 6s），减少 SFTP channel 开销
 const EDIT_REMOTE_CHECK_EVERY: u32 = 3;
 
-/// 编辑同步事件（`sftp.edit`，推给主窗口前端）：
+/// 编辑同步事件（`sftp-edit`，推给主窗口前端）：
 /// - `synced`：本地保存已成功同步到远端；
 /// - `conflict`：上传前发现远端 mtime 与基线不一致（外部修改过），前端须弹确认框；
 /// - `remote_changed`：编辑期间远端被外部修改（仅提醒，不阻断本地编辑）；
@@ -326,10 +386,12 @@ struct EditTaskCtx {
 }
 
 impl EditTaskCtx {
-    /// 推送同步事件（冷路径，clone 开销可忽略；emit 失败仅表示窗口已关，忽略）
+    /// 推送同步事件（冷路径，clone 开销可忽略；emit 失败仅表示窗口已关，忽略）。
+    /// 事件名用连字符：Tauri v2 校验事件名只允许字母数字与 `-` / `/` / `:` / `_`，
+    /// 点号名会被 emit 拒绝（返回 Err）且前端 listen 反序列化失败，事件永远送不到前端。
     fn emit(&self, kind: &str, message: Option<String>) {
         let _ = self.app.emit(
-            "sftp.edit",
+            "sftp-edit",
             EditEvent {
                 kind: kind.to_string(),
                 watch_id: self.watch_id,

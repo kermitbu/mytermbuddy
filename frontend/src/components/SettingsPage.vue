@@ -10,6 +10,7 @@
  * - 快捷键：命令面板 / 打开设置 / 搜索 / 新建终端 / 复制 / 粘贴 / 清屏 / 关闭 tab / 切换 tab / 全选
  * - AI 助手：OpenAI 兼容接口地址 / 模型 / API Key（加密存储）/ 采样参数 / 连接测试 / 唤起快捷键
  * - 系统集成：资源管理器右键菜单（写 HKCU 注册表，实时读取状态）
+ * - 文件穿梭：对比规则（只比存在性/数量或流式 SHA-256 校验内容）
  *
  * 关闭方式：设置是主区标签页（入口为标题栏顶层「设置」标签），关闭走该标签的 × / Ctrl+W，
  * 页面自身不提供关闭按钮，也不监听 Esc（Esc 交给 pane 的右键菜单关闭逻辑）。
@@ -56,6 +57,41 @@ const othersOf = (ids: string[], self: keyof ShortcutConfig): string =>
     .filter((id) => id !== self)
     .map((id) => shortcutEntries.value.find((e) => e.id === id)?.name ?? id)
     .join(t("settings.shortcut.conflictOthersSep"));
+
+/** 密码提示规则编辑缓冲：按行编辑，改动即同步到配置（空行自动丢弃） */
+const passwordPromptRulesText = ref((cfg.config.passwordPromptRules ?? []).join("\n"));
+
+/** 非法正则的行号（1-based）：只做提示不阻断保存——非法规则在匹配侧被忽略 */
+const invalidRuleLines = computed(() => {
+  const out: number[] = [];
+  passwordPromptRulesText.value.split("\n").forEach((line, i) => {
+    const pattern = line.trim();
+    if (!pattern) return;
+    try {
+      new RegExp(pattern);
+    } catch {
+      out.push(i + 1);
+    }
+  });
+  return out;
+});
+
+/** 编辑缓冲 → 配置：去掉空行后整体替换（deep watch 负责防抖落盘） */
+watch(passwordPromptRulesText, (text) => {
+  cfg.config.passwordPromptRules = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+});
+
+/** 配置 → 编辑缓冲：后端读回 / 恢复默认后同步，避免覆盖用户正在输入的内容 */
+watch(
+  () => cfg.config.passwordPromptRules,
+  (rules) => {
+    const text = (rules ?? []).join("\n");
+    if (text !== passwordPromptRulesText.value) passwordPromptRulesText.value = text;
+  },
+);
 
 /** 默认 Shell 只列本机已安装项（来源同会话侧栏「本地环境」分组） */
 const shellOptions = computed(() => session.localShells);
@@ -511,21 +547,6 @@ watch(
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">{{ t("settings.historyHint.name") }}</div>
-            <div class="setting-desc">{{ t("settings.historyHint.desc") }}</div>
-          </div>
-          <div class="setting-control">
-            <select v-model="cfg.config.historyHintMode">
-              <option value="list">{{ t("settings.historyHint.list") }}</option>
-              <option value="ghost">{{ t("settings.historyHint.ghost") }}</option>
-              <option value="ai">{{ t("settings.historyHint.ai") }}</option>
-              <option value="off">{{ t("settings.historyHint.off") }}</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
             <div class="setting-name">{{ t("settings.tabDoubleClick.name") }}</div>
             <div class="setting-desc">{{ t("settings.tabDoubleClick.desc") }}</div>
           </div>
@@ -535,19 +556,6 @@ watch(
               <option value="rename">{{ t("settings.tabDoubleClick.rename") }}</option>
               <option value="none">{{ t("settings.tabDoubleClick.none") }}</option>
             </select>
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-name">{{ t("settings.hostSubTabs.name") }}</div>
-            <div class="setting-desc">{{ t("settings.hostSubTabs.desc") }}</div>
-          </div>
-          <div class="setting-control">
-            <label class="sp-switch" :title="t('settings.hostSubTabs.toggle')">
-              <input type="checkbox" v-model="cfg.config.hostSubTabs" />
-              <span class="sp-switch-track" />
-            </label>
           </div>
         </div>
 
@@ -654,6 +662,19 @@ watch(
 
         <div class="setting-row">
           <div class="setting-info">
+            <div class="setting-name">{{ t("settings.copyOnSelect.name") }}</div>
+            <div class="setting-desc">{{ t("settings.copyOnSelect.desc") }}</div>
+          </div>
+          <div class="setting-control">
+            <label class="sp-switch">
+              <input type="checkbox" v-model="cfg.config.copyOnSelect" />
+              <span class="sp-switch-track" />
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
             <div class="setting-name">{{ t("settings.confirmClose.name") }}</div>
             <div class="setting-desc">{{ t("settings.confirmClose.desc") }}</div>
           </div>
@@ -675,6 +696,26 @@ watch(
               <input type="checkbox" v-model="cfg.config.warnRoot" />
               <span class="sp-switch-track" />
             </label>
+          </div>
+        </div>
+
+        <div class="setting-row setting-row-stack">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.passwordPromptRules.name") }}</div>
+            <div class="setting-desc">{{ t("settings.passwordPromptRules.desc") }}</div>
+          </div>
+          <div class="setting-control setting-control-stack">
+            <textarea
+              v-model="passwordPromptRulesText"
+              class="rule-textarea"
+              :class="{ 'is-invalid': invalidRuleLines.length > 0 }"
+              rows="3"
+              spellcheck="false"
+              :placeholder="t('settings.passwordPromptRules.placeholder')"
+            />
+            <div v-if="invalidRuleLines.length" class="key-conflict">
+              {{ t("settings.passwordPromptRules.invalid", { lines: invalidRuleLines.join(", ") }) }}
+            </div>
           </div>
         </div>
 
@@ -713,7 +754,7 @@ watch(
             <div class="setting-desc">{{ t("settings.keepalive.desc") }}</div>
           </div>
           <div class="setting-control">
-            <input v-model.number="cfg.config.keepaliveSecs" type="number" min="0" max="600" />
+            <input v-model.number="cfg.config.keepaliveSecs" type="number" min="-1" max="3600" step="1" />
           </div>
         </div>
       </section>
@@ -1332,6 +1373,35 @@ watch(
   font-size: calc(var(--ui-font-size) - 1px);
   line-height: 1.5;
   color: var(--fg-dim);
+}
+
+/* 多行规则编辑：整行铺开（说明在上、输入框在下），不与左侧说明挤在同一行 */
+.setting-row-stack {
+  flex-direction: column;
+  align-items: stretch;
+}
+.setting-row-stack .setting-control-stack {
+  width: 100%;
+}
+.rule-textarea {
+  width: 100%;
+  min-height: 62px;
+  resize: vertical;
+  background: var(--bg-base);
+  border: 1px solid var(--border-strong);
+  color: var(--fg);
+  border-radius: 4px;
+  font-family: var(--nerd-font);
+  font-size: calc(var(--ui-font-size) - 1px);
+  line-height: 1.5;
+  padding: 6px 8px;
+  outline: none;
+}
+.rule-textarea:focus {
+  border-color: var(--accent);
+}
+.rule-textarea.is-invalid {
+  border-color: var(--danger);
 }
 
 .setting-control select,

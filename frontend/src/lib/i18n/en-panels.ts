@@ -1,5 +1,5 @@
 /**
- * 英文文案分片：功能面板（与会话 / 分组树 / 搜索 / 命令历史 / 快速命令 / SSH 密钥 / 资源监控 / 数据摆渡 / SFTP）
+ * 英文文案分片：功能面板（与会话 / 分组树 / 搜索 / 命令历史 / 快速命令 / SSH 密钥 / 资源监控 / 文件穿梭 / SFTP）
  * 键必须与 zh-panels.ts 完全一致。
  */
 export const enPanels: Record<string, string> = {
@@ -128,6 +128,8 @@ export const enPanels: Record<string, string> = {
   "quickCmd.namePlaceholder": "e.g. Clean logs (optional)",
   "quickCmd.command": "Command",
   "quickCmd.commandPlaceholder": "e.g. sudo journalctl --vacuum-time=7d",
+  "quickCmd.placeholderHint":
+    "Write {{name}} or {{name:default}} for the variable part: a form pops up before sending (defaults prefilled), the same name is asked once, and cancelling sends nothing.",
   "quickCmd.shortcut": "Shortcut",
   "quickCmd.shortcutPlaceholder": "Click, then press a key combination (Esc clears)",
   "quickCmd.clearShortcut": "Clear shortcut",
@@ -226,68 +228,6 @@ export const enPanels: Record<string, string> = {
   "monitor.uptimeHours": "{h}h {m}m",
   "monitor.uptimeMinutes": "{m}m",
 
-  // ===== DataFerryPanel =====
-  "ferry.tip":
-    "Source host → multiple target hosts, streamed through this machine without touching the local disk.",
-  "ferry.source": "Source",
-  "ferry.selectSource": "Select source host…",
-  "ferry.connecting": "Connecting…",
-  "ferry.connectFailed": "Connection failed",
-  "ferry.ready": "Ready",
-  "ferry.connected": "Connected",
-  "ferry.connectable": "Available",
-  "ferry.noCandidates": "No SSH sessions or hosts yet — add a connection in Connections first.",
-  "ferry.browse": "Browse…",
-  "ferry.targets": "Targets ({count})",
-  "ferry.addTarget": "+ Add target",
-  "ferry.removeTarget": "Remove target",
-  "ferry.targetPathPlaceholder": "Target parent directory, e.g. /tmp",
-  "ferry.emptyTargets": "Click \"+ Add target\" to pick the hosts that receive the files.",
-  "ferry.cancel": "Cancel",
-  "ferry.transferring": "Transferring…",
-  "ferry.start": "Start transfer",
-  "ferry.progress": "Progress",
-  "ferry.filesDone": "{count} done",
-  "ferry.skippedInline": " · {count} skipped",
-  "ferry.skippedPath": "Skipped: {path}",
-  "ferry.accumulated": "Total {size}",
-  "ferry.currentPercent": " · {pct}% now",
-  "ferry.failedTargets": "Failed targets",
-  "ferry.selectSourceFirst": "Select a source endpoint first",
-
-  // ===== FerryBrowseDialog =====
-  "dialog.ferry.titleSource": "Browse remote path",
-  "dialog.ferry.titleSingle": "Choose target path · {name}",
-  "dialog.ferry.titleMulti": "Choose each target path ({count} hosts)",
-  "dialog.ferry.up": "Parent directory",
-  "dialog.ferry.refresh": "Refresh",
-  "dialog.ferry.loading": "Loading…",
-  "dialog.ferry.symlink": "link",
-  "dialog.ferry.emptyDir": "Empty directory",
-  "dialog.ferry.sourceHint":
-    "Click a directory to open it, click a file to select it; confirming right away uses the current directory.",
-  "dialog.ferry.applyAllTitle": "Apply this path to every target",
-  "dialog.ferry.applyAll": "Apply to all",
-  "dialog.ferry.targetHint":
-    "Each column is independent; use \"Apply to all\" to unify the path; targets you did not browse keep the default path.",
-  "dialog.ferry.cancel": "Cancel",
-  "dialog.ferry.ok": "OK",
-  "dialog.ferry.endpointNotReady": "Endpoint is not ready, cannot browse",
-  "dialog.ferry.endpointNotReadyShort": "Endpoint not ready",
-  "dialog.ferry.appliedToAll": "Applied to {count} targets",
-
-  // ===== FerryConflictDialog =====
-  "dialog.ferryConflict.title": "File already exists",
-  "dialog.ferryConflict.descPrefix": "A file with the same name already exists on target ",
-  "dialog.ferryConflict.descSuffix":
-    ". Choose how to handle it. Directories are merged; only files with the same name need confirmation.",
-  "dialog.ferryConflict.targetFallback": "target",
-  "dialog.ferryConflict.cancel": "Cancel",
-  "dialog.ferryConflict.skip": "Skip",
-  "dialog.ferryConflict.skipAll": "Skip all",
-  "dialog.ferryConflict.overwrite": "Overwrite",
-  "dialog.ferryConflict.overwriteAll": "Overwrite all",
-
   // ===== SftpPanel =====
   "sftp.pathPlaceholder": "Type a path and press Enter",
   "sftp.noSessionPlaceholder": "No terminal session",
@@ -327,6 +267,9 @@ export const enPanels: Record<string, string> = {
   "sftp.copyDirPath": "Copy current directory path",
   "sftp.systemMenuDirTitle":
     "Hover to expand the native Windows Explorer menu for the current directory",
+  "sftp.insertPath": "Insert path into terminal",
+  "sftp.insertPathTitle":
+    "Insert this path at the terminal cursor using the current shell's quoting rules (does not run it); on blank space it is the current directory. You can also drag a file onto the terminal",
   "sftp.enterPath": "Enter path",
   "sftp.enterPathTitle":
     "Run cd in the main terminal to enter this path (absolute); on blank space it is the current directory",
@@ -391,4 +334,61 @@ export const enPanels: Record<string, string> = {
   "feedback.recent.open": "Open in browser",
   "feedback.recent.loadFailed": "Failed to load local records",
   "feedback.unknownError": "Submit failed: {msg}",
+
+  // ===== File shuttle (two-pane compare / transfer sync) =====
+  "dirCompare.local": "Local",
+  "dirCompare.selectHost": "Select a host",
+  "dirCompare.tabUnselected": "Not selected",
+  "dirCompare.addTab": "New shuttle",
+  "dirCompare.closeTab": "Close sub-tab",
+  "dirCompare.pathPlaceholder": "Absolute directory path, Enter to open",
+  "dirCompare.thisPc": "This PC",
+  "dirCompare.loading": "Loading…",
+  "dirCompare.up": "Up",
+  "dirCompare.enter": "Enter",
+  "dirCompare.selectAll": "Select all",
+  "dirCompare.showHidden": "Show hidden",
+  "dirCompare.clear": "Clear selection",
+  "dirCompare.syncFollow": "Follow into same-name folder on the other side",
+  "dirCompare.empty": "No entries. Pick an endpoint or enter a path and press Enter.",
+  "dirCompare.copyToLeft": "Copy to left",
+  "dirCompare.copyToRight": "Copy to right",
+  "dirCompare.deleteSelected": "Delete selected",
+  "dirCompare.deleteOnSide": "Delete selected on this side",
+  "dirCompare.confirmDelete": "Delete {count} selected item(s)? Directories and everything inside will be removed. This cannot be undone.",
+  "dirCompare.hint": "Choosing an endpoint automatically lists its root; double-click a directory to enter and list it. Select files and use the middle buttons, or right-click a row.",
+  "dirCompare.hintRelay":
+    "The two hosts need no network route to each other: files are read back to this machine and then written to the other side (A → this machine → B), so two remote hosts never have to reach each other.",
+  "dirCompare.done": "Copy complete",
+  "dirCompare.copying": "Copying…",
+  "dirCompare.stopped": "Stopped",
+  "dirCompare.progressStat": "{done}/{total} done · {active} in progress · {time} elapsed · {speed}",
+  "dirCompare.progressStatNoTotal": "{done} done · {active} in progress · {time} elapsed · {speed}",
+  "dirCompare.doneStat": "{count} items · {time} · {speed}",
+  "dirCompare.noCandidate": "No connection details available for this endpoint",
+  "dirCompare.connectFailed": "Failed to connect to {name}: {msg}",
+  "dirCompare.notReady": "{name} is not connected; choose an endpoint first",
+  "dirCompare.listFailed": "Failed to list directory ({name}: {path}): {msg}",
+  "dirCompare.needPath": "Choose a specific directory for both sides first",
+  "dirCompare.noSelection": "Select files to operate on first",
+  "dirCompare.shuttleDone": "Copied {count} files",
+  "dirCompare.shuttleDoneLinks": "Copied {count} files, including {links} symlink(s)",
+  "dirCompare.shuttleDoneSkipped": "Copied {count} files, skipped {skipped} (dangling/cyclic links or name conflicts)",
+  "dirCompare.shuttleDoneLinksSkipped":
+    "Copied {count} files, including {links} symlink(s), skipped {skipped} (dangling/cyclic links or name conflicts)",
+  "dirCompare.shuttleFailed": "Copy failed: {msg}",
+  "dirCompare.removeDone": "Deleted {count} item(s)",
+  "dirCompare.removeFailed": "Delete failed: {msg}",
+  "dirCompare.cancelled": "Copy cancelled",
+  "dirCompare.cancelCopy": "Cancel copy",
+  "dirCompare.confirmCancelCopy":
+    "Cancel this copy? Files already copied are kept; nothing is rolled back or deleted.",
+  "dirCompare.cancelFailed": "Cancel failed: {msg}",
+  "dirCompare.conflict": "Target already has a file with the same name: {path}",
+  "dirCompare.overwrite": "Overwrite",
+  "dirCompare.skip": "Skip",
+  "dirCompare.overwriteAll": "Overwrite all",
+  "dirCompare.skipAll": "Skip all",
+  "dirCompare.cancelDecision": "Cancel sync",
+  "dirCompare.resolveFailed": "Failed to submit conflict decision: {msg}",
 };

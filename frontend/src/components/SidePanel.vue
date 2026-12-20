@@ -29,7 +29,6 @@ const SshKeysPanel = defineAsyncComponent(() => import("./SshKeysPanel.vue"));
 const SftpPanel = defineAsyncComponent(() => import("./SftpPanel.vue"));
 const ResourceMonitorPanel = defineAsyncComponent(() => import("./ResourceMonitorPanel.vue"));
 const CommandHistoryPanel = defineAsyncComponent(() => import("./CommandHistoryPanel.vue"));
-const DataFerryPanel = defineAsyncComponent(() => import("./DataFerryPanel.vue"));
 
 const props = defineProps<{
   dockSide: DockSide;
@@ -237,7 +236,7 @@ onBeforeUnmount(() => {
     <!-- 面板内容 -->
     <div
       class="panel-content"
-      :class="{ 'panel-content--flush': panel.id === 'sessions' || panel.id === 'file-tree' || panel.id === 'quick-commands' || panel.id === 'command-history' || panel.id === 'resource-monitor' || panel.id === 'data-ferry' }"
+      :class="{ 'panel-content--flush': panel.id === 'sessions' || panel.id === 'file-tree' || panel.id === 'quick-commands' || panel.id === 'command-history' || panel.id === 'resource-monitor' }"
     >
       <!-- 会话面板：两段式（主机分组 / 连接树：主机为父、会话为子） -->
       <template v-if="panel.id === 'sessions'">
@@ -272,11 +271,6 @@ onBeforeUnmount(() => {
       <!-- 命令历史：跨 pane 搜索 + 一键重执行 -->
       <template v-else-if="panel.id === 'command-history'">
         <CommandHistoryPanel />
-      </template>
-
-      <!-- 数据摆渡：源主机 → 多目标主机的流式文件中转（不落中转机磁盘） -->
-      <template v-else-if="panel.id === 'data-ferry'">
-        <DataFerryPanel />
       </template>
 
       <!-- 未知面板兜底：正常配置下不可达 -->

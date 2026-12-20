@@ -25,7 +25,7 @@ use tokio::runtime::Runtime;
 use tokio::sync::mpsc::Receiver;
 
 use crate::channel::{DropOldQueue, CHANNEL_CAP};
-use crate::session::SessionRegistry;
+use crate::session::{ScrollRequest, SessionRegistry};
 use crate::terminal::TermState;
 
 /// tick 间隔：终端输出批量攒包周期（16ms ≈ 一帧）
@@ -230,7 +230,7 @@ static GIT_BASH_PATH: OnceLock<Option<String>> = OnceLock::new();
 /// 进程内安装 Git 后需重启才重新探测，属可接受的冷启动语义）。
 /// 调用方：后台深度检测（补 exec_path）与启动命令解析（`shell_command` GitBash 分支）。
 #[cfg(windows)]
-fn find_git_bash_path() -> Option<String> {
+pub(crate) fn find_git_bash_path() -> Option<String> {
     // 冷路径（新建终端时）clone 一次路径字符串，换取零重复进程探测
     GIT_BASH_PATH
         .get_or_init(detect_git_bash_path_slow)
@@ -239,7 +239,7 @@ fn find_git_bash_path() -> Option<String> {
 }
 
 #[cfg(not(windows))]
-fn find_git_bash_path() -> Option<String> {
+pub(crate) fn find_git_bash_path() -> Option<String> {
     None
 }
 
@@ -776,28 +776,29 @@ pub fn spawn_local_session(
     // 改为在 PTY 首帧输出后由 term_task 写入一次 `source ble.sh`（官方支持的运行中 attach），
     // 既不改启动语义、也不污染用户 ~/.bashrc。zsh / fish 等非 bash shell 完全不受影响。
     let mut command = resolve_command(shell, &exec_override);
-    let startup_inject: Option<Vec<u8>> =
-        if shell_enhancement && enhancement_applicable(shell, exec_override.as_deref()) {
-            match resolve_blesh_path(&app) {
-                Some(ble) => {
-                    // ble.sh 需要 256 色以上终端能力声明
-                    command.env("TERM", "xterm-256color");
-                    Some(ble_source_command(&ble))
-                }
-                None => {
-                    log::warn!(
+    let startup_inject: Option<Vec<u8>> = if shell_enhancement
+        && enhancement_applicable(shell, exec_override.as_deref())
+    {
+        match resolve_blesh_path(&app) {
+            Some(ble) => {
+                // ble.sh 需要 256 色以上终端能力声明
+                command.env("TERM", "xterm-256color");
+                Some(ble_source_command(&ble))
+            }
+            None => {
+                log::warn!(
                         "Shell 增强已开启但未找到 ble.sh：请将其放到 resources/blesh 或 ~/.local/share/blesh"
                     );
-                    None
-                }
+                None
             }
-        } else {
-            if shell_enhancement {
-                // ble.sh 只支持 bash：zsh / fish / cmd / powershell 等保持原生行为，不注入
-                log::debug!("Shell 增强仅支持 bash，当前 shell={shell:?} 跳过注入");
-            }
-            None
-        };
+        }
+    } else {
+        if shell_enhancement {
+            // ble.sh 只支持 bash：zsh / fish / cmd / powershell 等保持原生行为，不注入
+            log::debug!("Shell 增强仅支持 bash，当前 shell={shell:?} 跳过注入");
+        }
+        None
+    };
     // 中文 Windows（尤其 Win10 1809）的 Git Bash/MSYS2 若落在 C/GBK locale，bash readline
     // 会按字节处理 UTF-8 中文：退格一次只删 1/3 字节并只回退 1 列（中文宽 2 列），
     // 表现为「删掉半个字、后续整体错乱」——而输入本身经 write_session 写完整 UTF-8 字节、
@@ -851,6 +852,8 @@ pub fn spawn_local_session(
     // channel 对：输出（丢旧队列）+ 输入（tokio mpsc，丢新）+ resize 控制通道
     let (input_tx, input_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(PTY_QUEUE_CAP);
     let (resize_tx, resize_rx) = tokio::sync::mpsc::channel::<(u16, u16)>(16);
+    // 滚动请求有序通道：滚轮 / 滚动条 / 打字回底按提交序执行（DEF-05）
+    let (scroll_tx, scroll_rx) = tokio::sync::mpsc::channel::<ScrollRequest>(64);
     let pty_out = std::sync::Arc::new(DropOldQueue::new(PTY_QUEUE_CAP));
 
     // Term 状态共享句柄：term_task 独占锁做攒包/快照；滚动 command 短锁改 display_offset。
@@ -885,6 +888,7 @@ pub fn spawn_local_session(
         pty_out,
         input_rx,
         resize_rx,
+        scroll_rx,
         dead_rx,
         startup_inject,
     ));
@@ -892,6 +896,7 @@ pub fn spawn_local_session(
     Ok(super::SessionHandle {
         input_tx,
         resize_tx,
+        scroll_tx,
         term: term_state,
         child: Some(std::sync::Mutex::new(child)),
         ssh_close_tx: None,
@@ -939,17 +944,28 @@ async fn term_task(
     pty_out: std::sync::Arc<DropOldQueue>,
     mut input_rx: Receiver<Vec<u8>>,
     mut resize_rx: Receiver<(u16, u16)>,
+    mut scroll_rx: Receiver<ScrollRequest>,
     mut dead_rx: Receiver<()>,
     mut startup_inject: Option<Vec<u8>>,
 ) {
     let mut ticker = tokio::time::interval(Duration::from_millis(FLUSH_INTERVAL_MS));
+    // 密码提示识别：规则只在会话启动时读一次（设置页修改后对新开终端生效）；
+    // 群发专用会话（bc_ 前缀）是分块执行容器，不参与密码提示交互。
+    let prompt_matcher = crate::password_prompt::PromptMatcher::new(
+        &app.state::<crate::config::ConfigState>()
+            .password_prompt_rules(),
+    );
+    let detect_prompt = !session_id.starts_with("bc_");
+    // 跨 tick 复用的光标行缓冲与「上次命中的提示」，仅状态翻转时推 IPC
+    let mut prompt_line = String::new();
+    let mut last_prompt: Option<String> = None;
     // 临时诊断：resize 后的屏幕内容是否在 ConPTY 重绘后仍残留脏字符
     let mut digest_pending = false;
     loop {
         tokio::select! {
             _ = ticker.tick() => {
                 // 锁段：排空 PTY 字节 + resize + 快照生成（dirty 由 TermState 内部标记）
-                let (snapshot, had_output, replies) = {
+                let (snapshot, had_output, replies, scan_prompt) = {
                     let mut st = state.lock().expect("term state poisoned");
                     // 顺序铁律：先解析【已缓冲】字节，再应用 resize。
                     // ConPTY 的重绘帧只由我们调 master.resize 触发，因此此刻队列里的字节
@@ -1007,12 +1023,31 @@ async fn term_task(
                     // alacritty 在解析 `ESC[6n` 等查询时产生的应答（DSR 光标位置报告等），
                     // 必须写回 PTY 才能让 shell/readline 获知真实光标位置。
                     let replies = st.take_pty_replies();
-                    if st.take_dirty() {
-                        (Some(st.snapshot(&session_id)), had_output, replies)
-                    } else {
-                        (None, had_output, replies)
+                    // 密码提示识别：只在本 tick 有新输出时取一次光标行；全屏程序（alt-screen）
+                    // 的光标行是随机内容，参与匹配会频繁误弹，直接跳过。文本比对放到锁外。
+                    let scan_prompt = had_output && detect_prompt && !st.is_alt_screen();
+                    if scan_prompt {
+                        st.cursor_line_text_into(&mut prompt_line);
                     }
+                    let snapshot = st
+                        .take_dirty()
+                        .then(|| st.snapshot(&session_id));
+                    (snapshot, had_output, replies, scan_prompt)
                 };
+                // 仅在「命中状态或提示文本变化」时推 IPC，普通命令输出不会产生额外事件
+                if scan_prompt {
+                    let next = prompt_matcher.is_prompt(&prompt_line).then(|| prompt_line.clone());
+                    if next != last_prompt {
+                        let _ = app.emit(
+                            "password-prompt",
+                            crate::password_prompt::PasswordPrompt {
+                                session_id: session_id.clone(),
+                                prompt: next.clone().unwrap_or_default(),
+                            },
+                        );
+                        last_prompt = next;
+                    }
+                }
                 if !replies.is_empty() {
                     log::debug!("term_task: 写回终端应答 {} 字节", replies.len());
                     crate::cursor_trace::log(
@@ -1047,6 +1082,16 @@ async fn term_task(
                 // 键盘输入即时写入（不等 tick，保证回显延迟最低）；写失败 = PTY 已死
                 if writer.write_all(&bytes).and_then(|_| writer.flush()).is_err() {
                     break;
+                }
+            }
+            Some(req) = scroll_rx.recv() => {
+                // 滚动请求按提交序逐个执行（同一 FIFO 通道），避免打字回底的 scroll_to(0)
+                // 被在途滚轮 delta 覆盖（DEF-05）。scroll/scroll_to 内部置 dirty，下一 tick
+                // 统一推快照，不在此直接发事件。
+                let mut st = state.lock().expect("term state poisoned");
+                match req {
+                    ScrollRequest::Delta(d) => st.scroll(d),
+                    ScrollRequest::To(off) => st.scroll_to(off),
                 }
             }
             // PTY 死亡（shell 退出 / 读错误）：会话已终结，跳出主循环收尾

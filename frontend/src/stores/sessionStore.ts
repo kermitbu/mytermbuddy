@@ -19,6 +19,8 @@ import { t } from "../lib/i18n";
 export interface Host {
   id: string;
   name: string;
+  /** 用户备注（≤255 字符）：悬停主机项时以 tooltip 展示；为空不显示 */
+  remark?: string;
   connected: boolean;
   address?: string;
   user?: string;
@@ -62,6 +64,7 @@ export interface Host {
 export interface HostRecord {
   hostId: string;
   name: string;
+  remark: string;
   groupPath: string;
   hostType: string;
   address: string;
@@ -160,20 +163,17 @@ export type DropPosition = "into" | "before" | "after";
 
 /**
  * 会话显示名（主区子标签与连接列表共用）：
- * 开启「主机子标签栏」时，自动生成的「序号. 主机名」去掉与父级重复的主机名，
- * 只保留「会话 N / 连接 N」；自定义改名或未开启时原样返回。
+ * 自动生成的「序号. 主机名」去掉与父级重复的主机名，只保留「会话 N / 连接 N」；
+ * 自定义改名时原样返回。
  * @param name 会话标题（tab.title / s.name）
  * @param hostName 所属主机名，用于判断原标题是否只是「序号. 主机名」
  * @param isSsh 是否 SSH 连接（决定前缀用「连接」还是「会话」）
- * @param hostSubTabs 是否开启主机子标签栏
  */
 export const sessionTabLabel = (
   name: string,
   hostName: string | undefined,
   isSsh: boolean,
-  hostSubTabs: boolean,
 ): string => {
-  if (!hostSubTabs) return name;
   const m = /^(\d+)\.\s+(.+)$/.exec(name);
   // 仅改写「序号. 主机名」这种自动标题；改名后的自定义名称原样展示
   if (!m || !hostName || m[2] !== hostName) return name;
@@ -192,6 +192,18 @@ export const LOCAL_ENV_GROUP = "本地环境";
  */
 export const groupDisplayName = (name: string): string =>
   name === LOCAL_ENV_GROUP ? t("sessionStore.localEnvGroup") : name;
+
+/** 主机备注长度上限（与后端 `hosts::validate` 的 255 字符校验一致） */
+export const HOST_REMARK_MAX = 255;
+
+/**
+ * 备注归一化：去首尾空白，按 Unicode 码点截断到 255 字符（避免 slice 拆开代理对产生孤立半字符）；
+ * 空串返回 undefined，表示该主机没有备注。
+ */
+export const clampHostRemark = (raw?: string): string | undefined => {
+  const v = (raw ?? "").trim();
+  return v ? Array.from(v).slice(0, HOST_REMARK_MAX).join("") : undefined;
+};
 
 export const useSessionStore = defineStore("session", () => {
   // --- state ---
@@ -419,6 +431,7 @@ export const useSessionStore = defineStore("session", () => {
       {
         name,
         groupName: hostCurrentPath(h.id).join("/") || h.group || "",
+        remark: h.remark,
         address: h.address,
         user: h.user,
         password: h.password,
@@ -531,6 +544,7 @@ export const useSessionStore = defineStore("session", () => {
     id: string,
     patch: {
       name: string;
+      remark?: string;
       groupName: string;
       address?: string;
       user?: string;
@@ -553,6 +567,7 @@ export const useSessionStore = defineStore("session", () => {
     if (!host) return;
     const name = patch.name.trim() || host.name;
     host.name = name;
+    if (patch.remark !== undefined) host.remark = clampHostRemark(patch.remark);
     if (patch.address !== undefined) host.address = patch.address;
     if (patch.user !== undefined) host.user = patch.user;
     host.password = patch.password && patch.password.length ? patch.password : host.password;
@@ -735,6 +750,7 @@ export const useSessionStore = defineStore("session", () => {
   const createHost = (
     payload: {
       name: string;
+      remark?: string;
       groupName: string;
       address?: string;
       user?: string;
@@ -762,6 +778,7 @@ export const useSessionStore = defineStore("session", () => {
     const host: Host = {
       id,
       name,
+      remark: clampHostRemark(payload.remark),
       connected: false,
       hostType: isSsh ? "ssh" : "local",
       address: payload.address,
@@ -827,6 +844,7 @@ export const useSessionStore = defineStore("session", () => {
   const toRecord = (h: Host, groupPath: string): HostRecord => ({
     hostId: h.id,
     name: h.name,
+    remark: h.remark || "",
     groupPath,
     // 以「是否有地址」为准判定 SSH：session-list 推来的 host_type 可能是 unknown，
     // 存错会让重启后 openHostNewTab 回退到本地 shell
@@ -851,6 +869,7 @@ export const useSessionStore = defineStore("session", () => {
   const fromRecord = (r: HostRecord): Host => ({
     id: r.hostId,
     name: r.name,
+    remark: r.remark || undefined,
     connected: false,
     hostType: r.hostType || "ssh",
     address: r.address || undefined,

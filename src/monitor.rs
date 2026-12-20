@@ -191,7 +191,10 @@ const PSEUDO_FS: &[&str] = &[
 fn is_pseudo_disk(fs: &str, mount: &str) -> bool {
     let fs = fs.to_ascii_lowercase();
     // nfs/cifs 等网络盘、zfs 池是真实占用，只按名字精确匹配虚拟文件系统
-    if PSEUDO_FS.iter().any(|p| fs == *p || fs.starts_with(&format!("{p}."))) {
+    if PSEUDO_FS
+        .iter()
+        .any(|p| fs == *p || fs.starts_with(&format!("{p}.")))
+    {
         return true;
     }
     // df 的「文件系统」列是设备名而非 fs 类型：发行版常见 usr-overlay / opt-overlay 之类，
@@ -208,9 +211,9 @@ fn is_pseudo_disk(fs: &str, mount: &str) -> bool {
         "/var/lib/docker",
         "/var/lib/containers",
     ];
-    SKIP_MOUNT.iter().any(|m| {
-        mount == *m || mount.starts_with(&format!("{m}/"))
-    })
+    SKIP_MOUNT
+        .iter()
+        .any(|m| mount == *m || mount.starts_with(&format!("{m}/")))
 }
 
 /// 统一整理磁盘列表：剔虚拟文件系统 / 去重 / 根分区（Windows 为系统盘）置顶 + 挂载点排序。
@@ -298,10 +301,8 @@ fn parse_snapshot(session_id: &str, out: &str) -> Result<ResourceSnapshot, Strin
             let f: Vec<&str> = trimmed.split_whitespace().collect();
             if f.len() >= 10 && is_whole_disk(f[2]) {
                 if let (Ok(sr), Ok(sw)) = (f[5].parse::<u64>(), f[9].parse::<u64>()) {
-                    disk_read_bytes =
-                        disk_read_bytes.saturating_add(sr.saturating_mul(512));
-                    disk_write_bytes =
-                        disk_write_bytes.saturating_add(sw.saturating_mul(512));
+                    disk_read_bytes = disk_read_bytes.saturating_add(sr.saturating_mul(512));
+                    disk_write_bytes = disk_write_bytes.saturating_add(sw.saturating_mul(512));
                 }
             }
             continue;
@@ -309,11 +310,13 @@ fn parse_snapshot(session_id: &str, out: &str) -> Result<ResourceSnapshot, Strin
         if in_disks {
             // df -P 列：文件系统 总字节 已用 可用 使用率 挂载点（挂载点可能含空格）
             let mut cols = trimmed.split_whitespace();
-            let (Some(fs), Some(total), Some(used)) = (cols.next(), cols.next(), cols.next()) else {
+            let (Some(fs), Some(total), Some(used)) = (cols.next(), cols.next(), cols.next())
+            else {
                 continue;
             };
             let _ = (cols.next(), cols.next()); // 跳过「可用 / 使用率」两列
-            let (Ok(total_bytes), Ok(used_bytes)) = (total.parse::<u64>(), used.parse::<u64>()) else {
+            let (Ok(total_bytes), Ok(used_bytes)) = (total.parse::<u64>(), used.parse::<u64>())
+            else {
                 continue;
             };
             let mount = cols.collect::<Vec<_>>().join(" ");
@@ -399,8 +402,7 @@ fn parse_snapshot(session_id: &str, out: &str) -> Result<ResourceSnapshot, Strin
     prev.insert(session_id.to_string(), (busy, total, iowait));
     drop(prev);
 
-    let (disk_read_bps, disk_write_bps) =
-        disk_rates(session_id, disk_read_bytes, disk_write_bytes);
+    let (disk_read_bps, disk_write_bps) = disk_rates(session_id, disk_read_bytes, disk_write_bytes);
 
     let mem_used_kib = mem_total_kib.saturating_sub(mem_avail_kib);
 
@@ -426,13 +428,14 @@ fn parse_snapshot(session_id: &str, out: &str) -> Result<ResourceSnapshot, Strin
 static LOCAL_SYSTEM: OnceLock<Result<Mutex<System>, String>> = OnceLock::new();
 
 fn local_system() -> Result<&'static Mutex<System>, String> {
-    LOCAL_SYSTEM.get_or_init(|| {
-        System::new()
-            .map(Mutex::new)
-            .map_err(|e| format!("初始化本地采集器失败: {e}"))
-    })
-    .as_ref()
-    .map_err(|e| e.clone())
+    LOCAL_SYSTEM
+        .get_or_init(|| {
+            System::new()
+                .map(Mutex::new)
+                .map_err(|e| format!("初始化本地采集器失败: {e}"))
+        })
+        .as_ref()
+        .map_err(|e| e.clone())
 }
 
 /// 本地磁盘列表（sysinfo 单例）：每轮 refresh 一次，同时取「自上次刷新以来」的读写字节。
@@ -489,10 +492,7 @@ fn local_disks() -> (Vec<DiskUsage>, u64, u64) {
 /// 把本轮增量字节换算成字节/秒（首帧无基线 → 0）。
 fn local_io_rates(read_bytes: u64, write_bytes: u64) -> (f64, f64) {
     let now = Instant::now();
-    let mut at = LOCAL_IO_AT
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .unwrap();
+    let mut at = LOCAL_IO_AT.get_or_init(|| Mutex::new(None)).lock().unwrap();
     let rates = match *at {
         Some(prev) => {
             let secs = now.duration_since(prev).as_secs_f64();
@@ -545,7 +545,9 @@ fn local_iowait_percent() -> Option<f64> {
 #[tauri::command]
 pub async fn local_monitor_snapshot() -> Result<ResourceSnapshot, String> {
     let (cpu_percent, cpu_cores, mem_total, mem_used, uptime, load) = {
-        let mut sys = local_system()?.lock().map_err(|_| "本地采集状态不可用".to_string())?;
+        let mut sys = local_system()?
+            .lock()
+            .map_err(|_| "本地采集状态不可用".to_string())?;
         sys.refresh_cpu_usage();
         sys.refresh_memory();
         (
@@ -587,7 +589,14 @@ mod tests {
             assert!(is_whole_disk(name), "{name} 应计入磁盘吞吐");
         }
         for name in [
-            "sda1", "vda2", "nvme0n1p1", "mmcblk0p2", "loop0", "dm-0", "md0", "sr0",
+            "sda1",
+            "vda2",
+            "nvme0n1p1",
+            "mmcblk0p2",
+            "loop0",
+            "dm-0",
+            "md0",
+            "sr0",
         ] {
             assert!(!is_whole_disk(name), "{name} 不应计入磁盘吞吐");
         }

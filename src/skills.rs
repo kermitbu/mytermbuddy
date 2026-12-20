@@ -63,7 +63,11 @@ fn parse_skill(raw: &str, fallback_name: &str) -> Skill {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| fallback_name.trim().to_string());
     // 名称 / 描述都压成单行：它们是注入提示词的一行元信息，换行会打乱列表结构
-    let name = if name.is_empty() { "skill".to_string() } else { name.replace(['\r', '\n'], " ") };
+    let name = if name.is_empty() {
+        "skill".to_string()
+    } else {
+        name.replace(['\r', '\n'], " ")
+    };
     let description = fm
         .description
         .unwrap_or_default()

@@ -114,8 +114,14 @@ async fn get_json(http: &Client, url: &str) -> Result<Value, String> {
 /// 记录影响出网路径的环境因素：只记存在的键名，不打印值，避免泄露代理凭据。
 fn log_net_context() {
     const KEYS: [&str; 8] = [
-        "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
-        "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "no_proxy",
     ];
     let present: Vec<&str> = KEYS
         .iter()
@@ -178,7 +184,10 @@ async fn fetch_update(app: &AppHandle) -> Result<UpdateInfo, String> {
     // 被同步 DNS / 系统代理阻塞绕过，导致命令永不返回、前端一直停在"正在检查"。
     let request = async {
         let http = client()?;
-        log::info!("update: HTTP 客户端就绪 耗时={}ms", started.elapsed().as_millis());
+        log::info!(
+            "update: HTTP 客户端就绪 耗时={}ms",
+            started.elapsed().as_millis()
+        );
         get_json(&http, &url).await
     };
     let value = match tokio::time::timeout(Duration::from_secs(12), request).await {
@@ -251,7 +260,10 @@ pub fn spawn_startup_check(app: AppHandle, rt: &tokio::runtime::Runtime) {
     rt.spawn(async move {
         // 延迟窗口：先让界面、shell 探测等启动任务完成，再发网络请求
         tokio::time::sleep(Duration::from_secs(8)).await;
-        if !app.state::<crate::config::ConfigState>().auto_check_update() {
+        if !app
+            .state::<crate::config::ConfigState>()
+            .auto_check_update()
+        {
             log::info!("update: 自动检查已关闭，跳过");
             return;
         }
@@ -280,7 +292,10 @@ mod tests {
 
     #[test]
     fn version_compare_handles_prerelease_suffix() {
-        assert_eq!(compare_versions("v0.9.1-beta.1", "0.9.0"), Ordering::Greater);
+        assert_eq!(
+            compare_versions("v0.9.1-beta.1", "0.9.0"),
+            Ordering::Greater
+        );
         assert_eq!(compare_versions("v0.9.0", "0.9.0"), Ordering::Equal);
     }
 
@@ -301,7 +316,9 @@ mod tests {
             .iter()
             .filter_map(|r| {
                 let tag = r.get("tag_name")?.as_str()?.trim();
-                if tag.is_empty() { return None; }
+                if tag.is_empty() {
+                    return None;
+                }
                 Some((tag, r))
             })
             .max_by(|(a, _), (b, _)| compare_versions(a, b));

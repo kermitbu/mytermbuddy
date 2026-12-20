@@ -613,98 +613,6 @@ pub async fn ai_chat(
     })
 }
 
-/// AI 智能提示的系统提示词：只做「下一条命令」预测，输出必须可被直接插入命令行。
-const HINT_SYSTEM_PROMPT: &str = r#"你是终端命令预测助手。根据用户最近执行的命令和终端输出，预测用户接下来最可能输入的一条命令。
-
-输出规则：
-- 只输出命令本身，一行，不带提示符（$ / > / PS> 等）、不带解释、不带代码块围栏。
-- 优先顺着上下文推进：刚进入某目录 → 列目录；刚生成/下载文件 → 查看或处理该文件；刚报错 → 排查命令；有明确重复模式 → 下一条同类命令。
-- 只允许使用输出或历史里出现过的路径、文件名、服务名，不要编造。
-- 不确定该输入什么，就输出空字符串（不要输出说明）。
-- 不要给出破坏性命令（rm -rf、格式化、清库、重启服务等），除非历史命令里已经出现过同类操作。"#;
-
-/// AI 智能提示请求：前端已裁剪好的最近命令与输出版本。
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AiHintRequest {
-    /// 最近执行的命令（旧→新，最多 10 条）
-    pub recent_commands: Vec<String>,
-    /// 最近输出尾部文本（前端已按行裁剪）
-    pub recent_output: String,
-    /// 当前 shell 标识（powershell / cmd / gitbash / ssh …）
-    pub shell: String,
-}
-
-/// 清洗模型返回的命令：去掉代码块围栏与提示符，只保留第一条非空行。
-/// 返回空串表示「没有可用的预测」，前端据此不显示提示。
-fn sanitize_hint(raw: &str) -> String {
-    let mut text = raw.trim();
-    // 常见包裹：```bash ... ```
-    if text.starts_with("```") {
-        text = text.trim_start_matches("```");
-        // 去掉语言标注所在的首行
-        if let Some(pos) = text.find('\n') {
-            text = &text[pos + 1..];
-        }
-        if let Some(end) = text.rfind("```") {
-            text = &text[..end];
-        }
-    }
-    // 只取第一条非空行，避免模型顺带解释
-    let line = text
-        .lines()
-        .map(|l| l.trim())
-        .find(|l| !l.is_empty())
-        .unwrap_or("");
-    // 去提示符与常见前缀
-    let mut cmd = line
-        .trim_start_matches(['$', '>', '#', '❯', 'λ'])
-        .trim();
-    if let Some(rest) = cmd.strip_prefix("PS ") {
-        // PowerShell 提示符可能被整体抄进来：PS C:\> Get-ChildItem
-        cmd = rest.split_once('>').map(|(_, c)| c).unwrap_or(rest).trim();
-    }
-    if cmd.len() > 300 {
-        return String::new();
-    }
-    cmd.to_string()
-}
-
-/// AI 智能提示：提示符空闲时预测下一条命令（非流式、短输出）。
-/// 只回一条命令文本；失败/无把握返回空串，由前端静默跳过。
-#[tauri::command]
-pub async fn ai_hint(
-    app: AppHandle,
-    config: State<'_, ConfigState>,
-    request: AiHintRequest,
-) -> Result<String, String> {
-    // 没有任何上下文（刚打开的空终端）不值得花一次请求
-    if request.recent_commands.is_empty() && request.recent_output.trim().is_empty() {
-        return Ok(String::new());
-    }
-    let cfg = config.ai_config();
-    let key = api_key(&app);
-    let mut user = String::new();
-    if !request.shell.trim().is_empty() {
-        user.push_str(&format!("当前 shell：{}\n", request.shell.trim()));
-    }
-    if !request.recent_commands.is_empty() {
-        user.push_str("最近执行的命令（旧→新）：\n");
-        for cmd in request.recent_commands.iter().rev().take(10).rev() {
-            user.push_str(&format!("{cmd}\n"));
-        }
-    }
-    user.push_str("最近输出（末尾部分）：\n");
-    user.push_str(truncate_chars(request.recent_output.trim(), 6000).as_str());
-    user.push_str("\n\n请只输出一条最可能接下来要执行的命令。");
-    let messages = vec![
-        json!({ "role": "system", "content": HINT_SYSTEM_PROMPT }),
-        json!({ "role": "user", "content": user }),
-    ];
-    let content = request_chat(&cfg, &key, messages, Some(64)).await?;
-    Ok(sanitize_hint(&content))
-}
-
 /// 测试 AI 连接：发一条极短的请求，返回模型名与响应片段。
 #[tauri::command]
 pub async fn ai_test(app: AppHandle, config: State<'_, ConfigState>) -> Result<String, String> {
@@ -735,17 +643,6 @@ mod tests {
             history: Vec::new(),
             request_id: String::new(),
         }
-    }
-
-    /// 智能提示的命令清洗：去围栏、去提示符、只留第一条非空行
-    #[test]
-    fn sanitize_hint_strips_fences_and_prompts() {
-        assert_eq!(sanitize_hint("```bash\ngit status\n```"), "git status");
-        assert_eq!(sanitize_hint("  $ ls -la  \n"), "ls -la");
-        assert_eq!(sanitize_hint("PS C:\\Users\\me> Get-ChildItem"), "Get-ChildItem");
-        assert_eq!(sanitize_hint(""), "");
-        // 超长内容不当作命令（避免把解释整段塞进命令行）
-        assert_eq!(sanitize_hint(&"x".repeat(400)), "");
     }
 
     #[test]

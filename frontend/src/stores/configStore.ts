@@ -61,27 +61,26 @@ export interface AppConfig {
   cursorBlink: boolean;
   scrollbackLines: number;
   connectTimeoutSecs: number;
+  /** SSH 保活间隔（秒）：0 = 不主动保活，-1 = 永久保持，正数 = 心跳间隔 */
   keepaliveSecs: number;
   defaultShell: string;
   showLineNumbers: boolean;
   showTimestamps: boolean;
   copyTrimTrailing: boolean;
+  /** 鼠标选中终端文本后是否自动复制到剪贴板（选择即复制，默认开启）；
+   *  关闭后仍可用右键菜单「复制」或复制快捷键手动复制 */
+  copyOnSelect: boolean;
   confirmCloseRunning: boolean;
   followTerminalCwd: boolean;
-  /** cd 模糊跳转：按 ble.sh 模糊补全规则把单段目录名匹配到当前目录的子目录，默认关闭 */
+  /** cd 模糊跳转：按「前缀 → 子串 → 首字符相同的子序列 → 任意子序列」逐级放宽，把单段目录名匹配到当前目录的子目录，默认关闭 */
   cdFuzzyMatch: boolean;
-  /** 终端 Shell 增强（ble.sh）：新建 Git Bash 会话自动 source ble.sh（语法高亮 / 补全增强） */
+  /** 终端 Shell 增强（ble.sh）：新建 Git Bash 会话自动 source ble.sh（语法高亮 / 补全增强）；
+   *  开启后这些会话的补全由 ble.sh 提供，应用侧候选浮层关闭 */
   shellEnhancement: boolean;
   /** 前端诊断日志（光标跟踪黑匣子 ct()）：默认关闭；排查光标/渲染问题时在设置页开启 */
   enableDiagnostics: boolean;
-  /** 命令历史提示方式：list=候选列表弹窗（按频度列 5 条）；ghost=光标后半透明幽灵文字；
-   *  ai=提示符空闲时由模型预测下一条命令并以幽灵文字提示；off=完全关闭候选提示 */
-  historyHintMode: "list" | "ghost" | "ai" | "off";
   /** 双击 tab 标题 / 连接树会话节点的行为：none=无动作；duplicate=复制开新 tab（默认）；rename=进入重命名 */
   tabDoubleClickAction: "none" | "duplicate" | "rename";
-  /** 主机子标签栏：true（默认）时 pane 内标签栏只列当前主机的会话；false 时列该 pane 内全部标签。
-   *  标题栏始终按主机分组展示标签，不受此项影响。 */
-  hostSubTabs: boolean;
   /** 点「+」新建子标签时是否沿用当前激活会话的当前工作目录（默认 true）：
    *  true 时用源会话 live cwd 作为新会话起始目录，取不到则不指定（回家目录）；
    *  false 时保持原行为，沿用源 tab 创建时记录的 cwd。双击标签栏空白新建始终回家目录，不受此项影响。 */
@@ -90,6 +89,9 @@ export interface AppConfig {
   x11XserverPath: string;
   /** SSH 会话处于 root 时显示红色光晕预警（默认开启）；关闭后不探测、不注入钩子、不渲染光晕 */
   warnRoot: boolean;
+  /** 密码提示自定义匹配规则：每行一条正则（大小写不敏感），空数组 = 仅用内置规则；
+   *  会话启动时读取，修改后对新开终端生效 */
+  passwordPromptRules: string[];
   /** 「git commit 时 AI 辅助」气泡是否已使用过：用过一次后不再自动提示 */
   gitAiHintSeen: boolean;
   /** 启动后自动检查更新（默认开启）：发现新版本时弹窗提醒；关闭后仍可手动检查 */
@@ -109,22 +111,22 @@ export const DEFAULT_CONFIG: AppConfig = {
   cursorBlink: true,
   scrollbackLines: 10_000,
   connectTimeoutSecs: 10,
-  keepaliveSecs: 30,
+  keepaliveSecs: 0,
   defaultShell: "powershell",
   showLineNumbers: false,
   showTimestamps: false,
   copyTrimTrailing: true,
+  copyOnSelect: true,
   confirmCloseRunning: true,
   followTerminalCwd: true,
   cdFuzzyMatch: false,
   shellEnhancement: false,
   enableDiagnostics: false,
-  historyHintMode: "list",
   tabDoubleClickAction: "duplicate",
-  hostSubTabs: true,
   newTabInheritCwd: true,
   x11XserverPath: "",
   warnRoot: true,
+  passwordPromptRules: [],
   gitAiHintSeen: false,
   autoCheckUpdate: true,
   ai: {

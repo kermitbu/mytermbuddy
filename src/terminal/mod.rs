@@ -53,19 +53,32 @@ const SCROLLBACK_LINES: usize = 10_000;
 /// 只保留最近这段（通常够「当前屏幕 + 近若干屏回滚」），把每会话常驻内存限制在 2MiB。
 const RAW_REPLAY_LIMIT: usize = 2 * 1024 * 1024;
 
-/// 读取屏幕某一行的可见文本（跳过双宽字符占位格，去掉行尾空白）。
-/// 仅用于 resize 自愈的局部判定，不参与快照生成。
-fn screen_row_text(grid: &Grid<Cell>, line: Line) -> String {
+/// 判定「已收到真实命令输出」的可见文本量阈值：启动提示符（含当前路径）通常远小于此值，
+/// 而命令输出一般超过它。超过即关闭启动空白历史的清理窗口（DEF-04）。
+const STARTUP_REAL_OUTPUT_TEXT: usize = 200;
+
+/// 把 grid 某一行的可见文本写入 `buf`（跳过双宽字符占位格，去掉行尾空白）。
+/// 复用调用方缓冲，供 resize 自愈与密码提示识别共用，避免重复分配。
+fn row_text_into(grid: &Grid<Cell>, line: Line, buf: &mut String) {
+    buf.clear();
     let cols = grid.columns();
-    let mut s = String::with_capacity(cols);
     for col in 0..cols {
         let cell = &grid[line][Column(col)];
         if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
             continue;
         }
-        s.push(cell.c);
+        buf.push(cell.c);
     }
-    s.trim_end().to_string()
+    let keep = buf.trim_end().len();
+    buf.truncate(keep);
+}
+
+/// 读取屏幕某一行的可见文本（跳过双宽字符占位格，去掉行尾空白）。
+/// 仅用于 resize 自愈的局部判定，不参与快照生成。
+fn screen_row_text(grid: &Grid<Cell>, line: Line) -> String {
+    let mut s = String::with_capacity(grid.columns());
+    row_text_into(grid, line, &mut s);
+    s
 }
 
 /// 是否是「输入行」常见的提示符尾字符（Git Bash `$`、root `#`、PowerShell/CMD `>` 等）
@@ -233,6 +246,17 @@ pub struct TermState {
     line_times: Vec<i64>,
     /// 已见过的最大绝对行号（line_no）；用于判断哪些行是「本次新输出」需打时间戳
     prev_max_line_no: u32,
+    /// 本批输出中换行符（`\n`）的个数：满回滚后 `history_size` 被钳住、alacritty 的 ring buffer
+    /// 只 rotate 不增长，无法从公开 API 得知推进了多少行；换行数是其近似推进量，供 snapshot
+    /// 同步 `line_times` 头部淘汰用（见 DEF-02）。仅在实时底部时统计，回看历史时 alacritty 只
+    /// 增加 display_offset 不产生新行，故不计。每帧 snapshot 后清零。
+    pending_newlines: usize,
+    /// 编码切换重放中：重放只为按新编码重绘字符，行的到达时间语义不变，期间暂停时间戳打标
+    /// 与满回滚补偿（见 DEF-08）
+    replaying: bool,
+    /// 是否已收到真实命令输出（区别于启动提示符）：只在启动阶段清理 ConPTY `ESC[2J` 多推入
+    /// 的空白历史（DEF-04）；一旦有真实输出就关闭清理窗口，避免误删用户历史
+    seen_real_output: bool,
     /// 诊断用会话标识（多 tab 时区分日志来源）；空串表示未设置
     trace_id: String,
     /// resize 后等待 ConPTY 重绘帧的截止时间（None = 无需等待）。
@@ -269,6 +293,49 @@ pub struct TermState {
     raw_out_len: usize,
 }
 
+/// 把 grid 某一行的 cell 压缩成颜色游程，跳过双宽字符占位格。
+///
+/// `snapshot()` 与按行号取行（`fetch_lines`）共用同一实现，保证折叠视口拿到的
+/// 文本/颜色与正常快照逐格一致；内部 `take` 转移字符串，不在热路径 clone。
+fn row_runs(grid: &Grid<Cell>, line: Line, cols: usize) -> Vec<RunSnapshot> {
+    let mut runs: Vec<RunSnapshot> = Vec::new();
+    // 当前游程状态（哨兵值保证首个 cell 必然触发新开游程）
+    let (mut cur_fg, mut cur_bg, mut cur_flags) = (u32::MAX, u32::MAX, u8::MAX);
+    let mut text = String::new();
+    for col in 0..cols {
+        let cell = &grid[line][Column(col)];
+        // 双宽字符的第二格是占位 spacer，不产出文本（宽度由前端按字符宽度渲染）
+        if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+            continue;
+        }
+        let (fg, bg, flags) = (color_id(cell.fg), color_id(cell.bg), flags_id(cell.flags));
+        if fg != cur_fg || bg != cur_bg || flags != cur_flags {
+            if !text.is_empty() {
+                // 颜色切换前把已积累的游程推走（take 零 clone 移交）
+                runs.push(RunSnapshot {
+                    fg: cur_fg,
+                    bg: cur_bg,
+                    flags: cur_flags,
+                    text: std::mem::take(&mut text),
+                });
+            }
+            cur_fg = fg;
+            cur_bg = bg;
+            cur_flags = flags;
+        }
+        text.push(cell.c);
+    }
+    if !text.is_empty() {
+        runs.push(RunSnapshot {
+            fg: cur_fg,
+            bg: cur_bg,
+            flags: cur_flags,
+            text,
+        });
+    }
+    runs
+}
+
 impl TermState {
     /// 测试专用默认构造（生产走 `new_with_history`，历史行数由配置决定）
     #[cfg(test)]
@@ -297,6 +364,9 @@ impl TermState {
             dirty: true, // 首帧强制推送
             line_times: Vec::new(),
             prev_max_line_no: 0,
+            pending_newlines: 0,
+            replaying: false,
+            seen_real_output: false,
             trace_id: String::new(),
             await_repaint_until: None,
             resize_heal_until: None,
@@ -333,12 +403,16 @@ impl TermState {
             self.pty_replies.clone(),
         );
         self.parser = alacritty_terminal::vte::ansi::Processor::new();
-        // 按原包边界重放（与实时同一路径、同样的包切分），保证清屏帧/ED3 等判定一致
+        // 按原包边界重放（与实时同一路径、同样的包切分），保证清屏帧/ED3 等判定一致。
+        // 重放期间暂停时间戳同步：重放只是把已有输出按新编码重绘一次，并非新到达的行，
+        // 若照常打标（尤其重放序列含清屏帧时）会把行时间改写成切换编码这一刻。
         let chunks = std::mem::take(&mut self.raw_out);
         let saved_len = std::mem::take(&mut self.raw_out_len);
+        self.replaying = true;
         for chunk in &chunks {
             self.apply_bytes(chunk);
         }
+        self.replaying = false;
         self.raw_out = chunks;
         self.raw_out_len = saved_len;
         self.pty_replies.take();
@@ -399,9 +473,17 @@ impl TermState {
             "RESIZE_GRID old={}x{} new={}x{}",
             old.1, old.0, cols, rows,
         ));
-        // 与 grow_lines 的 from_history 保持一致：行数增量与当前历史行数取小
+        // 与 grow_lines 的 from_history 保持一致：行数增量与当前历史行数取小。
+        // 但 SU 回推仅限实时底部（offset==0）：回看历史时 alacritty 的 grow_lines 已按
+        // lines_added 下调 display_offset，再喂 SU 会二次抬升 offset，把错误行推入历史 /
+        // 顶部造出空白历史行（DEF-06 子项2，探针 resize_while_scrolled_* 已复现）。
+        let offset = self.term.grid().display_offset();
         let history = self.term.grid().history_size();
-        let pulled = (rows as usize).saturating_sub(old.0).min(history);
+        let pulled = if offset == 0 {
+            (rows as usize).saturating_sub(old.0).min(history)
+        } else {
+            0
+        };
         self.term.resize(GridSize {
             cols: cols as usize,
             rows: rows as usize,
@@ -680,6 +762,18 @@ impl TermState {
             downgrade_saved_clear(bytes)
         };
         let stream: &[u8] = guarded.as_deref().unwrap_or(bytes);
+        // 统计本批换行数：满回滚后 alacritty 的 ring buffer 只 rotate、history_size 不再增长，
+        // 公开 API 无法得知推进行数，换行数是其近似值（实时底部每 `\n` 基本对应一行滚动）。
+        // 清屏帧的 `\n` 是逐行刷屏而非内容推进，重放则不是新到达的行，均不计。
+        if !self.replaying && !clear_frame {
+            let n = stream.iter().filter(|&&b| b == b'\n').count();
+            self.pending_newlines = self.pending_newlines.saturating_add(n);
+            // 启动提示符文本很短，真实命令输出远超阈值；一旦出现即关闭启动清理窗口。
+            // 清屏帧的逐行刷屏不计，重放也不是新到达的输出。
+            if visible_text_len(stream) > STARTUP_REAL_OUTPUT_TEXT {
+                self.seen_real_output = true;
+            }
+        }
         if self.decode_encoding == UTF_8 {
             for byte in stream {
                 self.parser.advance(&mut self.term, *byte);
@@ -690,7 +784,8 @@ impl TermState {
             let mut text = String::with_capacity(stream.len() * 3 + 8);
             let mut src = stream;
             while !src.is_empty() {
-                let (result, read, _had_errors) = self.decoder.decode_to_string(src, &mut text, false);
+                let (result, read, _had_errors) =
+                    self.decoder.decode_to_string(src, &mut text, false);
                 src = &src[read..];
                 if result == encoding_rs::CoderResult::OutputFull {
                     // 输出缓冲不够（异常字节会膨胀成 U+FFFD）：扩容后继续消费剩余输入
@@ -724,48 +819,38 @@ impl TermState {
         self.dirty = true;
     }
 
-    /// 丢弃会话启动时 alacritty 多推入 scrollback 的那 1 行空白。
+    /// 丢弃会话启动时 alacritty 多推入 scrollback 的空白行（最多 2 行）。
     ///
     /// 成因：cmd/ConPTY 启动固定发 `ESC[2J`（= ClearMode::All），alacritty 的
     /// `Grid::clear_viewport` 在空屏上仍会「至少上滚 1 行」，把 1 行空白推进 scrollback。
     /// 此后任意向上滚动都会露出这行空白，使可见内容整体下移一行、光标相对错位。
     ///
-    /// 安全条件（避免误删用户真实历史）：仅在处于实时底部、历史恰好只有这 1 行、该行
-    /// 为空白（全空格且无属性修饰），且可见区还没有任何内容时才清空历史。真实输出产生的
-    /// 历史会令行数 > 1，自然不会命中。
+    /// 安全条件：处于实时底部、历史 1~2 行且每行都是纯默认空白（全空格且无属性修饰），
+    /// 且尚未收到真实命令输出（DEF-04）。真实输出产生的内容行不全空白，自然不会命中。
     ///
-    /// 「可见区全空」这一条不可省略：Git Bash 的提示符以换行开头，首屏第 1 行是空白，
-    /// 直到输出滚动时才进入历史——此时 hist==1 且该行同样全空，若照删就会把其后所有行的
-    /// `line_no` 整体前移一行，前端按行号记录的命令粗体、搜索行号、行时间戳全部错位。
+    /// 不再要求「可见区全空」：DEF-04 的触发场景正是 `ESC[2J` 与 shell 首段提示符同包
+    /// 到达，可见区已有提示符文本，旧条件使清理窗口被永久错过，滚动条一启动就出现。
+    /// 启动阶段行号尚未被命令粗体/搜索引用，清理后 `snapshot()` 按 `total` 长度差同步
+    /// 收敛 `line_times` / `prev_max`，不留时间戳错位。
     fn discard_startup_blank_history(&mut self) {
-        let (offset, hist, cols, rows) = {
+        let (offset, hist, cols) = {
             let grid = self.term.grid();
-            (
-                grid.display_offset(),
-                grid.history_size(),
-                grid.columns(),
-                grid.screen_lines(),
-            )
+            (grid.display_offset(), grid.history_size(), grid.columns())
         };
-        if offset != 0 || hist != 1 {
+        if self.seen_real_output || offset != 0 || hist == 0 || hist > 2 {
             return;
         }
-        let screen_blank = {
+        let history_blank = {
             let grid = self.term.grid();
-            let line = Line(-1);
-            let blank = (0..cols).all(|c| {
-                let cell = &grid[line][Column(c)];
-                cell.c == ' ' && cell.flags.is_empty()
-            });
-            if !blank {
-                return;
-            }
-            (0..rows).all(|r| {
-                let line = Line(r as i32);
-                (0..cols).all(|c| grid[line][Column(c)].c == ' ')
+            (1..=hist).all(|i| {
+                let line = Line(-(i as i32));
+                (0..cols).all(|c| {
+                    let cell = &grid[line][Column(c)];
+                    cell.c == ' ' && cell.flags.is_empty()
+                })
             })
         };
-        if !screen_blank {
+        if !history_blank {
             return;
         }
         self.term.grid_mut().clear_history();
@@ -805,10 +890,15 @@ impl TermState {
     /// 保证两条路径的历史、行号、滚动位置完全一致。
     fn reset_after_clear(&mut self) {
         self.term.grid_mut().clear_history();
-        // 历史与屏幕同时清空：行时间戳与最大行号回到初始态，
-        // 否则后续输出会落在旧行号区间而不被打时间戳
-        self.line_times.clear();
-        self.prev_max_line_no = 0;
+        // 重放期间的清屏帧只为按新编码重绘字符，行到达时间语义不变：保留时间戳与最大行号，
+        // 否则切编码后同一条内容的 timestamp 会被改写为重放时刻（DEF-08）。
+        if !self.replaying {
+            // 正常清屏：历史与屏幕同时清空，行时间戳与最大行号回初始态，
+            // 否则后续输出会落在旧行号区间而不被打时间戳
+            self.line_times.clear();
+            self.prev_max_line_no = 0;
+        }
+        self.pending_newlines = 0;
         self.dirty = true;
     }
 
@@ -885,6 +975,21 @@ impl TermState {
         &self.term
     }
 
+    /// 取光标所在行的可见文本（去尾部空白）写入复用缓冲，供密码提示识别。
+    ///
+    /// 只在会话任务「本 tick 有输出」时调用，且缓冲由调用方跨 tick 复用，
+    /// 不在 16ms 热路径上反复分配。
+    pub fn cursor_line_text_into(&self, buf: &mut String) {
+        let grid = self.term.grid();
+        row_text_into(grid, grid.cursor.point.line, buf);
+    }
+
+    /// 是否处于 alt-screen（vim / less / top 等全屏程序）。
+    /// 全屏程序的光标行常是随机内容，参与密码提示识别会频繁误弹，识别侧直接跳过。
+    pub fn is_alt_screen(&self) -> bool {
+        self.term.mode().contains(TermMode::ALT_SCREEN)
+    }
+
     /// 取走自上次调用以来 alacritty 产生的 PTY 应答（DSR 光标位置报告等）。
     /// `term_task` 在排空 PTY 输出后调用，把应答写回 PTY，shell 才能正确定位光标。
     pub fn take_pty_replies(&self) -> Vec<u8> {
@@ -915,41 +1020,7 @@ impl TermState {
         let mut line_nos: Vec<u32> = Vec::with_capacity(rows);
         for row in 0..rows {
             let line = Line(window_top + row as i32);
-            let mut runs: Vec<RunSnapshot> = Vec::new();
-            // 当前游程状态（哨兵值保证首个 cell 必然触发新开游程）
-            let (mut cur_fg, mut cur_bg, mut cur_flags) = (u32::MAX, u32::MAX, u8::MAX);
-            let mut text = String::new();
-            for col in 0..cols {
-                let cell = &grid[line][Column(col)];
-                // 双宽字符的第二格是占位 spacer，不产出文本（宽度由前端按字符宽度渲染）
-                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                    continue;
-                }
-                let (fg, bg, flags) = (color_id(cell.fg), color_id(cell.bg), flags_id(cell.flags));
-                if fg != cur_fg || bg != cur_bg || flags != cur_flags {
-                    if !text.is_empty() {
-                        // 颜色切换前把已积累的游程推走（take 零 clone 移交）
-                        runs.push(RunSnapshot {
-                            fg: cur_fg,
-                            bg: cur_bg,
-                            flags: cur_flags,
-                            text: std::mem::take(&mut text),
-                        });
-                    }
-                    cur_fg = fg;
-                    cur_bg = bg;
-                    cur_flags = flags;
-                }
-                text.push(cell.c);
-            }
-            if !text.is_empty() {
-                runs.push(RunSnapshot {
-                    fg: cur_fg,
-                    bg: cur_bg,
-                    flags: cur_flags,
-                    text,
-                });
-            }
+            let runs = row_runs(grid, line, cols);
             // 绝对内容行号：窗口行对应的 grid Line 索引平移到 [1, history_size+rows]
             let line_no = (((window_top + row as i32) + history_size as i32 + 1).max(0)) as u32;
             line_nos.push(line_no);
@@ -987,43 +1058,77 @@ impl TermState {
             bits
         };
 
-        // 第二阶段：维护行时间戳（与 scrollback 同步后，回填到 lines）
-        // 取巧方案：不逐行记时，只在有输出的 dirty tick 取一次 now（批次时间）；并给「本次产生的
-        // 所有行」打时间戳——含已滚入历史区、当前不可见的行。否则一次性大量输出（如 ss）时，中间行
-        // 从未进入可见窗口，只有最后留在屏上的几十行被打时间，滚动看历史就「只有最后一屏有」。
-        // 行号 line_no 是自会话开始的绝对内容顺序号（与搜索一致），稳定不漂移，line_times[ln-1] 索引稳定。
-        let total = history_size + rows;
-        if self.line_times.len() > total {
-            let drained = self.line_times.len() - total;
-            self.line_times.drain(0..drained);
-            self.prev_max_line_no = self.prev_max_line_no.saturating_sub(drained as u32);
-        } else if self.line_times.len() < total {
-            self.line_times.resize(total, 0);
-        }
-        // 本次新增行的下界 = 上次记录的最大行号 +1，上界 = 实时底行（history_size + rows，与滚动无关）
-        let new_bottom = (history_size + rows) as u32;
-        if new_bottom > self.prev_max_line_no {
-            // 仅当确有新输出时取一次系统时间（批次时间：同一 tick 产生的多行时间一致，即「一样就都一样」）
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_millis() as i64)
-                .unwrap_or(0);
-            for ln in (self.prev_max_line_no + 1)..=new_bottom {
-                let idx = ln as usize - 1;
-                if idx < self.line_times.len() {
-                    self.line_times[idx] = now;
+        // 第二阶段：维护行时间戳（回填到 lines）。
+        // alt-screen：主/次 grid 共用同一份 line_times，进 alt 时活动 grid 切为 history_size==0
+        // 的次屏，二者 total 量纲完全不同；照常同步会把主屏历史整体 drain 掉，退出后 resize 全 0
+        // （DEF-03）。alt 期间完全跳过同步、可见行时间戳保持 0（前端 alt 本就不画 gutter）。
+        if is_alt {
+            self.pending_newlines = 0;
+        } else {
+            let total = history_size + rows;
+            // 已写入内容行的上界 = 光标行 line_no。光标下方从未写入的留白行保持 0，即便回看时
+            // 它们进入视口也不会被画出时间/行号（DEF-01）。注意用光标行而非 rows：未满屏时
+            // cursor_y < rows-1，下方留白不应被打标。
+            let new_bottom = (history_size + cursor.line.0.max(0) as usize + 1) as u32;
+
+            if self.line_times.len() > total {
+                let drained = self.line_times.len() - total;
+                self.line_times.drain(0..drained);
+                self.prev_max_line_no = self.prev_max_line_no.saturating_sub(drained as u32);
+            } else if self.line_times.len() < total {
+                self.line_times.resize(total, 0);
+            }
+
+            // 取巧方案：不逐行记时，只在有输出的 dirty tick 取一次 now（批次时间）；并给「本次
+            // 产生的所有行」打时间戳——含已滚入历史区、当前不可见的行。否则一次性大量输出时中间
+            // 行从未进入可见窗口，滚动看历史就「只有最后一屏有」。同一 tick 多行时间一致。
+            let now = || {
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0)
+            };
+
+            if new_bottom > self.prev_max_line_no {
+                // 常规推进：line_no 上界增长（未满回滚 / 内容增加），给这些新行打当前时间。
+                let now = now();
+                for ln in (self.prev_max_line_no + 1)..=new_bottom {
+                    let idx = ln as usize - 1;
+                    if idx < self.line_times.len() {
+                        self.line_times[idx] = now;
+                    }
+                }
+                self.prev_max_line_no = new_bottom;
+            } else if offset == 0
+                && self.history > 0
+                && history_size >= self.history
+                && self.pending_newlines > 0
+                && !self.replaying
+            {
+                // 满回滚补偿：history_size 被配置上限钳住、line_no 上界不再增长，但 alacritty 的
+                // ring buffer 实际已 rotate，旧行被淘汰、新行进入。公开 API 不暴露 rotate 行数，
+                // 以本批换行数 k 作为推进量近似（实时底部每个 \n 基本对应一行滚动）：line_times
+                // 跟着内容左移 k 行，末 k 行打当前时间（DEF-02）。这样「时间跟着内容走」，旧行
+                // 保留其产生时间，新行拿到到达时间。
+                let k = self.pending_newlines.min(total);
+                let now = now();
+                self.line_times.drain(0..k);
+                self.line_times.resize(total, 0);
+                for ln in (total - k + 1)..=total {
+                    self.line_times[ln - 1] = now;
                 }
             }
-            self.prev_max_line_no = new_bottom;
-        }
-        // 回填可见行时间戳（历史/可见行均从 line_times 取；已产生的行都有值，未产生的为 0）
-        for (ln, ls) in line_nos.iter().zip(lines.iter_mut()) {
-            let idx = (*ln as usize).saturating_sub(1);
-            ls.timestamp = if idx < self.line_times.len() {
-                self.line_times[idx]
-            } else {
-                0
-            };
+            self.pending_newlines = 0;
+
+            // 回填可见行时间戳（时间戳随 line_no 与 grid 内容对齐）
+            for (ln, ls) in line_nos.iter().zip(lines.iter_mut()) {
+                let idx = (*ln as usize).saturating_sub(1);
+                ls.timestamp = if idx < self.line_times.len() {
+                    self.line_times[idx]
+                } else {
+                    0
+                };
+            }
         }
 
         TermSnapshot {
@@ -1038,6 +1143,46 @@ impl TermState {
             mouse_mode,
             lines,
         }
+    }
+
+    /// 按绝对内容行号取行（颜色游程 + 时间戳），供前端折叠视图补齐当前快照窗口之外的行。
+    ///
+    /// 参数：
+    /// - `line_nos`：1-based 绝对行号（与快照 `line_no` 同源）；越界行直接忽略，
+    ///   重复行号原样返回（由调用方按需索引）。
+    ///
+    /// 返回：仅包含合法行号的 `FetchedLine`，按入参顺序排列。
+    ///
+    /// 约束：只读 grid，不改滚动偏移、不改 dirty、不触碰时间戳同步状态；调用方
+    /// 每次只应传视口缺失的少量行（`SessionRegistry::fetch_lines` 会限制批量上限）。
+    pub fn fetch_lines(&self, line_nos: &[u32]) -> Vec<FetchedLine> {
+        let grid = self.term.grid();
+        let cols = grid.columns();
+        let rows = grid.screen_lines();
+        let history_size = grid.history_size();
+        let max_line_no = history_size + rows;
+        let mut out = Vec::with_capacity(line_nos.len());
+        for &line_no in line_nos {
+            // 行号 1..=history_size+rows 对应 grid Line(-history_size)..Line(rows)
+            if line_no == 0 || (line_no as usize) > max_line_no {
+                continue;
+            }
+            let grid_line = line_no as i32 - 1 - history_size as i32;
+            let runs = row_runs(grid, Line(grid_line), cols);
+            out.push(FetchedLine {
+                line_no,
+                runs,
+                timestamp: 0,
+            });
+        }
+        // grid 借用结束后再回填时间戳（与 line_times 字段不重叠借用）
+        for line in out.iter_mut() {
+            let idx = line.line_no as usize - 1;
+            if let Some(&ts) = self.line_times.get(idx) {
+                line.timestamp = ts;
+            }
+        }
+        out
     }
 }
 
@@ -1059,6 +1204,23 @@ pub struct LineSnapshot {
     pub line_no: u32,
     /// 该行内容到达时间（毫秒，Unix epoch；0=早于统计起点/未知）
     pub timestamp: i64,
+}
+
+/// 按行号取回的单行（折叠视图补充行缓存用）：不含 `row`，由前端按 line_no 定位
+#[derive(Serialize, Clone)]
+pub struct FetchedLine {
+    /// 1-based 绝对内容行号（与 LineSnapshot::line_no 同源）
+    pub line_no: u32,
+    pub runs: Vec<RunSnapshot>,
+    /// 该行内容到达时间（毫秒，Unix epoch；0=未知/alt 期间）
+    pub timestamp: i64,
+}
+
+/// `term_fetch_lines` 的返回载荷
+#[derive(Serialize, Clone)]
+pub struct TermLines {
+    pub session_id: String,
+    pub lines: Vec<FetchedLine>,
 }
 
 /// 终端快照（Tauri event `session.output` 的 payload）
@@ -1207,6 +1369,29 @@ mod probe {
         s
     }
 
+    /// 光标行文本：去尾部空白、跟随光标所在行，供密码提示识别使用。
+    #[test]
+    fn cursor_line_text_tracks_cursor_row() {
+        let mut st = TermState::new(30, 4);
+        st.feed_bytes(b"first line\r\nPassword:   ");
+        let mut buf = String::new();
+        st.cursor_line_text_into(&mut buf);
+        assert_eq!(buf, "Password:");
+        // 换行后光标离开提示行，取到的是新的空行
+        st.feed_bytes(b"\r\n");
+        st.cursor_line_text_into(&mut buf);
+        assert_eq!(buf, "");
+    }
+
+    /// alt-screen（vim / less 等）判定：识别侧据此跳过，避免全屏程序内误弹
+    #[test]
+    fn alt_screen_is_detected() {
+        let mut st = TermState::new(30, 4);
+        assert!(!st.is_alt_screen());
+        st.feed_bytes(b"\x1b[?1049h");
+        assert!(st.is_alt_screen());
+    }
+
     #[test]
     fn full_buffer_skips_wide_char_spacers() {
         let mut st = TermState::new(20, 4);
@@ -1220,6 +1405,31 @@ mod probe {
         // snapshot() 会跳过 WIDE_CHAR_SPACER；搜索缓冲区必须同源，
         // 否则 CJK 行的字符索引会与画布游程文本错位
         assert_eq!(hit.text.trim_end(), "中文AB");
+    }
+
+    /// 按绝对行号取行必须与快照同源：文本游程一致、越界行号忽略，
+    /// 且时间戳与快照回填结果一致（折叠视图取历史行依赖此接口）。
+    #[test]
+    fn fetch_lines_matches_snapshot_and_ignores_out_of_range() {
+        let mut st = TermState::new_with_history(20, 3, 100);
+        st.feed_bytes(b"a0\r\na1\r\na2\r\na3\r\na4\r\na5\r\na6\r\n");
+        let snap = st.snapshot("p");
+        assert!(snap.history_rows > 0, "前置条件：应产生回滚历史");
+        let line_nos: Vec<u32> = snap.lines.iter().map(|l| l.line_no).collect();
+        let fetched = st.fetch_lines(&line_nos);
+        assert_eq!(fetched.len(), snap.lines.len(), "合法行号应全部返回");
+        for (snap_line, got) in snap.lines.iter().zip(fetched.iter()) {
+            assert_eq!(got.line_no, snap_line.line_no);
+            let got_text: String = got.runs.iter().map(|r| r.text.as_str()).collect();
+            let snap_text: String = snap_line.runs.iter().map(|r| r.text.as_str()).collect();
+            assert_eq!(got_text, snap_text, "行 {} 文本应一致", snap_line.line_no);
+            assert_eq!(got.timestamp, snap_line.timestamp, "时间戳应与快照一致");
+        }
+        // 历史最早行（line_no=1）也能按行号取到，越界行号被忽略
+        let history = st.fetch_lines(&[0, 1, 9999, snap.lines[0].line_no]);
+        assert_eq!(history.len(), 2, "0 与越界行号应被忽略");
+        assert_eq!(history[0].line_no, 1);
+        assert_eq!(history[1].line_no, snap.lines[0].line_no);
     }
 
     /// 切换显示编码：GBK 字节先转成 UTF-8 再进 grid，且被拆到两次 read 的多字节
@@ -1310,6 +1520,199 @@ mod probe {
         assert_eq!(after[0], "你好", "切到 GBK 后重放应按新编码解出中文");
         assert_eq!(after[1], "ok", "重放应保留切换前的画面内容（不是清屏）");
         assert!(st.take_dirty(), "切换编码后应置脏以触发重绘");
+    }
+
+    /// DEF-06 子项2 探针/回归：回看历史时窗口变高，alacritty 的 grow_lines 已把
+    /// display_offset 下调 lines_added；若 resize() 再喂 SU 回推，offset 会被二次抬升。
+    #[test]
+    fn resize_while_scrolled_does_not_double_advance_offset() {
+        let mut st = TermState::new_with_history(20, 4, 100);
+        st.feed_bytes(lines(20, "L").as_bytes());
+        let base = st.snapshot("p");
+        assert!(base.history_rows >= 8, "前置：应有足够历史行");
+        st.scroll(6);
+        let scrolled = st.snapshot("p");
+        assert_eq!(scrolled.display_offset, 6, "前置：已回看 6 行");
+        let top = scrolled.lines.first().map(line_text).unwrap_or_default();
+
+        // 窗口从 4 行变 8 行：grow_lines 应把 offset 从 6 调到 6-(8-4)=2
+        st.resize(20, 8);
+        let after = st.snapshot("p");
+        assert_eq!(
+            after.display_offset, 2,
+            "回看时 resize 变高不应二次抬升 offset（SU 回推仅限 offset==0）"
+        );
+        assert!(
+            after.lines.iter().any(|l| line_text(l) == top),
+            "回看中顶部内容行应仍在视口，不应被推入历史或造出空白行"
+        );
+    }
+
+    /// DEF-01 AC3：未满屏（有历史、光标下方留白）时留白行不得带时间戳。
+    #[test]
+    fn blank_lines_below_cursor_have_no_timestamp() {
+        let mut st = TermState::new_with_history(20, 4, 100);
+        st.feed_bytes(b"1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n");
+        assert!(st.snapshot("p").history_rows >= 1, "前置：应产生回滚历史");
+        // 拉高窗口：内容停留在上部，光标下方出现大片留白
+        st.resize(20, 12);
+        let snap = st.snapshot("p");
+        assert!(
+            (snap.cursor_y as usize) < snap.rows - 1,
+            "前置：应未满屏，cursor_y={} rows={}",
+            snap.cursor_y,
+            snap.rows
+        );
+        let content_bottom = snap.history_rows + snap.cursor_y as usize + 1;
+        for ls in &snap.lines {
+            if (ls.line_no as usize) > content_bottom {
+                assert_eq!(ls.timestamp, 0, "留白 line_no={} 不应有时间", ls.line_no);
+            }
+        }
+        // 回看：留白行进入视口后仍不得有时间
+        for _ in 0..2 {
+            st.scroll(1);
+            let snap = st.snapshot("p");
+            if snap.display_offset == 0 {
+                continue;
+            }
+            for ls in &snap.lines {
+                if (ls.line_no as usize) > content_bottom {
+                    assert_eq!(
+                        ls.timestamp, 0,
+                        "offset={} 留白 line_no={} 不应有时间",
+                        snap.display_offset, ls.line_no
+                    );
+                }
+            }
+        }
+    }
+
+    /// DEF-02 AC1：满回滚后新输出行拿到当前到达时间，旧行时间跟着内容保留。
+    #[test]
+    fn full_scrollback_new_lines_get_fresh_timestamps() {
+        let mut st = TermState::new_with_history(80, 24, 20);
+        st.feed_bytes(lines(100, "L").as_bytes());
+        let before = st.snapshot("p");
+        assert_eq!(before.history_rows, 20, "前置：回滚已满");
+        let n = before.lines.len();
+        let old_last_ts = before.lines[n - 1].timestamp;
+        assert!(old_last_ts > 0, "前置：末行应有时间戳");
+        // Windows 时钟精度有限，留足余量让「当前时间」区别于批次时间
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        st.feed_bytes(b"FRESH\r\n");
+        let after = st.snapshot("p");
+        assert!(
+            after.lines[n - 1].timestamp > old_last_ts,
+            "新行时间戳 {} 应晚于旧值 {}",
+            after.lines[n - 1].timestamp,
+            old_last_ts
+        );
+        assert_eq!(
+            after.lines[n - 2].timestamp,
+            old_last_ts,
+            "原末行时间戳应随内容移到倒数第二行"
+        );
+    }
+
+    /// DEF-03：进入/退出 alt-screen 不得清空主屏历史时间戳。
+    #[test]
+    fn alt_screen_keeps_primary_history_timestamps() {
+        let mut st = TermState::new_with_history(80, 24, 100);
+        st.feed_bytes(lines(40, "L").as_bytes());
+        let before = st.snapshot("p");
+        let history_rows = before.history_rows;
+        let timestamps: Vec<i64> = before.lines.iter().map(|l| l.timestamp).collect();
+        assert!(history_rows > 0, "前置：应有回滚历史");
+        assert!(timestamps.iter().any(|&t| t > 0), "前置：历史行应有时间戳");
+
+        st.feed_bytes(b"\x1b[?1049h");
+        let in_alt = st.snapshot("p");
+        assert!(in_alt.is_alt, "应进入 alt-screen");
+        assert!(
+            in_alt.lines.iter().all(|l| l.timestamp == 0),
+            "alt 期间不显示时间戳"
+        );
+
+        st.feed_bytes(b"\x1b[?1049l");
+        let after = st.snapshot("p");
+        assert!(!after.is_alt, "应退出 alt-screen");
+        assert_eq!(after.history_rows, history_rows, "退出后历史行数应恢复");
+        let after_ts: Vec<i64> = after.lines.iter().map(|l| l.timestamp).collect();
+        assert_eq!(
+            after_ts, timestamps,
+            "主屏历史时间戳应跨 alt-screen 保持不变"
+        );
+    }
+
+    /// DEF-04 AC1：`ESC[2J` 与提示符同包到达时启动空白历史仍被清理（可见区不必全空）。
+    #[test]
+    fn startup_blank_history_cleared_with_prompt_in_same_frame() {
+        let mut st = TermState::new_with_history(40, 6, 100);
+        // ConPTY 启动帧：ED2 把空白推入 scrollback，同一包尾随 shell 提示符
+        st.feed_bytes(b"\x1b[2J\x1b[Huser@host:~$ ");
+        let snap = st.snapshot("p");
+        assert_eq!(snap.history_rows, 0, "启动空白历史应被清理，滚动条不出现");
+        assert!(
+            snap.lines[0]
+                .runs
+                .iter()
+                .any(|r| r.text.contains("user@host")),
+            "同包到达的提示符文本应保留"
+        );
+        assert_eq!(snap.lines[0].line_no, 1, "清理后行号从 1 起");
+    }
+
+    /// DEF-04 护栏：收到真实命令输出后启动清理窗口关闭，历史不再被清。
+    #[test]
+    fn startup_cleanup_window_closes_after_real_output() {
+        let mut st = TermState::new_with_history(40, 6, 100);
+        st.feed_bytes(lines(20, "REAL-").as_bytes());
+        let before = st.snapshot("p").history_rows;
+        assert!(before > 0, "前置：已产生真实历史");
+        st.feed_bytes(b"\x1b[2J\x1b[H");
+        let after = st.snapshot("p").history_rows;
+        assert!(after > 0, "真实输出之后不得再按启动残留清历史");
+    }
+
+    /// DEF-08：含真清屏帧的输出流切编码前后，各行到达时间不变。
+    #[test]
+    fn encoding_switch_keeps_timestamps_across_clear_frame() {
+        let mut st = TermState::new_with_history(80, 24, 100);
+        // 首屏输出（超过启动阈值，确保 seen_real_output=true，避免启动清理干扰）
+        st.feed_bytes(format!("{}\r\n", "FIRST-LINE ".repeat(24)).as_bytes());
+        // 真清屏帧：ED2/ED3 + 24 组逐行刷屏，切编码重放时会再次命中 reset_after_clear
+        let mut clear = Vec::new();
+        clear.extend_from_slice(b"\x1b[2J\x1b[3J");
+        for _ in 0..24 {
+            clear.extend_from_slice(b"\x1b[K\r\n");
+        }
+        clear.extend_from_slice(b"\x1b[K\x1b[H");
+        st.feed_bytes(&clear);
+        st.feed_bytes(b"AFTER-CLEAR-MARKER\r\n");
+
+        let before = st.snapshot("p");
+        let before_ts: Vec<i64> = before.lines.iter().map(|l| l.timestamp).collect();
+        assert!(before_ts.iter().any(|&t| t > 0), "前置：应有时间戳");
+        let marker_ts = before
+            .lines
+            .iter()
+            .find(|l| line_text(l).contains("AFTER-CLEAR"))
+            .unwrap()
+            .timestamp;
+
+        st.set_encoding(encoding_rs::GBK);
+
+        let after = st.snapshot("p");
+        let after_ts: Vec<i64> = after.lines.iter().map(|l| l.timestamp).collect();
+        assert_eq!(after_ts, before_ts, "切编码重放不应改写各行到达时间");
+        let marker_after = after
+            .lines
+            .iter()
+            .find(|l| line_text(l).contains("AFTER-CLEAR"))
+            .unwrap()
+            .timestamp;
+        assert_eq!(marker_after, marker_ts, "标记行 timestamp 切编码前后一致");
     }
 
     /// 用户反馈：输出超过 scrollback 上限后执行 `clear`，回滚里的旧内容仍在，
@@ -1929,8 +2332,16 @@ mod probe {
             "--- {tag}: cursor=({},{}) rows={} hist={}",
             snap.cursor_x, snap.cursor_y, snap.rows, snap.history_rows
         );
-        for row in cy.saturating_sub(2)..=cy.min(snap.lines.len().saturating_sub(1)) {
-            let text = line_text(&snap.lines[row]);
+        // 用 enumerate + take/skip 遍历光标行及上两行，避免按索引访问触发 needless_range_loop。
+        // row 仍用于标记当前行，直接由 enumerate 提供。
+        for (row, line) in snap
+            .lines
+            .iter()
+            .enumerate()
+            .take(cy.min(snap.lines.len().saturating_sub(1)) + 1)
+            .skip(cy.saturating_sub(2))
+        {
+            let text = line_text(line);
             println!(
                 "{:>2}{}|{}",
                 row,

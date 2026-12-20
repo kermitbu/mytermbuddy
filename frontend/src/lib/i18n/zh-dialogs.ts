@@ -34,6 +34,8 @@ export const zhDialogs: Record<string, string> = {
   "dialog.host.namePlaceholder": "如 prod-web-01（留空则用户@IP）",
   "dialog.host.groupLabel": "分组",
   "dialog.host.groupPlaceholder": "分组（可选，留空放在最外层；可 / 多级，如 环境/区域）",
+  "dialog.host.remarkLabel": "备注",
+  "dialog.host.remarkPlaceholder": "备注（可选，悬停主机项时显示，最多 255 字）",
   "dialog.host.x11Label": "X11 转发",
   "dialog.host.x11HintPrefix": "转到",
   "dialog.host.x11HintLink": "设置中心",
@@ -95,6 +97,14 @@ export const zhDialogs: Record<string, string> = {
   "dialog.x11.step3": "关闭本弹窗后，重新打开该 SSH 会话的终端标签即可重试。",
   "dialog.x11.openSettings": "打开设置",
   "dialog.x11.gotIt": "知道了",
+
+  // ===== QuickCommandArgsDialog（快速命令参数填写）=====
+  "dialog.qcArgs.title": "填写参数：{name}",
+  "dialog.qcArgs.desc":
+    "这条快速命令里有 {{参数}} / {{参数:默认值}} 占位符，填写后才会发送。同名参数只需填一次；留空则替换为空串，取消不发送。",
+  "dialog.qcArgs.emptyHint": "输入值",
+  "dialog.qcArgs.cancel": "取消",
+  "dialog.qcArgs.send": "发送",
 
   // ===== BroadcastTargetDialog（选择群发目标）=====
   "dialog.broadcastTarget.title": "选择群发目标",
@@ -343,6 +353,9 @@ export const zhDialogs: Record<string, string> = {
   "update.statusFailed": "检查失败",
   "update.notes": "发布说明",
   "update.notesEmpty": "该版本未提供发布说明。",
+  "update.contribText": "MyTerm 是开源项目，欢迎一起把它做得更好：",
+  "update.contribFeedback": "反馈问题或提需求",
+  "update.contribRepo": "参与开发",
   "update.openRelease": "前往发布页",
   "update.download": "下载更新",
   "update.close": "关闭",

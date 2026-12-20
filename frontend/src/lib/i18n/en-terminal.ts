@@ -26,9 +26,14 @@ export const enTerminal: Record<string, string> = {
   "term.ctx.splitDown": "Split down",
 
   // ===== TerminalCanvas: context menu =====
-  "term.ctxMenu.copy": "Copy selection",
+  "term.ctxMenu.copy": "Copy",
   "term.ctxMenu.paste": "Paste",
   "term.ctxMenu.clear": "Clear screen",
+  "term.ctxMenu.foldCurrent": "Fold current command",
+  "term.ctxMenu.unfoldCurrent": "Expand current command",
+  "term.ctxMenu.foldAll": "Fold all commands",
+  "term.ctxMenu.unfoldAll": "Expand all commands",
+  "term.fold.bar": "{n} lines folded",
   "term.ctxMenu.lineNumbers": "Show line numbers",
   "term.ctxMenu.timestamps": "Show timestamps",
   "term.ctxMenu.shellEnhance": "Enable shell enhancement",
@@ -69,6 +74,19 @@ export const enTerminal: Record<string, string> = {
   "term.suggest.keys": "→/Alt+L accept · ↑↓/Alt+K·J select · Alt+H/Esc close · Del delete",
   "term.suggest.keysTitle":
     "→/Alt+L only accepts the current candidate (inserted into the input line, not run); ↑↓ or Alt+K (up) / Alt+J (down) moves the selection; Alt+Enter accepts and runs the selected candidate at once; Alt+H or Esc closes the list; Tab always passes through to native shell completion and never accepts a candidate; Del removes this entry from history",
+
+  // ===== TerminalCanvas: password prompt candidates (backend password-prompt event) =====
+  "term.password.title": "Saved passwords",
+  "term.password.keys": "↑↓/Alt+K·J select · Enter/Alt+L fill · Alt+1..9 pick · Esc close",
+  "term.password.itemTitle": "{user} (written by the backend; the frontend never sees the plaintext)",
+
+  // ===== TerminalCanvas: tied candidates of fuzzy cd =====
+  "term.cdChoice.title": "Pick a directory",
+  "term.cdChoice.keys": "↑↓/Alt+K·J select · Enter/Alt+L enter · Alt+1..9 pick · Esc run as typed",
+  "term.cdChoice.keysTitle":
+    "Fuzzy matching found several equally good directories when you pressed Enter: ↑↓ or Alt+K (up) / Alt+J (down) moves the selection; Enter or Alt+L enters the selected directory; Alt+digit enters that directory directly; Esc or Alt+H closes the list and runs the command exactly as typed",
+  "term.cdChoice.itemTitle": "Enter {name} (Alt+{n} enters it directly)",
+  "term.cdChoice.hotkeyTitle": "Press Alt+{n} to enter this directory",
 
   // ===== TerminalCanvas: AI mode (drawn on canvas) =====
   "term.ai.thinking": "AI thinking {secs}s",

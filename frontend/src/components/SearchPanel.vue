@@ -21,6 +21,8 @@ import {
   setActiveSearchMatch,
   clearSearchHighlights,
   SEARCH_HIGHLIGHT_EVENT,
+  SEARCH_LOCATE_EVENT,
+  type SearchLocateDetail,
 } from "../stores/termRegistry";
 import { takePanelFocus } from "../lib/panelFocus";
 import { t } from "../lib/i18n";
@@ -271,12 +273,19 @@ const runSearch = async () => {
   syncCanvasHighlights();
 };
 
-/** 点击结果：标记当前命中并通知画布重绘，再激活 tab + 滚动匹配行到视口居中 */
+/** 点击结果：标记当前命中并通知画布重绘，再激活 tab + 滚动匹配行到视口居中。
+ *  若命中位于折叠区（或目标会话正处于折叠虚拟视图），先由画布同步受理定位事件：
+ *  自动展开对应命令并在虚拟视口中居中，此时不再调用后端的 term_scroll_to。 */
 const jump = (r: MatchResult) => {
   activeKey.value = resultKey(r);
   setActiveSearchMatch(r.sessionId, { lineNo: r.lineNo, start: r.start, end: r.end });
   notifySearchHighlight();
   pane.activateTab(r.paneId, r.tabId);
+  const locate = new CustomEvent<SearchLocateDetail>(SEARCH_LOCATE_EVENT, {
+    detail: { sessionId: r.sessionId, lineNo: r.lineNo },
+    cancelable: true,
+  });
+  if (!window.dispatchEvent(locate)) return;
   const snap = getSnapshot(r.sessionId);
   const rows = snap?.rows ?? 0;
   // 终端坐标下「屏上行 row」的滚动坐标 = display_offset - row，故命中点居中需令

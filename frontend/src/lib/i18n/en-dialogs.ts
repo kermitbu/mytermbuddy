@@ -34,6 +34,8 @@ export const enDialogs: Record<string, string> = {
   "dialog.host.namePlaceholder": "e.g. prod-web-01 (defaults to user@IP)",
   "dialog.host.groupLabel": "Group",
   "dialog.host.groupPlaceholder": "Group (optional; empty = top level; / for levels, e.g. env/region)",
+  "dialog.host.remarkLabel": "Remark",
+  "dialog.host.remarkPlaceholder": "Remark (optional; shown when hovering the host, up to 255 characters)",
   "dialog.host.x11Label": "X11 forwarding",
   "dialog.host.x11HintPrefix": "Open",
   "dialog.host.x11HintLink": "Settings",
@@ -95,6 +97,14 @@ export const enDialogs: Record<string, string> = {
   "dialog.x11.step3": "Close this dialog and reopen the terminal tab of that SSH session to retry.",
   "dialog.x11.openSettings": "Open settings",
   "dialog.x11.gotIt": "Got it",
+
+  // ===== QuickCommandArgsDialog =====
+  "dialog.qcArgs.title": "Fill parameters: {name}",
+  "dialog.qcArgs.desc":
+    "This quick command contains {{name}} / {{name:default}} placeholders and is only sent after you fill them. The same name is asked once; leaving it empty substitutes an empty string, and cancelling sends nothing.",
+  "dialog.qcArgs.emptyHint": "Value",
+  "dialog.qcArgs.cancel": "Cancel",
+  "dialog.qcArgs.send": "Send",
 
   // ===== BroadcastTargetDialog =====
   "dialog.broadcastTarget.title": "Choose broadcast targets",
@@ -351,6 +361,9 @@ export const enDialogs: Record<string, string> = {
   "update.statusFailed": "Check failed",
   "update.notes": "Release notes",
   "update.notesEmpty": "No release notes provided for this version.",
+  "update.contribText": "MyTerm is open source — help make it better:",
+  "update.contribFeedback": "Report an issue or request a feature",
+  "update.contribRepo": "Contribute code",
   "update.openRelease": "Open release page",
   "update.download": "Download update",
   "update.close": "Close",
