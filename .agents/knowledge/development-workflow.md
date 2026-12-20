@@ -75,4 +75,4 @@ npm --prefix ./frontend install
 
 - 长期分支为 `master`（发版配置 `references/project-config.md`）；提交前用 `git status` 确认改动范围只包含本任务文件。
 - 不执行破坏性命令（`git reset --hard`、强推、删远程分支）与跨仓库操作，除非用户明确要求。
-- 文档中引用的历史决策与改动原因可查 `AICHANGELOG.md` 对应日期条目。
+- 文档中引用的历史决策与改动原因可查 `AICHANGELOG.md` 对应日期条目；该文件只保留最近 30 条，更早的按月归档在 `docs/changelog/YYYY-MM.md`（主文件末尾有「归档索引」），查旧记录先看索引再只读对应月份文件，不要整文件读取。
