@@ -2,6 +2,17 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-21 终端内容 Ctrl+悬停 / Ctrl+左键跳转 URL 与本机路径
+- 背景/动机：终端输出的 URL 与本机绝对路径此前只能手动复制到浏览器 / 资源管理器；需要在保留普通选区、右键、滚轮、鼠标上报与 alt-screen TUI 语义的前提下，提供 Ctrl+悬停反馈与 Ctrl+左键打开，且不改后端快照与 IPC 热路径。
+- 关键改动点：
+  - `frontend/src/lib/contentHighlight.ts`：新增独立链接识别与缓存 `getTerminalLinks` / `dropTerminalLinkCache`（按 `(sessionId, 行内容 FNV 指纹 + 长度)` 缓存，单会话上限 2048 行）：识别 `http/https` URL、Windows 盘符路径与 Unix / `~/` 绝对路径，尾部句读标点裁剪；链接表 `[c0,c1,kind]` 与高亮片段分开存储，不受内容高亮总开关与自定义规则影响。
+  - `frontend/src/components/TerminalCanvas.vue`：窗口级捕获 Ctrl 键与鼠标跟踪悬停状态（查询复用行内容缓存与共享 scratch），Ctrl+悬停命中时主题强调色下划线 + `pointer` 光标，松开 Ctrl / 移出画布 / 失焦 / 滚动 / 折叠 / 快照刷新 / 卸载时清理；`onMouseDown` 在鼠标上报与滚动条分支之后处理 Ctrl+左键：命中链接直接 `openUrl`（URL）或 `invoke("local_open")`（路径），不启动选区拖拽且不弹阻塞错误框，失败仅控制台记录；alt-screen、鼠标上报、AI 模式、拖拽/选区期间不拦截；卸载 / 会话换绑清理链接缓存与监听。
+  - `src/local_fs.rs`：`local_open` 支持 `~` / `~/...` 展开到 `default_shell_cwd()`，展开后仍校验 NUL、`..` 组件及 `~` 后拼入的根/盘符路径；新增 `resolve_local_open_path` 单测覆盖展开与护栏。
+  - `docs/KEYMAP.md`：说明 `Ctrl+左键` 鼠标组合不占键盘快捷键及作用范围。
+- 约束与权衡：链接识别与着色解耦，关闭高亮或修改自定义规则仍可跳转；不做 SSH 远端 / SFTP 打开，路径按语法识别并由本机 `local_open` 校验存在性，不存在时仅控制台记录；`~` 展开只在 `local_open` 内处理，不改变其它本地文件命令要求真实绝对路径的契约；未新增 IPC、配置项、依赖与快捷键。
+- 知识同步：`.agents/knowledge/frontend-map.md` 补充 `contentHighlight.ts` 链接表与 `TerminalCanvas.vue` 链接交互；`.agents/knowledge/ipc-and-events.md` 补充 `local_open` 的 `~` 展开语义；`docs/KEYMAP.md` 补充 `Ctrl+左键` 交互说明。
+- 验证：`cargo fmt --all -- --check` 通过；`cargo test local_fs::tests::` 16 项通过；`cargo clippy --all-targets --all-features -- -D warnings` 零告警；`npm --prefix ./frontend run build` 通过（vue-tsc 零 error）。需实机确认：①Ctrl+悬停 URL / `/...` / `~/...` / `C:\...` 显示主题色下划线与手型，松开 Ctrl 或移开恢复；②Ctrl+左键 URL 用默认浏览器打开，存在的文件 / 目录按系统默认方式打开，`~/` 展开正确，不存在的路径仅控制台记录且不弹阻塞框；③关闭「内容高亮」或配置自定义规则后链接悬停与跳转仍生效；④alt-screen（vim/htop）与鼠标上报模式不拦截 Ctrl+左键，退出后恢复；⑤普通选区 / 拖拽 / 双击 / 三击 / 右键 / 滚轮 / 复制行为不变，Ctrl+左键命中链接不产生新选区；⑥折叠视图、滚动、宽字符（CJK）与深/浅主题切换下下划线与点击列对齐；⑦URL 尾随中英文标点不会带进目标地址。
+
 ## 2026-12-21 终端内容智能配色：日志级别 / 数字 / 时间戳 / IP / 路径与自定义规则
 - 背景/动机：终端日志整屏同色时很难扫读定位关键内容；对标 WindTerm 实现语义着色，同时不能破坏 ls --color、git diff 等已有 ANSI 配色，也不改后端快照与 IPC 热路径。
 - 关键改动点：
@@ -270,18 +281,11 @@
 - 约束与权衡：缓冲从「每文件 64KB」变为「每 worker 256KB」，4 路并行总缓冲约 1MB，仍与文件大小无关；复用靠同一 worker 顺序处理多个文件实现，worker 间缓冲互不共享（无锁、无交叉写入）；取消在块边界生效的语义不变（块变大后单次取消粒度到 256KB）。
 - 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings -A clippy::needless_range_loop`、`cargo test dir_compare` 均通过。需实机确认：吞吐较此前提升、取消响应在可接受范围、大文件（>25MB）穿梭进度连续。
 
-## 2026-12-20 文件穿梭性能 4/5：合并单文件内独立往返
-- 背景/动机：`transfer_one` 里源 stat、目标 stat、建目标父目录互不依赖却顺序执行，每个文件串行承受三次远端往返；本机中转两端都是 SFTP 时尤其明显。
-- 关键改动点：
-  - `src/dir_compare.rs`：三者改用 `tokio::join!` 并发，每文件省 1~2 个 RTT；显式维持原语义——源不存在 / 冲突跳过时忽略并发建目录的结果（不误报错），只有确认要复制时才让 `parent_result?` 生效。
-- 约束与权衡：并发建目录可能让「被跳过的文件」也留下一个空父目录，但建目录幂等、缓存后几乎零成本、空目录无可观察副作用，且目录结构本就是同步目标；三个错误的展开顺序固定（源 → 目标 → 父目录），上报稳定。无协议/事件变更。
-- 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings -A clippy::needless_range_loop`、`cargo test dir_compare` 均通过。需实机确认：批量穿梭吞吐提升、跳过文件的目标目录无异常残留、冲突决策仍正确。
-
-## 2026-12-20 文件穿梭性能 3/5：缓存远端已确认父目录
+## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 183 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 184 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

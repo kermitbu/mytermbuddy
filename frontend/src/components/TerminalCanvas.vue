@@ -16,6 +16,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, clearSessionCwd, SEARCH_HIGHLIGHT_EVENT, SEARCH_LOCATE_EVENT, SESSION_CWD_EVENT, PATH_INSERT_EVENT, PATH_DRAG_MIME, type PathInsertDetail, setPendingCwdTarget, CHAR_MARK_EVENT, addCharMarks, addMarkText, getMarkTexts, isRangeCovered, clearCharMarkColor, clearAllCharMarks, getCharMarks, getMarkedColors, lineFingerprint, addCommandSpans, removeCommandSpans, getCommandSpans, clearCommandSpans, getCommandGroups, getFoldedGroups, hasAnyFold, isGroupFolded, foldGroup, foldGroups, unfoldGroup, unfoldAllGroups, type CharMarkInput, type CommandSpan, type CommandGroup, type SearchLocateDetail } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
@@ -23,7 +24,7 @@ import { usePaneStore } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { useCommandHistoryStore, shellClass, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
 import { getTheme, HIGHLIGHT_SWATCHES, swatchLabel, resolveRuleColor, type ThemePreset } from "../theme/theme";
-import { HL_KINDS, HL_RULE_BASE, getContentRuleColors, getContentSegments, dropContentHighlightCache, type ContentKind } from "../lib/contentHighlight";
+import { HL_KINDS, HL_RULE_BASE, LINK_KIND_URL, getContentRuleColors, getContentSegments, getTerminalLinks, dropContentHighlightCache, dropTerminalLinkCache, type ContentKind } from "../lib/contentHighlight";
 import { comboMatches } from "../lib/shortcuts";
 import { ct, setTraceSession, markCursorIssue, dumpCursorTrace } from "../lib/cursorTrace";
 import { useAiStore } from "../stores/aiStore";
@@ -162,6 +163,8 @@ let GUTTER_LN_COLOR = getTheme(cfg.config.theme).ui.fgSubtle;
 let GUTTER_TS_COLOR = getTheme(cfg.config.theme).ui.fgMuted;
 /** 滚动条描边色（读 CSS 变量 --border-strong，主题切换时刷新；缓存避免每帧 getComputedStyle） */
 let SCROLLBAR_COLOR = getComputedStyle(document.documentElement).getPropertyValue("--border-strong").trim() || "#45475a";
+/** 链接 Ctrl+悬停下划线色（取主题强调色，随主题刷新） */
+let LINK_HOVER_COLOR = getTheme(cfg.config.theme).ui.accent;
 /** AI 模式配色：提示符行/状态区在画布内绘制，颜色随主题刷新（见 applyTermPalette） */
 let AI_ACCENT = getTheme(cfg.config.theme).ui.accent;
 let AI_DIM = getTheme(cfg.config.theme).ui.fgMuted;
@@ -466,6 +469,34 @@ let lastMouseCell: { col: number; row: number } | null = null;
 /** 右键已被鼠标上报吞掉：紧随的 contextmenu 不再弹自绘菜单 */
 let suppressContextMenu = false;
 
+// ===== 终端链接 Ctrl+悬停状态（普通变量，禁入响应式；mousemove 热路径零对象分配） =====
+/** 最近一次指针 client 坐标与所在目标（只有落在画布自身才参与链接命中） */
+let hoverPointerX = 0;
+let hoverPointerY = 0;
+let hoverPointerKnown = false;
+let hoverPointerOnCanvas = false;
+/** 当前 Ctrl 是否按下（由指针事件与 window 键盘捕获共同维护） */
+let ctrlHeld = false;
+/** 当前悬停命中的链接：lineNo=0 表示无；退出/失效时清空并恢复 CSS 光标 */
+let hoverLinkLine = 0;
+let hoverLinkRow = -1;
+let hoverLinkC0 = 0;
+let hoverLinkC1 = 0;
+let hoverLinkKind = 0;
+
+/** 仅清除悬停链接视觉状态（恢复 CSS 光标并标脏）；不依赖后续定义的交互判定，供几何重算等早期路径使用 */
+const clearHoverVisual = (): void => {
+  if (hoverLinkLine === 0) return;
+  hoverLinkLine = 0;
+  hoverLinkRow = -1;
+  hoverLinkC0 = 0;
+  hoverLinkC1 = 0;
+  hoverLinkKind = 0;
+  const c = canvasEl.value;
+  if (c && c.style.cursor) c.style.cursor = "";
+  dirty = true;
+};
+
 // ===== 会话创建 / 尺寸同步 =====
 
 /**
@@ -561,6 +592,9 @@ const reconnect = async () => {
     cancelFoldsForSession(oldId);
     clearCommandSpans(oldId);
     dropContentHighlightCache(oldId);
+    dropTerminalLinkCache(oldId);
+    hoverPointerOnCanvas = false;
+    clearLinkHover();
   }
   reconnecting = true;
   try {
@@ -585,6 +619,8 @@ watch(
     const becameActive = act && !wasActive;
     wasActive = act;
     if (dead) {
+      hoverPointerOnCanvas = false;
+      clearLinkHover();
       hideSuggest();
       hideStarting();
       // 断线进入冻结画面：自动取消折叠，让完整画面可见，重连后从干净状态开始
@@ -648,6 +684,9 @@ const fitCanvas = (rect: DOMRect, sendResize = true) => {
   const w = Math.floor(rect.width);
   const h = Math.floor(rect.height);
   if (w < 20 || h < 20) return; // display:none（后台 tab）跳过
+  // 几何重算后行列/缩放比例可能变化，旧悬停坐标与下划线落点失效：统一收起，等指针移动后重算
+  hoverPointerOnCanvas = false;
+  clearHoverVisual();
   // gutter（行号/时间）预留空间：开启增强时终端内容右移，cols 相应缩小，保证终端逻辑宽度稳定
   const gw = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) * cellW;
   // 与后端 resize_session 的 clamp 上限保持一致（session/mod.rs：cols 2..=500、rows 2..=200）。
@@ -761,6 +800,7 @@ const applyTermPalette = () => {
   AI_CAND_BG = mixHex(t.ui.accent, t.term.bg, 0.26);
   FOLD_MARK_FG = t.ui.fgDim;
   FOLD_BAR_FG = t.ui.fgMuted;
+  LINK_HOVER_COLOR = t.ui.accent;
   // 内容智能配色：内置类别取主题色，自定义规则的色板名按主题明暗重新解析
   contentKindColors = HL_KINDS.map((kind) => contentKindColor(t, kind));
   refreshContentRuleColors();
@@ -1760,6 +1800,7 @@ const applyFoldMutation = (mutate: () => void, opts?: { preserveVirt?: number })
   }
   // 折叠切换会改变滚动模式（本地虚拟视口 ↔ 后端 offset），丢弃未 flush 的旧累积避免串模式滚动
   pendingScroll = 0;
+  clearLinkHover(); // 行映射可能变化，悬停下划线落点失效
   dirty = true;
   // 折叠状态变化会让隐藏行重新露出、也让下方内容挤进视口：强制做一次追踪串补标，
   // 使「折叠时取色 → 展开」新露出的同样文字立即带色，而不必等下一条输出。
@@ -1799,6 +1840,7 @@ const scrollFoldView = (delta: number): boolean => {
       if (aiActive.value) ai.close();
     }
     scrollbar.lastTouch = performance.now();
+    clearLinkHover(); // 虚拟视口滚动后行映射变化
     dirty = true;
   }
   return true;
@@ -2623,6 +2665,27 @@ const draw = () => {
       }
     } else {
       for (const line of snapshot.lines) paintSearch(line, line.row * cellH);
+    }
+  }
+
+  // 链接悬停反馈：Ctrl 悬停命中时在文字下方画一条主题强调色下划线（画在选区/搜索之上、光标之下）
+  if (
+    hoverLinkLine > 0 &&
+    hoverLinkRow >= 0 &&
+    hoverLinkRow < rows &&
+    linkInteractionAllowed()
+  ) {
+    const hoverLine = lineAtScreenRow(hoverLinkRow);
+    if (hoverLine && hoverLine.line_no === hoverLinkLine) {
+      const shift = contentShiftX();
+      const underlineH = Math.max(1, Math.round(cellH * 0.08));
+      ctx.fillStyle = LINK_HOVER_COLOR;
+      ctx.fillRect(
+        gw + shift + hoverLinkC0 * cellW,
+        hoverLinkRow * cellH + cellH - underlineH,
+        (hoverLinkC1 - hoverLinkC0) * cellW,
+        underlineH,
+      );
     }
   }
 
@@ -4664,6 +4727,165 @@ const rowSubText = (runs: RunSnapshot[], c0: number, c1: number): string => {
   return out;
 };
 
+// ===== 终端链接 Ctrl+悬停 / Ctrl+左键跳转 =====
+
+/** 命中的链接片段（共享 scratch，调用方立即消费，不可跨查询保存引用） */
+interface LinkHit {
+  lineNo: number;
+  row: number;
+  c0: number;
+  c1: number;
+  kind: number;
+}
+const linkHitScratch: LinkHit = { lineNo: 0, row: 0, c0: 0, c1: 0, kind: 0 };
+
+/** 链接交互是否可生效：普通屏幕、非鼠标上报、非选区/滚动条拖拽、未断开且无 AI 覆盖层 */
+const linkInteractionAllowed = (): boolean =>
+  !!snapshot &&
+  !snapshot.is_alt &&
+  !!props.sessionId &&
+  !props.disconnected &&
+  !aiActive.value &&
+  !mouseReporting() &&
+  !selecting &&
+  !draggingScrollbar &&
+  mouseReportButton === null;
+
+/**
+ * 指针坐标 → 命中的链接片段（未命中返回 null）。
+ * 命中测试复用行内容指纹缓存的链接表（不跑正则），列换算与 cellFromEvent 一致：
+ * 扣除 gutter 与折叠缩进后落在 [c0,c1) 即命中。路径按语法识别并尝试用本机默认程序打开，
+ * 不做 SSH 远端 / SFTP 解析；本机不存在时 local_open 返回失败，前端仅记控制台。
+ */
+const findLinkAtPoint = (clientX: number, clientY: number, rectArg?: DOMRect): LinkHit | null => {
+  const snap = snapshot;
+  const sid = props.sessionId;
+  const rect = rectArg ?? canvasEl.value?.getBoundingClientRect();
+  if (!snap || !sid || !rect) return null;
+  const x = clientX - rect.left;
+  const y = clientY - rect.top;
+  if (x < 0 || y < 0 || x >= rect.width || y >= rect.height) return null;
+  const row = Math.floor(y / cellH);
+  if (row < 0 || row >= rows) return null;
+  const col =
+    Math.floor(x / cellW) -
+    gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) -
+    contentShiftCells();
+  if (col < 0) return null;
+  const line = lineAtScreenRow(row);
+  if (!line) return null;
+  const links = getTerminalLinks(sid, line.runs);
+  for (let i = 0; i < links.length; i += 3) {
+    const c0 = links[i];
+    const c1 = links[i + 1];
+    if (col < c0) break; // 片段按 c0 升序，后面的不会再覆盖当前列
+    if (col < c1) {
+      linkHitScratch.lineNo = line.line_no;
+      linkHitScratch.row = row;
+      linkHitScratch.c0 = c0;
+      linkHitScratch.c1 = c1;
+      linkHitScratch.kind = links[i + 2];
+      return linkHitScratch;
+    }
+  }
+  return null;
+};
+
+/** 更新悬停链接（传 null 清除）：仅在命中变化时改状态、标脏与切换手型光标 */
+const applyLinkHover = (hit: LinkHit | null): void => {
+  const canvas = canvasEl.value;
+  if (!hit) {
+    clearHoverVisual();
+    return;
+  }
+  if (
+    hoverLinkLine === hit.lineNo &&
+    hoverLinkRow === hit.row &&
+    hoverLinkC0 === hit.c0 &&
+    hoverLinkC1 === hit.c1 &&
+    hoverLinkKind === hit.kind
+  ) {
+    return;
+  }
+  hoverLinkLine = hit.lineNo;
+  hoverLinkRow = hit.row;
+  hoverLinkC0 = hit.c0;
+  hoverLinkC1 = hit.c1;
+  hoverLinkKind = hit.kind;
+  if (canvas && canvas.style.cursor !== "pointer") canvas.style.cursor = "pointer";
+  dirty = true;
+};
+
+/** 清除悬停链接与手型光标（松开 Ctrl / 移出画布 / 失焦 / 滚动与尺寸变化 / 卸载时调用） */
+const clearLinkHover = (): void => {
+  applyLinkHover(null);
+};
+
+/** 记录指针坐标与是否落在画布内（由 window mousemove 维护，松开/按下 Ctrl 时据此重算悬停） */
+const updateHoverPointer = (clientX: number, clientY: number, rect: DOMRect): void => {
+  hoverPointerX = clientX;
+  hoverPointerY = clientY;
+  hoverPointerKnown = true;
+  hoverPointerOnCanvas =
+    clientX >= rect.left && clientX < rect.right && clientY >= rect.top && clientY < rect.bottom;
+};
+
+/** 按最近指针位置与 Ctrl 状态重算悬停（指针不动时按下/松开 Ctrl、快照刷新也即时生效） */
+const syncLinkHoverAtPointer = (rect?: DOMRect): void => {
+  if (!ctrlHeld || !hoverPointerKnown || !hoverPointerOnCanvas || !linkInteractionAllowed()) {
+    applyLinkHover(null);
+    return;
+  }
+  applyLinkHover(findLinkAtPoint(hoverPointerX, hoverPointerY, rect));
+};
+
+/** Ctrl+左键打开命中链接：URL 走系统默认浏览器，本机路径走既有 local_open（失败只记控制台） */
+const openTerminalLink = (hit: LinkHit): void => {
+  const sid = props.sessionId;
+  if (!sid) return;
+  const line = getLineEntry(hit.lineNo);
+  if (!line) return;
+  const target = rowSubText(line.runs, hit.c0, hit.c1);
+  if (!target) return;
+  if (hit.kind === LINK_KIND_URL) {
+    void openUrl(target).catch((err) => console.warn("打开 URL 失败:", target, err));
+  } else {
+    invoke("local_open", { path: target }).catch((err) =>
+      console.warn("打开本地路径失败:", target, err),
+    );
+  }
+};
+
+/** Ctrl 按下：即便指针静止在链接上也要立刻显示下划线与手型 */
+const onLinkModifierKeyDown = (e: KeyboardEvent): void => {
+  if (e.key !== "Control") return;
+  ctrlHeld = true;
+  syncLinkHoverAtPointer();
+};
+/** Ctrl 松开（含另一枚 Ctrl 仍按住的情形由 e.ctrlKey 给出）：即时收起悬停反馈 */
+const onLinkModifierKeyUp = (e: KeyboardEvent): void => {
+  if (e.key !== "Control") return;
+  ctrlHeld = e.ctrlKey;
+  syncLinkHoverAtPointer();
+};
+const onLinkWindowBlur = (): void => {
+  ctrlHeld = false;
+  hoverPointerOnCanvas = false;
+  clearLinkHover();
+};
+const onCanvasMouseLeave = (e: MouseEvent): void => {
+  // 指针移入光标处的 1px IME 承载层时仍落于画布矩形内，不算移出（避免悬停下划线闪断）
+  const canvas = canvasEl.value;
+  if (canvas) {
+    const rect = canvas.getBoundingClientRect();
+    if (e.clientX >= rect.left && e.clientX < rect.right && e.clientY >= rect.top && e.clientY < rect.bottom) {
+      return;
+    }
+  }
+  hoverPointerOnCanvas = false;
+  clearLinkHover();
+};
+
 /** 双击选词：以点击列为中心向两侧扩展至空白/行界 */
 const selectWord = (row: number, col: number) => {
   if (!snapshot) return;
@@ -5763,6 +5985,8 @@ const ctxOnEnhance = () => {
 
 const onWheel = (e: WheelEvent) => {
   if (!props.sessionId) return;
+  // 滚轮滚动 / 缩放都会让指针下的行位移：先收起旧悬停，下一次 mousemove 按新位置重算
+  clearLinkHover();
   // Ctrl+滚轮：缩放主屏幕显示（前端度量缩放，不发送后端、不触发浏览器整页缩放）
   if (e.ctrlKey) {
     e.preventDefault();
@@ -5901,6 +6125,16 @@ const onMouseDown = (e: MouseEvent) => {
   // 否则从侧栏/搜索框/别的 pane 点回终端后 IME 承载层没有 DOM 焦点，keydown 不再派发
   // （表现为「无法输入」，且 Shift+PgUp/PgDn 翻页滚动一并失效）。这里显式补回聚焦。
   imeEl.value?.focus({ preventScroll: true });
+  // Ctrl+左键命中链接：直接打开（URL 走系统浏览器、本机路径走 local_open），不进入选区拖拽。
+  // 放在鼠标上报 / 滚动条拖拽分支之后：TUI 与拖滚动条优先，不被链接跳转劫持。
+  if (e.ctrlKey && !e.altKey && !e.metaKey && linkInteractionAllowed()) {
+    const hit = findLinkAtPoint(e.clientX, e.clientY, rect);
+    if (hit) {
+      e.preventDefault();
+      openTerminalLink(hit);
+      return;
+    }
+  }
   // 文本选择：三击选整行 / 双击选词 / 单击拖拽选区域
   const cell = cellFromEvent(e, rect);
   if (!cell) return;
@@ -5955,6 +6189,20 @@ const onMouseDown = (e: MouseEvent) => {
   dirty = true;
 };
 const onMouseMove = (e: MouseEvent) => {
+  // 链接悬停跟踪：window 级监听在拖拽出画布时仍触发，用画布矩形判定指针是否仍在内部；
+  // 指针不动时按下/松开 Ctrl 由键盘监听以缓存的坐标重算；鼠标事件自带的 ctrlKey 顺便校正状态
+  ctrlHeld = e.ctrlKey;
+  const hoverCanvas = canvasEl.value;
+  if (hoverCanvas) {
+    const hoverRect = hoverCanvas.getBoundingClientRect();
+    updateHoverPointer(e.clientX, e.clientY, hoverRect);
+    if (ctrlHeld) syncLinkHoverAtPointer(hoverRect);
+    else clearLinkHover();
+  } else {
+    hoverPointerKnown = false;
+    hoverPointerOnCanvas = false;
+    clearLinkHover();
+  }
   // 按住拖出画布也能跟随（监听在 window 上）
   if (draggingScrollbar) {
     scrollToTrackY(e.clientY);
@@ -6215,6 +6463,8 @@ onMounted(async () => {
       }
       // 回看历史 / 进入全屏程序时退出 AI 模式：提示符已不在实时区，状态区会错位
       if (aiActive.value && (snapshot.is_alt || !atLiveBottom)) ai.close();
+      // 输出刷新 / 异步滚动会改变指针下的行内容：按最新快照重算悬停（未按 Ctrl 即清除）
+      syncLinkHoverAtPointer();
       dirty = true;
     });
   } catch (err) {
@@ -6233,11 +6483,16 @@ onMounted(async () => {
     unlisten?.();
     return;
   }
-  // 滚动事件：wheel/mousedown 绑画布，拖拽跟随绑 window（拖出画布不断线）
+  // 滚动事件：wheel/mousedown/mouseleave 绑画布，拖拽跟随绑 window（拖出画布不断线）
   canvas.addEventListener("wheel", onWheel, { passive: false });
   canvas.addEventListener("mousedown", onMouseDown);
+  canvas.addEventListener("mouseleave", onCanvasMouseLeave);
   window.addEventListener("mousemove", onMouseMove);
   window.addEventListener("mouseup", onMouseUp);
+  // Ctrl+悬停 / 跳转：捕获阶段监听修饰键，焦点在输入框或其它控件也不遗漏 Ctrl 状态变化
+  window.addEventListener("keydown", onLinkModifierKeyDown, true);
+  window.addEventListener("keyup", onLinkModifierKeyUp, true);
+  window.addEventListener("blur", onLinkWindowBlur);
   raf = requestAnimationFrame(loop);
 });
 
@@ -6258,14 +6513,25 @@ onUnmounted(() => {
   if (canvas) {
     canvas.removeEventListener("wheel", onWheel);
     canvas.removeEventListener("mousedown", onMouseDown);
+    canvas.removeEventListener("mouseleave", onCanvasMouseLeave);
   }
   window.removeEventListener("mousemove", onMouseMove);
   window.removeEventListener("mouseup", onMouseUp);
+  window.removeEventListener("keydown", onLinkModifierKeyDown, true);
+  window.removeEventListener("keyup", onLinkModifierKeyUp, true);
+  window.removeEventListener("blur", onLinkWindowBlur);
   window.removeEventListener("resize", onWindowResize);
   if (resizeTimer) clearTimeout(resizeTimer);
   resetFoldViewLocal();
-  if (props.sessionId) dropSnapshot(props.sessionId);
-  if (props.sessionId) dropContentHighlightCache(props.sessionId);
+  ctrlHeld = false;
+  hoverPointerKnown = false;
+  hoverPointerOnCanvas = false;
+  clearLinkHover();
+  if (props.sessionId) {
+    dropSnapshot(props.sessionId);
+    dropContentHighlightCache(props.sessionId);
+    dropTerminalLinkCache(props.sessionId);
+  }
   // 注意：这里不 close_session —— tab 拖拽分屏也会销毁重建本组件，
   // 会话关闭由 PaneView 的显式「× 关闭 tab」处理器负责。
 });
@@ -6277,8 +6543,10 @@ watch(
   (now) => {
     dirty = true;
     if (!now) {
-      // 切换到别的 pane：收起候选弹窗，避免残留在非活动终端上
+      // 切换到别的 pane：收起候选弹窗与链接悬停，避免残留在非活动终端上
       hideSuggest();
+      hoverPointerOnCanvas = false;
+      clearLinkHover();
       return;
     }
     // 激活时重新测量一次：隐藏期间若窗口/侧栏尺寸或字号变化，cols/rows 可能已过期，

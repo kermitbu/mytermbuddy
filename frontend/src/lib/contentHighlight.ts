@@ -294,6 +294,180 @@ const matchLine = (runs: { text: string }[], n: number): Int32Array => {
   return segScratch.slice(0, count * 3);
 };
 
+// ===== 终端链接识别（Ctrl+左键跳转；独立于内容配色总开关与自定义规则） =====
+// 与着色片段分开缓存：自定义规则或高亮开关变化不得改变可点击的 URL / 路径集合，
+// 且悬停查询按行内容指纹命中缓存，不在 mousemove 事件里重跑正则。
+// 片段编码 Int32Array，每项 3 个整数 [c0, c1, kind]，按 c0 升序且互不重叠。
+
+/** 链接类型：http/https URL（打开用系统默认浏览器） */
+export const LINK_KIND_URL = 0;
+/** 链接类型：本机绝对路径（`/...`、`~/...`、`C:\...`；用系统默认方式打开） */
+export const LINK_KIND_PATH = 1;
+
+const MAX_LINKS_PER_LINE = 64;
+const LINK_CACHE_MAX_PER_SESSION = 2048;
+const EMPTY_LINKS: Int32Array = new Int32Array(0);
+/** sessionId → (行内容键 → 链接片段表) */
+const linkCache = new Map<string, Map<number, Int32Array>>();
+
+/** URL：与着色同一字符集，但点击前裁掉句尾标点（见 trimLinkEnd） */
+const RE_LINK_URL = new RegExp(`\\bhttps?:\\/\\/[^\\s'"<>()\\[\\],${CJK_PUNCT}]+`, "gi");
+/** Windows 盘符绝对路径：正反斜杠都接受；排除后续冒号/通配符等非法文件名字符 */
+const RE_LINK_WIN_PATH = new RegExp(
+  `\\b[A-Za-z]:[\\\\/][^\\s'"(),;:<>|?*\\[\\]${CJK_PUNCT}]+`,
+  "g",
+);
+/** Unix 绝对路径 / `~/...` 家目录路径（与着色同一结构，前导字符由 isPathStart 复核） */
+const RE_LINK_UNIX_PATH = /(?:~\/|\/)[A-Za-z0-9._@+-]+(?:\/[A-Za-z0-9._@+-]+)*/g;
+
+/** 链接尾部常见句读：`见 https://a.b/c。` / `文件在 /tmp/a.txt.` 不应把标点带进目标 */
+const isLinkTailPunct = (code: number): boolean =>
+  code === 46 || // .
+  code === 44 || // ,
+  code === 59 || // ;
+  code === 58 || // :
+  code === 33 || // !
+  code === 63; // ?
+
+const trimLinkEnd = (text: string, start: number, end: number): number => {
+  while (end > start && isLinkTailPunct(text.charCodeAt(end - 1))) end -= 1;
+  return end;
+};
+
+/** 链接匹配用预分配缓冲（仅缓存未命中路径使用，避免逐行分配） */
+let linkClaimedScratch = new Uint8Array(1024);
+let linkColsScratch = new Int32Array(1025);
+let linkScratch = new Int32Array(MAX_LINKS_PER_LINE * 3);
+
+/** 对单行文本识别 URL 与本机绝对路径（仅缓存未命中时调用，可用暂存缓冲） */
+const matchLineLinks = (runs: { text: string }[], n: number): Int32Array => {
+  if (n === 0) return EMPTY_LINKS;
+  let text = "";
+  for (const r of runs) text += r.text;
+  if (linkClaimedScratch.length < n) {
+    const cap = Math.max(1024, n * 2);
+    linkClaimedScratch = new Uint8Array(cap);
+    linkColsScratch = new Int32Array(cap + 1);
+  }
+  const claimed = linkClaimedScratch;
+  const cols = linkColsScratch;
+  claimed.fill(0, 0, n);
+  // 码元边界 → 显示列（宽字符占 2 列，与绘制/选区同口径）
+  let col = 0;
+  cols[0] = 0;
+  for (let i = 0; i < n; ) {
+    const cp = text.codePointAt(i) ?? 0;
+    const len = cp > 0xffff ? 2 : 1;
+    col += isWide(cp) ? 2 : 1;
+    for (let k = 1; k <= len; k++) cols[i + k] = col;
+    i += len;
+  }
+
+  let count = 0;
+  const claim = (start: number, end: number, kind: number): void => {
+    if (end <= start || count >= MAX_LINKS_PER_LINE) return;
+    for (let i = start; i < end; i++) {
+      if (claimed[i] !== 0) return;
+    }
+    for (let i = start; i < end; i++) claimed[i] = 1;
+    linkScratch[count * 3] = cols[start];
+    linkScratch[count * 3 + 1] = cols[end];
+    linkScratch[count * 3 + 2] = kind;
+    count += 1;
+  };
+
+  // 1. URL 优先：其内部路径片段不再单独成链接
+  RE_LINK_URL.lastIndex = 0;
+  for (let m = RE_LINK_URL.exec(text); m !== null; m = RE_LINK_URL.exec(text)) {
+    const start = m.index;
+    const end = trimLinkEnd(text, start, start + m[0].length);
+    // 去掉尾部标点后至少还要保留 `http://` / `https://` + 1 个主机字符
+    const schemeLen = text.slice(start, start + 5).toLowerCase() === "https" ? 8 : 7;
+    if (end - start > schemeLen) claim(start, end, LINK_KIND_URL);
+    if (m[0].length === 0) RE_LINK_URL.lastIndex += 1;
+  }
+  // 2. Windows 盘符路径
+  RE_LINK_WIN_PATH.lastIndex = 0;
+  for (let m = RE_LINK_WIN_PATH.exec(text); m !== null; m = RE_LINK_WIN_PATH.exec(text)) {
+    const start = m.index;
+    const end = trimLinkEnd(text, start, start + m[0].length);
+    // 至少保留 `X:\` + 1 个字符，避免把孤立盘符根当成可打开路径
+    if (end - start > 3) claim(start, end, LINK_KIND_PATH);
+    if (m[0].length === 0) RE_LINK_WIN_PATH.lastIndex += 1;
+  }
+  // 3. Unix / `~/` 家目录路径：复核前导字符，排除 `foo/bar`、`ftp://...` 内部片段
+  RE_LINK_UNIX_PATH.lastIndex = 0;
+  for (let m = RE_LINK_UNIX_PATH.exec(text); m !== null; m = RE_LINK_UNIX_PATH.exec(text)) {
+    if (!isPathStart(text, m.index)) continue;
+    const start = m.index;
+    const end = trimLinkEnd(text, start, start + m[0].length);
+    if (end - start > 1) claim(start, end, LINK_KIND_PATH);
+    if (m[0].length === 0) RE_LINK_UNIX_PATH.lastIndex += 1;
+  }
+
+  if (count === 0) return EMPTY_LINKS;
+  for (let i = 1; i < count; i++) {
+    const c0 = linkScratch[i * 3];
+    const c1 = linkScratch[i * 3 + 1];
+    const kind = linkScratch[i * 3 + 2];
+    let j = i - 1;
+    while (j >= 0 && linkScratch[j * 3] > c0) {
+      linkScratch[(j + 1) * 3] = linkScratch[j * 3];
+      linkScratch[(j + 1) * 3 + 1] = linkScratch[j * 3 + 1];
+      linkScratch[(j + 1) * 3 + 2] = linkScratch[j * 3 + 2];
+      j -= 1;
+    }
+    linkScratch[(j + 1) * 3] = c0;
+    linkScratch[(j + 1) * 3 + 1] = c1;
+    linkScratch[(j + 1) * 3 + 2] = kind;
+  }
+  return linkScratch.slice(0, count * 3);
+};
+
+/**
+ * 取一行的可点击链接片段表（Int32Array，[c0,c1,kind] × n，按 c0 升序；返回内部引用，调用方只读）。
+ * 按 (sessionId, 行内容 FNV 指纹 + 长度) 缓存，命中零正则分配。
+ * @param sessionId 会话 id（缓存分桶）
+ * @param runs 行游程（只读 text，拼接即行文本）
+ */
+export const getTerminalLinks = (sessionId: string, runs: { text: string }[]): Int32Array => {
+  if (!sessionId) return EMPTY_LINKS;
+  let n = 0;
+  let h = 2166136261;
+  for (const run of runs) {
+    const t = run.text;
+    for (let i = 0; i < t.length; i++) {
+      h = Math.imul(h ^ t.charCodeAt(i), 16777619);
+    }
+    n += t.length;
+  }
+  const key = (Math.imul(h >>> 0, 31) ^ n) >>> 0;
+  let byLine = linkCache.get(sessionId);
+  if (!byLine) {
+    byLine = new Map();
+    linkCache.set(sessionId, byLine);
+  }
+  const hit = byLine.get(key);
+  if (hit !== undefined) return hit;
+  const links = matchLineLinks(runs, n);
+  byLine.set(key, links);
+  if (byLine.size > LINK_CACHE_MAX_PER_SESSION) {
+    let drop = byLine.size - LINK_CACHE_MAX_PER_SESSION;
+    for (const k of byLine.keys()) {
+      if (drop <= 0) break;
+      byLine.delete(k);
+      drop -= 1;
+    }
+  }
+  return links;
+};
+
+/** tab 卸载 / 会话换绑时清理链接缓存（不传 sessionId 清全部） */
+export const dropTerminalLinkCache = (sessionId?: string): void => {
+  if (sessionId) linkCache.delete(sessionId);
+  else linkCache.clear();
+};
+
 /**
  * CJK / 全角宽字符判定（与 TerminalCanvas.isWide 同一判定集）：列宽换算必须与绘制侧
  * 逐字符 advance 一致。
