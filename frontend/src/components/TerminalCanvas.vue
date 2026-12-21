@@ -22,7 +22,8 @@ import { useConfigStore } from "../stores/configStore";
 import { usePaneStore } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { useCommandHistoryStore, shellClass, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
-import { getTheme, HIGHLIGHT_SWATCHES, swatchLabel } from "../theme/theme";
+import { getTheme, HIGHLIGHT_SWATCHES, swatchLabel, resolveRuleColor, type ThemePreset } from "../theme/theme";
+import { HL_KINDS, HL_RULE_BASE, getContentRuleColors, getContentSegments, dropContentHighlightCache, type ContentKind } from "../lib/contentHighlight";
 import { comboMatches } from "../lib/shortcuts";
 import { ct, setTraceSession, markCursorIssue, dumpCursorTrace } from "../lib/cursorTrace";
 import { useAiStore } from "../stores/aiStore";
@@ -264,6 +265,48 @@ const charIndexToCol = (text: string, index: number): number => {
   }
   return col;
 };
+
+// ===== 内容智能配色（日志级别 / 数字 / 时间戳 / IP / 路径的语义着色） =====
+// 片段由 lib/contentHighlight 按行匹配并缓存，这里只负责「颜色槽位 → 主题色」与绘制。
+// 仅改显示颜色，不改快照文本：复制、搜索、选区均不受影响。
+
+/** 内置类别的主题色，下标同 contentHighlight.HL_KINDS；随主题刷新（applyTermPalette） */
+let contentKindColors: string[] = [];
+/** 自定义规则的颜色（已按主题明暗解析为 CSS 色），下标 = 颜色槽位 - HL_RULE_BASE */
+let contentRuleColors: string[] = [];
+
+/** 内置类别 → 主题色：全部取主题语义色与终端 16 色板，深浅主题各自适配 */
+const contentKindColor = (t: ThemePreset, kind: ContentKind): string => {
+  switch (kind) {
+    case "error":
+      return t.ui.danger;
+    case "warn":
+      return t.ui.warning;
+    case "info":
+      return t.ui.success;
+    case "debug":
+      return t.ui.fgDim;
+    // 数字取「强调色 ∕ 前景色」的中间调：亮度与正文相近保证可读，色相拉开以便一眼区分
+    case "number":
+      return mixHex(t.ui.accent, t.term.fg, 0.5);
+    case "timestamp":
+      return t.ui.accent;
+    case "ip":
+      return t.term.ansi16[5];
+    case "path":
+      return t.term.ansi16[6];
+  }
+};
+
+/** 刷新自定义规则颜色（规则列表或主题明暗变化时调用；色板名在此解析成 CSS 色） */
+const refreshContentRuleColors = (): void => {
+  const mode = getTheme(cfg.config.theme).mode;
+  contentRuleColors = getContentRuleColors().map((c) => resolveRuleColor(c, mode) ?? DEFAULT_FG);
+};
+
+/** 片段颜色槽位 → CSS 色 */
+const contentColorOf = (slot: number): string =>
+  slot < HL_RULE_BASE ? contentKindColors[slot] : (contentRuleColors[slot - HL_RULE_BASE] ?? DEFAULT_FG);
 
 // ===== 组件状态（快照/度量均为普通变量，禁入 Vue 响应式） =====
 const panel = usePanelStore();
@@ -517,6 +560,7 @@ const reconnect = async () => {
   if (oldId) {
     cancelFoldsForSession(oldId);
     clearCommandSpans(oldId);
+    dropContentHighlightCache(oldId);
   }
   reconnecting = true;
   try {
@@ -717,11 +761,21 @@ const applyTermPalette = () => {
   AI_CAND_BG = mixHex(t.ui.accent, t.term.bg, 0.26);
   FOLD_MARK_FG = t.ui.fgDim;
   FOLD_BAR_FG = t.ui.fgMuted;
+  // 内容智能配色：内置类别取主题色，自定义规则的色板名按主题明暗重新解析
+  contentKindColors = HL_KINDS.map((kind) => contentKindColor(t, kind));
+  refreshContentRuleColors();
   // 主题切换可能改了 CSS 变量 --border-strong，同步刷新滚动条色
   SCROLLBAR_COLOR = getComputedStyle(document.documentElement).getPropertyValue("--border-strong").trim() || "#45475a";
   dirty = true;
 };
 watch(() => cfg.config.theme, applyTermPalette);
+
+// 内容智能配色开关 / 自定义规则变化 → 标脏重绘（规则变化时匹配器缓存已由 configStore 作废，
+// 这里只需按新规则刷新颜色）。规则数组由设置页整体替换，浅监听即可
+watch([() => cfg.config.contentHighlight, () => cfg.config.contentHighlightRules], () => {
+  refreshContentRuleColors();
+  dirty = true;
+});
 
 // 终端字号配置变化（设置页调整）→ 与 Ctrl+滚轮缩放走同一条重测路径
 watch(
@@ -826,6 +880,8 @@ const drawBoldRange = (
   const end = c0 + width;
   const baseY = rowY + cellH - (cellH - fontPx) / 2 - 2;
   ctx.textAlign = "left";
+  // 内容智能配色：命令文字落在着色片段内的部分跟随片段颜色（与底层文字一致），其余仍为 run 原色
+  const segs = contentHighlightOn() ? getContentSegments(props.sessionId ?? "", line.runs) : null;
   let col = 0;
   for (const run of line.runs) {
     const runStart = col;
@@ -833,22 +889,159 @@ const drawBoldRange = (
     if (col <= c0) continue;
     if (runStart >= end) break;
     const segStart = Math.max(c0, runStart);
-    const sub = sliceRunCells(run.text, segStart - runStart, Math.min(end, col) - runStart);
-    if (!sub) continue;
     const boldFlag = (run.flags & 1) !== 0;
     const italic = (run.flags & 2) !== 0;
-    ctx.globalAlpha = (run.flags & 4) !== 0 ? 0.55 : 1;
-    ctx.font = italic ? `italic bold ${FONT}` : `bold ${FONT}`;
     let fg = resolveColor(run.fg);
     if (boldFlag && run.fg >= 2 && run.fg <= 9) fg = palette(run.fg - 2 + 8);
-    ctx.fillStyle = fg;
-    let x = gw + segStart * cellW;
-    for (const ch of sub) {
-      ctx.fillText(ch, x, baseY);
-      x += isWide(ch.codePointAt(0) ?? 0) ? cellW * 2 : cellW;
-    }
+    drawPieceSplit(
+      run,
+      segStart - runStart,
+      Math.min(end, col) - runStart,
+      runStart,
+      italic ? `italic bold ${FONT}` : `bold ${FONT}`,
+      (run.flags & 4) !== 0 ? 0.55 : 1,
+      fg,
+      gw + segStart * cellW,
+      baseY,
+      segs,
+      true,
+    );
   }
   ctx.globalAlpha = 1;
+};
+
+/**
+ * 绘制一段同色文字：纯窄字符整串一次 fillText；含宽字符时逐字符对齐网格（与 drawRun 同策略）。
+ * perChar 为 true 时始终逐字符绘制——命令粗体叠加层沿用逐字画法，保持与引入内容配色前一致。
+ */
+const fillCells = (text: string, fg: string, x: number, baseY: number, perChar: boolean): void => {
+  const c = ctx;
+  if (!c || !text) return;
+  let hasWide = perChar;
+  if (!hasWide) {
+    for (const ch of text) {
+      if (isWide(ch.codePointAt(0) ?? 0)) {
+        hasWide = true;
+        break;
+      }
+    }
+  }
+  c.fillStyle = fg;
+  if (!hasWide) {
+    c.fillText(text, x, baseY);
+    return;
+  }
+  for (const ch of text) {
+    c.fillText(ch, x, baseY);
+    x += isWide(ch.codePointAt(0) ?? 0) ? cellW * 2 : cellW;
+  }
+};
+
+/** 行片段表（[c0,c1,slot] × n，按 c0 升序）是否与显示列区间 [c0,c1) 有交集 */
+const segmentsOverlap = (segs: Int32Array, c0: number, c1: number): boolean => {
+  for (let i = 0; i < segs.length; i += 3) {
+    if (segs[i] >= c1) return false;
+    if (segs[i + 1] > c0) return true;
+  }
+  return false;
+};
+
+/**
+ * 内容智能配色是否作用于当前画面：开关开启 + 有会话 + 非 alt-screen。
+ * vim / top 等全屏程序的界面是程序自己排版的，染色只会破坏其对齐与配色，故不启用。
+ */
+const contentHighlightOn = (): boolean =>
+  !!snapshot && !snapshot.is_alt && !!props.sessionId && cfg.config.contentHighlight;
+
+/**
+ * 按「内容着色片段」分段绘制一个 run 的显示列区间 [a,b)（相对 run 起点）：
+ * 落在片段内的字符用片段颜色，其余用 baseFg。
+ * 只有前景与背景都是默认色的 run 才让片段接管——带 ANSI 颜色的单元格保持原色
+ * （ls / git diff / 彩色日志框架不被覆盖）。segs 为 null 或空时等价于整段 baseFg 一次绘制。
+ * 每段的 x 按列号直接换算而非累加推进：即便 sliceRunCells 因宽字符被边界截断而少返回字符，
+ * 后续段也不会左移错位。
+ */
+const drawPieceSplit = (
+  run: RunSnapshot,
+  a: number,
+  b: number,
+  /** run 起始的行内显示列（片段表基于整行坐标） */
+  runCol: number,
+  font: string,
+  alpha: number,
+  baseFg: string,
+  /** 显示列 a 的像素 x */
+  startX: number,
+  baseY: number,
+  segs: Int32Array | null,
+  perChar: boolean,
+): void => {
+  const c = ctx;
+  if (!c || b <= a) return;
+  c.font = font;
+  c.globalAlpha = alpha;
+  const at = (col: number) => startX + (col - a) * cellW;
+  let cur = a;
+  if (segs && segs.length > 0 && run.fg === 0 && run.bg === 1) {
+    for (let i = 0; i < segs.length; i += 3) {
+      const s0 = segs[i] - runCol;
+      if (s0 >= b) break;
+      const s1 = segs[i + 1] - runCol;
+      if (s1 <= cur) continue;
+      const gapEnd = Math.min(s0, b);
+      if (gapEnd > cur) {
+        fillCells(sliceRunCells(run.text, cur, gapEnd), baseFg, at(cur), baseY, perChar);
+        cur = gapEnd;
+      }
+      if (cur >= b) break;
+      const segEnd = Math.min(s1, b);
+      fillCells(sliceRunCells(run.text, cur, segEnd), contentColorOf(segs[i + 2]), at(cur), baseY, perChar);
+      cur = segEnd;
+      if (cur >= b) break;
+    }
+  }
+  if (cur < b) fillCells(sliceRunCells(run.text, cur, b), baseFg, at(cur), baseY, perChar);
+  c.globalAlpha = 1;
+};
+
+/**
+ * 画一行的全部 run。内容智能配色开启且该行有着色片段时，默认色 run 按片段拆分绘制；
+ * 开关关闭 / alt-screen / 行无片段时与原先逐 run drawRun 完全一致，不增加热路径开销
+ * （行内容键是逐码元整数运算，零分配；片段表命中缓存后不再跑正则）。
+ */
+const drawLineText = (line: RowLine, rowY: number, startX: number): void => {
+  const segs = contentHighlightOn() ? getContentSegments(props.sessionId ?? "", line.runs) : null;
+  if (!segs || segs.length === 0) {
+    let x = startX;
+    for (const run of line.runs) x = drawRun(run, rowY, x);
+    return;
+  }
+  const baseY = rowY + cellH - (cellH - fontPx) / 2 - 2;
+  let col = 0;
+  for (const run of line.runs) {
+    const w = textCells(run.text);
+    const x = startX + col * cellW;
+    if (run.bg === 1 && run.fg === 0 && segmentsOverlap(segs, col, col + w)) {
+      // 与 drawRun 相同的字体 / 透明度设置；背景为默认色无需铺底（片段接管的前景不再做 bold 提亮）
+      const italic = (run.flags & 2) !== 0;
+      drawPieceSplit(
+        run,
+        0,
+        w,
+        col,
+        italic ? `italic ${FONT}` : FONT,
+        (run.flags & 4) !== 0 ? 0.55 : 1,
+        DEFAULT_FG,
+        x,
+        baseY,
+        segs,
+        false,
+      );
+    } else {
+      drawRun(run, rowY, x);
+    }
+    col += w;
+  }
 };
 
 /**
@@ -2285,10 +2478,7 @@ const draw = () => {
       if (line.line_no <= cursorLn) drawGutter(line.line_no, line.timestamp, rowY);
       // 整屏内容右移标记区宽度，标记区里按行画折叠按钮 / 层级竖线
       drawLineMarker(line, rowY);
-      let x = gw + contentShiftX();
-      for (const run of line.runs) {
-        x = drawRun(run, rowY, x);
-      }
+      drawLineText(line, rowY, gw + contentShiftX());
     }
   } else {
     for (const line of snapshot.lines) {
@@ -2296,10 +2486,7 @@ const draw = () => {
       // gutter：时间（最左侧，方括号括起）+ 行号（右对齐）；alt-screen 或关闭时不画
       if (line.row <= inputRow) drawGutter(line.line_no, line.timestamp, rowY);
       drawLineMarker(line, rowY);
-      let x = gw + contentShiftX();
-      for (const run of line.runs) {
-        x = drawRun(run, rowY, x);
-      }
+      drawLineText(line, rowY, gw + contentShiftX());
     }
   }
 
@@ -6078,6 +6265,7 @@ onUnmounted(() => {
   if (resizeTimer) clearTimeout(resizeTimer);
   resetFoldViewLocal();
   if (props.sessionId) dropSnapshot(props.sessionId);
+  if (props.sessionId) dropContentHighlightCache(props.sessionId);
   // 注意：这里不 close_session —— tab 拖拽分屏也会销毁重建本组件，
   // 会话关闭由 PaneView 的显式「× 关闭 tab」处理器负责。
 });

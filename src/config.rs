@@ -158,6 +158,20 @@ impl Default for AiConfig {
     }
 }
 
+/// 内容高亮自定义规则：对匹配片段按指定颜色着色（前端渲染层叠加，不改文本）。
+///
+/// 内置类别（日志级别 / 数字 / 时间戳等）在前端硬编码，这里只补充用户自定义场景，
+/// 与 `password_prompt_rules` 同思路：非法正则由前端匹配侧忽略，不阻断保存。
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ContentHighlightRule {
+    /// 正则表达式（前端按大小写不敏感编译，在界面线程执行）
+    pub pattern: String,
+    /// 颜色：色板名（red / orange / yellow / green / cyan / blue / purple / pink，前端按主题
+    /// 明暗取对应变体，保证深浅主题下都可读）或自定 `#rrggbb`；其它取值在 sanitize 时丢弃
+    pub color: String,
+}
+
 /// 应用配置（config.yaml 的完整结构）
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -222,6 +236,13 @@ pub struct AppConfig {
     /// 内置规则已覆盖 sudo / su / ssh / git 与中文「密码 / 口令」提示，这里只补充特殊场景；
     /// 空列表 = 仅用内置规则。会话启动时读取，修改后对新开终端生效。
     pub password_prompt_rules: Vec<String>,
+    /// 终端内容智能配色总开关（默认开启）：对日志级别 / 数字 / 时间戳 / IP / 路径等
+    /// 做「只染默认前景单元格」的语义着色；已有 ANSI 颜色的输出保持原色不被覆盖。
+    /// 纯前端渲染层实现，关闭后立即恢复原色。
+    pub content_highlight: bool,
+    /// 内容高亮自定义规则：每条「正则 + 颜色」，命中片段按颜色重涂；
+    /// 优先级高于内置类别。非法正则由前端忽略，非法颜色在 sanitize 时丢弃。
+    pub content_highlight_rules: Vec<ContentHighlightRule>,
     /// 「git commit 时 AI 辅助」提示是否已使用过：用过一次后不再自动弹气泡（默认 false）。
     pub git_ai_hint_seen: bool,
     /// 启动后自动检查更新：默认开启；发现新版本时弹窗提醒，关闭后仍可手动检查。
@@ -259,6 +280,8 @@ impl Default for AppConfig {
             x11_xserver_path: String::new(),
             warn_root: true,
             password_prompt_rules: Vec::new(),
+            content_highlight: true,
+            content_highlight_rules: Vec::new(),
             git_ai_hint_seen: false,
             auto_check_update: true,
             ai: AiConfig::default(),
@@ -297,6 +320,23 @@ impl AppConfig {
             .into_iter()
             .map(|rule| rule.trim().to_string())
             .filter(|rule| !rule.is_empty() && rule.chars().count() <= 256)
+            .take(32)
+            .collect();
+        // 内容高亮自定义规则：正则去空白、颜色收敛为小写且须为色板名或 #rrggbb；
+        // 条数与单条长度上限与密码提示规则一致，避免超长正则拖慢前端逐行匹配
+        self.content_highlight_rules = std::mem::take(&mut self.content_highlight_rules)
+            .into_iter()
+            .filter_map(|mut rule| {
+                rule.pattern = rule.pattern.trim().to_string();
+                rule.color = rule.color.trim().to_lowercase();
+                if rule.pattern.is_empty()
+                    || rule.pattern.chars().count() > 256
+                    || !is_valid_rule_color(&rule.color)
+                {
+                    return None;
+                }
+                Some(rule)
+            })
             .take(32)
             .collect();
         // AI 配置：去空白；地址留空表示未配置（提交时提示用户先填写），超长视为误填清空
@@ -446,6 +486,17 @@ warnRoot: {warn_root}
 # 留空 `[]` = 仅使用内置规则。会话启动时读取，修改后对新开终端生效。
 passwordPromptRules: {password_prompt_rules}
 
+# 终端内容智能配色（默认 true）：对日志级别（error/warn/info/debug）、数字与十六进制、
+# 时间戳 / IP / 路径等做语义着色，便于扫读定位；只染「无 ANSI 显式颜色」的单元格，
+# ls / git diff 等彩色输出保持原色；vim/top 等全屏程序自动禁用。false = 完全关闭。
+contentHighlight: {content_highlight}
+
+# 内容高亮自定义规则：每条「正则 + 颜色」，命中片段按颜色显示，优先级高于内置类别。
+# 正则按大小写不敏感编译、在界面线程执行（请避免 (a+)+ 这类易回溯爆炸的写法）；
+# 非法正则会被忽略（设置页会标出）。颜色为色板名（red | orange | yellow | green | cyan |
+# blue | purple | pink，按主题明暗自动取变体）或 #rrggbb。留空 `[]` = 仅使用内置类别。
+contentHighlightRules: {content_highlight_rules}
+
 # 「git commit 时 AI 辅助」气泡是否已使用过：false=下次提交仍会提示（默认），
 # true=使用过一次 AI 生成提交信息后不再自动提示。
 gitAiHintSeen: {git_ai_hint_seen}
@@ -530,6 +581,8 @@ shortcuts:
             x11_xserver_path = yaml_quoted(&self.x11_xserver_path),
             warn_root = self.warn_root,
             password_prompt_rules = yaml_string_list(&self.password_prompt_rules),
+            content_highlight = self.content_highlight,
+            content_highlight_rules = yaml_rule_list(&self.content_highlight_rules),
             git_ai_hint_seen = self.git_ai_hint_seen,
             auto_check_update = self.auto_check_update,
             ai_base_url = yaml_quoted(&self.ai.base_url),
@@ -570,6 +623,34 @@ fn yaml_string_list(values: &[String]) -> String {
     for value in values {
         out.push_str("\n  - ");
         out.push_str(&yaml_quoted(value));
+    }
+    out
+}
+
+/// 内容高亮规则的颜色是否合法：`#rrggbb`，或前端 `RULE_SWATCHES` 定义的 8 个色板名之一
+/// （red / orange / yellow / green / cyan / blue / purple / pink）。色板名对应的具体色值
+/// 由前端按主题明暗解析，这里只做白名单校验，避免保存前端无法解析的名字。
+fn is_valid_rule_color(color: &str) -> bool {
+    if let Some(hex) = color.strip_prefix('#') {
+        return hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    matches!(
+        color,
+        "red" | "orange" | "yellow" | "green" | "cyan" | "blue" | "purple" | "pink"
+    )
+}
+
+/// 内容高亮规则渲染为 YAML 块列表（每条 pattern/color 两个字段）；空列表输出 `[]`
+fn yaml_rule_list(rules: &[ContentHighlightRule]) -> String {
+    if rules.is_empty() {
+        return "[]".to_string();
+    }
+    let mut out = String::new();
+    for rule in rules {
+        out.push_str("\n  - pattern: ");
+        out.push_str(&yaml_quoted(&rule.pattern));
+        out.push_str("\n    color: ");
+        out.push_str(&yaml_quoted(&rule.color));
     }
     out
 }
@@ -1163,6 +1244,67 @@ mod tests {
         // 上限 3600 秒（60 分钟）：再长已经失去「短于 NAT 回收时间」的意义
         assert_eq!(c.keepalive_secs, 3600);
         assert_eq!(c.cursor_style, "bar");
+    }
+
+    #[test]
+    fn sanitize_content_highlight_rules() {
+        // 默认开启且无自定义规则：老配置缺字段时 serde default 自动补全
+        let def = AppConfig::default();
+        assert!(def.content_highlight);
+        assert!(def.content_highlight_rules.is_empty());
+
+        let mut c = AppConfig {
+            content_highlight_rules: vec![
+                ContentHighlightRule {
+                    pattern: "  kube.*failed  ".into(),
+                    color: "#FF4D4F".into(),
+                },
+                // 空正则与非法颜色都应被丢弃，防止手改 config.yaml 塞入脏数据
+                ContentHighlightRule {
+                    pattern: String::new(),
+                    color: "#22d36b".into(),
+                },
+                // 非法颜色（既非 #rrggbb 也非色板名）同样丢弃
+                ContentHighlightRule {
+                    pattern: "token".into(),
+                    color: "rgb(1,2,3)".into(),
+                },
+                ContentHighlightRule {
+                    pattern: "\ttimeout  ".into(),
+                    color: "BLUE".into(),
+                },
+                // 不在色板白名单内的名字同样丢弃（前端无法解析成主题色）
+                ContentHighlightRule {
+                    pattern: "foo".into(),
+                    color: "chartreuse".into(),
+                },
+            ],
+            ..Default::default()
+        };
+        c.sanitize();
+        assert_eq!(c.content_highlight_rules.len(), 2);
+        // 正则去首尾空白、颜色统一小写
+        assert_eq!(c.content_highlight_rules[0].pattern, "kube.*failed");
+        assert_eq!(c.content_highlight_rules[0].color, "#ff4d4f");
+        assert_eq!(c.content_highlight_rules[1].pattern, "timeout");
+        assert_eq!(c.content_highlight_rules[1].color, "blue");
+    }
+
+    #[test]
+    fn commented_yaml_round_trips_content_highlight_rules() {
+        let cfg = AppConfig {
+            content_highlight_rules: vec![ContentHighlightRule {
+                pattern: "kube.*failed".into(),
+                color: "#ff4d4f".into(),
+            }],
+            ..Default::default()
+        };
+        let text = cfg.to_commented_yaml();
+        assert!(text.contains("contentHighlight: true"));
+        // 生成的块列表必须能被 serde_yaml 原样读回（注释与缩进不破坏结构）
+        let parsed: AppConfig = serde_yaml::from_str(&text).unwrap();
+        assert_eq!(parsed.content_highlight, cfg.content_highlight);
+        assert_eq!(parsed.content_highlight_rules, cfg.content_highlight_rules);
     }
 
     #[test]

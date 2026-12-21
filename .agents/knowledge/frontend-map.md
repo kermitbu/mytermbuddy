@@ -38,7 +38,7 @@
 | `MainArea.vue` | 主区 pane 树渲染、空态欢迎页、页面型 tab 视图切换 |
 | `PaneView.vue` | 单个 pane：子标签栏、终端或页面内容、拖拽分屏、右键菜单与标签颜色色板；子标签条样式取自 `tab-bar-shared.css`、滚动行为取自 `lib/tabBarScroll.ts` |
 | `SplitBar.vue` | 分屏与侧栏宽度分割条 |
-| `TerminalCanvas.vue` | 终端 Canvas 2D 渲染、键盘/输入法/粘贴处理、选区与滚动、右键菜单（含折叠/展开当前与全部命令）、命令输出折叠虚拟视图、命令提示与 AI 提示栏（幽灵文字保留续写空格，提示可见时在提示层补画一枚与设置一致的光标，避免画布光标被续写文本盖住）、密码提示候选（订阅 `password-prompt`，候选只显示脱敏用户名，采用后调 `credential_fill_password` 由后端写入）、候选浮层在 Shell 增强（`shellEnhancement`，本地 bash / Git Bash）会话关闭以免与 ble.sh 重复、模糊 cd（`cdFuzzyMatch`，基准目录优先取进程真实 cwd——Linux `/proc`、Windows CMD/PowerShell PEB，其余回退按键推算；基准未知时不拼根目录、列目录失败不缓存以便重试；候选目录清单复用 cd 补全缓存（只含目录、已按 shell 翻译路径），SSH 解析等待上限放宽到 800ms、回显滞后时用「画面 + 按键缓冲」合成完整命令参与改写判断（按过 Tab 则保守放弃改写）；最高分并列时弹「选一个目录」浮层，Esc 按原文执行）、参数级补全（第二词起按「首词命令 + 参数」历史频次提示，复用同一套候选浮层与键位）、路径插入（订阅 `PATH_INSERT_EVENT` 与 `.term-body` 私有 MIME 拖放，按 shell 引号规则写到光标处、不发回车） |
+| `TerminalCanvas.vue` | 终端 Canvas 2D 渲染（含内容智能配色：按行片段只染默认前景/默认背景的 run，已有 ANSI 颜色保持原色，alt-screen 不生效；片段槽位按当前主题解析，切换主题即时跟随）、键盘/输入法/粘贴处理、选区与滚动、右键菜单（含折叠/展开当前与全部命令）、命令输出折叠虚拟视图、命令提示与 AI 提示栏（幽灵文字保留续写空格，提示可见时在提示层补画一枚与设置一致的光标，避免画布光标被续写文本盖住）、密码提示候选（订阅 `password-prompt`，候选只显示脱敏用户名，采用后调 `credential_fill_password` 由后端写入）、候选浮层在 Shell 增强（`shellEnhancement`，本地 bash / Git Bash）会话关闭以免与 ble.sh 重复、模糊 cd（`cdFuzzyMatch`，基准目录优先取进程真实 cwd——Linux `/proc`、Windows CMD/PowerShell PEB，其余回退按键推算；基准未知时不拼根目录、列目录失败不缓存以便重试；候选目录清单复用 cd 补全缓存（只含目录、已按 shell 翻译路径），SSH 解析等待上限放宽到 800ms、回显滞后时用「画面 + 按键缓冲」合成完整命令参与改写判断（按过 Tab 则保守放弃改写）；最高分并列时弹「选一个目录」浮层，Esc 按原文执行）、参数级补全（第二词起按「首词命令 + 参数」历史频次提示，复用同一套候选浮层与键位）、路径插入（订阅 `PATH_INSERT_EVENT` 与 `.term-body` 私有 MIME 拖放，按 shell 引号规则写到光标处、不发回车） |
 | `TerminalCanvas.vue` 配套 | `RootWarningOverlay.vue`（root 警告遮罩）、`X11MissingDialog.vue`（X11 缺失提示）、`GitAiToast.vue`（AI 提交气泡）、`BroadcastBar.vue`（群发输入栏） |
 | `SessionPanel.vue` / `GroupTree.vue` / `NewHostDialog.vue` | 会话管理双层面板（主机列表 + 会话详情）、主机分组树、新建主机对话框 |
 | `SftpPanel.vue` | 文件管理：本地/SFTP 目录树、文件操作、右键「插入路径到终端」与拖拽到终端插入路径（本地与远端路径都走终端侧引号规则）、远程编辑冲突提示 |
@@ -68,6 +68,7 @@
 | 文件 | 职责 |
 | --- | --- |
 | `commands.ts` | 命令中心命令集合（`useCommandItems`），`run()` 直接调用 store / invoke |
+| `contentHighlight.ts` | 终端内容智能配色匹配器：按行匹配日志级别（error/warn/info/debug 整词）、数字/十六进制/百分比、时间戳、IPv4、路径/URL 与自定义正则规则，返回 `[c0,c1,slot]` 片段表；按 `(sessionId, 行内容 FNV 指纹)` 缓存（命中零正则），规则变化时重编译并清缓存；只输出颜色槽位，主题色由画布解析 |
 | `shortcuts.ts` | 快捷键字符串归一化、组合匹配与环境判断 |
 | `shortcutConflicts.ts` | 快捷键冲突检测（与默认键位、shell 键位比对） |
 | `statusTips.ts` | 状态栏 / 标题栏提示轮播文案，按 shell 过滤 |
@@ -83,7 +84,7 @@
 
 ## 主题（`frontend/src/theme/`）
 
-- `theme.ts`：主题预设（`ThemePreset`：`ui` 语义色 + `TermTheme` 终端 16 色板 + `mode: "dark" | "light"`）；切换主题只改 `:root` CSS 变量，终端 Canvas 读取结构化色板重绘。
+- `theme.ts`：主题预设（`ThemePreset`：`ui` 语义色 + `TermTheme` 终端 16 色板 + `mode: "dark" | "light"`）；切换主题只改 `:root` CSS 变量，终端 Canvas 读取结构化色板重绘。另含内容高亮自定义规则的色板 `RULE_SWATCHES` 与 `resolveRuleColor`（色板名按主题明暗解析成 CSS 色，`#rrggbb` 原样返回）。
 - `bootTheme.ts`：启动底色预写入，避免浅色主题启动闪深色。
 - `nerdIcons.ts` / `nerd-font.css`：文件类型 Nerd Font 图标映射与字体声明（字体文件在 `frontend/src/assets/fonts/`）。
 

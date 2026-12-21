@@ -13,6 +13,7 @@ import { readBootTheme } from "../theme/bootTheme";
 import { setTraceEnabled } from "../lib/cursorTrace";
 import { splitCombos } from "../lib/shortcuts";
 import { readCachedLocale, setLocale } from "../lib/i18n";
+import { setContentHighlightRules } from "../lib/contentHighlight";
 
 /** 快捷键（字符串格式如 `Ctrl+Shift+P`，支持逗号分隔多组合键；空串=禁用） */
 export interface ShortcutConfig {
@@ -49,6 +50,14 @@ export interface AiConfig {
   commitFormat: string;
   /** 功能号默认值（AI 提交气泡里预填、可改）；留空则模板中的 `{id}` 处不追加内容 */
   commitIssue: string;
+}
+
+/** 内容高亮自定义规则（与 Rust `ContentHighlightRule` 字段一一对应） */
+export interface ContentHighlightRule {
+  /** 正则表达式（大小写不敏感，在界面线程执行） */
+  pattern: string;
+  /** 颜色：色板名（见 theme.ts 的 RULE_SWATCHES）或 #rrggbb */
+  color: string;
 }
 
 /** 与 Rust `config::AppConfig` 字段一一对应（camelCase） */
@@ -92,6 +101,11 @@ export interface AppConfig {
   /** 密码提示自定义匹配规则：每行一条正则（大小写不敏感），空数组 = 仅用内置规则；
    *  会话启动时读取，修改后对新开终端生效 */
   passwordPromptRules: string[];
+  /** 终端内容智能配色总开关（默认开启）：日志级别 / 数字 / 时间戳 / IP / 路径语义着色，
+   *  只作用于无 ANSI 颜色的单元格，全屏程序（alt-screen）下不生效 */
+  contentHighlight: boolean;
+  /** 内容高亮自定义规则：正则 + 颜色（色板名或 #rrggbb），优先于内置类别；非法正则被忽略 */
+  contentHighlightRules: ContentHighlightRule[];
   /** 「git commit 时 AI 辅助」气泡是否已使用过：用过一次后不再自动提示 */
   gitAiHintSeen: boolean;
   /** 启动后自动检查更新（默认开启）：发现新版本时弹窗提醒；关闭后仍可手动检查 */
@@ -127,6 +141,8 @@ export const DEFAULT_CONFIG: AppConfig = {
   x11XserverPath: "",
   warnRoot: true,
   passwordPromptRules: [],
+  contentHighlight: true,
+  contentHighlightRules: [],
   gitAiHintSeen: false,
   autoCheckUpdate: true,
   ai: {
@@ -184,6 +200,8 @@ function mergeShortcuts(
 const normalize = (raw: Partial<AppConfig>): AppConfig => ({
   ...DEFAULT_CONFIG,
   ...raw,
+  // 规则列表必须是数组：手改配置写错类型时整组回落为空，避免编辑器 / 匹配器遍历时抛错
+  contentHighlightRules: Array.isArray(raw.contentHighlightRules) ? raw.contentHighlightRules : [],
   ai: { ...DEFAULT_CONFIG.ai, ...(raw.ai ?? {}) },
   shortcuts: mergeShortcuts(raw.shortcuts),
 });
@@ -275,6 +293,14 @@ export const useConfigStore = defineStore("config", () => {
   watch(
     () => config.value.enableDiagnostics,
     (v) => setTraceEnabled(v),
+  );
+
+  // 内容高亮自定义规则 → 匹配器：重编译正则并作废按行缓存的着色片段（规则变了旧片段必须丢弃）。
+  // 设置页编辑器每次整体替换规则数组，浅监听即可，不做深度遍历
+  watch(
+    () => config.value.contentHighlightRules,
+    (rules) => setContentHighlightRules(rules),
+    { immediate: true },
   );
 
   // 首帧即应用默认变量，避免组件样式引用 var() 时短暂失效

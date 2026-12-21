@@ -2,6 +2,19 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-21 终端内容智能配色：日志级别 / 数字 / 时间戳 / IP / 路径与自定义规则
+- 背景/动机：终端日志整屏同色时很难扫读定位关键内容；对标 WindTerm 实现语义着色，同时不能破坏 ls --color、git diff 等已有 ANSI 配色，也不改后端快照与 IPC 热路径。
+- 关键改动点：
+  - `src/config.rs`：`AppConfig` 新增 `content_highlight`（默认 true）与 `content_highlight_rules: Vec<ContentHighlightRule>`（`pattern` + `color`，最多 32 条、正则 ≤256 字符）；`sanitize` 去空白、颜色转小写并校验为色板名或 `#rrggbb`；YAML 模板输出注释与块列表。
+  - `frontend/src/lib/contentHighlight.ts`（新增）：内置模式按优先级抢占（自定义规则 > 时间戳 > IPv4 > URL / Windows / Unix 路径 > 日志级别整词（排除 `error.log` 这类带扩展名的文件名）> 数字 / 十六进制 / 百分比），输出 `[c0,c1,slot]` 显示列片段表；按 `(sessionId, 行文本 FNV 指纹 + 长度)` 缓存，单会话最多 2048 行，规则变更或 tab 卸载时清理；非法正则编译为 null 永不命中。
+  - `frontend/src/components/TerminalCanvas.vue`：`drawLineText` / `drawPieceSplit` 只把片段颜色作用在「前景与背景均为默认色」的 run 上，已有 ANSI 显式颜色的单元格保持原色；alt-screen 与总开关关闭时跳过着色；命令粗体重绘同步跟随片段颜色；内置类别色取主题语义色 / 终端色板，自定义色板名按主题明暗解析，切换主题即时刷新；选区 / 搜索 / 标记叠加层与复制文本不受影响。
+  - `frontend/src/theme/theme.ts`：新增 `RULE_SWATCHES` 色板与 `resolveRuleColor`（色板名按 dark/light 取可读变体，`#rrggbb` 原样返回）。
+  - `frontend/src/stores/configStore.ts`：`AppConfig` / `DEFAULT_CONFIG` / `normalize` 增加两个字段；监听规则变化调用 `setContentHighlightRules` 重编译并清缓存。
+  - `frontend/src/components/SettingsPage.vue` + `frontend/src/lib/i18n.ts`：「终端」分组新增「内容高亮」总开关与自定义规则编辑器（正则输入、色点、色板下拉、删除、最多 32 条），非法正则标红并提示行号但不阻断保存；中英文案补齐。
+- 约束与权衡：着色只作用于默认前景/背景的单元格，代价是 logback 等自带颜色的日志框架中关键字不会被重复染色，换来 ls / git diff / 彩色框架输出不被破坏（AC5）；逐行指纹缓存避免每帧跑正则，终端热路径无 clone、无新增依赖、无新快捷键。
+- 知识同步：`.agents/knowledge/data-and-storage.md` 补充 `contentHighlight` / `contentHighlightRules` 字段与颜色约束；`.agents/knowledge/frontend-map.md` 补充 `contentHighlight.ts`、`TerminalCanvas.vue` 着色说明与 `theme.ts` 色板。
+- 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零告警、`cargo test config::` 14 项通过（含新增 sanitize 与 YAML 往返测试）、`npm --prefix ./frontend run build` 通过（vue-tsc 零 error）。需实机确认：①设置页开关关闭后新旧输出立即恢复原色；②ERROR/WARN/INFO 行整词着色且 `errorbar` 不被误染；③数字 / 百分比 / 0x 十六进制为统一弱对比色，时间戳 / IPv4 / 路径 / URL 各自区分；④ls --color、git diff 与 vim/htop 行为不受影响；⑤自定义正则命中着色、非法正则标红提示且被忽略；⑥选区 / 搜索高亮 / 手动标记 / 命令粗体叠加正常、复制文本不变；⑦cat 大日志滚动流畅、切换深浅主题着色即时跟随。
+
 ## 2026-12-20 发版脚本补上两个 npm lock 的版本同步
 - 背景/动机：发版脚本的 MyTerm 预设只同步 6 个版本文件，`package-lock.json` 与 `frontend/package-lock.json` 一直没被改过——发版时前者根版本还停在 `0.8.3`、后者停在 `0.9.5`，与 `package.json` 的 `0.10.2` 不一致。根因是 lock 顶部的 `version` 由 npm 在安装时按 `package.json` 回填，而构建阶段 `node_modules` 已存在、跳过 `npm install`，npm 始终没机会写回；手工改文本又容易波及依赖自身的版本号。
 - 关键改动点：
@@ -265,36 +278,10 @@
 - 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings -A clippy::needless_range_loop`、`cargo test dir_compare` 均通过。需实机确认：批量穿梭吞吐提升、跳过文件的目标目录无异常残留、冲突决策仍正确。
 
 ## 2026-12-20 文件穿梭性能 3/5：缓存远端已确认父目录
-- 背景/动机：并行化后 `ensure_parent` 对每个文件的每一级远端路径都做一次 `metadata`；同一目录下批量复制几十上百个文件时，这些往返完全重复，是本机中转延迟的主要来源之一。
-- 关键改动点：
-  - `src/dir_compare.rs`：`ensure_parent` 增加 `known_dirs: &StdMutex<HashSet<String>>` 参数，命中缓存直接跳过 `metadata`，逐级确认后把该级目录写入集合；`TransferShared` 新增 `known_dirs` 并在 `transfer_one` 传入。
-  - `HashSet` 只用路径字符串作键：单次传输只有一个目标端点，路径唯一标识目录；锁仅覆盖查询与插入，不跨越 await；并行 worker 同时建同一目录仍是幂等（create_dir 失败后复查 metadata）。
-- 约束与权衡：缓存为 transfer 级生命周期，任务结束随 `TransferShared` 一起释放；只缓存「已确认存在」的目录，不缓存失败状态，避免一次失败污染后续文件；本机端点沿用 `create_dir_all`，无需缓存。内存开销与目录层级数成正比，远小于文件字节缓冲。
-- 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings -A clippy::needless_range_loop`、`cargo test dir_compare` 均通过。需实机确认：同一远端目录下批量穿梭的进度连续、无「目录已存在」类错误、目标目录结构正确。
-
-## 2026-12-20 文件穿梭性能 2/5：批量文件有界并行传输
-- 背景/动机：原 `run_transfer` 逐文件串行，每个文件的 stat / open / close 都是一次远端往返，批量小文件时延迟线性累加；本机中转两端都走 SFTP，往返成本尤其明显。
-- 关键改动点：
-  - `src/dir_compare.rs`：新增 `TransferShared`（原子任务下标 `next`、完成/字节/跳过计数器、取消标记、首错槽、`decision` 锁）与 `transfer_worker`；`run_transfer` 起 4 个 worker 从共享下标领取文件，冲突决策经 `tokio::Mutex<DecisionState>` 串行化（覆盖 sticky 读写与弹窗等待），取消 / 错误经 `abort` watch 广播，worker 在下一个块边界停下；单文件逻辑抽为 `transfer_one`。
-  - 远端建父目录在 `create_dir` 失败后复查 metadata，容忍并行 worker 同时创建同一目录；进度 `files` 字段保持「已完成文件数」语义，由原子计数器统计。
-  - `cancelled` 用独立 `AtomicBool`，与错误中止区分：用户/冲突取消发 `done(cancelled=true)`，致命错误发 `error`，不再混淆。
-- 约束与权衡：并行度固定 4，换取小文件批量吞吐，代价是同一连接上多文件句柄并发（russh-sftp 内部 DashMap 管理请求 ID，线程安全）；冲突仍一次只弹一个窗、sticky 决策对所有 worker 立即生效；取消在块边界生效、已写入文件不回滚；事件契约与前端字段不变，前端无需改动。worker panic 通过 JoinHandle 兜底上报 error。
-- 知识同步：`.agents/knowledge/architecture.md` 的 `dir_compare.rs` 条目补充「批量有界并行、冲突决策串行化」。
-- 验证：`cargo check` 通过；`cargo clippy --all-targets --all-features -- -D warnings -A clippy::needless_range_loop` 通过（仅豁免基线既有 `terminal/mod.rs` 告警），`cargo test dir_compare` 2 项通过。需实机确认：批量穿梭进度连续、冲突弹窗一次一个且 sticky 生效、取消在块边界停下、无重复 error 事件。
-
-## 2026-12-20 文件穿梭性能 1/5：SFTP 传输写包 32KB → 256KB
-- 背景/动机：russh-sftp 默认首选写包 32KB，一个 64KB 块被拆成两个 WRITE，高延迟链路下往返次数翻倍，拖慢本机中转的远端写入侧。
-- 关键改动点：
-  - `src/sftp.rs`：新增 `open_sftp_for_transfer`，用 `SftpSession::new_with_config` 把 `max_write_packet_len` 提到 256KB；`max_packet_len` 沿用库默认（已 256KB），不抬高读包上限；既有 `open_sftp` 不变。
-  - `src/dir_compare.rs`：`sftp_for` 改用新构造器，穿梭两端的 SFTP 会话都放大写包。
-- 约束与权衡：只改传输专用连接，文件管理器等低频 SFTP 操作不受影响；服务端若经 `limits@openssh.com` 声明更小的 `write_len`，russh-sftp 会按服务端上限收敛，不会越界发包，因此实际收益取决于服务端支持。无新依赖、无协议变更。
-- 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo fmt --all --check` 通过；需实机确认：高延迟 SSH 链路上远端↔远端/远端→本机穿梭吞吐较此前提升，且不出现 `write_len` 相关的服务端拒绝。
-
-## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 180 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 183 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

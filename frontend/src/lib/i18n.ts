@@ -196,6 +196,19 @@ const baseZh: Record<string, string> = {
     "终端出现密码提示时光标行会弹出「已保存密码」候选，选中后由后端直接写入。内置规则已覆盖 sudo / su / ssh / git 与中文「密码 / 口令」提示，这里每行补一条正则（大小写不敏感）；留空只用内置规则，非法正则会标红并被忽略。修改后对新开终端生效。",
   "settings.passwordPromptRules.placeholder": "每行一条正则，例如 ^请输入动态码：",
   "settings.passwordPromptRules.invalid": "第 {lines} 行正则无效，将被忽略",
+  "settings.contentHighlight.name": "内容高亮",
+  "settings.contentHighlight.desc":
+    "对终端输出做语义着色：日志级别（error/warn/info/debug）、数字与十六进制、时间戳、IPv4、路径与 URL 与普通文字区分，便于扫读定位。只染没有 ANSI 显式颜色的文字，ls / git diff 等彩色输出保持原色；vim / top 等全屏程序不生效。关闭后立即恢复原色。",
+  "settings.contentHighlight.toggle": "开启 / 关闭内容高亮",
+  "settings.contentHighlightRules.name": "内容高亮自定义规则",
+  "settings.contentHighlightRules.desc":
+    "每条「正则 + 颜色」，命中片段按所选颜色显示，优先级高于内置类别。正则按大小写不敏感匹配，在界面线程逐行执行，请避免 (a+)+ 这类易回溯爆炸的写法；非法正则会标红并被忽略。颜色按当前主题明暗自动取可读变体。",
+  "settings.contentHighlightRules.patternPlaceholder": "正则，例如 kube.*failed",
+  "settings.contentHighlightRules.patternLabel": "规则正则",
+  "settings.contentHighlightRules.colorLabel": "规则颜色",
+  "settings.contentHighlightRules.remove": "删除该规则",
+  "settings.contentHighlightRules.add": "添加规则",
+  "settings.contentHighlightRules.invalid": "第 {lines} 条正则无效，将被忽略",
   "settings.defaultShell.name": "默认 Shell",
   "settings.defaultShell.desc":
     "新建本地终端时使用的 shell，只列本机已安装项（资源管理器右键打开时同样使用）。",
@@ -509,6 +522,19 @@ const baseEn: Record<string, string> = {
     "When a password prompt appears, a list of saved credentials pops up at the cursor; picking one writes it from the backend directly. Built-in rules already cover sudo / su / ssh / git and Chinese prompts. Add one case-insensitive regex per line, or leave empty to use built-in rules only. Invalid regexes are highlighted and ignored. Changes apply to new terminals.",
   "settings.passwordPromptRules.placeholder": "One regex per line, e.g. ^Enter OTP:",
   "settings.passwordPromptRules.invalid": "Line {lines}: invalid regex, will be ignored",
+  "settings.contentHighlight.name": "Content highlighting",
+  "settings.contentHighlight.desc":
+    "Colors terminal output by meaning: log levels (error/warn/info/debug), numbers and hex, timestamps, IPv4, paths and URLs stand out from plain text for faster log scanning. Only text without an explicit ANSI color is recolored, so colored output such as ls / git diff keeps its own colors; full-screen programs such as vim / top are not affected. Turning it off restores the original colors immediately.",
+  "settings.contentHighlight.toggle": "Turn content highlighting on / off",
+  "settings.contentHighlightRules.name": "Custom content highlight rules",
+  "settings.contentHighlightRules.desc":
+    "Each rule is a regex plus a color; matches are drawn in that color and take precedence over built-in categories. Regexes are case-insensitive and run line by line on the UI thread, so avoid backtracking-heavy patterns such as (a+)+. Invalid regexes are highlighted and ignored. Colors follow the current theme for readability.",
+  "settings.contentHighlightRules.patternPlaceholder": "Regex, e.g. kube.*failed",
+  "settings.contentHighlightRules.patternLabel": "Rule regex",
+  "settings.contentHighlightRules.colorLabel": "Rule color",
+  "settings.contentHighlightRules.remove": "Remove this rule",
+  "settings.contentHighlightRules.add": "Add rule",
+  "settings.contentHighlightRules.invalid": "Rule {lines}: invalid regex, will be ignored",
   "settings.defaultShell.name": "Default shell",
   "settings.defaultShell.desc":
     "Shell used for new local terminals; only installed shells are listed (also used when opening from the Explorer context menu).",
