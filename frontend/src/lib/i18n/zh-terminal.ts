@@ -22,6 +22,8 @@ export const zhTerminal: Record<string, string> = {
   "term.ctx.duplicate": "复制标签页",
   "term.ctx.duplicateTitle": "以相同的 shell / 目录 / SSH 参数再开一个会话",
   "term.ctx.close": "关闭标签页",
+  "term.ctx.closeOthers": "关闭其他标签页",
+  "term.ctx.closeRight": "关闭右侧标签页",
   "term.ctx.splitRight": "向右拆分",
   "term.ctx.splitDown": "向下拆分",
 

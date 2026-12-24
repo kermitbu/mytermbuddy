@@ -4,7 +4,7 @@
  *
  * 组件职责：
  * - split 节点：按方向（horizontal 左右 / vertical 上下）渲染两个子 PaneView + 可拖拽分割条（调 ratio）
- * - leaf 节点：渲染 TabBar（tab 点击激活 / × 关闭 / 右键菜单：改名、复制、拆分、标签颜色 / HTML5 拖拽）+ TerminalCanvas 终端显示
+ * - leaf 节点：渲染 TabBar（tab 点击激活 / × 关闭 / 右键菜单：改名、复制、关闭当前/其他/右侧、拆分、标签颜色 / HTML5 拖拽）+ TerminalCanvas 终端显示
  * - tab 拖到 pane 边缘 25% 区域 → 该边缘分屏；拖到中心 → 移动到该 pane（指示遮罩由 paneStore.dropHint 驱动）
  * - 每个 tab 可单独设置标签颜色：右键菜单内直接平铺色板（不做二级菜单，少一次悬停与点击），
  *   hover 色块即在目标 tab 上预览，点击写入 store；色条 / 选中态顶条 / 图标三处同步体现
@@ -427,6 +427,33 @@ const closeFromMenu = () => {
   closeTabMenu();
 };
 
+/** 右键目标在可见子标签栏中的下标（-1 = 不在当前可见栏） */
+const menuTabBarIndex = computed(() => {
+  const id = menu.value?.tab.id;
+  return id ? barTabs.value.findIndex((t) => t.id === id) : -1;
+});
+/** 是否还有「其他」可见标签可关 */
+const menuOtherClosable = computed(
+  () => menuTabBarIndex.value >= 0 && barTabs.value.length > 1,
+);
+/** 右键目标右侧是否还有可见标签可关 */
+const menuRightClosable = computed(
+  () => menuTabBarIndex.value >= 0 && menuTabBarIndex.value < barTabs.value.length - 1,
+);
+/** 批量关闭可见子标签：others=除右键目标外全部，right=目标右侧全部。
+ *  范围限于 barTabs（本 pane 同主机的可见标签），不误关其他主机隐藏的会话；
+ *  逐个复用 closeTabAndSession，保证终端 tab 同步释放后端 PTY 会话。 */
+const closeTabsFromMenu = (scope: "others" | "right") => {
+  const idx = menuTabBarIndex.value;
+  if (idx < 0) return;
+  const targets =
+    scope === "others"
+      ? barTabs.value.filter((t) => t.id !== menu.value?.tab.id)
+      : barTabs.value.slice(idx + 1);
+  for (const tab of targets) closeTabAndSession(tab);
+  closeTabMenu();
+};
+
 // ========== tab 标签颜色（色板直接平铺在右键菜单里） ==========
 /** hover / 键盘聚焦色块：把颜色临时预览到菜单所指的 tab 上，先看效果再决定要不要点 */
 const previewSwatch = (hex: string) => {
@@ -716,6 +743,8 @@ onUnmounted(() => {
           @click="duplicateFromMenu"
         >{{ t("term.ctx.duplicate") }}</button>
         <button class="ctx-item" @click="closeFromMenu">{{ t("term.ctx.close") }}</button>
+        <button v-if="menuOtherClosable" class="ctx-item" @click="closeTabsFromMenu('others')">{{ t("term.ctx.closeOthers") }}</button>
+        <button v-if="menuRightClosable" class="ctx-item" @click="closeTabsFromMenu('right')">{{ t("term.ctx.closeRight") }}</button>
         <div class="ctx-sep" />
         <button class="ctx-item" @click="splitFromMenu('horizontal')">{{ t("term.ctx.splitRight") }}</button>
         <button class="ctx-item" @click="splitFromMenu('vertical')">{{ t("term.ctx.splitDown") }}</button>

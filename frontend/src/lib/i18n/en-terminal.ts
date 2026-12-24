@@ -22,6 +22,8 @@ export const enTerminal: Record<string, string> = {
   "term.ctx.duplicate": "Duplicate tab",
   "term.ctx.duplicateTitle": "Open another session with the same shell / directory / SSH settings",
   "term.ctx.close": "Close tab",
+  "term.ctx.closeOthers": "Close other tabs",
+  "term.ctx.closeRight": "Close tabs to the right",
   "term.ctx.splitRight": "Split right",
   "term.ctx.splitDown": "Split down",
 
