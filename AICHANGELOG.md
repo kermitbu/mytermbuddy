@@ -2,6 +2,16 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-24 修复 SSH 连接后提示符处泄漏注入的 `__mt_uid()` 钩子命令原文（DEF-21）
+- 背景/动机：root 预警开启时，SSH 连接远端红帽主机成功后，提示符后显示出一整段 `__mt_uid(){ ... }` 注入命令原文，影响连接体验并暴露内部脚本。
+- 根因：远端 readline 回显超过终端列宽的长命令时，会在折行处插入 `\r` 并在新行重印该行末字符（本地 `bash` + `script` 复现捕获形如 `...printf\rf ... fi\ri\r\n`），`HookEchoFilter` 按连续原始字节精确匹配而失配，把已缓冲前缀与折行噪声原样放行；列宽足够时不折行则可正常命中。
+- 关键改动点：
+  - `src/session/ssh.rs`：`HookEchoFilter` 新增 `pending: Vec<u8>` 保存候选回显原始字节、`after_cr` 标记折行、`after_match_cr`/`dup_swallowed` 处理完整命中后的收尾折行；匹配期间遇到 `\r` 及紧随其后等于已匹配末字符的重印字符时跳过且不推进匹配，失配或窗口过期时把 `pending` 原样回放，完整命中后吞掉行尾与一次收尾重印字符。
+  - 新增单测：`hook_echo_filter_drops_readline_wrapped_echo`（整包与 5 字节跨包、含收尾重印）、`hook_echo_filter_readline_wrap_on_repeated_char`（折行点落在 `;;` 连续同字符间）、`hook_echo_filter_restores_wrap_noise_on_mismatch`（失配原样回放折行噪声）。
+- 约束与权衡：保留 `MAX_ECHOES = 4` 与 3s 匹配窗口，不改变下发命令与远端 `PROMPT_COMMAND` 逻辑；过滤纯在客户端，失败只退化为显示原文、不影响会话；失配/过期补回原始 `pending` 保证普通输出不被误吞；不新增依赖、不动前端/配置/IPC。
+- 知识同步：`.agents/knowledge/defects.md` 登记 DEF-21 并回填根因、改动落点、验证与实机检查点；其余知识篇目未描述该过滤器内部细节，无需改动。
+- 验证：`cargo fmt --all -- --check` 通过；`cargo check` 通过；`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo test --no-default-features` 159 passed / 0 failed / 3 ignored（`session::ssh` 18 项含新增 3 项）；`npm.cmd --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① root 预警开启，SSH 连接红帽等 Linux 主机后提示符处不再出现 `__mt_uid` 函数内容；② 缩窄终端宽度重连，折行回显仍不泄漏；③ 连接后正常输出、输入命令、按空格及回车正常；④ 关闭 root 预警时不注入、无异常。
+
 ## 2026-12-24 新增命令提示方式配置（幽灵提示 / 列表提示 / 关闭）
 - 背景/动机：幽灵提示与候选列表同时展示时，两者候选不一致会让用户无法判断当前 Alt+Enter / Alt+L 会采用哪一条，交互认知负担大。改为配置项三选一，并保留各模式原有能力。
 - 关键改动点：
@@ -278,20 +288,11 @@
 - 知识同步：`.agents/knowledge/architecture.md`、`.agents/knowledge/frontend-map.md` 更新目录穿梭描述；`.agents/knowledge/ipc-and-events.md` 只列命令名、无参数表，无需改动。
 - 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`（无豁免）、`cargo test dir_compare`、`npm --prefix ./frontend run build` 均通过。需实机确认：AC1 选中含子目录的目录穿梭后目标结构与相对路径一致；AC2 空目录被创建；AC3 同名文件冲突弹窗与「全部覆盖/全部跳过」仍正确；AC4 取消在块边界停止且已复制文件保留；AC5 源侧隐藏开关关闭时目录内隐藏文件不复制、开启时复制；AC6 软链不进入目标且无死循环。
 
-## 2026-12-20 文件穿梭增加「显示隐藏文件」勾选框
-- 背景/动机：文件穿梭面板此前没有隐藏文件开关，后端 `local_list` / `sftp_list` 虽已返回 `hidden` 字段，但前端 `RawEntry` / `SideEntry` 未接收，`.` 开头与 Windows 隐藏属性文件始终不显示也无法切换。
-- 关键改动点：
-  - `frontend/src/stores/dirCompareStore.ts`：`RawEntry` / `SideEntry` 增加 `hidden` 字段并透传；`DirCompareTab` 增加左右独立的 `showHiddenLeft` / `showHiddenRight`（新建时从 localStorage 读取）；`browse` 在构造条目时按该侧开关过滤 `hidden`，使全选/穿梭/删除与显示一致；新增 `setShowHidden`（更新状态 + 持久化）。
-  - `frontend/src/components/DirComparePanel.vue`：左右栏头全选按钮旁各加一个「显示隐藏文件」勾选框，切换时只刷新本侧当前目录、不触发同步跟随，并清空该侧旧选择；新增 `.dc-hidden-toggle` 样式。
-  - i18n 中英文案 `dirCompare.showHidden`；知识文档同步两处条目。
-- 约束与权衡：过滤放在 `browse` 源头而非渲染层，保证全选/穿梭/删除与显示完全一致；开关状态每子标签、每侧独立并持久化到 localStorage；隐藏文件关闭时不进入选择集，避免误穿梭。无后端/IPC 变更、无新依赖。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 `.` 开头文件默认不显示、勾选后显示；AC2 Windows 隐藏属性文件同理；AC3 勾选框状态重启后保留、左右独立；AC4 关闭开关后全选/穿梭不含隐藏文件。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 189 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 190 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

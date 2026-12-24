@@ -763,13 +763,25 @@ async fn probe_login_uid(session: &client::Handle<SshHandler>) -> Option<u32> {
 /// （约 290 字节），正常输出几乎不可能完整包含，故用跨包字节状态机精确匹配并剔除。
 /// 不在远端用 `stty -echo` 抑制：连接若在关/开之间中断会永久丢回显；这里纯客户端过滤，
 /// 失败只退化成显示原文、不影响会话。最多剔除 MAX_ECHOES 次后直通，避免误伤后续输出。
+///
+/// readline 回显超过终端列宽的长行时，会在折行处插入 `\r` 并把该行最后一个字符在
+/// 新行重印一次（捕获字节形如 `...printf\rf ... fi\ri\r\n`）。匹配期间把这对折行噪声
+/// 跳过、但不推进匹配进度；原始字节留在 `pending` 里，失配时原样补回，避免误吞正文。
 struct HookEchoFilter {
     /// 待匹配的回显原文（注入串去掉结尾 `\r`：回显时它被转换成 `\r\n`）。
     target: &'static [u8],
     /// 当前已连续匹配的字节数（0 表示未进入匹配）。
     matched: usize,
+    /// 当前候选回显已消费的原始字节（含 `\r` 折行噪声与重印字符），失配时整体补回。
+    pending: Vec<u8>,
+    /// 匹配期间刚吞掉一个作为折行噪声的 `\r`，下一个字节可能是被重印的末字符。
+    after_cr: bool,
     /// 完整命中后吞掉行尾 `\r`/`\n`，避免留下空行。
     swallow_eol: bool,
+    /// 完整命中后最近吞掉的是 `\r`：行尾折行可能紧跟一个重印的 target 末字符。
+    after_match_cr: bool,
+    /// 完整命中后是否已吞掉收尾折行残留的重印字符（只吞一次）。
+    dup_swallowed: bool,
     /// 剩余可剔除次数，用尽后直通。
     remaining: usize,
     /// 匹配窗口截止时刻：回显在注入后极短时间内到达，过期后一律直通。
@@ -793,10 +805,25 @@ impl HookEchoFilter {
         Self {
             target: ROOT_HOOK_CMD.trim_end_matches('\r').as_bytes(),
             matched: 0,
+            pending: Vec::with_capacity(ROOT_HOOK_CMD.len() + 64),
+            after_cr: false,
             swallow_eol: false,
+            after_match_cr: false,
+            dup_swallowed: false,
             remaining: Self::MAX_ECHOES,
             until: Instant::now() + Self::WINDOW,
         }
+    }
+
+    /// 完整命中一段回显：丢弃缓冲的原始回显，转入行尾吞噬态。
+    fn complete_echo(&mut self) {
+        self.pending.clear();
+        self.matched = 0;
+        self.after_cr = false;
+        self.swallow_eol = true;
+        self.after_match_cr = false;
+        self.dup_swallowed = false;
+        self.remaining -= 1;
     }
 
     /// 喂入一段远端输出，返回剔除回显后的字节；跨包保持匹配状态。
@@ -804,10 +831,14 @@ impl HookEchoFilter {
         // 窗口过期：把可能滞留的前缀原样吐出（过滤失败只退化成显示原文），此后全部直通。
         // 不做这一步的话，空闲时最后到达的那个空格会永远卡在过滤器里。
         if Instant::now() >= self.until {
-            let mut out = Vec::with_capacity(chunk.len() + self.matched);
-            out.extend_from_slice(&self.target[..self.matched]);
+            let mut out = Vec::with_capacity(chunk.len() + self.pending.len());
+            out.extend_from_slice(&self.pending);
+            self.pending.clear();
             self.matched = 0;
+            self.after_cr = false;
             self.swallow_eol = false;
+            self.after_match_cr = false;
+            self.dup_swallowed = false;
             self.remaining = 0;
             out.extend_from_slice(chunk);
             return out;
@@ -818,34 +849,60 @@ impl HookEchoFilter {
             let b = chunk[i];
             if self.swallow_eol {
                 if b == b'\r' || b == b'\n' {
+                    self.after_match_cr = b == b'\r';
+                    i += 1;
+                    continue;
+                }
+                // 收尾折行残留：末字符恰在列边界时回显形如 `<target>\r<末字符>\r\n`。
+                if self.after_match_cr && !self.dup_swallowed && Some(&b) == self.target.last() {
+                    self.after_match_cr = false;
+                    self.dup_swallowed = true;
                     i += 1;
                     continue;
                 }
                 self.swallow_eol = false;
+                self.after_match_cr = false;
+                self.dup_swallowed = false;
             }
             // 次数用尽：剩余字节直通（行尾已在上面吞掉）。
             if self.remaining == 0 {
                 out.extend_from_slice(&chunk[i..]);
                 break;
             }
-            if self.matched > 0 && b == self.target[self.matched] {
-                self.matched += 1;
-                if self.matched == self.target.len() {
-                    // 完整命中一段回显：已缓冲字节（在 target 里）全部丢弃，不写入 out。
-                    self.matched = 0;
-                    self.swallow_eol = true;
-                    self.remaining -= 1;
+            if self.matched > 0 {
+                // readline 折行噪声：`\r` 后重印该行最后一个字符。两者都不推进匹配，
+                // 但记入 pending；若后续失配，会把原始字节顺序完整补回。
+                if b == b'\r' {
+                    self.pending.push(b);
+                    self.after_cr = true;
+                    i += 1;
+                    continue;
                 }
-            } else if self.matched > 0 {
+                if self.after_cr {
+                    self.after_cr = false;
+                    if b == self.target[self.matched - 1] {
+                        self.pending.push(b);
+                        i += 1;
+                        continue;
+                    }
+                }
+                if b == self.target[self.matched] {
+                    self.pending.push(b);
+                    self.matched += 1;
+                    i += 1;
+                    if self.matched == self.target.len() {
+                        self.complete_echo();
+                    }
+                    continue;
+                }
                 // 失配：之前缓冲的前缀并非回显，原样补回，再重新判定当前字节。
-                out.extend_from_slice(&self.target[..self.matched]);
+                out.extend_from_slice(&self.pending);
+                self.pending.clear();
                 self.matched = 0;
-                if b == self.target[0] {
-                    self.matched = 1;
-                } else {
-                    out.push(b);
-                }
-            } else if b == self.target[0] {
+                self.after_cr = false;
+            }
+            if b == self.target[0] {
+                self.pending.push(b);
                 self.matched = 1;
             } else {
                 out.push(b);
@@ -1491,6 +1548,68 @@ mod tests {
 
         let out = HookEchoFilter::new().feed(&input);
         assert_eq!(out, b"kermit@host:~$ $ \n", "只应删掉回显命令，提示符保留");
+    }
+
+    /// 模拟 readline 回显超宽长行：每行满 `per_line` 字节后输出 `\r` 并在新行重印末字符。
+    fn readline_wrapped_echo(echo: &[u8], per_line: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        for chunk in echo.chunks(per_line) {
+            out.extend_from_slice(chunk);
+            out.push(b'\r');
+            out.push(*chunk.last().unwrap());
+        }
+        out.extend_from_slice(b"\r\n");
+        out
+    }
+
+    /// readline 折行回显（列满插 `\r` 并重印末字符，含收尾折行重印）应完整剔除。
+    #[test]
+    fn hook_echo_filter_drops_readline_wrapped_echo() {
+        let echo = ROOT_HOOK_CMD.trim_end_matches('\r').as_bytes();
+        let mut input = b"root@rhel:~# ".to_vec();
+        input.extend_from_slice(&readline_wrapped_echo(echo, 37));
+        input.extend_from_slice(b"root@rhel:~# \n");
+
+        // 整包一次喂入
+        let out = HookEchoFilter::new().feed(&input);
+        assert_eq!(out, b"root@rhel:~# root@rhel:~# \n", "折行回显不应泄漏");
+
+        // 拆成 5 字节小包跨包喂入，折行噪声与重复字符跨包也应剔除
+        let mut f = HookEchoFilter::new();
+        let mut streamed = Vec::new();
+        for part in input.chunks(5) {
+            streamed.extend_from_slice(&f.feed(part));
+        }
+        assert_eq!(streamed, b"root@rhel:~# root@rhel:~# \n");
+    }
+
+    /// 折行点落在连续相同字符（`;;`）中间：跳过重印字符后仍能匹配下一个同名目标字符。
+    #[test]
+    fn hook_echo_filter_readline_wrap_on_repeated_char() {
+        let echo = ROOT_HOOK_CMD.trim_end_matches('\r').as_bytes();
+        let boundary = echo
+            .windows(2)
+            .position(|w| w == b";;")
+            .expect("注入串应含连续分号")
+            + 1;
+        let mut input = b"$ ".to_vec();
+        input.extend_from_slice(&readline_wrapped_echo(echo, boundary));
+        input.extend_from_slice(b"$ \n");
+
+        let out = HookEchoFilter::new().feed(&input);
+        assert_eq!(out, b"$ $ \n", "连续同名字符处的折行重复应只吞一次");
+    }
+
+    /// 折行噪声后失配时必须把此前缓冲的 `\r` 与重印字符原样补回，不得误吞正文。
+    #[test]
+    fn hook_echo_filter_restores_wrap_noise_on_mismatch() {
+        let echo = ROOT_HOOK_CMD.trim_end_matches('\r').as_bytes();
+        let mut broken = echo[..20].to_vec();
+        broken.push(b'\r');
+        broken.push(echo[19]);
+        broken.push(b'X');
+        let out = HookEchoFilter::new().feed(&broken);
+        assert_eq!(out, broken, "失配应原样回放候选前缀与折行噪声");
     }
 
     /// 回显被控制序列打断（readline 折叠长行）时不完整匹配，正常正文不得被误吞。

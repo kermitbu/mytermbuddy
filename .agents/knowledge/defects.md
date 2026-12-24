@@ -55,6 +55,7 @@
 | DEF-18 | P2 | 已修复 | SSH 会话按空格光标不前进：钩子回显过滤器把末尾空格无限期缓冲 | `session/ssh.rs` |
 | DEF-19 | P2 | 已修复 | 多个子 tab 各自操作后切回 tab 1，光标停在最后提示符上方 3~4 行 | `TerminalCanvas.vue`、`PaneView.vue`、`terminal/mod.rs`、`session/local.rs` |
 | DEF-20 | P3 | 已修复 | 多行提示符下最后一条命令的输出竖线多画到提示符首行，折叠时也会吞掉提示符首行 | `TerminalCanvas.vue` |
+| DEF-21 | P2 | 已修复 | SSH 连接远端后提示符处泄漏注入的 `__mt_uid()` 钩子命令原文（readline 折行长行回显） | `session/ssh.rs` |
 
 登记基线：2026-12-18，`dev` 分支工作区（DEF-19 涉及位置行号以 2026-12-24 工作区为基线）。
 
@@ -569,3 +570,29 @@
 - 修复记录：
   - 实际改动落点：`TerminalCanvas.vue` 新增 `looksLikePromptHeader`（识别 `user@host` + 环境/路径、`PS C:\...`、`[user@host ...]` 等双行提示符首行）与 `promptHeaderStartAbove`（在当前提示符输入行/输入起点上方按 `wrapped` 链向上拼接判定提示符首行）；`foldTailEndLine` 在原有输入起点保护基础上再排除提示符首行（支持提示符首行自动折行）。
   - 验证：`npm --prefix ./frontend run build`（`vue-tsc` 零 error）通过。需实机确认：① Git Bash 双行提示符执行 `ls` 后，最后一条命令左侧竖线止于输出最后一行，不再画到新提示符首行；② 折叠该命令时不吞掉提示符首行，展开后显示完整；③ 单行提示符（PowerShell/CMD/一行 bash）与其他命令块竖线长度保持正常；④ 长命令/长提示符自动折行时竖线与折叠区间无少画或错折。
+
+### DEF-21（P2）SSH 连接后提示符处泄漏注入的 `__mt_uid()` 钩子命令原文
+
+- 状态：已修复（2026-12-24）
+- 发现：2026-12-24（来源：用户报告「通过 SSH 连接远程的红帽机器，连接成功之后提示符后显示出了注入的 `__mt_uid()` 函数的内容」）
+- 影响范围：默认开启 root 预警（`warnRoot: true`）时新建的 SSH 会话；远端 shell（bash / zsh readline）回显时长命令超过终端列宽或回显被折行处理。本地会话不注入钩子，故只在 SSH 复现。
+- 涉及位置：`src/session/ssh.rs` 的 `HookEchoFilter::feed`（基线 commit `979f042` 附近）。
+- 触发条件 / 复现步骤：
+  1. 保持默认开启 root 预警，通过 SSH 连接一台远端 Linux 主机（提示符已就绪或登录启动较慢均可）；
+  2. 观察连接完成后的提示符区域，是否出现 `__mt_uid(){ [ "${UID:-0}" -eq 0 ] && printf ...` 原文；
+  3. 本地可用 GNU bash 在伪终端中注入同一 `ROOT_HOOK_CMD`（`script` 捕获原始字节）复核。
+- 实际 vs 预期：
+  - 实际：注入钩子命令的原文被回显在终端提示符处，过滤失效。
+  - 预期：连接瞬间不显示注入命令原文；提示符与后续输出正常，无残留空白行。
+- 根因：`HookEchoFilter` 只按 `ROOT_HOOK_CMD` 连续原始字节匹配；远端 readline 回显超过终端列宽的长行时，会在折行处插入 `\r` 并在新行重印该行末字符（本地复现捕获形如 `...printf\rf ... fi\ri\r\n`），字节序列不再连续，过滤器失配后把已缓冲前缀与折行噪声原样放行，整段函数原文显示在提示符处。
+- 修复方向：匹配时识别并跳过 readline 折行噪声（`\r` + 重印末字符）而不推进匹配进度；失配时原样回放已缓冲的原始字节；完整命中后同样吞掉末尾折行残留与行尾。
+- 验收标准：
+  - AC1：root 预警开启的 SSH 连接完成后，提示符处不出现 `__mt_uid` 函数原文或残片；提示符正常显示。
+  - AC2：不同终端列宽（长命令折成多行）下都完整剔除回显；回显被拆到多个 PTY 包时同样成立。
+  - AC3：普通输出中偶然以空格开头、含折行符/换行、或与目标前缀部分相同的正文原样显示，不误吞。
+  - AC4：DEF-18 不回归：连接后按空格光标立即右移，窗口过期后空格/滞留前缀原样输出。
+- 修复记录：
+  - 根因确认：本地用 MSYS GNU bash 5.3 + `script` 捕获原始 PTY 字节复现：列宽 400 时回显为连续原文（旧过滤器可命中）；列宽 80/40 时 readline 每隔一行插入 `\r` 并重印末字符，旧过滤器失配并把函数原文输出到终端，与用户 RHEL 现象一致。
+  - 实际改动落点：`src/session/ssh.rs` 的 `HookEchoFilter` 新增 `pending: Vec<u8>` 保存候选回显的原始字节、`after_cr` 标记折行 `\r`、`after_match_cr`/`dup_swallowed` 处理完整命中后的收尾折行残留；`feed` 在匹配期间跳过 `\r` 及其后一个等于已匹配末字符的重印字符（不推进 `matched`），失配时把 `pending` 原样写回输出后再处理当前字节，窗口过期时也补回原始 `pending`；`complete_echo` 统一收尾。保留原 MAX_ECHOES=4、3s 窗口与跨包匹配。
+  - 新增单测：`hook_echo_filter_drops_readline_wrapped_echo`（整包与 5 字节小包跨包、含收尾重印）、`hook_echo_filter_readline_wrap_on_repeated_char`（折行点落在 `;;` 连续同字符处）、`hook_echo_filter_restores_wrap_noise_on_mismatch`（失配原样回放折行噪声）。
+  - 验证：`cargo fmt --all -- --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo test --no-default-features`、`npm.cmd --prefix ./frontend run build` 全部通过；`cargo test session::ssh` 18 项通过（含新增 3 项）。AC1-AC3 需实机确认——检查点：① root 预警开启，连接红帽等 Linux 主机后提示符处不再出现 `__mt_uid` 函数内容；② 缩窄终端宽度重连，折行回显仍不泄漏；③ 连接后正常输出、输入命令、按空格及回车正常；④ 关闭 root 预警时不注入、无异常。
