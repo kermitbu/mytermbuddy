@@ -56,6 +56,7 @@
 | DEF-19 | P2 | 已修复 | 多个子 tab 各自操作后切回 tab 1，光标停在最后提示符上方 3~4 行 | `TerminalCanvas.vue`、`PaneView.vue`、`terminal/mod.rs`、`session/local.rs` |
 | DEF-20 | P3 | 已修复 | 多行提示符下最后一条命令的输出竖线多画到提示符首行，折叠时也会吞掉提示符首行 | `TerminalCanvas.vue` |
 | DEF-21 | P2 | 已修复 | SSH 连接远端后提示符处泄漏注入的 `__mt_uid()` 钩子命令原文（readline 折行长行回显） | `session/ssh.rs` |
+| DEF-22 | P2 | 已修复 | 输入 `clear`/`cls` 后内容已清但左侧竖线未重绘，出现很长的竖线或长度错位 | `TerminalCanvas.vue`、`terminal/mod.rs` |
 
 登记基线：2026-12-18，`dev` 分支工作区（DEF-19 涉及位置行号以 2026-12-24 工作区为基线）。
 
@@ -596,3 +597,34 @@
   - 实际改动落点：`src/session/ssh.rs` 的 `HookEchoFilter` 新增 `pending: Vec<u8>` 保存候选回显的原始字节、`after_cr` 标记折行 `\r`、`after_match_cr`/`dup_swallowed` 处理完整命中后的收尾折行残留；`feed` 在匹配期间跳过 `\r` 及其后一个等于已匹配末字符的重印字符（不推进 `matched`），失配时把 `pending` 原样写回输出后再处理当前字节，窗口过期时也补回原始 `pending`；`complete_echo` 统一收尾。保留原 MAX_ECHOES=4、3s 窗口与跨包匹配。
   - 新增单测：`hook_echo_filter_drops_readline_wrapped_echo`（整包与 5 字节小包跨包、含收尾重印）、`hook_echo_filter_readline_wrap_on_repeated_char`（折行点落在 `;;` 连续同字符处）、`hook_echo_filter_restores_wrap_noise_on_mismatch`（失配原样回放折行噪声）。
   - 验证：`cargo fmt --all -- --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo test --no-default-features`、`npm.cmd --prefix ./frontend run build` 全部通过；`cargo test session::ssh` 18 项通过（含新增 3 项）。AC1-AC3 需实机确认——检查点：① root 预警开启，连接红帽等 Linux 主机后提示符处不再出现 `__mt_uid` 函数内容；② 缩窄终端宽度重连，折行回显仍不泄漏；③ 连接后正常输出、输入命令、按空格及回车正常；④ 关闭 root 预警时不注入、无异常。
+
+### DEF-22（P2）输入 `clear`/`cls` 后左侧竖线未重绘，出现很长的竖线或长度错位
+
+- 状态：已修复（2026-12-24）
+- 发现：2026-12-24（来源：用户报告「输入 clear 或 cls 的时候，内容清理了，但是左侧的竖线没有重绘，导致显示很长的竖线或竖线长度不对」）
+- 影响范围：本地 Git Bash / CMD / PowerShell 与 SSH 会话，未开启折叠或开启折叠均受影响；仅 UI 快捷键/右键清屏正常（其显式清理了前端登记）。
+- 涉及位置：
+  - `frontend/src/components/TerminalCanvas.vue`：`markSubmittedCommand`、`clearScreen`、`handleSnapshotFoldTransitions`、`session-output` 监听、`drawLineMarker` / `foldTailEndLine`
+  - `frontend/src/stores/termRegistry.ts`：`commandSpans` / `commandGroups` / `foldedGroups`、`clearCommandSpans`
+  - `src/terminal/mod.rs`：`TermState::reset_after_clear`、`TermSnapshot`
+- 触发条件 / 复现步骤：
+  1. 执行若干命令，使左侧出现命令输出竖线；
+  2. 在 shell 里输入 `clear` 或 `cls` 并回车（非 UI 清屏快捷键）；
+  3. 观察清屏后的新提示符区域与后续第一条命令的输出竖线。
+- 实际 vs 预期：
+  - 实际：屏幕内容已清空，但左侧残留一条很长的竖线（贯穿清屏刷屏区至新提示符），或清屏后第一条命令的输出竖线只画到旧命令组边界而提前截断；旧字符高亮与折叠状态也会错位。
+  - 预期：清屏后按绝对行号登记的竖线/折叠/高亮全部撤销，新提示符区无竖线；后续命令按新行号重新正确绘制竖线。
+- 根因：命令组与粗体段按绝对 `line_no` 登记在 `termRegistry.ts`，而 UI 清屏入口 `clearScreen()` 才调 `clearCommandSpans` / `clearAllCharMarks`；shell 的 `clear`/`cls` 走 PTY 输出，前端只在 `historyShrank` 时 `cancelFoldsForSession`（仅取消折叠、不删命令组）。清屏帧未被后端 `is_clear_redraw` 识别时（SSH 远端 `clear`、分包到达、无逐行刷屏变体），`line_no` 不归零，旧 `clear` 命令组仍校验通过，其输出区间终点 `foldTailEndLine(cursorLn)` 随新光标延伸，把整屏刷屏区画成一条长竖线；即使行号归零，残留旧命令组也会截断新命令的输出区间。
+- 修复方向：清屏必须有权威信号通知前端撤销按行号登记的画布状态，且覆盖后端未识别清屏帧的场景；不改动后端 ED2/ED3 降级与回滚历史语义。
+- 验收标准：
+  - AC1：本地 Git Bash / CMD / PowerShell 执行 `clear`/`cls` 后，新提示符区无残留竖线；随后执行 `ls` 竖线从命令行下一直画到输出末行、不提前截断。
+  - AC2：SSH 会话执行 `clear` 后同样无残留长竖线，后续命令竖线长度正常。
+  - AC3：开启折叠与字符高亮后执行 `clear`/`cls`，旧折叠与高亮不贴到新画面；UI 清屏快捷键行为不回归。
+  - AC4：`clear -x` 等保留回滚历史的命令不误清旧命令组；普通输出不触发清屏代次递增。
+- 修复记录：
+  - 根因确认：代码审读确认前端 `clearCommandSpans` / `clearAllCharMarks` 只在 UI `clearScreen()`、断线重连与会话卸载时调用；`handleSnapshotFoldTransitions` 的 `historyShrank` 分支只调 `cancelFoldsForSession`（仅 `unfoldAllGroups`）。`drawLineMarker` 的 `outEnd` 对最后一条命令组取 `foldTailEndLine(cursorLn)`，旧组未撤销时竖线被拉到新光标；行号归零后旧组则截断新命令输出区间。
+  - 实际改动落点：
+    - `src/terminal/mod.rs`：`TermState` 新增 `clear_seq: u32`，在 `reset_after_clear()` 中自增，`TermSnapshot` 透出 `clear_seq`，作为清屏的权威信号；新增单测 `clear_seq_advances_only_on_clear`（普通输出不递增、清屏重绘帧与 UI 清屏递增）。
+    - `frontend/src/components/TerminalCanvas.vue`：`TermSnapshot` 接口补 `clear_seq`；抽 `clearRegistrationsForClear(sid)` 统一清 `lineBuf`、输入跟踪、字符高亮、命令组/粗体段、折叠视图与取行缓存，`clearScreen()` 复用；`session-output` 监听按 `clear_seq` 变化调用；`markSubmittedCommand` 用 `isClearCommand`（首词 `clear`/`cls`，排除 `-x` 保留回滚的变体）在提交时提前清理，覆盖 SSH 与分包清屏帧等后端未识别的场景；会话换绑时复位 `lastClearSeq`。
+  - 约束与权衡：不改后端 ED2/ED3 降级与回滚历史策略，不新增 IPC/命令/配置/依赖；`clear`/`cls` 提交即撤销旧登记，若命令本身执行失败（如未安装 `clear`），旧命令竖线与折叠会提前消失，需下一条命令重新登记，属不影响终端内容的轻微观感代价。
+  - 验证：`rustfmt --check src/terminal/mod.rs`、`cargo check`、`cargo clippy --target-dir target/check --all-targets --all-features -- -D warnings`（零 warning）、`cargo test --no-default-features --target-dir target/check`（160 passed / 0 failed / 3 ignored，含新增 `clear_seq_advances_only_on_clear`）、`npm --prefix ./frontend run build`（vue-tsc 零 error）均通过。需实机确认：AC1-AC3 检查点——① 本地 Git Bash / CMD / PowerShell 执行 `clear`/`cls` 后无残留长竖线，随后 `ls` 竖线完整；② SSH `clear` 后同样正常；③ 折叠与字符高亮在清屏后不贴错行；④ `clear -x` 保留旧命令竖线，UI 清屏快捷键不回归。

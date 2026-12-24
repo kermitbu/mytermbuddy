@@ -333,6 +333,9 @@ pub struct TermState {
     /// 是否已收到真实命令输出（区别于启动提示符）：只在启动阶段清理 ConPTY `ESC[2J` 多推入
     /// 的空白历史（DEF-04）；一旦有真实输出就关闭清理窗口，避免误删用户历史
     seen_real_output: bool,
+    /// 清屏代次：每次 `reset_after_clear()` 自增，随快照透出给前端清理按绝对行号登记的
+    /// 命令组/粗体段/字符高亮（否则 `clear`/`cls` 后旧输出区间会拖到新提示符，竖线错乱）
+    clear_seq: u32,
     /// 诊断用会话标识（多 tab 时区分日志来源）；空串表示未设置
     trace_id: String,
     /// resize 后等待 ConPTY 重绘帧的截止时间（None = 无需等待）。
@@ -466,6 +469,7 @@ impl TermState {
             pending_newlines: 0,
             replaying: false,
             seen_real_output: false,
+            clear_seq: 0,
             trace_id: String::new(),
             await_repaint_until: None,
             resize_heal_until: None,
@@ -1025,6 +1029,7 @@ impl TermState {
             self.prev_max_line_no = 0;
         }
         self.pending_newlines = 0;
+        self.clear_seq = self.clear_seq.saturating_add(1);
         self.dirty = true;
     }
 
@@ -1268,6 +1273,7 @@ impl TermState {
             history_rows: history_size,
             is_alt,
             mouse_mode,
+            clear_seq: self.clear_seq,
             lines,
         }
     }
@@ -1374,6 +1380,9 @@ pub struct TermSnapshot {
     pub is_alt: bool,
     /// 鼠标上报模式位：bit0=开启, bit1=SGR1006, bit2=拖拽1002, bit3=任意移动1003, bit4=UTF8_1005(不支持)
     pub mouse_mode: u8,
+    /// 清屏代次：每次真正清屏（UI 清屏或识别到 clear/cls 重绘帧）递增；
+    /// 前端据此清理按绝对行号登记的命令组/竖线/字符高亮，避免旧区间贴到新画面
+    pub clear_seq: u32,
     /// 可见区行快照（每 tick 无输出且不脏时整个 event 不推送）
     pub lines: Vec<LineSnapshot>,
 }
@@ -2130,6 +2139,23 @@ mod probe {
         assert_eq!(after.history_rows, 0, "带 ED3 的重绘帧应清空回滚历史");
         assert_eq!(after.display_offset, 0, "清屏后应回到实时底部");
         assert_eq!(after.lines[0].line_no, 1, "行号应从 1 重新开始");
+    }
+
+    /// DEF-22：清屏代次只在真正清屏时递增，供前端撤销按旧行号登记的竖线/折叠/高亮。
+    #[test]
+    fn clear_seq_advances_only_on_clear() {
+        let mut st = TermState::new_with_history(80, 24, 20);
+        st.feed_bytes(lines(30, "L").as_bytes());
+        assert_eq!(st.snapshot("p").clear_seq, 0, "普通输出不递增清屏代次");
+
+        st.feed_bytes(&real_gitbash_clear_redraw());
+        assert_eq!(st.snapshot("p").clear_seq, 1, "clear 重绘帧递增清屏代次");
+
+        st.feed_bytes(b"echo hi\r\n");
+        assert_eq!(st.snapshot("p").clear_seq, 1, "清屏后的普通输出不递增代次");
+
+        st.clear_screen();
+        assert_eq!(st.snapshot("p").clear_seq, 2, "UI 清屏也递增清屏代次");
     }
 
     /// 部分 TERM / `clear` 变体只发 ED2 + 逐行刷屏、不带 ED3；alacritty 的 ED2

@@ -41,7 +41,7 @@
 
 | 事件名 | 方向（模块） | 载荷 | 订阅方 |
 | --- | --- | --- | --- |
-| `session-output` | `session/local.rs`、`session/ssh.rs` | 终端游程快照（行含 `line_no` / `runs` / `wrapped` / `timestamp`，`wrapped` 为折行 / ConPTY 满行推断标记） | `TerminalCanvas.vue` |
+| `session-output` | `session/local.rs`、`session/ssh.rs` | 终端游程快照（`clear_seq` 为清屏代次，每次真正清屏递增；行含 `line_no` / `runs` / `wrapped` / `timestamp`，`wrapped` 为折行 / ConPTY 满行推断标记） | `TerminalCanvas.vue` |
 | `session-ended` | `session/local.rs`、`session/ssh.rs` | `sessionId` 字符串 | `App.vue`、`RootWarningOverlay.vue` |
 | `session-list` | `session/mod.rs` | 主机与会话列表快照 | `sessionStore.ts` |
 | `ssh-connect-error` | `session/ssh.rs` | `{ session_id, message }` | `App.vue` |

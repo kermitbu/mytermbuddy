@@ -119,6 +119,8 @@ interface TermSnapshot {
   is_alt: boolean;
   /** 鼠标上报模式位（与 Rust 端对齐）：bit0=开启, bit1=SGR1006, bit2=拖拽1002, bit3=任意移动1003, bit4=UTF8 不支持 */
   mouse_mode: number;
+  /** 清屏代次（与 Rust TermSnapshot.clear_seq 对齐）：变化时清理按旧行号登记的标记 */
+  clear_seq: number;
   lines: LineSnapshot[];
 }
 
@@ -340,6 +342,8 @@ let unlisten: UnlistenFn | null = null;
 let unlistenPassword: UnlistenFn | null = null;
 let disposed = false;
 let snapshot: TermSnapshot | null = null;
+/** 最近一次已处理的清屏代次（与后端 TermSnapshot.clear_seq 对齐） */
+let lastClearSeq = 0;
 let dirty = false;
 /** 光标闪烁当前是否可见 + 上次翻转时间（仅实时区闪烁） */
 let blinkOn = true;
@@ -3083,6 +3087,14 @@ interface SubmittedCommandMark {
   text: string;
 }
 
+/** 提交的命令是否会清空屏幕：`clear` / `cls` 会让旧行号作废，
+ *  `clear -x` 等保留回滚历史的变体除外。 */
+const isClearCommand = (cmd: string): boolean => {
+  const m = /^\s*(?:clear|cls)\b(.*)$/i.exec(cmd);
+  if (!m) return false;
+  return !/(?:^|\s)-[A-Za-z]*x\b/i.test(m[1]);
+};
+
 /**
  * Enter 提交时落地命令粗体标记。定位以「光标处的真实画面」为准：命令紧贴光标左侧，
  * 起始行/列从当前快照的输入行反推，不用首字符落下时记录的起点——那一步可能赶上
@@ -3097,6 +3109,12 @@ const markSubmittedCommand = (overrideText?: string): SubmittedCommandMark | nul
   const span = readInputSpan();
   const text = overrideText ?? resolveSubmittedText(span);
   if (!text.trim()) return null;
+  // clear/cls 会清空屏幕并重置行号：先清掉按旧行号登记的竖线/折叠/高亮，
+  // 避免清屏帧未被后端识别（如 SSH、分包到达）时旧命令输出区间拖到新提示符（DEF-22）
+  if (isClearCommand(text) && sid) {
+    clearRegistrationsForClear(sid);
+    return null;
+  }
   // 画面完全读不出命令时（光标行只剩空白 / 采用候选后回显未到）退回输入起点；
   // 起点也未跟踪（例如空输入直接 Alt+N 采用候选）则以光标所在行、光标列为起点。
   let lineNo = span ? span.lineNo : inputStartLineNo;
@@ -3667,6 +3685,7 @@ watch(
     // 会话换绑（SSH 重连等）：折叠视图本地视口/取行缓存复位，折叠注册状态按旧 id 已在 reconnect 清理
     resetFoldViewLocal();
     lastWatchSig = "";
+    lastClearSeq = 0;
     dirty = true;
   },
 );
@@ -5932,6 +5951,23 @@ const onImePaste = (e: ClipboardEvent) => {
   writePastedText(e.clipboardData?.getData("text") ?? "");
 };
 
+/**
+ * 清屏后清理按绝对行号登记的画布状态（shell `clear`/`cls`、后端清屏帧与 UI 清屏共用）。
+ * 行号在清屏后归零/跳变，旧命令组若不撤销，其输出区间会按新光标位置一路画到提示符，
+ * 表现为很长的竖线或竖线长度错位（DEF-22）；字符高亮与折叠缓存同样会贴到无关新行。
+ */
+const clearRegistrationsForClear = (sid: string): void => {
+  lineBuf = "";
+  resetInputTracking();
+  hideSuggest();
+  clearAllCharMarks(sid);
+  clearCommandSpans(sid);
+  resetFoldViewLocal();
+  lastWatchSig = "";
+  foldLayoutDirty = true;
+  dirty = true;
+};
+
 /** 清屏：本地清可见区 + 回滚历史，再让 shell 重绘提示符。
  *
  * 为什么两段式：本地 clear_session 只喂 ESC[2J/ESC[3J/ESC[H 给本地 Term，不写 PTY，
@@ -5945,14 +5981,7 @@ const onImePaste = (e: ClipboardEvent) => {
 const clearScreen = async () => {
   if (!props.sessionId) return;
   const sid = props.sessionId;
-  lineBuf = "";
-  resetInputTracking();
-  hideSuggest();
-  // 清屏后行号重排，旧标记会贴到无关新行；先清掉本会话的字符高亮、命令粗体登记与折叠状态
-  clearAllCharMarks(sid);
-  clearCommandSpans(sid);
-  resetFoldViewLocal();
-  dirty = true;
+  clearRegistrationsForClear(sid);
   try {
     await invoke("clear_session", { sessionId: sid });
     await invoke("write_session", { sessionId: sid, text: "\u000c" });
@@ -6650,6 +6679,11 @@ onMounted(async () => {
       if (e.payload.session_id !== props.sessionId) return;
       const prevSnap = snapshot;
       snapshot = e.payload;
+      // 后端识别到清屏帧（含 UI 清屏）：行号重置，先撤销按旧行号登记的竖线/折叠/高亮
+      if (e.payload.clear_seq !== lastClearSeq) {
+        lastClearSeq = e.payload.clear_seq;
+        if (props.sessionId) clearRegistrationsForClear(props.sessionId);
+      }
       // 折叠失效条件（alt / resize / 清屏 / 历史行号复用）与布局标脏
       handleSnapshotFoldTransitions(prevSnap, e.payload);
       // 后端已追平当前几何：解除「等待中的 resize」标记，后续尺寸变化才会再下发
