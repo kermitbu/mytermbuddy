@@ -17,7 +17,7 @@
 
 - `credential_fill_password(sessionId, credentialId)`：密码提示候选采用。后端从 `credentials` 命名空间取回明文密码，拼 `\r` 写入会话 stdin；返回值与事件都不含密码（明文不出后端）。凭据 id 非法 / 密码为空 / 会话不存在或输入队列满时返回错误。
 
-- `term_fetch_lines(sessionId, lineNos)`：折叠视图补齐当前快照窗口外的行。`lineNos` 为 1-based 绝对行号（与快照 `line_no` 同源），越界行静默忽略，单次上限 `TERM_FETCH_LINES_MAX = 4096`（超限返回错误）；返回 `TermLines { session_id, lines: [{ line_no, runs, timestamp }] }`。只读 Term grid、不改滚动/脏状态。
+- `term_fetch_lines(sessionId, lineNos)`：折叠视图补齐当前快照窗口外的行。`lineNos` 为 1-based 绝对行号（与快照 `line_no` 同源），越界行静默忽略，单次上限 `TERM_FETCH_LINES_MAX = 4096`（超限返回错误）；返回 `TermLines { session_id, lines: [{ line_no, runs, wrapped, timestamp }] }`（`wrapped` 优先取 alacritty `Flags::WRAPLINE`；Windows 本机会话另以 ConPTY 满行推断补标，前端据此把自动折行链当一条逻辑行着色）。只读 Term grid、不改滚动/脏状态。
 | `session/local.rs` | `detect_local_shells`、`detect_local_shells_deep`、`enable_shell_enhancement` |
 | `secrets.rs` | `secret_kv_get`、`secret_kv_set`、`secret_kv_remove`、`secret_kv_list`、`credential_list`、`credential_create`、`credential_delete`、`credential_get` |
 | `key_manager.rs` | `key_generate`、`key_import`、`key_list`、`key_get`、`key_delete`、`key_push` |
@@ -41,7 +41,7 @@
 
 | 事件名 | 方向（模块） | 载荷 | 订阅方 |
 | --- | --- | --- | --- |
-| `session-output` | `session/local.rs`、`session/ssh.rs` | 终端游程快照 | `TerminalCanvas.vue` |
+| `session-output` | `session/local.rs`、`session/ssh.rs` | 终端游程快照（行含 `line_no` / `runs` / `wrapped` / `timestamp`，`wrapped` 为折行 / ConPTY 满行推断标记） | `TerminalCanvas.vue` |
 | `session-ended` | `session/local.rs`、`session/ssh.rs` | `sessionId` 字符串 | `App.vue`、`RootWarningOverlay.vue` |
 | `session-list` | `session/mod.rs` | 主机与会话列表快照 | `sessionStore.ts` |
 | `ssh-connect-error` | `session/ssh.rs` | `{ session_id, message }` | `App.vue` |

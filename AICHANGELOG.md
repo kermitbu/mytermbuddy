@@ -2,6 +2,34 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-24 修复多子 tab 切换后光标停在最后提示符上方 3~4 行（DEF-19）
+- 背景/动机：同一窗格多个子 tab 各自操作后切回 tab 1，光标块停在最后提示符上方约 3~4 行（错乱）。切回时隐藏期间过期的几何触发的 resize/SIGWINCH 会让 ConPTY 与 readline 重画提示符，而后端既有 `heal_cursor_desync` 只认单字符提示符尾且窗口内只判定一次，完整 Git Bash / PowerShell / CMD 提示符无法自愈；前端非折叠 `display_offset` 坐标符号也与快照约定相反。
+- 关键改动点：
+  - `src/terminal/mod.rs`：新增 `prompt_tail_char` / `looks_like_windows_path` / `is_prompt_line`，识别单字符提示符尾及完整 Git Bash、PowerShell、CMD 提示符行，同时拒绝以 `$`/`>` 结尾的普通输出；`heal_resize_remnant` 场景 2 按同尾字符匹配旧提示符残影，场景 3 `heal_cursor_desync` 支持完整提示符、同尾字符兼容、按显示列定位末尾（兼容宽字符），并在自愈入口统一跳过回看历史与 alt-screen；收到新输出复位 `heal_checked`，使窗口内晚到的重绘帧静默后仍能由 `take_dirty` 强制再推一帧重试；校正 `TermSnapshot` 光标屏上行 `cursor_y + display_offset` 注释；新增 6 个单测覆盖提示符识别、Git Bash/PowerShell/CMD 自愈、晚到输出重试、场景 2 残影清理以及真实输出/过期/回看/alt-screen/超距护栏。
+  - `frontend/src/components/TerminalCanvas.vue`：将非折叠光标与输入跟踪所有 `cursor_y - display_offset` 校正为 `cursor_y + display_offset`（`cursorScreenRow`、`draw`、`beginInput`、`markSubmittedCommand`、`readInputSpan`、`syncLineBufFromGrid`、`updateHintPos`、Enter 分支及字段注释），与 `snapshot.lines` 行号窗口映射同源；明确隐藏 tab 只同步字号度量、不测量零尺寸、不提前发 resize，切回激活时由本地 cols/rows 与真实几何做一次净比较（几何未变不产生 `RESIZE_SCHEDULE`/`resize_session`），并修正 `FIT changed` 诊断日志旧值输出。
+- 约束与权衡：自愈只在 resize 后 800ms 窗口、输出静默 ≥48ms、实时底部且非 alt-screen 时生效，且要求提示符同尾字符与中间空行结构，避免误删真实输出；未新增依赖、配置项、IPC 或快捷键；不改 DEF-01/06/07/04 既有逻辑，保留工作区原有未提交改动。
+- 知识同步：`.agents/knowledge/defects.md` 回填 DEF-19 状态、根因确认、改动落点与验证结果；`frontend-map.md` / `ipc-and-events.md` / `architecture.md` / `data-and-storage.md` 无结构或接口变化，无需修改。
+- 验证：`cargo fmt --all -- --check` 通过；`cargo check` 通过；`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo test --no-default-features` 156 passed / 3 ignored（含新增 6 项自愈单测）；`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 同一 pane 开 2~3 个子 tab，在其他 tab 正常操作后切回 tab 1 并连续往返 5 次，光标始终停在最后提示符末尾；AC2 在 tab 2 活动期间改变窗口尺寸/侧栏/分屏/字号/行号开关再切回，光标与提示符对齐或自愈回提示符末尾；AC3 几何未变时切 tab 的 `cursor-trace.log` 不再出现 `RESIZE_CMD`/`RESIZE_GRID`，出现 resize 时终态对齐；AC4 本地 Git Bash / CMD / PowerShell 与 SSH 会话均不出现该现象且不回归 DEF-01/06/07；AC5 折叠视图切回实时底部光标准确、非实时底部不绘制错位光标。
+
+## 2026-12-21 自动折行链上的链接整行识别、整体悬停与完整目标跳转
+- 背景/动机：上一轮把自动折行的长路径 / URL 按整条逻辑行拼接用于内容着色，但 Ctrl+悬停 / Ctrl+左键链接识别仍按单个物理行缓存与匹配：长路径或 URL 折行后，续行上没有盘符 / 协议 / 斜杠起点，悬停不命中；即使命中续行局部片段，原逻辑按当前行文本取目标，也只能拿到半截路径。用户反馈链接交互同样需要按整条逻辑行处理；后续实机又指出悬停只高亮指针所在行片段，折行链接应视为一个整体、整条链接各折行片段同时出现下划线。
+- 关键改动点：
+  - `frontend/src/lib/contentHighlight.ts`：抽出 `matchLinkText` 供单行与折行链共用；新增 `getWrappedTerminalLinks`（整条折行链无分隔拼接匹配一次后按各行列宽裁剪并缓存链上所有行，负整数键与单行非负键隔离，沿用 2048 条配额与 `dropTerminalLinkCache` 清理）；新增 `getWrappedTerminalLinkSpan`（从链级缓存的全局链接表取命中链接在整条逻辑行上的全局显示列跨度 `[g0,g1,kind]`，悬停热路径零正则、零分配）；新增 `getWrappedTerminalLinkTarget`（仅点击时按整条链重识别，找到覆盖命中全局列的完整链接再按显示列映射回逻辑行文本，跨行返回完整 URL / 路径）。
+  - `frontend/src/components/TerminalCanvas.vue`：抽出 `collectWrapChain` 复用缓冲收集折行链，内容着色与链接查询共用（普通行保持单行快路径）；`findLinkAtPoint` 按链取链接片段表及完整链接全局跨度；悬停状态改按「折行链起始行号 + 行数 + 全局列区间」记录整条链接，绘制时把同一链接在折行各物理行的片段一起画主题色下划线（在折行片段间移动不重绘/抖动），手型光标与选区拦截规则不变；`openTerminalLink` 对折行链取完整目标，单行仍走 `rowSubText`。
+- 约束与权衡：悬停热路径仍为行内容指纹 + Map 缓存（零正则、零分配）；完整目标提取只在 Ctrl+左键时执行，不影响悬停；链接识别仍独立于内容高亮开关与自定义规则，不改 IPC / 配置 / 依赖 / 快捷键，alt-screen、鼠标上报、选区 / 滚动条拖拽不拦截；相邻行暂缺时按可得片段安全退化，折行跨宽字符仍按显示列裁剪；链级全局链接表用 `rowIndex=-1` 专用键与各物理行键隔离，避免相邻同类型链接误合并。
+- 知识同步：`.agents/knowledge/frontend-map.md` 补充链接折行链缓存、整体悬停下划线与跨折行目标提取说明。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过；Node 转译脚本验证 Windows 盘符路径 / http URL / Unix 路径跨折行（含 CJK 前缀、尾随句读裁剪、缓存重复命中）每行均命中，悬停任意片段得到同一全局跨度并覆盖整条链接全部折行片段，相邻同类型链接不合并，各折行片段点击目标为同一完整链接。需实机确认：①长路径 / URL 自动折行后 Ctrl+悬停任意首行或续行，整条链接所有折行片段同时显示主题色下划线与手型光标；②Ctrl+左键点击首行或任意续行均打开相同的完整 URL / 正确本机路径；③普通单行链接、关闭内容高亮、选区 / 拖拽 / alt-screen / 鼠标上报交互不变。
+
+## 2026-12-21 终端自动折行的长路径整段内容着色
+- 背景/动机：内容智能配色此前按物理行独立匹配，长路径 / URL 超过终端行宽自动折行后，续行开头缺少 `/`、盘符等结构，单行正则不再命中，表现为第二行未跟随整段路径改色；终端自动折行在语义上仍是同一条逻辑行，需要整行识别后按物理行裁剪着色。
+- 关键改动点：
+  - `src/terminal/mod.rs`、`src/session/local.rs`：`LineSnapshot` / `FetchedLine` 新增只读字段 `wrapped`（优先取 alacritty 行末 cell 的 `Flags::WRAPLINE`；Windows 本机会话由 ConPTY 自行折行并输出显式 CRLF，grid 行末无 WRAPLINE，故额外开启满行推断：末列有实际字符/宽字符占位则补标 wrapped；`snapshot` 与 `fetch_lines` 同源）；新增 `wrapped_flag_follows_alacritty_line_wrap`、`conpty_wrap_fallback_marks_only_occupied_full_row` 单测覆盖自动折行、写满后 CRLF 不误标、ConPTY 满行推断、空白行不误标与取行透传。
+  - `frontend/src/lib/contentHighlight.ts`：抽出 `matchText` 供单行与折行链共用；新增 `getWrappedContentSegments`，把折行链文本无分隔拼接后只匹配一次，再按各物理行显示列宽裁剪并缓存链上每一行（负整数缓存键与单行非负键隔离，共用单会话 2048 上限，规则变更 / 会话清理同步作废）；命中路径零正则、零分配。
+  - `frontend/src/components/TerminalCanvas.vue`、`frontend/src/stores/termRegistry.ts`：`SnapLine` / `LineSnapshot` / `RowLine` 与 `term_fetch_lines` 折叠行缓存透传 `wrapped`；画布在绘制行与命令粗体重绘时通过复用缓冲收集连续折行链，普通单行仍走原缓存，相邻行暂缺（滚动截断 / 折叠取行未回）时按可得片段安全退化。
+- 约束与权衡：不改 ANSI 显式颜色、选区 / 复制 / 搜索文本与 alt-screen 规则，不新增 IPC、配置项、依赖或快捷键；折行链匹配上限仍为整条逻辑行 256 段，裁剪后各物理行共享同一路径槽位；相邻行不在快照窗口内（如回看时折行首行滚出视口）只按可见后缀识别，不额外发 IPC 取行。ConPTY 满行推断仅 Windows 本机会话开启，原始 PTY / SSH 仍只认 WRAPLINE；ConPTY 输出字节已丢失软折行语义，真实输出恰好写满整行后紧跟换行的极少数边界会被并入下一逻辑行。
+- 知识同步：`.agents/knowledge/frontend-map.md` 补充折行链着色与 `wrapped` 字段；`.agents/knowledge/ipc-and-events.md` 补充快照 / `term_fetch_lines` 返回行含 `wrapped`。
+- 验证：`cargo fmt --all -- --check` 通过；`cargo test terminal::` 33 项通过（含新增折行标记单测）；`cargo clippy --all-targets --all-features -- -D warnings` 零告警；`npm --prefix ./frontend run build` 通过（vue-tsc 零 error）。需实机确认：①输出超行宽的长路径 / URL / 数字在折行后的续行与首行同色，续行不因缺少前缀恢复默认色；②原始 PTY / SSH 下写满整行后换行的下一行不被误并入上一逻辑行（Windows 本地 ConPTY 会话该边界按满行推断并入，属输出字节丢语义后的已知权衡）；③折行跨宽字符（CJK）与深/浅主题切换下着色列对齐；④折叠视图中长命令 / 输出被折叠或滚动后取回的折行行仍正确着色，相邻行缺失时无错误、无闪烁回归；⑤普通单行日志配色、关闭内容高亮、alt-screen、选区 / 复制 / 搜索 / 链接交互不变。
+
 ## 2026-12-21 终端内容 Ctrl+悬停 / Ctrl+左键跳转 URL 与本机路径
 - 背景/动机：终端输出的 URL 与本机绝对路径此前只能手动复制到浏览器 / 资源管理器；需要在保留普通选区、右键、滚轮、鼠标上报与 alt-screen TUI 语义的前提下，提供 Ctrl+悬停反馈与 Ctrl+左键打开，且不改后端快照与 IPC 热路径。
 - 关键改动点：
@@ -258,34 +286,11 @@
 - 约束与权衡：只改规范文档，不动代码；与已清零的基线告警（`1296f4a`）配套，规则现在可执行。前端 warning 政策保持不变（仅 error 为硬门槛）。
 - 验证：纯文档改动，全文核对引用路径与措辞一致；当前工作树 `cargo clippy --all-targets --all-features -- -D warnings` 不带豁免零告警通过。
 
-## 2026-12-20 清零基线编译告警（不再用 -A 豁免）
-- 背景/动机：此前多次用 `cargo clippy ... -A clippy::needless_range_loop` 绕过基线告警，违背「改后零 warning」门槛。用户要求编译警告每次修改后清零，先把现存两条清掉。
-- 关键改动点：
-  - `src/terminal/mod.rs`：`probe_cursor_rows` 的按索引区间循环改为 `iter().enumerate()` + `take/skip`，保留当前行标记逻辑，消除 `needless_range_loop`。
-  - `Cargo.toml` / `Cargo.lock`：删除未使用的 `sha2 = "0.10"` 直接依赖（`src/` 无 `use sha2`，`HashAlg::Sha256` 属 russh），消除 `unused dependency` 告警；sha2 包条目因 tauri-codegen 间接依赖仍留在 lock。
-- 约束与权衡：只改告警涉及的两处，不扩散重构；删除依赖后若将来恢复内容哈希须重新声明。全程未用 `#[allow]` 或 `-A` 豁免。
-- 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`（不带任何 `-A`）均零告警通过；`cargo test` 138 passed / 0 failed。
-
-## 2026-12-20 数据清理只在主版本变化时触发
-- 背景/动机：原规则把次版本（y）变化也当作不兼容，每次升 minor 都清空业务数据，用户主机、命令历史、快速命令全部丢失。项目已具备向后兼容能力——各表 `ensure_schema` 对旧库 `ALTER TABLE ADD COLUMN`，`config.yaml` 有 keepalive 与快捷键键迁移——次版本沿用数据是安全的。用户明确要求只有主版本 x 变化才算不兼容。
-- 关键改动点：
-  - `src/config.rs`：`data_version_compatible` 从 `major && minor` 相同放宽为仅 `major` 相同；同步 `reset_data_if_outdated` 文档、普通/兼容分支注释与日志文案；单测 `data_version_compatible_only_keeps_same_major_minor` 改名 `_only_keeps_same_major` 并覆盖「0.10.1→0.11.0 沿用、0.9.0→1.0.0 清空」。
-- 约束与权衡：无标记 / 无法解析版本仍按不兼容处理，首启清一次；清理范围、备份策略、便携模式名单、机密保留均不变。跨次版本沿用依赖增量迁移覆盖所有 schema 变化——今后新增字段必须继续写 `ALTER TABLE ADD COLUMN`（或 JSON 字段如 `ui_layout` 那样无需迁移），不可只改结构体。
-- 知识同步：`.agents/knowledge/data-and-storage.md`、`.agents/knowledge/development-workflow.md` 的规则描述同步为「仅主版本变化触发」。
-- 验证：`cargo test config` 与 `cargo clippy`（仅豁免基线既有告警）通过。需实机确认：以 `data.version=0.10.1` 的旧数据目录启动当前构建，业务数据保留且标记刷新；手动把标记改成 `1.0.0` 再启动，业务数据移入 `backup/` 且机密保留。
-
-## 2026-12-20 文件穿梭性能 5/5：缓冲区跨文件复用 + 分块增大到 256KB
-- 背景/动机：原 `transfer_one` 每个文件都 `vec![0u8; COPY_CHUNK]` 重新分配；且 64KB 读块与优化 1 的 256KB 写包大小错配，russh-sftp 还要把一次读再拆成多个 WRITE。
-- 关键改动点：
-  - `src/dir_compare.rs`：`COPY_CHUNK` 64KB → 256KB，与传输写包对齐，一次读满即一个 SFTP WRITE；`transfer_one` 改为接收 `buf: &mut [u8]`，删除内部逐文件分配；`transfer_worker` 每 worker 分配一次缓冲，跨文件循环复用。
-- 约束与权衡：缓冲从「每文件 64KB」变为「每 worker 256KB」，4 路并行总缓冲约 1MB，仍与文件大小无关；复用靠同一 worker 顺序处理多个文件实现，worker 间缓冲互不共享（无锁、无交叉写入）；取消在块边界生效的语义不变（块变大后单次取消粒度到 256KB）。
-- 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings -A clippy::needless_range_loop`、`cargo test dir_compare` 均通过。需实机确认：吞吐较此前提升、取消响应在可接受范围、大文件（>25MB）穿梭进度连续。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 184 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 187 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

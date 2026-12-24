@@ -157,6 +157,17 @@ let colsScratch = new Int32Array(1025);
 /** 片段暂存（每片段 3 个整数），结果复制出连续片段表后即可复用 */
 let segScratch = new Int32Array(MAX_SEGMENTS_PER_LINE * 3);
 
+/** 单会话缓存超上限时按 Map 插入序淘汰最旧条目（单行与折行链共用同一配额） */
+const evictContentCache = (byLine: Map<number, Int32Array>): void => {
+  let drop = byLine.size - CACHE_MAX_PER_SESSION;
+  if (drop <= 0) return;
+  for (const k of byLine.keys()) {
+    if (drop <= 0) break;
+    byLine.delete(k);
+    drop -= 1;
+  }
+};
+
 /**
  * 取一行的着色片段表（Int32Array，[c0,c1,slot] × n，按 c0 升序；返回内部引用，调用方只读）。
  * 缓存命中只做指纹计算 + Map 查找；未命中才做正则匹配。
@@ -185,15 +196,7 @@ export const getContentSegments = (sessionId: string, runs: { text: string }[]):
   if (hit !== undefined) return hit;
   const segs = matchLine(runs, n);
   byLine.set(key, segs);
-  // 淘汰最旧条目：Map 保持插入序，从最早插入的键开始删即最旧
-  if (byLine.size > CACHE_MAX_PER_SESSION) {
-    let drop = byLine.size - CACHE_MAX_PER_SESSION;
-    for (const k of byLine.keys()) {
-      if (drop <= 0) break;
-      byLine.delete(k);
-      drop -= 1;
-    }
-  }
+  evictContentCache(byLine);
   return segs;
 };
 
@@ -204,12 +207,16 @@ const isPathStart = (text: string, index: number): boolean => {
   return !/[A-Za-z0-9._/@+~:\-]/.test(text[index - 1]);
 };
 
-/** 对单行文本按优先级匹配全部类别（缓存未命中路径专用，可使用暂存缓冲） */
-const matchLine = (runs: { text: string }[], n: number): Int32Array => {
+/**
+ * 对一段逻辑行文本按优先级匹配全部类别并输出片段表（仅缓存未命中调用，可用暂存缓冲）。
+ * 文本既可来自单个物理行，也可来自自动折行链的无分隔拼接：终端折行不插入换行符，
+ * 拼接后的长路径 / URL / 数字与原始输出一致。
+ * @param text 逻辑行完整文本
+ * @param n 文本长度（UTF-16 码元数）
+ * @returns 片段表 `[c0,c1,slot] × count`（按 c0 升序、互不重叠）；无命中返回共享空表
+ */
+const matchText = (text: string, n: number): Int32Array => {
   if (n === 0) return EMPTY;
-  // 直接累加成行文本（V8 rope 优化），不经中间数组
-  let text = "";
-  for (const r of runs) text += r.text;
   if (claimedScratch.length < n) {
     // 一次扩到 2 倍，减少长行反复 grow
     const cap = Math.max(1024, n * 2);
@@ -294,6 +301,119 @@ const matchLine = (runs: { text: string }[], n: number): Int32Array => {
   return segScratch.slice(0, count * 3);
 };
 
+/** 对单个物理行的游程匹配着色片段（冷路径可有少量分配） */
+const matchLine = (runs: { text: string }[], n: number): Int32Array => {
+  if (n === 0) return EMPTY;
+  // 直接累加成行文本（V8 rope 优化），不经中间数组
+  let text = "";
+  for (const r of runs) text += r.text;
+  return matchText(text, n);
+};
+
+/**
+ * 折行链行片段缓存键：由整条逻辑行内容指纹与总长度打底，混入列宽、链行数与目标行下标，
+ * 最后映射到负整数——单行内容键始终非负，保证同内容单行与折行链片段不会互相串用。
+ * @param h 折行链逐码元 FNV-1a 哈希
+ * @param n 折行链总码元数
+ * @param cols 终端列数（每行全局列跨度）
+ * @param rowCount 链内物理行数
+ * @param rowIndex 目标行在链中的下标
+ */
+const wrappedCacheKey = (
+  h: number,
+  n: number,
+  cols: number,
+  rowCount: number,
+  rowIndex: number,
+): number => {
+  let k = (Math.imul(h >>> 0, 31) ^ n) >>> 0;
+  k = (Math.imul(k ^ (cols | 0), 0x9e3779b1) ^ Math.imul(rowCount, 0x85ebca6b)) >>> 0;
+  k = (Math.imul(k, 0xc2b2ae35) ^ Math.imul(rowIndex + 1, 0x27d4eb2f)) >>> 0;
+  return -(1 + (k & 0x7fffffff));
+};
+
+/** 自动折行链中的一个物理行（画布传入行数据子集，避免依赖组件内部类型） */
+export interface WrappedContentRow {
+  runs: { text: string }[];
+}
+
+/**
+ * 取自动折行逻辑行中某一物理行的着色片段表（返回内部引用，调用方只读）。
+ * 终端自动折行会把一条逻辑行拆成多个 grid 行（例如长路径第二行开头没有 `/` 或盘符前缀），
+ * 单行匹配会漏染续行。本函数把整条链无分隔拼接后统一匹配，再按每行列宽把全局显示列片段
+ * 裁剪回目标行，并顺带缓存链上所有行：首次未命中只跑一次正则，之后各物理行绘制直接命中缓存。
+ * @param sessionId 会话 id（缓存分桶）
+ * @param rows 折行链各物理行（按屏幕顺序，链首到链尾）
+ * @param rowIndex 目标行在链中的下标
+ * @param cols 终端列数：每条物理行固定 cols 个显示列，行 i 覆盖全局列 [i*cols,(i+1)*cols)
+ * @returns 目标行局部列坐标片段表 `[c0,c1,slot] × n`；无命中返回共享空表
+ */
+export const getWrappedContentSegments = (
+  sessionId: string,
+  rows: readonly WrappedContentRow[],
+  rowIndex: number,
+  cols: number,
+): Int32Array => {
+  if (!sessionId || cols <= 0 || rowIndex < 0 || rowIndex >= rows.length) return EMPTY;
+  if (rows.length === 1) return getContentSegments(sessionId, rows[0].runs);
+  // 折行链内容键：逐行逐游程哈希，不拼接字符串（命中路径零分配）
+  let totalN = 0;
+  let h = 2166136261;
+  for (const row of rows) {
+    for (const run of row.runs) {
+      const t = run.text;
+      for (let i = 0; i < t.length; i++) {
+        h = Math.imul(h ^ t.charCodeAt(i), 16777619);
+      }
+      totalN += t.length;
+    }
+  }
+  const key = wrappedCacheKey(h, totalN, cols, rows.length, rowIndex);
+  let byLine = cache.get(sessionId);
+  if (!byLine) {
+    byLine = new Map();
+    cache.set(sessionId, byLine);
+  }
+  const hit = byLine.get(key);
+  if (hit !== undefined) return hit;
+
+  // 未命中：拼接整条逻辑行（V8 rope）跑一次匹配，再按物理行裁剪并缓存链上所有行
+  let text = "";
+  for (const row of rows) {
+    for (const run of row.runs) text += run.text;
+  }
+  const global = matchText(text, totalN);
+  let result: Int32Array = EMPTY;
+  for (let r = 0; r < rows.length; r++) {
+    const rowStart = r * cols;
+    const rowEnd = rowStart + cols;
+    let count = 0;
+    for (let i = 0; i < global.length; i += 3) {
+      if (global[i] >= rowEnd) break; // 全局片段按 c0 升序
+      if (global[i + 1] > rowStart) count += 1;
+    }
+    let rowSegs: Int32Array = EMPTY;
+    if (count > 0) {
+      rowSegs = new Int32Array(count * 3);
+      let w = 0;
+      for (let i = 0; i < global.length; i += 3) {
+        const c0 = global[i];
+        if (c0 >= rowEnd) break;
+        const c1 = global[i + 1];
+        if (c1 <= rowStart) continue;
+        rowSegs[w] = Math.max(c0, rowStart) - rowStart;
+        rowSegs[w + 1] = Math.min(c1, rowEnd) - rowStart;
+        rowSegs[w + 2] = global[i + 2];
+        w += 3;
+      }
+    }
+    byLine.set(wrappedCacheKey(h, totalN, cols, rows.length, r), rowSegs);
+    if (r === rowIndex) result = rowSegs;
+  }
+  evictContentCache(byLine);
+  return result;
+};
+
 // ===== 终端链接识别（Ctrl+左键跳转；独立于内容配色总开关与自定义规则） =====
 // 与着色片段分开缓存：自定义规则或高亮开关变化不得改变可点击的 URL / 路径集合，
 // 且悬停查询按行内容指纹命中缓存，不在 mousemove 事件里重跑正则。
@@ -307,6 +427,8 @@ export const LINK_KIND_PATH = 1;
 const MAX_LINKS_PER_LINE = 64;
 const LINK_CACHE_MAX_PER_SESSION = 2048;
 const EMPTY_LINKS: Int32Array = new Int32Array(0);
+/** 折行链命中链接的全局显示列跨度 `[g0,g1,kind]`（共享 scratch，调用方立即拷贝） */
+const linkSpanScratch = new Int32Array(3);
 /** sessionId → (行内容键 → 链接片段表) */
 const linkCache = new Map<string, Map<number, Int32Array>>();
 
@@ -339,11 +461,9 @@ let linkClaimedScratch = new Uint8Array(1024);
 let linkColsScratch = new Int32Array(1025);
 let linkScratch = new Int32Array(MAX_LINKS_PER_LINE * 3);
 
-/** 对单行文本识别 URL 与本机绝对路径（仅缓存未命中时调用，可用暂存缓冲） */
-const matchLineLinks = (runs: { text: string }[], n: number): Int32Array => {
+/** 对一段逻辑行文本识别 URL 与本机绝对路径（仅缓存未命中时调用，可用暂存缓冲） */
+const matchLinkText = (text: string, n: number): Int32Array => {
   if (n === 0) return EMPTY_LINKS;
-  let text = "";
-  for (const r of runs) text += r.text;
   if (linkClaimedScratch.length < n) {
     const cap = Math.max(1024, n * 2);
     linkClaimedScratch = new Uint8Array(cap);
@@ -424,6 +544,25 @@ const matchLineLinks = (runs: { text: string }[], n: number): Int32Array => {
   return linkScratch.slice(0, count * 3);
 };
 
+/** 对单个物理行的游程识别链接片段（冷路径可有少量分配） */
+const matchLineLinks = (runs: { text: string }[], n: number): Int32Array => {
+  if (n === 0) return EMPTY_LINKS;
+  let text = "";
+  for (const r of runs) text += r.text;
+  return matchLinkText(text, n);
+};
+
+/** 链接缓存超上限时按 Map 插入序淘汰最旧条目（单行与折行链共用同一配额） */
+const evictLinkCache = (byLine: Map<number, Int32Array>): void => {
+  let drop = byLine.size - LINK_CACHE_MAX_PER_SESSION;
+  if (drop <= 0) return;
+  for (const k of byLine.keys()) {
+    if (drop <= 0) break;
+    byLine.delete(k);
+    drop -= 1;
+  }
+};
+
 /**
  * 取一行的可点击链接片段表（Int32Array，[c0,c1,kind] × n，按 c0 升序；返回内部引用，调用方只读）。
  * 按 (sessionId, 行内容 FNV 指纹 + 长度) 缓存，命中零正则分配。
@@ -451,15 +590,205 @@ export const getTerminalLinks = (sessionId: string, runs: { text: string }[]): I
   if (hit !== undefined) return hit;
   const links = matchLineLinks(runs, n);
   byLine.set(key, links);
-  if (byLine.size > LINK_CACHE_MAX_PER_SESSION) {
-    let drop = byLine.size - LINK_CACHE_MAX_PER_SESSION;
-    for (const k of byLine.keys()) {
-      if (drop <= 0) break;
-      byLine.delete(k);
-      drop -= 1;
+  evictLinkCache(byLine);
+  return links;
+};
+
+/**
+ * 计算折行链内容 FNV-1a 指纹与总码元数，写入复用槽位（悬停热路径零对象分配）。
+ * 调用方须在再次调用本函数前同步读取槽位结果。
+ */
+let linkChainHash = 0;
+let linkChainLen = 0;
+const hashLinkChain = (rows: readonly WrappedContentRow[]): void => {
+  let totalN = 0;
+  let h = 2166136261;
+  for (const row of rows) {
+    for (const run of row.runs) {
+      const t = run.text;
+      for (let i = 0; i < t.length; i++) {
+        h = Math.imul(h ^ t.charCodeAt(i), 16777619);
+      }
+      totalN += t.length;
     }
   }
-  return links;
+  linkChainHash = h;
+  linkChainLen = totalN;
+};
+
+/**
+ * 取自动折行逻辑行中某一物理行的可点击链接片段表（返回内部引用，调用方只读）。
+ * 与 getWrappedContentSegments 同构：把整条折行链无分隔拼接后统一识别链接，再按各物理行
+ * 列宽把全局显示列片段裁剪回目标行并缓存链上所有行，链接跨折行时续行也能命中。
+ * 负整数缓存键与单行非负键隔离；命中路径只做指纹哈希与 Map 查找（零正则、零分配）。
+ * @param sessionId 会话 id（缓存分桶）
+ * @param rows 折行链各物理行（按屏幕顺序，链首到链尾）
+ * @param rowIndex 目标行在链中的下标
+ * @param cols 终端列数：每条物理行固定 cols 个显示列
+ * @returns 目标行局部列坐标片段表 `[c0,c1,kind] × n`；无命中返回共享空表
+ */
+export const getWrappedTerminalLinks = (
+  sessionId: string,
+  rows: readonly WrappedContentRow[],
+  rowIndex: number,
+  cols: number,
+): Int32Array => {
+  if (!sessionId || cols <= 0 || rowIndex < 0 || rowIndex >= rows.length) return EMPTY_LINKS;
+  if (rows.length === 1) return getTerminalLinks(sessionId, rows[0].runs);
+  hashLinkChain(rows);
+  const h = linkChainHash;
+  const totalN = linkChainLen;
+  const key = wrappedCacheKey(h, totalN, cols, rows.length, rowIndex);
+  let byLine = linkCache.get(sessionId);
+  if (!byLine) {
+    byLine = new Map();
+    linkCache.set(sessionId, byLine);
+  }
+  const hit = byLine.get(key);
+  if (hit !== undefined) return hit;
+
+  // 未命中：拼接整条逻辑行跑一次链接识别，再按物理行裁剪并缓存链上所有行
+  let text = "";
+  for (const row of rows) {
+    for (const run of row.runs) text += run.text;
+  }
+  const global = matchLinkText(text, totalN);
+  let result: Int32Array = EMPTY_LINKS;
+  for (let r = 0; r < rows.length; r++) {
+    const rowStart = r * cols;
+    const rowEnd = rowStart + cols;
+    let count = 0;
+    for (let i = 0; i < global.length; i += 3) {
+      if (global[i] >= rowEnd) break;
+      if (global[i + 1] > rowStart) count += 1;
+    }
+    let rowSegs: Int32Array = EMPTY_LINKS;
+    if (count > 0) {
+      rowSegs = new Int32Array(count * 3);
+      let w = 0;
+      for (let i = 0; i < global.length; i += 3) {
+        const c0 = global[i];
+        if (c0 >= rowEnd) break;
+        const c1 = global[i + 1];
+        if (c1 <= rowStart) continue;
+        rowSegs[w] = Math.max(c0, rowStart) - rowStart;
+        rowSegs[w + 1] = Math.min(c1, rowEnd) - rowStart;
+        rowSegs[w + 2] = global[i + 2];
+        w += 3;
+      }
+    }
+    byLine.set(wrappedCacheKey(h, totalN, cols, rows.length, r), rowSegs);
+    if (r === rowIndex) result = rowSegs;
+  }
+  // 链级全局链接表存到 rowIndex = -1 的专用键：悬停时据此把整条链接拆回各物理行
+  byLine.set(wrappedCacheKey(h, totalN, cols, rows.length, -1), global);
+  evictLinkCache(byLine);
+  return result;
+};
+
+/**
+ * 取折行链中命中链接在整条逻辑行上的全局显示列跨度 `[g0,g1,kind]`。
+ * 悬停热路径调用：复用折行链链接缓存（命中只做指纹哈希与 Map 查找，零正则、零分配），
+ * 供画布把同一链接的折行所有片段一起画下划线；返回共享 scratch，调用方须立即拷贝消费。
+ * @param sessionId 会话 id（缓存分桶）
+ * @param rows 折行链各物理行（按屏幕顺序，链首到链尾）
+ * @param rowIndex 命中所在行在链中的下标
+ * @param localCol 命中行内显示列（传命中片段起点 c0 即可，必然落在完整链接内）
+ * @param cols 终端列数
+ * @returns 共享 scratch `[g0,g1,kind]`；未命中返回共享空表
+ */
+export const getWrappedTerminalLinkSpan = (
+  sessionId: string,
+  rows: readonly WrappedContentRow[],
+  rowIndex: number,
+  localCol: number,
+  cols: number,
+): Int32Array => {
+  if (!sessionId || cols <= 0 || rowIndex < 0 || rowIndex >= rows.length) return EMPTY_LINKS;
+  hashLinkChain(rows);
+  const h = linkChainHash;
+  const totalN = linkChainLen;
+  const chainKey = wrappedCacheKey(h, totalN, cols, rows.length, -1);
+  let byLine = linkCache.get(sessionId);
+  if (!byLine) {
+    byLine = new Map();
+    linkCache.set(sessionId, byLine);
+  }
+  let global = byLine.get(chainKey);
+  if (global === undefined) {
+    // 正常悬停流程已先由 getWrappedTerminalLinks 填好链缓存；仅在缓存被淘汰时兜底重算一次
+    getWrappedTerminalLinks(sessionId, rows, rowIndex, cols);
+    byLine = linkCache.get(sessionId);
+    global = byLine && byLine.get(chainKey);
+    if (global === undefined) return EMPTY_LINKS;
+  }
+  const globalCol = rowIndex * cols + localCol;
+  for (let i = 0; i < global.length; i += 3) {
+    if (globalCol < global[i]) break;
+    if (globalCol < global[i + 1]) {
+      linkSpanScratch[0] = global[i];
+      linkSpanScratch[1] = global[i + 1];
+      linkSpanScratch[2] = global[i + 2];
+      return linkSpanScratch;
+    }
+  }
+  return EMPTY_LINKS;
+};
+
+/**
+ * 取折行逻辑行中命中链接的完整目标文本（跨越折行时拼接整条逻辑行）。
+ * 仅 Ctrl+左键打开时调用（不是悬停热路径）：按整条链识别一次链接，找出覆盖命中全局列的
+ * 完整链接区间，再按显示列映射回逻辑行文本，避免只拿到续行上的半截路径 / URL。
+ * @param rows 折行链各物理行（按屏幕顺序，链首到链尾）
+ * @param rowIndex 命中所在行在链中的下标
+ * @param col 命中行内显示列（传命中片段起点 c0 即可，必然落在完整链接内）
+ * @param cols 终端列数
+ * @returns 完整链接文本；未命中返回空串
+ */
+export const getWrappedTerminalLinkTarget = (
+  rows: readonly WrappedContentRow[],
+  rowIndex: number,
+  col: number,
+  cols: number,
+): string => {
+  if (cols <= 0 || rowIndex < 0 || rowIndex >= rows.length) return "";
+  let text = "";
+  for (const row of rows) {
+    for (const run of row.runs) text += run.text;
+  }
+  const n = text.length;
+  if (n === 0) return "";
+  const globalCol = rowIndex * cols + col;
+  const links = matchLinkText(text, n);
+  let linkC0 = -1;
+  let linkC1 = -1;
+  for (let i = 0; i < links.length; i += 3) {
+    if (globalCol < links[i]) break;
+    if (globalCol < links[i + 1]) {
+      linkC0 = links[i];
+      linkC1 = links[i + 1];
+      break;
+    }
+  }
+  if (linkC0 < 0) return "";
+  // 显示列区间 → 码元区间：逐字符累计显示宽度（与 matchLinkText 的列换算同口径）
+  let start = -1;
+  let end = -1;
+  let displayCol = 0;
+  for (let i = 0; i < n; ) {
+    if (displayCol >= linkC1) {
+      end = i;
+      break;
+    }
+    if (start < 0 && displayCol >= linkC0) start = i;
+    const cp = text.codePointAt(i) ?? 0;
+    const len = cp > 0xffff ? 2 : 1;
+    displayCol += isWide(cp) ? 2 : 1;
+    i += len;
+  }
+  if (start < 0) return "";
+  if (end < 0) end = n;
+  return text.slice(start, end);
 };
 
 /** tab 卸载 / 会话换绑时清理链接缓存（不传 sessionId 清全部） */

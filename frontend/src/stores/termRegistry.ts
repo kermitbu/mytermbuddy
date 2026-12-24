@@ -24,6 +24,8 @@ export interface SnapLine {
   runs: { text: string }[];
   /** 绝对内容行号（1-based，与搜索结果一致） */
   line_no: number;
+  /** 本行是否因行宽自动折到下一行（后端 alacritty WRAPLINE） */
+  wrapped: boolean;
   /** 该行内容到达时间（毫秒，Unix epoch；0=无） */
   timestamp: number;
 }

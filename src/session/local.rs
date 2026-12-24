@@ -858,6 +858,11 @@ pub fn spawn_local_session(
 
     // Term 状态共享句柄：term_task 独占锁做攒包/快照；滚动 command 短锁改 display_offset。
     let mut term_state_inner = TermState::new_with_history(cols, rows, scrollback);
+    // Windows 本机会话经 ConPTY 转发：ConPTY 会自行折行并输出显式 CRLF，alacritty
+    // grid 行末没有 WRAPLINE；开启满行推断，让内容配色把续行拼回同一逻辑行。
+    if cfg!(windows) {
+        term_state_inner.set_conpty_wrap_inference(true);
+    }
     term_state_inner.set_trace_id(&session_id);
     // 群发专属会话（bc_ 前缀）关闭 resize 残影自愈：其输出是一次性命令结果（ls 等），
     // 无 readline 重画残影；宽泛前缀匹配会误删相似的正常输出行、留下随机空行。

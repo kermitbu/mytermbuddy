@@ -24,7 +24,7 @@ import { usePaneStore } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { useCommandHistoryStore, shellClass, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
 import { getTheme, HIGHLIGHT_SWATCHES, swatchLabel, resolveRuleColor, type ThemePreset } from "../theme/theme";
-import { HL_KINDS, HL_RULE_BASE, LINK_KIND_URL, getContentRuleColors, getContentSegments, getTerminalLinks, dropContentHighlightCache, dropTerminalLinkCache, type ContentKind } from "../lib/contentHighlight";
+import { HL_KINDS, HL_RULE_BASE, LINK_KIND_URL, getContentRuleColors, getContentSegments, getWrappedContentSegments, getTerminalLinks, getWrappedTerminalLinks, getWrappedTerminalLinkSpan, getWrappedTerminalLinkTarget, dropContentHighlightCache, dropTerminalLinkCache, type ContentKind } from "../lib/contentHighlight";
 import { comboMatches } from "../lib/shortcuts";
 import { ct, setTraceSession, markCursorIssue, dumpCursorTrace } from "../lib/cursorTrace";
 import { useAiStore } from "../stores/aiStore";
@@ -99,6 +99,8 @@ interface LineSnapshot {
   runs: RunSnapshot[];
   /** 绝对内容行号（1-based，与搜索一致） */
   line_no: number;
+  /** 本行是否因行宽自动折到下一行（后端 alacritty WRAPLINE），内容着色按折行链拼逻辑行 */
+  wrapped: boolean;
   /** 该行内容到达时间（毫秒，Unix epoch；0=无） */
   timestamp: number;
 }
@@ -107,7 +109,7 @@ interface TermSnapshot {
   cols: number;
   rows: number;
   cursor_x: number;
-  /** grid 绝对行（0=屏顶）；屏上 y = cursor_y - display_offset */
+  /** 实时底部 grid 坐标系的光标行；屏上行 y = cursor_y + display_offset */
   cursor_y: number;
   /** 当前向上滚动行数（0=实时底部），前端滚动条定位 */
   display_offset: number;
@@ -477,20 +479,21 @@ let hoverPointerKnown = false;
 let hoverPointerOnCanvas = false;
 /** 当前 Ctrl 是否按下（由指针事件与 window 键盘捕获共同维护） */
 let ctrlHeld = false;
-/** 当前悬停命中的链接：lineNo=0 表示无；退出/失效时清空并恢复 CSS 光标 */
-let hoverLinkLine = 0;
-let hoverLinkRow = -1;
-let hoverLinkC0 = 0;
-let hoverLinkC1 = 0;
+/** 当前悬停命中的链接：chainRows=0 表示无；坐标按整条折行链记录（起始行号 + 全局显示列 [G0,G1)），
+ *  悬停/重绘时据此把同一链接在折行各物理行上的片段一起画下划线（折行链视为一个整体） */
+let hoverLinkStartNo = 0;
+let hoverLinkRows = 0;
+let hoverLinkG0 = 0;
+let hoverLinkG1 = 0;
 let hoverLinkKind = 0;
 
 /** 仅清除悬停链接视觉状态（恢复 CSS 光标并标脏）；不依赖后续定义的交互判定，供几何重算等早期路径使用 */
 const clearHoverVisual = (): void => {
-  if (hoverLinkLine === 0) return;
-  hoverLinkLine = 0;
-  hoverLinkRow = -1;
-  hoverLinkC0 = 0;
-  hoverLinkC1 = 0;
+  if (hoverLinkRows === 0) return;
+  hoverLinkStartNo = 0;
+  hoverLinkRows = 0;
+  hoverLinkG0 = 0;
+  hoverLinkG1 = 0;
   hoverLinkKind = 0;
   const c = canvasEl.value;
   if (c && c.style.cursor) c.style.cursor = "";
@@ -698,6 +701,8 @@ const fitCanvas = (rect: DOMRect, sendResize = true) => {
   // 位图与 CSS 严格 1:1（见下），几何估算的亚行误差只表现为底部 <1 行留白，不会拉伸失真。
   const nr = Math.min(200, Math.max(2, Math.floor(h / cellH)));
   const changed = nc !== cols || nr !== rows;
+  const prevCols = cols;
+  const prevRows = rows;
   cols = nc;
   rows = nr;
   // resize 会触发后端 reflow 重排历史行，折叠区间随即失效：几何变化即取消本会话折叠
@@ -719,7 +724,7 @@ const fitCanvas = (rect: DOMRect, sendResize = true) => {
     // 首次创建会话（createRequested=false）必须发 create_session；已存在会话时，
     // 仅在允许（sendResize=true，如 ResizeObserver/窗口缩放）才发 resize_session。
     ct(
-      `FIT changed cols ${cols}->${nc} rows ${rows}->${nr} w=${w} h=${h} cellH=${cellH} ` +
+      `FIT changed cols ${prevCols}->${nc} rows ${prevRows}->${nr} w=${w} h=${h} cellH=${cellH} ` +
         `dpr=${dpr} createReq=${createRequested} send=${sendResize} sinceMount=${Math.round(performance.now() - mountedAt)}ms`,
     );
     if (!createRequested) requestCreate();
@@ -775,6 +780,9 @@ const applyZoom = (px: number) => {
   ct(`ZOOM fontPx ${fontPx}->${clamped}`);
   fontPx = clamped;
   updateMetrics();
+  // 隐藏 tab 也同步更新字号度量（保持全局缩放一致），但 fitCanvas 对 display:none 的
+  // 零尺寸直接跳过，不发隐藏会话的 resize；切回激活时由 fitCanvas 按真实几何一次性对齐
+  // （几何未变时 changed=false 不会触发 SIGWINCH，见 DEF-19）。
   const c = canvasEl.value;
   if (c) fitCanvas(c.getBoundingClientRect()); // 重测 → 后端 resize，下一帧生效
 };
@@ -824,7 +832,8 @@ watch(
   { immediate: true },
 );
 
-// 行号/时间开关变化 → gutter 宽度改变 → 终端逻辑 cols 变化，需重新测量并通知后端 resize
+// 行号/时间开关变化 → gutter 宽度改变 → 终端逻辑 cols 变化，需重新测量并通知后端 resize。
+// 隐藏 tab 的零尺寸会被 fitCanvas 跳过（不提前给后台会话发 SIGWINCH），切回时按净变化对齐。
 watch(
   [() => panel.showLineNumbers, () => panel.showTimestamps],
   () => {
@@ -921,7 +930,7 @@ const drawBoldRange = (
   const baseY = rowY + cellH - (cellH - fontPx) / 2 - 2;
   ctx.textAlign = "left";
   // 内容智能配色：命令文字落在着色片段内的部分跟随片段颜色（与底层文字一致），其余仍为 run 原色
-  const segs = contentHighlightOn() ? getContentSegments(props.sessionId ?? "", line.runs) : null;
+  const segs = contentHighlightOn() ? contentSegmentsForLine(line) : null;
   let col = 0;
   for (const run of line.runs) {
     const runStart = col;
@@ -1050,7 +1059,7 @@ const drawPieceSplit = (
  * （行内容键是逐码元整数运算，零分配；片段表命中缓存后不再跑正则）。
  */
 const drawLineText = (line: RowLine, rowY: number, startX: number): void => {
-  const segs = contentHighlightOn() ? getContentSegments(props.sessionId ?? "", line.runs) : null;
+  const segs = contentHighlightOn() ? contentSegmentsForLine(line) : null;
   if (!segs || segs.length === 0) {
     let x = startX;
     for (const run of line.runs) x = drawRun(run, rowY, x);
@@ -1180,6 +1189,8 @@ const scrollbarThumb = (viewH: number, history: number, offset: number, rows: nu
 interface RowLine {
   line_no: number;
   runs: RunSnapshot[];
+  /** 本行是否因行宽自动折到下一行（与后端 LineSnapshot / FetchedLine 同名字段） */
+  wrapped: boolean;
   timestamp: number;
 }
 
@@ -1272,6 +1283,52 @@ const getLineEntry = (lineNo: number): RowLine | null => {
   return foldLineCache.get(lineNo) ?? null;
 };
 
+/**
+ * 把 line 所在自动折行链收集到复用缓冲 wrapChainBuf，返回目标行在链中的下标；
+ * 非折行行（本行与上一行都未折行）直接返回 -1，让调用方走单行缓存快路径。
+ * 相邻行暂不可得（滚动截断 / 折叠取行未回）时按可得片段安全收集，由匹配侧安全退化。
+ * 返回下标仅在下次调用本函数前有效，调用方须同步消费 wrapChainBuf。
+ */
+const wrapChainBuf: RowLine[] = [];
+const collectWrapChain = (line: RowLine): number => {
+  const prev = line.line_no > 1 ? getLineEntry(line.line_no - 1) : null;
+  const prevWrapped = !!prev && prev.wrapped;
+  if (!line.wrapped && !prevWrapped) return -1;
+  let startNo = line.line_no;
+  if (prevWrapped) {
+    startNo -= 1;
+    while (startNo > 1) {
+      const p = getLineEntry(startNo - 1);
+      if (!p || !p.wrapped) break;
+      startNo -= 1;
+    }
+  }
+  wrapChainBuf.length = 0;
+  let target = -1;
+  let cur = getLineEntry(startNo);
+  while (cur) {
+    if (cur === line || cur.line_no === line.line_no) target = wrapChainBuf.length;
+    wrapChainBuf.push(cur);
+    if (!cur.wrapped) break;
+    cur = getLineEntry(cur.line_no + 1);
+  }
+  return target;
+};
+
+/**
+ * 当前行生效的内容着色片段（仅在 contentHighlightOn() 为真时调用）。
+ * 普通行仍走单行指纹缓存；若本行处自动折行链，则把连续折行行交给折行匹配器统一识别、
+ * 再裁剪回本行，使长路径续行同色。热路径命中零分配、零正则。
+ */
+const contentSegmentsForLine = (line: RowLine): Int32Array | null => {
+  const sid = props.sessionId;
+  const snap = snapshot;
+  if (!sid || !snap) return null;
+  const target = collectWrapChain(line);
+  if (target < 0) return getContentSegments(sid, line.runs);
+  return getWrappedContentSegments(sid, wrapChainBuf, target, snap.cols);
+};
+
 /** 把缺失行号批量排队到后端取行（一次视口缺失量 <= rows，上限 FOLD_FETCH_MAX） */
 const scheduleFoldFetch = (lineNos: number[]): void => {
   const sid = props.sessionId;
@@ -1303,7 +1360,7 @@ const scheduleFoldFetch = (lineNos: number[]): void => {
         returned.add(line.line_no);
         // 重新插入到队尾，保持 Map 尾部是最新使用
         foldLineCache.delete(line.line_no);
-        foldLineCache.set(line.line_no, { line_no: line.line_no, runs: line.runs, timestamp: line.timestamp });
+        foldLineCache.set(line.line_no, { line_no: line.line_no, runs: line.runs, wrapped: line.wrapped, timestamp: line.timestamp });
       }
       // 只有确实取回的行才清除防重复标记；后端忽略的越界行保留时间戳，避免每帧重发
       for (const ln of ids) {
@@ -1648,6 +1705,15 @@ const screenRowOfLine = (layout: FoldLayout, lineNo: number): number => {
 /** 折叠视图是否处于实时底部（普通视图对应 display_offset === 0） */
 const isFoldAtBottom = (layout: FoldLayout): boolean => layout.maxTop <= 0 || foldViewTop >= layout.maxTop;
 
+/** 绝对行号 → 当前屏幕行（屏幕外返回 -1；折叠态按虚拟布局映射，普通态按快照窗口偏移换算） */
+const screenRowOfLineNo = (layout: FoldLayout, lineNo: number): number => {
+  if (layout.folds.length > 0) return screenRowOfLine(layout, lineNo);
+  const snap = snapshot;
+  if (!snap) return -1;
+  const row = lineNo - (snap.history_rows + 1 - snap.display_offset);
+  return row >= 0 && row < rows ? row : -1;
+};
+
 /** 当前是否位于实时底部（光标闪烁/候选提示/光标绘制共用判据） */
 const isAtLiveBottom = (): boolean => {
   const snap = snapshot;
@@ -1669,7 +1735,8 @@ const cursorScreenRow = (): number => {
     const row = virtOfLine(layout, ln) - foldViewTop;
     return row >= 0 && row < rows ? row : -1;
   }
-  const row = snap.cursor_y - snap.display_offset;
+  // 屏上行 = 实时底部坐标系光标行 + 滚动偏移（回看时视口上移，光标随之下移）
+  const row = snap.cursor_y + snap.display_offset;
   return row >= 0 && row < snap.rows ? row : -1;
 };
 
@@ -2668,24 +2735,34 @@ const draw = () => {
     }
   }
 
-  // 链接悬停反馈：Ctrl 悬停命中时在文字下方画一条主题强调色下划线（画在选区/搜索之上、光标之下）
-  if (
-    hoverLinkLine > 0 &&
-    hoverLinkRow >= 0 &&
-    hoverLinkRow < rows &&
-    linkInteractionAllowed()
-  ) {
-    const hoverLine = lineAtScreenRow(hoverLinkRow);
-    if (hoverLine && hoverLine.line_no === hoverLinkLine) {
-      const shift = contentShiftX();
-      const underlineH = Math.max(1, Math.round(cellH * 0.08));
+  // 链接悬停反馈：Ctrl 悬停命中时在文字下方画一条主题强调色下划线（画在选区/搜索之上、光标之下）。
+  // 自动折行的链接视为同一个整体：同一链接在折行链各物理行上的片段一起画下划线，不随指针所在行变化。
+  if (hoverLinkRows > 0 && hoverLinkG1 > hoverLinkG0 && linkInteractionAllowed()) {
+    const shift = contentShiftX();
+    const underlineH = Math.max(1, Math.round(cellH * 0.08));
+    const hCols = snapshot.cols;
+    if (hCols > 0) {
       ctx.fillStyle = LINK_HOVER_COLOR;
-      ctx.fillRect(
-        gw + shift + hoverLinkC0 * cellW,
-        hoverLinkRow * cellH + cellH - underlineH,
-        (hoverLinkC1 - hoverLinkC0) * cellW,
-        underlineH,
-      );
+      for (let i = 0; i < hoverLinkRows; i++) {
+        const rowStart = i * hCols;
+        const rowEnd = rowStart + hCols;
+        if (hoverLinkG1 <= rowStart) break;
+        if (hoverLinkG0 >= rowEnd) continue;
+        const lineNo = hoverLinkStartNo + i;
+        const screenRow = screenRowOfLineNo(layout, lineNo);
+        if (screenRow < 0) continue;
+        const hoverLine = lineAtScreenRow(screenRow);
+        if (!hoverLine || hoverLine.line_no !== lineNo) continue;
+        const c0 = Math.max(hoverLinkG0, rowStart) - rowStart;
+        const c1 = Math.min(hoverLinkG1, rowEnd) - rowStart;
+        if (c1 <= c0) continue;
+        ctx.fillRect(
+          gw + shift + c0 * cellW,
+          screenRow * cellH + cellH - underlineH,
+          (c1 - c0) * cellW,
+          underlineH,
+        );
+      }
     }
   }
 
@@ -2694,7 +2771,8 @@ const draw = () => {
   // （越界时画到末行并 term_scroll_to(0)）会在 resize/重绘瞬间主动搬动视口，
   // 反而造成「发现时位置已经错了」。越界那一帧干脆不画，等下一帧快照自愈。
   const cx = snapshot.cursor_x;
-  const cy = foldActive ? cursorScreenRow() : snapshot.cursor_y - snapshot.display_offset;
+  // 屏上行 = 实时底部坐标系光标行 + 滚动偏移（与 snapshot.lines 的行号窗口映射同源）
+  const cy = foldActive ? cursorScreenRow() : snapshot.cursor_y + snapshot.display_offset;
   const cursorVisible = foldActive
     ? cy >= 0 && cy < snapshot.rows
     : snapshot.display_offset === 0;
@@ -2887,7 +2965,7 @@ const beginInput = (): boolean => {
   if (!atPromptLine()) return false;
   inputStartRow = snap.cursor_y;
   inputStartCol = snap.cursor_x;
-  const viewRow = inputStartRow - snap.display_offset;
+  const viewRow = inputStartRow + snap.display_offset;
   const line = lineAtSnapshotRow(snap, viewRow);
   inputStartLineNo = line ? line.line_no : -1;
   return true;
@@ -2965,7 +3043,7 @@ const markSubmittedCommand = (overrideText?: string): SubmittedCommandMark | nul
   let lineNo = span ? span.lineNo : inputStartLineNo;
   let c0 = span ? span.c0 : inputStartCol;
   if (!span && lineNo < 0) {
-    const viewRow = snap.cursor_y - snap.display_offset;
+    const viewRow = snap.cursor_y + snap.display_offset;
     const line = lineAtSnapshotRow(snap, viewRow);
     if (!line) return null;
     lineNo = line.line_no;
@@ -2998,8 +3076,8 @@ const readInputSpan = (): InputSpan | null => {
   // alt-screen（opencode/vim 等 TUI）下画面不是 shell 提示符，光标行是 TUI 内容：
   // 据此还原的「输入行」会污染 lineBuf 与 cd 跟踪（DEF-09）
   if (!snap || snap.is_alt) return null;
-  // 屏上行 = 光标绝对行 - 滚动偏移（滚动时 cursor_y 与 lines.row 不同坐标系）
-  const viewRow = snap.cursor_y - snap.display_offset;
+  // 屏上行 = 光标绝对行 + 滚动偏移（滚动时 cursor_y 与 lines.row 不同坐标系）
+  const viewRow = snap.cursor_y + snap.display_offset;
   const line = lineAtSnapshotRow(snap, viewRow);
   if (!line) return null;
   // 只看光标左侧：右侧可能是 PSReadLine 预测「幽灵文本」或行内编辑残留，不属于已输入命令
@@ -3050,7 +3128,7 @@ const resolveSubmittedText = (span: InputSpan | null): string => {
  */
 const syncLineBufFromGrid = (snap: TermSnapshot) => {
   if (inputStartRow < 0) return;
-  const viewRow = snap.cursor_y - snap.display_offset;
+  const viewRow = snap.cursor_y + snap.display_offset;
   const line = lineAtSnapshotRow(snap, viewRow);
   if (!line) return;
   // 不 trim：命令行末尾的空格是真实输入（`cd ` 后面的空格），截掉会让幽灵提示与光标
@@ -3468,7 +3546,7 @@ const updateHintPos = () => {
   const gw = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) * cellW;
   const cursorRow = cursorScreenRow();
   const cursorY =
-    (cursorRow >= 0 ? cursorRow : snapshot.cursor_y - snapshot.display_offset) * cellH;
+    (cursorRow >= 0 ? cursorRow : snapshot.cursor_y + snapshot.display_offset) * cellH;
   // 锚点 = 已输入内容末尾的空白格（该格尚未输入内容，与已输入文字紧贴，视觉上就是「接着往后写」）；
   // 与快照光标取较大者：shell 侧补全让行内容比缓冲更长时光标更靠右，仍以光标为准
   const endCol = typedEndCol(snapshot, cursorRow);
@@ -4400,7 +4478,7 @@ const onKeydown = (e: KeyboardEvent) => {
     // 光标必须停在输入行末尾：按过 ← / Home 后再输入时，缓冲仍按「逐字追加」记录，
     // 与 shell 行上的实际内容不再对应，按字符数退格会删坏命令，一律不改写。
     const cursorRowLine = liveBottom
-      ? lineAtSnapshotRow(snapshot!, snapshot!.cursor_y - snapshot!.display_offset)
+      ? lineAtSnapshotRow(snapshot!, snapshot!.cursor_y + snapshot!.display_offset)
       : null;
     const atLineEnd =
       !!cursorRowLine && !rowSubText(cursorRowLine.runs, snapshot!.cursor_x, cols).trim();
@@ -4731,13 +4809,29 @@ const rowSubText = (runs: RunSnapshot[], c0: number, c1: number): string => {
 
 /** 命中的链接片段（共享 scratch，调用方立即消费，不可跨查询保存引用） */
 interface LinkHit {
+  /** 命中物理行绝对行号（点击时据此重新收集折行链） */
   lineNo: number;
-  row: number;
+  /** 命中物理行内局部片段列 [c0,c1)（点击时用来定位完整链接） */
   c0: number;
   c1: number;
   kind: number;
+  /** 所属折行链首行绝对行号与链行数（悬停时把整条链接的折行所有片段一起画下划线） */
+  chainStartNo: number;
+  chainRows: number;
+  /** 完整链接在整条折行链上的全局显示列 [g0,g1) */
+  g0: number;
+  g1: number;
 }
-const linkHitScratch: LinkHit = { lineNo: 0, row: 0, c0: 0, c1: 0, kind: 0 };
+const linkHitScratch: LinkHit = {
+  lineNo: 0,
+  c0: 0,
+  c1: 0,
+  kind: 0,
+  chainStartNo: 0,
+  chainRows: 0,
+  g0: 0,
+  g1: 0,
+};
 
 /** 链接交互是否可生效：普通屏幕、非鼠标上报、非选区/滚动条拖拽、未断开且无 AI 覆盖层 */
 const linkInteractionAllowed = (): boolean =>
@@ -4774,24 +4868,52 @@ const findLinkAtPoint = (clientX: number, clientY: number, rectArg?: DOMRect): L
   if (col < 0) return null;
   const line = lineAtScreenRow(row);
   if (!line) return null;
-  const links = getTerminalLinks(sid, line.runs);
+  let links: Int32Array;
+  const chainTarget = collectWrapChain(line);
+  let chainStartNo = line.line_no;
+  let chainRows = 1;
+  let wrappedChain = false;
+  if (chainTarget < 0) {
+    links = getTerminalLinks(sid, line.runs);
+  } else {
+    links = getWrappedTerminalLinks(sid, wrapChainBuf, chainTarget, snap.cols);
+    chainStartNo = wrapChainBuf[0].line_no;
+    chainRows = wrapChainBuf.length;
+    wrappedChain = chainRows > 1;
+  }
   for (let i = 0; i < links.length; i += 3) {
     const c0 = links[i];
     const c1 = links[i + 1];
     if (col < c0) break; // 片段按 c0 升序，后面的不会再覆盖当前列
     if (col < c1) {
+      // 折行链上的链接整体识别：取完整链接的全局列跨度，悬停时同一链接所有折行片段一起下划线
+      let g0 = c0;
+      let g1 = c1;
+      if (wrappedChain) {
+        const span = getWrappedTerminalLinkSpan(sid, wrapChainBuf, chainTarget, c0, snap.cols);
+        if (span.length >= 3) {
+          g0 = span[0];
+          g1 = span[1];
+        } else {
+          g0 = chainTarget * snap.cols + c0;
+          g1 = chainTarget * snap.cols + c1;
+        }
+      }
       linkHitScratch.lineNo = line.line_no;
-      linkHitScratch.row = row;
       linkHitScratch.c0 = c0;
       linkHitScratch.c1 = c1;
       linkHitScratch.kind = links[i + 2];
+      linkHitScratch.chainStartNo = chainStartNo;
+      linkHitScratch.chainRows = chainRows;
+      linkHitScratch.g0 = g0;
+      linkHitScratch.g1 = g1;
       return linkHitScratch;
     }
   }
   return null;
 };
 
-/** 更新悬停链接（传 null 清除）：仅在命中变化时改状态、标脏与切换手型光标 */
+/** 更新悬停链接（传 null 清除）：整条链接的折行链坐标不变则跳过（在折行各片段间移动不重绘/抖动） */
 const applyLinkHover = (hit: LinkHit | null): void => {
   const canvas = canvasEl.value;
   if (!hit) {
@@ -4799,18 +4921,18 @@ const applyLinkHover = (hit: LinkHit | null): void => {
     return;
   }
   if (
-    hoverLinkLine === hit.lineNo &&
-    hoverLinkRow === hit.row &&
-    hoverLinkC0 === hit.c0 &&
-    hoverLinkC1 === hit.c1 &&
+    hoverLinkStartNo === hit.chainStartNo &&
+    hoverLinkRows === hit.chainRows &&
+    hoverLinkG0 === hit.g0 &&
+    hoverLinkG1 === hit.g1 &&
     hoverLinkKind === hit.kind
   ) {
     return;
   }
-  hoverLinkLine = hit.lineNo;
-  hoverLinkRow = hit.row;
-  hoverLinkC0 = hit.c0;
-  hoverLinkC1 = hit.c1;
+  hoverLinkStartNo = hit.chainStartNo;
+  hoverLinkRows = hit.chainRows;
+  hoverLinkG0 = hit.g0;
+  hoverLinkG1 = hit.g1;
   hoverLinkKind = hit.kind;
   if (canvas && canvas.style.cursor !== "pointer") canvas.style.cursor = "pointer";
   dirty = true;
@@ -4842,10 +4964,15 @@ const syncLinkHoverAtPointer = (rect?: DOMRect): void => {
 /** Ctrl+左键打开命中链接：URL 走系统默认浏览器，本机路径走既有 local_open（失败只记控制台） */
 const openTerminalLink = (hit: LinkHit): void => {
   const sid = props.sessionId;
-  if (!sid) return;
+  const snap = snapshot;
+  if (!sid || !snap) return;
   const line = getLineEntry(hit.lineNo);
   if (!line) return;
-  const target = rowSubText(line.runs, hit.c0, hit.c1);
+  // 折行链上的链接可能跨物理行：按整条逻辑行取完整目标，避免只打开续行上的半截路径 / URL
+  let target = "";
+  const chainTarget = collectWrapChain(line);
+  if (chainTarget < 0) target = rowSubText(line.runs, hit.c0, hit.c1);
+  else target = getWrappedTerminalLinkTarget(wrapChainBuf, chainTarget, hit.c0, snap.cols);
   if (!target) return;
   if (hit.kind === LINK_KIND_URL) {
     void openUrl(target).catch((err) => console.warn("打开 URL 失败:", target, err));
@@ -6551,7 +6678,9 @@ watch(
     }
     // 激活时重新测量一次：隐藏期间若窗口/侧栏尺寸或字号变化，cols/rows 可能已过期，
     // 不重测会让光标继续按旧网格定位（表现为切回来光标偏在错误格子）。
-    // 尺寸未变时 fitCanvas 内部按 changed 判断，不会产生多余的 resize。
+    // 本地 cols/rows 只在可见测量时更新，隐藏期间的多次变化在这里合并为一次净比较；
+    // 净尺寸未变时 fitCanvas 内部按 changed 判断直接返回，不会发出多余的 resize/session
+    // （AC3：几何未变不出现 RESIZE_CMD/RESIZE_GRID）。
     // 必须等 nextTick：v-show 的 display 由父级 patch 的指令 updated 钩子写入，
     // 同步测量时元素可能仍是 display:none（rect 为 0）而被跳过。
     nextTick(() => {

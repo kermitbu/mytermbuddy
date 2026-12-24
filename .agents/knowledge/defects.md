@@ -53,8 +53,9 @@
 | DEF-16 | P2 | 已修复 | 文件穿梭删除非空目录失败：提示目录不为空 | `local_fs.rs`、`sftp.rs`、`dirCompareStore.ts` |
 | DEF-17 | P1 | 已修复 | 文件穿梭漏复制隐藏项与软链：隐藏文件被开关连带丢弃、软链一律跳过 | `dir_compare.rs`、`dirCompareStore.ts`、`i18n` |
 | DEF-18 | P2 | 已修复 | SSH 会话按空格光标不前进：钩子回显过滤器把末尾空格无限期缓冲 | `session/ssh.rs` |
+| DEF-19 | P2 | 已修复 | 多个子 tab 各自操作后切回 tab 1，光标停在最后提示符上方 3~4 行 | `TerminalCanvas.vue`、`PaneView.vue`、`terminal/mod.rs`、`session/local.rs` |
 
-登记基线：2026-12-18，`dev` 分支工作区。
+登记基线：2026-12-18，`dev` 分支工作区（DEF-19 涉及位置行号以 2026-12-24 工作区为基线）。
 
 ---
 
@@ -507,3 +508,52 @@
   - 实际改动落点：`src/session/ssh.rs` 的 `HookEchoFilter` 新增 `until: Instant` 与 `WINDOW = 3s`（钩子在连接后约 120ms 注入，回显紧随其后，3s 覆盖慢链路）；`feed` 入口判断窗口过期时，先把 `matched` 滞留的前缀原样补回，再置 `remaining = 0` 直通。新增单测 `hook_echo_filter_passes_trailing_space_after_window`、`hook_echo_filter_flushes_pending_on_expiry`。
   - 配套前端：`TerminalCanvas.vue` 的提示层锚点改为「画面文本定位的已输入内容末尾」（`typedEndCol`），不再只信快照光标，回显落后时提示不会粘在已输入文字上（见 AICHANGELOG 同日条目）。
   - 验证：`cargo test session::ssh` 15 项通过（含 2 项新增）；`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo fmt --check` 通过；`npm --prefix ./frontend run build` 通过。AC1/AC2 需实机确认——检查点：①root 预警开启的 SSH 会话按空格光标立即右移、只出现一枚光标；②连接瞬间不出现注入钩子的命令原文；③连续输入 `cd Mu` 等字符回显正常、幽灵提示逐格右移。
+
+### DEF-19（P2）多子 tab 操作后切回 tab 1，光标停在最后提示符上方 3~4 行
+
+- 状态：已修复（2026-12-24）
+- 发现：2026-12-24（来源：用户报告「多个子 tab 各自操作后切回子 tab 1，光标出现在最后提示符上方 3~4 行（错乱）」）
+- 影响范围：同一窗格内存在多个子标签时；本地 ConPTY 会话（Git Bash 等）与 SSH 会话均需验证。后台 tab 保持挂载（`v-show` 隐藏不销毁），切回时暴露；开启折叠与未开启折叠均需覆盖。
+- 涉及位置：
+  - `frontend/src/components/PaneView.vue`：多 tab 模板 `v-show` 全挂载（:617-642）
+  - `frontend/src/components/TerminalCanvas.vue`：`fitCanvas`（:683-743，隐藏态 `w<20||h<20` 提前 return、`changed` 判定、`sinceMount > 300`）、`scheduleResize`（:641-676）、`watch(() => props.active)`（:6660-6680，切回时默认 `sendResize=true` 重测）、`ResizeObserver`（:6494-6500）、`onWindowResize`（:6153-6155）、`onGlobalKeydown`（:5943-5953，每个已挂载实例都注册一份全局缩放）、字号/gutter 监听（:824-837）、`session-output` 监听（:6518-6588）、`handleSnapshotFoldTransitions`（:1937-1994）、`draw()` 光标绘制（:2762-2798）、`cursorScreenRow()`（:1721-1734）、非折叠 `inputRow` 坐标约定（:2529）
+  - `src/terminal/mod.rs`：`TermState::resize`（:499-541）、`heal_resize_remnant`（:559-670）、`heal_cursor_desync`（:681-742）、`is_prompt_tail`（:85-87）、`take_dirty` 自愈强制推送（:975-1001）、`snapshot()`（:1036-1176）、`RESIZE_*` 常量（:30-37）、`TermSnapshot` 坐标注释（:1267）
+  - `src/session/local.rs`：`term_task` tick 时序（:971-1084）
+  - `src/session/mod.rs`：`SessionRegistry::resize` 同尺寸忽略（:188-212）
+  - `src/session/ssh.rs`：SSH tick 的 `apply_buffered_and_resize` / 延迟 resize（:1199-1251，与 DEF-07 同源）
+- 触发条件 / 复现步骤：
+  1. 同一 pane 打开至少 2 个子 tab（优先本地 Git Bash），在 tab 1 留下提示符位于底部；
+  2. 切到其他 tab 操作（执行命令、折叠输出、切换目录等）；期间若发生任一使 tab 1 本地几何或字号过期的变化更易触发：调整窗口尺寸、分屏/拖动分隔条、开关侧栏/面板、切换显示行号/时间、Ctrl+0/+/− 缩放；或 tab 1 后台持续有输出；
+  3. 切回 tab 1，观察光标块位置。
+  排查要求：复现前开启 `enableDiagnostics`，保留 `cursor-trace.log`，重点核对切回前后 `RESIZE_SENT` / `RESIZE_CMD` / `RESIZE_GRID` / `RESIZE_NOOP` / `SCREEN_AFTER_RESIZE` / `SCREEN_AFTER_REPAINT` / `RESIZE_HEAL_*` / `SNAP` / `REPLY_WRITE` 事件序列。
+- 实际 vs 预期：
+  - 实际：切回 tab 1 后光标块停在最后提示符所在行上方约 3~4 行（错乱），提示符末尾没有光标。
+  - 预期：光标回到 tab 1 最后一个提示符末尾，切换子 tab 不改变会话光标位置。
+- 根因（分已确认事实与待探针确认项）：
+  1. 已确认（代码审读）：后台 tab 的 `TerminalCanvas` 持续运行，隐藏期间 `display:none` 使 `fitCanvas` 直接 return（:689），本地 `cols/rows` 不会随窗口/侧栏/分屏/字号/gutter 变化更新；切回时 `watch(active)` 以默认 `sendResize=true` 重测（:6676-6679），若 `changed=true` 且距挂载 >300ms，80ms 后下发 `resize_session`。后端 `resize()` 触发 ConPTY/远端 PTY 尺寸变更与整屏重绘，并打开 800ms 自愈窗口（`RESIZE_HEAL_WINDOW`）；Git Bash 的 readline 在 SIGWINCH + DSR 回执后重画提示符，是仓库已记录的「光标停在提示符上方」已知失败模式。
+  2. 已确认（代码审读）：仓库已有的 `heal_cursor_desync`（:681-742）其 `tail_row - cur_row <= 4` 与「上方 3~4 行」数值吻合，但判定过严且只执行一次：光标行与下方最近非空行都必须**精确等于单个** `$`/`#`/`%`/`>`（`is_prompt_tail` :85-87），常见 Git Bash 整串提示符（如 `user@host MINGW64 ~ $`）不满足，直接 return 不自愈；且仅在 resize 后 800ms 窗口内、最后一次输出静默 ≥48ms 后由 `take_dirty` 强制推一帧执行一次（`heal_checked` :578），重绘输出晚到即永久错过。因此一旦脱节，会保持错位直到下次 resize。
+  3. 待探针确认（主候选触发链）：切回 tab 1 触发的 `resize_session` → PTY 重绘 → 后端 grid 光标落后于提示符 3~4 行，且因上述自愈条件不满足而未被纠正。若 `cursor-trace.log` 出现 `RESIZE_SENT`/`RESIZE_CMD`（非 `RESIZE_NOOP`）→ `RESIZE_GRID` → `SCREEN_AFTER_RESIZE`/`SCREEN_AFTER_REPAINT`，随后无 `RESIZE_HEAL_CURSOR`，或 `SNAP` 中 `cy` 比末行提示符小 3~4 行，即可定案。
+  4. 待探针确认（次候选）：若日志全程无任何 resize/heal 事件且 `SNAP` 的 `cy` 与画面提示符一致，则排除后端 grid 脱节，转而核查前端折叠视图映射（`cursorScreenRow` / `virtOfLine` / `foldViewTop` 与 `rows` 是否临时不一致）或 `cursor_y` 与 `lines.row` 其他来源；当前审读未发现折叠态能单独稳定产生「上方 3~4 行」的必然路径（离开底部时 `cursorScreenRow` 返回 -1 不绘制，几何变化会取消折叠），暂列待确认。SSH 会话按 `session/ssh.rs` 的延迟 resize 路径单独对照日志。
+  5. 附带发现（相关隐患，待确认是否参与本现象）：非折叠光标坐标 `snapshot.cursor_y - snapshot.display_offset`（:2767、`cursorScreenRow` :1732，前端字段注释 :112 与后端 `TermSnapshot` 注释 :1267 同）与后端真实约定「屏上行 = `cursor_y + display_offset`」（`inputRow` :2529 与 DEF-01 已确认）符号相反；目前被 `cursorVisible = display_offset === 0`（:2770）掩盖，但 `inputStartRow` / `readInputSpan` / `syncLineBufFromGrid` / `markSubmittedCommand`（:2960、:3072、:3123、:3038）同样使用减号，回看历史时输入跟踪行号可能取错。
+- 修复方向：
+  - 触发侧：避免切 tab 时用隐藏期间过期的本地几何对 PTY 发冗余 resize（隐藏期间记录真实容器尺寸/字号变化，或切回仅在真实尺寸确有变化时同步）；收敛全局缩放/gutter 配置在隐藏 tab 上的副作用，防止切回触发 SIGWINCH。
+  - 自愈侧：放宽 `heal_cursor_desync` 对真实提示符文本的识别（识别带路径/主机名的提示符末尾而非仅单字符），在窗口内允许重试，不只依赖一次 800ms 判定；从根上消除后端 grid 光标与画面提示符脱节。
+  - 顺带校正非折叠光标与输入跟踪的 `display_offset` 坐标符号（`+` 约定），并同步注释。
+- 验收标准：
+  - AC1：同一 pane 开 2~3 个子 tab，在其他 tab 正常操作（运行命令、折叠、切换）后切回 tab 1，光标始终停在 tab 1 最后提示符末尾；连续往返 5 次无漂移、不出现光标在提示符上方 3~4 行。
+  - AC2：在 tab 2 活动期间改变窗口尺寸/侧栏/分屏比例/字号/行号开关后再切回 tab 1，光标与提示符对齐（不发生脱节，或脱节被自愈回到提示符末尾）。
+  - AC3：开启 `enableDiagnostics` 复现后，`cursor-trace.log` 能定位触发事件；修复后切 tab 在几何未变时不再出现 `RESIZE_CMD`/`RESIZE_GRID`，出现 resize 时也必有对齐结果。
+  - AC4：本地 Git Bash / CMD / PowerShell 与 SSH 会话均不出现该现象；不回归 DEF-01（回看历史留白行号/时间）、DEF-06（回看 resize 视口）、DEF-07（SSH resize 时序）。
+  - AC5：折叠视图下切回 tab 行为正确：实时底部光标位置准确，非实时底部按既有规则不绘制，不出现错位光标。
+- 修复记录：
+  - 根因确认：代码审读与单测复现确认主链为候选 1+2+5：① 隐藏 tab 期间 `fitCanvas` 对 `display:none` 零尺寸直接 return，本地 `cols/rows` 不更新；切回激活时按过期几何 net 变化发 `resize_session`，后端 resize 打开 800ms 自愈窗口并触发 PTY/readline 重绘；② `heal_cursor_desync` 只认单字符 `$`/`#`/`%`/`>`，无法识别完整 Git Bash / PowerShell / CMD 提示符，且 `heal_checked` 在窗口内只置一次、晚到的重绘帧静默后不再强制推帧重试；③ 非折叠光标与输入跟踪使用 `cursor_y - display_offset`，与后端真实约定 `+` 相反。候选 3 的探针日志因现场未保留未定案；候选 4 折叠路径审读未发现独立稳定触发链，维持不处理；本次两侧修复覆盖上述已确认链路。
+  - 实际改动落点（`src/terminal/mod.rs`）：新增 `prompt_tail_char` / `looks_like_windows_path` / `is_prompt_line`（单字符提示符尾 + 完整 Git Bash/WSL、PowerShell `PS C:\...>`、CMD `C:\...>`、`[user@host ...]` 提示符，拒绝 `echo $`、`if (a >` 等普通输出）与 `screen_row_used_cols`（按显示列定位提示符末尾，兼容宽字符）；`heal_resize_remnant` 场景 2 按同尾字符匹配旧提示符残影，入口统一跳过回看历史（`display_offset != 0`）与 alt-screen 并标记已判定避免反复强制推帧，`heal_cursor_desync` 支持完整提示符、同尾字符兼容（旧位置单字符 `$` / 新位置完整提示符）与显示列定位；`apply_bytes` 收到新输出复位 `heal_checked`，窗口内晚到帧静默后由 `take_dirty` 再强制推一帧重试；修正 `TermSnapshot.cursor_y` 注释为 `y = cursor_y + display_offset`；新增 6 个单测 `prompt_line_detection_covers_common_shells_without_matching_output`、`heal_cursor_desync_moves_cursor_to_full_gitbash_prompt`、`heal_cursor_desync_covers_powershell_and_cmd_prompts`、`heal_cursor_desync_retries_after_late_output_within_window`、`heal_prompt_tail_remnant_clears_single_tail_above_full_prompt`、`heal_cursor_desync_ignores_real_output_scrolled_alt_expired_and_far`。
+  - 实际改动落点（`frontend/src/components/TerminalCanvas.vue`）：非折叠光标与输入跟踪的 `cursor_y - display_offset` 全部校正为 `cursor_y + display_offset`（`cursorScreenRow`、`draw`、`beginInput`、`markSubmittedCommand`、`readInputSpan`、`syncLineBufFromGrid`、`updateHintPos`、Enter 分支与 `TermSnapshot` 字段注释），与 `snapshot.lines` 窗口行号映射同源；隐藏 tab 在 `applyZoom` 仅更新字号度量、零尺寸 `fitCanvas` 直接跳过不提前发 resize，切回激活时以本地 `cols/rows` 与真实几何做一次净比较，几何未变不发 `resize_session`；修正 `FIT changed` 诊断日志输出旧值（`prevCols/prevRows`）。
+  - AC 验证结果：
+    - AC1：单测 `heal_cursor_desync_moves_cursor_to_full_gitbash_prompt` / `heal_cursor_desync_covers_powershell_and_cmd_prompts` 验证完整提示符脱节（光标在上方 4 行）清残影并回到末行末尾；连续 5 次往返需实机确认。
+    - AC2：单测 `heal_cursor_desync_retries_after_late_output_within_window` / `heal_prompt_tail_remnant_clears_single_tail_above_full_prompt` 覆盖窗口内晚到重绘帧重试与单字符残影清理；隐藏 tab 尺寸/字号/gutter 变化后切回的净比较由前端构建校验，实机需确认。
+    - AC3：隐藏 tab 零尺寸跳过测量、激活时仅净变化才 `scheduleResize`，几何未变不发 `resize_session`；未见实机 `cursor-trace.log`，实机确认切 tab 日志不出现多余 `RESIZE_CMD`/`RESIZE_GRID` 且出现 resize 时终态对齐。
+    - AC4：单测 `prompt_line_detection_covers_common_shells_without_matching_output` 与 `heal_cursor_desync_ignores_real_output_scrolled_alt_expired_and_far` 验证普通输出、窗口过期、回看历史、alt-screen、超距均不误清理/误移光标且不持续强制推帧；回归 DEF-01/06/07 由全量单测与既有逻辑未改保障，本地各 shell 与 SSH 需实机确认。
+    - AC5：折叠态 `cursorScreenRow` 与 `handleSnapshotFoldTransitions` 既有路径未改；全量前端 `vue-tsc` 通过，折叠切回实时底部/非实时底部行为需实机确认。
+  - 验证命令：`cargo fmt --all -- --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`（零 warning）、`cargo test --no-default-features`（156 passed / 0 failed / 3 ignored，含新增 6 项）、`npm --prefix ./frontend run build`（vue-tsc 零 error）均通过。
+  - 需实机确认检查点：① 同 pane 开 2~3 个子 tab 往返操作 5 次，tab 1 光标始终在最后提示符末尾；② tab 2 活动期间改窗口/侧栏/分屏/字号/行号后切回，光标对齐或自愈；③ 开 `enableDiagnostics` 切 tab 且几何未变时日志无 `RESIZE_CMD`/`RESIZE_GRID`；④ 本地 Git Bash/CMD/PowerShell 与 SSH 会话均无该现象且 DEF-01/06/07 不回归；⑤ 折叠视图实时底部光标准确、非实时底部不绘制光标。
