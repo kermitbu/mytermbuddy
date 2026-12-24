@@ -42,7 +42,7 @@
 | `TerminalCanvas.vue` 配套 | `RootWarningOverlay.vue`（root 警告遮罩）、`X11MissingDialog.vue`（X11 缺失提示）、`GitAiToast.vue`（AI 提交气泡）、`BroadcastBar.vue`（群发输入栏） |
 | `SessionPanel.vue` / `GroupTree.vue` / `NewHostDialog.vue` | 会话管理双层面板（主机列表 + 会话详情）、主机分组树、新建主机对话框 |
 | `SftpPanel.vue` | 文件管理：本地/SFTP 目录树、文件操作、右键「插入路径到终端」与拖拽到终端插入路径（本地与远端路径都走终端侧引号规则）、远程编辑冲突提示 |
-| `SshKeysPanel.vue` | SSH 密钥与凭据对管理 |
+| `SshKeysPanel.vue` | SSH 密钥与凭据对管理；密码库支持新建与二次编辑（编辑时经 `credential_get` 临时回填明文、名称只读，保存复用 `credential_create` 覆盖并保留绑定与创建时间，关闭弹窗即清空明文）；「标识 ID」文案统一改称「名称」/「Name」 |
 | `SearchPanel.vue` | 终端缓冲区搜索面板；点击命中先派发可取消的 `SEARCH_LOCATE_EVENT`，画布受理（命中在折叠区时自动展开所属命令并定位）则不再发 `term_scroll_to`，否则回退后端滚动 |
 | `CommandHistoryPanel.vue` | 命令历史面板 |
 | `QuickCommandsPanel.vue` | 快速命令面板（含分组、快捷键、命令编辑弹窗） |

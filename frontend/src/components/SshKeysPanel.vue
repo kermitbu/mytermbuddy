@@ -32,8 +32,9 @@ const impData = ref("");
 const impPass = ref("");
 const impComment = ref("");
 
-// --- 凭据弹窗 ---
+// --- 凭据弹窗（新建 / 二次编辑共用；编辑态名称只读，明文仅临时驻留内存） ---
 const showCred = ref(false);
+const editingCredId = ref<string | null>(null);
 const credId = ref("");
 const credUser = ref("");
 const credPw = ref("");
@@ -85,16 +86,49 @@ const confirmImport = async () => {
   }
 };
 
+/** 打开新建凭据弹窗：清空编辑态与临时明文 */
+const openNewCred = () => {
+  editingCredId.value = null;
+  credId.value = "";
+  credUser.value = "";
+  credPw.value = "";
+  showCred.value = true;
+};
+
+/** 打开二次编辑弹窗：按需取回明文回填，关闭即清空，不在前端持久化 */
+const openCredEdit = async (id: string) => {
+  const c = ks.credentials.find((x) => x.id === id);
+  if (!c) return;
+  try {
+    const detail = await ks.getCredential(id);
+    editingCredId.value = id;
+    credId.value = id;
+    credUser.value = detail.username;
+    credPw.value = detail.password;
+    showCred.value = true;
+  } catch (e) {
+    showTip(t("sshKeys.saveFailed", { msg: String(e) }));
+  }
+};
+
+/** 关闭凭据弹窗并清空临时明文 */
+const closeCredModal = () => {
+  showCred.value = false;
+  editingCredId.value = null;
+  credId.value = "";
+  credUser.value = "";
+  credPw.value = "";
+};
+
 const confirmCred = async () => {
   const id = credId.value.trim();
   const user = credUser.value.trim();
   if (!id || !user) return;
   try {
-    await ks.createCredential(id, user, credPw.value);
-    showCred.value = false;
-    credId.value = "";
-    credUser.value = "";
-    credPw.value = "";
+    // 编辑态按原 id 覆盖，后端保留 bindings / created_at；新建态走同一命令创建新条目
+    if (editingCredId.value) await ks.updateCredential(id, user, credPw.value);
+    else await ks.createCredential(id, user, credPw.value);
+    closeCredModal();
     showTip(t("sshKeys.credSaved"));
   } catch (e) {
     showTip(t("sshKeys.saveFailed", { msg: String(e) }));
@@ -186,7 +220,7 @@ const onPush = async (keyId: string) => {
         </span>
         <span class="sp-head-title">{{ t("sshKeys.credsTitle") }}</span>
         <div class="sp-tools" @click.stop>
-          <button class="sp-tool" :title="t('sshKeys.newCred')" @click="showCred = true">
+          <button class="sp-tool" :title="t('sshKeys.newCred')" @click="openNewCred">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
           </button>
         </div>
@@ -197,6 +231,9 @@ const onPush = async (keyId: string) => {
           <span class="cred-user">{{ c.username }}</span>
           <span class="cred-pw">{{ c.has_password ? t("sshKeys.hasPassword") : t("sshKeys.noPassword") }}</span>
           <span class="key-actions" @click.stop>
+            <button class="sp-tool" :title="t('sshKeys.editCred')" @click="openCredEdit(c.id)">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.5 2.5l2 2M3 13l.6-2.6L10.9 3.1a1.4 1.4 0 0 1 2 2L5.6 12.4 3 13z" /></svg>
+            </button>
             <button class="sp-tool" :title="t('sshKeys.delete')" @click="onDeleteCred(c.id)">
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
             </button>
@@ -280,20 +317,25 @@ const onPush = async (keyId: string) => {
       </div>
     </Teleport>
 
-    <!-- 凭据弹窗 -->
+    <!-- 凭据弹窗（新建 / 二次编辑共用） -->
     <Teleport to="body">
       <div
         v-if="showCred"
         class="modal-mask"
-        @click.self="showCred = false"
-        v-esc-close="() => { if (!ks.busy) showCred = false }"
+        @click.self="closeCredModal"
+        v-esc-close="() => { if (!ks.busy) closeCredModal() }"
       >
         <div class="modal">
-          <div class="modal-title">{{ t("sshKeys.newCred") }}</div>
+          <div class="modal-title">{{ editingCredId ? t("sshKeys.editCred") : t("sshKeys.newCred") }}</div>
           <div class="modal-body">
             <label class="modal-row">
               <span>{{ t("sshKeys.idLabel") }}</span>
-              <input v-model="credId" :placeholder="t('sshKeys.credIdPlaceholder')" @keyup.enter="confirmCred" />
+              <input
+                v-model="credId"
+                :readonly="!!editingCredId"
+                :placeholder="t('sshKeys.credIdPlaceholder')"
+                @keyup.enter="confirmCred"
+              />
             </label>
             <label class="modal-row">
               <span>{{ t("sshKeys.username") }}</span>
@@ -305,7 +347,7 @@ const onPush = async (keyId: string) => {
             </label>
           </div>
           <div class="modal-actions">
-            <button class="btn" @click="showCred = false">{{ t("sshKeys.cancel") }}</button>
+            <button class="btn" @click="closeCredModal">{{ t("sshKeys.cancel") }}</button>
             <button class="btn ok" @click="confirmCred">{{ t("sshKeys.ok") }}</button>
           </div>
         </div>
@@ -418,5 +460,11 @@ const onPush = async (keyId: string) => {
   padding: 0 12px 8px;
   font-size: calc(var(--ui-font-size) - 2px);
   color: var(--success);
+}
+
+/* 编辑态名称只读：弱化显示但仍可选中复制，避免误改主机引用的凭据 id */
+.modal-row input[readonly] {
+  opacity: 0.65;
+  cursor: default;
 }
 </style>

@@ -355,6 +355,7 @@ pub fn credential_list(app: AppHandle) -> Result<Vec<CredentialMeta>, String> {
 }
 
 /// 新建 / 更新凭据对（用户名 + 密码，加密落盘）。
+/// 覆盖已存在 id 时保留既有 `bindings` 与 `created_at`，避免二次编辑密码导致主机绑定或创建时间丢失。
 #[tauri::command]
 pub fn credential_create(
     app: AppHandle,
@@ -368,20 +369,26 @@ pub fn credential_create(
     if username.len() > 256 || password.len() > 1024 {
         return Err("credential field too long".into());
     }
-    let created_at = now_ms();
+    let store = open(&app)?;
+    let existing = store.get("credentials", &id);
+    let bindings = existing.as_ref().map(bindings_of).unwrap_or_default();
+    let created_at = existing
+        .as_ref()
+        .and_then(|v| v.get("created_at").and_then(|x| x.as_u64()))
+        .unwrap_or_else(now_ms);
     let val = serde_json::json!({
         "id": id,
         "username": username,
         "password": password,
-        "bindings": [],
+        "bindings": bindings,
         "created_at": created_at,
     });
-    open(&app)?.set("credentials", &id, val)?;
+    store.set("credentials", &id, val)?;
     Ok(CredentialMeta {
         id,
         username,
         has_password: !password.is_empty(),
-        bindings: vec![],
+        bindings,
         created_at,
     })
 }

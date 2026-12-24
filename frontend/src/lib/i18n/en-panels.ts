@@ -161,6 +161,7 @@ export const enPanels: Record<string, string> = {
   "sshKeys.emptyKeys": "No keys yet — click + to generate or ↓ to import",
   "sshKeys.credsTitle": "Passwords",
   "sshKeys.newCred": "New saved password",
+  "sshKeys.editCred": "Edit saved password",
   "sshKeys.hasPassword": "● Saved",
   "sshKeys.noPassword": "○ No password",
   "sshKeys.emptyCreds": "No saved passwords yet — click + to create one",

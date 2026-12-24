@@ -158,6 +158,7 @@ export const zhPanels: Record<string, string> = {
   "sshKeys.emptyKeys": "暂无密钥，点击 ＋ 生成或 ↓ 导入",
   "sshKeys.credsTitle": "密码",
   "sshKeys.newCred": "新建已保存密码",
+  "sshKeys.editCred": "编辑已保存密码",
   "sshKeys.hasPassword": "● 已存",
   "sshKeys.noPassword": "○ 无密码",
   "sshKeys.emptyCreds": "暂无已保存密码，点击 ＋ 新建",
