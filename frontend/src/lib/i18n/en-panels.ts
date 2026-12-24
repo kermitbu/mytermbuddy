@@ -166,7 +166,7 @@ export const enPanels: Record<string, string> = {
   "sshKeys.noPassword": "○ No password",
   "sshKeys.emptyCreds": "No saved passwords yet — click + to create one",
   "sshKeys.genTitle": "Generate SSH key",
-  "sshKeys.idLabel": "ID",
+  "sshKeys.idLabel": "Name",
   "sshKeys.idPlaceholder": "e.g. my-server-key",
   "sshKeys.type": "Type",
   "sshKeys.typeEd25519": "ed25519 (recommended)",

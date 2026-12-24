@@ -163,7 +163,7 @@ export const zhPanels: Record<string, string> = {
   "sshKeys.noPassword": "○ 无密码",
   "sshKeys.emptyCreds": "暂无已保存密码，点击 ＋ 新建",
   "sshKeys.genTitle": "生成 SSH 密钥",
-  "sshKeys.idLabel": "标识 ID",
+  "sshKeys.idLabel": "名称",
   "sshKeys.idPlaceholder": "如 my-server-key",
   "sshKeys.type": "类型",
   "sshKeys.typeEd25519": "ed25519（推荐）",

@@ -81,7 +81,7 @@ export const enTerminal: Record<string, string> = {
   // ===== TerminalCanvas: password prompt candidates (backend password-prompt event) =====
   "term.password.title": "Saved passwords",
   "term.password.keys": "↑↓/Alt+K·J select · Enter/Alt+L fill · Alt+1..9 pick · Esc close",
-  "term.password.itemTitle": "{user} (written by the backend; the frontend never sees the plaintext)",
+  "term.password.itemTitle": "{id} (written by the backend; the frontend never sees the plaintext)",
 
   // ===== TerminalCanvas: tied candidates of fuzzy cd =====
   "term.cdChoice.title": "Pick a directory",

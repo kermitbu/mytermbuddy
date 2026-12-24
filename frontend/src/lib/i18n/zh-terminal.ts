@@ -81,7 +81,7 @@ export const zhTerminal: Record<string, string> = {
   // ===== TerminalCanvas：密码提示候选（后端 password-prompt 事件） =====
   "term.password.title": "已保存密码",
   "term.password.keys": "↑↓/Alt+K·J 选择 · Enter/Alt+L 填入 · Alt+1..9 直选 · Esc 关闭",
-  "term.password.itemTitle": "{user}（由后端直接写入，前端不接触明文）",
+  "term.password.itemTitle": "{id}（由后端直接写入，前端不接触明文）",
 
   // ===== TerminalCanvas：cd 模糊跳转的并列候选 =====
   "term.cdChoice.title": "选择一个目录",

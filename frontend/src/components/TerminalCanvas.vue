@@ -6943,7 +6943,7 @@ const onImeBlur = () => {
       </div>
     </div>
     <!-- 密码提示候选：后端命中密码提示时在光标处列出秘钥库里已设置密码的凭据；
-         只显示用户名 / 短标识（脱敏），选中后由后端解密并写入 PTY，前端不接触明文 -->
+         显示唯一名称（凭据 id，用户名可能重复），选中后由后端解密并写入 PTY，前端不接触明文 -->
     <div
       v-if="!aiActive && passwordCandidates.length"
       class="term-suggest term-password"
@@ -6954,10 +6954,10 @@ const onImeBlur = () => {
         :key="c.id"
         class="sug-item"
         :class="{ active: i === passwordIndex }"
-        :title="t('term.password.itemTitle', { user: c.username || c.id })"
+        :title="t('term.password.itemTitle', { id: c.id })"
         @mousedown.prevent="acceptPasswordCandidate(i)"
       >
-        <span class="sug-cmd">{{ c.username || c.id }}</span>
+        <span class="sug-cmd">{{ c.id }}</span>
         <span class="sug-hotkey">Alt+{{ i + 1 }}</span>
       </button>
       <div class="sug-hint">

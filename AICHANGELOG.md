@@ -2,6 +2,16 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-24 密码提示候选显示凭据名称，「标识 ID」改称「名称」
+- 需求要点：会话提示输入密码时，候选名显示凭据 id 而非可能重复的用户名；同时把「标识 ID」统一改称「名称」/「Name」。
+- 关键改动点：
+  - `frontend/src/components/TerminalCanvas.vue`：密码候选 `sug-cmd` 与 tooltip 改用 `c.id`（唯一名称），采用仍按 id 调 `credential_fill_password`。
+  - `frontend/src/lib/i18n/zh-terminal.ts`、`en-terminal.ts`：`term.password.itemTitle` 占位符改为 `{id}`。
+  - `frontend/src/lib/i18n/zh-panels.ts`、`en-panels.ts`：`sshKeys.idLabel` 由「标识 ID」/「ID」改为「名称」/「Name」（生成密钥 / 导入密钥 / 新建与编辑密码弹窗共用）。
+- 约束与权衡：仅改显示文案与 tooltip，不改候选筛选、顺序、数量上限与后端注入逻辑；不新增 IPC / 快捷键 / 依赖；前端仍不接触明文密码。
+- 知识同步：`.agents/knowledge/frontend-map.md` 同步密码候选显示名称与「名称」文案；其余知识篇目与 `docs/KEYMAP.md` 无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 两个同用户名不同名称的凭据在密码提示浮层中显示各自 id 且可分别选中填入正确密码；AC2 生成密钥 / 导入密钥 / 新建与编辑密码弹窗标签显示「名称」（英文 Name），无「标识 ID」字样。
+
 ## 2026-12-24 已保存密码支持二次编辑
 - 需求要点：密码库条目此前只能删除，增加编辑入口以修改用户名与密码；名称（id）保持只读以免主机引用失效，编辑时回填当前明文。
 - 关键改动点：
