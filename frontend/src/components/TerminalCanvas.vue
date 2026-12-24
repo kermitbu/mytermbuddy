@@ -164,6 +164,10 @@ let CURSOR_COLOR = getTheme(cfg.config.theme).term.cursor;
 let SELECTION_COLOR = getTheme(cfg.config.theme).term.selection;
 /** gutter 行号色（取主题的弱化前景，避免抢眼） */
 let GUTTER_LN_COLOR = getTheme(cfg.config.theme).ui.fgSubtle;
+/** 右侧滚动条宽度（与 draw() 中胶囊滚动条绘制一致） */
+const SCROLLBAR_W = 10;
+/** 自动折行标识与正文 / 滚动条之间的最小间隙（px） */
+const WRAP_MARK_GAP_PX = 2;
 /** gutter 时间色（稍亮于行号以可辨识） */
 let GUTTER_TS_COLOR = getTheme(cfg.config.theme).ui.fgMuted;
 /** 滚动条描边色（读 CSS 变量 --border-strong，主题切换时刷新；缓存避免每帧 getComputedStyle） */
@@ -697,10 +701,13 @@ const fitCanvas = (rect: DOMRect, sendResize = true) => {
   clearHoverVisual();
   // gutter（行号/时间）预留空间：开启增强时终端内容右移，cols 相应缩小，保证终端逻辑宽度稳定
   const gw = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) * cellW;
+  // 右侧预留：左侧 2 格标记区（正文右移后不能顶出画布）+ 10px 滚动条 + 1 格换行标识 + 两侧间隙。
+  // 不扣的话长行最右列会画到滚动条后面，且没有空间放折行标识。
+  const rightReserve = FOLD_INDENT_CELLS * cellW + SCROLLBAR_W + cellW + WRAP_MARK_GAP_PX * 2;
   // 与后端 resize_session 的 clamp 上限保持一致（session/mod.rs：cols 2..=500、rows 2..=200）。
   // 前端若算出更大的行列，后端会被静默截断，两边永远对不上 → 每 80ms 反复补发 resize，
   // ConPTY 持续重排，光标随之漂移。这里提前收敛，保证前后端计算同一组尺寸。
-  const nc = Math.min(500, Math.max(2, Math.floor((w - gw) / cellW)));
+  const nc = Math.min(500, Math.max(2, Math.floor((w - gw - rightReserve) / cellW)));
   // 可见行数按几何估算：Ctrl+滚轮缩放改变 cellH，行数必须随之变化并经 resize_session
   // 同步给后端（若取后端快照的旧 rows，缩放后行数永远不变、底部内容被裁或留白）。
   // 位图与 CSS 严格 1:1（见下），几何估算的亚行误差只表现为底部 <1 行留白，不会拉伸失真。
@@ -2612,6 +2619,20 @@ const draw = () => {
     }
     return ok;
   };
+  /** 自动折行行右侧空隙内的换行标识：纯 Canvas 叠加，不属于终端网格文本，
+   *  因此不参与选区、复制、搜索与链接识别（拖到空隙只会选到本行末列）。 */
+  const drawWrapMark = (line: RowLine, rowY: number): void => {
+    const snap = snapshot;
+    if (!line.wrapped || !snap || snap.is_alt) return;
+    const c = ctx;
+    if (!c) return;
+    const x = gw + contentShiftX() + snap.cols * cellW + WRAP_MARK_GAP_PX;
+    c.font = FONT;
+    c.fillStyle = GUTTER_LN_COLOR;
+    c.globalAlpha = 0.8;
+    c.fillText("↪", x, baseline(rowY));
+    c.globalAlpha = 1;
+  };
   const drawLineMarker = (line: RowLine, rowY: number): void => {
     if (!cmdGroups || !props.sessionId) return;
     const hit = commandBlockAtLine(line.line_no);
@@ -2652,6 +2673,7 @@ const draw = () => {
       // 整屏内容右移标记区宽度，标记区里按行画折叠按钮 / 层级竖线
       drawLineMarker(line, rowY);
       drawLineText(line, rowY, gw + contentShiftX());
+      drawWrapMark(line, rowY);
     }
   } else {
     for (const line of snapshot.lines) {
@@ -2660,6 +2682,7 @@ const draw = () => {
       if (line.row <= inputRow) drawGutter(line.line_no, line.timestamp, rowY);
       drawLineMarker(line, rowY);
       drawLineText(line, rowY, gw + contentShiftX());
+      drawWrapMark(line, rowY);
     }
   }
 
@@ -2745,7 +2768,7 @@ const draw = () => {
     ? foldScrollbarThumb(viewH, layout)
     : scrollbarThumb(viewH, snapshot.history_rows, snapshot.display_offset, snapshot.rows);
   if (thumb) {
-    const scrollbarW = 10;
+    const scrollbarW = SCROLLBAR_W;
     const radius = scrollbarW / 2;
     ctx.globalAlpha = scrollbar.alpha;
     ctx.fillStyle = SCROLLBAR_COLOR;
@@ -5212,7 +5235,10 @@ const copySelection = () => {
   if (!n || !snapshot) return;
   const snap = snapshot; // 固定引用，供 .find 回调闭包安全访问
   const parts: string[] = [];
-  const sliceSel = (line: RowLine, ln: number): string => {
+  const seps: string[] = [];
+  let prevLineNo = -1;
+  let prevWrapped = false;
+  const sliceSel = (line: RowLine, ln: number, trimTrailing: boolean): string => {
     let cs: number, ce: number;
     if (n.r0 === n.r1) {
       cs = n.c0;
@@ -5229,7 +5255,21 @@ const copySelection = () => {
     }
     // 去行尾空白（可在设置中关闭），贴近常见终端复制习惯
     const raw = rowSubText(line.runs, cs, ce);
-    return cfg.config.copyTrimTrailing ? raw.replace(/[ \t]+$/, "") : raw;
+    return trimTrailing && cfg.config.copyTrimTrailing ? raw.replace(/[ \t]+$/, "") : raw;
+  };
+  /** 追加一段选中文本：自动折行的续行直接拼回上一行（不插 \n，也不含 ↪ 标识），真实换行仍用 \n */
+  const pushLine = (line: RowLine | null, ln: number): void => {
+    const continuation = prevLineNo >= 0 && prevWrapped && ln === prevLineNo + 1;
+    seps.push(prevLineNo < 0 ? "" : continuation ? "" : "\n");
+    if (line) {
+      // 折行首段后面还有续行时保留行内空格，避免拼接后词间空格丢失
+      parts.push(sliceSel(line, ln, !line.wrapped));
+      prevWrapped = line.wrapped;
+    } else {
+      parts.push("");
+      prevWrapped = false;
+    }
+    prevLineNo = ln;
   };
   const layout = ensureFoldLayout();
   if (layout.folds.length > 0) {
@@ -5238,20 +5278,16 @@ const copySelection = () => {
       const line = lineAtScreenRow(r);
       if (!line) continue;
       if (line.line_no < n.r0 || line.line_no > n.r1) continue;
-      parts.push(sliceSel(line, line.line_no));
+      pushLine(line, line.line_no);
     }
   } else {
     for (let ln = n.r0; ln <= n.r1; ln++) {
       // 按绝对内容行号定位当前可见行；视口外行（已滚出）补空
-      const line = snap.lines.find((l) => l.line_no === ln);
-      if (!line) {
-        parts.push("");
-        continue;
-      }
-      parts.push(sliceSel(line, ln));
+      pushLine(snap.lines.find((l) => l.line_no === ln) ?? null, ln);
     }
   }
-  const text = parts.join("\n");
+  let text = "";
+  for (let i = 0; i < parts.length; i++) text += seps[i] + parts[i];
   // 写剪贴板同样走 Rust 原生实现，避免 WebView 的网页 clipboard 权限策略
   if (text) invoke("write_clipboard_text", { text }).catch(() => {});
 };
