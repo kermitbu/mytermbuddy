@@ -2,6 +2,16 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-24 新增命令提示方式配置（幽灵提示 / 列表提示 / 关闭）
+- 背景/动机：幽灵提示与候选列表同时展示时，两者候选不一致会让用户无法判断当前 Alt+Enter / Alt+L 会采用哪一条，交互认知负担大。改为配置项三选一，并保留各模式原有能力。
+- 关键改动点：
+  - `src/config.rs` / `frontend/src/stores/configStore.ts`：新增 `suggestMode`（`ghost` 默认 / `list` / `off`），后端 sanitize 与前端 normalize 均对未知值回落 `ghost`；带注释 YAML 模板写入该字段并补充单测（非法值回落、旧配置缺字段补默认、YAML 可往返）。
+  - `frontend/src/components/SettingsPage.vue` / `frontend/src/lib/i18n.ts`：设置页「终端」分组新增「命令提示方式」下拉与中英文文案。
+  - `frontend/src/components/TerminalCanvas.vue`：`ghost` 模式只渲染行内幽灵文字并保留 ↑↓/Alt+J·K 多候选循环切换；`list` 模式只渲染候选列表并按当前高亮项采用，Alt+1..9 与 Delete 仅在列表模式开放，cd 参数阶段的目录候选并入列表（去重并限制 5 条）；`off` 模式不展示历史/目录/参数提示且不拦截相关按键，密码候选与 cd 并列目录选择不受影响；切换设置即时收起旧提示并按当前输入重建；模式间采用逻辑统一走 `activeSuggestItem`，避免隐藏幽灵项与高亮列表项混用。
+- 约束与权衡：不改变候选排序、历史库、密码候选和 cd 并列选择逻辑、不新增依赖、不新增或改动快捷键绑定；`suggestMode` 旧配置缺字段回落 `ghost` 保持向后兼容；列表模式去掉了行内幽灵，幽灵模式不显示列表与 Alt+N 编号，消除「两套提示不一致」歧义。
+- 知识同步：`docs/KEYMAP.md` 更新命令提示章节与各键作用范围；`README.md` 更新功能描述；`.agents/knowledge/data-and-storage.md` 补充 `suggestMode` 字段；`.agents/knowledge/frontend-map.md` 同步 `TerminalCanvas.vue` 提示模式说明；其余知识篇目无影响。
+- 验证：`cargo fmt --all -- --check` 通过；`cargo check` 通过；`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo test --no-default-features` 156 passed / 0 failed / 3 ignored（含 `suggestMode` 默认值、非法值回落与 YAML 模板往返断言）；`npm.cmd --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：① 设置页切换三种模式立即生效且重启后保持；② 幽灵模式只显示行内提示、↑↓/Alt+J·K 循环更新幽灵文字、Alt+L/→/Alt+Enter 采用可见项；③ 列表模式无行内幽灵、高亮项即采用目标、Alt+1..9 执行与 Del 删除正常、cd 参数阶段目录候选出现在列表；④ 关闭模式输入命令不出现任何提示且不拦截按键，密码候选与 cd 并列目录选择仍正常弹出；⑤ 开启 ble.sh 增强时仍整体让位。
+
 ## 2026-12-24 修复多行提示符下最后一条命令输出竖线长度异常（DEF-20）
 - 背景/动机：用户反馈终端树形折叠风格的左侧输出竖线长度异常（附 Git Bash 截图）。截图显示双行提示符首行被画进了上一条 `ls` 命令的输出竖线区间；排查确认是最后一格命令输出区间终点 `foldTailEndLine(cursorLn)` 只排除了光标行，未排除当前提示符首行，折叠最后一条命令时也会把提示符首行一起隐藏。本机 `~/.myterm/cursor-trace.log` 为旧日志且该问题为纯前端绘制/区间计算，不走 resize/光标诊断事件。
 - 关键改动点：
@@ -277,19 +287,11 @@
 - 约束与权衡：过滤放在 `browse` 源头而非渲染层，保证全选/穿梭/删除与显示完全一致；开关状态每子标签、每侧独立并持久化到 localStorage；隐藏文件关闭时不进入选择集，避免误穿梭。无后端/IPC 变更、无新依赖。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 `.` 开头文件默认不显示、勾选后显示；AC2 Windows 隐藏属性文件同理；AC3 勾选框状态重启后保留、左右独立；AC4 关闭开关后全选/穿梭不含隐藏文件。
 
-## 2026-12-20 文件穿梭端点只列已管理主机
-- 背景/动机：端点下拉此前混入「已打开的 SSH 会话」，用户希望只按已管理主机选择——已连接但未保存为主机的会话不应作为穿梭端点，避免连接状态与主机管理两套来源混杂。
-- 关键改动点：
-  - `frontend/src/components/DirComparePanel.vue`：`endpoints` 计算属性删除遍历 `pane.root` 收集已打开 SSH 会话的整段，只保留「本机 + `sessionStore.allHosts` 中已管理 SSH 主机」；移除不再使用的 `usePaneStore` / `PaneNode` import 与 `pane` 变量；组件头注释同步。
-- 约束与权衡：选中已管理主机统一走 `sftp_prepare`——已有 handle 则复用、否则新建 `ep_` 临时连接，对用户透明（方案 A：不显示连接状态标记）；已打开但未纳入主机管理的会话需先保存到主机管理才能穿梭。无 IPC / 存储 / 后端改动，`dirCompareStore.ts` 的类型与 `sftp_prepare` 逻辑不变。
-- 知识同步：`.agents/knowledge/frontend-map.md` 的 `DirComparePanel.vue` 条目未描述端点来源，无需改动；其余篇目无影响。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 打开一个未保存到主机管理的 SSH 会话后，文件穿梭下拉不出现该会话；AC2 本机仍在首位、已保存 SSH 主机全部可选；AC3 选中已管理主机后左右栏可列目录、穿梭与删除正常。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 188 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 189 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

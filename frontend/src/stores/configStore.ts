@@ -86,6 +86,9 @@ export interface AppConfig {
   /** 终端 Shell 增强（ble.sh）：新建 Git Bash 会话自动 source ble.sh（语法高亮 / 补全增强）；
    *  开启后这些会话的补全由 ble.sh 提供，应用侧候选浮层关闭 */
   shellEnhancement: boolean;
+  /** 命令提示方式：ghost=仅行内幽灵提示（默认，↑↓/Alt+J·K 仍循环切换候选）；
+   *  list=仅候选列表；off=关闭命令历史/目录/参数提示（密码候选与 cd 并列选择不受影响） */
+  suggestMode: "ghost" | "list" | "off";
   /** 前端诊断日志（光标跟踪黑匣子 ct()）：默认关闭；排查光标/渲染问题时在设置页开启 */
   enableDiagnostics: boolean;
   /** 双击 tab 标题 / 连接树会话节点的行为：none=无动作；duplicate=复制开新 tab（默认）；rename=进入重命名 */
@@ -135,6 +138,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   followTerminalCwd: true,
   cdFuzzyMatch: false,
   shellEnhancement: false,
+  suggestMode: "ghost",
   enableDiagnostics: false,
   tabDoubleClickAction: "duplicate",
   newTabInheritCwd: true,
@@ -202,6 +206,10 @@ const normalize = (raw: Partial<AppConfig>): AppConfig => ({
   ...raw,
   // 规则列表必须是数组：手改配置写错类型时整组回落为空，避免编辑器 / 匹配器遍历时抛错
   contentHighlightRules: Array.isArray(raw.contentHighlightRules) ? raw.contentHighlightRules : [],
+  suggestMode:
+    raw.suggestMode === "ghost" || raw.suggestMode === "list" || raw.suggestMode === "off"
+      ? raw.suggestMode
+      : DEFAULT_CONFIG.suggestMode,
   ai: { ...DEFAULT_CONFIG.ai, ...(raw.ai ?? {}) },
   shortcuts: mergeShortcuts(raw.shortcuts),
 });

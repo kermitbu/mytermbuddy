@@ -3242,8 +3242,9 @@ let imeEndedStamp = 0;
 /** compositionend 后 30ms 内丢弃补发的 input，避免同一段文本重复写入 PTY */
 let imeInputGuardUntil = 0;
 /**
- * 候选项：历史条目；cd 参数阶段的路径补全项只进入幽灵提示，不进候选列表。
- * 目录项只在提示层存在（不写历史、不可删），command 以当前 lineBuf 为前缀构造，
+ * 候选项：历史条目；cd 参数阶段的路径补全项在幽灵模式只进入幽灵提示、
+ * 列表模式并入候选列表（目录项不写历史、不可删）。
+ * 目录项的 command 以当前 lineBuf 为前缀构造，
  * 这样「采纳 / 幽灵文字」都能沿用 item.command.slice(lineBuf.length) 的后缀计算。
  */
 type SuggestItem = HistoryEntry & { kind?: "history" | "dir" };
@@ -3251,6 +3252,16 @@ const suggestions = ref<SuggestItem[]>([]);
 const sugIndex = ref(-1);
 /** 幽灵提示的唯一最佳条目：普通阶段取历史第一条，cd 参数阶段只取当前目录下最匹配的子目录 */
 const ghostItem = ref<SuggestItem | null>(null);
+/**
+ * 命令提示方式（设置项 suggestMode）：ghost=仅行内幽灵文字，list=仅候选列表，
+ * off=关闭命令历史/目录/参数提示。旧配置缺字段或非法值回落 ghost（与 Rust sanitize 一致）。
+ */
+const suggestMode = computed<"ghost" | "list" | "off">(() => {
+  const mode = cfg.config.suggestMode;
+  return mode === "ghost" || mode === "list" || mode === "off" ? mode : "ghost";
+});
+const showSuggestList = computed(() => suggestMode.value === "list");
+const showGhost = computed(() => suggestMode.value === "ghost");
 /**
  * 列表弹窗相对 .term-body 的定位（CSS px）。
  * - below（默认，光标下方空间够）：用 top 锚定顶边，高度变化时底边下移；
@@ -3305,9 +3316,11 @@ const passwordIndex = ref(-1);
 let passwordTyped = false;
 const sshKeys = useSshKeysStore();
 
-/** 当前浮层行数：密码候选优先，其次 cd 并列候选，最后历史候选（同一时刻只展示一种） */
+/** 当前浮层行数：密码候选优先，其次 cd 并列候选，最后列表模式的命令候选（同一时刻只展示一种） */
 const hintRowCount = () =>
-  passwordCandidates.value.length || cdChoices.value.length || suggestions.value.length;
+  passwordCandidates.value.length ||
+  cdChoices.value.length ||
+  (showSuggestList.value ? suggestions.value.length : 0);
 
 /** 拉取候选：秘钥库没有可用密码时不弹层，终端行为保持原样 */
 const loadPasswordCandidates = async (prompt: string) => {
@@ -3523,8 +3536,9 @@ const onAiKeydown = (e: KeyboardEvent) => {
   }
 };
 
-/** 最佳条目「尚未输入的后半段」，以半透明幽灵文字叠在光标后提示 */
+/** 最佳条目「尚未输入的后半段」，以半透明幽灵文字叠在光标后提示；仅幽灵模式绘制 */
 const ghostText = computed(() => {
+  if (!showGhost.value) return "";
   const item = ghostItem.value;
   if (!item) return "";
   return item.command.slice(lineBuf.length);
@@ -3875,8 +3889,10 @@ const buildArgSuggestions = (ctx: ArgCtx, lineBufText: string): SuggestItem[] =>
 };
 
 /**
- * 异步补齐 cd 路径幽灵提示：抓到目录后取最匹配的一条作为幽灵文字。
- * 候选列表只放历史匹配，不混入当前目录内容，因此这里不改动列表。
+ * 异步补齐 cd 路径候选：抓到目录后取最匹配的一项。
+ * - 幽灵模式：作为行内幽灵文字（不回退历史），列表仍只放历史匹配；
+ * - 列表模式：目录候选并入候选列表（排在最前、按 command 去重并限制总条数），
+ *   这样隐藏幽灵文字后路径补全仍可选。
  */
 const scheduleCdDirSuggest = (prefix: string) => {
   const myVersion = ++dirFetchVersion;
@@ -3890,9 +3906,23 @@ const scheduleCdDirSuggest = (prefix: string) => {
       if (!target) return;
       const names = await fetchCdDirNames(target.dirPath);
       if (myVersion !== dirFetchVersion) return;
-      // cd 参数阶段的幽灵只取「当前目录下最匹配的子目录」，不回退历史：
       // 目录里没有匹配项时宁可不提示，也不把一条历史命令续写到正在输入的路径后面
       const dirItems = buildCdDirSuggestions(names, target.query);
+      if (showSuggestList.value) {
+        const historyItems = suggestions.value.filter((s) => s.kind !== "dir");
+        const merged = [...dirItems, ...historyItems]
+          .filter((item, i, arr) => arr.findIndex((x) => x.command === item.command) === i)
+          .slice(0, SUGGEST_MAX);
+        if (!merged.length) {
+          hideSuggest();
+          return;
+        }
+        suggestions.value = merged;
+        sugIndex.value = 0;
+        updateHintPos();
+        return;
+      }
+      if (!showGhost.value) return;
       const best = dirItems[0] ?? null;
       if (!best && !suggestions.value.length) {
         hideSuggest();
@@ -3928,6 +3958,12 @@ const refreshSuggest = () => {
   }
   // Shell 增强会话的补全由 ble.sh 在 shell 侧完成，这里整体让位（密码候选走独立分支，不受影响）
   if (bleCompletes.value) {
+    hideSuggest();
+    return;
+  }
+  // 关闭命令提示：不展示历史/目录/参数建议，也不拦截相关按键；
+  // 密码候选与 cd 并列目录选择走独立分支，不受此项影响。
+  if (suggestMode.value === "off") {
     hideSuggest();
     return;
   }
@@ -3971,7 +4007,8 @@ const refreshSuggest = () => {
       const items = buildArgSuggestions(argCtx, lineBuf);
       suggestions.value = items;
       sugIndex.value = items.length ? 0 : -1;
-      ghostItem.value = items[0] ?? null;
+      // 列表模式不维护幽灵项：避免「列表高亮 A、Alt+Enter 执行幽灵 B」的歧义
+      ghostItem.value = showGhost.value ? items[0] ?? null : null;
       if (items.length) updateHintPos();
       else hideSuggest();
       return;
@@ -4005,10 +4042,10 @@ const refreshSuggest = () => {
   // 视觉上像把 cd 和内容粘在一起），列表仍照常列历史。
   const cdCmd = isCdPrefix(prefix);
   const cdStage = cdCmd && /\s/.test(prefix);
-  ghostItem.value = cdCmd ? null : hits[0] ?? null;
+  ghostItem.value = showGhost.value && !cdCmd ? hits[0] ?? null : null;
   if (hits.length || ghostItem.value) updateHintPos();
 
-  // 列表仍只列历史匹配；cd 参数阶段额外异步列目录刷新幽灵文字
+  // 普通阶段列表只列历史匹配；cd 参数阶段再异步补目录候选（幽灵模式写幽灵文字，列表模式并入列表）
   if (cdStage) scheduleCdDirSuggest(prefix);
 };
 
@@ -4018,7 +4055,33 @@ watch(bleCompletes, (on) => {
   else refreshSuggest();
 });
 
-/** ↑/↓ 在候选间循环切换 */
+/**
+ * 提示方式切换后立即生效（无需重启终端）：先收起旧模式的浮层，解除关闭态，
+ * 再按当前输入内容重建当前模式下的提示。关闭模式直接收起且不再弹出。
+ */
+watch(suggestMode, () => {
+  suggestDismissed = false;
+  hideSuggest();
+  refreshSuggest();
+});
+
+/**
+ * 当前提示模式下会被「Alt+Enter / Alt+L / →」采用的条目：
+ * - 幽灵模式：当前幽灵项（↑↓ 循环会同步更新），缺失时回退列表当前项；
+ * - 列表模式：只认候选列表高亮项，绝不与隐藏幽灵项混用；
+ * - 关闭模式：无。
+ */
+const activeSuggestItem = (): SuggestItem | null => {
+  if (suggestMode.value === "ghost") {
+    return ghostItem.value ?? suggestions.value[sugIndex.value] ?? null;
+  }
+  if (suggestMode.value === "list") {
+    return suggestions.value[sugIndex.value] ?? null;
+  }
+  return null;
+};
+
+/** ↑/↓ 在候选间循环切换（幽灵模式与列表模式均保留） */
 const moveSuggest = (delta: number) => {
   const n = suggestions.value.length;
   if (!n) return;
@@ -4062,12 +4125,12 @@ const acceptSuggest = (idx = sugIndex.value) => {
 const acceptAndSubmitSuggest = (idx?: number) => {
   if (!props.sessionId) return;
   onActualInput();
-  // 未指定下标（Alt+Enter）：执行幽灵提示的最佳条目（cd 阶段可能是路径补全），
-  // 没有幽灵时退回列表选中项；Alt+数字指定下标时严格执行该条列表候选。
+  // 未指定下标（Alt+Enter）：按当前提示模式取唯一可见的当前条目（幽灵模式取幽灵项，
+  // 列表模式取高亮项）；Alt+数字指定下标时严格执行该条列表候选。
   const item =
     idx === undefined
-      ? ghostItem.value ?? suggestions.value[sugIndex.value]
-      : suggestions.value[idx] ?? ghostItem.value;
+      ? activeSuggestItem()
+      : suggestions.value[idx] ?? (showGhost.value ? ghostItem.value : null);
   if (!item) {
     // 候选恰好在本次 keydown 前失效：按普通回车提交当前输入，绝不静默吞键
     ct("ENTER_SUGGEST_FALLBACK");
@@ -4368,21 +4431,22 @@ const onKeydown = (e: KeyboardEvent) => {
     }
     closeCdChoice();
   }
-  // 历史提示（幽灵 + 列表同时展示）激活时：Alt+Enter 采用并执行、Alt+J/K（↑↓）切换候选、
-  // Alt+L（→）补全、Alt+H 取消提示、Delete 从历史删除；
-  // 列表额外让 Alt+1..9 直接采用并执行对应条目；普通 Enter 不拦截，按终端语义直接提交当前输入。
-  // Tab 不拦截：始终透传给 shell 原生补全（用户需要 bash 式 Tab 补全）；采用候选用 → / Alt+L
-  if (suggestions.value.length || ghostItem.value) {
+  // 命令提示激活时（关闭模式不进入）：Alt+Enter 采用并执行当前提示、↑↓/Alt+J·K 切换候选、
+  // Alt+L（→）采用当前提示、Alt+H/Esc 取消提示；列表模式额外支持 Alt+1..9 直接执行与
+  // Delete 删除历史项（幽灵模式不显示列表与编号，不开放这两项）。普通 Enter 不拦截，
+  // 按终端语义直接提交当前输入；Tab 始终透传给 shell 原生补全，采用候选用 → / Alt+L。
+  if (suggestMode.value !== "off" && (suggestions.value.length || ghostItem.value)) {
     if (e.key === "Enter" && e.altKey) {
       e.preventDefault();
       e.stopPropagation();
       acceptAndSubmitSuggest();
       return;
     }
-    // Alt+1..9：直接采用并立即执行第 N 条候选；编号显示在候选项右侧，
+    // Alt+1..9（列表模式）：直接采用并立即执行第 N 条候选；编号显示在候选项右侧，
     // 用物理键位 e.code 判定，避免 Alt+数字在不同键盘布局下 e.key 变形；
     // 只对实际存在的候选拦截，超出列表长度的 Alt+N 仍交给终端（shell 的数字参数键）。
     if (
+      showSuggestList.value &&
       e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey &&
       /^Digit[1-9]$/.test(e.code)
     ) {
@@ -4397,7 +4461,7 @@ const onKeydown = (e: KeyboardEvent) => {
     if ((e.key === "ArrowRight" && !e.altKey) || (e.altKey && e.key.toLowerCase() === "l")) {
       e.preventDefault();
       e.stopPropagation();
-      acceptItem(ghostItem.value ?? suggestions.value[sugIndex.value]);
+      acceptItem(activeSuggestItem());
       return;
     }
     // Alt+H / Esc：只关闭提示，保留已输入内容。Esc 不再把 ESC 发给 shell：
@@ -4412,7 +4476,7 @@ const onKeydown = (e: KeyboardEvent) => {
       return;
     }
     const isAltJK = e.altKey && (e.key.toLowerCase() === "j" || e.key.toLowerCase() === "k");
-    // ↑/↓ 与 Alt+J/K：在候选列表内循环，幽灵文字跟随选中项
+    // ↑/↓ 与 Alt+J/K：在候选列表内循环，幽灵文字跟随选中项（幽灵模式同样保留循环）
     if (isAltJK || e.key === "ArrowUp" || e.key === "ArrowDown") {
       e.preventDefault();
       e.stopPropagation();
@@ -4422,8 +4486,8 @@ const onKeydown = (e: KeyboardEvent) => {
       moveSuggest(dir);
       return;
     }
-    // Delete：删除当前选中的候选历史（目录补全不是历史条目，不可删）
-    if (e.key === "Delete" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    // Delete（列表模式）：删除当前选中的候选历史（目录补全不是历史条目，不可删）
+    if (showSuggestList.value && e.key === "Delete" && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault();
       e.stopPropagation();
       removeSuggest(sugIndex.value);
@@ -6634,7 +6698,7 @@ onMounted(async () => {
       syncLineBufFromGrid(e.payload);
       // 历史提示跟随光标与滚动状态：进入全屏程序/回看历史（含折叠虚拟视口离开底部）时收起
       const atLiveBottom = isAtLiveBottom();
-      if (suggestions.value.length || ghostItem.value) {
+      if (suggestMode.value !== "off" && (suggestions.value.length || ghostItem.value)) {
         if (snapshot.is_alt || !atLiveBottom) hideSuggest();
         else updateHintPos();
       }
@@ -6799,10 +6863,11 @@ const onImeBlur = () => {
     />
     <!-- AI 模式不走 DOM：提示符行与状态区都在 Canvas 内绘制（见 drawAiOverlay），
          与正常敲命令的观感一致，没有额外输入框 / 浮层。 -->
-    <!-- 命令历史提示：幽灵文字（匹配最高的 1 条，cd 参数阶段优先路径补全）与候选列表
-         （纯粹的历史匹配，按当前 tab / 最近 / 频度排序，最多 5 条）同时展示。 -->
+    <!-- 命令历史提示：按设置项 suggestMode 三选一展示——list 模式只显示候选列表
+         （历史匹配按当前 tab / 最近 / 频度排序，cd 参数阶段并入目录候选，最多 5 条），
+         ghost 模式只绘制下方行内幽灵文字，off 模式两者都不显示。 -->
     <div
-      v-if="!aiActive && suggestions.length"
+      v-if="!aiActive && showSuggestList && suggestions.length"
       class="term-suggest"
       :style="sugStyle"
     >
@@ -6878,7 +6943,7 @@ const onImeBlur = () => {
       </div>
     </div>
     <div
-      v-if="!aiActive && ghostText"
+      v-if="!aiActive && showGhost && ghostText"
       class="term-ghost"
       :style="{
         left: `${ghostPos.left}px`,

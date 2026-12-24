@@ -217,6 +217,9 @@ pub struct AppConfig {
     /// 终端 Shell 增强（ble.sh）：新建 bash 会话（Windows 的 Git Bash / Linux-macOS 的 bash）时
     /// 自动 source ble.sh，提供语法高亮 / 补全增强
     pub shell_enhancement: bool,
+    /// 命令提示方式：ghost（仅行内幽灵提示，默认）/ list（仅候选列表）/ off（关闭命令提示）。
+    /// 关闭不影响密码候选与 cd 模糊并列目录选择；非法值回落 ghost。
+    pub suggest_mode: String,
     /// 诊断日志（前后端黑匣子）：默认关闭，开启后才收集（前端 ct() 事件 + 后端
     /// 窗口缩放 / PTY 流等埋点），排查光标错位、换屏渲染等问题用
     pub enable_diagnostics: bool,
@@ -274,6 +277,7 @@ impl Default for AppConfig {
             follow_terminal_cwd: true,
             cd_fuzzy_match: false,
             shell_enhancement: false,
+            suggest_mode: "ghost".into(),
             enable_diagnostics: false,
             tab_double_click_action: "duplicate".into(),
             new_tab_inherit_cwd: true,
@@ -302,6 +306,10 @@ impl AppConfig {
         self.keepalive_secs = self.keepalive_secs.clamp(-1, 3600);
         if !matches!(self.cursor_style.as_str(), "block" | "bar" | "underline") {
             self.cursor_style = "bar".into();
+        }
+        // 命令提示方式：未知值回落到 ghost（默认只显示行内幽灵提示）
+        if !matches!(self.suggest_mode.as_str(), "ghost" | "list" | "off") {
+            self.suggest_mode = "ghost".into();
         }
         // 双击行为：未知值回落到 duplicate（安全默认）
         if !matches!(
@@ -456,6 +464,10 @@ cdFuzzyMatch: {cd_fuzzy_match}
 # 需将 blesh 放到内置资源 resources/blesh，或 ~/.local/share/blesh、~/blesh 等常见路径。
 shellEnhancement: {shell_enhancement}
 
+# 命令历史 / 目录提示方式，可选：ghost（仅行内幽灵提示，默认）| list（仅候选列表）| off（关闭命令提示）
+# 幽灵模式仍可用 ↑↓ / Alt+J·K 循环切换候选；关闭后密码候选与 cd 并列目录选择不受影响；非法值回落 ghost
+suggestMode: {suggest_mode}
+
 # 诊断日志（前后端黑匣子）：false=关闭（默认，零开销，不收集任何事件）；true=记录前端事件
 # 与后端窗口缩放 / PTY 流等埋点，用于排查光标错位等渲染问题。
 # 开启后于终端右键菜单「导出光标诊断日志」获取文件。
@@ -575,6 +587,7 @@ shortcuts:
             follow_terminal_cwd = self.follow_terminal_cwd,
             cd_fuzzy_match = self.cd_fuzzy_match,
             shell_enhancement = self.shell_enhancement,
+            suggest_mode = yaml_quoted(&self.suggest_mode),
             enable_diagnostics = self.enable_diagnostics,
             tab_double_click_action = yaml_quoted(&self.tab_double_click_action),
             new_tab_inherit_cwd = self.new_tab_inherit_cwd,
@@ -1229,6 +1242,7 @@ mod tests {
             connect_timeout_secs: 0,
             keepalive_secs: -5,
             cursor_style: "bogus".into(),
+            suggest_mode: "bogus".into(),
             ..Default::default()
         };
         c.sanitize();
@@ -1244,6 +1258,7 @@ mod tests {
         // 上限 3600 秒（60 分钟）：再长已经失去「短于 NAT 回收时间」的意义
         assert_eq!(c.keepalive_secs, 3600);
         assert_eq!(c.cursor_style, "bar");
+        assert_eq!(c.suggest_mode, "ghost");
     }
 
     #[test]
@@ -1412,6 +1427,7 @@ mod tests {
             cfg.warn_root,
             "root 预警默认开启，旧配置缺字段时应补默认值 true"
         );
+        assert_eq!(cfg.suggest_mode, "ghost");
     }
 
     #[test]
@@ -1424,6 +1440,7 @@ mod tests {
         // paste 默认值是多组合键，断言完整值（不要写死单组合，否则默认改动即误报）
         assert!(text.contains(&format!("  paste: \"{}\"", cfg.shortcuts.paste)));
         assert!(text.contains("shellEnhancement: false"));
+        assert!(text.contains("suggestMode: \"ghost\""));
         assert!(text.contains("cdFuzzyMatch: false"));
         assert!(text.contains("warnRoot: true"));
         assert!(text.contains("baseUrl: \"\""));

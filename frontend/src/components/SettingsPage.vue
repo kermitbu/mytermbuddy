@@ -684,6 +684,20 @@ watch(
 
         <div class="setting-row">
           <div class="setting-info">
+            <div class="setting-name">{{ t("settings.suggestMode.name") }}</div>
+            <div class="setting-desc">{{ t("settings.suggestMode.desc") }}</div>
+          </div>
+          <div class="setting-control">
+            <select v-model="cfg.config.suggestMode">
+              <option value="ghost">{{ t("settings.suggestMode.ghost") }}</option>
+              <option value="list">{{ t("settings.suggestMode.list") }}</option>
+              <option value="off">{{ t("settings.suggestMode.off") }}</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
             <div class="setting-name">{{ t("settings.shellEnhancement.name") }}</div>
             <div class="setting-desc">{{ t("settings.shellEnhancement.desc") }}</div>
           </div>
