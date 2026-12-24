@@ -2,6 +2,15 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-24 终端右键菜单新增「搜索」入口
+- 需求要点：用户要求在终端窗体右键菜单中增加搜索入口；经确认采用「打开侧栏搜索面板并聚焦输入框（不自动带入选中文字）」且菜单项始终显示（含 alt-screen）。
+- 关键改动点：
+  - `frontend/src/components/TerminalCanvas.vue`：新增 `ctxSearch()`，复用 `panelStore` 面板激活判据（已打开且可见时不调用 `selectPanel`，避免 toggle 收起）与 `requestPanelFocus("search")`，把焦点交给搜索输入框；右键菜单在「复制 / 粘贴 / 清屏」之后新增「搜索」按钮。
+  - `frontend/src/lib/i18n/zh-terminal.ts`、`en-terminal.ts`：补 `term.ctxMenu.search` 中英文案「搜索」/「Search」。
+- 约束与权衡：不新增 IPC / command / event / 配置 / 快捷键 / 依赖，不改后端搜索逻辑与面板交互，不触碰终端热路径；菜单多一项略增高度；焦点交给搜索框后不抢回终端 IME 承载层。
+- 知识同步：`.agents/knowledge/frontend-map.md` 补右键菜单「搜索」入口及聚焦链路；`architecture.md` / `ipc-and-events.md` / `data-and-storage.md` / `development-workflow.md` / `docs/KEYMAP.md` 无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 终端右键菜单中英文均显示「搜索」/「Search」；AC2 点击后侧栏搜索面板展开且输入框聚焦可直接键入关键词搜索；AC3 搜索面板已展开时点击「搜索」保持展开并重新聚焦、不收起；AC4 alt-screen（top/vim）中右键菜单仍可见可点且面板正常打开。
+
 ## 2026-12-24 修复输入 `clear`/`cls` 后左侧竖线未重绘（DEF-22）
 - 背景/动机：用户反馈在 shell 里输入 `clear` 或 `cls` 时，终端内容已清空，但左侧树形命令输出竖线没有重绘，出现贯穿清屏区到新提示符的长竖线，或清屏后第一条命令的竖线长度不对；UI 清屏快捷键无此问题。
 - 根因：命令粗体段与命令组按绝对 `line_no` 登记在 `termRegistry.ts`，只有 UI `clearScreen()` 会清理这些登记；shell 的 `clear`/`cls` 走 PTY 输出，`handleSnapshotFoldTransitions` 仅在 `historyShrank` 时取消折叠、不删命令组。清屏帧未被后端 `is_clear_redraw` 识别时（SSH 远端 `clear`、分包到达、无逐行刷屏变体），`line_no` 继续增长，旧命令组仍校验通过且输出区间终点 `foldTailEndLine(cursorLn)` 随新光标延伸，把刷屏区画成长竖线；即便行号归零，残留旧组也会截断新命令的输出竖线。

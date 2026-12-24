@@ -29,6 +29,7 @@ export const zhTerminal: Record<string, string> = {
   "term.ctxMenu.copy": "复制",
   "term.ctxMenu.paste": "粘贴",
   "term.ctxMenu.clear": "清屏",
+  "term.ctxMenu.search": "搜索",
   "term.ctxMenu.foldCurrent": "折叠当前命令",
   "term.ctxMenu.unfoldCurrent": "展开当前命令",
   "term.ctxMenu.foldAll": "折叠所有命令",

@@ -29,6 +29,7 @@ export const enTerminal: Record<string, string> = {
   "term.ctxMenu.copy": "Copy",
   "term.ctxMenu.paste": "Paste",
   "term.ctxMenu.clear": "Clear screen",
+  "term.ctxMenu.search": "Search",
   "term.ctxMenu.foldCurrent": "Fold current command",
   "term.ctxMenu.unfoldCurrent": "Expand current command",
   "term.ctxMenu.foldAll": "Fold all commands",

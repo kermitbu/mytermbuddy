@@ -26,6 +26,7 @@ import { useCommandHistoryStore, shellClass, shellLabel, type HistoryEntry } fro
 import { getTheme, HIGHLIGHT_SWATCHES, swatchLabel, resolveRuleColor, type ThemePreset } from "../theme/theme";
 import { HL_KINDS, HL_RULE_BASE, LINK_KIND_URL, getContentRuleColors, getContentSegments, getWrappedContentSegments, getTerminalLinks, getWrappedTerminalLinks, getWrappedTerminalLinkSpan, getWrappedTerminalLinkTarget, dropContentHighlightCache, dropTerminalLinkCache, type ContentKind } from "../lib/contentHighlight";
 import { comboMatches } from "../lib/shortcuts";
+import { requestPanelFocus } from "../lib/panelFocus";
 import { ct, setTraceSession, markCursorIssue, dumpCursorTrace } from "../lib/cursorTrace";
 import { useAiStore } from "../stores/aiStore";
 import { useGitAiStore } from "../stores/gitAiStore";
@@ -6159,6 +6160,17 @@ const ctxClear = () => {
   clearScreen();
   closeCtxMenu();
 };
+/** 右键菜单「搜索」：展开侧栏搜索面板并聚焦输入框（与命令中心 openSearch 一致）。
+ *  面板已打开且可见时只重新聚焦，避免 selectPanel 的 toggle 把它收起；
+ *  焦点交给搜索框后不再抢回终端 IME 承载层。 */
+const ctxSearch = () => {
+  closeCtxMenu();
+  const target = panel.getPanel("search");
+  const sideVisible =
+    target?.dockSide === "left" ? panel.showLeftSidebar : panel.showRightSidebar;
+  if (!target?.active || !sideVisible) panel.selectPanel("search");
+  requestPanelFocus("search");
+};
 
 /** 折叠菜单动作收尾：关闭菜单并把焦点还给 IME 承载层（避免按钮移除后焦点回落到 body） */
 const finishFoldMenu = () => {
@@ -6995,7 +7007,7 @@ const onImeBlur = () => {
       />
       <span class="term-ghost-text">{{ ghostText }}</span>
     </div>
-    <!-- 右键菜单：复制 / 粘贴 / 清屏 + 三个 checkbox 开关 + 诊断（fixed 定位在鼠标处，点击外部关闭） -->
+    <!-- 右键菜单：复制 / 粘贴 / 清屏 / 搜索 + 三个 checkbox 开关 + 诊断（fixed 定位在鼠标处，点击外部关闭） -->
     <div
       v-if="ctxMenu"
       ref="ctxMenuEl"
@@ -7005,6 +7017,7 @@ const onImeBlur = () => {
       <button class="ctx-item" :disabled="!ctxCanCopy" @click="ctxCopy">{{ t("term.ctxMenu.copy") }}</button>
       <button class="ctx-item" :disabled="!ctxCanPaste" @click="ctxPaste">{{ t("term.ctxMenu.paste") }}</button>
       <button class="ctx-item" @click="ctxClear">{{ t("term.ctxMenu.clear") }}</button>
+      <button class="ctx-item" @click="ctxSearch">{{ t("term.ctxMenu.search") }}</button>
       <!-- 折叠组：只渲染当前真正可执行的项；全不可用时连上方分隔线一起隐藏，
            不留空档，也不与下方分隔线连成双线 -->
       <div v-if="ctxHasFoldItems" class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
