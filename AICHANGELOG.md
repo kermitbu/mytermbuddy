@@ -2,6 +2,14 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-24 修复多行提示符下最后一条命令输出竖线长度异常（DEF-20）
+- 背景/动机：用户反馈终端树形折叠风格的左侧输出竖线长度异常（附 Git Bash 截图）。截图显示双行提示符首行被画进了上一条 `ls` 命令的输出竖线区间；排查确认是最后一格命令输出区间终点 `foldTailEndLine(cursorLn)` 只排除了光标行，未排除当前提示符首行，折叠最后一条命令时也会把提示符首行一起隐藏。本机 `~/.myterm/cursor-trace.log` 为旧日志且该问题为纯前端绘制/区间计算，不走 resize/光标诊断事件。
+- 关键改动点：
+  - `frontend/src/components/TerminalCanvas.vue`：新增 `looksLikePromptHeader`（识别 `user@host` + 环境/路径、`PS C:\...`、`[user@host ...]` 等多行提示符首行）与 `promptHeaderStartAbove`（在提示符输入行或输入起点上方按 `wrapped` 链向上拼接后判定，兼容提示符首行自动折行）；`foldTailEndLine` 在既有输入起点保护之外再排除提示符首行，使输出竖线与折叠隐藏区间都止于真实输出最后一行，单行提示符行为不变。
+- 约束与权衡：仅修正最后一条命令输出区间终点，不改命令组登记、竖线绘制样式与已有单行提示符逻辑；提示符首行判定采用严格结构特征，避免把普通输出误判为提示符导致少画竖线；未新增依赖、配置或 IPC。
+- 知识同步：`.agents/knowledge/defects.md` 登记 DEF-20 并回填根因与修复记录；其他知识篇目无结构/接口变化。
+- 验证：`npm --prefix ./frontend run build`（`vue-tsc` 零 error）通过。需实机确认：① Git Bash 双行提示符执行 `ls` 后竖线止于输出最后一行、不画到新提示符首行；② 折叠最后一条命令不吞提示符首行；③ PowerShell/CMD/单行 bash 的提示符与命令块竖线长度正常；④ 长提示符/长命令自动折行时竖线与折叠区间正确。
+
 ## 2026-12-24 修复多子 tab 切换后光标停在最后提示符上方 3~4 行（DEF-19）
 - 背景/动机：同一窗格多个子 tab 各自操作后切回 tab 1，光标块停在最后提示符上方约 3~4 行（错乱）。切回时隐藏期间过期的几何触发的 resize/SIGWINCH 会让 ConPTY 与 readline 重画提示符，而后端既有 `heal_cursor_desync` 只认单字符提示符尾且窗口内只判定一次，完整 Git Bash / PowerShell / CMD 提示符无法自愈；前端非折叠 `display_offset` 坐标符号也与快照约定相反。
 - 关键改动点：
@@ -277,20 +285,11 @@
 - 知识同步：`.agents/knowledge/frontend-map.md` 的 `DirComparePanel.vue` 条目未描述端点来源，无需改动；其余篇目无影响。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 打开一个未保存到主机管理的 SSH 会话后，文件穿梭下拉不出现该会话；AC2 本机仍在首位、已保存 SSH 主机全部可选；AC3 选中已管理主机后左右栏可列目录、穿梭与删除正常。
 
-## 2026-12-20 规范固化：每次改动后编译告警必须清零
-- 背景/动机：多次用 `-A clippy::needless_range_loop` 绕过基线告警，与「零 warning」门槛冲突。用户要求把「编译警告每次修改后必须清零」写入 skill，作为硬约束固化。
-- 关键改动点：
-  - `.agents/skills/myterm-coding-standard/SKILL.md`：交付门槛下新增「每次改动后告警清零」强约束——每次修改重跑 check + clippy，禁止 `-A` / `#[allow]` 豁免现存告警，基线告警也须修，工具链新增 lint 同样修。
-  - `.agents/skills/myterm-coding-standard/references/rust-standard.md`：总则第 1 条、第 17 节 clippy、第 20 节自检清单同步该规则，自检清单加「未用豁免绕过」一项。
-  - `AGENTS.md`：交付门槛表格的 Rust 行同步「每次改动后零 error/零 warning、禁止豁免、基线告警须修」。
-- 约束与权衡：只改规范文档，不动代码；与已清零的基线告警（`1296f4a`）配套，规则现在可执行。前端 warning 政策保持不变（仅 error 为硬门槛）。
-- 验证：纯文档改动，全文核对引用路径与措辞一致；当前工作树 `cargo clippy --all-targets --all-features -- -D warnings` 不带豁免零告警通过。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 187 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 188 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

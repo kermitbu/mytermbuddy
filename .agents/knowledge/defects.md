@@ -54,6 +54,7 @@
 | DEF-17 | P1 | 已修复 | 文件穿梭漏复制隐藏项与软链：隐藏文件被开关连带丢弃、软链一律跳过 | `dir_compare.rs`、`dirCompareStore.ts`、`i18n` |
 | DEF-18 | P2 | 已修复 | SSH 会话按空格光标不前进：钩子回显过滤器把末尾空格无限期缓冲 | `session/ssh.rs` |
 | DEF-19 | P2 | 已修复 | 多个子 tab 各自操作后切回 tab 1，光标停在最后提示符上方 3~4 行 | `TerminalCanvas.vue`、`PaneView.vue`、`terminal/mod.rs`、`session/local.rs` |
+| DEF-20 | P3 | 已修复 | 多行提示符下最后一条命令的输出竖线多画到提示符首行，折叠时也会吞掉提示符首行 | `TerminalCanvas.vue` |
 
 登记基线：2026-12-18，`dev` 分支工作区（DEF-19 涉及位置行号以 2026-12-24 工作区为基线）。
 
@@ -557,3 +558,14 @@
     - AC5：折叠态 `cursorScreenRow` 与 `handleSnapshotFoldTransitions` 既有路径未改；全量前端 `vue-tsc` 通过，折叠切回实时底部/非实时底部行为需实机确认。
   - 验证命令：`cargo fmt --all -- --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`（零 warning）、`cargo test --no-default-features`（156 passed / 0 failed / 3 ignored，含新增 6 项）、`npm --prefix ./frontend run build`（vue-tsc 零 error）均通过。
   - 需实机确认检查点：① 同 pane 开 2~3 个子 tab 往返操作 5 次，tab 1 光标始终在最后提示符末尾；② tab 2 活动期间改窗口/侧栏/分屏/字号/行号后切回，光标对齐或自愈；③ 开 `enableDiagnostics` 切 tab 且几何未变时日志无 `RESIZE_CMD`/`RESIZE_GRID`；④ 本地 Git Bash/CMD/PowerShell 与 SSH 会话均无该现象且 DEF-01/06/07 不回归；⑤ 折叠视图实时底部光标准确、非实时底部不绘制光标。
+
+### DEF-20（P3）多行提示符下最后一条命令输出竖线长度错误
+
+- 状态：已修复（2026-12-24）
+- 发现：2026-12-24（来源：用户报告折叠树形风格左侧输出竖线长度异常，附 Git Bash 截图）
+- 影响范围：未开启折叠或开启折叠均受影响，使用双行提示符（如 Git Bash 默认 `user@host UCRT64 /path` + 下一行 `$`）时，最后一条命令的输出竖线会多画一行到当前提示符首行；折叠最后一条命令时隐藏区也会包含提示符首行。
+- 涉及位置：`frontend/src/components/TerminalCanvas.vue` 的 `foldTailEndLine`（最后一条命令输出/隐藏区间终点）、`drawLineMarker` 输出行竖线绘制、`computeFoldLayout` / `outputRangeOfGroup` 调用方。
+- 根因确认：最后一条命令输出区间终点使用 `foldTailEndLine(cursorLn)`，只做了 `cursorLn - 1` 与 `inputStartLineNo - 1` 保护；对于双行提示符，光标在第二行 `$` 时 `cursorLn - 1` 正好指向提示符首行，该行被当作上一条命令的输出（未输入时 `inputStartLineNo` 为 -1），导致竖线画到提示符首行、折叠隐藏到提示符首行。诊断日志只记录 resize/光标事件且本机 `~/.myterm/cursor-trace.log` 为 2026-12-16 旧日志，本问题为纯前端折叠区间计算，不依赖日志。
+- 修复记录：
+  - 实际改动落点：`TerminalCanvas.vue` 新增 `looksLikePromptHeader`（识别 `user@host` + 环境/路径、`PS C:\...`、`[user@host ...]` 等双行提示符首行）与 `promptHeaderStartAbove`（在当前提示符输入行/输入起点上方按 `wrapped` 链向上拼接判定提示符首行）；`foldTailEndLine` 在原有输入起点保护基础上再排除提示符首行（支持提示符首行自动折行）。
+  - 验证：`npm --prefix ./frontend run build`（`vue-tsc` 零 error）通过。需实机确认：① Git Bash 双行提示符执行 `ls` 后，最后一条命令左侧竖线止于输出最后一行，不再画到新提示符首行；② 折叠该命令时不吞掉提示符首行，展开后显示完整；③ 单行提示符（PowerShell/CMD/一行 bash）与其他命令块竖线长度保持正常；④ 长命令/长提示符自动折行时竖线与折叠区间无少画或错折。

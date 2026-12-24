@@ -1655,14 +1655,73 @@ const lineAtSnapshotRow = (snap: TermSnapshot, row: number): RowLine | null => {
 };
 
 /**
- * 最后一条命令折叠时隐藏区的结束行：光标行之上，且不吞掉正在编辑的输入行。
+ * 是否像双行 shell 提示符的首行（Git Bash 默认 `user@host MINGW64 ~` 或
+ * `user@host UCRT64 /path`、带环境变量的 bash 提示符、PowerShell 多行提示符等）。
+ * 规则偏严，避免把普通输出误判成提示符而少画竖线 / 折错区间。
+ */
+const looksLikePromptHeader = (raw: string): boolean => {
+  const t = raw.trim();
+  if (!t) return false;
+  // user@host [环境标识 / 路径 / ~]；`user@host:~` 这类 host 后直接带路径也识别
+  const at = /^([^\s@]+)@([^\s]+)(?:\s+(.+))?$/.exec(t);
+  if (at) {
+    if (/[:/~\\]/.test(at[2])) return true;
+    const rest = at[3] ?? "";
+    if (!rest) return false;
+    if (/(?:^|\s)(?:MINGW|MSYS|UCRT|CLANG|CYGWIN|WSL)/i.test(rest)) return true;
+    if (/^(?:~|\/|\\)/.test(rest)) return true;
+    if (/^[A-Za-z]:[\\/]/.test(rest)) return true;
+  }
+  if (/^PS\s+[A-Za-z]:[\\/]/.test(t)) return true;
+  if (/^\[[^\]@\s]+@[^\]\s]+\]/.test(t)) return true;
+  return false;
+};
+
+/**
+ * 提示符输入行（`$` / `#` / `%` / `>` / `❯` / `λ` / `:` 开头，后接空白、命令或行尾）正上方的
+ * 多行提示符首行起始行号；不是多行提示符返回 0。
+ * 自动折行的提示符首行会按 wrapped 链向上展开到链首，并拼接整条链文本再判定。
+ */
+const promptHeaderStartAbove = (anchorLn: number): number => {
+  const snap = snapshot;
+  if (!snap || snap.is_alt || anchorLn <= 1) return 0;
+  const anchor = getLineEntry(anchorLn);
+  if (!anchor) return 0;
+  const anchorText = rowSubText(anchor.runs, 0, snap.cols).trimEnd();
+  if (!/^\s*[$#%>❯λ:](?:\s|$)/.test(anchorText)) return 0;
+  let start = anchorLn - 1;
+  if (!getLineEntry(start)) return 0;
+  while (start > 1) {
+    const prev = getLineEntry(start - 1);
+    if (!prev || !prev.wrapped) break;
+    start -= 1;
+  }
+  let header = "";
+  for (let ln = start; ln < anchorLn; ln++) {
+    const entry = getLineEntry(ln);
+    if (!entry) return 0;
+    header += rowSubText(entry.runs, 0, snap.cols);
+  }
+  return looksLikePromptHeader(header) ? start : 0;
+};
+
+/**
+ * 最后一条命令折叠 / 输出竖线时隐藏区的结束行：提示符行之上，且不吞掉正在编辑的输入行。
  * 长命令自动折行时光标会落到下一行，若只看 cursorLn-1 会把当前输入的前几行折进
  * 上一条命令的输出区，表现为「照着打字却看不到自己前面敲了什么」。
+ * 多行提示符（如 Git Bash 两行）还需排除提示符首行，否则最后一条命令的竖线会画到
+ * 提示符行上，折叠时也会把提示符首行一起藏掉。
  */
 const foldTailEndLine = (cursorLn: number): number => {
   let end = cursorLn - 1;
-  if (inputStartLineNo > 0 && inputStartLineNo <= cursorLn) {
-    end = Math.min(end, inputStartLineNo - 1);
+  const inputStart = inputStartLineNo > 0 && inputStartLineNo <= cursorLn ? inputStartLineNo : 0;
+  if (inputStart > 0) {
+    end = Math.min(end, inputStart - 1);
+  }
+  // 输入起点可能因自动折行停在首行，提示符头在输入起点正上方；未开始输入时看光标行
+  const promptStart = promptHeaderStartAbove(inputStart > 0 ? inputStart : cursorLn);
+  if (promptStart > 0) {
+    end = Math.min(end, promptStart - 1);
   }
   return end;
 };
