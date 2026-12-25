@@ -79,7 +79,7 @@
 | DEF-42 | P2 | 已修复 | SftpPanel 切 tab/并发导航时列表响应乱序覆盖 | `SftpPanel.vue` |
 | DEF-43 | P2 | 已修复 | DirComparePanel 删除失败仍清空选择集且列表残留 | `DirComparePanel.vue`、`dirCompareStore.ts` |
 | DEF-44 | P2 | 已修复 | UpdateDialog 多次检查更新响应乱序覆盖 | `UpdateDialog.vue` |
-| DEF-45 | P2 | 待修复 | NewHostDialog 选择已存凭据异步结果乱序覆盖 | `NewHostDialog.vue` |
+| DEF-45 | P2 | 已修复 | NewHostDialog 选择已存凭据异步结果乱序覆盖 | `NewHostDialog.vue` |
 | DEF-46 | P2 | 待修复 | SshKeysPanel 二次编辑凭据异步乱序/覆盖新建弹窗 | `SshKeysPanel.vue` |
 | DEF-47 | P2 | 待修复 | SshKeysPanel 生成/导入/凭据弹窗缺少防重复提交 | `SshKeysPanel.vue` |
 | DEF-48 | P1 | 已修复 | 群发栏可重复触发，且异步返回后清空新输入（含 IPC 失败未捕获） | `BroadcastBar.vue` |
@@ -984,7 +984,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 慢请求后发快请求，结果保持快请求；② 关闭弹窗期间过期结果不写状态；③ 单次检查成功/失败提示不回归。
 
 ### DEF-45（P2）NewHostDialog 选择已存凭据异步结果乱序覆盖
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：新建/编辑主机弹窗的已存密码下拉选择
 - 涉及位置：`frontend/src/components/NewHostDialog.vue` `pickCredential`（基线 :78-89）、编辑回填（基线 :152-203）、下拉模板（基线 :410）
@@ -994,6 +994,9 @@
 - 修复方向：以递增请求令牌 + 当前 `selectedCredentialId`/弹窗打开态校验响应，过期响应与过期失败均忽略。
 - 验收标准：AC1 快速选 A 后选 B，仅 B 的密码/用户名生效；AC2 A 失败不影响已选 B；AC3 关闭重开弹窗后旧响应不回填。
 - 修复记录：
+  - 根因确认：`pickCredential` 在 `await ks.getCredential(id)` 后无请求令牌或当前选择校验，晚到的旧响应与旧 catch 都会覆盖当前状态。
+  - 实际改动落点：`frontend/src/components/NewHostDialog.vue` 新增 `credentialPickSeq`，`pickCredential` 成功与 catch 分支校验序号、弹窗打开态与当前 `selectedCredentialId`；弹窗打开/切换编辑目标 watch 递增序号作废旧请求。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 快速选 A 后选 B 仅 B 生效；② A 失败不影响已选 B；③ 关闭重开或切换编辑主机后旧响应不回填。
 
 ### DEF-46（P2）SshKeysPanel 二次编辑凭据异步乱序/覆盖新建弹窗
 - 状态：待修复

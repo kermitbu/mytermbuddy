@@ -88,17 +88,29 @@ const clearCredentialRef = () => {
   if (authMethod.value === "credential") authMethod.value = "password";
 };
 
+/** 已存凭据异步取回序号：快速重选或弹窗切换时丢弃旧响应 */
+let credentialPickSeq = 0;
+
 /** 下拉选中已存密码：取回明文回显到输入框（可二次编辑），回填用户名（已填不覆盖），软盘默认开=保存时同步回写 */
 const pickCredential = async (id: string) => {
+  const seq = ++credentialPickSeq;
   selectedCredentialId.value = id;
   pwMenuOpen.value = false;
   savePasswordAsCredential.value = true;
   try {
     const c = await ks.getCredential(id);
+    if (
+      seq !== credentialPickSeq ||
+      !session.showNewHostDialog ||
+      selectedCredentialId.value !== id
+    )
+      return;
     hostPassword.value = c.password;
     if (c.username && !hostUser.value.trim()) hostUser.value = c.username;
   } catch {
+    if (seq !== credentialPickSeq || selectedCredentialId.value !== id) return;
     selectedCredentialId.value = "";
+    savePasswordAsCredential.value = false;
   }
 };
 
@@ -166,6 +178,7 @@ const x11Cookie = ref("");
 watch(
   () => [session.showNewHostDialog, session.editingHostId] as const,
   ([open]) => {
+    credentialPickSeq++; // 弹窗开关或切换编辑目标时作废旧凭据异步请求
     if (!open) return;
     // 每次打开都清空上一轮私钥粘贴面板，避免私钥残留在内存/界面
     cancelKeyImport();

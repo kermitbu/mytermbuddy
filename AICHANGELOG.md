@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-45：NewHostDialog 选择已存凭据异步结果乱序覆盖
+- 背景/动机：快速先后选择凭据 A/B 或关闭重开弹窗时，`credential_get` 的旧响应/旧失败覆盖当前密码与用户名或清掉当前选择。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 新增 `credentialPickSeq`，`pickCredential` 成功与 catch 分支校验请求序号、弹窗打开态与当前 `selectedCredentialId`；弹窗显隐/编辑目标变化递增序号作废旧请求。
+- 约束与权衡：只丢弃过期响应，不改凭据明文取用与回写流程；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-45 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 快速选 A 后选 B 仅 B 生效；AC2 A 失败不影响已选 B；AC3 关闭重开/切换编辑目标旧响应不回填。
+
 ## 2026-12-25 修复 DEF-44：UpdateDialog 多次检查更新响应乱序覆盖
 - 背景/动机：检查请求未返回时关闭重开弹窗触发第二次 `check()`，较早慢响应晚到覆盖较新的结果、状态与错误文案。
 - 关键改动点：`frontend/src/components/UpdateDialog.vue` 新增 `checkSeq`，`check()` 成功与 catch 分支仅接受最新序号；`close()` 递增序号使在途结果失效。
@@ -268,19 +275,11 @@ computing gzip size...
 - 知识同步：`docs/KEYMAP.md` 更新命令提示章节与各键作用范围；`README.md` 更新功能描述；`.agents/knowledge/data-and-storage.md` 补充 `suggestMode` 字段；`.agents/knowledge/frontend-map.md` 同步 `TerminalCanvas.vue` 提示模式说明；其余知识篇目无影响。
 - 验证：`cargo fmt --all -- --check` 通过；`cargo check` 通过；`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo test --no-default-features` 156 passed / 0 failed / 3 ignored（含 `suggestMode` 默认值、非法值回落与 YAML 模板往返断言）；`npm.cmd --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：① 设置页切换三种模式立即生效且重启后保持；② 幽灵模式只显示行内提示、↑↓/Alt+J·K 循环更新幽灵文字、Alt+L/→/Alt+Enter 采用可见项；③ 列表模式无行内幽灵、高亮项即采用目标、Alt+1..9 执行与 Del 删除正常、cd 参数阶段目录候选出现在列表；④ 关闭模式输入命令不出现任何提示且不拦截按键，密码候选与 cd 并列目录选择仍正常弹出；⑤ 开启 ble.sh 增强时仍整体让位。
 
-## 2026-12-24 修复多行提示符下最后一条命令输出竖线长度异常（DEF-20）
-- 背景/动机：用户反馈终端树形折叠风格的左侧输出竖线长度异常（附 Git Bash 截图）。截图显示双行提示符首行被画进了上一条 `ls` 命令的输出竖线区间；排查确认是最后一格命令输出区间终点 `foldTailEndLine(cursorLn)` 只排除了光标行，未排除当前提示符首行，折叠最后一条命令时也会把提示符首行一起隐藏。本机 `~/.myterm/cursor-trace.log` 为旧日志且该问题为纯前端绘制/区间计算，不走 resize/光标诊断事件。
-- 关键改动点：
-  - `frontend/src/components/TerminalCanvas.vue`：新增 `looksLikePromptHeader`（识别 `user@host` + 环境/路径、`PS C:\...`、`[user@host ...]` 等多行提示符首行）与 `promptHeaderStartAbove`（在提示符输入行或输入起点上方按 `wrapped` 链向上拼接后判定，兼容提示符首行自动折行）；`foldTailEndLine` 在既有输入起点保护之外再排除提示符首行，使输出竖线与折叠隐藏区间都止于真实输出最后一行，单行提示符行为不变。
-- 约束与权衡：仅修正最后一条命令输出区间终点，不改命令组登记、竖线绘制样式与已有单行提示符逻辑；提示符首行判定采用严格结构特征，避免把普通输出误判为提示符导致少画竖线；未新增依赖、配置或 IPC。
-- 知识同步：`.agents/knowledge/defects.md` 登记 DEF-20 并回填根因与修复记录；其他知识篇目无结构/接口变化。
-- 验证：`npm --prefix ./frontend run build`（`vue-tsc` 零 error）通过。需实机确认：① Git Bash 双行提示符执行 `ls` 后竖线止于输出最后一行、不画到新提示符首行；② 折叠最后一条命令不吞提示符首行；③ PowerShell/CMD/单行 bash 的提示符与命令块竖线长度正常；④ 长提示符/长命令自动折行时竖线与折叠区间正确。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 217 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 218 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 
