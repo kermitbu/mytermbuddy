@@ -58,7 +58,7 @@
 | DEF-21 | P2 | 已修复 | SSH 连接远端后提示符处泄漏注入的 `__mt_uid()` 钩子命令原文（readline 折行长行回显） | `session/ssh.rs` |
 | DEF-22 | P2 | 已修复 | 输入 `clear`/`cls` 后内容已清但左侧竖线未重绘，出现很长的竖线或长度错位 | `TerminalCanvas.vue`、`terminal/mod.rs` |
 | DEF-23 | P1 | 已修复 | 设置页退出侧栏时 `selectPanel` 与页面 watcher 相互覆盖 | `panelStore.ts` |
-| DEF-24 | P2 | 待修复 | 设置/反馈页期间布局快捷键或标题栏按钮可展开侧栏，退出后被旧快照覆盖 | `panelStore.ts`、`TitleBar.vue` |
+| DEF-24 | P2 | 已修复 | 设置/反馈页期间布局快捷键或标题栏按钮可展开侧栏，退出后被旧快照覆盖 | `panelStore.ts`、`TitleBar.vue` |
 | DEF-25 | P2 | 待修复 | 拖拽非激活面板到另一侧时原侧栏被无条件收起 | `panelStore.ts` |
 | DEF-26 | P2 | 待修复 | 跨 pane 拖 tab 到另一 pane 的 tab 上 drop 被吞掉无移动 | `PaneView.vue`、`paneStore.ts` |
 | DEF-27 | P2 | 待修复 | 单 tab pane 上拆分或拖到自身边缘无分屏且终端重挂载 | `paneStore.ts` |
@@ -684,7 +684,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 设置页点「快速命令」后右栏展开且左栏保持原显隐；② 仅剩页面 tab 时点侧栏图标退出并展开目标栏；③ 不点侧栏直接切回终端时仍按进入前快照恢复。
 
 ### DEF-24（P2）设置/反馈页期间布局快捷键或标题栏按钮可展开侧栏，退出后被旧快照覆盖
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：主区页面型 tab 激活期间的侧栏显隐控制
 - 涉及位置：`frontend/src/stores/panelStore.ts` `watch(activeTabKind)`（基线 :279-294）、`toggleRightSidebar`（基线 :363-378）；`frontend/src/components/TitleBar.vue`（基线 :44-55、:310-332）
@@ -694,6 +694,9 @@
 - 修复方向：页面型 tab 激活期间统一约束侧栏显隐与快照更新规则，布局快捷键/按钮与退出恢复共用同一策略。
 - 验收标准：AC1 页面 tab 激活期间按 Ctrl+B / 点标题栏按钮不与侧栏并存；AC2 退出页面后显隐与用户页面期最后选择一致；AC3 未做页面期操作时的快照恢复不回归。
 - 修复记录：
+  - 根因确认：页面期显隐只有进入时的一次性快照，`showLeftSidebar` / `showRightSidebar` 为裸 `ref`，标题栏按钮与 Ctrl+B 系列可直接写 true，退出时 watcher 再按旧快照覆盖。
+  - 实际改动落点：`frontend/src/stores/panelStore.ts` 把两侧栏显隐改为带 `isPageTab(pane.activeTabKind)` 守卫的 computed（内部 `leftSidebarVisible` / `rightSidebarVisible` 保存真实值），页面期拒绝所有外部展开写入，退出时恢复快照不受干扰。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 设置页按 Ctrl+B / Ctrl+Alt+B / 点标题栏侧栏按钮，侧栏仍收起；② 切回终端后按进入前快照恢复；③ DEF-23 中页面期点侧栏图标仍可主动退出页面并展开目标栏。
 
 ### DEF-25（P2）拖拽非激活面板到另一侧时原侧栏被无条件收起
 - 状态：待修复

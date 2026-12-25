@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-24：页面型标签期间侧栏显隐 invariant 守卫
+- 背景/动机：设置/反馈/文件穿梭页激活时，Ctrl+B 系列与标题栏按钮可直接写 `showLeftSidebar` / `showRightSidebar` 展开侧栏，与页面并存且退出时被旧快照覆盖。
+- 关键改动点：`frontend/src/stores/panelStore.ts` 把两侧栏显隐改为带 `isPageTab(pane.activeTabKind)` 守卫的 computed，页面期拒绝所有外部展开写入，退出恢复仍按快照执行。
+- 约束与权衡：在 store 层统一拦截所有写入入口，不改标题栏各按钮与快捷键；不新增 IPC / 配置 / 快捷键 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-24 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 页面期按 Ctrl+B / 点标题栏侧栏按钮侧栏仍收起；AC2 退出页面按快照恢复；AC3 页面期点侧栏图标主动退出并展开目标栏（DEF-23）不回归。
+
 ## 2026-12-25 修复 DEF-51：命令补全带前导空格时写入错误后缀并污染命令
 - 背景/动机：提示符后带前导空格输入部分命令时，历史匹配按 `trimStart()` 而幽灵文字与采用按含前导空格的 `lineBuf.length` 裁后缀，导致屏幕残缺、`lineBuf` 与 PTY 实际命令不一致。
 - 关键改动点：`frontend/src/components/TerminalCanvas.vue` 新增 `suggestBaseLen()` / `leadingInputSpaces()`，统一以去前导空白长度裁后缀并保留前导空白写回 `lineBuf`；目录与参数候选也改以去前导空白前缀构造 command。
@@ -309,22 +316,11 @@ computing gzip size...
 - 知识同步：`frontend-map.md` 的 `DirComparePanel.vue` 条目未涉及刷新时机，无需改动。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①点复制后目标栏立即进入加载并刷新出内容；②复制结束时再刷一次，新文件齐全；③启动失败（如目标未连接）不触发刷新且提示错误。
 
-## 2026-12-20 修复「取消复制」只停界面、后端仍在跑
-- 背景/动机：点取消后底栏已停，但 russh 日志持续刷 SFTP 小包。根因是取消检查点太粗：`select!` 的取消分支带 `if` 守卫，进入等待时守卫为假就让分支不参与竞争，只能等当前 256KB 块传完；列目录（`list_dir_entries`）在超大目录上要多次 READDIR 往返且完全不看取消信号；冲突等待同样带守卫，卡在冲突弹窗时取消无法生效。
-- 关键改动点：`src/dir_compare.rs`
-  - `copy_content` 的 `cancel_rx.changed()` / `abort_rx.changed()` 分支去掉守卫，改为进入分支后再判断值，取消可立即打断正在等待的一块读写；
-  - `wait_decision` 同样去守卫，冲突弹窗期间点取消能马上返回 `Cancel`；
-  - `list_dir_entries` 增加取消参数与返回值 `Option`：远端用 `select!` 让 `read_dir` 与取消竞争，本地每遍历一项检查一次，取消即返回 `None`，生产者随之结束并让已投递的条目自然收尾；
-  - `produce_items` 适配 `None` 分支，不再等整棵目录列完。
-- 约束与权衡：取消语义仍是「下一个检查点停下、已写文件保留」，不删已复制内容；在途 SFTP 请求由随后的 `close_sftp_pair` 一并终止；本地目录遍历每项多一次原子读，代价可忽略。
-- 知识同步：`architecture.md` 中 `dir_compare.rs` 描述已含「边展开边传输」，无需再改；其余篇目无影响。
-- 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo test dir_compare` 6 项通过；`rustfmt --check` 通过。需实机确认：①复制大目录（含 node_modules 量级）中点取消，日志在数秒内停止且底栏显示「复制已取消」；②冲突弹窗待处理时点取消立即结束；③取消后目标侧已复制的文件保留；④再次复制同一目录结果正确。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 202 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 203 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

@@ -137,9 +137,28 @@ export const usePanelStore = defineStore("panel", () => {
 
   /** 各 UI 区域显隐（布局开关 / VSCode 风格，true=显示） */
   const showActivityBar = ref(true);
-  const showLeftSidebar = ref(true);
+  const leftSidebarVisible = ref(true);
   /** 右栏默认没有 active 面板，开关初始为关，避免标题栏按钮高亮却看不到侧栏；首次开启由 toggleRightSidebar 自动激活一个面板 */
-  const showRightSidebar = ref(false);
+  const rightSidebarVisible = ref(false);
+  /**
+   * 页面型标签（设置/反馈/文件穿梭）激活期间独占主区，两侧栏一律收起。
+   * 用带守卫的 computed 拦截所有外部展开写入（标题栏按钮、Ctrl+B 系列、命令中心），
+   * 避免页面期侧栏与页面并存、退出时又被旧快照覆盖。
+   */
+  const showLeftSidebar = computed({
+    get: () => leftSidebarVisible.value,
+    set: (v: boolean) => {
+      if (v && isPageTab(pane.activeTabKind)) return;
+      leftSidebarVisible.value = v;
+    },
+  });
+  const showRightSidebar = computed({
+    get: () => rightSidebarVisible.value,
+    set: (v: boolean) => {
+      if (v && isPageTab(pane.activeTabKind)) return;
+      rightSidebarVisible.value = v;
+    },
+  });
 
   /**
    * Activity Bar（dock）停靠位置：left=窗口左缘（默认，与主侧栏同卡片），
