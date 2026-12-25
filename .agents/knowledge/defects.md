@@ -77,7 +77,7 @@
 | DEF-40 | P3 | 待修复 | 按住 Esc 自动重复会连续关闭多层 `v-esc-close` 弹窗 | `escClose.ts` |
 | DEF-41 | P1 | 已修复 | 编辑凭据认证主机切回手动密码失效 | `NewHostDialog.vue`、`sessionStore.ts` |
 | DEF-42 | P2 | 已修复 | SftpPanel 切 tab/并发导航时列表响应乱序覆盖 | `SftpPanel.vue` |
-| DEF-43 | P2 | 待修复 | DirComparePanel 删除失败仍清空选择集且列表残留 | `DirComparePanel.vue`、`dirCompareStore.ts` |
+| DEF-43 | P2 | 已修复 | DirComparePanel 删除失败仍清空选择集且列表残留 | `DirComparePanel.vue`、`dirCompareStore.ts` |
 | DEF-44 | P2 | 待修复 | UpdateDialog 多次检查更新响应乱序覆盖 | `UpdateDialog.vue` |
 | DEF-45 | P2 | 待修复 | NewHostDialog 选择已存凭据异步结果乱序覆盖 | `NewHostDialog.vue` |
 | DEF-46 | P2 | 待修复 | SshKeysPanel 二次编辑凭据异步乱序/覆盖新建弹窗 | `SshKeysPanel.vue` |
@@ -954,7 +954,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 慢列目录期间切 tab，旧返回不覆盖新 tab；② 快速双击目录/刷新仅最后结果生效；③ 切会话导致的失败不污染新会话。
 
 ### DEF-43（P2）DirComparePanel 删除失败仍清空选择集且列表残留
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：文件穿梭删除选中项（本地或远端）
 - 涉及位置：`frontend/src/components/DirComparePanel.vue` `deleteOn` / `deleteSelected`（基线 :318-356）；`frontend/src/stores/dirCompareStore.ts` `remove`（基线 :757-798）
@@ -964,6 +964,9 @@
 - 修复方向：`remove` 返回成功/失败结果或上抛错误，调用方按结果清理选择；部分失败后刷新该侧目录以同步真实状态。
 - 验收标准：AC1 单条删除失败后保留该项勾选并提示失败；AC2 多条部分成功失败后列表刷新，已删消失、未删保留且勾选保留未删项；AC3 全部成功时清空选择与提示行为不回归。
 - 修复记录：
+  - 根因确认：`dirCompareStore.remove` 捕获异常后正常 resolve `<void>`，`DirComparePanel` 的 `.then(clearSelectionOn)` 把 resolve 当成功；列表仅在全部成功后过滤，部分删除的条目残留。
+  - 实际改动落点：`frontend/src/stores/dirCompareStore.ts` `remove` 改为返回 `Promise<boolean>`，catch 中先 `browse(..., { keepNotice: true })` 刷新该侧列表再提示失败并返回 false；`frontend/src/components/DirComparePanel.vue` `deleteOn` / `deleteSelected` 仅在返回 true 时清空对应侧选择集。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 单条删除失败保留勾选并提示；② 部分成功失败后列表刷新且未删项保留勾选；③ 全部成功仍清空选择与提示。
 
 ### DEF-44（P2）UpdateDialog 多次检查更新响应乱序覆盖
 - 状态：待修复

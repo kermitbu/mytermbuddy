@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-43：文件穿梭删除失败仍清空选择集且列表残留
+- 背景/动机：删除选中项时后端局部失败被 `store.remove` 吞掉后正常 resolve，面板无条件清空勾选，且部分已删条目仍留在列表。
+- 关键改动点：`frontend/src/stores/dirCompareStore.ts` `remove` 改为返回 `Promise<boolean>`，异常时刷新该侧列表并保留失败提示、返回 false；`frontend/src/components/DirComparePanel.vue` 仅成功时清空对应侧选择集。
+- 约束与权衡：失败刷新使用 `keepNotice: true` 保留错误提示；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-43 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 单条删除失败保留勾选与提示；AC2 部分成功失败后列表刷新且未删项保留勾选；AC3 全部成功清空选择不回归。
+
 ## 2026-12-25 修复 DEF-42：SftpPanel 切 tab/并发导航列表响应乱序覆盖
 - 背景/动机：远端列目录较慢时切换活动终端 tab 或快速导航，旧响应晚到覆盖新 tab/目录的条目、选中态、错误提示与 loading。
 - 关键改动点：`frontend/src/components/SftpPanel.vue` 新增 `refreshSeq` 并在 `refresh()` 成功/异常/finally 校验序号与会话 id；`syncWithActiveTab` 开始时递增 `refreshSeq` 使上一会话在途响应失效；`commitPathInput` 与 `locateToTerminalCwd` 补会话守卫。
@@ -271,20 +278,11 @@ computing gzip size...
 - 知识同步：`.agents/knowledge/defects.md` 回填 DEF-19 状态、根因确认、改动落点与验证结果；`frontend-map.md` / `ipc-and-events.md` / `architecture.md` / `data-and-storage.md` 无结构或接口变化，无需修改。
 - 验证：`cargo fmt --all -- --check` 通过；`cargo check` 通过；`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo test --no-default-features` 156 passed / 3 ignored（含新增 6 项自愈单测）；`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 同一 pane 开 2~3 个子 tab，在其他 tab 正常操作后切回 tab 1 并连续往返 5 次，光标始终停在最后提示符末尾；AC2 在 tab 2 活动期间改变窗口尺寸/侧栏/分屏/字号/行号开关再切回，光标与提示符对齐或自愈回提示符末尾；AC3 几何未变时切 tab 的 `cursor-trace.log` 不再出现 `RESIZE_CMD`/`RESIZE_GRID`，出现 resize 时终态对齐；AC4 本地 Git Bash / CMD / PowerShell 与 SSH 会话均不出现该现象且不回归 DEF-01/06/07；AC5 折叠视图切回实时底部光标准确、非实时底部不绘制错位光标。
 
-## 2026-12-21 自动折行链上的链接整行识别、整体悬停与完整目标跳转
-- 背景/动机：上一轮把自动折行的长路径 / URL 按整条逻辑行拼接用于内容着色，但 Ctrl+悬停 / Ctrl+左键链接识别仍按单个物理行缓存与匹配：长路径或 URL 折行后，续行上没有盘符 / 协议 / 斜杠起点，悬停不命中；即使命中续行局部片段，原逻辑按当前行文本取目标，也只能拿到半截路径。用户反馈链接交互同样需要按整条逻辑行处理；后续实机又指出悬停只高亮指针所在行片段，折行链接应视为一个整体、整条链接各折行片段同时出现下划线。
-- 关键改动点：
-  - `frontend/src/lib/contentHighlight.ts`：抽出 `matchLinkText` 供单行与折行链共用；新增 `getWrappedTerminalLinks`（整条折行链无分隔拼接匹配一次后按各行列宽裁剪并缓存链上所有行，负整数键与单行非负键隔离，沿用 2048 条配额与 `dropTerminalLinkCache` 清理）；新增 `getWrappedTerminalLinkSpan`（从链级缓存的全局链接表取命中链接在整条逻辑行上的全局显示列跨度 `[g0,g1,kind]`，悬停热路径零正则、零分配）；新增 `getWrappedTerminalLinkTarget`（仅点击时按整条链重识别，找到覆盖命中全局列的完整链接再按显示列映射回逻辑行文本，跨行返回完整 URL / 路径）。
-  - `frontend/src/components/TerminalCanvas.vue`：抽出 `collectWrapChain` 复用缓冲收集折行链，内容着色与链接查询共用（普通行保持单行快路径）；`findLinkAtPoint` 按链取链接片段表及完整链接全局跨度；悬停状态改按「折行链起始行号 + 行数 + 全局列区间」记录整条链接，绘制时把同一链接在折行各物理行的片段一起画主题色下划线（在折行片段间移动不重绘/抖动），手型光标与选区拦截规则不变；`openTerminalLink` 对折行链取完整目标，单行仍走 `rowSubText`。
-- 约束与权衡：悬停热路径仍为行内容指纹 + Map 缓存（零正则、零分配）；完整目标提取只在 Ctrl+左键时执行，不影响悬停；链接识别仍独立于内容高亮开关与自定义规则，不改 IPC / 配置 / 依赖 / 快捷键，alt-screen、鼠标上报、选区 / 滚动条拖拽不拦截；相邻行暂缺时按可得片段安全退化，折行跨宽字符仍按显示列裁剪；链级全局链接表用 `rowIndex=-1` 专用键与各物理行键隔离，避免相邻同类型链接误合并。
-- 知识同步：`.agents/knowledge/frontend-map.md` 补充链接折行链缓存、整体悬停下划线与跨折行目标提取说明。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过；Node 转译脚本验证 Windows 盘符路径 / http URL / Unix 路径跨折行（含 CJK 前缀、尾随句读裁剪、缓存重复命中）每行均命中，悬停任意片段得到同一全局跨度并覆盖整条链接全部折行片段，相邻同类型链接不合并，各折行片段点击目标为同一完整链接。需实机确认：①长路径 / URL 自动折行后 Ctrl+悬停任意首行或续行，整条链接所有折行片段同时显示主题色下划线与手型光标；②Ctrl+左键点击首行或任意续行均打开相同的完整 URL / 正确本机路径；③普通单行链接、关闭内容高亮、选区 / 拖拽 / alt-screen / 鼠标上报交互不变。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 215 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 216 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

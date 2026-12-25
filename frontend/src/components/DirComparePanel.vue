@@ -321,7 +321,9 @@ const deleteOn = (side: SideName) => {
   closeContextMenu();
   const paths = [...selectionOf(side)];
   if (!window.confirm(t("dirCompare.confirmDelete", { count: paths.length }))) return;
-  void store.remove(tab.value, endpoint, side, paths).then(() => clearSelectionOn(side));
+  void store.remove(tab.value, endpoint, side, paths).then((ok) => {
+    if (ok) clearSelectionOn(side);
+  });
 };
 
 /** 取消复制：二次确认后通知后端；已写入的文件保留，不回滚 */
@@ -347,10 +349,18 @@ const deleteSelected = () => {
   if (!window.confirm(t("dirCompare.confirmDelete", { count: total }))) return;
   const jobs: Promise<void>[] = [];
   if (left && leftPaths.length) {
-    jobs.push(store.remove(tab.value, left, "left", leftPaths).then(() => clearSelectionOn("left")));
+    jobs.push(
+      store.remove(tab.value, left, "left", leftPaths).then((ok) => {
+        if (ok) clearSelectionOn("left");
+      }),
+    );
   }
   if (right && rightPaths.length) {
-    jobs.push(store.remove(tab.value, right, "right", rightPaths).then(() => clearSelectionOn("right")));
+    jobs.push(
+      store.remove(tab.value, right, "right", rightPaths).then((ok) => {
+        if (ok) clearSelectionOn("right");
+      }),
+    );
   }
   void Promise.all(jobs);
 };
