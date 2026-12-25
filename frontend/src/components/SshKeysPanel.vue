@@ -111,9 +111,14 @@ onMounted(() => {
   void ks.loadCredentials();
 });
 
+/** 弹窗提交锁：拦截 Enter 连击与双击确定导致的并发 IPC */
+const submitting = ref(false);
+
 const confirmGen = async () => {
+  if (submitting.value) return;
   const id = genId.value.trim();
   if (!id) return;
+  submitting.value = true;
   try {
     await ks.generateKey(id, genType.value, genComment.value.trim());
     showGen.value = false;
@@ -122,13 +127,17 @@ const confirmGen = async () => {
     showTip(t("sshKeys.generated"));
   } catch (e) {
     showTip(t("sshKeys.generateFailed", { msg: String(e) }));
+  } finally {
+    submitting.value = false;
   }
 };
 
 const confirmImport = async () => {
+  if (submitting.value) return;
   const id = impId.value.trim();
   const data = impData.value.trim();
   if (!id || !data) return;
+  submitting.value = true;
   try {
     await ks.importKey(id, data, impPass.value || null, impComment.value.trim());
     showImport.value = false;
@@ -139,6 +148,8 @@ const confirmImport = async () => {
     showTip(t("sshKeys.imported"));
   } catch (e) {
     showTip(t("sshKeys.importFailed", { msg: String(e) }));
+  } finally {
+    submitting.value = false;
   }
 };
 
@@ -184,9 +195,11 @@ const closeCredModal = () => {
 };
 
 const confirmCred = async () => {
+  if (submitting.value) return;
   const id = credId.value.trim();
   const user = credUser.value.trim();
   if (!id || !user) return;
+  submitting.value = true;
   try {
     // 编辑态按原 id 覆盖，后端保留 bindings / created_at；新建态走同一命令创建新条目
     if (editingCredId.value) await ks.updateCredential(id, user, credPw.value);
@@ -195,6 +208,8 @@ const confirmCred = async () => {
     showTip(t("sshKeys.credSaved"));
   } catch (e) {
     showTip(t("sshKeys.saveFailed", { msg: String(e) }));
+  } finally {
+    submitting.value = false;
   }
 };
 
@@ -341,7 +356,7 @@ const onPush = async (keyId: string) => {
           </div>
           <div class="modal-actions">
             <button class="btn" @click="showGen = false">{{ t("sshKeys.cancel") }}</button>
-            <button class="btn ok" :disabled="ks.busy" @click="confirmGen">{{ ks.busy ? t("sshKeys.generating") : t("sshKeys.generateBtn") }}</button>
+            <button class="btn ok" :disabled="ks.busy || submitting" @click="confirmGen">{{ ks.busy ? t("sshKeys.generating") : t("sshKeys.generateBtn") }}</button>
           </div>
         </div>
       </div>
@@ -377,7 +392,7 @@ const onPush = async (keyId: string) => {
           </div>
           <div class="modal-actions">
             <button class="btn" @click="showImport = false">{{ t("sshKeys.cancel") }}</button>
-            <button class="btn ok" @click="confirmImport">{{ t("sshKeys.importBtn") }}</button>
+            <button class="btn ok" :disabled="submitting" @click="confirmImport">{{ t("sshKeys.importBtn") }}</button>
           </div>
         </div>
       </div>
@@ -414,7 +429,7 @@ const onPush = async (keyId: string) => {
           </div>
           <div class="modal-actions">
             <button class="btn" @click="closeCredModal">{{ t("sshKeys.cancel") }}</button>
-            <button class="btn ok" @click="confirmCred">{{ t("sshKeys.ok") }}</button>
+            <button class="btn ok" :disabled="submitting" @click="confirmCred">{{ t("sshKeys.ok") }}</button>
           </div>
         </div>
       </div>

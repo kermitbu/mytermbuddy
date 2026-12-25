@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-47：SshKeysPanel 弹窗补防重复提交
+- 背景/动机：生成/导入/凭据弹窗在输入框快速连按 Enter 或双击确定时并发调用 IPC，先完成请求重置 busy 后失败提示覆盖成功提示。
+- 关键改动点：`frontend/src/components/SshKeysPanel.vue` 新增 `submitting` 提交锁，三个提交函数入口拦截并在 finally 释放，确认按钮同步禁用。
+- 约束与权衡：仅拦截同组件并发提交，不改后端幂等与错误提示文案；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-47 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 连按 Enter/双击确定只发一次 IPC；AC2 提交中按钮禁用且提示不互相覆盖；AC3 失败后允许重试。
+
 ## 2026-12-25 修复 DEF-46：SshKeysPanel 二次编辑凭据异步乱序覆盖新建弹窗
 - 背景/动机：快速点击不同凭据编辑或在 `credential_get` 返回前打开新建弹窗，迟到响应覆盖编辑态与明文，甚至把新建弹窗变成编辑旧凭据。
 - 关键改动点：`frontend/src/components/SshKeysPanel.vue` 新增 `credEditSeq`，`openCredEdit` 在 await 后校验序号，`openNewCred` / `closeCredModal` 递增序号作废旧请求。
@@ -262,21 +269,11 @@ computing gzip size...
 - 知识同步：`.agents/knowledge/defects.md` 登记 DEF-22 并回填根因、改动落点与验证；`ipc-and-events.md` 补 `session-output` 的 `clear_seq` 字段；`frontend-map.md` 补清屏登记清理链路；其余知识篇目无结构/接口变化。
 - 验证：`rustfmt --check src/terminal/mod.rs`、`cargo check`、`cargo clippy --target-dir target/check --all-targets --all-features -- -D warnings`（零 warning）、`cargo test --no-default-features --target-dir target/check`（160 passed / 0 failed / 3 ignored，含新增单测）、`npm --prefix ./frontend run build`（vue-tsc 零 error）均通过。需实机确认：① 本地 Git Bash / CMD / PowerShell 执行 `clear`/`cls` 后新提示符区无残留竖线，随后执行 `ls` 竖线从命令行下画到输出末行不截断；② SSH 执行 `clear` 后同样无长竖线；③ 开启折叠与字符高亮后清屏，旧状态不贴错行；④ `clear -x` 保留旧命令竖线，UI 清屏快捷键不回归。
 
-## 2026-12-24 修复 SSH 连接后提示符处泄漏注入的 `__mt_uid()` 钩子命令原文（DEF-21）
-- 背景/动机：root 预警开启时，SSH 连接远端红帽主机成功后，提示符后显示出一整段 `__mt_uid(){ ... }` 注入命令原文，影响连接体验并暴露内部脚本。
-- 根因：远端 readline 回显超过终端列宽的长命令时，会在折行处插入 `\r` 并在新行重印该行末字符（本地 `bash` + `script` 复现捕获形如 `...printf\rf ... fi\ri\r\n`），`HookEchoFilter` 按连续原始字节精确匹配而失配，把已缓冲前缀与折行噪声原样放行；列宽足够时不折行则可正常命中。
-- 关键改动点：
-  - `src/session/ssh.rs`：`HookEchoFilter` 新增 `pending: Vec<u8>` 保存候选回显原始字节、`after_cr` 标记折行、`after_match_cr`/`dup_swallowed` 处理完整命中后的收尾折行；匹配期间遇到 `\r` 及紧随其后等于已匹配末字符的重印字符时跳过且不推进匹配，失配或窗口过期时把 `pending` 原样回放，完整命中后吞掉行尾与一次收尾重印字符。
-  - 新增单测：`hook_echo_filter_drops_readline_wrapped_echo`（整包与 5 字节跨包、含收尾重印）、`hook_echo_filter_readline_wrap_on_repeated_char`（折行点落在 `;;` 连续同字符间）、`hook_echo_filter_restores_wrap_noise_on_mismatch`（失配原样回放折行噪声）。
-- 约束与权衡：保留 `MAX_ECHOES = 4` 与 3s 匹配窗口，不改变下发命令与远端 `PROMPT_COMMAND` 逻辑；过滤纯在客户端，失败只退化为显示原文、不影响会话；失配/过期补回原始 `pending` 保证普通输出不被误吞；不新增依赖、不动前端/配置/IPC。
-- 知识同步：`.agents/knowledge/defects.md` 登记 DEF-21 并回填根因、改动落点、验证与实机检查点；其余知识篇目未描述该过滤器内部细节，无需改动。
-- 验证：`cargo fmt --all -- --check` 通过；`cargo check` 通过；`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo test --no-default-features` 159 passed / 0 failed / 3 ignored（`session::ssh` 18 项含新增 3 项）；`npm.cmd --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① root 预警开启，SSH 连接红帽等 Linux 主机后提示符处不再出现 `__mt_uid` 函数内容；② 缩窄终端宽度重连，折行回显仍不泄漏；③ 连接后正常输出、输入命令、按空格及回车正常；④ 关闭 root 预警时不注入、无异常。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 219 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 220 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

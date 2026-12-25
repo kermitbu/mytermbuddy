@@ -81,7 +81,7 @@
 | DEF-44 | P2 | 已修复 | UpdateDialog 多次检查更新响应乱序覆盖 | `UpdateDialog.vue` |
 | DEF-45 | P2 | 已修复 | NewHostDialog 选择已存凭据异步结果乱序覆盖 | `NewHostDialog.vue` |
 | DEF-46 | P2 | 已修复 | SshKeysPanel 二次编辑凭据异步乱序/覆盖新建弹窗 | `SshKeysPanel.vue` |
-| DEF-47 | P2 | 待修复 | SshKeysPanel 生成/导入/凭据弹窗缺少防重复提交 | `SshKeysPanel.vue` |
+| DEF-47 | P2 | 已修复 | SshKeysPanel 生成/导入/凭据弹窗缺少防重复提交 | `SshKeysPanel.vue` |
 | DEF-48 | P1 | 已修复 | 群发栏可重复触发，且异步返回后清空新输入（含 IPC 失败未捕获） | `BroadcastBar.vue` |
 | DEF-49 | P2 | 待修复 | BroadcastTargetDialog 失效目标 key 残留导致计数/确认错乱 | `BroadcastTargetDialog.vue` |
 | DEF-50 | P2 | 待修复 | SftpPanel 双击/上级/回起始目录失败后保留失败路径 | `SftpPanel.vue` |
@@ -1014,7 +1014,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 快速点两个编辑仅后者回填；② 编辑请求未回时点新建仍保持新建态；③ 正常二次编辑回填与保存不回归。
 
 ### DEF-47（P2）SshKeysPanel 生成/导入/凭据弹窗缺少防重复提交
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：SSH 密钥生成、私钥导入、密码库新建/编辑弹窗
 - 涉及位置：`frontend/src/components/SshKeysPanel.vue` `confirmGen` / `confirmImport` / `confirmCred`（基线 :114-143、:179-190）、弹窗按钮（基线 :258-279、:313-315、:350-352）
@@ -1024,6 +1024,9 @@
 - 修复方向：三个提交入口统一以组件级提交锁与 `ks.busy` 守卫拦截重复调用，按钮同步禁用。
 - 验收标准：AC1 快速连按 Enter/双击确定只发出一次 IPC；AC2 提交中按钮禁用且不会相互覆盖结果提示；AC3 正常失败后允许重试。
 - 修复记录：
+  - 根因确认：`confirmGen` / `confirmImport` / `confirmCred` 均无 `ks.busy` 或组件级提交锁，输入框 Enter 直接绕过按钮 `:disabled`。
+  - 实际改动落点：`frontend/src/components/SshKeysPanel.vue` 新增 `submitting` 提交锁，三个提交函数在入口拦截并在 finally 释放；生成/导入/凭据确认按钮同步绑定 `:disabled`。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 快速连按 Enter/双击确定只发一次 IPC；② 提交中按钮禁用、提示不互相覆盖；③ 失败后 finally 释放锁可重试。
 
 ### DEF-48（P1）群发栏可重复触发，且异步返回后清空新输入（IPC 失败未捕获）
 - 状态：已修复
