@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-67：右键菜单外点击关闭后未归还终端焦点
+- 背景/动机：菜单项点击路径会显式把焦点还给 `.term-ime`，但菜单外点击（空白区/状态栏等非聚焦元素）只调 `closeCtxMenu()`，焦点随菜单卸载回落到 BODY，绑在 IME 承载层的 `onKeydown` 收不到后续按键。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` `onGlobalPointerDown` 关闭菜单前判断点击落点是否命中可聚焦控件（`input`/`textarea`/`select`/`button`/`a[href]`/`[contenteditable]`/`[tabindex]`）；非可聚焦落点时在下一宏任务且 `document.activeElement` 为空或 BODY 的条件下归还 IME 焦点，避免覆盖点击目标的默认聚焦。
+- 约束与权衡：只在菜单确曾打开、且落点非可聚焦控件时补焦点；不改动菜单项点击、Esc 关闭及搜索面板的焦点移交逻辑；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-67 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 菜单外点击空白/状态栏后直接打字与 Ctrl+C 可送达终端；AC2 点击其它输入框关闭菜单时不抢焦点；AC3 菜单项点击与 Esc 关闭不回归。
+
 ## 2026-12-25 修复 DEF-66：AI 模式下组字态 Ctrl+C 既不退出 AI 也不发中断
 - 背景/动机：DEF-62 在普通终端 `onKeydown` 加了 `KeyC` 物理键位兜底，但 AI 模式提前接管键盘，`onAiKeydown` 仍只按 `e.key.toLowerCase() === "c"` 判定 Ctrl+C；中文组字态 WebView2 报 `"Process"`/`"Unidentified"` 时无法命中，Ctrl+C 完全无反应。
 - 关键改动点：`frontend/src/components/TerminalCanvas.vue` `onAiKeydown` 的 Ctrl 分支新增 `e.code === "KeyC"` 兜底识别中断，命中时若 `composing` 为真则调用 `resetImeComposing("ai_ctrl_c")`，再按既有逻辑收起回复或关闭 AI 输入行。
@@ -205,18 +212,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-42 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 慢响应切 tab 不覆盖新 tab 列表；AC2 快速连续导航仅最后结果生效；AC3 切会话失败不污染新会话。
 
-## 2026-12-25 修复 DEF-35：StatusTips 淡出期间重排计时器导致提示透明滞留
-- 背景/动机：30 秒轮换的 240ms 淡出窗口内若会话池变化或页面可见性变化，`schedule()` 清掉 `swapTimer` 却未复位 `tipVisible`，提示透明最长滞留 30 秒。
-- 关键改动点：`frontend/src/components/StatusTips.vue` `schedule()` 在 `stopTimers()` 前记录淡出挂起态，清计时器后立即完成 `nextTip()` 并复位 `tipVisible = true`，再按暂停态重排。
-- 约束与权衡：只补淡出中断的复位，不改变 hover 暂停、30s 轮换节奏与队列构建；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-35 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 淡出窗口内切会话/改设置提示立即可见；AC2 最小化恢复后提示可见；AC3 hover 暂停与常规轮换不回归。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 243 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 244 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

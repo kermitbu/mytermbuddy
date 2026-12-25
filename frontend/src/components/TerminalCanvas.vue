@@ -6238,7 +6238,21 @@ const onGlobalPointerDown = (e: PointerEvent) => {
   if (!ctxMenu.value) return;
   const el = ctxMenuEl.value;
   if (el && e.target instanceof Node && el.contains(e.target)) return;
+  // 菜单外点击关闭后：若落点不是可聚焦控件，焦点会回落到 BODY，
+  // 绑在 .term-ime 的 onKeydown 从此收不到按键（DEF-67）。
+  // 延后一帧再归还，避免抢走点击目标自身获得的焦点（输入框/按钮/链接等）。
+  const target = e.target instanceof Element ? e.target : null;
+  const focusableTarget = target?.closest(
+    'input, textarea, select, button, a[href], [contenteditable], [tabindex]:not([tabindex="-1"])'
+  );
   closeCtxMenu();
+  if (!focusableTarget) {
+    setTimeout(() => {
+      if (!document.activeElement || document.activeElement === document.body) {
+        imeEl.value?.focus({ preventScroll: true });
+      }
+    }, 0);
+  }
 };
 const onGlobalKeydown = (e: KeyboardEvent) => {
   // Ctrl/Cmd + +/-/0：全局缩放主屏幕显示（与 Ctrl+滚轮一致，无需终端聚焦）；

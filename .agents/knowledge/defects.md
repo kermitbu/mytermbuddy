@@ -101,7 +101,7 @@
 | DEF-64 | P1 | 已修复 | 右键菜单打开时 Esc 被捕获消费导致 `composing` 复位失效后全键盘无响应 | `TerminalCanvas.vue` |
 | DEF-65 | P2 | 已修复 | 无组字态下 `keyCode=229` 吞掉 Enter/Backspace/方向键等非空格按键 | `TerminalCanvas.vue` |
 | DEF-66 | P2 | 已修复 | AI 模式下组字态 Ctrl+C 既不退出 AI 也不发中断 | `TerminalCanvas.vue` |
-| DEF-67 | P2 | 待修复 | 右键菜单外点击关闭后未归还终端焦点，后续按键无响应 | `TerminalCanvas.vue` |
+| DEF-67 | P2 | 已修复 | 右键菜单外点击关闭后未归还终端焦点，后续按键无响应 | `TerminalCanvas.vue` |
 | DEF-68 | P3 | 待修复 | 自定义快捷键与 shell 键位冲突时对应终端按键永不送达 | `App.vue`、`TerminalCanvas.vue`、`config.rs` |
 
 登记基线：2026-12-18，`dev` 分支工作区（DEF-19 涉及位置行号以 2026-12-24 工作区为基线；DEF-23 起以 2026-12-25 评审清单核对时的代码为基线，评审原文中重复出现的 F-01~F-12 编号按组区分，其中「群发栏重复触发」两条已合并为 DEF-48）。
@@ -1336,7 +1336,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 AI 模式组字态 Ctrl+C 退出 AI 输入行且无残留组字态；AC2 普通 AI 模式 Ctrl+C 退出不回归；AC3 AI 输入行中文输入与上屏不回归。
 
 ### DEF-67（P2）右键菜单外点击关闭后未归还终端焦点，后续按键无响应
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（Ctrl+C 无反应专项审读）
 - 影响范围：终端右键菜单打开后点击菜单外非聚焦区域
 - 涉及位置：`frontend/src/components/TerminalCanvas.vue` `closeCtxMenu`（:6155-6164）、`onGlobalPointerDown`（:6165-6170）、菜单项点击后的焦点归还（:6209-6212）
@@ -1346,6 +1346,9 @@
 - 修复方向：在 `closeCtxMenu()` 或 `onGlobalPointerDown` 关闭菜单后统一归还 IME 焦点（仅当菜单确曾打开且点击目标不属于其它输入控件）。
 - 验收标准：AC1 菜单外点击关闭后直接打字/Ctrl+C 可送达终端；AC2 点击其它输入框关闭菜单时不抢走该输入框焦点；AC3 菜单项点击后的焦点归还与 Esc 关闭不回归。
 - 修复记录：
+  - 根因确认：`ctxPaste` / `finishFoldMenu` 等菜单项点击路径显式 `imeEl.value?.focus()`，但 `onGlobalPointerDown` 菜单外关闭只调 `closeCtxMenu()`，焦点随菜单卸载回落到 BODY，后续按键到不了 `.term-ime` 上的 `onKeydown`。
+  - 实际改动落点：`frontend/src/components/TerminalCanvas.vue` `onGlobalPointerDown` 在关闭菜单前检查落点是否命中可聚焦控件（`input`/`textarea`/`select`/`button`/`a[href]`/`[contenteditable]`/`[tabindex]`）；非可聚焦落点时 `setTimeout(..., 0)` 延后一帧，仅在 `document.activeElement` 为空或 BODY 时归还 IME 承载层焦点，避免抢走点击目标的默认聚焦。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 菜单外点击空白/状态栏后直接打字与 Ctrl+C 可送达终端；AC2 点击其它输入框关闭菜单时不抢焦点；AC3 菜单项点击与 Esc 关闭的焦点行为不回归。
 
 ### DEF-68（P3）自定义快捷键与 shell 键位冲突时对应终端按键永不送达
 - 状态：待修复
