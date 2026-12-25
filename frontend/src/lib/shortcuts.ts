@@ -49,9 +49,35 @@ export const normalizeCombo = (combo: string): string => {
   return [...ordered, key].filter(Boolean).join("+");
 };
 
+/** Shift 会改写标点/数字键的 e.key，按物理键位还原未 Shift 主键，与配置书写一致 */
+const CODE_BASE_KEY: Record<string, string> = {
+  Digit0: "0",
+  Digit1: "1",
+  Digit2: "2",
+  Digit3: "3",
+  Digit4: "4",
+  Digit5: "5",
+  Digit6: "6",
+  Digit7: "7",
+  Digit8: "8",
+  Digit9: "9",
+  Comma: ",",
+  Period: ".",
+  Slash: "/",
+  Semicolon: ";",
+  Quote: "'",
+  BracketLeft: "[",
+  BracketRight: "]",
+  Backslash: "\\",
+  Minus: "-",
+  Equal: "=",
+  Backquote: "`",
+};
+
 /** 键盘事件 → 归一化组合键（忽略纯修饰键按下） */
 export const eventCombo = (e: KeyboardEvent): string => {
-  const key = normalizeKey(e.key);
+  const baseKey = e.shiftKey && e.code ? CODE_BASE_KEY[e.code] : undefined;
+  const key = normalizeKey(baseKey ?? e.key);
   if (["Ctrl", "Alt", "Shift", "Meta"].includes(key)) return "";
   const mods: string[] = [];
   if (e.ctrlKey) mods.push("Ctrl");

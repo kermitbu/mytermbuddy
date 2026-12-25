@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-58：Shift+数字/标点快捷键永不命中
+- 背景/动机：`eventCombo` 直接使用 Shift 改写后的 `e.key`（如 `Ctrl+Shift+,` 得到 `<`），与配置归一化结果 `Ctrl+Shift+Comma` 不一致，导致此类组合键静默失效。
+- 关键改动点：`frontend/src/lib/shortcuts.ts` 新增 `CODE_BASE_KEY` 物理键位映射，在 `eventCombo` 中当 `e.shiftKey` 时按 `e.code`（`Digit*`/`Comma`/`Period` 等）还原未 Shift 主键，再复用 `normalizeKey` 统一命名空间。
+- 约束与权衡：只改事件侧主键推导，字母键与非 Shift 输入仍走 `e.key`；不新增依赖、不改配置存储格式。
+- 知识同步：`.agents/knowledge/defects.md` DEF-58 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 `Ctrl+Shift+,` / `Shift+1` 等配置按键位命中；AC2 字母组合与 `Ctrl+Shift+P` 不回归；AC3 非美式布局按键位命中。
+
 ## 2026-12-25 修复 DEF-57：Ctrl+A 全选漏掉最后一列
 - 背景/动机：全选终点 `ec: cols - 1` 与选区排他列约定不符，末行最后一列字符既不高亮也不进入复制文本。
 - 关键改动点：`frontend/src/components/TerminalCanvas.vue` 全选分支终点改为 `ec: cols`，与三击整行一致。
@@ -205,18 +212,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-26 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 跨 pane 拖到目标 tab 上 tab 成功移入；AC2 同 pane 重排不回归；AC3 放置指示与载荷正确清理。
 
-## 2026-12-25 修复 DEF-25：拖拽非激活面板到另一侧时收起原侧栏
-- 背景/动机：`dockPanel` 无条件把旧侧栏置为隐藏，导致从左栏拖走非激活的 search 图标后，仍 active 的 sessions 所在左栏一同消失。
-- 关键改动点：`frontend/src/stores/panelStore.ts` `dockPanel` 仅在旧侧拖走后已无 active 面板时才收起旧栏，目标栏仍展开并激活被拖面板。
-- 约束与权衡：只改旧侧栏收起条件，不改面板 dockSide/active 独占语义；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-25 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 拖走非激活面板后原侧栏及其 active 面板仍可见；AC2 拖走旧栏唯一 active 面板时旧栏收起；AC3 目标栏展开并激活被拖面板。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 233 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 234 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

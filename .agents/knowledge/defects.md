@@ -92,7 +92,7 @@
 | DEF-55 | P2 | 已修复 | 命令群发输入框回车未过滤 IME 组字（待探针确认） | `BroadcastBar.vue` |
 | DEF-56 | P3 | 已修复 | IME 上屏的密码不会标记 passwordTyped，Enter 可能被替换为已存凭据 | `TerminalCanvas.vue` |
 | DEF-57 | P3 | 已修复 | Ctrl+A 全选漏掉最后一列 | `TerminalCanvas.vue` |
-| DEF-58 | P3 | 待修复 | `eventCombo` 用 Shift 后的 `e.key`，配置 Shift+数字/标点组合永不命中 | `shortcuts.ts` |
+| DEF-58 | P3 | 已修复 | `eventCombo` 用 Shift 后的 `e.key`，配置 Shift+数字/标点组合永不命中 | `shortcuts.ts` |
 | DEF-59 | P3 | 待修复 | 历史前缀树容量截断后，删除高频项不会回补候选 | `historyTrie.ts` |
 | DEF-60 | P3 | 待修复 | Git 提交气泡功能区回车未过滤 IME 组字（待探针确认） | `GitAiToast.vue` |
 | DEF-61 | P3 | 待修复 | 断线会话仍可被文件面板/拖拽写入路径 | `TerminalCanvas.vue` |
@@ -1194,7 +1194,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 末行最后一列有字符时 Ctrl+A 复制包含该字符；② 高亮覆盖到最后一列；③ 非末行与宽字符行选区不回归。
 
 ### DEF-58（P3）`eventCombo` 用 Shift 后的 `e.key`，配置 Shift+数字/标点组合永不命中
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：配置中使用 Shift+数字/标点的快捷键（如 `Ctrl+Shift+,`）及非美式键盘布局
 - 涉及位置：`frontend/src/lib/shortcuts.ts` `normalizeKey` / `eventCombo` / `comboMatches`（基线 :25-28、:53-62、:70-76）
@@ -1204,6 +1204,9 @@
 - 修复方向：事件侧结合 `e.code`（`Key*`/`Digit*`/`Comma` 等）推导未 Shift 主键名，保持与 `normalizeCombo` 同一命名空间。
 - 验收标准：AC1 `Ctrl+Shift+,` 与 `Shift+1` 等配置按对应物理键触发；AC2 字母组合与 `Ctrl+Shift+P` 不回归；AC3 非美式布局下可按键位命中。
 - 修复记录：
+  - 根因确认：`eventCombo` 取 `e.key` 已被 Shift 改写，与 `normalizeCombo` 的未 Shift 主键名不匹配。
+  - 实际改动落点：`frontend/src/lib/shortcuts.ts` 新增 `CODE_BASE_KEY`，`eventCombo` 在 `e.shiftKey` 时按 `e.code` 还原物理主键再归一化。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① `Ctrl+Shift+,` / `Shift+1` 按物理键命中；② `Ctrl+Shift+P` 等字母组合不回归；③ 非美式布局按键位命中。
 
 ### DEF-59（P3）历史前缀树容量截断后，删除高频项不会回补候选
 - 状态：待修复
