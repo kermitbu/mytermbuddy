@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-32：重启后丢失非 sessions 侧栏面板
+- 背景/动机：启动 `applyLayout` 时无活动会话，`isPanelEnabled` 清掉依赖终端的 active 面板并收起右栏，固定会话随后恢复但布局不再重放。
+- 关键改动点：`frontend/src/stores/panelStore.ts` 引入 `pendingLayoutActivation`，`applyLayout` 暂缓当前不可用面板的激活并记录目标显隐；`watch(() => pane.activeSessionId)` 在会话就绪后补激活一次。
+- 约束与权衡：只补一次待恢复布局，不覆盖用户后续操作；无会话且无固定连接时仍不显示空侧栏；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-32 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 固定会话重启后右栏上次面板与显隐恢复；AC2 左栏非 sessions 面板恢复；AC3 无固定连接启动不出现空侧栏。
+
 ## 2026-12-25 修复 DEF-31：切换主标签主机后子标签栏溢出箭头不刷新
 - 背景/动机：同 pane 切换主机后可见子标签集合变化，但 `contentKey` 只含全部 tab、`activeKey` watch 只滚入激活标签，溢出箭头残留或缺失。
 - 关键改动点：`frontend/src/components/PaneView.vue` `contentKey` 加入活动标签的 `hostKeyOf`；`frontend/src/lib/tabBarScroll.ts` `activeKey` watch 在 `revealActiveTab()` 后同步调用 `updateScrollHints()`。
@@ -289,18 +296,11 @@ computing gzip size...
 - 知识同步：`development-workflow.md` 与 `data-and-storage.md` 描述的是数据目录与发版步骤，未涉及版本文件清单，本次无需改动。
 - 验证：`bump_version.py 0.10.2 --dry-run` 与落盘各执行一次，两个 lock 均报 `replacements: 2`、其余文件为 1；`git diff` 显示两个 lock 各只有顶层与 `packages[""]` 两处版本字段变化，依赖条目未受影响；版本号属文本元数据，不影响已在进行的 `tauri build` 产物。
 
-## 2026-12-20 AICHANGELOG 改为「主文件最近 30 条 + 按月归档」
-- 背景/动机：主文件已累积 642 条 / 6256 行 / 1.03 MB。正常流程只需读顶部条目，但一旦被整文件读取就是 30 万 token 量级，会直接挤爆上下文；问题不在内容多少，而在「单文件没有边界」。
-- 关键改动点：新增 `docs/changelog/YYYY-MM.md`（2026-10 / 2026-11 / 2026-12 三个归档，613 条原文搬迁，零删改）；`AICHANGELOG.md` 只保留最近 30 条并在末尾维护「归档索引」（月份、条目数、相对路径）；`AGENTS.md` 硬约束 6 与目录导航、`.agents/knowledge/development-workflow.md` 同步写入「超出 30 条按月归档、查历史按索引只读对应月份文件」的规则。
-- 约束与权衡：有损的是边界、无损的是内容——归档条目原文不动，仍可 grep 检索；不引入生成脚本，超过阈值时按同一命名搬迁即可；`git log` 仍是最终兜底。token 收益：主文件从 1.03 MB 降到约 80 KB，整文件读取从 30 万 token 量级降到 2 万量级，日常只需读顶部一两条。
-- 知识同步：`.agents/knowledge/development-workflow.md` 补充归档位置与「不要整文件读取」的约定。
-- 验证：条目总数核对为 30（主）+ 174 + 288 + 151（归档）= 643，与新增记录一致；纯文档改动，无需构建验证。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 210 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 211 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

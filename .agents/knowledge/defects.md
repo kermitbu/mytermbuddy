@@ -66,7 +66,7 @@
 | DEF-29 | P2 | 已修复 | 侧栏双轴滚动容器只有竖向自绘滚动条，横向不可见也不可拖 | `SidePanel.vue` |
 | DEF-30 | P2 | 已修复 | 标题栏全局 Ctrl+B 系列快捷键无输入框守卫，输入中触发布局切换 | `TitleBar.vue` |
 | DEF-31 | P2 | 已修复 | 切换主标签主机后子标签栏溢出箭头状态不刷新 | `tabBarScroll.ts`、`PaneView.vue` |
-| DEF-32 | P2 | 待修复 | 重启后丢失上次保存的非 sessions 侧栏面板，右栏常被关闭 | `panelStore.ts` |
+| DEF-32 | P2 | 已修复 | 重启后丢失上次保存的非 sessions 侧栏面板，右栏常被关闭 | `panelStore.ts` |
 | DEF-33 | P2 | 待修复 | 从标题栏应用菜单打开命令中心后关闭，焦点无法归还终端 | `CommandCenter.vue`、`TitleBar.vue` |
 | DEF-34 | P2 | 待修复 | dock 拖拽缺少 pointercancel/lostpointercapture，状态与 ghost 卡死 | `ActivityBar.vue`、`SidePanel.vue`、`App.vue` |
 | DEF-35 | P2 | 待修复 | StatusTips 淡出期间池变化/页面隐藏后提示透明可达 30 秒 | `StatusTips.vue` |
@@ -804,7 +804,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 多 tab 主机 A→单 tab 主机 B 后溢出箭头隐藏；② B→A 后箭头与激活 tab 可见性正确；③ 同主机切换与 tab 增删不回归。
 
 ### DEF-32（P2）重启后丢失上次保存的非 sessions 侧栏面板，右栏常被关闭
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：固定会话后重启恢复布局
 - 涉及位置：`frontend/src/stores/panelStore.ts` `applyLayout`（基线 :491-508）、`loadLayout`（基线 :528-535）
@@ -814,6 +814,9 @@
 - 修复方向：布局恢复与会话恢复解耦（延迟到会话就绪或延迟过滤/重试应用），或区分「启动暂不可用」与「布局不合法」。
 - 验收标准：AC1 固定会话重启后右栏上次 active 面板与显隐保持；AC2 左栏非 sessions 面板同样恢复；AC3 无会话且无固定连接时不凭空出现空侧栏。
 - 修复记录：
+  - 根因确认：`applyLayout` 在启动瞬间按 `isPanelEnabled` 过滤清掉依赖终端的 active 面板，并随即收起无 active 面板的右栏；pinned 恢复终端后不会重放布局。
+  - 实际改动落点：`frontend/src/stores/panelStore.ts` 引入 `pendingLayoutActivation`，`applyLayout` 中对已保存但当前不可用的 active 面板暂缓激活并记录目标显隐；`watch(() => pane.activeSessionId)` 在会话就绪后补激活一次（只补一次，不覆盖后续用户操作），仍保持无会话时不显示空侧栏。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 固定会话重启后右栏上次面板与显隐恢复；② 左栏非 sessions 面板恢复；③ 无固定连接启动不出现空侧栏。
 
 ### DEF-33（P2）从标题栏应用菜单打开命令中心后关闭，焦点无法归还终端
 - 状态：待修复
