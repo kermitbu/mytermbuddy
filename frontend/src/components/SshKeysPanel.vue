@@ -3,12 +3,14 @@
  * SshKeysPanel —— SSH 密钥管理 + 已保存密码库
  *
  * 上块：密钥（生成 ed25519·RSA / 导入任意 OpenSSH-PEM / 列表含算法徽标·指纹·绑定数 / 推送公钥 / 删除）。
- * 下块：密码（新建 / 列表脱敏 / 删除）——主机添加/编辑时密码下拉的数据源。
+ * 下块：密码（新建 / 列表脱敏 / 编辑 / 删除 / 导出 XTerminal 格式）——主机添加/编辑时密码下拉的数据源。
  * 推送公钥复用当前活动会话的 SSH 连接（M1b 暴露的 Handle 开 exec channel，不影响 PTY）。
  *
  * 风格与 QuickCommandsPanel 一致：分区头折叠 + 工具按钮 + 弹窗。
  */
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
+import { invoke } from "@tauri-apps/api/core";
+import { save as saveFileDialog } from "@tauri-apps/plugin-dialog";
 import { useSshKeysStore } from "../stores/sshKeysStore";
 import { usePaneStore } from "../stores/paneStore";
 import { t } from "../lib/i18n";
@@ -38,6 +40,60 @@ const editingCredId = ref<string | null>(null);
 const credId = ref("");
 const credUser = ref("");
 const credPw = ref("");
+
+// --- 密码导出（XTerminal 格式，明文仅预览弹窗临时持有） ---
+const showExport = ref(false);
+const exportText = ref("");
+const exportBusy = ref(false);
+const exportCount = computed(() => exportText.value.split("\n").filter(Boolean).length);
+
+const openExport = async () => {
+  exportBusy.value = true;
+  try {
+    const text = await ks.exportXTerminal();
+    if (!text) {
+      showTip(t("sshKeys.exportEmpty"));
+      return;
+    }
+    exportText.value = text;
+    showExport.value = true;
+  } catch (e) {
+    showTip(t("sshKeys.exportFailed", { msg: String(e) }));
+  } finally {
+    exportBusy.value = false;
+  }
+};
+
+const closeExport = () => {
+  showExport.value = false;
+  exportText.value = ""; // 关闭即清空明文预览，减少驻留
+};
+
+/** 写剪贴板走 Rust 原生命令，避开 WebView 剪贴板权限弹窗 */
+const copyExport = async () => {
+  try {
+    await invoke("write_clipboard_text", { text: exportText.value });
+    showTip(t("sshKeys.exportCopied", { count: exportCount.value }));
+    closeExport();
+  } catch (e) {
+    showTip(t("sshKeys.exportFailed", { msg: String(e) }));
+  }
+};
+
+const saveExport = async () => {
+  try {
+    const path = await saveFileDialog({
+      defaultPath: "myterm-passwords-xt.txt",
+      filters: [{ name: "Text", extensions: ["txt"] }],
+    });
+    if (!path) return;
+    await ks.saveExportXTerminal(path);
+    showTip(t("sshKeys.exportSaved", { path }));
+    closeExport();
+  } catch (e) {
+    showTip(t("sshKeys.exportFailed", { msg: String(e) }));
+  }
+};
 
 // --- 提示 ---
 const tip = ref("");
@@ -220,6 +276,9 @@ const onPush = async (keyId: string) => {
         </span>
         <span class="sp-head-title">{{ t("sshKeys.credsTitle") }}</span>
         <div class="sp-tools" @click.stop>
+          <button class="sp-tool" :disabled="exportBusy" :title="t('sshKeys.exportCreds')" @click="openExport">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0 0l-3-3m3 3l3-3M3 11v2a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-2" /></svg>
+          </button>
           <button class="sp-tool" :title="t('sshKeys.newCred')" @click="openNewCred">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
           </button>
@@ -353,6 +412,24 @@ const onPush = async (keyId: string) => {
         </div>
       </div>
     </Teleport>
+
+    <!-- 密码导出弹窗：明文预览 + 二次确认，关闭时清空 -->
+    <Teleport to="body">
+      <div v-if="showExport" class="modal-mask" @click.self="closeExport" v-esc-close="closeExport">
+        <div class="modal export-modal">
+          <div class="modal-title">{{ t("sshKeys.exportTitle") }}</div>
+          <div class="modal-body">
+            <p class="modal-desc export-warn">{{ t("sshKeys.exportWarning") }}</p>
+            <textarea class="export-preview" :value="exportText" readonly rows="10" spellcheck="false"></textarea>
+          </div>
+          <div class="modal-actions">
+            <button class="btn" @click="closeExport">{{ t("sshKeys.cancel") }}</button>
+            <button class="btn" @click="saveExport">{{ t("sshKeys.exportSave") }}</button>
+            <button class="btn ok" @click="copyExport">{{ t("sshKeys.exportCopy") }}</button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -466,5 +543,28 @@ const onPush = async (keyId: string) => {
 .modal-row input[readonly] {
   opacity: 0.65;
   cursor: default;
+}
+
+.export-modal {
+  width: 560px;
+  max-width: 90vw;
+}
+
+.export-warn {
+  color: var(--warning);
+}
+
+.export-preview {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  background: var(--bg-base);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  color: var(--fg);
+  font-family: var(--nerd-font);
+  font-size: calc(var(--ui-font-size) - 2px);
+  padding: 8px;
+  outline: none;
 }
 </style>

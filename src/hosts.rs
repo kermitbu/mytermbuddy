@@ -215,8 +215,15 @@ fn validate(h: &HostRecord) -> Result<(), String> {
     Ok(())
 }
 
-/// 读取全部主机（不含敏感字段），按分组路径与名称排序，前端据此构建分组树
-fn list_records(conn: &Connection) -> rusqlite::Result<Vec<HostRecord>> {
+/// 读取全部主机（不含敏感字段），供模块内导出凭据时匹配绑定主机。
+pub(crate) fn list_host_records(state: &HostState) -> Result<Vec<HostRecord>, String> {
+    let conn = lock(state)?;
+    list_records(&conn).map_err(|e| format!("读取主机列表失败: {e}"))
+}
+
+/// 读取全部主机（不含敏感字段），按分组路径与名称排序，前端据此构建分组树；
+/// 密码导出也需要据此把凭据匹配到绑定的主机地址。
+pub(crate) fn list_records(conn: &Connection) -> rusqlite::Result<Vec<HostRecord>> {
     let mut stmt = conn.prepare(
         "SELECT host_id, name, group_path, host_type, address, port, username,
                 auth_method, key_id, credential_id, icon, icon_color, remark,

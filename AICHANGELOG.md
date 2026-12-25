@@ -2,6 +2,17 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 密码库新增 XTerminal 格式导出
+- 需求要点：密码库支持导出，格式兼容 XTerminal 导出的 `key=value` 明文文本；经确认以密码库条目为数据源、绑定主机取地址/端口/名称、未绑定主机 `host` 留空，导出前弹窗二次确认并预览，支持复制到剪贴板或保存为 .txt。
+- 关键改动点：
+  - `src/hosts.rs`：新增 `list_host_records` 供导出模块读取非敏感主机元数据。
+  - `src/secrets.rs`：新增 `xt_value` / `xt_line` / `format_xterminal_export` 与 `credential_export_xterminal` / `credential_export_save` 命令；一次读盘解密 `credentials`，按凭据 id 排序，绑定 SSH 主机的凭据按主机各输出一行，未绑定主机输出 `host=""` 一行；字段顺序对齐 XTerminal 示例并附 `auth=password` 兼容其文本导入键名；新增 2 项单测覆盖特殊字符转义、多绑定主机与未绑定凭据。
+  - `src/main.rs` 注册两个命令；`capabilities/default.json` 增 `dialog:allow-save`。
+  - `frontend/src/stores/sshKeysStore.ts`、`frontend/src/components/SshKeysPanel.vue`、`i18n/{zh,en}-panels.ts`：密码库头新增导出按钮与确认/预览弹窗，复制走 `write_clipboard_text`，保存经原生对话框后由后端写文件，关闭弹窗即清空明文预览。
+- 约束与权衡：导出含明文密码，仅在用户二次确认后交付，不写入应用内文件、不打日志、不导出私钥正文；一凭据多绑定主机时逐主机输出，未绑定主机导入 XTerminal 仍需手工补地址；不新增依赖。
+- 知识同步：`.agents/knowledge/ipc-and-events.md`、`data-and-storage.md`、`frontend-map.md` 同步导出命令、明文交付边界与面板交互；其余知识篇目与 `docs/KEYMAP.md` 无变更。
+- 验证：`cargo fmt --all -- --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`（零 warning）、`cargo test --no-default-features`、`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 导出每行符合 XTerminal 示例且含明文密码、特殊字符正确转义；AC2 绑定主机凭据带 host/port/title/note，未绑定凭据 host 留空、title 为凭据名；AC3 点击导出弹窗提示明文敏感并预览；AC4 复制到剪贴板与保存 .txt 均正常且关闭弹窗后明文预览清空；AC5 空密码库提示无可导出内容，中英文案齐全。
+
 ## 2026-12-25 加号新建子标签不再复制前一个 tab 的自定义标题
 - 背景/动机：用户反馈点「+」新建子标签时自动复制了前一个 tab 的自定义名，预期只沿用其目录，标题应回到主机默认自动命名。
 - 关键改动点：
@@ -273,21 +284,11 @@
 - 知识同步：`frontend-map.md` 已描述的栏头行为不含禁用条件，无需改动；其余篇目无影响。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①新建子标签时两侧三个按钮均为灰色不可点；②选中主机并列出根目录后「全选」可用；③进入子目录后「上级」可用，停在盘符列表/根目录时不可用；④空目录里「显示隐藏」仍可点击并能切换。
 
-## 2026-12-20 文件穿梭改为边展开边传输，去掉条目数上限
-- 背景/动机：复制大目录时报「目录展开条目数超过上限 20000」而整批失败，且展开期间没有任何进度，用户会长时间看到「转圈」。原实现把整棵树的相对路径清单攒在内存里再开始传，上限本意是护栏，但它并不能真正约束内存（4 个 worker 与内存无关，清单才是），却挡住了正常的大目录。
-- 关键改动点：
-  - `src/dir_compare.rs`：删除 `ExpandedPaths`/`MAX_EXPANDED_ENTRIES` 与一次性展开，改为「生产者 + 有界队列 + 4 worker」：`produce_items` 边遍历边把 `TransferItem::Dir/File` 投进 `mpsc::channel(4096)`，队列满即背压，内存不随目录规模增长；`TransferShared` 用 `queue` 替代 `rel_paths`+`next`，`total_files` 改为原子计数（已发现条目数，随展开增长）；目录也走队列，空目录不丢；`produce_items` 通过 `ProduceCtx`（端点/源/根路径/计数）与 `TransferShared` 解耦以便单测；新增 `send_item`/`wait_stop` 在队列满时同时监听取消与中止；worker 取任务时也监听取消/中止，取消时补记 `cancelled`。
-  - 失败与取消：展开阶段的读目录错误改走 `record_error`（首个错误 + 广播 abort），与传输阶段共用同一收尾；取消/中止时生产者停止投递、关闭队列，worker 处理完手头条目后退出。
-  - `frontend/src/components/DirComparePanel.vue` + store：失败时底栏显示「已中止」而非「复制完成」（`progressLabel()` 按 `phase` 区分 done/cancelled/error），取消文案由「同步已取消」改为「复制已取消」，新增 `copying`/`stopped` 文案。
-- 约束与权衡：`skipped` 计数改由生产者直接累加，与传输阶段共用同一原子；`total_files` 语义从「固定总数」变为「已发现数」，前端进度分母会随展开增长（完成后为最终值）；`seen` 去重集合仍随遍历规模增长（这是「选中项重叠不重复复制」的必要信息），但队列与 worker 内存恒定；未引入新的流式依赖。
-- 知识同步：`architecture.md` 更新 `dir_compare.rs` 描述；`ipc-and-events.md` 更新 progress 事件 `totalFiles` 语义；`frontend-map.md` 已在前序条目更新底栏统计。
-- 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo test dir_compare` 6 项通过（含「隐项始终复制」的展开用例）；`npm --prefix ./frontend run build` 通过。需实机确认：①复制超过 2 万条的目录不再报上限错误、传输随即开始；②展开超大目录时底栏「已完成 x/y」的分母逐步增长；③中途取消/出错立即停止且显示对应状态；④空目录仍被创建；⑤软链在两种模式下行为不变。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 197 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 198 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

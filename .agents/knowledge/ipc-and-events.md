@@ -19,9 +19,10 @@
 
 - `term_fetch_lines(sessionId, lineNos)`：折叠视图补齐当前快照窗口外的行。`lineNos` 为 1-based 绝对行号（与快照 `line_no` 同源），越界行静默忽略，单次上限 `TERM_FETCH_LINES_MAX = 4096`（超限返回错误）；返回 `TermLines { session_id, lines: [{ line_no, runs, wrapped, timestamp }] }`（`wrapped` 优先取 alacritty `Flags::WRAPLINE`；Windows 本机会话另以 ConPTY 满行推断补标，前端据此把自动折行链当一条逻辑行着色）。只读 Term grid、不改滚动/脏状态。
 | `session/local.rs` | `detect_local_shells`、`detect_local_shells_deep`、`enable_shell_enhancement` |
-| `secrets.rs` | `secret_kv_get`、`secret_kv_set`、`secret_kv_remove`、`secret_kv_list`、`credential_list`、`credential_create`、`credential_delete`、`credential_get` |
+| `secrets.rs` | `secret_kv_get`、`secret_kv_set`、`secret_kv_remove`、`secret_kv_list`、`credential_list`、`credential_create`、`credential_delete`、`credential_get`、`credential_export_xterminal`、`credential_export_save` |
 
 - `credential_create(id, username, password)`：新建或按 id 覆盖已存凭据；覆盖时保留既有 `bindings` 与 `created_at`，供密码库二次编辑用户名 / 密码复用，避免主机引用与创建时间丢失。`credential_get(id)` 按需取回明文密码，仅编辑弹窗临时内存持有。
+- `credential_export_xterminal()` / `credential_export_save(path)`：按 XTerminal 文本格式（`host=... port=... user=... authType=password auth=password password="..." title="..." note="..."`）导出密码库；一次读盘解密，按凭据 id 排序，绑定 SSH 主机的凭据按主机各输出一行，未绑定主机输出 `host=""` 一行；`credential_export_save` 在后端直接写用户选定文件，明文不落日志。前端保存对话框需 `dialog:allow-save` 权限。
 | `key_manager.rs` | `key_generate`、`key_import`、`key_list`、`key_get`、`key_delete`、`key_push` |
 | `config.rs` | `get_config`、`set_config`、`reset_config`、`get_data_dir`、`set_data_dir` |
 | `hosts.rs` / `history.rs` / `quick_commands.rs` | `host_list`、`host_save`、`host_remove`、`host_set_group`；`history_list`、`history_frequent`、`history_add`、`history_clear`、`history_remove`、`history_remove_many`；`quick_command_list`、`quick_command_save` |
