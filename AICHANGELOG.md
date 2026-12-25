@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 主机支持配置 SSH 默认进入路径
+- 需求要点：新增/编辑 SSH 主机可设置「默认进入路径」（绝对路径或 `~` 开头），连接成功后自动 `cd` 到该目录；路径不可达时给出终端提示并保留登录目录，显式 `cwd` 优先；仅 SSH 生效。
+- 关键改动点：`src/hosts.rs` `hosts` 表新增 `default_path` 列与幂等迁移、`HostRecord.default_path`、读写/校验及 `default_path_for_conn` / `default_path_for_host`；`src/session/mod.rs` 在 `create_ssh_session` 按 `host_id` 直查默认路径注入 `SshConnectParams.default_path`（IPC 参数不变、所有 SSH 入口统一生效）；`src/session/ssh.rs` 抽出 `build_startup_cd_command` 做 POSIX 单引号转义、`~`→`$HOME` 展开、控制字符拒绝与失败提示；`frontend/src/stores/sessionStore.ts` 与 `NewHostDialog.vue` 增字段回填与保存，中英文案同步。
+- 约束与权衡：不改动 `create_ssh_session` 的 20 个参数，避免扩散到固定连接恢复 / 文件面板新标签 / 群发会话等所有调用点；远端假定 POSIX shell；命令仅连接建立时一次性写入，不触达 16ms 热路径；SQL 参数化、路径转义防注入。
+- 知识同步：`.agents/knowledge/data-and-storage.md` 补 `hosts.default_path` 说明；`.agents/knowledge/architecture.md` 补「SSH 启动目录」数据流；其余知识篇目无变更。
+- 验证：`cargo fmt --all -- --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo test --no-default-features`（含新增 `hosts::tests::default_path_query_and_legacy_column_migration`、`ssh::tests::startup_cd_command_escapes_and_expands_tilde`）、`npm --prefix ./frontend run build` 全通过。需实机确认：AC1 新增/编辑回填与重启保留；AC2 有效路径（含 `~`、空格）登录后 `pwd` 一致；AC3 无效路径有 `[MyTerm]` 提示且停在登录目录；AC4 文件面板「在新标签打开」显式 cwd 优先；AC5 本地主机与空路径不注入 cd；AC6 危险字符不注入。
+
 ## 2026-12-25 修复 DEF-68：自定义快捷键占用 shell 保留控制键时缺少冲突提示
 - 背景/动机：应用快捷键优先于终端字节透传，用户把 `copy` 配成 `Ctrl+C`（或 `closeTab` 配成 `Ctrl+D`）时对应控制字节永不写入 PTY，而既有冲突检测只覆盖应用内重复绑定，设置页没有任何警告。
 - 关键改动点：`frontend/src/lib/shortcutConflicts.ts` 新增 `SHELL_RESERVED_ID` / `SHELL_RESERVED_COMBOS`（`Ctrl+A/C/D/E/F/G/H/I/J/K/M/N/O/P/R/S/T/U/X/Y/Z/_`，排除默认已占用的 `Ctrl+L`/`Ctrl+W` 与硬编 `Ctrl+B`），`buildShortcutEntries` 加入伪条目供行内提示取展示名，`detectShortcutConflicts` 仅在已配置/固定动作命中保留键时附加该伪条目，不制造固定项之间的误报；`SettingsPage.vue` 增说明行；`i18n.ts` 增中英文案与冲突气泡描述；`ShortcutConflictToast.vue` 更新注释；`docs/KEYMAP.md` 补第 8 条已知冲突说明。
@@ -205,18 +212,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-44 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 慢请求不覆盖快请求结果；AC2 关闭弹窗期间过期结果不写状态；AC3 单次检查成功/失败提示不回归。
 
-## 2026-12-25 修复 DEF-43：文件穿梭删除失败仍清空选择集且列表残留
-- 背景/动机：删除选中项时后端局部失败被 `store.remove` 吞掉后正常 resolve，面板无条件清空勾选，且部分已删条目仍留在列表。
-- 关键改动点：`frontend/src/stores/dirCompareStore.ts` `remove` 改为返回 `Promise<boolean>`，异常时刷新该侧列表并保留失败提示、返回 false；`frontend/src/components/DirComparePanel.vue` 仅成功时清空对应侧选择集。
-- 约束与权衡：失败刷新使用 `keepNotice: true` 保留错误提示；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-43 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 单条删除失败保留勾选与提示；AC2 部分成功失败后列表刷新且未删项保留勾选；AC3 全部成功清空选择不回归。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 245 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 246 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

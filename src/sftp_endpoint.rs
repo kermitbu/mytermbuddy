@@ -141,6 +141,7 @@ pub async fn sftp_prepare(
         scrollback: 0,
         public_key: endpoint.public_key.map(Into::into),
         cwd: None,
+        default_path: None,
         x11: None,
     };
     let handle = match tokio::time::timeout(

@@ -69,8 +69,10 @@ pub struct SshConnectParams {
     /// SSH 公钥认证引用；为 None 时退回密码登录
     pub public_key: Option<PublicKeyRef>,
     /// 远端起始目录（文件面板「在新标签打开」传入）：shell 就绪后发一条 cd 进入；
-    /// None 用登录默认目录。单引号包裹发送，含单引号的路径直接放弃 cd（防命令注入）。
+    /// 优先于 `default_path`。单引号包裹发送，含控制字符的路径直接放弃 cd（防命令注入）。
     pub cwd: Option<String>,
+    /// 主机配置的 SSH 默认进入路径（仅 `cwd` 为空时生效，失败时在终端给出提示）
+    pub default_path: Option<String>,
     /// X11 转发配置；None 表示不启用（绝大多数会话）。来自主机配置的 DISPLAY / cookie。
     pub x11: Option<X11Config>,
 }
@@ -88,6 +90,39 @@ pub struct PublicKeyRef {
     /// 加密私钥的口令（可选）
     #[serde(default)]
     pub passphrase: Option<String>,
+}
+
+/// 构造 SSH shell 就绪后的启动 `cd` 命令（返回 None = 路径非法，跳过注入）。
+///
+/// - `warn=true`（主机默认进入路径）：`cd` 失败时打印一行 `[MyTerm]` 提示，连接保持可用；
+/// - 绝对路径按 POSIX 单引号规则转义（含 `'` 用 `'\''`），`~` / `~/...` 交给远端 shell 展开 `$HOME`；
+/// - 含控制字符（换行/回车/NUL 等）直接拒绝，防止拼接任意远端命令；前导空格在常见 shell 下避免污染历史。
+fn build_startup_cd_command(dir: &str, warn: bool) -> Option<Vec<u8>> {
+    let trimmed = dir.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 4096
+        || trimmed.chars().any(|c| c.is_control() || c == '\u{7f}')
+    {
+        return None;
+    }
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let target = if trimmed == "~" {
+        "\"$HOME\"".to_string()
+    } else if let Some(rest) = trimmed.strip_prefix("~/") {
+        format!("\"$HOME\"/{}", quote(rest))
+    } else {
+        quote(trimmed)
+    };
+    let cmd = if warn {
+        let msg = format!("[MyTerm] cannot enter default path: {trimmed}");
+        format!(
+            " cd -- {target} 2>/dev/null || printf '%s\\r\\n' {} >&2\r",
+            quote(&msg)
+        )
+    } else {
+        format!("cd -- {target}\r")
+    };
+    Some(cmd.into_bytes())
 }
 
 /// X11 转发配置（仅 SSH 会话，来自主机配置）。
@@ -1133,18 +1168,21 @@ async fn connect_and_run(
         .map_err(|_| format!("ssh 启动 shell 超时（{} 秒）", CHANNEL_TIMEOUT.as_secs()))?
         .map_err(|e| format!("ssh 启动 shell 失败: {e}"))?;
 
-    // 远端起始目录：文件面板「在新标签打开」时带 cwd，shell 就绪后发一条 cd。
+    // 远端起始目录：显式 cwd（文件面板「在新标签打开」）优先，其次主机默认进入路径。
     // 用短延时等 shell 完成初始化再写 stdin，否则部分 shell 会丢弃启动瞬间的输入；
-    // 单引号包裹路径并拒绝含单引号 / 换行的路径，防注入到远端 shell。冷路径一次性 clone 可接受。
-    if let Some(dir) = params.cwd.clone() {
-        if !dir.contains('\'') && !dir.contains('\n') && !dir.contains('\r') {
+    // 命令由 build_startup_cd_command 做单引号转义与 `~` 展开，防注入到远端 shell。
+    let (startup_dir, warn_on_failure) = match params.cwd.as_deref() {
+        Some(dir) => (Some(dir), false),
+        None => (params.default_path.as_deref(), true),
+    };
+    if let Some(dir) = startup_dir {
+        if let Some(cmd) = build_startup_cd_command(dir, warn_on_failure) {
             tokio::time::sleep(Duration::from_millis(120)).await;
-            let cmd = format!("cd '{}'\r", dir.trim_end_matches('/'));
-            if let Err(e) = channel.data_bytes(cmd.into_bytes()).await {
+            if let Err(e) = channel.data_bytes(cmd).await {
                 log::warn!("ssh 初始 cd 失败（会话仍可用）: {e}");
             }
         } else {
-            log::warn!("ssh 初始目录含非法字符，跳过 cd: {dir}");
+            log::warn!("ssh 初始目录含非法字符，跳过 cd");
         }
     }
 
@@ -1405,7 +1443,8 @@ async fn ssh_session_task(
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_buffered_and_resize, parse_x11_display, HookEchoFilter, OscScanner, ROOT_HOOK_CMD,
+        apply_buffered_and_resize, build_startup_cd_command, parse_x11_display, HookEchoFilter,
+        OscScanner, ROOT_HOOK_CMD,
     };
     use crate::terminal::TermState;
     use std::time::Instant;
@@ -1669,5 +1708,38 @@ mod tests {
         assert!(f.feed(b" ").is_empty(), "窗口内应挂起待判定");
         f.until = Instant::now();
         assert_eq!(f.feed(b"ok"), b" ok", "过期后补回滞留前缀并直通");
+    }
+
+    /// 默认进入路径：绝对路径、空格、`~` 展开与危险字符转义（AC2 / AC6）。
+    #[test]
+    fn startup_cd_command_escapes_and_expands_tilde() {
+        let cmd =
+            String::from_utf8(build_startup_cd_command("/data/my app", true).unwrap()).unwrap();
+        assert!(cmd.starts_with(" cd -- '/data/my app' 2>/dev/null || printf '%s\\r\\n' "));
+        assert!(cmd.ends_with(" >&2\r"));
+        assert!(cmd.contains("[MyTerm] cannot enter default path: /data/my app"));
+
+        let tilde =
+            String::from_utf8(build_startup_cd_command("~/projects", false).unwrap()).unwrap();
+        assert_eq!(tilde, "cd -- \"$HOME\"/'projects'\r");
+        assert_eq!(
+            String::from_utf8(build_startup_cd_command("~", false).unwrap()).unwrap(),
+            "cd -- \"$HOME\"\r"
+        );
+
+        // 含单引号、分号、$()、反引号的路径全部落在单引号内，不产生命令拼接
+        let dangerous = "/tmp/a'; rm -rf / # $(id) `id`";
+        let escaped =
+            String::from_utf8(build_startup_cd_command(dangerous, false).unwrap()).unwrap();
+        assert_eq!(
+            escaped,
+            format!("cd -- '{}'\r", dangerous.replace('\'', "'\\''"))
+        );
+
+        // 控制字符 / 空串 / 超长路径一律拒绝
+        assert!(build_startup_cd_command("", true).is_none());
+        assert!(build_startup_cd_command("/data\nrm -rf /", true).is_none());
+        assert!(build_startup_cd_command("/data\rm -rf /", true).is_none());
+        assert!(build_startup_cd_command(&"x".repeat(4097), true).is_none());
     }
 }

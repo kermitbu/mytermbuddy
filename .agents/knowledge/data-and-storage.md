@@ -45,7 +45,7 @@
 | 表 | 模块 | 内容 |
 | --- | --- | --- |
 | `command_history` | `history.rs` | 命令历史：`command`、`session_id`、`shell`、`time`、`use_count`、`ai` 标记 |
-| `hosts` | `hosts.rs` | 主机记录（旧库缺列时逐列 `ALTER TABLE` 补齐） |
+| `hosts` | `hosts.rs` | 主机记录（旧库缺列时逐列 `ALTER TABLE` 补齐；含 SSH 默认进入路径 `default_path`） |
 | `quick_command_groups` / `quick_commands` / `quick_command_meta` | `quick_commands.rs` | 快速命令分组、条目与元数据 |
 | `ui_layout` | `layout.rs` | 单行界面布局快照（JSON） |
 | `feedback_records` | `feedback.rs` | 本机反馈提交记录（`feedback.rs` 自行打开连接，取最近 50 条） |

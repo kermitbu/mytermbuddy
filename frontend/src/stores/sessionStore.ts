@@ -58,6 +58,8 @@ export interface Host {
   x11Display?: string;
   /** X11 认证 cookie（敏感，经 Rust 加密 KV 落盘，可空以适配禁用访问控制的 X Server） */
   x11Cookie?: string;
+  /** SSH 连接成功后自动进入的远端路径（绝对路径或 ~ 开头；留空用登录默认目录） */
+  defaultPath?: string;
 }
 
 /** 数据库 hosts 表中的一条持久化配置；密码/私钥由 Rust 加密 KV 保存，host_list 时才合并进返回值 */
@@ -81,6 +83,7 @@ export interface HostRecord {
   x11Forwarding: boolean;
   x11Display: string;
   x11Cookie: string;
+  defaultPath: string;
 }
 
 /** Rust SessionManager 推送的主机条目（字段名与 serde 序列化对齐） */
@@ -561,6 +564,7 @@ export const useSessionStore = defineStore("session", () => {
       x11Display?: string;
       /** cookie 留空表示沿用原值（敏感，不回填明文） */
       x11Cookie?: string;
+      defaultPath?: string;
     },
   ) => {
     const host = findHostById(id);
@@ -584,6 +588,7 @@ export const useSessionStore = defineStore("session", () => {
       patch.keyPassphrase && patch.keyPassphrase.length ? patch.keyPassphrase : host.keyPassphrase;
     if (patch.x11Forwarding !== undefined) host.x11Forwarding = patch.x11Forwarding;
     if (patch.x11Display !== undefined) host.x11Display = patch.x11Display;
+    if (patch.defaultPath !== undefined) host.defaultPath = patch.defaultPath || undefined;
     // cookie 留空沿用原值（编辑时不回填明文），避免误清已保存的 cookie
     host.x11Cookie = patch.x11Cookie && patch.x11Cookie.length ? patch.x11Cookie : host.x11Cookie;
     const newPath = (patch.groupName || "").split("/").map((s) => s.trim()).filter(Boolean);
@@ -766,6 +771,7 @@ export const useSessionStore = defineStore("session", () => {
       x11Forwarding?: boolean;
       x11Display?: string;
       x11Cookie?: string;
+      defaultPath?: string;
     },
     openTerminal = true,
   ) => {
@@ -796,6 +802,7 @@ export const useSessionStore = defineStore("session", () => {
       x11Forwarding: payload.x11Forwarding,
       x11Display: payload.x11Display,
       x11Cookie: payload.x11Cookie,
+      defaultPath: payload.defaultPath || undefined,
     };
     const groupName = payload.groupName.trim();
     // 分组留空 = 不建任何分组，主机直接放到根级；填了路径才逐级定位或新建
@@ -863,6 +870,7 @@ export const useSessionStore = defineStore("session", () => {
     x11Forwarding: h.x11Forwarding || false,
     x11Display: h.x11Display || "",
     x11Cookie: h.x11Cookie || "",
+    defaultPath: h.defaultPath || "",
   });
 
   /** HostRecord（数据库记录）→ Host（运行时状态）；连接状态随后由 session-list 事件补齐 */
@@ -886,6 +894,7 @@ export const useSessionStore = defineStore("session", () => {
     x11Forwarding: r.x11Forwarding || false,
     x11Display: r.x11Display || undefined,
     x11Cookie: r.x11Cookie || undefined,
+    defaultPath: r.defaultPath || undefined,
     group: r.groupPath,
     status: "disconnected",
   });

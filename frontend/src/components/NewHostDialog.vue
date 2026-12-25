@@ -169,6 +169,8 @@ const confirmImportKey = async () => {
 const IS_WINDOWS = /win/i.test(navigator.platform);
 // SSH X11 转发：仅对 SSH 主机有意义；DISPLAY 仅允许回环（后端强制校验）
 const x11Forwarding = ref(false);
+/** SSH 连接成功后自动进入的远端路径（仅 SSH 主机使用） */
+const defaultPath = ref("");
 /** 本地 X Server DISPLAY，如 127.0.0.1:0.0 或 127.0.0.1:6000 */
 const x11Display = ref("");
 /** X11 认证 cookie（敏感，不回填明文；留空适配禁用访问控制的 X Server） */
@@ -205,6 +207,7 @@ watch(
       authMethod.value = h.authMethod || "password";
       selectedKeyId.value = h.keyId ?? "";
       selectedCredentialId.value = h.credentialId ?? "";
+      defaultPath.value = h.defaultPath ?? "";
       x11Forwarding.value = h.x11Forwarding ?? false;
       x11Display.value = h.x11Display ?? "";
       x11Cookie.value = ""; // cookie 敏感，不回填明文；留空表示沿用原值或禁用访问控制
@@ -222,6 +225,7 @@ watch(
       authMethod.value = "password";
       selectedKeyId.value = "";
       selectedCredentialId.value = "";
+      defaultPath.value = "";
       x11Forwarding.value = false;
       x11Display.value = "";
       x11Cookie.value = "";
@@ -309,6 +313,7 @@ const saveHost = (connect: boolean) => {
     keyId: effectiveAuthMethod === "key" || effectiveAuthMethod === "key_inline" ? selectedKeyId.value : undefined,
     // 显式传空串：编辑主机切回手动密码/密钥模式时清除旧 credentialId
     credentialId: effectiveAuthMethod === "credential" ? effectiveCredentialId : "",
+    defaultPath: defaultPath.value.trim(),
     x11Forwarding: x11Forwarding.value,
     x11Display: x11Display.value.trim(),
     x11Cookie: x11Cookie.value || undefined,
@@ -487,6 +492,15 @@ const gotoX11Settings = () => {
               v-model="hostRemark"
               :maxlength="HOST_REMARK_MAX"
               :placeholder="t('dialog.host.remarkPlaceholder')"
+              @keyup.enter="confirmHost"
+            />
+          </label>
+          <!-- SSH 默认进入路径：仅 SSH 主机展示，本地预设主机编辑时不显示 -->
+          <label v-if="!session.editingHostId || hostAddress.trim() || defaultPath" class="modal-row">
+            <span>{{ t("dialog.host.defaultPathLabel") }}</span>
+            <input
+              v-model="defaultPath"
+              :placeholder="t('dialog.host.defaultPathPlaceholder')"
               @keyup.enter="confirmHost"
             />
           </label>

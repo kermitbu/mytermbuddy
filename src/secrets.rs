@@ -560,6 +560,7 @@ mod tests {
             icon_color: String::new(),
             x11_forwarding: false,
             x11_display: String::new(),
+            default_path: String::new(),
             password: String::new(),
             key_data: String::new(),
             key_passphrase: String::new(),

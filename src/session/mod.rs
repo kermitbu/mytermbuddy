@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use portable_pty::Child;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::Sender;
 
@@ -1215,6 +1215,13 @@ pub fn create_ssh_session(
     } else {
         None
     };
+    // 主机默认进入路径按 host_id 从 hosts 表直查：所有 SSH 连接入口（普通连接 / 固定连接恢复 /
+    // 群发会话 / 文件面板新标签）统一生效，无需给 create_ssh_session 增加 IPC 参数。
+    // 显式 cwd 存在时由 ssh.rs 优先使用，此处查询仍安全但不会注入。
+    let default_path = app
+        .try_state::<crate::hosts::HostState>()
+        .and_then(|hs| crate::hosts::default_path_for_host(&hs, &host_id).ok())
+        .flatten();
     let params = ssh::SshConnectParams {
         host_id,
         display_name,
@@ -1227,6 +1234,7 @@ pub fn create_ssh_session(
         scrollback: config.scrollback_lines(),
         public_key: public_key.clone(),
         cwd,
+        default_path,
         x11,
     };
     let handle = ssh::spawn_ssh_session(&runtime, app, session_id.clone(), params);
