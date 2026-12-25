@@ -97,6 +97,12 @@
 | DEF-60 | P3 | 已修复 | Git 提交气泡功能区回车未过滤 IME 组字（待探针确认） | `GitAiToast.vue` |
 | DEF-61 | P3 | 已修复 | 断线会话仍可被文件面板/拖拽写入路径 | `TerminalCanvas.vue` |
 | DEF-62 | P1 | 已修复 | 编译输出视口停在历史上方或 IME 组字态时 Ctrl+C 无法中断程序 | `TerminalCanvas.vue` |
+| DEF-63 | P2 | 待修复 | 输入队列满时 Ctrl+C 被丢新策略静默丢弃 | `session/mod.rs`、`local.rs`、`TerminalCanvas.vue` |
+| DEF-64 | P1 | 待修复 | 右键菜单打开时 Esc 被捕获消费导致 `composing` 复位失效后全键盘无响应 | `TerminalCanvas.vue` |
+| DEF-65 | P2 | 待修复 | 无组字态下 `keyCode=229` 吞掉 Enter/Backspace/方向键等非空格按键 | `TerminalCanvas.vue` |
+| DEF-66 | P2 | 待修复 | AI 模式下组字态 Ctrl+C 既不退出 AI 也不发中断 | `TerminalCanvas.vue` |
+| DEF-67 | P2 | 待修复 | 右键菜单外点击关闭后未归还终端焦点，后续按键无响应 | `TerminalCanvas.vue` |
+| DEF-68 | P3 | 待修复 | 自定义快捷键与 shell 键位冲突时对应终端按键永不送达 | `App.vue`、`TerminalCanvas.vue`、`config.rs` |
 
 登记基线：2026-12-18，`dev` 分支工作区（DEF-19 涉及位置行号以 2026-12-24 工作区为基线；DEF-23 起以 2026-12-25 评审清单核对时的代码为基线，评审原文中重复出现的 F-01~F-12 编号按组区分，其中「群发栏重复触发」两条已合并为 DEF-48）。
 
@@ -1268,3 +1274,75 @@
   - 根因确认：`onKeydown` 组字守卫在 `composing` / `keyCode=229` 时先于所有控制键 return，且 `sendKey` 直接透传 `e.key`（组字态可能为 `"Process"`，Rust `key_event_to_bytes` 返回 None）；另 Ctrl+C/Esc 分支缺 `scrollToPrompt()`，视口停历史上方时看不到中断结果。
   - 实际改动落点：`frontend/src/components/TerminalCanvas.vue` 新增 `isInterrupt`（按 `Ctrl+C` 与 `KeyC` 物理键位兜底），组字态命中中断时复位 `composing` 并放行，229/isComposing 守卫豁免中断，`sendKey` 对中断归一化为 `key: "c"`，Ctrl+C/Esc 分支补 `scrollToPrompt()`。
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC4 需实机确认——检查点：① `mvn clean package` 期间向上滚屏后按 Ctrl+C 回到提示符并中断；② 中文输入法组字中按 Ctrl+C 中断成功；③ 组字输入中文与 `Ctrl+Shift+C` 复制不回归。
+
+### DEF-63（P2）输入队列满时 Ctrl+C 被丢新策略静默丢弃
+- 状态：待修复
+- 发现：2026-12-25（Ctrl+C 无反应专项审读）
+- 影响范围：本地 PTY / SSH 会话在高频输入或后台 task 阻塞时的中断信号
+- 涉及位置：`src/session/mod.rs` `SessionRegistry::send_input`（:163）、`handle_input`（:1191）；`src/channel.rs` `CHANNEL_CAP=256`（:14）；`src/session/local.rs` `term_task` 输入分支（:1086）；`frontend/src/components/TerminalCanvas.vue` `sendKey`（:4757-4765）
+- 触发条件 / 复现步骤：`input_tx`（容量 256）因大量在途输入或 `term_task` 同步 `writer.write_all` 阻塞而填满时按 Ctrl+C。
+- 实际 vs 预期：实际 `try_send` 丢新直接丢弃 `0x03`，`handle_input` 返回 Err 被前端 `.catch(() => {})` 静默吞掉，Ctrl+C 无反应且无任何提示；预期中断信号不被普通输入挤出，至少有一条优先通道保证送达。
+- 根因：普通输入与中断信号共用容量 256 的丢新队列，且前端吞掉 IPC 失败；代码路径已确认，实机触发需构造队列饱和场景。
+- 修复方向：给 `SessionHandle` 增加容量 1 的中断专用通道，`0x03` 在 `input_tx` 满时走该通道并由后台 task 优先写出（热路径避免 Vec clone）；或至少把 IPC 失败反馈给用户。
+- 验收标准：AC1 构造 `input_tx` 饱和后发送 `0x03`，后台仍写出 `0x03`；AC2 常规输入顺序与零 clone 不回归；AC3 本地与 SSH 会话均适用。
+- 修复记录：
+
+### DEF-64（P1）右键菜单打开时 Esc 被捕获消费，导致 `composing` 复位失效后全键盘无响应
+- 状态：待修复
+- 发现：2026-12-25（Ctrl+C 无反应专项审读，关联 DEF-53 修复的交互风险）
+- 影响范围：IME 组字态下打开终端右键菜单并按 Esc 关闭的场景
+- 涉及位置：`frontend/src/components/TerminalCanvas.vue` `onGlobalKeydown`（:6182-6188，DEF-53 新增 `stopPropagation`）、`onKeydown` `isDismissKey` 复位（:4318-4331）与 `if (composing) return`（:4341）
+- 触发条件 / 复现步骤：中文输入法处于组字态时调出终端右键菜单，按 Esc 关闭菜单，随后继续输入或按回车。
+- 实际 vs 预期：实际捕获阶段 `onGlobalKeydown` 消费 Esc 并 `stopPropagation`，`onKeydown` 的 `isDismissKey` 复位不执行，`composing` 保持 true，后续所有按键（除 DEF-62 已豁免的 Ctrl+C）都被组字守卫吞掉，表现为全键盘无响应；预期 Esc 关菜单的同时复位组字态。
+- 根因：DEF-53 的菜单 Esc 消费与 IME 组字态复位共用同一按键但分别位于捕获/冒泡阶段，互不感知；代码路径已确认，实机触发时机需探针。
+- 修复方向：在 `onGlobalKeydown` 消费 Esc 时同步复位 `composing`（与 `isDismissKey` 共用同一复位逻辑），或让 `onKeydown` 在菜单打开时也能收到 Esc 的复位信号。
+- 验收标准：AC1 组字态打开右键菜单按 Esc 后，中文输入与回车正常响应；AC2 DEF-53「Esc 只关菜单不向 shell 发 ESC」不回归；AC3 常规组字 Esc 取消不回归。
+- 修复记录：
+
+### DEF-65（P2）无组字态下 `keyCode=229` 吞掉 Enter/Backspace/方向键等非空格按键
+- 状态：待修复
+- 发现：2026-12-25（Ctrl+C 无反应专项审读）
+- 影响范围：中文输入法开启但未实际组字时的终端键盘输入
+- 涉及位置：`frontend/src/components/TerminalCanvas.vue` `onKeydown`（:4343-4346）
+- 触发条件 / 复现步骤：微软拼音等输入法在「无组字」状态下给 Enter / Backspace / 方向键等打上 `keyCode=229` 或 `isComposing=true` 时按键。
+- 实际 vs 预期：实际守卫仅对空格做例外，其余按键一律 return，表现为「回车/退格/方向键无反应」；预期只吞真实组字期间的按键，控制键与编辑键仍可达 shell。
+- 根因：以 `keyCode=229` 作为组字判据过宽，而组件 `composing` 才是权威标记；代码路径已确认，具体输入法事件序列待探针（DEF-55/DEF-60 同属此类）。
+- 修复方向：以 `composing` 为主判据，对 `keyCode=229` 且非组字态的控制键/编辑键放行（或按 `e.code` 与 `isComposing` 组合精确判定）。
+- 验收标准：AC1 输入法无组字态下 Enter/Backspace/方向键正常送达终端；AC2 真实拼音组字不干扰输入法候选窗；AC3 中文上屏不回归。
+- 修复记录：
+
+### DEF-66（P2）AI 模式下组字态 Ctrl+C 既不退出 AI 也不发中断
+- 状态：待修复
+- 发现：2026-12-25（Ctrl+C 无反应专项审读）
+- 影响范围：AI 辅助输入行激活且中文输入法组字态时的中断信号
+- 涉及位置：`frontend/src/components/TerminalCanvas.vue` `onAiKeydown`（:3533-3575，Ctrl+C 判定 :3567-3575）与 `onKeydown` `aiActive` 分支（:4362 附近）
+- 触发条件 / 复现步骤：进入 AI 模式，中文输入法组字中（WebView2 报 `e.key="Process"` / `keyCode=229`）按 Ctrl+C。
+- 实际 vs 预期：实际 `onAiKeydown` 先 `preventDefault/stopPropagation`，Ctrl+C 判定用 `e.key.toLowerCase() === "c"` 未命中 `"process"`，也不发 `0x03`，表现为 Ctrl+C 完全无反应；预期退出 AI 模式（与正常 Ctrl+C 一致）或发出中断。
+- 根因：DEF-62 的 `isInterrupt`/`KeyC` 兜底只加在普通终端 `onKeydown`，AI 模式提前劫持了键盘且仍只按 `e.key` 判定；代码路径已确认。
+- 修复方向：让 `onAiKeydown` 复用中断判定（`e.code === "KeyC"` 兜底），组字态 Ctrl+C 时复位 `composing` 并走 AI 退出。
+- 验收标准：AC1 AI 模式组字态按 Ctrl+C 退出 AI 输入行且无残留组字态；AC2 普通 AI 模式 Ctrl+C 退出不回归；AC3 AI 输入行中文输入与上屏不回归。
+- 修复记录：
+
+### DEF-67（P2）右键菜单外点击关闭后未归还终端焦点，后续按键无响应
+- 状态：待修复
+- 发现：2026-12-25（Ctrl+C 无反应专项审读）
+- 影响范围：终端右键菜单打开后点击菜单外非聚焦区域
+- 涉及位置：`frontend/src/components/TerminalCanvas.vue` `closeCtxMenu`（:6155-6164）、`onGlobalPointerDown`（:6165-6170）、菜单项点击后的焦点归还（:6209-6212）
+- 触发条件 / 复现步骤：打开终端右键菜单，点击菜单外的空白区域 / 状态栏等非聚焦元素关闭菜单，然后直接打字或按 Ctrl+C。
+- 实际 vs 预期：实际菜单项点击路径显式 `imeEl.value?.focus()` 归还焦点，但菜单外点击只调 `closeCtxMenu()` 不放回焦点，焦点可能落到 body，后续按键到不了绑定在 `.term-ime` 的 `onKeydown`，表现为全部按键无反应；预期关闭菜单后焦点回到终端 IME 承载层。
+- 根因：焦点归还只写在菜单项点击分支，未统一到菜单关闭入口；代码路径已确认，WebView2 点击非聚焦元素的实际焦点落点需实机探针。
+- 修复方向：在 `closeCtxMenu()` 或 `onGlobalPointerDown` 关闭菜单后统一归还 IME 焦点（仅当菜单确曾打开且点击目标不属于其它输入控件）。
+- 验收标准：AC1 菜单外点击关闭后直接打字/Ctrl+C 可送达终端；AC2 点击其它输入框关闭菜单时不抢走该输入框焦点；AC3 菜单项点击后的焦点归还与 Esc 关闭不回归。
+- 修复记录：
+
+### DEF-68（P3）自定义快捷键与 shell 键位冲突时对应终端按键永不送达
+- 状态：待修复
+- 发现：2026-12-25（Ctrl+C 无反应专项审读）
+- 影响范围：用户在设置页把应用快捷键改成与常用 shell 控制键相同的组合
+- 涉及位置：`frontend/src/App.vue` `onGlobalShortcut`（:192-264，捕获阶段）、`frontend/src/components/TerminalCanvas.vue` `onKeydown` 配置化快捷键段（:4367-4399）、`src/config.rs` `ShortcutConfig`（:71-97）
+- 触发条件 / 复现步骤：把 `shortcuts.copy` 改成 `Ctrl+C`（或把 `closeTab` 改成 `Ctrl+D`、`clearScreen` 改成 `Ctrl+L` 等），在终端中按该组合。
+- 实际 vs 预期：实际应用快捷键优先于终端字节透传，对应 `0x03` / `0x04` 等永不写入 PTY，表现为「Ctrl+C 中断无反应」；默认配置（`copy=Ctrl+Shift+C`）无此问题，预期设置在检测到占用 shell 保留控制键时给出警告或阻止。
+- 根因：配置化快捷键与终端透传共用命名空间且无冲突校验；代码路径已确认。
+- 修复方向：设置页保存/合并快捷键时对保留终端控制键（如 `Ctrl+C`/`Ctrl+D`）做冲突提示，或在配置文档中明确该行为；不改动默认透传优先级。
+- 验收标准：AC1 把 copy 配为 `Ctrl+C` 时设置页给出明确冲突提示；AC2 默认配置下 Ctrl+C 仍为 SIGINT、Ctrl+Shift+C 仍为复制；AC3 其它自定义快捷键不受影响。
+- 修复记录：
