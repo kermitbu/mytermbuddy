@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-65：无组字态下 `keyCode=229` 吞掉 Enter/Backspace/方向键
+- 背景/动机：微软拼音等输入法在「无组字」状态下也会给 Enter、Backspace、方向键等打上 `keyCode=229` 或 `isComposing=true`，而 `onKeydown` 仅对空格豁免，导致这些键全部被吞、表现为「按键无反应」。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 保持组件 `composing` 为组字权威标记；在无真实组字且命中 `isComposing || keyCode === 229` 时，放行空格、Enter、Backspace、Delete、Tab、Escape、Home/End/PageUp/PageDown 与方向键，组字候选期的 `"Process"`/`"Unidentified"` 等仍交还输入法；Ctrl+C 中断豁免不变。
+- 约束与权衡：只放宽无组字态的控制/编辑键，避免把输入法候选键误发给 shell；不新增 IPC / 配置 / 快捷键 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-65 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 输入法无组字态下 Enter/Backspace/方向键正常送达终端；AC2 真实拼音组字不干扰候选窗；AC3 中文上屏不回归。
+
 ## 2026-12-25 修复 DEF-63：输入队列饱和时 Ctrl+C 被丢新策略静默丢弃
 - 背景/动机：`SessionRegistry::send_input` 将 `0x03` 与普通输入共用容量 256 的丢新队列，编译高频输出或大量在途输入把队列填满时，Ctrl+C 直接被丢弃且 IPC 错误被前端静默吞掉。
 - 关键改动点：`src/session/mod.rs` `SessionHandle` 新增容量 1 的 `interrupt_tx: Sender<()>`，`send_input` 对 `0x03` 走中断优先通道（Full 视为已有中断在途，重复 Ctrl+C 幂等）；`src/session/local.rs` 与 `src/session/ssh.rs` 后台循环改为 `biased` select 并优先消费 `interrupt_rx` 写出 `0x03`，普通输入仍走原 FIFO。
@@ -205,18 +212,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-34 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 模拟 pointercancel 后状态/ghost/高亮清理且 dockSide 不变；AC2 后续悬停无残留 ghost；AC3 正常拖拽 dock 不回归。
 
-## 2026-12-25 修复 DEF-33：应用菜单打开命令中心后关闭焦点无法归还终端
-- 背景/动机：从应用菜单打开命令中心时 `restoreFocus` 记录的是即将被 v-if 卸载的 `.tb-menu-item`，关闭后 `focus()` 无效，焦点落到 body，终端收不到键。
-- 关键改动点：`frontend/src/components/CommandCenter.vue` 新增 `visibleImeEl()`，`close()` 与 `runItem()` 在 `restoreFocus` 已脱离 DOM 时回退聚焦可见终端 IME 承载层。
-- 约束与权衡：只在焦点目标失效时回退，不更改正常焦点归还路径；不改菜单显隐逻辑；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-33 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 应用菜单打开命令中心 Esc 关闭后输入送达终端；AC2 点遮罩与执行条目回退正常；AC3 终端快捷键入口不回归。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 241 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 242 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

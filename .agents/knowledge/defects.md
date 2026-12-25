@@ -99,7 +99,7 @@
 | DEF-62 | P1 | 已修复 | 编译输出视口停在历史上方或 IME 组字态时 Ctrl+C 无法中断程序 | `TerminalCanvas.vue` |
 | DEF-63 | P2 | 已修复 | 输入队列满时 Ctrl+C 被丢新策略静默丢弃 | `session/mod.rs`、`local.rs`、`ssh.rs` |
 | DEF-64 | P1 | 已修复 | 右键菜单打开时 Esc 被捕获消费导致 `composing` 复位失效后全键盘无响应 | `TerminalCanvas.vue` |
-| DEF-65 | P2 | 待修复 | 无组字态下 `keyCode=229` 吞掉 Enter/Backspace/方向键等非空格按键 | `TerminalCanvas.vue` |
+| DEF-65 | P2 | 已修复 | 无组字态下 `keyCode=229` 吞掉 Enter/Backspace/方向键等非空格按键 | `TerminalCanvas.vue` |
 | DEF-66 | P2 | 待修复 | AI 模式下组字态 Ctrl+C 既不退出 AI 也不发中断 | `TerminalCanvas.vue` |
 | DEF-67 | P2 | 待修复 | 右键菜单外点击关闭后未归还终端焦点，后续按键无响应 | `TerminalCanvas.vue` |
 | DEF-68 | P3 | 待修复 | 自定义快捷键与 shell 键位冲突时对应终端按键永不送达 | `App.vue`、`TerminalCanvas.vue`、`config.rs` |
@@ -1306,7 +1306,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 组字态打开右键菜单按 Esc 后中文输入与回车正常；AC2 Esc 只关菜单不向 shell 发 ESC；AC3 常规组字 Esc 取消不回归。
 
 ### DEF-65（P2）无组字态下 `keyCode=229` 吞掉 Enter/Backspace/方向键等非空格按键
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（Ctrl+C 无反应专项审读）
 - 影响范围：中文输入法开启但未实际组字时的终端键盘输入
 - 涉及位置：`frontend/src/components/TerminalCanvas.vue` `onKeydown`（:4343-4346）
@@ -1316,6 +1316,9 @@
 - 修复方向：以 `composing` 为主判据，对 `keyCode=229` 且非组字态的控制键/编辑键放行（或按 `e.code` 与 `isComposing` 组合精确判定）。
 - 验收标准：AC1 输入法无组字态下 Enter/Backspace/方向键正常送达终端；AC2 真实拼音组字不干扰输入法候选窗；AC3 中文上屏不回归。
 - 修复记录：
+  - 根因确认：`onKeydown` 组字守卫仅对空格豁免 `isComposing || keyCode === 229`，微软拼音等输入法在「无组字」状态下给控制/编辑键打 229 时一律 return，按键到不了 `sendKey`。
+  - 实际改动落点：`frontend/src/components/TerminalCanvas.vue` 以 `composing` 为权威判据，无真实组字且命中 229/isComposing 时仅放行空格、Enter、Backspace、Delete、Tab、Escape、Home/End/PageUp/PageDown 与方向键；组字候选期 `"Process"`/`"Unidentified"` 等仍交还输入法，Ctrl+C 中断豁免不变。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 无组字态下 Enter/Backspace/方向键送达终端；AC2 真实拼音组字候选窗不受干扰；AC3 中文上屏不回归。
 
 ### DEF-66（P2）AI 模式下组字态 Ctrl+C 既不退出 AI 也不发中断
 - 状态：待修复

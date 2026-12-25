@@ -4350,14 +4350,27 @@ const onKeydown = (e: KeyboardEvent) => {
     if (isDismissKey) return;
   }
   // IME 组字中（拼音/仮名尚未上屏）：不能 preventDefault，否则输入法候选窗与上屏被打断，
-  // 表现为「无法输入中文」。keyCode 229 是部分浏览器组字期间 keydown 的标记。
-  // 例外：空格。部分输入法（如微软拼音）在「无组字」状态下也会给空格打上 229/isComposing，
-  // 按 229 一律丢弃会导致命令行里敲不出空格（表现为「按空格光标不前进」）；
-  // 组件自己的 composing 标记才是组字权威（compositionstart/end 维护），
-  // 没有真实组字时空格照常作为普通字符下发，组字中仍由 composing 拦下。
+  // 表现为「无法输入中文」。组件自己的 composing 标记才是组字权威（compositionstart/end 维护）。
+  // 微软拼音等输入法在「无组字」状态下也会给空格、Enter、Backspace、方向键打上 229/isComposing，
+  // 若按 229 一律丢弃，这些键就会无反应（DEF-65）：仅在无真实组字时放行控制/编辑键，
+  // 组字候选期间的 "Process"/"Unidentified" 等仍交还输入法处理。
   // Ctrl+C 例外：中断信号须穿透组字态，否则卡在 composing 时无法终止前台程序。
   if (composing) return;
-  if (!isInterrupt && (e.isComposing || e.keyCode === 229) && e.key !== " ") return;
+  if (!isInterrupt && (e.isComposing || e.keyCode === 229)) {
+    const isEditOrControlKey =
+      e.key === " " ||
+      e.key === "Enter" ||
+      e.key === "Backspace" ||
+      e.key === "Delete" ||
+      e.key === "Tab" ||
+      e.key === "Escape" ||
+      e.key === "Home" ||
+      e.key === "End" ||
+      e.key === "PageUp" ||
+      e.key === "PageDown" ||
+      e.key.startsWith("Arrow");
+    if (!isEditOrControlKey) return;
+  }
   // 用回车从输入法候选窗选词：compositionend 会紧跟一个 Enter keydown，必须吞掉。
   // 只在「刚有文本上屏」+「与 compositionend 属于同一手势」时吞一次：
   // 选词上屏（空格/数字）后用户紧接着按下的真实回车是独立手势，不能被误吞；
