@@ -68,7 +68,7 @@
 | DEF-31 | P2 | 已修复 | 切换主标签主机后子标签栏溢出箭头状态不刷新 | `tabBarScroll.ts`、`PaneView.vue` |
 | DEF-32 | P2 | 已修复 | 重启后丢失上次保存的非 sessions 侧栏面板，右栏常被关闭 | `panelStore.ts` |
 | DEF-33 | P2 | 已修复 | 从标题栏应用菜单打开命令中心后关闭，焦点无法归还终端 | `CommandCenter.vue`、`TitleBar.vue` |
-| DEF-34 | P2 | 待修复 | dock 拖拽缺少 pointercancel/lostpointercapture，状态与 ghost 卡死 | `ActivityBar.vue`、`SidePanel.vue`、`App.vue` |
+| DEF-34 | P2 | 已修复 | dock 拖拽缺少 pointercancel/lostpointercapture，状态与 ghost 卡死 | `ActivityBar.vue`、`SidePanel.vue`、`App.vue` |
 | DEF-35 | P2 | 待修复 | StatusTips 淡出期间池变化/页面隐藏后提示透明可达 30 秒 | `StatusTips.vue` |
 | DEF-36 | P3 | 待修复 | fastTooltip 目标元素被移除后气泡残留或显示在左上角 | `fastTooltip.ts` |
 | DEF-37 | P3 | 待修复 | 状态栏编码/语言上弹菜单可同时打开并重叠 | `StatusBar.vue` |
@@ -834,7 +834,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 应用菜单打开命令中心并 Esc 关闭后直接输入送达终端；② 点遮罩与执行条目后焦点回退正常；③ 终端快捷键打开/关闭不回归。
 
 ### DEF-34（P2）dock 拖拽缺少 pointercancel/lostpointercapture，状态与 ghost 卡死
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：ActivityBar 图标与 SidePanel 标题栏的拖拽 dock
 - 涉及位置：`frontend/src/components/ActivityBar.vue`（基线 :94-135、:220-223）；`frontend/src/components/SidePanel.vue`（基线 :73-112、:185-187）；`frontend/src/App.vue`（基线 :350-357、:400-419）
@@ -844,6 +844,9 @@
 - 修复方向：补 `pointercancel` / `lostpointercapture` 统一收尾事件，全局 `pointerup`/`pointercancel` 也清 ghost 与高亮。
 - 验收标准：AC1 模拟 pointercancel 后 `.dragging`、ghost、dockHint 全部清理且不改 dockSide；AC2 后续悬停图标不再移动残留 ghost；AC3 正常拖拽 dock 不回归。
 - 修复记录：
+  - 根因确认：ActivityBar / SidePanel 只监听 `pointerup`，`pointercancel` 或捕获丢失时 `dragging` 卡 true 且不派发 `dock-drag-end`；App.vue 全局 `pointerup` 只清 `dockHint` 不清 `draggingGhost`。
+  - 实际改动落点：`frontend/src/components/ActivityBar.vue` 与 `SidePanel.vue` 新增 `onIconPointerCancel` / `onHeaderPointerCancel` 并绑定 `pointercancel` / `lostpointercapture`，取消时派发 `dock-drag-cancel`；`frontend/src/App.vue` 监听 `dock-drag-cancel` 复用 `onDockDragEnd()`，且全局 `pointerup` 一并清 `draggingGhost`。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 拖拽中触发 pointercancel 后 `.dragging`、ghost、高亮全部清理且 dockSide 不变；② 后续悬停不再移动残留 ghost；③ 正常拖拽 dock 不回归。
 
 ### DEF-35（P2）StatusTips 淡出期间池变化/页面隐藏后提示透明可达 30 秒
 - 状态：待修复

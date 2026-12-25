@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-34：dock 拖拽补 pointercancel/lostpointercapture 收尾
+- 背景/动机：ActivityBar / SidePanel 拖拽只监听 `pointerup`，取消或捕获丢失时 `dragging`、`.dragging` 样式与 ghost 卡死，后续悬停继续移动 ghost。
+- 关键改动点：`frontend/src/components/ActivityBar.vue`、`SidePanel.vue` 新增取消处理并绑定 `pointercancel` / `lostpointercapture`，派发 `dock-drag-cancel`；`frontend/src/App.vue` 监听该事件并清 ghost，全局 `pointerup` 也一并清 `draggingGhost`。
+- 约束与权衡：取消时仅清理状态与预览，不改动 dockSide；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-34 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 模拟 pointercancel 后状态/ghost/高亮清理且 dockSide 不变；AC2 后续悬停无残留 ghost；AC3 正常拖拽 dock 不回归。
+
 ## 2026-12-25 修复 DEF-33：应用菜单打开命令中心后关闭焦点无法归还终端
 - 背景/动机：从应用菜单打开命令中心时 `restoreFocus` 记录的是即将被 v-if 卸载的 `.tb-menu-item`，关闭后 `focus()` 无效，焦点落到 body，终端收不到键。
 - 关键改动点：`frontend/src/components/CommandCenter.vue` 新增 `visibleImeEl()`，`close()` 与 `runItem()` 在 `restoreFocus` 已脱离 DOM 时回退聚焦可见终端 IME 承载层。
@@ -280,24 +287,11 @@ computing gzip size...
 - 知识同步：`.agents/knowledge/frontend-map.md` 补充 `contentHighlight.ts` 链接表与 `TerminalCanvas.vue` 链接交互；`.agents/knowledge/ipc-and-events.md` 补充 `local_open` 的 `~` 展开语义；`docs/KEYMAP.md` 补充 `Ctrl+左键` 交互说明。
 - 验证：`cargo fmt --all -- --check` 通过；`cargo test local_fs::tests::` 16 项通过；`cargo clippy --all-targets --all-features -- -D warnings` 零告警；`npm --prefix ./frontend run build` 通过（vue-tsc 零 error）。需实机确认：①Ctrl+悬停 URL / `/...` / `~/...` / `C:\...` 显示主题色下划线与手型，松开 Ctrl 或移开恢复；②Ctrl+左键 URL 用默认浏览器打开，存在的文件 / 目录按系统默认方式打开，`~/` 展开正确，不存在的路径仅控制台记录且不弹阻塞框；③关闭「内容高亮」或配置自定义规则后链接悬停与跳转仍生效；④alt-screen（vim/htop）与鼠标上报模式不拦截 Ctrl+左键，退出后恢复；⑤普通选区 / 拖拽 / 双击 / 三击 / 右键 / 滚轮 / 复制行为不变，Ctrl+左键命中链接不产生新选区；⑥折叠视图、滚动、宽字符（CJK）与深/浅主题切换下下划线与点击列对齐；⑦URL 尾随中英文标点不会带进目标地址。
 
-## 2026-12-21 终端内容智能配色：日志级别 / 数字 / 时间戳 / IP / 路径与自定义规则
-- 背景/动机：终端日志整屏同色时很难扫读定位关键内容；对标 WindTerm 实现语义着色，同时不能破坏 ls --color、git diff 等已有 ANSI 配色，也不改后端快照与 IPC 热路径。
-- 关键改动点：
-  - `src/config.rs`：`AppConfig` 新增 `content_highlight`（默认 true）与 `content_highlight_rules: Vec<ContentHighlightRule>`（`pattern` + `color`，最多 32 条、正则 ≤256 字符）；`sanitize` 去空白、颜色转小写并校验为色板名或 `#rrggbb`；YAML 模板输出注释与块列表。
-  - `frontend/src/lib/contentHighlight.ts`（新增）：内置模式按优先级抢占（自定义规则 > 时间戳 > IPv4 > URL / Windows / Unix 路径 > 日志级别整词（排除 `error.log` 这类带扩展名的文件名）> 数字 / 十六进制 / 百分比），输出 `[c0,c1,slot]` 显示列片段表；按 `(sessionId, 行文本 FNV 指纹 + 长度)` 缓存，单会话最多 2048 行，规则变更或 tab 卸载时清理；非法正则编译为 null 永不命中。
-  - `frontend/src/components/TerminalCanvas.vue`：`drawLineText` / `drawPieceSplit` 只把片段颜色作用在「前景与背景均为默认色」的 run 上，已有 ANSI 显式颜色的单元格保持原色；alt-screen 与总开关关闭时跳过着色；命令粗体重绘同步跟随片段颜色；内置类别色取主题语义色 / 终端色板，自定义色板名按主题明暗解析，切换主题即时刷新；选区 / 搜索 / 标记叠加层与复制文本不受影响。
-  - `frontend/src/theme/theme.ts`：新增 `RULE_SWATCHES` 色板与 `resolveRuleColor`（色板名按 dark/light 取可读变体，`#rrggbb` 原样返回）。
-  - `frontend/src/stores/configStore.ts`：`AppConfig` / `DEFAULT_CONFIG` / `normalize` 增加两个字段；监听规则变化调用 `setContentHighlightRules` 重编译并清缓存。
-  - `frontend/src/components/SettingsPage.vue` + `frontend/src/lib/i18n.ts`：「终端」分组新增「内容高亮」总开关与自定义规则编辑器（正则输入、色点、色板下拉、删除、最多 32 条），非法正则标红并提示行号但不阻断保存；中英文案补齐。
-- 约束与权衡：着色只作用于默认前景/背景的单元格，代价是 logback 等自带颜色的日志框架中关键字不会被重复染色，换来 ls / git diff / 彩色框架输出不被破坏（AC5）；逐行指纹缓存避免每帧跑正则，终端热路径无 clone、无新增依赖、无新快捷键。
-- 知识同步：`.agents/knowledge/data-and-storage.md` 补充 `contentHighlight` / `contentHighlightRules` 字段与颜色约束；`.agents/knowledge/frontend-map.md` 补充 `contentHighlight.ts`、`TerminalCanvas.vue` 着色说明与 `theme.ts` 色板。
-- 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零告警、`cargo test config::` 14 项通过（含新增 sanitize 与 YAML 往返测试）、`npm --prefix ./frontend run build` 通过（vue-tsc 零 error）。需实机确认：①设置页开关关闭后新旧输出立即恢复原色；②ERROR/WARN/INFO 行整词着色且 `errorbar` 不被误染；③数字 / 百分比 / 0x 十六进制为统一弱对比色，时间戳 / IPv4 / 路径 / URL 各自区分；④ls --color、git diff 与 vim/htop 行为不受影响；⑤自定义正则命中着色、非法正则标红提示且被忽略；⑥选区 / 搜索高亮 / 手动标记 / 命令粗体叠加正常、复制文本不变；⑦cat 大日志滚动流畅、切换深浅主题着色即时跟随。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 212 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 213 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

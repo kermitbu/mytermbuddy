@@ -354,6 +354,7 @@ const onGlobalPointerUp = () => {
     document.body.style.userSelect = "";
   }
   dockHint.value = null;
+  draggingGhost.value = null;
 };
 
 // ========== 拖拽 dock 高亮 + ghost 预览 ==========
@@ -425,6 +426,7 @@ if (typeof window !== "undefined") {
   window.addEventListener("pointercancel", onGlobalPointerUp);
   window.addEventListener("dock-drag-move", onDockDragMove as EventListener);
   window.addEventListener("dock-drag-end", onDockDragEnd as EventListener);
+  window.addEventListener("dock-drag-cancel", onDockDragEnd as EventListener);
   window.addEventListener("dock-drag-start", onDockDragStart as EventListener);
 }
 </script>

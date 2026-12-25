@@ -111,6 +111,15 @@ const onHeaderPointerUp = (e: PointerEvent) => {
   window.dispatchEvent(new CustomEvent("dock-drag-end"));
 };
 
+/** 拖拽取消（pointercancel / 捕获丢失）：清理状态与 ghost，不改 dockSide */
+const onHeaderPointerCancel = () => {
+  if (!dragging.value) return;
+  dragging.value = false;
+  const wasDragging = didDrag.value;
+  didDrag.value = false;
+  if (wasDragging) window.dispatchEvent(new CustomEvent("dock-drag-cancel"));
+};
+
 // ===== 覆盖式渐变滚动条 =====
 // WebView2 原生滚动条无法过渡动画，悬停显隐是瞬间跳变；这里扫描侧栏内所有
 // 滚动容器，为每个容器叠加自绘 thumb（细节见 overlayScrollbar.ts）。
@@ -212,6 +221,8 @@ onBeforeUnmount(() => {
       @pointerdown="onHeaderPointerDown"
       @pointermove="onHeaderPointerMove"
       @pointerup="onHeaderPointerUp"
+      @pointercancel="onHeaderPointerCancel"
+      @lostpointercapture="onHeaderPointerCancel"
     >
       <span class="panel-icon" v-html="getPanelIconSvg(panel.id)" />
       <span class="panel-title">{{ t(`panel.${panel.id}.title`) }}</span>
