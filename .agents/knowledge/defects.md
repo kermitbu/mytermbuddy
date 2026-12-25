@@ -74,7 +74,7 @@
 | DEF-37 | P3 | 已修复 | 状态栏编码/语言上弹菜单可同时打开并重叠 | `StatusBar.vue` |
 | DEF-38 | P3 | 已修复 | 分屏条拖拽未跟踪 pointerId/buttons，全局监听无卸载清理 | `App.vue` |
 | DEF-39 | P3 | 已修复 | 标题栏手动拖拽兜底在异步 reject 晚于松手时监听与 `.dragging` 泄漏 | `TitleBar.vue` |
-| DEF-40 | P3 | 待修复 | 按住 Esc 自动重复会连续关闭多层 `v-esc-close` 弹窗 | `escClose.ts` |
+| DEF-40 | P3 | 已修复 | 按住 Esc 自动重复会连续关闭多层 `v-esc-close` 弹窗 | `escClose.ts` |
 | DEF-41 | P1 | 已修复 | 编辑凭据认证主机切回手动密码失效 | `NewHostDialog.vue`、`sessionStore.ts` |
 | DEF-42 | P2 | 已修复 | SftpPanel 切 tab/并发导航时列表响应乱序覆盖 | `SftpPanel.vue` |
 | DEF-43 | P2 | 已修复 | DirComparePanel 删除失败仍清空选择集且列表残留 | `DirComparePanel.vue`、`dirCompareStore.ts` |
@@ -924,7 +924,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认（原生 reject 时序待探针）——检查点：① reject 晚于 mouseup 不启动手动拖拽、无残留监听；② 拖拽中卸载清理监听；③ 正常原生与兜底拖拽不回归。
 
 ### DEF-40（P3）按住 Esc 自动重复会连续关闭多层 `v-esc-close` 弹窗
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：同时打开两层及以上 `v-esc-close` 弹窗
 - 涉及位置：`frontend/src/lib/escClose.ts` `onKeydown`（基线 :24-33）
@@ -934,6 +934,9 @@
 - 修复方向：在 `onKeydown` 忽略 `e.repeat`，并在关闭时阻止同次 keydown 继续传播。
 - 验收标准：AC1 两层弹窗打开时按住 Esc 仅关闭最上层；AC2 松开再按 Esc 才关闭下一层；AC3 单次 Esc 关闭行为与输入法组字守卫不回归。
 - 修复记录：
+  - 根因确认：`onKeydown` 未判断 `e.repeat`，按住 Esc 的每次自动重复都取栈顶关闭一层。
+  - 实际改动落点：`frontend/src/lib/escClose.ts` `onKeydown` 入口增加 `e.repeat` 过滤。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 两层弹窗按住 Esc 仅关最上层；② 松开再按才关下一层；③ 单次 Esc 与输入法组字守卫不回归。
 
 ### DEF-41（P1）编辑凭据认证主机切回手动密码失效
 - 状态：已修复

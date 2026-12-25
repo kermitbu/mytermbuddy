@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-40：v-esc-close 忽略 Esc 自动重复
+- 背景/动机：按住 Esc 自动重复时每次 keydown 都取栈顶关闭一层，导致一次按键连关多层弹窗。
+- 关键改动点：`frontend/src/lib/escClose.ts` `onKeydown` 入口增加 `e.repeat` 过滤，一次按键只关最上层。
+- 约束与权衡：只忽略重复事件，不改弹窗栈、输入法组字守卫与 `data-esc-ignore` 行为；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-40 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 两层弹窗按住 Esc 仅关最上层；AC2 松开再按才关下一层；AC3 单次 Esc 与组字守卫不回归。
+
 ## 2026-12-25 修复 DEF-39：标题栏手动拖拽兜底补松手与卸载守卫
 - 背景/动机：原生 `startDragging()` 若在 mouseup 后 reject，`beginManualDrag` 仍设置 `dragging=true` 并挂永久 document 监听；组件卸载亦未清理。
 - 关键改动点：`frontend/src/components/TitleBar.vue` `beginManualDrag` 在 `e.buttons === 0` 时直接返回；`onUnmounted` 调用 `onDragEnd()` 对称清理监听与 `.dragging`。
@@ -205,18 +212,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-51 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 `  gi` 采用 `git status` 后屏幕与 PTY 执行一致；AC2 幽灵文字与采用结果一致；AC3 Alt+Enter 提交与历史登记一致；AC4 无前导空格与 cd/参数补全不回归。
 
-## 2026-12-25 修复 DEF-48：群发栏重复触发、异步清空新输入与失败未捕获
-- 背景/动机：群发命令在途时再次回车/点击会重复发送，await 后清空输入会抹掉等待期间新键入内容，IPC 失败产生未捕获 rejection 且无提示。
-- 关键改动点：`frontend/src/components/BroadcastBar.vue` 新增 `sending` 在途锁与 `showSendTip`，await 前快照并清空本次输入、按钮在途禁用，catch 提示失败并 finally 释放锁；`frontend/src/lib/i18n/{zh,en}-dialogs.ts` 补 `broadcast.sendFailed` 文案。
-- 约束与权衡：仅改群发栏提交编排，不改后端群发语义；IME 组字判断另见 DEF-55；不新增 IPC / 依赖 / 快捷键。
-- 知识同步：`.agents/knowledge/defects.md` DEF-48 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 在途重复 Enter/点击不重复发送；AC2 发送后立即清空且等待期间新输入保留；AC3 IPC 失败有提示且无未捕获异常；AC4 空输入/无目标不发送。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 230 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 231 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 
