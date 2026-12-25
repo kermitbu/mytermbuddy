@@ -72,7 +72,7 @@
 | DEF-35 | P2 | 已修复 | StatusTips 淡出期间池变化/页面隐藏后提示透明可达 30 秒 | `StatusTips.vue` |
 | DEF-36 | P3 | 已修复 | fastTooltip 目标元素被移除后气泡残留或显示在左上角 | `fastTooltip.ts` |
 | DEF-37 | P3 | 已修复 | 状态栏编码/语言上弹菜单可同时打开并重叠 | `StatusBar.vue` |
-| DEF-38 | P3 | 待修复 | 分屏条拖拽未跟踪 pointerId/buttons，全局监听无卸载清理 | `App.vue` |
+| DEF-38 | P3 | 已修复 | 分屏条拖拽未跟踪 pointerId/buttons，全局监听无卸载清理 | `App.vue` |
 | DEF-39 | P3 | 待修复 | 标题栏手动拖拽兜底在异步 reject 晚于松手时监听与 `.dragging` 泄漏 | `TitleBar.vue` |
 | DEF-40 | P3 | 待修复 | 按住 Esc 自动重复会连续关闭多层 `v-esc-close` 弹窗 | `escClose.ts` |
 | DEF-41 | P1 | 已修复 | 编辑凭据认证主机切回手动密码失效 | `NewHostDialog.vue`、`sessionStore.ts` |
@@ -894,7 +894,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 编码菜单打开后打开语言菜单，编码菜单关闭；② 反向同样互斥；③ 外部点击与 Esc 关闭不回归。
 
 ### DEF-38（P3）分屏条拖拽未跟踪 pointerId/buttons，右键也可起拖且全局监听无卸载清理
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：App.vue 左右分割条拖拽调宽、多指针/触摸笔场景、HMR 重复挂载
 - 涉及位置：`frontend/src/App.vue`（基线 :322-357、:422-429）
@@ -904,6 +904,9 @@
 - 修复方向：记录起始 pointerId 并在 move/up 中过滤、仅主键起拖、在 `onUnmounted` 对称移除全局监听。
 - 验收标准：AC1 右键按分屏条不起拖；AC2 拖拽期间第二指针 move/up 不影响宽度也不终止拖拽；AC3 组件卸载后无残留全局监听。
 - 修复记录：
+  - 根因确认：`onGlobalPointerMove`/`Up` 未校验 pointerId，`onSplitterPointerDown` 未校验 `e.button`，window 监听在 setup 顶层注册且无 `onUnmounted` 清理。
+  - 实际改动落点：`frontend/src/App.vue` 新增 `activeSplitterPointerId`，仅主键起拖并在 move/up 中按 pointerId 过滤，新增 `onUnmounted` 对称移除 7 个 window 监听（含 DEF-34 的 `dock-drag-cancel`）。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 右键按分屏条不起拖；② 第二指针 move/up 不影响宽度也不终止拖拽；③ 卸载/重复挂载不残留全局监听。
 
 ### DEF-39（P3）标题栏手动拖拽兜底在异步 reject 晚于松手时监听与 `.dragging` 泄漏
 - 状态：待修复

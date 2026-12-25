@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-38：分屏条拖拽跟踪 pointerId/主键并清理全局监听
+- 背景/动机：分屏条拖拽未绑定 pointerId/button，右键可起拖、第二指针会跳算宽度或提前终止；App.vue 顶层注册的 window 监听无卸载清理。
+- 关键改动点：`frontend/src/App.vue` 新增 `activeSplitterPointerId` 与主键校验，仅起始指针参与 move/up；新增 `onUnmounted` 对称移除全部 window 监听。
+- 约束与权衡：只改拖拽输入守卫与生命周期清理，不改宽度收敛与 dock 高亮逻辑；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-38 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 右键不起拖；AC2 第二指针 move/up 不影响不终止拖拽；AC3 卸载后无残留监听。
+
 ## 2026-12-25 修复 DEF-37：状态栏编码/语言菜单互斥
 - 背景/动机：编码与语言两个 `useStatusMenu` 实例互不感知，键盘打开一个后再打开另一个会同位置叠放。
 - 关键改动点：`frontend/src/components/StatusBar.vue` `useStatusMenu` 增加 `onBeforeOpen` 回调，编码与语言菜单分别传入关闭对方的回调。
@@ -205,54 +212,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-41 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 编辑凭据认证主机仅改密码后使用新密码连接；AC2 点 × 清除凭据标签后不再引用旧凭据；AC3 选择已存凭据并编辑回写不回归。
 
-## 2026-12-25 修复 DEF-23：设置页退出侧栏时快照覆盖用户点选
-- 背景/动机：设置/反馈/文件穿梭页激活时点击不在进入前快照上的侧栏图标， 同步展开目标栏后被  的异步恢复覆盖。
-- 关键改动点：  在退出页面型标签前按  同步修正 ，使 watcher 恢复结果与用户点选一致。
-- 约束与权衡：只改快照修正，不重构页面退出流程；不新增 IPC / 配置 / 快捷键 / 依赖。
-- 知识同步： DEF-23 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：[36mvite v7.3.8 [32mbuilding client environment for production...[36m[39m
-transforming...
-[32m✓[39m 193 modules transformed.
-rendering chunks...
-computing gzip size...
-[2mdist/[22m[32mindex.html                                       [39m[1m[2m    1.96 kB[22m[1m[22m[2m │ gzip:   1.20 kB[22m
-[2mdist/[22m[32massets/AdwaitaMonoNerdFont-Regular-ChC3DhY8.ttf  [39m[1m[2m4,072.54 kB[22m[1m[22m
-[2mdist/[22m[35massets/BroadcastBar-Bj5rwS-_.css                 [39m[1m[2m    1.30 kB[22m[1m[22m[2m │ gzip:   0.52 kB[22m
-[2mdist/[22m[35massets/SearchPanel-Bjvldz3t.css                  [39m[1m[2m    3.95 kB[22m[1m[22m[2m │ gzip:   1.07 kB[22m
-[2mdist/[22m[35massets/ResourceMonitorPanel-FBuZdfH6.css         [39m[1m[2m    4.14 kB[22m[1m[22m[2m │ gzip:   1.11 kB[22m
-[2mdist/[22m[35massets/DirComparePanel-Bm_5V13w.css              [39m[1m[2m    5.53 kB[22m[1m[22m[2m │ gzip:   1.35 kB[22m
-[2mdist/[22m[35massets/FeedbackPage-xKDHK6ku.css                 [39m[1m[2m    5.54 kB[22m[1m[22m[2m │ gzip:   1.40 kB[22m
-[2mdist/[22m[35massets/CommandHistoryPanel-B2B2Wf7Z.css          [39m[1m[2m    7.38 kB[22m[1m[22m[2m │ gzip:   1.69 kB[22m
-[2mdist/[22m[35massets/BroadcastTargetDialog-E4yShi54.css        [39m[1m[2m    7.61 kB[22m[1m[22m[2m │ gzip:   1.62 kB[22m
-[2mdist/[22m[35massets/SshKeysPanel-K4lPWdgM.css                 [39m[1m[2m    8.27 kB[22m[1m[22m[2m │ gzip:   1.74 kB[22m
-[2mdist/[22m[35massets/SettingsPage-qvWWF_Gh.css                 [39m[1m[2m   10.06 kB[22m[1m[22m[2m │ gzip:   2.11 kB[22m
-[2mdist/[22m[35massets/SftpPanel-BFlh0Uzc.css                    [39m[1m[2m   10.14 kB[22m[1m[22m[2m │ gzip:   2.07 kB[22m
-[2mdist/[22m[35massets/QuickCommandsPanel-CcG3RQHZ.css           [39m[1m[2m   10.89 kB[22m[1m[22m[2m │ gzip:   2.09 kB[22m
-[2mdist/[22m[35massets/PaneView-CMPu09WQ.css                     [39m[1m[2m   12.77 kB[22m[1m[22m[2m │ gzip:   2.72 kB[22m
-[2mdist/[22m[35massets/index-D1_IZmSR.css                        [39m[1m[2m   87.83 kB[22m[1m[22m[2m │ gzip:  10.92 kB[22m
-[2mdist/[22m[36massets/index-DHd-4UdG.js                         [39m[1m[2m    0.28 kB[22m[1m[22m[2m │ gzip:   0.18 kB[22m
-[2mdist/[22m[36massets/BroadcastBar-iC1te7Qh.js                  [39m[1m[2m    1.52 kB[22m[1m[22m[2m │ gzip:   0.85 kB[22m
-[2mdist/[22m[36massets/BroadcastTargetDialog-DYFF0zrq.js         [39m[1m[2m    3.89 kB[22m[1m[22m[2m │ gzip:   1.51 kB[22m
-[2mdist/[22m[36massets/FeedbackPage-IDXnf09J.js                  [39m[1m[2m    5.93 kB[22m[1m[22m[2m │ gzip:   2.34 kB[22m
-[2mdist/[22m[36massets/SearchPanel-BMFPN6vs.js                   [39m[1m[2m    6.40 kB[22m[1m[22m[2m │ gzip:   2.84 kB[22m
-[2mdist/[22m[36massets/ResourceMonitorPanel-C2UaEoJy.js          [39m[1m[2m    7.29 kB[22m[1m[22m[2m │ gzip:   2.75 kB[22m
-[2mdist/[22m[36massets/QuickCommandsPanel-DpYrFHev.js            [39m[1m[2m    9.24 kB[22m[1m[22m[2m │ gzip:   3.15 kB[22m
-[2mdist/[22m[36massets/CommandHistoryPanel-DF9UVq-u.js           [39m[1m[2m   10.14 kB[22m[1m[22m[2m │ gzip:   3.97 kB[22m
-[2mdist/[22m[36massets/SshKeysPanel-C_c99OLo.js                  [39m[1m[2m   12.43 kB[22m[1m[22m[2m │ gzip:   3.44 kB[22m
-[2mdist/[22m[36massets/DirComparePanel-mlGDGrX5.js               [39m[1m[2m   18.62 kB[22m[1m[22m[2m │ gzip:   5.73 kB[22m
-[2mdist/[22m[36massets/SftpPanel-2APevUaJ.js                     [39m[1m[2m   20.23 kB[22m[1m[22m[2m │ gzip:   6.84 kB[22m
-[2mdist/[22m[36massets/SettingsPage-BMnJNgrP.js                  [39m[1m[2m   33.31 kB[22m[1m[22m[2m │ gzip:   7.86 kB[22m
-[2mdist/[22m[36massets/vendor-CZ5olHPN.js                        [39m[1m[2m   88.27 kB[22m[1m[22m[2m │ gzip:  34.79 kB[22m
-[2mdist/[22m[36massets/markdown-Batl8HiF.js                      [39m[1m[2m   91.04 kB[22m[1m[22m[2m │ gzip:  30.06 kB[22m
-[2mdist/[22m[36massets/PaneView-DoFsIiFA.js                      [39m[1m[2m  101.54 kB[22m[1m[22m[2m │ gzip:  34.69 kB[22m
-[2mdist/[22m[36massets/index-sdjhM7xj.js                         [39m[1m[2m  360.02 kB[22m[1m[22m[2m │ gzip: 114.99 kB[22m
-[32m✓ built in 5.98s[39m（vue-tsc 零 error）通过。需实机确认：AC1 设置页点非快照侧栏图标后目标栏展开且目标面板激活；AC2 仅剩页面 tab 时点侧栏图标退出并展开目标栏；AC3 常规切回终端的快照恢复不回归。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 228 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 229 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

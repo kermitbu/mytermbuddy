@@ -318,9 +318,14 @@ const activeSplitter = ref<SplitterSide | null>(null);
 let splitterStartX = 0;
 let splitterStartWidth = 0;
 
-/** 分割条 pointerdown —— 开始拖拽 */
+/** 分割条拖拽锁定的 pointerId：多指针环境下只响应起始指针 */
+let activeSplitterPointerId: number | null = null;
+
+/** 分割条 pointerdown —— 开始拖拽（仅主键） */
 const onSplitterPointerDown = (side: SplitterSide, e: PointerEvent) => {
+  if (e.button !== 0) return;
   activeSplitter.value = side;
+  activeSplitterPointerId = e.pointerId;
   splitterStartX = e.clientX;
   splitterStartWidth =
     side === "left" ? store.leftWidth : store.rightWidth;
@@ -330,9 +335,9 @@ const onSplitterPointerDown = (side: SplitterSide, e: PointerEvent) => {
   e.preventDefault();
 };
 
-/** 全局 pointermove —— 拖拽中更新宽度 */
+/** 全局 pointermove —— 仅起始指针拖拽中更新宽度 */
 const onGlobalPointerMove = (e: PointerEvent) => {
-  if (activeSplitter.value) {
+  if (activeSplitter.value && e.pointerId === activeSplitterPointerId) {
     const delta = e.clientX - splitterStartX;
     const newWidth =
       activeSplitter.value === "left"
@@ -347,9 +352,10 @@ const onGlobalPointerMove = (e: PointerEvent) => {
 };
 
 /** 全局 pointerup —— 分割条拖拽结束；顺带清 dock 高亮（拖拽 dock 意外结束也清） */
-const onGlobalPointerUp = () => {
-  if (activeSplitter.value) {
+const onGlobalPointerUp = (e: PointerEvent) => {
+  if (activeSplitter.value && e.pointerId === activeSplitterPointerId) {
     activeSplitter.value = null;
+    activeSplitterPointerId = null;
     document.body.style.cursor = "";
     document.body.style.userSelect = "";
   }
@@ -429,6 +435,16 @@ if (typeof window !== "undefined") {
   window.addEventListener("dock-drag-cancel", onDockDragEnd as EventListener);
   window.addEventListener("dock-drag-start", onDockDragStart as EventListener);
 }
+
+onUnmounted(() => {
+  window.removeEventListener("pointermove", onGlobalPointerMove);
+  window.removeEventListener("pointerup", onGlobalPointerUp);
+  window.removeEventListener("pointercancel", onGlobalPointerUp);
+  window.removeEventListener("dock-drag-move", onDockDragMove as EventListener);
+  window.removeEventListener("dock-drag-end", onDockDragEnd as EventListener);
+  window.removeEventListener("dock-drag-cancel", onDockDragEnd as EventListener);
+  window.removeEventListener("dock-drag-start", onDockDragStart as EventListener);
+});
 </script>
 
 <template>
