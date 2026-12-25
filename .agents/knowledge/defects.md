@@ -100,7 +100,7 @@
 | DEF-63 | P2 | 已修复 | 输入队列满时 Ctrl+C 被丢新策略静默丢弃 | `session/mod.rs`、`local.rs`、`ssh.rs` |
 | DEF-64 | P1 | 已修复 | 右键菜单打开时 Esc 被捕获消费导致 `composing` 复位失效后全键盘无响应 | `TerminalCanvas.vue` |
 | DEF-65 | P2 | 已修复 | 无组字态下 `keyCode=229` 吞掉 Enter/Backspace/方向键等非空格按键 | `TerminalCanvas.vue` |
-| DEF-66 | P2 | 待修复 | AI 模式下组字态 Ctrl+C 既不退出 AI 也不发中断 | `TerminalCanvas.vue` |
+| DEF-66 | P2 | 已修复 | AI 模式下组字态 Ctrl+C 既不退出 AI 也不发中断 | `TerminalCanvas.vue` |
 | DEF-67 | P2 | 待修复 | 右键菜单外点击关闭后未归还终端焦点，后续按键无响应 | `TerminalCanvas.vue` |
 | DEF-68 | P3 | 待修复 | 自定义快捷键与 shell 键位冲突时对应终端按键永不送达 | `App.vue`、`TerminalCanvas.vue`、`config.rs` |
 
@@ -1321,7 +1321,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 无组字态下 Enter/Backspace/方向键送达终端；AC2 真实拼音组字候选窗不受干扰；AC3 中文上屏不回归。
 
 ### DEF-66（P2）AI 模式下组字态 Ctrl+C 既不退出 AI 也不发中断
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（Ctrl+C 无反应专项审读）
 - 影响范围：AI 辅助输入行激活且中文输入法组字态时的中断信号
 - 涉及位置：`frontend/src/components/TerminalCanvas.vue` `onAiKeydown`（:3533-3575，Ctrl+C 判定 :3567-3575）与 `onKeydown` `aiActive` 分支（:4362 附近）
@@ -1331,6 +1331,9 @@
 - 修复方向：让 `onAiKeydown` 复用中断判定（`e.code === "KeyC"` 兜底），组字态 Ctrl+C 时复位 `composing` 并走 AI 退出。
 - 验收标准：AC1 AI 模式组字态按 Ctrl+C 退出 AI 输入行且无残留组字态；AC2 普通 AI 模式 Ctrl+C 退出不回归；AC3 AI 输入行中文输入与上屏不回归。
 - 修复记录：
+  - 根因确认：`onKeydown` 组字态命中中断时已复位 `composing` 并进入 `onAiKeydown`，但 AI 模式 Ctrl+C 判定仍只看 `e.key.toLowerCase() === "c"`，组字态 WebView2 报 `"Process"`/`"Unidentified"` 时未命中，既不退出 AI 也不发 `0x03`。
+  - 实际改动落点：`frontend/src/components/TerminalCanvas.vue` `onAiKeydown` Ctrl 分支新增 `e.code === "KeyC"` 物理键位兜底，命中中断时若 `composing` 为真调用 `resetImeComposing("ai_ctrl_c")`，再按既有逻辑 `dismissReply()` / `ai.close()`。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 AI 模式组字态 Ctrl+C 退出 AI 输入行且无残留组字态；AC2 普通 AI 模式 Ctrl+C 退出不回归；AC3 AI 输入行中文输入与上屏不回归。
 
 ### DEF-67（P2）右键菜单外点击关闭后未归还终端焦点，后续按键无响应
 - 状态：待修复

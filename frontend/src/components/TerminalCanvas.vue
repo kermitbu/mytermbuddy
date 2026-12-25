@@ -3574,8 +3574,12 @@ const onAiKeydown = (e: KeyboardEvent) => {
   }
   if (e.ctrlKey && !e.altKey && !e.metaKey) {
     const key = e.key.toLowerCase();
+    // 输入法组字态下 WebView2 可能把 Ctrl+C 报成 "Process"/"Unidentified"，
+    // 按物理键位 KeyC 兜底并复位组字态，避免 AI 模式下中断无反应（DEF-66）
+    const isInterrupt = key === "c" || e.code === "KeyC";
     if (key === "v") void pasteFromClipboard(); // 粘贴进 AI 输入行
-    else if (key === "c") {
+    else if (isInterrupt) {
+      if (composing) resetImeComposing("ai_ctrl_c");
       if (ai.reply) ai.dismissReply();
       else ai.close();
     }

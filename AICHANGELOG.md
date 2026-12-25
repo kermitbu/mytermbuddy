@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-66：AI 模式下组字态 Ctrl+C 既不退出 AI 也不发中断
+- 背景/动机：DEF-62 在普通终端 `onKeydown` 加了 `KeyC` 物理键位兜底，但 AI 模式提前接管键盘，`onAiKeydown` 仍只按 `e.key.toLowerCase() === "c"` 判定 Ctrl+C；中文组字态 WebView2 报 `"Process"`/`"Unidentified"` 时无法命中，Ctrl+C 完全无反应。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` `onAiKeydown` 的 Ctrl 分支新增 `e.code === "KeyC"` 兜底识别中断，命中时若 `composing` 为真则调用 `resetImeComposing("ai_ctrl_c")`，再按既有逻辑收起回复或关闭 AI 输入行。
+- 约束与权衡：只补中断判定与组字复位，AI 编辑、候选与 `Ctrl+V` 粘贴语义不变；不新增 IPC / 配置 / 快捷键 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-66 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 AI 模式组字态 Ctrl+C 退出 AI 输入行且无残留组字态；AC2 普通 AI 模式 Ctrl+C 退出不回归；AC3 AI 输入行中文输入与上屏不回归。
+
 ## 2026-12-25 修复 DEF-65：无组字态下 `keyCode=229` 吞掉 Enter/Backspace/方向键
 - 背景/动机：微软拼音等输入法在「无组字」状态下也会给 Enter、Backspace、方向键等打上 `keyCode=229` 或 `isComposing=true`，而 `onKeydown` 仅对空格豁免，导致这些键全部被吞、表现为「按键无反应」。
 - 关键改动点：`frontend/src/components/TerminalCanvas.vue` 保持组件 `composing` 为组字权威标记；在无真实组字且命中 `isComposing || keyCode === 229` 时，放行空格、Enter、Backspace、Delete、Tab、Escape、Home/End/PageUp/PageDown 与方向键，组字候选期的 `"Process"`/`"Unidentified"` 等仍交还输入法；Ctrl+C 中断豁免不变。
@@ -205,18 +212,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-35 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 淡出窗口内切会话/改设置提示立即可见；AC2 最小化恢复后提示可见；AC3 hover 暂停与常规轮换不回归。
 
-## 2026-12-25 修复 DEF-34：dock 拖拽补 pointercancel/lostpointercapture 收尾
-- 背景/动机：ActivityBar / SidePanel 拖拽只监听 `pointerup`，取消或捕获丢失时 `dragging`、`.dragging` 样式与 ghost 卡死，后续悬停继续移动 ghost。
-- 关键改动点：`frontend/src/components/ActivityBar.vue`、`SidePanel.vue` 新增取消处理并绑定 `pointercancel` / `lostpointercapture`，派发 `dock-drag-cancel`；`frontend/src/App.vue` 监听该事件并清 ghost，全局 `pointerup` 也一并清 `draggingGhost`。
-- 约束与权衡：取消时仅清理状态与预览，不改动 dockSide；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-34 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 模拟 pointercancel 后状态/ghost/高亮清理且 dockSide 不变；AC2 后续悬停无残留 ghost；AC3 正常拖拽 dock 不回归。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 242 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 243 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 
