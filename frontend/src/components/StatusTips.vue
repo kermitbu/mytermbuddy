@@ -135,7 +135,13 @@ function nextTip(): StatusTip | null {
 }
 
 function schedule() {
+  // 淡出窗口（swapTimer 待执行）内若池变化或可见性变化，先完成被取消的切换，避免提示透明滞留
+  const fading = swapTimer !== undefined;
   stopTimers();
+  if (fading) {
+    tip.value = nextTip();
+    tipVisible.value = true;
+  }
   if (paused() || !pool.value.length) return;
   timer = window.setTimeout(rotate, TIP_HOLD_MS);
 }

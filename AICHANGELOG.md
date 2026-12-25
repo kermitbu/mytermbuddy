@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-35：StatusTips 淡出期间重排计时器导致提示透明滞留
+- 背景/动机：30 秒轮换的 240ms 淡出窗口内若会话池变化或页面可见性变化，`schedule()` 清掉 `swapTimer` 却未复位 `tipVisible`，提示透明最长滞留 30 秒。
+- 关键改动点：`frontend/src/components/StatusTips.vue` `schedule()` 在 `stopTimers()` 前记录淡出挂起态，清计时器后立即完成 `nextTip()` 并复位 `tipVisible = true`，再按暂停态重排。
+- 约束与权衡：只补淡出中断的复位，不改变 hover 暂停、30s 轮换节奏与队列构建；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-35 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 淡出窗口内切会话/改设置提示立即可见；AC2 最小化恢复后提示可见；AC3 hover 暂停与常规轮换不回归。
+
 ## 2026-12-25 修复 DEF-34：dock 拖拽补 pointercancel/lostpointercapture 收尾
 - 背景/动机：ActivityBar / SidePanel 拖拽只监听 `pointerup`，取消或捕获丢失时 `dragging`、`.dragging` 样式与 ghost 卡死，后续悬停继续移动 ghost。
 - 关键改动点：`frontend/src/components/ActivityBar.vue`、`SidePanel.vue` 新增取消处理并绑定 `pointercancel` / `lostpointercapture`，派发 `dock-drag-cancel`；`frontend/src/App.vue` 监听该事件并清 ghost，全局 `pointerup` 也一并清 `draggingGhost`。
@@ -276,22 +283,11 @@ computing gzip size...
 - 知识同步：`.agents/knowledge/frontend-map.md` 补充折行链着色与 `wrapped` 字段；`.agents/knowledge/ipc-and-events.md` 补充快照 / `term_fetch_lines` 返回行含 `wrapped`。
 - 验证：`cargo fmt --all -- --check` 通过；`cargo test terminal::` 33 项通过（含新增折行标记单测）；`cargo clippy --all-targets --all-features -- -D warnings` 零告警；`npm --prefix ./frontend run build` 通过（vue-tsc 零 error）。需实机确认：①输出超行宽的长路径 / URL / 数字在折行后的续行与首行同色，续行不因缺少前缀恢复默认色；②原始 PTY / SSH 下写满整行后换行的下一行不被误并入上一逻辑行（Windows 本地 ConPTY 会话该边界按满行推断并入，属输出字节丢语义后的已知权衡）；③折行跨宽字符（CJK）与深/浅主题切换下着色列对齐；④折叠视图中长命令 / 输出被折叠或滚动后取回的折行行仍正确着色，相邻行缺失时无错误、无闪烁回归；⑤普通单行日志配色、关闭内容高亮、alt-screen、选区 / 复制 / 搜索 / 链接交互不变。
 
-## 2026-12-21 终端内容 Ctrl+悬停 / Ctrl+左键跳转 URL 与本机路径
-- 背景/动机：终端输出的 URL 与本机绝对路径此前只能手动复制到浏览器 / 资源管理器；需要在保留普通选区、右键、滚轮、鼠标上报与 alt-screen TUI 语义的前提下，提供 Ctrl+悬停反馈与 Ctrl+左键打开，且不改后端快照与 IPC 热路径。
-- 关键改动点：
-  - `frontend/src/lib/contentHighlight.ts`：新增独立链接识别与缓存 `getTerminalLinks` / `dropTerminalLinkCache`（按 `(sessionId, 行内容 FNV 指纹 + 长度)` 缓存，单会话上限 2048 行）：识别 `http/https` URL、Windows 盘符路径与 Unix / `~/` 绝对路径，尾部句读标点裁剪；链接表 `[c0,c1,kind]` 与高亮片段分开存储，不受内容高亮总开关与自定义规则影响。
-  - `frontend/src/components/TerminalCanvas.vue`：窗口级捕获 Ctrl 键与鼠标跟踪悬停状态（查询复用行内容缓存与共享 scratch），Ctrl+悬停命中时主题强调色下划线 + `pointer` 光标，松开 Ctrl / 移出画布 / 失焦 / 滚动 / 折叠 / 快照刷新 / 卸载时清理；`onMouseDown` 在鼠标上报与滚动条分支之后处理 Ctrl+左键：命中链接直接 `openUrl`（URL）或 `invoke("local_open")`（路径），不启动选区拖拽且不弹阻塞错误框，失败仅控制台记录；alt-screen、鼠标上报、AI 模式、拖拽/选区期间不拦截；卸载 / 会话换绑清理链接缓存与监听。
-  - `src/local_fs.rs`：`local_open` 支持 `~` / `~/...` 展开到 `default_shell_cwd()`，展开后仍校验 NUL、`..` 组件及 `~` 后拼入的根/盘符路径；新增 `resolve_local_open_path` 单测覆盖展开与护栏。
-  - `docs/KEYMAP.md`：说明 `Ctrl+左键` 鼠标组合不占键盘快捷键及作用范围。
-- 约束与权衡：链接识别与着色解耦，关闭高亮或修改自定义规则仍可跳转；不做 SSH 远端 / SFTP 打开，路径按语法识别并由本机 `local_open` 校验存在性，不存在时仅控制台记录；`~` 展开只在 `local_open` 内处理，不改变其它本地文件命令要求真实绝对路径的契约；未新增 IPC、配置项、依赖与快捷键。
-- 知识同步：`.agents/knowledge/frontend-map.md` 补充 `contentHighlight.ts` 链接表与 `TerminalCanvas.vue` 链接交互；`.agents/knowledge/ipc-and-events.md` 补充 `local_open` 的 `~` 展开语义；`docs/KEYMAP.md` 补充 `Ctrl+左键` 交互说明。
-- 验证：`cargo fmt --all -- --check` 通过；`cargo test local_fs::tests::` 16 项通过；`cargo clippy --all-targets --all-features -- -D warnings` 零告警；`npm --prefix ./frontend run build` 通过（vue-tsc 零 error）。需实机确认：①Ctrl+悬停 URL / `/...` / `~/...` / `C:\...` 显示主题色下划线与手型，松开 Ctrl 或移开恢复；②Ctrl+左键 URL 用默认浏览器打开，存在的文件 / 目录按系统默认方式打开，`~/` 展开正确，不存在的路径仅控制台记录且不弹阻塞框；③关闭「内容高亮」或配置自定义规则后链接悬停与跳转仍生效；④alt-screen（vim/htop）与鼠标上报模式不拦截 Ctrl+左键，退出后恢复；⑤普通选区 / 拖拽 / 双击 / 三击 / 右键 / 滚轮 / 复制行为不变，Ctrl+左键命中链接不产生新选区；⑥折叠视图、滚动、宽字符（CJK）与深/浅主题切换下下划线与点击列对齐；⑦URL 尾随中英文标点不会带进目标地址。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 213 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 214 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

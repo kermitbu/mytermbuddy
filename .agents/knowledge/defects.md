@@ -69,7 +69,7 @@
 | DEF-32 | P2 | 已修复 | 重启后丢失上次保存的非 sessions 侧栏面板，右栏常被关闭 | `panelStore.ts` |
 | DEF-33 | P2 | 已修复 | 从标题栏应用菜单打开命令中心后关闭，焦点无法归还终端 | `CommandCenter.vue`、`TitleBar.vue` |
 | DEF-34 | P2 | 已修复 | dock 拖拽缺少 pointercancel/lostpointercapture，状态与 ghost 卡死 | `ActivityBar.vue`、`SidePanel.vue`、`App.vue` |
-| DEF-35 | P2 | 待修复 | StatusTips 淡出期间池变化/页面隐藏后提示透明可达 30 秒 | `StatusTips.vue` |
+| DEF-35 | P2 | 已修复 | StatusTips 淡出期间池变化/页面隐藏后提示透明可达 30 秒 | `StatusTips.vue` |
 | DEF-36 | P3 | 待修复 | fastTooltip 目标元素被移除后气泡残留或显示在左上角 | `fastTooltip.ts` |
 | DEF-37 | P3 | 待修复 | 状态栏编码/语言上弹菜单可同时打开并重叠 | `StatusBar.vue` |
 | DEF-38 | P3 | 待修复 | 分屏条拖拽未跟踪 pointerId/buttons，全局监听无卸载清理 | `App.vue` |
@@ -849,7 +849,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 拖拽中触发 pointercancel 后 `.dragging`、ghost、高亮全部清理且 dockSide 不变；② 后续悬停不再移动残留 ghost；③ 正常拖拽 dock 不回归。
 
 ### DEF-35（P2）StatusTips 淡出期间池变化/页面隐藏后提示透明可达 30 秒
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：状态栏提示轮换（showTips / 可见性变化 / 切换活动会话）
 - 涉及位置：`frontend/src/components/StatusTips.vue` `schedule` / `rotate` / `watch(pool)`（基线 :137-181）
@@ -859,6 +859,9 @@
 - 修复方向：在 `schedule()` 中先完成挂起的淡出切换（或复位 `tipVisible`），再决定是否暂停/重排计时器。
 - 验收标准：AC1 淡出窗口内切换会话/改设置，提示在 240ms 内恢复可见且内容为新池条目；AC2 淡出窗口内最小化再恢复后提示正常显示；AC3 hover 暂停与 30s 常规轮换不回归。
 - 修复记录：
+  - 根因确认：`schedule()` 无条件 `stopTimers()` 清掉待执行的 `swapTimer`，而 `tipVisible = true` 只写在被清掉的 `apply` 中。
+  - 实际改动落点：`frontend/src/components/StatusTips.vue` `schedule()` 在 `stopTimers()` 前记录 `fading = swapTimer !== undefined`，清计时器后立即执行 `nextTip()` 并复位 `tipVisible = true`，再按暂停状态重排 30s 轮换。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 淡出窗口内切会话/改设置，提示立即恢复可见且为新池条目；② 淡出窗口内最小化恢复后提示可见；③ hover 暂停与常规轮换不回归。
 
 ### DEF-36（P3）fastTooltip 目标元素被移除后气泡残留或显示在左上角
 - 状态：待修复
