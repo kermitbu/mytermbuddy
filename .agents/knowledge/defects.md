@@ -57,8 +57,47 @@
 | DEF-20 | P3 | 已修复 | 多行提示符下最后一条命令的输出竖线多画到提示符首行，折叠时也会吞掉提示符首行 | `TerminalCanvas.vue` |
 | DEF-21 | P2 | 已修复 | SSH 连接远端后提示符处泄漏注入的 `__mt_uid()` 钩子命令原文（readline 折行长行回显） | `session/ssh.rs` |
 | DEF-22 | P2 | 已修复 | 输入 `clear`/`cls` 后内容已清但左侧竖线未重绘，出现很长的竖线或长度错位 | `TerminalCanvas.vue`、`terminal/mod.rs` |
+| DEF-23 | P1 | 待修复 | 设置页退出侧栏时 `selectPanel` 与页面 watcher 相互覆盖 | `panelStore.ts` |
+| DEF-24 | P2 | 待修复 | 设置/反馈页期间布局快捷键或标题栏按钮可展开侧栏，退出后被旧快照覆盖 | `panelStore.ts`、`TitleBar.vue` |
+| DEF-25 | P2 | 待修复 | 拖拽非激活面板到另一侧时原侧栏被无条件收起 | `panelStore.ts` |
+| DEF-26 | P2 | 待修复 | 跨 pane 拖 tab 到另一 pane 的 tab 上 drop 被吞掉无移动 | `PaneView.vue`、`paneStore.ts` |
+| DEF-27 | P2 | 待修复 | 单 tab pane 上拆分或拖到自身边缘无分屏且终端重挂载 | `paneStore.ts` |
+| DEF-28 | P2 | 待修复 | 侧栏切换面板后旧面板自绘滚动条 thumb/监听器泄漏并可能残留 | `SidePanel.vue`、`overlayScrollbar.ts` |
+| DEF-29 | P2 | 待修复 | 侧栏双轴滚动容器只有竖向自绘滚动条，横向不可见也不可拖 | `SidePanel.vue` |
+| DEF-30 | P2 | 待修复 | 标题栏全局 Ctrl+B 系列快捷键无输入框守卫，输入中触发布局切换 | `TitleBar.vue` |
+| DEF-31 | P2 | 待修复 | 切换主标签主机后子标签栏溢出箭头状态不刷新 | `tabBarScroll.ts`、`PaneView.vue` |
+| DEF-32 | P2 | 待修复 | 重启后丢失上次保存的非 sessions 侧栏面板，右栏常被关闭 | `panelStore.ts` |
+| DEF-33 | P2 | 待修复 | 从标题栏应用菜单打开命令中心后关闭，焦点无法归还终端 | `CommandCenter.vue`、`TitleBar.vue` |
+| DEF-34 | P2 | 待修复 | dock 拖拽缺少 pointercancel/lostpointercapture，状态与 ghost 卡死 | `ActivityBar.vue`、`SidePanel.vue`、`App.vue` |
+| DEF-35 | P2 | 待修复 | StatusTips 淡出期间池变化/页面隐藏后提示透明可达 30 秒 | `StatusTips.vue` |
+| DEF-36 | P3 | 待修复 | fastTooltip 目标元素被移除后气泡残留或显示在左上角 | `fastTooltip.ts` |
+| DEF-37 | P3 | 待修复 | 状态栏编码/语言上弹菜单可同时打开并重叠 | `StatusBar.vue` |
+| DEF-38 | P3 | 待修复 | 分屏条拖拽未跟踪 pointerId/buttons，全局监听无卸载清理 | `App.vue` |
+| DEF-39 | P3 | 待修复 | 标题栏手动拖拽兜底在异步 reject 晚于松手时监听与 `.dragging` 泄漏 | `TitleBar.vue` |
+| DEF-40 | P3 | 待修复 | 按住 Esc 自动重复会连续关闭多层 `v-esc-close` 弹窗 | `escClose.ts` |
+| DEF-41 | P1 | 待修复 | 编辑凭据认证主机切回手动密码失效 | `NewHostDialog.vue`、`sessionStore.ts` |
+| DEF-42 | P2 | 待修复 | SftpPanel 切 tab/并发导航时列表响应乱序覆盖 | `SftpPanel.vue` |
+| DEF-43 | P2 | 待修复 | DirComparePanel 删除失败仍清空选择集且列表残留 | `DirComparePanel.vue`、`dirCompareStore.ts` |
+| DEF-44 | P2 | 待修复 | UpdateDialog 多次检查更新响应乱序覆盖 | `UpdateDialog.vue` |
+| DEF-45 | P2 | 待修复 | NewHostDialog 选择已存凭据异步结果乱序覆盖 | `NewHostDialog.vue` |
+| DEF-46 | P2 | 待修复 | SshKeysPanel 二次编辑凭据异步乱序/覆盖新建弹窗 | `SshKeysPanel.vue` |
+| DEF-47 | P2 | 待修复 | SshKeysPanel 生成/导入/凭据弹窗缺少防重复提交 | `SshKeysPanel.vue` |
+| DEF-48 | P1 | 待修复 | 群发栏可重复触发，且异步返回后清空新输入（含 IPC 失败未捕获） | `BroadcastBar.vue` |
+| DEF-49 | P2 | 待修复 | BroadcastTargetDialog 失效目标 key 残留导致计数/确认错乱 | `BroadcastTargetDialog.vue` |
+| DEF-50 | P2 | 待修复 | SftpPanel 双击/上级/回起始目录失败后保留失败路径 | `SftpPanel.vue` |
+| DEF-51 | P1 | 待修复 | 命令补全带前导空格时写入错误后缀并污染命令与历史 | `TerminalCanvas.vue` |
+| DEF-52 | P2 | 待修复 | 围字/双宽字符的 ANSI 背景块只铺一半宽度 | `TerminalCanvas.vue` |
+| DEF-53 | P2 | 待修复 | 右键菜单打开时按 Esc 同时向 shell 发送 ESC 并清空行缓冲 | `TerminalCanvas.vue` |
+| DEF-54 | P2 | 待修复 | 开启「选择即复制」后双击/三击选词选区不复制 | `TerminalCanvas.vue` |
+| DEF-55 | P2 | 待修复 | 命令群发输入框回车未过滤 IME 组字（待探针确认） | `BroadcastBar.vue` |
+| DEF-56 | P3 | 待修复 | IME 上屏的密码不会标记 passwordTyped，Enter 可能被替换为已存凭据 | `TerminalCanvas.vue` |
+| DEF-57 | P3 | 待修复 | Ctrl+A 全选漏掉最后一列 | `TerminalCanvas.vue` |
+| DEF-58 | P3 | 待修复 | `eventCombo` 用 Shift 后的 `e.key`，配置 Shift+数字/标点组合永不命中 | `shortcuts.ts` |
+| DEF-59 | P3 | 待修复 | 历史前缀树容量截断后，删除高频项不会回补候选 | `historyTrie.ts` |
+| DEF-60 | P3 | 待修复 | Git 提交气泡功能区回车未过滤 IME 组字（待探针确认） | `GitAiToast.vue` |
+| DEF-61 | P3 | 待修复 | 断线会话仍可被文件面板/拖拽写入路径 | `TerminalCanvas.vue` |
 
-登记基线：2026-12-18，`dev` 分支工作区（DEF-19 涉及位置行号以 2026-12-24 工作区为基线）。
+登记基线：2026-12-18，`dev` 分支工作区（DEF-19 涉及位置行号以 2026-12-24 工作区为基线；DEF-23 起以 2026-12-25 评审清单核对时的代码为基线，评审原文中重复出现的 F-01~F-12 编号按组区分，其中「群发栏重复触发」两条已合并为 DEF-48）。
 
 ---
 
@@ -628,3 +667,471 @@
     - `frontend/src/components/TerminalCanvas.vue`：`TermSnapshot` 接口补 `clear_seq`；抽 `clearRegistrationsForClear(sid)` 统一清 `lineBuf`、输入跟踪、字符高亮、命令组/粗体段、折叠视图与取行缓存，`clearScreen()` 复用；`session-output` 监听按 `clear_seq` 变化调用；`markSubmittedCommand` 用 `isClearCommand`（首词 `clear`/`cls`，排除 `-x` 保留回滚的变体）在提交时提前清理，覆盖 SSH 与分包清屏帧等后端未识别的场景；会话换绑时复位 `lastClearSeq`。
   - 约束与权衡：不改后端 ED2/ED3 降级与回滚历史策略，不新增 IPC/命令/配置/依赖；`clear`/`cls` 提交即撤销旧登记，若命令本身执行失败（如未安装 `clear`），旧命令竖线与折叠会提前消失，需下一条命令重新登记，属不影响终端内容的轻微观感代价。
   - 验证：`rustfmt --check src/terminal/mod.rs`、`cargo check`、`cargo clippy --target-dir target/check --all-targets --all-features -- -D warnings`（零 warning）、`cargo test --no-default-features --target-dir target/check`（160 passed / 0 failed / 3 ignored，含新增 `clear_seq_advances_only_on_clear`）、`npm --prefix ./frontend run build`（vue-tsc 零 error）均通过。需实机确认：AC1-AC3 检查点——① 本地 Git Bash / CMD / PowerShell 执行 `clear`/`cls` 后无残留长竖线，随后 `ls` 竖线完整；② SSH `clear` 后同样正常；③ 折叠与字符高亮在清屏后不贴错行；④ `clear -x` 保留旧命令竖线，UI 清屏快捷键不回归。
+
+### DEF-23（P1）设置页退出侧栏时 `selectPanel` 与页面 watcher 相互覆盖
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：设置/反馈/文件穿梭页激活期间点击侧栏面板图标或走命令中心打开面板
+- 涉及位置：`frontend/src/stores/panelStore.ts` `watch(() => pane.activeTabKind)`（基线 :279-294）、`selectPanel`（基线 :328-355）
+- 触发条件 / 复现步骤：设置/反馈/文件穿梭页激活时，点击不在进入页面前可见侧快照上的侧栏图标（如原左栏可见/右栏隐藏，在设置页点「快速命令」）。
+- 实际 vs 预期：实际 `selectPanel` 同步切回终端并显示目标侧栏，随后默认 pre watcher 按 `sidebarBeforePage` 恢复，把目标栏压回隐藏或换回旧侧栏，`rest` 为空走 `closeActiveTab()` 时同样被覆盖；预期显示所点面板。
+- 根因：页面退出恢复依赖默认异步 watcher，`selectPanel` 先同步写入显隐，快照恢复无条件覆盖；代码路径已确认。
+- 修复方向：把「退出页面→恢复快照」与「用户主动选择面板」统一到同一入口/同一次同步流程，避免异步快照覆盖。
+- 验收标准：AC1 设置页点非快照侧栏图标后目标侧栏可见且目标面板激活；AC2 仅剩页面 tab 时点侧栏图标退出页面并展开目标栏；AC3 常规切回终端的快照恢复不回归。
+- 修复记录：
+
+### DEF-24（P2）设置/反馈页期间布局快捷键或标题栏按钮可展开侧栏，退出后被旧快照覆盖
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：主区页面型 tab 激活期间的侧栏显隐控制
+- 涉及位置：`frontend/src/stores/panelStore.ts` `watch(activeTabKind)`（基线 :279-294）、`toggleRightSidebar`（基线 :363-378）；`frontend/src/components/TitleBar.vue`（基线 :44-55、:310-332）
+- 触发条件 / 复现步骤：设置页激活时按 `Ctrl+B` / `Ctrl+Shift+B` / `Ctrl+Alt+B`，或点击标题栏侧栏按钮。
+- 实际 vs 预期：实际 `Ctrl+B` 直接翻转 `showLeftSidebar`，侧栏与设置页并存；退出页面时 watcher 又按 `sidebarBeforePage` 覆盖用户刚做的显隐选择；预期页面期保持独占收起且退出后尊重用户选择。
+- 根因：页面期显隐只有一次性快照，没有持续 invariant 守卫；代码路径已确认。
+- 修复方向：页面型 tab 激活期间统一约束侧栏显隐与快照更新规则，布局快捷键/按钮与退出恢复共用同一策略。
+- 验收标准：AC1 页面 tab 激活期间按 Ctrl+B / 点标题栏按钮不与侧栏并存；AC2 退出页面后显隐与用户页面期最后选择一致；AC3 未做页面期操作时的快照恢复不回归。
+- 修复记录：
+
+### DEF-25（P2）拖拽非激活面板到另一侧时原侧栏被无条件收起
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：ActivityBar / SidePanel 标题栏拖拽 dock
+- 涉及位置：`frontend/src/stores/panelStore.ts` `dockPanel`（基线 :385-411，:406-410）
+- 触发条件 / 复现步骤：左栏显示「连接管理(sessions)」，把左侧未激活的「搜索(search)」图标拖到右侧松手。
+- 实际 vs 预期：实际 `dockPanel` 激活右侧 search 同时把 `oldVisible` 置 false，原左栏及仍 active 的 sessions 消失；预期原侧栏保持可见。
+- 根因：`dockPanel` 未判断被拖面板在旧侧是否 active/可见，直接 `oldVisible=false; newVisible=true`；代码路径已确认。
+- 修复方向：仅当旧侧在拖走后没有 active 面板时才收起旧侧栏。
+- 验收标准：AC1 拖走非激活面板后原侧栏及其 active 面板仍可见；AC2 拖走旧侧唯一 active 面板时旧侧收起；AC3 目标侧展开并激活被拖面板。
+- 修复记录：
+
+### DEF-26（P2）跨 pane 拖 tab 到另一 pane 的 tab 上 drop 被吞掉无移动
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：多分屏场景下 tab 拖拽重排/移动
+- 涉及位置：`frontend/src/components/PaneView.vue` `.t-tab` `@drop.stop`（基线 :590）、`onTabDrop`（基线 :305-308）；`frontend/src/stores/paneStore.ts` `dropOnTab`（基线 :1367-1373）
+- 触发条件 / 复现步骤：拖动 pane A 的 tab，松手到 pane B 的 `.t-tab` 上。
+- 实际 vs 预期：实际 `@drop.stop` 阻止冒泡到 pane-body 的 `@drop.prevent`，`dropOnTab` 先清空 `dragPayload` 再因 `fromPaneId !== targetPaneId` 直接 return，tab 不移动（dragover 期间目标 pane 还显示高亮）；预期移动到 pane B 或重排。
+- 根因：跨 pane 分支清理与校验顺序有误，且 `.stop` 截断 pane 级 drop 兜底；代码路径已确认。
+- 修复方向：跨 pane 落到 tab 上时委托 pane 级移动/分屏处理，或不在校验前清空 `dragPayload`。
+- 验收标准：AC1 拖 pane A tab 到 pane B tab 上后 tab 出现在 pane B；AC2 同 pane 内拖到另一 tab 上仍按原顺序重排；AC3 放置指示与 `dragPayload` 正确清理。
+- 修复记录：
+
+### DEF-27（P2）单 tab pane 上拆分或拖到自身边缘无分屏且终端重挂载
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：仅含一个 tab 的 pane 的右键拆分与拖到自身边缘分屏
+- 涉及位置：`frontend/src/stores/paneStore.ts` `splitTab`（基线 :1263-1272）、`dropOnPane`（基线 :1353-1360）、`takeTab` / `removeLeaf`（基线 :403-415、:176-184）
+- 触发条件 / 复现步骤：某 pane 只有一个 tab，右键该 tab →「向右/向下拆分」；或把唯一 tab 拖到本 pane 边缘。
+- 实际 vs 预期：实际 `insertSplit` 先建 `[旧 leaf, newLeaf]`（两者共享 tab 引用），随后 `takeTab` 摘走旧 leaf 唯一 tab，`removeLeaf` 收缩 split 只剩 `newLeaf`；无第二个 pane，旧 leaf 销毁导致 PaneView/TerminalCanvas 重挂载、本地视图状态丢失；预期出现两个分屏 pane。
+- 根因：先插入 split 再从源 leaf 摘 tab，源 leaf 为空时自动收缩把 split 吞掉；缺单 tab 分屏保留策略；代码路径已确认。
+- 修复方向：单 tab 分屏时保留原 leaf 并新建空 leaf（或复制会话），避免自动收缩吞掉 split；或明确单 tab 不允许拆分并禁用入口。
+- 验收标准：AC1 单 tab pane 右键向右/向下拆分后形成两个可见 pane 且不重建原终端画布；AC2 单 tab 拖到自身边缘行为一致；AC3 多 tab pane 拆分与空 leaf 收缩不回归。
+- 修复记录：
+
+### DEF-28（P2）侧栏切换面板后旧面板自绘滚动条 thumb/监听器泄漏并可能残留
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：侧栏内切换面板（panel.id 变但 SidePanel 根 div 复用）
+- 涉及位置：`frontend/src/components/SidePanel.vue`（基线 :123-166、:171-180）；`frontend/src/lib/overlayScrollbar.ts`（基线 :52-83、:183-193）
+- 触发条件 / 复现步骤：在左栏会话/搜索/文件管理间切换；尤其旧面板列表滚动条可见且鼠标悬停其上时切走。
+- 实际 vs 预期：实际旧滚动容器卸载后 cleanup 不执行，thumb 仍挂在宿主 `panelEl` 上；悬停时隐藏节点不触发 `pointerleave`，`hovered` 保持 true，thumb 以 opacity 1 覆盖新面板右侧；旧 observer/监听器继续持有废节点；预期随面板卸载清理。
+- 根因：清理只在 `panelEl` 变化/组件卸载时执行，MutationObserver 只增不减；代码路径已确认。
+- 修复方向：以 `panel.id` 变化或容器移除作为清理触发点，并在 `attachOverlayScrollbar` 中监听目标移除/校验 `isConnected`。
+- 验收标准：AC1 切换面板后新面板右侧无旧 thumb 残留；AC2 旧容器相关监听器与 MutationObserver 全部释放；AC3 侧栏收起再展开、组件卸载时清理不回归。
+- 修复记录：
+
+### DEF-29（P2）侧栏双轴滚动容器只有竖向自绘滚动条，横向滚动条不可见也不可拖
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：侧栏内容同时横向与纵向溢出（`.panel-content { overflow: auto }`、宽表格/长路径）
+- 涉及位置：`frontend/src/components/SidePanel.vue` `attachScrollbars`（基线 :126-140）、非 scoped 原生滚动条透明化样式（基线 :465-490）
+- 触发条件 / 复现步骤：任一侧栏内容横向溢出。
+- 实际 vs 预期：实际 `scrollY` 为真时只用 `scrollY ? "vertical" : "horizontal"` 二选一挂载 overlay，同时全局 CSS 将原生 `::-webkit-scrollbar-thumb` 与 `scrollbar-color` 透明化，横向滚动条不可见也无法点击；预期双轴都有可见可拖滚动条。
+- 根因：方向选择未覆盖双轴 `overflow: auto`；代码路径已确认。
+- 修复方向：同时挂载横向与竖向 overlay（或仅有单轴时隐藏原生滚动条、双轴时保留原生可见性）。
+- 验收标准：AC1 双轴溢出容器横向与竖向滚动条均可见可拖；AC2 仅竖向溢出时外观与当前一致；AC3 横向滚动不影响面板宽度与点击命中。
+- 修复记录：
+
+### DEF-30（P2）标题栏全局 Ctrl+B 系列快捷键无输入框守卫，输入中触发布局切换
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：搜索框、设置输入框、tab 重命名框、新建主机弹窗等输入控件聚焦时
+- 涉及位置：`frontend/src/components/TitleBar.vue` `onMenuKeydown`（基线 :41-58）；`frontend/src/App.vue` 捕获阶段 `isTypingTarget`（基线 :192）；`frontend/src/lib/shortcuts.ts`（基线 :79-84）
+- 触发条件 / 复现步骤：任一输入控件聚焦时按 `Ctrl+B` / `Ctrl+Shift+B` / `Ctrl+Alt+B` / `Ctrl+,`。
+- 实际 vs 预期：实际 App.vue 捕获阶段通过 `isTypingTarget` 放行，事件冒泡到 TitleBar 的 window bubble `onMenuKeydown`（无 `isTypingTarget`/`defaultPrevented` 检查），仍切换侧栏/活动栏或打开设置页；预期输入控件中不触发全局布局快捷键。
+- 根因：`onMenuKeydown` 未复用 `isTypingTarget` 且监听挂在 window 冒泡阶段；代码路径已确认。
+- 修复方向：在 `onMenuKeydown` 入口复用 `isTypingTarget` 与 `defaultPrevented` 检查，并沿用捕获阶段约定。
+- 验收标准：AC1 输入框聚焦时 Ctrl+B / Ctrl+Shift+B / Ctrl+Alt+B / Ctrl+, 均不触发布局变化或打开设置页；AC2 终端 IME 聚焦时上述快捷键仍生效；AC3 非输入态标题栏快捷键行为不回归。
+- 修复记录：
+
+### DEF-31（P2）切换主标签主机后子标签栏溢出箭头状态不刷新
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：同一 pane 内通过标题栏主机标签切换主机的子标签栏
+- 涉及位置：`frontend/src/lib/tabBarScroll.ts`（基线 :43-50、:95-100）；`frontend/src/components/PaneView.vue`（基线 :488-493）
+- 触发条件 / 复现步骤：同一 pane 中主机 A 有多个 tab（溢出），主机 B 只有 1 个 tab；通过标题栏主机标签切换主机。
+- 实际 vs 预期：实际 `contentKey` 拼的是全部 `node.tabs` 而非过滤后的 `barTabs`，切主机后字符串不变；`activeKey` watch 只调 `revealActiveTab` 不调 `updateScrollHints`，固定宽度 tabbar 的 ResizeObserver 不触发；结果 A→B 后溢出箭头残留、B→A 且 active 已在可视区时箭头不出现；预期按当前 `barTabs` 重算。
+- 根因：`contentKey` 未包含 activeHostKey/过滤后列表，activeKey 变更未刷新溢出状态；代码路径已确认。
+- 修复方向：让 `contentKey` 反映当前可见 `barTabs`，并在 activeKey 变化时重算 `updateScrollHints`。
+- 验收标准：AC1 A→B（单 tab）后左右溢出箭头均隐藏；AC2 B→A（多 tab）后按需显示箭头且激活 tab 可见；AC3 同主机内切换与新增/关闭 tab 不回归。
+- 修复记录：
+
+### DEF-32（P2）重启后丢失上次保存的非 sessions 侧栏面板，右栏常被关闭
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：固定会话后重启恢复布局
+- 涉及位置：`frontend/src/stores/panelStore.ts` `applyLayout`（基线 :491-508）、`loadLayout`（基线 :528-535）
+- 触发条件 / 复现步骤：保持右栏「快速命令/命令历史/资源监控」或左栏「文件管理/搜索/SSH 密钥」可见，配置固定会话后重启应用。
+- 实际 vs 预期：实际 `loadLayout` 启动执行 `applyLayout` 时尚无活动会话，`isPanelEnabled` 对依赖终端的面板返回 false，`panel.active = !!entry.active && isPanelEnabled(...)` 清掉 active，随后 `if (!activeRightPanel) showRightSidebar=false` 关闭右栏；之后 pinned 恢复终端不会重新应用布局；预期还原上次布局。
+- 根因：恢复时按「当前无终端」过滤 active，且不延迟/重试到会话恢复后；代码路径已确认。
+- 修复方向：布局恢复与会话恢复解耦（延迟到会话就绪或延迟过滤/重试应用），或区分「启动暂不可用」与「布局不合法」。
+- 验收标准：AC1 固定会话重启后右栏上次 active 面板与显隐保持；AC2 左栏非 sessions 面板同样恢复；AC3 无会话且无固定连接时不凭空出现空侧栏。
+- 修复记录：
+
+### DEF-33（P2）从标题栏应用菜单打开命令中心后关闭，焦点无法归还终端
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：应用菜单 → 命令中心入口
+- 涉及位置：`frontend/src/components/CommandCenter.vue` `open` / `close` / `runItem`（基线 :120-151）；`frontend/src/components/TitleBar.vue` `openCommandCenter`（基线 :84-87、:278）
+- 触发条件 / 复现步骤：点击左上角应用菜单 →「命令中心」，按 Esc 或点遮罩关闭后直接打字。
+- 实际 vs 预期：实际 `open()` 同步记录 `restoreFocus = document.activeElement`（仍挂载的 `.tb-menu-item` 按钮），`menuOpen=false` 后该按钮被移除；关闭时 `restoreFocus.focus()` 对脱离 DOM 的节点无效，`inputEl.blur()` 后焦点落到 body，终端收不到键；预期焦点回到终端/前一有效焦点。
+- 根因：保存了即将被 v-if 卸载的菜单项，恢复时未校验 `isConnected` 且无终端焦点回退；代码路径已确认。
+- 修复方向：恢复焦点前校验 `isConnected`，无效时回退聚焦活动终端 IME 承载层；或在菜单项卸载后延迟记录焦点。
+- 验收标准：AC1 应用菜单打开命令中心并 Esc 关闭后直接输入可送达终端；AC2 点遮罩关闭与执行条目后焦点回退正常；AC3 从终端快捷键打开命令中心并关闭仍归还终端焦点。
+- 修复记录：
+
+### DEF-34（P2）dock 拖拽缺少 pointercancel/lostpointercapture，状态与 ghost 卡死
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：ActivityBar 图标与 SidePanel 标题栏的拖拽 dock
+- 涉及位置：`frontend/src/components/ActivityBar.vue`（基线 :94-135、:220-223）；`frontend/src/components/SidePanel.vue`（基线 :73-112、:185-187）；`frontend/src/App.vue`（基线 :350-357、:400-419）
+- 触发条件 / 复现步骤：拖拽活动栏图标或侧栏标题超过阈值后发生 `pointercancel`（触屏/笔手势取消、系统抢占、捕获丢失）。
+- 实际 vs 预期：实际组件只监听 `pointerup`，`dragging` 保持 true、`.dragging` 样式卡住；因未派发 `dock-drag-end`，App.vue 的 `draggingGhost` 不被清（全局 `pointerup` 只清 `dockHint`），ghost 停在最后位置，此后悬停图标继续移动 ghost/高亮；预期取消拖拽并清理 ghost/高亮/状态。
+- 根因：缺少 `pointercancel`/`lostpointercapture` 收尾，`draggingGhost` 清理只依赖自定义 `dock-drag-end`；代码路径确认，具体触发时机需实机探针。
+- 修复方向：补 `pointercancel` / `lostpointercapture` 统一收尾事件，全局 `pointerup`/`pointercancel` 也清 ghost 与高亮。
+- 验收标准：AC1 模拟 pointercancel 后 `.dragging`、ghost、dockHint 全部清理且不改 dockSide；AC2 后续悬停图标不再移动残留 ghost；AC3 正常拖拽 dock 不回归。
+- 修复记录：
+
+### DEF-35（P2）StatusTips 淡出期间池变化/页面隐藏后提示透明可达 30 秒
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：状态栏提示轮换（showTips / 可见性变化 / 切换活动会话）
+- 涉及位置：`frontend/src/components/StatusTips.vue` `schedule` / `rotate` / `watch(pool)`（基线 :137-181）
+- 触发条件 / 复现步骤：每 30 秒轮换进入 240ms 淡出（`tipVisible=false`，`swapTimer` 待执行）时，切换活动会话导致 pool 变化、改设置，或最小化/切后台触发 `visibilitychange`。
+- 实际 vs 预期：实际 `watch(pool)`/`onVisibilityChange` 调 `schedule()` → `stopTimers()` 清掉 `swapTimer`，`apply` 不执行，`tipVisible` 保持 false，文本 opacity 0，要等下一次 30 秒 rotate 才恢复；预期继续轮换且提示可见。
+- 根因：`schedule`/`stopTimers` 无条件清 `swapTimer`，而 `tipVisible` 复位只写在被清掉的 `apply` 中；代码路径已确认。
+- 修复方向：在 `schedule()` 中先完成挂起的淡出切换（或复位 `tipVisible`），再决定是否暂停/重排计时器。
+- 验收标准：AC1 淡出窗口内切换会话/改设置，提示在 240ms 内恢复可见且内容为新池条目；AC2 淡出窗口内最小化再恢复后提示正常显示；AC3 hover 暂停与 30s 常规轮换不回归。
+- 修复记录：
+
+### DEF-36（P3）fastTooltip 目标元素被移除后气泡残留或显示在左上角
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：所有带 `title` 并走 `fastTooltip` 委托的 tab/按钮/列表项
+- 涉及位置：`frontend/src/lib/fastTooltip.ts`（基线 :68-80、:95-111、:116-131）
+- 触发条件 / 复现步骤：悬停带 title 元素，在 120ms 定时器触发前或气泡已显示后，由快捷键或异步刷新移除该元素（如 Ctrl+W 关 tab、切侧栏面板、列表刷新）。
+- 实际 vs 预期：实际元素移除不触发 `pointerout`，指针不动也不会 `pointerover` 新元素，`hide()` 不被调用；未触发定时器时仍用已脱离元素的 `getBoundingClientRect()` 显示气泡（坐标 0,0 左上角），已显示时气泡停留原位；预期目标断开连接即隐藏。
+- 根因：仅有外部事件驱动隐藏，timer 回调与显示期未校验 `current?.isConnected`；代码路径已确认。
+- 修复方向：timer 回调与显示期校验 `target.isConnected`（必要时用 MutationObserver 监听目标移除），断开即 `hide()`。
+- 验收标准：AC1 悬停不足 120ms 即移除目标，不出现左上角气泡；AC2 气泡显示后移除目标，气泡立即隐藏且 `title` 状态还原；AC3 正常悬停/移出不回归。
+- 修复记录：
+
+### DEF-37（P3）状态栏「编码/语言」上弹菜单可同时打开并重叠
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：状态栏编码与语言菜单（含键盘操作）
+- 涉及位置：`frontend/src/components/StatusBar.vue` `useStatusMenu` / `toggleEncodingMenu` / `toggleLanguageMenu`（基线 :67-129、:204-228）
+- 触发条件 / 复现步骤：键盘聚焦「编码」按钮按 Enter 打开菜单，Tab 到「语言」按钮按 Enter。
+- 实际 vs 预期：实际 `toggleLanguageMenu` 不关闭 `encMenu`；编码菜单的关闭监听只响应外部 `pointerdown` 与 Esc，两个 `useStatusMenu` 实例互不感知，两菜单同位置叠放；预期同时只保留一个菜单。
+- 根因：两个菜单实例缺少互斥协调；代码路径已确认。
+- 修复方向：打开任一菜单时先关闭另一个（或在 `useStatusMenu` 间注册互斥回调）。
+- 验收标准：AC1 编码菜单打开后打开语言菜单，编码菜单关闭；AC2 反向操作同样互斥；AC3 外部点击与 Esc 关闭行为不回归。
+- 修复记录：
+
+### DEF-38（P3）分屏条拖拽未跟踪 pointerId/buttons，右键也可起拖且全局监听无卸载清理
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：App.vue 左右分割条拖拽调宽、多指针/触摸笔场景、HMR 重复挂载
+- 涉及位置：`frontend/src/App.vue`（基线 :322-357、:422-429）
+- 触发条件 / 复现步骤：触摸/笔与鼠标同时操作，或拖拽期间出现第二指针 move/up；右键按下分屏条拖动；HMR/重复挂载场景。
+- 实际 vs 预期：实际 `onGlobalPointerMove`/`Up` 不校验 `pointerId`/`e.buttons`，第二指针 move 按同一 `splitterStartX` 跳算宽度、任意指针 up 即终止；`onSplitterPointerDown` 不校验 `e.button`，右键也能起拖；window 上 pointermove/up/cancel 与 dock 事件在 setup 顶层注册，无 `onUnmounted` 移除；预期仅跟踪起始 `pointerId` 与主键并按生命周期解绑。
+- 根因：拖拽状态未绑定 pointerId/按钮，全局监听未纳入生命周期；代码路径已确认。
+- 修复方向：记录起始 pointerId 并在 move/up 中过滤、仅主键起拖、在 `onUnmounted` 对称移除全局监听。
+- 验收标准：AC1 右键按分屏条不起拖；AC2 拖拽期间第二指针 move/up 不影响宽度也不终止拖拽；AC3 组件卸载后无残留全局监听。
+- 修复记录：
+
+### DEF-39（P3）标题栏手动拖拽兜底在异步 reject 晚于松手时监听与 `.dragging` 泄漏
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：Tauri 原生 `startDragging()` 失败时的手动拖拽兜底
+- 涉及位置：`frontend/src/components/TitleBar.vue` `beginManualDrag` / `onDragStart` / `onDragEnd` / `onUnmounted`（基线 :166-169、:176-184、:207-247）
+- 触发条件 / 复现步骤：`startDragging()` Promise 在鼠标已松开后才 reject（`beginManualDrag` 在 catch 中执行，此时 mouseup 已过去）；或手动拖拽期间组件卸载。
+- 实际 vs 预期：实际 `dragging=true` 且 document 上永久保留 `mousemove`/`mouseup` 监听、`.dragging` 类不除；之后任何鼠标移动都按旧起点调用 `setPosition`，直到下一次 mouseup；预期已松手则不起手动拖拽或立即收尾。
+- 根因：`beginManualDrag` 未检查 `e.buttons`/是否已 mouseup，`onUnmounted` 未执行 `onDragEnd`；代码路径确定，原生 reject 时序待探针确认。
+- 修复方向：进入手动拖拽前校验按键仍按下，并在 `onUnmounted` 调用 `onDragEnd` 对称清理。
+- 验收标准：AC1 模拟 reject 晚于 mouseup 时不启动手动拖拽、无残留监听与 `.dragging`；AC2 手动拖拽期间卸载组件清理监听；AC3 正常原生拖拽与兜底拖拽不回归。
+- 修复记录：
+
+### DEF-40（P3）按住 Esc 自动重复会连续关闭多层 `v-esc-close` 弹窗
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：同时打开两层及以上 `v-esc-close` 弹窗
+- 涉及位置：`frontend/src/lib/escClose.ts` `onKeydown`（基线 :24-33）
+- 触发条件 / 复现步骤：同时打开两层 `v-esc-close` 弹窗，按住 Esc 不放。
+- 实际 vs 预期：实际每次 keydown repeat 都取栈顶并关闭，第一层关闭后下一次 repeat 立即关闭下一层，违背「一次 Esc 只关最上层」；预期忽略 `e.repeat` 或同一次按键序列只处理一次。
+- 根因：`onKeydown` 未判断 `e.repeat`；代码路径已确认。
+- 修复方向：在 `onKeydown` 忽略 `e.repeat`，并在关闭时阻止同次 keydown 继续传播。
+- 验收标准：AC1 两层弹窗打开时按住 Esc 仅关闭最上层；AC2 松开再按 Esc 才关闭下一层；AC3 单次 Esc 关闭行为与输入法组字守卫不回归。
+- 修复记录：
+
+### DEF-41（P1）编辑凭据认证主机切回手动密码失效
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：编辑 `authMethod=credential` 的 SSH 主机并手动修改密码
+- 涉及位置：`frontend/src/components/NewHostDialog.vue`（基线 :62-67、:253-266、:282-283、:349-383）；`frontend/src/stores/sessionStore.ts`（基线 :535、:573-579）；`src/session/mod.rs`（基线 :1025-1040）
+- 触发条件 / 复现步骤：编辑 authMethod=credential 的 SSH 主机，直接在密码框输入新密码，或点凭据标签 × 清除后输入新密码并保存/连接。
+- 实际 vs 预期：实际保存后仍为 credential 且旧 `credentialId` 保留，连接继续解析旧凭据密码；预期清除凭据或手动输入后切回 password、清空旧 `credentialId` 并使用新密码。
+- 根因：`authMethod` 内部态仍为 `"credential"`；输入处理未实现界面注释声称的「开始输入自动切回手动模式」；`updateHost` 对 `undefined` 不覆盖旧 `credentialId`；代码路径已确认。
+- 修复方向：密码框输入/清除凭据标签时同步重置 `authMethod`/`selectedCredentialId`/`savePasswordAsCredential`，编辑载荷显式传空 `credentialId` 以清除旧引用。
+- 验收标准：AC1 编辑凭据认证主机仅改密码后保存，主机变为 password 认证且连接使用新密码；AC2 点 × 清除凭据标签后保存不再引用旧凭据；AC3 继续选择已存凭据并编辑的既有流程不回归。
+- 修复记录：
+
+### DEF-42（P2）SftpPanel 切 tab/并发导航时列表响应乱序覆盖
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：远端列目录较慢时切换活动终端 tab 或快速双击目录/上级/刷新
+- 涉及位置：`frontend/src/components/SftpPanel.vue` `refresh`（基线 :344-360）、`syncWithActiveTab`（基线 :489-544）、`commitPathInput`（基线 :617-646）、`locateToTerminalCwd`（基线 :374-416）
+- 触发条件 / 复现步骤：远端 `list` 较慢时切换活动终端 tab，或快速双击目录/上级/刷新产生多个并发请求。
+- 实际 vs 预期：实际旧响应晚到后覆盖新 tab/新目录的 `entries`、清空 `selected`、写入 `error` 并提前结束 `loading`；预期丢弃过期响应，只让最新请求控制当前会话列表与状态。
+- 根因：`syncWithActiveTab` 有 `syncSeq` 守卫，但其调用的 `refresh()` 无请求序号/会话校验；`commitPathInput` 的 catch/finally 与 `locateToTerminalCwd` 失败路径也无会话守卫；代码路径已确认。
+- 修复方向：为所有列目录入口统一请求序号与会话 id 校验，过期响应全部丢弃，finally 仅由最新请求复位 loading。
+- 验收标准：AC1 慢响应期间切 tab，旧 tab 返回不覆盖新 tab 列表/选中/错误/loading；AC2 快速连续导航仅最后一次结果生效；AC3 切换会话导致的失败不污染新会话。
+- 修复记录：
+
+### DEF-43（P2）DirComparePanel 删除失败仍清空选择集且列表残留
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：文件穿梭删除选中项（本地或远端）
+- 涉及位置：`frontend/src/components/DirComparePanel.vue` `deleteOn` / `deleteSelected`（基线 :318-356）；`frontend/src/stores/dirCompareStore.ts` `remove`（基线 :757-798）
+- 触发条件 / 复现步骤：删除选中项时后端 `local_remove` / `sftp_remove` 失败（权限不足、文件占用、部分成功部分失败）。
+- 实际 vs 预期：实际 store `remove` 捕获异常后正常 resolve，面板 `.then(clearSelectionOn)` 无条件清空勾选；且条目列表仅在全部成功后过滤，已删条目残留；预期失败保留选择并同步/刷新列表。
+- 根因：`remove` 吞异常返回 `Promise<void>`，调用方把 resolve 当成功；代码路径已确认。
+- 修复方向：`remove` 返回成功/失败结果或上抛错误，调用方按结果清理选择；部分失败后刷新该侧目录以同步真实状态。
+- 验收标准：AC1 单条删除失败后保留该项勾选并提示失败；AC2 多条部分成功失败后列表刷新，已删消失、未删保留且勾选保留未删项；AC3 全部成功时清空选择与提示行为不回归。
+- 修复记录：
+
+### DEF-44（P2）UpdateDialog 多次检查更新响应乱序覆盖
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：检查更新请求未返回时关闭并重新打开弹窗触发第二次检查
+- 涉及位置：`frontend/src/components/UpdateDialog.vue` `check`（基线 :89-111）、`watch(showUpdateDialog)`（基线 :145-160）
+- 触发条件 / 复现步骤：检查请求未返回时关闭并重新打开弹窗，触发第二次 `check()`。
+- 实际 vs 预期：实际较早的慢请求晚返回后覆盖较新的 `info`/`state`/`errText`；预期只接受最近一次检查的结果。
+- 根因：`check()` 无请求序号或取消机制，每次打开直接并发发起；代码路径已确认。
+- 修复方向：给 `check()` 加单调递增序号，仅最新序号可写入结果与状态；或在弹窗关闭时忽略在途结果。
+- 验收标准：AC1 先发慢请求后发快请求，快请求结果保持不被慢请求覆盖；AC2 关闭弹窗期间的过期结果不写状态；AC3 单次检查成功/失败提示不回归。
+- 修复记录：
+
+### DEF-45（P2）NewHostDialog 选择已存凭据异步结果乱序覆盖
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：新建/编辑主机弹窗的已存密码下拉选择
+- 涉及位置：`frontend/src/components/NewHostDialog.vue` `pickCredential`（基线 :78-89）、编辑回填（基线 :152-203）、下拉模板（基线 :410）
+- 触发条件 / 复现步骤：快速先后选择凭据 A/B；或 `credential_get` 未返回时关闭重开/切换编辑主机；或 A 失败前已选 B。
+- 实际 vs 预期：实际晚到的 A 响应覆盖当前密码和空用户名；A 失败时 catch 清掉当前选中的 B；预期选择/上下文变化后丢弃旧响应。
+- 根因：`await ks.getCredential(id)` 后无请求令牌或当前选择校验；代码路径已确认。
+- 修复方向：以递增请求令牌 + 当前 `selectedCredentialId`/弹窗打开态校验响应，过期响应与过期失败均忽略。
+- 验收标准：AC1 快速选 A 后选 B，仅 B 的密码/用户名生效；AC2 A 失败不影响已选 B；AC3 关闭重开弹窗后旧响应不回填。
+- 修复记录：
+
+### DEF-46（P2）SshKeysPanel 二次编辑凭据异步乱序/覆盖新建弹窗
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：密码库二次编辑与新建凭据弹窗
+- 涉及位置：`frontend/src/components/SshKeysPanel.vue` `openCredEdit` / `openNewCred` / `confirmCred`（基线 :145-190）
+- 触发条件 / 复现步骤：快速点击不同凭据编辑按钮；或点击编辑后在其 `credential_get` 返回前打开「新建凭据」。
+- 实际 vs 预期：实际迟到响应覆盖 `editingCredId`/`credId`/`credUser`/`credPw`，显示或保存错误凭据，甚至把新建弹窗变成编辑旧凭据；预期最后一次操作生效。
+- 根因：`openCredEdit` 异步返回后未校验请求令牌或弹窗/编辑态是否变化；代码路径已确认。
+- 修复方向：为编辑打开请求加令牌并在 await 后校验弹窗仍为同一编辑态；打开新建弹窗时递增令牌令旧请求失效。
+- 验收标准：AC1 快速点两个凭据编辑仅后者回填；AC2 编辑请求未回时点新建，弹窗保持新建态不被旧响应改写；AC3 正常二次编辑回填与保存不回归。
+- 修复记录：
+
+### DEF-47（P2）SshKeysPanel 生成/导入/凭据弹窗缺少防重复提交
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：SSH 密钥生成、私钥导入、密码库新建/编辑弹窗
+- 涉及位置：`frontend/src/components/SshKeysPanel.vue` `confirmGen` / `confirmImport` / `confirmCred`（基线 :114-143、:179-190）、弹窗按钮（基线 :258-279、:313-315、:350-352）
+- 触发条件 / 复现步骤：生成弹窗输入框快速按两次 Enter；导入或凭据弹窗双击确定/重复 Enter。
+- 实际 vs 预期：实际并发调用 `key_generate`/`key_import`/`credential_create`；先完成请求重置 `busy=false`，后一失败覆盖成功提示；预期忙态拦截重复提交并统一禁用入口。
+- 根因：提交函数无 `ks.busy` 守卫，仅生成按钮绑定了 `:disabled`；代码路径已确认。
+- 修复方向：三个提交入口统一以组件级提交锁与 `ks.busy` 守卫拦截重复调用，按钮同步禁用。
+- 验收标准：AC1 快速连按 Enter/双击确定只发出一次 IPC；AC2 提交中按钮禁用且不会相互覆盖结果提示；AC3 正常失败后允许重试。
+- 修复记录：
+
+### DEF-48（P1）群发栏可重复触发，且异步返回后清空新输入（IPC 失败未捕获）
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对；评审清单两组重复提出，已合并）
+- 影响范围：命令群发输入栏（`BroadcastBar.vue`）
+- 涉及位置：`frontend/src/components/BroadcastBar.vue` `sendBroadcast`（基线 :26-42）、模板（基线 :53-63）
+- 触发条件 / 复现步骤：输入命令后在 `broadcast_command` 返回前再次按 Enter 或双击 ▶；或等待期间用户继续输入下一条命令；或 IPC 失败。
+- 实际 vs 预期：实际无在途锁，同一 `broadcastInput` 被多次调用导致命令在所有目标 PTY 重复执行；`broadcastInput.value = ""` 位于 await 之后，把等待期间新输入一并清掉；IPC 失败产生未捕获 rejection 且无提示；预期同一时刻只允许一次发送、发送时快照本次内容并清空（保留期间新输入）、失败给出提示。
+- 根因：发送状态未锁定，清空时机放在 await 之后且未做快照，未捕获 Promise rejection；代码路径已确认。
+- 修复方向：加发送中锁并在 await 前快照/清空本次文本，发送按钮与回车在途禁用，catch 提示失败；另补 IME 组字判断（见 DEF-55）。
+- 验收标准：AC1 在途期间重复 Enter/点击不会重复发送；AC2 发送后立即清空本次内容且等待期间新输入保留；AC3 IPC 失败有错误提示且无未捕获 rejection；AC4 空输入不发送。
+- 修复记录：
+
+### DEF-49（P2）BroadcastTargetDialog 失效目标 key 残留导致计数/确认错乱
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：群发目标选择弹窗
+- 涉及位置：`frontend/src/components/BroadcastTargetDialog.vue` `selected` / `selectedCount` / `confirm`（基线 :88-131、:175-177）
+- 触发条件 / 复现步骤：选择某已打开会话为群发目标后关闭该源终端 tab，再打开群发目标弹窗。
+- 实际 vs 预期：实际列表无勾选项但 `selectedCount` 仍统计失效 key，确认按钮可用；确认时只按当前候选生成 targets，静默丢弃失效目标，仅剩失效项时提交空列表；预期选中集只统计当前有效候选。
+- 根因：`selected` 直接由旧 `broadcastTargets` key 初始化，未与 `openSessions`/`managedHosts` 求交；代码路径已确认。
+- 修复方向：初始化与计算 `selectedCount` 时先把 `selected` 限定在当前候选 key 集合内，确认时同步清理旧 `broadcastTargets`。
+- 验收标准：AC1 源 tab 关闭后重开弹窗，勾选数为实际有效候选数、确认按钮按有效数置灰/可用；AC2 仅剩失效目标时确认按钮不可用；AC3 有效目标勾选/取消不回归。
+- 修复记录：
+
+### DEF-50（P2）SftpPanel 双击/上级/回起始目录失败后保留失败路径
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：文件管理面板目录导航（双击目录、上级、回起始目录）
+- 涉及位置：`frontend/src/components/SftpPanel.vue` `onDblClick` / `goUp` / `goHome`（基线 :576-607）、`refresh`（基线 :344-360）、`commitPathInput`（基线 :611-646）
+- 触发条件 / 复现步骤：双击无权限或已删除目录，或从可读目录点击上级/回起始目录后目标不可访问。
+- 实际 vs 预期：实际先改 `currentPath` 再刷新，失败后路径栏停在新路径、列表被清空并显示错误；预期列目录失败保持原目录与原列表（与路径输入提交失败回滚一致）。
+- 根因：导航先乐观写 `currentPath`，`refresh()` 失败不回滚且清空 `entries`；代码路径已确认。
+- 修复方向：导航先试探列目录成功后再提交 `currentPath`（复用 `commitPathInput` 的校验后切换语义），失败保留原目录与原列表并提示。
+- 验收标准：AC1 双击不可访问目录失败后路径栏与列表维持原状并提示错误；AC2 上级/回起始目录不可访问时同样回滚；AC3 正常导航与刷新不回归。
+- 修复记录：
+
+### DEF-51（P1）命令补全在带前导空格时写入错误后缀并污染命令与历史
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：提示符后带前导空格输入部分命令时的历史/目录/参数候选补全（幽灵提示、Alt+L / → / Alt+Enter / Alt+N）
+- 涉及位置：`frontend/src/components/TerminalCanvas.vue` `refreshSuggest`（基线 :4040）、`ghostText`（基线 :3586）、`acceptItem`（基线 :4141）、`acceptAndSubmitSuggest`（基线 :4191）
+- 触发条件 / 复现步骤：在提示符后输入若干空格再输入部分命令（如 `  gi`），使用历史候选（如 `git status`）。
+- 实际 vs 预期：实际匹配用 `lineBuf.trimStart()`，但幽灵续写与采用按 `item.command.slice(lineBuf.length)` 计算，因 `lineBuf` 长度含前导空格，写入 `git status` 第 4 位之后内容（如 `status`），屏幕变为 `gi status`（缺 t），`lineBuf` 却被替换为完整 `git status`，回车提交/历史与实际执行不一致；预期幽灵续写与采用后缀都基于 `trimStart()` 后已输入长度，屏幕、缓冲、实际命令一致。
+- 根因：前缀匹配裁剪了前导空白，后缀偏移量未同步裁剪；代码路径已确认。
+- 修复方向：统一以 `prefix = lineBuf.trimStart()` 的长度计算后缀切片，且保持 `lineBuf` 与真实输入行一致（或拒绝前导空格参与历史补全）。
+- 验收标准：AC1 `  gi` 采用 `git status` 后屏幕与 PTY 实际执行一致；AC2 幽灵文字预览与采用结果一致；AC3 Alt+Enter 提交与命令历史登记内容一致；AC4 无前导空格的补全不回归。
+- 修复记录：
+
+### DEF-52（P2）围字/双宽字符的 ANSI 背景块只铺一半宽度
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：带非默认背景色的 CJK/全角字符（如 `printf '\e[41m中文\e[0m'`、带底色 `ls --color` 中文文件名、状态行）
+- 涉及位置：`frontend/src/components/TerminalCanvas.vue` `drawLine` 背景绘制（基线 :873-878）与 `hasWide` 分支（基线 :890-900）
+- 触发条件 / 复现步骤：输出带非默认背景色的 CJK/全角字符。
+- 实际 vs 预期：实际 `fillRect(startX, rowY, run.text.length * cellW, cellH)` 按 UTF-16 码元数算宽度，'中' 的 `.length` 为 1 但占 2 格，背景只覆盖前半格；预期背景宽度按显示列数（宽字符 2 格）计算，与 `hasWide` 分支的 x 推进一致。
+- 根因：背景尺寸用字符串长度而非显示列宽；代码路径已确认。
+- 修复方向：背景宽度按 run 的显示列宽求和（宽字符计 2），可与 `hasWide` 判定共用一次遍历或缓存列宽。
+- 验收标准：AC1 纯中文带背景输出底色铺满每个汉字两格且无错位；AC2 中英混排带背景输出底色与字符对齐；AC3 纯 ASCII 绘制性能不回归（热路径零额外分配）。
+- 修复记录：
+
+### DEF-53（P2）右键菜单打开时按 Esc 会同时向 shell 发送 ESC 并清空行缓冲
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：终端内容右键菜单打开期间的 Esc 键
+- 涉及位置：`frontend/src/components/TerminalCanvas.vue` `onGlobalKeydown`（基线 :6140-6152、:6163）、`onKeydown` Escape 分支（基线 :4699-4708）、`onCompositionEnd`（基线 :4833）、右键菜单焦点（基线 :6108）
+- 触发条件 / 复现步骤：终端有内容时右键打开上下文菜单，按 Esc 关闭菜单。
+- 实际 vs 预期：实际捕获阶段 `onGlobalKeydown` 只调用 `closeCtxMenu()`，未 `preventDefault`/`stopPropagation`；事件继续到已聚焦的 IME 承载层，`onKeydown` 走 Escape 分支清空 `lineBuf` 并最终 `sendKey()` 把 Escape 发给 PTY（清掉 shell 当前输入/打断 TUI）；预期 Esc 仅在菜单打开时关闭菜单，不产生任何终端输入。
+- 根因：全局菜单关闭逻辑未消费事件，也未在 IME 键盘处理入口短路；代码路径已确认。
+- 修复方向：菜单打开时捕获阶段 `preventDefault` + `stopPropagation` 消费 Esc，或由 IME 入口检查菜单态直接短路。
+- 验收标准：AC1 右键菜单打开时按 Esc 仅关闭菜单，shell 当前输入与行缓冲不变；AC2 top/vim 等 TUI 中右键菜单 Esc 不打断程序；AC3 菜单未打开时 Esc 正常送终端与清行缓冲不回归。
+- 修复记录：
+
+### DEF-54（P2）开启「选择即复制」后，双击/三击选词选区不复制
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：开启 `copyOnSelect` 时的双击选词与三击选行手势
+- 涉及位置：`frontend/src/components/TerminalCanvas.vue` `onMouseDown`（基线 :6506-6515）、`onMouseUp`（基线 :6613-6624）
+- 触发条件 / 复现步骤：设置开启 `copyOnSelect`，双击选中单词或三击选中整行后松开鼠标。
+- 实际 vs 预期：实际 `e.detail === 2/3` 分支只设置 `selection`，未置 `selecting = true`；`onMouseUp` 的 `copyOnSelect` 复制逻辑只在 `if (selecting)` 内执行；拖拽选择可正常复制；预期任何形成有效选区的选择手势在松手时都触发选择即复制。
+- 根因：复制触发条件绑定了拖拽专用状态 `selecting`，未覆盖双击/三击；代码路径已确认。
+- 修复方向：把 `copyOnSelect` 判断提到 `selecting` 分支外，以「松开时存在非零选区且本次为选择手势」为条件，或让双击/三击也标记待复制状态。
+- 验收标准：AC1 开启 copyOnSelect 后双击选词松手即复制该词；AC2 三击选行松手即复制整行；AC3 纯单击（零宽选区）不复制、关闭开关时不自动复制、拖拽选择不回归。
+- 修复记录：
+
+### DEF-55（P2）命令群发输入框回车未过滤 IME 组字
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：中文输入法在命令群发输入框确认候选时
+- 涉及位置：`frontend/src/components/BroadcastBar.vue` 模板（基线 :61）
+- 触发条件 / 复现步骤：中文输入法输入群发命令时按 Enter 确认候选/上屏。
+- 实际 vs 预期：实际 `@keydown.enter.exact.prevent="sendBroadcast"` 无 `e.isComposing`/`keyCode===229` 判断，组字确认阶段的 Enter 也会触发发送并阻止输入法上屏，可能把未完成拼音当作命令群发出去；预期 IME 组字阶段 Enter 交给输入法，仅在非组字状态发送。
+- 根因：键盘事件处理未检查组合态；代码路径确定，WebView2 + 中文输入法的具体事件序列待探针确认。
+- 修复方向：改为显式 keydown 处理函数，先判断 `e.isComposing || e.keyCode === 229` 直接放行，并与 DEF-48 的发送锁统一。
+- 验收标准：AC1 中文输入法选词回车不上屏为群发命令、不发送；AC2 上屏后非组字回车正常发送；AC3 英文直接输入回车发送不回归。
+- 修复记录：
+
+### DEF-56（P3）IME 上屏的密码不会标记 passwordTyped，Enter 可能被替换为已存凭据
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：sudo 等密码提示出现密码候选时使用中文/日文输入法上屏密码
+- 涉及位置：`frontend/src/components/TerminalCanvas.vue` `onCompositionEnd`（基线 :4844-4868）、`onImeInput`（基线 :4897）、`onKeydown` 密码候选分支（基线 :4613）
+- 触发条件 / 复现步骤：sudo 等密码提示出现候选时，使用中文/日文输入法把密码上屏，然后按 Enter。
+- 实际 vs 预期：实际 `onCompositionEnd` 路径漏掉 `if (passwordCandidates.value.length) passwordTyped = true;`，`onImeInput` 又因 `imeInputGuardUntil` 丢弃紧随 input，`passwordTyped` 仍为 false，Enter 进入候选采用分支，用已存密码替换用户手输内容；预期任何方式手输字符（含 IME 上屏）后 Enter 交还终端，不采用候选覆盖。
+- 根因：密码候选分支的「用户已输入」状态在 compositionend 路径未同步；代码路径已确认。
+- 修复方向：在 `onCompositionEnd` 有文本上屏时同步设置 `passwordTyped = true`（与 `onImeInput` 一致）。
+- 验收标准：AC1 IME 上屏密码后按 Enter 直接提交手输内容、不替换为凭据密码；AC2 未手输时 Enter 采用候选的既有行为不回归；AC3 普通命令 IME 输入不回归。
+- 修复记录：
+
+### DEF-57（P3）Ctrl+A 全选漏掉最后一列
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：终端全选快捷键及其后的复制/高亮
+- 涉及位置：`frontend/src/components/TerminalCanvas.vue` `selectAll`（基线 :4378）、`rowSubText`（基线 :4960-4972）、三击整行（基线 :6507）
+- 触发条件 / 复现步骤：终端末行第 `cols-1` 列有字符时按全选快捷键，再复制。
+- 实际 vs 预期：实际全选设置 `ec: cols - 1`，但选区终点是排他列（`rowSubText` 在 `col >= c1` 时停止，三击整行用 `ec: snapshot.cols`），末行最后一列字符不会被复制，选区高亮也少一格；预期全选包含整行所有列，末行终点应为 `snapshot.cols`。
+- 根因：全选终点按包含式误写为 `cols - 1`；代码路径已确认。
+- 修复方向：把全选终点改为 `cols`，与三击整行和排他列约定一致。
+- 验收标准：AC1 末行最后一列有字符时 Ctrl+A 后复制包含该字符；AC2 选区高亮覆盖到最后一列；AC3 非末行与宽字符行选区不回归。
+- 修复记录：
+
+### DEF-58（P3）`eventCombo` 用 Shift 后的 `e.key`，配置 Shift+数字/标点组合永不命中
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：配置中使用 Shift+数字/标点的快捷键（如 `Ctrl+Shift+,`）及非美式键盘布局
+- 涉及位置：`frontend/src/lib/shortcuts.ts` `normalizeKey` / `eventCombo` / `comboMatches`（基线 :25-28、:53-62、:70-76）
+- 触发条件 / 复现步骤：在设置中把快捷键配成 `Shift+1`、`Ctrl+Shift+,` 等，或按 Shift 切标点。
+- 实际 vs 预期：实际按下 `Ctrl+Shift+,` 时 `e.key` 为 `<`，`eventCombo` 得到 `Ctrl+Shift+<`；配置归一化为 `Ctrl+Shift+Comma`，两者不相等，快捷键静默失效（字母组合不受影响）；预期 Shift+数字/标点按物理键位/未 Shift 字符归一化，与配置一致。
+- 根因：事件侧取 `e.key`（已应用 Shift 映射）而未用 `e.code` 或未 Shift 基础键；代码逻辑确认，实机键值取决于键盘布局。
+- 修复方向：事件侧结合 `e.code`（`Key*`/`Digit*`/`Comma` 等）推导未 Shift 主键名，保持与 `normalizeCombo` 同一命名空间。
+- 验收标准：AC1 `Ctrl+Shift+,` 与 `Shift+1` 等配置按对应物理键触发；AC2 字母组合与 `Ctrl+Shift+P` 不回归；AC3 非美式布局下可按键位命中。
+- 修复记录：
+
+### DEF-59（P3）历史前缀树容量截断后，删除高频项不会回补候选
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：同一前缀下历史命令超过 `SUGGEST_CAP=16` 时删除靠前条目
+- 涉及位置：`frontend/src/lib/historyTrie.ts` `SUGGEST_CAP`（基线 :18）、`remove`（基线 :34-45）、`placeHit`（基线 :88-98）
+- 触发条件 / 复现步骤：同一前缀（如 `git`/`cargo`）下历史命令超过 16 条，在历史面板删除或批量删除其中靠前条目后继续输入该前缀。
+- 实际 vs 预期：实际建树时每个节点只保留前 16 条，排名 17+ 的条目未进入任何节点；`remove` 只从现有 `hits` 删除，不把被截断条目补位，删除后补全候选变少甚至漏掉仍存在的历史命令，直到重建树（重启/清空/空闲全量重建）；预期删除后剩余历史中仍有足够候选按频度补全。
+- 根因：基于容量截断的节点无法在删除时回填；代码路径确认，触发需前缀下超过 16 条命令。
+- 修复方向：在节点保留按频度排序的全量键索引（或删除后从全量历史/排序索引回填被截断条目），维持查询 O(前缀长度) 与内存上限。
+- 验收标准：AC1 同前缀 >16 条时删除前 3 条，后续 `suggest` 由第 17+ 条按频度补位至上限；AC2 删除不存在的条目不影响候选；AC3 常规插入/排序/大小写不敏感不回归。
+- 修复记录：
+
+### DEF-60（P3）Git 提交气泡功能区回车未过滤 IME 组字
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：Git 提交信息 AI 气泡的功能号输入框
+- 涉及位置：`frontend/src/components/GitAiToast.vue` 输入框（基线 :50）
+- 触发条件 / 复现步骤：在功能号输入框用中文输入法输入并按 Enter 确认候选。
+- 实际 vs 预期：实际 `@keydown.enter.stop.prevent="gitAi.generate()"` 无 `isComposing` 判断，会把候选确认回车当作生成提交信息，并阻止输入法上屏；预期组字回车只交给输入法，非组字回车才触发生成。
+- 根因：与 DEF-55 同类的 IME 组合态缺失判断；代码路径确定，WebView2 中文输入法事件序列待探针确认。
+- 修复方向：显式 keydown 处理函数先判断 `e.isComposing || e.keyCode === 229` 放行，再 `stop.prevent` 触发生成。
+- 验收标准：AC1 中文输入法选词回车不触发生成且文字正常上屏；AC2 上屏后非组字回车触发生成；AC3 英文直接输入回车不回归。
+- 修复记录：
+
+### DEF-61（P3）断线会话仍可被文件面板/拖拽写入路径
+- 状态：待修复
+- 发现：2026-12-25（代码审读 / 评审清单核对）
+- 影响范围：SSH 会话断开（显示重连遮罩）时的路径插入/拖放
+- 涉及位置：`frontend/src/components/TerminalCanvas.vue` `insertPaths` / `onPathInsert` / `onPathDrop`（基线 :5927-5973）、`onKeydown` 断线守卫（基线 :4303）
+- 触发条件 / 复现步骤：SSH 会话断开时，从文件面板触发「插入路径」或把文件拖到该终端区域。
+- 实际 vs 预期：实际 `insertPaths` / `onPathInsert` / `onPathDrop` 未检查 `props.disconnected`，仍调用 `beginInput`/`write_session` 并可能滚回视口；键盘入口 `onKeydown` 有断线守卫但路径入口没有；预期断线态下忽略一切输入注入，直到重连成功。
+- 根因：输入守卫只加在键盘处理，未覆盖事件/拖拽注入路径；代码路径确认（影响有限：后端会话已无则写入失败，但前端缓冲/状态被推进）。
+- 修复方向：把 `props.disconnected` 守卫前移到 `insertPaths`，与键盘入口保持一致（AI 输入行也按断线态决定）。
+- 验收标准：AC1 断线时文件面板插入路径与拖拽路径均不触发 `write_session`、不改变输入跟踪/视口；AC2 重连恢复后路径插入正常；AC3 键盘断线守卫不回归。
+- 修复记录：
