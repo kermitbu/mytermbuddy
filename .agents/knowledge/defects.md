@@ -75,7 +75,7 @@
 | DEF-38 | P3 | 待修复 | 分屏条拖拽未跟踪 pointerId/buttons，全局监听无卸载清理 | `App.vue` |
 | DEF-39 | P3 | 待修复 | 标题栏手动拖拽兜底在异步 reject 晚于松手时监听与 `.dragging` 泄漏 | `TitleBar.vue` |
 | DEF-40 | P3 | 待修复 | 按住 Esc 自动重复会连续关闭多层 `v-esc-close` 弹窗 | `escClose.ts` |
-| DEF-41 | P1 | 待修复 | 编辑凭据认证主机切回手动密码失效 | `NewHostDialog.vue`、`sessionStore.ts` |
+| DEF-41 | P1 | 已修复 | 编辑凭据认证主机切回手动密码失效 | `NewHostDialog.vue`、`sessionStore.ts` |
 | DEF-42 | P2 | 待修复 | SftpPanel 切 tab/并发导航时列表响应乱序覆盖 | `SftpPanel.vue` |
 | DEF-43 | P2 | 待修复 | DirComparePanel 删除失败仍清空选择集且列表残留 | `DirComparePanel.vue`、`dirCompareStore.ts` |
 | DEF-44 | P2 | 待修复 | UpdateDialog 多次检查更新响应乱序覆盖 | `UpdateDialog.vue` |
@@ -888,7 +888,7 @@
 - 修复记录：
 
 ### DEF-41（P1）编辑凭据认证主机切回手动密码失效
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：编辑 `authMethod=credential` 的 SSH 主机并手动修改密码
 - 涉及位置：`frontend/src/components/NewHostDialog.vue`（基线 :62-67、:253-266、:282-283、:349-383）；`frontend/src/stores/sessionStore.ts`（基线 :535、:573-579）；`src/session/mod.rs`（基线 :1025-1040）
@@ -898,6 +898,9 @@
 - 修复方向：密码框输入/清除凭据标签时同步重置 `authMethod`/`selectedCredentialId`/`savePasswordAsCredential`，编辑载荷显式传空 `credentialId` 以清除旧引用。
 - 验收标准：AC1 编辑凭据认证主机仅改密码后保存，主机变为 password 认证且连接使用新密码；AC2 点 × 清除凭据标签后保存不再引用旧凭据；AC3 继续选择已存凭据并编辑的既有流程不回归。
 - 修复记录：
+  - 根因确认：`authMethod` 内部态停留在 `credential`，密码框输入未解除 `selectedCredentialId`；`saveHost` 载荷在非凭据模式下传 `credentialId: undefined`，`updateHost` 不覆盖旧值。
+  - 实际改动落点：`frontend/src/components/NewHostDialog.vue` 新增 `onPasswordInput`（绑定密码框 `@input`）与 `clearCredentialRef`（绑定 × 按钮），在用户手输或清除凭据标签时切回 `password` 模式并清空 `selectedCredentialId` / `savePasswordAsCredential`；`saveHost` 载荷在非凭据模式下显式传 `credentialId: ""` 以清除旧引用。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 编辑凭据认证主机仅输入新密码保存后主机为密码认证且连接使用新密码；② 点 × 清除凭据标签后保存不再引用旧凭据；③ 继续选择已存凭据并编辑回写仍正常。
 
 ### DEF-42（P2）SftpPanel 切 tab/并发导航时列表响应乱序覆盖
 - 状态：待修复

@@ -74,6 +74,20 @@ const pwMenuOpen = ref(false);
 const selectedCredentialUser = computed(
   () => ks.credentials.find((c) => c.id === selectedCredentialId.value)?.username ?? "",
 );
+/** 手动输入密码：解除已存凭据引用并切回手动密码模式，避免编辑后仍解析旧凭据密码 */
+const onPasswordInput = () => {
+  if (!selectedCredentialId.value && authMethod.value !== "credential") return;
+  selectedCredentialId.value = "";
+  authMethod.value = "password";
+  savePasswordAsCredential.value = false;
+};
+
+/** 点 × 清除凭据标签：同步切回手动密码模式 */
+const clearCredentialRef = () => {
+  selectedCredentialId.value = "";
+  if (authMethod.value === "credential") authMethod.value = "password";
+};
+
 /** 下拉选中已存密码：取回明文回显到输入框（可二次编辑），回填用户名（已填不覆盖），软盘默认开=保存时同步回写 */
 const pickCredential = async (id: string) => {
   selectedCredentialId.value = id;
@@ -280,7 +294,8 @@ const saveHost = (connect: boolean) => {
     authMethod: effectiveAuthMethod,
     // key/inline 才写 keyId；credential 写 credentialId（密码明文仅存后端加密 KV，host.password 留空）
     keyId: effectiveAuthMethod === "key" || effectiveAuthMethod === "key_inline" ? selectedKeyId.value : undefined,
-    credentialId: effectiveAuthMethod === "credential" ? effectiveCredentialId : undefined,
+    // 显式传空串：编辑主机切回手动密码/密钥模式时清除旧 credentialId
+    credentialId: effectiveAuthMethod === "credential" ? effectiveCredentialId : "",
     x11Forwarding: x11Forwarding.value,
     x11Display: x11Display.value.trim(),
     x11Cookie: x11Cookie.value || undefined,
@@ -353,7 +368,7 @@ const gotoX11Settings = () => {
                   <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
                 </svg>
                 <span class="pw-cred-tag-text">{{ selectedCredentialId }}</span>
-                <button type="button" class="pw-cred-clear" :title="t('dialog.host.credClearTitle')" @click="selectedCredentialId = ''">
+                <button type="button" class="pw-cred-clear" :title="t('dialog.host.credClearTitle')" @click="clearCredentialRef">
                   <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
                     <path d="M4 4l8 8M12 4l-8 8" />
                   </svg>
@@ -379,6 +394,7 @@ const gotoX11Settings = () => {
                 :class="{ 'has-tag': !!selectedCredentialId, 'has-save': showSaveCredToggle }"
                 :type="showHostPassword ? 'text' : 'password'"
                 :placeholder="session.editingHostId ? t('dialog.host.passwordPlaceholderEdit') : t('dialog.host.passwordPlaceholder')"
+                @input="onPasswordInput"
                 @keyup.enter="confirmHost"
               />
               <button

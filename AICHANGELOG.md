@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-41：编辑凭据认证主机切回手动密码失效
+- 背景/动机：编辑 `authMethod=credential` 的 SSH 主机时手动输入新密码或点 × 清除凭据，保存后仍引用旧 `credentialId`，连接继续解析旧凭据密码。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 新增 `onPasswordInput` / `clearCredentialRef`，手输或清除凭据标签时切回 `password` 模式并解除凭据引用；`saveHost` 非凭据模式显式传空 `credentialId` 清除旧值。
+- 约束与权衡：只改编辑态密码输入与载荷清理，不改加密存储与凭据绑定语义；不新增 IPC / 配置 / 快捷键 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-41 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 编辑凭据认证主机仅改密码后使用新密码连接；AC2 点 × 清除凭据标签后不再引用旧凭据；AC3 选择已存凭据并编辑回写不回归。
+
 ## 2026-12-25 修复 DEF-23：设置页退出侧栏时快照覆盖用户点选
 - 背景/动机：设置/反馈/文件穿梭页激活时点击不在进入前快照上的侧栏图标， 同步展开目标栏后被  的异步恢复覆盖。
 - 关键改动点：  在退出页面型标签前按  同步修正 ，使 watcher 恢复结果与用户点选一致。
@@ -313,18 +320,11 @@ computing gzip size...
 - 知识同步：`frontend-map.md` 的 `DirComparePanel.vue` 条目补充取消按钮。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①复制中出现「取消复制」，点按弹确认框，取消则继续；②确认后进度停在当前位置并显示「复制已取消」、目标侧已复制的文件保留；③无传输时按钮不出现；④冲突弹窗待处理时点取消能立即结束任务。
 
-## 2026-12-20 文件穿梭底栏改为两行：总体进度条 + 正在复制的文件
-- 背景/动机：进度条原来按「当前文件已传字节 / 当前文件大小」计算，多文件时每个文件都从 0 跳到 100，看不出整批任务的进展；当前文件路径与统计挤在同一行，窄面板下都被截断。
-- 关键改动点：`frontend/src/components/DirComparePanel.vue` 底栏改为两行 `dc-progress-line`：第一行「总体进度条 + 百分比」，第二行左侧当前文件相对路径（`flex:1` + 单行省略，完整路径放 `title`）、右侧实时统计。`progressPercent()` 改为「已完成条目（files+links）/ 已发现条目（totalFiles）」，完成态固定 100%，取消/失败保留实际比例；删除 `.dc-progress-path` 的 `max-width: 45%`。
-- 约束与权衡：边展开边传时分母会随展开增长，百分比可能短暂回落（例如新发现一批文件），这是诚实的完成率而非抖动；未改用「总字节」是因为流式展开无法预知总大小（远端逐个 stat 的代价过高）；完成态不算 skipped，跳过项仍只在提示里说明。
-- 知识同步：`.agents/knowledge/frontend-map.md` 更新 `DirComparePanel.vue` 底栏两行结构与进度口径。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①多文件复制时进度条按条目推进而不是每个文件都从 0 开始；②百分比在复制过程中单调前进（除展开发现新文件时短暂回落）；③第二行左侧显示当前文件、右侧显示已完成/进行中/耗时/速度且不互相挤压；④完成后进度条满格、第二行显示「复制完成」；⑤中途取消时进度条停留实际比例。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 199 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 200 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 
