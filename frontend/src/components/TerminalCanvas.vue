@@ -6637,6 +6637,9 @@ const onMouseUp = (e: MouseEvent) => {
       copySelection();
     }
     dirty = true;
+  } else if (e.detail >= 2 && selection && cfg.config.copyOnSelect) {
+    // 双击/三击已形成选区，不经过 selecting 拖拽态，选择即复制同样生效
+    copySelection();
   }
 };
 

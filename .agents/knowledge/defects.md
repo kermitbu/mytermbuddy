@@ -88,7 +88,7 @@
 | DEF-51 | P1 | 已修复 | 命令补全带前导空格时写入错误后缀并污染命令与历史 | `TerminalCanvas.vue` |
 | DEF-52 | P2 | 已修复 | 围字/双宽字符的 ANSI 背景块只铺一半宽度 | `TerminalCanvas.vue` |
 | DEF-53 | P2 | 已修复 | 右键菜单打开时按 Esc 同时向 shell 发送 ESC 并清空行缓冲 | `TerminalCanvas.vue` |
-| DEF-54 | P2 | 待修复 | 开启「选择即复制」后双击/三击选词选区不复制 | `TerminalCanvas.vue` |
+| DEF-54 | P2 | 已修复 | 开启「选择即复制」后双击/三击选词选区不复制 | `TerminalCanvas.vue` |
 | DEF-55 | P2 | 待修复 | 命令群发输入框回车未过滤 IME 组字（待探针确认） | `BroadcastBar.vue` |
 | DEF-56 | P3 | 待修复 | IME 上屏的密码不会标记 passwordTyped，Enter 可能被替换为已存凭据 | `TerminalCanvas.vue` |
 | DEF-57 | P3 | 待修复 | Ctrl+A 全选漏掉最后一列 | `TerminalCanvas.vue` |
@@ -1119,7 +1119,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 右键菜单打开时按 Esc 仅关菜单、shell 输入不变；② TUI 中右键菜单 Esc 不打断程序；③ 菜单关闭时 Esc 正常送终端。
 
 ### DEF-54（P2）开启「选择即复制」后，双击/三击选词选区不复制
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：开启 `copyOnSelect` 时的双击选词与三击选行手势
 - 涉及位置：`frontend/src/components/TerminalCanvas.vue` `onMouseDown`（基线 :6506-6515）、`onMouseUp`（基线 :6613-6624）
@@ -1129,6 +1129,9 @@
 - 修复方向：把 `copyOnSelect` 判断提到 `selecting` 分支外，以「松开时存在非零选区且本次为选择手势」为条件，或让双击/三击也标记待复制状态。
 - 验收标准：AC1 开启 copyOnSelect 后双击选词松手即复制该词；AC2 三击选行松手即复制整行；AC3 纯单击（零宽选区）不复制、关闭开关时不自动复制、拖拽选择不回归。
 - 修复记录：
+  - 根因确认：`onMouseUp` 的 `copyOnSelect` 复制只在 `if (selecting)` 内，而 `e.detail === 2/3` 分支只设置 `selection` 不置 `selecting`。
+  - 实际改动落点：`frontend/src/components/TerminalCanvas.vue` `onMouseUp` 新增 `else if (e.detail >= 2 && selection && cfg.config.copyOnSelect) copySelection()`，不复用拖拽态 `selecting` 以免松手后移动鼠标误扩展选区。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 开启 copyOnSelect 双击选词复制；② 三击选行复制；③ 单击不复制、关闭开关不自动复制、拖拽选择不回归。
 
 ### DEF-55（P2）命令群发输入框回车未过滤 IME 组字
 - 状态：待修复
