@@ -1136,6 +1136,7 @@ watch(
         <!-- 说明文字里有 <code> 强调，用 v-html 保持单条语句（内容为本文件静态文案，无外部输入） -->
         <p class="group-note" v-html="t('settings.shortcuts.noteFormat')" />
         <p class="group-note" v-html="t('settings.shortcuts.noteFixed')" />
+        <p class="group-note" v-html="t('settings.shortcuts.noteShell')" />
 
         <!-- 冲突汇总：只在存在应用内重复绑定时出现（改键后即时更新） -->
         <template v-if="shortcutConflicts.length">

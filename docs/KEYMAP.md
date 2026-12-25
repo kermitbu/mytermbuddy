@@ -154,6 +154,7 @@
 5. **硬编项建议纳入可配置**：`Alt+T`（时间戳）、`Ctrl+B`/`Ctrl+Shift+B`/`Ctrl+Alt+B`（布局）、`Alt+Shift+…`（Dock 面板）均硬编码。若要让用户改键，需加入 `ShortcutConfig` 并改用 `comboMatches` 匹配。
 6. **快速命令快捷键与全局键的冲突**：快速命令在全局阶段按录制键直接触发（如种子 `Ctrl+Alt+T`），录制时避开上表已占用组合；TODO(Phase 9) 收编进统一快捷键管理。
 7. **远端 SSH 的 shell 识别**：远端会话前端拿不到真实 shell，统一按 `Bash` 展示提示；精准化需后端在 `session-list` 回传 shell 字段（`normalizeShell` 已支持 `pwsh/powershell/cmd/zsh/fish`）。
+8. **自定义快捷键占用 shell 保留控制键**：设置页 / 启动冲突气泡会把 `Ctrl+C`、`Ctrl+D`、`Ctrl+Z`、`Ctrl+R` 等终端保留控制键与可配置快捷键的冲突标红提示（如把 `copy` 改成 `Ctrl+C` 时 `0x03` 永不写入 PTY）；默认配置不触发该提示，改动默认透传优先级不变。
 
 ---
 

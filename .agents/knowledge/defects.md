@@ -102,7 +102,7 @@
 | DEF-65 | P2 | 已修复 | 无组字态下 `keyCode=229` 吞掉 Enter/Backspace/方向键等非空格按键 | `TerminalCanvas.vue` |
 | DEF-66 | P2 | 已修复 | AI 模式下组字态 Ctrl+C 既不退出 AI 也不发中断 | `TerminalCanvas.vue` |
 | DEF-67 | P2 | 已修复 | 右键菜单外点击关闭后未归还终端焦点，后续按键无响应 | `TerminalCanvas.vue` |
-| DEF-68 | P3 | 待修复 | 自定义快捷键与 shell 键位冲突时对应终端按键永不送达 | `App.vue`、`TerminalCanvas.vue`、`config.rs` |
+| DEF-68 | P3 | 已修复 | 自定义快捷键与 shell 键位冲突时对应终端按键永不送达 | `shortcutConflicts.ts`、`SettingsPage.vue`、`i18n.ts` |
 
 登记基线：2026-12-18，`dev` 分支工作区（DEF-19 涉及位置行号以 2026-12-24 工作区为基线；DEF-23 起以 2026-12-25 评审清单核对时的代码为基线，评审原文中重复出现的 F-01~F-12 编号按组区分，其中「群发栏重复触发」两条已合并为 DEF-48）。
 
@@ -1351,7 +1351,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 菜单外点击空白/状态栏后直接打字与 Ctrl+C 可送达终端；AC2 点击其它输入框关闭菜单时不抢焦点；AC3 菜单项点击与 Esc 关闭的焦点行为不回归。
 
 ### DEF-68（P3）自定义快捷键与 shell 键位冲突时对应终端按键永不送达
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（Ctrl+C 无反应专项审读）
 - 影响范围：用户在设置页把应用快捷键改成与常用 shell 控制键相同的组合
 - 涉及位置：`frontend/src/App.vue` `onGlobalShortcut`（:192-264，捕获阶段）、`frontend/src/components/TerminalCanvas.vue` `onKeydown` 配置化快捷键段（:4367-4399）、`src/config.rs` `ShortcutConfig`（:71-97）
@@ -1361,3 +1361,6 @@
 - 修复方向：设置页保存/合并快捷键时对保留终端控制键（如 `Ctrl+C`/`Ctrl+D`）做冲突提示，或在配置文档中明确该行为；不改动默认透传优先级。
 - 验收标准：AC1 把 copy 配为 `Ctrl+C` 时设置页给出明确冲突提示；AC2 默认配置下 Ctrl+C 仍为 SIGINT、Ctrl+Shift+C 仍为复制；AC3 其它自定义快捷键不受影响。
 - 修复记录：
+  - 根因确认：配置化快捷键与终端字节透传共用命名空间，现有 `detectShortcutConflicts` 只检测应用内重复绑定，未把 `Ctrl+C` 等 shell 控制键纳入冲突判据。
+  - 实际改动落点：`frontend/src/lib/shortcutConflicts.ts` 新增 `SHELL_RESERVED_ID` / `SHELL_RESERVED_COMBOS`（排除默认已占用的 `Ctrl+L`/`Ctrl+W` 与硬编 `Ctrl+B`），`buildShortcutEntries` 加入伪条目供行内提示取展示名，`detectShortcutConflicts` 仅在已配置/固定动作命中保留键时附加该伪条目，不制造固定项之间的误报；`SettingsPage.vue` 增 shell 保留键说明；`i18n.ts` 增中英文案与冲突气泡描述；`ShortcutConflictToast.vue` 更新说明；`docs/KEYMAP.md` 补「已知冲突与可调点」第 8 条。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过；Node 直接加载 `shortcutConflicts.ts` 验证默认配置冲突数为 0，把 `copy` 配为 `Ctrl+C`、`closeTab` 配为 `Ctrl+D` 时分别返回 `[{combo:"Ctrl+C",ids:["copy","fixed:shellKeys"]}]` 与 `Ctrl+D` 冲突。需实机确认：AC1 设置页改键为 `Ctrl+C` 时输入行红框与提示即时出现；AC2 默认配置无冲突气泡且 Ctrl+C 仍为 SIGINT、Ctrl+Shift+C 仍为复制；AC3 其它自定义快捷键不受影响。

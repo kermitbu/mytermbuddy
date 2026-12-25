@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-68：自定义快捷键占用 shell 保留控制键时缺少冲突提示
+- 背景/动机：应用快捷键优先于终端字节透传，用户把 `copy` 配成 `Ctrl+C`（或 `closeTab` 配成 `Ctrl+D`）时对应控制字节永不写入 PTY，而既有冲突检测只覆盖应用内重复绑定，设置页没有任何警告。
+- 关键改动点：`frontend/src/lib/shortcutConflicts.ts` 新增 `SHELL_RESERVED_ID` / `SHELL_RESERVED_COMBOS`（`Ctrl+A/C/D/E/F/G/H/I/J/K/M/N/O/P/R/S/T/U/X/Y/Z/_`，排除默认已占用的 `Ctrl+L`/`Ctrl+W` 与硬编 `Ctrl+B`），`buildShortcutEntries` 加入伪条目供行内提示取展示名，`detectShortcutConflicts` 仅在已配置/固定动作命中保留键时附加该伪条目，不制造固定项之间的误报；`SettingsPage.vue` 增说明行；`i18n.ts` 增中英文案与冲突气泡描述；`ShortcutConflictToast.vue` 更新注释；`docs/KEYMAP.md` 补第 8 条已知冲突说明。
+- 约束与权衡：只增加冲突提示，不改动默认快捷键或应用优先于终端透传的语义；默认配置不触发新提示，避免误报打扰；不新增 IPC / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-68 标注已修复并回填根因、落点与验证；`docs/KEYMAP.md` 同步保留键冲突说明；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过；Node 直接加载 `shortcutConflicts.ts` 验证默认配置冲突数为 0，`copy=Ctrl+C` 与 `closeTab=Ctrl+D` 分别命中 `fixed:shellKeys`。需实机确认：AC1 设置页改键为 `Ctrl+C` 时即时红框与提示；AC2 默认配置无冲突气泡且 Ctrl+C/SIGINT 与 Ctrl+Shift+C/复制不回归；AC3 其它自定义快捷键不受影响。
+
 ## 2026-12-25 修复 DEF-67：右键菜单外点击关闭后未归还终端焦点
 - 背景/动机：菜单项点击路径会显式把焦点还给 `.term-ime`，但菜单外点击（空白区/状态栏等非聚焦元素）只调 `closeCtxMenu()`，焦点随菜单卸载回落到 BODY，绑在 IME 承载层的 `onKeydown` 收不到后续按键。
 - 关键改动点：`frontend/src/components/TerminalCanvas.vue` `onGlobalPointerDown` 关闭菜单前判断点击落点是否命中可聚焦控件（`input`/`textarea`/`select`/`button`/`a[href]`/`[contenteditable]`/`[tabindex]`）；非可聚焦落点时在下一宏任务且 `document.activeElement` 为空或 BODY 的条件下归还 IME 焦点，避免覆盖点击目标的默认聚焦。
@@ -205,18 +212,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-43 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 单条删除失败保留勾选与提示；AC2 部分成功失败后列表刷新且未删项保留勾选；AC3 全部成功清空选择不回归。
 
-## 2026-12-25 修复 DEF-42：SftpPanel 切 tab/并发导航列表响应乱序覆盖
-- 背景/动机：远端列目录较慢时切换活动终端 tab 或快速导航，旧响应晚到覆盖新 tab/目录的条目、选中态、错误提示与 loading。
-- 关键改动点：`frontend/src/components/SftpPanel.vue` 新增 `refreshSeq` 并在 `refresh()` 成功/异常/finally 校验序号与会话 id；`syncWithActiveTab` 开始时递增 `refreshSeq` 使上一会话在途响应失效；`commitPathInput` 与 `locateToTerminalCwd` 补会话守卫。
-- 约束与权衡：只丢弃过期响应，不改列目录 IPC 与筛选/排序逻辑；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-42 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 慢响应切 tab 不覆盖新 tab 列表；AC2 快速连续导航仅最后结果生效；AC3 切会话失败不污染新会话。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 244 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 245 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

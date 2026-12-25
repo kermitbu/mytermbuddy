@@ -241,6 +241,8 @@ const baseZh: Record<string, string> = {
     "格式为修饰键 + 主键，如 <code>Ctrl+Shift+P</code>；留空表示禁用该快捷键。",
   "settings.shortcuts.noteFixed":
     "左侧 Dock 图标固定快捷键（不可配置）：<code>Alt+Shift+S</code> 连接管理、<code>Alt+Shift+F</code> 文件管理、<code>Alt+Shift+Q</code> 搜索、<code>Alt+Shift+D</code> SSH 密钥、<code>Alt+Shift+C</code> 快速命令、<code>Alt+Shift+H</code> 命令历史、<code>Alt+Shift+M</code> 资源监控、<code>Alt+Shift+E</code> 文件穿梭；「打开设置」在下方单独配置（默认 <code>Alt+,</code>）。",
+  "settings.shortcuts.noteShell":
+    "终端保留的 shell 控制键（如 <code>Ctrl+C</code> 中断、<code>Ctrl+D</code> EOF、<code>Ctrl+Z</code> 挂起、<code>Ctrl+R</code> 反向搜索）若被设为应用快捷键，对应控制字节将永不送达 shell，设置页会标红提示。",
   "settings.shortcut.commandPalette.name": "命令中心",
   "settings.shortcut.commandPalette.desc":
     "呼出命令中心（搜索命令 / 主机 / 会话 / 历史命令；默认 Ctrl+Shift+P，也可点击标题栏搜索框）。",
@@ -282,8 +284,9 @@ const baseZh: Record<string, string> = {
   "shortcut.fixed.activityBar": "活动栏",
   "shortcut.fixed.layout": "三栏布局切换",
   "shortcut.fixed.timestamps": "时间戳",
+  "shortcut.fixed.shellKeys": "终端 shell 控制键",
   "shortcut.toast.title": "检测到 {count} 处快捷键冲突",
-  "shortcut.toast.desc": "与应用内其他动作重复，可能无法生效：{list}。可在设置 → 快捷键中改键。",
+  "shortcut.toast.desc": "与终端保留控制键或应用内其他动作冲突，可能无法生效：{list}。可在设置 → 快捷键中改键。",
   "shortcut.toast.action": "去设置",
   "shortcut.toast.close": "关闭提示",
 
@@ -575,6 +578,8 @@ const baseEn: Record<string, string> = {
     "Format is modifiers + key, e.g. <code>Ctrl+Shift+P</code>; leave empty to disable the shortcut.",
   "settings.shortcuts.noteFixed":
     "Fixed shortcuts of the left dock icons (not configurable): <code>Alt+Shift+S</code> Connections, <code>Alt+Shift+F</code> File Manager, <code>Alt+Shift+Q</code> Search, <code>Alt+Shift+D</code> SSH Keys, <code>Alt+Shift+C</code> Quick Commands, <code>Alt+Shift+H</code> Command History, <code>Alt+Shift+M</code> Resource Monitor, <code>Alt+Shift+E</code> File Shuttle. \"Open settings\" is configured separately below (default <code>Alt+,</code>).",
+  "settings.shortcuts.noteShell":
+    "Shell control keys reserved by the terminal (e.g. <code>Ctrl+C</code> interrupt, <code>Ctrl+D</code> EOF, <code>Ctrl+Z</code> suspend, <code>Ctrl+R</code> reverse search) never reach the shell if bound to an app action; such bindings are highlighted in red.",
   "settings.shortcut.commandPalette.name": "Command palette",
   "settings.shortcut.commandPalette.desc":
     "Open the command palette (commands / hosts / sessions / command history; default Ctrl+Shift+P, or click the search box in the title bar).",
@@ -624,8 +629,9 @@ const baseEn: Record<string, string> = {
   "shortcut.fixed.activityBar": "Activity bar",
   "shortcut.fixed.layout": "Three-column layout",
   "shortcut.fixed.timestamps": "Timestamps",
+  "shortcut.fixed.shellKeys": "terminal shell control keys",
   "shortcut.toast.title": "{count} shortcut conflict(s) detected",
-  "shortcut.toast.desc": "These combos duplicate other actions and may not work: {list}. Rebind them in Settings → Shortcuts.",
+  "shortcut.toast.desc": "These combos conflict with reserved shell keys or other actions and may not work: {list}. Rebind them in Settings → Shortcuts.",
   "shortcut.toast.action": "Open settings",
   "shortcut.toast.close": "Dismiss",
 
