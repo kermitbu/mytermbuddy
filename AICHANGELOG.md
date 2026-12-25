@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-25：拖拽非激活面板到另一侧时收起原侧栏
+- 背景/动机：`dockPanel` 无条件把旧侧栏置为隐藏，导致从左栏拖走非激活的 search 图标后，仍 active 的 sessions 所在左栏一同消失。
+- 关键改动点：`frontend/src/stores/panelStore.ts` `dockPanel` 仅在旧侧拖走后已无 active 面板时才收起旧栏，目标栏仍展开并激活被拖面板。
+- 约束与权衡：只改旧侧栏收起条件，不改面板 dockSide/active 独占语义；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-25 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 拖走非激活面板后原侧栏及其 active 面板仍可见；AC2 拖走旧栏唯一 active 面板时旧栏收起；AC3 目标栏展开并激活被拖面板。
+
 ## 2026-12-25 修复 DEF-24：页面型标签期间侧栏显隐 invariant 守卫
 - 背景/动机：设置/反馈/文件穿梭页激活时，Ctrl+B 系列与标题栏按钮可直接写 `showLeftSidebar` / `showRightSidebar` 展开侧栏，与页面并存且退出时被旧快照覆盖。
 - 关键改动点：`frontend/src/stores/panelStore.ts` 把两侧栏显隐改为带 `isPageTab(pane.activeTabKind)` 守卫的 computed，页面期拒绝所有外部展开写入，退出恢复仍按快照执行。
@@ -309,18 +316,11 @@ computing gzip size...
 - 知识同步：`.agents/knowledge/frontend-map.md` 的 `dirCompareStore.ts` 条目补充目标侧刷新策略；`architecture.md` / `ipc-and-events.md` 无行为变化，无需改动。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①复制大目录过程中目标栏每约 0.8s 出现新目录/文件，且不闪 loading、不丢滚动位置；②复制结束目标栏条目完整；③复制中在目标栏进入其它目录不会被拽回；④取消或失败后不再刷新且提示保留。
 
-## 2026-12-20 文件穿梭开始复制时立即刷新目标侧
-- 背景/动机：点复制后目标栏毫无变化，要等整批结束才刷新一次，用户会怀疑操作没生效、也看不到新目录当场出现。
-- 关键改动点：`frontend/src/stores/dirCompareStore.ts` 的 `shuttle` 在 `dir_compare_transfer_start` 成功后立即 `browse` 一次目标侧（`keepNotice: true`，且不动 `transferTarget`），结束后 `onDone` 仍按原逻辑再刷一次补齐剩余条目；启动失败时直接返回，不做多余刷新。
-- 约束与权衡：只做「开始 + 结束」两次刷新，不在复制过程中轮询——远端每轮都是整目录 READDIR，高频刷新会拖慢传输并干扰用户在目标栏的滚动与勾选；`browse` 会短暂清空该栏条目并重新加载（有 loading 提示），但保留该侧选择集。
-- 知识同步：`frontend-map.md` 的 `DirComparePanel.vue` 条目未涉及刷新时机，无需改动。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①点复制后目标栏立即进入加载并刷新出内容；②复制结束时再刷一次，新文件齐全；③启动失败（如目标未连接）不触发刷新且提示错误。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 203 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 204 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

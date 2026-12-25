@@ -428,10 +428,15 @@ export const usePanelStore = defineStore("panel", () => {
     }
     target.active = true;
 
-    // VSCode 风格：拖走后旧栏收起（无内容），新栏展开显示被拖拽面板
-    const oldVisible = oldSide === "left" ? showLeftSidebar : showRightSidebar;
+    // 仅当旧栏拖走后已无 active 面板才收起旧栏；若仍有面板 active，保持原侧栏可见
+    const oldSideHasActive = panels.value.some(
+      (p) => p.dockSide === oldSide && p.active,
+    );
+    if (!oldSideHasActive) {
+      const oldVisible = oldSide === "left" ? showLeftSidebar : showRightSidebar;
+      oldVisible.value = false;
+    }
     const newVisible = newSide === "left" ? showLeftSidebar : showRightSidebar;
-    oldVisible.value = false;
     newVisible.value = true;
   };
 

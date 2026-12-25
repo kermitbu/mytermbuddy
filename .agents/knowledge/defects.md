@@ -59,7 +59,7 @@
 | DEF-22 | P2 | 已修复 | 输入 `clear`/`cls` 后内容已清但左侧竖线未重绘，出现很长的竖线或长度错位 | `TerminalCanvas.vue`、`terminal/mod.rs` |
 | DEF-23 | P1 | 已修复 | 设置页退出侧栏时 `selectPanel` 与页面 watcher 相互覆盖 | `panelStore.ts` |
 | DEF-24 | P2 | 已修复 | 设置/反馈页期间布局快捷键或标题栏按钮可展开侧栏，退出后被旧快照覆盖 | `panelStore.ts`、`TitleBar.vue` |
-| DEF-25 | P2 | 待修复 | 拖拽非激活面板到另一侧时原侧栏被无条件收起 | `panelStore.ts` |
+| DEF-25 | P2 | 已修复 | 拖拽非激活面板到另一侧时原侧栏被无条件收起 | `panelStore.ts` |
 | DEF-26 | P2 | 待修复 | 跨 pane 拖 tab 到另一 pane 的 tab 上 drop 被吞掉无移动 | `PaneView.vue`、`paneStore.ts` |
 | DEF-27 | P2 | 待修复 | 单 tab pane 上拆分或拖到自身边缘无分屏且终端重挂载 | `paneStore.ts` |
 | DEF-28 | P2 | 待修复 | 侧栏切换面板后旧面板自绘滚动条 thumb/监听器泄漏并可能残留 | `SidePanel.vue`、`overlayScrollbar.ts` |
@@ -699,7 +699,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 设置页按 Ctrl+B / Ctrl+Alt+B / 点标题栏侧栏按钮，侧栏仍收起；② 切回终端后按进入前快照恢复；③ DEF-23 中页面期点侧栏图标仍可主动退出页面并展开目标栏。
 
 ### DEF-25（P2）拖拽非激活面板到另一侧时原侧栏被无条件收起
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：ActivityBar / SidePanel 标题栏拖拽 dock
 - 涉及位置：`frontend/src/stores/panelStore.ts` `dockPanel`（基线 :385-411，:406-410）
@@ -709,6 +709,9 @@
 - 修复方向：仅当旧侧在拖走后没有 active 面板时才收起旧侧栏。
 - 验收标准：AC1 拖走非激活面板后原侧栏及其 active 面板仍可见；AC2 拖走旧侧唯一 active 面板时旧侧收起；AC3 目标侧展开并激活被拖面板。
 - 修复记录：
+  - 根因确认：`dockPanel` 无视旧侧剩余 active 面板，固定执行 `oldVisible.value = false`。
+  - 实际改动落点：`frontend/src/stores/panelStore.ts` `dockPanel` 改按 `panels.value.some(p => p.dockSide === oldSide && p.active)` 判断，仅旧栏已无 active 面板时才收起旧侧栏，新栏始终展开并激活被拖面板。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 左栏 sessions active 时把 search 拖到右侧，左栏仍可见；② 拖走旧栏唯一 active 面板时旧栏收起；③ 目标栏展开并显示被拖面板。
 
 ### DEF-26（P2）跨 pane 拖 tab 到另一 pane 的 tab 上 drop 被吞掉无移动
 - 状态：待修复
