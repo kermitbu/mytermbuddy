@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-37：状态栏编码/语言菜单互斥
+- 背景/动机：编码与语言两个 `useStatusMenu` 实例互不感知，键盘打开一个后再打开另一个会同位置叠放。
+- 关键改动点：`frontend/src/components/StatusBar.vue` `useStatusMenu` 增加 `onBeforeOpen` 回调，编码与语言菜单分别传入关闭对方的回调。
+- 约束与权衡：只加互斥协调，不改菜单定位、外部点击与 Esc 关闭；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-37 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 编码打开后打开语言，编码关闭；AC2 反向互斥；AC3 外部点击与 Esc 关闭不回归。
+
 ## 2026-12-25 修复 DEF-36：fastTooltip 目标移除后气泡残留或落在左上角
 - 背景/动机：元素被快捷键或异步刷新移除时不触发 `pointerout`，悬停气泡或延迟回调仍用脱离 DOM 的元素定位（0,0 左上角）或停留原位。
 - 关键改动点：`frontend/src/lib/fastTooltip.ts` 定时器回调校验 `target.isConnected` 否则 `hide()`；`installFastTooltip` 增加 MutationObserver 在 `current` 脱离 DOM 时收起气泡并还原 title。
@@ -241,22 +248,11 @@ computing gzip size...
 [2mdist/[22m[36massets/index-sdjhM7xj.js                         [39m[1m[2m  360.02 kB[22m[1m[22m[2m │ gzip: 114.99 kB[22m
 [32m✓ built in 5.98s[39m（vue-tsc 零 error）通过。需实机确认：AC1 设置页点非快照侧栏图标后目标栏展开且目标面板激活；AC2 仅剩页面 tab 时点侧栏图标退出并展开目标栏；AC3 常规切回终端的快照恢复不回归。
 
-## 2026-12-25 密码库新增 XTerminal 格式导出
-- 需求要点：密码库支持导出，格式兼容 XTerminal 导出的 `key=value` 明文文本；经确认以密码库条目为数据源、绑定主机取地址/端口/名称、未绑定主机 `host` 留空，导出前弹窗二次确认并预览，支持复制到剪贴板或保存为 .txt。
-- 关键改动点：
-  - `src/hosts.rs`：新增 `list_host_records` 供导出模块读取非敏感主机元数据。
-  - `src/secrets.rs`：新增 `xt_value` / `xt_line` / `format_xterminal_export` 与 `credential_export_xterminal` / `credential_export_save` 命令；一次读盘解密 `credentials`，按凭据 id 排序，绑定 SSH 主机的凭据按主机各输出一行，未绑定主机输出 `host=""` 一行；字段顺序对齐 XTerminal 示例并附 `auth=password` 兼容其文本导入键名；新增 2 项单测覆盖特殊字符转义、多绑定主机与未绑定凭据。
-  - `src/main.rs` 注册两个命令；`capabilities/default.json` 增 `dialog:allow-save`。
-  - `frontend/src/stores/sshKeysStore.ts`、`frontend/src/components/SshKeysPanel.vue`、`i18n/{zh,en}-panels.ts`：密码库头新增导出按钮与确认/预览弹窗，复制走 `write_clipboard_text`，保存经原生对话框后由后端写文件，关闭弹窗即清空明文预览。
-- 约束与权衡：导出含明文密码，仅在用户二次确认后交付，不写入应用内文件、不打日志、不导出私钥正文；一凭据多绑定主机时逐主机输出，未绑定主机导入 XTerminal 仍需手工补地址；不新增依赖。
-- 知识同步：`.agents/knowledge/ipc-and-events.md`、`data-and-storage.md`、`frontend-map.md` 同步导出命令、明文交付边界与面板交互；其余知识篇目与 `docs/KEYMAP.md` 无变更。
-- 验证：`cargo fmt --all -- --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`（零 warning）、`cargo test --no-default-features`、`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 导出每行符合 XTerminal 示例且含明文密码、特殊字符正确转义；AC2 绑定主机凭据带 host/port/title/note，未绑定凭据 host 留空、title 为凭据名；AC3 点击导出弹窗提示明文敏感并预览；AC4 复制到剪贴板与保存 .txt 均正常且关闭弹窗后明文预览清空；AC5 空密码库提示无可导出内容，中英文案齐全。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 227 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 228 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

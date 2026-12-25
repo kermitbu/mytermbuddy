@@ -71,7 +71,7 @@
 | DEF-34 | P2 | 已修复 | dock 拖拽缺少 pointercancel/lostpointercapture，状态与 ghost 卡死 | `ActivityBar.vue`、`SidePanel.vue`、`App.vue` |
 | DEF-35 | P2 | 已修复 | StatusTips 淡出期间池变化/页面隐藏后提示透明可达 30 秒 | `StatusTips.vue` |
 | DEF-36 | P3 | 已修复 | fastTooltip 目标元素被移除后气泡残留或显示在左上角 | `fastTooltip.ts` |
-| DEF-37 | P3 | 待修复 | 状态栏编码/语言上弹菜单可同时打开并重叠 | `StatusBar.vue` |
+| DEF-37 | P3 | 已修复 | 状态栏编码/语言上弹菜单可同时打开并重叠 | `StatusBar.vue` |
 | DEF-38 | P3 | 待修复 | 分屏条拖拽未跟踪 pointerId/buttons，全局监听无卸载清理 | `App.vue` |
 | DEF-39 | P3 | 待修复 | 标题栏手动拖拽兜底在异步 reject 晚于松手时监听与 `.dragging` 泄漏 | `TitleBar.vue` |
 | DEF-40 | P3 | 待修复 | 按住 Esc 自动重复会连续关闭多层 `v-esc-close` 弹窗 | `escClose.ts` |
@@ -879,7 +879,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 悬停不足 120ms 关 tab，不出现左上角气泡；② 显示后目标被移除，气泡立即消失且 title 还原；③ 正常悬停/移出不回归。
 
 ### DEF-37（P3）状态栏「编码/语言」上弹菜单可同时打开并重叠
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：状态栏编码与语言菜单（含键盘操作）
 - 涉及位置：`frontend/src/components/StatusBar.vue` `useStatusMenu` / `toggleEncodingMenu` / `toggleLanguageMenu`（基线 :67-129、:204-228）
@@ -889,6 +889,9 @@
 - 修复方向：打开任一菜单时先关闭另一个（或在 `useStatusMenu` 间注册互斥回调）。
 - 验收标准：AC1 编码菜单打开后打开语言菜单，编码菜单关闭；AC2 反向操作同样互斥；AC3 外部点击与 Esc 关闭行为不回归。
 - 修复记录：
+  - 根因确认：`useStatusMenu` 两个实例互不感知，打开语言菜单时不关闭编码菜单，且编码菜单的关闭监听只响应外部 pointerdown 与 Esc。
+  - 实际改动落点：`frontend/src/components/StatusBar.vue` `useStatusMenu` 增加 `onBeforeOpen` 回调，编码与语言菜单分别传入关闭对方的回调。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 编码菜单打开后打开语言菜单，编码菜单关闭；② 反向同样互斥；③ 外部点击与 Esc 关闭不回归。
 
 ### DEF-38（P3）分屏条拖拽未跟踪 pointerId/buttons，右键也可起拖且全局监听无卸载清理
 - 状态：待修复
