@@ -86,7 +86,11 @@ const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window
 /** 前端兜底超时：需大于后端 reqwest 的 15s 超时，否则会抢先报笼统超时、盖住后端真实错误 */
 const CHECK_TIMEOUT_MS = 35000;
 
+/** 检查请求序号：弹窗关闭重开并发检查时只接受最近一次结果 */
+let checkSeq = 0;
+
 const check = async () => {
+  const seq = ++checkSeq;
   if (!isTauri) {
     errText.value = "浏览器预览不支持检查更新，请在 MyTerm 应用内使用。";
     state.value = "failed";
@@ -100,9 +104,12 @@ const check = async () => {
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error("检查超时，请稍后重试")), CHECK_TIMEOUT_MS);
     });
-    info.value = await Promise.race([invoke<UpdateInfo>("check_update"), timeout]);
+    const result = await Promise.race([invoke<UpdateInfo>("check_update"), timeout]);
+    if (seq !== checkSeq) return;
+    info.value = result;
     state.value = "ok";
   } catch (err) {
+    if (seq !== checkSeq) return;
     errText.value = String(err);
     state.value = "failed";
   } finally {
@@ -122,7 +129,10 @@ const openRelease = () => {
   void openUrl(info.value.url);
 };
 
-const close = () => (store.showUpdateDialog = false);
+const close = () => {
+  checkSeq++; // 关闭弹窗时丢弃在途检查响应
+  store.showUpdateDialog = false;
+};
 
 /** 参与开发入口一：打开应用内「反馈与建议」页（与 Alt+Shift+I 同一入口，先关弹窗避免遮挡） */
 const openFeedback = () => {

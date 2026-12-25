@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-44：UpdateDialog 多次检查更新响应乱序覆盖
+- 背景/动机：检查请求未返回时关闭重开弹窗触发第二次 `check()`，较早慢响应晚到覆盖较新的结果、状态与错误文案。
+- 关键改动点：`frontend/src/components/UpdateDialog.vue` 新增 `checkSeq`，`check()` 成功与 catch 分支仅接受最新序号；`close()` 递增序号使在途结果失效。
+- 约束与权衡：只丢弃过期响应，不改后端检查与超时逻辑；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-44 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 慢请求不覆盖快请求结果；AC2 关闭弹窗期间过期结果不写状态；AC3 单次检查成功/失败提示不回归。
+
 ## 2026-12-25 修复 DEF-43：文件穿梭删除失败仍清空选择集且列表残留
 - 背景/动机：删除选中项时后端局部失败被 `store.remove` 吞掉后正常 resolve，面板无条件清空勾选，且部分已删条目仍留在列表。
 - 关键改动点：`frontend/src/stores/dirCompareStore.ts` `remove` 改为返回 `Promise<boolean>`，异常时刷新该侧列表并保留失败提示、返回 false；`frontend/src/components/DirComparePanel.vue` 仅成功时清空对应侧选择集。
@@ -269,20 +276,11 @@ computing gzip size...
 - 知识同步：`.agents/knowledge/defects.md` 登记 DEF-20 并回填根因与修复记录；其他知识篇目无结构/接口变化。
 - 验证：`npm --prefix ./frontend run build`（`vue-tsc` 零 error）通过。需实机确认：① Git Bash 双行提示符执行 `ls` 后竖线止于输出最后一行、不画到新提示符首行；② 折叠最后一条命令不吞提示符首行；③ PowerShell/CMD/单行 bash 的提示符与命令块竖线长度正常；④ 长提示符/长命令自动折行时竖线与折叠区间正确。
 
-## 2026-12-24 修复多子 tab 切换后光标停在最后提示符上方 3~4 行（DEF-19）
-- 背景/动机：同一窗格多个子 tab 各自操作后切回 tab 1，光标块停在最后提示符上方约 3~4 行（错乱）。切回时隐藏期间过期的几何触发的 resize/SIGWINCH 会让 ConPTY 与 readline 重画提示符，而后端既有 `heal_cursor_desync` 只认单字符提示符尾且窗口内只判定一次，完整 Git Bash / PowerShell / CMD 提示符无法自愈；前端非折叠 `display_offset` 坐标符号也与快照约定相反。
-- 关键改动点：
-  - `src/terminal/mod.rs`：新增 `prompt_tail_char` / `looks_like_windows_path` / `is_prompt_line`，识别单字符提示符尾及完整 Git Bash、PowerShell、CMD 提示符行，同时拒绝以 `$`/`>` 结尾的普通输出；`heal_resize_remnant` 场景 2 按同尾字符匹配旧提示符残影，场景 3 `heal_cursor_desync` 支持完整提示符、同尾字符兼容、按显示列定位末尾（兼容宽字符），并在自愈入口统一跳过回看历史与 alt-screen；收到新输出复位 `heal_checked`，使窗口内晚到的重绘帧静默后仍能由 `take_dirty` 强制再推一帧重试；校正 `TermSnapshot` 光标屏上行 `cursor_y + display_offset` 注释；新增 6 个单测覆盖提示符识别、Git Bash/PowerShell/CMD 自愈、晚到输出重试、场景 2 残影清理以及真实输出/过期/回看/alt-screen/超距护栏。
-  - `frontend/src/components/TerminalCanvas.vue`：将非折叠光标与输入跟踪所有 `cursor_y - display_offset` 校正为 `cursor_y + display_offset`（`cursorScreenRow`、`draw`、`beginInput`、`markSubmittedCommand`、`readInputSpan`、`syncLineBufFromGrid`、`updateHintPos`、Enter 分支及字段注释），与 `snapshot.lines` 行号窗口映射同源；明确隐藏 tab 只同步字号度量、不测量零尺寸、不提前发 resize，切回激活时由本地 cols/rows 与真实几何做一次净比较（几何未变不产生 `RESIZE_SCHEDULE`/`resize_session`），并修正 `FIT changed` 诊断日志旧值输出。
-- 约束与权衡：自愈只在 resize 后 800ms 窗口、输出静默 ≥48ms、实时底部且非 alt-screen 时生效，且要求提示符同尾字符与中间空行结构，避免误删真实输出；未新增依赖、配置项、IPC 或快捷键；不改 DEF-01/06/07/04 既有逻辑，保留工作区原有未提交改动。
-- 知识同步：`.agents/knowledge/defects.md` 回填 DEF-19 状态、根因确认、改动落点与验证结果；`frontend-map.md` / `ipc-and-events.md` / `architecture.md` / `data-and-storage.md` 无结构或接口变化，无需修改。
-- 验证：`cargo fmt --all -- --check` 通过；`cargo check` 通过；`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo test --no-default-features` 156 passed / 3 ignored（含新增 6 项自愈单测）；`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 同一 pane 开 2~3 个子 tab，在其他 tab 正常操作后切回 tab 1 并连续往返 5 次，光标始终停在最后提示符末尾；AC2 在 tab 2 活动期间改变窗口尺寸/侧栏/分屏/字号/行号开关再切回，光标与提示符对齐或自愈回提示符末尾；AC3 几何未变时切 tab 的 `cursor-trace.log` 不再出现 `RESIZE_CMD`/`RESIZE_GRID`，出现 resize 时终态对齐；AC4 本地 Git Bash / CMD / PowerShell 与 SSH 会话均不出现该现象且不回归 DEF-01/06/07；AC5 折叠视图切回实时底部光标准确、非实时底部不绘制错位光标。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 216 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 217 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

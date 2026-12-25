@@ -78,7 +78,7 @@
 | DEF-41 | P1 | 已修复 | 编辑凭据认证主机切回手动密码失效 | `NewHostDialog.vue`、`sessionStore.ts` |
 | DEF-42 | P2 | 已修复 | SftpPanel 切 tab/并发导航时列表响应乱序覆盖 | `SftpPanel.vue` |
 | DEF-43 | P2 | 已修复 | DirComparePanel 删除失败仍清空选择集且列表残留 | `DirComparePanel.vue`、`dirCompareStore.ts` |
-| DEF-44 | P2 | 待修复 | UpdateDialog 多次检查更新响应乱序覆盖 | `UpdateDialog.vue` |
+| DEF-44 | P2 | 已修复 | UpdateDialog 多次检查更新响应乱序覆盖 | `UpdateDialog.vue` |
 | DEF-45 | P2 | 待修复 | NewHostDialog 选择已存凭据异步结果乱序覆盖 | `NewHostDialog.vue` |
 | DEF-46 | P2 | 待修复 | SshKeysPanel 二次编辑凭据异步乱序/覆盖新建弹窗 | `SshKeysPanel.vue` |
 | DEF-47 | P2 | 待修复 | SshKeysPanel 生成/导入/凭据弹窗缺少防重复提交 | `SshKeysPanel.vue` |
@@ -969,7 +969,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 单条删除失败保留勾选并提示；② 部分成功失败后列表刷新且未删项保留勾选；③ 全部成功仍清空选择与提示。
 
 ### DEF-44（P2）UpdateDialog 多次检查更新响应乱序覆盖
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：检查更新请求未返回时关闭并重新打开弹窗触发第二次检查
 - 涉及位置：`frontend/src/components/UpdateDialog.vue` `check`（基线 :89-111）、`watch(showUpdateDialog)`（基线 :145-160）
@@ -979,6 +979,9 @@
 - 修复方向：给 `check()` 加单调递增序号，仅最新序号可写入结果与状态；或在弹窗关闭时忽略在途结果。
 - 验收标准：AC1 先发慢请求后发快请求，快请求结果保持不被慢请求覆盖；AC2 关闭弹窗期间的过期结果不写状态；AC3 单次检查成功/失败提示不回归。
 - 修复记录：
+  - 根因确认：`check()` 无请求序号，关闭重开弹窗并发起多次 `check_update` 时，较早慢响应晚到覆盖较新 `info`/`state`/`errText`。
+  - 实际改动落点：`frontend/src/components/UpdateDialog.vue` 新增 `checkSeq`，`check()` 在成功与 catch 分支校验序号，仅最新请求写入状态；`close()` 递增序号使在途结果失效。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 慢请求后发快请求，结果保持快请求；② 关闭弹窗期间过期结果不写状态；③ 单次检查成功/失败提示不回归。
 
 ### DEF-45（P2）NewHostDialog 选择已存凭据异步结果乱序覆盖
 - 状态：待修复
