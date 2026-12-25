@@ -93,7 +93,7 @@
 | DEF-56 | P3 | 已修复 | IME 上屏的密码不会标记 passwordTyped，Enter 可能被替换为已存凭据 | `TerminalCanvas.vue` |
 | DEF-57 | P3 | 已修复 | Ctrl+A 全选漏掉最后一列 | `TerminalCanvas.vue` |
 | DEF-58 | P3 | 已修复 | `eventCombo` 用 Shift 后的 `e.key`，配置 Shift+数字/标点组合永不命中 | `shortcuts.ts` |
-| DEF-59 | P3 | 待修复 | 历史前缀树容量截断后，删除高频项不会回补候选 | `historyTrie.ts` |
+| DEF-59 | P3 | 已修复 | 历史前缀树容量截断后，删除高频项不会回补候选 | `historyTrie.ts` |
 | DEF-60 | P3 | 待修复 | Git 提交气泡功能区回车未过滤 IME 组字（待探针确认） | `GitAiToast.vue` |
 | DEF-61 | P3 | 待修复 | 断线会话仍可被文件面板/拖拽写入路径 | `TerminalCanvas.vue` |
 
@@ -1209,7 +1209,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① `Ctrl+Shift+,` / `Shift+1` 按物理键命中；② `Ctrl+Shift+P` 等字母组合不回归；③ 非美式布局按键位命中。
 
 ### DEF-59（P3）历史前缀树容量截断后，删除高频项不会回补候选
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：同一前缀下历史命令超过 `SUGGEST_CAP=16` 时删除靠前条目
 - 涉及位置：`frontend/src/lib/historyTrie.ts` `SUGGEST_CAP`（基线 :18）、`remove`（基线 :34-45）、`placeHit`（基线 :88-98）
@@ -1219,6 +1219,9 @@
 - 修复方向：在节点保留按频度排序的全量键索引（或删除后从全量历史/排序索引回填被截断条目），维持查询 O(前缀长度) 与内存上限。
 - 验收标准：AC1 同前缀 >16 条时删除前 3 条，后续 `suggest` 由第 17+ 条按频度补位至上限；AC2 删除不存在的条目不影响候选；AC3 常规插入/排序/大小写不敏感不回归。
 - 修复记录：
+  - 根因确认：建树时 `placeHit` 将每节点 `hits` 截断到 16，排名第 17+ 条目未进树，`remove` 无法补位。
+  - 实际改动落点：`frontend/src/lib/historyTrie.ts` 节点保留全量有序 `hits`，`placeHit` 取消截断，`suggest` 输出按 `min(limit, SUGGEST_CAP)` 截断。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过；Node 直接加载 `historyTrie.ts` 验证 20 条同前缀条目删除前 3 条后 `suggest("git ", 16)` 返回 16 条且包含第 19 条补位，无重复、无已删项，删除不存在条目不改变候选。AC1-AC3 需实机确认——检查点：① 历史面板删除高频条目后输入前缀按频度补位至上限；② 删除不存在条目不影响候选；③ 常规插入/排序/大小写不敏感不回归。
 
 ### DEF-60（P3）Git 提交气泡功能区回车未过滤 IME 组字
 - 状态：待修复

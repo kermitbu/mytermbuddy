@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-59：历史前缀树删除高频项后不回补候选
+- 背景/动机：每个节点建树时把 `hits` 截断到 `SUGGEST_CAP=16`，排名 17+ 的条目从未入树；删除靠前条目后无法补位，补全候选变少甚至漏掉仍存在的历史命令。
+- 关键改动点：`frontend/src/lib/historyTrie.ts` 节点改为保留按 `useCount` 降序的全量候选索引，`placeHit` 去掉容量截断，`suggest` 在过滤后按 `min(limit, SUGGEST_CAP)` 截断；`remove` 从全量索引中移除后，排名靠后的条目自动按序补位。
+- 约束与权衡：节点内存由每节点 16 条变为全量引用（最多 5000 条高频历史 × 命令长度），查询仍是 O(前缀长度)；不新增依赖、不改 store 接口。
+- 知识同步：`.agents/knowledge/defects.md` DEF-59 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过；Node 直接加载 `historyTrie.ts` 验证 20 条同前缀条目删前 3 条后 `suggest` 返回 16 条（含第 19 条补位、无重复/无已删项）、删除不存在条目不影响候选。需实机确认：AC1 历史面板删除后输入前缀按频度补位；AC2/AC3 常规插入排序不回归。
+
 ## 2026-12-25 修复 DEF-58：Shift+数字/标点快捷键永不命中
 - 背景/动机：`eventCombo` 直接使用 Shift 改写后的 `e.key`（如 `Ctrl+Shift+,` 得到 `<`），与配置归一化结果 `Ctrl+Shift+Comma` 不一致，导致此类组合键静默失效。
 - 关键改动点：`frontend/src/lib/shortcuts.ts` 新增 `CODE_BASE_KEY` 物理键位映射，在 `eventCombo` 中当 `e.shiftKey` 时按 `e.code`（`Digit*`/`Comma`/`Period` 等）还原未 Shift 主键，再复用 `normalizeKey` 统一命名空间。
@@ -205,18 +212,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-27 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 单 tab 右键向右/向下拆分形成两个 pane 且原终端不重挂载；AC2 单 tab 拖到自身边缘行为一致；AC3 多 tab 拆分与空 leaf 收缩不回归。
 
-## 2026-12-25 修复 DEF-26：跨 pane 拖 tab 到目标 tab 上 drop 被吞
-- 背景/动机：跨 pane 拖 tab 落到另一 pane 的 tab 上时，`dropOnTab` 先清 `dragPayload` 再返回，叠加 `.t-tab` 的 `@drop.stop`，导致 tab 不移动且目标 pane 高亮残留。
-- 关键改动点：`frontend/src/stores/paneStore.ts` `dropOnTab` 仅在同 pane 分支提前清载荷；跨 pane 分支以中心落点复用 `dropOnPane` 完成移动后再清理载荷与高亮。
-- 约束与权衡：只改 tab 落点分支，不改同 pane 重排与边缘分屏；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-26 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 跨 pane 拖到目标 tab 上 tab 成功移入；AC2 同 pane 重排不回归；AC3 放置指示与载荷正确清理。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 234 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 235 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 
