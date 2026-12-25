@@ -89,7 +89,7 @@
 | DEF-52 | P2 | 已修复 | 围字/双宽字符的 ANSI 背景块只铺一半宽度 | `TerminalCanvas.vue` |
 | DEF-53 | P2 | 已修复 | 右键菜单打开时按 Esc 同时向 shell 发送 ESC 并清空行缓冲 | `TerminalCanvas.vue` |
 | DEF-54 | P2 | 已修复 | 开启「选择即复制」后双击/三击选词选区不复制 | `TerminalCanvas.vue` |
-| DEF-55 | P2 | 待修复 | 命令群发输入框回车未过滤 IME 组字（待探针确认） | `BroadcastBar.vue` |
+| DEF-55 | P2 | 已修复 | 命令群发输入框回车未过滤 IME 组字（待探针确认） | `BroadcastBar.vue` |
 | DEF-56 | P3 | 待修复 | IME 上屏的密码不会标记 passwordTyped，Enter 可能被替换为已存凭据 | `TerminalCanvas.vue` |
 | DEF-57 | P3 | 待修复 | Ctrl+A 全选漏掉最后一列 | `TerminalCanvas.vue` |
 | DEF-58 | P3 | 待修复 | `eventCombo` 用 Shift 后的 `e.key`，配置 Shift+数字/标点组合永不命中 | `shortcuts.ts` |
@@ -1134,7 +1134,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 开启 copyOnSelect 双击选词复制；② 三击选行复制；③ 单击不复制、关闭开关不自动复制、拖拽选择不回归。
 
 ### DEF-55（P2）命令群发输入框回车未过滤 IME 组字
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：中文输入法在命令群发输入框确认候选时
 - 涉及位置：`frontend/src/components/BroadcastBar.vue` 模板（基线 :61）
@@ -1144,6 +1144,9 @@
 - 修复方向：改为显式 keydown 处理函数，先判断 `e.isComposing || e.keyCode === 229` 直接放行，并与 DEF-48 的发送锁统一。
 - 验收标准：AC1 中文输入法选词回车不上屏为群发命令、不发送；AC2 上屏后非组字回车正常发送；AC3 英文直接输入回车发送不回归。
 - 修复记录：
+  - 根因确认：`@keydown.enter.exact.prevent` 无条件拦截 Enter，未区分 `e.isComposing` / `keyCode === 229`。
+  - 实际改动落点：`frontend/src/components/BroadcastBar.vue` 新增 `onEnter(e)`，组字态与带修饰键组合直接放行，普通回车 `preventDefault()` 后调用 `sendBroadcast()`。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认（WebView2 + 中文输入法事件序列待探针）——检查点：① 选词回车正常上屏且不发送；② 上屏后非组字回车发送；③ 英文输入回车发送不回归。
 
 ### DEF-56（P3）IME 上屏的密码不会标记 passwordTyped，Enter 可能被替换为已存凭据
 - 状态：待修复

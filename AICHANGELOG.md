@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-55：命令群发输入框回车补 IME 组字守卫
+- 背景/动机：`@keydown.enter.exact.prevent` 无组字判断，中文输入法选词确认回车会触发群发且阻止上屏，可能把未完成拼音群发出去。
+- 关键改动点：`frontend/src/components/BroadcastBar.vue` 新增 `onEnter(e)`，在 `e.isComposing || e.keyCode === 229` 或带修饰键时直接放行，普通回车才 `preventDefault()` 并调用 `sendBroadcast()`。
+- 约束与权衡：保持原 Shift+Enter 换行与 exact 回车语义，不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-55 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认（WebView2 中文输入法待探针）：AC1 选词回车上屏不发送；AC2 非组字回车正常发送；AC3 英文输入回车不回归。
+
 ## 2026-12-25 修复 DEF-54：选择即复制未覆盖双击/三击选区
 - 背景/动机：开启 `copyOnSelect` 后，双击选词与三击选行形成的选区不经过拖拽态 `selecting`，松手时不触发复制。
 - 关键改动点：`frontend/src/components/TerminalCanvas.vue` `onMouseUp` 新增 `e.detail >= 2` 且存在选区时的 `copySelection()` 分支，不复用 `selecting` 以免松手后移动鼠标误扩展选区。
@@ -247,19 +254,11 @@ computing gzip size...
 - 知识同步：`.agents/knowledge/frontend-map.md` 补 `PaneView.vue` 加号新建的标题口径；其余知识篇目与 `docs/KEYMAP.md` 无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 自定义名 tab 点「+」→ 新 tab 显示默认「会话 N」且起始目录为源会话当前目录、标签色沿用；AC2 未改名 tab 点「+」表现与先前一致；AC3 关闭/改名释放的序号仍按最小可用值复用；AC4 SSH 会话点「+」显示「连接 N」且连接参数沿用，右键「复制标签页」与双击空白仍复制自定义标题。
 
-## 2026-12-24 长行右侧留白并显示不可复制的换行标识
-- 需求要点：长行内容最右侧顶到滚动条后面，需在右侧留出空隙并显示换行标识；用户补充要求选择复制时自动折行处不插换行、复制结果仍为一行，标识本身也不进入文本。
-- 关键改动点：
-  - `frontend/src/components/TerminalCanvas.vue`：`fitCanvas` 计算 `cols` 时扣除左侧 2 格标记区 + 右侧 10px 滚动条 + 1 格换行标识 + 两侧间隙，正文不再溢出到右缘；`draw()` 新增 `drawWrapMark`，仅对 `line.wrapped` 且非 alt-screen 的行在右侧空隙绘制弱化 `↪`（纯 Canvas 叠加、滚动条宽度抽为 `SCROLLBAR_W` 共用）；`copySelection` 相邻自动折行行以空串拼接、真实换行仍用 `\n`，折行首段保留行内空格以免词间空格丢失。
-- 约束与权衡：不改后端 VT 折行判定与选区/复制范围规则（`cellFromEvent` 仍按 `snapshot.cols` 封顶，拖过空隙只选到行末列）；`cols` 收缩会触发一次 resize/reflow，属预期；标识绘制仅一次 `fillText`，热路径零 clone；不新增 IPC / 快捷键 / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/frontend-map.md` 补右侧留白、`↪` 标识与折行复制口径；其余知识篇目与 `docs/KEYMAP.md` 无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 长行最右列与滚动条间有可见空隙；AC2 仅自动折行行显示弱化 `↪`（未折行行与 alt-screen 不显示）；AC3 跨自动折行行拖选复制为一行、不含 `↪` 与折行 `\n`，真实换行仍保留 `\n`，词间空格不丢失；AC4 行号/时间、折叠、命令粗体、字符高亮、搜索高亮与文字对齐，标识不被覆盖或遮挡。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 225 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 226 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

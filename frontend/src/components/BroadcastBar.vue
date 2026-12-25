@@ -24,6 +24,14 @@ const autoResize = () => {
   el.style.height = Math.min(el.scrollHeight, 120) + "px";
 };
 
+/** 回车发送：IME 组字确认与其它组合键交给输入法/浏览器，保持原 exact 回车语义 */
+const onEnter = (e: KeyboardEvent) => {
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+  e.preventDefault();
+  void sendBroadcast();
+};
+
 const showSendTip = (msg: string) => {
   broadcastTip.value = msg;
   window.clearTimeout(tipTimer);
@@ -73,7 +81,7 @@ onUnmounted(() => window.clearTimeout(tipTimer));
         wrap="soft"
         :placeholder="t('broadcast.placeholder')"
         @input="autoResize"
-        @keydown.enter.exact.prevent="sendBroadcast"
+        @keydown.enter="onEnter"
       ></textarea>
       <button class="bb-send" :disabled="sending" :title="t('broadcast.sendTitle')" @click="sendBroadcast">▶ {{ t("broadcast.send") }}</button>
     </div>
