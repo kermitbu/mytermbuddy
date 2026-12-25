@@ -62,7 +62,7 @@
 | DEF-25 | P2 | 已修复 | 拖拽非激活面板到另一侧时原侧栏被无条件收起 | `panelStore.ts` |
 | DEF-26 | P2 | 已修复 | 跨 pane 拖 tab 到另一 pane 的 tab 上 drop 被吞掉无移动 | `PaneView.vue`、`paneStore.ts` |
 | DEF-27 | P2 | 已修复 | 单 tab pane 上拆分或拖到自身边缘无分屏且终端重挂载 | `paneStore.ts` |
-| DEF-28 | P2 | 待修复 | 侧栏切换面板后旧面板自绘滚动条 thumb/监听器泄漏并可能残留 | `SidePanel.vue`、`overlayScrollbar.ts` |
+| DEF-28 | P2 | 已修复 | 侧栏切换面板后旧面板自绘滚动条 thumb/监听器泄漏并可能残留 | `SidePanel.vue`、`overlayScrollbar.ts` |
 | DEF-29 | P2 | 待修复 | 侧栏双轴滚动容器只有竖向自绘滚动条，横向不可见也不可拖 | `SidePanel.vue` |
 | DEF-30 | P2 | 待修复 | 标题栏全局 Ctrl+B 系列快捷键无输入框守卫，输入中触发布局切换 | `TitleBar.vue` |
 | DEF-31 | P2 | 待修复 | 切换主标签主机后子标签栏溢出箭头状态不刷新 | `tabBarScroll.ts`、`PaneView.vue` |
@@ -744,7 +744,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 单 tab 右键向右/向下拆分形成两个 pane 且原终端本地滚动/输出不丢；② 单 tab 拖到自身边缘行为一致；③ 多 tab 拆分与关闭空 leaf 收缩不回归。
 
 ### DEF-28（P2）侧栏切换面板后旧面板自绘滚动条 thumb/监听器泄漏并可能残留
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：侧栏内切换面板（panel.id 变但 SidePanel 根 div 复用）
 - 涉及位置：`frontend/src/components/SidePanel.vue`（基线 :123-166、:171-180）；`frontend/src/lib/overlayScrollbar.ts`（基线 :52-83、:183-193）
@@ -754,6 +754,9 @@
 - 修复方向：以 `panel.id` 变化或容器移除作为清理触发点，并在 `attachOverlayScrollbar` 中监听目标移除/校验 `isConnected`。
 - 验收标准：AC1 切换面板后新面板右侧无旧 thumb 残留；AC2 旧容器相关监听器与 MutationObserver 全部释放；AC3 侧栏收起再展开、组件卸载时清理不回归。
 - 修复记录：
+  - 根因确认：`scrollbarCleanups` 只在 `panelEl` 引用变化或组件卸载时执行，MutationObserver 只增不减；同侧切面板时根 div 复用，旧容器的 thumb 与监听器未释放。
+  - 实际改动落点：`frontend/src/components/SidePanel.vue` 把 `scrollbarCleanups` 改为 `{ el, fn }` 列表，新增 `cleanupDetachedScrollbars()` 在每次 DOM 变更时清理已脱离或不再属于当前根节点的容器；新增 `watch(() => panel.value?.id)` 在切换面板时重建自绘层。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 悬停旧面板滚动条时切换面板，新面板右侧无旧 thumb；② 侧栏收起再展开、组件卸载无残留 thumb 与监听器；③ 正常滚动条显隐不回归。
 
 ### DEF-29（P2）侧栏双轴滚动容器只有竖向自绘滚动条，横向滚动条不可见也不可拖
 - 状态：待修复

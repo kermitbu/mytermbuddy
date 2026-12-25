@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-28：侧栏切换面板后自绘滚动条泄漏与残留
+- 背景/动机：同侧切换面板时 SidePanel 根 div 复用，`panelEl` watch 不触发，旧滚动容器卸载后自绘 thumb 与监听器未释放，悬停态下旧 thumb 会覆盖新面板。
+- 关键改动点：`frontend/src/components/SidePanel.vue` 将 `scrollbarCleanups` 改为带目标元素的记录，新增 `cleanupDetachedScrollbars()` 在 DOM 变更时回收脱离节点的自绘层，并新增 `watch(() => panel.value?.id)` 在切面板时重建。
+- 约束与权衡：仅在 DOM 变更回调做轻量 `isConnected` / `contains` 检查，不触碰终端热路径；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-28 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 切换面板后无旧 thumb 残留；AC2 旧监听器与 Observer 释放；AC3 侧栏收起展开与卸载清理不回归。
+
 ## 2026-12-25 修复 DEF-27：单 tab pane 拆分无分屏且终端重挂载
 - 背景/动机：单 tab pane 右键拆分或拖到自身边缘时，先插 split 再摘走源 leaf 唯一 tab，空 leaf 被自动收缩，导致分屏消失且 PaneView/TerminalCanvas 重挂载丢失本地视图状态。
 - 关键改动点：`frontend/src/stores/paneStore.ts` `splitTab` 与 `dropOnPane` 边缘分支在源 leaf 仅 1 个 tab 时插入空 leaf、保留原 leaf 的 tab（不调 `takeTab`），活动 pane 留在原 leaf；多 tab 分支不变。
@@ -298,22 +305,11 @@ computing gzip size...
 - 知识同步：无结构变化，`.agents/knowledge/frontend-map.md` 的既有说明（幽灵文字随提示层右移）仍然成立。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①SSH 会话输入 `cd` 再敲空格，幽灵显示为 `cd Music`（`cd` 与 `Music` 之间留出空格位）；②继续输入 `cd Mu`、`cd Mus` 时幽灵位置逐格右移、不重叠；③按下 ←/Home 等行编辑键后提示位置随光标而非按缓冲推算；④本地 Git Bash / PowerShell 会话行为与之前一致。
 
-## 2026-12-20 幽灵提示保留续写空格并在提示层补画光标
-- 背景/动机：输入 `cd` 后提示 `cd Music`，续写部分是「 Music」；幽灵文字按 DOM 文本渲染时开头的空格被折叠，显示成 `cdMusic`，与本机一致的行内间距对不上。用户敲下空格后，幽灵的首个可见字符仍停在原列（空格被建议文本吸收），加上幽灵文字盖住了画布光标，看起来像「空格没有让光标前移」。
-- 关键改动点：`frontend/src/components/TerminalCanvas.vue`
-  - 空格被 IME 守卫吞掉：部分输入法（微软拼音等）在无组字状态下也会给空格带上 `isComposing` / `keyCode 229`，原逻辑一律丢弃，导致命令行里敲不出空格（表现为「按空格光标不前进」）。改为以组件自己的 `composing` 标记为组字权威，未组字时空格按普通字符下发；组字中仍被拦截；
-  - `syncLineBufFromGrid` 不再 `trim` 回显文本，命令行末尾的空格（`cd `）能同步进按键缓冲，幽灵提示与光标位置不再少算一格；`resolveSubmittedText` 在解析前统一裁掉行尾空格，避免尾随空格被当成参数；
-  - `.term-ghost-text` 增加 `white-space: pre`，保留续写文本开头的空格；
-  - 新增 `ghostCaretStyle()` 与 `.term-ghost-caret`：提示可见时在幽灵起点（即光标格）按设置里的光标样式（bar / underline / block，块状用半透明避免盖住首字）与主题光标色补画一枚光标，输入任何字符（含空格）都能看到光标前进一格。
-- 约束与权衡：只在该 pane 处于激活态时补画，群发分块等未激活 pane 不显示；补画的光标不参与画布闪烁（提示显示期间光标为常亮），避免与画布光标同时闪烁出现两枚光标；提示层的纵向基线补偿（`translateY(0.07em)`）同样作用于这枚光标。
-- 知识同步：`.agents/knowledge/frontend-map.md` 的 `TerminalCanvas.vue` 条目补充「提示浮层补画光标」。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①输入 `cd` 时幽灵显示为 `cd Music`（与已输入内容之间有一个空格）；②敲空格后光标可见地右移一格，幽灵文字位置不再显得「粘住」；③bar / underline / block 三种光标样式下补画的光标外观与设置一致。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 206 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 207 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

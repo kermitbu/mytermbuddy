@@ -115,9 +115,21 @@ const onHeaderPointerUp = (e: PointerEvent) => {
 // WebView2 原生滚动条无法过渡动画，悬停显隐是瞬间跳变；这里扫描侧栏内所有
 // 滚动容器，为每个容器叠加自绘 thumb（细节见 overlayScrollbar.ts）。
 const panelEl = ref<HTMLElement | null>(null);
-const scrollbarCleanups: Array<() => void> = [];
+const scrollbarCleanups: Array<{ el: HTMLElement; fn: () => void }> = [];
 let attachedEls = new WeakSet<HTMLElement>();
 let panelObserver: MutationObserver | null = null;
+
+/** 清理已脱离当前侧栏根节点的滚动条容器，避免 thumb 和监听器残留 */
+const cleanupDetachedScrollbars = () => {
+  const root = panelEl.value;
+  for (let i = scrollbarCleanups.length - 1; i >= 0; i--) {
+    const item = scrollbarCleanups[i];
+    if (!root || !item.el.isConnected || !root.contains(item.el)) {
+      item.fn();
+      scrollbarCleanups.splice(i, 1);
+    }
+  }
+};
 
 /** 扫描侧栏内所有可滚动容器并挂载自绘滚动条（已挂载的跳过，attach 内部亦幂等） */
 const attachScrollbars = () => {
@@ -132,13 +144,14 @@ const attachScrollbars = () => {
     attachedEls.add(el);
     // 竖向自绘层挂在侧栏根上（贴右边界/分隔线），避免受各面板内外边距影响而「离边太远」；
     // 横向滚动条仍挂在容器自身（贴边逻辑只对竖向成立）
-    scrollbarCleanups.push(
-      attachOverlayScrollbar(
+    scrollbarCleanups.push({
+      el,
+      fn: attachOverlayScrollbar(
         el,
         scrollY ? "vertical" : "horizontal",
         scrollY ? panelEl.value : null,
       ),
-    );
+    });
   }
 };
 
@@ -150,19 +163,29 @@ const onPanelRootChanged = () => {
   panelObserver?.disconnect();
   panelObserver = null;
   // 旧容器已随根节点销毁，先卸掉自绘层与监听，避免残留
-  scrollbarCleanups.splice(0).forEach((fn) => fn());
+  scrollbarCleanups.splice(0).forEach((item) => item.fn());
   attachedEls = new WeakSet();
   const root = panelEl.value;
   if (!root) return;
   attachScrollbars();
-  panelObserver = new MutationObserver(attachScrollbars);
+  panelObserver = new MutationObserver(() => {
+    cleanupDetachedScrollbars();
+    attachScrollbars();
+  });
   panelObserver.observe(root, { childList: true, subtree: true });
 };
 
 watch(panelEl, onPanelRootChanged);
+// 同侧切换面板时根 div 复用、panelEl 不变，需按 panel.id 变化重建自绘层
+watch(
+  () => panel.value?.id,
+  () => {
+    if (panelEl.value) onPanelRootChanged();
+  },
+);
 onBeforeUnmount(() => {
   panelObserver?.disconnect();
-  scrollbarCleanups.splice(0).forEach((fn) => fn());
+  scrollbarCleanups.splice(0).forEach((item) => item.fn());
 });
 </script>
 
