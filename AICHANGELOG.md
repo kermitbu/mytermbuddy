@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 终端新增编辑器式矩形列选择（Alt+左键拖拽）
+- 需求要点：在终端画布增加类似编辑器的列/块选择，可跨行选中固定列区间并高亮、复制；触发为 `Alt+左键拖拽`，语义为矩形块选区，选中后仅做高亮与复制（不做不连续多列、批量替换或写入终端）。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 选区结构增 `column` 标记；`normSelection` 列模式按行列各自取最小/最大值；绘制、`copySelection`、`buildMarkInputs` 增列模式分支（每行固定 `[c0,c1)`、保留行内空格不裁行尾以维持列对齐、折行续行独立输出、折叠条与隐藏行不参与）；`onMouseDown` 识别 `Alt+左键`，`onMouseMove` 与 `snapColumnToChar` 吸附双宽字符边界；自动滚屏保留列焦点列；`Esc` 清除列选区。
+- 约束与权衡：热路径沿用按行 `fillRect` 无额外分配，16ms flush 不变；无 IPC / 存储 / 配置 / 快捷键变更；`Alt+左键` 与既有 `Alt+…` 键盘组合、`Ctrl+左键` 链接跳转不冲突；TUI 鼠标上报态与滚动条命中带仍优先。
+- 知识同步：`docs/KEYMAP.md` 补「Alt+左键拖拽 = 列选择」鼠标组合；`.agents/knowledge/frontend-map.md` 与 `architecture.md` 同步选区模型说明；`ipc-and-events.md` / `data-and-storage.md` 无影响。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过；Node 校验宽字符吸附与切片（`snap(2)→1`、`snap(5)→4`，`[1,4)→"中b"` 无半字）。需实机确认：AC1 Alt+左键拖出矩形高亮且普通拖拽不回归；AC2 复制为逐行对应列段拼接、短行空串保留行分隔；AC3 双宽字符按显示列吸附不切半字；AC4 折行续行独立输出、折叠条与隐藏行不进入；AC5 普通拖拽/双击/三击/全选/Esc 清除列选择且 TUI 与链接优先级不回归。
+
 ## 2026-12-25 修复 DEF-62：编译输出滚屏或 IME 组字态下 Ctrl+C 无法中断
 - 背景/动机：用户反馈 `mvn clean package` 编译中按 Ctrl+C 无反应。代码审读发现两个缺口：视口停在历史上方时 Ctrl+C 分支未滚回提示符，中断后画面无变化；IME 组字守卫在 `composing` / `keyCode=229` 时直接吞掉 Ctrl+C，且组字态 `e.key` 可能为 `"Process"` 导致后端 `key_event_to_bytes` 不映射 `0x03`。
 - 关键改动点：`frontend/src/components/TerminalCanvas.vue` `onKeydown` 新增 `isInterrupt`（`Ctrl+C` 或 229/Process 时按物理键位 `KeyC` 兜底），组字态命中中断时复位 `composing` 并放行、229/isComposing 守卫豁免中断、`sendKey` 对中断归一化 `key: "c"` 确保后端映射 `0x03`；Ctrl+C/Esc 分支补 `scrollToPrompt()`。
@@ -205,18 +212,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-31 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 A→B 后箭头隐藏；AC2 B→A 后箭头按需显示且激活 tab 可见；AC3 同主机内切换与增删 tab 不回归。
 
-## 2026-12-25 修复 DEF-30：标题栏布局快捷键补输入框守卫
-- 背景/动机：TitleBar 的 `onMenuKeydown` 挂在 window 冒泡阶段且无 `isTypingTarget` 检查，App.vue 捕获阶段放行后仍会切换侧栏/打开设置页。
-- 关键改动点：`frontend/src/components/TitleBar.vue` 在 `onMenuKeydown` 入口复用 `isTypingTarget` 与 `defaultPrevented` 检查，输入控件聚焦时直接放行。
-- 约束与权衡：与 App.vue / CommandCenter.vue 的捕获阶段约定保持一致，终端 IME 承载层仍可命中布局快捷键；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-30 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 输入框聚焦时 Ctrl+B 系列与 Ctrl+, 不触发布局变化；AC2 终端 IME 聚焦时仍生效；AC3 非输入态行为不回归。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 238 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 239 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

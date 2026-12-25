@@ -466,7 +466,10 @@ let pendingResize: { cols: number; rows: number; at: number } | null = null;
 let resizeObserver: ResizeObserver | null = null;
 /** 文本选择：sr/er 为绝对内容行号 line_no（1-based 内容顺序号，输出滚动与手动滚动都保持稳定，
  *  高亮始终粘原内容）；sc/ec 为显示列。null=无选区。普通变量，禁入响应式 */
-let selection: { sr: number; sc: number; er: number; ec: number } | null = null;
+/** 选区：column=true 为列（矩形块）选择，每行固定取 [c0,c1) 而非流式首尾行 */
+let selection:
+  | { sr: number; sc: number; er: number; ec: number; column?: boolean }
+  | null = null;
 /** 拖拽选择进行中（mousedown 起、mouseup 止）；与滚动条拖拽互斥 */
 let selecting = false;
 /** 拖拽选择时鼠标的最新 clientY（window 级监听，可超出画布）；供 loop 判断出界自动滚屏 */
@@ -2742,7 +2745,11 @@ const draw = () => {
       // 折叠命令行有缩进，选区底块跟随文字右移
       const shift = contentShiftX();
       let cs: number, ce: number;
-      if (n.r0 === n.r1) {
+      if (n.column) {
+        // 列选择：逐行固定列区间，不随行号变化
+        cs = n.c0;
+        ce = n.c1;
+      } else if (n.r0 === n.r1) {
         cs = n.c0;
         ce = n.c1;
       } else if (ln === n.r0) {
@@ -2924,7 +2931,8 @@ const loop = () => {
           const edges = visibleLineEdges();
           if (selection && edges) {
             selection.er = dir > 0 ? edges.first : edges.last;
-            selection.ec = dir > 0 ? 0 : snap.cols;
+            // 列选择保持焦点列不变，越界只延伸行范围
+            if (!selection.column) selection.ec = dir > 0 ? 0 : snap.cols;
           }
           scrollbar.lastTouch = performance.now();
           dirty = true;
@@ -2941,8 +2949,8 @@ const loop = () => {
             const edge = dir > 0 ? snap.lines[0] : snap.lines[snap.lines.length - 1];
             if (edge) {
               selection.er = edge.line_no;
-              // 向上越界选到边界行行首、向下越界选到行尾（与常见终端拖拽越界行为一致）
-              selection.ec = dir > 0 ? 0 : snap.cols;
+              // 流式选区向上越界选到边界行行首、向下越界选到行尾；列选择保持焦点列
+              if (!selection.column) selection.ec = dir > 0 ? 0 : snap.cols;
             }
           }
           scrollbar.lastTouch = performance.now();
@@ -4726,6 +4734,11 @@ const onKeydown = (e: KeyboardEvent) => {
     // 视口停在历史上方时先滚回光标：否则中断后不再有新输出把画面带回底部，
     // 明明已发 0x03 却看不到提示符，观感等同「Ctrl+C 无反应」。
     scrollToPrompt();
+    // Esc 清除列选择（普通流式选区保持既有行为）
+    if (e.key === "Escape" && selection?.column) {
+      selection = null;
+      dirty = true;
+    }
     lineBuf = "";
     resetInputTracking();
     if (e.key === "Escape") dismissSuggest("esc-line");
@@ -5241,13 +5254,18 @@ const selectWord = (row: number, col: number) => {
   dirty = true;
 };
 
-/** 选区归一化（anchor→focus 按 (行,列) 字典序），供绘制与复制共用 */
+/** 选区归一化：流式按 (行,列) 字典序，列选择按行/列各自取最小最大（与拖拽方向无关） */
 const normSelection = () => {
   if (!selection) return null;
   let r0 = selection.sr,
     c0 = selection.sc,
     r1 = selection.er,
     c1 = selection.ec;
+  if (selection.column) {
+    if (r0 > r1) [r0, r1] = [r1, r0];
+    if (c0 > c1) [c0, c1] = [c1, c0];
+    return { r0, c0, r1, c1, column: true };
+  }
   if (r0 > r1 || (r0 === r1 && c0 > c1)) {
     const tr = r0,
       tc = c0;
@@ -5256,7 +5274,23 @@ const normSelection = () => {
     r1 = tr;
     c1 = tc;
   }
-  return { r0, c0, r1, c1 };
+  return { r0, c0, r1, c1, column: false };
+};
+
+/** 列选择把落在双宽字符中间的光标列吸附到字符起点，避免高亮/复制切出半个汉字 */
+const snapColumnToChar = (line: RowLine | null, col: number): number => {
+  if (!line) return col;
+  let c = 0;
+  for (const run of line.runs) {
+    for (const ch of run.text) {
+      const w = isWide(ch.codePointAt(0) ?? 0) ? 2 : 1;
+      if (c === col) return col;
+      if (c < col && col < c + w) return c;
+      c += w;
+      if (c > col) return c;
+    }
+  }
+  return col;
 };
 
 /** mouseup 时一次性拼接选区文本并写剪贴板（热路径外，仅释放时执行一次） */
@@ -5264,6 +5298,19 @@ const copySelection = () => {
   const n = normSelection();
   if (!n || !snapshot) return;
   const snap = snapshot; // 固定引用，供 .find 回调闭包安全访问
+  if (n.column) {
+    // 列选择：按可见行顺序逐行取固定列区间，保留行内空格以维持列对齐；
+    // 自动折行续行按独立行输出，折叠条与隐藏行不进入剪贴板
+    const texts: string[] = [];
+    for (const line of visibleLinesForOps(snap)) {
+      const ln = line.line_no;
+      if (ln < n.r0 || ln > n.r1) continue;
+      texts.push(rowSubText(line.runs, n.c0, n.c1));
+    }
+    const text = texts.join("\n");
+    if (text) invoke("write_clipboard_text", { text }).catch(() => {});
+    return;
+  }
   const parts: string[] = [];
   const seps: string[] = [];
   let prevLineNo = -1;
@@ -5420,7 +5467,10 @@ const buildMarkInputs = (): CharMarkInput[] | null => {
     const ln = line.line_no;
     if (ln < n.r0 || ln > n.r1) continue;
     let c0: number, c1: number;
-    if (n.r0 === n.r1) {
+    if (n.column) {
+      c0 = n.c0;
+      c1 = n.c1;
+    } else if (n.r0 === n.r1) {
       c0 = n.c0;
       c1 = n.c1;
     } else if (ln === n.r0) {
@@ -5443,8 +5493,8 @@ const buildMarkInputs = (): CharMarkInput[] | null => {
     });
   }
   if (!out.length) return null;
-  // 单行选区：连同缓冲区里所有同串一起标（去掉首尾空白；纯空白 / 单字符不展开）
-  if (n.r0 === n.r1) {
+  // 单行流式选区：连同缓冲区里所有同串一起标（去掉首尾空白；纯空白 / 单字符不展开）
+  if (n.r0 === n.r1 && !n.column) {
     const line = lines.find((l) => l.line_no === n.r0);
     const sel = line ? rowSubText(line.runs, n.c0, n.c1).trim() : "";
     if (sel.length >= 2) {
@@ -6539,6 +6589,8 @@ const onMouseDown = (e: MouseEvent) => {
   // 屏上行 → 该行的绝对内容行号；选中区按 line_no 记录，输出滚动时才能粘住原内容
   const ln = lineNoAtScreenRow(cell.row);
   if (!ln) return;
+  // Alt+左键拖拽 = 列（矩形块）选择：与 Windows Terminal 一致，双击/三击语义仍优先
+  const columnMode = e.altKey && !e.ctrlKey && !e.metaKey;
   if (e.detail >= 3) {
     selection = { sr: ln, sc: 0, er: ln, ec: snapshot.cols };
   } else if (e.detail === 2) {
@@ -6547,7 +6599,8 @@ const onMouseDown = (e: MouseEvent) => {
     selecting = true;
     // 按下即同步拖拽坐标：避免首次 mousemove 前 rAF 自动滚屏用上一轮的旧值误判指针出界
     dragClientY = e.clientY;
-    selection = { sr: ln, sc: cell.col, er: ln, ec: cell.col };
+    const col = columnMode ? snapColumnToChar(lineAtScreenRow(cell.row), cell.col) : cell.col;
+    selection = { sr: ln, sc: col, er: ln, ec: col, column: columnMode };
   }
   dirty = true;
 };
@@ -6622,7 +6675,9 @@ const onMouseMove = (e: MouseEvent) => {
         const ln = lineNoAtScreenRow(cell.row);
         if (ln) {
           selection.er = ln;
-          selection.ec = cell.col;
+          selection.ec = selection.column
+            ? snapColumnToChar(lineAtScreenRow(cell.row), cell.col)
+            : cell.col;
           dirty = true; // 仅标脏，重绘由 rAF 合并（每帧至多一次）
         }
       }

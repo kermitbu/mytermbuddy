@@ -8,7 +8,7 @@
 | 终端内核 | `alacritty_terminal` 0.24（VT 解析与 grid）、`portable-pty` 0.8（本地 PTY）、`russh` 0.62 + `russh-sftp`（SSH / SFTP，加密后端 `ring`） |
 | 本地存储 | `rusqlite`（多表共用 `myterm.db`）、`serde_yaml`（`config.yaml`）、`ring` AEAD（机密加密） |
 | 前端 | Vue 3.5 `<script setup>` + TypeScript 5.7 + Pinia 4 + Vite 7 |
-| 终端渲染 | Canvas 2D（`TerminalCanvas.vue`），自绘滚动条与选区 |
+| 终端渲染 | Canvas 2D（`TerminalCanvas.vue`），自绘滚动条与选区（流式拖拽 + `Alt+左键拖拽` 矩形列选择） |
 | 原生能力 | 单实例、剪贴板、文件选择弹窗、系统右键菜单、外部浏览器打开链接 |
 
 ## 进程与线程模型
