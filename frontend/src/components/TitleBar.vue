@@ -168,6 +168,7 @@ onMounted(async () => {
 onUnmounted(() => {
   unlistenResize?.();
   unlistenMove?.();
+  onDragEnd(); // 手动拖拽期间卸载时清理 document 监听与 .dragging
 });
 // 标题栏拖拽：首选系统原生拖拽 startDragging()（Windows 下即 ReleaseCapture + WM_NCLBUTTONDOWN(HTCAPTION)），
 // 窗口移动/贴边吸附/最大化拖拽还原全部由系统处理，无逐帧 IPC，因此不会有抖动或卡顿。
@@ -176,6 +177,8 @@ onUnmounted(() => {
 // 下面的 beginManualDrag / onDragMove 仅作兜底（原生调用 reject 时）：位移用屏幕绝对坐标差 × 真实 DPR，
 // 且每帧直接下发不等待回执（client 坐标会随窗口移动反向变化 → 自激震荡；串行等回执 → 丢帧卡顿）。
 const beginManualDrag = (e: MouseEvent) => {
+  // 原生 startDragging 若在松手后才 reject，此时按键已释放，不再启动手动拖拽
+  if (e.buttons === 0) return;
   dragging = true;
   dragStartScreen = { x: e.screenX, y: e.screenY };
   dragStartWin = { x: winPos.x, y: winPos.y };

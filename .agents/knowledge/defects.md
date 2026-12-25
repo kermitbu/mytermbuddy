@@ -73,7 +73,7 @@
 | DEF-36 | P3 | 已修复 | fastTooltip 目标元素被移除后气泡残留或显示在左上角 | `fastTooltip.ts` |
 | DEF-37 | P3 | 已修复 | 状态栏编码/语言上弹菜单可同时打开并重叠 | `StatusBar.vue` |
 | DEF-38 | P3 | 已修复 | 分屏条拖拽未跟踪 pointerId/buttons，全局监听无卸载清理 | `App.vue` |
-| DEF-39 | P3 | 待修复 | 标题栏手动拖拽兜底在异步 reject 晚于松手时监听与 `.dragging` 泄漏 | `TitleBar.vue` |
+| DEF-39 | P3 | 已修复 | 标题栏手动拖拽兜底在异步 reject 晚于松手时监听与 `.dragging` 泄漏 | `TitleBar.vue` |
 | DEF-40 | P3 | 待修复 | 按住 Esc 自动重复会连续关闭多层 `v-esc-close` 弹窗 | `escClose.ts` |
 | DEF-41 | P1 | 已修复 | 编辑凭据认证主机切回手动密码失效 | `NewHostDialog.vue`、`sessionStore.ts` |
 | DEF-42 | P2 | 已修复 | SftpPanel 切 tab/并发导航时列表响应乱序覆盖 | `SftpPanel.vue` |
@@ -909,7 +909,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 右键按分屏条不起拖；② 第二指针 move/up 不影响宽度也不终止拖拽；③ 卸载/重复挂载不残留全局监听。
 
 ### DEF-39（P3）标题栏手动拖拽兜底在异步 reject 晚于松手时监听与 `.dragging` 泄漏
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：Tauri 原生 `startDragging()` 失败时的手动拖拽兜底
 - 涉及位置：`frontend/src/components/TitleBar.vue` `beginManualDrag` / `onDragStart` / `onDragEnd` / `onUnmounted`（基线 :166-169、:176-184、:207-247）
@@ -919,6 +919,9 @@
 - 修复方向：进入手动拖拽前校验按键仍按下，并在 `onUnmounted` 调用 `onDragEnd` 对称清理。
 - 验收标准：AC1 模拟 reject 晚于 mouseup 时不启动手动拖拽、无残留监听与 `.dragging`；AC2 手动拖拽期间卸载组件清理监听；AC3 正常原生拖拽与兜底拖拽不回归。
 - 修复记录：
+  - 根因确认：`beginManualDrag` 未检查 `e.buttons`，异步 reject 晚于 mouseup 时仍挂 `mousemove`/`mouseup` 监听；`onUnmounted` 未调用 `onDragEnd`。
+  - 实际改动落点：`frontend/src/components/TitleBar.vue` `beginManualDrag` 入口在 `e.buttons === 0` 时直接 return；`onUnmounted` 调用 `onDragEnd()` 对称清理 document 监听与 `.dragging`。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认（原生 reject 时序待探针）——检查点：① reject 晚于 mouseup 不启动手动拖拽、无残留监听；② 拖拽中卸载清理监听；③ 正常原生与兜底拖拽不回归。
 
 ### DEF-40（P3）按住 Esc 自动重复会连续关闭多层 `v-esc-close` 弹窗
 - 状态：待修复

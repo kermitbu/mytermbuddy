@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-39：标题栏手动拖拽兜底补松手与卸载守卫
+- 背景/动机：原生 `startDragging()` 若在 mouseup 后 reject，`beginManualDrag` 仍设置 `dragging=true` 并挂永久 document 监听；组件卸载亦未清理。
+- 关键改动点：`frontend/src/components/TitleBar.vue` `beginManualDrag` 在 `e.buttons === 0` 时直接返回；`onUnmounted` 调用 `onDragEnd()` 对称清理监听与 `.dragging`。
+- 约束与权衡：只补守卫与卸载收尾，不改原生拖拽优先策略与手动拖拽坐标计算；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-39 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认（原生 reject 时序待探针）：AC1 reject 晚于松手不启动手动拖拽；AC2 拽中卸载清理监听；AC3 正常拖拽不回归。
+
 ## 2026-12-25 修复 DEF-38：分屏条拖拽跟踪 pointerId/主键并清理全局监听
 - 背景/动机：分屏条拖拽未绑定 pointerId/button，右键可起拖、第二指针会跳算宽度或提前终止；App.vue 顶层注册的 window 监听无卸载清理。
 - 关键改动点：`frontend/src/App.vue` 新增 `activeSplitterPointerId` 与主键校验，仅起始指针参与 move/up；新增 `onUnmounted` 对称移除全部 window 监听。
@@ -205,18 +212,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-48 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 在途重复 Enter/点击不重复发送；AC2 发送后立即清空且等待期间新输入保留；AC3 IPC 失败有提示且无未捕获异常；AC4 空输入/无目标不发送。
 
-## 2026-12-25 修复 DEF-41：编辑凭据认证主机切回手动密码失效
-- 背景/动机：编辑 `authMethod=credential` 的 SSH 主机时手动输入新密码或点 × 清除凭据，保存后仍引用旧 `credentialId`，连接继续解析旧凭据密码。
-- 关键改动点：`frontend/src/components/NewHostDialog.vue` 新增 `onPasswordInput` / `clearCredentialRef`，手输或清除凭据标签时切回 `password` 模式并解除凭据引用；`saveHost` 非凭据模式显式传空 `credentialId` 清除旧值。
-- 约束与权衡：只改编辑态密码输入与载荷清理，不改加密存储与凭据绑定语义；不新增 IPC / 配置 / 快捷键 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-41 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 编辑凭据认证主机仅改密码后使用新密码连接；AC2 点 × 清除凭据标签后不再引用旧凭据；AC3 选择已存凭据并编辑回写不回归。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 229 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 230 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 
