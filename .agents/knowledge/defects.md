@@ -76,7 +76,7 @@
 | DEF-39 | P3 | 待修复 | 标题栏手动拖拽兜底在异步 reject 晚于松手时监听与 `.dragging` 泄漏 | `TitleBar.vue` |
 | DEF-40 | P3 | 待修复 | 按住 Esc 自动重复会连续关闭多层 `v-esc-close` 弹窗 | `escClose.ts` |
 | DEF-41 | P1 | 已修复 | 编辑凭据认证主机切回手动密码失效 | `NewHostDialog.vue`、`sessionStore.ts` |
-| DEF-42 | P2 | 待修复 | SftpPanel 切 tab/并发导航时列表响应乱序覆盖 | `SftpPanel.vue` |
+| DEF-42 | P2 | 已修复 | SftpPanel 切 tab/并发导航时列表响应乱序覆盖 | `SftpPanel.vue` |
 | DEF-43 | P2 | 待修复 | DirComparePanel 删除失败仍清空选择集且列表残留 | `DirComparePanel.vue`、`dirCompareStore.ts` |
 | DEF-44 | P2 | 待修复 | UpdateDialog 多次检查更新响应乱序覆盖 | `UpdateDialog.vue` |
 | DEF-45 | P2 | 待修复 | NewHostDialog 选择已存凭据异步结果乱序覆盖 | `NewHostDialog.vue` |
@@ -939,7 +939,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 编辑凭据认证主机仅输入新密码保存后主机为密码认证且连接使用新密码；② 点 × 清除凭据标签后保存不再引用旧凭据；③ 继续选择已存凭据并编辑回写仍正常。
 
 ### DEF-42（P2）SftpPanel 切 tab/并发导航时列表响应乱序覆盖
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：远端列目录较慢时切换活动终端 tab 或快速双击目录/上级/刷新
 - 涉及位置：`frontend/src/components/SftpPanel.vue` `refresh`（基线 :344-360）、`syncWithActiveTab`（基线 :489-544）、`commitPathInput`（基线 :617-646）、`locateToTerminalCwd`（基线 :374-416）
@@ -949,6 +949,9 @@
 - 修复方向：为所有列目录入口统一请求序号与会话 id 校验，过期响应全部丢弃，finally 仅由最新请求复位 loading。
 - 验收标准：AC1 慢响应期间切 tab，旧 tab 返回不覆盖新 tab 列表/选中/错误/loading；AC2 快速连续导航仅最后一次结果生效；AC3 切换会话导致的失败不污染新会话。
 - 修复记录：
+  - 根因确认：`syncWithActiveTab` 的 `syncSeq` 未下沉到 `refresh()`，旧会话的列目录响应晚到后无条件写 `entries`/`selected`/`error`/`loading`；`commitPathInput` 与 `locateToTerminalCwd` 的失败路径也无会话守卫。
+  - 实际改动落点：`frontend/src/components/SftpPanel.vue` 新增 `refreshSeq` 并在 `refresh()` 的结果/异常/finally 处校验序号与 `sessionId`；`syncWithActiveTab` 开始时递增 `refreshSeq` 使上一会话响应失效；`commitPathInput` catch/finally 与 `locateToTerminalCwd` 失败路径补会话校验。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 慢列目录期间切 tab，旧返回不覆盖新 tab；② 快速双击目录/刷新仅最后结果生效；③ 切会话导致的失败不污染新会话。
 
 ### DEF-43（P2）DirComparePanel 删除失败仍清空选择集且列表残留
 - 状态：待修复

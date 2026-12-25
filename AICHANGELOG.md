@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-42：SftpPanel 切 tab/并发导航列表响应乱序覆盖
+- 背景/动机：远端列目录较慢时切换活动终端 tab 或快速导航，旧响应晚到覆盖新 tab/目录的条目、选中态、错误提示与 loading。
+- 关键改动点：`frontend/src/components/SftpPanel.vue` 新增 `refreshSeq` 并在 `refresh()` 成功/异常/finally 校验序号与会话 id；`syncWithActiveTab` 开始时递增 `refreshSeq` 使上一会话在途响应失效；`commitPathInput` 与 `locateToTerminalCwd` 补会话守卫。
+- 约束与权衡：只丢弃过期响应，不改列目录 IPC 与筛选/排序逻辑；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-42 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 慢响应切 tab 不覆盖新 tab 列表；AC2 快速连续导航仅最后结果生效；AC3 切会话失败不污染新会话。
+
 ## 2026-12-25 修复 DEF-35：StatusTips 淡出期间重排计时器导致提示透明滞留
 - 背景/动机：30 秒轮换的 240ms 淡出窗口内若会话池变化或页面可见性变化，`schedule()` 清掉 `swapTimer` 却未复位 `tipVisible`，提示透明最长滞留 30 秒。
 - 关键改动点：`frontend/src/components/StatusTips.vue` `schedule()` 在 `stopTimers()` 前记录淡出挂起态，清计时器后立即完成 `nextTip()` 并复位 `tipVisible = true`，再按暂停态重排。
@@ -273,21 +280,11 @@ computing gzip size...
 - 知识同步：`.agents/knowledge/frontend-map.md` 补充链接折行链缓存、整体悬停下划线与跨折行目标提取说明。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过；Node 转译脚本验证 Windows 盘符路径 / http URL / Unix 路径跨折行（含 CJK 前缀、尾随句读裁剪、缓存重复命中）每行均命中，悬停任意片段得到同一全局跨度并覆盖整条链接全部折行片段，相邻同类型链接不合并，各折行片段点击目标为同一完整链接。需实机确认：①长路径 / URL 自动折行后 Ctrl+悬停任意首行或续行，整条链接所有折行片段同时显示主题色下划线与手型光标；②Ctrl+左键点击首行或任意续行均打开相同的完整 URL / 正确本机路径；③普通单行链接、关闭内容高亮、选区 / 拖拽 / alt-screen / 鼠标上报交互不变。
 
-## 2026-12-21 终端自动折行的长路径整段内容着色
-- 背景/动机：内容智能配色此前按物理行独立匹配，长路径 / URL 超过终端行宽自动折行后，续行开头缺少 `/`、盘符等结构，单行正则不再命中，表现为第二行未跟随整段路径改色；终端自动折行在语义上仍是同一条逻辑行，需要整行识别后按物理行裁剪着色。
-- 关键改动点：
-  - `src/terminal/mod.rs`、`src/session/local.rs`：`LineSnapshot` / `FetchedLine` 新增只读字段 `wrapped`（优先取 alacritty 行末 cell 的 `Flags::WRAPLINE`；Windows 本机会话由 ConPTY 自行折行并输出显式 CRLF，grid 行末无 WRAPLINE，故额外开启满行推断：末列有实际字符/宽字符占位则补标 wrapped；`snapshot` 与 `fetch_lines` 同源）；新增 `wrapped_flag_follows_alacritty_line_wrap`、`conpty_wrap_fallback_marks_only_occupied_full_row` 单测覆盖自动折行、写满后 CRLF 不误标、ConPTY 满行推断、空白行不误标与取行透传。
-  - `frontend/src/lib/contentHighlight.ts`：抽出 `matchText` 供单行与折行链共用；新增 `getWrappedContentSegments`，把折行链文本无分隔拼接后只匹配一次，再按各物理行显示列宽裁剪并缓存链上每一行（负整数缓存键与单行非负键隔离，共用单会话 2048 上限，规则变更 / 会话清理同步作废）；命中路径零正则、零分配。
-  - `frontend/src/components/TerminalCanvas.vue`、`frontend/src/stores/termRegistry.ts`：`SnapLine` / `LineSnapshot` / `RowLine` 与 `term_fetch_lines` 折叠行缓存透传 `wrapped`；画布在绘制行与命令粗体重绘时通过复用缓冲收集连续折行链，普通单行仍走原缓存，相邻行暂缺（滚动截断 / 折叠取行未回）时按可得片段安全退化。
-- 约束与权衡：不改 ANSI 显式颜色、选区 / 复制 / 搜索文本与 alt-screen 规则，不新增 IPC、配置项、依赖或快捷键；折行链匹配上限仍为整条逻辑行 256 段，裁剪后各物理行共享同一路径槽位；相邻行不在快照窗口内（如回看时折行首行滚出视口）只按可见后缀识别，不额外发 IPC 取行。ConPTY 满行推断仅 Windows 本机会话开启，原始 PTY / SSH 仍只认 WRAPLINE；ConPTY 输出字节已丢失软折行语义，真实输出恰好写满整行后紧跟换行的极少数边界会被并入下一逻辑行。
-- 知识同步：`.agents/knowledge/frontend-map.md` 补充折行链着色与 `wrapped` 字段；`.agents/knowledge/ipc-and-events.md` 补充快照 / `term_fetch_lines` 返回行含 `wrapped`。
-- 验证：`cargo fmt --all -- --check` 通过；`cargo test terminal::` 33 项通过（含新增折行标记单测）；`cargo clippy --all-targets --all-features -- -D warnings` 零告警；`npm --prefix ./frontend run build` 通过（vue-tsc 零 error）。需实机确认：①输出超行宽的长路径 / URL / 数字在折行后的续行与首行同色，续行不因缺少前缀恢复默认色；②原始 PTY / SSH 下写满整行后换行的下一行不被误并入上一逻辑行（Windows 本地 ConPTY 会话该边界按满行推断并入，属输出字节丢语义后的已知权衡）；③折行跨宽字符（CJK）与深/浅主题切换下着色列对齐；④折叠视图中长命令 / 输出被折叠或滚动后取回的折行行仍正确着色，相邻行缺失时无错误、无闪烁回归；⑤普通单行日志配色、关闭内容高亮、alt-screen、选区 / 复制 / 搜索 / 链接交互不变。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 214 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 215 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

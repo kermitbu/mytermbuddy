@@ -341,21 +341,28 @@ async function call<T>(op: string, args: Record<string, unknown> = {}): Promise<
   }
 }
 
+/** 列目录请求序号：切 tab 或并发导航时丢弃过期响应，避免旧结果覆盖新列表 */
+let refreshSeq = 0;
 async function refresh() {
   if (!activeTab.value) {
     entries.value = [];
     return;
   }
+  const seq = ++refreshSeq;
+  const sid = sessionId.value;
   loading.value = true;
   error.value = "";
   try {
-    entries.value = await call<FileEntry[]>("list", { path: currentPath.value });
+    const list = await call<FileEntry[]>("list", { path: currentPath.value });
+    if (seq !== refreshSeq || sid !== sessionId.value) return;
+    entries.value = list;
     selected.value = "";
   } catch (e) {
+    if (seq !== refreshSeq || sid !== sessionId.value) return;
     error.value = String(e);
     entries.value = [];
   } finally {
-    loading.value = false;
+    if (seq === refreshSeq && sid === sessionId.value) loading.value = false;
   }
 }
 
@@ -411,6 +418,7 @@ async function locateToTerminalCwd() {
   }
 
   const ok = await applyPath(path, sid);
+  if (sessionId.value !== sid) return;
   if (!ok) error.value = t("sftp.cannotAccess", { path });
   loading.value = false;
 }
@@ -488,6 +496,7 @@ async function onSessionCwd(e: Event) {
 let syncSeq = 0;
 async function syncWithActiveTab() {
   const seq = ++syncSeq;
+  refreshSeq++; // 使上一会话在途的 refresh 响应失效
   const tab = activeTab.value;
   closeCtxMenu(); // 切换活动会话时收起右键菜单，避免菜单项作用于旧会话
   closeMoreMenu(); // 同时收起「更多操作」菜单
@@ -638,10 +647,11 @@ async function commitPathInput() {
     pathDirty.value = false;
     pathInput.value = path;
   } catch (e) {
+    if (sessionId.value !== sid) return;
     error.value = t("sftp.cannotAccessDir", { path });
     resetPathInput();
   } finally {
-    loading.value = false;
+    if (sessionId.value === sid) loading.value = false;
   }
 }
 
