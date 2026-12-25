@@ -562,8 +562,9 @@ pub fn spawn_ssh_session(
     session_id: String,
     params: SshConnectParams,
 ) -> SessionHandle {
-    // channel 对：输入（tokio mpsc，丢新）+ resize 控制 + 关闭信号（容量小，关闭为一次性）
+    // channel 对：输入（tokio mpsc，丢新）+ 中断优先通道 + resize 控制 + 关闭信号（容量小，关闭为一次性）
     let (input_tx, input_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(CHANNEL_CAP);
+    let (interrupt_tx, interrupt_rx) = tokio::sync::mpsc::channel::<()>(1);
     let (resize_tx, resize_rx) = tokio::sync::mpsc::channel::<(u16, u16)>(16);
     // 滚动请求有序通道：与本地会话同构，滚轮 / 滚动条 / 打字回底按提交序执行（DEF-05）
     let (scroll_tx, scroll_rx) = tokio::sync::mpsc::channel::<ScrollRequest>(64);
@@ -582,6 +583,7 @@ pub fn spawn_ssh_session(
     // 连接成功前输入进队缓冲（连接失败随 handle 移除丢弃），不影响主流程。
     let handle = SessionHandle {
         input_tx: input_tx.clone(),
+        interrupt_tx,
         resize_tx: resize_tx.clone(),
         scroll_tx,
         term: Arc::clone(&term_state),
@@ -590,7 +592,15 @@ pub fn spawn_ssh_session(
     };
 
     runtime.spawn(ssh_connect_task(
-        app, session_id, params, term_state, input_rx, resize_rx, scroll_rx, close_rx,
+        app,
+        session_id,
+        params,
+        term_state,
+        input_rx,
+        interrupt_rx,
+        resize_rx,
+        scroll_rx,
+        close_rx,
     ));
 
     handle
@@ -606,6 +616,7 @@ async fn ssh_connect_task(
     params: SshConnectParams,
     term_state: Arc<std::sync::Mutex<TermState>>,
     input_rx: Receiver<Vec<u8>>,
+    interrupt_rx: Receiver<()>,
     resize_rx: Receiver<(u16, u16)>,
     scroll_rx: Receiver<ScrollRequest>,
     close_rx: Receiver<()>,
@@ -616,6 +627,7 @@ async fn ssh_connect_task(
         &params,
         term_state,
         input_rx,
+        interrupt_rx,
         resize_rx,
         scroll_rx,
         close_rx,
@@ -1003,6 +1015,7 @@ async fn connect_and_run(
     params: &SshConnectParams,
     term_state: Arc<std::sync::Mutex<TermState>>,
     input_rx: Receiver<Vec<u8>>,
+    interrupt_rx: Receiver<()>,
     resize_rx: Receiver<(u16, u16)>,
     scroll_rx: Receiver<ScrollRequest>,
     mut close_rx: Receiver<()>,
@@ -1173,6 +1186,7 @@ async fn connect_and_run(
         channel,
         term_state,
         input_rx,
+        interrupt_rx,
         resize_rx,
         scroll_rx,
         close_rx,
@@ -1200,6 +1214,7 @@ async fn ssh_session_task(
     channel: russh::Channel<russh::client::Msg>,
     term_state: Arc<std::sync::Mutex<TermState>>,
     mut input_rx: Receiver<Vec<u8>>,
+    mut interrupt_rx: Receiver<()>,
     mut resize_rx: Receiver<(u16, u16)>,
     mut scroll_rx: Receiver<ScrollRequest>,
     mut close_rx: Receiver<()>,
@@ -1241,8 +1256,19 @@ async fn ssh_session_task(
 
     loop {
         tokio::select! {
+            biased;
             // 关闭信号（用户关 tab / kill_then_remove）：立即退出
             _ = close_rx.recv() => break,
+            // 中断信号优先通道（DEF-63）：普通输入塞满 input_rx 时 Ctrl+C 仍能送达远端
+            Some(()) = interrupt_rx.recv() => {
+                if write_half
+                    .data(std::io::Cursor::new([0x03u8]))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
             // 键盘输入：即时写远端（不等 tick，回显延迟最低）；写失败 = 通道已断
             Some(bytes) = input_rx.recv() => {
                 if write_half

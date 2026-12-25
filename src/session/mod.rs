@@ -6,6 +6,7 @@
 //!
 //! channel 方向约定（架构铁律第 5 条）：
 //! - input_tx（ui_to_backend，丢新）：command sync handler 里 try_send，满了直接丢
+//! - interrupt_tx（中断优先通道，容量 1）：`0x03` 专属，避免被普通输入挤出队列（DEF-63）
 //! - resize_tx：低频控制消息，同样是 try_send 丢新
 //!
 //! 所有 command 都是同步的（无 await），持锁完成操作后立即释放，
@@ -50,6 +51,8 @@ pub enum ScrollRequest {
 pub struct SessionHandle {
     /// ui_to_backend 发送端（容量 256，丢新——用户输入保持有序，满了丢最新）
     pub input_tx: Sender<Vec<u8>>,
+    /// 中断信号（0x03）优先通道（容量 1）：普通输入塞满 input_tx 时仍能送达 Ctrl+C（DEF-63）
+    pub interrupt_tx: Sender<()>,
     /// Term 尺寸调整通道（cols, rows）
     pub resize_tx: Sender<(u16, u16)>,
     /// 滚动请求通道（有序 FIFO）：滚轮 / 滚动条 / 打字回底按提交序执行，避免竞态覆盖（DEF-05）
@@ -159,10 +162,20 @@ impl SessionRegistry {
         guard.get(session_id).map(f)
     }
 
-    /// 投递输入字节（满则丢新，返回是否入队成功）
+    /// 投递输入字节：普通输入走丢新 FIFO；中断信号 `0x03` 走容量 1 的优先通道，
+    /// 避免编译高频输出/大量在途输入把 Ctrl+C 挤出队列（DEF-63）。
     pub fn send_input(&self, session_id: &str, bytes: Vec<u8>) -> bool {
-        self.with_handle(session_id, |h| h.input_tx.try_send(bytes).is_ok())
-            .unwrap_or(false)
+        self.with_handle(session_id, |h| {
+            if bytes.as_slice() == [0x03] {
+                // 通道已满说明已有中断在途，重复 Ctrl+C 视为送达，无需排队
+                return match h.interrupt_tx.try_send(()) {
+                    Ok(()) | Err(tokio::sync::mpsc::error::TrySendError::Full(())) => true,
+                    Err(tokio::sync::mpsc::error::TrySendError::Closed(())) => false,
+                };
+            }
+            h.input_tx.try_send(bytes).is_ok()
+        })
+        .unwrap_or(false)
     }
 
     /// 切换输出解码编码：label 为编码名（UTF-8 / GBK / Big5 / Shift_JIS …），
@@ -420,6 +433,41 @@ fn local_shell_order(host_id: &str) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::{local_shell_order, LOCAL_ENV_GROUP};
+
+    /// DEF-63 AC1：普通输入队列饱和时 `0x03` 仍走中断优先通道送达，重复 Ctrl+C 视为已在途。
+    #[test]
+    fn interrupt_bypasses_full_input_queue() {
+        use super::{SessionHandle, SessionRegistry};
+        use crate::terminal::TermState;
+        use std::sync::{Arc, Mutex};
+
+        let (input_tx, _input_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
+        let (interrupt_tx, mut interrupt_rx) = tokio::sync::mpsc::channel::<()>(1);
+        let (resize_tx, _resize_rx) = tokio::sync::mpsc::channel::<(u16, u16)>(1);
+        let (scroll_tx, _scroll_rx) = tokio::sync::mpsc::channel::<super::ScrollRequest>(1);
+        // 先塞满普通输入队列
+        assert!(input_tx.try_send(b"a".to_vec()).is_ok());
+        assert!(!input_tx.try_send(b"b".to_vec()).is_ok());
+        let registry = SessionRegistry::new();
+        registry.insert(
+            "s1".into(),
+            SessionHandle {
+                input_tx,
+                interrupt_tx,
+                resize_tx,
+                scroll_tx,
+                term: Arc::new(Mutex::new(TermState::new_with_history(20, 4, 20))),
+                child: None,
+                ssh_close_tx: None,
+            },
+        );
+        assert!(registry.send_input("s1", vec![0x03]));
+        assert_eq!(interrupt_rx.try_recv(), Ok(()));
+        // 中断已在途时重复 Ctrl+C 不报错、不阻塞
+        assert!(registry.send_input("s1", vec![0x03]));
+        // 普通输入仍然满则丢新
+        assert!(!registry.send_input("s1", b"c".to_vec()));
+    }
 
     /// DEF-05 AC3：滚动请求经同一 FIFO 通道按提交序执行，`scroll_to(0)` 不被在途 delta 覆盖。
     #[test]

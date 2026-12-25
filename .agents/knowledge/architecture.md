@@ -18,7 +18,7 @@
 - 每个终端 pane 对应一个后端会话（`session_id`），持有：
   - 一套会话传输：本地 `portable-pty` 或远端 `russh` 连接；
   - 一个 `TermState`（封装 `alacritty_terminal::Term`、回滚 10000 行、脏标记、PTY 应答队列），只在所属会话的后台 task 内操作；
-  - 一对通道（见 `src/channel.rs`）：后端输出 → Term 使用丢旧队列（终端输出取最新），前端输入 → PTY stdin 使用 `tokio::sync::mpsc`（容量 256，丢新，保证输入有序）；
+  - 一对通道（见 `src/channel.rs`）：后端输出 → Term 使用丢旧队列（终端输出取最新），前端输入 → PTY stdin 使用 `tokio::sync::mpsc`（容量 256，丢新，保证输入有序）；另有一条容量 1 的中断优先通道 `interrupt_tx`（仅 `0x03`，后台 `biased` select 优先写出，避免 Ctrl+C 被普通输入挤出，DEF-63）；
   - 一个 16ms tick 的 `term_task`（`FLUSH_INTERVAL_MS = 16`），在 tick 内排空输出队列、解析字节、合并 resize 请求、生成快照，有脏标记时 `emit("session-output", snapshot)`。
 
 ## 终端数据流
@@ -26,7 +26,7 @@
 | 方向 | 链路 |
 | --- | --- |
 | 输出 | PTY / SSH 数据 → 丢旧队列 → 16ms tick 内 `feed_bytes` 解析进 Term → 有脏行时生成游程编码快照 → Tauri event `session-output` → `TerminalCanvas.vue` 监听写入本地缓冲 → rAF 内 Canvas 2D 绘制 |
-| 输入 | `TerminalCanvas.vue` 捕获键盘（含输入法组合）→ `invoke` 写入会话（`write_session` / `handle_input`）→ 纯函数 `terminal/keys.rs` 把按键映射成终端字节 → 输入通道 → PTY stdin / SSH channel |
+| 输入 | `TerminalCanvas.vue` 捕获键盘（含输入法组合）→ `invoke` 写入会话（`write_session` / `handle_input`）→ 纯函数 `terminal/keys.rs` 把按键映射成终端字节 → 输入通道（`0x03` 走中断优先通道） → PTY stdin / SSH channel |
 | 尺寸 | 前端 `resize_session` → 会话内合并为最终尺寸，在 tick 内先解析已缓冲字节再下发 resize，避免旧尺寸输出按新尺寸解析 |
 | 渲染桥接 | Rust 返回游程快照（连续同色/同属性 cell 合并），前端 Canvas 按行分块绘制并做离屏滚动；Rust 不接触 DOM，前端不持有 Term |
 | 命令输出折叠 | 纯前端虚拟视图：折叠只改屏幕可见行，不改后端缓冲。折叠态后端保持 `display_offset=0`，前端按命令组把隐藏区间替换成一行树形收拢提示（整屏内容左留 2 格标记区：命令行「－/＋」方框按钮、命令块输出行 `│` 竖线、收拢行 `└ 已折叠 N 行`）并按虚拟行号滚动；视口外历史行经 `term_fetch_lines` 按 1-based 绝对行号批量取回并缓存。清屏 / alt-screen / resize / 断线 / 换绑 / ring 行号复用自动取消折叠 |

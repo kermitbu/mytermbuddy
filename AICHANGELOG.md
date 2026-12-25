@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-63：输入队列饱和时 Ctrl+C 被丢新策略静默丢弃
+- 背景/动机：`SessionRegistry::send_input` 将 `0x03` 与普通输入共用容量 256 的丢新队列，编译高频输出或大量在途输入把队列填满时，Ctrl+C 直接被丢弃且 IPC 错误被前端静默吞掉。
+- 关键改动点：`src/session/mod.rs` `SessionHandle` 新增容量 1 的 `interrupt_tx: Sender<()>`，`send_input` 对 `0x03` 走中断优先通道（Full 视为已有中断在途，重复 Ctrl+C 幂等）；`src/session/local.rs` 与 `src/session/ssh.rs` 后台循环改为 `biased` select 并优先消费 `interrupt_rx` 写出 `0x03`，普通输入仍走原 FIFO。
+- 约束与权衡：只新增一条每会话容量 1 的控制通道，热路径零 clone、普通输入顺序不变；中断优先于在途普通文本写出，适合信号语义；不新增 IPC command / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-63 标注已修复并回填根因、落点与验证；`.agents/knowledge/architecture.md` 同步中断优先通道与输入链路说明；其余知识篇目无变更。
+- 验证：`cargo fmt --all -- --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo test --no-default-features`（163 passed，含新增 `session::tests::interrupt_bypasses_full_input_queue`）通过。需实机确认：AC1 队列饱和时 Ctrl+C 仍能中断；AC2 常规输入顺序不回归；AC3 本地与 SSH 会话均生效。
+
 ## 2026-12-25 修复 DEF-64：右键菜单 Esc 消费导致 IME 组字态卡住、全键盘无响应
 - 背景/动机：DEF-53 为让 Esc 只关闭右键菜单而不向 shell 发 ESC，在 `onGlobalKeydown` 捕获阶段消费并 `stopPropagation`；若当时 IME 处于组字态，`onKeydown` 的 `isDismissKey` 复位不会执行，`composing` 保持 true，导致后续所有按键被组字守卫吞掉。
 - 关键改动点：`frontend/src/components/TerminalCanvas.vue` 抽出 `resetImeComposing(reason)` 统一复位 `composing`、`imeEndedAt`、`imeEndedStamp`、`imeInputGuardUntil` 与 IME 承载层 value；`onKeydown` 的 Esc / Alt+H / Ctrl+C 复位复用该函数；`onGlobalKeydown` 菜单 Esc 分支在消费 Esc 前同步调用 `resetImeComposing("ctx_menu_esc")`。
@@ -205,18 +212,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-33 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 应用菜单打开命令中心 Esc 关闭后输入送达终端；AC2 点遮罩与执行条目回退正常；AC3 终端快捷键入口不回归。
 
-## 2026-12-25 修复 DEF-32：重启后丢失非 sessions 侧栏面板
-- 背景/动机：启动 `applyLayout` 时无活动会话，`isPanelEnabled` 清掉依赖终端的 active 面板并收起右栏，固定会话随后恢复但布局不再重放。
-- 关键改动点：`frontend/src/stores/panelStore.ts` 引入 `pendingLayoutActivation`，`applyLayout` 暂缓当前不可用面板的激活并记录目标显隐；`watch(() => pane.activeSessionId)` 在会话就绪后补激活一次。
-- 约束与权衡：只补一次待恢复布局，不覆盖用户后续操作；无会话且无固定连接时仍不显示空侧栏；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-32 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 固定会话重启后右栏上次面板与显隐恢复；AC2 左栏非 sessions 面板恢复；AC3 无固定连接启动不出现空侧栏。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 240 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 241 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

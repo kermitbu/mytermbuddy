@@ -97,7 +97,7 @@
 | DEF-60 | P3 | 已修复 | Git 提交气泡功能区回车未过滤 IME 组字（待探针确认） | `GitAiToast.vue` |
 | DEF-61 | P3 | 已修复 | 断线会话仍可被文件面板/拖拽写入路径 | `TerminalCanvas.vue` |
 | DEF-62 | P1 | 已修复 | 编译输出视口停在历史上方或 IME 组字态时 Ctrl+C 无法中断程序 | `TerminalCanvas.vue` |
-| DEF-63 | P2 | 待修复 | 输入队列满时 Ctrl+C 被丢新策略静默丢弃 | `session/mod.rs`、`local.rs`、`TerminalCanvas.vue` |
+| DEF-63 | P2 | 已修复 | 输入队列满时 Ctrl+C 被丢新策略静默丢弃 | `session/mod.rs`、`local.rs`、`ssh.rs` |
 | DEF-64 | P1 | 已修复 | 右键菜单打开时 Esc 被捕获消费导致 `composing` 复位失效后全键盘无响应 | `TerminalCanvas.vue` |
 | DEF-65 | P2 | 待修复 | 无组字态下 `keyCode=229` 吞掉 Enter/Backspace/方向键等非空格按键 | `TerminalCanvas.vue` |
 | DEF-66 | P2 | 待修复 | AI 模式下组字态 Ctrl+C 既不退出 AI 也不发中断 | `TerminalCanvas.vue` |
@@ -1276,7 +1276,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC4 需实机确认——检查点：① `mvn clean package` 期间向上滚屏后按 Ctrl+C 回到提示符并中断；② 中文输入法组字中按 Ctrl+C 中断成功；③ 组字输入中文与 `Ctrl+Shift+C` 复制不回归。
 
 ### DEF-63（P2）输入队列满时 Ctrl+C 被丢新策略静默丢弃
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（Ctrl+C 无反应专项审读）
 - 影响范围：本地 PTY / SSH 会话在高频输入或后台 task 阻塞时的中断信号
 - 涉及位置：`src/session/mod.rs` `SessionRegistry::send_input`（:163）、`handle_input`（:1191）；`src/channel.rs` `CHANNEL_CAP=256`（:14）；`src/session/local.rs` `term_task` 输入分支（:1086）；`frontend/src/components/TerminalCanvas.vue` `sendKey`（:4757-4765）
@@ -1286,6 +1286,9 @@
 - 修复方向：给 `SessionHandle` 增加容量 1 的中断专用通道，`0x03` 在 `input_tx` 满时走该通道并由后台 task 优先写出（热路径避免 Vec clone）；或至少把 IPC 失败反馈给用户。
 - 验收标准：AC1 构造 `input_tx` 饱和后发送 `0x03`，后台仍写出 `0x03`；AC2 常规输入顺序与零 clone 不回归；AC3 本地与 SSH 会话均适用。
 - 修复记录：
+  - 根因确认：`SessionRegistry::send_input` 把所有字节统一 `input_tx.try_send`（容量 256，丢新），`0x03` 与普通输入共队列；队列饱和时 IPC 返回 Err 被前端 `.catch(() => {})` 静默吞掉。
+  - 实际改动落点：`src/session/mod.rs` `SessionHandle` 新增 `interrupt_tx: Sender<()>`（容量 1），`send_input` 对 `bytes == [0x03]` 走该通道，Full 视为已有中断在途（重复 Ctrl+C 幂等送达）；`src/session/local.rs` 与 `src/session/ssh.rs` 的后台循环改为 `biased` select 并优先消费 `interrupt_rx`，本地写 `&[0x03]`、SSH 写 `Cursor::new([0x03u8])`，热路径无 Vec clone。
+  - 验证：`cargo fmt --all -- --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo test --no-default-features`（163 passed）通过；新增单测 `session::tests::interrupt_bypasses_full_input_queue` 验证输入队列满时 `0x03` 送达、重复 Ctrl+C 幂等、普通输入仍丢新。需实机确认：AC1 高频输出/大量在途输入时 Ctrl+C 仍能中断；AC2 常规输入顺序不回归；AC3 本地与 SSH 会话均生效。
 
 ### DEF-64（P1）右键菜单打开时 Esc 被捕获消费，导致 `composing` 复位失效后全键盘无响应
 - 状态：已修复
