@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-52：双宽字符 ANSI 背景块按显示列宽铺满
+- 背景/动机：带非默认背景色的 CJK/全角字符按 `run.text.length` 计算 `fillRect` 宽度，只铺半格、后续字符底色缺失或错位。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` `drawLine` 将 `hasWide` 判定前移，含宽字符时背景宽度按显示列宽求和（宽字符计 2），纯 ASCII 仍走长度乘法保持热路径零额外遍历。
+- 约束与权衡：只改背景块宽度计算，不改前景字符绘制与选区/高亮坐标；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-52 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 纯中文带背景底色铺满两格/字；AC2 中英混排对齐；AC3 纯 ASCII 绘制性能不回归。
+
 ## 2026-12-25 修复 DEF-50：SftpPanel 目录导航失败保留失败路径
 - 背景/动机：双击目录、点击上级或回起始目录时先乐观写 `currentPath` 再刷新，列目录失败后路径栏停在不可访问路径、列表被清空。
 - 关键改动点：`frontend/src/components/SftpPanel.vue` 新增 `navigateTo(path)`，先列目录成功再提交路径与条目，失败保留原目录与原列表并提示，且带会话/请求序号守卫；三个导航入口统一改走该函数。
@@ -255,20 +262,11 @@ computing gzip size...
 - 知识同步：`.agents/knowledge/ipc-and-events.md` 补 `credential_create` 覆盖保留绑定与创建时间、`credential_get` 用途；`.agents/knowledge/frontend-map.md` 补 `SshKeysPanel.vue` 二次编辑；其余知识篇目与 `docs/KEYMAP.md` 无变更。
 - 验证：`rustfmt --check src/secrets.rs`、`cargo check`、`cargo clippy --target-dir target/check --all-targets --all-features -- -D warnings`（零 warning）、`cargo test --no-default-features --target-dir target/check`（160 passed / 0 failed / 3 ignored）、`npm --prefix ./frontend run build`（vue-tsc 零 error）均通过。需实机确认：AC1 密码条目 hover 出现编辑按钮，弹窗回填名称（只读）、用户名与当前密码明文；AC2 修改用户名/密码保存后列表与后续密码提示使用新值、名称与绑定不变，取消不修改；AC3 编辑弹窗取消/Esc 后明文不残留。
 
-## 2026-12-24 子标签右键菜单新增「关闭其他标签页」「关闭右侧标签页」
-- 需求要点：用户要求在子标签右键菜单增加批量关闭能力；经确认范围为当前可见子标签栏（`barTabs`，同主机可见标签），无对应可关目标时隐藏该项，不跨 pane、不关其他主机隐藏会话。
-- 关键改动点：
-  - `frontend/src/components/PaneView.vue`：新增 `menuTabBarIndex` / `menuOtherClosable` / `menuRightClosable` 与 `closeTabsFromMenu("others" | "right")`，在「关闭标签页」后按条件渲染两项；批量关闭基于 `barTabs` 快照逐个复用 `closeTabAndSession`（终端 tab 同步 `close_session` + `store.closeTab`），最后收起菜单。
-  - `frontend/src/lib/i18n/zh-terminal.ts`、`en-terminal.ts`：补 `term.ctx.closeOthers` / `term.ctx.closeRight` 中英文案。
-- 约束与权衡：不新增 IPC / command / event / 配置 / 快捷键 / 依赖，不改 paneStore 签名与终端热路径；逐个调用 `store.closeTab` 的 O(n²) 在子标签数量级（个位数）下可忽略，换来不扩散修改 store；隐藏主机标签不参与批量关闭，避免误关其他主机会话。
-- 知识同步：`.agents/knowledge/frontend-map.md` 补 `PaneView.vue` 子标签右键批量关闭；`architecture.md` / `ipc-and-events.md` / `data-and-storage.md` / `development-workflow.md` / `docs/KEYMAP.md` 无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 多个同主机子标签时右键菜单在「关闭标签页」后显示「关闭其他标签页」「关闭右侧标签页」（英文 Close other tabs / Close tabs to the right）；AC2 点「关闭其他标签页」仅留右键目标标签、其余同主机标签及后端会话均关闭且其他主机隐藏标签与其他 pane 不受影响；AC3 点「关闭右侧标签页」保留目标及其左侧、右侧及会话关闭；AC4 仅 1 个可见标签时两项均隐藏，右键最右侧标签时「关闭右侧标签页」隐藏。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 222 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 223 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

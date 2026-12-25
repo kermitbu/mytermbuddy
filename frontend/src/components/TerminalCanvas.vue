@@ -870,15 +870,6 @@ const drawRun = (run: RunSnapshot, rowY: number, startX: number): number => {
   let fg = resolveColor(run.fg);
   if (bold && run.fg >= 2 && run.fg <= 9) fg = palette(run.fg - 2 + 8);
 
-  // 背景非默认色才画（省一次 fillRect）
-  const bg = resolveColor(run.bg);
-  if (bg !== DEFAULT_BG) {
-    ctx.fillStyle = bg;
-    ctx.fillRect(startX, rowY, run.text.length * cellW, cellH);
-  }
-
-  ctx.fillStyle = fg;
-  let x = startX;
   // 先判是否含宽字符：for...of 按码点迭代，避免为纯 ASCII 整串找宽字符而分配数组（热路径零分配，对齐 1.2.3）
   let hasWide = false;
   for (const ch of run.text) {
@@ -887,6 +878,21 @@ const drawRun = (run: RunSnapshot, rowY: number, startX: number): number => {
       break;
     }
   }
+
+  // 背景非默认色才画（省一次 fillRect）；宽度按显示列数计算，宽字符占 2 格
+  const bg = resolveColor(run.bg);
+  if (bg !== DEFAULT_BG) {
+    ctx.fillStyle = bg;
+    let bgCells = run.text.length;
+    if (hasWide) {
+      bgCells = 0;
+      for (const ch of run.text) bgCells += isWide(ch.codePointAt(0) ?? 0) ? 2 : 1;
+    }
+    ctx.fillRect(startX, rowY, bgCells * cellW, cellH);
+  }
+
+  ctx.fillStyle = fg;
+  let x = startX;
   if (!hasWide) {
     // 等宽字体纯 ASCII：整串一次 fillText（连续同色合并绘制，CODING_STANDARD 架构铁律 3）
     ctx.fillText(run.text, x, rowY + cellH - (cellH - fontPx) / 2 - 2);

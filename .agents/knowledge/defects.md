@@ -86,7 +86,7 @@
 | DEF-49 | P2 | 已修复 | BroadcastTargetDialog 失效目标 key 残留导致计数/确认错乱 | `BroadcastTargetDialog.vue` |
 | DEF-50 | P2 | 已修复 | SftpPanel 双击/上级/回起始目录失败后保留失败路径 | `SftpPanel.vue` |
 | DEF-51 | P1 | 已修复 | 命令补全带前导空格时写入错误后缀并污染命令与历史 | `TerminalCanvas.vue` |
-| DEF-52 | P2 | 待修复 | 围字/双宽字符的 ANSI 背景块只铺一半宽度 | `TerminalCanvas.vue` |
+| DEF-52 | P2 | 已修复 | 围字/双宽字符的 ANSI 背景块只铺一半宽度 | `TerminalCanvas.vue` |
 | DEF-53 | P2 | 待修复 | 右键菜单打开时按 Esc 同时向 shell 发送 ESC 并清空行缓冲 | `TerminalCanvas.vue` |
 | DEF-54 | P2 | 待修复 | 开启「选择即复制」后双击/三击选词选区不复制 | `TerminalCanvas.vue` |
 | DEF-55 | P2 | 待修复 | 命令群发输入框回车未过滤 IME 组字（待探针确认） | `BroadcastBar.vue` |
@@ -1089,7 +1089,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC4 需实机确认——检查点：① 输入 `  gi` 采用 `git status` 后屏幕与 PTY 均为 `  git status`；② 幽灵文字与采用结果一致；③ Alt+Enter 提交与历史登记一致；④ 无前导空格与 cd/参数补全不回归。
 
 ### DEF-52（P2）围字/双宽字符的 ANSI 背景块只铺一半宽度
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：带非默认背景色的 CJK/全角字符（如 `printf '\e[41m中文\e[0m'`、带底色 `ls --color` 中文文件名、状态行）
 - 涉及位置：`frontend/src/components/TerminalCanvas.vue` `drawLine` 背景绘制（基线 :873-878）与 `hasWide` 分支（基线 :890-900）
@@ -1099,6 +1099,9 @@
 - 修复方向：背景宽度按 run 的显示列宽求和（宽字符计 2），可与 `hasWide` 判定共用一次遍历或缓存列宽。
 - 验收标准：AC1 纯中文带背景输出底色铺满每个汉字两格且无错位；AC2 中英混排带背景输出底色与字符对齐；AC3 纯 ASCII 绘制性能不回归（热路径零额外分配）。
 - 修复记录：
+  - 根因确认：`drawLine` 背景宽度用 `run.text.length * cellW`（UTF-16 码元数），而 `hasWide` 分支按显示列宽推进 x。
+  - 实际改动落点：`frontend/src/components/TerminalCanvas.vue` `drawLine` 将 `hasWide` 判定前移，背景宽度在含宽字符时按显示列宽求和（宽字符计 2），纯 ASCII 仍走 `length * cellW` 零额外遍历。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① `printf '\e[41m中文\e[0m'` 底色铺满两格/字；② 中英混排底色与字符对齐；③ 纯 ASCII 输出与滚动性能不回归。
 
 ### DEF-53（P2）右键菜单打开时按 Esc 会同时向 shell 发送 ESC 并清空行缓冲
 - 状态：待修复
