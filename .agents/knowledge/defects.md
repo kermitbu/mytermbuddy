@@ -90,7 +90,7 @@
 | DEF-53 | P2 | 已修复 | 右键菜单打开时按 Esc 同时向 shell 发送 ESC 并清空行缓冲 | `TerminalCanvas.vue` |
 | DEF-54 | P2 | 已修复 | 开启「选择即复制」后双击/三击选词选区不复制 | `TerminalCanvas.vue` |
 | DEF-55 | P2 | 已修复 | 命令群发输入框回车未过滤 IME 组字（待探针确认） | `BroadcastBar.vue` |
-| DEF-56 | P3 | 待修复 | IME 上屏的密码不会标记 passwordTyped，Enter 可能被替换为已存凭据 | `TerminalCanvas.vue` |
+| DEF-56 | P3 | 已修复 | IME 上屏的密码不会标记 passwordTyped，Enter 可能被替换为已存凭据 | `TerminalCanvas.vue` |
 | DEF-57 | P3 | 待修复 | Ctrl+A 全选漏掉最后一列 | `TerminalCanvas.vue` |
 | DEF-58 | P3 | 待修复 | `eventCombo` 用 Shift 后的 `e.key`，配置 Shift+数字/标点组合永不命中 | `shortcuts.ts` |
 | DEF-59 | P3 | 待修复 | 历史前缀树容量截断后，删除高频项不会回补候选 | `historyTrie.ts` |
@@ -1164,7 +1164,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认（WebView2 + 中文输入法事件序列待探针）——检查点：① 选词回车正常上屏且不发送；② 上屏后非组字回车发送；③ 英文输入回车发送不回归。
 
 ### DEF-56（P3）IME 上屏的密码不会标记 passwordTyped，Enter 可能被替换为已存凭据
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：sudo 等密码提示出现密码候选时使用中文/日文输入法上屏密码
 - 涉及位置：`frontend/src/components/TerminalCanvas.vue` `onCompositionEnd`（基线 :4844-4868）、`onImeInput`（基线 :4897）、`onKeydown` 密码候选分支（基线 :4613）
@@ -1174,6 +1174,9 @@
 - 修复方向：在 `onCompositionEnd` 有文本上屏时同步设置 `passwordTyped = true`（与 `onImeInput` 一致）。
 - 验收标准：AC1 IME 上屏密码后按 Enter 直接提交手输内容、不替换为凭据密码；AC2 未手输时 Enter 采用候选的既有行为不回归；AC3 普通命令 IME 输入不回归。
 - 修复记录：
+  - 根因确认：`onCompositionEnd` 漏设 `passwordTyped`，紧随的 `input` 又被 `imeInputGuardUntil` 丢弃，Enter 进入候选采用分支。
+  - 实际改动落点：`frontend/src/components/TerminalCanvas.vue` `onCompositionEnd` 有文本上屏时同步 `if (passwordCandidates.value.length) passwordTyped = true;`，与 `onImeInput` 一致。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① IME 上屏密码后 Enter 提交手输内容；② 未手输 Enter 采用候选不回归；③ 普通命令 IME 输入不回归。
 
 ### DEF-57（P3）Ctrl+A 全选漏掉最后一列
 - 状态：待修复

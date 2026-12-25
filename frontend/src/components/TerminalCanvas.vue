@@ -4875,6 +4875,8 @@ const onCompositionEnd = (e: CompositionEvent) => {
   // IME 上屏的文本同样属于命令行输入，记录起点以便 Enter 时从画面还原完整命令
   beginInput();
   rememberTypedText(text);
+  // 密码提示期间用户通过 IME 手输：此后 Enter 交还终端，不采用凭据候选覆盖
+  if (passwordCandidates.value.length) passwordTyped = true;
   invoke("write_session", { sessionId: props.sessionId, text }).catch(() => {});
 };
 

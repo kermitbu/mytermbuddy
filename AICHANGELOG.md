@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-56：IME 上屏密码标记 passwordTyped
+- 背景/动机：`onCompositionEnd` 漏设 `passwordTyped`，紧随 `input` 被 `imeInputGuardUntil` 丢弃，密码候选出现时 IME 手输密码后按 Enter 会被已存凭据覆盖。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` `onCompositionEnd` 有文本上屏时同步 `if (passwordCandidates.value.length) passwordTyped = true;`，与 `onImeInput` 一致。
+- 约束与权衡：只同步手输标记，不改候选筛选与 IME 输入防重；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-56 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 IME 上屏密码后 Enter 提交手输内容；AC2 未手输时采用候选不回归；AC3 普通命令 IME 输入不回归。
+
 ## 2026-12-25 修复 DEF-40：v-esc-close 忽略 Esc 自动重复
 - 背景/动机：按住 Esc 自动重复时每次 keydown 都取栈顶关闭一层，导致一次按键连关多层弹窗。
 - 关键改动点：`frontend/src/lib/escClose.ts` `onKeydown` 入口增加 `e.repeat` 过滤，一次按键只关最上层。
@@ -205,18 +212,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-24 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 页面期按 Ctrl+B / 点标题栏侧栏按钮侧栏仍收起；AC2 退出页面按快照恢复；AC3 页面期点侧栏图标主动退出并展开目标栏（DEF-23）不回归。
 
-## 2026-12-25 修复 DEF-51：命令补全带前导空格时写入错误后缀并污染命令
-- 背景/动机：提示符后带前导空格输入部分命令时，历史匹配按 `trimStart()` 而幽灵文字与采用按含前导空格的 `lineBuf.length` 裁后缀，导致屏幕残缺、`lineBuf` 与 PTY 实际命令不一致。
-- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 新增 `suggestBaseLen()` / `leadingInputSpaces()`，统一以去前导空白长度裁后缀并保留前导空白写回 `lineBuf`；目录与参数候选也改以去前导空白前缀构造 command。
-- 约束与权衡：只改补全后缀计算与候选前缀构造，不改历史匹配/排序与终端热路径；不新增 IPC / 配置 / 快捷键 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-51 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 `  gi` 采用 `git status` 后屏幕与 PTY 执行一致；AC2 幽灵文字与采用结果一致；AC3 Alt+Enter 提交与历史登记一致；AC4 无前导空格与 cd/参数补全不回归。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 231 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 232 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 
