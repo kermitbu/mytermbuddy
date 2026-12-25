@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 新增/编辑主机弹窗改为两列紧凑排布
+- 需求要点：主机弹窗字段较多且新增默认进入路径后行数过长，改为多列并排以降低纵向高度，所有字段仍一眼可见、无需切换标签或展开。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 弹窗宽度 440px→620px（带 `max-width` 防窄屏溢出），`.host-form` 改为两列 CSS Grid：IP+端口、用户名+主机名、分组+备注并排；认证、默认路径、X11 块、图标、颜色占整行；X11 明细展开后 DISPLAY 与 Cookie 亦并排。字段顺序与保存/回填逻辑不变。
+- 约束与权衡：纯前端布局重构，不改主机数据模型、IPC 契约与快捷键；认证下拉、凭据条/下拉、分组下拉、图标网格、色板与 X11 折叠交互保持原样。
+- 知识同步：`.agents/knowledge/frontend-map.md` 同步 `NewHostDialog.vue` 排布说明；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC7 新增/编辑各字段标签与输入正确对应、保存回填、密码/密钥切换、凭据下拉、分组下拉、图标/颜色与 X11 折叠区不回归，且弹窗在常见分辨率下无需滚动或仅少量滚动。
+
 ## 2026-12-25 主机支持配置 SSH 默认进入路径
 - 需求要点：新增/编辑 SSH 主机可设置「默认进入路径」（绝对路径或 `~` 开头），连接成功后自动 `cd` 到该目录；路径不可达时给出终端提示并保留登录目录，显式 `cwd` 优先；仅 SSH 生效。
 - 关键改动点：`src/hosts.rs` `hosts` 表新增 `default_path` 列与幂等迁移、`HostRecord.default_path`、读写/校验及 `default_path_for_conn` / `default_path_for_host`；`src/session/mod.rs` 在 `create_ssh_session` 按 `host_id` 直查默认路径注入 `SshConnectParams.default_path`（IPC 参数不变、所有 SSH 入口统一生效）；`src/session/ssh.rs` 抽出 `build_startup_cd_command` 做 POSIX 单引号转义、`~`→`$HOME` 展开、控制字符拒绝与失败提示；`frontend/src/stores/sessionStore.ts` 与 `NewHostDialog.vue` 增字段回填与保存，中英文案同步。
@@ -205,18 +212,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-45 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 快速选 A 后选 B 仅 B 生效；AC2 A 失败不影响已选 B；AC3 关闭重开/切换编辑目标旧响应不回填。
 
-## 2026-12-25 修复 DEF-44：UpdateDialog 多次检查更新响应乱序覆盖
-- 背景/动机：检查请求未返回时关闭重开弹窗触发第二次 `check()`，较早慢响应晚到覆盖较新的结果、状态与错误文案。
-- 关键改动点：`frontend/src/components/UpdateDialog.vue` 新增 `checkSeq`，`check()` 成功与 catch 分支仅接受最新序号；`close()` 递增序号使在途结果失效。
-- 约束与权衡：只丢弃过期响应，不改后端检查与超时逻辑；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-44 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 慢请求不覆盖快请求结果；AC2 关闭弹窗期间过期结果不写状态；AC3 单次检查成功/失败提示不回归。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 246 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 247 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

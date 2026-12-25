@@ -363,16 +363,25 @@ const gotoX11Settings = () => {
         <div class="modal-title">{{ session.connectAfterHostEdit ? t("dialog.host.title.credential") : session.editingHostId ? t("dialog.host.title.edit") : t("dialog.host.title.add") }}</div>
         <div class="modal-body host-form">
           <p v-if="session.connectAfterHostEdit" class="modal-desc">{{ t("dialog.host.descCredential") }}</p>
+          <!-- 两列紧凑排布：IP+端口、用户名+主机名、分组+备注并排，减少纵向行数 -->
           <label class="modal-row">
             <span>IP</span>
             <input v-model="hostAddress" :placeholder="t('dialog.host.addressPlaceholder')" @keyup.enter="confirmHost" />
           </label>
           <label class="modal-row">
+            <span>{{ t("dialog.host.portLabel") }}</span>
+            <input v-model="hostPort" type="number" placeholder="22" @keyup.enter="confirmHost" />
+          </label>
+          <label class="modal-row">
             <span>{{ t("dialog.host.userLabel") }}</span>
             <input v-model="hostUser" :placeholder="t('dialog.host.userPlaceholder')" @keyup.enter="confirmHost" />
           </label>
-          <!-- 认证方式与凭据同一行：左侧选密码 / 密钥；密码行可手动输入，也可下拉选已保存密码 -->
           <label class="modal-row">
+            <span>{{ t("dialog.host.nameLabel") }}</span>
+            <input v-model="hostName" :placeholder="t('dialog.host.namePlaceholder')" @keyup.enter="confirmHost" />
+          </label>
+          <!-- 认证方式与凭据同一行：左侧选密码 / 密钥；密码行可手动输入，也可下拉选已保存密码 -->
+          <label class="modal-row form-full">
             <span>{{ t("dialog.host.authLabel") }}</span>
             <select v-model="authMode" class="auth-mode-select">
               <option value="password">{{ t("dialog.host.authPassword") }}</option>
@@ -455,15 +464,7 @@ const gotoX11Settings = () => {
               <span v-if="authMethod === 'key_inline'" class="auth-key-empty">{{ t("dialog.host.keyInlineHint") }}</span>
             </div>
           </label>
-          <label class="modal-row">
-            <span>{{ t("dialog.host.portLabel") }}</span>
-            <input v-model="hostPort" type="number" placeholder="22" @keyup.enter="confirmHost" />
-          </label>
-          <!-- 主机名 / 分组属于展示与归类信息，放在连接参数之后 -->
-          <label class="modal-row">
-            <span>{{ t("dialog.host.nameLabel") }}</span>
-            <input v-model="hostName" :placeholder="t('dialog.host.namePlaceholder')" @keyup.enter="confirmHost" />
-          </label>
+          <!-- 分组 / 备注属于展示与归类信息，放在连接参数之后 -->
           <label class="modal-row">
             <span>{{ t("dialog.host.groupLabel") }}</span>
             <div class="group-combo">
@@ -496,7 +497,7 @@ const gotoX11Settings = () => {
             />
           </label>
           <!-- SSH 默认进入路径：仅 SSH 主机展示，本地预设主机编辑时不显示 -->
-          <label v-if="!session.editingHostId || hostAddress.trim() || defaultPath" class="modal-row">
+          <label v-if="!session.editingHostId || hostAddress.trim() || defaultPath" class="modal-row form-full">
             <span>{{ t("dialog.host.defaultPathLabel") }}</span>
             <input
               v-model="defaultPath"
@@ -526,7 +527,7 @@ const gotoX11Settings = () => {
               </div>
             </div>
           </div>
-          <label class="modal-row icon-row">
+          <label class="modal-row icon-row form-full">
             <span>{{ t("dialog.host.iconLabel") }}</span>
             <div class="icon-grid">
               <button
@@ -541,7 +542,7 @@ const gotoX11Settings = () => {
               ><span class="icon-glyph">{{ nf(ic.cp) }}</span></button>
             </div>
           </label>
-          <label class="modal-row color-row">
+          <label class="modal-row color-row form-full">
             <span>{{ t("dialog.host.colorLabel") }}</span>
             <div class="color-row-body">
               <input
@@ -615,11 +616,27 @@ const gotoX11Settings = () => {
 <style scoped src="./side-panel-shared.css"></style>
 
 <style scoped>
-/* 弹窗加宽（添加/编辑主机内容较多：图标网格 + 颜色 + 多字段） */
+/* 弹窗加宽以承载两列紧凑排布（字段仍一眼可见，纵向行数明显减少） */
 .modal {
-  width: 440px;
+  width: 620px;
+  max-width: calc(100vw - 48px);
   /* 右侧私钥粘贴面板以此为定位基准 */
   position: relative;
+}
+/* 两列网格：相邻字段并排；认证 / 默认路径 / X11 / 图标 / 颜色占满整行 */
+.host-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 12px;
+  row-gap: 10px;
+}
+.host-form > .modal-desc,
+.host-form > .form-full,
+.host-form > .x11-block {
+  grid-column: 1 / -1;
+}
+.host-form .modal-row {
+  min-width: 0;
 }
 /* 「添加新私钥」侧挂面板：贴在弹窗右侧，样式与弹窗保持一致 */
 .key-import-panel {
@@ -667,10 +684,13 @@ const gotoX11Settings = () => {
 .x11-details-inner {
   min-height: 0;
   overflow: hidden;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   padding-top: 10px;
+}
+.x11-details-inner .modal-row {
+  min-width: 0;
 }
 /* 表单标签列随字号缩放：默认 44px 放不下 DISPLAY 等较长标签，会压到输入框上 */
 .host-form .modal-row > span {
