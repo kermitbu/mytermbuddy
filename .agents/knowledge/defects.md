@@ -64,7 +64,7 @@
 | DEF-27 | P2 | 已修复 | 单 tab pane 上拆分或拖到自身边缘无分屏且终端重挂载 | `paneStore.ts` |
 | DEF-28 | P2 | 已修复 | 侧栏切换面板后旧面板自绘滚动条 thumb/监听器泄漏并可能残留 | `SidePanel.vue`、`overlayScrollbar.ts` |
 | DEF-29 | P2 | 已修复 | 侧栏双轴滚动容器只有竖向自绘滚动条，横向不可见也不可拖 | `SidePanel.vue` |
-| DEF-30 | P2 | 待修复 | 标题栏全局 Ctrl+B 系列快捷键无输入框守卫，输入中触发布局切换 | `TitleBar.vue` |
+| DEF-30 | P2 | 已修复 | 标题栏全局 Ctrl+B 系列快捷键无输入框守卫，输入中触发布局切换 | `TitleBar.vue` |
 | DEF-31 | P2 | 待修复 | 切换主标签主机后子标签栏溢出箭头状态不刷新 | `tabBarScroll.ts`、`PaneView.vue` |
 | DEF-32 | P2 | 待修复 | 重启后丢失上次保存的非 sessions 侧栏面板，右栏常被关闭 | `panelStore.ts` |
 | DEF-33 | P2 | 待修复 | 从标题栏应用菜单打开命令中心后关闭，焦点无法归还终端 | `CommandCenter.vue`、`TitleBar.vue` |
@@ -774,7 +774,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 侧栏宽表格/长路径双轴溢出时横竖两条均可见可拖；② 仅竖向溢出外观不变；③ 横向滚动与点击命中正常。
 
 ### DEF-30（P2）标题栏全局 Ctrl+B 系列快捷键无输入框守卫，输入中触发布局切换
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：搜索框、设置输入框、tab 重命名框、新建主机弹窗等输入控件聚焦时
 - 涉及位置：`frontend/src/components/TitleBar.vue` `onMenuKeydown`（基线 :41-58）；`frontend/src/App.vue` 捕获阶段 `isTypingTarget`（基线 :192）；`frontend/src/lib/shortcuts.ts`（基线 :79-84）
@@ -784,6 +784,9 @@
 - 修复方向：在 `onMenuKeydown` 入口复用 `isTypingTarget` 与 `defaultPrevented` 检查，并沿用捕获阶段约定。
 - 验收标准：AC1 输入框聚焦时 Ctrl+B / Ctrl+Shift+B / Ctrl+Alt+B / Ctrl+, 均不触发布局变化或打开设置页；AC2 终端 IME 聚焦时上述快捷键仍生效；AC3 非输入态标题栏快捷键行为不回归。
 - 修复记录：
+  - 根因确认：TitleBar `onMenuKeydown` 挂在 window 冒泡阶段且无 `isTypingTarget` / `defaultPrevented` 检查，App.vue 捕获阶段放行后仍被其处理。
+  - 实际改动落点：`frontend/src/components/TitleBar.vue` 引入 `isTypingTarget`，在 `onMenuKeydown` 入口对 `e.defaultPrevented || isTypingTarget(e.target)` 直接 return。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 搜索/设置/重命名/新建主机输入框聚焦时按 Ctrl+B 系列与 Ctrl+, 无布局变化；② 终端 IME 聚焦时仍生效；③ 非输入态行为不变。
 
 ### DEF-31（P2）切换主标签主机后子标签栏溢出箭头状态不刷新
 - 状态：待修复

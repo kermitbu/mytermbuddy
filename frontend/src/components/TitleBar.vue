@@ -19,7 +19,7 @@ import { useConfigStore } from "../stores/configStore";
 import { getCurrentWindow, PhysicalPosition } from "@tauri-apps/api/window";
 import HostTabs from "./HostTabs.vue";
 import { ct } from "../lib/cursorTrace";
-import { splitCombos } from "../lib/shortcuts";
+import { isTypingTarget, splitCombos } from "../lib/shortcuts";
 import { t } from "../lib/i18n";
 
 const store = usePanelStore();
@@ -39,6 +39,8 @@ const feedbackHint = computed(() => PANEL_SHORTCUTS.feedback ?? "");
 // 「打开设置」另有一份可配置快捷键（默认 Alt+,，Windows 上 Ctrl+, 常被输入法抢占），
 // 由 App.vue 的全局捕获处理；这里的 Ctrl+, 是固定的兜底入口。
 const onMenuKeydown = (e: KeyboardEvent) => {
+  // 与 App.vue 捕获阶段一致：输入控件中不抢全局布局快捷键（终端 IME 承载层由 isTypingTarget 放行）
+  if (e.defaultPrevented || isTypingTarget(e.target)) return;
   if (!(e.ctrlKey || e.metaKey)) return;
   const key = e.key.toLowerCase();
   if (key === "b" && e.altKey) {

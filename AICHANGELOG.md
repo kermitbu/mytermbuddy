@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-30：标题栏布局快捷键补输入框守卫
+- 背景/动机：TitleBar 的 `onMenuKeydown` 挂在 window 冒泡阶段且无 `isTypingTarget` 检查，App.vue 捕获阶段放行后仍会切换侧栏/打开设置页。
+- 关键改动点：`frontend/src/components/TitleBar.vue` 在 `onMenuKeydown` 入口复用 `isTypingTarget` 与 `defaultPrevented` 检查，输入控件聚焦时直接放行。
+- 约束与权衡：与 App.vue / CommandCenter.vue 的捕获阶段约定保持一致，终端 IME 承载层仍可命中布局快捷键；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-30 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 输入框聚焦时 Ctrl+B 系列与 Ctrl+, 不触发布局变化；AC2 终端 IME 聚焦时仍生效；AC3 非输入态行为不回归。
+
 ## 2026-12-25 修复 DEF-29：侧栏双轴滚动容器补齐横向自绘滚动条
 - 背景/动机：侧栏 `overflow: auto` 双轴溢出容器只挂竖向自绘滚动条，原生横向条被透明化，横向滚动条不可见也不可拖。
 - 关键改动点：`frontend/src/lib/overlayScrollbar.ts` 幂等标记改为按方向独立（`osbAttachedV` / `osbAttachedH`）；`frontend/src/components/SidePanel.vue` `attachScrollbars` 对 `scrollY` 与 `scrollX` 分别挂载 overlay。
@@ -292,22 +299,11 @@ computing gzip size...
 - 知识同步：无结构变化；排查方法沿用 `defects.md` 里的诊断工具约定。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①SSH 会话在 `~/Workspace` 下 `cd Ru` 能改写为 `cd RustWork`；②若仍不生效，开启诊断后复现一次，日志里 `FUZZY_CD base=` 应显示为 `/home/...` 绝对路径。
 
-## 2026-12-20 SSH 钩子回显过滤器挂起末尾空格，导致按空格光标不前进（DEF-18）
-- 背景/动机：SSH 会话里输入 `cd` 再敲空格，画布光标停在 `d` 后面不动，而提示层补画的光标已经落在空格之后，同屏出现两枚光标（一闪烁一常亮）；幽灵提示也因此看起来「粘在 cd 上」。本地会话正常，仅 SSH 复现。
-- 根因：默认开启 root 预警时会给远端注入 shell 钩子，注入串 `ROOT_HOOK_CMD` 以空格开头。`HookEchoFilter::feed` 在未进入匹配状态时，遇到与 `target[0]` 相同的字节（任何空格）就置 `matched = 1` 且不输出，等下一个字节到达判失配才把空格补回。用户敲空格时远端只回显这一个空格、随后通道空闲，字节永远等不到「下一个字节」→ 终端状态与快照的光标都不前进（空格不可见，表现为「按空格光标没动」）。
-- 关键改动点：`src/session/ssh.rs`
-  - `HookEchoFilter` 新增 `until: Instant` 字段与 `WINDOW = 3s`：钩子在连接后约 120ms 注入、回显紧随其后，窗口内保留跨包匹配能力，过期后不再匹配用户输入；
-  - `feed` 入口在窗口过期时先把 `matched` 滞留的前缀原样补回输出（过滤失败只退化成显示原文，不静默丢字节），再置 `remaining = 0` 直通；
-  - 新增单测 `hook_echo_filter_passes_trailing_space_after_window`、`hook_echo_filter_flushes_pending_on_expiry`。
-- 约束与权衡：窗口 3s 足以覆盖慢链路下的回显，又远短于用户开始输入的时间；极端情况下回显晚于 3s 到达会退化成显示注入命令原文（与既有「失败只退化成显示原文」策略一致，仅一次连接瞬间的观感问题）。
-- 知识同步：`.agents/knowledge/defects.md` 登记 DEF-18（含根因、改动落点、验收与验证）。
-- 验证：`cargo test session::ssh` 15 项通过（含 2 项新增）；`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo fmt --check` 通过；`npm --prefix ./frontend run build` 通过。需实机确认：①root 预警开启的 SSH 会话按空格后光标立即右移一格、只出现一枚光标；②连接瞬间不出现注入钩子的命令原文；③继续输入 `cd Mu` 等字符回显正常、幽灵提示逐格右移。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 208 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 209 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 
