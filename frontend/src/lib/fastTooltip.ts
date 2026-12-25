@@ -104,6 +104,11 @@ export function installFastTooltip() {
       savedTitle = text;
       target.removeAttribute("title"); // 同步移除，阻止系统原生提示
       timer = window.setTimeout(() => {
+        // 目标在延迟期间被移除（不触发 pointerout）：不显示左上角气泡
+        if (!target.isConnected) {
+          hide();
+          return;
+        }
         const t = ensureTip();
         t.textContent = text;
         t.classList.add("on");
@@ -129,4 +134,8 @@ export function installFastTooltip() {
   document.addEventListener("pointerdown", hide, true);
   window.addEventListener("scroll", hide, true);
   window.addEventListener("blur", hide);
+  // 元素被移除不会触发 pointerout：监听 DOM 移除及时收起气泡并还原 title
+  new MutationObserver(() => {
+    if (current && !current.isConnected) hide();
+  }).observe(document.body, { childList: true, subtree: true });
 }

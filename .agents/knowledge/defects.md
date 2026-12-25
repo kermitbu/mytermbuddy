@@ -70,7 +70,7 @@
 | DEF-33 | P2 | 已修复 | 从标题栏应用菜单打开命令中心后关闭，焦点无法归还终端 | `CommandCenter.vue`、`TitleBar.vue` |
 | DEF-34 | P2 | 已修复 | dock 拖拽缺少 pointercancel/lostpointercapture，状态与 ghost 卡死 | `ActivityBar.vue`、`SidePanel.vue`、`App.vue` |
 | DEF-35 | P2 | 已修复 | StatusTips 淡出期间池变化/页面隐藏后提示透明可达 30 秒 | `StatusTips.vue` |
-| DEF-36 | P3 | 待修复 | fastTooltip 目标元素被移除后气泡残留或显示在左上角 | `fastTooltip.ts` |
+| DEF-36 | P3 | 已修复 | fastTooltip 目标元素被移除后气泡残留或显示在左上角 | `fastTooltip.ts` |
 | DEF-37 | P3 | 待修复 | 状态栏编码/语言上弹菜单可同时打开并重叠 | `StatusBar.vue` |
 | DEF-38 | P3 | 待修复 | 分屏条拖拽未跟踪 pointerId/buttons，全局监听无卸载清理 | `App.vue` |
 | DEF-39 | P3 | 待修复 | 标题栏手动拖拽兜底在异步 reject 晚于松手时监听与 `.dragging` 泄漏 | `TitleBar.vue` |
@@ -864,7 +864,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 淡出窗口内切会话/改设置，提示立即恢复可见且为新池条目；② 淡出窗口内最小化恢复后提示可见；③ hover 暂停与常规轮换不回归。
 
 ### DEF-36（P3）fastTooltip 目标元素被移除后气泡残留或显示在左上角
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：所有带 `title` 并走 `fastTooltip` 委托的 tab/按钮/列表项
 - 涉及位置：`frontend/src/lib/fastTooltip.ts`（基线 :68-80、:95-111、:116-131）
@@ -874,6 +874,9 @@
 - 修复方向：timer 回调与显示期校验 `target.isConnected`（必要时用 MutationObserver 监听目标移除），断开即 `hide()`。
 - 验收标准：AC1 悬停不足 120ms 即移除目标，不出现左上角气泡；AC2 气泡显示后移除目标，气泡立即隐藏且 `title` 状态还原；AC3 正常悬停/移出不回归。
 - 修复记录：
+  - 根因确认：隐藏仅由 pointerout/外部交互事件驱动，定时器回调与显示期未检查 `current?.isConnected`。
+  - 实际改动落点：`frontend/src/lib/fastTooltip.ts` 定时器回调先校验 `target.isConnected` 否则 `hide()`；`installFastTooltip` 增加 `MutationObserver` 监听 `document.body` 子节点变更，在 `current` 脱离 DOM 时调用 `hide()` 还原 title。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 悬停不足 120ms 关 tab，不出现左上角气泡；② 显示后目标被移除，气泡立即消失且 title 还原；③ 正常悬停/移出不回归。
 
 ### DEF-37（P3）状态栏「编码/语言」上弹菜单可同时打开并重叠
 - 状态：待修复

@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-36：fastTooltip 目标移除后气泡残留或落在左上角
+- 背景/动机：元素被快捷键或异步刷新移除时不触发 `pointerout`，悬停气泡或延迟回调仍用脱离 DOM 的元素定位（0,0 左上角）或停留原位。
+- 关键改动点：`frontend/src/lib/fastTooltip.ts` 定时器回调校验 `target.isConnected` 否则 `hide()`；`installFastTooltip` 增加 MutationObserver 在 `current` 脱离 DOM 时收起气泡并还原 title。
+- 约束与权衡：MutationObserver 仅在 `current` 非空时做 O(1) 连接性判断，不触碰终端热路径；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-36 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 悬停不足 120ms 移除目标不出现左上角气泡；AC2 显示中移除目标气泡立即隐藏且 title 还原；AC3 正常悬停/移出不回归。
+
 ## 2026-12-25 修复 DEF-55：命令群发输入框回车补 IME 组字守卫
 - 背景/动机：`@keydown.enter.exact.prevent` 无组字判断，中文输入法选词确认回车会触发群发且阻止上屏，可能把未完成拼音群发出去。
 - 关键改动点：`frontend/src/components/BroadcastBar.vue` 新增 `onEnter(e)`，在 `e.isComposing || e.keyCode === 229` 或带修饰键时直接放行，普通回车才 `preventDefault()` 并调用 `sendBroadcast()`。
@@ -245,20 +252,11 @@ computing gzip size...
 - 知识同步：`.agents/knowledge/ipc-and-events.md`、`data-and-storage.md`、`frontend-map.md` 同步导出命令、明文交付边界与面板交互；其余知识篇目与 `docs/KEYMAP.md` 无变更。
 - 验证：`cargo fmt --all -- --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`（零 warning）、`cargo test --no-default-features`、`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 导出每行符合 XTerminal 示例且含明文密码、特殊字符正确转义；AC2 绑定主机凭据带 host/port/title/note，未绑定凭据 host 留空、title 为凭据名；AC3 点击导出弹窗提示明文敏感并预览；AC4 复制到剪贴板与保存 .txt 均正常且关闭弹窗后明文预览清空；AC5 空密码库提示无可导出内容，中英文案齐全。
 
-## 2026-12-25 加号新建子标签不再复制前一个 tab 的自定义标题
-- 背景/动机：用户反馈点「+」新建子标签时自动复制了前一个 tab 的自定义名，预期只沿用其目录，标题应回到主机默认自动命名。
-- 关键改动点：
-  - `frontend/src/stores/paneStore.ts`：`duplicateTab` 增加可选第 4 参 `useDefaultTitle`；为 true 时用 `useSessionStore().findHostById(tab.hostId)?.name` 按最小可用序号拼 `${n}. ${hostName}`（并同步 `ssh.displayName`），主机已删除时回退源标题基础名；标签色、shell/SSH 参数与目录覆写语义不变。
-  - `frontend/src/components/PaneView.vue`：`createSubTab` 仅在 `useLiveCwd=true`（「+」入口）传 `useDefaultTitle=true`；双击标签栏空白与右键「复制标签页」仍沿用原标题复制语义。
-- 约束与权衡：仅改加号新建入口的标题取值，不触碰 `newTabInheritCwd` / `resolveLiveCwd` 目录解析与终端热路径；无 IPC / 配置 / 快捷键 / 依赖变更。
-- 知识同步：`.agents/knowledge/frontend-map.md` 补 `PaneView.vue` 加号新建的标题口径；其余知识篇目与 `docs/KEYMAP.md` 无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 自定义名 tab 点「+」→ 新 tab 显示默认「会话 N」且起始目录为源会话当前目录、标签色沿用；AC2 未改名 tab 点「+」表现与先前一致；AC3 关闭/改名释放的序号仍按最小可用值复用；AC4 SSH 会话点「+」显示「连接 N」且连接参数沿用，右键「复制标签页」与双击空白仍复制自定义标题。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 226 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 227 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 
