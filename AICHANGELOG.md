@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-29：侧栏双轴滚动容器补齐横向自绘滚动条
+- 背景/动机：侧栏 `overflow: auto` 双轴溢出容器只挂竖向自绘滚动条，原生横向条被透明化，横向滚动条不可见也不可拖。
+- 关键改动点：`frontend/src/lib/overlayScrollbar.ts` 幂等标记改为按方向独立（`osbAttachedV` / `osbAttachedH`）；`frontend/src/components/SidePanel.vue` `attachScrollbars` 对 `scrollY` 与 `scrollX` 分别挂载 overlay。
+- 约束与权衡：竖向仍挂侧栏根贴边、横向挂容器自身；仅增加一层轻量 DOM 与监听，不触碰终端热路径；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-29 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 双轴溢出横竖滚动条均可见可拖；AC2 仅竖向溢出外观一致；AC3 横向滚动不影响面板宽度与点击命中。
+
 ## 2026-12-25 修复 DEF-28：侧栏切换面板后自绘滚动条泄漏与残留
 - 背景/动机：同侧切换面板时 SidePanel 根 div 复用，`panelEl` watch 不触发，旧滚动容器卸载后自绘 thumb 与监听器未释放，悬停态下旧 thumb 会覆盖新面板。
 - 关键改动点：`frontend/src/components/SidePanel.vue` 将 `scrollbarCleanups` 改为带目标元素的记录，新增 `cleanupDetachedScrollbars()` 在 DOM 变更时回收脱离节点的自绘层，并新增 `watch(() => panel.value?.id)` 在切面板时重建。
@@ -296,20 +303,11 @@ computing gzip size...
 - 知识同步：`.agents/knowledge/defects.md` 登记 DEF-18（含根因、改动落点、验收与验证）。
 - 验证：`cargo test session::ssh` 15 项通过（含 2 项新增）；`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo fmt --check` 通过；`npm --prefix ./frontend run build` 通过。需实机确认：①root 预警开启的 SSH 会话按空格后光标立即右移一格、只出现一枚光标；②连接瞬间不出现注入钩子的命令原文；③继续输入 `cd Mu` 等字符回显正常、幽灵提示逐格右移。
 
-## 2026-12-20 幽灵提示锚点改用「已输入内容末尾」，回显落后时不再粘住已输入文字
-- 背景/动机：SSH 会话里输入 `cd` 再敲空格后，幽灵提示与它的补画光标仍紧贴 `d` 后面（`cd|Music`），看不到空格占位，观感像「空格没让光标前移、提示粘在 cd 上」。根因是 `updateHintPos` 以快照光标做锚点：`snapshot.cursor_x` 来自远端回显，按键（含空格）先于回显进入前端，锚点就落在最后一个已回显的字符之后，正好是空格所在的格。
-- 关键改动点：`frontend/src/components/TerminalCanvas.vue`
-  - 新增 `typedEndCol()`：在光标所在行用画面文本定位 `lineBuf`（缓存最近 24 个前缀，兼容只有尾部未回显的情况），返回「已回显部分 + 未回显尾部」的结束列；行编辑态（方向键/Home 等）、alt-screen、命令已折行时返回 -1，交由快照光标兜底。
-  - `updateHintPos` 的横向锚点改为 `max(typedEndCol, snapshot.cursor_x)`：回显落后时按缓冲推算出空格之后那一格；shell 侧补全让行内容更长时仍以光标为准；回显追上后锚点不回跳。
-- 约束与权衡：只改提示层（幽灵文字与候选浮层共用的锚点）的横向位置，不动光标绘制、不动后端快照；`typedEndCol` 仅在提示可见时调用，单次开销为一行文本扫描 + 最多 24 次子串查找，不进 16ms 绘制热路径。
-- 知识同步：无结构变化，`.agents/knowledge/frontend-map.md` 的既有说明（幽灵文字随提示层右移）仍然成立。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①SSH 会话输入 `cd` 再敲空格，幽灵显示为 `cd Music`（`cd` 与 `Music` 之间留出空格位）；②继续输入 `cd Mu`、`cd Mus` 时幽灵位置逐格右移、不重叠；③按下 ←/Home 等行编辑键后提示位置随光标而非按缓冲推算；④本地 Git Bash / PowerShell 会话行为与之前一致。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 207 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 208 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

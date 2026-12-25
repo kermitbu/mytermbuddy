@@ -49,9 +49,10 @@ export function attachOverlayScrollbar(
   host?: HTMLElement | null,
   options?: OverlayScrollbarOptions,
 ): () => void {
-  // 幂等：同一容器只挂一层（重复扫描时不再叠加）
-  if (el.dataset.osbAttached === "1") return () => {};
-  el.dataset.osbAttached = "1";
+  // 幂等：按方向分别标记，使双轴溢出容器可同时挂竖向与横向两层
+  const attachedKey = orientation === "vertical" ? "osbAttachedV" : "osbAttachedH";
+  if (el.dataset[attachedKey] === "1") return () => {};
+  el.dataset[attachedKey] = "1";
 
   const parent = host ?? el;
   const parentIsHost = parent !== el;
@@ -190,6 +191,6 @@ export function attachOverlayScrollbar(
     if (hideTimer) clearTimeout(hideTimer);
     thumb.remove();
     parent.style.position = prevParentPosition;
-    delete el.dataset.osbAttached;
+    delete el.dataset[attachedKey];
   };
 }

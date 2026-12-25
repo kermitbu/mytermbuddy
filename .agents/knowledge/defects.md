@@ -63,7 +63,7 @@
 | DEF-26 | P2 | 已修复 | 跨 pane 拖 tab 到另一 pane 的 tab 上 drop 被吞掉无移动 | `PaneView.vue`、`paneStore.ts` |
 | DEF-27 | P2 | 已修复 | 单 tab pane 上拆分或拖到自身边缘无分屏且终端重挂载 | `paneStore.ts` |
 | DEF-28 | P2 | 已修复 | 侧栏切换面板后旧面板自绘滚动条 thumb/监听器泄漏并可能残留 | `SidePanel.vue`、`overlayScrollbar.ts` |
-| DEF-29 | P2 | 待修复 | 侧栏双轴滚动容器只有竖向自绘滚动条，横向不可见也不可拖 | `SidePanel.vue` |
+| DEF-29 | P2 | 已修复 | 侧栏双轴滚动容器只有竖向自绘滚动条，横向不可见也不可拖 | `SidePanel.vue` |
 | DEF-30 | P2 | 待修复 | 标题栏全局 Ctrl+B 系列快捷键无输入框守卫，输入中触发布局切换 | `TitleBar.vue` |
 | DEF-31 | P2 | 待修复 | 切换主标签主机后子标签栏溢出箭头状态不刷新 | `tabBarScroll.ts`、`PaneView.vue` |
 | DEF-32 | P2 | 待修复 | 重启后丢失上次保存的非 sessions 侧栏面板，右栏常被关闭 | `panelStore.ts` |
@@ -759,7 +759,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 悬停旧面板滚动条时切换面板，新面板右侧无旧 thumb；② 侧栏收起再展开、组件卸载无残留 thumb 与监听器；③ 正常滚动条显隐不回归。
 
 ### DEF-29（P2）侧栏双轴滚动容器只有竖向自绘滚动条，横向滚动条不可见也不可拖
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：侧栏内容同时横向与纵向溢出（`.panel-content { overflow: auto }`、宽表格/长路径）
 - 涉及位置：`frontend/src/components/SidePanel.vue` `attachScrollbars`（基线 :126-140）、非 scoped 原生滚动条透明化样式（基线 :465-490）
@@ -769,6 +769,9 @@
 - 修复方向：同时挂载横向与竖向 overlay（或仅有单轴时隐藏原生滚动条、双轴时保留原生可见性）。
 - 验收标准：AC1 双轴溢出容器横向与竖向滚动条均可见可拖；AC2 仅竖向溢出时外观与当前一致；AC3 横向滚动不影响面板宽度与点击命中。
 - 修复记录：
+  - 根因确认：`attachScrollbars` 用 `scrollY ? "vertical" : "horizontal"` 二选一；`overlayScrollbar.ts` 的单键 `osbAttached` 幂等标记也阻止同容器挂两层。
+  - 实际改动落点：`frontend/src/lib/overlayScrollbar.ts` 把幂等标记改为按方向独立（`osbAttachedV` / `osbAttachedH`）；`frontend/src/components/SidePanel.vue` `attachScrollbars` 对 `scrollY`、`scrollX` 分别挂载自绘层，竖向仍挂侧栏根、横向挂容器自身。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 侧栏宽表格/长路径双轴溢出时横竖两条均可见可拖；② 仅竖向溢出外观不变；③ 横向滚动与点击命中正常。
 
 ### DEF-30（P2）标题栏全局 Ctrl+B 系列快捷键无输入框守卫，输入中触发布局切换
 - 状态：待修复

@@ -143,15 +143,19 @@ const attachScrollbars = () => {
     if (!scrollY && !scrollX) continue;
     attachedEls.add(el);
     // 竖向自绘层挂在侧栏根上（贴右边界/分隔线），避免受各面板内外边距影响而「离边太远」；
-    // 横向滚动条仍挂在容器自身（贴边逻辑只对竖向成立）
-    scrollbarCleanups.push({
-      el,
-      fn: attachOverlayScrollbar(
+    // 横向滚动条挂在容器自身；双轴溢出时两层同时挂载，避免原生横向条被透明化后不可见
+    if (scrollY) {
+      scrollbarCleanups.push({
         el,
-        scrollY ? "vertical" : "horizontal",
-        scrollY ? panelEl.value : null,
-      ),
-    });
+        fn: attachOverlayScrollbar(el, "vertical", panelEl.value),
+      });
+    }
+    if (scrollX) {
+      scrollbarCleanups.push({
+        el,
+        fn: attachOverlayScrollbar(el, "horizontal", null),
+      });
+    }
   }
 };
 
