@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-49：BroadcastTargetDialog 失效目标 key 残留
+- 背景/动机：已关闭源终端 tab 的群发目标 key 残留在 `selected` 中，导致计数虚高、确认按钮误可用、仅剩失效项时提交空列表。
+- 关键改动点：`frontend/src/components/BroadcastTargetDialog.vue` 新增 `validKeys` 候选集合，`selected` 初始化过滤失效 key，`selectedCount` 只统计当前有效候选。
+- 约束与权衡：只过滤选中集展示与计数，确认时仍按当前候选生成 targets；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-49 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 源 tab 关闭后重开弹窗勾选数为有效候选数；AC2 仅剩失效目标时确认按钮不可用；AC3 有效目标勾选/取消不回归。
+
 ## 2026-12-25 修复 DEF-47：SshKeysPanel 弹窗补防重复提交
 - 背景/动机：生成/导入/凭据弹窗在输入框快速连按 Enter 或双击确定时并发调用 IPC，先完成请求重置 busy 后失败提示覆盖成功提示。
 - 关键改动点：`frontend/src/components/SshKeysPanel.vue` 新增 `submitting` 提交锁，三个提交函数入口拦截并在 finally 释放，确认按钮同步禁用。
@@ -259,21 +266,11 @@ computing gzip size...
 - 知识同步：`.agents/knowledge/frontend-map.md` 补右键菜单「搜索」入口及聚焦链路；`architecture.md` / `ipc-and-events.md` / `data-and-storage.md` / `development-workflow.md` / `docs/KEYMAP.md` 无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 终端右键菜单中英文均显示「搜索」/「Search」；AC2 点击后侧栏搜索面板展开且输入框聚焦可直接键入关键词搜索；AC3 搜索面板已展开时点击「搜索」保持展开并重新聚焦、不收起；AC4 alt-screen（top/vim）中右键菜单仍可见可点且面板正常打开。
 
-## 2026-12-24 修复输入 `clear`/`cls` 后左侧竖线未重绘（DEF-22）
-- 背景/动机：用户反馈在 shell 里输入 `clear` 或 `cls` 时，终端内容已清空，但左侧树形命令输出竖线没有重绘，出现贯穿清屏区到新提示符的长竖线，或清屏后第一条命令的竖线长度不对；UI 清屏快捷键无此问题。
-- 根因：命令粗体段与命令组按绝对 `line_no` 登记在 `termRegistry.ts`，只有 UI `clearScreen()` 会清理这些登记；shell 的 `clear`/`cls` 走 PTY 输出，`handleSnapshotFoldTransitions` 仅在 `historyShrank` 时取消折叠、不删命令组。清屏帧未被后端 `is_clear_redraw` 识别时（SSH 远端 `clear`、分包到达、无逐行刷屏变体），`line_no` 继续增长，旧命令组仍校验通过且输出区间终点 `foldTailEndLine(cursorLn)` 随新光标延伸，把刷屏区画成长竖线；即便行号归零，残留旧组也会截断新命令的输出竖线。
-- 关键改动点：
-  - `src/terminal/mod.rs`：`TermState` 新增 `clear_seq: u32`，`reset_after_clear()` 自增并由 `TermSnapshot` 透出作为清屏权威信号；新增单测 `clear_seq_advances_only_on_clear`（普通输出不递增、清屏重绘帧与 UI 清屏递增）。
-  - `frontend/src/components/TerminalCanvas.vue`：`TermSnapshot` 补 `clear_seq`；抽 `clearRegistrationsForClear(sid)` 统一清 `lineBuf`、输入跟踪、字符高亮、命令组/粗体段、折叠视图与取行缓存，由 `clearScreen()` 复用；`session-output` 监听按 `clear_seq` 变化触发；`markSubmittedCommand` 用 `isClearCommand`（首词 `clear`/`cls`，排除 `-x` 保留回滚的变体）在提交时提前清理，覆盖 SSH 与分包清屏帧等后端未识别的场景；会话换绑时复位 `lastClearSeq`。
-- 约束与权衡：不改后端 ED2/ED3 降级与回滚历史策略，不新增 IPC/命令/配置/依赖/快捷键；`clear`/`cls` 提交即撤销旧登记，若命令本身执行失败（如未安装 `clear`），旧命令竖线与折叠会提前消失，需下一条命令重新登记，属不影响终端内容的轻微观感代价。
-- 知识同步：`.agents/knowledge/defects.md` 登记 DEF-22 并回填根因、改动落点与验证；`ipc-and-events.md` 补 `session-output` 的 `clear_seq` 字段；`frontend-map.md` 补清屏登记清理链路；其余知识篇目无结构/接口变化。
-- 验证：`rustfmt --check src/terminal/mod.rs`、`cargo check`、`cargo clippy --target-dir target/check --all-targets --all-features -- -D warnings`（零 warning）、`cargo test --no-default-features --target-dir target/check`（160 passed / 0 failed / 3 ignored，含新增单测）、`npm --prefix ./frontend run build`（vue-tsc 零 error）均通过。需实机确认：① 本地 Git Bash / CMD / PowerShell 执行 `clear`/`cls` 后新提示符区无残留竖线，随后执行 `ls` 竖线从命令行下画到输出末行不截断；② SSH 执行 `clear` 后同样无长竖线；③ 开启折叠与字符高亮后清屏，旧状态不贴错行；④ `clear -x` 保留旧命令竖线，UI 清屏快捷键不回归。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 220 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 221 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

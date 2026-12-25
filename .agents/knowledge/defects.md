@@ -83,7 +83,7 @@
 | DEF-46 | P2 | 已修复 | SshKeysPanel 二次编辑凭据异步乱序/覆盖新建弹窗 | `SshKeysPanel.vue` |
 | DEF-47 | P2 | 已修复 | SshKeysPanel 生成/导入/凭据弹窗缺少防重复提交 | `SshKeysPanel.vue` |
 | DEF-48 | P1 | 已修复 | 群发栏可重复触发，且异步返回后清空新输入（含 IPC 失败未捕获） | `BroadcastBar.vue` |
-| DEF-49 | P2 | 待修复 | BroadcastTargetDialog 失效目标 key 残留导致计数/确认错乱 | `BroadcastTargetDialog.vue` |
+| DEF-49 | P2 | 已修复 | BroadcastTargetDialog 失效目标 key 残留导致计数/确认错乱 | `BroadcastTargetDialog.vue` |
 | DEF-50 | P2 | 待修复 | SftpPanel 双击/上级/回起始目录失败后保留失败路径 | `SftpPanel.vue` |
 | DEF-51 | P1 | 已修复 | 命令补全带前导空格时写入错误后缀并污染命令与历史 | `TerminalCanvas.vue` |
 | DEF-52 | P2 | 待修复 | 围字/双宽字符的 ANSI 背景块只铺一半宽度 | `TerminalCanvas.vue` |
@@ -1044,7 +1044,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC4 需实机确认——检查点：① 慢群发期间连按 Enter/点 ▶ 仅发送一次；② 发送后立即清空且等待期间新输入保留；③ IPC 失败显示提示且无控制台未捕获异常；④ 空输入或无目标不发送。
 
 ### DEF-49（P2）BroadcastTargetDialog 失效目标 key 残留导致计数/确认错乱
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：群发目标选择弹窗
 - 涉及位置：`frontend/src/components/BroadcastTargetDialog.vue` `selected` / `selectedCount` / `confirm`（基线 :88-131、:175-177）
@@ -1054,6 +1054,9 @@
 - 修复方向：初始化与计算 `selectedCount` 时先把 `selected` 限定在当前候选 key 集合内，确认时同步清理旧 `broadcastTargets`。
 - 验收标准：AC1 源 tab 关闭后重开弹窗，勾选数为实际有效候选数、确认按钮按有效数置灰/可用；AC2 仅剩失效目标时确认按钮不可用；AC3 有效目标勾选/取消不回归。
 - 修复记录：
+  - 根因确认：`selected` 直接由旧 `broadcastTargets` 的 key 初始化，未与 `openSessions` / `managedHosts` 求交，`selectedCount` 统计失效 key。
+  - 实际改动落点：`frontend/src/components/BroadcastTargetDialog.vue` 新增 `validKeys` 计算，`selected` 初始化过滤失效 key，`selectedCount` 只统计当前有效候选。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 源 tab 关闭后重开弹窗勾选数为有效候选数；② 仅剩失效目标时确认按钮不可用；③ 有效目标勾选/取消不回归。
 
 ### DEF-50（P2）SftpPanel 双击/上级/回起始目录失败后保留失败路径
 - 状态：待修复
