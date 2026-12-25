@@ -258,7 +258,8 @@ const prepareNewSubTab = (): { paneId: string; source: TermTab } | null => {
 /**
  * 新建子标签统一编排：
  * - useLiveCwd=true（加号）：配置开启时先取源会话当前目录再复制；关闭时第三参省略，沿用创建时目录；
- * - useLiveCwd=false（双击空白）：第三参传 null → 家目录。
+ *   标题取主机默认名重新编号，不沿用源 tab 的自定义名。
+ * - useLiveCwd=false（双击空白）：第三参传 null → 家目录，沿用 duplicateTab 的标题复制语义。
  * 两者都沿用 duplicateTab 的主机 / shell / SSH / 标签色继承语义。
  * 源标签在 await 前捕获，期间即使用户切了标签也复制点击那一刻的活动会话。
  */
@@ -277,7 +278,7 @@ const createSubTab = async (useLiveCwd: boolean) => {
     } else {
       cwdOverride = null; // 双击空白：不指定目录 → 家目录
     }
-    store.duplicateTab(prepared.paneId, prepared.source.id, cwdOverride);
+    store.duplicateTab(prepared.paneId, prepared.source.id, cwdOverride, useLiveCwd);
   } finally {
     newSubTabPending = false; // 无论成败都释放，避免异常导致按钮永久失效
   }

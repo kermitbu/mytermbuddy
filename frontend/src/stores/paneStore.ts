@@ -672,11 +672,16 @@ export const usePaneStore = defineStore("pane", () => {
    * - 省略：沿用源 tab 创建时记录的 cwd（右键「复制」等既有入口，行为不变）；
    * - 非空字符串：用该目录作为新会话起始目录（加号入口传入源会话的 live cwd）；
    * - null / 空串：不指定目录 → 新 tab.cwd 为 undefined → 后端用家目录（双击标签栏空白入口）。
+   *
+   * # useDefaultTitle 标题口径（可选）
+   * - false / 省略：沿用源 tab 标题基础名（右键「复制标签页」、双击空白的语义）；
+   * - true：取主机默认名重新编号，不沿用源 tab 的自定义标题（加号新建子标签，只沿用目录）。
    */
   const duplicateTab = (
     paneId: string,
     tabId: string,
     cwdOverride?: string | null,
+    useDefaultTitle = false,
   ): string | null => {
     const leaf = findLeaf(root.value, paneId);
     const tab = leaf?.tabs.find((t) => t.id === tabId);
@@ -684,7 +689,11 @@ export const usePaneStore = defineStore("pane", () => {
     const sessionId = `term-${seq++}`;
     // 复制同样走最小可用序号，避免关闭 2 后复制出 4 这类跳号
     const n = allocHostTabNumber(tab.hostId);
-    const title = `${n}. ${tabBaseName(tab)}`;
+    // 加号新建只沿用目录、不沿用自定义名；主机已删除时取不到默认名，回退源标题基础名
+    const hostName = useDefaultTitle
+      ? useSessionStore().findHostById(tab.hostId)?.name
+      : undefined;
+    const title = `${n}. ${hostName || tabBaseName(tab)}`;
     const copy: TermTab = {
       id: sessionId,
       title,
