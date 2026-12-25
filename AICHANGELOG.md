@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-57：Ctrl+A 全选漏掉最后一列
+- 背景/动机：全选终点 `ec: cols - 1` 与选区排他列约定不符，末行最后一列字符既不高亮也不进入复制文本。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 全选分支终点改为 `ec: cols`，与三击整行一致。
+- 约束与权衡：只改全选终点，不改选区映射与复制规则；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-57 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 末行最后一列字符被复制；AC2 高亮覆盖最后一列；AC3 非末行与宽字符行不回归。
+
 ## 2026-12-25 修复 DEF-56：IME 上屏密码标记 passwordTyped
 - 背景/动机：`onCompositionEnd` 漏设 `passwordTyped`，紧随 `input` 被 `imeInputGuardUntil` 丢弃，密码候选出现时 IME 手输密码后按 Enter 会被已存凭据覆盖。
 - 关键改动点：`frontend/src/components/TerminalCanvas.vue` `onCompositionEnd` 有文本上屏时同步 `if (passwordCandidates.value.length) passwordTyped = true;`，与 `onImeInput` 一致。
@@ -205,18 +212,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-25 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 拖走非激活面板后原侧栏及其 active 面板仍可见；AC2 拖走旧栏唯一 active 面板时旧栏收起；AC3 目标栏展开并激活被拖面板。
 
-## 2026-12-25 修复 DEF-24：页面型标签期间侧栏显隐 invariant 守卫
-- 背景/动机：设置/反馈/文件穿梭页激活时，Ctrl+B 系列与标题栏按钮可直接写 `showLeftSidebar` / `showRightSidebar` 展开侧栏，与页面并存且退出时被旧快照覆盖。
-- 关键改动点：`frontend/src/stores/panelStore.ts` 把两侧栏显隐改为带 `isPageTab(pane.activeTabKind)` 守卫的 computed，页面期拒绝所有外部展开写入，退出恢复仍按快照执行。
-- 约束与权衡：在 store 层统一拦截所有写入入口，不改标题栏各按钮与快捷键；不新增 IPC / 配置 / 快捷键 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-24 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 页面期按 Ctrl+B / 点标题栏侧栏按钮侧栏仍收起；AC2 退出页面按快照恢复；AC3 页面期点侧栏图标主动退出并展开目标栏（DEF-23）不回归。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 232 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 233 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

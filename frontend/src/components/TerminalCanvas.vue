@@ -4386,7 +4386,8 @@ const onKeydown = (e: KeyboardEvent) => {
     // 可见区域第一行/最后一行的内容行号（不能用屏上行 0..rows-1：回看历史时 lid 会变成负数）；
     // 折叠态按虚拟视口可见行取首尾，避免把隐藏区间也纳入选区
     const edges = visibleLineEdges();
-    selection = edges ? { sr: edges.first, sc: 0, er: edges.last, ec: cols - 1 } : null;
+    // 选区终点为排他列：用 cols 才能覆盖末行最后一列（与三击整行一致）
+    selection = edges ? { sr: edges.first, sc: 0, er: edges.last, ec: cols } : null;
     dirty = true; // 标脏后由 rAF 循环统一重绘（无 rerender 这类同步重绘入口）
     return;
   }

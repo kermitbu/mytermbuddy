@@ -91,7 +91,7 @@
 | DEF-54 | P2 | 已修复 | 开启「选择即复制」后双击/三击选词选区不复制 | `TerminalCanvas.vue` |
 | DEF-55 | P2 | 已修复 | 命令群发输入框回车未过滤 IME 组字（待探针确认） | `BroadcastBar.vue` |
 | DEF-56 | P3 | 已修复 | IME 上屏的密码不会标记 passwordTyped，Enter 可能被替换为已存凭据 | `TerminalCanvas.vue` |
-| DEF-57 | P3 | 待修复 | Ctrl+A 全选漏掉最后一列 | `TerminalCanvas.vue` |
+| DEF-57 | P3 | 已修复 | Ctrl+A 全选漏掉最后一列 | `TerminalCanvas.vue` |
 | DEF-58 | P3 | 待修复 | `eventCombo` 用 Shift 后的 `e.key`，配置 Shift+数字/标点组合永不命中 | `shortcuts.ts` |
 | DEF-59 | P3 | 待修复 | 历史前缀树容量截断后，删除高频项不会回补候选 | `historyTrie.ts` |
 | DEF-60 | P3 | 待修复 | Git 提交气泡功能区回车未过滤 IME 组字（待探针确认） | `GitAiToast.vue` |
@@ -1179,7 +1179,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① IME 上屏密码后 Enter 提交手输内容；② 未手输 Enter 采用候选不回归；③ 普通命令 IME 输入不回归。
 
 ### DEF-57（P3）Ctrl+A 全选漏掉最后一列
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：终端全选快捷键及其后的复制/高亮
 - 涉及位置：`frontend/src/components/TerminalCanvas.vue` `selectAll`（基线 :4378）、`rowSubText`（基线 :4960-4972）、三击整行（基线 :6507）
@@ -1189,6 +1189,9 @@
 - 修复方向：把全选终点改为 `cols`，与三击整行和排他列约定一致。
 - 验收标准：AC1 末行最后一列有字符时 Ctrl+A 后复制包含该字符；AC2 选区高亮覆盖到最后一列；AC3 非末行与宽字符行选区不回归。
 - 修复记录：
+  - 根因确认：全选终点 `ec: cols - 1` 按包含式书写，而 `rowSubText` / 选区高亮按排他列处理，末行最后一列被排除。
+  - 实际改动落点：`frontend/src/components/TerminalCanvas.vue` 全选分支终点改为 `ec: cols`（与三击整行一致）。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 末行最后一列有字符时 Ctrl+A 复制包含该字符；② 高亮覆盖到最后一列；③ 非末行与宽字符行选区不回归。
 
 ### DEF-58（P3）`eventCombo` 用 Shift 后的 `e.key`，配置 Shift+数字/标点组合永不命中
 - 状态：待修复
