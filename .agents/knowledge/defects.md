@@ -67,7 +67,7 @@
 | DEF-30 | P2 | 已修复 | 标题栏全局 Ctrl+B 系列快捷键无输入框守卫，输入中触发布局切换 | `TitleBar.vue` |
 | DEF-31 | P2 | 已修复 | 切换主标签主机后子标签栏溢出箭头状态不刷新 | `tabBarScroll.ts`、`PaneView.vue` |
 | DEF-32 | P2 | 已修复 | 重启后丢失上次保存的非 sessions 侧栏面板，右栏常被关闭 | `panelStore.ts` |
-| DEF-33 | P2 | 待修复 | 从标题栏应用菜单打开命令中心后关闭，焦点无法归还终端 | `CommandCenter.vue`、`TitleBar.vue` |
+| DEF-33 | P2 | 已修复 | 从标题栏应用菜单打开命令中心后关闭，焦点无法归还终端 | `CommandCenter.vue`、`TitleBar.vue` |
 | DEF-34 | P2 | 待修复 | dock 拖拽缺少 pointercancel/lostpointercapture，状态与 ghost 卡死 | `ActivityBar.vue`、`SidePanel.vue`、`App.vue` |
 | DEF-35 | P2 | 待修复 | StatusTips 淡出期间池变化/页面隐藏后提示透明可达 30 秒 | `StatusTips.vue` |
 | DEF-36 | P3 | 待修复 | fastTooltip 目标元素被移除后气泡残留或显示在左上角 | `fastTooltip.ts` |
@@ -819,7 +819,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 固定会话重启后右栏上次面板与显隐恢复；② 左栏非 sessions 面板恢复；③ 无固定连接启动不出现空侧栏。
 
 ### DEF-33（P2）从标题栏应用菜单打开命令中心后关闭，焦点无法归还终端
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：应用菜单 → 命令中心入口
 - 涉及位置：`frontend/src/components/CommandCenter.vue` `open` / `close` / `runItem`（基线 :120-151）；`frontend/src/components/TitleBar.vue` `openCommandCenter`（基线 :84-87、:278）
@@ -829,6 +829,9 @@
 - 修复方向：恢复焦点前校验 `isConnected`，无效时回退聚焦活动终端 IME 承载层；或在菜单项卸载后延迟记录焦点。
 - 验收标准：AC1 应用菜单打开命令中心并 Esc 关闭后直接输入可送达终端；AC2 点遮罩关闭与执行条目后焦点回退正常；AC3 从终端快捷键打开命令中心并关闭仍归还终端焦点。
 - 修复记录：
+  - 根因确认：`open()` 同步记录仍挂载的 `.tb-menu-item`，`menuOpen=false` 后该按钮被 v-if 卸载；`close()` 对脱离 DOM 的按钮调用 `focus()` 无效，焦点落 body。
+  - 实际改动落点：`frontend/src/components/CommandCenter.vue` 新增 `visibleImeEl()` 查找可见终端 IME 承载层；`close()` 与 `runItem()` 在 `restoreFocus` 已脱离 DOM 时回退聚焦可见终端。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 应用菜单打开命令中心并 Esc 关闭后直接输入送达终端；② 点遮罩与执行条目后焦点回退正常；③ 终端快捷键打开/关闭不回归。
 
 ### DEF-34（P2）dock 拖拽缺少 pointercancel/lostpointercapture，状态与 ghost 卡死
 - 状态：待修复

@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-33：应用菜单打开命令中心后关闭焦点无法归还终端
+- 背景/动机：从应用菜单打开命令中心时 `restoreFocus` 记录的是即将被 v-if 卸载的 `.tb-menu-item`，关闭后 `focus()` 无效，焦点落到 body，终端收不到键。
+- 关键改动点：`frontend/src/components/CommandCenter.vue` 新增 `visibleImeEl()`，`close()` 与 `runItem()` 在 `restoreFocus` 已脱离 DOM 时回退聚焦可见终端 IME 承载层。
+- 约束与权衡：只在焦点目标失效时回退，不更改正常焦点归还路径；不改菜单显隐逻辑；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-33 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 应用菜单打开命令中心 Esc 关闭后输入送达终端；AC2 点遮罩与执行条目回退正常；AC3 终端快捷键入口不回归。
+
 ## 2026-12-25 修复 DEF-32：重启后丢失非 sessions 侧栏面板
 - 背景/动机：启动 `applyLayout` 时无活动会话，`isPanelEnabled` 清掉依赖终端的 active 面板并收起右栏，固定会话随后恢复但布局不再重放。
 - 关键改动点：`frontend/src/stores/panelStore.ts` 引入 `pendingLayoutActivation`，`applyLayout` 暂缓当前不可用面板的激活并记录目标显隐；`watch(() => pane.activeSessionId)` 在会话就绪后补激活一次。
@@ -286,21 +293,11 @@ computing gzip size...
 - 知识同步：`.agents/knowledge/data-and-storage.md` 补充 `contentHighlight` / `contentHighlightRules` 字段与颜色约束；`.agents/knowledge/frontend-map.md` 补充 `contentHighlight.ts`、`TerminalCanvas.vue` 着色说明与 `theme.ts` 色板。
 - 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零告警、`cargo test config::` 14 项通过（含新增 sanitize 与 YAML 往返测试）、`npm --prefix ./frontend run build` 通过（vue-tsc 零 error）。需实机确认：①设置页开关关闭后新旧输出立即恢复原色；②ERROR/WARN/INFO 行整词着色且 `errorbar` 不被误染；③数字 / 百分比 / 0x 十六进制为统一弱对比色，时间戳 / IPv4 / 路径 / URL 各自区分；④ls --color、git diff 与 vim/htop 行为不受影响；⑤自定义正则命中着色、非法正则标红提示且被忽略；⑥选区 / 搜索高亮 / 手动标记 / 命令粗体叠加正常、复制文本不变；⑦cat 大日志滚动流畅、切换深浅主题着色即时跟随。
 
-## 2026-12-20 发版脚本补上两个 npm lock 的版本同步
-- 背景/动机：发版脚本的 MyTerm 预设只同步 6 个版本文件，`package-lock.json` 与 `frontend/package-lock.json` 一直没被改过——发版时前者根版本还停在 `0.8.3`、后者停在 `0.9.5`，与 `package.json` 的 `0.10.2` 不一致。根因是 lock 顶部的 `version` 由 npm 在安装时按 `package.json` 回填，而构建阶段 `node_modules` 已存在、跳过 `npm install`，npm 始终没机会写回；手工改文本又容易波及依赖自身的版本号。
-- 关键改动点：
-  - `.agents/skills/release-workflow/scripts/bump_version.py`：预设新增两个 lock 文件条目，`count: 2` 只替换前两处 `"version"`（顶层字段与 `packages[""].version`，都排在依赖清单之前）；`main` 里 `re.subn` 支持条目级 `count`，缺省仍为「全部替换」。
-  - `.agents/skills/release-workflow/SKILL.md`：版本文件清单改为 8 个、步骤 4 的 `replacements` 预期区分普通文件（1）与 lock（2）、步骤 6 的 `git add` 补上两个 lock。
-  - `.agents/skills/release-workflow/references/project-config.md`：版本文件表格列出替换次数与 lock 的取数依据，自定义配置示例补充可选的 `count` 字段。
-- 约束与权衡：只改 lock 的根版本元数据，不触碰依赖树，也不引入 npm 命令（避免在构建期间动 `node_modules`）；`count` 依赖 lock 的字段顺序，若将来 npm 调整 lock 结构（例如把 `packages` 提前），需要复核替换位置而不是盲目沿用。
-- 知识同步：`development-workflow.md` 与 `data-and-storage.md` 描述的是数据目录与发版步骤，未涉及版本文件清单，本次无需改动。
-- 验证：`bump_version.py 0.10.2 --dry-run` 与落盘各执行一次，两个 lock 均报 `replacements: 2`、其余文件为 1；`git diff` 显示两个 lock 各只有顶层与 `packages[""]` 两处版本字段变化，依赖条目未受影响；版本号属文本元数据，不影响已在进行的 `tauri build` 产物。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 211 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 212 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 
