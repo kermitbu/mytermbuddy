@@ -582,10 +582,33 @@ function joinPath(base: string, name: string): string {
   return base.endsWith("/") ? base + name : base + "/" + name;
 }
 
+/**
+ * 目录导航（双击目录 / 上级 / 回起始目录）：先列目录成功再切换路径，
+ * 失败时保留原目录与原列表，与路径输入框提交失败语义一致。
+ */
+async function navigateTo(path: string) {
+  if (!activeTab.value || path === currentPath.value) return;
+  const sid = sessionId.value;
+  refreshSeq++;
+  loading.value = true;
+  error.value = "";
+  try {
+    const list = await call<FileEntry[]>("list", { path });
+    if (sessionId.value !== sid) return;
+    currentPath.value = path;
+    entries.value = list;
+    selected.value = "";
+  } catch (e) {
+    if (sessionId.value !== sid) return;
+    error.value = t("sftp.cannotAccessDir", { path });
+  } finally {
+    if (sessionId.value === sid) loading.value = false;
+  }
+}
+
 async function onDblClick(e: FileEntry) {
   if (e.is_dir) {
-    currentPath.value = joinPath(currentPath.value, e.name);
-    await refresh();
+    await navigateTo(joinPath(currentPath.value, e.name));
   } else {
     await download(e);
   }
@@ -601,18 +624,12 @@ function goUp() {
   if (!canGoUp.value) return;
   const p = currentPath.value.replace(/\/+$/, "");
   const idx = p.lastIndexOf("/");
-  if (idx <= 0) {
-    currentPath.value = "/";
-  } else {
-    const parent = p.slice(0, idx);
-    currentPath.value = /^[A-Za-z]:$/.test(parent) ? `${parent}/` : parent || "/";
-  }
-  void refresh();
+  const parent = idx <= 0 ? "/" : p.slice(0, idx);
+  void navigateTo(/^[A-Za-z]:$/.test(parent) ? `${parent}/` : parent || "/");
 }
 
 function goHome() {
-  currentPath.value = homePath.value || (isRemote.value ? "/" : "");
-  void refresh();
+  void navigateTo(homePath.value || (isRemote.value ? "/" : ""));
 }
 
 // ========== 路径输入框 ==========

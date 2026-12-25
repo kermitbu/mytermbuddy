@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-50：SftpPanel 目录导航失败保留失败路径
+- 背景/动机：双击目录、点击上级或回起始目录时先乐观写 `currentPath` 再刷新，列目录失败后路径栏停在不可访问路径、列表被清空。
+- 关键改动点：`frontend/src/components/SftpPanel.vue` 新增 `navigateTo(path)`，先列目录成功再提交路径与条目，失败保留原目录与原列表并提示，且带会话/请求序号守卫；三个导航入口统一改走该函数。
+- 约束与权衡：与 `commitPathInput` 失败回滚语义一致，不改列目录 IPC 与路径解析；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-50 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 双击不可访问目录失败保留原路径与列表；AC2 上级/回起始目录失败同样回滚；AC3 正常导航与刷新不回归。
+
 ## 2026-12-25 修复 DEF-49：BroadcastTargetDialog 失效目标 key 残留
 - 背景/动机：已关闭源终端 tab 的群发目标 key 残留在 `selected` 中，导致计数虚高、确认按钮误可用、仅剩失效项时提交空列表。
 - 关键改动点：`frontend/src/components/BroadcastTargetDialog.vue` 新增 `validKeys` 候选集合，`selected` 初始化过滤失效 key，`selectedCount` 只统计当前有效候选。
@@ -257,20 +264,11 @@ computing gzip size...
 - 知识同步：`.agents/knowledge/frontend-map.md` 补 `PaneView.vue` 子标签右键批量关闭；`architecture.md` / `ipc-and-events.md` / `data-and-storage.md` / `development-workflow.md` / `docs/KEYMAP.md` 无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 多个同主机子标签时右键菜单在「关闭标签页」后显示「关闭其他标签页」「关闭右侧标签页」（英文 Close other tabs / Close tabs to the right）；AC2 点「关闭其他标签页」仅留右键目标标签、其余同主机标签及后端会话均关闭且其他主机隐藏标签与其他 pane 不受影响；AC3 点「关闭右侧标签页」保留目标及其左侧、右侧及会话关闭；AC4 仅 1 个可见标签时两项均隐藏，右键最右侧标签时「关闭右侧标签页」隐藏。
 
-## 2026-12-24 终端右键菜单新增「搜索」入口
-- 需求要点：用户要求在终端窗体右键菜单中增加搜索入口；经确认采用「打开侧栏搜索面板并聚焦输入框（不自动带入选中文字）」且菜单项始终显示（含 alt-screen）。
-- 关键改动点：
-  - `frontend/src/components/TerminalCanvas.vue`：新增 `ctxSearch()`，复用 `panelStore` 面板激活判据（已打开且可见时不调用 `selectPanel`，避免 toggle 收起）与 `requestPanelFocus("search")`，把焦点交给搜索输入框；右键菜单在「复制 / 粘贴 / 清屏」之后新增「搜索」按钮。
-  - `frontend/src/lib/i18n/zh-terminal.ts`、`en-terminal.ts`：补 `term.ctxMenu.search` 中英文案「搜索」/「Search」。
-- 约束与权衡：不新增 IPC / command / event / 配置 / 快捷键 / 依赖，不改后端搜索逻辑与面板交互，不触碰终端热路径；菜单多一项略增高度；焦点交给搜索框后不抢回终端 IME 承载层。
-- 知识同步：`.agents/knowledge/frontend-map.md` 补右键菜单「搜索」入口及聚焦链路；`architecture.md` / `ipc-and-events.md` / `data-and-storage.md` / `development-workflow.md` / `docs/KEYMAP.md` 无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 终端右键菜单中英文均显示「搜索」/「Search」；AC2 点击后侧栏搜索面板展开且输入框聚焦可直接键入关键词搜索；AC3 搜索面板已展开时点击「搜索」保持展开并重新聚焦、不收起；AC4 alt-screen（top/vim）中右键菜单仍可见可点且面板正常打开。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 221 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 222 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

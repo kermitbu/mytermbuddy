@@ -84,7 +84,7 @@
 | DEF-47 | P2 | 已修复 | SshKeysPanel 生成/导入/凭据弹窗缺少防重复提交 | `SshKeysPanel.vue` |
 | DEF-48 | P1 | 已修复 | 群发栏可重复触发，且异步返回后清空新输入（含 IPC 失败未捕获） | `BroadcastBar.vue` |
 | DEF-49 | P2 | 已修复 | BroadcastTargetDialog 失效目标 key 残留导致计数/确认错乱 | `BroadcastTargetDialog.vue` |
-| DEF-50 | P2 | 待修复 | SftpPanel 双击/上级/回起始目录失败后保留失败路径 | `SftpPanel.vue` |
+| DEF-50 | P2 | 已修复 | SftpPanel 双击/上级/回起始目录失败后保留失败路径 | `SftpPanel.vue` |
 | DEF-51 | P1 | 已修复 | 命令补全带前导空格时写入错误后缀并污染命令与历史 | `TerminalCanvas.vue` |
 | DEF-52 | P2 | 待修复 | 围字/双宽字符的 ANSI 背景块只铺一半宽度 | `TerminalCanvas.vue` |
 | DEF-53 | P2 | 待修复 | 右键菜单打开时按 Esc 同时向 shell 发送 ESC 并清空行缓冲 | `TerminalCanvas.vue` |
@@ -1059,7 +1059,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 源 tab 关闭后重开弹窗勾选数为有效候选数；② 仅剩失效目标时确认按钮不可用；③ 有效目标勾选/取消不回归。
 
 ### DEF-50（P2）SftpPanel 双击/上级/回起始目录失败后保留失败路径
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：文件管理面板目录导航（双击目录、上级、回起始目录）
 - 涉及位置：`frontend/src/components/SftpPanel.vue` `onDblClick` / `goUp` / `goHome`（基线 :576-607）、`refresh`（基线 :344-360）、`commitPathInput`（基线 :611-646）
@@ -1069,6 +1069,9 @@
 - 修复方向：导航先试探列目录成功后再提交 `currentPath`（复用 `commitPathInput` 的校验后切换语义），失败保留原目录与原列表并提示。
 - 验收标准：AC1 双击不可访问目录失败后路径栏与列表维持原状并提示错误；AC2 上级/回起始目录不可访问时同样回滚；AC3 正常导航与刷新不回归。
 - 修复记录：
+  - 根因确认：`onDblClick` / `goUp` / `goHome` 先乐观写 `currentPath` 再 `refresh()`，失败不回滚且清空 `entries`。
+  - 实际改动落点：`frontend/src/components/SftpPanel.vue` 新增 `navigateTo(path)`，先列目录成功再提交 `currentPath`/`entries`/`selected`，失败保留原目录与原列表并提示，且校验会话 id 与 `refreshSeq`；三个导航入口统一改走 `navigateTo`。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 双击无权限/已删除目录失败后路径栏与列表不变并提示；② 上级/回起始目录不可访问时同样回滚；③ 正常导航与刷新不回归。
 
 ### DEF-51（P1）命令补全在带前导空格时写入错误后缀并污染命令与历史
 - 状态：已修复
