@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-51：命令补全带前导空格时写入错误后缀并污染命令
+- 背景/动机：提示符后带前导空格输入部分命令时，历史匹配按 `trimStart()` 而幽灵文字与采用按含前导空格的 `lineBuf.length` 裁后缀，导致屏幕残缺、`lineBuf` 与 PTY 实际命令不一致。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 新增 `suggestBaseLen()` / `leadingInputSpaces()`，统一以去前导空白长度裁后缀并保留前导空白写回 `lineBuf`；目录与参数候选也改以去前导空白前缀构造 command。
+- 约束与权衡：只改补全后缀计算与候选前缀构造，不改历史匹配/排序与终端热路径；不新增 IPC / 配置 / 快捷键 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-51 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 `  gi` 采用 `git status` 后屏幕与 PTY 执行一致；AC2 幽灵文字与采用结果一致；AC3 Alt+Enter 提交与历史登记一致；AC4 无前导空格与 cd/参数补全不回归。
+
 ## 2026-12-25 修复 DEF-48：群发栏重复触发、异步清空新输入与失败未捕获
 - 背景/动机：群发命令在途时再次回车/点击会重复发送，await 后清空输入会抹掉等待期间新键入内容，IPC 失败产生未捕获 rejection 且无提示。
 - 关键改动点：`frontend/src/components/BroadcastBar.vue` 新增 `sending` 在途锁与 `showSendTip`，await 前快照并清空本次输入、按钮在途禁用，catch 提示失败并 finally 释放锁；`frontend/src/lib/i18n/{zh,en}-dialogs.ts` 补 `broadcast.sendFailed` 文案。
@@ -313,18 +320,11 @@ computing gzip size...
 - 知识同步：`architecture.md` 中 `dir_compare.rs` 描述已含「边展开边传输」，无需再改；其余篇目无影响。
 - 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo test dir_compare` 6 项通过；`rustfmt --check` 通过。需实机确认：①复制大目录（含 node_modules 量级）中点取消，日志在数秒内停止且底栏显示「复制已取消」；②冲突弹窗待处理时点取消立即结束；③取消后目标侧已复制的文件保留；④再次复制同一目录结果正确。
 
-## 2026-12-20 修复文件穿梭底栏把「单条目完成」当成整批完成
-- 背景/动机：截图显示底栏进度条恒为 100%、统计变成「N 项 · 耗时」，第二行却还是某个 `.test.ts` 文件路径。原因是后端单条目完成事件也用 `phase: "done"`，与前端表示「整批任务结束」的 `done` 撞名，导致每完成一个文件就把整体进度画满、并覆盖完成态文案。
-- 关键改动点：`src/dir_compare.rs` 单条目完成事件的 phase 改为 `"copied"`（建链成功与内容复制完成各一处），`done` 仅保留给前端在 done 事件后的任务终态；`frontend/src/stores/dirCompareStore.ts` 的 `onProgress` 在校验到当前已是 `done`/`cancelled`/`error` 时直接丢弃后续进度事件，防止迟到事件覆盖终态。
-- 约束与权衡：进度条继续按「已完成条目 / 已发现条目」计算（用户确认按文件个数算更方便），不改用字节；改 phase 取值属于事件契约微调，前端已同步判断，无其它消费方。
-- 知识同步：`ipc-and-events.md` 补充 progress 事件 `phase` 的取值语义。
-- 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo test dir_compare` 6 项通过；`npm --prefix ./frontend run build` 通过。需实机确认：①复制多文件过程中进度条按条目推进，不再每完成一个文件就满格；②复制结束后进度条 100%、第二行显示「复制完成 · N 项 · 耗时 · 速度」，不再残留文件名。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 201 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 202 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

@@ -3286,10 +3286,14 @@ let imeInputGuardUntil = 0;
 /**
  * 候选项：历史条目；cd 参数阶段的路径补全项在幽灵模式只进入幽灵提示、
  * 列表模式并入候选列表（目录项不写历史、不可删）。
- * 目录项的 command 以当前 lineBuf 为前缀构造，
- * 这样「采纳 / 幽灵文字」都能沿用 item.command.slice(lineBuf.length) 的后缀计算。
+ * 目录/参数项的 command 以去前导空白的输入为前缀构造，与历史候选一致，
+ * 这样「采纳 / 幽灵文字」都按 suggestBaseLen() 的后缀计算，不受前导空格影响。
  */
 type SuggestItem = HistoryEntry & { kind?: "history" | "dir" };
+/** 候选项后缀裁剪长度：候选 command 均以去前导空白的输入为前缀 */
+const suggestBaseLen = (): number => lineBuf.trimStart().length;
+/** 输入行的前导空白：采纳候选后保留，保证 lineBuf 与屏幕光标列一致 */
+const leadingInputSpaces = (): string => lineBuf.slice(0, lineBuf.length - lineBuf.trimStart().length);
 const suggestions = ref<SuggestItem[]>([]);
 const sugIndex = ref(-1);
 /** 幽灵提示的唯一最佳条目：普通阶段取历史第一条，cd 参数阶段只取当前目录下最匹配的子目录 */
@@ -3583,7 +3587,7 @@ const ghostText = computed(() => {
   if (!showGhost.value) return "";
   const item = ghostItem.value;
   if (!item) return "";
-  return item.command.slice(lineBuf.length);
+  return item.command.slice(suggestBaseLen());
 });
 
 /**
@@ -3861,10 +3865,11 @@ const rankCdDirs = (names: string[], query: string): string[] => {
     .map((item) => item.name);
 };
 
-/** 把目录名转成候选项：command 以 lineBuf 为前缀，末尾过滤段用真实目录名替换 */
+/** 把目录名转成候选项：command 以去前导空白的输入为前缀，末尾过滤段用真实目录名替换 */
 const buildCdDirSuggestions = (names: string[], query: string): SuggestItem[] => {
   // 去掉用户已敲的末段（大小写可能与实际目录名不同），换成真实名字，保证后缀计算正确
-  const keep = query ? lineBuf.slice(0, Math.max(0, lineBuf.length - query.length)) : lineBuf;
+  const prefix = lineBuf.trimStart();
+  const keep = query ? prefix.slice(0, Math.max(0, prefix.length - query.length)) : prefix;
   return rankCdDirs(names, query).map((name, i) => ({
     id: -(DIR_SUGGEST_ID_BASE + i),
     command: keep + name,
@@ -3894,8 +3899,8 @@ const parseArgCtx = (prefix: string): ArgCtx | null => {
 /**
  * 参数级补全：按「首词命令 + 后续词」统计历史（不要求整条命令曾被完整输入过），
  * 取以当前参数前缀开头、且尚未完全输入的同名参数，按「累计次数 → 最近使用」排序。
- * 返回项的 command 以当前 lineBuf 为前缀构造，采纳/幽灵文字沿用
- * `item.command.slice(lineBuf.length)` 的后缀计算，不必另开一套接受逻辑。
+ * 返回项的 command 以去前导空白的输入为前缀构造，采纳/幽灵文字沿用
+ * `item.command.slice(suggestBaseLen())` 的后缀计算，不必另开一套接受逻辑。
  */
 const buildArgSuggestions = (ctx: ArgCtx, lineBufText: string): SuggestItem[] => {
   // 首次补全时兜底触发加载：本次可能返回空，加载完成后下一次按键即可用
@@ -4047,7 +4052,7 @@ const refreshSuggest = () => {
   if (!isCdPrefix(prefix)) {
     const argCtx = parseArgCtx(prefix);
     if (argCtx) {
-      const items = buildArgSuggestions(argCtx, lineBuf);
+      const items = buildArgSuggestions(argCtx, prefix);
       suggestions.value = items;
       sugIndex.value = items.length ? 0 : -1;
       // 列表模式不维护幽灵项：避免「列表高亮 A、Alt+Enter 执行幽灵 B」的歧义
@@ -4138,8 +4143,8 @@ const moveSuggest = (delta: number) => {
 const acceptItem = (item: SuggestItem | null | undefined) => {
   if (!props.sessionId || !item) return;
   onActualInput();
-  const suffix = item.command.slice(lineBuf.length);
-  lineBuf = item.command;
+  const suffix = item.command.slice(suggestBaseLen());
+  lineBuf = leadingInputSpaces() + item.command;
   dismissSuggest("accept");
   if (suffix) {
     // 保存写入 Promise：紧接着的 Enter 排在其后才不会提交半截命令，
@@ -4188,8 +4193,8 @@ const acceptAndSubmitSuggest = (idx?: number) => {
     }).catch(() => {});
     return;
   }
-  const suffix = item.command.slice(lineBuf.length);
-  lineBuf = item.command;
+  const suffix = item.command.slice(suggestBaseLen());
+  lineBuf = leadingInputSpaces() + item.command;
   dismissSuggest("submit-suggest");
   markSubmittedCommand();
   rememberHistoryLine();

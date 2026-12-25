@@ -85,7 +85,7 @@
 | DEF-48 | P1 | 已修复 | 群发栏可重复触发，且异步返回后清空新输入（含 IPC 失败未捕获） | `BroadcastBar.vue` |
 | DEF-49 | P2 | 待修复 | BroadcastTargetDialog 失效目标 key 残留导致计数/确认错乱 | `BroadcastTargetDialog.vue` |
 | DEF-50 | P2 | 待修复 | SftpPanel 双击/上级/回起始目录失败后保留失败路径 | `SftpPanel.vue` |
-| DEF-51 | P1 | 待修复 | 命令补全带前导空格时写入错误后缀并污染命令与历史 | `TerminalCanvas.vue` |
+| DEF-51 | P1 | 已修复 | 命令补全带前导空格时写入错误后缀并污染命令与历史 | `TerminalCanvas.vue` |
 | DEF-52 | P2 | 待修复 | 围字/双宽字符的 ANSI 背景块只铺一半宽度 | `TerminalCanvas.vue` |
 | DEF-53 | P2 | 待修复 | 右键菜单打开时按 Esc 同时向 shell 发送 ESC 并清空行缓冲 | `TerminalCanvas.vue` |
 | DEF-54 | P2 | 待修复 | 开启「选择即复制」后双击/三击选词选区不复制 | `TerminalCanvas.vue` |
@@ -1014,7 +1014,7 @@
 - 修复记录：
 
 ### DEF-51（P1）命令补全在带前导空格时写入错误后缀并污染命令与历史
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：提示符后带前导空格输入部分命令时的历史/目录/参数候选补全（幽灵提示、Alt+L / → / Alt+Enter / Alt+N）
 - 涉及位置：`frontend/src/components/TerminalCanvas.vue` `refreshSuggest`（基线 :4040）、`ghostText`（基线 :3586）、`acceptItem`（基线 :4141）、`acceptAndSubmitSuggest`（基线 :4191）
@@ -1024,6 +1024,9 @@
 - 修复方向：统一以 `prefix = lineBuf.trimStart()` 的长度计算后缀切片，且保持 `lineBuf` 与真实输入行一致（或拒绝前导空格参与历史补全）。
 - 验收标准：AC1 `  gi` 采用 `git status` 后屏幕与 PTY 实际执行一致；AC2 幽灵文字预览与采用结果一致；AC3 Alt+Enter 提交与命令历史登记内容一致；AC4 无前导空格的补全不回归。
 - 修复记录：
+  - 根因确认：历史匹配用 `lineBuf.trimStart()`，而 `ghostText` / `acceptItem` / `acceptAndSubmitSuggest` 用含前导空格的 `lineBuf.length` 裁后缀；目录与参数候选的 command 也以含前导空格的 `lineBuf` 构造。
+  - 实际改动落点：`frontend/src/components/TerminalCanvas.vue` 新增 `suggestBaseLen()` / `leadingInputSpaces()`，幽灵文字与两处采用统一按去前导空白长度裁后缀并保留前导空白写回 `lineBuf`；`buildCdDirSuggestions` 与 `buildArgSuggestions` 的调用改以去前导空白前缀构造候选 command。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC4 需实机确认——检查点：① 输入 `  gi` 采用 `git status` 后屏幕与 PTY 均为 `  git status`；② 幽灵文字与采用结果一致；③ Alt+Enter 提交与历史登记一致；④ 无前导空格与 cd/参数补全不回归。
 
 ### DEF-52（P2）围字/双宽字符的 ANSI 背景块只铺一半宽度
 - 状态：待修复
