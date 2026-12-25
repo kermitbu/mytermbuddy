@@ -1265,10 +1265,16 @@ export const usePaneStore = defineStore("pane", () => {
     const leaf = findLeaf(tree, paneId);
     const tab = leaf?.tabs.find((t) => t.id === tabId);
     if (!tree || !leaf || !tab) return;
-    const newLeaf = makeLeaf([tab]);
+    // 源 pane 只有一个 tab 时保留原 leaf 不摘 tab，否则 takeTab 会清空原 leaf 并收缩掉刚插入的 split
+    const singleTab = leaf.tabs.length === 1;
+    const newLeaf = makeLeaf(singleTab ? [] : [tab]);
     root.value = insertSplit(tree, paneId, direction, "after", newLeaf);
-    takeTab(paneId, tabId);
-    activePaneId.value = newLeaf.id;
+    if (singleTab) {
+      activePaneId.value = paneId;
+    } else {
+      takeTab(paneId, tabId);
+      activePaneId.value = newLeaf.id;
+    }
   };
 
   /** 分割条拖拽 → 更新 split 占比（按 id 深度查找后就地 mutate，仅改一个数字） */
@@ -1354,10 +1360,16 @@ export const usePaneStore = defineStore("pane", () => {
     const direction: PaneSplit["direction"] =
       edge === "top" || edge === "bottom" ? "vertical" : "horizontal";
     const side: "before" | "after" = edge === "top" || edge === "left" ? "before" : "after";
-    const newLeaf = makeLeaf([tab]);
+    // 源 pane 只有一个 tab 时保留原 leaf 不摘 tab，避免空 leaf 被收缩导致分屏消失与终端重挂载
+    const singleTab = findLeaf(tree, fromPaneId)?.tabs.length === 1;
+    const newLeaf = makeLeaf(singleTab ? [] : [tab]);
     root.value = insertSplit(tree, targetPaneId, direction, side, newLeaf);
-    takeTab(fromPaneId, tabId);
-    activePaneId.value = newLeaf.id;
+    if (singleTab) {
+      activePaneId.value = fromPaneId;
+    } else {
+      takeTab(fromPaneId, tabId);
+      activePaneId.value = newLeaf.id;
+    }
   };
 
   /**

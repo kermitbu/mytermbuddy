@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-27：单 tab pane 拆分无分屏且终端重挂载
+- 背景/动机：单 tab pane 右键拆分或拖到自身边缘时，先插 split 再摘走源 leaf 唯一 tab，空 leaf 被自动收缩，导致分屏消失且 PaneView/TerminalCanvas 重挂载丢失本地视图状态。
+- 关键改动点：`frontend/src/stores/paneStore.ts` `splitTab` 与 `dropOnPane` 边缘分支在源 leaf 仅 1 个 tab 时插入空 leaf、保留原 leaf 的 tab（不调 `takeTab`），活动 pane 留在原 leaf；多 tab 分支不变。
+- 约束与权衡：新 pane 为空态，用户可点「+」新建终端；不复制后端会话，避免产生意外登录；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-27 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 单 tab 右键向右/向下拆分形成两个 pane 且原终端不重挂载；AC2 单 tab 拖到自身边缘行为一致；AC3 多 tab 拆分与空 leaf 收缩不回归。
+
 ## 2026-12-25 修复 DEF-26：跨 pane 拖 tab 到目标 tab 上 drop 被吞
 - 背景/动机：跨 pane 拖 tab 落到另一 pane 的 tab 上时，`dropOnTab` 先清 `dragPayload` 再返回，叠加 `.t-tab` 的 `@drop.stop`，导致 tab 不移动且目标 pane 高亮残留。
 - 关键改动点：`frontend/src/stores/paneStore.ts` `dropOnTab` 仅在同 pane 分支提前清载荷；跨 pane 分支以中心落点复用 `dropOnPane` 完成移动后再清理载荷与高亮。
@@ -302,22 +309,11 @@ computing gzip size...
 - 知识同步：`.agents/knowledge/frontend-map.md` 的 `TerminalCanvas.vue` 条目补充「提示浮层补画光标」。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①输入 `cd` 时幽灵显示为 `cd Music`（与已输入内容之间有一个空格）；②敲空格后光标可见地右移一格，幽灵文字位置不再显得「粘住」；③bar / underline / block 三种光标样式下补画的光标外观与设置一致。
 
-## 2026-12-20 SSH 会话的幽灵提示 / cd 路径补全 / 模糊跳转对齐本机体验
-- 需求要点：SSH 会话里幽灵提示不出现或明显滞后、cd 模糊跳转不生效或跳错目录、浮层与幽灵文字定位和本机不一致；要求在不注入远端 shell 的前提下对齐到本机体验（用户确认：不改远端环境，只把可推断信息做到最好；远端默认 bash）。
-- 关键改动点：`frontend/src/components/TerminalCanvas.vue`
-  - 模糊 cd 的目录清单改为复用 cd 补全缓存 `fetchCdDirNames`（只含目录、已按 shell 翻译路径），不再每次回车都新开 SFTP 通道 `sftp_list`；SSH 解析等待上限由 300ms 放宽到 `FUZZY_CD_TIMEOUT_SSH_MS`（800ms），本机仍是 300ms；
-  - 回车改写的判定不再要求「画面文本 === 按键缓冲」：改用 `resolveSubmittedText` 合成「画面为权威 + 按键缓冲补齐回显尾部」的完整命令，SSH 回显滞后时模糊跳转与跨平台路径改写不再静默失效；新增 `tabSinceInput`，回显滞后期间按过 Tab（shell 可能已改写输入行）时保守放弃改写，避免退格数算错删坏命令；
-  - 基准目录未知（SSH 首帧 `sftp_cwd` 失败等）时不再把相对路径拼成根目录：`parseCdListPath` 空参数回退「交给后端取 home」、带子路径放弃列举，`advanceCdBase` 保持基准为空等下次重试；`fetchCdDirNames` 失败结果不再写缓存，下一次输入即可重试；
-  - `updateHintPos` 在回显落后于按键时（光标仍停在输入起点行、画面文本短于缓冲）按「输入起点 + 缓冲显示宽度」推算幽灵文字与浮层锚点，命令行折行时回退光标位置，消除 SSH 下「先画在旧位置再跳一格」。
-- 约束与权衡：不注入 OSC 7 / PROMPT_COMMAND，SSH 远端 cwd 仍靠会话起始目录 + `cd` 推算（复合命令已支持），shell 内的别名 / 函数 / 子 shell 改目录无法感知，属残留限制；SSH 解析上限放宽后，最坏情况下回车被推迟最多 0.8s，且只在模糊解析确实在途时发生；目录清单只含目录（旧实现本机侧会把文件也送去匹配），`cd` 结果只会是目录。
-- 知识同步：`.agents/knowledge/frontend-map.md` 的 `TerminalCanvas.vue` 条目补充模糊 cd 的基准目录退化、缓存复用、SSH 等待上限与改写判定口径；`ipc-and-events.md` 无 command / event 变化，无需改动。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认（AC）：①SSH `cd ` 出现远端当前目录下的子目录幽灵提示，与本机一致；②SSH `cd /tmp && ls` 后再 `cd ` 列出 `/tmp` 子目录；③SSH 单独命中时直接进入目标目录、并列时弹「选一个目录」，慢链路下仍生效；④SSH 快速输入后立即回车（回显未追上）仍命中模糊跳转；⑤打字时幽灵/浮层始终贴合已输入内容末尾；⑥远端 SFTP 不可用时不做改写、回车正常执行原命令。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 205 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 206 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

@@ -61,7 +61,7 @@
 | DEF-24 | P2 | 已修复 | 设置/反馈页期间布局快捷键或标题栏按钮可展开侧栏，退出后被旧快照覆盖 | `panelStore.ts`、`TitleBar.vue` |
 | DEF-25 | P2 | 已修复 | 拖拽非激活面板到另一侧时原侧栏被无条件收起 | `panelStore.ts` |
 | DEF-26 | P2 | 已修复 | 跨 pane 拖 tab 到另一 pane 的 tab 上 drop 被吞掉无移动 | `PaneView.vue`、`paneStore.ts` |
-| DEF-27 | P2 | 待修复 | 单 tab pane 上拆分或拖到自身边缘无分屏且终端重挂载 | `paneStore.ts` |
+| DEF-27 | P2 | 已修复 | 单 tab pane 上拆分或拖到自身边缘无分屏且终端重挂载 | `paneStore.ts` |
 | DEF-28 | P2 | 待修复 | 侧栏切换面板后旧面板自绘滚动条 thumb/监听器泄漏并可能残留 | `SidePanel.vue`、`overlayScrollbar.ts` |
 | DEF-29 | P2 | 待修复 | 侧栏双轴滚动容器只有竖向自绘滚动条，横向不可见也不可拖 | `SidePanel.vue` |
 | DEF-30 | P2 | 待修复 | 标题栏全局 Ctrl+B 系列快捷键无输入框守卫，输入中触发布局切换 | `TitleBar.vue` |
@@ -729,7 +729,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 拖 pane A tab 到 pane B tab 上后 tab 出现在 pane B；② 同 pane 重排不变；③ 拖拽高亮与载荷正确清理。
 
 ### DEF-27（P2）单 tab pane 上拆分或拖到自身边缘无分屏且终端重挂载
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：仅含一个 tab 的 pane 的右键拆分与拖到自身边缘分屏
 - 涉及位置：`frontend/src/stores/paneStore.ts` `splitTab`（基线 :1263-1272）、`dropOnPane`（基线 :1353-1360）、`takeTab` / `removeLeaf`（基线 :403-415、:176-184）
@@ -739,6 +739,9 @@
 - 修复方向：单 tab 分屏时保留原 leaf 并新建空 leaf（或复制会话），避免自动收缩吞掉 split；或明确单 tab 不允许拆分并禁用入口。
 - 验收标准：AC1 单 tab pane 右键向右/向下拆分后形成两个可见 pane 且不重建原终端画布；AC2 单 tab 拖到自身边缘行为一致；AC3 多 tab pane 拆分与空 leaf 收缩不回归。
 - 修复记录：
+  - 根因确认：`splitTab` / `dropOnPane` 先 `insertSplit` 再从源 leaf `takeTab`，源 leaf 仅 1 个 tab 时 `removeLeaf` 收缩 split，导致只剩新 leaf 且原画布重挂载。
+  - 实际改动落点：`frontend/src/stores/paneStore.ts` `splitTab` 与 `dropOnPane` 边缘分支在源 leaf 仅剩 1 个 tab 时插入空 leaf 并保留原 leaf 的 tab（不调 `takeTab`），活动 pane 保留在原 leaf；多 tab 分支维持原有拆分语义。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 单 tab 右键向右/向下拆分形成两个 pane 且原终端本地滚动/输出不丢；② 单 tab 拖到自身边缘行为一致；③ 多 tab 拆分与关闭空 leaf 收缩不回归。
 
 ### DEF-28（P2）侧栏切换面板后旧面板自绘滚动条 thumb/监听器泄漏并可能残留
 - 状态：待修复
