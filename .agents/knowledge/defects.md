@@ -95,7 +95,7 @@
 | DEF-58 | P3 | 已修复 | `eventCombo` 用 Shift 后的 `e.key`，配置 Shift+数字/标点组合永不命中 | `shortcuts.ts` |
 | DEF-59 | P3 | 已修复 | 历史前缀树容量截断后，删除高频项不会回补候选 | `historyTrie.ts` |
 | DEF-60 | P3 | 已修复 | Git 提交气泡功能区回车未过滤 IME 组字（待探针确认） | `GitAiToast.vue` |
-| DEF-61 | P3 | 待修复 | 断线会话仍可被文件面板/拖拽写入路径 | `TerminalCanvas.vue` |
+| DEF-61 | P3 | 已修复 | 断线会话仍可被文件面板/拖拽写入路径 | `TerminalCanvas.vue` |
 
 登记基线：2026-12-18，`dev` 分支工作区（DEF-19 涉及位置行号以 2026-12-24 工作区为基线；DEF-23 起以 2026-12-25 评审清单核对时的代码为基线，评审原文中重复出现的 F-01~F-12 编号按组区分，其中「群发栏重复触发」两条已合并为 DEF-48）。
 
@@ -1239,7 +1239,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 中文输入法选词回车不上屏被拦截、不触发生成；② 上屏后回车触发生成；③ 英文直接输入回车不回归。
 
 ### DEF-61（P3）断线会话仍可被文件面板/拖拽写入路径
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：SSH 会话断开（显示重连遮罩）时的路径插入/拖放
 - 涉及位置：`frontend/src/components/TerminalCanvas.vue` `insertPaths` / `onPathInsert` / `onPathDrop`（基线 :5927-5973）、`onKeydown` 断线守卫（基线 :4303）
@@ -1249,3 +1249,6 @@
 - 修复方向：把 `props.disconnected` 守卫前移到 `insertPaths`，与键盘入口保持一致（AI 输入行也按断线态决定）。
 - 验收标准：AC1 断线时文件面板插入路径与拖拽路径均不触发 `write_session`、不改变输入跟踪/视口；AC2 重连恢复后路径插入正常；AC3 键盘断线守卫不回归。
 - 修复记录：
+  - 根因确认：断线守卫只加在 `onKeydown`，`insertPaths` 这条事件/拖拽注入路径缺少同一检查。
+  - 实际改动落点：`frontend/src/components/TerminalCanvas.vue` `insertPaths` 入口增加 `props.disconnected` 判断，`onPathInsert` / `onPathDrop` 统一受守。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 断线时文件面板插入路径与拖拽路径均不写入终端、不改变输入跟踪/视口；② 重连恢复后路径插入正常；③ 键盘断线守卫不回归。

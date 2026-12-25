@@ -5939,7 +5939,8 @@ const quotePath = (path: string): string => {
  * 多条路径用空格拼接（文件面板拖拽 / 多选都走这里）。
  */
 const insertPaths = (paths: string[]) => {
-  if (!props.sessionId || !paths.length) return;
+  // SSH 断开态：会话已不存在，忽略文件面板插入与拖拽注入，避免推进输入跟踪/视口
+  if (props.disconnected || !props.sessionId || !paths.length) return;
   // AI 模式：插入 AI 输入行，折叠换行保持单行提示符
   if (aiActive.value) {
     ai.input += paths.map(quotePath).join(" ");
