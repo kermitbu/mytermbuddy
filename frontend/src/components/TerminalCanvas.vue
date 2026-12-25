@@ -4312,18 +4312,29 @@ const onActualInput = () => {
 const onKeydown = (e: KeyboardEvent) => {
   // SSH 断开态：会话已不存在，忽略全部按键（遮罩接管交互，重连后恢复输入）
   if (props.disconnected) return;
+  // Ctrl+C 是中断信号而非文本输入：中文输入法组字态或 WebView2 给控制键打 keyCode=229 时，
+  // 若被下方组字守卫拦下，编译中按 Ctrl+C 将完全无反应（0x03 根本不写 PTY）。
+  // 输入法组字时 WebView2 可能把 e.key 报成 "Process"/"Unidentified"，
+  // 故同时按物理键位 KeyC 兜底识别。
+  const isInterrupt =
+    e.ctrlKey &&
+    !e.altKey &&
+    !e.metaKey &&
+    (e.key.toLowerCase() === "c" ||
+      ((e.keyCode === 229 || e.key === "Process" || e.key === "Unidentified") &&
+        e.code === "KeyC"));
   // 组字中按 Esc / Alt+H 关闭候选窗：部分输入法不会补发 compositionend，
   // 若不在此时复位组字状态，后续所有按键都会被下面的 composing 分支吞掉。
   // 不 preventDefault，把 Esc 交还输入法完成取消组字。
   const isDismissKey = e.key === "Escape" || (e.altKey && e.key.toLowerCase() === "h");
-  if (composing && isDismissKey) {
+  if (composing && (isDismissKey || isInterrupt)) {
     composing = false;
     imeEndedAt = 0;
     imeEndedStamp = 0;
     imeInputGuardUntil = Date.now() + 30;
     if (imeEl.value) imeEl.value.value = "";
-    ct("IME_DISMISS composing_reset");
-    return;
+    ct(isInterrupt ? "IME_DISMISS ctrl_c" : "IME_DISMISS composing_reset");
+    if (isDismissKey) return;
   }
   // IME 组字中（拼音/仮名尚未上屏）：不能 preventDefault，否则输入法候选窗与上屏被打断，
   // 表现为「无法输入中文」。keyCode 229 是部分浏览器组字期间 keydown 的标记。
@@ -4331,8 +4342,9 @@ const onKeydown = (e: KeyboardEvent) => {
   // 按 229 一律丢弃会导致命令行里敲不出空格（表现为「按空格光标不前进」）；
   // 组件自己的 composing 标记才是组字权威（compositionstart/end 维护），
   // 没有真实组字时空格照常作为普通字符下发，组字中仍由 composing 拦下。
+  // Ctrl+C 例外：中断信号须穿透组字态，否则卡在 composing 时无法终止前台程序。
   if (composing) return;
-  if ((e.isComposing || e.keyCode === 229) && e.key !== " ") return;
+  if (!isInterrupt && (e.isComposing || e.keyCode === 229) && e.key !== " ") return;
   // 用回车从输入法候选窗选词：compositionend 会紧跟一个 Enter keydown，必须吞掉。
   // 只在「刚有文本上屏」+「与 compositionend 属于同一手势」时吞一次：
   // 选词上屏（空格/数字）后用户紧接着按下的真实回车是独立手势，不能被误吞；
@@ -4708,9 +4720,12 @@ const onKeydown = (e: KeyboardEvent) => {
     // Ctrl/Alt+Backspace 是删词：缓冲只退了一格，已不再等于命令行
     if (e.ctrlKey || e.altKey || e.metaKey) bufferStale = true;
     refreshSuggest();
-  } else if (e.key === "Escape" || (e.ctrlKey && e.key.toLowerCase() === "c")) {
+  } else if (e.key === "Escape" || isInterrupt) {
     // Esc / Ctrl+C：放弃当前行，清空采集缓冲（近似处理，shell 行编辑可能已改动缓冲）。
     // 列表可见时的 Esc 已在上面被「只关闭候选」分支拦下，这里只处理列表不可见的情况。
+    // 视口停在历史上方时先滚回光标：否则中断后不再有新输出把画面带回底部，
+    // 明明已发 0x03 却看不到提示符，观感等同「Ctrl+C 无反应」。
+    scrollToPrompt();
     lineBuf = "";
     resetInputTracking();
     if (e.key === "Escape") dismissSuggest("esc-line");
@@ -4757,7 +4772,8 @@ const onKeydown = (e: KeyboardEvent) => {
   const sendKey = () => {
     invoke("handle_input", {
       sessionId: props.sessionId,
-      key: e.key,
+      // 组字态下 e.key 可能是 "Process"：后端只认单字符键名，中断统一归一化为 "c"
+      key: isInterrupt ? "c" : e.key,
       ctrl: e.ctrlKey,
       alt: e.altKey,
       shift: e.shiftKey,

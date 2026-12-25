@@ -96,6 +96,7 @@
 | DEF-59 | P3 | 已修复 | 历史前缀树容量截断后，删除高频项不会回补候选 | `historyTrie.ts` |
 | DEF-60 | P3 | 已修复 | Git 提交气泡功能区回车未过滤 IME 组字（待探针确认） | `GitAiToast.vue` |
 | DEF-61 | P3 | 已修复 | 断线会话仍可被文件面板/拖拽写入路径 | `TerminalCanvas.vue` |
+| DEF-62 | P1 | 已修复 | 编译输出视口停在历史上方或 IME 组字态时 Ctrl+C 无法中断程序 | `TerminalCanvas.vue` |
 
 登记基线：2026-12-18，`dev` 分支工作区（DEF-19 涉及位置行号以 2026-12-24 工作区为基线；DEF-23 起以 2026-12-25 评审清单核对时的代码为基线，评审原文中重复出现的 F-01~F-12 编号按组区分，其中「群发栏重复触发」两条已合并为 DEF-48）。
 
@@ -1252,3 +1253,18 @@
   - 根因确认：断线守卫只加在 `onKeydown`，`insertPaths` 这条事件/拖拽注入路径缺少同一检查。
   - 实际改动落点：`frontend/src/components/TerminalCanvas.vue` `insertPaths` 入口增加 `props.disconnected` 判断，`onPathInsert` / `onPathDrop` 统一受守。
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 断线时文件面板插入路径与拖拽路径均不写入终端、不改变输入跟踪/视口；② 重连恢复后路径插入正常；③ 键盘断线守卫不回归。
+
+### DEF-62（P1）编译输出视口停在历史上方或 IME 组字态时 Ctrl+C 无法中断程序
+- 状态：已修复
+- 发现：2026-12-25（用户反馈 `mvn clean package` 编译中按 Ctrl+C 无反应，代码审读定位）
+- 影响范围：大量输出期间（如 Maven 编译）的中断信号；中文输入法组字态下的所有终端按键
+- 涉及位置：`frontend/src/components/TerminalCanvas.vue` `onKeydown`（基线 :4312-4335、:4711-4720、:4757-4765）
+- 触发条件 / 复现步骤：① 跑 `mvn clean package`，向上滚动查看编译日志后按 Ctrl+C；② 中文输入法处于组字态（或 `composing` 未收到 compositionend / WebView2 报 `keyCode=229` 且 `e.key="Process"`）时按 Ctrl+C。
+- 实际 vs 预期：实际 ① 视口停在历史上方，`onKeydown` Ctrl+C 分支未 `scrollToPrompt()`，中断后不再有新输出带回底部，画面无变化，观感等同无反应；② 组字守卫 `if (composing) return` / `(isComposing || keyCode===229)` 直接吞掉 Ctrl+C，`0x03` 不写 PTY，且后端 `handle_input` 也只认单字符键名。预期两种场景都能可靠下发 `0x03` 并回到提示符。
+- 根因：中断信号与普通文本输入共用组字守卫；视口回底只对方向键等行编辑键做了，Ctrl+C/Esc 遗漏；代码路径已确认，WebView2 具体事件序列需实机探针。
+- 修复方向：Ctrl+C 从组字守卫豁免并复位卡住的 `composing`、按物理键位 `KeyC` 兜底并把 `key` 归一化为 `"c"`；Ctrl+C/Esc 分支补 `scrollToPrompt()`。
+- 验收标准：AC1 编译输出向上翻看后按 Ctrl+C，视口回到提示符且前台进程中断；AC2 中文输入法组字态下按 Ctrl+C 仍能发出 `0x03` 中断前台程序且无残留组字态；AC3 组字态下普通拼音输入与中文上屏不回归；AC4 `Ctrl+Shift+C` 复制与常规 Ctrl+C 不回归。
+- 修复记录：
+  - 根因确认：`onKeydown` 组字守卫在 `composing` / `keyCode=229` 时先于所有控制键 return，且 `sendKey` 直接透传 `e.key`（组字态可能为 `"Process"`，Rust `key_event_to_bytes` 返回 None）；另 Ctrl+C/Esc 分支缺 `scrollToPrompt()`，视口停历史上方时看不到中断结果。
+  - 实际改动落点：`frontend/src/components/TerminalCanvas.vue` 新增 `isInterrupt`（按 `Ctrl+C` 与 `KeyC` 物理键位兜底），组字态命中中断时复位 `composing` 并放行，229/isComposing 守卫豁免中断，`sendKey` 对中断归一化为 `key: "c"`，Ctrl+C/Esc 分支补 `scrollToPrompt()`。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC4 需实机确认——检查点：① `mvn clean package` 期间向上滚屏后按 Ctrl+C 回到提示符并中断；② 中文输入法组字中按 Ctrl+C 中断成功；③ 组字输入中文与 `Ctrl+Shift+C` 复制不回归。

@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-62：编译输出滚屏或 IME 组字态下 Ctrl+C 无法中断
+- 背景/动机：用户反馈 `mvn clean package` 编译中按 Ctrl+C 无反应。代码审读发现两个缺口：视口停在历史上方时 Ctrl+C 分支未滚回提示符，中断后画面无变化；IME 组字守卫在 `composing` / `keyCode=229` 时直接吞掉 Ctrl+C，且组字态 `e.key` 可能为 `"Process"` 导致后端 `key_event_to_bytes` 不映射 `0x03`。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` `onKeydown` 新增 `isInterrupt`（`Ctrl+C` 或 229/Process 时按物理键位 `KeyC` 兜底），组字态命中中断时复位 `composing` 并放行、229/isComposing 守卫豁免中断、`sendKey` 对中断归一化 `key: "c"` 确保后端映射 `0x03`；Ctrl+C/Esc 分支补 `scrollToPrompt()`。
+- 约束与权衡：只改中断信号的相关守卫与回底，普通中文组字输入与 `Ctrl+Shift+C` 复制语义不变；不新增 IPC/配置/快捷键/依赖；输入队列满丢 `0x03` 与 ConPTY/JVM 子进程 SIGINT 语义另案记录。
+- 知识同步：`.agents/knowledge/defects.md` DEF-62 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 `mvn clean package` 期间向上滚屏后按 Ctrl+C 回到提示符并中断；AC2 中文输入法组字态下按 Ctrl+C 发出 `0x03` 且无残留组字态；AC3 中文组字上屏与 `Ctrl+Shift+C` 复制不回归。
+
 ## 2026-12-25 修复 DEF-61：断线会话仍可被文件面板/拖拽注入路径
 - 背景/动机：`onKeydown` 已有 SSH 断线守卫，但文件面板「插入路径」与拖拽路径经 `insertPaths` 注入时未检查 `props.disconnected`，仍会推进输入跟踪、AI 输入行并调用 `write_session`。
 - 关键改动点：`frontend/src/components/TerminalCanvas.vue` `insertPaths` 入口增加 `props.disconnected` 守卫，与键盘入口一致；`onPathInsert` / `onPathDrop` 统一经此入口受益。
@@ -205,18 +212,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-30 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 输入框聚焦时 Ctrl+B 系列与 Ctrl+, 不触发布局变化；AC2 终端 IME 聚焦时仍生效；AC3 非输入态行为不回归。
 
-## 2026-12-25 修复 DEF-29：侧栏双轴滚动容器补齐横向自绘滚动条
-- 背景/动机：侧栏 `overflow: auto` 双轴溢出容器只挂竖向自绘滚动条，原生横向条被透明化，横向滚动条不可见也不可拖。
-- 关键改动点：`frontend/src/lib/overlayScrollbar.ts` 幂等标记改为按方向独立（`osbAttachedV` / `osbAttachedH`）；`frontend/src/components/SidePanel.vue` `attachScrollbars` 对 `scrollY` 与 `scrollX` 分别挂载 overlay。
-- 约束与权衡：竖向仍挂侧栏根贴边、横向挂容器自身；仅增加一层轻量 DOM 与监听，不触碰终端热路径；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-29 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 双轴溢出横竖滚动条均可见可拖；AC2 仅竖向溢出外观一致；AC3 横向滚动不影响面板宽度与点击命中。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 237 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 238 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 
