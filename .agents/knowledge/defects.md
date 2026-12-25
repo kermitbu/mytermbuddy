@@ -65,7 +65,7 @@
 | DEF-28 | P2 | 已修复 | 侧栏切换面板后旧面板自绘滚动条 thumb/监听器泄漏并可能残留 | `SidePanel.vue`、`overlayScrollbar.ts` |
 | DEF-29 | P2 | 已修复 | 侧栏双轴滚动容器只有竖向自绘滚动条，横向不可见也不可拖 | `SidePanel.vue` |
 | DEF-30 | P2 | 已修复 | 标题栏全局 Ctrl+B 系列快捷键无输入框守卫，输入中触发布局切换 | `TitleBar.vue` |
-| DEF-31 | P2 | 待修复 | 切换主标签主机后子标签栏溢出箭头状态不刷新 | `tabBarScroll.ts`、`PaneView.vue` |
+| DEF-31 | P2 | 已修复 | 切换主标签主机后子标签栏溢出箭头状态不刷新 | `tabBarScroll.ts`、`PaneView.vue` |
 | DEF-32 | P2 | 待修复 | 重启后丢失上次保存的非 sessions 侧栏面板，右栏常被关闭 | `panelStore.ts` |
 | DEF-33 | P2 | 待修复 | 从标题栏应用菜单打开命令中心后关闭，焦点无法归还终端 | `CommandCenter.vue`、`TitleBar.vue` |
 | DEF-34 | P2 | 待修复 | dock 拖拽缺少 pointercancel/lostpointercapture，状态与 ghost 卡死 | `ActivityBar.vue`、`SidePanel.vue`、`App.vue` |
@@ -789,7 +789,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 搜索/设置/重命名/新建主机输入框聚焦时按 Ctrl+B 系列与 Ctrl+, 无布局变化；② 终端 IME 聚焦时仍生效；③ 非输入态行为不变。
 
 ### DEF-31（P2）切换主标签主机后子标签栏溢出箭头状态不刷新
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：同一 pane 内通过标题栏主机标签切换主机的子标签栏
 - 涉及位置：`frontend/src/lib/tabBarScroll.ts`（基线 :43-50、:95-100）；`frontend/src/components/PaneView.vue`（基线 :488-493）
@@ -799,6 +799,9 @@
 - 修复方向：让 `contentKey` 反映当前可见 `barTabs`，并在 activeKey 变化时重算 `updateScrollHints`。
 - 验收标准：AC1 A→B（单 tab）后左右溢出箭头均隐藏；AC2 B→A（多 tab）后按需显示箭头且激活 tab 可见；AC3 同主机内切换与新增/关闭 tab 不回归。
 - 修复记录：
+  - 根因确认：`contentKey` 只拼全部 `node.tabs` 而未包含活动主机键；`activeKey` watch 只调 `revealActiveTab`，激活标签已可见时不触发 scroll 事件，箭头状态不刷新。
+  - 实际改动落点：`frontend/src/components/PaneView.vue` `contentKey` 加入活动标签的 `store.hostKeyOf(active)`；`frontend/src/lib/tabBarScroll.ts` `activeKey` watch 在 `revealActiveTab()` 后同步调用 `updateScrollHints()`。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 多 tab 主机 A→单 tab 主机 B 后溢出箭头隐藏；② B→A 后箭头与激活 tab 可见性正确；③ 同主机切换与 tab 增删不回归。
 
 ### DEF-32（P2）重启后丢失上次保存的非 sessions 侧栏面板，右栏常被关闭
 - 状态：待修复

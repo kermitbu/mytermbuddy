@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-31：切换主标签主机后子标签栏溢出箭头不刷新
+- 背景/动机：同 pane 切换主机后可见子标签集合变化，但 `contentKey` 只含全部 tab、`activeKey` watch 只滚入激活标签，溢出箭头残留或缺失。
+- 关键改动点：`frontend/src/components/PaneView.vue` `contentKey` 加入活动标签的 `hostKeyOf`；`frontend/src/lib/tabBarScroll.ts` `activeKey` watch 在 `revealActiveTab()` 后同步调用 `updateScrollHints()`。
+- 约束与权衡：共用 `useTabBarScroll` 的文件穿梭子标签栏同样受益；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-31 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 A→B 后箭头隐藏；AC2 B→A 后箭头按需显示且激活 tab 可见；AC3 同主机内切换与增删 tab 不回归。
+
 ## 2026-12-25 修复 DEF-30：标题栏布局快捷键补输入框守卫
 - 背景/动机：TitleBar 的 `onMenuKeydown` 挂在 window 冒泡阶段且无 `isTypingTarget` 检查，App.vue 捕获阶段放行后仍会切换侧栏/打开设置页。
 - 关键改动点：`frontend/src/components/TitleBar.vue` 在 `onMenuKeydown` 入口复用 `isTypingTarget` 与 `defaultPrevented` 检查，输入控件聚焦时直接放行。
@@ -289,21 +296,11 @@ computing gzip size...
 - 知识同步：`.agents/knowledge/development-workflow.md` 补充归档位置与「不要整文件读取」的约定。
 - 验证：条目总数核对为 30（主）+ 174 + 288 + 151（归档）= 643，与新增记录一致；纯文档改动，无需构建验证。
 
-## 2026-12-20 SSH 模糊 cd 基准确认只认 POSIX 绝对路径，并补诊断埋点
-- 背景/动机：SSH 会话里 `cd R` / `cd Ru` / `cd Py` 都按原命令执行、shell 报「没有那个文件或目录」，本地 Git Bash 同样操作能命中。本地会通过 `session_cwd` 取进程真实 cwd（绝对路径），SSH 没有这个来源，基准来自「tab 上的 cwd → 会话起始 home → 逐条 cd 推算」。若 tab 的 cwd 不是 POSIX 绝对路径，基准会变成相对路径或本地盘符，`sftp_list` 直接失败 → 候选为空 → 模糊跳转静默退化为原命令。
-- 关键改动点：`frontend/src/components/TerminalCanvas.vue`
-  - `ensureCdHome`：SSH 会话只在 tab 的 cwd 以 `/` 开头时才采用，否则退回 `sftp_cwd` 的会话 home；
-  - `resolveCdBase`：SSH 会话丢弃非 POSIX 绝对的跟踪结果（`getSessionCwd`），避免污染基准；
-  - `planFuzzyCd` 与回车超时分支增加 `ct()` 诊断埋点（`FUZZY_CD base=… names=… hits=…`、`FUZZY_CD_TIMEOUT`），开启 `enableDiagnostics` 后可从 `cursor-trace.log` 直接看出基准、候选数与是否解析超时。
-- 约束与权衡：只改变「什么时候信任 cwd 来源」，不做路径猜测；诊断日志受 `enableDiagnostics` 开关门控，关闭时零开销。
-- 知识同步：无结构变化；排查方法沿用 `defects.md` 里的诊断工具约定。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①SSH 会话在 `~/Workspace` 下 `cd Ru` 能改写为 `cd RustWork`；②若仍不生效，开启诊断后复现一次，日志里 `FUZZY_CD base=` 应显示为 `/home/...` 绝对路径。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 209 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 210 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

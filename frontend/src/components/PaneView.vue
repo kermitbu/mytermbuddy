@@ -485,10 +485,14 @@ const {
   onWheel: onTabWheel,
 } = useTabBarScroll({
   // 只在 leaf 节点有 tabbar；tab 增删或改名都会改变总宽度
-  contentKey: () =>
-    props.node.kind === "leaf"
-      ? props.node.tabs.map((t) => `${t.id}:${t.title}`).join("|")
-      : "",
+  contentKey: () => {
+    const n = props.node;
+    if (n.kind !== "leaf") return "";
+    // 子标签栏按活动主机过滤，切换主机时可见标签集合变化，须纳入内容信号
+    const active = n.tabs.find((t) => t.id === n.activeTabId);
+    const hostKey = active ? store.hostKeyOf(active) : "";
+    return `${hostKey}|${n.tabs.map((t) => `${t.id}:${t.title}`).join("|")}`;
+  },
   // 新开 / 切换的 tab 若在视口外，自动滚入可视区（VSCode 行为）
   activeKey: () => (props.node.kind === "leaf" ? props.node.activeTabId : null),
 });
