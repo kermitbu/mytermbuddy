@@ -80,7 +80,7 @@
 | DEF-43 | P2 | 已修复 | DirComparePanel 删除失败仍清空选择集且列表残留 | `DirComparePanel.vue`、`dirCompareStore.ts` |
 | DEF-44 | P2 | 已修复 | UpdateDialog 多次检查更新响应乱序覆盖 | `UpdateDialog.vue` |
 | DEF-45 | P2 | 已修复 | NewHostDialog 选择已存凭据异步结果乱序覆盖 | `NewHostDialog.vue` |
-| DEF-46 | P2 | 待修复 | SshKeysPanel 二次编辑凭据异步乱序/覆盖新建弹窗 | `SshKeysPanel.vue` |
+| DEF-46 | P2 | 已修复 | SshKeysPanel 二次编辑凭据异步乱序/覆盖新建弹窗 | `SshKeysPanel.vue` |
 | DEF-47 | P2 | 待修复 | SshKeysPanel 生成/导入/凭据弹窗缺少防重复提交 | `SshKeysPanel.vue` |
 | DEF-48 | P1 | 已修复 | 群发栏可重复触发，且异步返回后清空新输入（含 IPC 失败未捕获） | `BroadcastBar.vue` |
 | DEF-49 | P2 | 待修复 | BroadcastTargetDialog 失效目标 key 残留导致计数/确认错乱 | `BroadcastTargetDialog.vue` |
@@ -999,7 +999,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 快速选 A 后选 B 仅 B 生效；② A 失败不影响已选 B；③ 关闭重开或切换编辑主机后旧响应不回填。
 
 ### DEF-46（P2）SshKeysPanel 二次编辑凭据异步乱序/覆盖新建弹窗
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：密码库二次编辑与新建凭据弹窗
 - 涉及位置：`frontend/src/components/SshKeysPanel.vue` `openCredEdit` / `openNewCred` / `confirmCred`（基线 :145-190）
@@ -1009,6 +1009,9 @@
 - 修复方向：为编辑打开请求加令牌并在 await 后校验弹窗仍为同一编辑态；打开新建弹窗时递增令牌令旧请求失效。
 - 验收标准：AC1 快速点两个凭据编辑仅后者回填；AC2 编辑请求未回时点新建，弹窗保持新建态不被旧响应改写；AC3 正常二次编辑回填与保存不回归。
 - 修复记录：
+  - 根因确认：`openCredEdit` 在 `await ks.getCredential(id)` 后无条件写编辑态字段，`openNewCred` / `closeCredModal` 不与在途请求互锁。
+  - 实际改动落点：`frontend/src/components/SshKeysPanel.vue` 新增 `credEditSeq`，`openCredEdit` 在 await 后校验序号；`openNewCred` 与 `closeCredModal` 递增序号作废旧请求。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 快速点两个编辑仅后者回填；② 编辑请求未回时点新建仍保持新建态；③ 正常二次编辑回填与保存不回归。
 
 ### DEF-47（P2）SshKeysPanel 生成/导入/凭据弹窗缺少防重复提交
 - 状态：待修复

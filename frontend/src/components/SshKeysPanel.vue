@@ -142,8 +142,12 @@ const confirmImport = async () => {
   }
 };
 
+/** 二次编辑凭据异步取回序号：连续点不同凭据或切换新建时丢弃旧响应 */
+let credEditSeq = 0;
+
 /** 打开新建凭据弹窗：清空编辑态与临时明文 */
 const openNewCred = () => {
+  credEditSeq++;
   editingCredId.value = null;
   credId.value = "";
   credUser.value = "";
@@ -155,8 +159,10 @@ const openNewCred = () => {
 const openCredEdit = async (id: string) => {
   const c = ks.credentials.find((x) => x.id === id);
   if (!c) return;
+  const seq = ++credEditSeq;
   try {
     const detail = await ks.getCredential(id);
+    if (seq !== credEditSeq) return;
     editingCredId.value = id;
     credId.value = id;
     credUser.value = detail.username;
@@ -169,6 +175,7 @@ const openCredEdit = async (id: string) => {
 
 /** 关闭凭据弹窗并清空临时明文 */
 const closeCredModal = () => {
+  credEditSeq++;
   showCred.value = false;
   editingCredId.value = null;
   credId.value = "";

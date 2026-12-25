@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-46：SshKeysPanel 二次编辑凭据异步乱序覆盖新建弹窗
+- 背景/动机：快速点击不同凭据编辑或在 `credential_get` 返回前打开新建弹窗，迟到响应覆盖编辑态与明文，甚至把新建弹窗变成编辑旧凭据。
+- 关键改动点：`frontend/src/components/SshKeysPanel.vue` 新增 `credEditSeq`，`openCredEdit` 在 await 后校验序号，`openNewCred` / `closeCredModal` 递增序号作废旧请求。
+- 约束与权衡：只丢弃过期响应，不改明文临时驻留与关闭清空策略；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-46 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 快速点两个编辑仅后者回填；AC2 编辑请求未回时点新建保持新建态；AC3 正常二次编辑回填与保存不回归。
+
 ## 2026-12-25 修复 DEF-45：NewHostDialog 选择已存凭据异步结果乱序覆盖
 - 背景/动机：快速先后选择凭据 A/B 或关闭重开弹窗时，`credential_get` 的旧响应/旧失败覆盖当前密码与用户名或清掉当前选择。
 - 关键改动点：`frontend/src/components/NewHostDialog.vue` 新增 `credentialPickSeq`，`pickCredential` 成功与 catch 分支校验请求序号、弹窗打开态与当前 `selectedCredentialId`；弹窗显隐/编辑目标变化递增序号作废旧请求。
@@ -265,21 +272,11 @@ computing gzip size...
 - 知识同步：`.agents/knowledge/defects.md` 登记 DEF-21 并回填根因、改动落点、验证与实机检查点；其余知识篇目未描述该过滤器内部细节，无需改动。
 - 验证：`cargo fmt --all -- --check` 通过；`cargo check` 通过；`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo test --no-default-features` 159 passed / 0 failed / 3 ignored（`session::ssh` 18 项含新增 3 项）；`npm.cmd --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① root 预警开启，SSH 连接红帽等 Linux 主机后提示符处不再出现 `__mt_uid` 函数内容；② 缩窄终端宽度重连，折行回显仍不泄漏；③ 连接后正常输出、输入命令、按空格及回车正常；④ 关闭 root 预警时不注入、无异常。
 
-## 2026-12-24 新增命令提示方式配置（幽灵提示 / 列表提示 / 关闭）
-- 背景/动机：幽灵提示与候选列表同时展示时，两者候选不一致会让用户无法判断当前 Alt+Enter / Alt+L 会采用哪一条，交互认知负担大。改为配置项三选一，并保留各模式原有能力。
-- 关键改动点：
-  - `src/config.rs` / `frontend/src/stores/configStore.ts`：新增 `suggestMode`（`ghost` 默认 / `list` / `off`），后端 sanitize 与前端 normalize 均对未知值回落 `ghost`；带注释 YAML 模板写入该字段并补充单测（非法值回落、旧配置缺字段补默认、YAML 可往返）。
-  - `frontend/src/components/SettingsPage.vue` / `frontend/src/lib/i18n.ts`：设置页「终端」分组新增「命令提示方式」下拉与中英文文案。
-  - `frontend/src/components/TerminalCanvas.vue`：`ghost` 模式只渲染行内幽灵文字并保留 ↑↓/Alt+J·K 多候选循环切换；`list` 模式只渲染候选列表并按当前高亮项采用，Alt+1..9 与 Delete 仅在列表模式开放，cd 参数阶段的目录候选并入列表（去重并限制 5 条）；`off` 模式不展示历史/目录/参数提示且不拦截相关按键，密码候选与 cd 并列目录选择不受影响；切换设置即时收起旧提示并按当前输入重建；模式间采用逻辑统一走 `activeSuggestItem`，避免隐藏幽灵项与高亮列表项混用。
-- 约束与权衡：不改变候选排序、历史库、密码候选和 cd 并列选择逻辑、不新增依赖、不新增或改动快捷键绑定；`suggestMode` 旧配置缺字段回落 `ghost` 保持向后兼容；列表模式去掉了行内幽灵，幽灵模式不显示列表与 Alt+N 编号，消除「两套提示不一致」歧义。
-- 知识同步：`docs/KEYMAP.md` 更新命令提示章节与各键作用范围；`README.md` 更新功能描述；`.agents/knowledge/data-and-storage.md` 补充 `suggestMode` 字段；`.agents/knowledge/frontend-map.md` 同步 `TerminalCanvas.vue` 提示模式说明；其余知识篇目无影响。
-- 验证：`cargo fmt --all -- --check` 通过；`cargo check` 通过；`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo test --no-default-features` 156 passed / 0 failed / 3 ignored（含 `suggestMode` 默认值、非法值回落与 YAML 模板往返断言）；`npm.cmd --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：① 设置页切换三种模式立即生效且重启后保持；② 幽灵模式只显示行内提示、↑↓/Alt+J·K 循环更新幽灵文字、Alt+L/→/Alt+Enter 采用可见项；③ 列表模式无行内幽灵、高亮项即采用目标、Alt+1..9 执行与 Del 删除正常、cd 参数阶段目录候选出现在列表；④ 关闭模式输入命令不出现任何提示且不拦截按键，密码候选与 cd 并列目录选择仍正常弹出；⑤ 开启 ble.sh 增强时仍整体让位。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 218 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 219 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 
