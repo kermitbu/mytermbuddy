@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-64：右键菜单 Esc 消费导致 IME 组字态卡住、全键盘无响应
+- 背景/动机：DEF-53 为让 Esc 只关闭右键菜单而不向 shell 发 ESC，在 `onGlobalKeydown` 捕获阶段消费并 `stopPropagation`；若当时 IME 处于组字态，`onKeydown` 的 `isDismissKey` 复位不会执行，`composing` 保持 true，导致后续所有按键被组字守卫吞掉。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 抽出 `resetImeComposing(reason)` 统一复位 `composing`、`imeEndedAt`、`imeEndedStamp`、`imeInputGuardUntil` 与 IME 承载层 value；`onKeydown` 的 Esc / Alt+H / Ctrl+C 复位复用该函数；`onGlobalKeydown` 菜单 Esc 分支在消费 Esc 前同步调用 `resetImeComposing("ctx_menu_esc")`。
+- 约束与权衡：仅统一组字复位入口，Esc 仍不向 shell 透传；不改变普通组字输入与 Ctrl+C 中断语义；不新增 IPC / 依赖 / 快捷键。
+- 知识同步：`.agents/knowledge/defects.md` DEF-64 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 组字态打开右键菜单按 Esc 后中文输入与回车正常；AC2 Esc 只关菜单不向 shell 发 ESC；AC3 常规组字 Esc 取消不回归。
+
 ## 2026-12-25 终端新增编辑器式矩形列选择（Alt+左键拖拽）
 - 需求要点：在终端画布增加类似编辑器的列/块选择，可跨行选中固定列区间并高亮、复制；触发为 `Alt+左键拖拽`，语义为矩形块选区，选中后仅做高亮与复制（不做不连续多列、批量替换或写入终端）。
 - 关键改动点：`frontend/src/components/TerminalCanvas.vue` 选区结构增 `column` 标记；`normSelection` 列模式按行列各自取最小/最大值；绘制、`copySelection`、`buildMarkInputs` 增列模式分支（每行固定 `[c0,c1)`、保留行内空格不裁行尾以维持列对齐、折行续行独立输出、折叠条与隐藏行不参与）；`onMouseDown` 识别 `Alt+左键`，`onMouseMove` 与 `snapColumnToChar` 吸附双宽字符边界；自动滚屏保留列焦点列；`Esc` 清除列选区。
@@ -205,18 +212,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-32 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 固定会话重启后右栏上次面板与显隐恢复；AC2 左栏非 sessions 面板恢复；AC3 无固定连接启动不出现空侧栏。
 
-## 2026-12-25 修复 DEF-31：切换主标签主机后子标签栏溢出箭头不刷新
-- 背景/动机：同 pane 切换主机后可见子标签集合变化，但 `contentKey` 只含全部 tab、`activeKey` watch 只滚入激活标签，溢出箭头残留或缺失。
-- 关键改动点：`frontend/src/components/PaneView.vue` `contentKey` 加入活动标签的 `hostKeyOf`；`frontend/src/lib/tabBarScroll.ts` `activeKey` watch 在 `revealActiveTab()` 后同步调用 `updateScrollHints()`。
-- 约束与权衡：共用 `useTabBarScroll` 的文件穿梭子标签栏同样受益；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-31 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 A→B 后箭头隐藏；AC2 B→A 后箭头按需显示且激活 tab 可见；AC3 同主机内切换与增删 tab 不回归。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 239 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 240 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

@@ -4317,6 +4317,16 @@ const onActualInput = () => {
   scrollToPrompt();
 };
 
+/** 复位输入法组字态：Esc / Alt+H / Ctrl+C / 右键菜单 Esc 共用，避免 composing 卡住吞掉后续按键 */
+const resetImeComposing = (reason: string) => {
+  composing = false;
+  imeEndedAt = 0;
+  imeEndedStamp = 0;
+  imeInputGuardUntil = Date.now() + 30;
+  if (imeEl.value) imeEl.value.value = "";
+  ct(`IME_DISMISS ${reason}`);
+};
+
 const onKeydown = (e: KeyboardEvent) => {
   // SSH 断开态：会话已不存在，忽略全部按键（遮罩接管交互，重连后恢复输入）
   if (props.disconnected) return;
@@ -4336,12 +4346,7 @@ const onKeydown = (e: KeyboardEvent) => {
   // 不 preventDefault，把 Esc 交还输入法完成取消组字。
   const isDismissKey = e.key === "Escape" || (e.altKey && e.key.toLowerCase() === "h");
   if (composing && (isDismissKey || isInterrupt)) {
-    composing = false;
-    imeEndedAt = 0;
-    imeEndedStamp = 0;
-    imeInputGuardUntil = Date.now() + 30;
-    if (imeEl.value) imeEl.value.value = "";
-    ct(isInterrupt ? "IME_DISMISS ctrl_c" : "IME_DISMISS composing_reset");
+    resetImeComposing(isInterrupt ? "ctrl_c" : "composing_reset");
     if (isDismissKey) return;
   }
   // IME 组字中（拼音/仮名尚未上屏）：不能 preventDefault，否则输入法候选窗与上屏被打断，
@@ -6230,7 +6235,9 @@ const onGlobalKeydown = (e: KeyboardEvent) => {
     return;
   }
   if (e.key === "Escape" && ctxMenu.value) {
-    // 菜单打开时消费 Esc，避免继续传到 IME 承载层被当作终端输入/清行缓冲
+    // 菜单打开时消费 Esc，避免继续传到 IME 承载层被当作终端输入/清行缓冲；
+    // 同时复位可能卡住的组字态，否则后续按键会被 onKeydown 的 composing 守卫全吞（DEF-64）
+    if (composing) resetImeComposing("ctx_menu_esc");
     e.preventDefault();
     e.stopPropagation();
     closeCtxMenu();

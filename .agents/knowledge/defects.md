@@ -98,7 +98,7 @@
 | DEF-61 | P3 | 已修复 | 断线会话仍可被文件面板/拖拽写入路径 | `TerminalCanvas.vue` |
 | DEF-62 | P1 | 已修复 | 编译输出视口停在历史上方或 IME 组字态时 Ctrl+C 无法中断程序 | `TerminalCanvas.vue` |
 | DEF-63 | P2 | 待修复 | 输入队列满时 Ctrl+C 被丢新策略静默丢弃 | `session/mod.rs`、`local.rs`、`TerminalCanvas.vue` |
-| DEF-64 | P1 | 待修复 | 右键菜单打开时 Esc 被捕获消费导致 `composing` 复位失效后全键盘无响应 | `TerminalCanvas.vue` |
+| DEF-64 | P1 | 已修复 | 右键菜单打开时 Esc 被捕获消费导致 `composing` 复位失效后全键盘无响应 | `TerminalCanvas.vue` |
 | DEF-65 | P2 | 待修复 | 无组字态下 `keyCode=229` 吞掉 Enter/Backspace/方向键等非空格按键 | `TerminalCanvas.vue` |
 | DEF-66 | P2 | 待修复 | AI 模式下组字态 Ctrl+C 既不退出 AI 也不发中断 | `TerminalCanvas.vue` |
 | DEF-67 | P2 | 待修复 | 右键菜单外点击关闭后未归还终端焦点，后续按键无响应 | `TerminalCanvas.vue` |
@@ -1288,7 +1288,7 @@
 - 修复记录：
 
 ### DEF-64（P1）右键菜单打开时 Esc 被捕获消费，导致 `composing` 复位失效后全键盘无响应
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（Ctrl+C 无反应专项审读，关联 DEF-53 修复的交互风险）
 - 影响范围：IME 组字态下打开终端右键菜单并按 Esc 关闭的场景
 - 涉及位置：`frontend/src/components/TerminalCanvas.vue` `onGlobalKeydown`（:6182-6188，DEF-53 新增 `stopPropagation`）、`onKeydown` `isDismissKey` 复位（:4318-4331）与 `if (composing) return`（:4341）
@@ -1298,6 +1298,9 @@
 - 修复方向：在 `onGlobalKeydown` 消费 Esc 时同步复位 `composing`（与 `isDismissKey` 共用同一复位逻辑），或让 `onKeydown` 在菜单打开时也能收到 Esc 的复位信号。
 - 验收标准：AC1 组字态打开右键菜单按 Esc 后，中文输入与回车正常响应；AC2 DEF-53「Esc 只关菜单不向 shell 发 ESC」不回归；AC3 常规组字 Esc 取消不回归。
 - 修复记录：
+  - 根因确认：DEF-53 将菜单 Esc 在捕获阶段 `preventDefault/stopPropagation` 消费，冒泡阶段 `onKeydown` 的 `isDismissKey` 复位不执行，`composing` 持续为 true，后续按键被组字守卫吞掉。
+  - 实际改动落点：`frontend/src/components/TerminalCanvas.vue` 抽出 `resetImeComposing(reason)` 供 Esc / Alt+H / Ctrl+C 与菜单 Esc 共用；`onGlobalKeydown` 菜单 Esc 分支在消费 Esc 前若 `composing` 为真则调用 `resetImeComposing("ctx_menu_esc")`，并同步清空 IME 承载层与组字守卫计时。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 组字态打开右键菜单按 Esc 后中文输入与回车正常；AC2 Esc 只关菜单不向 shell 发 ESC；AC3 常规组字 Esc 取消不回归。
 
 ### DEF-65（P2）无组字态下 `keyCode=229` 吞掉 Enter/Backspace/方向键等非空格按键
 - 状态：待修复
