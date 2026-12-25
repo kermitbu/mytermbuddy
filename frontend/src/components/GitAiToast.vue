@@ -10,6 +10,14 @@ import { useGitAiStore } from "../stores/gitAiStore";
 import { t } from "../lib/i18n";
 
 const gitAi = useGitAiStore();
+
+/** 功能号输入框回车生成：IME 组字确认交给输入法上屏，不触发生成 */
+const onIssueEnter = (e: KeyboardEvent) => {
+  if (e.isComposing || e.keyCode === 229) return;
+  e.stopPropagation();
+  e.preventDefault();
+  void gitAi.generate();
+};
 </script>
 
 <template>
@@ -47,7 +55,7 @@ const gitAi = useGitAiStore();
           spellcheck="false"
           :disabled="gitAi.loading"
           :placeholder="t('gitai.toast.issuePlaceholder')"
-          @keydown.enter.stop.prevent="gitAi.generate()"
+          @keydown.enter="onIssueEnter"
         />
       </label>
 

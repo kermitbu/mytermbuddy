@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-60：Git 提交气泡功能号输入框回车补 IME 组字守卫
+- 背景/动机：`@keydown.enter.stop.prevent` 无 `isComposing` 判断，中文输入法选词回车被当成生成提交信息并阻止上屏。
+- 关键改动点：`frontend/src/components/GitAiToast.vue` 新增 `onIssueEnter`，先判断 `e.isComposing || e.keyCode === 229` 直接放行，非组字回车才 `stopPropagation`/`preventDefault` 并调用 `gitAi.generate()`。
+- 约束与权衡：只改功能号输入框的回车处理，按钮点击与其它交互不变；不新增依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-60 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 中文输入法选词回车不触发生成且文字正常上屏；AC2 上屏后回车触发生成；AC3 英文直接输入回车不回归。
+
 ## 2026-12-25 修复 DEF-59：历史前缀树删除高频项后不回补候选
 - 背景/动机：每个节点建树时把 `hits` 截断到 `SUGGEST_CAP=16`，排名 17+ 的条目从未入树；删除靠前条目后无法补位，补全候选变少甚至漏掉仍存在的历史命令。
 - 关键改动点：`frontend/src/lib/historyTrie.ts` 节点改为保留按 `useCount` 降序的全量候选索引，`placeHit` 去掉容量截断，`suggest` 在过滤后按 `min(limit, SUGGEST_CAP)` 截断；`remove` 从全量索引中移除后，排名靠后的条目自动按序补位。
@@ -205,18 +212,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-28 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 切换面板后无旧 thumb 残留；AC2 旧监听器与 Observer 释放；AC3 侧栏收起展开与卸载清理不回归。
 
-## 2026-12-25 修复 DEF-27：单 tab pane 拆分无分屏且终端重挂载
-- 背景/动机：单 tab pane 右键拆分或拖到自身边缘时，先插 split 再摘走源 leaf 唯一 tab，空 leaf 被自动收缩，导致分屏消失且 PaneView/TerminalCanvas 重挂载丢失本地视图状态。
-- 关键改动点：`frontend/src/stores/paneStore.ts` `splitTab` 与 `dropOnPane` 边缘分支在源 leaf 仅 1 个 tab 时插入空 leaf、保留原 leaf 的 tab（不调 `takeTab`），活动 pane 留在原 leaf；多 tab 分支不变。
-- 约束与权衡：新 pane 为空态，用户可点「+」新建终端；不复制后端会话，避免产生意外登录；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-27 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 单 tab 右键向右/向下拆分形成两个 pane 且原终端不重挂载；AC2 单 tab 拖到自身边缘行为一致；AC3 多 tab 拆分与空 leaf 收缩不回归。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 235 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 236 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

@@ -94,7 +94,7 @@
 | DEF-57 | P3 | 已修复 | Ctrl+A 全选漏掉最后一列 | `TerminalCanvas.vue` |
 | DEF-58 | P3 | 已修复 | `eventCombo` 用 Shift 后的 `e.key`，配置 Shift+数字/标点组合永不命中 | `shortcuts.ts` |
 | DEF-59 | P3 | 已修复 | 历史前缀树容量截断后，删除高频项不会回补候选 | `historyTrie.ts` |
-| DEF-60 | P3 | 待修复 | Git 提交气泡功能区回车未过滤 IME 组字（待探针确认） | `GitAiToast.vue` |
+| DEF-60 | P3 | 已修复 | Git 提交气泡功能区回车未过滤 IME 组字（待探针确认） | `GitAiToast.vue` |
 | DEF-61 | P3 | 待修复 | 断线会话仍可被文件面板/拖拽写入路径 | `TerminalCanvas.vue` |
 
 登记基线：2026-12-18，`dev` 分支工作区（DEF-19 涉及位置行号以 2026-12-24 工作区为基线；DEF-23 起以 2026-12-25 评审清单核对时的代码为基线，评审原文中重复出现的 F-01~F-12 编号按组区分，其中「群发栏重复触发」两条已合并为 DEF-48）。
@@ -1224,7 +1224,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过；Node 直接加载 `historyTrie.ts` 验证 20 条同前缀条目删除前 3 条后 `suggest("git ", 16)` 返回 16 条且包含第 19 条补位，无重复、无已删项，删除不存在条目不改变候选。AC1-AC3 需实机确认——检查点：① 历史面板删除高频条目后输入前缀按频度补位至上限；② 删除不存在条目不影响候选；③ 常规插入/排序/大小写不敏感不回归。
 
 ### DEF-60（P3）Git 提交气泡功能区回车未过滤 IME 组字
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：Git 提交信息 AI 气泡的功能号输入框
 - 涉及位置：`frontend/src/components/GitAiToast.vue` 输入框（基线 :50）
@@ -1234,6 +1234,9 @@
 - 修复方向：显式 keydown 处理函数先判断 `e.isComposing || e.keyCode === 229` 放行，再 `stop.prevent` 触发生成。
 - 验收标准：AC1 中文输入法选词回车不触发生成且文字正常上屏；AC2 上屏后非组字回车触发生成；AC3 英文直接输入回车不回归。
 - 修复记录：
+  - 根因确认：`@keydown.enter.stop.prevent` 未区分 IME 组字态，候选确认回车被拦截并触发生成。
+  - 实际改动落点：`frontend/src/components/GitAiToast.vue` 新增 `onIssueEnter`，`isComposing`/`keyCode===229` 直接放行，否则阻止默认与冒泡后调用 `gitAi.generate()`。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 中文输入法选词回车不上屏被拦截、不触发生成；② 上屏后回车触发生成；③ 英文直接输入回车不回归。
 
 ### DEF-61（P3）断线会话仍可被文件面板/拖拽写入路径
 - 状态：待修复
