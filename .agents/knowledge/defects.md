@@ -60,7 +60,7 @@
 | DEF-23 | P1 | 已修复 | 设置页退出侧栏时 `selectPanel` 与页面 watcher 相互覆盖 | `panelStore.ts` |
 | DEF-24 | P2 | 已修复 | 设置/反馈页期间布局快捷键或标题栏按钮可展开侧栏，退出后被旧快照覆盖 | `panelStore.ts`、`TitleBar.vue` |
 | DEF-25 | P2 | 已修复 | 拖拽非激活面板到另一侧时原侧栏被无条件收起 | `panelStore.ts` |
-| DEF-26 | P2 | 待修复 | 跨 pane 拖 tab 到另一 pane 的 tab 上 drop 被吞掉无移动 | `PaneView.vue`、`paneStore.ts` |
+| DEF-26 | P2 | 已修复 | 跨 pane 拖 tab 到另一 pane 的 tab 上 drop 被吞掉无移动 | `PaneView.vue`、`paneStore.ts` |
 | DEF-27 | P2 | 待修复 | 单 tab pane 上拆分或拖到自身边缘无分屏且终端重挂载 | `paneStore.ts` |
 | DEF-28 | P2 | 待修复 | 侧栏切换面板后旧面板自绘滚动条 thumb/监听器泄漏并可能残留 | `SidePanel.vue`、`overlayScrollbar.ts` |
 | DEF-29 | P2 | 待修复 | 侧栏双轴滚动容器只有竖向自绘滚动条，横向不可见也不可拖 | `SidePanel.vue` |
@@ -714,7 +714,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 左栏 sessions active 时把 search 拖到右侧，左栏仍可见；② 拖走旧栏唯一 active 面板时旧栏收起；③ 目标栏展开并显示被拖面板。
 
 ### DEF-26（P2）跨 pane 拖 tab 到另一 pane 的 tab 上 drop 被吞掉无移动
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：多分屏场景下 tab 拖拽重排/移动
 - 涉及位置：`frontend/src/components/PaneView.vue` `.t-tab` `@drop.stop`（基线 :590）、`onTabDrop`（基线 :305-308）；`frontend/src/stores/paneStore.ts` `dropOnTab`（基线 :1367-1373）
@@ -724,6 +724,9 @@
 - 修复方向：跨 pane 落到 tab 上时委托 pane 级移动/分屏处理，或不在校验前清空 `dragPayload`。
 - 验收标准：AC1 拖 pane A tab 到 pane B tab 上后 tab 出现在 pane B；AC2 同 pane 内拖到另一 tab 上仍按原顺序重排；AC3 放置指示与 `dragPayload` 正确清理。
 - 修复记录：
+  - 根因确认：`dropOnTab` 在跨 pane 判断前先清空 `dragPayload`，且 `.t-tab` 的 `@drop.stop` 截断冒泡，导致 pane 级 drop 兜底也拿不到载荷。
+  - 实际改动落点：`frontend/src/stores/paneStore.ts` `dropOnTab` 仅在同 pane 分支提前清载荷；跨 pane 时把 `dropHint` 设为 `{ paneId: targetPaneId, edge: "center" }` 并复用 `dropOnPane(targetPaneId)` 完成移动，再清理 `dragPayload`。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 拖 pane A tab 到 pane B tab 上后 tab 出现在 pane B；② 同 pane 重排不变；③ 拖拽高亮与载荷正确清理。
 
 ### DEF-27（P2）单 tab pane 上拆分或拖到自身边缘无分屏且终端重挂载
 - 状态：待修复

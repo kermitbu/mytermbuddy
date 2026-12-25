@@ -1366,11 +1366,17 @@ export const usePaneStore = defineStore("pane", () => {
    */
   const dropOnTab = (targetPaneId: string, targetTabId: string) => {
     const payload = dragPayload;
-    dragPayload = null;
-    dropHint.value = null;
     if (!payload) return;
     const { paneId: fromPaneId, tabId: fromTabId } = payload;
-    if (fromPaneId !== targetPaneId) return; // 跨 pane：交给 pane 级 drop
+    if (fromPaneId !== targetPaneId) {
+      // 跨 pane 落到目标 tab 上：不吞掉 drop，按中心移动复用 pane 级 drop 逻辑
+      dropHint.value = { paneId: targetPaneId, edge: "center" };
+      dropOnPane(targetPaneId);
+      dragPayload = null;
+      return;
+    }
+    dragPayload = null;
+    dropHint.value = null;
     const leaf = findLeaf(root.value, targetPaneId);
     if (!leaf) return;
     const fromIdx = leaf.tabs.findIndex((t) => t.id === fromTabId);

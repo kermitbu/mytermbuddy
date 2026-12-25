@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-26：跨 pane 拖 tab 到目标 tab 上 drop 被吞
+- 背景/动机：跨 pane 拖 tab 落到另一 pane 的 tab 上时，`dropOnTab` 先清 `dragPayload` 再返回，叠加 `.t-tab` 的 `@drop.stop`，导致 tab 不移动且目标 pane 高亮残留。
+- 关键改动点：`frontend/src/stores/paneStore.ts` `dropOnTab` 仅在同 pane 分支提前清载荷；跨 pane 分支以中心落点复用 `dropOnPane` 完成移动后再清理载荷与高亮。
+- 约束与权衡：只改 tab 落点分支，不改同 pane 重排与边缘分屏；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-26 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 跨 pane 拖到目标 tab 上 tab 成功移入；AC2 同 pane 重排不回归；AC3 放置指示与载荷正确清理。
+
 ## 2026-12-25 修复 DEF-25：拖拽非激活面板到另一侧时收起原侧栏
 - 背景/动机：`dockPanel` 无条件把旧侧栏置为隐藏，导致从左栏拖走非激活的 search 图标后，仍 active 的 sessions 所在左栏一同消失。
 - 关键改动点：`frontend/src/stores/panelStore.ts` `dockPanel` 仅在旧侧拖走后已无 active 面板时才收起旧栏，目标栏仍展开并激活被拖面板。
@@ -306,21 +313,11 @@ computing gzip size...
 - 知识同步：`.agents/knowledge/frontend-map.md` 的 `TerminalCanvas.vue` 条目补充模糊 cd 的基准目录退化、缓存复用、SSH 等待上限与改写判定口径；`ipc-and-events.md` 无 command / event 变化，无需改动。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认（AC）：①SSH `cd ` 出现远端当前目录下的子目录幽灵提示，与本机一致；②SSH `cd /tmp && ls` 后再 `cd ` 列出 `/tmp` 子目录；③SSH 单独命中时直接进入目标目录、并列时弹「选一个目录」，慢链路下仍生效；④SSH 快速输入后立即回车（回显未追上）仍命中模糊跳转；⑤打字时幽灵/浮层始终贴合已输入内容末尾；⑥远端 SFTP 不可用时不做改写、回车正常执行原命令。
 
-## 2026-12-20 文件穿梭复制过程中实时刷新目标侧
-- 背景/动机：复制大目录（node_modules 量级）要跑数分钟，而目标栏只在「下发任务瞬间」与「整批结束」各刷新一次；下发瞬间的刷新往往早于后端建目录，于是用户看到的是「进度已 65%、右边还是复制前的旧内容」，误以为没有复制过去。
-- 关键改动点：`frontend/src/stores/dirCompareStore.ts`
-  - `browse` 新增 `silent` 选项：静默刷新不动 path / loading、不清空旧条目、失败不弹提示，避免复制过程中目标栏反复闪 loading；
-  - 新增 `scheduleTargetRefresh` / `refreshTargetQuietly` / `stopLiveRefresh`：每条进度事件排队一次静默刷新，按 `LIVE_REFRESH_INTERVAL_MS`（800ms）节流，计时器在途时复用；
-  - 触发点改为 `shuttle` 启动后与 `onProgress` 中调用，`onDone` / `onError` / `releaseTab` / `unbindEvents` 统一停止计时；`shuttle` 里原来的「启动瞬间全量刷新」由静默刷新替代。
-- 约束与权衡：刷新只针对「当前仍停在落点目录、且该侧没有列目录在途」的目标栏——用户复制期间主动进入别的目录时不会被拽回落点；远端目标每 800ms 一次 READDIR 是单层目录，开销可控，不至于拖慢传输；结束时的 `refreshAfterTransfer` 仍做一次全量刷新补齐收尾条目。
-- 知识同步：`.agents/knowledge/frontend-map.md` 的 `dirCompareStore.ts` 条目补充目标侧刷新策略；`architecture.md` / `ipc-and-events.md` 无行为变化，无需改动。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①复制大目录过程中目标栏每约 0.8s 出现新目录/文件，且不闪 loading、不丢滚动位置；②复制结束目标栏条目完整；③复制中在目标栏进入其它目录不会被拽回；④取消或失败后不再刷新且提示保留。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 204 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 205 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 
