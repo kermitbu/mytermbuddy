@@ -329,6 +329,12 @@ export const usePanelStore = defineStore("panel", () => {
     // 就切回去（页面 tab 保留，可从标题栏顶层标签再切回），只剩页面 tab 就直接关掉它；
     // 随后的激活逻辑再展开侧栏，避免页面与侧栏并存
     if (isPageTab(pane.activeTabKind)) {
+      // 同步修正退出快照：activeTabKind 的 pre watcher 会在退出页面后异步恢复显隐，
+      // 若不把用户点选的侧栏写入快照，恢复动作会覆盖本次 selectPanel 的展开结果
+      if (sidebarBeforePage) {
+        if (target.dockSide === "left") sidebarBeforePage.left = true;
+        else sidebarBeforePage.right = true;
+      }
       const paneId = pane.activePaneId;
       const rest = pane
         .collectTabs()

@@ -2,6 +2,49 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-23：设置页退出侧栏时快照覆盖用户点选
+- 背景/动机：设置/反馈/文件穿梭页激活时点击不在进入前快照上的侧栏图标， 同步展开目标栏后被  的异步恢复覆盖。
+- 关键改动点：  在退出页面型标签前按  同步修正 ，使 watcher 恢复结果与用户点选一致。
+- 约束与权衡：只改快照修正，不重构页面退出流程；不新增 IPC / 配置 / 快捷键 / 依赖。
+- 知识同步： DEF-23 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：[36mvite v7.3.8 [32mbuilding client environment for production...[36m[39m
+transforming...
+[32m✓[39m 193 modules transformed.
+rendering chunks...
+computing gzip size...
+[2mdist/[22m[32mindex.html                                       [39m[1m[2m    1.96 kB[22m[1m[22m[2m │ gzip:   1.20 kB[22m
+[2mdist/[22m[32massets/AdwaitaMonoNerdFont-Regular-ChC3DhY8.ttf  [39m[1m[2m4,072.54 kB[22m[1m[22m
+[2mdist/[22m[35massets/BroadcastBar-Bj5rwS-_.css                 [39m[1m[2m    1.30 kB[22m[1m[22m[2m │ gzip:   0.52 kB[22m
+[2mdist/[22m[35massets/SearchPanel-Bjvldz3t.css                  [39m[1m[2m    3.95 kB[22m[1m[22m[2m │ gzip:   1.07 kB[22m
+[2mdist/[22m[35massets/ResourceMonitorPanel-FBuZdfH6.css         [39m[1m[2m    4.14 kB[22m[1m[22m[2m │ gzip:   1.11 kB[22m
+[2mdist/[22m[35massets/DirComparePanel-Bm_5V13w.css              [39m[1m[2m    5.53 kB[22m[1m[22m[2m │ gzip:   1.35 kB[22m
+[2mdist/[22m[35massets/FeedbackPage-xKDHK6ku.css                 [39m[1m[2m    5.54 kB[22m[1m[22m[2m │ gzip:   1.40 kB[22m
+[2mdist/[22m[35massets/CommandHistoryPanel-B2B2Wf7Z.css          [39m[1m[2m    7.38 kB[22m[1m[22m[2m │ gzip:   1.69 kB[22m
+[2mdist/[22m[35massets/BroadcastTargetDialog-E4yShi54.css        [39m[1m[2m    7.61 kB[22m[1m[22m[2m │ gzip:   1.62 kB[22m
+[2mdist/[22m[35massets/SshKeysPanel-K4lPWdgM.css                 [39m[1m[2m    8.27 kB[22m[1m[22m[2m │ gzip:   1.74 kB[22m
+[2mdist/[22m[35massets/SettingsPage-qvWWF_Gh.css                 [39m[1m[2m   10.06 kB[22m[1m[22m[2m │ gzip:   2.11 kB[22m
+[2mdist/[22m[35massets/SftpPanel-BFlh0Uzc.css                    [39m[1m[2m   10.14 kB[22m[1m[22m[2m │ gzip:   2.07 kB[22m
+[2mdist/[22m[35massets/QuickCommandsPanel-CcG3RQHZ.css           [39m[1m[2m   10.89 kB[22m[1m[22m[2m │ gzip:   2.09 kB[22m
+[2mdist/[22m[35massets/PaneView-CMPu09WQ.css                     [39m[1m[2m   12.77 kB[22m[1m[22m[2m │ gzip:   2.72 kB[22m
+[2mdist/[22m[35massets/index-D1_IZmSR.css                        [39m[1m[2m   87.83 kB[22m[1m[22m[2m │ gzip:  10.92 kB[22m
+[2mdist/[22m[36massets/index-DHd-4UdG.js                         [39m[1m[2m    0.28 kB[22m[1m[22m[2m │ gzip:   0.18 kB[22m
+[2mdist/[22m[36massets/BroadcastBar-iC1te7Qh.js                  [39m[1m[2m    1.52 kB[22m[1m[22m[2m │ gzip:   0.85 kB[22m
+[2mdist/[22m[36massets/BroadcastTargetDialog-DYFF0zrq.js         [39m[1m[2m    3.89 kB[22m[1m[22m[2m │ gzip:   1.51 kB[22m
+[2mdist/[22m[36massets/FeedbackPage-IDXnf09J.js                  [39m[1m[2m    5.93 kB[22m[1m[22m[2m │ gzip:   2.34 kB[22m
+[2mdist/[22m[36massets/SearchPanel-BMFPN6vs.js                   [39m[1m[2m    6.40 kB[22m[1m[22m[2m │ gzip:   2.84 kB[22m
+[2mdist/[22m[36massets/ResourceMonitorPanel-C2UaEoJy.js          [39m[1m[2m    7.29 kB[22m[1m[22m[2m │ gzip:   2.75 kB[22m
+[2mdist/[22m[36massets/QuickCommandsPanel-DpYrFHev.js            [39m[1m[2m    9.24 kB[22m[1m[22m[2m │ gzip:   3.15 kB[22m
+[2mdist/[22m[36massets/CommandHistoryPanel-DF9UVq-u.js           [39m[1m[2m   10.14 kB[22m[1m[22m[2m │ gzip:   3.97 kB[22m
+[2mdist/[22m[36massets/SshKeysPanel-C_c99OLo.js                  [39m[1m[2m   12.43 kB[22m[1m[22m[2m │ gzip:   3.44 kB[22m
+[2mdist/[22m[36massets/DirComparePanel-mlGDGrX5.js               [39m[1m[2m   18.62 kB[22m[1m[22m[2m │ gzip:   5.73 kB[22m
+[2mdist/[22m[36massets/SftpPanel-2APevUaJ.js                     [39m[1m[2m   20.23 kB[22m[1m[22m[2m │ gzip:   6.84 kB[22m
+[2mdist/[22m[36massets/SettingsPage-BMnJNgrP.js                  [39m[1m[2m   33.31 kB[22m[1m[22m[2m │ gzip:   7.86 kB[22m
+[2mdist/[22m[36massets/vendor-CZ5olHPN.js                        [39m[1m[2m   88.27 kB[22m[1m[22m[2m │ gzip:  34.79 kB[22m
+[2mdist/[22m[36massets/markdown-Batl8HiF.js                      [39m[1m[2m   91.04 kB[22m[1m[22m[2m │ gzip:  30.06 kB[22m
+[2mdist/[22m[36massets/PaneView-DoFsIiFA.js                      [39m[1m[2m  101.54 kB[22m[1m[22m[2m │ gzip:  34.69 kB[22m
+[2mdist/[22m[36massets/index-sdjhM7xj.js                         [39m[1m[2m  360.02 kB[22m[1m[22m[2m │ gzip: 114.99 kB[22m
+[32m✓ built in 5.98s[39m（vue-tsc 零 error）通过。需实机确认：AC1 设置页点非快照侧栏图标后目标栏展开且目标面板激活；AC2 仅剩页面 tab 时点侧栏图标退出并展开目标栏；AC3 常规切回终端的快照恢复不回归。
+
 ## 2026-12-25 密码库新增 XTerminal 格式导出
 - 需求要点：密码库支持导出，格式兼容 XTerminal 导出的 `key=value` 明文文本；经确认以密码库条目为数据源、绑定主机取地址/端口/名称、未绑定主机 `host` 留空，导出前弹窗二次确认并预览，支持复制到剪贴板或保存为 .txt。
 - 关键改动点：
@@ -277,18 +320,11 @@
 - 知识同步：`.agents/knowledge/frontend-map.md` 更新 `DirComparePanel.vue` 底栏两行结构与进度口径。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①多文件复制时进度条按条目推进而不是每个文件都从 0 开始；②百分比在复制过程中单调前进（除展开发现新文件时短暂回落）；③第二行左侧显示当前文件、右侧显示已完成/进行中/耗时/速度且不互相挤压；④完成后进度条满格、第二行显示「复制完成」；⑤中途取消时进度条停留实际比例。
 
-## 2026-12-20 文件穿梭栏头按钮按可用性置灰
-- 背景/动机：未选择主机或列表还没内容时，「上级 / 全选 / 显示隐藏」仍可点击，点了没有任何反应，容易误以为功能失效。
-- 关键改动点：`frontend/src/components/DirComparePanel.vue` 新增 `canGoUp` / `canSelectAll` / `canToggleHidden`，左右两栏三个图标按钮加 `:disabled`（复用既有 `.dc-icon-btn:disabled` 降透明度样式）：上级要求已选主机且 `parentPath(current) !== current`（根 `/` 与盘符列表没有更上层）；全选要求已连接、不在加载中且本侧有条目；显示隐藏只要求已连接且不在加载中。
-- 约束与权衡：显示隐藏**不**依赖条目数——若依赖，当目录里只有隐藏项、列表为空时按钮会一直禁用，用户反而永远打不开开关；路径输入框不置灰（未选主机时回车由 `openSidePath` 自行拦截）。
-- 知识同步：`frontend-map.md` 已描述的栏头行为不含禁用条件，无需改动；其余篇目无影响。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①新建子标签时两侧三个按钮均为灰色不可点；②选中主机并列出根目录后「全选」可用；③进入子目录后「上级」可用，停在盘符列表/根目录时不可用；④空目录里「显示隐藏」仍可点击并能切换。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 198 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 199 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

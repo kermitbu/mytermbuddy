@@ -57,7 +57,7 @@
 | DEF-20 | P3 | 已修复 | 多行提示符下最后一条命令的输出竖线多画到提示符首行，折叠时也会吞掉提示符首行 | `TerminalCanvas.vue` |
 | DEF-21 | P2 | 已修复 | SSH 连接远端后提示符处泄漏注入的 `__mt_uid()` 钩子命令原文（readline 折行长行回显） | `session/ssh.rs` |
 | DEF-22 | P2 | 已修复 | 输入 `clear`/`cls` 后内容已清但左侧竖线未重绘，出现很长的竖线或长度错位 | `TerminalCanvas.vue`、`terminal/mod.rs` |
-| DEF-23 | P1 | 待修复 | 设置页退出侧栏时 `selectPanel` 与页面 watcher 相互覆盖 | `panelStore.ts` |
+| DEF-23 | P1 | 已修复 | 设置页退出侧栏时 `selectPanel` 与页面 watcher 相互覆盖 | `panelStore.ts` |
 | DEF-24 | P2 | 待修复 | 设置/反馈页期间布局快捷键或标题栏按钮可展开侧栏，退出后被旧快照覆盖 | `panelStore.ts`、`TitleBar.vue` |
 | DEF-25 | P2 | 待修复 | 拖拽非激活面板到另一侧时原侧栏被无条件收起 | `panelStore.ts` |
 | DEF-26 | P2 | 待修复 | 跨 pane 拖 tab 到另一 pane 的 tab 上 drop 被吞掉无移动 | `PaneView.vue`、`paneStore.ts` |
@@ -669,7 +669,7 @@
   - 验证：`rustfmt --check src/terminal/mod.rs`、`cargo check`、`cargo clippy --target-dir target/check --all-targets --all-features -- -D warnings`（零 warning）、`cargo test --no-default-features --target-dir target/check`（160 passed / 0 failed / 3 ignored，含新增 `clear_seq_advances_only_on_clear`）、`npm --prefix ./frontend run build`（vue-tsc 零 error）均通过。需实机确认：AC1-AC3 检查点——① 本地 Git Bash / CMD / PowerShell 执行 `clear`/`cls` 后无残留长竖线，随后 `ls` 竖线完整；② SSH `clear` 后同样正常；③ 折叠与字符高亮在清屏后不贴错行；④ `clear -x` 保留旧命令竖线，UI 清屏快捷键不回归。
 
 ### DEF-23（P1）设置页退出侧栏时 `selectPanel` 与页面 watcher 相互覆盖
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：设置/反馈/文件穿梭页激活期间点击侧栏面板图标或走命令中心打开面板
 - 涉及位置：`frontend/src/stores/panelStore.ts` `watch(() => pane.activeTabKind)`（基线 :279-294）、`selectPanel`（基线 :328-355）
@@ -679,6 +679,9 @@
 - 修复方向：把「退出页面→恢复快照」与「用户主动选择面板」统一到同一入口/同一次同步流程，避免异步快照覆盖。
 - 验收标准：AC1 设置页点非快照侧栏图标后目标侧栏可见且目标面板激活；AC2 仅剩页面 tab 时点侧栏图标退出页面并展开目标栏；AC3 常规切回终端的快照恢复不回归。
 - 修复记录：
+  - 根因确认：`selectPanel` 同步展开目标侧栏后，`watch(() => pane.activeTabKind)`（默认 pre）才按 `sidebarBeforePage` 恢复显隐，覆盖本次选择。
+  - 实际改动落点：`frontend/src/stores/panelStore.ts` `selectPanel` 在退出页面型标签前，按 `target.dockSide` 同步修正 `sidebarBeforePage` 对应侧为 true，使 watcher 的恢复结果与用户点选一致。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 设置页点「快速命令」后右栏展开且左栏保持原显隐；② 仅剩页面 tab 时点侧栏图标退出并展开目标栏；③ 不点侧栏直接切回终端时仍按进入前快照恢复。
 
 ### DEF-24（P2）设置/反馈页期间布局快捷键或标题栏按钮可展开侧栏，退出后被旧快照覆盖
 - 状态：待修复
