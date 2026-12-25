@@ -123,6 +123,7 @@ export const zhDialogs: Record<string, string> = {
   "broadcast.tagHost": "主机",
   "broadcast.sentAll": "已群发到 {count} 台主机",
   "broadcast.sentPartial": "已送达 {count}/{total} 台（其余会话未就绪或队列满）",
+  "broadcast.sendFailed": "群发失败：{msg}",
   "broadcast.toCount": "群发到 {count} 台已连接主机",
   "broadcast.placeholder": "输入命令，回车群发到已勾选主机（Shift+Enter 换行）",
   "broadcast.sendTitle": "群发命令（回车）",

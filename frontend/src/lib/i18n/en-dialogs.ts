@@ -123,6 +123,7 @@ export const enDialogs: Record<string, string> = {
   "broadcast.tagHost": "Host",
   "broadcast.sentAll": "Broadcast sent to {count} hosts",
   "broadcast.sentPartial": "Delivered to {count}/{total} (the rest are not ready or their queue is full)",
+  "broadcast.sendFailed": "Broadcast failed: {msg}",
   "broadcast.toCount": "Broadcast to {count} connected hosts",
   "broadcast.placeholder": "Type a command and press Enter to broadcast to the selected hosts (Shift+Enter for a new line)",
   "broadcast.sendTitle": "Broadcast the command (Enter)",

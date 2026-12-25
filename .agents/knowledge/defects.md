@@ -82,7 +82,7 @@
 | DEF-45 | P2 | 待修复 | NewHostDialog 选择已存凭据异步结果乱序覆盖 | `NewHostDialog.vue` |
 | DEF-46 | P2 | 待修复 | SshKeysPanel 二次编辑凭据异步乱序/覆盖新建弹窗 | `SshKeysPanel.vue` |
 | DEF-47 | P2 | 待修复 | SshKeysPanel 生成/导入/凭据弹窗缺少防重复提交 | `SshKeysPanel.vue` |
-| DEF-48 | P1 | 待修复 | 群发栏可重复触发，且异步返回后清空新输入（含 IPC 失败未捕获） | `BroadcastBar.vue` |
+| DEF-48 | P1 | 已修复 | 群发栏可重复触发，且异步返回后清空新输入（含 IPC 失败未捕获） | `BroadcastBar.vue` |
 | DEF-49 | P2 | 待修复 | BroadcastTargetDialog 失效目标 key 残留导致计数/确认错乱 | `BroadcastTargetDialog.vue` |
 | DEF-50 | P2 | 待修复 | SftpPanel 双击/上级/回起始目录失败后保留失败路径 | `SftpPanel.vue` |
 | DEF-51 | P1 | 待修复 | 命令补全带前导空格时写入错误后缀并污染命令与历史 | `TerminalCanvas.vue` |
@@ -975,7 +975,7 @@
 - 修复记录：
 
 ### DEF-48（P1）群发栏可重复触发，且异步返回后清空新输入（IPC 失败未捕获）
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对；评审清单两组重复提出，已合并）
 - 影响范围：命令群发输入栏（`BroadcastBar.vue`）
 - 涉及位置：`frontend/src/components/BroadcastBar.vue` `sendBroadcast`（基线 :26-42）、模板（基线 :53-63）
@@ -985,6 +985,9 @@
 - 修复方向：加发送中锁并在 await 前快照/清空本次文本，发送按钮与回车在途禁用，catch 提示失败；另补 IME 组字判断（见 DEF-55）。
 - 验收标准：AC1 在途期间重复 Enter/点击不会重复发送；AC2 发送后立即清空本次内容且等待期间新输入保留；AC3 IPC 失败有错误提示且无未捕获 rejection；AC4 空输入不发送。
 - 修复记录：
+  - 根因确认：`sendBroadcast` 无在途锁、`broadcastInput.value = ""` 在 `await` 之后、且 `session.broadcastCommand` 的 rejection 未捕获。
+  - 实际改动落点：`frontend/src/components/BroadcastBar.vue` 新增 `sending` 锁与 `showSendTip`，在 await 前快照并清空本次文本、按钮在途禁用，catch 显示 `broadcast.sendFailed` 提示并 finally 释放锁；`frontend/src/lib/i18n/{zh,en}-dialogs.ts` 补失败文案。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC4 需实机确认——检查点：① 慢群发期间连按 Enter/点 ▶ 仅发送一次；② 发送后立即清空且等待期间新输入保留；③ IPC 失败显示提示且无控制台未捕获异常；④ 空输入或无目标不发送。
 
 ### DEF-49（P2）BroadcastTargetDialog 失效目标 key 残留导致计数/确认错乱
 - 状态：待修复

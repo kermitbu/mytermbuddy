@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-48：群发栏重复触发、异步清空新输入与失败未捕获
+- 背景/动机：群发命令在途时再次回车/点击会重复发送，await 后清空输入会抹掉等待期间新键入内容，IPC 失败产生未捕获 rejection 且无提示。
+- 关键改动点：`frontend/src/components/BroadcastBar.vue` 新增 `sending` 在途锁与 `showSendTip`，await 前快照并清空本次输入、按钮在途禁用，catch 提示失败并 finally 释放锁；`frontend/src/lib/i18n/{zh,en}-dialogs.ts` 补 `broadcast.sendFailed` 文案。
+- 约束与权衡：仅改群发栏提交编排，不改后端群发语义；IME 组字判断另见 DEF-55；不新增 IPC / 依赖 / 快捷键。
+- 知识同步：`.agents/knowledge/defects.md` DEF-48 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 在途重复 Enter/点击不重复发送；AC2 发送后立即清空且等待期间新输入保留；AC3 IPC 失败有提示且无未捕获异常；AC4 空输入/无目标不发送。
+
 ## 2026-12-25 修复 DEF-41：编辑凭据认证主机切回手动密码失效
 - 背景/动机：编辑 `authMethod=credential` 的 SSH 主机时手动输入新密码或点 × 清除凭据，保存后仍引用旧 `credentialId`，连接继续解析旧凭据密码。
 - 关键改动点：`frontend/src/components/NewHostDialog.vue` 新增 `onPasswordInput` / `clearCredentialRef`，手输或清除凭据标签时切回 `password` 模式并解除凭据引用；`saveHost` 非凭据模式显式传空 `credentialId` 清除旧值。
@@ -313,18 +320,11 @@ computing gzip size...
 - 知识同步：`ipc-and-events.md` 补充 progress 事件 `phase` 的取值语义。
 - 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo test dir_compare` 6 项通过；`npm --prefix ./frontend run build` 通过。需实机确认：①复制多文件过程中进度条按条目推进，不再每完成一个文件就满格；②复制结束后进度条 100%、第二行显示「复制完成 · N 项 · 耗时 · 速度」，不再残留文件名。
 
-## 2026-12-20 文件穿梭增加「取消复制」按钮
-- 背景/动机：后端早已提供 `dir_compare_transfer_cancel`，但界面上没有入口，用户开始复制大目录后无法中止，只能等它跑完或关掉面板。
-- 关键改动点：`frontend/src/stores/dirCompareStore.ts` 新增并导出 `cancelTransfer(tab)`（仅发取消信号，界面收尾仍由 done 事件驱动，避免前后端状态不一致）；`frontend/src/components/DirComparePanel.vue` 底栏第一行在 `tab.transferring` 时显示「取消复制」按钮，点击经 `window.confirm` 二次确认后调用；i18n 新增 `cancelCopy` / `confirmCancelCopy` / `cancelFailed`。
-- 约束与权衡：确认文案明确「已复制完成的文件会保留、不回滚不删除」，与后端语义（下一个块边界停下）一致；冲突弹窗挂起期间同样可取消——后端 `wait_decision` 已在 select 中监听 cancel，会立即退出等待；请求发出到 done 事件到达之间按钮仍可点，后端 `send_replace(true)` 幂等。
-- 知识同步：`frontend-map.md` 的 `DirComparePanel.vue` 条目补充取消按钮。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①复制中出现「取消复制」，点按弹确认框，取消则继续；②确认后进度停在当前位置并显示「复制已取消」、目标侧已复制的文件保留；③无传输时按钮不出现；④冲突弹窗待处理时点取消能立即结束任务。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 200 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 201 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 
