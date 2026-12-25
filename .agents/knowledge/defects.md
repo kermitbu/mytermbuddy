@@ -87,7 +87,7 @@
 | DEF-50 | P2 | 已修复 | SftpPanel 双击/上级/回起始目录失败后保留失败路径 | `SftpPanel.vue` |
 | DEF-51 | P1 | 已修复 | 命令补全带前导空格时写入错误后缀并污染命令与历史 | `TerminalCanvas.vue` |
 | DEF-52 | P2 | 已修复 | 围字/双宽字符的 ANSI 背景块只铺一半宽度 | `TerminalCanvas.vue` |
-| DEF-53 | P2 | 待修复 | 右键菜单打开时按 Esc 同时向 shell 发送 ESC 并清空行缓冲 | `TerminalCanvas.vue` |
+| DEF-53 | P2 | 已修复 | 右键菜单打开时按 Esc 同时向 shell 发送 ESC 并清空行缓冲 | `TerminalCanvas.vue` |
 | DEF-54 | P2 | 待修复 | 开启「选择即复制」后双击/三击选词选区不复制 | `TerminalCanvas.vue` |
 | DEF-55 | P2 | 待修复 | 命令群发输入框回车未过滤 IME 组字（待探针确认） | `BroadcastBar.vue` |
 | DEF-56 | P3 | 待修复 | IME 上屏的密码不会标记 passwordTyped，Enter 可能被替换为已存凭据 | `TerminalCanvas.vue` |
@@ -1104,7 +1104,7 @@
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① `printf '\e[41m中文\e[0m'` 底色铺满两格/字；② 中英混排底色与字符对齐；③ 纯 ASCII 输出与滚动性能不回归。
 
 ### DEF-53（P2）右键菜单打开时按 Esc 会同时向 shell 发送 ESC 并清空行缓冲
-- 状态：待修复
+- 状态：已修复
 - 发现：2026-12-25（代码审读 / 评审清单核对）
 - 影响范围：终端内容右键菜单打开期间的 Esc 键
 - 涉及位置：`frontend/src/components/TerminalCanvas.vue` `onGlobalKeydown`（基线 :6140-6152、:6163）、`onKeydown` Escape 分支（基线 :4699-4708）、`onCompositionEnd`（基线 :4833）、右键菜单焦点（基线 :6108）
@@ -1114,6 +1114,9 @@
 - 修复方向：菜单打开时捕获阶段 `preventDefault` + `stopPropagation` 消费 Esc，或由 IME 入口检查菜单态直接短路。
 - 验收标准：AC1 右键菜单打开时按 Esc 仅关闭菜单，shell 当前输入与行缓冲不变；AC2 top/vim 等 TUI 中右键菜单 Esc 不打断程序；AC3 菜单未打开时 Esc 正常送终端与清行缓冲不回归。
 - 修复记录：
+  - 根因确认：捕获阶段 `onGlobalKeydown` 只调用 `closeCtxMenu()` 未消费事件，Esc 继续到达 IME 承载层触发清行缓冲与 `sendKey()`。
+  - 实际改动落点：`frontend/src/components/TerminalCanvas.vue` `onGlobalKeydown` 仅在 `ctxMenu.value` 非空时 `preventDefault()` + `stopPropagation()` 并关闭菜单；菜单未打开时 Esc 行为不变。
+  - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。AC1-AC3 需实机确认——检查点：① 右键菜单打开时按 Esc 仅关菜单、shell 输入不变；② TUI 中右键菜单 Esc 不打断程序；③ 菜单关闭时 Esc 正常送终端。
 
 ### DEF-54（P2）开启「选择即复制」后，双击/三击选词选区不复制
 - 状态：待修复

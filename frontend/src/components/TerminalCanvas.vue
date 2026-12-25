@@ -6159,7 +6159,12 @@ const onGlobalKeydown = (e: KeyboardEvent) => {
     else applyZoom(fontPx + (e.key === "-" ? -ZOOM_STEP : ZOOM_STEP));
     return;
   }
-  if (e.key === "Escape") closeCtxMenu();
+  if (e.key === "Escape" && ctxMenu.value) {
+    // 菜单打开时消费 Esc，避免继续传到 IME 承载层被当作终端输入/清行缓冲
+    e.preventDefault();
+    e.stopPropagation();
+    closeCtxMenu();
+  }
 };
 /** 搜索面板下发命中 / 清空高亮：termRegistry 非响应式，靠事件把本帧标记为脏 */
 const onSearchHighlight = () => {

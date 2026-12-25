@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-25 修复 DEF-53：右键菜单 Esc 同时向 shell 发送 ESC
+- 背景/动机：终端右键菜单打开时按 Esc 只调用 `closeCtxMenu()` 未消费事件，Esc 继续到达 IME 承载层清空行缓冲并发送给 PTY，打断 shell 输入或 TUI。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` `onGlobalKeydown` 在 `ctxMenu.value` 非空时 `preventDefault()` + `stopPropagation()` 消费 Esc 后再关闭菜单。
+- 约束与权衡：仅在菜单打开时消费 Esc，不影响菜单关闭时的终端 Esc 语义；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-53 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 菜单打开按 Esc 仅关菜单且 shell 输入不变；AC2 TUI 中不被打断；AC3 菜单关闭时 Esc 正常送终端。
+
 ## 2026-12-25 修复 DEF-52：双宽字符 ANSI 背景块按显示列宽铺满
 - 背景/动机：带非默认背景色的 CJK/全角字符按 `run.text.length` 计算 `fillRect` 宽度，只铺半格、后续字符底色缺失或错位。
 - 关键改动点：`frontend/src/components/TerminalCanvas.vue` `drawLine` 将 `hasWide` 判定前移，含宽字符时背景宽度按显示列宽求和（宽字符计 2），纯 ASCII 仍走长度乘法保持热路径零额外遍历。
@@ -251,22 +258,11 @@ computing gzip size...
 - 知识同步：`.agents/knowledge/frontend-map.md` 同步密码候选显示名称与「名称」文案；其余知识篇目与 `docs/KEYMAP.md` 无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 两个同用户名不同名称的凭据在密码提示浮层中显示各自 id 且可分别选中填入正确密码；AC2 生成密钥 / 导入密钥 / 新建与编辑密码弹窗标签显示「名称」（英文 Name），无「标识 ID」字样。
 
-## 2026-12-24 已保存密码支持二次编辑
-- 需求要点：密码库条目此前只能删除，增加编辑入口以修改用户名与密码；名称（id）保持只读以免主机引用失效，编辑时回填当前明文。
-- 关键改动点：
-  - `src/secrets.rs`：`credential_create` 按 id 覆盖已存在凭据时保留既有 `bindings` 与 `created_at`，避免二次编辑密码导致绑定或创建时间丢失。
-  - `frontend/src/stores/sshKeysStore.ts`：新增 `updateCredential`（复用 `credential_create`）。
-  - `frontend/src/components/SshKeysPanel.vue`：密码库条目 hover 新增编辑按钮；`openCredEdit` 经 `credential_get` 临时取回明文回填，复用凭据弹窗（名称只读、编辑态标题区分），`confirmCred` 按态走新建或覆盖，`closeCredModal` 统一清空临时明文。
-  - `frontend/src/lib/i18n/zh-panels.ts`、`en-panels.ts`：新增 `sshKeys.editCred`「编辑已保存密码」/「Edit saved password」。
-- 约束与权衡：明文仅驻留编辑弹窗临时内存，关闭即清空、不落盘；不新增独立 update IPC 命令（复用 `credential_create` 覆盖语义），不改 SSH 密钥与主机绑定逻辑；不新增快捷键 / 依赖。
-- 知识同步：`.agents/knowledge/ipc-and-events.md` 补 `credential_create` 覆盖保留绑定与创建时间、`credential_get` 用途；`.agents/knowledge/frontend-map.md` 补 `SshKeysPanel.vue` 二次编辑；其余知识篇目与 `docs/KEYMAP.md` 无变更。
-- 验证：`rustfmt --check src/secrets.rs`、`cargo check`、`cargo clippy --target-dir target/check --all-targets --all-features -- -D warnings`（零 warning）、`cargo test --no-default-features --target-dir target/check`（160 passed / 0 failed / 3 ignored）、`npm --prefix ./frontend run build`（vue-tsc 零 error）均通过。需实机确认：AC1 密码条目 hover 出现编辑按钮，弹窗回填名称（只读）、用户名与当前密码明文；AC2 修改用户名/密码保存后列表与后续密码提示使用新值、名称与绑定不变，取消不修改；AC3 编辑弹窗取消/Esc 后明文不残留。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 223 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 224 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 
