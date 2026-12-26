@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-26 终端右键新增「导出会话文字」
+- 背景/动机：需要把某个会话的全部输出（含已滚出屏幕的历史）落到本地文件，便于留档、分享与离线检索；此前只能靠选区复制，拿到的只是可见屏。
+- 关键改动点：`src/terminal/mod.rs` 新增 `build_export_text`（历史 + 可见逐行拼 UTF-8，跳过双宽占位格、裁行尾空白与整体尾部空行，直接拼进一个 String，避免逐行建 String 再 join 的二次拷贝）；`src/session/mod.rs` 新增注册表方法 `export_text`（短锁读 grid、锁外写盘）、命令 `session_export_text(sessionId, path)` 与返回体 `ExportTextResult { path, lines, bytes }`，写入走「同目录临时文件 + rename」，失败清理临时文件、不破坏同名旧文件；`src/main.rs` 注册命令；`frontend/src/components/TerminalCanvas.vue` 右键菜单在「搜索」后新增「导出会话文字…」，弹 `saveFileDialog`（默认名 `myterm-<会话名>-<时间戳>.txt`，txt 过滤器），取消不建文件不提示，成功/失败用左下角终端内轻提示展示；`zh-terminal.ts` / `en-terminal.ts` 补三组文案。
+- 约束与权衡：无新增依赖（复用 `@tauri-apps/plugin-dialog` 与既有 `dialog:allow-save` 权限）；导出是点击触发的冷路径，允许一次性构建完整字符串，持锁范围与搜索面板 `term_search_buffer` 同口径（超大 scrollback 导出时该会话推送会短暂延后）；纯文本不带 ANSI 与行号（用户确认），不做仅可见屏、不做分卷；无新增快捷键。
+- 知识同步：`ipc-and-events.md` 补 `session_export_text` 契约（返回体、原子写、权限）；`frontend-map.md` 的 `TerminalCanvas` 右键菜单补导出入口。
+- 验证：`cargo check` 与 `cargo clippy --all-targets --all-features -- -D warnings` 通过；本环境无 Node，`npm --prefix ./frontend run build` 未执行，需有 Node 的环境补跑。需实机确认：AC1 右键出现该项、弹保存对话框且默认名带会话名与时间；AC2 导出文件为 UTF-8 纯文本、含已滚出屏幕的历史、无 ANSI 与行尾空格、无整体尾部空行；AC3 取消不建文件不报错；AC4 目录不可写 / 会话不存在时显示失败提示且无半成品文件；AC5 SSH 会话导出的是远端会话内容、文件存本机；AC6 原有右键项、诊断项显隐与快捷键不回归。
+
 ## 2026-12-26 光标诊断入口在未开启诊断时隐藏
 - 背景/动机：终端右键菜单的「标记光标异常 / 导出光标诊断日志」常驻显示，但诊断开关默认关闭、此时前后端都不收集事件，点导出只会得到带说明的空文件，容易被误认为功能坏了。
 - 关键改动点：`frontend/src/components/TerminalCanvas.vue` 右键菜单把这两项连同上方分隔线包进 `v-if="cfg.config.enableDiagnostics"`，关闭诊断时整块不渲染；`frontend/src/lib/i18n.ts` 的诊断设置项说明补一句「开启后右键菜单才会出现这两项」。
@@ -207,18 +214,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-52 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 纯中文带背景底色铺满两格/字；AC2 中英混排对齐；AC3 纯 ASCII 绘制性能不回归。
 
-## 2026-12-25 修复 DEF-50：SftpPanel 目录导航失败保留失败路径
-- 背景/动机：双击目录、点击上级或回起始目录时先乐观写 `currentPath` 再刷新，列目录失败后路径栏停在不可访问路径、列表被清空。
-- 关键改动点：`frontend/src/components/SftpPanel.vue` 新增 `navigateTo(path)`，先列目录成功再提交路径与条目，失败保留原目录与原列表并提示，且带会话/请求序号守卫；三个导航入口统一改走该函数。
-- 约束与权衡：与 `commitPathInput` 失败回滚语义一致，不改列目录 IPC 与路径解析；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-50 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 双击不可访问目录失败保留原路径与列表；AC2 上级/回起始目录失败同样回滚；AC3 正常导航与刷新不回归。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 251 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 252 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

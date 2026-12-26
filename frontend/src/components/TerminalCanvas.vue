@@ -17,6 +17,7 @@ import { ref, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { save as saveFileDialog } from "@tauri-apps/plugin-dialog";
 import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, clearSessionCwd, clearHostCwd, SEARCH_HIGHLIGHT_EVENT, SEARCH_LOCATE_EVENT, SESSION_CWD_EVENT, PATH_INSERT_EVENT, PATH_DRAG_MIME, type PathInsertDetail, setPendingCwdTarget, CHAR_MARK_EVENT, addCharMarks, addMarkText, getMarkTexts, isRangeCovered, clearCharMarkColor, clearAllCharMarks, getCharMarks, getMarkedColors, lineFingerprint, addCommandSpans, removeCommandSpans, getCommandSpans, clearCommandSpans, getCommandGroups, getFoldedGroups, hasAnyFold, isGroupFolded, foldGroup, foldGroups, unfoldGroup, unfoldAllGroups, type CharMarkInput, type CommandSpan, type CommandGroup, type SearchLocateDetail } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
@@ -6457,6 +6458,51 @@ const ctxDumpTrace = () => {
     .catch((err) => console.error("[cursor-trace] 导出失败:", err));
   closeCtxMenu();
 };
+/** 终端内轻提示：一次性操作（如导出会话文字）的结果，2.6s 自动消失，不打断输入 */
+const actionTip = ref("");
+let actionTipTimer: number | undefined;
+const showActionTip = (m: string) => {
+  actionTip.value = m;
+  window.clearTimeout(actionTipTimer);
+  actionTipTimer = window.setTimeout(() => (actionTip.value = ""), 2600);
+};
+
+/** 默认文件名：myterm-<会话名>-<YYYYMMDD-HHmmss>.txt；会话名里的路径非法字符替换成 - */
+const exportTextFileName = (): string => {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const d = new Date();
+  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  const raw = (props.sessionName || shellLabel(currentShell.value) || "session").trim();
+  const safe = raw.replace(/[\\/:*?"<>|\s]+/g, "-").replace(/^-+|-+$/g, "");
+  return `myterm-${safe || "session"}-${stamp}.txt`;
+};
+
+/**
+ * 导出当前会话全部文字：系统保存对话框选位置 → 后端把完整缓冲区（历史 + 可见）
+ * 写成 UTF-8 纯文本。不落行号、不带 ANSI，便于 grep / diff；后端用临时文件 + rename，
+ * 失败不会留下半成品，也不破坏同名旧文件。
+ */
+const ctxExportText = async () => {
+  closeCtxMenu();
+  const sid = props.sessionId;
+  if (!sid) return;
+  try {
+    const path = await saveFileDialog({
+      defaultPath: exportTextFileName(),
+      filters: [{ name: "Text", extensions: ["txt"] }],
+    });
+    // 用户取消：不建文件、不提示（取消不是失败）
+    if (!path) return;
+    const res = await invoke<{ path: string; lines: number; bytes: number }>("session_export_text", {
+      sessionId: sid,
+      path,
+    });
+    showActionTip(t("term.ctxMenu.exportTextSaved", { path: res.path, lines: res.lines }));
+  } catch (e) {
+    showActionTip(t("term.ctxMenu.exportTextFailed", { msg: String(e) }));
+  }
+};
+
 /** 右键菜单切换 Shell 增强（ble.sh）：v-model 已更新配置，watch 自动防抖落盘；
  * 若当前会话是可挂载 ble.sh 的 bash（Windows 的 Git Bash、Linux / macOS 的 bash），
  * 立即向后端发 source 命令让其即时生效（无需重开终端） */
@@ -7224,6 +7270,7 @@ const onImeBlur = () => {
       <button class="ctx-item" :disabled="!ctxCanPaste" @click="ctxPaste">{{ t("term.ctxMenu.paste") }}</button>
       <button class="ctx-item" @click="ctxClear">{{ t("term.ctxMenu.clear") }}</button>
       <button class="ctx-item" @click="ctxSearch">{{ t("term.ctxMenu.search") }}</button>
+      <button class="ctx-item" @click="ctxExportText">{{ t("term.ctxMenu.exportText") }}</button>
       <!-- 折叠组：只渲染当前真正可执行的项；全不可用时连上方分隔线一起隐藏，
            不留空档，也不与下方分隔线连成双线 -->
       <div v-if="ctxHasFoldItems" class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
@@ -7286,6 +7333,8 @@ const onImeBlur = () => {
         <button class="ctx-item" @click="ctxDumpTrace">{{ t("term.ctxMenu.dumpTrace") }}</button>
       </template>
     </div>
+    <!-- 一次性操作结果提示（导出会话文字等）：叠加在终端底部，自动消失，不占布局 -->
+    <div v-if="actionTip" class="term-action-tip">{{ actionTip }}</div>
     <!-- SSH 断开遮罩：远程断线 / 连接失败后覆盖终端（半透明，冻结画面隐约可见，可先复制
          断线前的内容），点击重连按钮或任意处重连；重新激活此 tab 也会自动重连 -->
     <div v-if="disconnected" class="term-dead" @click="reconnect">
@@ -7501,6 +7550,24 @@ const onImeBlur = () => {
 .term-ghost-caret {
   position: absolute;
   left: 0;
+  pointer-events: none;
+}
+/* 一次性操作结果提示：贴在终端左下角，纯展示不拦截鼠标（导出后不想挡住继续操作） */
+.term-action-tip {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 6;
+  max-width: calc(100% - 24px);
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #3c3c3c);
+  background: var(--bg-panel, #252526);
+  color: var(--fg, #ddd);
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-all;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 28%);
   pointer-events: none;
 }
 /* 启动/连接提示遮罩：覆盖在画布上，纯展示、不拦截输入（pointer-events:none） */

@@ -1497,6 +1497,55 @@ pub fn build_full_buffer(term: &Term<PtyReplies>, session_id: &str) -> TermBuffe
     }
 }
 
+/// 导出一个会话的完整缓冲区为纯文本：历史区 + 可见区逐行拼接，`\n` 分隔。
+///
+/// 与 `build_full_buffer` 同一遍历顺序与字符口径（跳过双宽字符占位格、裁行尾空白），
+/// 区别是直接拼进一个 String：导出是用户点击触发的冷路径，不必为每行各建 String 再 join
+/// 二次拷贝（10 万行 scrollback 时差别明显）。
+///
+/// 行尾空白（未使用格的空格 / NUL 填充）与整体尾部空行都不写出：终端底部通常是整片空白格，
+/// 导出后拖一堆空行只会在编辑器里浪费滚动。
+///
+/// # 返回
+/// `(文本, 行数)`，行数按裁剪后的内容计。
+pub fn build_export_text(term: &Term<PtyReplies>) -> (String, usize) {
+    let grid = term.grid();
+    let cols = grid.columns();
+    let rows = grid.screen_lines();
+    let hist = grid.history_size();
+    // 预估容量按平均每行 64 字符，避免超大 scrollback 反复扩容
+    let mut text = String::with_capacity((hist + rows).saturating_mul(64));
+    // 已写行数 / 裁掉尾部空行后保留的行数（中间的空行要保留，只有整体尾部才裁）
+    let mut pushed_lines = 0usize;
+    let mut kept_lines = 0usize;
+    // 最后一个非空行末尾偏移：整体尾部空行据此裁掉
+    let mut keep_end = 0usize;
+    for l in -(hist as i32)..(rows as i32) {
+        let line = Line(l);
+        let line_start = text.len();
+        for c in 0..cols {
+            let cell = &grid[line][Column(c)];
+            // 占位格跳过，否则 CJK 行会混进重复的半角字符
+            if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                continue;
+            }
+            text.push(cell.c);
+        }
+        while text.len() > line_start && matches!(text.as_bytes().last(), Some(b' ') | Some(0)) {
+            text.pop();
+        }
+        let blank = text.len() == line_start;
+        text.push('\n');
+        pushed_lines += 1;
+        if !blank {
+            keep_end = text.len();
+            kept_lines = pushed_lines;
+        }
+    }
+    text.truncate(keep_end);
+    (text, kept_lines)
+}
+
 #[cfg(test)]
 mod probe {
     use super::*;

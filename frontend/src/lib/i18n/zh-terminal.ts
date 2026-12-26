@@ -42,6 +42,9 @@ export const zhTerminal: Record<string, string> = {
   "term.ctxMenu.shellEnhance": "启用 Shell 增强",
   "term.ctxMenu.markCursor": "标记光标异常（诊断）",
   "term.ctxMenu.dumpTrace": "导出光标诊断日志",
+  "term.ctxMenu.exportText": "导出会话文字…",
+  "term.ctxMenu.exportTextSaved": "已导出 {lines} 行到 {path}",
+  "term.ctxMenu.exportTextFailed": "导出失败：{msg}",
 
   // ===== TerminalCanvas：字符高亮 =====
   "term.highlight.title": "字符高亮",

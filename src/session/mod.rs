@@ -28,7 +28,7 @@ use tokio::sync::mpsc::Sender;
 use crate::session::local::LocalShell;
 use crate::session::local::ShellKind;
 use crate::terminal::keys::{key_event_to_bytes, KeyEvent};
-use crate::terminal::{build_full_buffer, TermBuffer, TermLines};
+use crate::terminal::{build_export_text, build_full_buffer, TermBuffer, TermLines};
 
 /// 终端滚动请求：统一走会话内有序通道（与 input/resize 同构）。
 ///
@@ -263,6 +263,16 @@ impl SessionRegistry {
             let st = h.term.lock().expect("term state poisoned");
             build_full_buffer(st.term(), session_id)
         })
+    }
+
+    /// 导出完整缓冲区（历史+可见）为纯文本：短锁遍历 Term grid 拼字符串后立即释放，
+    /// 文件 IO 在锁外做。长历史导出期间该会话的 16ms 推送会短暂延后，写完即恢复。
+    pub fn export_text(&self, session_id: &str) -> Result<(String, usize), String> {
+        self.with_handle(session_id, |h| {
+            let st = h.term.lock().expect("term state poisoned");
+            build_export_text(st.term())
+        })
+        .ok_or_else(|| format!("session not found: {session_id}"))
     }
 
     /// 按绝对行号取行（折叠视图补齐视口外行）：短锁读取 Term grid，不改变滚动/脏状态。
@@ -1531,6 +1541,77 @@ pub fn term_search_buffer(
     session_id: String,
 ) -> Option<TermBuffer> {
     registry.search_buffer(&session_id)
+}
+
+/// 导出结果：前端据此提示「已保存到 xxx（N 行）」。
+#[derive(serde::Serialize)]
+pub struct ExportTextResult {
+    /// 实际写入的路径（前端保存对话框返回值）
+    pub path: String,
+    /// 写入行数（已去掉整体尾部空行）
+    pub lines: u32,
+    /// 文件字节数
+    pub bytes: u64,
+}
+
+/// 把会话完整缓冲区（历史 + 可见）导出为 UTF-8 纯文本文件。
+///
+/// # 参数
+/// - `session_id`：会话 id
+/// - `path`：保存对话框返回的目标路径（父目录须已存在）
+///
+/// # 返回
+/// 实际路径、行数、字节数；会话不存在或写入失败返回错误字符串。
+///
+/// # 原子性
+/// 先写同目录临时文件再 rename 覆盖目标：写到一半失败不会破坏已存在的同名文件，
+/// 也不留下半成品（失败时删临时文件）。
+///
+/// # 性能
+/// 用户点击触发的冷路径：持 term 锁构建完整文本（与搜索面板 `term_search_buffer` 同口径），
+/// 释放后再写盘，不涉及 16ms 推送热路径。
+#[tauri::command]
+pub fn session_export_text(
+    registry: State<'_, SessionRegistry>,
+    session_id: String,
+    path: String,
+) -> Result<ExportTextResult, String> {
+    let (text, lines) = registry.export_text(&session_id)?;
+    write_text_atomic(&path, &text)?;
+    Ok(ExportTextResult {
+        path,
+        lines: lines as u32,
+        bytes: text.len() as u64,
+    })
+}
+
+/// 原子写文本：同目录临时文件 + rename 覆盖目标，失败清理临时文件。
+fn write_text_atomic(path: &str, text: &str) -> Result<(), String> {
+    let target = std::path::Path::new(path);
+    let dir = match target.parent() {
+        Some(p) if !p.as_os_str().is_empty() => {
+            if !p.is_dir() {
+                return Err(format!("目标目录不存在：{}", p.display()));
+            }
+            p.to_path_buf()
+        }
+        _ => std::path::PathBuf::from("."),
+    };
+    let name = target
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("无效的保存路径：{path}"))?;
+    let tmp = dir.join(format!(".{name}.tmp-{}", std::process::id()));
+    // 写临时文件失败（空间不足 / 无权限）也要清掉半成品，目录里不留垃圾
+    if let Err(e) = std::fs::write(&tmp, text) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("写入文件失败：{e}"));
+    }
+    std::fs::rename(&tmp, target).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("保存文件失败：{e}")
+    })
 }
 
 /// 按绝对内容行号取行（前端折叠视图补齐当前快照窗口外的行）。

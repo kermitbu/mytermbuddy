@@ -13,11 +13,13 @@
 | 模块 | 命令 |
 | --- | --- |
 | `ai.rs` / `git_ai.rs` | `ai_chat`、`ai_test`、`ai_git_commit_message` |
-| `session/mod.rs` | `create_session`、`create_ssh_session`、`list_sessions`、`close_session`、`write_session`、`handle_input`、`resize_session`、`clear_session`、`set_session_encoding`、`session_cwd`、`term_scroll`、`term_scroll_to`、`term_search_buffer`、`term_fetch_lines`、`credential_fill_password`、`add_host`、`remove_host`、`set_host_group`、`create_broadcast`、`close_broadcast`、`broadcast_command` |
+| `session/mod.rs` | `create_session`、`create_ssh_session`、`list_sessions`、`close_session`、`write_session`、`handle_input`、`resize_session`、`clear_session`、`set_session_encoding`、`session_cwd`、`term_scroll`、`term_scroll_to`、`term_search_buffer`、`session_export_text`、`term_fetch_lines`、`credential_fill_password`、`add_host`、`remove_host`、`set_host_group`、`create_broadcast`、`close_broadcast`、`broadcast_command` |
 
 - `credential_fill_password(sessionId, credentialId)`：密码提示候选采用。后端从 `credentials` 命名空间取回明文密码，拼 `\r` 写入会话 stdin；返回值与事件都不含密码（明文不出后端）。凭据 id 非法 / 密码为空 / 会话不存在或输入队列满时返回错误。
 
 - `term_fetch_lines(sessionId, lineNos)`：折叠视图补齐当前快照窗口外的行。`lineNos` 为 1-based 绝对行号（与快照 `line_no` 同源），越界行静默忽略，单次上限 `TERM_FETCH_LINES_MAX = 4096`（超限返回错误）；返回 `TermLines { session_id, lines: [{ line_no, runs, wrapped, timestamp }] }`（`wrapped` 优先取 alacritty `Flags::WRAPLINE`；Windows 本机会话另以 ConPTY 满行推断补标，前端据此把自动折行链当一条逻辑行着色）。只读 Term grid、不改滚动/脏状态。
+
+- `session_export_text(sessionId, path)`：终端右键「导出会话文字」用。后端在短锁内遍历完整 grid（历史 + 可见）拼 UTF-8 纯文本（跳过双宽字符占位格、裁行尾空白与整体尾部空行，不含 ANSI），释放锁后再写盘；写入走「同目录临时文件 + rename」，失败清理临时文件、不破坏同名旧文件。返回 `ExportTextResult { path, lines, bytes }` 供提示。前端保存对话框需 `dialog:allow-save` 权限。
 | `session/local.rs` | `detect_local_shells`、`detect_local_shells_deep`、`enable_shell_enhancement` |
 | `secrets.rs` | `secret_kv_get`、`secret_kv_set`、`secret_kv_remove`、`secret_kv_list`、`credential_list`、`credential_create`、`credential_delete`、`credential_get`、`credential_export_xterminal`、`credential_export_save` |
 

@@ -42,6 +42,9 @@ export const enTerminal: Record<string, string> = {
   "term.ctxMenu.shellEnhance": "Enable shell enhancement",
   "term.ctxMenu.markCursor": "Mark cursor issue (diagnostics)",
   "term.ctxMenu.dumpTrace": "Export cursor diagnostics",
+  "term.ctxMenu.exportText": "Export session text…",
+  "term.ctxMenu.exportTextSaved": "Exported {lines} lines to {path}",
+  "term.ctxMenu.exportTextFailed": "Export failed: {msg}",
 
   // ===== TerminalCanvas: character highlight =====
   "term.highlight.title": "Character highlight",
