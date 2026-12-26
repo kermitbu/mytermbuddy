@@ -77,9 +77,14 @@ export const zhTerminal: Record<string, string> = {
   "term.suggest.itemTitle": "{command}（Alt+{n} 直接执行）",
   "term.suggest.hotkeyTitle": "按 Alt+{n} 直接采用并执行这条命令",
   "term.suggest.deleteTitle": "从历史中删除这条提示",
-  "term.suggest.keys": "→/Alt+L 采用 · ↑↓/Alt+K·J 选择 · Alt+H/Esc 关闭 · Del 删除",
+  "term.suggest.keys": "Tab 补全/采用 · →/Alt+L 采用 · ↑↓/Alt+K·J 选择 · Alt+H/Esc 关闭 · Del 删除",
   "term.suggest.keysTitle":
-    "→/Alt+L 只采用当前候选（补到输入行，不执行）；↑↓ 或 Alt+K（上）/Alt+J（下）移动选中；Alt+Enter 采用并立即执行选中候选；Alt+H 或 Esc 关闭列表；Tab 始终透传给 shell 原生补全，不采用候选；Del 从历史上删除这条",
+    "候选可见时 Tab 先补全公共前缀，已是单候选或公共前缀已补全则采用选中项；无候选时 Tab 仍透传给 shell 原生补全。→/Alt+L 只采用当前候选（补到输入行，不执行）；↑↓ 或 Alt+K（上）/Alt+J（下）移动选中；Alt+Enter 采用并立即执行选中候选；Alt+H 或 Esc 关闭列表；Del 从历史上删除这条",
+  "term.suggest.loading": "正在获取候选…",
+  "term.suggest.empty": "无匹配项",
+  "term.suggest.fallback": "远端超时，先显示历史记录",
+  "term.suggest.kindDir": "目录",
+  "term.suggest.kindPath": "路径",
 
   // ===== TerminalCanvas：密码提示候选（后端 password-prompt 事件） =====
   "term.password.title": "已保存密码",

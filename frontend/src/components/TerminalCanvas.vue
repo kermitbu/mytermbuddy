@@ -42,6 +42,66 @@ interface PasswordPromptPayload {
   prompt: string;
 }
 
+/** 补全引擎类型（与 Rust `completion::CompletionKind` 的 camelCase 序列化一致） */
+type CompletionKind = "dir" | "file" | "command" | "subcommand" | "arg";
+type CompletionSource = "local" | "cache" | "remote" | "fallback";
+
+/** 单条补全候选（与 Rust `CompletionCandidate` 一一对应） */
+interface CompletionCandidate {
+  value: string;
+  display: string;
+  kind: CompletionKind;
+  isDir: boolean;
+  hidden: boolean;
+  score: number;
+  source: string;
+  path: string;
+  detail: string | null;
+}
+
+/** 补全请求（与 Rust `CompletionRequest` 一一对应） */
+interface CompletionRequest {
+  sessionId: string;
+  line: string;
+  cursor: number;
+  isRemote: boolean;
+  hostId: string;
+  shell: string;
+  cwd: string;
+  showHidden: boolean;
+  requestId: number;
+}
+
+/** 补全响应（与 Rust `CompletionResponse` 一一对应） */
+interface CompletionResponse {
+  requestId: number;
+  sessionId: string;
+  kind: CompletionKind;
+  candidates: CompletionCandidate[];
+  commonPrefix: string;
+  directComplete: boolean;
+  source: CompletionSource;
+  degraded: boolean;
+  loading: boolean;
+  tokenStart: number;
+  tokenEnd: number;
+}
+
+/** 补全增量事件载荷（与 Rust `CompletionUpdate` 一一对应） */
+interface CompletionUpdate {
+  requestId: number;
+  sessionId: string;
+  kind: CompletionKind;
+  candidates: CompletionCandidate[];
+  commonPrefix: string;
+  source: CompletionSource;
+  degraded: boolean;
+  loading: boolean;
+  tokenStart: number;
+  tokenEnd: number;
+  append: boolean;
+}
+
 /** 运行平台：Windows 上进程 cwd 的读取规则与 Unix 不同（见 resolveCdBase） */
 const IS_WIN = typeof navigator !== "undefined" && /win/i.test(navigator.platform);
 
@@ -346,6 +406,8 @@ const bodyEl = ref<HTMLElement | null>(null);
 let unlisten: UnlistenFn | null = null;
 /** 密码提示事件的反注册句柄（session-output 之外独立订阅） */
 let unlistenPassword: UnlistenFn | null = null;
+/** 补全引擎 `completion-updated` 事件监听（远程缓存秒回后的回源流式刷新） */
+let unlistenCompletion: UnlistenFn | null = null;
 let disposed = false;
 let snapshot: TermSnapshot | null = null;
 /** 最近一次已处理的清屏代次（与后端 TermSnapshot.clear_seq 对齐） */
@@ -3299,12 +3361,23 @@ let imeEndedStamp = 0;
 /** compositionend 后 30ms 内丢弃补发的 input，避免同一段文本重复写入 PTY */
 let imeInputGuardUntil = 0;
 /**
- * 候选项：历史条目；cd 参数阶段的路径补全项在幽灵模式只进入幽灵提示、
- * 列表模式并入候选列表（目录项不写历史、不可删）。
- * 目录/参数项的 command 以去前导空白的输入为前缀构造，与历史候选一致，
- * 这样「采纳 / 幽灵文字」都按 suggestBaseLen() 的后缀计算，不受前导空格影响。
+ * 候选项：历史条目 + 补全引擎候选。
+ * 补全引擎候选（engine=true）带替换 token 的完整值、绝对路径与是否目录，
+ * 采纳时按引擎给出的 token 区间替换（大小写不一致或拼写纠错时用退格重写）。
  */
-type SuggestItem = HistoryEntry & { kind?: "history" | "dir" };
+type SuggestItem = HistoryEntry & {
+  kind?: "history" | "dir" | "file";
+  /** 来自 Rust 补全引擎（目录 / 文件补全） */
+  engine?: boolean;
+  isDir?: boolean;
+  /** 绝对路径（frecency 记录键） */
+  path?: string;
+  /** 替换当前 token 的完整值（含尾部 `/`） */
+  engineValue?: string;
+  /** 被替换 token 的字符数 */
+  tokenLen?: number;
+  completionSource?: string;
+};
 /** 候选项后缀裁剪长度：候选 command 均以去前导空白的输入为前缀 */
 const suggestBaseLen = (): number => lineBuf.trimStart().length;
 /** 输入行的前导空白：采纳候选后保留，保证 lineBuf 与屏幕光标列一致 */
@@ -3314,15 +3387,41 @@ const sugIndex = ref(-1);
 /** 幽灵提示的唯一最佳条目：普通阶段取历史第一条，cd 参数阶段只取当前目录下最匹配的子目录 */
 const ghostItem = ref<SuggestItem | null>(null);
 /**
- * 命令提示方式（设置项 suggestMode）：ghost=仅行内幽灵文字，list=仅候选列表，
- * off=关闭命令历史/目录/参数提示。旧配置缺字段或非法值回落 ghost（与 Rust sanitize 一致）。
+ * 命令提示方式（设置项 suggestMode）：ghost=行内幽灵文字 + 下拉候选同时展示（fish 风格），
+ * list=仅候选列表，off=关闭命令历史/目录/参数提示。旧配置缺字段或非法值回落 ghost。
  */
 const suggestMode = computed<"ghost" | "list" | "off">(() => {
   const mode = cfg.config.suggestMode;
   return mode === "ghost" || mode === "list" || mode === "off" ? mode : "ghost";
 });
-const showSuggestList = computed(() => suggestMode.value === "list");
+// fish 风格：ghost 模式同时展示幽灵文字与候选菜单；只有 off 才关闭列表
+const showSuggestList = computed(() => suggestMode.value !== "off");
 const showGhost = computed(() => suggestMode.value === "ghost");
+
+// ===== 场景感知补全引擎（本地 + 远程统一走后端 completion_complete）=====
+/** 引擎候选（原始结构，合并进 suggestions 供列表/幽灵共用） */
+const engineCandidates = ref<CompletionCandidate[]>([]);
+const engineLoading = ref(false);
+const engineDegraded = ref(false);
+const engineActive = ref(false);
+const engineEmpty = ref(false);
+const engineCommonPrefix = ref("");
+const engineTokenStart = ref(0);
+const engineTokenEnd = ref(0);
+const engineKind = ref<CompletionKind>("dir");
+const engineDirectComplete = ref(false);
+const engineSource = ref<CompletionSource | "">("");
+/** 当前请求 id：响应与事件只采纳最新请求，旧结果直接丢弃（竞态防护） */
+let engineRequestId = 0;
+/** 请求版本号：输入变化 / 关闭提示后作废在途请求 */
+let engineVersion = 0;
+let engineTimer: number | null = null;
+/** 非响应式：合并事件时保留的历史/参数基础候选与请求行快照 */
+let engineBaseItems: SuggestItem[] = [];
+let engineIsCd = false;
+let engineRequestLine = "";
+const ENGINE_DEBOUNCE_MS = 150;
+const ENGINE_MAX_CANDIDATES = 100;
 /**
  * 列表弹窗相对 .term-body 的定位（CSS px）。
  * - below（默认，光标下方空间够）：用 top 锚定顶边，高度变化时底边下移；
@@ -3356,12 +3455,14 @@ const sugStyle = computed(() => ({
     : { top: `${sugPos.value.top}px`, bottom: "auto" }),
 }));
 
-/** 取消进行中的 cd 目录候选抓取：关闭提示后迟到的异步结果不得再把列表弹回来 */
-const cancelCdDirFetch = () => {
-  dirFetchVersion += 1;
-  if (dirFetchTimer !== null) {
-    window.clearTimeout(dirFetchTimer);
-    dirFetchTimer = null;
+/** 取消进行中的补全请求：关闭提示/输入变化后迟到的异步结果与事件不得再落地 */
+const cancelEngineFetch = () => {
+  engineVersion += 1;
+  // 请求 id 同时推进：后端事件按 requestId 过滤，旧请求的流式分片直接丢弃
+  engineRequestId += 1;
+  if (engineTimer !== null) {
+    window.clearTimeout(engineTimer);
+    engineTimer = null;
   }
 };
 
@@ -3470,12 +3571,24 @@ const acceptPasswordCandidate = async (idx: number) => {
   }
 };
 
-/** 关闭候选提示（Alt+H / Esc 等触发） */
+/** 关闭候选提示（Alt+H / Esc 等触发），同时清空补全引擎状态并作废在途请求 */
 const hideSuggest = () => {
-  cancelCdDirFetch();
+  cancelEngineFetch();
   if (suggestions.value.length) suggestions.value = [];
   sugIndex.value = -1;
   ghostItem.value = null;
+  engineCandidates.value = [];
+  engineBaseItems = [];
+  engineLoading.value = false;
+  engineDegraded.value = false;
+  engineActive.value = false;
+  engineEmpty.value = false;
+  engineCommonPrefix.value = "";
+  engineTokenStart.value = 0;
+  engineTokenEnd.value = 0;
+  engineDirectComplete.value = false;
+  engineSource.value = "";
+  engineRequestLine = "";
 };
 
 /**
@@ -3606,6 +3719,18 @@ const ghostText = computed(() => {
   if (!showGhost.value) return "";
   const item = ghostItem.value;
   if (!item) return "";
+  if (item.engine && item.engineValue !== undefined) {
+    // 引擎候选：按当前 token 计算内联后缀；大小写不一致等无法原地续写时退回候选列表展示
+    const chars = Array.from(lineBuf);
+    const token = chars
+      .slice(
+        Math.max(0, Math.min(chars.length, engineTokenStart.value)),
+        Math.max(0, Math.min(chars.length, engineTokenEnd.value)),
+      )
+      .join("");
+    if (!item.engineValue.startsWith(token)) return "";
+    return item.engineValue.slice(token.length);
+  }
   return item.command.slice(suggestBaseLen());
 });
 
@@ -3757,71 +3882,16 @@ const atPromptLine = (): boolean => {
 };
 
 
-// ===== cd 路径实时目录候选 =====
-// 历史候选之外，按当前已输入的 cd 路径列出真实子目录名。抓取走防抖 + 短 TTL 缓存 +
-// 同路径并发去重 + 版本号守卫，只在 cd 参数阶段触发，不进绘制热路径。
+// ===== 场景感知补全引擎（cd / 路径参数）=====
+// 本地与 SSH 远程统一由 Rust 补全引擎完成（命令注册表 + frecency + 远程 SFTP 缓存/回源），
+// 前端只负责 150ms 防抖、竞态过滤（只采纳最新 requestId）、幽灵文字与候选菜单合并。
+// 模糊 cd 仍复用目录名缓存（fetchCdDirNames）做候选兜底。
 
-/** 目录候选 id 起点：与历史的乐观负 id 错开，避免 v-for :key 冲突 */
-const DIR_SUGGEST_ID_BASE = 1_000_000;
-/** 目录名缓存（目标目录 → 目录名数组），TTL 覆盖一次连续输入周期 */
+/** 目录名缓存（目标目录 → 目录名数组），供模糊 cd 复用 */
 const dirNamesCache = new Map<string, { names: string[]; ts: number }>();
 const DIR_NAMES_CACHE_TTL = 5000;
 /** 同一路径并发抓取去重 */
 const dirNamesInFlight = new Map<string, Promise<string[]>>();
-/** 目录抓取防抖定时器与版本号（快速连打时只让最后一次结果落地） */
-let dirFetchTimer: number | null = null;
-let dirFetchVersion = 0;
-const DIR_FETCH_DEBOUNCE_MS = 80;
-
-interface CdDirTarget {
-  /** 要列举的目录（shell 视角路径；空串表示按 shell 回退到 home） */
-  dirPath: string;
-  /** 末段前缀过滤词 */
-  query: string;
-}
-
-/** 解析当前 cd 输入，得出要列举的目录与末段过滤词；shell 专属路径翻译交给后端 */
-const parseCdListPath = (prefix: string): CdDirTarget | null => {
-  // 只在命令后已经敲了空白（`cd ` / `cd a/`）时解析：只敲 `cd` 不提示路径补全
-  if (!isCdPrefix(prefix) || !/\s/.test(prefix)) return null;
-  const arg = extractCdPathArg(prefix, currentShell.value);
-  // shell 内建目标（回主目录 / 上一次目录 / 当前目录 / 上级目录）不列举
-  if (arg === null || arg === "~" || arg === "-" || arg === "." || arg === "..") return null;
-  // WSL 起始目录在 Windows 侧不可读，空参数直接交给后端映射到该发行版的 home
-  if (!arg && currentShell.value === "wsl") return { dirPath: "", query: "" };
-
-  let raw = arg;
-  // 起始目录未知时无法展开 `~/x`：宁可不列，也不要把 x 拼到根目录下
-  if (!cdHomeDir && raw.startsWith("~/")) return null;
-  if (raw.startsWith("~/")) raw = joinCdPath(cdHomeDir, raw.slice(2));
-  if (/^[a-zA-Z]:$/.test(raw)) raw += "/";
-  // 折叠 . / .. 会吃掉结尾分隔符，先记下「列举该目录本身」的意图
-  const trailingSep = raw === "" || /[\\/]$/.test(raw);
-
-  const absolute = isAbsPath(raw) || raw.startsWith("\\\\") || raw.startsWith("//");
-  // 基准目录未知（SSH 首发 sftp_cwd 失败 / 本地取 cwd 失败）：相对路径不能拼成根目录，
-  // 空参数照旧交给后端回退到 home，带子路径则放弃列举，避免列到错误目录
-  if (!absolute && !cdBaseDir) return raw ? null : { dirPath: "", query: "" };
-  const combinedRaw = absolute ? normCdPath(raw) : joinCdPath(cdBaseDir, normCdPath(raw));
-  // 折叠 . / ..，语义与 resolveCdAbsolutePath 一致；盘符映射是后端职责，这里不处理
-  const root = /^([A-Za-z]:\/|\/)/.exec(combinedRaw)?.[1] ?? "";
-  const stack: string[] = [];
-  for (const seg of combinedRaw.slice(root.length).split(/[\\/]/)) {
-    if (!seg || seg === ".") continue;
-    if (seg === "..") stack.pop();
-    else stack.push(seg);
-  }
-  const combined = root + stack.join("/");
-  if (!combined) return null;
-
-  // 以分隔符结尾（或空参数）：列举该目录本身；否则列举其父目录，末段作为过滤词
-  if (trailingSep) {
-    return { dirPath: combined || "/", query: "" };
-  }
-  const cut = Math.max(combined.lastIndexOf("/"), combined.lastIndexOf("\\"));
-  if (cut <= 0) return null;
-  return { dirPath: combined.slice(0, cut) || "/", query: combined.slice(cut + 1) };
-};
 
 /** 读取目录名：SSH 走 sftp_list，本地走 cd_dir_names（后端按 shell 翻译 POSIX/UNC 路径） */
 const fetchCdDirNames = async (dirPath: string): Promise<string[]> => {
@@ -3863,40 +3933,6 @@ const fetchCdDirNames = async (dirPath: string): Promise<string[]> => {
   })();
   dirNamesInFlight.set(dirPath, task);
   return task;
-};
-
-/** 按「前缀命中 → 子串命中 → 短名字优先」排序，只保留真正相关的目录名 */
-const rankCdDirs = (names: string[], query: string): string[] => {
-  if (!query) return names.slice(0, SUGGEST_MAX);
-  const lowered = query.toLowerCase();
-  return names
-    .map((name) => {
-      const text = name.toLowerCase();
-      return {
-        name,
-        rank: text.startsWith(lowered) ? 0 : text.includes(lowered) ? 1 : 2,
-        len: name.length,
-      };
-    })
-    .filter((item) => item.rank <= 1)
-    .sort((a, b) => a.rank - b.rank || a.len - b.len || a.name.localeCompare(b.name))
-    .slice(0, SUGGEST_MAX)
-    .map((item) => item.name);
-};
-
-/** 把目录名转成候选项：command 以去前导空白的输入为前缀，末尾过滤段用真实目录名替换 */
-const buildCdDirSuggestions = (names: string[], query: string): SuggestItem[] => {
-  // 去掉用户已敲的末段（大小写可能与实际目录名不同），换成真实名字，保证后缀计算正确
-  const prefix = lineBuf.trimStart();
-  const keep = query ? prefix.slice(0, Math.max(0, prefix.length - query.length)) : prefix;
-  return rankCdDirs(names, query).map((name, i) => ({
-    id: -(DIR_SUGGEST_ID_BASE + i),
-    command: keep + name,
-    shell: currentShell.value,
-    time: 0,
-    useCount: 0,
-    kind: "dir",
-  }));
 };
 
 /** 参数级补全的识别结果：首词命令 + 正在输入的参数前缀（只认第二词及以后） */
@@ -3955,50 +3991,150 @@ const buildArgSuggestions = (ctx: ArgCtx, lineBufText: string): SuggestItem[] =>
     .map(([arg, s]) => ({ ...s.entry, command: keep + arg }));
 };
 
-/**
- * 异步补齐 cd 路径候选：抓到目录后取最匹配的一项。
- * - 幽灵模式：作为行内幽灵文字（不回退历史），列表仍只放历史匹配；
- * - 列表模式：目录候选并入候选列表（排在最前、按 command 去重并限制总条数），
- *   这样隐藏幽灵文字后路径补全仍可选。
- */
-const scheduleCdDirSuggest = (prefix: string) => {
-  const myVersion = ++dirFetchVersion;
-  if (dirFetchTimer !== null) window.clearTimeout(dirFetchTimer);
-  dirFetchTimer = window.setTimeout(() => {
-    dirFetchTimer = null;
+/** 判断参数 token 是否像路径：仅这类参数才触发引擎的文件/目录补全，避免与历史参数提示抢位 */
+const looksLikePathToken = (token: string): boolean => {
+  const t = token.trim();
+  return (
+    t.startsWith("/") ||
+    t.startsWith("\\") ||
+    t.startsWith("./") ||
+    t.startsWith("../") ||
+    t.startsWith(".\\") ||
+    t.startsWith("..\\") ||
+    t.startsWith("~") ||
+    /^[A-Za-z]:/.test(t)
+  );
+};
+
+/** 引擎候选 → 列表项：按 token 字符区间拼出完整命令行，保留光标后的后缀 */
+const buildEngineItems = (candidates: CompletionCandidate[]): SuggestItem[] => {
+  const chars = Array.from(lineBuf);
+  const start = Math.max(0, Math.min(chars.length, engineTokenStart.value));
+  const end = Math.max(start, Math.min(chars.length, engineTokenEnd.value));
+  const prefix = chars.slice(0, start).join("");
+  const suffix = chars.slice(end).join("");
+  const tokenLen = end - start;
+  return candidates.map((c, i) => ({
+    id: -(2_000_000 + i),
+    command: prefix + c.value + suffix,
+    shell: currentShell.value,
+    time: 0,
+    useCount: 0,
+    kind: c.isDir ? "dir" : "file",
+    engine: true,
+    isDir: c.isDir,
+    path: c.path,
+    engineValue: c.value,
+    tokenLen,
+    completionSource: c.source,
+  }));
+};
+
+/** 把引擎候选与历史基础候选合并进统一列表，并更新幽灵项（fish 风格两者同时存在） */
+const applyEngineState = () => {
+  if (engineRequestLine !== lineBuf) return;
+  const engineItems = buildEngineItems(engineCandidates.value);
+  const merged = [...engineItems, ...engineBaseItems]
+    .filter((item, i, arr) => arr.findIndex((x) => x.command === item.command) === i)
+    .slice(0, SUGGEST_MAX);
+  suggestions.value = merged;
+  if (sugIndex.value < 0 || sugIndex.value >= merged.length) {
+    sugIndex.value = merged.length ? 0 : -1;
+  }
+  if (showGhost.value) {
+    const engineGhost = engineItems[sugIndex.value] ?? engineItems[0] ?? null;
+    // cd 阶段的幽灵只来自路径补全，绝不把历史命令续写到 cd 后面
+    ghostItem.value = engineGhost ?? (engineIsCd ? null : engineBaseItems[0] ?? null);
+  } else {
+    ghostItem.value = null;
+  }
+  if (merged.length || engineLoading.value) updateHintPos();
+};
+
+/** 发起补全请求（150ms 防抖；版本号 + requestId 双重防竞态，只采纳最新结果） */
+const scheduleEngineCompletion = (cdStage: boolean) => {
+  const myVersion = ++engineVersion;
+  if (engineTimer !== null) window.clearTimeout(engineTimer);
+  engineTimer = window.setTimeout(() => {
+    engineTimer = null;
     void (async () => {
       await resolveCdBase();
-      if (myVersion !== dirFetchVersion) return;
-      const target = parseCdListPath(prefix);
-      if (!target) return;
-      const names = await fetchCdDirNames(target.dirPath);
-      if (myVersion !== dirFetchVersion) return;
-      // 目录里没有匹配项时宁可不提示，也不把一条历史命令续写到正在输入的路径后面
-      const dirItems = buildCdDirSuggestions(names, target.query);
-      if (showSuggestList.value) {
-        const historyItems = suggestions.value.filter((s) => s.kind !== "dir");
-        const merged = [...dirItems, ...historyItems]
-          .filter((item, i, arr) => arr.findIndex((x) => x.command === item.command) === i)
-          .slice(0, SUGGEST_MAX);
-        if (!merged.length) {
-          hideSuggest();
-          return;
-        }
-        suggestions.value = merged;
-        sugIndex.value = 0;
-        updateHintPos();
-        return;
-      }
-      if (!showGhost.value) return;
-      const best = dirItems[0] ?? null;
-      if (!best && !suggestions.value.length) {
-        hideSuggest();
-        return;
-      }
-      ghostItem.value = best;
+      if (myVersion !== engineVersion || !props.sessionId) return;
+      const requestId = ++engineRequestId;
+      engineIsCd = cdStage;
+      engineRequestLine = lineBuf;
+      engineBaseItems = suggestions.value.filter((s) => !s.engine);
+      engineActive.value = true;
+      engineEmpty.value = false;
+      engineLoading.value = true;
+      engineDegraded.value = false;
       updateHintPos();
+      const request: CompletionRequest = {
+        sessionId: props.sessionId,
+        line: lineBuf,
+        cursor: Array.from(lineBuf).length,
+        isRemote: !!props.ssh,
+        hostId: props.hostId ?? "",
+        shell: props.shell ?? "",
+        cwd: cdBaseDir,
+        showHidden: !!cfg.config.suggestHiddenFiles,
+        requestId,
+      };
+      try {
+        const res = await invoke<CompletionResponse>("completion_complete", { request });
+        // 竞态：版本或请求 id 已变（输入变化 / 新请求发出）则丢弃旧结果
+        if (myVersion !== engineVersion || res.requestId !== engineRequestId) return;
+        engineCandidates.value = res.candidates;
+        engineCommonPrefix.value = res.commonPrefix;
+        engineTokenStart.value = res.tokenStart;
+        engineTokenEnd.value = res.tokenEnd;
+        engineKind.value = res.kind;
+        engineDirectComplete.value = res.directComplete;
+        engineSource.value = res.source;
+        engineDegraded.value = res.degraded;
+        engineLoading.value = res.loading;
+        engineEmpty.value = !res.loading && res.candidates.length === 0;
+        applyEngineState();
+      } catch (err) {
+        if (myVersion !== engineVersion) return;
+        console.warn("completion_complete failed:", err);
+        engineLoading.value = false;
+        engineActive.value = false;
+        engineCandidates.value = [];
+        engineEmpty.value = false;
+        // 引擎失败时回退到历史基础候选，避免提示层整体消失
+        suggestions.value = engineBaseItems.slice(0, SUGGEST_MAX);
+        sugIndex.value = suggestions.value.length ? 0 : -1;
+        ghostItem.value = showGhost.value && !engineIsCd ? suggestions.value[0] ?? null : null;
+        if (!suggestions.value.length) hideSuggest();
+        else updateHintPos();
+      }
     })();
-  }, DIR_FETCH_DEBOUNCE_MS);
+  }, ENGINE_DEBOUNCE_MS);
+};
+
+/** 处理后端 completion-updated：缓存秒回后回源刷新 / 超时后首屏 + 分片流式补全 */
+const applyCompletionUpdate = (p: CompletionUpdate) => {
+  if (p.sessionId !== props.sessionId) return;
+  // 竞态：只采纳当前最新请求的事件，旧请求分片直接丢弃
+  if (p.requestId !== engineRequestId) return;
+  if (!engineActive.value || engineRequestLine !== lineBuf) return;
+  engineTokenStart.value = p.tokenStart;
+  engineTokenEnd.value = p.tokenEnd;
+  engineCommonPrefix.value = p.commonPrefix;
+  engineKind.value = p.kind;
+  engineSource.value = p.source;
+  engineDegraded.value = p.degraded;
+  engineLoading.value = p.loading;
+  if (p.append) {
+    const seen = new Set(engineCandidates.value.map((c) => c.value));
+    const added = p.candidates.filter((c) => !seen.has(c.value));
+    engineCandidates.value = [...engineCandidates.value, ...added].slice(0, ENGINE_MAX_CANDIDATES);
+  } else {
+    engineCandidates.value = p.candidates;
+  }
+  engineEmpty.value = !p.loading && engineCandidates.value.length === 0;
+  applyEngineState();
 };
 
 /** Shell 增强（ble.sh）是否接管本会话的补全：判定与 ctxOnEnhance、后端的
@@ -4013,8 +4149,16 @@ const bleCompletes = computed(
 
 /** 依据当前命令行缓冲刷新候选：全屏程序（vim/top 等 alt-screen）或回看历史时不打扰 */
 const refreshSuggest = () => {
-  // 每次刷新都作废在途的目录抓取：后续分支若需目录补全会重新排期
-  cancelCdDirFetch();
+  // 每次刷新都作废在途的补全请求：后续分支若需补全会重新排期
+  cancelEngineFetch();
+  // 输入行已变化：清掉旧请求的引擎候选，避免在防抖窗口内采纳过期 token 区间
+  if (engineActive.value && engineRequestLine !== lineBuf) {
+    engineCandidates.value = [];
+    engineLoading.value = false;
+    engineActive.value = false;
+    engineEmpty.value = false;
+    engineCommonPrefix.value = "";
+  }
   // SSH 断开态：快照已冻结、会话不存在，不再弹候选
   if (props.disconnected) {
     hideSuggest();
@@ -4077,7 +4221,12 @@ const refreshSuggest = () => {
       // 列表模式不维护幽灵项：避免「列表高亮 A、Alt+Enter 执行幽灵 B」的歧义
       ghostItem.value = showGhost.value ? items[0] ?? null : null;
       if (items.length) updateHintPos();
-      else hideSuggest();
+      // 参数像路径时交给补全引擎做本地/远程文件+目录补全（结果回来后合并进列表）
+      if (looksLikePathToken(argCtx.argPrefix)) {
+        scheduleEngineCompletion(false);
+      } else if (!items.length) {
+        hideSuggest();
+      }
       return;
     }
   }
@@ -4112,8 +4261,14 @@ const refreshSuggest = () => {
   ghostItem.value = showGhost.value && !cdCmd ? hits[0] ?? null : null;
   if (hits.length || ghostItem.value) updateHintPos();
 
-  // 普通阶段列表只列历史匹配；cd 参数阶段再异步补目录候选（幽灵模式写幽灵文字，列表模式并入列表）
-  if (cdStage) scheduleCdDirSuggest(prefix);
+  // 普通阶段列表只列历史匹配；cd 参数阶段由补全引擎异步补目录候选
+  if (cdStage) {
+    const arg = extractCdPathArg(prefix, currentShell.value);
+    // shell 内建目标（回主目录 / 上一次目录 / 当前目录 / 上级目录）不补全
+    if (arg !== null && arg !== "~" && arg !== "-" && arg !== "." && arg !== "..") {
+      scheduleEngineCompletion(true);
+    }
+  }
 };
 
 /** Shell 增强开关切换后立即生效：开启时收起候选浮层，关闭时按当前输入恢复提示 */
@@ -4158,12 +4313,49 @@ const moveSuggest = (delta: number) => {
   updateHintPos();
 };
 
+/**
+ * 计算采纳某候选需要写入 PTY 的字节与采纳后的 lineBuf：
+ * - 历史 / 参数候选沿用「去掉已输入前缀后追加后缀」；
+ * - 引擎候选按 token 字符区间替换：大小写不一致或 Levenshtein 纠错时用等量退格重写。
+ */
+const suggestionApply = (item: SuggestItem): { suffix: string; nextLine: string } => {
+  if (item.engine && item.engineValue !== undefined) {
+    const chars = Array.from(lineBuf);
+    const start = Math.max(0, Math.min(chars.length, engineTokenStart.value));
+    const end = Math.max(start, Math.min(chars.length, engineTokenEnd.value));
+    const tokenText = chars.slice(start, end).join("");
+    const prefix = chars.slice(0, start).join("");
+    const suffixAfter = chars.slice(end).join("");
+    const nextLine = prefix + item.engineValue + suffixAfter;
+    const suffix = item.engineValue.startsWith(tokenText)
+      ? item.engineValue.slice(tokenText.length)
+      : "\x7f".repeat(Array.from(tokenText).length) + item.engineValue;
+    return { suffix, nextLine };
+  }
+  return {
+    suffix: item.command.slice(suggestBaseLen()),
+    nextLine: leadingInputSpaces() + item.command,
+  };
+};
+
+/** 记录一次补全候选采用（frecency 持久化；失败静默，不影响输入） */
+const recordCompletionUsage = (item: SuggestItem) => {
+  if (!item.engine || !item.path) return;
+  invoke("completion_record_usage", {
+    isRemote: !!props.ssh,
+    hostId: props.hostId ?? "",
+    kind: item.isDir ? "dir" : "file",
+    path: item.path,
+  }).catch(() => {});
+};
+
 /** 采用任意候选项：只把光标后缺失的后半段写入 PTY，避免重复发送已输入的字符 */
 const acceptItem = (item: SuggestItem | null | undefined) => {
   if (!props.sessionId || !item) return;
   onActualInput();
-  const suffix = item.command.slice(suggestBaseLen());
-  lineBuf = leadingInputSpaces() + item.command;
+  const { suffix, nextLine } = suggestionApply(item);
+  lineBuf = nextLine;
+  recordCompletionUsage(item);
   dismissSuggest("accept");
   if (suffix) {
     // 保存写入 Promise：紧接着的 Enter 排在其后才不会提交半截命令，
@@ -4212,8 +4404,9 @@ const acceptAndSubmitSuggest = (idx?: number) => {
     }).catch(() => {});
     return;
   }
-  const suffix = item.command.slice(suggestBaseLen());
-  lineBuf = leadingInputSpaces() + item.command;
+  const { suffix, nextLine } = suggestionApply(item);
+  lineBuf = nextLine;
+  recordCompletionUsage(item);
   dismissSuggest("submit-suggest");
   markSubmittedCommand();
   rememberHistoryLine();
@@ -4240,8 +4433,8 @@ const acceptAndSubmitSuggest = (idx?: number) => {
 const removeSuggest = (idx: number) => {
   const item = suggestions.value[idx];
   if (!item) return;
-  // 目录候选只是提示层数据，Delete 不该试图从历史库删掉它
-  if (item.kind === "dir") return;
+  // 引擎候选（目录/文件）只是提示层数据，Delete 不该试图从历史库删掉它
+  if (item.engine || item.kind === "dir" || item.kind === "file") return;
   history.remove(item);
   const rest = suggestions.value.filter((_, i) => i !== idx);
   suggestions.value = rest;
@@ -4531,9 +4724,43 @@ const onKeydown = (e: KeyboardEvent) => {
   }
   // 命令提示激活时（关闭模式不进入）：Alt+Enter 采用并执行当前提示、↑↓/Alt+J·K 切换候选、
   // Alt+L（→）采用当前提示、Alt+H/Esc 取消提示；列表模式额外支持 Alt+1..9 直接执行与
-  // Delete 删除历史项（幽灵模式不显示列表与编号，不开放这两项）。普通 Enter 不拦截，
-  // 按终端语义直接提交当前输入；Tab 始终透传给 shell 原生补全，采用候选用 → / Alt+L。
+  // Delete 删除历史项。普通 Enter 不拦截，按终端语义直接提交当前输入。
+  // Tab：候选可见时接管——多候选先补公共前缀，单候选/前缀已补全则接受选中项；
+  // 无候选时仍走下方原有分支透传给 shell 原生补全。
   if (suggestMode.value !== "off" && (suggestions.value.length || ghostItem.value)) {
+    if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      // 公共前缀优先：多候选且公共前缀比当前 token 更长时先补到公共前缀
+      if (!engineDirectComplete.value && suggestions.value.length > 1 && engineCommonPrefix.value) {
+        const chars = Array.from(lineBuf);
+        const start = Math.max(0, Math.min(chars.length, engineTokenStart.value));
+        const end = Math.max(start, Math.min(chars.length, engineTokenEnd.value));
+        const tokenText = chars.slice(start, end).join("");
+        if (
+          engineCommonPrefix.value.startsWith(tokenText) &&
+          engineCommonPrefix.value.length > tokenText.length
+        ) {
+          const suffix = engineCommonPrefix.value.slice(tokenText.length);
+          const nextLine = chars.slice(0, start).join("") + engineCommonPrefix.value + chars.slice(end).join("");
+          lineBuf = nextLine;
+          onActualInput();
+          pendingAcceptWrite = invoke("write_session", {
+            sessionId: props.sessionId,
+            text: suffix,
+          })
+            .then(() => {})
+            .catch(() => {});
+          engineTokenEnd.value = start + Array.from(engineCommonPrefix.value).length;
+          updateHintPos();
+          // 输入行已变长：按新 token 重新请求一次，保证后续幽灵/候选与当前行一致
+          scheduleEngineCompletion(engineIsCd);
+          return;
+        }
+      }
+      acceptItem(activeSuggestItem());
+      return;
+    }
     if (e.key === "Enter" && e.altKey) {
       e.preventDefault();
       e.stopPropagation();
@@ -5816,6 +6043,17 @@ const cdDirExists = async (path: string): Promise<boolean> => {
   }
 };
 
+/** cd 成功后触发远程补全后台预取新目录一级子项（本地目录无需预取） */
+const prefetchRemoteCompletion = (dir: string) => {
+  if (!props.ssh || !props.sessionId || !dir) return;
+  invoke("completion_prefetch", {
+    isRemote: true,
+    sessionId: props.sessionId,
+    hostId: props.hostId ?? "",
+    path: dir,
+  }).catch(() => {});
+};
+
 /** 把一次 cd 目标折算成新的基准目录（路径换算规则与 SftpPanel 一致）。
  *  折算结果同步写入 termRegistry：固定快照的目录来源于此，不依赖文件面板是否打开；
  *  非响应式 Map，不会触发 Vue 深层代理开销（TS 规约 §1.1）。
@@ -5832,6 +6070,7 @@ const advanceCdBase = async (target: string | null): Promise<string | null> => {
     cdBaseDir = cdHomeDir;
     if (!cdBaseDir) return null;
     if (props.sessionId) setSessionCwd(props.sessionId, cdBaseDir, props.hostId);
+    prefetchRemoteCompletion(cdBaseDir);
     return cdBaseDir;
   }
   if (arg.startsWith("~/")) arg = joinCdPath(cdHomeDir, arg.slice(2));
@@ -5872,6 +6111,7 @@ const advanceCdBase = async (target: string | null): Promise<string | null> => {
   }
   cdBaseDir = base;
   if (props.sessionId) setSessionCwd(props.sessionId, cdBaseDir, props.hostId);
+  prefetchRemoteCompletion(cdBaseDir);
   return cdBaseDir;
 };
 
@@ -7027,6 +7267,14 @@ onMounted(async () => {
   } catch (err) {
     console.error("password-prompt listen failed:", err);
   }
+  // 补全引擎事件：远程缓存秒回后的回源刷新 / 超时后的首屏 + 分片流式补全
+  try {
+    unlistenCompletion = await listen<CompletionUpdate>("completion-updated", (e) => {
+      applyCompletionUpdate(e.payload);
+    });
+  } catch (err) {
+    console.error("completion-updated listen failed:", err);
+  }
   if (disposed) {
     unlisten?.();
     return;
@@ -7050,11 +7298,13 @@ onUnmounted(() => {
   if (aiActive.value) ai.close();
   ct(`UNMOUNT createReq=${createRequested} rows=${rows} cols=${cols}`);
   clearStartTimers();
-  cancelCdDirFetch();
+  cancelEngineFetch();
   unlisten?.();
   unlisten = null;
   unlistenPassword?.();
   unlistenPassword = null;
+  unlistenCompletion?.();
+  unlistenCompletion = null;
   cancelAnimationFrame(raf);
   resizeObserver?.disconnect();
   const canvas = canvasEl.value;
@@ -7161,11 +7411,12 @@ const onImeBlur = () => {
     />
     <!-- AI 模式不走 DOM：提示符行与状态区都在 Canvas 内绘制（见 drawAiOverlay），
          与正常敲命令的观感一致，没有额外输入框 / 浮层。 -->
-    <!-- 命令历史提示：按设置项 suggestMode 三选一展示——list 模式只显示候选列表
-         （历史匹配按当前 tab / 最近 / 频度排序，cd 参数阶段并入目录候选，最多 5 条），
-         ghost 模式只绘制下方行内幽灵文字，off 模式两者都不显示。 -->
+    <!-- 智能提示：fish 风格——ghost 模式同时展示下方候选菜单与行内幽灵文字，
+         list 模式仅展示候选菜单，off 模式两者都不显示。
+         候选来源：命令历史 / 参数历史 + Rust 补全引擎（目录、文件，带图标与颜色区分）；
+         远程目录命中缓存先展示，回源结果通过 completion-updated 事件原地刷新。 -->
     <div
-      v-if="!aiActive && showSuggestList && suggestions.length"
+      v-if="!aiActive && showSuggestList && (suggestions.length || engineActive)"
       class="term-suggest"
       :style="sugStyle"
     >
@@ -7177,18 +7428,39 @@ const onImeBlur = () => {
         :title="t('term.suggest.itemTitle', { command: s.command, n: i + 1 })"
         @mousedown.prevent="acceptSuggest(i)"
       >
+        <span
+          v-if="s.engine"
+          class="sug-icon"
+          :class="s.isDir ? 'dir' : 'file'"
+        >{{ nf(s.isDir ? NERD.folder : NERD.file) }}</span>
         <span class="sug-cmd">{{ s.command }}</span>
         <span class="sug-hotkey" :title="t('term.suggest.hotkeyTitle', { n: i + 1 })">Alt+{{ i + 1 }}</span>
         <!-- 单条删除：只清理这条历史（比如之前执行失败的误提示），不会采用它；
-             目录补全只出现在幽灵文字里，不在列表中，故此处不需要按 kind 区分 -->
+             补全引擎候选（目录/文件）不是历史条目，不显示删除按钮 -->
         <span
+          v-if="!s.engine && s.kind !== 'dir' && s.kind !== 'file'"
           class="sug-del"
           :title="t('term.suggest.deleteTitle')"
           @mousedown.prevent.stop="removeSuggest(i)"
         >×</span>
       </button>
+      <!-- 加载态 / 空结果态：远程回源或目录为空时也保持提示层可见，不让用户以为补全失效 -->
+      <div v-if="!suggestions.length" class="sug-empty">
+        <span v-if="engineLoading" class="sug-spinner" />
+        <span>{{ engineLoading ? t("term.suggest.loading") : t("term.suggest.empty") }}</span>
+      </div>
       <div class="sug-hint">
-        <span v-if="shellLabel(currentShell)" class="sug-hint-shell">
+        <span v-if="engineActive" class="sug-hint-shell">
+          <span v-if="engineLoading" class="sug-spinner" />
+          {{
+            engineLoading
+              ? t("term.suggest.loading")
+              : engineDegraded
+                ? t("term.suggest.fallback")
+                : t(engineKind === "dir" ? "term.suggest.kindDir" : "term.suggest.kindPath")
+          }}
+        </span>
+        <span v-else-if="shellLabel(currentShell)" class="sug-hint-shell">
           {{ t("term.suggest.history", { shell: shellLabel(currentShell) }) }}
         </span>
         <span class="sug-hint-keys" :title="t('term.suggest.keysTitle')">{{ t("term.suggest.keys") }}</span>
@@ -7454,6 +7726,40 @@ const onImeBlur = () => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 补全引擎候选的目录/文件图标：目录用强调色、文件用弱化色，一眼区分类型 */
+.sug-icon {
+  flex-shrink: 0;
+  width: 14px;
+  text-align: center;
+  font-size: calc(var(--ui-font-size) - 1px);
+  line-height: 1;
+}
+.sug-icon.dir {
+  color: var(--accent);
+}
+.sug-icon.file {
+  color: var(--fg-dim);
+}
+/* 空结果 / 加载中的占位行：与候选行同高，弹窗高度估算保持一致 */
+.sug-empty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  color: var(--fg-dim);
+}
+/* 远程回源 / 本地异步获取时的转圈：复用启动遮罩的旋转动画 */
+.sug-spinner {
+  flex-shrink: 0;
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: starting-spin 0.8s linear infinite;
+}
 /* 单条删除按钮：默认隐藏，悬停该条时显现；点击只删这条历史，不采用、不打断输入 */
 .sug-del {
   flex-shrink: 0;
@@ -7502,8 +7808,11 @@ const onImeBlur = () => {
   background: color-mix(in srgb, var(--bg-base) 72%, transparent);
   font-size: calc(var(--ui-font-size) - 3px);
 }
-/* 提示来源 shell 类别（候选已按该类严格过滤，这里标注当前提示属于哪一类历史） */
+/* 提示来源 shell 类别 / 补全引擎状态（候选已按该类严格过滤，这里标注当前提示属于哪一类历史） */
 .sug-hint-shell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   flex-shrink: 1;
   min-width: 0;
   overflow: hidden;

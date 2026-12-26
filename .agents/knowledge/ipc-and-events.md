@@ -31,6 +31,7 @@
 | `layout.rs` / `pinned.rs` | `get_ui_layout`、`set_ui_layout`；`get_pinned_connections`、`set_pinned_connections` |
 | `sftp.rs` | `sftp_list`、`sftp_read`、`sftp_write`、`sftp_mkdir`、`sftp_remove`、`sftp_rename`、`sftp_cwd`、`sftp_path_exists`、`sftp_edit_open`、`sftp_edit_resolve`、`sftp_edit_close`、`sftp_edit_list` |
 | `local_fs.rs` | `local_cwd`、`local_list`、`local_drives`、`local_read`、`local_write`、`local_mkdir`、`local_remove`、`local_rename`、`local_path_exists`、`local_open`（用系统默认程序打开本地文件 / 目录；支持 `~` / `~/...` 展开到默认 shell 目录，展开后仍拒绝 NUL、`..` 与根/盘符路径，不存在返回错误由前端只记控制台）、`fuzzy_cd_candidates`（cd 模糊匹配：返回唯一最佳 1 条或最高分并列组，≤9 条，由前端决定静默改写还是弹层选择）、`cd_dir_names`（按 shell 翻译 POSIX/UNC 路径后列出 cd 目标目录的子目录名；SSH 分支复用 `sftp_list`） |
+| `completion/mod.rs` | `completion_complete(request)`（异步；入参 `{ sessionId, line, cursor, isRemote, hostId, shell, cwd, showHidden, requestId }`，返回 `CompletionResponse { requestId, sessionId, kind, candidates, commonPrefix, directComplete, source, degraded, loading, tokenStart, tokenEnd }`；远程缓存命中立即返回 `source=cache, loading=true`，未命中最多等 300ms 后 `source=fallback, degraded=true, loading=true`，回源结果经 `completion-updated` 推送）、`completion_record_usage(isRemote, hostId, kind, path)`（frecency 落库）、`completion_prefetch(isRemote, sessionId, hostId, path)`（cd 成功后后台预取远程目录一级子项） |
 | `sftp_endpoint.rs` | `sftp_prepare`、`sftp_release`（文件穿梭的临时 SFTP 连接，`ep_` 前缀） |
 | `dir_compare.rs` | `dir_compare_transfer_start`、`dir_compare_transfer_cancel`、`dir_compare_transfer_resolve` |
 | `monitor.rs` | `monitor_snapshot`、`local_monitor_snapshot` |
@@ -61,11 +62,12 @@
 | `dir-compare-transfer-error` | `dir_compare.rs` | 传输失败 | `dirCompareStore.ts` |
 | `open-directory` | `main.rs`（单实例转交） | 目录路径字符串 | `App.vue` |
 | `update-available` | `update.rs` | `UpdateInfo` | `App.vue` |
+| `completion-updated` | `completion/remote.rs` | `CompletionUpdate`：`requestId`、`sessionId`、`kind`、`candidates`、`commonPrefix`、`source`、`degraded`、`loading`、`tokenStart`、`tokenEnd`、`append`（true=追加分片，false=替换候选）；回源/超时后按首屏 + 分片流式推送，末片 `loading=false` | `TerminalCanvas.vue` |
 
 ## 新增或修改 IPC 的检查清单
 
 1. Rust 侧命令加 `#[tauri::command]` 并在 `src/main.rs` 的 `invoke_handler` 注册；事件确认名称合法并说明载荷结构。
 2. 前端 `invoke` / `listen` 的字段名、可选性与 Rust `Serialize` / `Deserialize` 结构体逐字段核对；返回 `Result` 时处理错误分支。
 3. 用户可见文案走 i18n 中英两份（`frontend/src/lib/i18n/` 对应分片），不在组件里写死中文。
-4. 确认是否涉及依赖注册表状态：`main.rs` 已注入 `SessionRegistry`、`SessionManager`、`EditWatchRegistry`、`DirCompareRegistry`、`XServerManager`、`PendingOpenDirectory`；新增长任务注册表按同一模式 `.manage(...)` 并在任务结束时自摘除。
+4. 确认是否涉及依赖注册表状态：`main.rs` 已注入 `SessionRegistry`、`SessionManager`、`EditWatchRegistry`、`DirCompareRegistry`、`XServerManager`、`PendingOpenDirectory`、`CompletionState`；新增长任务注册表按同一模式 `.manage(...)` 并在任务结束时自摘除。
 5. 同步更新本文件的事件 / 命令表，并在 `AICHANGELOG.md` 置顶记录改动。

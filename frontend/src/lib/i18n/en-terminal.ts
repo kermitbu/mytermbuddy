@@ -77,9 +77,14 @@ export const enTerminal: Record<string, string> = {
   "term.suggest.itemTitle": "{command} (Alt+{n} runs it directly)",
   "term.suggest.hotkeyTitle": "Press Alt+{n} to accept and run this command",
   "term.suggest.deleteTitle": "Delete this suggestion from history",
-  "term.suggest.keys": "→/Alt+L accept · ↑↓/Alt+K·J select · Alt+H/Esc close · Del delete",
+  "term.suggest.keys": "Tab complete/accept · →/Alt+L accept · ↑↓/Alt+K·J select · Alt+H/Esc close · Del delete",
   "term.suggest.keysTitle":
-    "→/Alt+L only accepts the current candidate (inserted into the input line, not run); ↑↓ or Alt+K (up) / Alt+J (down) moves the selection; Alt+Enter accepts and runs the selected candidate at once; Alt+H or Esc closes the list; Tab always passes through to native shell completion and never accepts a candidate; Del removes this entry from history",
+    "When candidates are visible, Tab first completes the common prefix, then accepts the selection once a single candidate remains or the prefix is complete; with no candidates Tab still passes through to native shell completion. →/Alt+L only accepts the current candidate (inserted into the input line, not run); ↑↓ or Alt+K (up) / Alt+J (down) moves the selection; Alt+Enter accepts and runs the selected candidate at once; Alt+H or Esc closes the list; Del removes this entry from history",
+  "term.suggest.loading": "Loading candidates…",
+  "term.suggest.empty": "No matches",
+  "term.suggest.fallback": "Remote timed out; showing history",
+  "term.suggest.kindDir": "Directories",
+  "term.suggest.kindPath": "Paths",
 
   // ===== TerminalCanvas: password prompt candidates (backend password-prompt event) =====
   "term.password.title": "Saved passwords",

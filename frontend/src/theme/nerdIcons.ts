@@ -27,6 +27,8 @@
  *   link       = nf-fa-link         (链条，0xf0c1) —— 文件穿梭「同步进入」开关
  *   eye        = nf-fa-eye          (眼睛，0xf06e) —— 文件穿梭「显示隐藏文件」开启
  *   eyeSlash   = nf-fa-eye_slash    (眼睛划线，0xf070) —— 文件穿梭「显示隐藏文件」关闭
+ *   folder     = nf-fa-folder       (文件夹，0xf07b) —— 智能补全候选里的目录项
+ *   file       = nf-fa-file         (文件，0xf15b) —— 智能补全候选里的文件项
  */
 export const NERD = {
   linux: 0xf17c,
@@ -51,6 +53,8 @@ export const NERD = {
   link: 0xf0c1,
   eye: 0xf06e,
   eyeSlash: 0xf070,
+  folder: 0xf07b,
+  file: 0xf15b,
 } as const;
 
 /** codepoint → 可渲染字符串 */

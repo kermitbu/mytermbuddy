@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-26 新增场景感知智能提示：本地/远程目录文件补全（fish 风格）
+- 需求要点：覆盖本地与 SSH 远程的命令行上下文补全；`cd` 补目录，其它命令路径参数补文件+目录；fish 风格 ghost text + 下拉候选；远程需缓存秒回、SFTP 回源、超时降级与 cd 后预取；确认键位为「候选可见时 Tab 接管（公共前缀/采用），无候选透传 shell，Enter 保持提交」；ghost 模式同时展示幽灵与候选菜单；新增 `lru` 依赖；复用会话 russh 连接 + 常驻 SFTP 会话。
+- 关键改动点：新增 `src/completion/{mod,matcher,frecency,local,remote}.rs`（`Completer` trait + 命令→补全器注册表；统一 `CompletionRequest/Response/Update`；matcher 路径拆解、前缀/子串/子序列/Levenshtein 排序、隐藏过滤与公共前缀；frecency 表 `completion_frecency` 持久化；远程按 `host_id:path` 的 `lru` 256 容量 + 30s TTL 缓存，复用会话 russh Handle 的常驻 SFTP 会话，缓存命中秒回 + 后台回源、未命中 300ms 超时 frecency 兜底、首屏 30 + 分片流式 `completion-updated`，cd 成功 `completion_prefetch` 预取一级子项）；`main.rs` 注入 `CompletionState` 并注册 3 个命令；`local_fs.rs` 暴露 `list_dir`/`cd_list_path`；`config.rs`/`configStore.ts`/`SettingsPage.vue`/i18n 新增 `suggestHiddenFiles` 并更新 `suggestMode` 说明；`TerminalCanvas.vue` 接入 150ms 防抖、requestId 竞态过滤、事件合并、候选图标/加载/空态、公共前缀与 Tab 接管、采纳记录 frecency、cd 后预取；`nerdIcons.ts` 新增 folder/file 图标；`docs/KEYMAP.md` 同步键位。
+- 约束与权衡：新增 `lru = "0.16"`（纯 Rust 轻量库，替代更重的 moka）；不改动既有 `sftp_list` 文件管理通道，补全使用独立常驻 SFTP 会话；不改命令历史/密码提示/AI 模式/模糊 cd 逻辑；补全全部异步，不进入 16ms 渲染热路径；远端超时只取消等待不取消在途 SFTP 请求，失败摘除会话并重试一次；frecency 读时按次数 × 时间衰减实时算分。
+- 知识同步：`architecture.md` 补 `completion/` 模块与远程缓存/会话池设计；`data-and-storage.md` 补 `completion_frecency` 表与 `suggestHiddenFiles`/`suggestMode` 说明；`ipc-and-events.md` 补 3 个命令与 `completion-updated` 事件及 `CompletionState` 注入；`frontend-map.md` 同步 TerminalCanvas 补全交互与前端类型；`docs/KEYMAP.md` 更新 Tab 接管与 ghost 模式。
+- 验证：`cargo fmt -- --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo test`（含 completion 12 项单测：matcher 6 / frecency 2 / mod 4）、`npm --prefix ./frontend run build` 全通过。需实机确认：AC1 本地 `cd /us` 出现 `/usr` 候选与幽灵；AC2 SSH `cd /us` 缓存命中秒回、回源事件刷新不闪烁；AC3 连续补全复用同一 SFTP 会话（日志/连接数）；AC4 远端 >300ms 降级显示历史并最终刷新；AC5 多次采用目录后重启仍排前；AC6 隐藏文件开关、Levenshtein 纠错、单候选直接补全、公共前缀生效；AC7 快速输入无旧结果覆盖、加载/空态可见；AC8 ↑↓/Tab/Esc/→ 与无候选 Tab 透传 shell 正常。
+
 ## 2026-12-26 密码库导出改为按凭据分组的 JSON 格式
 - 背景/动机：v0.11.0 的密码库导出为兼容 XTerminal 的 `key=value` 文本，只含主机地址/端口/用户名/标题/备注，无法完整备份主机配置与敏感字段；用户要求改为 JSON，并包含添加主机时可填选的全部字段。
 - 关键改动点：`src/secrets.rs` 移除 `xt_value` / `xt_line` / `format_xterminal_export` 与 `credential_export_xterminal`，新增 `HostExport`（19 个 camelCase 字段：`name`/`remark`/`group`/`address`/`port`/`username`/`hostType`/`authMethod`/`keyId`/`credentialId`/`password`/`keyData`/`keyPassphrase`/`defaultPath`/`x11Forwarding`/`x11Display`/`x11Cookie`/`icon`/`iconColor`）、`CredentialExport`（`name`/`username`/`password`/`hosts`）与 `format_json_export` / `build_json_export`，顶层数组按凭据名称排序，绑定 SSH 主机归入 `hosts`（未绑定为 `[]`），密码库为空返回空串，`credential_export_save` 落盘同一份 2 空格缩进 JSON；`build_json_export` 一次读盘解密 `credentials` 与 `host_credentials` 两个命名空间；`src/hosts.rs` 抽出 `pub(crate) merge_secret_fields` 供 `host_list` 与导出共用并公开 `HOST_SECRET_NS`；`src/main.rs` 注册 `credential_export_json`；`frontend/src/stores/sshKeysStore.ts` 改 `exportJson` / `saveExportJson`；`frontend/src/components/SshKeysPanel.vue` 保存对话框改默认名 `myterm-passwords.json` 与 `json` 过滤器，复制条数改按 JSON 顶层凭据项计数；中英文案去掉 XTerminal 表述并补明文警告涵盖私钥等敏感凭据；新增 3 项单测覆盖主机全字段/分组/未绑定、特殊字符转义与空库。
@@ -207,25 +214,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-54 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 双击选词松手即复制；AC2 三击选行即复制；AC3 单击不复制、开关关闭不复制、拖拽选择不回归。
 
-## 2026-12-25 修复 DEF-53：右键菜单 Esc 同时向 shell 发送 ESC
-- 背景/动机：终端右键菜单打开时按 Esc 只调用 `closeCtxMenu()` 未消费事件，Esc 继续到达 IME 承载层清空行缓冲并发送给 PTY，打断 shell 输入或 TUI。
-- 关键改动点：`frontend/src/components/TerminalCanvas.vue` `onGlobalKeydown` 在 `ctxMenu.value` 非空时 `preventDefault()` + `stopPropagation()` 消费 Esc 后再关闭菜单。
-- 约束与权衡：仅在菜单打开时消费 Esc，不影响菜单关闭时的终端 Esc 语义；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-53 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 菜单打开按 Esc 仅关菜单且 shell 输入不变；AC2 TUI 中不被打断；AC3 菜单关闭时 Esc 正常送终端。
-
-## 2026-12-25 修复 DEF-52：双宽字符 ANSI 背景块按显示列宽铺满
-- 背景/动机：带非默认背景色的 CJK/全角字符按 `run.text.length` 计算 `fillRect` 宽度，只铺半格、后续字符底色缺失或错位。
-- 关键改动点：`frontend/src/components/TerminalCanvas.vue` `drawLine` 将 `hasWide` 判定前移，含宽字符时背景宽度按显示列宽求和（宽字符计 2），纯 ASCII 仍走长度乘法保持热路径零额外遍历。
-- 约束与权衡：只改背景块宽度计算，不改前景字符绘制与选区/高亮坐标；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-52 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 纯中文带背景底色铺满两格/字；AC2 中英混排对齐；AC3 纯 ASCII 绘制性能不回归。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 252 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 254 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

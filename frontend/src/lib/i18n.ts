@@ -175,10 +175,13 @@ const baseZh: Record<string, string> = {
     "开启后输入 `cd action` 回车，若当前目录没有名为 action 的子目录，会按四级逐级放宽的规则匹配最接近的子目录并进入：前缀 → 子串 → 首字符相同的子序列 → 任意子序列，某一级命中候选就不再放宽，例如 action 匹配到 dev_action。只处理单条 cd / Set-Location 的单段相对目录名，多个候选同等匹配时不改写；关闭时终端保持原生 cd 语义。",
   "settings.suggestMode.name": "命令提示方式",
   "settings.suggestMode.desc":
-    "输入命令时如何提示历史与目录候选：幽灵提示在光标后补全最佳候选项（↑↓ / Alt+J·K 仍可循环切换候选）；列表提示在光标下方列出候选并用高亮标出当前选中项；关闭后不再显示命令历史 / 目录 / 参数建议。密码候选与 cd 并列目录选择不受此项影响。",
-  "settings.suggestMode.ghost": "幽灵提示（默认）",
+    "输入命令时如何提示历史与目录候选：幽灵提示在光标后补全最佳候选项，同时在光标下方列出候选菜单（↑↓ / Alt+J·K 循环切换，Tab 接受选中项，→ 接受最佳候选）；列表提示仅显示候选列表；关闭后不再显示命令历史 / 目录 / 参数建议。密码候选与 cd 并列目录选择不受此项影响。",
+  "settings.suggestMode.ghost": "幽灵提示 + 候选菜单（默认）",
   "settings.suggestMode.list": "列表提示",
   "settings.suggestMode.off": "关闭",
+  "settings.suggestHiddenFiles.name": "补全包含隐藏文件",
+  "settings.suggestHiddenFiles.desc":
+    "开启后，本地与 SSH 远程的目录/文件补全（cd 与路径参数）会列出以 . 开头的隐藏条目（Windows 上还包括隐藏属性条目）；默认关闭，保持候选列表清爽。",
   "settings.shellEnhancement.name": "Shell 增强 (ble.sh)",
   "settings.shellEnhancement.desc":
     "为新建的 bash 会话（Windows 的 Git Bash、Linux / macOS 的 bash）自动 source ble.sh，提供语法高亮、补全增强等体验；zsh / fish 等其它 shell 不支持。开启后这些会话的补全与行内提示由 ble.sh 提供，MyTerm 自带的命令历史 / 目录候选浮层会关闭，避免两套提示重叠；密码候选不受影响。需将 blesh 放到内置资源 resources/blesh 或 ~/.local/share/blesh 等常见路径。",
@@ -507,10 +510,13 @@ const baseEn: Record<string, string> = {
     "When enabled, `cd action` matches the closest child directory by four progressively relaxed rules if no directory named action exists: prefix, then substring, then subsequence sharing the same first character, then any subsequence. Matching stops at the first rule that yields candidates, e.g. action resolves to dev_action. Only single-segment relative names in a single cd / Set-Location are handled and ambiguous matches are left untouched. When disabled, the terminal keeps native cd semantics.",
   "settings.suggestMode.name": "Command hint style",
   "settings.suggestMode.desc":
-    "How command history and directory candidates are shown while typing: Ghost appends the best match inline after the cursor (↑↓ / Alt+J·K still cycle candidates); List shows candidates in a panel with the selected entry highlighted; Off disables command history / directory / argument suggestions. Password candidates and tied cd directory choices are unaffected.",
-  "settings.suggestMode.ghost": "Ghost hint (default)",
+    "How command history and directory candidates are shown while typing: Ghost appends the best match inline after the cursor and also shows the candidate menu below (↑↓ / Alt+J·K cycle, Tab accepts the selection, → accepts the best match); List shows the candidate menu only; Off disables command history / directory / argument suggestions. Password candidates and tied cd directory choices are unaffected.",
+  "settings.suggestMode.ghost": "Ghost + candidate menu (default)",
   "settings.suggestMode.list": "List hint",
   "settings.suggestMode.off": "Off",
+  "settings.suggestHiddenFiles.name": "Include hidden files in completion",
+  "settings.suggestHiddenFiles.desc":
+    "When enabled, local and SSH directory/file completion (cd and path arguments) includes dot-prefixed hidden entries (and Windows hidden-attribute entries). Off by default to keep the candidate list clean.",
   "settings.shellEnhancement.name": "Shell enhancement (ble.sh)",
   "settings.shellEnhancement.desc":
     "Automatically source ble.sh for new bash sessions (Git Bash on Windows, bash on Linux / macOS) to get syntax highlighting and enhanced completion. Other shells such as zsh / fish are not supported. While enabled, completion and inline hints for these sessions come from ble.sh, so MyTerm's own command history / directory candidate overlay is turned off to avoid duplicate hints; password candidates are unaffected. Requires blesh in a common location such as the bundled resources/blesh or ~/.local/share/blesh.",

@@ -698,6 +698,19 @@ watch(
 
         <div class="setting-row">
           <div class="setting-info">
+            <div class="setting-name">{{ t("settings.suggestHiddenFiles.name") }}</div>
+            <div class="setting-desc">{{ t("settings.suggestHiddenFiles.desc") }}</div>
+          </div>
+          <div class="setting-control">
+            <label class="sp-switch">
+              <input type="checkbox" v-model="cfg.config.suggestHiddenFiles" />
+              <span class="sp-switch-track" />
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
             <div class="setting-name">{{ t("settings.shellEnhancement.name") }}</div>
             <div class="setting-desc">{{ t("settings.shellEnhancement.desc") }}</div>
           </div>

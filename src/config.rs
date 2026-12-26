@@ -217,9 +217,11 @@ pub struct AppConfig {
     /// 终端 Shell 增强（ble.sh）：新建 bash 会话（Windows 的 Git Bash / Linux-macOS 的 bash）时
     /// 自动 source ble.sh，提供语法高亮 / 补全增强
     pub shell_enhancement: bool,
-    /// 命令提示方式：ghost（仅行内幽灵提示，默认）/ list（仅候选列表）/ off（关闭命令提示）。
-    /// 关闭不影响密码候选与 cd 模糊并列目录选择；非法值回落 ghost。
+    /// 命令提示方式：ghost（行内幽灵提示 + 下拉候选同时展示，默认）/ list（仅候选列表）/
+    /// off（关闭命令提示）。关闭不影响密码候选与 cd 模糊并列目录选择；非法值回落 ghost。
     pub suggest_mode: String,
+    /// 场景感知补全是否包含隐藏条目（`.` 开头或 Windows 隐藏属性），默认关闭
+    pub suggest_hidden_files: bool,
     /// 诊断日志（前后端黑匣子）：默认关闭，开启后才收集（前端 ct() 事件 + 后端
     /// 窗口缩放 / PTY 流等埋点），排查光标错位、换屏渲染等问题用
     pub enable_diagnostics: bool,
@@ -279,6 +281,7 @@ impl Default for AppConfig {
             cd_fuzzy_match: false,
             shell_enhancement: false,
             suggest_mode: "ghost".into(),
+            suggest_hidden_files: false,
             enable_diagnostics: false,
             tab_double_click_action: "duplicate".into(),
             new_tab_inherit_cwd: true,
@@ -465,9 +468,12 @@ cdFuzzyMatch: {cd_fuzzy_match}
 # 需将 blesh 放到内置资源 resources/blesh，或 ~/.local/share/blesh、~/blesh 等常见路径。
 shellEnhancement: {shell_enhancement}
 
-# 命令历史 / 目录提示方式，可选：ghost（仅行内幽灵提示，默认）| list（仅候选列表）| off（关闭命令提示）
-# 幽灵模式仍可用 ↑↓ / Alt+J·K 循环切换候选；关闭后密码候选与 cd 并列目录选择不受影响；非法值回落 ghost
+# 命令历史 / 目录提示方式，可选：ghost（行内幽灵提示 + 下拉候选同时展示，默认）| list（仅候选列表）| off（关闭命令提示）
+# 幽灵模式仍可用 ↑↓ / Alt+J·K 循环切换候选，候选可见时 Tab 接受选中项；关闭后密码候选与 cd 并列目录选择不受影响；非法值回落 ghost
 suggestMode: {suggest_mode}
+
+# 场景感知补全（cd / 路径参数）是否包含隐藏条目（`.` 开头或 Windows 隐藏属性），默认 false
+suggestHiddenFiles: {suggest_hidden_files}
 
 # 诊断日志（前后端黑匣子）：false=关闭（默认，零开销，不收集任何事件）；true=记录前端事件
 # 与后端窗口缩放 / PTY 流等埋点，用于排查光标错位等渲染问题。
@@ -590,6 +596,7 @@ shortcuts:
             cd_fuzzy_match = self.cd_fuzzy_match,
             shell_enhancement = self.shell_enhancement,
             suggest_mode = yaml_quoted(&self.suggest_mode),
+            suggest_hidden_files = self.suggest_hidden_files,
             enable_diagnostics = self.enable_diagnostics,
             tab_double_click_action = yaml_quoted(&self.tab_double_click_action),
             new_tab_inherit_cwd = self.new_tab_inherit_cwd,
@@ -1443,6 +1450,7 @@ mod tests {
         assert!(text.contains(&format!("  paste: \"{}\"", cfg.shortcuts.paste)));
         assert!(text.contains("shellEnhancement: false"));
         assert!(text.contains("suggestMode: \"ghost\""));
+        assert!(text.contains("suggestHiddenFiles: false"));
         assert!(text.contains("cdFuzzyMatch: false"));
         assert!(text.contains("warnRoot: true"));
         assert!(text.contains("baseUrl: \"\""));

@@ -11,6 +11,7 @@
 mod ai;
 mod channel;
 mod clipboard;
+mod completion;
 mod config;
 mod cursor_trace;
 mod db;
@@ -284,6 +285,15 @@ fn main() {
                 layout::LayoutState::in_memory().expect("内存数据库初始化失败")
             });
             app.manage(layout_state);
+            // 场景感知补全引擎：frecency 表与 history/hosts 共用 myterm.db，远程缓存/会话池懒初始化
+            let completion_state = completion::CompletionState::load(shared_db.clone())
+                .unwrap_or_else(|e| {
+                    log::warn!("completion: {e}，改用内存数据库");
+                    let mem_db =
+                        std::sync::Arc::new(db::Db::in_memory().expect("内存数据库初始化失败"));
+                    completion::CompletionState::load(mem_db).expect("补全引擎内存数据库初始化失败")
+                });
+            app.manage(completion_state);
             boot_log("db-schemas");
             let manager = app.state::<session::SessionManager>();
             manager.set_app(handle);
@@ -400,6 +410,9 @@ fn main() {
             local_fs::local_open,
             local_fs::fuzzy_cd_candidates,
             local_fs::cd_dir_names,
+            completion::completion_complete,
+            completion::completion_record_usage,
+            completion::completion_prefetch,
             monitor::monitor_snapshot,
             monitor::local_monitor_snapshot,
             shell_integration::shell_integration_status,

@@ -72,8 +72,9 @@ fn display_path(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/")
 }
 
-/// 纯函数：枚举目录条目（与 Tauri 解耦，便于单测）
-fn list_dir(dir: &Path) -> Result<Vec<LocalEntry>, String> {
+/// 纯函数：枚举目录条目（与 Tauri 解耦，便于单测）。
+/// 供补全引擎（`completion::local`）复用同一套隐藏属性 / 排序口径。
+pub(crate) fn list_dir(dir: &Path) -> Result<Vec<LocalEntry>, String> {
     let rd = fs::read_dir(dir).map_err(|e| format!("读取目录 {} 失败: {e}", dir.display()))?;
     let mut out = Vec::new();
     for item in rd {
@@ -553,7 +554,7 @@ fn msys_root(bash: &Path) -> Option<&Path> {
 ///
 /// # 边界
 /// 只做路径写法翻译，不解析 `..`（前端已折叠）；本地路径护栏由调用方的 `checked_path` 负责。
-fn cd_list_path(shell: &str, path: &str) -> Result<PathBuf, String> {
+pub(crate) fn cd_list_path(shell: &str, path: &str) -> Result<PathBuf, String> {
     let raw = path.trim();
     if raw.contains('\0') {
         return Err("cd 路径含非法字符".into());
