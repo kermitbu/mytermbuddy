@@ -103,6 +103,8 @@
 | DEF-66 | P2 | 已修复 | AI 模式下组字态 Ctrl+C 既不退出 AI 也不发中断 | `TerminalCanvas.vue` |
 | DEF-67 | P2 | 已修复 | 右键菜单外点击关闭后未归还终端焦点，后续按键无响应 | `TerminalCanvas.vue` |
 | DEF-68 | P3 | 已修复 | 自定义快捷键与 shell 键位冲突时对应终端按键永不送达 | `shortcutConflicts.ts`、`SettingsPage.vue`、`i18n.ts` |
+| DEF-69 | P2 | 已修复（待实机确认） | 新建会话（「+」/双击标签栏空白/双击 tab）未复用上一个标签的目录 | `paneStore.ts`、`PaneView.vue`、`sessionStore.ts` |
+| DEF-70 | P1 | 已修复（待实机确认） | 文件管理跟踪路径错乱后列不出文件，点「重新定位」也不重新获取 | `TerminalCanvas.vue`、`SftpPanel.vue` |
 
 登记基线：2026-12-18，`dev` 分支工作区（DEF-19 涉及位置行号以 2026-12-24 工作区为基线；DEF-23 起以 2026-12-25 评审清单核对时的代码为基线，评审原文中重复出现的 F-01~F-12 编号按组区分，其中「群发栏重复触发」两条已合并为 DEF-48）。
 
@@ -1364,3 +1366,43 @@
   - 根因确认：配置化快捷键与终端字节透传共用命名空间，现有 `detectShortcutConflicts` 只检测应用内重复绑定，未把 `Ctrl+C` 等 shell 控制键纳入冲突判据。
   - 实际改动落点：`frontend/src/lib/shortcutConflicts.ts` 新增 `SHELL_RESERVED_ID` / `SHELL_RESERVED_COMBOS`（排除默认已占用的 `Ctrl+L`/`Ctrl+W` 与硬编 `Ctrl+B`），`buildShortcutEntries` 加入伪条目供行内提示取展示名，`detectShortcutConflicts` 仅在已配置/固定动作命中保留键时附加该伪条目，不制造固定项之间的误报；`SettingsPage.vue` 增 shell 保留键说明；`i18n.ts` 增中英文案与冲突气泡描述；`ShortcutConflictToast.vue` 更新说明；`docs/KEYMAP.md` 补「已知冲突与可调点」第 8 条。
   - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过；Node 直接加载 `shortcutConflicts.ts` 验证默认配置冲突数为 0，把 `copy` 配为 `Ctrl+C`、`closeTab` 配为 `Ctrl+D` 时分别返回 `[{combo:"Ctrl+C",ids:["copy","fixed:shellKeys"]}]` 与 `Ctrl+D` 冲突。需实机确认：AC1 设置页改键为 `Ctrl+C` 时输入行红框与提示即时出现；AC2 默认配置无冲突气泡且 Ctrl+C 仍为 SIGINT、Ctrl+Shift+C 仍为复制；AC3 其它自定义快捷键不受影响。
+
+### DEF-69（P2）新建会话未复用上一个同主机标签的目录
+
+- 状态：已修复（待实机确认）
+- 发现：2026-12-26（用户实机反馈：点「+」、双击标签栏空白、双击 tab 新建都没有复用之前标签的目录）
+- 影响范围：本地 shell（尤其 unix bash）与 SSH 新建会话的起始目录
+- 涉及位置：`frontend/src/stores/paneStore.ts` `resolveLiveCwd`（:652 起）、`frontend/src/components/PaneView.vue` `createSubTab` / `onTabTitleDblClick`、`frontend/src/stores/sessionStore.ts` `openHostNewTab`
+- 触发条件 / 复现步骤：unix（Linux/macOS）本地 bash 标签里用 `z` / `pushd` / 脚本内 `cd` 或不经过前端跟踪的方式换目录，然后点「+」；或任意标签双击 tab 标题（`tabDoubleClickAction=duplicate`）、双击标签栏空白。
+- 实际 vs 预期：实际 ① `resolveLiveCwd` 只对 PEB 类 shell（cmd / powershell / pwsh）现查 `session_cwd`，unix bash 没有前端跟踪值就返回空串 → 新会话回家目录；② 双击 tab 走 `openHostNewTab`，此前完全不传 cwd；③ 双击标签栏空白硬编码 `null` 回家目录。预期三者都进入上一个标签的当前目录。
+- 根因：`session_cwd` 在 unix 上由 `local.rs::process_cwd` 读 `/proc/<pid>/cwd`，shell 就是 PTY 子进程，本就是真值源，但前端按「PEB shell 白名单」判定是否采信，漏掉 unix 本地 shell；另外两个新建入口未接入统一目录解析。
+- 修复方向：unix 本地会话直接采信 `session_cwd`；Windows 保留 PEB 新鲜度规则、非 PEB 类 shell 以跟踪值优先；双击 tab / 双击标签栏空白统一走 `resolveLiveCwd`，SSH 仍只用跟踪值。
+- 验收标准：AC1 Linux bash 标签换目录后点「+」→ 新标签在同一目录；AC2 双击 tab 标题 → 新标签在同一目录；AC3 双击标签栏空白 → 新标签在同一目录；AC4 关闭 `newTabInheritCwd` 后三者回退旧行为（沿用创建时目录 / 家目录）；AC5 Windows Git Bash / WSL 下 `cd` 跟踪值的优先级不回归；AC6 SSH 主机行为不变（跟踪值 > 主机默认进入路径 > 登录目录）。
+- 修复记录：
+  - 根因确认：代码路径已确认；`session_cwd` → `SessionRegistry::process_cwd` → `local::process_cwd(pid)` 在 `#[cfg(unix)]` 下读 `/proc/<pid>/cwd`，而 `resolveLiveCwd` 的条件是 `PEB_CWD_SHELLS.has(tab.shell)`。
+  - 实际改动落点：`paneStore.ts` `resolveLiveCwd` 改为本地会话一律现查 `session_cwd`，unix 直接采用、Windows 按 PEB 白名单 + `CWD_TRACK_STALE_MS` 取舍；新增 `IS_WINDOWS`（`navigator.platform`，与 `SftpPanel.vue` 同口径）；`PaneView.vue` `createSubTab` 让双击标签栏空白与「+」统一取 `resolveLiveCwd`（仅标题语义不同），`onTabTitleDblClick` 改为先解析该 tab 当前目录再调用 `openHostNewTab(host, cwd)`；`sessionStore.ts` `openHostNewTab` 增加可选 `cwdOverride` 参数（覆写 > 主机记忆 > 后端默认路径）；同步 `config.rs` / `configStore.ts` / `i18n.ts` 中该项设置说明。
+  - 验证：Rust 仅注释改动；`npm --prefix ./frontend run build` 在本环境无法执行（无 Node）。需实机确认 AC1–AC6，重点看 Linux bash 上「+」与双击 tab / 双击空白是否都进入上一个标签目录，以及 Windows Git Bash 下 `cd` 后新建仍进 cd 目录。
+  - 平台适配核对（2026-12-26）：
+    - Linux / macOS 本地 shell：Linux 走 `/proc/<pid>/cwd`（unix 分支实现在 `src/session/local.rs` `process_cwd`）✅；macOS 无 `/proc`，`process_cwd` 返回 `None`，退回「cd 跟踪值 → tab.cwd」，与 Git Bash 同口径 ⚠️。
+    - Windows cmd / PowerShell / pwsh：命中 `PEB_CWD_SHELLS`，PEB 进程 cwd 随 `cd` / `Set-Location` 变化，按 2s 新鲜度与跟踪值取舍，行为与改动前一致 ✅；`admincmd` / `adminpowershell` 提升权限后可能读不到 PEB，自动回落跟踪值 ✅。
+    - Windows Git Bash：MSYS2 不把 `chdir` 同步到 Win32 进程 cwd，跟踪值优先（`advanceCdBase` 已把 `/c/x` 转成 `C:/x`，start_dir 的 `is_dir` 校验可通过）；无跟踪值时才用进程 cwd（≈tab.cwd）兜底 ✅。未跟踪的切换（`z`、别名、`cd $(...)`）仍不生效 ⚠️。
+    - Windows WSL（`wsl-<distro>`）：跟踪值是 Linux 绝对路径，但启动只走 `wsl.exe -d <distro>` + `Command::cwd(Windows 路径)`，`is_dir` 校验必然失败并回落默认目录 → 无法复用 ❌，需后端改为传 `wsl --cd <Linux 路径>`。
+    - SSH：远端 shell cwd 无法查询（SFTP 通道只能拿登录目录），仅靠 `cd` 跟踪；普通 `cd ~/x` 可继承，`z` / 别名 / `cd $(...)` / 脚本内 cd / `cd a && cd b` 不继承 ⚠️；嵌套 ssh 已在检测到 `ssh ` 时同时清 `sessionCwd` 与 `hostCwd`，避免内层路径污染外层主机记忆 ✅（本轮补充）。
+
+### DEF-70（P1）文件管理跟踪路径错乱后列不出文件，点「重新定位」也不重新获取
+
+- 状态：已修复（待实机确认）
+- 发现：2026-12-26（用户反馈：「文件管理的跟踪路径有时候错乱（出现了一个错误的路径），然后无法显示文件，点击重新定位也没有重新获取当前路径的内容展示」；本轮代码审读确认问题仍在）
+- 影响范围：开启「文件管理跟随终端目录」时的 cd 跟踪链路；Linux/macOS 本地 shell、Windows Git Bash / WSL、SSH 受影响最重（这些会话没有可采信的进程 cwd 兜底），cmd / PowerShell 靠 `session_cwd` 多数情况下能自救
+- 涉及位置：`frontend/src/components/TerminalCanvas.vue` `rememberHistoryLine` / `advanceCdBase` / `resolveCdBase`；`frontend/src/components/SftpPanel.vue` `syncWithActiveTab` / `locateToTerminalCwd` / `onSessionCwd` / `resolveCdPath` / `applyPath`
+- 触发条件 / 复现步骤：① 在终端 `cd 一个不存在的目录`（shell 报错、cwd 未变），随即切走再切回文件管理面板；② 面板里手动双击导航到 A，终端在同一会话里 `cd 子目录`（基准不同）；③ 面板关闭期间连续几次相对路径 cd 后重新打开；④ Linux 上 `cd /mnt/xxx` 或 `cd /a`
+- 实际 vs 预期：实际 ① cd 失败后 `sessionCwd` 仍被推进到不存在的路径，面板重新打开时 `currentPath` 直接等于该值、列目录失败 → 列表空白、顶部路径错乱；② `onSessionCwd` 用面板当前目录当相对基准，解析出错误目录且列目录成功时会把错值回写 `sessionCwd`，覆盖终端侧正确值；③ 面板重放 `pendingCwdTarget` 时基准已不是 cd 发生时的目录，同样跳到错目录；④ 面板与终端都不区分平台，Linux 上 `/mnt/x` 被判成 WSL 路径（不跟随、基准被清空）、`/x` 被改写成 `X:/`。此时点「重新定位」：命中「与当前目录相同」或取不到跟踪值就提前 return，一次列目录请求都不发 → 按钮毫无反应。预期：错误目标不写进跟踪记录；面板拿到不可访问目录时回退会话起始目录；「重新定位」总能重新展示当前目录内容
+- 根因：① `advanceCdBase` 只按字面拼接、不校验目录是否存在（注释里把「cd 失败」当成无害）；② 跟随事件发的是用户敲的原始参数，由面板按自己的 `currentPath` 二次解析，两个基准不同步时必然算错并回写 `sessionCwd`；③ `syncWithActiveTab` 无条件采信 `getSessionCwd`，列目录失败不回退；④ `locateToTerminalCwd` 在 `path === currentPath` 或无跟踪值时提前 return，且不重新列目录；⑤ Git Bash / WSL 的路径改写未按平台收口。另外 `resolveCdBase` 读进程 cwd 的 IPC 可能晚于 shell 执行 cd，拿到「已切换后」的目录再套一次相对目标会拼出双份路径，这解释了「有时候」才发作
+- 修复方向：cd 结果先校验存在再提交；跟随事件改发已校验的绝对目录；面板采用记住目录前容错、失败回退起始目录；定位按钮去掉提前 return 并回退 home；平台规则按 `IS_WINDOWS_HOST` / `IS_WIN` 收口
+- 验收标准：AC1 `cd 不存在的目录` 后切 tab 再回来，面板仍显示原目录且能列出文件；AC2 面板手动导航到 A 后终端 `cd 子目录`，面板跟到终端真实目录而非 A 下的同名目录；AC3 面板停在不可访问路径时点「重新定位」必重新列一次当前目录（或回退起始目录）并显示内容；AC4 Linux 上 `cd /mnt/data` 正常跟随，`cd /a` 不被改写成 `A:/a`；AC5 Windows Git Bash `cd /c/Users` 仍能跟随，WSL 行为不回归；AC6 cmd / PowerShell / SSH 的原有跟随不回归
+- 修复记录：
+  - 根因确认：五条触发链均在代码中确认为真实路径（详见上），非单点故障；「重新定位无反应」的直接原因是 `locateToTerminalCwd` 在 `path === currentPath.value` 时提前 return，而该 `path` 正是被写坏的那个跟踪值。
+  - 实际改动落点：
+    - `TerminalCanvas.vue` 新增 `cdDirExists`（SSH 走 `sftp_path_exists`、本地走 `local_path_exists`，wsl 会话与 IPC 异常放行）；`advanceCdBase` 改 async 并在提交前校验存在性，不存在则不推进基准、不写 `sessionCwd`，返回已提交的绝对目录；`rememberHistoryLine` 的跟随事件/`pendingCwdTarget` 改发该绝对目录；盘符与 `/mnt` 改写加 `IS_WIN` 限制；`submitOriginal` / `cancelCdChoice` 中重复的 `advanceCdBase` 调用合并进 `commitHistoryLine(target)`，避免异步化后同一目标被推两次。
+    - `SftpPanel.vue` 新增 `IS_WIN`；`resolveCdPath` 的 Git Bash / WSL 规则只在 Windows 生效；`syncWithActiveTab` 列目录失败且路径不是起始目录时回退 `applyPath(start)`，本机非 Windows shell 也现查 `session_cwd`；`locateToTerminalCwd` 重写为「进程 cwd（本机 shell）→ pending → 跟踪值 → 当前目录」逐级尝试，成功后必列目录，全部不可访问时回退起始目录并给出提示；`onSessionCwd` 在目标等于当前目录时只清待处理记录、不重复列目录。
+  - 验证：本环境无 Node，`npm --prefix ./frontend run build` 未能执行，需本机补跑（`vue-tsc` 零 error 门槛）；无 Rust 改动。需实机确认 AC1–AC6，重点检查点：① 在 bash 里 `cd 不存在的目录` 后切 tab 往返，文件面板路径与列表是否正常；② 面板双击进入子目录后，终端 `cd ..` / `cd 其它` 是否跟到终端真实目录；③ 把面板切到已删除目录或错乱路径后点「重新定位」，是否立即重新列出内容；④ Linux 下 `cd /mnt/...` 与 `cd /a` 的跟随行为。

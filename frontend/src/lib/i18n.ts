@@ -162,7 +162,7 @@ const baseZh: Record<string, string> = {
   "settings.tabDoubleClick.none": "无动作",
   "settings.newTabInheritCwd.name": "新建子标签沿用当前目录",
   "settings.newTabInheritCwd.desc":
-    "默认开启：点「+」新建子标签时，新会话进入当前会话所在的目录；关闭后则沿用该标签创建时记录的目录。双击标签栏空白新建始终进入家目录，不受此项影响。",
+    "默认开启：新建会话时（点「+」、双击标签栏空白、双击 tab、双击主机、Alt+N、命令面板「新建终端」等），新终端进入当前标签/该主机上次所在的目录；SSH 主机无记录时回退到主机配置的「默认进入路径」。关闭后沿用标签创建时记录的目录。",
   "settings.newTabInheritCwd.toggle": "切换新建子标签是否沿用当前目录",
   "settings.scrollback.name": "回滚行数",
   "settings.scrollback.desc":
@@ -184,7 +184,7 @@ const baseZh: Record<string, string> = {
     "为新建的 bash 会话（Windows 的 Git Bash、Linux / macOS 的 bash）自动 source ble.sh，提供语法高亮、补全增强等体验；zsh / fish 等其它 shell 不支持。开启后这些会话的补全与行内提示由 ble.sh 提供，MyTerm 自带的命令历史 / 目录候选浮层会关闭，避免两套提示重叠；密码候选不受影响。需将 blesh 放到内置资源 resources/blesh 或 ~/.local/share/blesh 等常见路径。",
   "settings.diagnostics.name": "诊断日志（黑匣子）",
   "settings.diagnostics.desc":
-    "开启后才记录诊断事件（前端光标/缩放/快照 + 后端窗口缩放、终端数据流等埋点），用于排查光标错位、换屏渲染等问题；默认关闭，零开销。开启并复现问题后，在终端右键菜单「导出光标诊断日志」获取文件。",
+    "开启后才记录诊断事件（前端光标/缩放/快照 + 后端窗口缩放、终端数据流等埋点），用于排查光标错位、换屏渲染等问题；默认关闭，零开销。开启后终端右键菜单才会出现「标记光标异常 / 导出光标诊断日志」两项，复现问题后点「标记光标异常」即可拿到文件。",
   "settings.autoCheckUpdate.name": "自动检查更新",
   "settings.autoCheckUpdate.desc":
     "应用启动后在后台检查 AtomGit 上的最新版本，发现新版本时弹窗提醒；检查失败只写日志，不打扰使用。关闭后仍可在应用菜单中手动「检查更新」。",
@@ -494,7 +494,7 @@ const baseEn: Record<string, string> = {
   "settings.tabDoubleClick.none": "Do nothing",
   "settings.newTabInheritCwd.name": "New tab inherits current directory",
   "settings.newTabInheritCwd.desc":
-    "Enabled by default: clicking \"+\" starts the new tab in the current session's working directory. Disable to use the directory recorded when the tab was created. Double-clicking empty tab-bar space always opens the home directory, regardless of this setting.",
+    "Enabled by default: when opening a new session (\"+\", double-clicking empty tab-bar space, double-clicking a tab, double-clicking a host, Alt+N, the command palette, etc.), the new terminal starts in the current tab's or that host's last known directory; SSH hosts without a record fall back to the host's default start path. Disable to keep the directory recorded when the tab was created.",
   "settings.newTabInheritCwd.toggle": "Toggle new tab inheriting current directory",
   "settings.scrollback.name": "Scrollback lines",
   "settings.scrollback.desc":
@@ -516,7 +516,7 @@ const baseEn: Record<string, string> = {
     "Automatically source ble.sh for new bash sessions (Git Bash on Windows, bash on Linux / macOS) to get syntax highlighting and enhanced completion. Other shells such as zsh / fish are not supported. While enabled, completion and inline hints for these sessions come from ble.sh, so MyTerm's own command history / directory candidate overlay is turned off to avoid duplicate hints; password candidates are unaffected. Requires blesh in a common location such as the bundled resources/blesh or ~/.local/share/blesh.",
   "settings.diagnostics.name": "Diagnostics log (black box)",
   "settings.diagnostics.desc":
-    "Records diagnostic events (frontend cursor/zoom/snapshot and backend window resize, terminal data flow) to investigate cursor misalignment and screen rendering issues. Off by default and zero-cost. After reproducing a problem, use \"Export cursor diagnostics\" in the terminal context menu to get the file.",
+    "Records diagnostic events (frontend cursor/zoom/snapshot and backend window resize, terminal data flow) to investigate cursor misalignment and screen rendering issues. Off by default and zero-cost. The terminal context menu shows \"Mark cursor issue\" and \"Export cursor diagnostics\" only while this is on; after reproducing a problem, use \"Mark cursor issue\" to get the file.",
   "settings.autoCheckUpdate.name": "Check for updates automatically",
   "settings.autoCheckUpdate.desc":
     "Checks AtomGit for a newer release in the background after startup and shows a dialog when one is found; failures are only logged. When disabled, you can still use \"Check for updates\" from the app menu.",

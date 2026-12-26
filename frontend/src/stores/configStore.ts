@@ -93,9 +93,10 @@ export interface AppConfig {
   enableDiagnostics: boolean;
   /** 双击 tab 标题 / 连接树会话节点的行为：none=无动作；duplicate=复制开新 tab（默认）；rename=进入重命名 */
   tabDoubleClickAction: "none" | "duplicate" | "rename";
-  /** 点「+」新建子标签时是否沿用当前激活会话的当前工作目录（默认 true）：
-   *  true 时用源会话 live cwd 作为新会话起始目录，取不到则不指定（回家目录）；
-   *  false 时保持原行为，沿用源 tab 创建时记录的 cwd。双击标签栏空白新建始终回家目录，不受此项影响。 */
+  /** 新建会话时是否沿用当前标签的当前工作目录（默认 true），覆盖「+」/双击标签栏空白/
+   *  双击 tab/双击主机/Alt+N/命令面板等全部新建入口：
+   *  true 时用源会话 live cwd（或该主机本次运行期最近目录）作为新会话起始目录，取不到则不指定（回家目录）；
+   *  false 时保持原行为，沿用源 tab 创建时记录的 cwd（SSH 回退主机默认进入路径）。 */
   newTabInheritCwd: boolean;
   /** 本机 X Server（vcxsrv.exe）完整路径；留空时不指定固定路径，真需要时未找到会提示安装 */
   x11XserverPath: string;

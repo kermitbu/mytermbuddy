@@ -225,9 +225,10 @@ pub struct AppConfig {
     pub enable_diagnostics: bool,
     /// 双击 tab / 连接树会话节点的行为：none（无动作）/ duplicate（复制开新 tab，默认）/ rename（进入重命名）
     pub tab_double_click_action: String,
-    /// 点「+」新建子标签时是否沿用当前激活会话的当前工作目录（默认 true）：
-    /// true 时用源会话 live cwd 作为新会话起始目录，取不到则不指定（回家目录）；
-    /// false 时保持原行为，沿用源 tab 创建时记录的 cwd。双击标签栏空白新建始终回家目录，不受此项影响。
+    /// 新建会话时是否沿用当前标签的当前工作目录（默认 true），覆盖「+」/双击标签栏空白/
+    /// 双击 tab/双击主机/Alt+N/命令面板等全部新建入口：
+    /// true 时用源会话 live cwd（或该主机本次运行期最近目录）作为新会话起始目录，取不到则不指定（回家目录）；
+    /// false 时保持原行为，沿用源 tab 创建时记录的 cwd（SSH 回退主机默认进入路径）。
     pub new_tab_inherit_cwd: bool,
     /// X11 转发用的本机 X Server（vcxsrv.exe）完整路径；空串表示启动时自动探测、
     /// 未找到则留空并由 X11 运行时提示用户安装。MyTerm 不随包分发该 GPL 二进制。
@@ -477,9 +478,10 @@ enableDiagnostics: {enable_diagnostics}
 # rename=进入重命名；改名入口始终保留在右键菜单里，不受此项影响。
 tabDoubleClickAction: {tab_double_click_action}
 
-# 点「+」新建子标签时是否沿用当前激活会话的当前工作目录（默认 true）：
-# true=用源会话当前目录作为新会话起始目录，取不到则不指定（回家目录）；
-# false=沿用源标签创建时记录的目录。双击标签栏空白新建始终回家目录，不受此项影响。
+# 新建会话时是否沿用当前标签的当前工作目录（默认 true），覆盖「+」/双击标签栏空白/
+# 双击 tab/双击主机/Alt+N/命令面板等全部新建入口：
+# true=用源会话当前目录（或该主机本次运行期最近目录）作为新会话起始目录，取不到则不指定（回家目录）；
+# false=沿用源标签创建时记录的目录（SSH 回退主机默认进入路径）。
 newTabInheritCwd: {new_tab_inherit_cwd}
 
 # X11 转发使用的本机 X Server（vcxsrv.exe）完整路径；MyTerm 不内置该 GPL 程序。

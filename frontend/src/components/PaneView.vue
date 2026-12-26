@@ -213,7 +213,7 @@ const commitTabRename = (t: TermTab) => {
  * - rename：进入内联改名
  * - none：无动作
  */
-const onTabTitleDblClick = (t: TermTab) => {
+const onTabTitleDblClick = async (t: TermTab) => {
   // 设置 / 反馈 / 欢迎 tab 标题固定取 i18n，改名无意义；也没有主机可复制
   if (isViewTab(t)) return;
   const action = cfg.config.tabDoubleClickAction;
@@ -226,7 +226,9 @@ const onTabTitleDblClick = (t: TermTab) => {
   if (!t.hostId) return;
   const host = session.allHosts.find((h) => h.id === t.hostId);
   if (!host) return;
-  const newId = session.openHostNewTab(host);
+  // 起始目录取该 tab 的当前目录（与「+」同一口径）；配置关闭时不覆写，由 openHostNewTab 走主机记忆/默认路径
+  const cwd = cfg.config.newTabInheritCwd ? await store.resolveLiveCwd(t) : undefined;
+  const newId = session.openHostNewTab(host, cwd);
   // 缺少凭据时 openHostNewTab 会改为打开补全弹窗并返回空串，此处不能激活空 tab
   if (newId && store.activePaneId) store.activateTab(store.activePaneId, newId);
 };
@@ -256,29 +258,20 @@ const prepareNewSubTab = (): { paneId: string; source: TermTab } | null => {
 };
 
 /**
- * 新建子标签统一编排：
- * - useLiveCwd=true（加号）：配置开启时先取源会话当前目录再复制；关闭时第三参省略，沿用创建时目录；
- *   标题取主机默认名重新编号，不沿用源 tab 的自定义名。
- * - useLiveCwd=false（双击空白）：第三参传 null → 家目录，沿用 duplicateTab 的标题复制语义。
- * 两者都沿用 duplicateTab 的主机 / shell / SSH / 标签色继承语义。
+ * 新建子标签统一编排（加号 / 双击标签栏空白只差标题语义）：
+ * - 配置开启时先取源会话当前目录再复制；关闭时第三参省略，沿用源 tab 创建时的目录。
+ * - 标题：加号取主机默认名重新编号；双击空白沿用源 tab 的标题复制语义（useDefaultTitle=false）。
  * 源标签在 await 前捕获，期间即使用户切了标签也复制点击那一刻的活动会话。
  */
-const createSubTab = async (useLiveCwd: boolean) => {
+const createSubTab = async (useDefaultTitle: boolean) => {
   if (newSubTabPending) return;
   const prepared = prepareNewSubTab();
   if (!prepared) return;
   newSubTabPending = true;
   try {
-    let cwdOverride: string | null | undefined;
-    if (useLiveCwd) {
-      // 配置关闭 → 不传第三参（沿用源 tab 创建时 cwd）；开启 → 传 live cwd，取不到为空串（家目录）
-      cwdOverride = cfg.config.newTabInheritCwd
-        ? await store.resolveLiveCwd(prepared.source)
-        : undefined;
-    } else {
-      cwdOverride = null; // 双击空白：不指定目录 → 家目录
-    }
-    store.duplicateTab(prepared.paneId, prepared.source.id, cwdOverride, useLiveCwd);
+    // 解析不到目录时传 undefined（沿用源 tab 创建时目录），避免凭空回家目录（DEF-09）
+    const live = cfg.config.newTabInheritCwd ? await store.resolveLiveCwd(prepared.source) : "";
+    store.duplicateTab(prepared.paneId, prepared.source.id, live || undefined, useDefaultTitle);
   } finally {
     newSubTabPending = false; // 无论成败都释放，避免异常导致按钮永久失效
   }
@@ -286,7 +279,7 @@ const createSubTab = async (useLiveCwd: boolean) => {
 
 /** 点右侧「+」：按配置决定是否沿用当前激活会话的目录 */
 const onNewSubTabFromButton = () => void createSubTab(true);
-/** 双击标签栏空白：始终在家目录新建 */
+/** 双击标签栏空白：与「+」同一口径（沿用当前标签目录，受 newTabInheritCwd 控制），仅标题语义不同 */
 const onNewSubTabFromBlank = () => void createSubTab(false);
 /** 群发 / 设置视图没有对应主机，加号置灰提示不可用；空 pane 允许新建默认终端 */
 const canNewSubTab = computed(() => {

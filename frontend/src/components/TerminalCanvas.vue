@@ -17,7 +17,7 @@ import { ref, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, clearSessionCwd, SEARCH_HIGHLIGHT_EVENT, SEARCH_LOCATE_EVENT, SESSION_CWD_EVENT, PATH_INSERT_EVENT, PATH_DRAG_MIME, type PathInsertDetail, setPendingCwdTarget, CHAR_MARK_EVENT, addCharMarks, addMarkText, getMarkTexts, isRangeCovered, clearCharMarkColor, clearAllCharMarks, getCharMarks, getMarkedColors, lineFingerprint, addCommandSpans, removeCommandSpans, getCommandSpans, clearCommandSpans, getCommandGroups, getFoldedGroups, hasAnyFold, isGroupFolded, foldGroup, foldGroups, unfoldGroup, unfoldAllGroups, type CharMarkInput, type CommandSpan, type CommandGroup, type SearchLocateDetail } from "../stores/termRegistry";
+import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, clearSessionCwd, clearHostCwd, SEARCH_HIGHLIGHT_EVENT, SEARCH_LOCATE_EVENT, SESSION_CWD_EVENT, PATH_INSERT_EVENT, PATH_DRAG_MIME, type PathInsertDetail, setPendingCwdTarget, CHAR_MARK_EVENT, addCharMarks, addMarkText, getMarkTexts, isRangeCovered, clearCharMarkColor, clearAllCharMarks, getCharMarks, getMarkedColors, lineFingerprint, addCommandSpans, removeCommandSpans, getCommandSpans, clearCommandSpans, getCommandGroups, getFoldedGroups, hasAnyFold, isGroupFolded, foldGroup, foldGroups, unfoldGroup, unfoldAllGroups, type CharMarkInput, type CommandSpan, type CommandGroup, type SearchLocateDetail } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { usePaneStore } from "../stores/paneStore";
@@ -4844,9 +4844,8 @@ const onKeydown = (e: KeyboardEvent) => {
     /** 按用户原文提交：先补上被推迟的登记（粗体段 + 历史），再发回车 */
     const submitOriginal = () => {
       markSubmittedCommand();
-      commitHistoryLine();
-      // 未改写：按用户输入的原目标推算基准目录（失准时最多匹配不到，不会误进目录）
-      advanceCdBase(fallbackTarget);
+      // 未改写：按用户输入的原目标登记目录（失准时最多匹配不到，不会误进目录）
+      commitHistoryLine(fallbackTarget ?? undefined);
       suggestDismissed = false;
       sendKey();
     };
@@ -5715,26 +5714,30 @@ const rememberHistoryLine = (cdTarget?: string) => {
   if (!trimmed) return;
   // 嵌套 SSH：本会话后续 cd 属于内层主机，旧跟踪目录属于外层主机，不可沿用。
   // 重置后加号新建走「明确回退到源 tab 创建时目录」，不再把外层路径传给内层连接（DEF-09）。
-  if (/^\s*ssh\s+\S/i.test(trimmed) && props.sessionId) clearSessionCwd(props.sessionId);
+  // 主机级记忆（hostCwd）同理失效，否则内层目录会污染外层主机的新会话起始目录（DEF-69）。
+  if (/^\s*ssh\s+\S/i.test(trimmed) && props.sessionId) {
+    clearSessionCwd(props.sessionId);
+    clearHostCwd(props.hostId);
+  }
   history.add(cmd, props.sessionId, currentShell.value);
   if (!props.sessionId) return;
   const target = cdTarget ?? extractCdTarget(cmd, currentShell.value);
   if (target === null) return;
+  const sid = props.sessionId;
   // 目录跟踪与「文件面板跟随」开关解耦：固定需要在面板关闭 / 用户关掉跟随时也记住 cd。
-  // 先补齐基准目录（SSH 取 sftp home、本地取 local_cwd / 进程 cwd），再走统一路径换算；
-  // 这是尽力而为的辅助记录，cd 真失败时最坏是恢复时回到默认目录，不影响终端本身。
+  // 先补齐基准目录（SSH 取 sftp home、本地取 local_cwd / 进程 cwd），再把目标折算成绝对目录。
+  // 跟随事件发「已校验存在的绝对目录」而不是用户敲的原始参数：面板可能已手动导航到别处，
+  // 把相对目标交给面板按它自己的当前目录解析会算出错误路径，并把错值回写 sessionCwd（DEF-70）。
   void (async () => {
     await resolveCdBase();
-    advanceCdBase(target);
+    const base = await advanceCdBase(target);
+    if (!base || !cfg.config.followTerminalCwd) return;
+    // 文件面板跟随仍受开关控制：面板是 v-if 挂载的，关闭期间的目标先记进注册表
+    setPendingCwdTarget(sid, base);
+    window.dispatchEvent(
+      new CustomEvent(SESSION_CWD_EVENT, { detail: { sessionId: sid, target: base } }),
+    );
   })();
-  // 文件面板跟随仍受开关控制：目标是 v-if 挂载期间之外的也先记进注册表
-  if (!cfg.config.followTerminalCwd) return;
-  setPendingCwdTarget(props.sessionId, target);
-  window.dispatchEvent(
-    new CustomEvent(SESSION_CWD_EVENT, {
-      detail: { sessionId: props.sessionId, target },
-    }),
-  );
 };
 
 // ===== cd 模糊跳转（设置项 cdFuzzyMatch，默认关闭）=====
@@ -5795,23 +5798,49 @@ const isAbsPath = (p: string): boolean => {
   return false;
 };
 
+/** 判定目录能否作为跟踪基准：SSH 查远端 stat，本地查本地 stat（都是轻量 metadata）。
+ *  WSL 的 Linux 路径在 Win32 侧查不到（`/home/x` 不是 Windows 路径），校验必然失败，
+ *  因此对 wsl 会话跳过校验维持原有推算口径；IPC 异常同样放行，不因一次查询失败丢跟踪。 */
+const cdDirExists = async (path: string): Promise<boolean> => {
+  if (!path) return false;
+  try {
+    if (props.ssh) {
+      if (!props.sessionId) return true;
+      return await invoke<boolean>("sftp_path_exists", { sessionId: props.sessionId, path });
+    }
+    if (IS_WIN && shellClass(props.shell ?? "") === "wsl") return true;
+    return await invoke<boolean>("local_path_exists", { path });
+  } catch {
+    return true;
+  }
+};
+
 /** 把一次 cd 目标折算成新的基准目录（路径换算规则与 SftpPanel 一致）。
  *  折算结果同步写入 termRegistry：固定快照的目录来源于此，不依赖文件面板是否打开；
- *  非响应式 Map，不会触发 Vue 深层代理开销（TS 规约 §1.1）。 */
-const advanceCdBase = (target: string | null) => {
-  if (target === null) return;
+ *  非响应式 Map，不会触发 Vue 深层代理开销（TS 规约 §1.1）。
+ *  目标目录必须真实存在才提交：shell 里 cd 失败时 cwd 并未改变，照字面推进会把不存在的
+ *  路径写进 sessionCwd，文件面板与新建标签随后跳进不可访问目录（DEF-70）。另外
+ *  resolveCdBase 读进程 cwd 的 IPC 可能晚于 shell 执行 cd，拿到「已切换后」的目录再套一次
+ *  相对目标会拼出双份路径，存在性校验同样能挡住它。
+ *  返回当前真实基准目录（新目录已提交、或目标不可访问时沿用原基准）；无法判定（基准未知、
+ *  WSL 挂载点跳过、无需跟踪）返回 null。 */
+const advanceCdBase = async (target: string | null): Promise<string | null> => {
+  if (target === null) return null;
   let arg = target.trim();
   if (!arg || arg === "~" || arg === "-") {
     cdBaseDir = cdHomeDir;
-    if (props.sessionId) setSessionCwd(props.sessionId, cdBaseDir);
-    return;
+    if (!cdBaseDir) return null;
+    if (props.sessionId) setSessionCwd(props.sessionId, cdBaseDir, props.hostId);
+    return cdBaseDir;
   }
   if (arg.startsWith("~/")) arg = joinCdPath(cdHomeDir, arg.slice(2));
-  if (!props.ssh) {
+  // 盘符与 WSL 挂载点的换算是 Windows 专属规则：Linux / macOS 的 `/mnt/x`、`/c` 是真实目录，
+  // 无条件套用会把它们改写成 `C:/x` 或直接丢弃（DEF-70）
+  if (!props.ssh && IS_WIN) {
     // WSL 的 /mnt/x 无法映射为 Win32 路径，置空后下次重新取起始目录
     if (/^\/mnt\/[a-zA-Z](\/|$)/.test(arg)) {
       cdBaseDir = "";
-      return;
+      return null;
     }
     arg = arg.replace(
       /^\/([a-zA-Z])(\/.*)?$/,
@@ -5822,7 +5851,7 @@ const advanceCdBase = (target: string | null) => {
   const absolute = /^[A-Za-z]:[\\/]/.test(arg) || arg.startsWith("/");
   // 基准未知时不能凭空把相对路径拼成根目录（SSH 首次取 home 失败的情形）：
   // 保持基准为空，由下一次 resolveCdBase 重新补齐，避免把后续 cd 都算到错误目录
-  if (!absolute && !cdBaseDir) return;
+  if (!absolute && !cdBaseDir) return null;
   const combined = absolute ? normCdPath(arg) : joinCdPath(cdBaseDir, normCdPath(arg));
   const root = /^([A-Za-z]:\/|\/)/.exec(combined)?.[1] ?? "";
   const stack: string[] = [];
@@ -5831,8 +5860,18 @@ const advanceCdBase = (target: string | null) => {
     if (s === "..") stack.pop();
     else stack.push(s);
   }
-  cdBaseDir = root + stack.join("/");
-  if (props.sessionId) setSessionCwd(props.sessionId, cdBaseDir);
+  const base = root + stack.join("/");
+  if (!(await cdDirExists(base))) {
+    // 目标不可访问：多半是 cd 失败（拼错 / 无权限），shell 的 cwd 没变；也可能是 resolveCdBase
+    // 的进程 cwd 查询晚于 shell 执行本次 cd（基准已是切换后目录，再套一次相对目标就拼出双份路径）。
+    // 两种情况下当前基准就是真实目录：沿用它，绝不把不存在的 `base` 写进跟踪记录（DEF-70）。
+    if (!cdBaseDir) return null;
+    if (props.sessionId) setSessionCwd(props.sessionId, cdBaseDir, props.hostId);
+    return cdBaseDir;
+  }
+  cdBaseDir = base;
+  if (props.sessionId) setSessionCwd(props.sessionId, cdBaseDir, props.hostId);
+  return cdBaseDir;
 };
 
 /** 首次需要模糊匹配时才取起始目录：设置默认关闭时零 IPC */
@@ -5974,9 +6013,8 @@ const cancelCdChoice = () => {
   closeCdChoice();
   if (!props.sessionId) return;
   markSubmittedCommand();
-  commitHistoryLine();
   // 原命令的 cd 目标：失准时最多匹配不到，不会误进别的目录
-  advanceCdBase(ctx?.originalTarget ?? null);
+  commitHistoryLine(ctx?.originalTarget ?? undefined);
   suggestDismissed = false;
   invoke("handle_input", {
     sessionId: props.sessionId,
@@ -7240,9 +7278,13 @@ const onImeBlur = () => {
         </div>
         <button class="ctx-item ctx-clear-all" @click="ctxClearAllMarks">{{ t("term.highlight.clearAll") }}</button>
       </template>
-      <div class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
-      <button class="ctx-item" @click="ctxMarkCursor">{{ t("term.ctxMenu.markCursor") }}</button>
-      <button class="ctx-item" @click="ctxDumpTrace">{{ t("term.ctxMenu.dumpTrace") }}</button>
+      <!-- 诊断入口只在设置里开启「诊断日志」后出现：关闭时前后端都不收集事件，
+           留着这两个按钮只会导出空文件，反而误导用户以为功能坏了 -->
+      <template v-if="cfg.config.enableDiagnostics">
+        <div class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
+        <button class="ctx-item" @click="ctxMarkCursor">{{ t("term.ctxMenu.markCursor") }}</button>
+        <button class="ctx-item" @click="ctxDumpTrace">{{ t("term.ctxMenu.dumpTrace") }}</button>
+      </template>
     </div>
     <!-- SSH 断开遮罩：远程断线 / 连接失败后覆盖终端（半透明，冻结画面隐约可见，可先复制
          断线前的内容），点击重连按钮或任意处重连；重新激活此 tab 也会自动重连 -->

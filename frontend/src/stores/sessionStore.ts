@@ -14,6 +14,8 @@ import { ref, computed, reactive } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { usePaneStore, type PaneNode, type TermTab } from "./paneStore";
+import { getHostCwd } from "./termRegistry";
+import { useConfigStore } from "./configStore";
 import { t } from "../lib/i18n";
 
 export interface Host {
@@ -522,7 +524,14 @@ export const useSessionStore = defineStore("session", () => {
     walk(hostGroups.value);
   };
 
-  const openHostNewTab = (h: Host): string => {
+  /**
+   * 为指定主机新开会话 tab。
+   * # 参数
+   * - `h`：主机
+   * - `cwdOverride`：调用方已解析好的起始目录（双击 tab 时取该 tab 当前目录）；省略则回退到
+   *   「该主机本次运行期最近目录」→ 后端主机默认进入路径 → 登录目录
+   */
+  const openHostNewTab = (h: Host, cwdOverride?: string): string => {
     // SSH 主机缺少凭据时先引导补全：打开编辑弹窗，保存后自动继续连接
     if (h.hostType === "ssh" && h.address && !hasCredential(h)) {
       editingHostId.value = h.id;
@@ -530,14 +539,21 @@ export const useSessionStore = defineStore("session", () => {
       showNewHostDialog.value = true;
       return "";
     }
+    // 起始目录：调用方覆写优先，其次该主机本次运行期最近一次目录（与「+」共用 newTabInheritCwd 开关）。
+    // SSH 远端只接受 POSIX 绝对路径：跟踪值可能是 Windows 盘符（本地标签/异常输入），
+    // 这类值丢弃，交给后端的「默认进入路径」兜底。
+    const remembered = useConfigStore().config.newTabInheritCwd ? getHostCwd(h.id) : null;
+    const inherited = cwdOverride || remembered;
+    const sshCwd = inherited && inherited.startsWith("/") ? inherited : undefined;
     const sid = pane.openTerminalForHost(
       h.hostType === "ssh" && h.address
         ? {
             id: h.id,
             name: h.name,
+            cwd: sshCwd,
             ssh: { host: h.address.trim(), port: h.port || 22, user: (h.user || "").trim(), password: h.password || "", group: h.group ?? "", displayName: h.name, keyId: h.authMethod === "key" ? h.keyId : undefined, credentialId: h.credentialId, keyData: h.authMethod === "key_inline" ? h.keyData : undefined, keyPassphrase: h.keyPassphrase, x11Forwarding: h.x11Forwarding, x11Display: h.x11Display, x11Cookie: h.x11Cookie },
           }
-        : { id: h.id, name: h.name, shell: h.shell },
+        : { id: h.id, name: h.name, shell: h.shell, cwd: inherited ?? undefined },
     );
     selectHost(h.id);
     selectSession(sid);

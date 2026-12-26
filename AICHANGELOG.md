@@ -2,6 +2,36 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-26 光标诊断入口在未开启诊断时隐藏
+- 背景/动机：终端右键菜单的「标记光标异常 / 导出光标诊断日志」常驻显示，但诊断开关默认关闭、此时前后端都不收集事件，点导出只会得到带说明的空文件，容易被误认为功能坏了。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 右键菜单把这两项连同上方分隔线包进 `v-if="cfg.config.enableDiagnostics"`，关闭诊断时整块不渲染；`frontend/src/lib/i18n.ts` 的诊断设置项说明补一句「开启后右键菜单才会出现这两项」。
+- 约束与权衡：只改入口显隐，不动采集开关、环形缓冲与导出逻辑；显隐取自已加载的配置，运行时切换后下次打开菜单即生效，无需重启。
+- 知识同步：无结构与接口变化，`.agents/knowledge/` 无需更新。
+- 验证：本环境无 Node，未执行 `npm --prefix ./frontend run build`，需装有 Node 的环境补跑（vue-tsc 零 error 门槛）。需实机确认：AC1 诊断关闭时右键菜单既无这两项也无多余分隔线；AC2 设置里开启后菜单立即出现，标记与导出仍正常。
+
+## 2026-12-26 修复文件面板跟踪路径错乱与「重新定位」失效（DEF-70）
+- 背景/动机：用户反馈文件管理面板的跟踪路径有时变成一个错误路径，随后列不出文件，点「重新定位」也拿不回当前目录的内容。审读确认是 cd 跟踪链路多个缺陷叠加，不是单点。
+- 根因：① `advanceCdBase` 只按字面拼接 cd 参数、不校验目录是否存在，`cd 不存在的目录` 也把 `sessionCwd` 推进到不存在的路径；② 跟随事件发的是用户敲的原始参数，面板按自己的 `currentPath` 二次解析，面板被手动导航过时必然算错，并把错值回写覆盖终端侧正确值；③ `syncWithActiveTab` 无条件采信记忆目录，列目录失败不回退，面板卡在空列表；④ `locateToTerminalCwd` 在「目标与当前目录相同」或无跟踪值时提前 return，一次列目录请求都不发；⑤ Git Bash / WSL 的路径改写（`/c/x`→`C:/x`、`/mnt/x` 丢弃）未按平台收口，Linux 上 `cd /mnt/...` 不跟随且基准被清空。另外 `resolveCdBase` 读进程 cwd 的 IPC 可能晚于 shell 执行 cd，拿到「切换后」目录再套相对目标会拼出双份路径，这解释了「有时候」才发作。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 新增 `cdDirExists`（SSH 走 `sftp_path_exists`、本地走 `local_path_exists`），`advanceCdBase` 改 async 并在提交前校验存在性，只把已校验的绝对目录写进 `sessionCwd` / `pendingCwdTarget` / 跟随事件；盘符与 `/mnt` 改写加 `IS_WIN` 限制；`submitOriginal` / `cancelCdChoice` 里重复的 `advanceCdBase` 合并进 `commitHistoryLine(target)`。`frontend/src/components/SftpPanel.vue` 新增 `IS_WIN`；`syncWithActiveTab` 列目录失败且路径不是起始目录时回退起始目录，本机非 Windows shell 也现查 `session_cwd`；`locateToTerminalCwd` 重写为「进程 cwd → pending → 跟踪值 → 当前目录」逐级尝试，成功必列目录、全部不可访问时回退起始目录并提示；`onSessionCwd` 目标等于当前目录时只清待处理记录，不重复列目录。
+- 约束与权衡：每次 cd 多一次轻量 stat IPC（`local_path_exists` / `sftp_path_exists`，SSH 需开一次 SFTP 通道，cd 属低频操作）；WSL 的 Linux 路径无法用 Win32 stat 判定，跳过校验维持原推算口径；IPC 异常时放行校验，不因一次查询失败丢跟踪；面板列目录语义、快捷键与存储均未改动。
+- 知识同步：`.agents/knowledge/defects.md` 登记 DEF-70（根因、落点、验收、验证）；`architecture.md` 的 cd 跟踪链路与 `frontend-map.md` 的 SftpPanel 职责同步。
+- 验证：本环境无 Node，`npm --prefix ./frontend run build` 未执行，需在装有 Node 的环境补跑（vue-tsc 零 error 门槛）；无 Rust 改动。需实机确认：AC1 `cd 不存在目录` 后切 tab 往返面板仍正常列出内容；AC2 面板手动导航后终端 `cd` 跟随到终端真实目录；AC3 面板停在不可访问路径时点「重新定位」能重新列出内容；AC4 Linux 下 `cd /mnt/...` 与 `cd /a` 行为正常；AC5 Windows Git Bash / WSL 与 SSH 跟随不回归。
+
+## 2026-12-26 修复新建会话未复用上一个标签目录（DEF-69）
+- 背景：用户实机反馈点「+」、双击标签栏空白、双击 tab 标题新建的会话都没有进入上一个标签的目录。排查发现三处独立原因叠加。
+- 根因：① `resolveLiveCwd` 只对 PEB 类 shell（cmd / powershell / pwsh）现查 `session_cwd`；unix 本地 shell 是 PTY 子进程，`/proc/<pid>/cwd` 本就是真值源，却被白名单排除，没有前端 cd 跟踪值时直接返回空串 → 回家目录；② 双击 tab 走 `openHostNewTab`，此前完全不传起始目录；③ 双击标签栏空白硬编码 `cwdOverride = null`（设计为家目录）。
+- 关键改动点：`frontend/src/stores/paneStore.ts` `resolveLiveCwd` 改为本地会话一律现查 `session_cwd`：unix 直接采用、Windows 保留「PEB 白名单 + `CWD_TRACK_STALE_MS`」取舍（Git Bash / WSL 仍以跟踪值优先），并新增 `IS_WINDOWS` 平台判定；`frontend/src/components/PaneView.vue` 中双击标签栏空白与「+」统一走 `resolveLiveCwd`（只保留标题语义差异），`onTabTitleDblClick` 先解析该 tab 当前目录再 `openHostNewTab(host, cwd)`；`frontend/src/stores/sessionStore.ts` `openHostNewTab` 增加可选 `cwdOverride`（覆写 > 主机记忆 > 后端默认路径）。
+- 约束与权衡：SSH 远端 cwd 仍无法现查，只用 cd 跟踪值；双击标签栏空白由「始终回家目录」改为与「+」同口径，设置项说明同步更新（`config.rs` 注释、`configStore.ts`、`i18n.ts` 中英）；「右键复制标签页」语义保持沿用创建时目录不变；无 IPC / 存储 / 依赖变更。嵌套 ssh 后额外清主机记忆（`clearHostCwd`），避免内层路径污染外层主机的新会话目录。
+- 知识同步：`.agents/knowledge/defects.md` 登记 DEF-69（含根因、落点、验收、平台适配核对）；`architecture.md`「新会话起始目录」补 unix 现查口径与双击空白行为；`frontend-map.md` 的 `paneStore` / `sessionStore` 行同步。
+- 验证：Rust 侧仅注释改动，无逻辑变更；`npm --prefix ./frontend run build` 本环境无 Node 无法执行，需在装有 Node 的环境执行。需实机确认：AC1 Linux bash 换目录后点「+」进同一目录；AC2 双击 tab 标题进同一目录；AC3 双击标签栏空白进同一目录；AC4 关闭 `newTabInheritCwd` 后三者回退旧行为；AC5 Windows Git Bash `cd` 后新建仍进 cd 目录；AC6 SSH 主机仍为「跟踪值 > 默认进入路径 > 登录目录」。
+
+## 2026-12-26 新建会话自动继承同一主机的上次目录
+- 需求要点：同一主机再开新会话时不再回到家目录/登录目录，而是进入该主机上次所在的目录；优先级为「上次目录 > 主机默认进入路径 > 登录默认目录」，显式指定目录的入口（文件面板「在新标签打开」、资源管理器右键打开）不受影响。
+- 关键改动点：`frontend/src/stores/termRegistry.ts` 新增运行期 `hostCwd` 映射与 `getHostCwd`，`setSessionCwd` 增加可选 `hostId` 参数并顺带刷新该主机最近目录（与按会话的 `sessionCwd` 分离，tab 卸载不清、随进程结束失效）；`TerminalCanvas.vue` `advanceCdBase` 两处与 `pinnedStore.ts` PEB cwd 轮询补传 `hostId`；`paneStore.ts` `openDefaultTerminal` 与 `sessionStore.ts` `openHostNewTab` 取 `getHostCwd` 作为 `cwd` 传给 `create_session` / `create_ssh_session`（SSH 仅接受 POSIX 绝对路径，其余丢弃交给 `default_path` 兜底），并复用设置项 `newTabInheritCwd` 作为总开关；`i18n.ts` 该设置项说明改为覆盖全部新建入口。
+- 约束与权衡：仅运行期记忆，不新增 SQLite 字段 / IPC / 依赖；本地 `cwd` 由 `create_session` 做 `is_dir` 校验，目录已删除时自动回退默认目录，不会导致新会话启动失败；SSH 目录只能来自前端 cd 跟踪与 PEB 轮询，TUI 内或脚本中切换目录可能滞后；复用既有 `newTabInheritCwd` 开关，避免新增第二个同类配置。
+- 知识同步：`.agents/knowledge/architecture.md` 补「新会话起始目录」优先级数据流；`.agents/knowledge/frontend-map.md` 同步 `termRegistry` 的 `hostCwd`、`paneStore` / `sessionStore` 的继承职责；其余知识篇目无变更。
+- 验证：`cargo check` 无 Rust 改动不涉及；前端 `npm --prefix ./frontend run build` 需在装有 Node 的环境执行（本次改动仅前端 TS/Vue）。需实机确认：AC1 SSH 主机 A 会话 `cd /var/log` 后关闭该 tab，双击 A 新开会话自动停在该目录；AC2 本地 Git Bash 会话 cd 后 Alt+N 新开会话落在该目录；AC3 无记录且配置了默认进入路径时进默认路径、路径无效时提示并停在登录目录；AC4 无记录且未配默认路径时进家目录/登录目录；AC5 文件面板「在新标签打开」与资源管理器右键仍用显式目录；AC6「+」、右键复制标签页与不同主机之间互不影响，关闭 `newTabInheritCwd` 后不再继承。
+
 ## 2026-12-25 新增/编辑主机弹窗改为两列紧凑排布
 - 需求要点：主机弹窗字段较多且新增默认进入路径后行数过长，改为多列并排以降低纵向高度，所有字段仍一眼可见、无需切换标签或展开。
 - 关键改动点：`frontend/src/components/NewHostDialog.vue` 弹窗宽度 440px→620px（带 `max-width` 防窄屏溢出），`.host-form` 改为两列 CSS Grid：IP+端口、用户名+主机名、分组+备注并排；认证、默认路径、X11 块、图标、颜色占整行；X11 明细展开后 DISPLAY 与 Cookie 亦并排。字段顺序与保存/回填逻辑不变。
@@ -184,39 +214,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-50 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 双击不可访问目录失败保留原路径与列表；AC2 上级/回起始目录失败同样回滚；AC3 正常导航与刷新不回归。
 
-## 2026-12-25 修复 DEF-49：BroadcastTargetDialog 失效目标 key 残留
-- 背景/动机：已关闭源终端 tab 的群发目标 key 残留在 `selected` 中，导致计数虚高、确认按钮误可用、仅剩失效项时提交空列表。
-- 关键改动点：`frontend/src/components/BroadcastTargetDialog.vue` 新增 `validKeys` 候选集合，`selected` 初始化过滤失效 key，`selectedCount` 只统计当前有效候选。
-- 约束与权衡：只过滤选中集展示与计数，确认时仍按当前候选生成 targets；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-49 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 源 tab 关闭后重开弹窗勾选数为有效候选数；AC2 仅剩失效目标时确认按钮不可用；AC3 有效目标勾选/取消不回归。
-
-## 2026-12-25 修复 DEF-47：SshKeysPanel 弹窗补防重复提交
-- 背景/动机：生成/导入/凭据弹窗在输入框快速连按 Enter 或双击确定时并发调用 IPC，先完成请求重置 busy 后失败提示覆盖成功提示。
-- 关键改动点：`frontend/src/components/SshKeysPanel.vue` 新增 `submitting` 提交锁，三个提交函数入口拦截并在 finally 释放，确认按钮同步禁用。
-- 约束与权衡：仅拦截同组件并发提交，不改后端幂等与错误提示文案；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-47 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 连按 Enter/双击确定只发一次 IPC；AC2 提交中按钮禁用且提示不互相覆盖；AC3 失败后允许重试。
-
-## 2026-12-25 修复 DEF-46：SshKeysPanel 二次编辑凭据异步乱序覆盖新建弹窗
-- 背景/动机：快速点击不同凭据编辑或在 `credential_get` 返回前打开新建弹窗，迟到响应覆盖编辑态与明文，甚至把新建弹窗变成编辑旧凭据。
-- 关键改动点：`frontend/src/components/SshKeysPanel.vue` 新增 `credEditSeq`，`openCredEdit` 在 await 后校验序号，`openNewCred` / `closeCredModal` 递增序号作废旧请求。
-- 约束与权衡：只丢弃过期响应，不改明文临时驻留与关闭清空策略；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-46 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 快速点两个编辑仅后者回填；AC2 编辑请求未回时点新建保持新建态；AC3 正常二次编辑回填与保存不回归。
-
-## 2026-12-25 修复 DEF-45：NewHostDialog 选择已存凭据异步结果乱序覆盖
-- 背景/动机：快速先后选择凭据 A/B 或关闭重开弹窗时，`credential_get` 的旧响应/旧失败覆盖当前密码与用户名或清掉当前选择。
-- 关键改动点：`frontend/src/components/NewHostDialog.vue` 新增 `credentialPickSeq`，`pickCredential` 成功与 catch 分支校验请求序号、弹窗打开态与当前 `selectedCredentialId`；弹窗显隐/编辑目标变化递增序号作废旧请求。
-- 约束与权衡：只丢弃过期响应，不改凭据明文取用与回写流程；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-45 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 快速选 A 后选 B 仅 B 生效；AC2 A 失败不影响已选 B；AC3 关闭重开/切换编辑目标旧响应不回填。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 247 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 251 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 
