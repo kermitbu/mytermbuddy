@@ -6,7 +6,8 @@
  * 改键时的即时反馈由设置页的行内红色标记负责（避免边输入边弹窗）。
  * 12 秒后自动淡出，也可点 × 关闭；点「去设置」直接打开设置标签页。
  *
- * 冲突判定见 lib/shortcutConflicts.ts（只检测应用内重复绑定，系统级抢占无法感知）。
+ * 冲突判定见 lib/shortcutConflicts.ts（检测应用内重复绑定及占用终端保留 shell 控制键，
+ * 系统级抢占无法感知）。
  */
 import { computed, onUnmounted, ref, watch } from "vue";
 import { useConfigStore } from "../stores/configStore";

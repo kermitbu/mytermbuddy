@@ -20,11 +20,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { useSessionStore } from "./sessionStore";
 import { useConfigStore } from "./configStore";
 import { usePinnedStore } from "./pinnedStore";
-import { emitSessionMeta, getSessionCwdInfo, PEB_CWD_SHELLS } from "./termRegistry";
+import { emitSessionMeta, getHostCwd, getSessionCwdInfo, PEB_CWD_SHELLS } from "./termRegistry";
 import { t } from "../lib/i18n";
 
 /** cd 跟踪值陈旧阈值：超过此时长才用 PEB 进程 cwd 覆盖最近一次 cd 跟踪（DEF-09） */
 const CWD_TRACK_STALE_MS = 2000;
+/** 本机是否 Windows：决定进程 cwd 是否可信（unix 的 /proc/<pid>/cwd 始终跟随 shell） */
+const IS_WINDOWS = /win/i.test(typeof navigator === "undefined" ? "" : navigator.platform);
 
 /** 终端 tab（每个 tab 对应一个真实后端会话/PTY，sessionId 全局唯一） */
 export interface TermTab {
@@ -599,10 +601,15 @@ export const usePaneStore = defineStore("pane", () => {
   /** 在活动 pane 新建本地终端 tab（shell 取自设置项 defaultShell） */
   const openDefaultTerminal = (): string => {
     const shell = resolveDefaultShell();
+    const hostId = `local-${shell.id}`;
+    // 同主机（同 shell）再开终端时沿用本次运行期该主机最近一次目录：
+    // 与「+」同一开关（newTabInheritCwd），关闭时不继承；取不到记录传 undefined 让后端用 shell 默认目录
+    const inherited = useConfigStore().config.newTabInheritCwd ? getHostCwd(hostId) : null;
     return openTerminalForHost({
-      id: `local-${shell.id}`,
+      id: hostId,
       name: shell.name,
       shell: shell.id,
+      cwd: inherited ?? undefined,
     });
   };
 
@@ -637,24 +644,31 @@ export const usePaneStore = defineStore("pane", () => {
     tab.title.replace(/^\d+\.\s*/, "") || t("paneStore.defaultTabName");
 
   /**
-   * 读取会话的当前工作目录，供「加号新建子标签沿用当前目录」使用（尽力而为）。
-   * - CMD / PowerShell / pwsh（PEB 类）：进程 cwd 随 cd 同步，现查 session_cwd；但最近一次
-   *   有效 cd 跟踪值更晚时以跟踪值为准（alt-screen 期间进程 cwd 会停住，DEF-09）。
-   * - SSH / Git Bash / WSL：进程 cwd 不随 chdir 变化，只能用前端提交 cd 时记录的跟踪值。
-   * - 以上都取不到：回退到源 tab 创建时目录（tab.cwd），不静默回家目录（DEF-09）。
+   * 读取会话的当前工作目录，供新建子标签 / 双击 tab / 双击空白沿用目录使用（尽力而为）。
+   * - unix 本地会话：shell 就是 PTY 子进程，现查 session_cwd（/proc/<pid>/cwd）即真值，
+   *   优先于前端 cd 跟踪值（z / pushd / 脚本内 cd 也能反映）。
+   * - Windows 本地 PEB 类 shell（cmd / PowerShell）：进程 cwd 随 cd 同步，现查 session_cwd；
+   *   但最近一次有效 cd 跟踪值更晚时以跟踪值为准（alt-screen 期间进程 cwd 会停住，DEF-09）。
+   * - Windows Git Bash / WSL、SSH：进程 cwd 不随 chdir 变化或不可查，用前端提交 cd 时记录的跟踪值。
+   * - 以上都取不到：回退到源 tab 创建时目录（tab.cwd），不静默回家目录（DEF-09 / DEF-69）。
    * invoke 失败只 console.warn 不弹 toast：这是尽力而为的取值，不该打断新建交互。
    */
   const resolveLiveCwd = async (tab: TermTab): Promise<string> => {
     const sid = tab.sessionId ?? tab.id;
     const tracked = getSessionCwdInfo(sid);
+    // SSH 远端目录无法现查（只能读跟踪值），单独短路
+    if (tab.ssh) return tracked?.path ?? tab.cwd ?? "";
     try {
-      if (!tab.ssh && tab.shell && PEB_CWD_SHELLS.has(tab.shell)) {
-        const live = await invoke<string | null>("session_cwd", { sessionId: sid });
-        if (live && live.trim()) {
-          // 仅当跟踪值明显更旧（如 TUI 期间停住）才用进程 cwd 更正；否则信任最近一次有效 cd
-          if (!tracked || Date.now() - tracked.at > CWD_TRACK_STALE_MS) return live;
-          return tracked.path;
-        }
+      const live = await invoke<string | null>("session_cwd", { sessionId: sid });
+      if (live && live.trim()) {
+        // unix：shell 就是 PTY 子进程，/proc/<pid>/cwd 即真实目录（z / pushd / 脚本内 cd 都能反映），
+        // 比前端「提交 cd 时记录」更可信，直接采用
+        if (!IS_WINDOWS) return live;
+        // Windows：进程 cwd 只有 PEB 类 shell（cmd / PowerShell）随 cd 变化；
+        // Git Bash / WSL 的进程 cwd 停在启动目录，仅在缺少跟踪值时兜底
+        const peb = PEB_CWD_SHELLS.has(tab.shell ?? "");
+        if ((peb || !tracked) && (!tracked || Date.now() - tracked.at > CWD_TRACK_STALE_MS)) return live;
+        return tracked?.path ?? live;
       }
     } catch (err) {
       console.warn(`session_cwd failed for ${sid}, fallback to tracked cwd:`, err);
@@ -671,12 +685,17 @@ export const usePaneStore = defineStore("pane", () => {
    * # cwdOverride 起始目录覆写（可选）
    * - 省略：沿用源 tab 创建时记录的 cwd（右键「复制」等既有入口，行为不变）；
    * - 非空字符串：用该目录作为新会话起始目录（加号入口传入源会话的 live cwd）；
-   * - null / 空串：不指定目录 → 新 tab.cwd 为 undefined → 后端用家目录（双击标签栏空白入口）。
+   * - null / 空串：不指定目录 → 新 tab.cwd 为 undefined → 后端用家目录（取不到源目录时的兜底）；
+   *
+   * # useDefaultTitle 标题口径（可选）
+   * - false / 省略：沿用源 tab 标题基础名（右键「复制标签页」、双击空白的语义）；
+   * - true：取主机默认名重新编号，不沿用源 tab 的自定义标题（加号新建子标签，只沿用目录）。
    */
   const duplicateTab = (
     paneId: string,
     tabId: string,
     cwdOverride?: string | null,
+    useDefaultTitle = false,
   ): string | null => {
     const leaf = findLeaf(root.value, paneId);
     const tab = leaf?.tabs.find((t) => t.id === tabId);
@@ -684,7 +703,11 @@ export const usePaneStore = defineStore("pane", () => {
     const sessionId = `term-${seq++}`;
     // 复制同样走最小可用序号，避免关闭 2 后复制出 4 这类跳号
     const n = allocHostTabNumber(tab.hostId);
-    const title = `${n}. ${tabBaseName(tab)}`;
+    // 加号新建只沿用目录、不沿用自定义名；主机已删除时取不到默认名，回退源标题基础名
+    const hostName = useDefaultTitle
+      ? useSessionStore().findHostById(tab.hostId)?.name
+      : undefined;
+    const title = `${n}. ${hostName || tabBaseName(tab)}`;
     const copy: TermTab = {
       id: sessionId,
       title,
@@ -1256,10 +1279,16 @@ export const usePaneStore = defineStore("pane", () => {
     const leaf = findLeaf(tree, paneId);
     const tab = leaf?.tabs.find((t) => t.id === tabId);
     if (!tree || !leaf || !tab) return;
-    const newLeaf = makeLeaf([tab]);
+    // 源 pane 只有一个 tab 时保留原 leaf 不摘 tab，否则 takeTab 会清空原 leaf 并收缩掉刚插入的 split
+    const singleTab = leaf.tabs.length === 1;
+    const newLeaf = makeLeaf(singleTab ? [] : [tab]);
     root.value = insertSplit(tree, paneId, direction, "after", newLeaf);
-    takeTab(paneId, tabId);
-    activePaneId.value = newLeaf.id;
+    if (singleTab) {
+      activePaneId.value = paneId;
+    } else {
+      takeTab(paneId, tabId);
+      activePaneId.value = newLeaf.id;
+    }
   };
 
   /** 分割条拖拽 → 更新 split 占比（按 id 深度查找后就地 mutate，仅改一个数字） */
@@ -1345,10 +1374,16 @@ export const usePaneStore = defineStore("pane", () => {
     const direction: PaneSplit["direction"] =
       edge === "top" || edge === "bottom" ? "vertical" : "horizontal";
     const side: "before" | "after" = edge === "top" || edge === "left" ? "before" : "after";
-    const newLeaf = makeLeaf([tab]);
+    // 源 pane 只有一个 tab 时保留原 leaf 不摘 tab，避免空 leaf 被收缩导致分屏消失与终端重挂载
+    const singleTab = findLeaf(tree, fromPaneId)?.tabs.length === 1;
+    const newLeaf = makeLeaf(singleTab ? [] : [tab]);
     root.value = insertSplit(tree, targetPaneId, direction, side, newLeaf);
-    takeTab(fromPaneId, tabId);
-    activePaneId.value = newLeaf.id;
+    if (singleTab) {
+      activePaneId.value = fromPaneId;
+    } else {
+      takeTab(fromPaneId, tabId);
+      activePaneId.value = newLeaf.id;
+    }
   };
 
   /**
@@ -1357,11 +1392,17 @@ export const usePaneStore = defineStore("pane", () => {
    */
   const dropOnTab = (targetPaneId: string, targetTabId: string) => {
     const payload = dragPayload;
-    dragPayload = null;
-    dropHint.value = null;
     if (!payload) return;
     const { paneId: fromPaneId, tabId: fromTabId } = payload;
-    if (fromPaneId !== targetPaneId) return; // 跨 pane：交给 pane 级 drop
+    if (fromPaneId !== targetPaneId) {
+      // 跨 pane 落到目标 tab 上：不吞掉 drop，按中心移动复用 pane 级 drop 逻辑
+      dropHint.value = { paneId: targetPaneId, edge: "center" };
+      dropOnPane(targetPaneId);
+      dragPayload = null;
+      return;
+    }
+    dragPayload = null;
+    dropHint.value = null;
     const leaf = findLeaf(root.value, targetPaneId);
     if (!leaf) return;
     const fromIdx = leaf.tabs.findIndex((t) => t.id === fromTabId);

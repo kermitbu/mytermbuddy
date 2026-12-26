@@ -74,17 +74,43 @@ const pwMenuOpen = ref(false);
 const selectedCredentialUser = computed(
   () => ks.credentials.find((c) => c.id === selectedCredentialId.value)?.username ?? "",
 );
+/** 手动输入密码：解除已存凭据引用并切回手动密码模式，避免编辑后仍解析旧凭据密码 */
+const onPasswordInput = () => {
+  if (!selectedCredentialId.value && authMethod.value !== "credential") return;
+  selectedCredentialId.value = "";
+  authMethod.value = "password";
+  savePasswordAsCredential.value = false;
+};
+
+/** 点 × 清除凭据标签：同步切回手动密码模式 */
+const clearCredentialRef = () => {
+  selectedCredentialId.value = "";
+  if (authMethod.value === "credential") authMethod.value = "password";
+};
+
+/** 已存凭据异步取回序号：快速重选或弹窗切换时丢弃旧响应 */
+let credentialPickSeq = 0;
+
 /** 下拉选中已存密码：取回明文回显到输入框（可二次编辑），回填用户名（已填不覆盖），软盘默认开=保存时同步回写 */
 const pickCredential = async (id: string) => {
+  const seq = ++credentialPickSeq;
   selectedCredentialId.value = id;
   pwMenuOpen.value = false;
   savePasswordAsCredential.value = true;
   try {
     const c = await ks.getCredential(id);
+    if (
+      seq !== credentialPickSeq ||
+      !session.showNewHostDialog ||
+      selectedCredentialId.value !== id
+    )
+      return;
     hostPassword.value = c.password;
     if (c.username && !hostUser.value.trim()) hostUser.value = c.username;
   } catch {
+    if (seq !== credentialPickSeq || selectedCredentialId.value !== id) return;
     selectedCredentialId.value = "";
+    savePasswordAsCredential.value = false;
   }
 };
 
@@ -143,6 +169,8 @@ const confirmImportKey = async () => {
 const IS_WINDOWS = /win/i.test(navigator.platform);
 // SSH X11 转发：仅对 SSH 主机有意义；DISPLAY 仅允许回环（后端强制校验）
 const x11Forwarding = ref(false);
+/** SSH 连接成功后自动进入的远端路径（仅 SSH 主机使用） */
+const defaultPath = ref("");
 /** 本地 X Server DISPLAY，如 127.0.0.1:0.0 或 127.0.0.1:6000 */
 const x11Display = ref("");
 /** X11 认证 cookie（敏感，不回填明文；留空适配禁用访问控制的 X Server） */
@@ -152,6 +180,7 @@ const x11Cookie = ref("");
 watch(
   () => [session.showNewHostDialog, session.editingHostId] as const,
   ([open]) => {
+    credentialPickSeq++; // 弹窗开关或切换编辑目标时作废旧凭据异步请求
     if (!open) return;
     // 每次打开都清空上一轮私钥粘贴面板，避免私钥残留在内存/界面
     cancelKeyImport();
@@ -178,6 +207,7 @@ watch(
       authMethod.value = h.authMethod || "password";
       selectedKeyId.value = h.keyId ?? "";
       selectedCredentialId.value = h.credentialId ?? "";
+      defaultPath.value = h.defaultPath ?? "";
       x11Forwarding.value = h.x11Forwarding ?? false;
       x11Display.value = h.x11Display ?? "";
       x11Cookie.value = ""; // cookie 敏感，不回填明文；留空表示沿用原值或禁用访问控制
@@ -195,6 +225,7 @@ watch(
       authMethod.value = "password";
       selectedKeyId.value = "";
       selectedCredentialId.value = "";
+      defaultPath.value = "";
       x11Forwarding.value = false;
       x11Display.value = "";
       x11Cookie.value = "";
@@ -280,7 +311,9 @@ const saveHost = (connect: boolean) => {
     authMethod: effectiveAuthMethod,
     // key/inline 才写 keyId；credential 写 credentialId（密码明文仅存后端加密 KV，host.password 留空）
     keyId: effectiveAuthMethod === "key" || effectiveAuthMethod === "key_inline" ? selectedKeyId.value : undefined,
-    credentialId: effectiveAuthMethod === "credential" ? effectiveCredentialId : undefined,
+    // 显式传空串：编辑主机切回手动密码/密钥模式时清除旧 credentialId
+    credentialId: effectiveAuthMethod === "credential" ? effectiveCredentialId : "",
+    defaultPath: defaultPath.value.trim(),
     x11Forwarding: x11Forwarding.value,
     x11Display: x11Display.value.trim(),
     x11Cookie: x11Cookie.value || undefined,
@@ -330,16 +363,25 @@ const gotoX11Settings = () => {
         <div class="modal-title">{{ session.connectAfterHostEdit ? t("dialog.host.title.credential") : session.editingHostId ? t("dialog.host.title.edit") : t("dialog.host.title.add") }}</div>
         <div class="modal-body host-form">
           <p v-if="session.connectAfterHostEdit" class="modal-desc">{{ t("dialog.host.descCredential") }}</p>
+          <!-- 两列紧凑排布：IP+端口、用户名+主机名、分组+备注并排，减少纵向行数 -->
           <label class="modal-row">
             <span>IP</span>
             <input v-model="hostAddress" :placeholder="t('dialog.host.addressPlaceholder')" @keyup.enter="confirmHost" />
           </label>
           <label class="modal-row">
+            <span>{{ t("dialog.host.portLabel") }}</span>
+            <input v-model="hostPort" type="number" placeholder="22" @keyup.enter="confirmHost" />
+          </label>
+          <label class="modal-row">
             <span>{{ t("dialog.host.userLabel") }}</span>
             <input v-model="hostUser" :placeholder="t('dialog.host.userPlaceholder')" @keyup.enter="confirmHost" />
           </label>
-          <!-- 认证方式与凭据同一行：左侧选密码 / 密钥；密码行可手动输入，也可下拉选已保存密码 -->
           <label class="modal-row">
+            <span>{{ t("dialog.host.nameLabel") }}</span>
+            <input v-model="hostName" :placeholder="t('dialog.host.namePlaceholder')" @keyup.enter="confirmHost" />
+          </label>
+          <!-- 认证方式与凭据同一行：左侧选密码 / 密钥；密码行可手动输入，也可下拉选已保存密码 -->
+          <label class="modal-row form-full">
             <span>{{ t("dialog.host.authLabel") }}</span>
             <select v-model="authMode" class="auth-mode-select">
               <option value="password">{{ t("dialog.host.authPassword") }}</option>
@@ -353,7 +395,7 @@ const gotoX11Settings = () => {
                   <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
                 </svg>
                 <span class="pw-cred-tag-text">{{ selectedCredentialId }}</span>
-                <button type="button" class="pw-cred-clear" :title="t('dialog.host.credClearTitle')" @click="selectedCredentialId = ''">
+                <button type="button" class="pw-cred-clear" :title="t('dialog.host.credClearTitle')" @click="clearCredentialRef">
                   <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
                     <path d="M4 4l8 8M12 4l-8 8" />
                   </svg>
@@ -379,6 +421,7 @@ const gotoX11Settings = () => {
                 :class="{ 'has-tag': !!selectedCredentialId, 'has-save': showSaveCredToggle }"
                 :type="showHostPassword ? 'text' : 'password'"
                 :placeholder="session.editingHostId ? t('dialog.host.passwordPlaceholderEdit') : t('dialog.host.passwordPlaceholder')"
+                @input="onPasswordInput"
                 @keyup.enter="confirmHost"
               />
               <button
@@ -421,15 +464,7 @@ const gotoX11Settings = () => {
               <span v-if="authMethod === 'key_inline'" class="auth-key-empty">{{ t("dialog.host.keyInlineHint") }}</span>
             </div>
           </label>
-          <label class="modal-row">
-            <span>{{ t("dialog.host.portLabel") }}</span>
-            <input v-model="hostPort" type="number" placeholder="22" @keyup.enter="confirmHost" />
-          </label>
-          <!-- 主机名 / 分组属于展示与归类信息，放在连接参数之后 -->
-          <label class="modal-row">
-            <span>{{ t("dialog.host.nameLabel") }}</span>
-            <input v-model="hostName" :placeholder="t('dialog.host.namePlaceholder')" @keyup.enter="confirmHost" />
-          </label>
+          <!-- 分组 / 备注属于展示与归类信息，放在连接参数之后 -->
           <label class="modal-row">
             <span>{{ t("dialog.host.groupLabel") }}</span>
             <div class="group-combo">
@@ -461,6 +496,15 @@ const gotoX11Settings = () => {
               @keyup.enter="confirmHost"
             />
           </label>
+          <!-- SSH 默认进入路径：仅 SSH 主机展示，本地预设主机编辑时不显示 -->
+          <label v-if="!session.editingHostId || hostAddress.trim() || defaultPath" class="modal-row form-full">
+            <span>{{ t("dialog.host.defaultPathLabel") }}</span>
+            <input
+              v-model="defaultPath"
+              :placeholder="t('dialog.host.defaultPathPlaceholder')"
+              @keyup.enter="confirmHost"
+            />
+          </label>
           <!-- SSH X11 转发（仅 Windows）：远端 GUI 程序经此连接显示到本地 X Server（仅回环地址） -->
           <div v-if="IS_WINDOWS" class="x11-block">
             <label class="modal-row x11-toggle">
@@ -483,7 +527,7 @@ const gotoX11Settings = () => {
               </div>
             </div>
           </div>
-          <label class="modal-row icon-row">
+          <label class="modal-row icon-row form-full">
             <span>{{ t("dialog.host.iconLabel") }}</span>
             <div class="icon-grid">
               <button
@@ -498,7 +542,7 @@ const gotoX11Settings = () => {
               ><span class="icon-glyph">{{ nf(ic.cp) }}</span></button>
             </div>
           </label>
-          <label class="modal-row color-row">
+          <label class="modal-row color-row form-full">
             <span>{{ t("dialog.host.colorLabel") }}</span>
             <div class="color-row-body">
               <input
@@ -572,11 +616,27 @@ const gotoX11Settings = () => {
 <style scoped src="./side-panel-shared.css"></style>
 
 <style scoped>
-/* 弹窗加宽（添加/编辑主机内容较多：图标网格 + 颜色 + 多字段） */
+/* 弹窗加宽以承载两列紧凑排布（字段仍一眼可见，纵向行数明显减少） */
 .modal {
-  width: 440px;
+  width: 620px;
+  max-width: calc(100vw - 48px);
   /* 右侧私钥粘贴面板以此为定位基准 */
   position: relative;
+}
+/* 两列网格：相邻字段并排；认证 / 默认路径 / X11 / 图标 / 颜色占满整行 */
+.host-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 12px;
+  row-gap: 10px;
+}
+.host-form > .modal-desc,
+.host-form > .form-full,
+.host-form > .x11-block {
+  grid-column: 1 / -1;
+}
+.host-form .modal-row {
+  min-width: 0;
 }
 /* 「添加新私钥」侧挂面板：贴在弹窗右侧，样式与弹窗保持一致 */
 .key-import-panel {
@@ -624,10 +684,13 @@ const gotoX11Settings = () => {
 .x11-details-inner {
   min-height: 0;
   overflow: hidden;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   padding-top: 10px;
+}
+.x11-details-inner .modal-row {
+  min-width: 0;
 }
 /* 表单标签列随字号缩放：默认 44px 放不下 DISPLAY 等较长标签，会压到输入框上 */
 .host-form .modal-row > span {

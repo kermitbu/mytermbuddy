@@ -21,9 +21,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { usePanelStore } from "../stores/panelStore";
-import { useConfigStore, type ShortcutConfig } from "../stores/configStore";
+import { useConfigStore, type ContentHighlightRule, type ShortcutConfig } from "../stores/configStore";
 import { useSessionStore } from "../stores/sessionStore";
-import { THEMES, themeLabel } from "../theme/theme";
+import { THEMES, RULE_SWATCHES, getTheme, resolveRuleColor, swatchLabel, themeLabel } from "../theme/theme";
 import {
   SHORTCUT_KEYS,
   buildShortcutEntries,
@@ -90,6 +90,80 @@ watch(
   (rules) => {
     const text = (rules ?? []).join("\n");
     if (text !== passwordPromptRulesText.value) passwordPromptRulesText.value = text;
+  },
+);
+
+// ========== 内容高亮自定义规则编辑器 ==========
+/** 编辑模型：uid 只用于列表 key，不写入配置（配置里的规则没有稳定标识，不能拿下标当 key） */
+interface HighlightRuleRow {
+  uid: number;
+  pattern: string;
+  color: string;
+}
+/** 规则条数上限：与后端 sanitize 一致，超出部分保存时会被丢弃，故这里直接拦住 */
+const HIGHLIGHT_RULE_MAX = 32;
+let highlightRuleUid = 1;
+/** 配置 → 编辑模型；取值无法识别的颜色（手改配置写错）回落到蓝色 */
+const rowsFromConfig = (rules: ContentHighlightRule[]): HighlightRuleRow[] =>
+  rules.map((r) => ({
+    uid: highlightRuleUid++,
+    pattern: r.pattern,
+    color: resolveRuleColor(r.color, "dark") ? r.color : RULE_SWATCHES[5].id,
+  }));
+const highlightRuleRows = ref<HighlightRuleRow[]>(rowsFromConfig(cfg.config.contentHighlightRules));
+
+/** 正则无法编译的规则序号（1-based）：只提示不阻断保存——非法规则在匹配侧被忽略 */
+const invalidHighlightRules = computed(() => {
+  const out: number[] = [];
+  highlightRuleRows.value.forEach((row, i) => {
+    if (!row.pattern.trim()) return;
+    try {
+      new RegExp(row.pattern, "i");
+    } catch {
+      out.push(i + 1);
+    }
+  });
+  return out;
+});
+
+const addHighlightRule = (): void => {
+  if (highlightRuleRows.value.length >= HIGHLIGHT_RULE_MAX) return;
+  highlightRuleRows.value.push({ uid: highlightRuleUid++, pattern: "", color: RULE_SWATCHES[5].id });
+};
+
+const removeHighlightRule = (uid: number): void => {
+  highlightRuleRows.value = highlightRuleRows.value.filter((row) => row.uid !== uid);
+};
+
+/** 颜色是否为内置色板名（否则按手写的 #rrggbb 处理，下拉里临时补一项展示原值） */
+const isRuleSwatch = (color: string): boolean => RULE_SWATCHES.some((s) => s.id === color);
+/** 规则行色点：按当前主题明暗解析后的实际显示色，与终端里的着色一致 */
+const ruleSwatchCss = (color: string): string =>
+  resolveRuleColor(color, getTheme(cfg.config.theme).mode) ?? "transparent";
+
+// 编辑模型 → 配置：整体替换（configStore 负责同步到匹配器与防抖落盘）。模型最多 32 行，
+// 深度监听成本可忽略；配置内容未变时不回写，避免「读回 → 再写盘」的空转
+watch(
+  highlightRuleRows,
+  (rows) => {
+    const next: ContentHighlightRule[] = rows.map((row) => ({ pattern: row.pattern, color: row.color }));
+    const cur = cfg.config.contentHighlightRules;
+    const same =
+      cur.length === next.length && cur.every((r, i) => r.pattern === next[i].pattern && r.color === next[i].color);
+    if (!same) cfg.config.contentHighlightRules = next;
+  },
+  { deep: true },
+);
+
+// 配置 → 编辑模型：后端读回 / 恢复默认后同步，避免覆盖用户正在输入的内容
+watch(
+  () => cfg.config.contentHighlightRules,
+  (rules) => {
+    const rows = highlightRuleRows.value;
+    const same =
+      rules.length === rows.length &&
+      rules.every((r, i) => r.pattern === rows[i].pattern && r.color === rows[i].color);
+    if (!same) highlightRuleRows.value = rowsFromConfig(rules);
   },
 );
 
@@ -610,6 +684,20 @@ watch(
 
         <div class="setting-row">
           <div class="setting-info">
+            <div class="setting-name">{{ t("settings.suggestMode.name") }}</div>
+            <div class="setting-desc">{{ t("settings.suggestMode.desc") }}</div>
+          </div>
+          <div class="setting-control">
+            <select v-model="cfg.config.suggestMode">
+              <option value="ghost">{{ t("settings.suggestMode.ghost") }}</option>
+              <option value="list">{{ t("settings.suggestMode.list") }}</option>
+              <option value="off">{{ t("settings.suggestMode.off") }}</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
             <div class="setting-name">{{ t("settings.shellEnhancement.name") }}</div>
             <div class="setting-desc">{{ t("settings.shellEnhancement.desc") }}</div>
           </div>
@@ -715,6 +803,69 @@ watch(
             />
             <div v-if="invalidRuleLines.length" class="key-conflict">
               {{ t("settings.passwordPromptRules.invalid", { lines: invalidRuleLines.join(", ") }) }}
+            </div>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.contentHighlight.name") }}</div>
+            <div class="setting-desc">{{ t("settings.contentHighlight.desc") }}</div>
+          </div>
+          <div class="setting-control">
+            <label class="sp-switch" :title="t('settings.contentHighlight.toggle')">
+              <input type="checkbox" v-model="cfg.config.contentHighlight" />
+              <span class="sp-switch-track" />
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-row setting-row-stack">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.contentHighlightRules.name") }}</div>
+            <div class="setting-desc">{{ t("settings.contentHighlightRules.desc") }}</div>
+          </div>
+          <div class="setting-control setting-control-stack">
+            <div v-for="(row, i) in highlightRuleRows" :key="row.uid" class="hl-rule-row">
+              <input
+                v-model="row.pattern"
+                type="text"
+                class="hl-rule-pattern"
+                :class="{ 'is-invalid': invalidHighlightRules.includes(i + 1) }"
+                spellcheck="false"
+                :placeholder="t('settings.contentHighlightRules.patternPlaceholder')"
+                :aria-label="t('settings.contentHighlightRules.patternLabel')"
+              />
+              <span class="hl-rule-dot" :style="{ background: ruleSwatchCss(row.color) }" />
+              <select
+                v-model="row.color"
+                class="hl-rule-color"
+                :aria-label="t('settings.contentHighlightRules.colorLabel')"
+              >
+                <option v-for="sw in RULE_SWATCHES" :key="sw.id" :value="sw.id">{{ swatchLabel(sw) }}</option>
+                <!-- 手写配置里的 #rrggbb：不在色板内，补一项展示原值，避免下拉框空白 -->
+                <option v-if="!isRuleSwatch(row.color)" :value="row.color">{{ row.color }}</option>
+              </select>
+              <button
+                type="button"
+                class="hl-rule-remove"
+                :title="t('settings.contentHighlightRules.remove')"
+                :aria-label="t('settings.contentHighlightRules.remove')"
+                @click="removeHighlightRule(row.uid)"
+              >
+                ×
+              </button>
+            </div>
+            <button
+              type="button"
+              class="mini-btn hl-rule-add"
+              :disabled="highlightRuleRows.length >= HIGHLIGHT_RULE_MAX"
+              @click="addHighlightRule"
+            >
+              {{ t("settings.contentHighlightRules.add") }}
+            </button>
+            <div v-if="invalidHighlightRules.length" class="key-conflict">
+              {{ t("settings.contentHighlightRules.invalid", { lines: invalidHighlightRules.join(", ") }) }}
             </div>
           </div>
         </div>
@@ -985,6 +1136,7 @@ watch(
         <!-- 说明文字里有 <code> 强调，用 v-html 保持单条语句（内容为本文件静态文案，无外部输入） -->
         <p class="group-note" v-html="t('settings.shortcuts.noteFormat')" />
         <p class="group-note" v-html="t('settings.shortcuts.noteFixed')" />
+        <p class="group-note" v-html="t('settings.shortcuts.noteShell')" />
 
         <!-- 冲突汇总：只在存在应用内重复绑定时出现（改键后即时更新） -->
         <template v-if="shortcutConflicts.length">
@@ -1402,6 +1554,53 @@ watch(
 }
 .rule-textarea.is-invalid {
   border-color: var(--danger);
+}
+
+/* 内容高亮自定义规则编辑器：一行一条「正则 + 色点 + 颜色下拉 + 删除」 */
+.hl-rule-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.hl-rule-row .hl-rule-pattern {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--nerd-font);
+}
+.hl-rule-row .hl-rule-pattern.is-invalid {
+  border-color: var(--danger);
+}
+/* 色点展示按当前主题解析后的实际着色，与终端里看到的一致 */
+.hl-rule-dot {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+}
+.hl-rule-row .hl-rule-color {
+  flex-shrink: 0;
+  width: 96px;
+}
+.hl-rule-remove {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-dim);
+  font-size: calc(var(--ui-font-size) + 1px);
+  line-height: 1;
+  cursor: pointer;
+}
+.hl-rule-remove:hover {
+  border-color: var(--border-strong);
+  color: var(--danger);
+}
+.hl-rule-add {
+  margin-top: 2px;
 }
 
 .setting-control select,

@@ -849,8 +849,9 @@ pub fn spawn_local_session(
         .take_writer()
         .map_err(|e| format!("take writer failed: {e}"))?;
 
-    // channel 对：输出（丢旧队列）+ 输入（tokio mpsc，丢新）+ resize 控制通道
+    // channel 对：输出（丢旧队列）+ 输入（tokio mpsc，丢新）+ 中断优先通道 + resize 控制通道
     let (input_tx, input_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(PTY_QUEUE_CAP);
+    let (interrupt_tx, interrupt_rx) = tokio::sync::mpsc::channel::<()>(1);
     let (resize_tx, resize_rx) = tokio::sync::mpsc::channel::<(u16, u16)>(16);
     // 滚动请求有序通道：滚轮 / 滚动条 / 打字回底按提交序执行（DEF-05）
     let (scroll_tx, scroll_rx) = tokio::sync::mpsc::channel::<ScrollRequest>(64);
@@ -858,6 +859,11 @@ pub fn spawn_local_session(
 
     // Term 状态共享句柄：term_task 独占锁做攒包/快照；滚动 command 短锁改 display_offset。
     let mut term_state_inner = TermState::new_with_history(cols, rows, scrollback);
+    // Windows 本机会话经 ConPTY 转发：ConPTY 会自行折行并输出显式 CRLF，alacritty
+    // grid 行末没有 WRAPLINE；开启满行推断，让内容配色把续行拼回同一逻辑行。
+    if cfg!(windows) {
+        term_state_inner.set_conpty_wrap_inference(true);
+    }
     term_state_inner.set_trace_id(&session_id);
     // 群发专属会话（bc_ 前缀）关闭 resize 残影自愈：其输出是一次性命令结果（ls 等），
     // 无 readline 重画残影；宽泛前缀匹配会误删相似的正常输出行、留下随机空行。
@@ -887,6 +893,7 @@ pub fn spawn_local_session(
         pair.master,
         pty_out,
         input_rx,
+        interrupt_rx,
         resize_rx,
         scroll_rx,
         dead_rx,
@@ -895,6 +902,7 @@ pub fn spawn_local_session(
 
     Ok(super::SessionHandle {
         input_tx,
+        interrupt_tx,
         resize_tx,
         scroll_tx,
         term: term_state,
@@ -943,6 +951,7 @@ async fn term_task(
     master: Box<dyn portable_pty::MasterPty + Send>,
     pty_out: std::sync::Arc<DropOldQueue>,
     mut input_rx: Receiver<Vec<u8>>,
+    mut interrupt_rx: Receiver<()>,
     mut resize_rx: Receiver<(u16, u16)>,
     mut scroll_rx: Receiver<ScrollRequest>,
     mut dead_rx: Receiver<()>,
@@ -963,6 +972,13 @@ async fn term_task(
     let mut digest_pending = false;
     loop {
         tokio::select! {
+            biased;
+            // 中断信号优先于普通输入与 tick（DEF-63）：即便 input_rx 塞满，Ctrl+C 也能立刻写出
+            Some(()) = interrupt_rx.recv() => {
+                if writer.write_all(&[0x03]).and_then(|_| writer.flush()).is_err() {
+                    break;
+                }
+            }
             _ = ticker.tick() => {
                 // 锁段：排空 PTY 字节 + resize + 快照生成（dirty 由 TermState 内部标记）
                 let (snapshot, had_output, replies, scan_prompt) = {

@@ -759,16 +759,16 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
     side: CompareEndpoint,
     sideName: SideName,
     selected: string[],
-  ): Promise<void> => {
+  ): Promise<boolean> => {
     const targets = entriesOf(tab, sideName).filter((entry) => selected.includes(entry.relPath));
     if (!targets.length) {
       setNotice(tab, t("dirCompare.noSelection"));
-      return;
+      return false;
     }
     const root = (sideName === "left" ? tab.leftPath : tab.rightPath).trim();
     if (!root) {
       setNotice(tab, t("dirCompare.needPath"));
-      return;
+      return false;
     }
     setNotice(tab, "");
     try {
@@ -792,8 +792,12 @@ export const useDirCompareStore = defineStore("dirCompare", () => {
         entriesOf(tab, sideName).filter((entry) => !removed.has(entry.relPath)),
       );
       setNotice(tab, t("dirCompare.removeDone", { count: targets.length }));
+      return true;
     } catch (err) {
+      // 部分删除可能已生效：刷新该侧列表同步真实状态，返回 false 让调用方保留勾选
+      await browse(tab, sideName, side, root, { keepNotice: true }).catch(() => {});
       setNotice(tab, t("dirCompare.removeFailed", { msg: String(err) }), true);
+      return false;
     }
   };
 

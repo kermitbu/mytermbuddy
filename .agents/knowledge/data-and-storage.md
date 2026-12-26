@@ -45,7 +45,7 @@
 | 表 | 模块 | 内容 |
 | --- | --- | --- |
 | `command_history` | `history.rs` | 命令历史：`command`、`session_id`、`shell`、`time`、`use_count`、`ai` 标记 |
-| `hosts` | `hosts.rs` | 主机记录（旧库缺列时逐列 `ALTER TABLE` 补齐） |
+| `hosts` | `hosts.rs` | 主机记录（旧库缺列时逐列 `ALTER TABLE` 补齐；含 SSH 默认进入路径 `default_path`） |
 | `quick_command_groups` / `quick_commands` / `quick_command_meta` | `quick_commands.rs` | 快速命令分组、条目与元数据 |
 | `ui_layout` | `layout.rs` | 单行界面布局快照（JSON） |
 | `feedback_records` | `feedback.rs` | 本机反馈提交记录（`feedback.rs` 自行打开连接，取最近 50 条） |
@@ -59,6 +59,7 @@
 - 命名空间：`credentials`（凭据对）、`keys`（SSH 私钥与元数据）、`known_hosts`、`ai`（AI API Key）等；前端通过 `secret_kv_*`、`credential_*`、`key_*` 命令访问。
 - 读取失败或解密失败时按空映射处理并记日志；主密钥与 `secrets.bin` 必须成对存在，缺一导致无法解密。
 - 日志与 IPC 禁止输出明文密码、私钥；前端只接收脱敏元数据，明文只在连接或使用瞬间按 id 取用。
+- 密码库导出（`credential_export_xterminal` / `credential_export_save`）按 XTerminal 文本格式输出明文密码，仅经用户二次确认与预览后交付剪贴板或所选文件，不额外落盘为应用内文件，也不导出私钥正文。
 
 ## `config.yaml` 字段分组
 
@@ -67,7 +68,7 @@
 | 分组 | 字段 |
 | --- | --- |
 | 外观与布局 | `theme`、`language`、`uiFontSize`、`terminalFontSize`、`showLineNumbers`、`showTimestamps`、`tabDoubleClickAction` |
-| 终端行为 | `terminalFontSize`、`cursorStyle`、`cursorBlink`、`scrollbackLines`（默认 10000）、`copyTrimTrailing`、`copyOnSelect`、`confirmCloseRunning`、`followTerminalCwd`、`cdFuzzyMatch`、`shellEnhancement`、`defaultShell`、`newTabInheritCwd`、`warnRoot`、`passwordPromptRules`（密码提示自定义正则列表，每行一条；空数组只用内置规则，会话启动时读取） |
+| 终端行为 | `terminalFontSize`、`cursorStyle`、`cursorBlink`、`scrollbackLines`（默认 10000）、`copyTrimTrailing`、`copyOnSelect`、`confirmCloseRunning`、`followTerminalCwd`、`cdFuzzyMatch`、`shellEnhancement`、`suggestMode`（命令提示方式：`ghost` 默认仅行内幽灵 / `list` 仅候选列表 / `off` 关闭命令历史、目录、参数提示；非法值回落 `ghost`，不影响密码候选与 cd 并列目录选择）、`defaultShell`、`newTabInheritCwd`、`warnRoot`、`passwordPromptRules`（密码提示自定义正则列表，每行一条；空数组只用内置规则，会话启动时读取）、`contentHighlight`（内容高亮总开关，默认 true）、`contentHighlightRules`（内容高亮自定义规则 `{ pattern, color }` 列表，最多 32 条；颜色为色板名 `red`/`orange`/`yellow`/`green`/`cyan`/`blue`/`purple`/`pink` 或 `#rrggbb`，合法颜色在 sanitize 时转小写；非法正则前端忽略） |
 | 连接 | `connectTimeoutSecs`、`keepaliveSecs` |
 | 效率功能 | `gitAiHintSeen` |
 | 诊断与更新 | `enableDiagnostics`、`autoCheckUpdate` |

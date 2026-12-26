@@ -64,7 +64,7 @@ const currentEncodingName = computed(() => {
  * 按按钮矩形向上定位并夹在视口内、点菜单外关闭、Esc 关闭。
  * @param menuWidth 菜单宽度估算值，仅用于右侧夹取，避免菜单超出视口
  */
-function useStatusMenu(menuWidth: number) {
+function useStatusMenu(menuWidth: number, onBeforeOpen?: () => void) {
   const state = ref({ open: false, left: 8, bottom: 30 });
   const btn = ref<HTMLElement | null>(null);
   const menuEl = ref<HTMLElement | null>(null);
@@ -93,6 +93,7 @@ function useStatusMenu(menuWidth: number) {
       close();
       return;
     }
+    onBeforeOpen?.(); // 打开本菜单前关闭其它状态栏菜单，避免同位置叠放
     const rect = btn.value?.getBoundingClientRect();
     // 向上弹出并夹在视口内：状态栏贴底，菜单底边固定在按钮上方 6px
     const left = rect
@@ -113,7 +114,7 @@ function useStatusMenu(menuWidth: number) {
 }
 
 /** 编码菜单：fixed 定位向上弹出，避免被状态栏或侧栏裁掉 */
-const enc = useStatusMenu(200);
+const enc = useStatusMenu(200, () => lang.close());
 const encMenu = enc.state;
 const encBtn = enc.btn;
 const encMenuEl = enc.menuEl;
@@ -121,7 +122,7 @@ const closeEncodingMenu = enc.close;
 const toggleEncodingMenu = enc.toggle;
 
 /** 语言菜单：与编码菜单同一套交互，宽度略窄 */
-const lang = useStatusMenu(180);
+const lang = useStatusMenu(180, () => enc.close());
 const langMenu = lang.state;
 const langBtn = lang.btn;
 const langMenuEl = lang.menuEl;

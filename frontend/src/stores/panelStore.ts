@@ -137,9 +137,28 @@ export const usePanelStore = defineStore("panel", () => {
 
   /** 各 UI 区域显隐（布局开关 / VSCode 风格，true=显示） */
   const showActivityBar = ref(true);
-  const showLeftSidebar = ref(true);
+  const leftSidebarVisible = ref(true);
   /** 右栏默认没有 active 面板，开关初始为关，避免标题栏按钮高亮却看不到侧栏；首次开启由 toggleRightSidebar 自动激活一个面板 */
-  const showRightSidebar = ref(false);
+  const rightSidebarVisible = ref(false);
+  /**
+   * 页面型标签（设置/反馈/文件穿梭）激活期间独占主区，两侧栏一律收起。
+   * 用带守卫的 computed 拦截所有外部展开写入（标题栏按钮、Ctrl+B 系列、命令中心），
+   * 避免页面期侧栏与页面并存、退出时又被旧快照覆盖。
+   */
+  const showLeftSidebar = computed({
+    get: () => leftSidebarVisible.value,
+    set: (v: boolean) => {
+      if (v && isPageTab(pane.activeTabKind)) return;
+      leftSidebarVisible.value = v;
+    },
+  });
+  const showRightSidebar = computed({
+    get: () => rightSidebarVisible.value,
+    set: (v: boolean) => {
+      if (v && isPageTab(pane.activeTabKind)) return;
+      rightSidebarVisible.value = v;
+    },
+  });
 
   /**
    * Activity Bar（dock）停靠位置：left=窗口左缘（默认，与主侧栏同卡片），
@@ -257,7 +276,24 @@ export const usePanelStore = defineStore("panel", () => {
   watch(
     () => pane.activeSessionId,
     (sid) => {
-      if (sid) return;
+      if (sid) {
+        // 固定会话恢复就绪后补激活启动期暂缓的面板与显隐（只补一次，不覆盖后续用户操作）
+        if (pendingLayoutActivation) {
+          const pending = pendingLayoutActivation;
+          pendingLayoutActivation = null;
+          for (const item of pending) {
+            if (!isPanelEnabled(item.id)) continue;
+            for (const p of panels.value) {
+              if (p.dockSide === item.dockSide && p.openIn === "sidebar") {
+                p.active = p.id === item.id;
+              }
+            }
+            if (item.dockSide === "left") showLeftSidebar.value = item.visible;
+            else showRightSidebar.value = item.visible;
+          }
+        }
+        return;
+      }
       // 页面型标签（设置 / 反馈）期间只是临时收起两侧栏（见下方 watch），面板 active 状态保留
       if (isPageTab(pane.activeTabKind)) return;
       for (const p of panels.value) {
@@ -267,6 +303,10 @@ export const usePanelStore = defineStore("panel", () => {
       }
     },
   );
+
+  /** 启动恢复布局时因尚无终端会话而暂缓激活的面板与显隐，待会话恢复后补应用 */
+  let pendingLayoutActivation: Array<{ id: PanelId; dockSide: DockSide; visible: boolean }> | null =
+    null;
 
   /** 页面型标签显示期间的侧栏显隐快照（进入时记录、退出时恢复，无需响应式） */
   let sidebarBeforePage: { left: boolean; right: boolean } | null = null;
@@ -329,6 +369,12 @@ export const usePanelStore = defineStore("panel", () => {
     // 就切回去（页面 tab 保留，可从标题栏顶层标签再切回），只剩页面 tab 就直接关掉它；
     // 随后的激活逻辑再展开侧栏，避免页面与侧栏并存
     if (isPageTab(pane.activeTabKind)) {
+      // 同步修正退出快照：activeTabKind 的 pre watcher 会在退出页面后异步恢复显隐，
+      // 若不把用户点选的侧栏写入快照，恢复动作会覆盖本次 selectPanel 的展开结果
+      if (sidebarBeforePage) {
+        if (target.dockSide === "left") sidebarBeforePage.left = true;
+        else sidebarBeforePage.right = true;
+      }
       const paneId = pane.activePaneId;
       const rest = pane
         .collectTabs()
@@ -403,10 +449,15 @@ export const usePanelStore = defineStore("panel", () => {
     }
     target.active = true;
 
-    // VSCode 风格：拖走后旧栏收起（无内容），新栏展开显示被拖拽面板
-    const oldVisible = oldSide === "left" ? showLeftSidebar : showRightSidebar;
+    // 仅当旧栏拖走后已无 active 面板才收起旧栏；若仍有面板 active，保持原侧栏可见
+    const oldSideHasActive = panels.value.some(
+      (p) => p.dockSide === oldSide && p.active,
+    );
+    if (!oldSideHasActive) {
+      const oldVisible = oldSide === "left" ? showLeftSidebar : showRightSidebar;
+      oldVisible.value = false;
+    }
     const newVisible = newSide === "left" ? showLeftSidebar : showRightSidebar;
-    oldVisible.value = false;
     newVisible.value = true;
   };
 
@@ -492,9 +543,17 @@ export const usePanelStore = defineStore("panel", () => {
       const panel = getPanel(entry.id);
       if (!panel || panel.openIn !== "sidebar") continue;
       if (entry.dockSide === "left" || entry.dockSide === "right") panel.dockSide = entry.dockSide;
-      // 恢复时跳过当前不可用的面板：启动瞬间还没有任何终端会话，
-      // 若无条件恢复 active，会凭空出现一条只显示「未连接终端 / 请先打开终端」的空侧栏
+      // 恢复时暂缓当前不可用的面板：启动瞬间还没有任何终端会话，
+      // 若无条件恢复 active，会凭空出现一条空侧栏；等固定会话恢复后再补应用
       panel.active = !!entry.active && isPanelEnabled(panel.id);
+      if (entry.active && !panel.active) {
+        const dockSide = panel.dockSide;
+        const visible =
+          dockSide === "left"
+            ? (saved.showLeftSidebar ?? showLeftSidebar.value)
+            : (saved.showRightSidebar ?? showRightSidebar.value);
+        (pendingLayoutActivation ??= []).push({ id: panel.id, dockSide, visible });
+      }
     }
     // 同侧只保留一个激活面板（数据异常时按面板定义顺序保留第一个）
     for (const s of ["left", "right"] as DockSide[]) {

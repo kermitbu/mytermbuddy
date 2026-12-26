@@ -144,7 +144,7 @@ export const usePinnedStore = defineStore("pinned", () => {
         if (live) {
           liveCwdCache.set(sid, live);
           // 走统一事件同步快照（与 cd 跟踪同路径），避免另写一份快照逻辑
-          setSessionCwd(sid, live);
+          setSessionCwd(sid, live, tab.hostId);
         }
       }
     }

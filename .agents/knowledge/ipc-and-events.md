@@ -13,19 +13,24 @@
 | 模块 | 命令 |
 | --- | --- |
 | `ai.rs` / `git_ai.rs` | `ai_chat`、`ai_test`、`ai_git_commit_message` |
-| `session/mod.rs` | `create_session`、`create_ssh_session`、`list_sessions`、`close_session`、`write_session`、`handle_input`、`resize_session`、`clear_session`、`set_session_encoding`、`session_cwd`、`term_scroll`、`term_scroll_to`、`term_search_buffer`、`term_fetch_lines`、`credential_fill_password`、`add_host`、`remove_host`、`set_host_group`、`create_broadcast`、`close_broadcast`、`broadcast_command` |
+| `session/mod.rs` | `create_session`、`create_ssh_session`、`list_sessions`、`close_session`、`write_session`、`handle_input`、`resize_session`、`clear_session`、`set_session_encoding`、`session_cwd`、`term_scroll`、`term_scroll_to`、`term_search_buffer`、`session_export_text`、`term_fetch_lines`、`credential_fill_password`、`add_host`、`remove_host`、`set_host_group`、`create_broadcast`、`close_broadcast`、`broadcast_command` |
 
 - `credential_fill_password(sessionId, credentialId)`：密码提示候选采用。后端从 `credentials` 命名空间取回明文密码，拼 `\r` 写入会话 stdin；返回值与事件都不含密码（明文不出后端）。凭据 id 非法 / 密码为空 / 会话不存在或输入队列满时返回错误。
 
-- `term_fetch_lines(sessionId, lineNos)`：折叠视图补齐当前快照窗口外的行。`lineNos` 为 1-based 绝对行号（与快照 `line_no` 同源），越界行静默忽略，单次上限 `TERM_FETCH_LINES_MAX = 4096`（超限返回错误）；返回 `TermLines { session_id, lines: [{ line_no, runs, timestamp }] }`。只读 Term grid、不改滚动/脏状态。
+- `term_fetch_lines(sessionId, lineNos)`：折叠视图补齐当前快照窗口外的行。`lineNos` 为 1-based 绝对行号（与快照 `line_no` 同源），越界行静默忽略，单次上限 `TERM_FETCH_LINES_MAX = 4096`（超限返回错误）；返回 `TermLines { session_id, lines: [{ line_no, runs, wrapped, timestamp }] }`（`wrapped` 优先取 alacritty `Flags::WRAPLINE`；Windows 本机会话另以 ConPTY 满行推断补标，前端据此把自动折行链当一条逻辑行着色）。只读 Term grid、不改滚动/脏状态。
+
+- `session_export_text(sessionId, path)`：终端右键「导出会话文字」用。后端在短锁内遍历完整 grid（历史 + 可见）拼 UTF-8 纯文本（跳过双宽字符占位格、裁行尾空白与整体尾部空行，不含 ANSI），释放锁后再写盘；写入走「同目录临时文件 + rename」，失败清理临时文件、不破坏同名旧文件。返回 `ExportTextResult { path, lines, bytes }` 供提示。前端保存对话框需 `dialog:allow-save` 权限。
 | `session/local.rs` | `detect_local_shells`、`detect_local_shells_deep`、`enable_shell_enhancement` |
-| `secrets.rs` | `secret_kv_get`、`secret_kv_set`、`secret_kv_remove`、`secret_kv_list`、`credential_list`、`credential_create`、`credential_delete`、`credential_get` |
+| `secrets.rs` | `secret_kv_get`、`secret_kv_set`、`secret_kv_remove`、`secret_kv_list`、`credential_list`、`credential_create`、`credential_delete`、`credential_get`、`credential_export_xterminal`、`credential_export_save` |
+
+- `credential_create(id, username, password)`：新建或按 id 覆盖已存凭据；覆盖时保留既有 `bindings` 与 `created_at`，供密码库二次编辑用户名 / 密码复用，避免主机引用与创建时间丢失。`credential_get(id)` 按需取回明文密码，仅编辑弹窗临时内存持有。
+- `credential_export_xterminal()` / `credential_export_save(path)`：按 XTerminal 文本格式（`host=... port=... user=... authType=password auth=password password="..." title="..." note="..."`）导出密码库；一次读盘解密，按凭据 id 排序，绑定 SSH 主机的凭据按主机各输出一行，未绑定主机输出 `host=""` 一行；`credential_export_save` 在后端直接写用户选定文件，明文不落日志。前端保存对话框需 `dialog:allow-save` 权限。
 | `key_manager.rs` | `key_generate`、`key_import`、`key_list`、`key_get`、`key_delete`、`key_push` |
 | `config.rs` | `get_config`、`set_config`、`reset_config`、`get_data_dir`、`set_data_dir` |
 | `hosts.rs` / `history.rs` / `quick_commands.rs` | `host_list`、`host_save`、`host_remove`、`host_set_group`；`history_list`、`history_frequent`、`history_add`、`history_clear`、`history_remove`、`history_remove_many`；`quick_command_list`、`quick_command_save` |
 | `layout.rs` / `pinned.rs` | `get_ui_layout`、`set_ui_layout`；`get_pinned_connections`、`set_pinned_connections` |
 | `sftp.rs` | `sftp_list`、`sftp_read`、`sftp_write`、`sftp_mkdir`、`sftp_remove`、`sftp_rename`、`sftp_cwd`、`sftp_path_exists`、`sftp_edit_open`、`sftp_edit_resolve`、`sftp_edit_close`、`sftp_edit_list` |
-| `local_fs.rs` | `local_cwd`、`local_list`、`local_drives`、`local_read`、`local_write`、`local_mkdir`、`local_remove`、`local_rename`、`local_path_exists`、`local_open`、`fuzzy_cd_candidates`（cd 模糊匹配：返回唯一最佳 1 条或最高分并列组，≤9 条，由前端决定静默改写还是弹层选择）、`cd_dir_names`（按 shell 翻译 POSIX/UNC 路径后列出 cd 目标目录的子目录名；SSH 分支复用 `sftp_list`） |
+| `local_fs.rs` | `local_cwd`、`local_list`、`local_drives`、`local_read`、`local_write`、`local_mkdir`、`local_remove`、`local_rename`、`local_path_exists`、`local_open`（用系统默认程序打开本地文件 / 目录；支持 `~` / `~/...` 展开到默认 shell 目录，展开后仍拒绝 NUL、`..` 与根/盘符路径，不存在返回错误由前端只记控制台）、`fuzzy_cd_candidates`（cd 模糊匹配：返回唯一最佳 1 条或最高分并列组，≤9 条，由前端决定静默改写还是弹层选择）、`cd_dir_names`（按 shell 翻译 POSIX/UNC 路径后列出 cd 目标目录的子目录名；SSH 分支复用 `sftp_list`） |
 | `sftp_endpoint.rs` | `sftp_prepare`、`sftp_release`（文件穿梭的临时 SFTP 连接，`ep_` 前缀） |
 | `dir_compare.rs` | `dir_compare_transfer_start`、`dir_compare_transfer_cancel`、`dir_compare_transfer_resolve` |
 | `monitor.rs` | `monitor_snapshot`、`local_monitor_snapshot` |
@@ -41,7 +46,7 @@
 
 | 事件名 | 方向（模块） | 载荷 | 订阅方 |
 | --- | --- | --- | --- |
-| `session-output` | `session/local.rs`、`session/ssh.rs` | 终端游程快照 | `TerminalCanvas.vue` |
+| `session-output` | `session/local.rs`、`session/ssh.rs` | 终端游程快照（`clear_seq` 为清屏代次，每次真正清屏递增；行含 `line_no` / `runs` / `wrapped` / `timestamp`，`wrapped` 为折行 / ConPTY 满行推断标记） | `TerminalCanvas.vue` |
 | `session-ended` | `session/local.rs`、`session/ssh.rs` | `sessionId` 字符串 | `App.vue`、`RootWarningOverlay.vue` |
 | `session-list` | `session/mod.rs` | 主机与会话列表快照 | `sessionStore.ts` |
 | `ssh-connect-error` | `session/ssh.rs` | `{ session_id, message }` | `App.vue` |

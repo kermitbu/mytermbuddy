@@ -81,9 +81,85 @@ fn screen_row_text(grid: &Grid<Cell>, line: Line) -> String {
     s
 }
 
-/// 是否是「输入行」常见的提示符尾字符（Git Bash `$`、root `#`、PowerShell/CMD `>` 等）
+/// 屏幕某行实际占用的显示列数（最右非空白 cell 的下一列；双宽字符占位格也算占用）。
+/// 自愈移动光标时用它定位提示符末尾，中文路径等宽字符不会按字符数少算列。
+fn screen_row_used_cols(grid: &Grid<Cell>, line: Line) -> usize {
+    let mut used = 0;
+    for col in 0..grid.columns() {
+        let cell = &grid[line][Column(col)];
+        if cell.c != ' ' || cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+            used = col + 1;
+        }
+    }
+    used
+}
+
+/// 提示符行的尾字符（Git Bash `$`、root `#`、zsh `%`、PowerShell/CMD `>` 等）；
+/// 去掉行尾空白后取最后一个字符，不是提示符尾返回 None。
+fn prompt_tail_char(s: &str) -> Option<char> {
+    match s.trim_end().chars().next_back() {
+        Some(c @ ('$' | '#' | '%' | '>')) => Some(c),
+        _ => None,
+    }
+}
+
+/// 是否是单独一个提示符尾字符（Git Bash 第二行 `$ `、root `# ` 等）
 fn is_prompt_tail(s: &str) -> bool {
-    matches!(s, "$" | "#" | "%" | ">")
+    let t = s.trim();
+    matches!(t, "$" | "#" | "%" | ">")
+}
+
+/// 是否像 Windows 驱动器绝对路径（`C:\...` / `C:/...`）
+fn looks_like_windows_path(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+}
+
+/// 是否是一整行 shell 提示符（单字符 `$` 或带主机/路径/驱动器的完整提示符行）。
+///
+/// 除了单字符提示符尾，完整提示符必须带明确的 shell 特征（`user@host` + 路径/环境标识、
+/// PowerShell `PS C:\...`、CMD `C:\...`、`[user@host dir]` 等）；普通输出里以 `>` / `$`
+/// 结尾的代码行或 `echo $` 等不会被误认，避免自愈误删用户真实内容。
+fn is_prompt_line(s: &str) -> bool {
+    let t = s.trim_end();
+    let Some(tail) = prompt_tail_char(t) else {
+        return false;
+    };
+    if is_prompt_tail(t) {
+        return true;
+    }
+    let Some(head) = t.strip_suffix(tail) else {
+        return false;
+    };
+    let head = head.trim_end();
+    if head.is_empty() {
+        return true;
+    }
+    if tail == '>' {
+        // PowerShell（`PS C:\Users\me>`）与 CMD（`C:\Windows\System32>`）
+        if let Some(rest) = head.strip_prefix("PS ") {
+            return looks_like_windows_path(rest.trim());
+        }
+        return looks_like_windows_path(head);
+    }
+    // Git Bash / WSL / 常见 bash/zsh 提示符：含 user@host，且带路径、环境名或方括号提示
+    if head.contains('@') {
+        return head.contains(':')
+            || head.contains('~')
+            || head.contains('/')
+            || head.contains('\\')
+            || head.contains('[')
+            || head.contains(']')
+            || head.contains("MINGW")
+            || head.contains("MSYS")
+            || head.contains("WSL")
+            || head.contains("CYGWIN")
+            || head.contains("Git");
+    }
+    false
 }
 
 /// 收集 alacritty 需要**写回 PTY** 的应答字节（DSR 光标位置报告 `ESC[行;列R`、
@@ -257,6 +333,9 @@ pub struct TermState {
     /// 是否已收到真实命令输出（区别于启动提示符）：只在启动阶段清理 ConPTY `ESC[2J` 多推入
     /// 的空白历史（DEF-04）；一旦有真实输出就关闭清理窗口，避免误删用户历史
     seen_real_output: bool,
+    /// 清屏代次：每次 `reset_after_clear()` 自增，随快照透出给前端清理按绝对行号登记的
+    /// 命令组/粗体段/字符高亮（否则 `clear`/`cls` 后旧输出区间会拖到新提示符，竖线错乱）
+    clear_seq: u32,
     /// 诊断用会话标识（多 tab 时区分日志来源）；空串表示未设置
     trace_id: String,
     /// resize 后等待 ConPTY 重绘帧的截止时间（None = 无需等待）。
@@ -277,7 +356,8 @@ pub struct TermState {
     resize_heal_enabled: bool,
     /// 最近一次收到 PTY 输出的时刻：自愈需等输出静默后判定（见 RESIZE_HEAL_SETTLE）
     last_output_at: Option<Instant>,
-    /// 本次 resize 窗口内是否已在静默后做过一次自愈判定（一次性，避免反复强制重推快照）
+    /// 当前这批输出静默后是否已做过一次自愈判定（避免同一稳定画面反复强制重推快照）；
+    /// 收到新输出即复位，让晚到的重绘帧静默后还能再判定一次（窗口内可重试）
     heal_checked: bool,
     /// PTY 输出解码编码：默认 UTF-8（vte 直接按 UTF-8 解析）。
     /// 状态栏手动切换后（如 GBK/Big5），`feed_bytes` 先把字节转码成 UTF-8 再喂解析器。
@@ -291,6 +371,28 @@ pub struct TermState {
     raw_out: VecDeque<Vec<u8>>,
     /// `raw_out` 的总字节数（用于限流，避免每次求和）
     raw_out_len: usize,
+    /// ConPTY 折行推断：Windows 本机会话由 ConPTY 自行按列宽折行并输出显式 CRLF，
+    /// grid 行末不会带 alacritty `WRAPLINE`；开启后把「末列非空白」的满行也视为折行首段，
+    /// 供前端内容配色拼接续行（原始 PTY / SSH 保持关闭，只认 `WRAPLINE` 权威标记）
+    infer_conpty_wrap: bool,
+}
+
+/// 本行是否因行宽自动折到下一行。
+///
+/// 原始 PTY 由 alacritty 自动折行，行末单元带 `WRAPLINE`（宽字符占位格也保留该标记），
+/// 以该标记为准、不靠列数猜测——恰好写满 cols 后紧跟 CRLF 的真实换行不带标记。
+/// ConPTY 丢失了软折行语义（自行折行后输出显式 CRLF），仅在 `infer_conpty_wrap` 开启时，
+/// 以「最后列是实际字符而非空白」推断续行；真实写满整行的极少数边界会与续行等价。
+fn row_wraps(grid: &Grid<Cell>, line: Line, cols: usize, infer_conpty_wrap: bool) -> bool {
+    if cols == 0 {
+        return false;
+    }
+    let last = &grid[line][Column(cols - 1)];
+    if last.flags.contains(Flags::WRAPLINE) {
+        return true;
+    }
+    // 宽字符占位格 c 仍是空格，但代表该行确实写到了末列
+    infer_conpty_wrap && (last.c != ' ' || last.flags.contains(Flags::WIDE_CHAR_SPACER))
 }
 
 /// 把 grid 某一行的 cell 压缩成颜色游程，跳过双宽字符占位格。
@@ -367,6 +469,7 @@ impl TermState {
             pending_newlines: 0,
             replaying: false,
             seen_real_output: false,
+            clear_seq: 0,
             trace_id: String::new(),
             await_repaint_until: None,
             resize_heal_until: None,
@@ -378,7 +481,14 @@ impl TermState {
             history,
             raw_out: VecDeque::new(),
             raw_out_len: 0,
+            infer_conpty_wrap: false,
         }
+    }
+
+    /// 启用/关闭 ConPTY 折行推断（仅 Windows 本机会话由 ConPTY 自行折行且不产生
+    /// alacritty `WRAPLINE`；原始 PTY / SSH 保持关闭，避免把恰好写满整行的真实换行并入下一行）。
+    pub fn set_conpty_wrap_inference(&mut self, enabled: bool) {
+        self.infer_conpty_wrap = enabled;
     }
 
     /// 切换输出解码编码（状态栏「编码」菜单）；返回规范化编码名。
@@ -539,6 +649,14 @@ impl TermState {
             self.resize_heal_until = None;
             return;
         }
+        // 回看历史或全屏程序（alt-screen）中不参与自愈：此时画面不是实时命令输入，
+        // 清行/挪光标会误删 TUI 内容或打扰用户回看（DEF-19）。
+        // 同样标记已判定，避免 apply_bytes 复位后 take_dirty 每 tick 强制重推快照。
+        if self.term.grid().display_offset() != 0 || self.term.mode().contains(TermMode::ALT_SCREEN)
+        {
+            self.heal_checked = true;
+            return;
+        }
         // 重绘输出必须已静默：ConPTY 整屏重绘分多包到达，在中间态判定会误删内容、挪错光标
         if let Some(t) = self.last_output_at {
             if Instant::now().duration_since(t) < RESIZE_HEAL_SETTLE {
@@ -604,12 +722,16 @@ impl TermState {
         // 把整段提示符重画到下方；旧位置只剩单独一行提示符尾字符（Git Bash 的 `$`），
         // 与下方新提示符之间隔着一行被清空的空白。此时残影是下方内容的【尾部】而非
         // 头部，上面的前缀判定清不掉，实测切 tab 后会多出一行 `$`。
-        // 规则从严：残影行必须只含一个提示符尾字符、紧邻其下是空行、再往下存在真正的
-        // 提示符文本（长度 > 1），且仅在 resize 后 800ms 窗口内生效，避免误删正常输出。
-        let last_text = texts.last().map(|s| s.trim()).unwrap_or("");
-        if matches!(last_text, "$" | "#" | "%" | ">") {
+        // 规则从严：残影行必须是同尾字符的提示符（单字符或完整提示符行）、紧邻其下是空行、
+        // 再往下存在真正的提示符文本（长度 > 1），且仅在 resize 后 800ms 窗口内生效，
+        // 避免误删正常输出。
+        let last_trimmed = texts.last().map(|s| s.trim()).unwrap_or("");
+        if is_prompt_line(last_trimmed) {
+            let last_tail = prompt_tail_char(last_trimmed);
             for r in (0..texts.len().saturating_sub(1)).rev() {
-                if texts[r].trim() != last_text {
+                let candidate = texts[r].trim();
+                // 残影必须是同尾字符的提示符行（旧位置可能只剩单字符 `$`，也可能是整串旧提示符）
+                if !is_prompt_line(candidate) || prompt_tail_char(candidate) != last_tail {
                     continue;
                 }
                 // 残影下方必须紧跟一个空行（被清空的旧提示符文本行）
@@ -643,23 +765,26 @@ impl TermState {
     /// resize 后修复「光标停在内容上方」的脱节（见场景 3）。
     /// 只在 resize 自愈窗口内调用，规则从严，避免干扰正常命令输出：
     ///
-    /// - 光标行必须是空行或单个提示符尾字符；
-    /// - 光标下方最近的可见行必须是同样的提示符尾字符；
-    /// - 两者相距不超过 4 行，中间有且仅有一条非空行（提示符文本）+ 至少一行空白；
-    /// - 非滚动状态（滚动查看历史时不动光标）。
+    /// - 光标行必须是空行或提示符行（单字符提示符尾，或带主机/路径的完整提示符）；
+    /// - 光标下方最靠底的非空行必须是提示符行，且与光标行同尾字符（旧提示符残影/完整提示符均可）；
+    /// - 两者相距不超过 4 行，中间至少一行空白、至多一条其他非空行（如两行提示符的首行）；
+    /// - 仅实时底部、非 alt-screen（回看历史或全屏程序不参与）。
     ///
-    /// 命中后清掉光标行残影，并把光标移到末行末尾。
+    /// 命中后清掉光标行残影，并把光标移到下方提示符末尾。
     fn heal_cursor_desync(&mut self) {
         if self.term.grid().display_offset() != 0 {
             return;
         }
         let rows = self.term.grid().screen_lines() as i32;
         let cur_row = self.term.grid().cursor.point.line.0;
-        let cur_text = screen_row_text(self.term.grid(), Line(cur_row));
-        if !cur_text.is_empty() && !is_prompt_tail(&cur_text) {
+        if cur_row < 0 || cur_row >= rows {
             return;
         }
-        // 光标下方最近的可见行
+        let cur_text = screen_row_text(self.term.grid(), Line(cur_row));
+        if !cur_text.is_empty() && !is_prompt_line(&cur_text) {
+            return;
+        }
+        // 光标下方最靠底的非空行（重画后的真实提示符目标行）
         let mut below: Option<(i32, String)> = None;
         for r in (cur_row + 1..rows).rev() {
             let text = screen_row_text(self.term.grid(), Line(r));
@@ -671,13 +796,15 @@ impl TermState {
         let Some((tail_row, tail_text)) = below else {
             return;
         };
-        if !is_prompt_tail(&tail_text) {
+        if !is_prompt_line(&tail_text) {
             return;
         }
-        if !cur_text.is_empty() && cur_text != tail_text {
+        // 光标行非空时只要求同为提示符且尾字符一致：旧位置可能是单字符 `$`，
+        // 下方是新画出的完整 `user@host MINGW64 ~ $`（或两行提示符的 `$` 行）。
+        if !cur_text.is_empty() && prompt_tail_char(&cur_text) != prompt_tail_char(&tail_text) {
             return;
         }
-        if tail_row - cur_row > 4 {
+        if tail_row - cur_row > RESIZE_HEAL_MAX_ROWS as i32 {
             return;
         }
         // 中间必须「至少一行空白 + 最多一条提示符文本」，否则可能是正常的多行输出
@@ -692,14 +819,14 @@ impl TermState {
         if blank == 0 || nonempty > 1 {
             return;
         }
-        // 清掉光标行残留的 `$`（内容已在下方的重画结果里）
+        // 清掉光标行残留的旧提示符（内容已在下方的重画结果里）
         if !cur_text.is_empty() {
             self.term
                 .grid_mut()
                 .reset_region::<Color, _>(Line(cur_row)..Line(cur_row + 1));
         }
         // 光标移到末行末尾：馈入 CUP，让本地 grid 与内容重新对齐
-        let col = tail_text.chars().count();
+        let col = screen_row_used_cols(self.term.grid(), Line(tail_row));
         let seq = format!("\x1b[{};{}H", tail_row + 1, col + 1);
         for byte in seq.bytes() {
             self.parser.advance(&mut self.term, byte);
@@ -737,6 +864,9 @@ impl TermState {
     fn apply_bytes(&mut self, bytes: &[u8]) {
         // 记录最近输出时刻：resize 自愈要等重绘输出静默后再判定（见 RESIZE_HEAL_SETTLE）
         self.last_output_at = Some(Instant::now());
+        // 新输出意味着画面可能刚发生变化（晚到的重绘帧）：本窗口内允许静默后再做一次自愈判定，
+        // 不再被此前的 heal_checked 锁死（DEF-19）
+        self.heal_checked = false;
         // 诊断：只记录含 ESC/换行的「有趣」包，纯文本输出不记（避免刷屏）。
         let interesting = crate::cursor_trace::interesting(bytes);
         let before = self.term.grid().cursor.point;
@@ -899,6 +1029,7 @@ impl TermState {
             self.prev_max_line_no = 0;
         }
         self.pending_newlines = 0;
+        self.clear_seq = self.clear_seq.saturating_add(1);
         self.dirty = true;
     }
 
@@ -1028,6 +1159,7 @@ impl TermState {
                 row,
                 runs,
                 line_no,
+                wrapped: row_wraps(grid, line, cols, self.infer_conpty_wrap),
                 timestamp: 0,
             });
         }
@@ -1141,6 +1273,7 @@ impl TermState {
             history_rows: history_size,
             is_alt,
             mouse_mode,
+            clear_seq: self.clear_seq,
             lines,
         }
     }
@@ -1172,6 +1305,7 @@ impl TermState {
             out.push(FetchedLine {
                 line_no,
                 runs,
+                wrapped: row_wraps(grid, Line(grid_line), cols, self.infer_conpty_wrap),
                 timestamp: 0,
             });
         }
@@ -1202,6 +1336,8 @@ pub struct LineSnapshot {
     pub runs: Vec<RunSnapshot>,
     /// 绝对内容行号（1-based；历史最早=1，实时底=history_rows+rows）；滚动时稳定，与搜索一致
     pub line_no: u32,
+    /// 本行是否因行宽自动折到下一行（alacritty WRAPLINE 或 ConPTY 满行推断）：前端据此把折行链当一条逻辑行做内容着色
+    pub wrapped: bool,
     /// 该行内容到达时间（毫秒，Unix epoch；0=早于统计起点/未知）
     pub timestamp: i64,
 }
@@ -1212,6 +1348,8 @@ pub struct FetchedLine {
     /// 1-based 绝对内容行号（与 LineSnapshot::line_no 同源）
     pub line_no: u32,
     pub runs: Vec<RunSnapshot>,
+    /// 本行是否因行宽自动折到下一行（与 LineSnapshot::wrapped 同源）
+    pub wrapped: bool,
     /// 该行内容到达时间（毫秒，Unix epoch；0=未知/alt 期间）
     pub timestamp: i64,
 }
@@ -1229,8 +1367,10 @@ pub struct TermSnapshot {
     pub session_id: String,
     pub cols: usize,
     pub rows: usize,
-    /// 光标列（0 起；屏上 y = cursor_y - display_offset，超出可见区不画光标）
+    /// 光标列（0 起）
     pub cursor_x: usize,
+    /// 光标行（实时底部 grid 坐标系）；屏上行 y = cursor_y + display_offset
+    /// （回看历史时视口整体上移，光标随之下移可能移出视口）
     pub cursor_y: i32,
     /// 当前向上滚动行数（0=实时底部；负 Line 索引 = 历史区，前端滚动条定位用）
     pub display_offset: usize,
@@ -1240,6 +1380,9 @@ pub struct TermSnapshot {
     pub is_alt: bool,
     /// 鼠标上报模式位：bit0=开启, bit1=SGR1006, bit2=拖拽1002, bit3=任意移动1003, bit4=UTF8_1005(不支持)
     pub mouse_mode: u8,
+    /// 清屏代次：每次真正清屏（UI 清屏或识别到 clear/cls 重绘帧）递增；
+    /// 前端据此清理按绝对行号登记的命令组/竖线/字符高亮，避免旧区间贴到新画面
+    pub clear_seq: u32,
     /// 可见区行快照（每 tick 无输出且不脏时整个 event 不推送）
     pub lines: Vec<LineSnapshot>,
 }
@@ -1354,6 +1497,55 @@ pub fn build_full_buffer(term: &Term<PtyReplies>, session_id: &str) -> TermBuffe
     }
 }
 
+/// 导出一个会话的完整缓冲区为纯文本：历史区 + 可见区逐行拼接，`\n` 分隔。
+///
+/// 与 `build_full_buffer` 同一遍历顺序与字符口径（跳过双宽字符占位格、裁行尾空白），
+/// 区别是直接拼进一个 String：导出是用户点击触发的冷路径，不必为每行各建 String 再 join
+/// 二次拷贝（10 万行 scrollback 时差别明显）。
+///
+/// 行尾空白（未使用格的空格 / NUL 填充）与整体尾部空行都不写出：终端底部通常是整片空白格，
+/// 导出后拖一堆空行只会在编辑器里浪费滚动。
+///
+/// # 返回
+/// `(文本, 行数)`，行数按裁剪后的内容计。
+pub fn build_export_text(term: &Term<PtyReplies>) -> (String, usize) {
+    let grid = term.grid();
+    let cols = grid.columns();
+    let rows = grid.screen_lines();
+    let hist = grid.history_size();
+    // 预估容量按平均每行 64 字符，避免超大 scrollback 反复扩容
+    let mut text = String::with_capacity((hist + rows).saturating_mul(64));
+    // 已写行数 / 裁掉尾部空行后保留的行数（中间的空行要保留，只有整体尾部才裁）
+    let mut pushed_lines = 0usize;
+    let mut kept_lines = 0usize;
+    // 最后一个非空行末尾偏移：整体尾部空行据此裁掉
+    let mut keep_end = 0usize;
+    for l in -(hist as i32)..(rows as i32) {
+        let line = Line(l);
+        let line_start = text.len();
+        for c in 0..cols {
+            let cell = &grid[line][Column(c)];
+            // 占位格跳过，否则 CJK 行会混进重复的半角字符
+            if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                continue;
+            }
+            text.push(cell.c);
+        }
+        while text.len() > line_start && matches!(text.as_bytes().last(), Some(b' ') | Some(0)) {
+            text.pop();
+        }
+        let blank = text.len() == line_start;
+        text.push('\n');
+        pushed_lines += 1;
+        if !blank {
+            keep_end = text.len();
+            kept_lines = pushed_lines;
+        }
+    }
+    text.truncate(keep_end);
+    (text, kept_lines)
+}
+
 #[cfg(test)]
 mod probe {
     use super::*;
@@ -1405,6 +1597,62 @@ mod probe {
         // snapshot() 会跳过 WIDE_CHAR_SPACER；搜索缓冲区必须同源，
         // 否则 CJK 行的字符索引会与画布游程文本错位
         assert_eq!(hit.text.trim_end(), "中文AB");
+    }
+
+    /// 折行标记：自动折行后的上一行带 WRAPLINE（wrapped=true）、下一行不带；
+    /// 恰好写满 cols 后紧跟 CRLF 不折行，不得误标；fetch_lines 与快照同口径。
+    #[test]
+    fn wrapped_flag_follows_alacritty_line_wrap() {
+        let mut st = TermState::new(10, 3);
+        st.feed_bytes(b"/very/long/path\r\n");
+        let snap = st.snapshot("p");
+        assert!(snap.lines[0].wrapped, "折行首行应标记 wrapped");
+        assert!(!snap.lines[1].wrapped, "折行尾行不继续折向下一行");
+        assert_eq!(line_text(&snap.lines[0]), "/very/long");
+        assert_eq!(line_text(&snap.lines[1]), "/path");
+        let line_nos: Vec<u32> = snap.lines.iter().take(2).map(|l| l.line_no).collect();
+        let fetched = st.fetch_lines(&line_nos);
+        assert_eq!(fetched.len(), 2);
+        assert!(fetched[0].wrapped, "fetch_lines 应透传 wrapped");
+        assert!(!fetched[1].wrapped);
+
+        let mut exact = TermState::new(10, 3);
+        exact.feed_bytes(b"0123456789\r\n");
+        let snap = exact.snapshot("p");
+        assert!(
+            !snap.lines[0].wrapped,
+            "原始 PTY 下写满整行后 CRLF 不构成自动折行"
+        );
+        assert_eq!(line_text(&snap.lines[0]), "0123456789");
+    }
+
+    /// ConPTY 会自行按列宽折行并插入显式 CRLF，grid 无 WRAPLINE；启用推断后，
+    /// 末列有实际字符的满行应标记 wrapped（下一行续行依赖 prev.wrapped），空白行不误标，
+    /// 关闭推断时恢复只看 WRAPLINE。
+    #[test]
+    fn conpty_wrap_fallback_marks_only_occupied_full_row() {
+        let mut st = TermState::new(10, 4);
+        st.set_conpty_wrap_inference(true);
+        // 模拟 ConPTY 输出：恰好写满 10 列的满行后直接输出显式 CRLF，续行写 5 列
+        st.feed_bytes(b"/very/long\r\n/path\r\n\r\n");
+        let snap = st.snapshot("p");
+        assert!(snap.lines[0].wrapped, "ConPTY 满行应推断为 wrapped");
+        assert_eq!(line_text(&snap.lines[0]), "/very/long");
+        assert!(!snap.lines[1].wrapped, "续行 /path 未写满不应标 wrapped");
+        assert_eq!(line_text(&snap.lines[1]), "/path");
+        assert!(!snap.lines[2].wrapped, "空白满格行不应误标 wrapped");
+        let line_nos: Vec<u32> = snap.lines.iter().take(3).map(|l| l.line_no).collect();
+        let fetched = st.fetch_lines(&line_nos);
+        assert!(fetched[0].wrapped);
+        assert!(!fetched[1].wrapped);
+        assert!(!fetched[2].wrapped);
+
+        let mut off = TermState::new(10, 4);
+        off.feed_bytes(b"/very/long\r\n/path\r\n");
+        assert!(
+            !off.snapshot("p").lines[0].wrapped,
+            "未启用推断时只认 WRAPLINE"
+        );
     }
 
     /// 按绝对行号取行必须与快照同源：文本游程一致、越界行号忽略，
@@ -1485,6 +1733,215 @@ mod probe {
             .collect::<String>()
             .trim_end()
             .to_string()
+    }
+
+    /// 打开未过期的自愈窗口，并把最近输出时间设为已静默（避免测试真实睡眠 48ms）
+    fn arm_heal_window(st: &mut TermState, checked: bool) {
+        st.resize_heal_until = Some(Instant::now() + Duration::from_secs(1));
+        st.last_output_at = Some(Instant::now() - Duration::from_millis(120));
+        st.heal_checked = checked;
+    }
+
+    /// 构造「光标停在旧提示符行，下方 4 行处重画了新提示符」的错位画面，返回 (旧行, 新行)
+    fn feed_desync_screen(st: &mut TermState, prompt: &str) -> (i32, i32) {
+        let seq = format!(
+            "\x1b[3;1H{prompt}\x1b[7;1H{prompt}\x1b[3;{}H",
+            prompt.chars().count() + 1
+        );
+        st.feed_bytes(seq.as_bytes());
+        (2, 6)
+    }
+
+    /// DEF-19：提示符识别覆盖完整 Git Bash / PowerShell / CMD 提示符，同时拒绝普通输出
+    #[test]
+    fn prompt_line_detection_covers_common_shells_without_matching_output() {
+        for prompt in [
+            "$",
+            "user@host MINGW64 ~ $",
+            "kermit@DESKTOP MINGW64 /c/Users/kermit $",
+            "user@host MINGW64 /c/work (main)$",
+            "[root@localhost ~]#",
+            "PS C:\\Users\\me>",
+            "C:\\Windows\\System32>",
+        ] {
+            assert!(is_prompt_line(prompt), "应识别为提示符: {prompt}");
+        }
+        for output in [
+            "",
+            "normal output",
+            "echo $",
+            "if (a >",
+            "user@host MINGW64 ~",
+            "price: 10$",
+        ] {
+            assert!(!is_prompt_line(output), "不应误识别为提示符: {output}");
+        }
+    }
+
+    /// DEF-19：完整 Git Bash 提示符下光标停在旧提示符行时，自愈应清旧残影并把光标移到新提示符末尾
+    #[test]
+    fn heal_cursor_desync_moves_cursor_to_full_gitbash_prompt() {
+        let mut st = TermState::new(60, 12);
+        let prompt = "user@host MINGW64 ~ $";
+        let (old_row, new_row) = feed_desync_screen(&mut st, prompt);
+        let before = st.snapshot("p");
+        assert_eq!(before.cursor_y, old_row, "前置：光标停在旧提示符行");
+
+        arm_heal_window(&mut st, false);
+        let after = st.snapshot("p");
+        assert_eq!(after.cursor_y, new_row, "应把光标移到下方新提示符行");
+        assert_eq!(after.cursor_x, prompt.len(), "光标应落在提示符末尾");
+        assert_eq!(
+            line_text(&after.lines[old_row as usize]),
+            "",
+            "旧提示符残影应被清掉"
+        );
+        assert_eq!(
+            line_text(&after.lines[new_row as usize]),
+            prompt,
+            "新提示符内容不应被破坏"
+        );
+    }
+
+    /// DEF-19：PowerShell / CMD 完整提示符同样能识别并自愈
+    #[test]
+    fn heal_cursor_desync_covers_powershell_and_cmd_prompts() {
+        for prompt in ["PS C:\\Users\\me>", "C:\\Windows\\System32>"] {
+            let mut st = TermState::new(60, 12);
+            let (old_row, new_row) = feed_desync_screen(&mut st, prompt);
+            arm_heal_window(&mut st, false);
+            let after = st.snapshot("p");
+            assert_eq!(after.cursor_y, new_row, "提示符 {prompt} 应自愈到新行");
+            assert_eq!(
+                after.cursor_x,
+                prompt.len(),
+                "提示符 {prompt} 光标列应到末尾"
+            );
+            assert_eq!(line_text(&after.lines[old_row as usize]), "");
+        }
+    }
+
+    /// DEF-19：窗口内晚到的重绘帧在静默后必须能再次自愈，不被首次 heal_checked 锁死
+    #[test]
+    fn heal_cursor_desync_retries_after_late_output_within_window() {
+        let mut st = TermState::new(60, 12);
+        let prompt = "user@host MINGW64 ~ $";
+        // 前置：窗口已开且此前静默判定过一次（heal_checked=true），光标停在旧提示符行
+        st.feed_bytes(format!("\x1b[3;1H{prompt}\x1b[3;{}H", prompt.len() + 1).as_bytes());
+        arm_heal_window(&mut st, true);
+        assert_eq!(st.snapshot("p").cursor_y, 2);
+
+        // 晚到的重绘帧：新提示符画在下方 4 行，光标仍被留在旧行；收到输出应复位 heal_checked
+        st.feed_bytes(format!("\x1b[7;1H{prompt}\x1b[3;{}H", prompt.len() + 1).as_bytes());
+        assert!(st.take_dirty(), "新输出应置脏推快照");
+        let early = st.snapshot("p");
+        assert_eq!(early.cursor_y, 2, "距最后输出不足 48ms 时不应判定自愈");
+
+        // 输出静默后：即使 dirty 已被上一帧清空，也要强制再推一帧完成重试
+        st.last_output_at = Some(Instant::now() - Duration::from_millis(120));
+        assert!(st.take_dirty(), "窗口内新输出静默后应再次强制推帧重试");
+        let healed = st.snapshot("p");
+        assert_eq!(healed.cursor_y, 6, "重试后光标应回到新提示符行");
+        assert_eq!(healed.cursor_x, prompt.len());
+    }
+
+    /// DEF-19：旧位置只剩单字符 `$`、下方是新完整提示符时，场景 2 残影清理也应按同尾字符命中
+    #[test]
+    fn heal_prompt_tail_remnant_clears_single_tail_above_full_prompt() {
+        let mut st = TermState::new(60, 12);
+        let prompt = "user@host MINGW64 ~ $";
+        st.feed_bytes(
+            format!("\x1b[3;1H$\x1b[6;1H{prompt}\x1b[6;{}H", prompt.len() + 1).as_bytes(),
+        );
+        arm_heal_window(&mut st, false);
+        let snap = st.snapshot("p");
+        assert_eq!(
+            line_text(&snap.lines[2]),
+            "",
+            "空行上方的旧 `$` 残影应被清掉"
+        );
+        assert_eq!(line_text(&snap.lines[5]), prompt);
+        assert_eq!(snap.cursor_y, 5);
+        assert_eq!(snap.cursor_x, prompt.len());
+    }
+
+    /// DEF-19：真实输出、窗口过期、回看历史、alt-screen 与超距场景都不得误清理/误移光标
+    #[test]
+    fn heal_cursor_desync_ignores_real_output_scrolled_alt_expired_and_far() {
+        // 普通输出以 `$` / `>` 结尾但不是提示符：不清行、不挪光标
+        let mut st = TermState::new(60, 12);
+        st.feed_bytes(b"\x1b[7;1Hecho $\x1b[8;1Hif (a >\x1b[3;1H");
+        arm_heal_window(&mut st, false);
+        let snap = st.snapshot("p");
+        assert_eq!(snap.cursor_y, 2, "普通输出不应被误判为提示符");
+        assert_eq!(line_text(&snap.lines[6]), "echo $");
+        assert_eq!(line_text(&snap.lines[7]), "if (a >");
+
+        // 窗口过期：不处理
+        let mut expired = TermState::new(60, 12);
+        let prompt = "user@host MINGW64 ~ $";
+        feed_desync_screen(&mut expired, prompt);
+        expired.resize_heal_until = Some(Instant::now() - Duration::from_secs(1));
+        expired.last_output_at = Some(Instant::now() - Duration::from_millis(120));
+        assert_eq!(expired.snapshot("p").cursor_y, 2, "窗口过期后不再改动光标");
+
+        // 回看历史（display_offset>0）：不清内容、不挪光标
+        let mut scrolled = TermState::new_with_history(60, 12, 100);
+        scrolled.feed_bytes(lines(20, "L").as_bytes());
+        scrolled.feed_bytes(b"\x1b[2J");
+        feed_desync_screen(&mut scrolled, prompt);
+        scrolled.scroll(1);
+        assert!(
+            scrolled.term.grid().display_offset() > 0,
+            "前置：应处于回看状态"
+        );
+        arm_heal_window(&mut scrolled, false);
+        let _ = scrolled.snapshot("p");
+        assert_eq!(
+            screen_row_text(scrolled.term.grid(), Line(2)),
+            prompt,
+            "回看历史时不应清除旧提示符"
+        );
+        assert_eq!(
+            scrolled.term.grid().cursor.point.line.0,
+            2,
+            "回看历史时不应移动光标"
+        );
+        // 跳过判定后也应视为已检查，窗口内静默不再反复强制推快照
+        let _ = scrolled.take_dirty(); // 清掉前置 feed_bytes 的普通脏
+        scrolled.last_output_at = Some(Instant::now() - Duration::from_millis(120));
+        assert!(!scrolled.take_dirty(), "回看历史跳过自愈后不应持续强制置脏");
+
+        // alt-screen（vim/less）：不处理
+        let mut alt = TermState::new(60, 12);
+        alt.feed_bytes(b"\x1b[?1049h");
+        feed_desync_screen(&mut alt, prompt);
+        assert!(alt.is_alt_screen(), "前置：应处于 alt-screen");
+        arm_heal_window(&mut alt, false);
+        let snap = alt.snapshot("p");
+        assert_eq!(snap.cursor_y, 2, "alt-screen 内不应移动光标");
+        assert_eq!(
+            line_text(&snap.lines[2]),
+            prompt,
+            "alt-screen 内不应清理内容"
+        );
+        let _ = alt.take_dirty(); // 清掉前置 feed_bytes 的普通脏
+        alt.last_output_at = Some(Instant::now() - Duration::from_millis(120));
+        assert!(!alt.take_dirty(), "alt-screen 跳过自愈后不应持续强制置脏");
+
+        // 距离超过 4 行：不处理
+        let mut far = TermState::new(60, 14);
+        far.feed_bytes(
+            format!(
+                "\x1b[2;1H{prompt}\x1b[8;1H{prompt}\x1b[2;{}H",
+                prompt.len() + 1
+            )
+            .as_bytes(),
+        );
+        arm_heal_window(&mut far, false);
+        let snap = far.snapshot("p");
+        assert_eq!(snap.cursor_y, 1, "距离超过 4 行不应自愈");
+        assert_eq!(line_text(&snap.lines[1]), prompt, "超距时不应清理内容");
     }
 
     #[test]
@@ -1731,6 +2188,23 @@ mod probe {
         assert_eq!(after.history_rows, 0, "带 ED3 的重绘帧应清空回滚历史");
         assert_eq!(after.display_offset, 0, "清屏后应回到实时底部");
         assert_eq!(after.lines[0].line_no, 1, "行号应从 1 重新开始");
+    }
+
+    /// DEF-22：清屏代次只在真正清屏时递增，供前端撤销按旧行号登记的竖线/折叠/高亮。
+    #[test]
+    fn clear_seq_advances_only_on_clear() {
+        let mut st = TermState::new_with_history(80, 24, 20);
+        st.feed_bytes(lines(30, "L").as_bytes());
+        assert_eq!(st.snapshot("p").clear_seq, 0, "普通输出不递增清屏代次");
+
+        st.feed_bytes(&real_gitbash_clear_redraw());
+        assert_eq!(st.snapshot("p").clear_seq, 1, "clear 重绘帧递增清屏代次");
+
+        st.feed_bytes(b"echo hi\r\n");
+        assert_eq!(st.snapshot("p").clear_seq, 1, "清屏后的普通输出不递增代次");
+
+        st.clear_screen();
+        assert_eq!(st.snapshot("p").clear_seq, 2, "UI 清屏也递增清屏代次");
     }
 
     /// 部分 TERM / `clear` 变体只发 ED2 + 逐行刷屏、不带 ED3；alacritty 的 ED2

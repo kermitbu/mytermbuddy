@@ -134,6 +134,16 @@ const onIconPointerUp = (e: PointerEvent, panel: Panel) => {
   dragPanelId.value = null;
 };
 
+/** 拖拽取消（pointercancel / 捕获丢失）：清理状态与 ghost，不改动 dockSide */
+const onIconPointerCancel = () => {
+  if (!dragging.value) return;
+  dragging.value = false;
+  const wasDragging = didDrag.value;
+  didDrag.value = false;
+  dragPanelId.value = null;
+  if (wasDragging) window.dispatchEvent(new CustomEvent("dock-drag-cancel"));
+};
+
 /** 点击 icon：切换 active 状态；若刚发生过拖拽则不触发（避免拖拽结束误选中） */
 const onIconClick = (panel: Panel) => {
   if (didDrag.value) {
@@ -220,6 +230,8 @@ onUnmounted(() => {
       @pointerdown="onIconPointerDown($event, panel)"
       @pointermove="onIconPointerMove"
       @pointerup="onIconPointerUp($event, panel)"
+      @pointercancel="onIconPointerCancel"
+      @lostpointercapture="onIconPointerCancel"
       @click="onIconClick(panel)"
     >
       <span class="icon-emoji" v-html="getPanelIconSvg(panel.id)" />

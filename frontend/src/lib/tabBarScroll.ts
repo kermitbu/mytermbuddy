@@ -95,8 +95,16 @@ export function useTabBarScroll(options: TabBarScrollOptions): TabBarScroll {
   watch(options.contentKey, () => nextTick(updateScrollHints));
 
   if (options.activeKey) {
-    // 等新激活标签的 DOM 落定后再测量，否则量不到它的位置
-    watch(options.activeKey, () => nextTick(revealActiveTab), { immediate: true });
+    // 等新激活标签的 DOM 落定后再测量：同时刷新溢出箭头，避免已可见标签不触发 scroll 时箭头残留
+    watch(
+      options.activeKey,
+      () =>
+        nextTick(() => {
+          revealActiveTab();
+          updateScrollHints();
+        }),
+      { immediate: true },
+    );
   }
 
   // 标签条宽度变化（窗口缩放 / 侧栏开合 / 箭头出现占位）时刷新箭头显隐

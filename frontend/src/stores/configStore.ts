@@ -13,6 +13,7 @@ import { readBootTheme } from "../theme/bootTheme";
 import { setTraceEnabled } from "../lib/cursorTrace";
 import { splitCombos } from "../lib/shortcuts";
 import { readCachedLocale, setLocale } from "../lib/i18n";
+import { setContentHighlightRules } from "../lib/contentHighlight";
 
 /** 快捷键（字符串格式如 `Ctrl+Shift+P`，支持逗号分隔多组合键；空串=禁用） */
 export interface ShortcutConfig {
@@ -51,6 +52,14 @@ export interface AiConfig {
   commitIssue: string;
 }
 
+/** 内容高亮自定义规则（与 Rust `ContentHighlightRule` 字段一一对应） */
+export interface ContentHighlightRule {
+  /** 正则表达式（大小写不敏感，在界面线程执行） */
+  pattern: string;
+  /** 颜色：色板名（见 theme.ts 的 RULE_SWATCHES）或 #rrggbb */
+  color: string;
+}
+
 /** 与 Rust `config::AppConfig` 字段一一对应（camelCase） */
 export interface AppConfig {
   theme: string;
@@ -77,13 +86,17 @@ export interface AppConfig {
   /** 终端 Shell 增强（ble.sh）：新建 Git Bash 会话自动 source ble.sh（语法高亮 / 补全增强）；
    *  开启后这些会话的补全由 ble.sh 提供，应用侧候选浮层关闭 */
   shellEnhancement: boolean;
+  /** 命令提示方式：ghost=仅行内幽灵提示（默认，↑↓/Alt+J·K 仍循环切换候选）；
+   *  list=仅候选列表；off=关闭命令历史/目录/参数提示（密码候选与 cd 并列选择不受影响） */
+  suggestMode: "ghost" | "list" | "off";
   /** 前端诊断日志（光标跟踪黑匣子 ct()）：默认关闭；排查光标/渲染问题时在设置页开启 */
   enableDiagnostics: boolean;
   /** 双击 tab 标题 / 连接树会话节点的行为：none=无动作；duplicate=复制开新 tab（默认）；rename=进入重命名 */
   tabDoubleClickAction: "none" | "duplicate" | "rename";
-  /** 点「+」新建子标签时是否沿用当前激活会话的当前工作目录（默认 true）：
-   *  true 时用源会话 live cwd 作为新会话起始目录，取不到则不指定（回家目录）；
-   *  false 时保持原行为，沿用源 tab 创建时记录的 cwd。双击标签栏空白新建始终回家目录，不受此项影响。 */
+  /** 新建会话时是否沿用当前标签的当前工作目录（默认 true），覆盖「+」/双击标签栏空白/
+   *  双击 tab/双击主机/Alt+N/命令面板等全部新建入口：
+   *  true 时用源会话 live cwd（或该主机本次运行期最近目录）作为新会话起始目录，取不到则不指定（回家目录）；
+   *  false 时保持原行为，沿用源 tab 创建时记录的 cwd（SSH 回退主机默认进入路径）。 */
   newTabInheritCwd: boolean;
   /** 本机 X Server（vcxsrv.exe）完整路径；留空时不指定固定路径，真需要时未找到会提示安装 */
   x11XserverPath: string;
@@ -92,6 +105,11 @@ export interface AppConfig {
   /** 密码提示自定义匹配规则：每行一条正则（大小写不敏感），空数组 = 仅用内置规则；
    *  会话启动时读取，修改后对新开终端生效 */
   passwordPromptRules: string[];
+  /** 终端内容智能配色总开关（默认开启）：日志级别 / 数字 / 时间戳 / IP / 路径语义着色，
+   *  只作用于无 ANSI 颜色的单元格，全屏程序（alt-screen）下不生效 */
+  contentHighlight: boolean;
+  /** 内容高亮自定义规则：正则 + 颜色（色板名或 #rrggbb），优先于内置类别；非法正则被忽略 */
+  contentHighlightRules: ContentHighlightRule[];
   /** 「git commit 时 AI 辅助」气泡是否已使用过：用过一次后不再自动提示 */
   gitAiHintSeen: boolean;
   /** 启动后自动检查更新（默认开启）：发现新版本时弹窗提醒；关闭后仍可手动检查 */
@@ -121,12 +139,15 @@ export const DEFAULT_CONFIG: AppConfig = {
   followTerminalCwd: true,
   cdFuzzyMatch: false,
   shellEnhancement: false,
+  suggestMode: "ghost",
   enableDiagnostics: false,
   tabDoubleClickAction: "duplicate",
   newTabInheritCwd: true,
   x11XserverPath: "",
   warnRoot: true,
   passwordPromptRules: [],
+  contentHighlight: true,
+  contentHighlightRules: [],
   gitAiHintSeen: false,
   autoCheckUpdate: true,
   ai: {
@@ -184,6 +205,12 @@ function mergeShortcuts(
 const normalize = (raw: Partial<AppConfig>): AppConfig => ({
   ...DEFAULT_CONFIG,
   ...raw,
+  // 规则列表必须是数组：手改配置写错类型时整组回落为空，避免编辑器 / 匹配器遍历时抛错
+  contentHighlightRules: Array.isArray(raw.contentHighlightRules) ? raw.contentHighlightRules : [],
+  suggestMode:
+    raw.suggestMode === "ghost" || raw.suggestMode === "list" || raw.suggestMode === "off"
+      ? raw.suggestMode
+      : DEFAULT_CONFIG.suggestMode,
   ai: { ...DEFAULT_CONFIG.ai, ...(raw.ai ?? {}) },
   shortcuts: mergeShortcuts(raw.shortcuts),
 });
@@ -275,6 +302,14 @@ export const useConfigStore = defineStore("config", () => {
   watch(
     () => config.value.enableDiagnostics,
     (v) => setTraceEnabled(v),
+  );
+
+  // 内容高亮自定义规则 → 匹配器：重编译正则并作废按行缓存的着色片段（规则变了旧片段必须丢弃）。
+  // 设置页编辑器每次整体替换规则数组，浅监听即可，不做深度遍历
+  watch(
+    () => config.value.contentHighlightRules,
+    (rules) => setContentHighlightRules(rules),
+    { immediate: true },
   );
 
   // 首帧即应用默认变量，避免组件样式引用 var() 时短暂失效

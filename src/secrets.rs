@@ -18,7 +18,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{Map, Value};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, State};
+
+use crate::hosts::{list_host_records, HostRecord, HostState};
 
 /// 密文文件名（整体加密的 KV JSON）
 const SECRETS_FILE: &str = "secrets.bin";
@@ -355,6 +357,7 @@ pub fn credential_list(app: AppHandle) -> Result<Vec<CredentialMeta>, String> {
 }
 
 /// 新建 / 更新凭据对（用户名 + 密码，加密落盘）。
+/// 覆盖已存在 id 时保留既有 `bindings` 与 `created_at`，避免二次编辑密码导致主机绑定或创建时间丢失。
 #[tauri::command]
 pub fn credential_create(
     app: AppHandle,
@@ -368,20 +371,26 @@ pub fn credential_create(
     if username.len() > 256 || password.len() > 1024 {
         return Err("credential field too long".into());
     }
-    let created_at = now_ms();
+    let store = open(&app)?;
+    let existing = store.get("credentials", &id);
+    let bindings = existing.as_ref().map(bindings_of).unwrap_or_default();
+    let created_at = existing
+        .as_ref()
+        .and_then(|v| v.get("created_at").and_then(|x| x.as_u64()))
+        .unwrap_or_else(now_ms);
     let val = serde_json::json!({
         "id": id,
         "username": username,
         "password": password,
-        "bindings": [],
+        "bindings": bindings,
         "created_at": created_at,
     });
-    open(&app)?.set("credentials", &id, val)?;
+    store.set("credentials", &id, val)?;
     Ok(CredentialMeta {
         id,
         username,
         has_password: !password.is_empty(),
-        bindings: vec![],
+        bindings,
         created_at,
     })
 }
@@ -399,4 +408,182 @@ pub fn credential_get(app: AppHandle, id: String) -> Result<Value, String> {
     open(&app)?
         .get("credentials", &id)
         .ok_or_else(|| format!("凭据 {id} 不存在"))
+}
+
+// --- 密码库导出（XTerminal 文本格式） ---
+
+/// XTerminal key=value 值转义：空值或含空白/引号/反斜杠/等号时加双引号并转义内部字符。
+fn xt_value(s: &str) -> String {
+    if s.is_empty()
+        || s.chars()
+            .any(|c| c.is_whitespace() || matches!(c, '"' | '\\' | '='))
+    {
+        let mut out = String::with_capacity(s.len() + 2);
+        out.push('"');
+        for c in s.chars() {
+            if matches!(c, '"' | '\\') {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        out.push('"');
+        out
+    } else {
+        s.to_string()
+    }
+}
+
+/// 拼一条 XTerminal 导出行：字段顺序对齐官方导出示例，另附 `auth` 兼顾其文本导入键名。
+fn xt_line(host: Option<&HostRecord>, cred_id: &str, username: &str, password: &str) -> String {
+    let (host_str, port_part, user, title, note) = match host {
+        Some(h) => {
+            let note = match (h.group_path.is_empty(), h.remark.is_empty()) {
+                (true, true) => String::new(),
+                (true, false) => h.remark.clone(),
+                (false, true) => h.group_path.clone(),
+                (false, false) => format!("{} / {}", h.group_path, h.remark),
+            };
+            (
+                h.address.as_str(),
+                format!(" port={}", h.port),
+                if h.username.is_empty() {
+                    username
+                } else {
+                    h.username.as_str()
+                },
+                h.name.as_str(),
+                note,
+            )
+        }
+        None => ("", String::new(), username, cred_id, String::new()),
+    };
+    format!(
+        "host={}{} user={} authType=password auth=password password={} title={} note={}",
+        xt_value(host_str),
+        port_part,
+        xt_value(user),
+        xt_value(password),
+        xt_value(title),
+        xt_value(&note),
+    )
+}
+
+/// 把密码库凭据按 XTerminal 格式拼成多行文本：按凭据 id 排序，
+/// 绑定 SSH 主机的凭据按主机各输出一行，未绑定主机则输出 `host=""` 的一行。
+fn format_xterminal_export(creds: &Map<String, Value>, hosts: &[HostRecord]) -> String {
+    let mut ids: Vec<&String> = creds.keys().collect();
+    ids.sort();
+    let mut lines = Vec::new();
+    for id in ids {
+        let v = &creds[id];
+        let username = v.get("username").and_then(|x| x.as_str()).unwrap_or("");
+        let password = v.get("password").and_then(|x| x.as_str()).unwrap_or("");
+        let bound: Vec<&HostRecord> = hosts
+            .iter()
+            .filter(|h| h.host_type == "ssh" && h.credential_id == *id)
+            .collect();
+        if bound.is_empty() {
+            lines.push(xt_line(None, id, username, password));
+        } else {
+            for h in bound {
+                lines.push(xt_line(Some(h), id, username, password));
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+/// 一次读盘解密并拼装 XTerminal 导出文本；明文密码只在调用方内存里短暂存在。
+fn build_xterminal_export(app: &AppHandle, state: &HostState) -> Result<String, String> {
+    let creds = open(app)?.namespace("credentials");
+    let hosts = list_host_records(state)?;
+    Ok(format_xterminal_export(&creds, &hosts))
+}
+
+/// 生成 XTerminal 格式的密码导出文本（含明文密码，供前端预览 / 复制）。
+#[tauri::command]
+pub fn credential_export_xterminal(
+    app: AppHandle,
+    state: State<'_, HostState>,
+) -> Result<String, String> {
+    build_xterminal_export(&app, &state)
+}
+
+/// 把 XTerminal 格式的导出文本写入用户选定的文件（路径来自前端原生保存对话框）。
+#[tauri::command]
+pub fn credential_export_save(
+    app: AppHandle,
+    state: State<'_, HostState>,
+    path: String,
+) -> Result<(), String> {
+    let text = build_xterminal_export(&app, &state)?;
+    std::fs::write(&path, text.as_bytes()).map_err(|e| format!("写入导出文件失败: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xt_value_quotes_and_escapes_special_chars() {
+        assert_eq!(xt_value("plain"), "plain");
+        assert_eq!(xt_value(""), "\"\"");
+        assert_eq!(xt_value("Dev Server"), "\"Dev Server\"");
+        assert_eq!(xt_value("a=b"), "\"a=b\"");
+        assert_eq!(xt_value("p\"a\\ss"), "\"p\\\"a\\\\ss\"");
+    }
+
+    #[test]
+    fn format_xterminal_export_maps_bound_hosts_and_keeps_unbound() {
+        let mut creds = Map::new();
+        creds.insert(
+            "ops".into(),
+            serde_json::json!({"username": "root", "password": "p\"a\\ss"}),
+        );
+        creds.insert(
+            "solo".into(),
+            serde_json::json!({"username": "admin", "password": "secret"}),
+        );
+        let host = |host_id: &str, name: &str, address: &str| HostRecord {
+            host_id: host_id.into(),
+            name: name.into(),
+            remark: "开发环境".into(),
+            group_path: "prod".into(),
+            host_type: "ssh".into(),
+            address: address.into(),
+            port: 2222,
+            username: "deploy".into(),
+            auth_method: "credential".into(),
+            key_id: String::new(),
+            credential_id: "ops".into(),
+            icon: None,
+            icon_color: String::new(),
+            x11_forwarding: false,
+            x11_display: String::new(),
+            default_path: String::new(),
+            password: String::new(),
+            key_data: String::new(),
+            key_passphrase: String::new(),
+            x11_cookie: String::new(),
+        };
+        let hosts = vec![
+            host("h1", "Web Server", "10.0.0.1"),
+            host("h2", "DB", "db.local"),
+        ];
+        let text = format_xterminal_export(&creds, &hosts);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(
+            lines[0],
+            "host=10.0.0.1 port=2222 user=deploy authType=password auth=password password=\"p\\\"a\\\\ss\" title=\"Web Server\" note=\"prod / 开发环境\""
+        );
+        assert_eq!(
+            lines[1],
+            "host=db.local port=2222 user=deploy authType=password auth=password password=\"p\\\"a\\\\ss\" title=DB note=\"prod / 开发环境\""
+        );
+        assert_eq!(
+            lines[2],
+            "host=\"\" user=admin authType=password auth=password password=secret title=solo note=\"\""
+        );
+    }
 }

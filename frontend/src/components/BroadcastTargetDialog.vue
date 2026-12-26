@@ -84,8 +84,19 @@ const managedHosts = computed(() =>
   })),
 );
 
-/** 预填当前已选目标，便于二次编辑 */
-const selected = ref<Set<string>>(new Set(session.broadcastTargets.map((target) => target.key)));
+/** 当前仍存在的候选目标 key：过滤已关闭会话等失效引用 */
+const validKeys = computed(
+  () =>
+    new Set([
+      ...openSessions.value.map((o) => o.key),
+      ...managedHosts.value.map((h) => h.key),
+    ]),
+);
+
+/** 预填当前已选目标（仅保留仍有效的候选），便于二次编辑 */
+const selected = ref<Set<string>>(
+  new Set(session.broadcastTargets.map((target) => target.key).filter((k) => validKeys.value.has(k))),
+);
 
 const toggle = (key: string) => {
   const next = new Set(selected.value);
@@ -94,7 +105,7 @@ const toggle = (key: string) => {
   selected.value = next;
 };
 
-const selectedCount = computed(() => selected.value.size);
+const selectedCount = computed(() => [...selected.value].filter((k) => validKeys.value.has(k)).length);
 
 const confirm = () => {
   const targets: BroadcastTarget[] = [];

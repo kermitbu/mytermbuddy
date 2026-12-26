@@ -162,7 +162,7 @@ const baseZh: Record<string, string> = {
   "settings.tabDoubleClick.none": "无动作",
   "settings.newTabInheritCwd.name": "新建子标签沿用当前目录",
   "settings.newTabInheritCwd.desc":
-    "默认开启：点「+」新建子标签时，新会话进入当前会话所在的目录；关闭后则沿用该标签创建时记录的目录。双击标签栏空白新建始终进入家目录，不受此项影响。",
+    "默认开启：新建会话时（点「+」、双击标签栏空白、双击 tab、双击主机、Alt+N、命令面板「新建终端」等），新终端进入当前标签/该主机上次所在的目录；SSH 主机无记录时回退到主机配置的「默认进入路径」。关闭后沿用标签创建时记录的目录。",
   "settings.newTabInheritCwd.toggle": "切换新建子标签是否沿用当前目录",
   "settings.scrollback.name": "回滚行数",
   "settings.scrollback.desc":
@@ -173,12 +173,18 @@ const baseZh: Record<string, string> = {
   "settings.cdFuzzy.name": "cd 模糊跳转",
   "settings.cdFuzzy.desc":
     "开启后输入 `cd action` 回车，若当前目录没有名为 action 的子目录，会按四级逐级放宽的规则匹配最接近的子目录并进入：前缀 → 子串 → 首字符相同的子序列 → 任意子序列，某一级命中候选就不再放宽，例如 action 匹配到 dev_action。只处理单条 cd / Set-Location 的单段相对目录名，多个候选同等匹配时不改写；关闭时终端保持原生 cd 语义。",
+  "settings.suggestMode.name": "命令提示方式",
+  "settings.suggestMode.desc":
+    "输入命令时如何提示历史与目录候选：幽灵提示在光标后补全最佳候选项（↑↓ / Alt+J·K 仍可循环切换候选）；列表提示在光标下方列出候选并用高亮标出当前选中项；关闭后不再显示命令历史 / 目录 / 参数建议。密码候选与 cd 并列目录选择不受此项影响。",
+  "settings.suggestMode.ghost": "幽灵提示（默认）",
+  "settings.suggestMode.list": "列表提示",
+  "settings.suggestMode.off": "关闭",
   "settings.shellEnhancement.name": "Shell 增强 (ble.sh)",
   "settings.shellEnhancement.desc":
     "为新建的 bash 会话（Windows 的 Git Bash、Linux / macOS 的 bash）自动 source ble.sh，提供语法高亮、补全增强等体验；zsh / fish 等其它 shell 不支持。开启后这些会话的补全与行内提示由 ble.sh 提供，MyTerm 自带的命令历史 / 目录候选浮层会关闭，避免两套提示重叠；密码候选不受影响。需将 blesh 放到内置资源 resources/blesh 或 ~/.local/share/blesh 等常见路径。",
   "settings.diagnostics.name": "诊断日志（黑匣子）",
   "settings.diagnostics.desc":
-    "开启后才记录诊断事件（前端光标/缩放/快照 + 后端窗口缩放、终端数据流等埋点），用于排查光标错位、换屏渲染等问题；默认关闭，零开销。开启并复现问题后，在终端右键菜单「导出光标诊断日志」获取文件。",
+    "开启后才记录诊断事件（前端光标/缩放/快照 + 后端窗口缩放、终端数据流等埋点），用于排查光标错位、换屏渲染等问题；默认关闭，零开销。开启后终端右键菜单才会出现「标记光标异常 / 导出光标诊断日志」两项，复现问题后点「标记光标异常」即可拿到文件。",
   "settings.autoCheckUpdate.name": "自动检查更新",
   "settings.autoCheckUpdate.desc":
     "应用启动后在后台检查 AtomGit 上的最新版本，发现新版本时弹窗提醒；检查失败只写日志，不打扰使用。关闭后仍可在应用菜单中手动「检查更新」。",
@@ -196,6 +202,19 @@ const baseZh: Record<string, string> = {
     "终端出现密码提示时光标行会弹出「已保存密码」候选，选中后由后端直接写入。内置规则已覆盖 sudo / su / ssh / git 与中文「密码 / 口令」提示，这里每行补一条正则（大小写不敏感）；留空只用内置规则，非法正则会标红并被忽略。修改后对新开终端生效。",
   "settings.passwordPromptRules.placeholder": "每行一条正则，例如 ^请输入动态码：",
   "settings.passwordPromptRules.invalid": "第 {lines} 行正则无效，将被忽略",
+  "settings.contentHighlight.name": "内容高亮",
+  "settings.contentHighlight.desc":
+    "对终端输出做语义着色：日志级别（error/warn/info/debug）、数字与十六进制、时间戳、IPv4、路径与 URL 与普通文字区分，便于扫读定位。只染没有 ANSI 显式颜色的文字，ls / git diff 等彩色输出保持原色；vim / top 等全屏程序不生效。关闭后立即恢复原色。",
+  "settings.contentHighlight.toggle": "开启 / 关闭内容高亮",
+  "settings.contentHighlightRules.name": "内容高亮自定义规则",
+  "settings.contentHighlightRules.desc":
+    "每条「正则 + 颜色」，命中片段按所选颜色显示，优先级高于内置类别。正则按大小写不敏感匹配，在界面线程逐行执行，请避免 (a+)+ 这类易回溯爆炸的写法；非法正则会标红并被忽略。颜色按当前主题明暗自动取可读变体。",
+  "settings.contentHighlightRules.patternPlaceholder": "正则，例如 kube.*failed",
+  "settings.contentHighlightRules.patternLabel": "规则正则",
+  "settings.contentHighlightRules.colorLabel": "规则颜色",
+  "settings.contentHighlightRules.remove": "删除该规则",
+  "settings.contentHighlightRules.add": "添加规则",
+  "settings.contentHighlightRules.invalid": "第 {lines} 条正则无效，将被忽略",
   "settings.defaultShell.name": "默认 Shell",
   "settings.defaultShell.desc":
     "新建本地终端时使用的 shell，只列本机已安装项（资源管理器右键打开时同样使用）。",
@@ -222,6 +241,8 @@ const baseZh: Record<string, string> = {
     "格式为修饰键 + 主键，如 <code>Ctrl+Shift+P</code>；留空表示禁用该快捷键。",
   "settings.shortcuts.noteFixed":
     "左侧 Dock 图标固定快捷键（不可配置）：<code>Alt+Shift+S</code> 连接管理、<code>Alt+Shift+F</code> 文件管理、<code>Alt+Shift+Q</code> 搜索、<code>Alt+Shift+D</code> SSH 密钥、<code>Alt+Shift+C</code> 快速命令、<code>Alt+Shift+H</code> 命令历史、<code>Alt+Shift+M</code> 资源监控、<code>Alt+Shift+E</code> 文件穿梭；「打开设置」在下方单独配置（默认 <code>Alt+,</code>）。",
+  "settings.shortcuts.noteShell":
+    "终端保留的 shell 控制键（如 <code>Ctrl+C</code> 中断、<code>Ctrl+D</code> EOF、<code>Ctrl+Z</code> 挂起、<code>Ctrl+R</code> 反向搜索）若被设为应用快捷键，对应控制字节将永不送达 shell，设置页会标红提示。",
   "settings.shortcut.commandPalette.name": "命令中心",
   "settings.shortcut.commandPalette.desc":
     "呼出命令中心（搜索命令 / 主机 / 会话 / 历史命令；默认 Ctrl+Shift+P，也可点击标题栏搜索框）。",
@@ -263,8 +284,9 @@ const baseZh: Record<string, string> = {
   "shortcut.fixed.activityBar": "活动栏",
   "shortcut.fixed.layout": "三栏布局切换",
   "shortcut.fixed.timestamps": "时间戳",
+  "shortcut.fixed.shellKeys": "终端 shell 控制键",
   "shortcut.toast.title": "检测到 {count} 处快捷键冲突",
-  "shortcut.toast.desc": "与应用内其他动作重复，可能无法生效：{list}。可在设置 → 快捷键中改键。",
+  "shortcut.toast.desc": "与终端保留控制键或应用内其他动作冲突，可能无法生效：{list}。可在设置 → 快捷键中改键。",
   "shortcut.toast.action": "去设置",
   "shortcut.toast.close": "关闭提示",
 
@@ -472,7 +494,7 @@ const baseEn: Record<string, string> = {
   "settings.tabDoubleClick.none": "Do nothing",
   "settings.newTabInheritCwd.name": "New tab inherits current directory",
   "settings.newTabInheritCwd.desc":
-    "Enabled by default: clicking \"+\" starts the new tab in the current session's working directory. Disable to use the directory recorded when the tab was created. Double-clicking empty tab-bar space always opens the home directory, regardless of this setting.",
+    "Enabled by default: when opening a new session (\"+\", double-clicking empty tab-bar space, double-clicking a tab, double-clicking a host, Alt+N, the command palette, etc.), the new terminal starts in the current tab's or that host's last known directory; SSH hosts without a record fall back to the host's default start path. Disable to keep the directory recorded when the tab was created.",
   "settings.newTabInheritCwd.toggle": "Toggle new tab inheriting current directory",
   "settings.scrollback.name": "Scrollback lines",
   "settings.scrollback.desc":
@@ -483,12 +505,18 @@ const baseEn: Record<string, string> = {
   "settings.cdFuzzy.name": "Fuzzy cd",
   "settings.cdFuzzy.desc":
     "When enabled, `cd action` matches the closest child directory by four progressively relaxed rules if no directory named action exists: prefix, then substring, then subsequence sharing the same first character, then any subsequence. Matching stops at the first rule that yields candidates, e.g. action resolves to dev_action. Only single-segment relative names in a single cd / Set-Location are handled and ambiguous matches are left untouched. When disabled, the terminal keeps native cd semantics.",
+  "settings.suggestMode.name": "Command hint style",
+  "settings.suggestMode.desc":
+    "How command history and directory candidates are shown while typing: Ghost appends the best match inline after the cursor (↑↓ / Alt+J·K still cycle candidates); List shows candidates in a panel with the selected entry highlighted; Off disables command history / directory / argument suggestions. Password candidates and tied cd directory choices are unaffected.",
+  "settings.suggestMode.ghost": "Ghost hint (default)",
+  "settings.suggestMode.list": "List hint",
+  "settings.suggestMode.off": "Off",
   "settings.shellEnhancement.name": "Shell enhancement (ble.sh)",
   "settings.shellEnhancement.desc":
     "Automatically source ble.sh for new bash sessions (Git Bash on Windows, bash on Linux / macOS) to get syntax highlighting and enhanced completion. Other shells such as zsh / fish are not supported. While enabled, completion and inline hints for these sessions come from ble.sh, so MyTerm's own command history / directory candidate overlay is turned off to avoid duplicate hints; password candidates are unaffected. Requires blesh in a common location such as the bundled resources/blesh or ~/.local/share/blesh.",
   "settings.diagnostics.name": "Diagnostics log (black box)",
   "settings.diagnostics.desc":
-    "Records diagnostic events (frontend cursor/zoom/snapshot and backend window resize, terminal data flow) to investigate cursor misalignment and screen rendering issues. Off by default and zero-cost. After reproducing a problem, use \"Export cursor diagnostics\" in the terminal context menu to get the file.",
+    "Records diagnostic events (frontend cursor/zoom/snapshot and backend window resize, terminal data flow) to investigate cursor misalignment and screen rendering issues. Off by default and zero-cost. The terminal context menu shows \"Mark cursor issue\" and \"Export cursor diagnostics\" only while this is on; after reproducing a problem, use \"Mark cursor issue\" to get the file.",
   "settings.autoCheckUpdate.name": "Check for updates automatically",
   "settings.autoCheckUpdate.desc":
     "Checks AtomGit for a newer release in the background after startup and shows a dialog when one is found; failures are only logged. When disabled, you can still use \"Check for updates\" from the app menu.",
@@ -509,6 +537,19 @@ const baseEn: Record<string, string> = {
     "When a password prompt appears, a list of saved credentials pops up at the cursor; picking one writes it from the backend directly. Built-in rules already cover sudo / su / ssh / git and Chinese prompts. Add one case-insensitive regex per line, or leave empty to use built-in rules only. Invalid regexes are highlighted and ignored. Changes apply to new terminals.",
   "settings.passwordPromptRules.placeholder": "One regex per line, e.g. ^Enter OTP:",
   "settings.passwordPromptRules.invalid": "Line {lines}: invalid regex, will be ignored",
+  "settings.contentHighlight.name": "Content highlighting",
+  "settings.contentHighlight.desc":
+    "Colors terminal output by meaning: log levels (error/warn/info/debug), numbers and hex, timestamps, IPv4, paths and URLs stand out from plain text for faster log scanning. Only text without an explicit ANSI color is recolored, so colored output such as ls / git diff keeps its own colors; full-screen programs such as vim / top are not affected. Turning it off restores the original colors immediately.",
+  "settings.contentHighlight.toggle": "Turn content highlighting on / off",
+  "settings.contentHighlightRules.name": "Custom content highlight rules",
+  "settings.contentHighlightRules.desc":
+    "Each rule is a regex plus a color; matches are drawn in that color and take precedence over built-in categories. Regexes are case-insensitive and run line by line on the UI thread, so avoid backtracking-heavy patterns such as (a+)+. Invalid regexes are highlighted and ignored. Colors follow the current theme for readability.",
+  "settings.contentHighlightRules.patternPlaceholder": "Regex, e.g. kube.*failed",
+  "settings.contentHighlightRules.patternLabel": "Rule regex",
+  "settings.contentHighlightRules.colorLabel": "Rule color",
+  "settings.contentHighlightRules.remove": "Remove this rule",
+  "settings.contentHighlightRules.add": "Add rule",
+  "settings.contentHighlightRules.invalid": "Rule {lines}: invalid regex, will be ignored",
   "settings.defaultShell.name": "Default shell",
   "settings.defaultShell.desc":
     "Shell used for new local terminals; only installed shells are listed (also used when opening from the Explorer context menu).",
@@ -537,6 +578,8 @@ const baseEn: Record<string, string> = {
     "Format is modifiers + key, e.g. <code>Ctrl+Shift+P</code>; leave empty to disable the shortcut.",
   "settings.shortcuts.noteFixed":
     "Fixed shortcuts of the left dock icons (not configurable): <code>Alt+Shift+S</code> Connections, <code>Alt+Shift+F</code> File Manager, <code>Alt+Shift+Q</code> Search, <code>Alt+Shift+D</code> SSH Keys, <code>Alt+Shift+C</code> Quick Commands, <code>Alt+Shift+H</code> Command History, <code>Alt+Shift+M</code> Resource Monitor, <code>Alt+Shift+E</code> File Shuttle. \"Open settings\" is configured separately below (default <code>Alt+,</code>).",
+  "settings.shortcuts.noteShell":
+    "Shell control keys reserved by the terminal (e.g. <code>Ctrl+C</code> interrupt, <code>Ctrl+D</code> EOF, <code>Ctrl+Z</code> suspend, <code>Ctrl+R</code> reverse search) never reach the shell if bound to an app action; such bindings are highlighted in red.",
   "settings.shortcut.commandPalette.name": "Command palette",
   "settings.shortcut.commandPalette.desc":
     "Open the command palette (commands / hosts / sessions / command history; default Ctrl+Shift+P, or click the search box in the title bar).",
@@ -586,8 +629,9 @@ const baseEn: Record<string, string> = {
   "shortcut.fixed.activityBar": "Activity bar",
   "shortcut.fixed.layout": "Three-column layout",
   "shortcut.fixed.timestamps": "Timestamps",
+  "shortcut.fixed.shellKeys": "terminal shell control keys",
   "shortcut.toast.title": "{count} shortcut conflict(s) detected",
-  "shortcut.toast.desc": "These combos duplicate other actions and may not work: {list}. Rebind them in Settings → Shortcuts.",
+  "shortcut.toast.desc": "These combos conflict with reserved shell keys or other actions and may not work: {list}. Rebind them in Settings → Shortcuts.",
   "shortcut.toast.action": "Open settings",
   "shortcut.toast.close": "Dismiss",
 

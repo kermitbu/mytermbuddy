@@ -96,6 +96,32 @@ export const HIGHLIGHT_SWATCHES = [
 ] as const;
 
 /**
+ * 内容高亮自定义规则的色板：配置里存「色板名」（red / blue …），绘制时按主题明暗取对应
+ * 变体——同一个黄色在深底上要亮、在浅底上要深才可读，固定 hex 做不到。
+ * 与 HIGHLIGHT_SWATCHES 的区别：那组是叠在深色底上的半透明底色，这组直接作文字前景色。
+ */
+export const RULE_SWATCHES = [
+  { id: "red", label: "红色", labelEn: "Red", dark: "#ff6b6b", light: "#d20f39" },
+  { id: "orange", label: "橙色", labelEn: "Orange", dark: "#ffa657", light: "#c2570c" },
+  { id: "yellow", label: "黄色", labelEn: "Yellow", dark: "#ffd166", light: "#956100" },
+  { id: "green", label: "绿色", labelEn: "Green", dark: "#7ce38b", light: "#1a7f37" },
+  { id: "cyan", label: "青色", labelEn: "Cyan", dark: "#5eead4", light: "#0e7490" },
+  { id: "blue", label: "蓝色", labelEn: "Blue", dark: "#7aa2f7", light: "#1d4ed8" },
+  { id: "purple", label: "紫色", labelEn: "Purple", dark: "#b4a7ff", light: "#6d28d9" },
+  { id: "pink", label: "粉色", labelEn: "Pink", dark: "#f9a8d4", light: "#be185d" },
+] as const;
+
+/**
+ * 解析自定义规则的颜色：色板名按主题明暗取变体；`#rrggbb`（手写配置的自定义色值）原样返回。
+ * 无法识别的值返回 null，由调用方回落到默认前景色——配置经后端清洗后正常不会出现，仅作兜底。
+ */
+export const resolveRuleColor = (color: string, mode: "dark" | "light"): string | null => {
+  const swatch = RULE_SWATCHES.find((s) => s.id === color);
+  if (swatch) return mode === "light" ? swatch.light : swatch.dark;
+  return /^#[0-9a-f]{6}$/.test(color) ? color : null;
+};
+
+/**
  * 色板显示名：英文界面取 labelEn。
  * 必须在渲染期（模板 / computed）调用才能随语言切换刷新。
  */

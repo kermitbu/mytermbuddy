@@ -224,9 +224,11 @@
  *   调用 Rust 的 show_system_context_menu 弹出资源管理器原生菜单（远端会话不渲染该项）。
  *
  * 说明：终端提交的 cd 类命令会在「文件管理跟随终端目录」开关开启时同步本面板目录
- * （先校验目录可访问），面板关闭期间的目标会在打开时补上；CMD / PowerShell 打开面板时
- * 还会现查 shell 进程真实目录（`session_cwd`，脚本内 cd 也能跟上）。
- * Git Bash 属 MSYS2，chdir 不同步到 Win32 进程 cwd，只走命令跟踪链路。
+ * （终端侧先把目标折算成已校验存在的绝对目录再发事件，面板列目录成功才切换），
+ * 面板关闭期间的目标会在打开时补上；本机 shell 打开面板时还会现查 shell 进程真实目录
+ * （`session_cwd`，脚本内 cd 也能跟上）。
+ * Windows 的 Git Bash / WSL 因 chdir 不同步到 Win32 进程 cwd，只走命令跟踪链路。
+ * 记住的目录不可访问时面板回退会话起始目录；「重新定位」按钮无论是否找到新目录都会重列一次。
  */
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
@@ -259,6 +261,9 @@ interface FileEntry {
 
 const pane = usePaneStore();
 const cfg = useConfigStore();
+/** 运行平台：盘符（`C:`）、Git Bash（`/c/x`）与 WSL 挂载点（`/mnt/c`）的路径换算只在 Windows 上成立，
+ *  Linux / macOS 上这些是普通真实目录，套用换算会把好路径改错 */
+const IS_WIN = typeof navigator !== "undefined" && /win/i.test(navigator.platform);
 const currentPath = ref("");
 /** 当前终端对应的起始目录（⌂ 按钮回到这里） */
 const homePath = ref("");
@@ -341,21 +346,28 @@ async function call<T>(op: string, args: Record<string, unknown> = {}): Promise<
   }
 }
 
+/** 列目录请求序号：切 tab 或并发导航时丢弃过期响应，避免旧结果覆盖新列表 */
+let refreshSeq = 0;
 async function refresh() {
   if (!activeTab.value) {
     entries.value = [];
     return;
   }
+  const seq = ++refreshSeq;
+  const sid = sessionId.value;
   loading.value = true;
   error.value = "";
   try {
-    entries.value = await call<FileEntry[]>("list", { path: currentPath.value });
+    const list = await call<FileEntry[]>("list", { path: currentPath.value });
+    if (seq !== refreshSeq || sid !== sessionId.value) return;
+    entries.value = list;
     selected.value = "";
   } catch (e) {
+    if (seq !== refreshSeq || sid !== sessionId.value) return;
     error.value = String(e);
     entries.value = [];
   } finally {
-    loading.value = false;
+    if (seq === refreshSeq && sid === sessionId.value) loading.value = false;
   }
 }
 
@@ -363,13 +375,17 @@ async function refresh() {
  * 定位按钮：手动同步到终端真实 cwd。
  *
  * 查找优先级（与 syncWithActiveTab 保持同一套分支逻辑）：
- *   CMD/PowerShell 本地 → 进程真实 cwd（PEB 读取，脚本内 cd 也能跟上）；
+ *   本机 shell → 进程真实 cwd（Linux / macOS 读 /proc，Windows 的 cmd / PowerShell 读 PEB，
+ *   脚本内 cd 也能跟上）；
  *   Git Bash / WSL / SSH → 命令跟踪链路：
  *     ① takePendingCwdTarget（面板关闭期间 cd 事件没人接，暂存的目标）
- *     ② getSessionCwd（面板已记录的最近一次生效目录）
+ *     ② getSessionCwd（最近一次生效的跟踪目录）
  *
- * 注意：Git Bash(MSYS2) 进程 cwd 不随 chdir 变化，查了也是启动时的旧值，
- *       所以必须跳过 session_cwd 调用。
+ * 注意：Windows 上 Git Bash(MSYS2) / WSL 的进程 cwd 不随 chdir 变化，查了也是启动时的旧值，
+ *       必须跳过 session_cwd 调用。
+ *
+ * 无论是否拿到更好的目录，最后都重新列一次当前目录：旧实现在「目标与当前目录相同」时直接
+ * return，面板一旦因列目录失败停在空路径上，点定位就毫无反应（DEF-70）。
  */
 async function locateToTerminalCwd() {
   const tab = activeTab.value;
@@ -382,8 +398,8 @@ async function locateToTerminalCwd() {
   let path: string | null = null;
   const cls = shellClass(tab.shell);
 
-  // 1) CMD/PowerShell 本地：查进程真实 cwd（PEB 最准）
-  if (!tab.ssh && (cls === "cmd" || cls === "powershell")) {
+  // 1) 本机 shell：查进程真实 cwd（最准）
+  if (!tab.ssh && (!IS_WIN || cls === "cmd" || cls === "powershell")) {
     const live = await invoke<string | null>("session_cwd", { sessionId: sid }).catch(() => null);
     if (live) path = normPath(live);
   }
@@ -399,19 +415,39 @@ async function locateToTerminalCwd() {
       if (tracked) path = tracked;
     }
   }
-
-  if (!path) {
+  if (sessionId.value !== sid) {
     loading.value = false;
     return;
   }
 
-  if (path === currentPath.value) {
+  // 3) 没有更优目标时目标就是当前目录：照样重新列一次
+  const target = path && path !== currentPath.value ? path : currentPath.value;
+  if (target && (await applyPath(target, sid))) {
+    loading.value = false;
+    return;
+  }
+  if (sessionId.value !== sid) {
     loading.value = false;
     return;
   }
 
-  const ok = await applyPath(path, sid);
-  if (!ok) error.value = t("sftp.cannotAccess", { path });
+  // 4) 目标不可访问（目录被删 / 跟踪值拼错）：退回会话起始目录，避免面板卡死在空列表
+  const home = homePath.value;
+  if (home && home !== target && (await applyPath(home, sid))) {
+    loading.value = false;
+    return;
+  }
+  if (sessionId.value !== sid) {
+    loading.value = false;
+    return;
+  }
+
+  await refresh();
+  if (sessionId.value !== sid) {
+    loading.value = false;
+    return;
+  }
+  if (target) error.value = t("sftp.cannotAccess", { path: target });
   loading.value = false;
 }
 
@@ -422,13 +458,15 @@ const normPath = (p: string): string => p.replace(/\\/g, "/");
  * 把 cd 目标参数解析成可供 local_list / sftp_list 使用的绝对路径（统一 `/`）。
  * base = 面板当前目录、home = 会话起始目录；结果不含 `..`（后端 checked_path 会拒绝）。
  * 覆盖 Windows 绝对路径 / POSIX 绝对路径 / `~` / 相对与 `..`；
- * 本地额外把 Git Bash `/c`、`/c/...` 映射为 `C:/`、`C:/...`，WSL 的 `/mnt/...` 跳过。
+ * Windows 本地额外把 Git Bash `/c`、`/c/...` 映射为 `C:/`、`C:/...`，WSL 的 `/mnt/...` 跳过
+ * （这两条是 Windows 专属规则，Linux / macOS 上的同名路径是真实目录，不能被改写）。
  */
 function resolveCdPath(base: string, target: string, remote: boolean, home: string): string | null {
   let arg = target.trim();
   if (!arg || arg === "~") return home || null;
   if (arg.startsWith("~/")) arg = `${home.replace(/\/+$/, "")}/${arg.slice(2)}`;
-  if (!remote) {
+  if (!remote && IS_WIN) {
+    // Git Bash / WSL 的写法只在 Windows 上成立：Linux 的 /mnt/x、/c 是真实目录，不能改也不能丢
     if (/^\/mnt\/[a-zA-Z](\/|$)/.test(arg)) return null;
     // Git Bash 盘符：/d → D:/、/d/xxx → D:/xxx；裸盘符必须补 `/`，
     // 否则 `D:` 会被当成「D 盘当前目录」的相对路径拼到面板当前目录后面
@@ -481,6 +519,11 @@ async function onSessionCwd(e: Event) {
   if (!d || !sid || d.sessionId !== sid) return;
   const path = resolveCdPath(currentPath.value, d.target, isRemote.value, homePath.value);
   if (!path) return;
+  // 目标就是当前目录（cd . / cd 到同一处）：不必再列一次，清掉待处理记录即可
+  if (path === currentPath.value) {
+    clearPendingCwdTarget(sid, d.target);
+    return;
+  }
   if (await applyPath(path, sid)) clearPendingCwdTarget(sid, d.target);
 }
 
@@ -488,6 +531,7 @@ async function onSessionCwd(e: Event) {
 let syncSeq = 0;
 async function syncWithActiveTab() {
   const seq = ++syncSeq;
+  refreshSeq++; // 使上一会话在途的 refresh 响应失效
   const tab = activeTab.value;
   closeCtxMenu(); // 切换活动会话时收起右键菜单，避免菜单项作用于旧会话
   closeMoreMenu(); // 同时收起「更多操作」菜单
@@ -514,7 +558,14 @@ async function syncWithActiveTab() {
     homePath.value = start;
     currentPath.value = remembered || start;
     await refresh();
-    if (seq !== syncSeq || !cfg.config.followTerminalCwd) return;
+    if (seq !== syncSeq) return;
+    // 记住的目录可能已被删除，或本身就是写坏的跟踪值：列目录失败就退回会话起始目录，
+    // 否则面板会一直停在不可访问路径、列表空白，「重新定位」也只拿到同一个坏值（DEF-70）
+    if (error.value && currentPath.value !== start) {
+      await applyPath(start, sessionId.value);
+      if (seq !== syncSeq) return;
+    }
+    if (!cfg.config.followTerminalCwd) return;
     // 1) 面板关闭期间发生的 cd 没人接收：打开时补上最近一次目标（列目录成功才切）
     const sid = sessionId.value;
     const pending = sid ? takePendingCwdTarget(sid) : null;
@@ -523,10 +574,10 @@ async function syncWithActiveTab() {
       if (path && path !== currentPath.value) await applyPath(path, sid);
       if (seq !== syncSeq) return;
     }
-    // 2) CMD / PowerShell 的 chdir 会同步到 Win32 进程 cwd，可直接现查（脚本内 cd 也能跟上）；
-    //    Git Bash(MSYS2) / WSL 进程 cwd 不随 cd 变化，只走上面的命令跟踪链路
+    // 2) 本机 shell 的 chdir 会同步到进程 cwd，可直接现查（脚本内 cd 也能跟上）；
+    //    Windows 上 Git Bash(MSYS2) / WSL 的进程 cwd 不随 cd 变化，只走上面的命令跟踪链路
     const cls = shellClass(tab.shell);
-    if (!tab.sessionId || tab.ssh || (cls !== "cmd" && cls !== "powershell")) return;
+    if (!tab.sessionId || tab.ssh || (IS_WIN && cls !== "cmd" && cls !== "powershell")) return;
     const live = await invoke<string | null>("session_cwd", {
       sessionId: tab.sessionId,
     }).catch(() => null);
@@ -573,10 +624,33 @@ function joinPath(base: string, name: string): string {
   return base.endsWith("/") ? base + name : base + "/" + name;
 }
 
+/**
+ * 目录导航（双击目录 / 上级 / 回起始目录）：先列目录成功再切换路径，
+ * 失败时保留原目录与原列表，与路径输入框提交失败语义一致。
+ */
+async function navigateTo(path: string) {
+  if (!activeTab.value || path === currentPath.value) return;
+  const sid = sessionId.value;
+  refreshSeq++;
+  loading.value = true;
+  error.value = "";
+  try {
+    const list = await call<FileEntry[]>("list", { path });
+    if (sessionId.value !== sid) return;
+    currentPath.value = path;
+    entries.value = list;
+    selected.value = "";
+  } catch (e) {
+    if (sessionId.value !== sid) return;
+    error.value = t("sftp.cannotAccessDir", { path });
+  } finally {
+    if (sessionId.value === sid) loading.value = false;
+  }
+}
+
 async function onDblClick(e: FileEntry) {
   if (e.is_dir) {
-    currentPath.value = joinPath(currentPath.value, e.name);
-    await refresh();
+    await navigateTo(joinPath(currentPath.value, e.name));
   } else {
     await download(e);
   }
@@ -592,18 +666,12 @@ function goUp() {
   if (!canGoUp.value) return;
   const p = currentPath.value.replace(/\/+$/, "");
   const idx = p.lastIndexOf("/");
-  if (idx <= 0) {
-    currentPath.value = "/";
-  } else {
-    const parent = p.slice(0, idx);
-    currentPath.value = /^[A-Za-z]:$/.test(parent) ? `${parent}/` : parent || "/";
-  }
-  void refresh();
+  const parent = idx <= 0 ? "/" : p.slice(0, idx);
+  void navigateTo(/^[A-Za-z]:$/.test(parent) ? `${parent}/` : parent || "/");
 }
 
 function goHome() {
-  currentPath.value = homePath.value || (isRemote.value ? "/" : "");
-  void refresh();
+  void navigateTo(homePath.value || (isRemote.value ? "/" : ""));
 }
 
 // ========== 路径输入框 ==========
@@ -638,10 +706,11 @@ async function commitPathInput() {
     pathDirty.value = false;
     pathInput.value = path;
   } catch (e) {
+    if (sessionId.value !== sid) return;
     error.value = t("sftp.cannotAccessDir", { path });
     resetPathInput();
   } finally {
-    loading.value = false;
+    if (sessionId.value === sid) loading.value = false;
   }
 }
 

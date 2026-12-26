@@ -16,14 +16,18 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, clearSessionCwd, SEARCH_HIGHLIGHT_EVENT, SEARCH_LOCATE_EVENT, SESSION_CWD_EVENT, PATH_INSERT_EVENT, PATH_DRAG_MIME, type PathInsertDetail, setPendingCwdTarget, CHAR_MARK_EVENT, addCharMarks, addMarkText, getMarkTexts, isRangeCovered, clearCharMarkColor, clearAllCharMarks, getCharMarks, getMarkedColors, lineFingerprint, addCommandSpans, removeCommandSpans, getCommandSpans, clearCommandSpans, getCommandGroups, getFoldedGroups, hasAnyFold, isGroupFolded, foldGroup, foldGroups, unfoldGroup, unfoldAllGroups, type CharMarkInput, type CommandSpan, type CommandGroup, type SearchLocateDetail } from "../stores/termRegistry";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { save as saveFileDialog } from "@tauri-apps/plugin-dialog";
+import { registerSnapshot, dropSnapshot, getSearchHighlights, getSessionCwd, setSessionCwd, clearSessionCwd, clearHostCwd, SEARCH_HIGHLIGHT_EVENT, SEARCH_LOCATE_EVENT, SESSION_CWD_EVENT, PATH_INSERT_EVENT, PATH_DRAG_MIME, type PathInsertDetail, setPendingCwdTarget, CHAR_MARK_EVENT, addCharMarks, addMarkText, getMarkTexts, isRangeCovered, clearCharMarkColor, clearAllCharMarks, getCharMarks, getMarkedColors, lineFingerprint, addCommandSpans, removeCommandSpans, getCommandSpans, clearCommandSpans, getCommandGroups, getFoldedGroups, hasAnyFold, isGroupFolded, foldGroup, foldGroups, unfoldGroup, unfoldAllGroups, type CharMarkInput, type CommandSpan, type CommandGroup, type SearchLocateDetail } from "../stores/termRegistry";
 import { usePanelStore } from "../stores/panelStore";
 import { useConfigStore } from "../stores/configStore";
 import { usePaneStore } from "../stores/paneStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { useCommandHistoryStore, shellClass, shellLabel, type HistoryEntry } from "../stores/commandHistoryStore";
-import { getTheme, HIGHLIGHT_SWATCHES, swatchLabel } from "../theme/theme";
+import { getTheme, HIGHLIGHT_SWATCHES, swatchLabel, resolveRuleColor, type ThemePreset } from "../theme/theme";
+import { HL_KINDS, HL_RULE_BASE, LINK_KIND_URL, getContentRuleColors, getContentSegments, getWrappedContentSegments, getTerminalLinks, getWrappedTerminalLinks, getWrappedTerminalLinkSpan, getWrappedTerminalLinkTarget, dropContentHighlightCache, dropTerminalLinkCache, type ContentKind } from "../lib/contentHighlight";
 import { comboMatches } from "../lib/shortcuts";
+import { requestPanelFocus } from "../lib/panelFocus";
 import { ct, setTraceSession, markCursorIssue, dumpCursorTrace } from "../lib/cursorTrace";
 import { useAiStore } from "../stores/aiStore";
 import { useGitAiStore } from "../stores/gitAiStore";
@@ -97,6 +101,8 @@ interface LineSnapshot {
   runs: RunSnapshot[];
   /** 绝对内容行号（1-based，与搜索一致） */
   line_no: number;
+  /** 本行是否因行宽自动折到下一行（后端 alacritty WRAPLINE），内容着色按折行链拼逻辑行 */
+  wrapped: boolean;
   /** 该行内容到达时间（毫秒，Unix epoch；0=无） */
   timestamp: number;
 }
@@ -105,7 +111,7 @@ interface TermSnapshot {
   cols: number;
   rows: number;
   cursor_x: number;
-  /** grid 绝对行（0=屏顶）；屏上 y = cursor_y - display_offset */
+  /** 实时底部 grid 坐标系的光标行；屏上行 y = cursor_y + display_offset */
   cursor_y: number;
   /** 当前向上滚动行数（0=实时底部），前端滚动条定位 */
   display_offset: number;
@@ -115,6 +121,8 @@ interface TermSnapshot {
   is_alt: boolean;
   /** 鼠标上报模式位（与 Rust 端对齐）：bit0=开启, bit1=SGR1006, bit2=拖拽1002, bit3=任意移动1003, bit4=UTF8 不支持 */
   mouse_mode: number;
+  /** 清屏代次（与 Rust TermSnapshot.clear_seq 对齐）：变化时清理按旧行号登记的标记 */
+  clear_seq: number;
   lines: LineSnapshot[];
 }
 
@@ -157,10 +165,16 @@ let CURSOR_COLOR = getTheme(cfg.config.theme).term.cursor;
 let SELECTION_COLOR = getTheme(cfg.config.theme).term.selection;
 /** gutter 行号色（取主题的弱化前景，避免抢眼） */
 let GUTTER_LN_COLOR = getTheme(cfg.config.theme).ui.fgSubtle;
+/** 右侧滚动条宽度（与 draw() 中胶囊滚动条绘制一致） */
+const SCROLLBAR_W = 10;
+/** 自动折行标识与正文 / 滚动条之间的最小间隙（px） */
+const WRAP_MARK_GAP_PX = 2;
 /** gutter 时间色（稍亮于行号以可辨识） */
 let GUTTER_TS_COLOR = getTheme(cfg.config.theme).ui.fgMuted;
 /** 滚动条描边色（读 CSS 变量 --border-strong，主题切换时刷新；缓存避免每帧 getComputedStyle） */
 let SCROLLBAR_COLOR = getComputedStyle(document.documentElement).getPropertyValue("--border-strong").trim() || "#45475a";
+/** 链接 Ctrl+悬停下划线色（取主题强调色，随主题刷新） */
+let LINK_HOVER_COLOR = getTheme(cfg.config.theme).ui.accent;
 /** AI 模式配色：提示符行/状态区在画布内绘制，颜色随主题刷新（见 applyTermPalette） */
 let AI_ACCENT = getTheme(cfg.config.theme).ui.accent;
 let AI_DIM = getTheme(cfg.config.theme).ui.fgMuted;
@@ -265,6 +279,48 @@ const charIndexToCol = (text: string, index: number): number => {
   return col;
 };
 
+// ===== 内容智能配色（日志级别 / 数字 / 时间戳 / IP / 路径的语义着色） =====
+// 片段由 lib/contentHighlight 按行匹配并缓存，这里只负责「颜色槽位 → 主题色」与绘制。
+// 仅改显示颜色，不改快照文本：复制、搜索、选区均不受影响。
+
+/** 内置类别的主题色，下标同 contentHighlight.HL_KINDS；随主题刷新（applyTermPalette） */
+let contentKindColors: string[] = [];
+/** 自定义规则的颜色（已按主题明暗解析为 CSS 色），下标 = 颜色槽位 - HL_RULE_BASE */
+let contentRuleColors: string[] = [];
+
+/** 内置类别 → 主题色：全部取主题语义色与终端 16 色板，深浅主题各自适配 */
+const contentKindColor = (t: ThemePreset, kind: ContentKind): string => {
+  switch (kind) {
+    case "error":
+      return t.ui.danger;
+    case "warn":
+      return t.ui.warning;
+    case "info":
+      return t.ui.success;
+    case "debug":
+      return t.ui.fgDim;
+    // 数字取「强调色 ∕ 前景色」的中间调：亮度与正文相近保证可读，色相拉开以便一眼区分
+    case "number":
+      return mixHex(t.ui.accent, t.term.fg, 0.5);
+    case "timestamp":
+      return t.ui.accent;
+    case "ip":
+      return t.term.ansi16[5];
+    case "path":
+      return t.term.ansi16[6];
+  }
+};
+
+/** 刷新自定义规则颜色（规则列表或主题明暗变化时调用；色板名在此解析成 CSS 色） */
+const refreshContentRuleColors = (): void => {
+  const mode = getTheme(cfg.config.theme).mode;
+  contentRuleColors = getContentRuleColors().map((c) => resolveRuleColor(c, mode) ?? DEFAULT_FG);
+};
+
+/** 片段颜色槽位 → CSS 色 */
+const contentColorOf = (slot: number): string =>
+  slot < HL_RULE_BASE ? contentKindColors[slot] : (contentRuleColors[slot - HL_RULE_BASE] ?? DEFAULT_FG);
+
 // ===== 组件状态（快照/度量均为普通变量，禁入 Vue 响应式） =====
 const panel = usePanelStore();
 const canvasEl = ref<HTMLCanvasElement | null>(null);
@@ -292,6 +348,8 @@ let unlisten: UnlistenFn | null = null;
 let unlistenPassword: UnlistenFn | null = null;
 let disposed = false;
 let snapshot: TermSnapshot | null = null;
+/** 最近一次已处理的清屏代次（与后端 TermSnapshot.clear_seq 对齐） */
+let lastClearSeq = 0;
 let dirty = false;
 /** 光标闪烁当前是否可见 + 上次翻转时间（仅实时区闪烁） */
 let blinkOn = true;
@@ -409,7 +467,10 @@ let pendingResize: { cols: number; rows: number; at: number } | null = null;
 let resizeObserver: ResizeObserver | null = null;
 /** 文本选择：sr/er 为绝对内容行号 line_no（1-based 内容顺序号，输出滚动与手动滚动都保持稳定，
  *  高亮始终粘原内容）；sc/ec 为显示列。null=无选区。普通变量，禁入响应式 */
-let selection: { sr: number; sc: number; er: number; ec: number } | null = null;
+/** 选区：column=true 为列（矩形块）选择，每行固定取 [c0,c1) 而非流式首尾行 */
+let selection:
+  | { sr: number; sc: number; er: number; ec: number; column?: boolean }
+  | null = null;
 /** 拖拽选择进行中（mousedown 起、mouseup 止）；与滚动条拖拽互斥 */
 let selecting = false;
 /** 拖拽选择时鼠标的最新 clientY（window 级监听，可超出画布）；供 loop 判断出界自动滚屏 */
@@ -422,6 +483,35 @@ let mouseReportMods = 0;
 let lastMouseCell: { col: number; row: number } | null = null;
 /** 右键已被鼠标上报吞掉：紧随的 contextmenu 不再弹自绘菜单 */
 let suppressContextMenu = false;
+
+// ===== 终端链接 Ctrl+悬停状态（普通变量，禁入响应式；mousemove 热路径零对象分配） =====
+/** 最近一次指针 client 坐标与所在目标（只有落在画布自身才参与链接命中） */
+let hoverPointerX = 0;
+let hoverPointerY = 0;
+let hoverPointerKnown = false;
+let hoverPointerOnCanvas = false;
+/** 当前 Ctrl 是否按下（由指针事件与 window 键盘捕获共同维护） */
+let ctrlHeld = false;
+/** 当前悬停命中的链接：chainRows=0 表示无；坐标按整条折行链记录（起始行号 + 全局显示列 [G0,G1)），
+ *  悬停/重绘时据此把同一链接在折行各物理行上的片段一起画下划线（折行链视为一个整体） */
+let hoverLinkStartNo = 0;
+let hoverLinkRows = 0;
+let hoverLinkG0 = 0;
+let hoverLinkG1 = 0;
+let hoverLinkKind = 0;
+
+/** 仅清除悬停链接视觉状态（恢复 CSS 光标并标脏）；不依赖后续定义的交互判定，供几何重算等早期路径使用 */
+const clearHoverVisual = (): void => {
+  if (hoverLinkRows === 0) return;
+  hoverLinkStartNo = 0;
+  hoverLinkRows = 0;
+  hoverLinkG0 = 0;
+  hoverLinkG1 = 0;
+  hoverLinkKind = 0;
+  const c = canvasEl.value;
+  if (c && c.style.cursor) c.style.cursor = "";
+  dirty = true;
+};
 
 // ===== 会话创建 / 尺寸同步 =====
 
@@ -517,6 +607,10 @@ const reconnect = async () => {
   if (oldId) {
     cancelFoldsForSession(oldId);
     clearCommandSpans(oldId);
+    dropContentHighlightCache(oldId);
+    dropTerminalLinkCache(oldId);
+    hoverPointerOnCanvas = false;
+    clearLinkHover();
   }
   reconnecting = true;
   try {
@@ -541,6 +635,8 @@ watch(
     const becameActive = act && !wasActive;
     wasActive = act;
     if (dead) {
+      hoverPointerOnCanvas = false;
+      clearLinkHover();
       hideSuggest();
       hideStarting();
       // 断线进入冻结画面：自动取消折叠，让完整画面可见，重连后从干净状态开始
@@ -604,17 +700,25 @@ const fitCanvas = (rect: DOMRect, sendResize = true) => {
   const w = Math.floor(rect.width);
   const h = Math.floor(rect.height);
   if (w < 20 || h < 20) return; // display:none（后台 tab）跳过
+  // 几何重算后行列/缩放比例可能变化，旧悬停坐标与下划线落点失效：统一收起，等指针移动后重算
+  hoverPointerOnCanvas = false;
+  clearHoverVisual();
   // gutter（行号/时间）预留空间：开启增强时终端内容右移，cols 相应缩小，保证终端逻辑宽度稳定
   const gw = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) * cellW;
+  // 右侧预留：左侧 2 格标记区（正文右移后不能顶出画布）+ 10px 滚动条 + 1 格换行标识 + 两侧间隙。
+  // 不扣的话长行最右列会画到滚动条后面，且没有空间放折行标识。
+  const rightReserve = FOLD_INDENT_CELLS * cellW + SCROLLBAR_W + cellW + WRAP_MARK_GAP_PX * 2;
   // 与后端 resize_session 的 clamp 上限保持一致（session/mod.rs：cols 2..=500、rows 2..=200）。
   // 前端若算出更大的行列，后端会被静默截断，两边永远对不上 → 每 80ms 反复补发 resize，
   // ConPTY 持续重排，光标随之漂移。这里提前收敛，保证前后端计算同一组尺寸。
-  const nc = Math.min(500, Math.max(2, Math.floor((w - gw) / cellW)));
+  const nc = Math.min(500, Math.max(2, Math.floor((w - gw - rightReserve) / cellW)));
   // 可见行数按几何估算：Ctrl+滚轮缩放改变 cellH，行数必须随之变化并经 resize_session
   // 同步给后端（若取后端快照的旧 rows，缩放后行数永远不变、底部内容被裁或留白）。
   // 位图与 CSS 严格 1:1（见下），几何估算的亚行误差只表现为底部 <1 行留白，不会拉伸失真。
   const nr = Math.min(200, Math.max(2, Math.floor(h / cellH)));
   const changed = nc !== cols || nr !== rows;
+  const prevCols = cols;
+  const prevRows = rows;
   cols = nc;
   rows = nr;
   // resize 会触发后端 reflow 重排历史行，折叠区间随即失效：几何变化即取消本会话折叠
@@ -636,7 +740,7 @@ const fitCanvas = (rect: DOMRect, sendResize = true) => {
     // 首次创建会话（createRequested=false）必须发 create_session；已存在会话时，
     // 仅在允许（sendResize=true，如 ResizeObserver/窗口缩放）才发 resize_session。
     ct(
-      `FIT changed cols ${cols}->${nc} rows ${rows}->${nr} w=${w} h=${h} cellH=${cellH} ` +
+      `FIT changed cols ${prevCols}->${nc} rows ${prevRows}->${nr} w=${w} h=${h} cellH=${cellH} ` +
         `dpr=${dpr} createReq=${createRequested} send=${sendResize} sinceMount=${Math.round(performance.now() - mountedAt)}ms`,
     );
     if (!createRequested) requestCreate();
@@ -692,6 +796,9 @@ const applyZoom = (px: number) => {
   ct(`ZOOM fontPx ${fontPx}->${clamped}`);
   fontPx = clamped;
   updateMetrics();
+  // 隐藏 tab 也同步更新字号度量（保持全局缩放一致），但 fitCanvas 对 display:none 的
+  // 零尺寸直接跳过，不发隐藏会话的 resize；切回激活时由 fitCanvas 按真实几何一次性对齐
+  // （几何未变时 changed=false 不会触发 SIGWINCH，见 DEF-19）。
   const c = canvasEl.value;
   if (c) fitCanvas(c.getBoundingClientRect()); // 重测 → 后端 resize，下一帧生效
 };
@@ -717,11 +824,22 @@ const applyTermPalette = () => {
   AI_CAND_BG = mixHex(t.ui.accent, t.term.bg, 0.26);
   FOLD_MARK_FG = t.ui.fgDim;
   FOLD_BAR_FG = t.ui.fgMuted;
+  LINK_HOVER_COLOR = t.ui.accent;
+  // 内容智能配色：内置类别取主题色，自定义规则的色板名按主题明暗重新解析
+  contentKindColors = HL_KINDS.map((kind) => contentKindColor(t, kind));
+  refreshContentRuleColors();
   // 主题切换可能改了 CSS 变量 --border-strong，同步刷新滚动条色
   SCROLLBAR_COLOR = getComputedStyle(document.documentElement).getPropertyValue("--border-strong").trim() || "#45475a";
   dirty = true;
 };
 watch(() => cfg.config.theme, applyTermPalette);
+
+// 内容智能配色开关 / 自定义规则变化 → 标脏重绘（规则变化时匹配器缓存已由 configStore 作废，
+// 这里只需按新规则刷新颜色）。规则数组由设置页整体替换，浅监听即可
+watch([() => cfg.config.contentHighlight, () => cfg.config.contentHighlightRules], () => {
+  refreshContentRuleColors();
+  dirty = true;
+});
 
 // 终端字号配置变化（设置页调整）→ 与 Ctrl+滚轮缩放走同一条重测路径
 watch(
@@ -730,7 +848,8 @@ watch(
   { immediate: true },
 );
 
-// 行号/时间开关变化 → gutter 宽度改变 → 终端逻辑 cols 变化，需重新测量并通知后端 resize
+// 行号/时间开关变化 → gutter 宽度改变 → 终端逻辑 cols 变化，需重新测量并通知后端 resize。
+// 隐藏 tab 的零尺寸会被 fitCanvas 跳过（不提前给后台会话发 SIGWINCH），切回时按净变化对齐。
 watch(
   [() => panel.showLineNumbers, () => panel.showTimestamps],
   () => {
@@ -755,15 +874,6 @@ const drawRun = (run: RunSnapshot, rowY: number, startX: number): number => {
   let fg = resolveColor(run.fg);
   if (bold && run.fg >= 2 && run.fg <= 9) fg = palette(run.fg - 2 + 8);
 
-  // 背景非默认色才画（省一次 fillRect）
-  const bg = resolveColor(run.bg);
-  if (bg !== DEFAULT_BG) {
-    ctx.fillStyle = bg;
-    ctx.fillRect(startX, rowY, run.text.length * cellW, cellH);
-  }
-
-  ctx.fillStyle = fg;
-  let x = startX;
   // 先判是否含宽字符：for...of 按码点迭代，避免为纯 ASCII 整串找宽字符而分配数组（热路径零分配，对齐 1.2.3）
   let hasWide = false;
   for (const ch of run.text) {
@@ -772,6 +882,21 @@ const drawRun = (run: RunSnapshot, rowY: number, startX: number): number => {
       break;
     }
   }
+
+  // 背景非默认色才画（省一次 fillRect）；宽度按显示列数计算，宽字符占 2 格
+  const bg = resolveColor(run.bg);
+  if (bg !== DEFAULT_BG) {
+    ctx.fillStyle = bg;
+    let bgCells = run.text.length;
+    if (hasWide) {
+      bgCells = 0;
+      for (const ch of run.text) bgCells += isWide(ch.codePointAt(0) ?? 0) ? 2 : 1;
+    }
+    ctx.fillRect(startX, rowY, bgCells * cellW, cellH);
+  }
+
+  ctx.fillStyle = fg;
+  let x = startX;
   if (!hasWide) {
     // 等宽字体纯 ASCII：整串一次 fillText（连续同色合并绘制，CODING_STANDARD 架构铁律 3）
     ctx.fillText(run.text, x, rowY + cellH - (cellH - fontPx) / 2 - 2);
@@ -826,6 +951,8 @@ const drawBoldRange = (
   const end = c0 + width;
   const baseY = rowY + cellH - (cellH - fontPx) / 2 - 2;
   ctx.textAlign = "left";
+  // 内容智能配色：命令文字落在着色片段内的部分跟随片段颜色（与底层文字一致），其余仍为 run 原色
+  const segs = contentHighlightOn() ? contentSegmentsForLine(line) : null;
   let col = 0;
   for (const run of line.runs) {
     const runStart = col;
@@ -833,22 +960,159 @@ const drawBoldRange = (
     if (col <= c0) continue;
     if (runStart >= end) break;
     const segStart = Math.max(c0, runStart);
-    const sub = sliceRunCells(run.text, segStart - runStart, Math.min(end, col) - runStart);
-    if (!sub) continue;
     const boldFlag = (run.flags & 1) !== 0;
     const italic = (run.flags & 2) !== 0;
-    ctx.globalAlpha = (run.flags & 4) !== 0 ? 0.55 : 1;
-    ctx.font = italic ? `italic bold ${FONT}` : `bold ${FONT}`;
     let fg = resolveColor(run.fg);
     if (boldFlag && run.fg >= 2 && run.fg <= 9) fg = palette(run.fg - 2 + 8);
-    ctx.fillStyle = fg;
-    let x = gw + segStart * cellW;
-    for (const ch of sub) {
-      ctx.fillText(ch, x, baseY);
-      x += isWide(ch.codePointAt(0) ?? 0) ? cellW * 2 : cellW;
-    }
+    drawPieceSplit(
+      run,
+      segStart - runStart,
+      Math.min(end, col) - runStart,
+      runStart,
+      italic ? `italic bold ${FONT}` : `bold ${FONT}`,
+      (run.flags & 4) !== 0 ? 0.55 : 1,
+      fg,
+      gw + segStart * cellW,
+      baseY,
+      segs,
+      true,
+    );
   }
   ctx.globalAlpha = 1;
+};
+
+/**
+ * 绘制一段同色文字：纯窄字符整串一次 fillText；含宽字符时逐字符对齐网格（与 drawRun 同策略）。
+ * perChar 为 true 时始终逐字符绘制——命令粗体叠加层沿用逐字画法，保持与引入内容配色前一致。
+ */
+const fillCells = (text: string, fg: string, x: number, baseY: number, perChar: boolean): void => {
+  const c = ctx;
+  if (!c || !text) return;
+  let hasWide = perChar;
+  if (!hasWide) {
+    for (const ch of text) {
+      if (isWide(ch.codePointAt(0) ?? 0)) {
+        hasWide = true;
+        break;
+      }
+    }
+  }
+  c.fillStyle = fg;
+  if (!hasWide) {
+    c.fillText(text, x, baseY);
+    return;
+  }
+  for (const ch of text) {
+    c.fillText(ch, x, baseY);
+    x += isWide(ch.codePointAt(0) ?? 0) ? cellW * 2 : cellW;
+  }
+};
+
+/** 行片段表（[c0,c1,slot] × n，按 c0 升序）是否与显示列区间 [c0,c1) 有交集 */
+const segmentsOverlap = (segs: Int32Array, c0: number, c1: number): boolean => {
+  for (let i = 0; i < segs.length; i += 3) {
+    if (segs[i] >= c1) return false;
+    if (segs[i + 1] > c0) return true;
+  }
+  return false;
+};
+
+/**
+ * 内容智能配色是否作用于当前画面：开关开启 + 有会话 + 非 alt-screen。
+ * vim / top 等全屏程序的界面是程序自己排版的，染色只会破坏其对齐与配色，故不启用。
+ */
+const contentHighlightOn = (): boolean =>
+  !!snapshot && !snapshot.is_alt && !!props.sessionId && cfg.config.contentHighlight;
+
+/**
+ * 按「内容着色片段」分段绘制一个 run 的显示列区间 [a,b)（相对 run 起点）：
+ * 落在片段内的字符用片段颜色，其余用 baseFg。
+ * 只有前景与背景都是默认色的 run 才让片段接管——带 ANSI 颜色的单元格保持原色
+ * （ls / git diff / 彩色日志框架不被覆盖）。segs 为 null 或空时等价于整段 baseFg 一次绘制。
+ * 每段的 x 按列号直接换算而非累加推进：即便 sliceRunCells 因宽字符被边界截断而少返回字符，
+ * 后续段也不会左移错位。
+ */
+const drawPieceSplit = (
+  run: RunSnapshot,
+  a: number,
+  b: number,
+  /** run 起始的行内显示列（片段表基于整行坐标） */
+  runCol: number,
+  font: string,
+  alpha: number,
+  baseFg: string,
+  /** 显示列 a 的像素 x */
+  startX: number,
+  baseY: number,
+  segs: Int32Array | null,
+  perChar: boolean,
+): void => {
+  const c = ctx;
+  if (!c || b <= a) return;
+  c.font = font;
+  c.globalAlpha = alpha;
+  const at = (col: number) => startX + (col - a) * cellW;
+  let cur = a;
+  if (segs && segs.length > 0 && run.fg === 0 && run.bg === 1) {
+    for (let i = 0; i < segs.length; i += 3) {
+      const s0 = segs[i] - runCol;
+      if (s0 >= b) break;
+      const s1 = segs[i + 1] - runCol;
+      if (s1 <= cur) continue;
+      const gapEnd = Math.min(s0, b);
+      if (gapEnd > cur) {
+        fillCells(sliceRunCells(run.text, cur, gapEnd), baseFg, at(cur), baseY, perChar);
+        cur = gapEnd;
+      }
+      if (cur >= b) break;
+      const segEnd = Math.min(s1, b);
+      fillCells(sliceRunCells(run.text, cur, segEnd), contentColorOf(segs[i + 2]), at(cur), baseY, perChar);
+      cur = segEnd;
+      if (cur >= b) break;
+    }
+  }
+  if (cur < b) fillCells(sliceRunCells(run.text, cur, b), baseFg, at(cur), baseY, perChar);
+  c.globalAlpha = 1;
+};
+
+/**
+ * 画一行的全部 run。内容智能配色开启且该行有着色片段时，默认色 run 按片段拆分绘制；
+ * 开关关闭 / alt-screen / 行无片段时与原先逐 run drawRun 完全一致，不增加热路径开销
+ * （行内容键是逐码元整数运算，零分配；片段表命中缓存后不再跑正则）。
+ */
+const drawLineText = (line: RowLine, rowY: number, startX: number): void => {
+  const segs = contentHighlightOn() ? contentSegmentsForLine(line) : null;
+  if (!segs || segs.length === 0) {
+    let x = startX;
+    for (const run of line.runs) x = drawRun(run, rowY, x);
+    return;
+  }
+  const baseY = rowY + cellH - (cellH - fontPx) / 2 - 2;
+  let col = 0;
+  for (const run of line.runs) {
+    const w = textCells(run.text);
+    const x = startX + col * cellW;
+    if (run.bg === 1 && run.fg === 0 && segmentsOverlap(segs, col, col + w)) {
+      // 与 drawRun 相同的字体 / 透明度设置；背景为默认色无需铺底（片段接管的前景不再做 bold 提亮）
+      const italic = (run.flags & 2) !== 0;
+      drawPieceSplit(
+        run,
+        0,
+        w,
+        col,
+        italic ? `italic ${FONT}` : FONT,
+        (run.flags & 4) !== 0 ? 0.55 : 1,
+        DEFAULT_FG,
+        x,
+        baseY,
+        segs,
+        false,
+      );
+    } else {
+      drawRun(run, rowY, x);
+    }
+    col += w;
+  }
 };
 
 /**
@@ -947,6 +1211,8 @@ const scrollbarThumb = (viewH: number, history: number, offset: number, rows: nu
 interface RowLine {
   line_no: number;
   runs: RunSnapshot[];
+  /** 本行是否因行宽自动折到下一行（与后端 LineSnapshot / FetchedLine 同名字段） */
+  wrapped: boolean;
   timestamp: number;
 }
 
@@ -1039,6 +1305,52 @@ const getLineEntry = (lineNo: number): RowLine | null => {
   return foldLineCache.get(lineNo) ?? null;
 };
 
+/**
+ * 把 line 所在自动折行链收集到复用缓冲 wrapChainBuf，返回目标行在链中的下标；
+ * 非折行行（本行与上一行都未折行）直接返回 -1，让调用方走单行缓存快路径。
+ * 相邻行暂不可得（滚动截断 / 折叠取行未回）时按可得片段安全收集，由匹配侧安全退化。
+ * 返回下标仅在下次调用本函数前有效，调用方须同步消费 wrapChainBuf。
+ */
+const wrapChainBuf: RowLine[] = [];
+const collectWrapChain = (line: RowLine): number => {
+  const prev = line.line_no > 1 ? getLineEntry(line.line_no - 1) : null;
+  const prevWrapped = !!prev && prev.wrapped;
+  if (!line.wrapped && !prevWrapped) return -1;
+  let startNo = line.line_no;
+  if (prevWrapped) {
+    startNo -= 1;
+    while (startNo > 1) {
+      const p = getLineEntry(startNo - 1);
+      if (!p || !p.wrapped) break;
+      startNo -= 1;
+    }
+  }
+  wrapChainBuf.length = 0;
+  let target = -1;
+  let cur = getLineEntry(startNo);
+  while (cur) {
+    if (cur === line || cur.line_no === line.line_no) target = wrapChainBuf.length;
+    wrapChainBuf.push(cur);
+    if (!cur.wrapped) break;
+    cur = getLineEntry(cur.line_no + 1);
+  }
+  return target;
+};
+
+/**
+ * 当前行生效的内容着色片段（仅在 contentHighlightOn() 为真时调用）。
+ * 普通行仍走单行指纹缓存；若本行处自动折行链，则把连续折行行交给折行匹配器统一识别、
+ * 再裁剪回本行，使长路径续行同色。热路径命中零分配、零正则。
+ */
+const contentSegmentsForLine = (line: RowLine): Int32Array | null => {
+  const sid = props.sessionId;
+  const snap = snapshot;
+  if (!sid || !snap) return null;
+  const target = collectWrapChain(line);
+  if (target < 0) return getContentSegments(sid, line.runs);
+  return getWrappedContentSegments(sid, wrapChainBuf, target, snap.cols);
+};
+
 /** 把缺失行号批量排队到后端取行（一次视口缺失量 <= rows，上限 FOLD_FETCH_MAX） */
 const scheduleFoldFetch = (lineNos: number[]): void => {
   const sid = props.sessionId;
@@ -1070,7 +1382,7 @@ const scheduleFoldFetch = (lineNos: number[]): void => {
         returned.add(line.line_no);
         // 重新插入到队尾，保持 Map 尾部是最新使用
         foldLineCache.delete(line.line_no);
-        foldLineCache.set(line.line_no, { line_no: line.line_no, runs: line.runs, timestamp: line.timestamp });
+        foldLineCache.set(line.line_no, { line_no: line.line_no, runs: line.runs, wrapped: line.wrapped, timestamp: line.timestamp });
       }
       // 只有确实取回的行才清除防重复标记；后端忽略的越界行保留时间戳，避免每帧重发
       for (const ln of ids) {
@@ -1365,14 +1677,73 @@ const lineAtSnapshotRow = (snap: TermSnapshot, row: number): RowLine | null => {
 };
 
 /**
- * 最后一条命令折叠时隐藏区的结束行：光标行之上，且不吞掉正在编辑的输入行。
+ * 是否像双行 shell 提示符的首行（Git Bash 默认 `user@host MINGW64 ~` 或
+ * `user@host UCRT64 /path`、带环境变量的 bash 提示符、PowerShell 多行提示符等）。
+ * 规则偏严，避免把普通输出误判成提示符而少画竖线 / 折错区间。
+ */
+const looksLikePromptHeader = (raw: string): boolean => {
+  const t = raw.trim();
+  if (!t) return false;
+  // user@host [环境标识 / 路径 / ~]；`user@host:~` 这类 host 后直接带路径也识别
+  const at = /^([^\s@]+)@([^\s]+)(?:\s+(.+))?$/.exec(t);
+  if (at) {
+    if (/[:/~\\]/.test(at[2])) return true;
+    const rest = at[3] ?? "";
+    if (!rest) return false;
+    if (/(?:^|\s)(?:MINGW|MSYS|UCRT|CLANG|CYGWIN|WSL)/i.test(rest)) return true;
+    if (/^(?:~|\/|\\)/.test(rest)) return true;
+    if (/^[A-Za-z]:[\\/]/.test(rest)) return true;
+  }
+  if (/^PS\s+[A-Za-z]:[\\/]/.test(t)) return true;
+  if (/^\[[^\]@\s]+@[^\]\s]+\]/.test(t)) return true;
+  return false;
+};
+
+/**
+ * 提示符输入行（`$` / `#` / `%` / `>` / `❯` / `λ` / `:` 开头，后接空白、命令或行尾）正上方的
+ * 多行提示符首行起始行号；不是多行提示符返回 0。
+ * 自动折行的提示符首行会按 wrapped 链向上展开到链首，并拼接整条链文本再判定。
+ */
+const promptHeaderStartAbove = (anchorLn: number): number => {
+  const snap = snapshot;
+  if (!snap || snap.is_alt || anchorLn <= 1) return 0;
+  const anchor = getLineEntry(anchorLn);
+  if (!anchor) return 0;
+  const anchorText = rowSubText(anchor.runs, 0, snap.cols).trimEnd();
+  if (!/^\s*[$#%>❯λ:](?:\s|$)/.test(anchorText)) return 0;
+  let start = anchorLn - 1;
+  if (!getLineEntry(start)) return 0;
+  while (start > 1) {
+    const prev = getLineEntry(start - 1);
+    if (!prev || !prev.wrapped) break;
+    start -= 1;
+  }
+  let header = "";
+  for (let ln = start; ln < anchorLn; ln++) {
+    const entry = getLineEntry(ln);
+    if (!entry) return 0;
+    header += rowSubText(entry.runs, 0, snap.cols);
+  }
+  return looksLikePromptHeader(header) ? start : 0;
+};
+
+/**
+ * 最后一条命令折叠 / 输出竖线时隐藏区的结束行：提示符行之上，且不吞掉正在编辑的输入行。
  * 长命令自动折行时光标会落到下一行，若只看 cursorLn-1 会把当前输入的前几行折进
  * 上一条命令的输出区，表现为「照着打字却看不到自己前面敲了什么」。
+ * 多行提示符（如 Git Bash 两行）还需排除提示符首行，否则最后一条命令的竖线会画到
+ * 提示符行上，折叠时也会把提示符首行一起藏掉。
  */
 const foldTailEndLine = (cursorLn: number): number => {
   let end = cursorLn - 1;
-  if (inputStartLineNo > 0 && inputStartLineNo <= cursorLn) {
-    end = Math.min(end, inputStartLineNo - 1);
+  const inputStart = inputStartLineNo > 0 && inputStartLineNo <= cursorLn ? inputStartLineNo : 0;
+  if (inputStart > 0) {
+    end = Math.min(end, inputStart - 1);
+  }
+  // 输入起点可能因自动折行停在首行，提示符头在输入起点正上方；未开始输入时看光标行
+  const promptStart = promptHeaderStartAbove(inputStart > 0 ? inputStart : cursorLn);
+  if (promptStart > 0) {
+    end = Math.min(end, promptStart - 1);
   }
   return end;
 };
@@ -1415,6 +1786,15 @@ const screenRowOfLine = (layout: FoldLayout, lineNo: number): number => {
 /** 折叠视图是否处于实时底部（普通视图对应 display_offset === 0） */
 const isFoldAtBottom = (layout: FoldLayout): boolean => layout.maxTop <= 0 || foldViewTop >= layout.maxTop;
 
+/** 绝对行号 → 当前屏幕行（屏幕外返回 -1；折叠态按虚拟布局映射，普通态按快照窗口偏移换算） */
+const screenRowOfLineNo = (layout: FoldLayout, lineNo: number): number => {
+  if (layout.folds.length > 0) return screenRowOfLine(layout, lineNo);
+  const snap = snapshot;
+  if (!snap) return -1;
+  const row = lineNo - (snap.history_rows + 1 - snap.display_offset);
+  return row >= 0 && row < rows ? row : -1;
+};
+
 /** 当前是否位于实时底部（光标闪烁/候选提示/光标绘制共用判据） */
 const isAtLiveBottom = (): boolean => {
   const snap = snapshot;
@@ -1436,7 +1816,8 @@ const cursorScreenRow = (): number => {
     const row = virtOfLine(layout, ln) - foldViewTop;
     return row >= 0 && row < rows ? row : -1;
   }
-  const row = snap.cursor_y - snap.display_offset;
+  // 屏上行 = 实时底部坐标系光标行 + 滚动偏移（回看时视口上移，光标随之下移）
+  const row = snap.cursor_y + snap.display_offset;
   return row >= 0 && row < snap.rows ? row : -1;
 };
 
@@ -1567,6 +1948,7 @@ const applyFoldMutation = (mutate: () => void, opts?: { preserveVirt?: number })
   }
   // 折叠切换会改变滚动模式（本地虚拟视口 ↔ 后端 offset），丢弃未 flush 的旧累积避免串模式滚动
   pendingScroll = 0;
+  clearLinkHover(); // 行映射可能变化，悬停下划线落点失效
   dirty = true;
   // 折叠状态变化会让隐藏行重新露出、也让下方内容挤进视口：强制做一次追踪串补标，
   // 使「折叠时取色 → 展开」新露出的同样文字立即带色，而不必等下一条输出。
@@ -1606,6 +1988,7 @@ const scrollFoldView = (delta: number): boolean => {
       if (aiActive.value) ai.close();
     }
     scrollbar.lastTouch = performance.now();
+    clearLinkHover(); // 虚拟视口滚动后行映射变化
     dirty = true;
   }
   return true;
@@ -2246,6 +2629,20 @@ const draw = () => {
     }
     return ok;
   };
+  /** 自动折行行右侧空隙内的换行标识：纯 Canvas 叠加，不属于终端网格文本，
+   *  因此不参与选区、复制、搜索与链接识别（拖到空隙只会选到本行末列）。 */
+  const drawWrapMark = (line: RowLine, rowY: number): void => {
+    const snap = snapshot;
+    if (!line.wrapped || !snap || snap.is_alt) return;
+    const c = ctx;
+    if (!c) return;
+    const x = gw + contentShiftX() + snap.cols * cellW + WRAP_MARK_GAP_PX;
+    c.font = FONT;
+    c.fillStyle = GUTTER_LN_COLOR;
+    c.globalAlpha = 0.8;
+    c.fillText("↪", x, baseline(rowY));
+    c.globalAlpha = 1;
+  };
   const drawLineMarker = (line: RowLine, rowY: number): void => {
     if (!cmdGroups || !props.sessionId) return;
     const hit = commandBlockAtLine(line.line_no);
@@ -2285,10 +2682,8 @@ const draw = () => {
       if (line.line_no <= cursorLn) drawGutter(line.line_no, line.timestamp, rowY);
       // 整屏内容右移标记区宽度，标记区里按行画折叠按钮 / 层级竖线
       drawLineMarker(line, rowY);
-      let x = gw + contentShiftX();
-      for (const run of line.runs) {
-        x = drawRun(run, rowY, x);
-      }
+      drawLineText(line, rowY, gw + contentShiftX());
+      drawWrapMark(line, rowY);
     }
   } else {
     for (const line of snapshot.lines) {
@@ -2296,10 +2691,8 @@ const draw = () => {
       // gutter：时间（最左侧，方括号括起）+ 行号（右对齐）；alt-screen 或关闭时不画
       if (line.row <= inputRow) drawGutter(line.line_no, line.timestamp, rowY);
       drawLineMarker(line, rowY);
-      let x = gw + contentShiftX();
-      for (const run of line.runs) {
-        x = drawRun(run, rowY, x);
-      }
+      drawLineText(line, rowY, gw + contentShiftX());
+      drawWrapMark(line, rowY);
     }
   }
 
@@ -2353,7 +2746,11 @@ const draw = () => {
       // 折叠命令行有缩进，选区底块跟随文字右移
       const shift = contentShiftX();
       let cs: number, ce: number;
-      if (n.r0 === n.r1) {
+      if (n.column) {
+        // 列选择：逐行固定列区间，不随行号变化
+        cs = n.c0;
+        ce = n.c1;
+      } else if (n.r0 === n.r1) {
         cs = n.c0;
         ce = n.c1;
       } else if (ln === n.r0) {
@@ -2385,7 +2782,7 @@ const draw = () => {
     ? foldScrollbarThumb(viewH, layout)
     : scrollbarThumb(viewH, snapshot.history_rows, snapshot.display_offset, snapshot.rows);
   if (thumb) {
-    const scrollbarW = 10;
+    const scrollbarW = SCROLLBAR_W;
     const radius = scrollbarW / 2;
     ctx.globalAlpha = scrollbar.alpha;
     ctx.fillStyle = SCROLLBAR_COLOR;
@@ -2439,12 +2836,44 @@ const draw = () => {
     }
   }
 
+  // 链接悬停反馈：Ctrl 悬停命中时在文字下方画一条主题强调色下划线（画在选区/搜索之上、光标之下）。
+  // 自动折行的链接视为同一个整体：同一链接在折行链各物理行上的片段一起画下划线，不随指针所在行变化。
+  if (hoverLinkRows > 0 && hoverLinkG1 > hoverLinkG0 && linkInteractionAllowed()) {
+    const shift = contentShiftX();
+    const underlineH = Math.max(1, Math.round(cellH * 0.08));
+    const hCols = snapshot.cols;
+    if (hCols > 0) {
+      ctx.fillStyle = LINK_HOVER_COLOR;
+      for (let i = 0; i < hoverLinkRows; i++) {
+        const rowStart = i * hCols;
+        const rowEnd = rowStart + hCols;
+        if (hoverLinkG1 <= rowStart) break;
+        if (hoverLinkG0 >= rowEnd) continue;
+        const lineNo = hoverLinkStartNo + i;
+        const screenRow = screenRowOfLineNo(layout, lineNo);
+        if (screenRow < 0) continue;
+        const hoverLine = lineAtScreenRow(screenRow);
+        if (!hoverLine || hoverLine.line_no !== lineNo) continue;
+        const c0 = Math.max(hoverLinkG0, rowStart) - rowStart;
+        const c1 = Math.min(hoverLinkG1, rowEnd) - rowStart;
+        if (c1 <= c0) continue;
+        ctx.fillRect(
+          gw + shift + c0 * cellW,
+          screenRow * cellH + cellH - underlineH,
+          (c1 - c0) * cellW,
+          underlineH,
+        );
+      }
+    }
+  }
+
   // 光标：永远最后绘制，保证盖在选区/搜索高亮之上。
   // 坐标严格取后端快照，不做 clamp / 自动滚底：历史上为掩盖光标错位加的兜底
   // （越界时画到末行并 term_scroll_to(0)）会在 resize/重绘瞬间主动搬动视口，
   // 反而造成「发现时位置已经错了」。越界那一帧干脆不画，等下一帧快照自愈。
   const cx = snapshot.cursor_x;
-  const cy = foldActive ? cursorScreenRow() : snapshot.cursor_y - snapshot.display_offset;
+  // 屏上行 = 实时底部坐标系光标行 + 滚动偏移（与 snapshot.lines 的行号窗口映射同源）
+  const cy = foldActive ? cursorScreenRow() : snapshot.cursor_y + snapshot.display_offset;
   const cursorVisible = foldActive
     ? cy >= 0 && cy < snapshot.rows
     : snapshot.display_offset === 0;
@@ -2503,7 +2932,8 @@ const loop = () => {
           const edges = visibleLineEdges();
           if (selection && edges) {
             selection.er = dir > 0 ? edges.first : edges.last;
-            selection.ec = dir > 0 ? 0 : snap.cols;
+            // 列选择保持焦点列不变，越界只延伸行范围
+            if (!selection.column) selection.ec = dir > 0 ? 0 : snap.cols;
           }
           scrollbar.lastTouch = performance.now();
           dirty = true;
@@ -2520,8 +2950,8 @@ const loop = () => {
             const edge = dir > 0 ? snap.lines[0] : snap.lines[snap.lines.length - 1];
             if (edge) {
               selection.er = edge.line_no;
-              // 向上越界选到边界行行首、向下越界选到行尾（与常见终端拖拽越界行为一致）
-              selection.ec = dir > 0 ? 0 : snap.cols;
+              // 流式选区向上越界选到边界行行首、向下越界选到行尾；列选择保持焦点列
+              if (!selection.column) selection.ec = dir > 0 ? 0 : snap.cols;
             }
           }
           scrollbar.lastTouch = performance.now();
@@ -2637,7 +3067,7 @@ const beginInput = (): boolean => {
   if (!atPromptLine()) return false;
   inputStartRow = snap.cursor_y;
   inputStartCol = snap.cursor_x;
-  const viewRow = inputStartRow - snap.display_offset;
+  const viewRow = inputStartRow + snap.display_offset;
   const line = lineAtSnapshotRow(snap, viewRow);
   inputStartLineNo = line ? line.line_no : -1;
   return true;
@@ -2696,6 +3126,14 @@ interface SubmittedCommandMark {
   text: string;
 }
 
+/** 提交的命令是否会清空屏幕：`clear` / `cls` 会让旧行号作废，
+ *  `clear -x` 等保留回滚历史的变体除外。 */
+const isClearCommand = (cmd: string): boolean => {
+  const m = /^\s*(?:clear|cls)\b(.*)$/i.exec(cmd);
+  if (!m) return false;
+  return !/(?:^|\s)-[A-Za-z]*x\b/i.test(m[1]);
+};
+
 /**
  * Enter 提交时落地命令粗体标记。定位以「光标处的真实画面」为准：命令紧贴光标左侧，
  * 起始行/列从当前快照的输入行反推，不用首字符落下时记录的起点——那一步可能赶上
@@ -2710,12 +3148,18 @@ const markSubmittedCommand = (overrideText?: string): SubmittedCommandMark | nul
   const span = readInputSpan();
   const text = overrideText ?? resolveSubmittedText(span);
   if (!text.trim()) return null;
+  // clear/cls 会清空屏幕并重置行号：先清掉按旧行号登记的竖线/折叠/高亮，
+  // 避免清屏帧未被后端识别（如 SSH、分包到达）时旧命令输出区间拖到新提示符（DEF-22）
+  if (isClearCommand(text) && sid) {
+    clearRegistrationsForClear(sid);
+    return null;
+  }
   // 画面完全读不出命令时（光标行只剩空白 / 采用候选后回显未到）退回输入起点；
   // 起点也未跟踪（例如空输入直接 Alt+N 采用候选）则以光标所在行、光标列为起点。
   let lineNo = span ? span.lineNo : inputStartLineNo;
   let c0 = span ? span.c0 : inputStartCol;
   if (!span && lineNo < 0) {
-    const viewRow = snap.cursor_y - snap.display_offset;
+    const viewRow = snap.cursor_y + snap.display_offset;
     const line = lineAtSnapshotRow(snap, viewRow);
     if (!line) return null;
     lineNo = line.line_no;
@@ -2748,8 +3192,8 @@ const readInputSpan = (): InputSpan | null => {
   // alt-screen（opencode/vim 等 TUI）下画面不是 shell 提示符，光标行是 TUI 内容：
   // 据此还原的「输入行」会污染 lineBuf 与 cd 跟踪（DEF-09）
   if (!snap || snap.is_alt) return null;
-  // 屏上行 = 光标绝对行 - 滚动偏移（滚动时 cursor_y 与 lines.row 不同坐标系）
-  const viewRow = snap.cursor_y - snap.display_offset;
+  // 屏上行 = 光标绝对行 + 滚动偏移（滚动时 cursor_y 与 lines.row 不同坐标系）
+  const viewRow = snap.cursor_y + snap.display_offset;
   const line = lineAtSnapshotRow(snap, viewRow);
   if (!line) return null;
   // 只看光标左侧：右侧可能是 PSReadLine 预测「幽灵文本」或行内编辑残留，不属于已输入命令
@@ -2800,7 +3244,7 @@ const resolveSubmittedText = (span: InputSpan | null): string => {
  */
 const syncLineBufFromGrid = (snap: TermSnapshot) => {
   if (inputStartRow < 0) return;
-  const viewRow = snap.cursor_y - snap.display_offset;
+  const viewRow = snap.cursor_y + snap.display_offset;
   const line = lineAtSnapshotRow(snap, viewRow);
   if (!line) return;
   // 不 trim：命令行末尾的空格是真实输入（`cd ` 后面的空格），截掉会让幽灵提示与光标
@@ -2855,15 +3299,30 @@ let imeEndedStamp = 0;
 /** compositionend 后 30ms 内丢弃补发的 input，避免同一段文本重复写入 PTY */
 let imeInputGuardUntil = 0;
 /**
- * 候选项：历史条目；cd 参数阶段的路径补全项只进入幽灵提示，不进候选列表。
- * 目录项只在提示层存在（不写历史、不可删），command 以当前 lineBuf 为前缀构造，
- * 这样「采纳 / 幽灵文字」都能沿用 item.command.slice(lineBuf.length) 的后缀计算。
+ * 候选项：历史条目；cd 参数阶段的路径补全项在幽灵模式只进入幽灵提示、
+ * 列表模式并入候选列表（目录项不写历史、不可删）。
+ * 目录/参数项的 command 以去前导空白的输入为前缀构造，与历史候选一致，
+ * 这样「采纳 / 幽灵文字」都按 suggestBaseLen() 的后缀计算，不受前导空格影响。
  */
 type SuggestItem = HistoryEntry & { kind?: "history" | "dir" };
+/** 候选项后缀裁剪长度：候选 command 均以去前导空白的输入为前缀 */
+const suggestBaseLen = (): number => lineBuf.trimStart().length;
+/** 输入行的前导空白：采纳候选后保留，保证 lineBuf 与屏幕光标列一致 */
+const leadingInputSpaces = (): string => lineBuf.slice(0, lineBuf.length - lineBuf.trimStart().length);
 const suggestions = ref<SuggestItem[]>([]);
 const sugIndex = ref(-1);
 /** 幽灵提示的唯一最佳条目：普通阶段取历史第一条，cd 参数阶段只取当前目录下最匹配的子目录 */
 const ghostItem = ref<SuggestItem | null>(null);
+/**
+ * 命令提示方式（设置项 suggestMode）：ghost=仅行内幽灵文字，list=仅候选列表，
+ * off=关闭命令历史/目录/参数提示。旧配置缺字段或非法值回落 ghost（与 Rust sanitize 一致）。
+ */
+const suggestMode = computed<"ghost" | "list" | "off">(() => {
+  const mode = cfg.config.suggestMode;
+  return mode === "ghost" || mode === "list" || mode === "off" ? mode : "ghost";
+});
+const showSuggestList = computed(() => suggestMode.value === "list");
+const showGhost = computed(() => suggestMode.value === "ghost");
 /**
  * 列表弹窗相对 .term-body 的定位（CSS px）。
  * - below（默认，光标下方空间够）：用 top 锚定顶边，高度变化时底边下移；
@@ -2918,9 +3377,11 @@ const passwordIndex = ref(-1);
 let passwordTyped = false;
 const sshKeys = useSshKeysStore();
 
-/** 当前浮层行数：密码候选优先，其次 cd 并列候选，最后历史候选（同一时刻只展示一种） */
+/** 当前浮层行数：密码候选优先，其次 cd 并列候选，最后列表模式的命令候选（同一时刻只展示一种） */
 const hintRowCount = () =>
-  passwordCandidates.value.length || cdChoices.value.length || suggestions.value.length;
+  passwordCandidates.value.length ||
+  cdChoices.value.length ||
+  (showSuggestList.value ? suggestions.value.length : 0);
 
 /** 拉取候选：秘钥库没有可用密码时不弹层，终端行为保持原样 */
 const loadPasswordCandidates = async (prompt: string) => {
@@ -3114,8 +3575,12 @@ const onAiKeydown = (e: KeyboardEvent) => {
   }
   if (e.ctrlKey && !e.altKey && !e.metaKey) {
     const key = e.key.toLowerCase();
+    // 输入法组字态下 WebView2 可能把 Ctrl+C 报成 "Process"/"Unidentified"，
+    // 按物理键位 KeyC 兜底并复位组字态，避免 AI 模式下中断无反应（DEF-66）
+    const isInterrupt = key === "c" || e.code === "KeyC";
     if (key === "v") void pasteFromClipboard(); // 粘贴进 AI 输入行
-    else if (key === "c") {
+    else if (isInterrupt) {
+      if (composing) resetImeComposing("ai_ctrl_c");
       if (ai.reply) ai.dismissReply();
       else ai.close();
     }
@@ -3136,11 +3601,12 @@ const onAiKeydown = (e: KeyboardEvent) => {
   }
 };
 
-/** 最佳条目「尚未输入的后半段」，以半透明幽灵文字叠在光标后提示 */
+/** 最佳条目「尚未输入的后半段」，以半透明幽灵文字叠在光标后提示；仅幽灵模式绘制 */
 const ghostText = computed(() => {
+  if (!showGhost.value) return "";
   const item = ghostItem.value;
   if (!item) return "";
-  return item.command.slice(lineBuf.length);
+  return item.command.slice(suggestBaseLen());
 });
 
 /**
@@ -3218,7 +3684,7 @@ const updateHintPos = () => {
   const gw = gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) * cellW;
   const cursorRow = cursorScreenRow();
   const cursorY =
-    (cursorRow >= 0 ? cursorRow : snapshot.cursor_y - snapshot.display_offset) * cellH;
+    (cursorRow >= 0 ? cursorRow : snapshot.cursor_y + snapshot.display_offset) * cellH;
   // 锚点 = 已输入内容末尾的空白格（该格尚未输入内容，与已输入文字紧贴，视觉上就是「接着往后写」）；
   // 与快照光标取较大者：shell 侧补全让行内容比缓冲更长时光标更靠右，仍以光标为准
   const endCol = typedEndCol(snapshot, cursorRow);
@@ -3266,6 +3732,7 @@ watch(
     // 会话换绑（SSH 重连等）：折叠视图本地视口/取行缓存复位，折叠注册状态按旧 id 已在 reconnect 清理
     resetFoldViewLocal();
     lastWatchSig = "";
+    lastClearSeq = 0;
     dirty = true;
   },
 );
@@ -3417,10 +3884,11 @@ const rankCdDirs = (names: string[], query: string): string[] => {
     .map((item) => item.name);
 };
 
-/** 把目录名转成候选项：command 以 lineBuf 为前缀，末尾过滤段用真实目录名替换 */
+/** 把目录名转成候选项：command 以去前导空白的输入为前缀，末尾过滤段用真实目录名替换 */
 const buildCdDirSuggestions = (names: string[], query: string): SuggestItem[] => {
   // 去掉用户已敲的末段（大小写可能与实际目录名不同），换成真实名字，保证后缀计算正确
-  const keep = query ? lineBuf.slice(0, Math.max(0, lineBuf.length - query.length)) : lineBuf;
+  const prefix = lineBuf.trimStart();
+  const keep = query ? prefix.slice(0, Math.max(0, prefix.length - query.length)) : prefix;
   return rankCdDirs(names, query).map((name, i) => ({
     id: -(DIR_SUGGEST_ID_BASE + i),
     command: keep + name,
@@ -3450,8 +3918,8 @@ const parseArgCtx = (prefix: string): ArgCtx | null => {
 /**
  * 参数级补全：按「首词命令 + 后续词」统计历史（不要求整条命令曾被完整输入过），
  * 取以当前参数前缀开头、且尚未完全输入的同名参数，按「累计次数 → 最近使用」排序。
- * 返回项的 command 以当前 lineBuf 为前缀构造，采纳/幽灵文字沿用
- * `item.command.slice(lineBuf.length)` 的后缀计算，不必另开一套接受逻辑。
+ * 返回项的 command 以去前导空白的输入为前缀构造，采纳/幽灵文字沿用
+ * `item.command.slice(suggestBaseLen())` 的后缀计算，不必另开一套接受逻辑。
  */
 const buildArgSuggestions = (ctx: ArgCtx, lineBufText: string): SuggestItem[] => {
   // 首次补全时兜底触发加载：本次可能返回空，加载完成后下一次按键即可用
@@ -3488,8 +3956,10 @@ const buildArgSuggestions = (ctx: ArgCtx, lineBufText: string): SuggestItem[] =>
 };
 
 /**
- * 异步补齐 cd 路径幽灵提示：抓到目录后取最匹配的一条作为幽灵文字。
- * 候选列表只放历史匹配，不混入当前目录内容，因此这里不改动列表。
+ * 异步补齐 cd 路径候选：抓到目录后取最匹配的一项。
+ * - 幽灵模式：作为行内幽灵文字（不回退历史），列表仍只放历史匹配；
+ * - 列表模式：目录候选并入候选列表（排在最前、按 command 去重并限制总条数），
+ *   这样隐藏幽灵文字后路径补全仍可选。
  */
 const scheduleCdDirSuggest = (prefix: string) => {
   const myVersion = ++dirFetchVersion;
@@ -3503,9 +3973,23 @@ const scheduleCdDirSuggest = (prefix: string) => {
       if (!target) return;
       const names = await fetchCdDirNames(target.dirPath);
       if (myVersion !== dirFetchVersion) return;
-      // cd 参数阶段的幽灵只取「当前目录下最匹配的子目录」，不回退历史：
       // 目录里没有匹配项时宁可不提示，也不把一条历史命令续写到正在输入的路径后面
       const dirItems = buildCdDirSuggestions(names, target.query);
+      if (showSuggestList.value) {
+        const historyItems = suggestions.value.filter((s) => s.kind !== "dir");
+        const merged = [...dirItems, ...historyItems]
+          .filter((item, i, arr) => arr.findIndex((x) => x.command === item.command) === i)
+          .slice(0, SUGGEST_MAX);
+        if (!merged.length) {
+          hideSuggest();
+          return;
+        }
+        suggestions.value = merged;
+        sugIndex.value = 0;
+        updateHintPos();
+        return;
+      }
+      if (!showGhost.value) return;
       const best = dirItems[0] ?? null;
       if (!best && !suggestions.value.length) {
         hideSuggest();
@@ -3541,6 +4025,12 @@ const refreshSuggest = () => {
   }
   // Shell 增强会话的补全由 ble.sh 在 shell 侧完成，这里整体让位（密码候选走独立分支，不受影响）
   if (bleCompletes.value) {
+    hideSuggest();
+    return;
+  }
+  // 关闭命令提示：不展示历史/目录/参数建议，也不拦截相关按键；
+  // 密码候选与 cd 并列目录选择走独立分支，不受此项影响。
+  if (suggestMode.value === "off") {
     hideSuggest();
     return;
   }
@@ -3581,10 +4071,11 @@ const refreshSuggest = () => {
   if (!isCdPrefix(prefix)) {
     const argCtx = parseArgCtx(prefix);
     if (argCtx) {
-      const items = buildArgSuggestions(argCtx, lineBuf);
+      const items = buildArgSuggestions(argCtx, prefix);
       suggestions.value = items;
       sugIndex.value = items.length ? 0 : -1;
-      ghostItem.value = items[0] ?? null;
+      // 列表模式不维护幽灵项：避免「列表高亮 A、Alt+Enter 执行幽灵 B」的歧义
+      ghostItem.value = showGhost.value ? items[0] ?? null : null;
       if (items.length) updateHintPos();
       else hideSuggest();
       return;
@@ -3618,10 +4109,10 @@ const refreshSuggest = () => {
   // 视觉上像把 cd 和内容粘在一起），列表仍照常列历史。
   const cdCmd = isCdPrefix(prefix);
   const cdStage = cdCmd && /\s/.test(prefix);
-  ghostItem.value = cdCmd ? null : hits[0] ?? null;
+  ghostItem.value = showGhost.value && !cdCmd ? hits[0] ?? null : null;
   if (hits.length || ghostItem.value) updateHintPos();
 
-  // 列表仍只列历史匹配；cd 参数阶段额外异步列目录刷新幽灵文字
+  // 普通阶段列表只列历史匹配；cd 参数阶段再异步补目录候选（幽灵模式写幽灵文字，列表模式并入列表）
   if (cdStage) scheduleCdDirSuggest(prefix);
 };
 
@@ -3631,7 +4122,33 @@ watch(bleCompletes, (on) => {
   else refreshSuggest();
 });
 
-/** ↑/↓ 在候选间循环切换 */
+/**
+ * 提示方式切换后立即生效（无需重启终端）：先收起旧模式的浮层，解除关闭态，
+ * 再按当前输入内容重建当前模式下的提示。关闭模式直接收起且不再弹出。
+ */
+watch(suggestMode, () => {
+  suggestDismissed = false;
+  hideSuggest();
+  refreshSuggest();
+});
+
+/**
+ * 当前提示模式下会被「Alt+Enter / Alt+L / →」采用的条目：
+ * - 幽灵模式：当前幽灵项（↑↓ 循环会同步更新），缺失时回退列表当前项；
+ * - 列表模式：只认候选列表高亮项，绝不与隐藏幽灵项混用；
+ * - 关闭模式：无。
+ */
+const activeSuggestItem = (): SuggestItem | null => {
+  if (suggestMode.value === "ghost") {
+    return ghostItem.value ?? suggestions.value[sugIndex.value] ?? null;
+  }
+  if (suggestMode.value === "list") {
+    return suggestions.value[sugIndex.value] ?? null;
+  }
+  return null;
+};
+
+/** ↑/↓ 在候选间循环切换（幽灵模式与列表模式均保留） */
 const moveSuggest = (delta: number) => {
   const n = suggestions.value.length;
   if (!n) return;
@@ -3645,8 +4162,8 @@ const moveSuggest = (delta: number) => {
 const acceptItem = (item: SuggestItem | null | undefined) => {
   if (!props.sessionId || !item) return;
   onActualInput();
-  const suffix = item.command.slice(lineBuf.length);
-  lineBuf = item.command;
+  const suffix = item.command.slice(suggestBaseLen());
+  lineBuf = leadingInputSpaces() + item.command;
   dismissSuggest("accept");
   if (suffix) {
     // 保存写入 Promise：紧接着的 Enter 排在其后才不会提交半截命令，
@@ -3675,12 +4192,12 @@ const acceptSuggest = (idx = sugIndex.value) => {
 const acceptAndSubmitSuggest = (idx?: number) => {
   if (!props.sessionId) return;
   onActualInput();
-  // 未指定下标（Alt+Enter）：执行幽灵提示的最佳条目（cd 阶段可能是路径补全），
-  // 没有幽灵时退回列表选中项；Alt+数字指定下标时严格执行该条列表候选。
+  // 未指定下标（Alt+Enter）：按当前提示模式取唯一可见的当前条目（幽灵模式取幽灵项，
+  // 列表模式取高亮项）；Alt+数字指定下标时严格执行该条列表候选。
   const item =
     idx === undefined
-      ? ghostItem.value ?? suggestions.value[sugIndex.value]
-      : suggestions.value[idx] ?? ghostItem.value;
+      ? activeSuggestItem()
+      : suggestions.value[idx] ?? (showGhost.value ? ghostItem.value : null);
   if (!item) {
     // 候选恰好在本次 keydown 前失效：按普通回车提交当前输入，绝不静默吞键
     ct("ENTER_SUGGEST_FALLBACK");
@@ -3695,8 +4212,8 @@ const acceptAndSubmitSuggest = (idx?: number) => {
     }).catch(() => {});
     return;
   }
-  const suffix = item.command.slice(lineBuf.length);
-  lineBuf = item.command;
+  const suffix = item.command.slice(suggestBaseLen());
+  lineBuf = leadingInputSpaces() + item.command;
   dismissSuggest("submit-suggest");
   markSubmittedCommand();
   rememberHistoryLine();
@@ -3805,30 +4322,60 @@ const onActualInput = () => {
   scrollToPrompt();
 };
 
+/** 复位输入法组字态：Esc / Alt+H / Ctrl+C / 右键菜单 Esc 共用，避免 composing 卡住吞掉后续按键 */
+const resetImeComposing = (reason: string) => {
+  composing = false;
+  imeEndedAt = 0;
+  imeEndedStamp = 0;
+  imeInputGuardUntil = Date.now() + 30;
+  if (imeEl.value) imeEl.value.value = "";
+  ct(`IME_DISMISS ${reason}`);
+};
+
 const onKeydown = (e: KeyboardEvent) => {
   // SSH 断开态：会话已不存在，忽略全部按键（遮罩接管交互，重连后恢复输入）
   if (props.disconnected) return;
+  // Ctrl+C 是中断信号而非文本输入：中文输入法组字态或 WebView2 给控制键打 keyCode=229 时，
+  // 若被下方组字守卫拦下，编译中按 Ctrl+C 将完全无反应（0x03 根本不写 PTY）。
+  // 输入法组字时 WebView2 可能把 e.key 报成 "Process"/"Unidentified"，
+  // 故同时按物理键位 KeyC 兜底识别。
+  const isInterrupt =
+    e.ctrlKey &&
+    !e.altKey &&
+    !e.metaKey &&
+    (e.key.toLowerCase() === "c" ||
+      ((e.keyCode === 229 || e.key === "Process" || e.key === "Unidentified") &&
+        e.code === "KeyC"));
   // 组字中按 Esc / Alt+H 关闭候选窗：部分输入法不会补发 compositionend，
   // 若不在此时复位组字状态，后续所有按键都会被下面的 composing 分支吞掉。
   // 不 preventDefault，把 Esc 交还输入法完成取消组字。
   const isDismissKey = e.key === "Escape" || (e.altKey && e.key.toLowerCase() === "h");
-  if (composing && isDismissKey) {
-    composing = false;
-    imeEndedAt = 0;
-    imeEndedStamp = 0;
-    imeInputGuardUntil = Date.now() + 30;
-    if (imeEl.value) imeEl.value.value = "";
-    ct("IME_DISMISS composing_reset");
-    return;
+  if (composing && (isDismissKey || isInterrupt)) {
+    resetImeComposing(isInterrupt ? "ctrl_c" : "composing_reset");
+    if (isDismissKey) return;
   }
   // IME 组字中（拼音/仮名尚未上屏）：不能 preventDefault，否则输入法候选窗与上屏被打断，
-  // 表现为「无法输入中文」。keyCode 229 是部分浏览器组字期间 keydown 的标记。
-  // 例外：空格。部分输入法（如微软拼音）在「无组字」状态下也会给空格打上 229/isComposing，
-  // 按 229 一律丢弃会导致命令行里敲不出空格（表现为「按空格光标不前进」）；
-  // 组件自己的 composing 标记才是组字权威（compositionstart/end 维护），
-  // 没有真实组字时空格照常作为普通字符下发，组字中仍由 composing 拦下。
+  // 表现为「无法输入中文」。组件自己的 composing 标记才是组字权威（compositionstart/end 维护）。
+  // 微软拼音等输入法在「无组字」状态下也会给空格、Enter、Backspace、方向键打上 229/isComposing，
+  // 若按 229 一律丢弃，这些键就会无反应（DEF-65）：仅在无真实组字时放行控制/编辑键，
+  // 组字候选期间的 "Process"/"Unidentified" 等仍交还输入法处理。
+  // Ctrl+C 例外：中断信号须穿透组字态，否则卡在 composing 时无法终止前台程序。
   if (composing) return;
-  if ((e.isComposing || e.keyCode === 229) && e.key !== " ") return;
+  if (!isInterrupt && (e.isComposing || e.keyCode === 229)) {
+    const isEditOrControlKey =
+      e.key === " " ||
+      e.key === "Enter" ||
+      e.key === "Backspace" ||
+      e.key === "Delete" ||
+      e.key === "Tab" ||
+      e.key === "Escape" ||
+      e.key === "Home" ||
+      e.key === "End" ||
+      e.key === "PageUp" ||
+      e.key === "PageDown" ||
+      e.key.startsWith("Arrow");
+    if (!isEditOrControlKey) return;
+  }
   // 用回车从输入法候选窗选词：compositionend 会紧跟一个 Enter keydown，必须吞掉。
   // 只在「刚有文本上屏」+「与 compositionend 属于同一手势」时吞一次：
   // 选词上屏（空格/数字）后用户紧接着按下的真实回车是独立手势，不能被误吞；
@@ -3882,7 +4429,8 @@ const onKeydown = (e: KeyboardEvent) => {
     // 可见区域第一行/最后一行的内容行号（不能用屏上行 0..rows-1：回看历史时 lid 会变成负数）；
     // 折叠态按虚拟视口可见行取首尾，避免把隐藏区间也纳入选区
     const edges = visibleLineEdges();
-    selection = edges ? { sr: edges.first, sc: 0, er: edges.last, ec: cols - 1 } : null;
+    // 选区终点为排他列：用 cols 才能覆盖末行最后一列（与三击整行一致）
+    selection = edges ? { sr: edges.first, sc: 0, er: edges.last, ec: cols } : null;
     dirty = true; // 标脏后由 rAF 循环统一重绘（无 rerender 这类同步重绘入口）
     return;
   }
@@ -3981,21 +4529,22 @@ const onKeydown = (e: KeyboardEvent) => {
     }
     closeCdChoice();
   }
-  // 历史提示（幽灵 + 列表同时展示）激活时：Alt+Enter 采用并执行、Alt+J/K（↑↓）切换候选、
-  // Alt+L（→）补全、Alt+H 取消提示、Delete 从历史删除；
-  // 列表额外让 Alt+1..9 直接采用并执行对应条目；普通 Enter 不拦截，按终端语义直接提交当前输入。
-  // Tab 不拦截：始终透传给 shell 原生补全（用户需要 bash 式 Tab 补全）；采用候选用 → / Alt+L
-  if (suggestions.value.length || ghostItem.value) {
+  // 命令提示激活时（关闭模式不进入）：Alt+Enter 采用并执行当前提示、↑↓/Alt+J·K 切换候选、
+  // Alt+L（→）采用当前提示、Alt+H/Esc 取消提示；列表模式额外支持 Alt+1..9 直接执行与
+  // Delete 删除历史项（幽灵模式不显示列表与编号，不开放这两项）。普通 Enter 不拦截，
+  // 按终端语义直接提交当前输入；Tab 始终透传给 shell 原生补全，采用候选用 → / Alt+L。
+  if (suggestMode.value !== "off" && (suggestions.value.length || ghostItem.value)) {
     if (e.key === "Enter" && e.altKey) {
       e.preventDefault();
       e.stopPropagation();
       acceptAndSubmitSuggest();
       return;
     }
-    // Alt+1..9：直接采用并立即执行第 N 条候选；编号显示在候选项右侧，
+    // Alt+1..9（列表模式）：直接采用并立即执行第 N 条候选；编号显示在候选项右侧，
     // 用物理键位 e.code 判定，避免 Alt+数字在不同键盘布局下 e.key 变形；
     // 只对实际存在的候选拦截，超出列表长度的 Alt+N 仍交给终端（shell 的数字参数键）。
     if (
+      showSuggestList.value &&
       e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey &&
       /^Digit[1-9]$/.test(e.code)
     ) {
@@ -4010,7 +4559,7 @@ const onKeydown = (e: KeyboardEvent) => {
     if ((e.key === "ArrowRight" && !e.altKey) || (e.altKey && e.key.toLowerCase() === "l")) {
       e.preventDefault();
       e.stopPropagation();
-      acceptItem(ghostItem.value ?? suggestions.value[sugIndex.value]);
+      acceptItem(activeSuggestItem());
       return;
     }
     // Alt+H / Esc：只关闭提示，保留已输入内容。Esc 不再把 ESC 发给 shell：
@@ -4025,7 +4574,7 @@ const onKeydown = (e: KeyboardEvent) => {
       return;
     }
     const isAltJK = e.altKey && (e.key.toLowerCase() === "j" || e.key.toLowerCase() === "k");
-    // ↑/↓ 与 Alt+J/K：在候选列表内循环，幽灵文字跟随选中项
+    // ↑/↓ 与 Alt+J/K：在候选列表内循环，幽灵文字跟随选中项（幽灵模式同样保留循环）
     if (isAltJK || e.key === "ArrowUp" || e.key === "ArrowDown") {
       e.preventDefault();
       e.stopPropagation();
@@ -4035,8 +4584,8 @@ const onKeydown = (e: KeyboardEvent) => {
       moveSuggest(dir);
       return;
     }
-    // Delete：删除当前选中的候选历史（目录补全不是历史条目，不可删）
-    if (e.key === "Delete" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    // Delete（列表模式）：删除当前选中的候选历史（目录补全不是历史条目，不可删）
+    if (showSuggestList.value && e.key === "Delete" && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault();
       e.stopPropagation();
       removeSuggest(sugIndex.value);
@@ -4150,7 +4699,7 @@ const onKeydown = (e: KeyboardEvent) => {
     // 光标必须停在输入行末尾：按过 ← / Home 后再输入时，缓冲仍按「逐字追加」记录，
     // 与 shell 行上的实际内容不再对应，按字符数退格会删坏命令，一律不改写。
     const cursorRowLine = liveBottom
-      ? lineAtSnapshotRow(snapshot!, snapshot!.cursor_y - snapshot!.display_offset)
+      ? lineAtSnapshotRow(snapshot!, snapshot!.cursor_y + snapshot!.display_offset)
       : null;
     const atLineEnd =
       !!cursorRowLine && !rowSubText(cursorRowLine.runs, snapshot!.cursor_x, cols).trim();
@@ -4202,9 +4751,17 @@ const onKeydown = (e: KeyboardEvent) => {
     // Ctrl/Alt+Backspace 是删词：缓冲只退了一格，已不再等于命令行
     if (e.ctrlKey || e.altKey || e.metaKey) bufferStale = true;
     refreshSuggest();
-  } else if (e.key === "Escape" || (e.ctrlKey && e.key.toLowerCase() === "c")) {
+  } else if (e.key === "Escape" || isInterrupt) {
     // Esc / Ctrl+C：放弃当前行，清空采集缓冲（近似处理，shell 行编辑可能已改动缓冲）。
     // 列表可见时的 Esc 已在上面被「只关闭候选」分支拦下，这里只处理列表不可见的情况。
+    // 视口停在历史上方时先滚回光标：否则中断后不再有新输出把画面带回底部，
+    // 明明已发 0x03 却看不到提示符，观感等同「Ctrl+C 无反应」。
+    scrollToPrompt();
+    // Esc 清除列选择（普通流式选区保持既有行为）
+    if (e.key === "Escape" && selection?.column) {
+      selection = null;
+      dirty = true;
+    }
     lineBuf = "";
     resetInputTracking();
     if (e.key === "Escape") dismissSuggest("esc-line");
@@ -4251,7 +4808,8 @@ const onKeydown = (e: KeyboardEvent) => {
   const sendKey = () => {
     invoke("handle_input", {
       sessionId: props.sessionId,
-      key: e.key,
+      // 组字态下 e.key 可能是 "Process"：后端只认单字符键名，中断统一归一化为 "c"
+      key: isInterrupt ? "c" : e.key,
       ctrl: e.ctrlKey,
       alt: e.altKey,
       shift: e.shiftKey,
@@ -4287,9 +4845,8 @@ const onKeydown = (e: KeyboardEvent) => {
     /** 按用户原文提交：先补上被推迟的登记（粗体段 + 历史），再发回车 */
     const submitOriginal = () => {
       markSubmittedCommand();
-      commitHistoryLine();
-      // 未改写：按用户输入的原目标推算基准目录（失准时最多匹配不到，不会误进目录）
-      advanceCdBase(fallbackTarget);
+      // 未改写：按用户输入的原目标登记目录（失准时最多匹配不到，不会误进目录）
+      commitHistoryLine(fallbackTarget ?? undefined);
       suggestDismissed = false;
       sendKey();
     };
@@ -4370,6 +4927,8 @@ const onCompositionEnd = (e: CompositionEvent) => {
   // IME 上屏的文本同样属于命令行输入，记录起点以便 Enter 时从画面还原完整命令
   beginInput();
   rememberTypedText(text);
+  // 密码提示期间用户通过 IME 手输：此后 Enter 交还终端，不采用凭据候选覆盖
+  if (passwordCandidates.value.length) passwordTyped = true;
   invoke("write_session", { sessionId: props.sessionId, text }).catch(() => {});
 };
 
@@ -4477,6 +5036,214 @@ const rowSubText = (runs: RunSnapshot[], c0: number, c1: number): string => {
   return out;
 };
 
+// ===== 终端链接 Ctrl+悬停 / Ctrl+左键跳转 =====
+
+/** 命中的链接片段（共享 scratch，调用方立即消费，不可跨查询保存引用） */
+interface LinkHit {
+  /** 命中物理行绝对行号（点击时据此重新收集折行链） */
+  lineNo: number;
+  /** 命中物理行内局部片段列 [c0,c1)（点击时用来定位完整链接） */
+  c0: number;
+  c1: number;
+  kind: number;
+  /** 所属折行链首行绝对行号与链行数（悬停时把整条链接的折行所有片段一起画下划线） */
+  chainStartNo: number;
+  chainRows: number;
+  /** 完整链接在整条折行链上的全局显示列 [g0,g1) */
+  g0: number;
+  g1: number;
+}
+const linkHitScratch: LinkHit = {
+  lineNo: 0,
+  c0: 0,
+  c1: 0,
+  kind: 0,
+  chainStartNo: 0,
+  chainRows: 0,
+  g0: 0,
+  g1: 0,
+};
+
+/** 链接交互是否可生效：普通屏幕、非鼠标上报、非选区/滚动条拖拽、未断开且无 AI 覆盖层 */
+const linkInteractionAllowed = (): boolean =>
+  !!snapshot &&
+  !snapshot.is_alt &&
+  !!props.sessionId &&
+  !props.disconnected &&
+  !aiActive.value &&
+  !mouseReporting() &&
+  !selecting &&
+  !draggingScrollbar &&
+  mouseReportButton === null;
+
+/**
+ * 指针坐标 → 命中的链接片段（未命中返回 null）。
+ * 命中测试复用行内容指纹缓存的链接表（不跑正则），列换算与 cellFromEvent 一致：
+ * 扣除 gutter 与折叠缩进后落在 [c0,c1) 即命中。路径按语法识别并尝试用本机默认程序打开，
+ * 不做 SSH 远端 / SFTP 解析；本机不存在时 local_open 返回失败，前端仅记控制台。
+ */
+const findLinkAtPoint = (clientX: number, clientY: number, rectArg?: DOMRect): LinkHit | null => {
+  const snap = snapshot;
+  const sid = props.sessionId;
+  const rect = rectArg ?? canvasEl.value?.getBoundingClientRect();
+  if (!snap || !sid || !rect) return null;
+  const x = clientX - rect.left;
+  const y = clientY - rect.top;
+  if (x < 0 || y < 0 || x >= rect.width || y >= rect.height) return null;
+  const row = Math.floor(y / cellH);
+  if (row < 0 || row >= rows) return null;
+  const col =
+    Math.floor(x / cellW) -
+    gutterChars(panel.showLineNumbers, panel.showTimestamps, lineNoWidth) -
+    contentShiftCells();
+  if (col < 0) return null;
+  const line = lineAtScreenRow(row);
+  if (!line) return null;
+  let links: Int32Array;
+  const chainTarget = collectWrapChain(line);
+  let chainStartNo = line.line_no;
+  let chainRows = 1;
+  let wrappedChain = false;
+  if (chainTarget < 0) {
+    links = getTerminalLinks(sid, line.runs);
+  } else {
+    links = getWrappedTerminalLinks(sid, wrapChainBuf, chainTarget, snap.cols);
+    chainStartNo = wrapChainBuf[0].line_no;
+    chainRows = wrapChainBuf.length;
+    wrappedChain = chainRows > 1;
+  }
+  for (let i = 0; i < links.length; i += 3) {
+    const c0 = links[i];
+    const c1 = links[i + 1];
+    if (col < c0) break; // 片段按 c0 升序，后面的不会再覆盖当前列
+    if (col < c1) {
+      // 折行链上的链接整体识别：取完整链接的全局列跨度，悬停时同一链接所有折行片段一起下划线
+      let g0 = c0;
+      let g1 = c1;
+      if (wrappedChain) {
+        const span = getWrappedTerminalLinkSpan(sid, wrapChainBuf, chainTarget, c0, snap.cols);
+        if (span.length >= 3) {
+          g0 = span[0];
+          g1 = span[1];
+        } else {
+          g0 = chainTarget * snap.cols + c0;
+          g1 = chainTarget * snap.cols + c1;
+        }
+      }
+      linkHitScratch.lineNo = line.line_no;
+      linkHitScratch.c0 = c0;
+      linkHitScratch.c1 = c1;
+      linkHitScratch.kind = links[i + 2];
+      linkHitScratch.chainStartNo = chainStartNo;
+      linkHitScratch.chainRows = chainRows;
+      linkHitScratch.g0 = g0;
+      linkHitScratch.g1 = g1;
+      return linkHitScratch;
+    }
+  }
+  return null;
+};
+
+/** 更新悬停链接（传 null 清除）：整条链接的折行链坐标不变则跳过（在折行各片段间移动不重绘/抖动） */
+const applyLinkHover = (hit: LinkHit | null): void => {
+  const canvas = canvasEl.value;
+  if (!hit) {
+    clearHoverVisual();
+    return;
+  }
+  if (
+    hoverLinkStartNo === hit.chainStartNo &&
+    hoverLinkRows === hit.chainRows &&
+    hoverLinkG0 === hit.g0 &&
+    hoverLinkG1 === hit.g1 &&
+    hoverLinkKind === hit.kind
+  ) {
+    return;
+  }
+  hoverLinkStartNo = hit.chainStartNo;
+  hoverLinkRows = hit.chainRows;
+  hoverLinkG0 = hit.g0;
+  hoverLinkG1 = hit.g1;
+  hoverLinkKind = hit.kind;
+  if (canvas && canvas.style.cursor !== "pointer") canvas.style.cursor = "pointer";
+  dirty = true;
+};
+
+/** 清除悬停链接与手型光标（松开 Ctrl / 移出画布 / 失焦 / 滚动与尺寸变化 / 卸载时调用） */
+const clearLinkHover = (): void => {
+  applyLinkHover(null);
+};
+
+/** 记录指针坐标与是否落在画布内（由 window mousemove 维护，松开/按下 Ctrl 时据此重算悬停） */
+const updateHoverPointer = (clientX: number, clientY: number, rect: DOMRect): void => {
+  hoverPointerX = clientX;
+  hoverPointerY = clientY;
+  hoverPointerKnown = true;
+  hoverPointerOnCanvas =
+    clientX >= rect.left && clientX < rect.right && clientY >= rect.top && clientY < rect.bottom;
+};
+
+/** 按最近指针位置与 Ctrl 状态重算悬停（指针不动时按下/松开 Ctrl、快照刷新也即时生效） */
+const syncLinkHoverAtPointer = (rect?: DOMRect): void => {
+  if (!ctrlHeld || !hoverPointerKnown || !hoverPointerOnCanvas || !linkInteractionAllowed()) {
+    applyLinkHover(null);
+    return;
+  }
+  applyLinkHover(findLinkAtPoint(hoverPointerX, hoverPointerY, rect));
+};
+
+/** Ctrl+左键打开命中链接：URL 走系统默认浏览器，本机路径走既有 local_open（失败只记控制台） */
+const openTerminalLink = (hit: LinkHit): void => {
+  const sid = props.sessionId;
+  const snap = snapshot;
+  if (!sid || !snap) return;
+  const line = getLineEntry(hit.lineNo);
+  if (!line) return;
+  // 折行链上的链接可能跨物理行：按整条逻辑行取完整目标，避免只打开续行上的半截路径 / URL
+  let target = "";
+  const chainTarget = collectWrapChain(line);
+  if (chainTarget < 0) target = rowSubText(line.runs, hit.c0, hit.c1);
+  else target = getWrappedTerminalLinkTarget(wrapChainBuf, chainTarget, hit.c0, snap.cols);
+  if (!target) return;
+  if (hit.kind === LINK_KIND_URL) {
+    void openUrl(target).catch((err) => console.warn("打开 URL 失败:", target, err));
+  } else {
+    invoke("local_open", { path: target }).catch((err) =>
+      console.warn("打开本地路径失败:", target, err),
+    );
+  }
+};
+
+/** Ctrl 按下：即便指针静止在链接上也要立刻显示下划线与手型 */
+const onLinkModifierKeyDown = (e: KeyboardEvent): void => {
+  if (e.key !== "Control") return;
+  ctrlHeld = true;
+  syncLinkHoverAtPointer();
+};
+/** Ctrl 松开（含另一枚 Ctrl 仍按住的情形由 e.ctrlKey 给出）：即时收起悬停反馈 */
+const onLinkModifierKeyUp = (e: KeyboardEvent): void => {
+  if (e.key !== "Control") return;
+  ctrlHeld = e.ctrlKey;
+  syncLinkHoverAtPointer();
+};
+const onLinkWindowBlur = (): void => {
+  ctrlHeld = false;
+  hoverPointerOnCanvas = false;
+  clearLinkHover();
+};
+const onCanvasMouseLeave = (e: MouseEvent): void => {
+  // 指针移入光标处的 1px IME 承载层时仍落于画布矩形内，不算移出（避免悬停下划线闪断）
+  const canvas = canvasEl.value;
+  if (canvas) {
+    const rect = canvas.getBoundingClientRect();
+    if (e.clientX >= rect.left && e.clientX < rect.right && e.clientY >= rect.top && e.clientY < rect.bottom) {
+      return;
+    }
+  }
+  hoverPointerOnCanvas = false;
+  clearLinkHover();
+};
+
 /** 双击选词：以点击列为中心向两侧扩展至空白/行界 */
 const selectWord = (row: number, col: number) => {
   if (!snapshot) return;
@@ -4509,13 +5276,18 @@ const selectWord = (row: number, col: number) => {
   dirty = true;
 };
 
-/** 选区归一化（anchor→focus 按 (行,列) 字典序），供绘制与复制共用 */
+/** 选区归一化：流式按 (行,列) 字典序，列选择按行/列各自取最小最大（与拖拽方向无关） */
 const normSelection = () => {
   if (!selection) return null;
   let r0 = selection.sr,
     c0 = selection.sc,
     r1 = selection.er,
     c1 = selection.ec;
+  if (selection.column) {
+    if (r0 > r1) [r0, r1] = [r1, r0];
+    if (c0 > c1) [c0, c1] = [c1, c0];
+    return { r0, c0, r1, c1, column: true };
+  }
   if (r0 > r1 || (r0 === r1 && c0 > c1)) {
     const tr = r0,
       tc = c0;
@@ -4524,7 +5296,23 @@ const normSelection = () => {
     r1 = tr;
     c1 = tc;
   }
-  return { r0, c0, r1, c1 };
+  return { r0, c0, r1, c1, column: false };
+};
+
+/** 列选择把落在双宽字符中间的光标列吸附到字符起点，避免高亮/复制切出半个汉字 */
+const snapColumnToChar = (line: RowLine | null, col: number): number => {
+  if (!line) return col;
+  let c = 0;
+  for (const run of line.runs) {
+    for (const ch of run.text) {
+      const w = isWide(ch.codePointAt(0) ?? 0) ? 2 : 1;
+      if (c === col) return col;
+      if (c < col && col < c + w) return c;
+      c += w;
+      if (c > col) return c;
+    }
+  }
+  return col;
 };
 
 /** mouseup 时一次性拼接选区文本并写剪贴板（热路径外，仅释放时执行一次） */
@@ -4532,8 +5320,24 @@ const copySelection = () => {
   const n = normSelection();
   if (!n || !snapshot) return;
   const snap = snapshot; // 固定引用，供 .find 回调闭包安全访问
+  if (n.column) {
+    // 列选择：按可见行顺序逐行取固定列区间，保留行内空格以维持列对齐；
+    // 自动折行续行按独立行输出，折叠条与隐藏行不进入剪贴板
+    const texts: string[] = [];
+    for (const line of visibleLinesForOps(snap)) {
+      const ln = line.line_no;
+      if (ln < n.r0 || ln > n.r1) continue;
+      texts.push(rowSubText(line.runs, n.c0, n.c1));
+    }
+    const text = texts.join("\n");
+    if (text) invoke("write_clipboard_text", { text }).catch(() => {});
+    return;
+  }
   const parts: string[] = [];
-  const sliceSel = (line: RowLine, ln: number): string => {
+  const seps: string[] = [];
+  let prevLineNo = -1;
+  let prevWrapped = false;
+  const sliceSel = (line: RowLine, ln: number, trimTrailing: boolean): string => {
     let cs: number, ce: number;
     if (n.r0 === n.r1) {
       cs = n.c0;
@@ -4550,7 +5354,21 @@ const copySelection = () => {
     }
     // 去行尾空白（可在设置中关闭），贴近常见终端复制习惯
     const raw = rowSubText(line.runs, cs, ce);
-    return cfg.config.copyTrimTrailing ? raw.replace(/[ \t]+$/, "") : raw;
+    return trimTrailing && cfg.config.copyTrimTrailing ? raw.replace(/[ \t]+$/, "") : raw;
+  };
+  /** 追加一段选中文本：自动折行的续行直接拼回上一行（不插 \n，也不含 ↪ 标识），真实换行仍用 \n */
+  const pushLine = (line: RowLine | null, ln: number): void => {
+    const continuation = prevLineNo >= 0 && prevWrapped && ln === prevLineNo + 1;
+    seps.push(prevLineNo < 0 ? "" : continuation ? "" : "\n");
+    if (line) {
+      // 折行首段后面还有续行时保留行内空格，避免拼接后词间空格丢失
+      parts.push(sliceSel(line, ln, !line.wrapped));
+      prevWrapped = line.wrapped;
+    } else {
+      parts.push("");
+      prevWrapped = false;
+    }
+    prevLineNo = ln;
   };
   const layout = ensureFoldLayout();
   if (layout.folds.length > 0) {
@@ -4559,20 +5377,16 @@ const copySelection = () => {
       const line = lineAtScreenRow(r);
       if (!line) continue;
       if (line.line_no < n.r0 || line.line_no > n.r1) continue;
-      parts.push(sliceSel(line, line.line_no));
+      pushLine(line, line.line_no);
     }
   } else {
     for (let ln = n.r0; ln <= n.r1; ln++) {
       // 按绝对内容行号定位当前可见行；视口外行（已滚出）补空
-      const line = snap.lines.find((l) => l.line_no === ln);
-      if (!line) {
-        parts.push("");
-        continue;
-      }
-      parts.push(sliceSel(line, ln));
+      pushLine(snap.lines.find((l) => l.line_no === ln) ?? null, ln);
     }
   }
-  const text = parts.join("\n");
+  let text = "";
+  for (let i = 0; i < parts.length; i++) text += seps[i] + parts[i];
   // 写剪贴板同样走 Rust 原生实现，避免 WebView 的网页 clipboard 权限策略
   if (text) invoke("write_clipboard_text", { text }).catch(() => {});
 };
@@ -4675,7 +5489,10 @@ const buildMarkInputs = (): CharMarkInput[] | null => {
     const ln = line.line_no;
     if (ln < n.r0 || ln > n.r1) continue;
     let c0: number, c1: number;
-    if (n.r0 === n.r1) {
+    if (n.column) {
+      c0 = n.c0;
+      c1 = n.c1;
+    } else if (n.r0 === n.r1) {
       c0 = n.c0;
       c1 = n.c1;
     } else if (ln === n.r0) {
@@ -4698,8 +5515,8 @@ const buildMarkInputs = (): CharMarkInput[] | null => {
     });
   }
   if (!out.length) return null;
-  // 单行选区：连同缓冲区里所有同串一起标（去掉首尾空白；纯空白 / 单字符不展开）
-  if (n.r0 === n.r1) {
+  // 单行流式选区：连同缓冲区里所有同串一起标（去掉首尾空白；纯空白 / 单字符不展开）
+  if (n.r0 === n.r1 && !n.column) {
     const line = lines.find((l) => l.line_no === n.r0);
     const sel = line ? rowSubText(line.runs, n.c0, n.c1).trim() : "";
     if (sel.length >= 2) {
@@ -4898,26 +5715,30 @@ const rememberHistoryLine = (cdTarget?: string) => {
   if (!trimmed) return;
   // 嵌套 SSH：本会话后续 cd 属于内层主机，旧跟踪目录属于外层主机，不可沿用。
   // 重置后加号新建走「明确回退到源 tab 创建时目录」，不再把外层路径传给内层连接（DEF-09）。
-  if (/^\s*ssh\s+\S/i.test(trimmed) && props.sessionId) clearSessionCwd(props.sessionId);
+  // 主机级记忆（hostCwd）同理失效，否则内层目录会污染外层主机的新会话起始目录（DEF-69）。
+  if (/^\s*ssh\s+\S/i.test(trimmed) && props.sessionId) {
+    clearSessionCwd(props.sessionId);
+    clearHostCwd(props.hostId);
+  }
   history.add(cmd, props.sessionId, currentShell.value);
   if (!props.sessionId) return;
   const target = cdTarget ?? extractCdTarget(cmd, currentShell.value);
   if (target === null) return;
+  const sid = props.sessionId;
   // 目录跟踪与「文件面板跟随」开关解耦：固定需要在面板关闭 / 用户关掉跟随时也记住 cd。
-  // 先补齐基准目录（SSH 取 sftp home、本地取 local_cwd / 进程 cwd），再走统一路径换算；
-  // 这是尽力而为的辅助记录，cd 真失败时最坏是恢复时回到默认目录，不影响终端本身。
+  // 先补齐基准目录（SSH 取 sftp home、本地取 local_cwd / 进程 cwd），再把目标折算成绝对目录。
+  // 跟随事件发「已校验存在的绝对目录」而不是用户敲的原始参数：面板可能已手动导航到别处，
+  // 把相对目标交给面板按它自己的当前目录解析会算出错误路径，并把错值回写 sessionCwd（DEF-70）。
   void (async () => {
     await resolveCdBase();
-    advanceCdBase(target);
+    const base = await advanceCdBase(target);
+    if (!base || !cfg.config.followTerminalCwd) return;
+    // 文件面板跟随仍受开关控制：面板是 v-if 挂载的，关闭期间的目标先记进注册表
+    setPendingCwdTarget(sid, base);
+    window.dispatchEvent(
+      new CustomEvent(SESSION_CWD_EVENT, { detail: { sessionId: sid, target: base } }),
+    );
   })();
-  // 文件面板跟随仍受开关控制：目标是 v-if 挂载期间之外的也先记进注册表
-  if (!cfg.config.followTerminalCwd) return;
-  setPendingCwdTarget(props.sessionId, target);
-  window.dispatchEvent(
-    new CustomEvent(SESSION_CWD_EVENT, {
-      detail: { sessionId: props.sessionId, target },
-    }),
-  );
 };
 
 // ===== cd 模糊跳转（设置项 cdFuzzyMatch，默认关闭）=====
@@ -4978,23 +5799,49 @@ const isAbsPath = (p: string): boolean => {
   return false;
 };
 
+/** 判定目录能否作为跟踪基准：SSH 查远端 stat，本地查本地 stat（都是轻量 metadata）。
+ *  WSL 的 Linux 路径在 Win32 侧查不到（`/home/x` 不是 Windows 路径），校验必然失败，
+ *  因此对 wsl 会话跳过校验维持原有推算口径；IPC 异常同样放行，不因一次查询失败丢跟踪。 */
+const cdDirExists = async (path: string): Promise<boolean> => {
+  if (!path) return false;
+  try {
+    if (props.ssh) {
+      if (!props.sessionId) return true;
+      return await invoke<boolean>("sftp_path_exists", { sessionId: props.sessionId, path });
+    }
+    if (IS_WIN && shellClass(props.shell ?? "") === "wsl") return true;
+    return await invoke<boolean>("local_path_exists", { path });
+  } catch {
+    return true;
+  }
+};
+
 /** 把一次 cd 目标折算成新的基准目录（路径换算规则与 SftpPanel 一致）。
  *  折算结果同步写入 termRegistry：固定快照的目录来源于此，不依赖文件面板是否打开；
- *  非响应式 Map，不会触发 Vue 深层代理开销（TS 规约 §1.1）。 */
-const advanceCdBase = (target: string | null) => {
-  if (target === null) return;
+ *  非响应式 Map，不会触发 Vue 深层代理开销（TS 规约 §1.1）。
+ *  目标目录必须真实存在才提交：shell 里 cd 失败时 cwd 并未改变，照字面推进会把不存在的
+ *  路径写进 sessionCwd，文件面板与新建标签随后跳进不可访问目录（DEF-70）。另外
+ *  resolveCdBase 读进程 cwd 的 IPC 可能晚于 shell 执行 cd，拿到「已切换后」的目录再套一次
+ *  相对目标会拼出双份路径，存在性校验同样能挡住它。
+ *  返回当前真实基准目录（新目录已提交、或目标不可访问时沿用原基准）；无法判定（基准未知、
+ *  WSL 挂载点跳过、无需跟踪）返回 null。 */
+const advanceCdBase = async (target: string | null): Promise<string | null> => {
+  if (target === null) return null;
   let arg = target.trim();
   if (!arg || arg === "~" || arg === "-") {
     cdBaseDir = cdHomeDir;
-    if (props.sessionId) setSessionCwd(props.sessionId, cdBaseDir);
-    return;
+    if (!cdBaseDir) return null;
+    if (props.sessionId) setSessionCwd(props.sessionId, cdBaseDir, props.hostId);
+    return cdBaseDir;
   }
   if (arg.startsWith("~/")) arg = joinCdPath(cdHomeDir, arg.slice(2));
-  if (!props.ssh) {
+  // 盘符与 WSL 挂载点的换算是 Windows 专属规则：Linux / macOS 的 `/mnt/x`、`/c` 是真实目录，
+  // 无条件套用会把它们改写成 `C:/x` 或直接丢弃（DEF-70）
+  if (!props.ssh && IS_WIN) {
     // WSL 的 /mnt/x 无法映射为 Win32 路径，置空后下次重新取起始目录
     if (/^\/mnt\/[a-zA-Z](\/|$)/.test(arg)) {
       cdBaseDir = "";
-      return;
+      return null;
     }
     arg = arg.replace(
       /^\/([a-zA-Z])(\/.*)?$/,
@@ -5005,7 +5852,7 @@ const advanceCdBase = (target: string | null) => {
   const absolute = /^[A-Za-z]:[\\/]/.test(arg) || arg.startsWith("/");
   // 基准未知时不能凭空把相对路径拼成根目录（SSH 首次取 home 失败的情形）：
   // 保持基准为空，由下一次 resolveCdBase 重新补齐，避免把后续 cd 都算到错误目录
-  if (!absolute && !cdBaseDir) return;
+  if (!absolute && !cdBaseDir) return null;
   const combined = absolute ? normCdPath(arg) : joinCdPath(cdBaseDir, normCdPath(arg));
   const root = /^([A-Za-z]:\/|\/)/.exec(combined)?.[1] ?? "";
   const stack: string[] = [];
@@ -5014,8 +5861,18 @@ const advanceCdBase = (target: string | null) => {
     if (s === "..") stack.pop();
     else stack.push(s);
   }
-  cdBaseDir = root + stack.join("/");
-  if (props.sessionId) setSessionCwd(props.sessionId, cdBaseDir);
+  const base = root + stack.join("/");
+  if (!(await cdDirExists(base))) {
+    // 目标不可访问：多半是 cd 失败（拼错 / 无权限），shell 的 cwd 没变；也可能是 resolveCdBase
+    // 的进程 cwd 查询晚于 shell 执行本次 cd（基准已是切换后目录，再套一次相对目标就拼出双份路径）。
+    // 两种情况下当前基准就是真实目录：沿用它，绝不把不存在的 `base` 写进跟踪记录（DEF-70）。
+    if (!cdBaseDir) return null;
+    if (props.sessionId) setSessionCwd(props.sessionId, cdBaseDir, props.hostId);
+    return cdBaseDir;
+  }
+  cdBaseDir = base;
+  if (props.sessionId) setSessionCwd(props.sessionId, cdBaseDir, props.hostId);
+  return cdBaseDir;
 };
 
 /** 首次需要模糊匹配时才取起始目录：设置默认关闭时零 IPC */
@@ -5157,9 +6014,8 @@ const cancelCdChoice = () => {
   closeCdChoice();
   if (!props.sessionId) return;
   markSubmittedCommand();
-  commitHistoryLine();
   // 原命令的 cd 目标：失准时最多匹配不到，不会误进别的目录
-  advanceCdBase(ctx?.originalTarget ?? null);
+  commitHistoryLine(ctx?.originalTarget ?? undefined);
   suggestDismissed = false;
   invoke("handle_input", {
     sessionId: props.sessionId,
@@ -5210,7 +6066,8 @@ const quotePath = (path: string): string => {
  * 多条路径用空格拼接（文件面板拖拽 / 多选都走这里）。
  */
 const insertPaths = (paths: string[]) => {
-  if (!props.sessionId || !paths.length) return;
+  // SSH 断开态：会话已不存在，忽略文件面板插入与拖拽注入，避免推进输入跟踪/视口
+  if (props.disconnected || !props.sessionId || !paths.length) return;
   // AI 模式：插入 AI 输入行，折叠换行保持单行提示符
   if (aiActive.value) {
     ai.input += paths.map(quotePath).join(" ");
@@ -5273,6 +6130,23 @@ const onImePaste = (e: ClipboardEvent) => {
   writePastedText(e.clipboardData?.getData("text") ?? "");
 };
 
+/**
+ * 清屏后清理按绝对行号登记的画布状态（shell `clear`/`cls`、后端清屏帧与 UI 清屏共用）。
+ * 行号在清屏后归零/跳变，旧命令组若不撤销，其输出区间会按新光标位置一路画到提示符，
+ * 表现为很长的竖线或竖线长度错位（DEF-22）；字符高亮与折叠缓存同样会贴到无关新行。
+ */
+const clearRegistrationsForClear = (sid: string): void => {
+  lineBuf = "";
+  resetInputTracking();
+  hideSuggest();
+  clearAllCharMarks(sid);
+  clearCommandSpans(sid);
+  resetFoldViewLocal();
+  lastWatchSig = "";
+  foldLayoutDirty = true;
+  dirty = true;
+};
+
 /** 清屏：本地清可见区 + 回滚历史，再让 shell 重绘提示符。
  *
  * 为什么两段式：本地 clear_session 只喂 ESC[2J/ESC[3J/ESC[H 给本地 Term，不写 PTY，
@@ -5286,14 +6160,7 @@ const onImePaste = (e: ClipboardEvent) => {
 const clearScreen = async () => {
   if (!props.sessionId) return;
   const sid = props.sessionId;
-  lineBuf = "";
-  resetInputTracking();
-  hideSuggest();
-  // 清屏后行号重排，旧标记会贴到无关新行；先清掉本会话的字符高亮、命令粗体登记与折叠状态
-  clearAllCharMarks(sid);
-  clearCommandSpans(sid);
-  resetFoldViewLocal();
-  dirty = true;
+  clearRegistrationsForClear(sid);
   try {
     await invoke("clear_session", { sessionId: sid });
     await invoke("write_session", { sessionId: sid, text: "\u000c" });
@@ -5410,7 +6277,21 @@ const onGlobalPointerDown = (e: PointerEvent) => {
   if (!ctxMenu.value) return;
   const el = ctxMenuEl.value;
   if (el && e.target instanceof Node && el.contains(e.target)) return;
+  // 菜单外点击关闭后：若落点不是可聚焦控件，焦点会回落到 BODY，
+  // 绑在 .term-ime 的 onKeydown 从此收不到按键（DEF-67）。
+  // 延后一帧再归还，避免抢走点击目标自身获得的焦点（输入框/按钮/链接等）。
+  const target = e.target instanceof Element ? e.target : null;
+  const focusableTarget = target?.closest(
+    'input, textarea, select, button, a[href], [contenteditable], [tabindex]:not([tabindex="-1"])'
+  );
   closeCtxMenu();
+  if (!focusableTarget) {
+    setTimeout(() => {
+      if (!document.activeElement || document.activeElement === document.body) {
+        imeEl.value?.focus({ preventScroll: true });
+      }
+    }, 0);
+  }
 };
 const onGlobalKeydown = (e: KeyboardEvent) => {
   // Ctrl/Cmd + +/-/0：全局缩放主屏幕显示（与 Ctrl+滚轮一致，无需终端聚焦）；
@@ -5423,7 +6304,14 @@ const onGlobalKeydown = (e: KeyboardEvent) => {
     else applyZoom(fontPx + (e.key === "-" ? -ZOOM_STEP : ZOOM_STEP));
     return;
   }
-  if (e.key === "Escape") closeCtxMenu();
+  if (e.key === "Escape" && ctxMenu.value) {
+    // 菜单打开时消费 Esc，避免继续传到 IME 承载层被当作终端输入/清行缓冲；
+    // 同时复位可能卡住的组字态，否则后续按键会被 onKeydown 的 composing 守卫全吞（DEF-64）
+    if (composing) resetImeComposing("ctx_menu_esc");
+    e.preventDefault();
+    e.stopPropagation();
+    closeCtxMenu();
+  }
 };
 /** 搜索面板下发命中 / 清空高亮：termRegistry 非响应式，靠事件把本帧标记为脏 */
 const onSearchHighlight = () => {
@@ -5470,6 +6358,17 @@ const ctxPaste = () => {
 const ctxClear = () => {
   clearScreen();
   closeCtxMenu();
+};
+/** 右键菜单「搜索」：展开侧栏搜索面板并聚焦输入框（与命令中心 openSearch 一致）。
+ *  面板已打开且可见时只重新聚焦，避免 selectPanel 的 toggle 把它收起；
+ *  焦点交给搜索框后不再抢回终端 IME 承载层。 */
+const ctxSearch = () => {
+  closeCtxMenu();
+  const target = panel.getPanel("search");
+  const sideVisible =
+    target?.dockSide === "left" ? panel.showLeftSidebar : panel.showRightSidebar;
+  if (!target?.active || !sideVisible) panel.selectPanel("search");
+  requestPanelFocus("search");
 };
 
 /** 折叠菜单动作收尾：关闭菜单并把焦点还给 IME 承载层（避免按钮移除后焦点回落到 body） */
@@ -5559,6 +6458,51 @@ const ctxDumpTrace = () => {
     .catch((err) => console.error("[cursor-trace] 导出失败:", err));
   closeCtxMenu();
 };
+/** 终端内轻提示：一次性操作（如导出会话文字）的结果，2.6s 自动消失，不打断输入 */
+const actionTip = ref("");
+let actionTipTimer: number | undefined;
+const showActionTip = (m: string) => {
+  actionTip.value = m;
+  window.clearTimeout(actionTipTimer);
+  actionTipTimer = window.setTimeout(() => (actionTip.value = ""), 2600);
+};
+
+/** 默认文件名：myterm-<会话名>-<YYYYMMDD-HHmmss>.txt；会话名里的路径非法字符替换成 - */
+const exportTextFileName = (): string => {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const d = new Date();
+  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  const raw = (props.sessionName || shellLabel(currentShell.value) || "session").trim();
+  const safe = raw.replace(/[\\/:*?"<>|\s]+/g, "-").replace(/^-+|-+$/g, "");
+  return `myterm-${safe || "session"}-${stamp}.txt`;
+};
+
+/**
+ * 导出当前会话全部文字：系统保存对话框选位置 → 后端把完整缓冲区（历史 + 可见）
+ * 写成 UTF-8 纯文本。不落行号、不带 ANSI，便于 grep / diff；后端用临时文件 + rename，
+ * 失败不会留下半成品，也不破坏同名旧文件。
+ */
+const ctxExportText = async () => {
+  closeCtxMenu();
+  const sid = props.sessionId;
+  if (!sid) return;
+  try {
+    const path = await saveFileDialog({
+      defaultPath: exportTextFileName(),
+      filters: [{ name: "Text", extensions: ["txt"] }],
+    });
+    // 用户取消：不建文件、不提示（取消不是失败）
+    if (!path) return;
+    const res = await invoke<{ path: string; lines: number; bytes: number }>("session_export_text", {
+      sessionId: sid,
+      path,
+    });
+    showActionTip(t("term.ctxMenu.exportTextSaved", { path: res.path, lines: res.lines }));
+  } catch (e) {
+    showActionTip(t("term.ctxMenu.exportTextFailed", { msg: String(e) }));
+  }
+};
+
 /** 右键菜单切换 Shell 增强（ble.sh）：v-model 已更新配置，watch 自动防抖落盘；
  * 若当前会话是可挂载 ble.sh 的 bash（Windows 的 Git Bash、Linux / macOS 的 bash），
  * 立即向后端发 source 命令让其即时生效（无需重开终端） */
@@ -5576,6 +6520,8 @@ const ctxOnEnhance = () => {
 
 const onWheel = (e: WheelEvent) => {
   if (!props.sessionId) return;
+  // 滚轮滚动 / 缩放都会让指针下的行位移：先收起旧悬停，下一次 mousemove 按新位置重算
+  clearLinkHover();
   // Ctrl+滚轮：缩放主屏幕显示（前端度量缩放，不发送后端、不触发浏览器整页缩放）
   if (e.ctrlKey) {
     e.preventDefault();
@@ -5714,6 +6660,16 @@ const onMouseDown = (e: MouseEvent) => {
   // 否则从侧栏/搜索框/别的 pane 点回终端后 IME 承载层没有 DOM 焦点，keydown 不再派发
   // （表现为「无法输入」，且 Shift+PgUp/PgDn 翻页滚动一并失效）。这里显式补回聚焦。
   imeEl.value?.focus({ preventScroll: true });
+  // Ctrl+左键命中链接：直接打开（URL 走系统浏览器、本机路径走 local_open），不进入选区拖拽。
+  // 放在鼠标上报 / 滚动条拖拽分支之后：TUI 与拖滚动条优先，不被链接跳转劫持。
+  if (e.ctrlKey && !e.altKey && !e.metaKey && linkInteractionAllowed()) {
+    const hit = findLinkAtPoint(e.clientX, e.clientY, rect);
+    if (hit) {
+      e.preventDefault();
+      openTerminalLink(hit);
+      return;
+    }
+  }
   // 文本选择：三击选整行 / 双击选词 / 单击拖拽选区域
   const cell = cellFromEvent(e, rect);
   if (!cell) return;
@@ -5755,6 +6711,8 @@ const onMouseDown = (e: MouseEvent) => {
   // 屏上行 → 该行的绝对内容行号；选中区按 line_no 记录，输出滚动时才能粘住原内容
   const ln = lineNoAtScreenRow(cell.row);
   if (!ln) return;
+  // Alt+左键拖拽 = 列（矩形块）选择：与 Windows Terminal 一致，双击/三击语义仍优先
+  const columnMode = e.altKey && !e.ctrlKey && !e.metaKey;
   if (e.detail >= 3) {
     selection = { sr: ln, sc: 0, er: ln, ec: snapshot.cols };
   } else if (e.detail === 2) {
@@ -5763,11 +6721,26 @@ const onMouseDown = (e: MouseEvent) => {
     selecting = true;
     // 按下即同步拖拽坐标：避免首次 mousemove 前 rAF 自动滚屏用上一轮的旧值误判指针出界
     dragClientY = e.clientY;
-    selection = { sr: ln, sc: cell.col, er: ln, ec: cell.col };
+    const col = columnMode ? snapColumnToChar(lineAtScreenRow(cell.row), cell.col) : cell.col;
+    selection = { sr: ln, sc: col, er: ln, ec: col, column: columnMode };
   }
   dirty = true;
 };
 const onMouseMove = (e: MouseEvent) => {
+  // 链接悬停跟踪：window 级监听在拖拽出画布时仍触发，用画布矩形判定指针是否仍在内部；
+  // 指针不动时按下/松开 Ctrl 由键盘监听以缓存的坐标重算；鼠标事件自带的 ctrlKey 顺便校正状态
+  ctrlHeld = e.ctrlKey;
+  const hoverCanvas = canvasEl.value;
+  if (hoverCanvas) {
+    const hoverRect = hoverCanvas.getBoundingClientRect();
+    updateHoverPointer(e.clientX, e.clientY, hoverRect);
+    if (ctrlHeld) syncLinkHoverAtPointer(hoverRect);
+    else clearLinkHover();
+  } else {
+    hoverPointerKnown = false;
+    hoverPointerOnCanvas = false;
+    clearLinkHover();
+  }
   // 按住拖出画布也能跟随（监听在 window 上）
   if (draggingScrollbar) {
     scrollToTrackY(e.clientY);
@@ -5824,7 +6797,9 @@ const onMouseMove = (e: MouseEvent) => {
         const ln = lineNoAtScreenRow(cell.row);
         if (ln) {
           selection.er = ln;
-          selection.ec = cell.col;
+          selection.ec = selection.column
+            ? snapColumnToChar(lineAtScreenRow(cell.row), cell.col)
+            : cell.col;
           dirty = true; // 仅标脏，重绘由 rAF 合并（每帧至多一次）
         }
       }
@@ -5859,6 +6834,9 @@ const onMouseUp = (e: MouseEvent) => {
       copySelection();
     }
     dirty = true;
+  } else if (e.detail >= 2 && selection && cfg.config.copyOnSelect) {
+    // 双击/三击已形成选区，不经过 selecting 拖拽态，选择即复制同样生效
+    copySelection();
   }
 };
 
@@ -5965,6 +6943,11 @@ onMounted(async () => {
       if (e.payload.session_id !== props.sessionId) return;
       const prevSnap = snapshot;
       snapshot = e.payload;
+      // 后端识别到清屏帧（含 UI 清屏）：行号重置，先撤销按旧行号登记的竖线/折叠/高亮
+      if (e.payload.clear_seq !== lastClearSeq) {
+        lastClearSeq = e.payload.clear_seq;
+        if (props.sessionId) clearRegistrationsForClear(props.sessionId);
+      }
       // 折叠失效条件（alt / resize / 清屏 / 历史行号复用）与布局标脏
       handleSnapshotFoldTransitions(prevSnap, e.payload);
       // 后端已追平当前几何：解除「等待中的 resize」标记，后续尺寸变化才会再下发
@@ -6013,7 +6996,7 @@ onMounted(async () => {
       syncLineBufFromGrid(e.payload);
       // 历史提示跟随光标与滚动状态：进入全屏程序/回看历史（含折叠虚拟视口离开底部）时收起
       const atLiveBottom = isAtLiveBottom();
-      if (suggestions.value.length || ghostItem.value) {
+      if (suggestMode.value !== "off" && (suggestions.value.length || ghostItem.value)) {
         if (snapshot.is_alt || !atLiveBottom) hideSuggest();
         else updateHintPos();
       }
@@ -6028,6 +7011,8 @@ onMounted(async () => {
       }
       // 回看历史 / 进入全屏程序时退出 AI 模式：提示符已不在实时区，状态区会错位
       if (aiActive.value && (snapshot.is_alt || !atLiveBottom)) ai.close();
+      // 输出刷新 / 异步滚动会改变指针下的行内容：按最新快照重算悬停（未按 Ctrl 即清除）
+      syncLinkHoverAtPointer();
       dirty = true;
     });
   } catch (err) {
@@ -6046,11 +7031,16 @@ onMounted(async () => {
     unlisten?.();
     return;
   }
-  // 滚动事件：wheel/mousedown 绑画布，拖拽跟随绑 window（拖出画布不断线）
+  // 滚动事件：wheel/mousedown/mouseleave 绑画布，拖拽跟随绑 window（拖出画布不断线）
   canvas.addEventListener("wheel", onWheel, { passive: false });
   canvas.addEventListener("mousedown", onMouseDown);
+  canvas.addEventListener("mouseleave", onCanvasMouseLeave);
   window.addEventListener("mousemove", onMouseMove);
   window.addEventListener("mouseup", onMouseUp);
+  // Ctrl+悬停 / 跳转：捕获阶段监听修饰键，焦点在输入框或其它控件也不遗漏 Ctrl 状态变化
+  window.addEventListener("keydown", onLinkModifierKeyDown, true);
+  window.addEventListener("keyup", onLinkModifierKeyUp, true);
+  window.addEventListener("blur", onLinkWindowBlur);
   raf = requestAnimationFrame(loop);
 });
 
@@ -6071,13 +7061,25 @@ onUnmounted(() => {
   if (canvas) {
     canvas.removeEventListener("wheel", onWheel);
     canvas.removeEventListener("mousedown", onMouseDown);
+    canvas.removeEventListener("mouseleave", onCanvasMouseLeave);
   }
   window.removeEventListener("mousemove", onMouseMove);
   window.removeEventListener("mouseup", onMouseUp);
+  window.removeEventListener("keydown", onLinkModifierKeyDown, true);
+  window.removeEventListener("keyup", onLinkModifierKeyUp, true);
+  window.removeEventListener("blur", onLinkWindowBlur);
   window.removeEventListener("resize", onWindowResize);
   if (resizeTimer) clearTimeout(resizeTimer);
   resetFoldViewLocal();
-  if (props.sessionId) dropSnapshot(props.sessionId);
+  ctrlHeld = false;
+  hoverPointerKnown = false;
+  hoverPointerOnCanvas = false;
+  clearLinkHover();
+  if (props.sessionId) {
+    dropSnapshot(props.sessionId);
+    dropContentHighlightCache(props.sessionId);
+    dropTerminalLinkCache(props.sessionId);
+  }
   // 注意：这里不 close_session —— tab 拖拽分屏也会销毁重建本组件，
   // 会话关闭由 PaneView 的显式「× 关闭 tab」处理器负责。
 });
@@ -6089,13 +7091,17 @@ watch(
   (now) => {
     dirty = true;
     if (!now) {
-      // 切换到别的 pane：收起候选弹窗，避免残留在非活动终端上
+      // 切换到别的 pane：收起候选弹窗与链接悬停，避免残留在非活动终端上
       hideSuggest();
+      hoverPointerOnCanvas = false;
+      clearLinkHover();
       return;
     }
     // 激活时重新测量一次：隐藏期间若窗口/侧栏尺寸或字号变化，cols/rows 可能已过期，
     // 不重测会让光标继续按旧网格定位（表现为切回来光标偏在错误格子）。
-    // 尺寸未变时 fitCanvas 内部按 changed 判断，不会产生多余的 resize。
+    // 本地 cols/rows 只在可见测量时更新，隐藏期间的多次变化在这里合并为一次净比较；
+    // 净尺寸未变时 fitCanvas 内部按 changed 判断直接返回，不会发出多余的 resize/session
+    // （AC3：几何未变不出现 RESIZE_CMD/RESIZE_GRID）。
     // 必须等 nextTick：v-show 的 display 由父级 patch 的指令 updated 钩子写入，
     // 同步测量时元素可能仍是 display:none（rect 为 0）而被跳过。
     nextTick(() => {
@@ -6155,10 +7161,11 @@ const onImeBlur = () => {
     />
     <!-- AI 模式不走 DOM：提示符行与状态区都在 Canvas 内绘制（见 drawAiOverlay），
          与正常敲命令的观感一致，没有额外输入框 / 浮层。 -->
-    <!-- 命令历史提示：幽灵文字（匹配最高的 1 条，cd 参数阶段优先路径补全）与候选列表
-         （纯粹的历史匹配，按当前 tab / 最近 / 频度排序，最多 5 条）同时展示。 -->
+    <!-- 命令历史提示：按设置项 suggestMode 三选一展示——list 模式只显示候选列表
+         （历史匹配按当前 tab / 最近 / 频度排序，cd 参数阶段并入目录候选，最多 5 条），
+         ghost 模式只绘制下方行内幽灵文字，off 模式两者都不显示。 -->
     <div
-      v-if="!aiActive && suggestions.length"
+      v-if="!aiActive && showSuggestList && suggestions.length"
       class="term-suggest"
       :style="sugStyle"
     >
@@ -6188,7 +7195,7 @@ const onImeBlur = () => {
       </div>
     </div>
     <!-- 密码提示候选：后端命中密码提示时在光标处列出秘钥库里已设置密码的凭据；
-         只显示用户名 / 短标识（脱敏），选中后由后端解密并写入 PTY，前端不接触明文 -->
+         显示唯一名称（凭据 id，用户名可能重复），选中后由后端解密并写入 PTY，前端不接触明文 -->
     <div
       v-if="!aiActive && passwordCandidates.length"
       class="term-suggest term-password"
@@ -6199,10 +7206,10 @@ const onImeBlur = () => {
         :key="c.id"
         class="sug-item"
         :class="{ active: i === passwordIndex }"
-        :title="t('term.password.itemTitle', { user: c.username || c.id })"
+        :title="t('term.password.itemTitle', { id: c.id })"
         @mousedown.prevent="acceptPasswordCandidate(i)"
       >
-        <span class="sug-cmd">{{ c.username || c.id }}</span>
+        <span class="sug-cmd">{{ c.id }}</span>
         <span class="sug-hotkey">Alt+{{ i + 1 }}</span>
       </button>
       <div class="sug-hint">
@@ -6234,7 +7241,7 @@ const onImeBlur = () => {
       </div>
     </div>
     <div
-      v-if="!aiActive && ghostText"
+      v-if="!aiActive && showGhost && ghostText"
       class="term-ghost"
       :style="{
         left: `${ghostPos.left}px`,
@@ -6252,7 +7259,7 @@ const onImeBlur = () => {
       />
       <span class="term-ghost-text">{{ ghostText }}</span>
     </div>
-    <!-- 右键菜单：复制 / 粘贴 / 清屏 + 三个 checkbox 开关 + 诊断（fixed 定位在鼠标处，点击外部关闭） -->
+    <!-- 右键菜单：复制 / 粘贴 / 清屏 / 搜索 + 三个 checkbox 开关 + 诊断（fixed 定位在鼠标处，点击外部关闭） -->
     <div
       v-if="ctxMenu"
       ref="ctxMenuEl"
@@ -6262,6 +7269,8 @@ const onImeBlur = () => {
       <button class="ctx-item" :disabled="!ctxCanCopy" @click="ctxCopy">{{ t("term.ctxMenu.copy") }}</button>
       <button class="ctx-item" :disabled="!ctxCanPaste" @click="ctxPaste">{{ t("term.ctxMenu.paste") }}</button>
       <button class="ctx-item" @click="ctxClear">{{ t("term.ctxMenu.clear") }}</button>
+      <button class="ctx-item" @click="ctxSearch">{{ t("term.ctxMenu.search") }}</button>
+      <button class="ctx-item" @click="ctxExportText">{{ t("term.ctxMenu.exportText") }}</button>
       <!-- 折叠组：只渲染当前真正可执行的项；全不可用时连上方分隔线一起隐藏，
            不留空档，也不与下方分隔线连成双线 -->
       <div v-if="ctxHasFoldItems" class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
@@ -6316,10 +7325,16 @@ const onImeBlur = () => {
         </div>
         <button class="ctx-item ctx-clear-all" @click="ctxClearAllMarks">{{ t("term.highlight.clearAll") }}</button>
       </template>
-      <div class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
-      <button class="ctx-item" @click="ctxMarkCursor">{{ t("term.ctxMenu.markCursor") }}</button>
-      <button class="ctx-item" @click="ctxDumpTrace">{{ t("term.ctxMenu.dumpTrace") }}</button>
+      <!-- 诊断入口只在设置里开启「诊断日志」后出现：关闭时前后端都不收集事件，
+           留着这两个按钮只会导出空文件，反而误导用户以为功能坏了 -->
+      <template v-if="cfg.config.enableDiagnostics">
+        <div class="ctx-sep" style="height:1px;background:var(--border);margin:4px 0" />
+        <button class="ctx-item" @click="ctxMarkCursor">{{ t("term.ctxMenu.markCursor") }}</button>
+        <button class="ctx-item" @click="ctxDumpTrace">{{ t("term.ctxMenu.dumpTrace") }}</button>
+      </template>
     </div>
+    <!-- 一次性操作结果提示（导出会话文字等）：叠加在终端底部，自动消失，不占布局 -->
+    <div v-if="actionTip" class="term-action-tip">{{ actionTip }}</div>
     <!-- SSH 断开遮罩：远程断线 / 连接失败后覆盖终端（半透明，冻结画面隐约可见，可先复制
          断线前的内容），点击重连按钮或任意处重连；重新激活此 tab 也会自动重连 -->
     <div v-if="disconnected" class="term-dead" @click="reconnect">
@@ -6535,6 +7550,24 @@ const onImeBlur = () => {
 .term-ghost-caret {
   position: absolute;
   left: 0;
+  pointer-events: none;
+}
+/* 一次性操作结果提示：贴在终端左下角，纯展示不拦截鼠标（导出后不想挡住继续操作） */
+.term-action-tip {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 6;
+  max-width: calc(100% - 24px);
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #3c3c3c);
+  background: var(--bg-panel, #252526);
+  color: var(--fg, #ddd);
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-all;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 28%);
   pointer-events: none;
 }
 /* 启动/连接提示遮罩：覆盖在画布上，纯展示、不拦截输入（pointer-events:none） */

@@ -2,299 +2,223 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
-## 2026-12-20 发版脚本补上两个 npm lock 的版本同步
-- 背景/动机：发版脚本的 MyTerm 预设只同步 6 个版本文件，`package-lock.json` 与 `frontend/package-lock.json` 一直没被改过——发版时前者根版本还停在 `0.8.3`、后者停在 `0.9.5`，与 `package.json` 的 `0.10.2` 不一致。根因是 lock 顶部的 `version` 由 npm 在安装时按 `package.json` 回填，而构建阶段 `node_modules` 已存在、跳过 `npm install`，npm 始终没机会写回；手工改文本又容易波及依赖自身的版本号。
-- 关键改动点：
-  - `.agents/skills/release-workflow/scripts/bump_version.py`：预设新增两个 lock 文件条目，`count: 2` 只替换前两处 `"version"`（顶层字段与 `packages[""].version`，都排在依赖清单之前）；`main` 里 `re.subn` 支持条目级 `count`，缺省仍为「全部替换」。
-  - `.agents/skills/release-workflow/SKILL.md`：版本文件清单改为 8 个、步骤 4 的 `replacements` 预期区分普通文件（1）与 lock（2）、步骤 6 的 `git add` 补上两个 lock。
-  - `.agents/skills/release-workflow/references/project-config.md`：版本文件表格列出替换次数与 lock 的取数依据，自定义配置示例补充可选的 `count` 字段。
-- 约束与权衡：只改 lock 的根版本元数据，不触碰依赖树，也不引入 npm 命令（避免在构建期间动 `node_modules`）；`count` 依赖 lock 的字段顺序，若将来 npm 调整 lock 结构（例如把 `packages` 提前），需要复核替换位置而不是盲目沿用。
-- 知识同步：`development-workflow.md` 与 `data-and-storage.md` 描述的是数据目录与发版步骤，未涉及版本文件清单，本次无需改动。
-- 验证：`bump_version.py 0.10.2 --dry-run` 与落盘各执行一次，两个 lock 均报 `replacements: 2`、其余文件为 1；`git diff` 显示两个 lock 各只有顶层与 `packages[""]` 两处版本字段变化，依赖条目未受影响；版本号属文本元数据，不影响已在进行的 `tauri build` 产物。
+## 2026-12-26 终端右键新增「导出会话文字」
+- 背景/动机：需要把某个会话的全部输出（含已滚出屏幕的历史）落到本地文件，便于留档、分享与离线检索；此前只能靠选区复制，拿到的只是可见屏。
+- 关键改动点：`src/terminal/mod.rs` 新增 `build_export_text`（历史 + 可见逐行拼 UTF-8，跳过双宽占位格、裁行尾空白与整体尾部空行，直接拼进一个 String，避免逐行建 String 再 join 的二次拷贝）；`src/session/mod.rs` 新增注册表方法 `export_text`（短锁读 grid、锁外写盘）、命令 `session_export_text(sessionId, path)` 与返回体 `ExportTextResult { path, lines, bytes }`，写入走「同目录临时文件 + rename」，失败清理临时文件、不破坏同名旧文件；`src/main.rs` 注册命令；`frontend/src/components/TerminalCanvas.vue` 右键菜单在「搜索」后新增「导出会话文字…」，弹 `saveFileDialog`（默认名 `myterm-<会话名>-<时间戳>.txt`，txt 过滤器），取消不建文件不提示，成功/失败用左下角终端内轻提示展示；`zh-terminal.ts` / `en-terminal.ts` 补三组文案。
+- 约束与权衡：无新增依赖（复用 `@tauri-apps/plugin-dialog` 与既有 `dialog:allow-save` 权限）；导出是点击触发的冷路径，允许一次性构建完整字符串，持锁范围与搜索面板 `term_search_buffer` 同口径（超大 scrollback 导出时该会话推送会短暂延后）；纯文本不带 ANSI 与行号（用户确认），不做仅可见屏、不做分卷；无新增快捷键。
+- 知识同步：`ipc-and-events.md` 补 `session_export_text` 契约（返回体、原子写、权限）；`frontend-map.md` 的 `TerminalCanvas` 右键菜单补导出入口。
+- 验证：`cargo check` 与 `cargo clippy --all-targets --all-features -- -D warnings` 通过；本环境无 Node，`npm --prefix ./frontend run build` 未执行，需有 Node 的环境补跑。需实机确认：AC1 右键出现该项、弹保存对话框且默认名带会话名与时间；AC2 导出文件为 UTF-8 纯文本、含已滚出屏幕的历史、无 ANSI 与行尾空格、无整体尾部空行；AC3 取消不建文件不报错；AC4 目录不可写 / 会话不存在时显示失败提示且无半成品文件；AC5 SSH 会话导出的是远端会话内容、文件存本机；AC6 原有右键项、诊断项显隐与快捷键不回归。
 
-## 2026-12-20 AICHANGELOG 改为「主文件最近 30 条 + 按月归档」
-- 背景/动机：主文件已累积 642 条 / 6256 行 / 1.03 MB。正常流程只需读顶部条目，但一旦被整文件读取就是 30 万 token 量级，会直接挤爆上下文；问题不在内容多少，而在「单文件没有边界」。
-- 关键改动点：新增 `docs/changelog/YYYY-MM.md`（2026-10 / 2026-11 / 2026-12 三个归档，613 条原文搬迁，零删改）；`AICHANGELOG.md` 只保留最近 30 条并在末尾维护「归档索引」（月份、条目数、相对路径）；`AGENTS.md` 硬约束 6 与目录导航、`.agents/knowledge/development-workflow.md` 同步写入「超出 30 条按月归档、查历史按索引只读对应月份文件」的规则。
-- 约束与权衡：有损的是边界、无损的是内容——归档条目原文不动，仍可 grep 检索；不引入生成脚本，超过阈值时按同一命名搬迁即可；`git log` 仍是最终兜底。token 收益：主文件从 1.03 MB 降到约 80 KB，整文件读取从 30 万 token 量级降到 2 万量级，日常只需读顶部一两条。
-- 知识同步：`.agents/knowledge/development-workflow.md` 补充归档位置与「不要整文件读取」的约定。
-- 验证：条目总数核对为 30（主）+ 174 + 288 + 151（归档）= 643，与新增记录一致；纯文档改动，无需构建验证。
+## 2026-12-26 光标诊断入口在未开启诊断时隐藏
+- 背景/动机：终端右键菜单的「标记光标异常 / 导出光标诊断日志」常驻显示，但诊断开关默认关闭、此时前后端都不收集事件，点导出只会得到带说明的空文件，容易被误认为功能坏了。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 右键菜单把这两项连同上方分隔线包进 `v-if="cfg.config.enableDiagnostics"`，关闭诊断时整块不渲染；`frontend/src/lib/i18n.ts` 的诊断设置项说明补一句「开启后右键菜单才会出现这两项」。
+- 约束与权衡：只改入口显隐，不动采集开关、环形缓冲与导出逻辑；显隐取自已加载的配置，运行时切换后下次打开菜单即生效，无需重启。
+- 知识同步：无结构与接口变化，`.agents/knowledge/` 无需更新。
+- 验证：本环境无 Node，未执行 `npm --prefix ./frontend run build`，需装有 Node 的环境补跑（vue-tsc 零 error 门槛）。需实机确认：AC1 诊断关闭时右键菜单既无这两项也无多余分隔线；AC2 设置里开启后菜单立即出现，标记与导出仍正常。
 
-## 2026-12-20 SSH 模糊 cd 基准确认只认 POSIX 绝对路径，并补诊断埋点
-- 背景/动机：SSH 会话里 `cd R` / `cd Ru` / `cd Py` 都按原命令执行、shell 报「没有那个文件或目录」，本地 Git Bash 同样操作能命中。本地会通过 `session_cwd` 取进程真实 cwd（绝对路径），SSH 没有这个来源，基准来自「tab 上的 cwd → 会话起始 home → 逐条 cd 推算」。若 tab 的 cwd 不是 POSIX 绝对路径，基准会变成相对路径或本地盘符，`sftp_list` 直接失败 → 候选为空 → 模糊跳转静默退化为原命令。
-- 关键改动点：`frontend/src/components/TerminalCanvas.vue`
-  - `ensureCdHome`：SSH 会话只在 tab 的 cwd 以 `/` 开头时才采用，否则退回 `sftp_cwd` 的会话 home；
-  - `resolveCdBase`：SSH 会话丢弃非 POSIX 绝对的跟踪结果（`getSessionCwd`），避免污染基准；
-  - `planFuzzyCd` 与回车超时分支增加 `ct()` 诊断埋点（`FUZZY_CD base=… names=… hits=…`、`FUZZY_CD_TIMEOUT`），开启 `enableDiagnostics` 后可从 `cursor-trace.log` 直接看出基准、候选数与是否解析超时。
-- 约束与权衡：只改变「什么时候信任 cwd 来源」，不做路径猜测；诊断日志受 `enableDiagnostics` 开关门控，关闭时零开销。
-- 知识同步：无结构变化；排查方法沿用 `defects.md` 里的诊断工具约定。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①SSH 会话在 `~/Workspace` 下 `cd Ru` 能改写为 `cd RustWork`；②若仍不生效，开启诊断后复现一次，日志里 `FUZZY_CD base=` 应显示为 `/home/...` 绝对路径。
+## 2026-12-26 修复文件面板跟踪路径错乱与「重新定位」失效（DEF-70）
+- 背景/动机：用户反馈文件管理面板的跟踪路径有时变成一个错误路径，随后列不出文件，点「重新定位」也拿不回当前目录的内容。审读确认是 cd 跟踪链路多个缺陷叠加，不是单点。
+- 根因：① `advanceCdBase` 只按字面拼接 cd 参数、不校验目录是否存在，`cd 不存在的目录` 也把 `sessionCwd` 推进到不存在的路径；② 跟随事件发的是用户敲的原始参数，面板按自己的 `currentPath` 二次解析，面板被手动导航过时必然算错，并把错值回写覆盖终端侧正确值；③ `syncWithActiveTab` 无条件采信记忆目录，列目录失败不回退，面板卡在空列表；④ `locateToTerminalCwd` 在「目标与当前目录相同」或无跟踪值时提前 return，一次列目录请求都不发；⑤ Git Bash / WSL 的路径改写（`/c/x`→`C:/x`、`/mnt/x` 丢弃）未按平台收口，Linux 上 `cd /mnt/...` 不跟随且基准被清空。另外 `resolveCdBase` 读进程 cwd 的 IPC 可能晚于 shell 执行 cd，拿到「切换后」目录再套相对目标会拼出双份路径，这解释了「有时候」才发作。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 新增 `cdDirExists`（SSH 走 `sftp_path_exists`、本地走 `local_path_exists`），`advanceCdBase` 改 async 并在提交前校验存在性，只把已校验的绝对目录写进 `sessionCwd` / `pendingCwdTarget` / 跟随事件；盘符与 `/mnt` 改写加 `IS_WIN` 限制；`submitOriginal` / `cancelCdChoice` 里重复的 `advanceCdBase` 合并进 `commitHistoryLine(target)`。`frontend/src/components/SftpPanel.vue` 新增 `IS_WIN`；`syncWithActiveTab` 列目录失败且路径不是起始目录时回退起始目录，本机非 Windows shell 也现查 `session_cwd`；`locateToTerminalCwd` 重写为「进程 cwd → pending → 跟踪值 → 当前目录」逐级尝试，成功必列目录、全部不可访问时回退起始目录并提示；`onSessionCwd` 目标等于当前目录时只清待处理记录，不重复列目录。
+- 约束与权衡：每次 cd 多一次轻量 stat IPC（`local_path_exists` / `sftp_path_exists`，SSH 需开一次 SFTP 通道，cd 属低频操作）；WSL 的 Linux 路径无法用 Win32 stat 判定，跳过校验维持原推算口径；IPC 异常时放行校验，不因一次查询失败丢跟踪；面板列目录语义、快捷键与存储均未改动。
+- 知识同步：`.agents/knowledge/defects.md` 登记 DEF-70（根因、落点、验收、验证）；`architecture.md` 的 cd 跟踪链路与 `frontend-map.md` 的 SftpPanel 职责同步。
+- 验证：本环境无 Node，`npm --prefix ./frontend run build` 未执行，需在装有 Node 的环境补跑（vue-tsc 零 error 门槛）；无 Rust 改动。需实机确认：AC1 `cd 不存在目录` 后切 tab 往返面板仍正常列出内容；AC2 面板手动导航后终端 `cd` 跟随到终端真实目录；AC3 面板停在不可访问路径时点「重新定位」能重新列出内容；AC4 Linux 下 `cd /mnt/...` 与 `cd /a` 行为正常；AC5 Windows Git Bash / WSL 与 SSH 跟随不回归。
 
-## 2026-12-20 SSH 钩子回显过滤器挂起末尾空格，导致按空格光标不前进（DEF-18）
-- 背景/动机：SSH 会话里输入 `cd` 再敲空格，画布光标停在 `d` 后面不动，而提示层补画的光标已经落在空格之后，同屏出现两枚光标（一闪烁一常亮）；幽灵提示也因此看起来「粘在 cd 上」。本地会话正常，仅 SSH 复现。
-- 根因：默认开启 root 预警时会给远端注入 shell 钩子，注入串 `ROOT_HOOK_CMD` 以空格开头。`HookEchoFilter::feed` 在未进入匹配状态时，遇到与 `target[0]` 相同的字节（任何空格）就置 `matched = 1` 且不输出，等下一个字节到达判失配才把空格补回。用户敲空格时远端只回显这一个空格、随后通道空闲，字节永远等不到「下一个字节」→ 终端状态与快照的光标都不前进（空格不可见，表现为「按空格光标没动」）。
-- 关键改动点：`src/session/ssh.rs`
-  - `HookEchoFilter` 新增 `until: Instant` 字段与 `WINDOW = 3s`：钩子在连接后约 120ms 注入、回显紧随其后，窗口内保留跨包匹配能力，过期后不再匹配用户输入；
-  - `feed` 入口在窗口过期时先把 `matched` 滞留的前缀原样补回输出（过滤失败只退化成显示原文，不静默丢字节），再置 `remaining = 0` 直通；
-  - 新增单测 `hook_echo_filter_passes_trailing_space_after_window`、`hook_echo_filter_flushes_pending_on_expiry`。
-- 约束与权衡：窗口 3s 足以覆盖慢链路下的回显，又远短于用户开始输入的时间；极端情况下回显晚于 3s 到达会退化成显示注入命令原文（与既有「失败只退化成显示原文」策略一致，仅一次连接瞬间的观感问题）。
-- 知识同步：`.agents/knowledge/defects.md` 登记 DEF-18（含根因、改动落点、验收与验证）。
-- 验证：`cargo test session::ssh` 15 项通过（含 2 项新增）；`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo fmt --check` 通过；`npm --prefix ./frontend run build` 通过。需实机确认：①root 预警开启的 SSH 会话按空格后光标立即右移一格、只出现一枚光标；②连接瞬间不出现注入钩子的命令原文；③继续输入 `cd Mu` 等字符回显正常、幽灵提示逐格右移。
+## 2026-12-26 修复新建会话未复用上一个标签目录（DEF-69）
+- 背景：用户实机反馈点「+」、双击标签栏空白、双击 tab 标题新建的会话都没有进入上一个标签的目录。排查发现三处独立原因叠加。
+- 根因：① `resolveLiveCwd` 只对 PEB 类 shell（cmd / powershell / pwsh）现查 `session_cwd`；unix 本地 shell 是 PTY 子进程，`/proc/<pid>/cwd` 本就是真值源，却被白名单排除，没有前端 cd 跟踪值时直接返回空串 → 回家目录；② 双击 tab 走 `openHostNewTab`，此前完全不传起始目录；③ 双击标签栏空白硬编码 `cwdOverride = null`（设计为家目录）。
+- 关键改动点：`frontend/src/stores/paneStore.ts` `resolveLiveCwd` 改为本地会话一律现查 `session_cwd`：unix 直接采用、Windows 保留「PEB 白名单 + `CWD_TRACK_STALE_MS`」取舍（Git Bash / WSL 仍以跟踪值优先），并新增 `IS_WINDOWS` 平台判定；`frontend/src/components/PaneView.vue` 中双击标签栏空白与「+」统一走 `resolveLiveCwd`（只保留标题语义差异），`onTabTitleDblClick` 先解析该 tab 当前目录再 `openHostNewTab(host, cwd)`；`frontend/src/stores/sessionStore.ts` `openHostNewTab` 增加可选 `cwdOverride`（覆写 > 主机记忆 > 后端默认路径）。
+- 约束与权衡：SSH 远端 cwd 仍无法现查，只用 cd 跟踪值；双击标签栏空白由「始终回家目录」改为与「+」同口径，设置项说明同步更新（`config.rs` 注释、`configStore.ts`、`i18n.ts` 中英）；「右键复制标签页」语义保持沿用创建时目录不变；无 IPC / 存储 / 依赖变更。嵌套 ssh 后额外清主机记忆（`clearHostCwd`），避免内层路径污染外层主机的新会话目录。
+- 知识同步：`.agents/knowledge/defects.md` 登记 DEF-69（含根因、落点、验收、平台适配核对）；`architecture.md`「新会话起始目录」补 unix 现查口径与双击空白行为；`frontend-map.md` 的 `paneStore` / `sessionStore` 行同步。
+- 验证：Rust 侧仅注释改动，无逻辑变更；`npm --prefix ./frontend run build` 本环境无 Node 无法执行，需在装有 Node 的环境执行。需实机确认：AC1 Linux bash 换目录后点「+」进同一目录；AC2 双击 tab 标题进同一目录；AC3 双击标签栏空白进同一目录；AC4 关闭 `newTabInheritCwd` 后三者回退旧行为；AC5 Windows Git Bash `cd` 后新建仍进 cd 目录；AC6 SSH 主机仍为「跟踪值 > 默认进入路径 > 登录目录」。
 
-## 2026-12-20 幽灵提示锚点改用「已输入内容末尾」，回显落后时不再粘住已输入文字
-- 背景/动机：SSH 会话里输入 `cd` 再敲空格后，幽灵提示与它的补画光标仍紧贴 `d` 后面（`cd|Music`），看不到空格占位，观感像「空格没让光标前移、提示粘在 cd 上」。根因是 `updateHintPos` 以快照光标做锚点：`snapshot.cursor_x` 来自远端回显，按键（含空格）先于回显进入前端，锚点就落在最后一个已回显的字符之后，正好是空格所在的格。
-- 关键改动点：`frontend/src/components/TerminalCanvas.vue`
-  - 新增 `typedEndCol()`：在光标所在行用画面文本定位 `lineBuf`（缓存最近 24 个前缀，兼容只有尾部未回显的情况），返回「已回显部分 + 未回显尾部」的结束列；行编辑态（方向键/Home 等）、alt-screen、命令已折行时返回 -1，交由快照光标兜底。
-  - `updateHintPos` 的横向锚点改为 `max(typedEndCol, snapshot.cursor_x)`：回显落后时按缓冲推算出空格之后那一格；shell 侧补全让行内容更长时仍以光标为准；回显追上后锚点不回跳。
-- 约束与权衡：只改提示层（幽灵文字与候选浮层共用的锚点）的横向位置，不动光标绘制、不动后端快照；`typedEndCol` 仅在提示可见时调用，单次开销为一行文本扫描 + 最多 24 次子串查找，不进 16ms 绘制热路径。
-- 知识同步：无结构变化，`.agents/knowledge/frontend-map.md` 的既有说明（幽灵文字随提示层右移）仍然成立。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①SSH 会话输入 `cd` 再敲空格，幽灵显示为 `cd Music`（`cd` 与 `Music` 之间留出空格位）；②继续输入 `cd Mu`、`cd Mus` 时幽灵位置逐格右移、不重叠；③按下 ←/Home 等行编辑键后提示位置随光标而非按缓冲推算；④本地 Git Bash / PowerShell 会话行为与之前一致。
+## 2026-12-26 新建会话自动继承同一主机的上次目录
+- 需求要点：同一主机再开新会话时不再回到家目录/登录目录，而是进入该主机上次所在的目录；优先级为「上次目录 > 主机默认进入路径 > 登录默认目录」，显式指定目录的入口（文件面板「在新标签打开」、资源管理器右键打开）不受影响。
+- 关键改动点：`frontend/src/stores/termRegistry.ts` 新增运行期 `hostCwd` 映射与 `getHostCwd`，`setSessionCwd` 增加可选 `hostId` 参数并顺带刷新该主机最近目录（与按会话的 `sessionCwd` 分离，tab 卸载不清、随进程结束失效）；`TerminalCanvas.vue` `advanceCdBase` 两处与 `pinnedStore.ts` PEB cwd 轮询补传 `hostId`；`paneStore.ts` `openDefaultTerminal` 与 `sessionStore.ts` `openHostNewTab` 取 `getHostCwd` 作为 `cwd` 传给 `create_session` / `create_ssh_session`（SSH 仅接受 POSIX 绝对路径，其余丢弃交给 `default_path` 兜底），并复用设置项 `newTabInheritCwd` 作为总开关；`i18n.ts` 该设置项说明改为覆盖全部新建入口。
+- 约束与权衡：仅运行期记忆，不新增 SQLite 字段 / IPC / 依赖；本地 `cwd` 由 `create_session` 做 `is_dir` 校验，目录已删除时自动回退默认目录，不会导致新会话启动失败；SSH 目录只能来自前端 cd 跟踪与 PEB 轮询，TUI 内或脚本中切换目录可能滞后；复用既有 `newTabInheritCwd` 开关，避免新增第二个同类配置。
+- 知识同步：`.agents/knowledge/architecture.md` 补「新会话起始目录」优先级数据流；`.agents/knowledge/frontend-map.md` 同步 `termRegistry` 的 `hostCwd`、`paneStore` / `sessionStore` 的继承职责；其余知识篇目无变更。
+- 验证：`cargo check` 无 Rust 改动不涉及；前端 `npm --prefix ./frontend run build` 需在装有 Node 的环境执行（本次改动仅前端 TS/Vue）。需实机确认：AC1 SSH 主机 A 会话 `cd /var/log` 后关闭该 tab，双击 A 新开会话自动停在该目录；AC2 本地 Git Bash 会话 cd 后 Alt+N 新开会话落在该目录；AC3 无记录且配置了默认进入路径时进默认路径、路径无效时提示并停在登录目录；AC4 无记录且未配默认路径时进家目录/登录目录；AC5 文件面板「在新标签打开」与资源管理器右键仍用显式目录；AC6「+」、右键复制标签页与不同主机之间互不影响，关闭 `newTabInheritCwd` 后不再继承。
 
-## 2026-12-20 幽灵提示保留续写空格并在提示层补画光标
-- 背景/动机：输入 `cd` 后提示 `cd Music`，续写部分是「 Music」；幽灵文字按 DOM 文本渲染时开头的空格被折叠，显示成 `cdMusic`，与本机一致的行内间距对不上。用户敲下空格后，幽灵的首个可见字符仍停在原列（空格被建议文本吸收），加上幽灵文字盖住了画布光标，看起来像「空格没有让光标前移」。
-- 关键改动点：`frontend/src/components/TerminalCanvas.vue`
-  - 空格被 IME 守卫吞掉：部分输入法（微软拼音等）在无组字状态下也会给空格带上 `isComposing` / `keyCode 229`，原逻辑一律丢弃，导致命令行里敲不出空格（表现为「按空格光标不前进」）。改为以组件自己的 `composing` 标记为组字权威，未组字时空格按普通字符下发；组字中仍被拦截；
-  - `syncLineBufFromGrid` 不再 `trim` 回显文本，命令行末尾的空格（`cd `）能同步进按键缓冲，幽灵提示与光标位置不再少算一格；`resolveSubmittedText` 在解析前统一裁掉行尾空格，避免尾随空格被当成参数；
-  - `.term-ghost-text` 增加 `white-space: pre`，保留续写文本开头的空格；
-  - 新增 `ghostCaretStyle()` 与 `.term-ghost-caret`：提示可见时在幽灵起点（即光标格）按设置里的光标样式（bar / underline / block，块状用半透明避免盖住首字）与主题光标色补画一枚光标，输入任何字符（含空格）都能看到光标前进一格。
-- 约束与权衡：只在该 pane 处于激活态时补画，群发分块等未激活 pane 不显示；补画的光标不参与画布闪烁（提示显示期间光标为常亮），避免与画布光标同时闪烁出现两枚光标；提示层的纵向基线补偿（`translateY(0.07em)`）同样作用于这枚光标。
-- 知识同步：`.agents/knowledge/frontend-map.md` 的 `TerminalCanvas.vue` 条目补充「提示浮层补画光标」。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①输入 `cd` 时幽灵显示为 `cd Music`（与已输入内容之间有一个空格）；②敲空格后光标可见地右移一格，幽灵文字位置不再显得「粘住」；③bar / underline / block 三种光标样式下补画的光标外观与设置一致。
+## 2026-12-25 新增/编辑主机弹窗改为两列紧凑排布
+- 需求要点：主机弹窗字段较多且新增默认进入路径后行数过长，改为多列并排以降低纵向高度，所有字段仍一眼可见、无需切换标签或展开。
+- 关键改动点：`frontend/src/components/NewHostDialog.vue` 弹窗宽度 440px→620px（带 `max-width` 防窄屏溢出），`.host-form` 改为两列 CSS Grid：IP+端口、用户名+主机名、分组+备注并排；认证、默认路径、X11 块、图标、颜色占整行；X11 明细展开后 DISPLAY 与 Cookie 亦并排。字段顺序与保存/回填逻辑不变。
+- 约束与权衡：纯前端布局重构，不改主机数据模型、IPC 契约与快捷键；认证下拉、凭据条/下拉、分组下拉、图标网格、色板与 X11 折叠交互保持原样。
+- 知识同步：`.agents/knowledge/frontend-map.md` 同步 `NewHostDialog.vue` 排布说明；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC7 新增/编辑各字段标签与输入正确对应、保存回填、密码/密钥切换、凭据下拉、分组下拉、图标/颜色与 X11 折叠区不回归，且弹窗在常见分辨率下无需滚动或仅少量滚动。
 
-## 2026-12-20 SSH 会话的幽灵提示 / cd 路径补全 / 模糊跳转对齐本机体验
-- 需求要点：SSH 会话里幽灵提示不出现或明显滞后、cd 模糊跳转不生效或跳错目录、浮层与幽灵文字定位和本机不一致；要求在不注入远端 shell 的前提下对齐到本机体验（用户确认：不改远端环境，只把可推断信息做到最好；远端默认 bash）。
-- 关键改动点：`frontend/src/components/TerminalCanvas.vue`
-  - 模糊 cd 的目录清单改为复用 cd 补全缓存 `fetchCdDirNames`（只含目录、已按 shell 翻译路径），不再每次回车都新开 SFTP 通道 `sftp_list`；SSH 解析等待上限由 300ms 放宽到 `FUZZY_CD_TIMEOUT_SSH_MS`（800ms），本机仍是 300ms；
-  - 回车改写的判定不再要求「画面文本 === 按键缓冲」：改用 `resolveSubmittedText` 合成「画面为权威 + 按键缓冲补齐回显尾部」的完整命令，SSH 回显滞后时模糊跳转与跨平台路径改写不再静默失效；新增 `tabSinceInput`，回显滞后期间按过 Tab（shell 可能已改写输入行）时保守放弃改写，避免退格数算错删坏命令；
-  - 基准目录未知（SSH 首帧 `sftp_cwd` 失败等）时不再把相对路径拼成根目录：`parseCdListPath` 空参数回退「交给后端取 home」、带子路径放弃列举，`advanceCdBase` 保持基准为空等下次重试；`fetchCdDirNames` 失败结果不再写缓存，下一次输入即可重试；
-  - `updateHintPos` 在回显落后于按键时（光标仍停在输入起点行、画面文本短于缓冲）按「输入起点 + 缓冲显示宽度」推算幽灵文字与浮层锚点，命令行折行时回退光标位置，消除 SSH 下「先画在旧位置再跳一格」。
-- 约束与权衡：不注入 OSC 7 / PROMPT_COMMAND，SSH 远端 cwd 仍靠会话起始目录 + `cd` 推算（复合命令已支持），shell 内的别名 / 函数 / 子 shell 改目录无法感知，属残留限制；SSH 解析上限放宽后，最坏情况下回车被推迟最多 0.8s，且只在模糊解析确实在途时发生；目录清单只含目录（旧实现本机侧会把文件也送去匹配），`cd` 结果只会是目录。
-- 知识同步：`.agents/knowledge/frontend-map.md` 的 `TerminalCanvas.vue` 条目补充模糊 cd 的基准目录退化、缓存复用、SSH 等待上限与改写判定口径；`ipc-and-events.md` 无 command / event 变化，无需改动。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认（AC）：①SSH `cd ` 出现远端当前目录下的子目录幽灵提示，与本机一致；②SSH `cd /tmp && ls` 后再 `cd ` 列出 `/tmp` 子目录；③SSH 单独命中时直接进入目标目录、并列时弹「选一个目录」，慢链路下仍生效；④SSH 快速输入后立即回车（回显未追上）仍命中模糊跳转；⑤打字时幽灵/浮层始终贴合已输入内容末尾；⑥远端 SFTP 不可用时不做改写、回车正常执行原命令。
+## 2026-12-25 主机支持配置 SSH 默认进入路径
+- 需求要点：新增/编辑 SSH 主机可设置「默认进入路径」（绝对路径或 `~` 开头），连接成功后自动 `cd` 到该目录；路径不可达时给出终端提示并保留登录目录，显式 `cwd` 优先；仅 SSH 生效。
+- 关键改动点：`src/hosts.rs` `hosts` 表新增 `default_path` 列与幂等迁移、`HostRecord.default_path`、读写/校验及 `default_path_for_conn` / `default_path_for_host`；`src/session/mod.rs` 在 `create_ssh_session` 按 `host_id` 直查默认路径注入 `SshConnectParams.default_path`（IPC 参数不变、所有 SSH 入口统一生效）；`src/session/ssh.rs` 抽出 `build_startup_cd_command` 做 POSIX 单引号转义、`~`→`$HOME` 展开、控制字符拒绝与失败提示；`frontend/src/stores/sessionStore.ts` 与 `NewHostDialog.vue` 增字段回填与保存，中英文案同步。
+- 约束与权衡：不改动 `create_ssh_session` 的 20 个参数，避免扩散到固定连接恢复 / 文件面板新标签 / 群发会话等所有调用点；远端假定 POSIX shell；命令仅连接建立时一次性写入，不触达 16ms 热路径；SQL 参数化、路径转义防注入。
+- 知识同步：`.agents/knowledge/data-and-storage.md` 补 `hosts.default_path` 说明；`.agents/knowledge/architecture.md` 补「SSH 启动目录」数据流；其余知识篇目无变更。
+- 验证：`cargo fmt --all -- --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo test --no-default-features`（含新增 `hosts::tests::default_path_query_and_legacy_column_migration`、`ssh::tests::startup_cd_command_escapes_and_expands_tilde`）、`npm --prefix ./frontend run build` 全通过。需实机确认：AC1 新增/编辑回填与重启保留；AC2 有效路径（含 `~`、空格）登录后 `pwd` 一致；AC3 无效路径有 `[MyTerm]` 提示且停在登录目录；AC4 文件面板「在新标签打开」显式 cwd 优先；AC5 本地主机与空路径不注入 cd；AC6 危险字符不注入。
 
-## 2026-12-20 文件穿梭复制过程中实时刷新目标侧
-- 背景/动机：复制大目录（node_modules 量级）要跑数分钟，而目标栏只在「下发任务瞬间」与「整批结束」各刷新一次；下发瞬间的刷新往往早于后端建目录，于是用户看到的是「进度已 65%、右边还是复制前的旧内容」，误以为没有复制过去。
-- 关键改动点：`frontend/src/stores/dirCompareStore.ts`
-  - `browse` 新增 `silent` 选项：静默刷新不动 path / loading、不清空旧条目、失败不弹提示，避免复制过程中目标栏反复闪 loading；
-  - 新增 `scheduleTargetRefresh` / `refreshTargetQuietly` / `stopLiveRefresh`：每条进度事件排队一次静默刷新，按 `LIVE_REFRESH_INTERVAL_MS`（800ms）节流，计时器在途时复用；
-  - 触发点改为 `shuttle` 启动后与 `onProgress` 中调用，`onDone` / `onError` / `releaseTab` / `unbindEvents` 统一停止计时；`shuttle` 里原来的「启动瞬间全量刷新」由静默刷新替代。
-- 约束与权衡：刷新只针对「当前仍停在落点目录、且该侧没有列目录在途」的目标栏——用户复制期间主动进入别的目录时不会被拽回落点；远端目标每 800ms 一次 READDIR 是单层目录，开销可控，不至于拖慢传输；结束时的 `refreshAfterTransfer` 仍做一次全量刷新补齐收尾条目。
-- 知识同步：`.agents/knowledge/frontend-map.md` 的 `dirCompareStore.ts` 条目补充目标侧刷新策略；`architecture.md` / `ipc-and-events.md` 无行为变化，无需改动。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①复制大目录过程中目标栏每约 0.8s 出现新目录/文件，且不闪 loading、不丢滚动位置；②复制结束目标栏条目完整；③复制中在目标栏进入其它目录不会被拽回；④取消或失败后不再刷新且提示保留。
+## 2026-12-25 修复 DEF-68：自定义快捷键占用 shell 保留控制键时缺少冲突提示
+- 背景/动机：应用快捷键优先于终端字节透传，用户把 `copy` 配成 `Ctrl+C`（或 `closeTab` 配成 `Ctrl+D`）时对应控制字节永不写入 PTY，而既有冲突检测只覆盖应用内重复绑定，设置页没有任何警告。
+- 关键改动点：`frontend/src/lib/shortcutConflicts.ts` 新增 `SHELL_RESERVED_ID` / `SHELL_RESERVED_COMBOS`（`Ctrl+A/C/D/E/F/G/H/I/J/K/M/N/O/P/R/S/T/U/X/Y/Z/_`，排除默认已占用的 `Ctrl+L`/`Ctrl+W` 与硬编 `Ctrl+B`），`buildShortcutEntries` 加入伪条目供行内提示取展示名，`detectShortcutConflicts` 仅在已配置/固定动作命中保留键时附加该伪条目，不制造固定项之间的误报；`SettingsPage.vue` 增说明行；`i18n.ts` 增中英文案与冲突气泡描述；`ShortcutConflictToast.vue` 更新注释；`docs/KEYMAP.md` 补第 8 条已知冲突说明。
+- 约束与权衡：只增加冲突提示，不改动默认快捷键或应用优先于终端透传的语义；默认配置不触发新提示，避免误报打扰；不新增 IPC / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-68 标注已修复并回填根因、落点与验证；`docs/KEYMAP.md` 同步保留键冲突说明；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过；Node 直接加载 `shortcutConflicts.ts` 验证默认配置冲突数为 0，`copy=Ctrl+C` 与 `closeTab=Ctrl+D` 分别命中 `fixed:shellKeys`。需实机确认：AC1 设置页改键为 `Ctrl+C` 时即时红框与提示；AC2 默认配置无冲突气泡且 Ctrl+C/SIGINT 与 Ctrl+Shift+C/复制不回归；AC3 其它自定义快捷键不受影响。
 
-## 2026-12-20 文件穿梭开始复制时立即刷新目标侧
-- 背景/动机：点复制后目标栏毫无变化，要等整批结束才刷新一次，用户会怀疑操作没生效、也看不到新目录当场出现。
-- 关键改动点：`frontend/src/stores/dirCompareStore.ts` 的 `shuttle` 在 `dir_compare_transfer_start` 成功后立即 `browse` 一次目标侧（`keepNotice: true`，且不动 `transferTarget`），结束后 `onDone` 仍按原逻辑再刷一次补齐剩余条目；启动失败时直接返回，不做多余刷新。
-- 约束与权衡：只做「开始 + 结束」两次刷新，不在复制过程中轮询——远端每轮都是整目录 READDIR，高频刷新会拖慢传输并干扰用户在目标栏的滚动与勾选；`browse` 会短暂清空该栏条目并重新加载（有 loading 提示），但保留该侧选择集。
-- 知识同步：`frontend-map.md` 的 `DirComparePanel.vue` 条目未涉及刷新时机，无需改动。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①点复制后目标栏立即进入加载并刷新出内容；②复制结束时再刷一次，新文件齐全；③启动失败（如目标未连接）不触发刷新且提示错误。
+## 2026-12-25 修复 DEF-67：右键菜单外点击关闭后未归还终端焦点
+- 背景/动机：菜单项点击路径会显式把焦点还给 `.term-ime`，但菜单外点击（空白区/状态栏等非聚焦元素）只调 `closeCtxMenu()`，焦点随菜单卸载回落到 BODY，绑在 IME 承载层的 `onKeydown` 收不到后续按键。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` `onGlobalPointerDown` 关闭菜单前判断点击落点是否命中可聚焦控件（`input`/`textarea`/`select`/`button`/`a[href]`/`[contenteditable]`/`[tabindex]`）；非可聚焦落点时在下一宏任务且 `document.activeElement` 为空或 BODY 的条件下归还 IME 焦点，避免覆盖点击目标的默认聚焦。
+- 约束与权衡：只在菜单确曾打开、且落点非可聚焦控件时补焦点；不改动菜单项点击、Esc 关闭及搜索面板的焦点移交逻辑；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-67 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 菜单外点击空白/状态栏后直接打字与 Ctrl+C 可送达终端；AC2 点击其它输入框关闭菜单时不抢焦点；AC3 菜单项点击与 Esc 关闭不回归。
 
-## 2026-12-20 修复「取消复制」只停界面、后端仍在跑
-- 背景/动机：点取消后底栏已停，但 russh 日志持续刷 SFTP 小包。根因是取消检查点太粗：`select!` 的取消分支带 `if` 守卫，进入等待时守卫为假就让分支不参与竞争，只能等当前 256KB 块传完；列目录（`list_dir_entries`）在超大目录上要多次 READDIR 往返且完全不看取消信号；冲突等待同样带守卫，卡在冲突弹窗时取消无法生效。
-- 关键改动点：`src/dir_compare.rs`
-  - `copy_content` 的 `cancel_rx.changed()` / `abort_rx.changed()` 分支去掉守卫，改为进入分支后再判断值，取消可立即打断正在等待的一块读写；
-  - `wait_decision` 同样去守卫，冲突弹窗期间点取消能马上返回 `Cancel`；
-  - `list_dir_entries` 增加取消参数与返回值 `Option`：远端用 `select!` 让 `read_dir` 与取消竞争，本地每遍历一项检查一次，取消即返回 `None`，生产者随之结束并让已投递的条目自然收尾；
-  - `produce_items` 适配 `None` 分支，不再等整棵目录列完。
-- 约束与权衡：取消语义仍是「下一个检查点停下、已写文件保留」，不删已复制内容；在途 SFTP 请求由随后的 `close_sftp_pair` 一并终止；本地目录遍历每项多一次原子读，代价可忽略。
-- 知识同步：`architecture.md` 中 `dir_compare.rs` 描述已含「边展开边传输」，无需再改；其余篇目无影响。
-- 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo test dir_compare` 6 项通过；`rustfmt --check` 通过。需实机确认：①复制大目录（含 node_modules 量级）中点取消，日志在数秒内停止且底栏显示「复制已取消」；②冲突弹窗待处理时点取消立即结束；③取消后目标侧已复制的文件保留；④再次复制同一目录结果正确。
+## 2026-12-25 修复 DEF-66：AI 模式下组字态 Ctrl+C 既不退出 AI 也不发中断
+- 背景/动机：DEF-62 在普通终端 `onKeydown` 加了 `KeyC` 物理键位兜底，但 AI 模式提前接管键盘，`onAiKeydown` 仍只按 `e.key.toLowerCase() === "c"` 判定 Ctrl+C；中文组字态 WebView2 报 `"Process"`/`"Unidentified"` 时无法命中，Ctrl+C 完全无反应。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` `onAiKeydown` 的 Ctrl 分支新增 `e.code === "KeyC"` 兜底识别中断，命中时若 `composing` 为真则调用 `resetImeComposing("ai_ctrl_c")`，再按既有逻辑收起回复或关闭 AI 输入行。
+- 约束与权衡：只补中断判定与组字复位，AI 编辑、候选与 `Ctrl+V` 粘贴语义不变；不新增 IPC / 配置 / 快捷键 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-66 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 AI 模式组字态 Ctrl+C 退出 AI 输入行且无残留组字态；AC2 普通 AI 模式 Ctrl+C 退出不回归；AC3 AI 输入行中文输入与上屏不回归。
 
-## 2026-12-20 修复文件穿梭底栏把「单条目完成」当成整批完成
-- 背景/动机：截图显示底栏进度条恒为 100%、统计变成「N 项 · 耗时」，第二行却还是某个 `.test.ts` 文件路径。原因是后端单条目完成事件也用 `phase: "done"`，与前端表示「整批任务结束」的 `done` 撞名，导致每完成一个文件就把整体进度画满、并覆盖完成态文案。
-- 关键改动点：`src/dir_compare.rs` 单条目完成事件的 phase 改为 `"copied"`（建链成功与内容复制完成各一处），`done` 仅保留给前端在 done 事件后的任务终态；`frontend/src/stores/dirCompareStore.ts` 的 `onProgress` 在校验到当前已是 `done`/`cancelled`/`error` 时直接丢弃后续进度事件，防止迟到事件覆盖终态。
-- 约束与权衡：进度条继续按「已完成条目 / 已发现条目」计算（用户确认按文件个数算更方便），不改用字节；改 phase 取值属于事件契约微调，前端已同步判断，无其它消费方。
-- 知识同步：`ipc-and-events.md` 补充 progress 事件 `phase` 的取值语义。
-- 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo test dir_compare` 6 项通过；`npm --prefix ./frontend run build` 通过。需实机确认：①复制多文件过程中进度条按条目推进，不再每完成一个文件就满格；②复制结束后进度条 100%、第二行显示「复制完成 · N 项 · 耗时 · 速度」，不再残留文件名。
+## 2026-12-25 修复 DEF-65：无组字态下 `keyCode=229` 吞掉 Enter/Backspace/方向键
+- 背景/动机：微软拼音等输入法在「无组字」状态下也会给 Enter、Backspace、方向键等打上 `keyCode=229` 或 `isComposing=true`，而 `onKeydown` 仅对空格豁免，导致这些键全部被吞、表现为「按键无反应」。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 保持组件 `composing` 为组字权威标记；在无真实组字且命中 `isComposing || keyCode === 229` 时，放行空格、Enter、Backspace、Delete、Tab、Escape、Home/End/PageUp/PageDown 与方向键，组字候选期的 `"Process"`/`"Unidentified"` 等仍交还输入法；Ctrl+C 中断豁免不变。
+- 约束与权衡：只放宽无组字态的控制/编辑键，避免把输入法候选键误发给 shell；不新增 IPC / 配置 / 快捷键 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-65 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 输入法无组字态下 Enter/Backspace/方向键正常送达终端；AC2 真实拼音组字不干扰候选窗；AC3 中文上屏不回归。
 
-## 2026-12-20 文件穿梭增加「取消复制」按钮
-- 背景/动机：后端早已提供 `dir_compare_transfer_cancel`，但界面上没有入口，用户开始复制大目录后无法中止，只能等它跑完或关掉面板。
-- 关键改动点：`frontend/src/stores/dirCompareStore.ts` 新增并导出 `cancelTransfer(tab)`（仅发取消信号，界面收尾仍由 done 事件驱动，避免前后端状态不一致）；`frontend/src/components/DirComparePanel.vue` 底栏第一行在 `tab.transferring` 时显示「取消复制」按钮，点击经 `window.confirm` 二次确认后调用；i18n 新增 `cancelCopy` / `confirmCancelCopy` / `cancelFailed`。
-- 约束与权衡：确认文案明确「已复制完成的文件会保留、不回滚不删除」，与后端语义（下一个块边界停下）一致；冲突弹窗挂起期间同样可取消——后端 `wait_decision` 已在 select 中监听 cancel，会立即退出等待；请求发出到 done 事件到达之间按钮仍可点，后端 `send_replace(true)` 幂等。
-- 知识同步：`frontend-map.md` 的 `DirComparePanel.vue` 条目补充取消按钮。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①复制中出现「取消复制」，点按弹确认框，取消则继续；②确认后进度停在当前位置并显示「复制已取消」、目标侧已复制的文件保留；③无传输时按钮不出现；④冲突弹窗待处理时点取消能立即结束任务。
+## 2026-12-25 修复 DEF-63：输入队列饱和时 Ctrl+C 被丢新策略静默丢弃
+- 背景/动机：`SessionRegistry::send_input` 将 `0x03` 与普通输入共用容量 256 的丢新队列，编译高频输出或大量在途输入把队列填满时，Ctrl+C 直接被丢弃且 IPC 错误被前端静默吞掉。
+- 关键改动点：`src/session/mod.rs` `SessionHandle` 新增容量 1 的 `interrupt_tx: Sender<()>`，`send_input` 对 `0x03` 走中断优先通道（Full 视为已有中断在途，重复 Ctrl+C 幂等）；`src/session/local.rs` 与 `src/session/ssh.rs` 后台循环改为 `biased` select 并优先消费 `interrupt_rx` 写出 `0x03`，普通输入仍走原 FIFO。
+- 约束与权衡：只新增一条每会话容量 1 的控制通道，热路径零 clone、普通输入顺序不变；中断优先于在途普通文本写出，适合信号语义；不新增 IPC command / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-63 标注已修复并回填根因、落点与验证；`.agents/knowledge/architecture.md` 同步中断优先通道与输入链路说明；其余知识篇目无变更。
+- 验证：`cargo fmt --all -- --check`、`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo test --no-default-features`（163 passed，含新增 `session::tests::interrupt_bypasses_full_input_queue`）通过。需实机确认：AC1 队列饱和时 Ctrl+C 仍能中断；AC2 常规输入顺序不回归；AC3 本地与 SSH 会话均生效。
 
-## 2026-12-20 文件穿梭底栏改为两行：总体进度条 + 正在复制的文件
-- 背景/动机：进度条原来按「当前文件已传字节 / 当前文件大小」计算，多文件时每个文件都从 0 跳到 100，看不出整批任务的进展；当前文件路径与统计挤在同一行，窄面板下都被截断。
-- 关键改动点：`frontend/src/components/DirComparePanel.vue` 底栏改为两行 `dc-progress-line`：第一行「总体进度条 + 百分比」，第二行左侧当前文件相对路径（`flex:1` + 单行省略，完整路径放 `title`）、右侧实时统计。`progressPercent()` 改为「已完成条目（files+links）/ 已发现条目（totalFiles）」，完成态固定 100%，取消/失败保留实际比例；删除 `.dc-progress-path` 的 `max-width: 45%`。
-- 约束与权衡：边展开边传时分母会随展开增长，百分比可能短暂回落（例如新发现一批文件），这是诚实的完成率而非抖动；未改用「总字节」是因为流式展开无法预知总大小（远端逐个 stat 的代价过高）；完成态不算 skipped，跳过项仍只在提示里说明。
-- 知识同步：`.agents/knowledge/frontend-map.md` 更新 `DirComparePanel.vue` 底栏两行结构与进度口径。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①多文件复制时进度条按条目推进而不是每个文件都从 0 开始；②百分比在复制过程中单调前进（除展开发现新文件时短暂回落）；③第二行左侧显示当前文件、右侧显示已完成/进行中/耗时/速度且不互相挤压；④完成后进度条满格、第二行显示「复制完成」；⑤中途取消时进度条停留实际比例。
+## 2026-12-25 修复 DEF-64：右键菜单 Esc 消费导致 IME 组字态卡住、全键盘无响应
+- 背景/动机：DEF-53 为让 Esc 只关闭右键菜单而不向 shell 发 ESC，在 `onGlobalKeydown` 捕获阶段消费并 `stopPropagation`；若当时 IME 处于组字态，`onKeydown` 的 `isDismissKey` 复位不会执行，`composing` 保持 true，导致后续所有按键被组字守卫吞掉。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 抽出 `resetImeComposing(reason)` 统一复位 `composing`、`imeEndedAt`、`imeEndedStamp`、`imeInputGuardUntil` 与 IME 承载层 value；`onKeydown` 的 Esc / Alt+H / Ctrl+C 复位复用该函数；`onGlobalKeydown` 菜单 Esc 分支在消费 Esc 前同步调用 `resetImeComposing("ctx_menu_esc")`。
+- 约束与权衡：仅统一组字复位入口，Esc 仍不向 shell 透传；不改变普通组字输入与 Ctrl+C 中断语义；不新增 IPC / 依赖 / 快捷键。
+- 知识同步：`.agents/knowledge/defects.md` DEF-64 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 组字态打开右键菜单按 Esc 后中文输入与回车正常；AC2 Esc 只关菜单不向 shell 发 ESC；AC3 常规组字 Esc 取消不回归。
 
-## 2026-12-20 文件穿梭栏头按钮按可用性置灰
-- 背景/动机：未选择主机或列表还没内容时，「上级 / 全选 / 显示隐藏」仍可点击，点了没有任何反应，容易误以为功能失效。
-- 关键改动点：`frontend/src/components/DirComparePanel.vue` 新增 `canGoUp` / `canSelectAll` / `canToggleHidden`，左右两栏三个图标按钮加 `:disabled`（复用既有 `.dc-icon-btn:disabled` 降透明度样式）：上级要求已选主机且 `parentPath(current) !== current`（根 `/` 与盘符列表没有更上层）；全选要求已连接、不在加载中且本侧有条目；显示隐藏只要求已连接且不在加载中。
-- 约束与权衡：显示隐藏**不**依赖条目数——若依赖，当目录里只有隐藏项、列表为空时按钮会一直禁用，用户反而永远打不开开关；路径输入框不置灰（未选主机时回车由 `openSidePath` 自行拦截）。
-- 知识同步：`frontend-map.md` 已描述的栏头行为不含禁用条件，无需改动；其余篇目无影响。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①新建子标签时两侧三个按钮均为灰色不可点；②选中主机并列出根目录后「全选」可用；③进入子目录后「上级」可用，停在盘符列表/根目录时不可用；④空目录里「显示隐藏」仍可点击并能切换。
+## 2026-12-25 终端新增编辑器式矩形列选择（Alt+左键拖拽）
+- 需求要点：在终端画布增加类似编辑器的列/块选择，可跨行选中固定列区间并高亮、复制；触发为 `Alt+左键拖拽`，语义为矩形块选区，选中后仅做高亮与复制（不做不连续多列、批量替换或写入终端）。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 选区结构增 `column` 标记；`normSelection` 列模式按行列各自取最小/最大值；绘制、`copySelection`、`buildMarkInputs` 增列模式分支（每行固定 `[c0,c1)`、保留行内空格不裁行尾以维持列对齐、折行续行独立输出、折叠条与隐藏行不参与）；`onMouseDown` 识别 `Alt+左键`，`onMouseMove` 与 `snapColumnToChar` 吸附双宽字符边界；自动滚屏保留列焦点列；`Esc` 清除列选区。
+- 约束与权衡：热路径沿用按行 `fillRect` 无额外分配，16ms flush 不变；无 IPC / 存储 / 配置 / 快捷键变更；`Alt+左键` 与既有 `Alt+…` 键盘组合、`Ctrl+左键` 链接跳转不冲突；TUI 鼠标上报态与滚动条命中带仍优先。
+- 知识同步：`docs/KEYMAP.md` 补「Alt+左键拖拽 = 列选择」鼠标组合；`.agents/knowledge/frontend-map.md` 与 `architecture.md` 同步选区模型说明；`ipc-and-events.md` / `data-and-storage.md` 无影响。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过；Node 校验宽字符吸附与切片（`snap(2)→1`、`snap(5)→4`，`[1,4)→"中b"` 无半字）。需实机确认：AC1 Alt+左键拖出矩形高亮且普通拖拽不回归；AC2 复制为逐行对应列段拼接、短行空串保留行分隔；AC3 双宽字符按显示列吸附不切半字；AC4 折行续行独立输出、折叠条与隐藏行不进入；AC5 普通拖拽/双击/三击/全选/Esc 清除列选择且 TUI 与链接优先级不回归。
 
-## 2026-12-20 文件穿梭改为边展开边传输，去掉条目数上限
-- 背景/动机：复制大目录时报「目录展开条目数超过上限 20000」而整批失败，且展开期间没有任何进度，用户会长时间看到「转圈」。原实现把整棵树的相对路径清单攒在内存里再开始传，上限本意是护栏，但它并不能真正约束内存（4 个 worker 与内存无关，清单才是），却挡住了正常的大目录。
-- 关键改动点：
-  - `src/dir_compare.rs`：删除 `ExpandedPaths`/`MAX_EXPANDED_ENTRIES` 与一次性展开，改为「生产者 + 有界队列 + 4 worker」：`produce_items` 边遍历边把 `TransferItem::Dir/File` 投进 `mpsc::channel(4096)`，队列满即背压，内存不随目录规模增长；`TransferShared` 用 `queue` 替代 `rel_paths`+`next`，`total_files` 改为原子计数（已发现条目数，随展开增长）；目录也走队列，空目录不丢；`produce_items` 通过 `ProduceCtx`（端点/源/根路径/计数）与 `TransferShared` 解耦以便单测；新增 `send_item`/`wait_stop` 在队列满时同时监听取消与中止；worker 取任务时也监听取消/中止，取消时补记 `cancelled`。
-  - 失败与取消：展开阶段的读目录错误改走 `record_error`（首个错误 + 广播 abort），与传输阶段共用同一收尾；取消/中止时生产者停止投递、关闭队列，worker 处理完手头条目后退出。
-  - `frontend/src/components/DirComparePanel.vue` + store：失败时底栏显示「已中止」而非「复制完成」（`progressLabel()` 按 `phase` 区分 done/cancelled/error），取消文案由「同步已取消」改为「复制已取消」，新增 `copying`/`stopped` 文案。
-- 约束与权衡：`skipped` 计数改由生产者直接累加，与传输阶段共用同一原子；`total_files` 语义从「固定总数」变为「已发现数」，前端进度分母会随展开增长（完成后为最终值）；`seen` 去重集合仍随遍历规模增长（这是「选中项重叠不重复复制」的必要信息），但队列与 worker 内存恒定；未引入新的流式依赖。
-- 知识同步：`architecture.md` 更新 `dir_compare.rs` 描述；`ipc-and-events.md` 更新 progress 事件 `totalFiles` 语义；`frontend-map.md` 已在前序条目更新底栏统计。
-- 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo test dir_compare` 6 项通过（含「隐项始终复制」的展开用例）；`npm --prefix ./frontend run build` 通过。需实机确认：①复制超过 2 万条的目录不再报上限错误、传输随即开始；②展开超大目录时底栏「已完成 x/y」的分母逐步增长；③中途取消/出错立即停止且显示对应状态；④空目录仍被创建；⑤软链在两种模式下行为不变。
+## 2026-12-25 修复 DEF-62：编译输出滚屏或 IME 组字态下 Ctrl+C 无法中断
+- 背景/动机：用户反馈 `mvn clean package` 编译中按 Ctrl+C 无反应。代码审读发现两个缺口：视口停在历史上方时 Ctrl+C 分支未滚回提示符，中断后画面无变化；IME 组字守卫在 `composing` / `keyCode=229` 时直接吞掉 Ctrl+C，且组字态 `e.key` 可能为 `"Process"` 导致后端 `key_event_to_bytes` 不映射 `0x03`。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` `onKeydown` 新增 `isInterrupt`（`Ctrl+C` 或 229/Process 时按物理键位 `KeyC` 兜底），组字态命中中断时复位 `composing` 并放行、229/isComposing 守卫豁免中断、`sendKey` 对中断归一化 `key: "c"` 确保后端映射 `0x03`；Ctrl+C/Esc 分支补 `scrollToPrompt()`。
+- 约束与权衡：只改中断信号的相关守卫与回底，普通中文组字输入与 `Ctrl+Shift+C` 复制语义不变；不新增 IPC/配置/快捷键/依赖；输入队列满丢 `0x03` 与 ConPTY/JVM 子进程 SIGINT 语义另案记录。
+- 知识同步：`.agents/knowledge/defects.md` DEF-62 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 `mvn clean package` 期间向上滚屏后按 Ctrl+C 回到提示符并中断；AC2 中文输入法组字态下按 Ctrl+C 发出 `0x03` 且无残留组字态；AC3 中文组字上屏与 `Ctrl+Shift+C` 复制不回归。
 
-## 2026-12-20 文件穿梭底栏实时统计：完成数 / 进行中 / 耗时 / 速度
-- 背景/动机：用户要求把「数据同步完成」改称「数据复制完成」，并在多文件复制时实时看到完成的文件个数、正在复制的文件个数与耗时等信息。
-- 关键改动点：
-  - `src/dir_compare.rs`：新增 `TransferShared::progress()` 统一推送进度事件（替代原自由函数 `emit_progress`），事件增加 `links`、`active`（并行 worker 活跃条目数，worker 领取任务时 +1 / 处理完 -1）、`total_files`（展开后条目总数）、`moved`（累计已写字节，每 256KB 块累加，用于折算速度）；`bytes`/`total` 仍只描述当前文件；完成事件与跳过分支的计数口径不变。
-  - `frontend/src/stores/dirCompareStore.ts`：`CompareProgress` 扩展 `links`/`active`/`totalFiles`/`moved`/`elapsedMs`；新增 `startElapsed` / `stopElapsed`（500ms 定时器刷新已用时长，完成、失败、关闭子标签、注销监听时停表）；`onProgress` 只覆盖后端字段、保留前端耗时；`onDone` 写入总条目数、总耗时与平均速度（`moved = done.bytes`）。
-  - `frontend/src/components/DirComparePanel.vue`：底栏统计行改为 `progressStat()`（传输中「已完成 x/总数 · 进行中 n · 已用 mm:ss · x MB/s」，总数未知时省略分母；完成态「N 项 · 耗时 · 速度」），新增 `formatDuration` / `formatSpeed`。
-  - `i18n`（中/英）：`dirCompare.done` 由「同步完成」改为「复制完成」；新增 `dirCompare.progressStat`、`progressStatNoTotal`、`doneStat`；删除不再使用的 `dirCompare.filesDone`。
-- 约束与权衡：速度用「累计已写字节 / 前端计时」折算，属于近似平均速度，不单独引入后端计时以保持事件轻量；`active` 计数覆盖整个条目处理过程（stat/冲突/复制/建链），与「已完成」互补；进度事件仍按 1MB 或 100ms 节流，新增字段不增加事件频率；`moved` 只在每块写入后做一次原子加，未进入字节级热路径。
-- 知识同步：`.agents/knowledge/ipc-and-events.md` 补充 progress 事件字段；`.agents/knowledge/frontend-map.md` 更新 `DirComparePanel.vue` 底栏统计描述。
-- 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`cargo test dir_compare` 7 项通过；`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①多文件穿梭时底栏「已完成 x/y」「进行中 n」随复制变化；②耗时持续走表、完成后固定为总耗时；③速度非 0 并与实际吞吐量级相符；④完成后左侧显示「复制完成」、右侧显示条目数与平均速度；⑤取消/失败/关闭子标签后计时器停止（不再有后台刷新）。
+## 2026-12-25 修复 DEF-61：断线会话仍可被文件面板/拖拽注入路径
+- 背景/动机：`onKeydown` 已有 SSH 断线守卫，但文件面板「插入路径」与拖拽路径经 `insertPaths` 注入时未检查 `props.disconnected`，仍会推进输入跟踪、AI 输入行并调用 `write_session`。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` `insertPaths` 入口增加 `props.disconnected` 守卫，与键盘入口一致；`onPathInsert` / `onPathDrop` 统一经此入口受益。
+- 约束与权衡：只加入口守卫，不改重连换绑或路径引号规则；不新增依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-61 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 断线时文件面板插入路径与拖拽路径均不写入终端、不改变输入跟踪/视口；AC2 重连恢复后路径插入正常；AC3 键盘断线守卫不回归。
 
-## 2026-12-20 文件穿梭底栏提示补充「经本机中转」
-- 背景/动机：用户希望一进入文件穿梭面板就能知道两侧主机**不需要网络互通**——穿梭由本机中转完成，避免误以为必须两端直连才能用。
-- 关键改动点：
-  - `frontend/src/components/DirComparePanel.vue`：底栏无进度时的提示改为两行，第二行（`dc-hint-relay`，弱化色 + 双向箭头图标）单独说明「两端主机无需网络互通：文件先读回本机、再写给对端（A → 本机 → B），两个远端之间不必能互相访问」；新增 `.dc-hint-relay`、`.dc-relay-glyph` 样式，图标单独用 Nerd 字体，避免整行中文跟着换字体。
-  - `i18n`（中/英）：新增 `dirCompare.hintRelay`。
-- 约束与权衡：只改文案与呈现，传输链路未变——后端本来就是两侧各自 SFTP/本机 IO 读写、字节流经本机内存转发，从不要求两端互通；文案按真实链路描述（先读回本机再写给对端），不夸大也不承诺额外能力。
-- 知识同步：`.agents/knowledge/frontend-map.md` 的 `DirComparePanel.vue` 条目补充底栏中转说明。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①进入面板即看到两行提示，第二行前有双向箭头图标；②面板变窄时提示换行不溢出、不遮挡左侧提示文字。
+## 2026-12-25 修复 DEF-60：Git 提交气泡功能号输入框回车补 IME 组字守卫
+- 背景/动机：`@keydown.enter.stop.prevent` 无 `isComposing` 判断，中文输入法选词回车被当成生成提交信息并阻止上屏。
+- 关键改动点：`frontend/src/components/GitAiToast.vue` 新增 `onIssueEnter`，先判断 `e.isComposing || e.keyCode === 229` 直接放行，非组字回车才 `stopPropagation`/`preventDefault` 并调用 `gitAi.generate()`。
+- 约束与权衡：只改功能号输入框的回车处理，按钮点击与其它交互不变；不新增依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-60 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 中文输入法选词回车不触发生成且文字正常上屏；AC2 上屏后回车触发生成；AC3 英文直接输入回车不回归。
 
-## 2026-12-20 文件穿梭栏头：主机下拉加占位提示、隐藏文件开关改为图标按钮
-- 背景/动机：用户反馈两点——主机下拉初始为空、看不出要选什么；「显示隐藏文件」带文字标签占掉栏头宽度，和相邻的纯图标按钮风格不一致。
-- 关键改动点：
-  - `frontend/src/components/DirComparePanel.vue`：左右两栏主机 `<select>` 增加 `value=""` 的 `disabled` 占位项「请选择主机」，未选端点时加 `is-placeholder` 类把文字弱化为 `--fg-muted`；「显示隐藏文件」由「勾选框 + 文字」改为 `dc-icon-btn sm` 图标按钮（开启显示眼睛、关闭显示划线眼睛，选中态复用既有 `is-on` 强调色，`title`/`aria-label`/`aria-pressed` 保留可访问性）；删除不再使用的 `.dc-hidden-toggle` 样式。
-  - `frontend/src/theme/nerdIcons.ts`：新增 `eye`（nf-fa-eye, 0xf06e）与 `eyeSlash`（nf-fa-eye_slash, 0xf070），与文件图标同属打包字体的 fa 段。
-  - `i18n`（中/英）：新增 `dirCompare.selectHost`。
-- 约束与权衡：只动栏头呈现与图标，不改隐藏开关的过滤/刷新/清空选择逻辑（`toggleShowHidden` 未变）；`onEndpointChange` 对空 key 已有 `!endpoint` 早退，占位项被选中也不会触发连接；图标按钮宽度从文字标签收敛到 24px，为路径输入让出空间。
-- 知识同步：`.agents/knowledge/frontend-map.md` 更新 `DirComparePanel.vue` 条目；其余篇目无影响。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：①新开子标签时两侧下拉显示灰色「请选择主机」；②选中任一机器后文字恢复正常色并列出根目录；③眼睛按钮点击切换隐藏文件显示、选中态高亮、hover 有 tooltip；④左右两侧开关仍互相独立且重启后保留。
+## 2026-12-25 修复 DEF-59：历史前缀树删除高频项后不回补候选
+- 背景/动机：每个节点建树时把 `hits` 截断到 `SUGGEST_CAP=16`，排名 17+ 的条目从未入树；删除靠前条目后无法补位，补全候选变少甚至漏掉仍存在的历史命令。
+- 关键改动点：`frontend/src/lib/historyTrie.ts` 节点改为保留按 `useCount` 降序的全量候选索引，`placeHit` 去掉容量截断，`suggest` 在过滤后按 `min(limit, SUGGEST_CAP)` 截断；`remove` 从全量索引中移除后，排名靠后的条目自动按序补位。
+- 约束与权衡：节点内存由每节点 16 条变为全量引用（最多 5000 条高频历史 × 命令长度），查询仍是 O(前缀长度)；不新增依赖、不改 store 接口。
+- 知识同步：`.agents/knowledge/defects.md` DEF-59 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过；Node 直接加载 `historyTrie.ts` 验证 20 条同前缀条目删前 3 条后 `suggest` 返回 16 条（含第 19 条补位、无重复/无已删项）、删除不存在条目不影响候选。需实机确认：AC1 历史面板删除后输入前缀按频度补位；AC2/AC3 常规插入排序不回归。
 
-## 2026-12-20 文件穿梭原样复制隐藏项与软链
-- 背景/动机：穿梭目录时隐藏文件被「显示隐藏文件」开关连带丢弃、软链一律跳过，用户要求「隐藏文件或软链接的文件需要原样复制过去」，跨平台（Linux ↔ Windows）时「最差也得复制过去一个链接指向的实体文件」。
-- 关键改动点：
-  - `src/dir_compare.rs`：新增 `LinkMode`（`Preserve` / `Follow`）、`LinkSpec`、`TransferEntry`（普通文件 / 软链）；`link_mode_for` 只在「两端同类且目标端探测通过」时保留链接，本机↔远端一律实体化；`probe_link_support` 一次性探测目标端建链能力（远端建临时链接后删除、Windows 实测 `symlink_file`、本机 Unix 恒支持），探测失败整批实体化；`read_link_spec` 读目标字符串与「指向目录」标记（悬空链接返回 `None`）；`resolve_link_path` + `normalize_path_components` 字符串级消解相对目标的 `.` / `..`；`expand_dirs` 改为按 LSTAT 统一分类 `rel_paths` / `dir_paths`，隐藏项无条件收集，`Follow` 模式下指向目录的链接把目标当子树继续展开（`MAX_LINK_DEPTH = 16` 打断成环，超深/成环/目标不可读计入跳过）；新增 `create_link` / `create_local_link`（Windows 区分文件链与目录链）、`remove_existing`、`path_exists`、`confirm_overwrite`（从 `transfer_one` 抽出的冲突决策）、`copy_content`（原内容复制分支）、`transfer_link`（建链失败时文件链回退复制实体内容、目录链计跳过）；`DirCompareTransferDone` 增加 `links`，`DirCompareTransferParams` 删除 `include_hidden`。
-  - `frontend/src/stores/dirCompareStore.ts`：`shuttle` 不再下发 `includeHidden`；`TransferDonePayload` 增加 `links`；`onDone` 改用 `transferDoneMessage` 的四种模板（仅文件 / 文件+软链 / 文件+跳过 / 文件+软链+跳过），不再出现「跳过 0 个」这类从句。
-  - `i18n`（中/英）：新增 `dirCompare.shuttleDoneLinks`、`dirCompare.shuttleDoneLinksSkipped`；`shuttleDoneSkipped` 的括号说明由「隐藏项、同名冲突或非普通文件」改为「悬空/成环链接或同名冲突」。
-  - 单测：`link_mode_needs_same_endpoint_kind_and_probe_success`、`resolve_link_path_handles_relative_and_absolute_targets`、`expand_dirs_handles_symlinks_per_mode`（`#[cfg(unix)]`，覆盖保留/实体化两种模式与悬空链接）；`expand_dirs_collects_nested_local_files` 改为断言隐藏项始终被收集。
-- 约束与权衡：SFTP 的 `symlink` 参数顺序按 russh-sftp 与 OpenSSH 的实际语义调用（`symlink(目标, 链接路径)`），已在函数注释中标明；探测在目标根目录建一条临时链接后立即删除，只读目录会让探测失败并按实体化处理（这是有意的降级）；本机建链走 `spawn_blocking`，不占用 async worker；不保留权限位/时间戳/硬链接，不改 SFTP 文件面板行为；展开上限与深度上限沿用/新增，防止病态目录树与环状链接耗尽内存。
-- 知识同步：`.agents/knowledge/ipc-and-events.md` 补充 `dir-compare-transfer-done` 载荷字段（`files` / `links` / `skipped` 分开统计）；`.agents/knowledge/frontend-map.md` 更新 `dirCompareStore.ts` 条目（隐藏开关只影响展示、软链与目录由后端按目标端能力处理）；`.agents/knowledge/defects.md` 登记 DEF-17 并给 DEF-15 加后续变更说明。
-- 验证：`cargo test dir_compare` 7 项通过；`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`npm --prefix ./frontend run build` 通过。需实机确认：AC1 关闭「显示隐藏文件」后穿梭含 `.env` 的目录目标侧仍有该文件；AC2 本机→本机软链落地为链接且指向一致；AC3 本机 Windows↔Linux 主机软链落地为实体内容（目录链复制整棵目录）；AC4 目标端不支持建链（只读目录/服务端拒绝）时整批实体化；AC5 `loop -> .` 与悬空链接计跳过、任务不卡死；AC6 四种完成提示组合分别出现。
+## 2026-12-25 修复 DEF-58：Shift+数字/标点快捷键永不命中
+- 背景/动机：`eventCombo` 直接使用 Shift 改写后的 `e.key`（如 `Ctrl+Shift+,` 得到 `<`），与配置归一化结果 `Ctrl+Shift+Comma` 不一致，导致此类组合键静默失效。
+- 关键改动点：`frontend/src/lib/shortcuts.ts` 新增 `CODE_BASE_KEY` 物理键位映射，在 `eventCombo` 中当 `e.shiftKey` 时按 `e.code`（`Digit*`/`Comma`/`Period` 等）还原未 Shift 主键，再复用 `normalizeKey` 统一命名空间。
+- 约束与权衡：只改事件侧主键推导，字母键与非 Shift 输入仍走 `e.key`；不新增依赖、不改配置存储格式。
+- 知识同步：`.agents/knowledge/defects.md` DEF-58 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 `Ctrl+Shift+,` / `Shift+1` 等配置按键位命中；AC2 字母组合与 `Ctrl+Shift+P` 不回归；AC3 非美式布局按键位命中。
 
-## 2026-12-20 文件穿梭支持递归删除目录
-- 背景/动机：文件穿梭面板里选中含内容的目录点删除，提示「删除目录失败（目录需为空）」，无法删除非空目录；面板的删除语义应与确认弹窗一致——目录连同其中内容一起删掉。
-- 关键改动点：
-  - `src/local_fs.rs`：`local_remove` 改为 async 并增加 `recursive: Option<bool>`，删除逻辑抽成 `remove_path` 放入 `spawn_blocking`（递归删除大目录不占用 async runtime）；`recursive=true` 用 `fs::remove_dir_all`，缺省保持「空目录才可删」（文件管理面板沿用）；软链按非目录处理，只删链接本身。
-  - `src/sftp.rs`：`sftp_remove` 同样增加 `recursive` 参数；新增 `remove_remote_tree` 递归删除（`read_dir` → 子目录递归 / 文件 `remove_file` → `remove_dir`），不跟随软链。
-  - `frontend/src/stores/dirCompareStore.ts`：删除本机/远端条目时传 `recursive: true`。
-  - `i18n`（中/英）：确认删除文案补充「目录会连同其中的所有内容一起删除」。
-  - 单测：`local_remove_recursive_deletes_non_empty_directory`（非递归失败、递归后目录不存在）。
-- 约束与权衡：递归删除只对文件穿梭面板开放，文件管理面板（SFTP 面板）行为不变；远端递归逐项串行删除，实现简单、错误信息具体，删除超大目录会比并行慢；不跟随软链避免误删链接目标。
-- 验证：`cargo test local_fs` 15 项、`cargo test dir_compare` 6 项通过；`cargo clippy --all-targets --all-features -- -D warnings` 零警告；`npm --prefix ./frontend run build` 通过；需实机确认非空目录在两侧的删除与软链处理，检查点见 `.agents/knowledge/defects.md` DEF-16。
+## 2026-12-25 修复 DEF-57：Ctrl+A 全选漏掉最后一列
+- 背景/动机：全选终点 `ec: cols - 1` 与选区排他列约定不符，末行最后一列字符既不高亮也不进入复制文本。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 全选分支终点改为 `ec: cols`，与三击整行一致。
+- 约束与权衡：只改全选终点，不改选区映射与复制规则；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-57 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 末行最后一列字符被复制；AC2 高亮覆盖最后一列；AC3 非末行与宽字符行不回归。
 
-## 2026-12-20 修复文件穿梭复制后目标侧列表不刷新
-- 背景/动机：用户反馈选中一个文件夹穿梭到右侧后提示「已复制 N 个文件」，但右侧列表没有更新，手动进入目录还发现内容与提示对不上。定位到前端完成/失败事件只更新进度与提示，从未重新列目标侧目录，用户点开的往往是刷新前快照里的旧同名目录。
-- 关键改动点：
-  - `frontend/src/stores/dirCompareStore.ts`：`TabRuntime` 新增 `transferTarget`（目标侧 / 端点 / 目标路径），`shuttle` 发起时记录；`onDone` / `onError` 通过 `refreshAfterTransfer` 静默刷新目标侧列表；`browse` 增加 `keepNotice` 选项，后台刷新不会清掉「已复制 N 个文件」提示；存在跳过项时提示同时给出跳过数量。
-  - `frontend/src/lib/i18n/zh-panels.ts`、`en-panels.ts`：新增 `dirCompare.shuttleDoneSkipped`（已复制 N 个文件，跳过 M 个），让隐藏项、同名冲突与非普通文件的跳过可见。
-  - `src/dir_compare.rs`：递归展开阶段跳过的软链/隐藏项计入 `ExpandedPaths.skipped` 并并入完成事件的 `skipped`，完成提示因此能解释「目录里还有文件却没复制」；补 `expand_dirs_collects_nested_local_files` 单测（临时目录覆盖顶层文件、子目录、隐藏文件与隐藏目录，分别验证隐藏开关开/关的收集结果与跳过计数）。
-- 约束与权衡：只刷新目标侧（源侧内容未变），保留该侧选择集与路径；刷新复用既有 `browse` 与 `prepareEndpoint`，不新增 IPC 与事件；后端只把「跳过项计入 skipped」补齐到展开阶段，复制与跳过行为本身不变。
-- 验证：`cargo test dir_compare` 6 项通过；`npm --prefix ./frontend run build` 通过；AC1-AC4 需实机确认，检查点见 `.agents/knowledge/defects.md` DEF-15。
+## 2026-12-25 修复 DEF-56：IME 上屏密码标记 passwordTyped
+- 背景/动机：`onCompositionEnd` 漏设 `passwordTyped`，紧随 `input` 被 `imeInputGuardUntil` 丢弃，密码候选出现时 IME 手输密码后按 Enter 会被已存凭据覆盖。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` `onCompositionEnd` 有文本上屏时同步 `if (passwordCandidates.value.length) passwordTyped = true;`，与 `onImeInput` 一致。
+- 约束与权衡：只同步手输标记，不改候选筛选与 IME 输入防重；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-56 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 IME 上屏密码后 Enter 提交手输内容；AC2 未手输时采用候选不回归；AC3 普通命令 IME 输入不回归。
 
-## 2026-12-20 文件穿梭支持目录递归复制
-- 背景/动机：勾选目录后点穿梭按钮无反应——`dirCompareStore.ts` 的 `shuttle` 把目录条目全部过滤掉，后端 `dir_compare.rs` 也只按单文件 stat，目录会被跳过。用户要求选中目录即复制整棵目录树（含空目录），并保持既有冲突决策与取消语义。
-- 关键改动点：
-  - `frontend/src/stores/dirCompareStore.ts`：`shuttle` 不再过滤目录，把选中条目拆成 `relPaths`（文件）与 `dirPaths`（目录）下发；`includeHidden` 取源侧「显示隐藏文件」开关，保证递归时隐藏项与该侧列表一致。
-  - `src/dir_compare.rs`：新增 `dir_paths` / `include_hidden` 入参并在 handler 内校验相对路径；新增 `expand_dirs` 在后端栈式前序递归选中目录，分别收集文件与目录相对路径，跳过软链项避免成环与越界，按源侧开关跳过隐藏项，展开总数上限 20000；`ensure_parent` 拆出 `ensure_dir`，先建目标整棵目录树（含空目录），再把文件交给原有 4 路并行传输；取消/错误在展开与建目录阶段也关闭 SFTP 并只推一次 done/error。
-  - 单测补 `entry_is_hidden`、展开去重与超上限；知识文档同步两处描述。
-- 约束与权衡：递归清单与文件字节全程留在后端，前端只传用户选中的少量路径，不回传逐层文件清单；软链一律跳过（不跟随、不复制），避免环路与越界读取；展开上限防止病态目录树耗尽内存，超限按任务错误处理。隐藏项是否复制由源侧开关显式决定，不假设「目录内全量复制」；删除操作仍不支持非空目录，本次不改。无新依赖、无事件契约变更。
-- 知识同步：`.agents/knowledge/architecture.md`、`.agents/knowledge/frontend-map.md` 更新目录穿梭描述；`.agents/knowledge/ipc-and-events.md` 只列命令名、无参数表，无需改动。
-- 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`（无豁免）、`cargo test dir_compare`、`npm --prefix ./frontend run build` 均通过。需实机确认：AC1 选中含子目录的目录穿梭后目标结构与相对路径一致；AC2 空目录被创建；AC3 同名文件冲突弹窗与「全部覆盖/全部跳过」仍正确；AC4 取消在块边界停止且已复制文件保留；AC5 源侧隐藏开关关闭时目录内隐藏文件不复制、开启时复制；AC6 软链不进入目标且无死循环。
+## 2026-12-25 修复 DEF-40：v-esc-close 忽略 Esc 自动重复
+- 背景/动机：按住 Esc 自动重复时每次 keydown 都取栈顶关闭一层，导致一次按键连关多层弹窗。
+- 关键改动点：`frontend/src/lib/escClose.ts` `onKeydown` 入口增加 `e.repeat` 过滤，一次按键只关最上层。
+- 约束与权衡：只忽略重复事件，不改弹窗栈、输入法组字守卫与 `data-esc-ignore` 行为；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-40 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 两层弹窗按住 Esc 仅关最上层；AC2 松开再按才关下一层；AC3 单次 Esc 与组字守卫不回归。
 
-## 2026-12-20 文件穿梭增加「显示隐藏文件」勾选框
-- 背景/动机：文件穿梭面板此前没有隐藏文件开关，后端 `local_list` / `sftp_list` 虽已返回 `hidden` 字段，但前端 `RawEntry` / `SideEntry` 未接收，`.` 开头与 Windows 隐藏属性文件始终不显示也无法切换。
-- 关键改动点：
-  - `frontend/src/stores/dirCompareStore.ts`：`RawEntry` / `SideEntry` 增加 `hidden` 字段并透传；`DirCompareTab` 增加左右独立的 `showHiddenLeft` / `showHiddenRight`（新建时从 localStorage 读取）；`browse` 在构造条目时按该侧开关过滤 `hidden`，使全选/穿梭/删除与显示一致；新增 `setShowHidden`（更新状态 + 持久化）。
-  - `frontend/src/components/DirComparePanel.vue`：左右栏头全选按钮旁各加一个「显示隐藏文件」勾选框，切换时只刷新本侧当前目录、不触发同步跟随，并清空该侧旧选择；新增 `.dc-hidden-toggle` 样式。
-  - i18n 中英文案 `dirCompare.showHidden`；知识文档同步两处条目。
-- 约束与权衡：过滤放在 `browse` 源头而非渲染层，保证全选/穿梭/删除与显示完全一致；开关状态每子标签、每侧独立并持久化到 localStorage；隐藏文件关闭时不进入选择集，避免误穿梭。无后端/IPC 变更、无新依赖。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 `.` 开头文件默认不显示、勾选后显示；AC2 Windows 隐藏属性文件同理；AC3 勾选框状态重启后保留、左右独立；AC4 关闭开关后全选/穿梭不含隐藏文件。
+## 2026-12-25 修复 DEF-39：标题栏手动拖拽兜底补松手与卸载守卫
+- 背景/动机：原生 `startDragging()` 若在 mouseup 后 reject，`beginManualDrag` 仍设置 `dragging=true` 并挂永久 document 监听；组件卸载亦未清理。
+- 关键改动点：`frontend/src/components/TitleBar.vue` `beginManualDrag` 在 `e.buttons === 0` 时直接返回；`onUnmounted` 调用 `onDragEnd()` 对称清理监听与 `.dragging`。
+- 约束与权衡：只补守卫与卸载收尾，不改原生拖拽优先策略与手动拖拽坐标计算；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-39 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认（原生 reject 时序待探针）：AC1 reject 晚于松手不启动手动拖拽；AC2 拽中卸载清理监听；AC3 正常拖拽不回归。
 
-## 2026-12-20 文件穿梭端点只列已管理主机
-- 背景/动机：端点下拉此前混入「已打开的 SSH 会话」，用户希望只按已管理主机选择——已连接但未保存为主机的会话不应作为穿梭端点，避免连接状态与主机管理两套来源混杂。
-- 关键改动点：
-  - `frontend/src/components/DirComparePanel.vue`：`endpoints` 计算属性删除遍历 `pane.root` 收集已打开 SSH 会话的整段，只保留「本机 + `sessionStore.allHosts` 中已管理 SSH 主机」；移除不再使用的 `usePaneStore` / `PaneNode` import 与 `pane` 变量；组件头注释同步。
-- 约束与权衡：选中已管理主机统一走 `sftp_prepare`——已有 handle 则复用、否则新建 `ep_` 临时连接，对用户透明（方案 A：不显示连接状态标记）；已打开但未纳入主机管理的会话需先保存到主机管理才能穿梭。无 IPC / 存储 / 后端改动，`dirCompareStore.ts` 的类型与 `sftp_prepare` 逻辑不变。
-- 知识同步：`.agents/knowledge/frontend-map.md` 的 `DirComparePanel.vue` 条目未描述端点来源，无需改动；其余篇目无影响。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 打开一个未保存到主机管理的 SSH 会话后，文件穿梭下拉不出现该会话；AC2 本机仍在首位、已保存 SSH 主机全部可选；AC3 选中已管理主机后左右栏可列目录、穿梭与删除正常。
+## 2026-12-25 修复 DEF-38：分屏条拖拽跟踪 pointerId/主键并清理全局监听
+- 背景/动机：分屏条拖拽未绑定 pointerId/button，右键可起拖、第二指针会跳算宽度或提前终止；App.vue 顶层注册的 window 监听无卸载清理。
+- 关键改动点：`frontend/src/App.vue` 新增 `activeSplitterPointerId` 与主键校验，仅起始指针参与 move/up；新增 `onUnmounted` 对称移除全部 window 监听。
+- 约束与权衡：只改拖拽输入守卫与生命周期清理，不改宽度收敛与 dock 高亮逻辑；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-38 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 右键不起拖；AC2 第二指针 move/up 不影响不终止拖拽；AC3 卸载后无残留监听。
 
-## 2026-12-20 规范固化：每次改动后编译告警必须清零
-- 背景/动机：多次用 `-A clippy::needless_range_loop` 绕过基线告警，与「零 warning」门槛冲突。用户要求把「编译警告每次修改后必须清零」写入 skill，作为硬约束固化。
-- 关键改动点：
-  - `.agents/skills/myterm-coding-standard/SKILL.md`：交付门槛下新增「每次改动后告警清零」强约束——每次修改重跑 check + clippy，禁止 `-A` / `#[allow]` 豁免现存告警，基线告警也须修，工具链新增 lint 同样修。
-  - `.agents/skills/myterm-coding-standard/references/rust-standard.md`：总则第 1 条、第 17 节 clippy、第 20 节自检清单同步该规则，自检清单加「未用豁免绕过」一项。
-  - `AGENTS.md`：交付门槛表格的 Rust 行同步「每次改动后零 error/零 warning、禁止豁免、基线告警须修」。
-- 约束与权衡：只改规范文档，不动代码；与已清零的基线告警（`1296f4a`）配套，规则现在可执行。前端 warning 政策保持不变（仅 error 为硬门槛）。
-- 验证：纯文档改动，全文核对引用路径与措辞一致；当前工作树 `cargo clippy --all-targets --all-features -- -D warnings` 不带豁免零告警通过。
+## 2026-12-25 修复 DEF-37：状态栏编码/语言菜单互斥
+- 背景/动机：编码与语言两个 `useStatusMenu` 实例互不感知，键盘打开一个后再打开另一个会同位置叠放。
+- 关键改动点：`frontend/src/components/StatusBar.vue` `useStatusMenu` 增加 `onBeforeOpen` 回调，编码与语言菜单分别传入关闭对方的回调。
+- 约束与权衡：只加互斥协调，不改菜单定位、外部点击与 Esc 关闭；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-37 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 编码打开后打开语言，编码关闭；AC2 反向互斥；AC3 外部点击与 Esc 关闭不回归。
 
-## 2026-12-20 清零基线编译告警（不再用 -A 豁免）
-- 背景/动机：此前多次用 `cargo clippy ... -A clippy::needless_range_loop` 绕过基线告警，违背「改后零 warning」门槛。用户要求编译警告每次修改后清零，先把现存两条清掉。
-- 关键改动点：
-  - `src/terminal/mod.rs`：`probe_cursor_rows` 的按索引区间循环改为 `iter().enumerate()` + `take/skip`，保留当前行标记逻辑，消除 `needless_range_loop`。
-  - `Cargo.toml` / `Cargo.lock`：删除未使用的 `sha2 = "0.10"` 直接依赖（`src/` 无 `use sha2`，`HashAlg::Sha256` 属 russh），消除 `unused dependency` 告警；sha2 包条目因 tauri-codegen 间接依赖仍留在 lock。
-- 约束与权衡：只改告警涉及的两处，不扩散重构；删除依赖后若将来恢复内容哈希须重新声明。全程未用 `#[allow]` 或 `-A` 豁免。
-- 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`（不带任何 `-A`）均零告警通过；`cargo test` 138 passed / 0 failed。
+## 2026-12-25 修复 DEF-36：fastTooltip 目标移除后气泡残留或落在左上角
+- 背景/动机：元素被快捷键或异步刷新移除时不触发 `pointerout`，悬停气泡或延迟回调仍用脱离 DOM 的元素定位（0,0 左上角）或停留原位。
+- 关键改动点：`frontend/src/lib/fastTooltip.ts` 定时器回调校验 `target.isConnected` 否则 `hide()`；`installFastTooltip` 增加 MutationObserver 在 `current` 脱离 DOM 时收起气泡并还原 title。
+- 约束与权衡：MutationObserver 仅在 `current` 非空时做 O(1) 连接性判断，不触碰终端热路径；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-36 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 悬停不足 120ms 移除目标不出现左上角气泡；AC2 显示中移除目标气泡立即隐藏且 title 还原；AC3 正常悬停/移出不回归。
 
-## 2026-12-20 数据清理只在主版本变化时触发
-- 背景/动机：原规则把次版本（y）变化也当作不兼容，每次升 minor 都清空业务数据，用户主机、命令历史、快速命令全部丢失。项目已具备向后兼容能力——各表 `ensure_schema` 对旧库 `ALTER TABLE ADD COLUMN`，`config.yaml` 有 keepalive 与快捷键键迁移——次版本沿用数据是安全的。用户明确要求只有主版本 x 变化才算不兼容。
-- 关键改动点：
-  - `src/config.rs`：`data_version_compatible` 从 `major && minor` 相同放宽为仅 `major` 相同；同步 `reset_data_if_outdated` 文档、普通/兼容分支注释与日志文案；单测 `data_version_compatible_only_keeps_same_major_minor` 改名 `_only_keeps_same_major` 并覆盖「0.10.1→0.11.0 沿用、0.9.0→1.0.0 清空」。
-- 约束与权衡：无标记 / 无法解析版本仍按不兼容处理，首启清一次；清理范围、备份策略、便携模式名单、机密保留均不变。跨次版本沿用依赖增量迁移覆盖所有 schema 变化——今后新增字段必须继续写 `ALTER TABLE ADD COLUMN`（或 JSON 字段如 `ui_layout` 那样无需迁移），不可只改结构体。
-- 知识同步：`.agents/knowledge/data-and-storage.md`、`.agents/knowledge/development-workflow.md` 的规则描述同步为「仅主版本变化触发」。
-- 验证：`cargo test config` 与 `cargo clippy`（仅豁免基线既有告警）通过。需实机确认：以 `data.version=0.10.1` 的旧数据目录启动当前构建，业务数据保留且标记刷新；手动把标记改成 `1.0.0` 再启动，业务数据移入 `backup/` 且机密保留。
+## 2026-12-25 修复 DEF-55：命令群发输入框回车补 IME 组字守卫
+- 背景/动机：`@keydown.enter.exact.prevent` 无组字判断，中文输入法选词确认回车会触发群发且阻止上屏，可能把未完成拼音群发出去。
+- 关键改动点：`frontend/src/components/BroadcastBar.vue` 新增 `onEnter(e)`，在 `e.isComposing || e.keyCode === 229` 或带修饰键时直接放行，普通回车才 `preventDefault()` 并调用 `sendBroadcast()`。
+- 约束与权衡：保持原 Shift+Enter 换行与 exact 回车语义，不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-55 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认（WebView2 中文输入法待探针）：AC1 选词回车上屏不发送；AC2 非组字回车正常发送；AC3 英文输入回车不回归。
 
-## 2026-12-20 文件穿梭性能 5/5：缓冲区跨文件复用 + 分块增大到 256KB
-- 背景/动机：原 `transfer_one` 每个文件都 `vec![0u8; COPY_CHUNK]` 重新分配；且 64KB 读块与优化 1 的 256KB 写包大小错配，russh-sftp 还要把一次读再拆成多个 WRITE。
-- 关键改动点：
-  - `src/dir_compare.rs`：`COPY_CHUNK` 64KB → 256KB，与传输写包对齐，一次读满即一个 SFTP WRITE；`transfer_one` 改为接收 `buf: &mut [u8]`，删除内部逐文件分配；`transfer_worker` 每 worker 分配一次缓冲，跨文件循环复用。
-- 约束与权衡：缓冲从「每文件 64KB」变为「每 worker 256KB」，4 路并行总缓冲约 1MB，仍与文件大小无关；复用靠同一 worker 顺序处理多个文件实现，worker 间缓冲互不共享（无锁、无交叉写入）；取消在块边界生效的语义不变（块变大后单次取消粒度到 256KB）。
-- 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings -A clippy::needless_range_loop`、`cargo test dir_compare` 均通过。需实机确认：吞吐较此前提升、取消响应在可接受范围、大文件（>25MB）穿梭进度连续。
+## 2026-12-25 修复 DEF-54：选择即复制未覆盖双击/三击选区
+- 背景/动机：开启 `copyOnSelect` 后，双击选词与三击选行形成的选区不经过拖拽态 `selecting`，松手时不触发复制。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` `onMouseUp` 新增 `e.detail >= 2` 且存在选区时的 `copySelection()` 分支，不复用 `selecting` 以免松手后移动鼠标误扩展选区。
+- 约束与权衡：只补选择即复制触发条件，不改选区高亮与手动复制；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-54 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 双击选词松手即复制；AC2 三击选行即复制；AC3 单击不复制、开关关闭不复制、拖拽选择不回归。
 
-## 2026-12-20 文件穿梭性能 4/5：合并单文件内独立往返
-- 背景/动机：`transfer_one` 里源 stat、目标 stat、建目标父目录互不依赖却顺序执行，每个文件串行承受三次远端往返；本机中转两端都是 SFTP 时尤其明显。
-- 关键改动点：
-  - `src/dir_compare.rs`：三者改用 `tokio::join!` 并发，每文件省 1~2 个 RTT；显式维持原语义——源不存在 / 冲突跳过时忽略并发建目录的结果（不误报错），只有确认要复制时才让 `parent_result?` 生效。
-- 约束与权衡：并发建目录可能让「被跳过的文件」也留下一个空父目录，但建目录幂等、缓存后几乎零成本、空目录无可观察副作用，且目录结构本就是同步目标；三个错误的展开顺序固定（源 → 目标 → 父目录），上报稳定。无协议/事件变更。
-- 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings -A clippy::needless_range_loop`、`cargo test dir_compare` 均通过。需实机确认：批量穿梭吞吐提升、跳过文件的目标目录无异常残留、冲突决策仍正确。
+## 2026-12-25 修复 DEF-53：右键菜单 Esc 同时向 shell 发送 ESC
+- 背景/动机：终端右键菜单打开时按 Esc 只调用 `closeCtxMenu()` 未消费事件，Esc 继续到达 IME 承载层清空行缓冲并发送给 PTY，打断 shell 输入或 TUI。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` `onGlobalKeydown` 在 `ctxMenu.value` 非空时 `preventDefault()` + `stopPropagation()` 消费 Esc 后再关闭菜单。
+- 约束与权衡：仅在菜单打开时消费 Esc，不影响菜单关闭时的终端 Esc 语义；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-53 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 菜单打开按 Esc 仅关菜单且 shell 输入不变；AC2 TUI 中不被打断；AC3 菜单关闭时 Esc 正常送终端。
 
-## 2026-12-20 文件穿梭性能 3/5：缓存远端已确认父目录
-- 背景/动机：并行化后 `ensure_parent` 对每个文件的每一级远端路径都做一次 `metadata`；同一目录下批量复制几十上百个文件时，这些往返完全重复，是本机中转延迟的主要来源之一。
-- 关键改动点：
-  - `src/dir_compare.rs`：`ensure_parent` 增加 `known_dirs: &StdMutex<HashSet<String>>` 参数，命中缓存直接跳过 `metadata`，逐级确认后把该级目录写入集合；`TransferShared` 新增 `known_dirs` 并在 `transfer_one` 传入。
-  - `HashSet` 只用路径字符串作键：单次传输只有一个目标端点，路径唯一标识目录；锁仅覆盖查询与插入，不跨越 await；并行 worker 同时建同一目录仍是幂等（create_dir 失败后复查 metadata）。
-- 约束与权衡：缓存为 transfer 级生命周期，任务结束随 `TransferShared` 一起释放；只缓存「已确认存在」的目录，不缓存失败状态，避免一次失败污染后续文件；本机端点沿用 `create_dir_all`，无需缓存。内存开销与目录层级数成正比，远小于文件字节缓冲。
-- 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings -A clippy::needless_range_loop`、`cargo test dir_compare` 均通过。需实机确认：同一远端目录下批量穿梭的进度连续、无「目录已存在」类错误、目标目录结构正确。
-
-## 2026-12-20 文件穿梭性能 2/5：批量文件有界并行传输
-- 背景/动机：原 `run_transfer` 逐文件串行，每个文件的 stat / open / close 都是一次远端往返，批量小文件时延迟线性累加；本机中转两端都走 SFTP，往返成本尤其明显。
-- 关键改动点：
-  - `src/dir_compare.rs`：新增 `TransferShared`（原子任务下标 `next`、完成/字节/跳过计数器、取消标记、首错槽、`decision` 锁）与 `transfer_worker`；`run_transfer` 起 4 个 worker 从共享下标领取文件，冲突决策经 `tokio::Mutex<DecisionState>` 串行化（覆盖 sticky 读写与弹窗等待），取消 / 错误经 `abort` watch 广播，worker 在下一个块边界停下；单文件逻辑抽为 `transfer_one`。
-  - 远端建父目录在 `create_dir` 失败后复查 metadata，容忍并行 worker 同时创建同一目录；进度 `files` 字段保持「已完成文件数」语义，由原子计数器统计。
-  - `cancelled` 用独立 `AtomicBool`，与错误中止区分：用户/冲突取消发 `done(cancelled=true)`，致命错误发 `error`，不再混淆。
-- 约束与权衡：并行度固定 4，换取小文件批量吞吐，代价是同一连接上多文件句柄并发（russh-sftp 内部 DashMap 管理请求 ID，线程安全）；冲突仍一次只弹一个窗、sticky 决策对所有 worker 立即生效；取消在块边界生效、已写入文件不回滚；事件契约与前端字段不变，前端无需改动。worker panic 通过 JoinHandle 兜底上报 error。
-- 知识同步：`.agents/knowledge/architecture.md` 的 `dir_compare.rs` 条目补充「批量有界并行、冲突决策串行化」。
-- 验证：`cargo check` 通过；`cargo clippy --all-targets --all-features -- -D warnings -A clippy::needless_range_loop` 通过（仅豁免基线既有 `terminal/mod.rs` 告警），`cargo test dir_compare` 2 项通过。需实机确认：批量穿梭进度连续、冲突弹窗一次一个且 sticky 生效、取消在块边界停下、无重复 error 事件。
-
-## 2026-12-20 文件穿梭性能 1/5：SFTP 传输写包 32KB → 256KB
-- 背景/动机：russh-sftp 默认首选写包 32KB，一个 64KB 块被拆成两个 WRITE，高延迟链路下往返次数翻倍，拖慢本机中转的远端写入侧。
-- 关键改动点：
-  - `src/sftp.rs`：新增 `open_sftp_for_transfer`，用 `SftpSession::new_with_config` 把 `max_write_packet_len` 提到 256KB；`max_packet_len` 沿用库默认（已 256KB），不抬高读包上限；既有 `open_sftp` 不变。
-  - `src/dir_compare.rs`：`sftp_for` 改用新构造器，穿梭两端的 SFTP 会话都放大写包。
-- 约束与权衡：只改传输专用连接，文件管理器等低频 SFTP 操作不受影响；服务端若经 `limits@openssh.com` 声明更小的 `write_len`，russh-sftp 会按服务端上限收敛，不会越界发包，因此实际收益取决于服务端支持。无新依赖、无协议变更。
-- 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo fmt --all --check` 通过；需实机确认：高延迟 SSH 链路上远端↔远端/远端→本机穿梭吞吐较此前提升，且不出现 `write_len` 相关的服务端拒绝。
+## 2026-12-25 修复 DEF-52：双宽字符 ANSI 背景块按显示列宽铺满
+- 背景/动机：带非默认背景色的 CJK/全角字符按 `run.text.length` 计算 `fillRect` 宽度，只铺半格、后续字符底色缺失或错位。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` `drawLine` 将 `hasWide` 判定前移，含宽字符时背景宽度按显示列宽求和（宽字符计 2），纯 ASCII 仍走长度乘法保持热路径零额外遍历。
+- 约束与权衡：只改背景块宽度计算，不改前景字符绘制与选区/高亮坐标；不新增 IPC / 配置 / 依赖。
+- 知识同步：`.agents/knowledge/defects.md` DEF-52 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
+- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 纯中文带背景底色铺满两格/字；AC2 中英混排对齐；AC3 纯 ASCII 绘制性能不回归。
 
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 180 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 252 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

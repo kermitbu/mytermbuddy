@@ -8,7 +8,7 @@
 | 终端内核 | `alacritty_terminal` 0.24（VT 解析与 grid）、`portable-pty` 0.8（本地 PTY）、`russh` 0.62 + `russh-sftp`（SSH / SFTP，加密后端 `ring`） |
 | 本地存储 | `rusqlite`（多表共用 `myterm.db`）、`serde_yaml`（`config.yaml`）、`ring` AEAD（机密加密） |
 | 前端 | Vue 3.5 `<script setup>` + TypeScript 5.7 + Pinia 4 + Vite 7 |
-| 终端渲染 | Canvas 2D（`TerminalCanvas.vue`），自绘滚动条与选区 |
+| 终端渲染 | Canvas 2D（`TerminalCanvas.vue`），自绘滚动条与选区（流式拖拽 + `Alt+左键拖拽` 矩形列选择） |
 | 原生能力 | 单实例、剪贴板、文件选择弹窗、系统右键菜单、外部浏览器打开链接 |
 
 ## 进程与线程模型
@@ -18,7 +18,7 @@
 - 每个终端 pane 对应一个后端会话（`session_id`），持有：
   - 一套会话传输：本地 `portable-pty` 或远端 `russh` 连接；
   - 一个 `TermState`（封装 `alacritty_terminal::Term`、回滚 10000 行、脏标记、PTY 应答队列），只在所属会话的后台 task 内操作；
-  - 一对通道（见 `src/channel.rs`）：后端输出 → Term 使用丢旧队列（终端输出取最新），前端输入 → PTY stdin 使用 `tokio::sync::mpsc`（容量 256，丢新，保证输入有序）；
+  - 一对通道（见 `src/channel.rs`）：后端输出 → Term 使用丢旧队列（终端输出取最新），前端输入 → PTY stdin 使用 `tokio::sync::mpsc`（容量 256，丢新，保证输入有序）；另有一条容量 1 的中断优先通道 `interrupt_tx`（仅 `0x03`，后台 `biased` select 优先写出，避免 Ctrl+C 被普通输入挤出，DEF-63）；
   - 一个 16ms tick 的 `term_task`（`FLUSH_INTERVAL_MS = 16`），在 tick 内排空输出队列、解析字节、合并 resize 请求、生成快照，有脏标记时 `emit("session-output", snapshot)`。
 
 ## 终端数据流
@@ -26,7 +26,10 @@
 | 方向 | 链路 |
 | --- | --- |
 | 输出 | PTY / SSH 数据 → 丢旧队列 → 16ms tick 内 `feed_bytes` 解析进 Term → 有脏行时生成游程编码快照 → Tauri event `session-output` → `TerminalCanvas.vue` 监听写入本地缓冲 → rAF 内 Canvas 2D 绘制 |
-| 输入 | `TerminalCanvas.vue` 捕获键盘（含输入法组合）→ `invoke` 写入会话（`write_session` / `handle_input`）→ 纯函数 `terminal/keys.rs` 把按键映射成终端字节 → 输入通道 → PTY stdin / SSH channel |
+| 输入 | `TerminalCanvas.vue` 捕获键盘（含输入法组合）→ `invoke` 写入会话（`write_session` / `handle_input`）→ 纯函数 `terminal/keys.rs` 把按键映射成终端字节 → 输入通道（`0x03` 走中断优先通道） → PTY stdin / SSH channel |
+| SSH 启动目录 | `create_ssh_session` 按 `host_id` 从 `hosts.default_path` 读取默认进入路径 → shell 就绪后发一条安全转义的 `cd`（显式 `cwd` 优先，失败在终端提示且不中断连接）；「同主机新会话继承上次目录」由前端传入 `cwd`（见下条） |
+| 新会话起始目录 | 优先级：显式 `cwd`（文件面板「在新标签打开」/ 资源管理器右键）> 当前标签 live cwd（「+」/ 双击标签栏空白 / 双击 tab，受设置项 `newTabInheritCwd` 控制）> 同主机上次目录（`termRegistry` 运行期 `hostCwd`）> 主机 `default_path`（仅 SSH）> shell / 登录默认目录；live cwd 口径：unix 本地 shell 直接读 `/proc/<pid>/cwd`（`session_cwd`），Windows 仅 cmd/PowerShell 类可信、Git Bash/WSL 用前端 cd 跟踪值；`create_session` 对本地 `cwd` 做 `is_dir` 校验，无效即回退默认目录 |
+| 文件面板跟随目录 | 终端提交 cd → `TerminalCanvas` 按基准把目标折算成绝对目录，**先校验存在**（本地 `local_path_exists`、SSH `sftp_path_exists`，wsl 跳过）再写 `termRegistry.sessionCwd` → 派发 `SESSION_CWD_EVENT`（detail 是已校验的绝对目录，同时登记 `pendingCwdTarget` 供面板关闭期间补跳）→ `SftpPanel` 列目录成功才切换；面板打开时记住的目录不可访问则回退会话起始目录；「重新定位」按「进程 cwd（本机 shell）→ pending → 跟踪值 → 当前目录」逐级尝试，成功必重新列目录。Git Bash `/c/x`→`C:/x` 与 WSL `/mnt/x` 丢弃是 Windows 专属规则，Linux/macOS 的同名路径按真实目录处理 |
 | 尺寸 | 前端 `resize_session` → 会话内合并为最终尺寸，在 tick 内先解析已缓冲字节再下发 resize，避免旧尺寸输出按新尺寸解析 |
 | 渲染桥接 | Rust 返回游程快照（连续同色/同属性 cell 合并），前端 Canvas 按行分块绘制并做离屏滚动；Rust 不接触 DOM，前端不持有 Term |
 | 命令输出折叠 | 纯前端虚拟视图：折叠只改屏幕可见行，不改后端缓冲。折叠态后端保持 `display_offset=0`，前端按命令组把隐藏区间替换成一行树形收拢提示（整屏内容左留 2 格标记区：命令行「－/＋」方框按钮、命令块输出行 `│` 竖线、收拢行 `└ 已折叠 N 行`）并按虚拟行号滚动；视口外历史行经 `term_fetch_lines` 按 1-based 绝对行号批量取回并缓存。清屏 / alt-screen / resize / 断线 / 换绑 / ring 行号复用自动取消折叠 |

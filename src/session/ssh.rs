@@ -69,8 +69,10 @@ pub struct SshConnectParams {
     /// SSH 公钥认证引用；为 None 时退回密码登录
     pub public_key: Option<PublicKeyRef>,
     /// 远端起始目录（文件面板「在新标签打开」传入）：shell 就绪后发一条 cd 进入；
-    /// None 用登录默认目录。单引号包裹发送，含单引号的路径直接放弃 cd（防命令注入）。
+    /// 优先于 `default_path`。单引号包裹发送，含控制字符的路径直接放弃 cd（防命令注入）。
     pub cwd: Option<String>,
+    /// 主机配置的 SSH 默认进入路径（仅 `cwd` 为空时生效，失败时在终端给出提示）
+    pub default_path: Option<String>,
     /// X11 转发配置；None 表示不启用（绝大多数会话）。来自主机配置的 DISPLAY / cookie。
     pub x11: Option<X11Config>,
 }
@@ -88,6 +90,39 @@ pub struct PublicKeyRef {
     /// 加密私钥的口令（可选）
     #[serde(default)]
     pub passphrase: Option<String>,
+}
+
+/// 构造 SSH shell 就绪后的启动 `cd` 命令（返回 None = 路径非法，跳过注入）。
+///
+/// - `warn=true`（主机默认进入路径）：`cd` 失败时打印一行 `[MyTerm]` 提示，连接保持可用；
+/// - 绝对路径按 POSIX 单引号规则转义（含 `'` 用 `'\''`），`~` / `~/...` 交给远端 shell 展开 `$HOME`；
+/// - 含控制字符（换行/回车/NUL 等）直接拒绝，防止拼接任意远端命令；前导空格在常见 shell 下避免污染历史。
+fn build_startup_cd_command(dir: &str, warn: bool) -> Option<Vec<u8>> {
+    let trimmed = dir.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 4096
+        || trimmed.chars().any(|c| c.is_control() || c == '\u{7f}')
+    {
+        return None;
+    }
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let target = if trimmed == "~" {
+        "\"$HOME\"".to_string()
+    } else if let Some(rest) = trimmed.strip_prefix("~/") {
+        format!("\"$HOME\"/{}", quote(rest))
+    } else {
+        quote(trimmed)
+    };
+    let cmd = if warn {
+        let msg = format!("[MyTerm] cannot enter default path: {trimmed}");
+        format!(
+            " cd -- {target} 2>/dev/null || printf '%s\\r\\n' {} >&2\r",
+            quote(&msg)
+        )
+    } else {
+        format!("cd -- {target}\r")
+    };
+    Some(cmd.into_bytes())
 }
 
 /// X11 转发配置（仅 SSH 会话，来自主机配置）。
@@ -562,8 +597,9 @@ pub fn spawn_ssh_session(
     session_id: String,
     params: SshConnectParams,
 ) -> SessionHandle {
-    // channel 对：输入（tokio mpsc，丢新）+ resize 控制 + 关闭信号（容量小，关闭为一次性）
+    // channel 对：输入（tokio mpsc，丢新）+ 中断优先通道 + resize 控制 + 关闭信号（容量小，关闭为一次性）
     let (input_tx, input_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(CHANNEL_CAP);
+    let (interrupt_tx, interrupt_rx) = tokio::sync::mpsc::channel::<()>(1);
     let (resize_tx, resize_rx) = tokio::sync::mpsc::channel::<(u16, u16)>(16);
     // 滚动请求有序通道：与本地会话同构，滚轮 / 滚动条 / 打字回底按提交序执行（DEF-05）
     let (scroll_tx, scroll_rx) = tokio::sync::mpsc::channel::<ScrollRequest>(64);
@@ -582,6 +618,7 @@ pub fn spawn_ssh_session(
     // 连接成功前输入进队缓冲（连接失败随 handle 移除丢弃），不影响主流程。
     let handle = SessionHandle {
         input_tx: input_tx.clone(),
+        interrupt_tx,
         resize_tx: resize_tx.clone(),
         scroll_tx,
         term: Arc::clone(&term_state),
@@ -590,7 +627,15 @@ pub fn spawn_ssh_session(
     };
 
     runtime.spawn(ssh_connect_task(
-        app, session_id, params, term_state, input_rx, resize_rx, scroll_rx, close_rx,
+        app,
+        session_id,
+        params,
+        term_state,
+        input_rx,
+        interrupt_rx,
+        resize_rx,
+        scroll_rx,
+        close_rx,
     ));
 
     handle
@@ -606,6 +651,7 @@ async fn ssh_connect_task(
     params: SshConnectParams,
     term_state: Arc<std::sync::Mutex<TermState>>,
     input_rx: Receiver<Vec<u8>>,
+    interrupt_rx: Receiver<()>,
     resize_rx: Receiver<(u16, u16)>,
     scroll_rx: Receiver<ScrollRequest>,
     close_rx: Receiver<()>,
@@ -616,6 +662,7 @@ async fn ssh_connect_task(
         &params,
         term_state,
         input_rx,
+        interrupt_rx,
         resize_rx,
         scroll_rx,
         close_rx,
@@ -763,13 +810,25 @@ async fn probe_login_uid(session: &client::Handle<SshHandler>) -> Option<u32> {
 /// （约 290 字节），正常输出几乎不可能完整包含，故用跨包字节状态机精确匹配并剔除。
 /// 不在远端用 `stty -echo` 抑制：连接若在关/开之间中断会永久丢回显；这里纯客户端过滤，
 /// 失败只退化成显示原文、不影响会话。最多剔除 MAX_ECHOES 次后直通，避免误伤后续输出。
+///
+/// readline 回显超过终端列宽的长行时，会在折行处插入 `\r` 并把该行最后一个字符在
+/// 新行重印一次（捕获字节形如 `...printf\rf ... fi\ri\r\n`）。匹配期间把这对折行噪声
+/// 跳过、但不推进匹配进度；原始字节留在 `pending` 里，失配时原样补回，避免误吞正文。
 struct HookEchoFilter {
     /// 待匹配的回显原文（注入串去掉结尾 `\r`：回显时它被转换成 `\r\n`）。
     target: &'static [u8],
     /// 当前已连续匹配的字节数（0 表示未进入匹配）。
     matched: usize,
+    /// 当前候选回显已消费的原始字节（含 `\r` 折行噪声与重印字符），失配时整体补回。
+    pending: Vec<u8>,
+    /// 匹配期间刚吞掉一个作为折行噪声的 `\r`，下一个字节可能是被重印的末字符。
+    after_cr: bool,
     /// 完整命中后吞掉行尾 `\r`/`\n`，避免留下空行。
     swallow_eol: bool,
+    /// 完整命中后最近吞掉的是 `\r`：行尾折行可能紧跟一个重印的 target 末字符。
+    after_match_cr: bool,
+    /// 完整命中后是否已吞掉收尾折行残留的重印字符（只吞一次）。
+    dup_swallowed: bool,
     /// 剩余可剔除次数，用尽后直通。
     remaining: usize,
     /// 匹配窗口截止时刻：回显在注入后极短时间内到达，过期后一律直通。
@@ -793,10 +852,25 @@ impl HookEchoFilter {
         Self {
             target: ROOT_HOOK_CMD.trim_end_matches('\r').as_bytes(),
             matched: 0,
+            pending: Vec::with_capacity(ROOT_HOOK_CMD.len() + 64),
+            after_cr: false,
             swallow_eol: false,
+            after_match_cr: false,
+            dup_swallowed: false,
             remaining: Self::MAX_ECHOES,
             until: Instant::now() + Self::WINDOW,
         }
+    }
+
+    /// 完整命中一段回显：丢弃缓冲的原始回显，转入行尾吞噬态。
+    fn complete_echo(&mut self) {
+        self.pending.clear();
+        self.matched = 0;
+        self.after_cr = false;
+        self.swallow_eol = true;
+        self.after_match_cr = false;
+        self.dup_swallowed = false;
+        self.remaining -= 1;
     }
 
     /// 喂入一段远端输出，返回剔除回显后的字节；跨包保持匹配状态。
@@ -804,10 +878,14 @@ impl HookEchoFilter {
         // 窗口过期：把可能滞留的前缀原样吐出（过滤失败只退化成显示原文），此后全部直通。
         // 不做这一步的话，空闲时最后到达的那个空格会永远卡在过滤器里。
         if Instant::now() >= self.until {
-            let mut out = Vec::with_capacity(chunk.len() + self.matched);
-            out.extend_from_slice(&self.target[..self.matched]);
+            let mut out = Vec::with_capacity(chunk.len() + self.pending.len());
+            out.extend_from_slice(&self.pending);
+            self.pending.clear();
             self.matched = 0;
+            self.after_cr = false;
             self.swallow_eol = false;
+            self.after_match_cr = false;
+            self.dup_swallowed = false;
             self.remaining = 0;
             out.extend_from_slice(chunk);
             return out;
@@ -818,34 +896,60 @@ impl HookEchoFilter {
             let b = chunk[i];
             if self.swallow_eol {
                 if b == b'\r' || b == b'\n' {
+                    self.after_match_cr = b == b'\r';
+                    i += 1;
+                    continue;
+                }
+                // 收尾折行残留：末字符恰在列边界时回显形如 `<target>\r<末字符>\r\n`。
+                if self.after_match_cr && !self.dup_swallowed && Some(&b) == self.target.last() {
+                    self.after_match_cr = false;
+                    self.dup_swallowed = true;
                     i += 1;
                     continue;
                 }
                 self.swallow_eol = false;
+                self.after_match_cr = false;
+                self.dup_swallowed = false;
             }
             // 次数用尽：剩余字节直通（行尾已在上面吞掉）。
             if self.remaining == 0 {
                 out.extend_from_slice(&chunk[i..]);
                 break;
             }
-            if self.matched > 0 && b == self.target[self.matched] {
-                self.matched += 1;
-                if self.matched == self.target.len() {
-                    // 完整命中一段回显：已缓冲字节（在 target 里）全部丢弃，不写入 out。
-                    self.matched = 0;
-                    self.swallow_eol = true;
-                    self.remaining -= 1;
+            if self.matched > 0 {
+                // readline 折行噪声：`\r` 后重印该行最后一个字符。两者都不推进匹配，
+                // 但记入 pending；若后续失配，会把原始字节顺序完整补回。
+                if b == b'\r' {
+                    self.pending.push(b);
+                    self.after_cr = true;
+                    i += 1;
+                    continue;
                 }
-            } else if self.matched > 0 {
+                if self.after_cr {
+                    self.after_cr = false;
+                    if b == self.target[self.matched - 1] {
+                        self.pending.push(b);
+                        i += 1;
+                        continue;
+                    }
+                }
+                if b == self.target[self.matched] {
+                    self.pending.push(b);
+                    self.matched += 1;
+                    i += 1;
+                    if self.matched == self.target.len() {
+                        self.complete_echo();
+                    }
+                    continue;
+                }
                 // 失配：之前缓冲的前缀并非回显，原样补回，再重新判定当前字节。
-                out.extend_from_slice(&self.target[..self.matched]);
+                out.extend_from_slice(&self.pending);
+                self.pending.clear();
                 self.matched = 0;
-                if b == self.target[0] {
-                    self.matched = 1;
-                } else {
-                    out.push(b);
-                }
-            } else if b == self.target[0] {
+                self.after_cr = false;
+            }
+            if b == self.target[0] {
+                self.pending.push(b);
                 self.matched = 1;
             } else {
                 out.push(b);
@@ -946,6 +1050,7 @@ async fn connect_and_run(
     params: &SshConnectParams,
     term_state: Arc<std::sync::Mutex<TermState>>,
     input_rx: Receiver<Vec<u8>>,
+    interrupt_rx: Receiver<()>,
     resize_rx: Receiver<(u16, u16)>,
     scroll_rx: Receiver<ScrollRequest>,
     mut close_rx: Receiver<()>,
@@ -1063,18 +1168,21 @@ async fn connect_and_run(
         .map_err(|_| format!("ssh 启动 shell 超时（{} 秒）", CHANNEL_TIMEOUT.as_secs()))?
         .map_err(|e| format!("ssh 启动 shell 失败: {e}"))?;
 
-    // 远端起始目录：文件面板「在新标签打开」时带 cwd，shell 就绪后发一条 cd。
+    // 远端起始目录：显式 cwd（文件面板「在新标签打开」）优先，其次主机默认进入路径。
     // 用短延时等 shell 完成初始化再写 stdin，否则部分 shell 会丢弃启动瞬间的输入；
-    // 单引号包裹路径并拒绝含单引号 / 换行的路径，防注入到远端 shell。冷路径一次性 clone 可接受。
-    if let Some(dir) = params.cwd.clone() {
-        if !dir.contains('\'') && !dir.contains('\n') && !dir.contains('\r') {
+    // 命令由 build_startup_cd_command 做单引号转义与 `~` 展开，防注入到远端 shell。
+    let (startup_dir, warn_on_failure) = match params.cwd.as_deref() {
+        Some(dir) => (Some(dir), false),
+        None => (params.default_path.as_deref(), true),
+    };
+    if let Some(dir) = startup_dir {
+        if let Some(cmd) = build_startup_cd_command(dir, warn_on_failure) {
             tokio::time::sleep(Duration::from_millis(120)).await;
-            let cmd = format!("cd '{}'\r", dir.trim_end_matches('/'));
-            if let Err(e) = channel.data_bytes(cmd.into_bytes()).await {
+            if let Err(e) = channel.data_bytes(cmd).await {
                 log::warn!("ssh 初始 cd 失败（会话仍可用）: {e}");
             }
         } else {
-            log::warn!("ssh 初始目录含非法字符，跳过 cd: {dir}");
+            log::warn!("ssh 初始目录含非法字符，跳过 cd");
         }
     }
 
@@ -1116,6 +1224,7 @@ async fn connect_and_run(
         channel,
         term_state,
         input_rx,
+        interrupt_rx,
         resize_rx,
         scroll_rx,
         close_rx,
@@ -1143,6 +1252,7 @@ async fn ssh_session_task(
     channel: russh::Channel<russh::client::Msg>,
     term_state: Arc<std::sync::Mutex<TermState>>,
     mut input_rx: Receiver<Vec<u8>>,
+    mut interrupt_rx: Receiver<()>,
     mut resize_rx: Receiver<(u16, u16)>,
     mut scroll_rx: Receiver<ScrollRequest>,
     mut close_rx: Receiver<()>,
@@ -1184,8 +1294,19 @@ async fn ssh_session_task(
 
     loop {
         tokio::select! {
+            biased;
             // 关闭信号（用户关 tab / kill_then_remove）：立即退出
             _ = close_rx.recv() => break,
+            // 中断信号优先通道（DEF-63）：普通输入塞满 input_rx 时 Ctrl+C 仍能送达远端
+            Some(()) = interrupt_rx.recv() => {
+                if write_half
+                    .data(std::io::Cursor::new([0x03u8]))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
             // 键盘输入：即时写远端（不等 tick，回显延迟最低）；写失败 = 通道已断
             Some(bytes) = input_rx.recv() => {
                 if write_half
@@ -1322,7 +1443,8 @@ async fn ssh_session_task(
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_buffered_and_resize, parse_x11_display, HookEchoFilter, OscScanner, ROOT_HOOK_CMD,
+        apply_buffered_and_resize, build_startup_cd_command, parse_x11_display, HookEchoFilter,
+        OscScanner, ROOT_HOOK_CMD,
     };
     use crate::terminal::TermState;
     use std::time::Instant;
@@ -1493,6 +1615,68 @@ mod tests {
         assert_eq!(out, b"kermit@host:~$ $ \n", "只应删掉回显命令，提示符保留");
     }
 
+    /// 模拟 readline 回显超宽长行：每行满 `per_line` 字节后输出 `\r` 并在新行重印末字符。
+    fn readline_wrapped_echo(echo: &[u8], per_line: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        for chunk in echo.chunks(per_line) {
+            out.extend_from_slice(chunk);
+            out.push(b'\r');
+            out.push(*chunk.last().unwrap());
+        }
+        out.extend_from_slice(b"\r\n");
+        out
+    }
+
+    /// readline 折行回显（列满插 `\r` 并重印末字符，含收尾折行重印）应完整剔除。
+    #[test]
+    fn hook_echo_filter_drops_readline_wrapped_echo() {
+        let echo = ROOT_HOOK_CMD.trim_end_matches('\r').as_bytes();
+        let mut input = b"root@rhel:~# ".to_vec();
+        input.extend_from_slice(&readline_wrapped_echo(echo, 37));
+        input.extend_from_slice(b"root@rhel:~# \n");
+
+        // 整包一次喂入
+        let out = HookEchoFilter::new().feed(&input);
+        assert_eq!(out, b"root@rhel:~# root@rhel:~# \n", "折行回显不应泄漏");
+
+        // 拆成 5 字节小包跨包喂入，折行噪声与重复字符跨包也应剔除
+        let mut f = HookEchoFilter::new();
+        let mut streamed = Vec::new();
+        for part in input.chunks(5) {
+            streamed.extend_from_slice(&f.feed(part));
+        }
+        assert_eq!(streamed, b"root@rhel:~# root@rhel:~# \n");
+    }
+
+    /// 折行点落在连续相同字符（`;;`）中间：跳过重印字符后仍能匹配下一个同名目标字符。
+    #[test]
+    fn hook_echo_filter_readline_wrap_on_repeated_char() {
+        let echo = ROOT_HOOK_CMD.trim_end_matches('\r').as_bytes();
+        let boundary = echo
+            .windows(2)
+            .position(|w| w == b";;")
+            .expect("注入串应含连续分号")
+            + 1;
+        let mut input = b"$ ".to_vec();
+        input.extend_from_slice(&readline_wrapped_echo(echo, boundary));
+        input.extend_from_slice(b"$ \n");
+
+        let out = HookEchoFilter::new().feed(&input);
+        assert_eq!(out, b"$ $ \n", "连续同名字符处的折行重复应只吞一次");
+    }
+
+    /// 折行噪声后失配时必须把此前缓冲的 `\r` 与重印字符原样补回，不得误吞正文。
+    #[test]
+    fn hook_echo_filter_restores_wrap_noise_on_mismatch() {
+        let echo = ROOT_HOOK_CMD.trim_end_matches('\r').as_bytes();
+        let mut broken = echo[..20].to_vec();
+        broken.push(b'\r');
+        broken.push(echo[19]);
+        broken.push(b'X');
+        let out = HookEchoFilter::new().feed(&broken);
+        assert_eq!(out, broken, "失配应原样回放候选前缀与折行噪声");
+    }
+
     /// 回显被控制序列打断（readline 折叠长行）时不完整匹配，正常正文不得被误吞。
     #[test]
     fn hook_echo_filter_keeps_broken_echo_text() {
@@ -1524,5 +1708,38 @@ mod tests {
         assert!(f.feed(b" ").is_empty(), "窗口内应挂起待判定");
         f.until = Instant::now();
         assert_eq!(f.feed(b"ok"), b" ok", "过期后补回滞留前缀并直通");
+    }
+
+    /// 默认进入路径：绝对路径、空格、`~` 展开与危险字符转义（AC2 / AC6）。
+    #[test]
+    fn startup_cd_command_escapes_and_expands_tilde() {
+        let cmd =
+            String::from_utf8(build_startup_cd_command("/data/my app", true).unwrap()).unwrap();
+        assert!(cmd.starts_with(" cd -- '/data/my app' 2>/dev/null || printf '%s\\r\\n' "));
+        assert!(cmd.ends_with(" >&2\r"));
+        assert!(cmd.contains("[MyTerm] cannot enter default path: /data/my app"));
+
+        let tilde =
+            String::from_utf8(build_startup_cd_command("~/projects", false).unwrap()).unwrap();
+        assert_eq!(tilde, "cd -- \"$HOME\"/'projects'\r");
+        assert_eq!(
+            String::from_utf8(build_startup_cd_command("~", false).unwrap()).unwrap(),
+            "cd -- \"$HOME\"\r"
+        );
+
+        // 含单引号、分号、$()、反引号的路径全部落在单引号内，不产生命令拼接
+        let dangerous = "/tmp/a'; rm -rf / # $(id) `id`";
+        let escaped =
+            String::from_utf8(build_startup_cd_command(dangerous, false).unwrap()).unwrap();
+        assert_eq!(
+            escaped,
+            format!("cd -- '{}'\r", dangerous.replace('\'', "'\\''"))
+        );
+
+        // 控制字符 / 空串 / 超长路径一律拒绝
+        assert!(build_startup_cd_command("", true).is_none());
+        assert!(build_startup_cd_command("/data\nrm -rf /", true).is_none());
+        assert!(build_startup_cd_command("/data\rm -rf /", true).is_none());
+        assert!(build_startup_cd_command(&"x".repeat(4097), true).is_none());
     }
 }

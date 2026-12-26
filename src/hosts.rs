@@ -5,7 +5,7 @@
 //! Rust `SessionManager` 只维护运行期的会话与连接状态，不持有主机配置。
 //!
 //! 表结构：`hosts` 存主机 id、展示名、备注、分组路径、类型、地址 / 端口 / 用户名、认证方式、
-//! 图标等非敏感字段；表初始为空，主机由用户在连接管理里手动添加。
+//! 图标、SSH 默认进入路径等非敏感字段；表初始为空，主机由用户在连接管理里手动添加。
 //!
 //! 安全约束：密码 / 内联私钥 / 私钥口令不写入 SQLite，改由 `secrets` 模块的
 //! AES-256-GCM 加密 KV（命名空间 `host_credentials`，按 host_id 索引）保存；
@@ -14,7 +14,7 @@
 
 use std::sync::MutexGuard;
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::{AppHandle, State};
@@ -40,6 +40,7 @@ const SCHEMA: &str = "
         icon_color TEXT NOT NULL DEFAULT '',
         x11_forwarding INTEGER NOT NULL DEFAULT 0,
         x11_display TEXT NOT NULL DEFAULT '',
+        default_path TEXT NOT NULL DEFAULT '',
         created_at INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS idx_hosts_group ON hosts(group_path);
@@ -86,6 +87,9 @@ pub struct HostRecord {
     /// 本地 X Server DISPLAY（如 `127.0.0.1:0.0` / `127.0.0.1:6000`）；仅回环地址允许
     #[serde(default)]
     pub x11_display: String,
+    /// SSH 连接成功后自动进入的远端路径（绝对路径或 `~` 开头；留空用登录默认目录）
+    #[serde(default)]
+    pub default_path: String,
     #[serde(default)]
     pub password: String,
     #[serde(default)]
@@ -144,6 +148,8 @@ fn migrate_columns(conn: &Connection) -> rusqlite::Result<()> {
         ("credential_id", "TEXT NOT NULL DEFAULT ''"),
         // 旧库补列：主机备注（悬停主机项展示）
         ("remark", "TEXT NOT NULL DEFAULT ''"),
+        // 旧库补列：SSH 默认进入路径
+        ("default_path", "TEXT NOT NULL DEFAULT ''"),
     ] {
         let exists = conn
             .prepare("PRAGMA table_info(hosts)")?
@@ -203,6 +209,14 @@ fn validate(h: &HostRecord) -> Result<(), String> {
     if h.x11_display.len() > 256 || h.x11_cookie.len() > 1024 {
         return Err("X11 字段过长".into());
     }
+    // 默认进入路径护栏：控制字符会破坏远端 shell 注入串（换行可拼接任意命令），直接拒绝
+    if h.default_path.len() > 1024
+        || h.default_path
+            .chars()
+            .any(|c| c.is_control() || c == '\u{7f}')
+    {
+        return Err("默认进入路径非法或过长".into());
+    }
     if !matches!(h.host_type.as_str(), "local" | "ssh" | "preset") {
         return Err("未知主机类型".into());
     }
@@ -215,12 +229,43 @@ fn validate(h: &HostRecord) -> Result<(), String> {
     Ok(())
 }
 
-/// 读取全部主机（不含敏感字段），按分组路径与名称排序，前端据此构建分组树
-fn list_records(conn: &Connection) -> rusqlite::Result<Vec<HostRecord>> {
+/// 读取全部主机（不含敏感字段），供模块内导出凭据时匹配绑定主机。
+pub(crate) fn list_host_records(state: &HostState) -> Result<Vec<HostRecord>, String> {
+    let conn = lock(state)?;
+    list_records(&conn).map_err(|e| format!("读取主机列表失败: {e}"))
+}
+
+/// 按 host_id 读取 SSH 默认进入路径（空串视为未配置），纯函数便于单测。
+pub(crate) fn default_path_for_conn(
+    conn: &Connection,
+    host_id: &str,
+) -> rusqlite::Result<Option<String>> {
+    let path: Option<String> = conn
+        .query_row(
+            "SELECT default_path FROM hosts WHERE host_id = ?1",
+            params![host_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(path.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
+}
+
+/// 按 host_id 读取 SSH 默认进入路径（仅连接建立时查一次）。
+pub(crate) fn default_path_for_host(
+    state: &HostState,
+    host_id: &str,
+) -> Result<Option<String>, String> {
+    let conn = lock(state)?;
+    default_path_for_conn(&conn, host_id).map_err(|e| format!("读取主机默认路径失败: {e}"))
+}
+
+/// 读取全部主机（不含敏感字段），按分组路径与名称排序，前端据此构建分组树；
+/// 密码导出也需要据此把凭据匹配到绑定的主机地址。
+pub(crate) fn list_records(conn: &Connection) -> rusqlite::Result<Vec<HostRecord>> {
     let mut stmt = conn.prepare(
         "SELECT host_id, name, group_path, host_type, address, port, username,
                 auth_method, key_id, credential_id, icon, icon_color, remark,
-                x11_forwarding, x11_display
+                x11_forwarding, x11_display, default_path
          FROM hosts ORDER BY group_path, name",
     )?;
     let rows = stmt.query_map([], |row| {
@@ -244,6 +289,7 @@ fn list_records(conn: &Connection) -> rusqlite::Result<Vec<HostRecord>> {
             remark: row.get(12)?,
             x11_forwarding: x11_forwarding != 0,
             x11_display: row.get(14)?,
+            default_path: row.get(15)?,
             password: String::new(),
             key_data: String::new(),
             key_passphrase: String::new(),
@@ -258,8 +304,9 @@ fn upsert_record(conn: &Connection, r: &HostRecord) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO hosts
             (host_id, name, remark, group_path, host_type, address, port, username,
-             auth_method, key_id, credential_id, icon, icon_color, x11_forwarding, x11_display, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+             auth_method, key_id, credential_id, icon, icon_color, x11_forwarding, x11_display,
+             default_path, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
          ON CONFLICT(host_id) DO UPDATE SET
              name = excluded.name,
              remark = excluded.remark,
@@ -274,7 +321,8 @@ fn upsert_record(conn: &Connection, r: &HostRecord) -> rusqlite::Result<()> {
              icon = excluded.icon,
              icon_color = excluded.icon_color,
              x11_forwarding = excluded.x11_forwarding,
-             x11_display = excluded.x11_display",
+             x11_display = excluded.x11_display,
+             default_path = excluded.default_path",
         params![
             r.host_id,
             r.name,
@@ -291,6 +339,7 @@ fn upsert_record(conn: &Connection, r: &HostRecord) -> rusqlite::Result<()> {
             r.icon_color,
             i64::from(r.x11_forwarding),
             r.x11_display,
+            r.default_path,
             now_ms()
         ],
     )?;
@@ -437,6 +486,7 @@ mod tests {
             icon_color: "#89b4fa".into(),
             x11_forwarding: false,
             x11_display: String::new(),
+            default_path: "~/projects/myterm".into(),
             password: "secret".into(),
             key_data: String::new(),
             key_passphrase: String::new(),
@@ -463,6 +513,7 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name, "测试机");
         assert_eq!(rows[0].remark, "华东区测试环境");
+        assert_eq!(rows[0].default_path, "~/projects/myterm");
         assert_eq!(rows[0].group_path, "测试/华东");
         assert_eq!(rows[0].port, 2222);
         assert_eq!(rows[0].icon, Some(0xf17c));
@@ -475,6 +526,7 @@ mod tests {
         // X11 字段应随主机一同持久化（cookie 为敏感字段，由加密 KV 管理，不在 SQLite）
         changed.x11_forwarding = true;
         changed.x11_display = "127.0.0.1:0.0".into();
+        changed.default_path = "/data/app".into();
         upsert_record(&conn, &changed).unwrap();
         let rows = list_records(&conn).unwrap();
         assert_eq!(rows.len(), 1);
@@ -482,10 +534,45 @@ mod tests {
         assert_eq!(rows[0].port, 22);
         assert!(rows[0].x11_forwarding);
         assert_eq!(rows[0].x11_display, "127.0.0.1:0.0");
+        assert_eq!(rows[0].default_path, "/data/app");
         assert_eq!(rows[0].x11_cookie, "");
         conn.execute("DELETE FROM hosts WHERE host_id = ?1", params!["h_1"])
             .unwrap();
         assert!(list_records(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn default_path_query_and_legacy_column_migration() {
+        // 模拟旧库：没有 default_path 列，迁入后应默认为空串且可正常读写
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE hosts (
+                host_id TEXT PRIMARY KEY, name TEXT NOT NULL, remark TEXT NOT NULL DEFAULT '',
+                group_path TEXT NOT NULL DEFAULT '', host_type TEXT NOT NULL DEFAULT 'ssh',
+                address TEXT NOT NULL DEFAULT '', port INTEGER NOT NULL DEFAULT 22,
+                username TEXT NOT NULL DEFAULT '', auth_method TEXT NOT NULL DEFAULT 'password',
+                key_id TEXT NOT NULL DEFAULT '', credential_id TEXT NOT NULL DEFAULT '',
+                icon INTEGER, icon_color TEXT NOT NULL DEFAULT '',
+                x11_forwarding INTEGER NOT NULL DEFAULT 0, x11_display TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL DEFAULT 0
+            );",
+        )
+        .unwrap();
+        ensure_schema(&conn).unwrap();
+        let mut rec = sample();
+        rec.default_path.clear();
+        upsert_record(&conn, &rec).unwrap();
+        assert_eq!(list_records(&conn).unwrap()[0].default_path, "");
+        rec.default_path = "  /srv/web  ".into();
+        upsert_record(&conn, &rec).unwrap();
+        assert_eq!(
+            default_path_for_conn(&conn, "h_1").unwrap().as_deref(),
+            Some("/srv/web")
+        );
+        assert_eq!(default_path_for_conn(&conn, "missing").unwrap(), None);
+        rec.default_path.clear();
+        upsert_record(&conn, &rec).unwrap();
+        assert_eq!(default_path_for_conn(&conn, "h_1").unwrap(), None);
     }
 
     #[test]
@@ -512,6 +599,12 @@ mod tests {
         assert!(validate(&rec).is_err());
         let mut rec = sample();
         rec.remark = "备".repeat(256);
+        assert!(validate(&rec).is_err());
+        let mut rec = sample();
+        rec.default_path = "/data\nrm -rf /".into();
+        assert!(validate(&rec).is_err());
+        let mut rec = sample();
+        rec.default_path = "x".repeat(1025);
         assert!(validate(&rec).is_err());
         let rec = sample();
         assert!(validate(&rec).is_ok());

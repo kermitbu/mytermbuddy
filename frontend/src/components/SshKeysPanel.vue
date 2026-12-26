@@ -3,12 +3,14 @@
  * SshKeysPanel —— SSH 密钥管理 + 已保存密码库
  *
  * 上块：密钥（生成 ed25519·RSA / 导入任意 OpenSSH-PEM / 列表含算法徽标·指纹·绑定数 / 推送公钥 / 删除）。
- * 下块：密码（新建 / 列表脱敏 / 删除）——主机添加/编辑时密码下拉的数据源。
+ * 下块：密码（新建 / 列表脱敏 / 编辑 / 删除 / 导出 XTerminal 格式）——主机添加/编辑时密码下拉的数据源。
  * 推送公钥复用当前活动会话的 SSH 连接（M1b 暴露的 Handle 开 exec channel，不影响 PTY）。
  *
  * 风格与 QuickCommandsPanel 一致：分区头折叠 + 工具按钮 + 弹窗。
  */
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
+import { invoke } from "@tauri-apps/api/core";
+import { save as saveFileDialog } from "@tauri-apps/plugin-dialog";
 import { useSshKeysStore } from "../stores/sshKeysStore";
 import { usePaneStore } from "../stores/paneStore";
 import { t } from "../lib/i18n";
@@ -32,11 +34,66 @@ const impData = ref("");
 const impPass = ref("");
 const impComment = ref("");
 
-// --- 凭据弹窗 ---
+// --- 凭据弹窗（新建 / 二次编辑共用；编辑态名称只读，明文仅临时驻留内存） ---
 const showCred = ref(false);
+const editingCredId = ref<string | null>(null);
 const credId = ref("");
 const credUser = ref("");
 const credPw = ref("");
+
+// --- 密码导出（XTerminal 格式，明文仅预览弹窗临时持有） ---
+const showExport = ref(false);
+const exportText = ref("");
+const exportBusy = ref(false);
+const exportCount = computed(() => exportText.value.split("\n").filter(Boolean).length);
+
+const openExport = async () => {
+  exportBusy.value = true;
+  try {
+    const text = await ks.exportXTerminal();
+    if (!text) {
+      showTip(t("sshKeys.exportEmpty"));
+      return;
+    }
+    exportText.value = text;
+    showExport.value = true;
+  } catch (e) {
+    showTip(t("sshKeys.exportFailed", { msg: String(e) }));
+  } finally {
+    exportBusy.value = false;
+  }
+};
+
+const closeExport = () => {
+  showExport.value = false;
+  exportText.value = ""; // 关闭即清空明文预览，减少驻留
+};
+
+/** 写剪贴板走 Rust 原生命令，避开 WebView 剪贴板权限弹窗 */
+const copyExport = async () => {
+  try {
+    await invoke("write_clipboard_text", { text: exportText.value });
+    showTip(t("sshKeys.exportCopied", { count: exportCount.value }));
+    closeExport();
+  } catch (e) {
+    showTip(t("sshKeys.exportFailed", { msg: String(e) }));
+  }
+};
+
+const saveExport = async () => {
+  try {
+    const path = await saveFileDialog({
+      defaultPath: "myterm-passwords-xt.txt",
+      filters: [{ name: "Text", extensions: ["txt"] }],
+    });
+    if (!path) return;
+    await ks.saveExportXTerminal(path);
+    showTip(t("sshKeys.exportSaved", { path }));
+    closeExport();
+  } catch (e) {
+    showTip(t("sshKeys.exportFailed", { msg: String(e) }));
+  }
+};
 
 // --- 提示 ---
 const tip = ref("");
@@ -54,9 +111,14 @@ onMounted(() => {
   void ks.loadCredentials();
 });
 
+/** 弹窗提交锁：拦截 Enter 连击与双击确定导致的并发 IPC */
+const submitting = ref(false);
+
 const confirmGen = async () => {
+  if (submitting.value) return;
   const id = genId.value.trim();
   if (!id) return;
+  submitting.value = true;
   try {
     await ks.generateKey(id, genType.value, genComment.value.trim());
     showGen.value = false;
@@ -65,13 +127,17 @@ const confirmGen = async () => {
     showTip(t("sshKeys.generated"));
   } catch (e) {
     showTip(t("sshKeys.generateFailed", { msg: String(e) }));
+  } finally {
+    submitting.value = false;
   }
 };
 
 const confirmImport = async () => {
+  if (submitting.value) return;
   const id = impId.value.trim();
   const data = impData.value.trim();
   if (!id || !data) return;
+  submitting.value = true;
   try {
     await ks.importKey(id, data, impPass.value || null, impComment.value.trim());
     showImport.value = false;
@@ -82,22 +148,68 @@ const confirmImport = async () => {
     showTip(t("sshKeys.imported"));
   } catch (e) {
     showTip(t("sshKeys.importFailed", { msg: String(e) }));
+  } finally {
+    submitting.value = false;
   }
 };
 
+/** 二次编辑凭据异步取回序号：连续点不同凭据或切换新建时丢弃旧响应 */
+let credEditSeq = 0;
+
+/** 打开新建凭据弹窗：清空编辑态与临时明文 */
+const openNewCred = () => {
+  credEditSeq++;
+  editingCredId.value = null;
+  credId.value = "";
+  credUser.value = "";
+  credPw.value = "";
+  showCred.value = true;
+};
+
+/** 打开二次编辑弹窗：按需取回明文回填，关闭即清空，不在前端持久化 */
+const openCredEdit = async (id: string) => {
+  const c = ks.credentials.find((x) => x.id === id);
+  if (!c) return;
+  const seq = ++credEditSeq;
+  try {
+    const detail = await ks.getCredential(id);
+    if (seq !== credEditSeq) return;
+    editingCredId.value = id;
+    credId.value = id;
+    credUser.value = detail.username;
+    credPw.value = detail.password;
+    showCred.value = true;
+  } catch (e) {
+    showTip(t("sshKeys.saveFailed", { msg: String(e) }));
+  }
+};
+
+/** 关闭凭据弹窗并清空临时明文 */
+const closeCredModal = () => {
+  credEditSeq++;
+  showCred.value = false;
+  editingCredId.value = null;
+  credId.value = "";
+  credUser.value = "";
+  credPw.value = "";
+};
+
 const confirmCred = async () => {
+  if (submitting.value) return;
   const id = credId.value.trim();
   const user = credUser.value.trim();
   if (!id || !user) return;
+  submitting.value = true;
   try {
-    await ks.createCredential(id, user, credPw.value);
-    showCred.value = false;
-    credId.value = "";
-    credUser.value = "";
-    credPw.value = "";
+    // 编辑态按原 id 覆盖，后端保留 bindings / created_at；新建态走同一命令创建新条目
+    if (editingCredId.value) await ks.updateCredential(id, user, credPw.value);
+    else await ks.createCredential(id, user, credPw.value);
+    closeCredModal();
     showTip(t("sshKeys.credSaved"));
   } catch (e) {
     showTip(t("sshKeys.saveFailed", { msg: String(e) }));
+  } finally {
+    submitting.value = false;
   }
 };
 
@@ -186,7 +298,10 @@ const onPush = async (keyId: string) => {
         </span>
         <span class="sp-head-title">{{ t("sshKeys.credsTitle") }}</span>
         <div class="sp-tools" @click.stop>
-          <button class="sp-tool" :title="t('sshKeys.newCred')" @click="showCred = true">
+          <button class="sp-tool" :disabled="exportBusy" :title="t('sshKeys.exportCreds')" @click="openExport">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0 0l-3-3m3 3l3-3M3 11v2a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-2" /></svg>
+          </button>
+          <button class="sp-tool" :title="t('sshKeys.newCred')" @click="openNewCred">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
           </button>
         </div>
@@ -197,6 +312,9 @@ const onPush = async (keyId: string) => {
           <span class="cred-user">{{ c.username }}</span>
           <span class="cred-pw">{{ c.has_password ? t("sshKeys.hasPassword") : t("sshKeys.noPassword") }}</span>
           <span class="key-actions" @click.stop>
+            <button class="sp-tool" :title="t('sshKeys.editCred')" @click="openCredEdit(c.id)">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.5 2.5l2 2M3 13l.6-2.6L10.9 3.1a1.4 1.4 0 0 1 2 2L5.6 12.4 3 13z" /></svg>
+            </button>
             <button class="sp-tool" :title="t('sshKeys.delete')" @click="onDeleteCred(c.id)">
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
             </button>
@@ -238,7 +356,7 @@ const onPush = async (keyId: string) => {
           </div>
           <div class="modal-actions">
             <button class="btn" @click="showGen = false">{{ t("sshKeys.cancel") }}</button>
-            <button class="btn ok" :disabled="ks.busy" @click="confirmGen">{{ ks.busy ? t("sshKeys.generating") : t("sshKeys.generateBtn") }}</button>
+            <button class="btn ok" :disabled="ks.busy || submitting" @click="confirmGen">{{ ks.busy ? t("sshKeys.generating") : t("sshKeys.generateBtn") }}</button>
           </div>
         </div>
       </div>
@@ -274,26 +392,31 @@ const onPush = async (keyId: string) => {
           </div>
           <div class="modal-actions">
             <button class="btn" @click="showImport = false">{{ t("sshKeys.cancel") }}</button>
-            <button class="btn ok" @click="confirmImport">{{ t("sshKeys.importBtn") }}</button>
+            <button class="btn ok" :disabled="submitting" @click="confirmImport">{{ t("sshKeys.importBtn") }}</button>
           </div>
         </div>
       </div>
     </Teleport>
 
-    <!-- 凭据弹窗 -->
+    <!-- 凭据弹窗（新建 / 二次编辑共用） -->
     <Teleport to="body">
       <div
         v-if="showCred"
         class="modal-mask"
-        @click.self="showCred = false"
-        v-esc-close="() => { if (!ks.busy) showCred = false }"
+        @click.self="closeCredModal"
+        v-esc-close="() => { if (!ks.busy) closeCredModal() }"
       >
         <div class="modal">
-          <div class="modal-title">{{ t("sshKeys.newCred") }}</div>
+          <div class="modal-title">{{ editingCredId ? t("sshKeys.editCred") : t("sshKeys.newCred") }}</div>
           <div class="modal-body">
             <label class="modal-row">
               <span>{{ t("sshKeys.idLabel") }}</span>
-              <input v-model="credId" :placeholder="t('sshKeys.credIdPlaceholder')" @keyup.enter="confirmCred" />
+              <input
+                v-model="credId"
+                :readonly="!!editingCredId"
+                :placeholder="t('sshKeys.credIdPlaceholder')"
+                @keyup.enter="confirmCred"
+              />
             </label>
             <label class="modal-row">
               <span>{{ t("sshKeys.username") }}</span>
@@ -305,8 +428,26 @@ const onPush = async (keyId: string) => {
             </label>
           </div>
           <div class="modal-actions">
-            <button class="btn" @click="showCred = false">{{ t("sshKeys.cancel") }}</button>
-            <button class="btn ok" @click="confirmCred">{{ t("sshKeys.ok") }}</button>
+            <button class="btn" @click="closeCredModal">{{ t("sshKeys.cancel") }}</button>
+            <button class="btn ok" :disabled="submitting" @click="confirmCred">{{ t("sshKeys.ok") }}</button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- 密码导出弹窗：明文预览 + 二次确认，关闭时清空 -->
+    <Teleport to="body">
+      <div v-if="showExport" class="modal-mask" @click.self="closeExport" v-esc-close="closeExport">
+        <div class="modal export-modal">
+          <div class="modal-title">{{ t("sshKeys.exportTitle") }}</div>
+          <div class="modal-body">
+            <p class="modal-desc export-warn">{{ t("sshKeys.exportWarning") }}</p>
+            <textarea class="export-preview" :value="exportText" readonly rows="10" spellcheck="false"></textarea>
+          </div>
+          <div class="modal-actions">
+            <button class="btn" @click="closeExport">{{ t("sshKeys.cancel") }}</button>
+            <button class="btn" @click="saveExport">{{ t("sshKeys.exportSave") }}</button>
+            <button class="btn ok" @click="copyExport">{{ t("sshKeys.exportCopy") }}</button>
           </div>
         </div>
       </div>
@@ -418,5 +559,34 @@ const onPush = async (keyId: string) => {
   padding: 0 12px 8px;
   font-size: calc(var(--ui-font-size) - 2px);
   color: var(--success);
+}
+
+/* 编辑态名称只读：弱化显示但仍可选中复制，避免误改主机引用的凭据 id */
+.modal-row input[readonly] {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.export-modal {
+  width: 560px;
+  max-width: 90vw;
+}
+
+.export-warn {
+  color: var(--warning);
+}
+
+.export-preview {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  background: var(--bg-base);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  color: var(--fg);
+  font-family: var(--nerd-font);
+  font-size: calc(var(--ui-font-size) - 2px);
+  padding: 8px;
+  outline: none;
 }
 </style>

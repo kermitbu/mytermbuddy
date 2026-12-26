@@ -12,6 +12,7 @@ import { t } from "../lib/i18n";
 const session = useSessionStore();
 const broadcastInput = ref("");
 const broadcastTip = ref("");
+const sending = ref(false);
 const taRef = ref<HTMLTextAreaElement | null>(null);
 let tipTimer: number | undefined;
 
@@ -23,21 +24,43 @@ const autoResize = () => {
   el.style.height = Math.min(el.scrollHeight, 120) + "px";
 };
 
+/** 回车发送：IME 组字确认与其它组合键交给输入法/浏览器，保持原 exact 回车语义 */
+const onEnter = (e: KeyboardEvent) => {
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+  e.preventDefault();
+  void sendBroadcast();
+};
+
+const showSendTip = (msg: string) => {
+  broadcastTip.value = msg;
+  window.clearTimeout(tipTimer);
+  tipTimer = window.setTimeout(() => (broadcastTip.value = ""), 2500);
+};
+
 const sendBroadcast = async () => {
+  // 在途时禁止重复发送；发送前快照并清空本次输入，保留等待期间用户新键入的内容
+  if (sending.value) return;
   const input = broadcastInput.value.trim();
-  if (!input) return;
-  // 真实群发：后端把命令写入各目标主机的群发会话 PTY，返回实际送达数
-  const count = await session.broadcastCommand(input);
+  if (!input || !session.broadcastTargetCount) return;
   broadcastInput.value = "";
   nextTick(autoResize);
-  if (count > 0) {
-    const total = session.broadcastTargetCount;
-    broadcastTip.value =
-      count === total
-        ? t("broadcast.sentAll", { count })
-        : t("broadcast.sentPartial", { count, total });
-    window.clearTimeout(tipTimer);
-    tipTimer = window.setTimeout(() => (broadcastTip.value = ""), 2500);
+  sending.value = true;
+  try {
+    // 真实群发：后端把命令写入各目标主机的群发会话 PTY，返回实际送达数
+    const count = await session.broadcastCommand(input);
+    if (count > 0) {
+      const total = session.broadcastTargetCount;
+      showSendTip(
+        count === total
+          ? t("broadcast.sentAll", { count })
+          : t("broadcast.sentPartial", { count, total }),
+      );
+    }
+  } catch (err) {
+    showSendTip(t("broadcast.sendFailed", { msg: String(err) }));
+  } finally {
+    sending.value = false;
   }
 };
 onUnmounted(() => window.clearTimeout(tipTimer));
@@ -58,9 +81,9 @@ onUnmounted(() => window.clearTimeout(tipTimer));
         wrap="soft"
         :placeholder="t('broadcast.placeholder')"
         @input="autoResize"
-        @keydown.enter.exact.prevent="sendBroadcast"
+        @keydown.enter="onEnter"
       ></textarea>
-      <button class="bb-send" :title="t('broadcast.sendTitle')" @click="sendBroadcast">▶ {{ t("broadcast.send") }}</button>
+      <button class="bb-send" :disabled="sending" :title="t('broadcast.sendTitle')" @click="sendBroadcast">▶ {{ t("broadcast.send") }}</button>
     </div>
     <!-- 提示行始终占位：v-if 会改变整栏高度→主区高度变化→所有终端画布 ResizeObserver
          触发 resize_session，后端 reflow 重排内容（用户看到"执行后整屏刷新"）。改为常驻元素，
@@ -140,6 +163,14 @@ onUnmounted(() => window.clearTimeout(tipTimer));
 
 .bb-send:hover {
   background: #74a0f0;
+}
+
+.bb-send:disabled {
+  opacity: 0.45;
+}
+
+.bb-send:disabled:hover {
+  background: var(--accent);
 }
 
 .bb-tip {

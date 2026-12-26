@@ -22,7 +22,8 @@ const stack: Entry[] = [];
 
 /** 全局唯一的按键监听，弹窗全部关闭后自动移除 */
 const onKeydown = (e: KeyboardEvent) => {
-  if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
+  // 忽略按住 Esc 的自动重复，保证一次按键只关最上层弹窗
+  if (e.key !== "Escape" || e.repeat || e.isComposing || e.defaultPrevented) return;
   const target = e.target as HTMLElement | null;
   if (target?.closest?.("[data-esc-ignore]")) return;
   const top = stack[stack.length - 1];

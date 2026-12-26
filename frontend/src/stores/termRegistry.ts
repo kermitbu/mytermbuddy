@@ -24,6 +24,8 @@ export interface SnapLine {
   runs: { text: string }[];
   /** 绝对内容行号（1-based，与搜索结果一致） */
   line_no: number;
+  /** 本行是否因行宽自动折到下一行（后端 alacritty WRAPLINE） */
+  wrapped: boolean;
   /** 该行内容到达时间（毫秒，Unix epoch；0=无） */
   timestamp: number;
 }
@@ -535,7 +537,9 @@ export const clearMarkTexts = (sessionId: string, hex?: string): void => {
   if (byColor.size === 0) markTexts.delete(sessionId);
 };
 
-/** 终端提交 cd 类命令时通知文件面板（detail: { sessionId, target }） */
+/** 终端提交 cd 类命令时通知文件面板（detail: { sessionId, target }）。
+ *  target 是终端侧已折算并校验过存在性的**绝对目录**（不是用户敲的原始参数）：
+ *  面板可能已被手动导航到别处，交给它按自己的当前目录二次解析会算错并回写坏值（DEF-70）。 */
 export const SESSION_CWD_EVENT = "myterm:session-cwd";
 
 /**
@@ -572,11 +576,31 @@ export interface SessionCwdRecord {
 /** 每个会话最近一次生效的 cd 目录（切 tab 时恢复；非响应式，由事件显式通知） */
 const sessionCwd = new Map<string, SessionCwdRecord>();
 
-/** 记录会话当前目录（仅目录校验通过后写入），并派发元数据事件通知固定快照等订阅方 */
-export const setSessionCwd = (sessionId: string, path: string): void => {
+/**
+ * 每个主机最近一次已知工作目录（仅本次运行期有效，不落盘）。
+ * 同主机再开新会话时用它作为起始目录，优先于主机配置的「默认进入路径」。
+ * 与 sessionCwd 分开存放：tab 卸载时 dropSnapshot 会清 sessionCwd，
+ * 但主机目录要保留到进程结束，否则「关掉旧 tab 再新建」就继承不到上一个会话的目录。
+ */
+const hostCwd = new Map<string, SessionCwdRecord>();
+
+/** 记录会话当前目录（仅目录校验通过后写入），并派发元数据事件通知固定快照等订阅方。
+ *  hostId 非空时顺带刷新「该主机最近目录」，供同主机新会话继承起始目录。 */
+export const setSessionCwd = (sessionId: string, path: string, hostId?: string): void => {
   if (!sessionId) return;
-  sessionCwd.set(sessionId, { path, at: Date.now() });
+  const at = Date.now();
+  sessionCwd.set(sessionId, { path, at });
+  if (hostId && path) hostCwd.set(hostId, { path, at });
   emitSessionMeta({ sessionId, cwd: path });
+};
+
+/** 读取主机最近一次已知工作目录（无记录返回 null）：新会话据此继承起始目录 */
+export const getHostCwd = (hostId: string): string | null =>
+  hostId ? (hostCwd.get(hostId)?.path ?? null) : null;
+
+/** 清除某主机的最近目录记忆：嵌套 ssh 后本会话记录的目录属于内层主机，不能带给外层主机的新会话 */
+export const clearHostCwd = (hostId?: string): void => {
+  if (hostId) hostCwd.delete(hostId);
 };
 
 /** 读取会话当前目录（无 cd 记录返回 null） */

@@ -4,9 +4,10 @@
  * 用途：启动时把高频历史（最多 5000 条）建成前缀索引，键入时按前缀 O(命令长度)
  * 查表，直接拿到「使用次数最高的若干条」候选，避免每次按键都对全量列表过滤排序。
  *
- * 结构：每个节点保存 `child`（下一字符映射）与 `hits`（经过该前缀的候选，
- * 构建时按使用次数降序写入并截断到 SUGGEST_CAP）。因此查询一个前缀只需沿路径
- * 走到对应节点，`hits` 天然就是排好序的结果，无需再排序。
+ * 结构：每个节点保存 `child`（下一字符映射）与 `hits`（经过该前缀的全部候选，
+ * 按使用次数降序维护；展示上限 SUGGEST_CAP 只在 suggest 时截断）。保留全量索引，
+ * 才能在删除靠前条目后由排名 17+ 的候选按频度补位，而不必等整棵树重建。
+ * 因此查询一个前缀只需沿路径走到对应节点，`hits` 天然有序，无需再排序。
  *
  * 匹配规则：大小写不敏感（Windows 终端命令习惯），命令按小写建树；
  * 返回的仍是原文条目（保留原始大小写）。
@@ -80,11 +81,11 @@ export class HistoryTrie {
     }
     return cur.hits
       .filter((e) => e.command.toLowerCase().length > key.length)
-      .slice(0, limit);
+      .slice(0, Math.min(limit, SUGGEST_CAP));
   }
 }
 
-/** 把候选按「使用次数降序、次数相同时间新的在前」放进节点，容量封顶 SUGGEST_CAP */
+/** 把候选按「使用次数降序」放进节点，保留全量以便删除后补位 */
 function placeHit(list: HistoryEntry[], entry: HistoryEntry) {
   // 同「命令 + shell」先移除旧条目（重复执行后次数变了，需要重新排序），避免出现两条；
   // 不同 shell 的同名命令保留为独立候选（前端展示时再按命令合并，同源优先）
@@ -92,7 +93,5 @@ function placeHit(list: HistoryEntry[], entry: HistoryEntry) {
   if (old >= 0) list.splice(old, 1);
   let i = 0;
   while (i < list.length && list[i].useCount >= entry.useCount) i++;
-  if (i >= SUGGEST_CAP) return; // 排不进前 SUGGEST_CAP，丢弃
   list.splice(i, 0, entry);
-  if (list.length > SUGGEST_CAP) list.pop();
 }

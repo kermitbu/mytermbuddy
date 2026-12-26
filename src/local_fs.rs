@@ -268,12 +268,43 @@ pub fn local_path_exists(path: String) -> bool {
     p.is_dir()
 }
 
+/// 解析「用系统默认程序打开」的目标路径：支持 `~` / `~/...` 家目录前缀（终端链接识别只产出
+/// 这两种形式），其余路径继续走 `checked_path` 护栏；展开后仍校验 NUL 与 `..` 组件。
+/// 只在 local_open 使用，避免改变其它文件操作要求传入真实绝对路径的既有契约。
+fn resolve_local_open_path(raw: &str) -> Result<PathBuf, String> {
+    if raw.contains('\0') {
+        return Err("路径含非法字符".into());
+    }
+    if raw == "~" || raw.starts_with("~/") {
+        let rest = raw.strip_prefix('~').unwrap_or("");
+        let rest = rest.strip_prefix('/').unwrap_or(rest);
+        // 剩余部分必须是 home 下的相对路径：拒绝 `~//...`、`~/C:/...` 等绝对/带根路径，
+        // 否则 Path::join 会整体替换 home，借 `~` 前缀绕过家目录范围
+        let rest_path = Path::new(rest);
+        if rest_path.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        }) {
+            return Err("路径不允许包含上级目录或根路径".into());
+        }
+        let joined = if rest.is_empty() {
+            default_shell_cwd()
+        } else {
+            default_shell_cwd().join(rest_path)
+        };
+        return Ok(joined);
+    }
+    checked_path(raw)
+}
+
 /// 用系统默认程序打开本地文件 / 目录（文件管理右键「打开」入口；目录走资源管理器）。
 /// 经 checked_path 护栏后仍要求路径真实存在，避免把不存在的路径抛给系统关联程序。
 /// 复用 tauri-plugin-opener，无新依赖。
 #[tauri::command]
 pub fn local_open(path: String) -> Result<(), String> {
-    let p = checked_path(&path)?;
+    let p = resolve_local_open_path(&path)?;
     if !p.exists() {
         return Err(format!("路径不存在: {}", p.display()));
     }
@@ -666,6 +697,25 @@ mod tests {
         assert!(!dir.join("tree").exists());
 
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn local_open_resolves_home_prefix_and_keeps_guard() {
+        let home = default_shell_cwd();
+        // `~` 与 `~/...` 展开到默认 shell 目录；空余部分保持家目录本身
+        assert_eq!(resolve_local_open_path("~").unwrap(), home);
+        assert_eq!(resolve_local_open_path("~/").unwrap(), home);
+        assert_eq!(
+            resolve_local_open_path("~/docs/readme.md").unwrap(),
+            home.join("docs").join("readme.md")
+        );
+        // 展开后仍拒绝 `..`、NUL 与借 `~` 拼出的绝对路径，不能绕过路径护栏
+        assert!(resolve_local_open_path("~/../secret").is_err());
+        assert!(resolve_local_open_path("~/\0bad").is_err());
+        assert!(resolve_local_open_path("~//secret").is_err());
+        #[cfg(windows)]
+        assert!(resolve_local_open_path("~/C:/Windows").is_err());
+        assert_eq!(resolve_local_open_path("").unwrap(), home);
     }
 
     #[test]

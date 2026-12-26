@@ -22,6 +22,8 @@ export const zhTerminal: Record<string, string> = {
   "term.ctx.duplicate": "复制标签页",
   "term.ctx.duplicateTitle": "以相同的 shell / 目录 / SSH 参数再开一个会话",
   "term.ctx.close": "关闭标签页",
+  "term.ctx.closeOthers": "关闭其他标签页",
+  "term.ctx.closeRight": "关闭右侧标签页",
   "term.ctx.splitRight": "向右拆分",
   "term.ctx.splitDown": "向下拆分",
 
@@ -29,6 +31,7 @@ export const zhTerminal: Record<string, string> = {
   "term.ctxMenu.copy": "复制",
   "term.ctxMenu.paste": "粘贴",
   "term.ctxMenu.clear": "清屏",
+  "term.ctxMenu.search": "搜索",
   "term.ctxMenu.foldCurrent": "折叠当前命令",
   "term.ctxMenu.unfoldCurrent": "展开当前命令",
   "term.ctxMenu.foldAll": "折叠所有命令",
@@ -39,6 +42,9 @@ export const zhTerminal: Record<string, string> = {
   "term.ctxMenu.shellEnhance": "启用 Shell 增强",
   "term.ctxMenu.markCursor": "标记光标异常（诊断）",
   "term.ctxMenu.dumpTrace": "导出光标诊断日志",
+  "term.ctxMenu.exportText": "导出会话文字…",
+  "term.ctxMenu.exportTextSaved": "已导出 {lines} 行到 {path}",
+  "term.ctxMenu.exportTextFailed": "导出失败：{msg}",
 
   // ===== TerminalCanvas：字符高亮 =====
   "term.highlight.title": "字符高亮",
@@ -78,7 +84,7 @@ export const zhTerminal: Record<string, string> = {
   // ===== TerminalCanvas：密码提示候选（后端 password-prompt 事件） =====
   "term.password.title": "已保存密码",
   "term.password.keys": "↑↓/Alt+K·J 选择 · Enter/Alt+L 填入 · Alt+1..9 直选 · Esc 关闭",
-  "term.password.itemTitle": "{user}（由后端直接写入，前端不接触明文）",
+  "term.password.itemTitle": "{id}（由后端直接写入，前端不接触明文）",
 
   // ===== TerminalCanvas：cd 模糊跳转的并列候选 =====
   "term.cdChoice.title": "选择一个目录",

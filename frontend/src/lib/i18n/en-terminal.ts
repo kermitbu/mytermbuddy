@@ -22,6 +22,8 @@ export const enTerminal: Record<string, string> = {
   "term.ctx.duplicate": "Duplicate tab",
   "term.ctx.duplicateTitle": "Open another session with the same shell / directory / SSH settings",
   "term.ctx.close": "Close tab",
+  "term.ctx.closeOthers": "Close other tabs",
+  "term.ctx.closeRight": "Close tabs to the right",
   "term.ctx.splitRight": "Split right",
   "term.ctx.splitDown": "Split down",
 
@@ -29,6 +31,7 @@ export const enTerminal: Record<string, string> = {
   "term.ctxMenu.copy": "Copy",
   "term.ctxMenu.paste": "Paste",
   "term.ctxMenu.clear": "Clear screen",
+  "term.ctxMenu.search": "Search",
   "term.ctxMenu.foldCurrent": "Fold current command",
   "term.ctxMenu.unfoldCurrent": "Expand current command",
   "term.ctxMenu.foldAll": "Fold all commands",
@@ -39,6 +42,9 @@ export const enTerminal: Record<string, string> = {
   "term.ctxMenu.shellEnhance": "Enable shell enhancement",
   "term.ctxMenu.markCursor": "Mark cursor issue (diagnostics)",
   "term.ctxMenu.dumpTrace": "Export cursor diagnostics",
+  "term.ctxMenu.exportText": "Export session text…",
+  "term.ctxMenu.exportTextSaved": "Exported {lines} lines to {path}",
+  "term.ctxMenu.exportTextFailed": "Export failed: {msg}",
 
   // ===== TerminalCanvas: character highlight =====
   "term.highlight.title": "Character highlight",
@@ -78,7 +84,7 @@ export const enTerminal: Record<string, string> = {
   // ===== TerminalCanvas: password prompt candidates (backend password-prompt event) =====
   "term.password.title": "Saved passwords",
   "term.password.keys": "↑↓/Alt+K·J select · Enter/Alt+L fill · Alt+1..9 pick · Esc close",
-  "term.password.itemTitle": "{user} (written by the backend; the frontend never sees the plaintext)",
+  "term.password.itemTitle": "{id} (written by the backend; the frontend never sees the plaintext)",
 
   // ===== TerminalCanvas: tied candidates of fuzzy cd =====
   "term.cdChoice.title": "Pick a directory",

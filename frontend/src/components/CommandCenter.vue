@@ -116,6 +116,14 @@ watch(results, (next) => {
   if (activeIndex.value >= next.length) activeIndex.value = 0;
 });
 
+/** 当前可见终端的 IME 承载层：打开前焦点所在菜单项即将卸载时作为回退目标 */
+function visibleImeEl(): HTMLElement | null {
+  for (const el of document.querySelectorAll<HTMLElement>(".term-ime")) {
+    if (el.isConnected && el.offsetParent !== null) return el;
+  }
+  return null;
+}
+
 /** 打开浮层：记录当前焦点，关闭时归还（通常是终端 IME） */
 function open() {
   if (opened.value) return;
@@ -136,7 +144,7 @@ function close(restore = true) {
   inputEl.value?.blur();
   const el = restoreFocus;
   restoreFocus = null;
-  if (restore) el?.focus();
+  if (restore) (el?.isConnected ? el : visibleImeEl())?.focus();
 }
 
 function runItem(item: ResultItem) {
@@ -146,7 +154,9 @@ function runItem(item: ResultItem) {
   // 打开搜索/历史面板的命令会自行聚焦其输入框；其它命令没有接管焦点时还给终端
   requestAnimationFrame(() => {
     const active = document.activeElement;
-    if (!active || active === document.body) el?.focus();
+    if (!active || active === document.body) {
+      (el?.isConnected ? el : visibleImeEl())?.focus();
+    }
   });
 }
 

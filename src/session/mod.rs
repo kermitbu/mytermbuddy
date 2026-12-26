@@ -6,6 +6,7 @@
 //!
 //! channel 方向约定（架构铁律第 5 条）：
 //! - input_tx（ui_to_backend，丢新）：command sync handler 里 try_send，满了直接丢
+//! - interrupt_tx（中断优先通道，容量 1）：`0x03` 专属，避免被普通输入挤出队列（DEF-63）
 //! - resize_tx：低频控制消息，同样是 try_send 丢新
 //!
 //! 所有 command 都是同步的（无 await），持锁完成操作后立即释放，
@@ -20,14 +21,14 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use portable_pty::Child;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::Sender;
 
 use crate::session::local::LocalShell;
 use crate::session::local::ShellKind;
 use crate::terminal::keys::{key_event_to_bytes, KeyEvent};
-use crate::terminal::{build_full_buffer, TermBuffer, TermLines};
+use crate::terminal::{build_export_text, build_full_buffer, TermBuffer, TermLines};
 
 /// 终端滚动请求：统一走会话内有序通道（与 input/resize 同构）。
 ///
@@ -50,6 +51,8 @@ pub enum ScrollRequest {
 pub struct SessionHandle {
     /// ui_to_backend 发送端（容量 256，丢新——用户输入保持有序，满了丢最新）
     pub input_tx: Sender<Vec<u8>>,
+    /// 中断信号（0x03）优先通道（容量 1）：普通输入塞满 input_tx 时仍能送达 Ctrl+C（DEF-63）
+    pub interrupt_tx: Sender<()>,
     /// Term 尺寸调整通道（cols, rows）
     pub resize_tx: Sender<(u16, u16)>,
     /// 滚动请求通道（有序 FIFO）：滚轮 / 滚动条 / 打字回底按提交序执行，避免竞态覆盖（DEF-05）
@@ -159,10 +162,20 @@ impl SessionRegistry {
         guard.get(session_id).map(f)
     }
 
-    /// 投递输入字节（满则丢新，返回是否入队成功）
+    /// 投递输入字节：普通输入走丢新 FIFO；中断信号 `0x03` 走容量 1 的优先通道，
+    /// 避免编译高频输出/大量在途输入把 Ctrl+C 挤出队列（DEF-63）。
     pub fn send_input(&self, session_id: &str, bytes: Vec<u8>) -> bool {
-        self.with_handle(session_id, |h| h.input_tx.try_send(bytes).is_ok())
-            .unwrap_or(false)
+        self.with_handle(session_id, |h| {
+            if bytes.as_slice() == [0x03] {
+                // 通道已满说明已有中断在途，重复 Ctrl+C 视为送达，无需排队
+                return match h.interrupt_tx.try_send(()) {
+                    Ok(()) | Err(tokio::sync::mpsc::error::TrySendError::Full(())) => true,
+                    Err(tokio::sync::mpsc::error::TrySendError::Closed(())) => false,
+                };
+            }
+            h.input_tx.try_send(bytes).is_ok()
+        })
+        .unwrap_or(false)
     }
 
     /// 切换输出解码编码：label 为编码名（UTF-8 / GBK / Big5 / Shift_JIS …），
@@ -250,6 +263,16 @@ impl SessionRegistry {
             let st = h.term.lock().expect("term state poisoned");
             build_full_buffer(st.term(), session_id)
         })
+    }
+
+    /// 导出完整缓冲区（历史+可见）为纯文本：短锁遍历 Term grid 拼字符串后立即释放，
+    /// 文件 IO 在锁外做。长历史导出期间该会话的 16ms 推送会短暂延后，写完即恢复。
+    pub fn export_text(&self, session_id: &str) -> Result<(String, usize), String> {
+        self.with_handle(session_id, |h| {
+            let st = h.term.lock().expect("term state poisoned");
+            build_export_text(st.term())
+        })
+        .ok_or_else(|| format!("session not found: {session_id}"))
     }
 
     /// 按绝对行号取行（折叠视图补齐视口外行）：短锁读取 Term grid，不改变滚动/脏状态。
@@ -420,6 +443,41 @@ fn local_shell_order(host_id: &str) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::{local_shell_order, LOCAL_ENV_GROUP};
+
+    /// DEF-63 AC1：普通输入队列饱和时 `0x03` 仍走中断优先通道送达，重复 Ctrl+C 视为已在途。
+    #[test]
+    fn interrupt_bypasses_full_input_queue() {
+        use super::{SessionHandle, SessionRegistry};
+        use crate::terminal::TermState;
+        use std::sync::{Arc, Mutex};
+
+        let (input_tx, _input_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
+        let (interrupt_tx, mut interrupt_rx) = tokio::sync::mpsc::channel::<()>(1);
+        let (resize_tx, _resize_rx) = tokio::sync::mpsc::channel::<(u16, u16)>(1);
+        let (scroll_tx, _scroll_rx) = tokio::sync::mpsc::channel::<super::ScrollRequest>(1);
+        // 先塞满普通输入队列
+        assert!(input_tx.try_send(b"a".to_vec()).is_ok());
+        assert!(!input_tx.try_send(b"b".to_vec()).is_ok());
+        let registry = SessionRegistry::new();
+        registry.insert(
+            "s1".into(),
+            SessionHandle {
+                input_tx,
+                interrupt_tx,
+                resize_tx,
+                scroll_tx,
+                term: Arc::new(Mutex::new(TermState::new_with_history(20, 4, 20))),
+                child: None,
+                ssh_close_tx: None,
+            },
+        );
+        assert!(registry.send_input("s1", vec![0x03]));
+        assert_eq!(interrupt_rx.try_recv(), Ok(()));
+        // 中断已在途时重复 Ctrl+C 不报错、不阻塞
+        assert!(registry.send_input("s1", vec![0x03]));
+        // 普通输入仍然满则丢新
+        assert!(!registry.send_input("s1", b"c".to_vec()));
+    }
 
     /// DEF-05 AC3：滚动请求经同一 FIFO 通道按提交序执行，`scroll_to(0)` 不被在途 delta 覆盖。
     #[test]
@@ -1167,6 +1225,13 @@ pub fn create_ssh_session(
     } else {
         None
     };
+    // 主机默认进入路径按 host_id 从 hosts 表直查：所有 SSH 连接入口（普通连接 / 固定连接恢复 /
+    // 群发会话 / 文件面板新标签）统一生效，无需给 create_ssh_session 增加 IPC 参数。
+    // 显式 cwd 存在时由 ssh.rs 优先使用，此处查询仍安全但不会注入。
+    let default_path = app
+        .try_state::<crate::hosts::HostState>()
+        .and_then(|hs| crate::hosts::default_path_for_host(&hs, &host_id).ok())
+        .flatten();
     let params = ssh::SshConnectParams {
         host_id,
         display_name,
@@ -1179,6 +1244,7 @@ pub fn create_ssh_session(
         scrollback: config.scrollback_lines(),
         public_key: public_key.clone(),
         cwd,
+        default_path,
         x11,
     };
     let handle = ssh::spawn_ssh_session(&runtime, app, session_id.clone(), params);
@@ -1475,6 +1541,77 @@ pub fn term_search_buffer(
     session_id: String,
 ) -> Option<TermBuffer> {
     registry.search_buffer(&session_id)
+}
+
+/// 导出结果：前端据此提示「已保存到 xxx（N 行）」。
+#[derive(serde::Serialize)]
+pub struct ExportTextResult {
+    /// 实际写入的路径（前端保存对话框返回值）
+    pub path: String,
+    /// 写入行数（已去掉整体尾部空行）
+    pub lines: u32,
+    /// 文件字节数
+    pub bytes: u64,
+}
+
+/// 把会话完整缓冲区（历史 + 可见）导出为 UTF-8 纯文本文件。
+///
+/// # 参数
+/// - `session_id`：会话 id
+/// - `path`：保存对话框返回的目标路径（父目录须已存在）
+///
+/// # 返回
+/// 实际路径、行数、字节数；会话不存在或写入失败返回错误字符串。
+///
+/// # 原子性
+/// 先写同目录临时文件再 rename 覆盖目标：写到一半失败不会破坏已存在的同名文件，
+/// 也不留下半成品（失败时删临时文件）。
+///
+/// # 性能
+/// 用户点击触发的冷路径：持 term 锁构建完整文本（与搜索面板 `term_search_buffer` 同口径），
+/// 释放后再写盘，不涉及 16ms 推送热路径。
+#[tauri::command]
+pub fn session_export_text(
+    registry: State<'_, SessionRegistry>,
+    session_id: String,
+    path: String,
+) -> Result<ExportTextResult, String> {
+    let (text, lines) = registry.export_text(&session_id)?;
+    write_text_atomic(&path, &text)?;
+    Ok(ExportTextResult {
+        path,
+        lines: lines as u32,
+        bytes: text.len() as u64,
+    })
+}
+
+/// 原子写文本：同目录临时文件 + rename 覆盖目标，失败清理临时文件。
+fn write_text_atomic(path: &str, text: &str) -> Result<(), String> {
+    let target = std::path::Path::new(path);
+    let dir = match target.parent() {
+        Some(p) if !p.as_os_str().is_empty() => {
+            if !p.is_dir() {
+                return Err(format!("目标目录不存在：{}", p.display()));
+            }
+            p.to_path_buf()
+        }
+        _ => std::path::PathBuf::from("."),
+    };
+    let name = target
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("无效的保存路径：{path}"))?;
+    let tmp = dir.join(format!(".{name}.tmp-{}", std::process::id()));
+    // 写临时文件失败（空间不足 / 无权限）也要清掉半成品，目录里不留垃圾
+    if let Err(e) = std::fs::write(&tmp, text) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("写入文件失败：{e}"));
+    }
+    std::fs::rename(&tmp, target).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("保存文件失败：{e}")
+    })
 }
 
 /// 按绝对内容行号取行（前端折叠视图补齐当前快照窗口外的行）。

@@ -4,7 +4,7 @@
  *
  * 组件职责：
  * - split 节点：按方向（horizontal 左右 / vertical 上下）渲染两个子 PaneView + 可拖拽分割条（调 ratio）
- * - leaf 节点：渲染 TabBar（tab 点击激活 / × 关闭 / 右键菜单：改名、复制、拆分、标签颜色 / HTML5 拖拽）+ TerminalCanvas 终端显示
+ * - leaf 节点：渲染 TabBar（tab 点击激活 / × 关闭 / 右键菜单：改名、复制、关闭当前/其他/右侧、拆分、标签颜色 / HTML5 拖拽）+ TerminalCanvas 终端显示
  * - tab 拖到 pane 边缘 25% 区域 → 该边缘分屏；拖到中心 → 移动到该 pane（指示遮罩由 paneStore.dropHint 驱动）
  * - 每个 tab 可单独设置标签颜色：右键菜单内直接平铺色板（不做二级菜单，少一次悬停与点击），
  *   hover 色块即在目标 tab 上预览，点击写入 store；色条 / 选中态顶条 / 图标三处同步体现
@@ -213,7 +213,7 @@ const commitTabRename = (t: TermTab) => {
  * - rename：进入内联改名
  * - none：无动作
  */
-const onTabTitleDblClick = (t: TermTab) => {
+const onTabTitleDblClick = async (t: TermTab) => {
   // 设置 / 反馈 / 欢迎 tab 标题固定取 i18n，改名无意义；也没有主机可复制
   if (isViewTab(t)) return;
   const action = cfg.config.tabDoubleClickAction;
@@ -226,7 +226,9 @@ const onTabTitleDblClick = (t: TermTab) => {
   if (!t.hostId) return;
   const host = session.allHosts.find((h) => h.id === t.hostId);
   if (!host) return;
-  const newId = session.openHostNewTab(host);
+  // 起始目录取该 tab 的当前目录（与「+」同一口径）；配置关闭时不覆写，由 openHostNewTab 走主机记忆/默认路径
+  const cwd = cfg.config.newTabInheritCwd ? await store.resolveLiveCwd(t) : undefined;
+  const newId = session.openHostNewTab(host, cwd);
   // 缺少凭据时 openHostNewTab 会改为打开补全弹窗并返回空串，此处不能激活空 tab
   if (newId && store.activePaneId) store.activateTab(store.activePaneId, newId);
 };
@@ -256,28 +258,20 @@ const prepareNewSubTab = (): { paneId: string; source: TermTab } | null => {
 };
 
 /**
- * 新建子标签统一编排：
- * - useLiveCwd=true（加号）：配置开启时先取源会话当前目录再复制；关闭时第三参省略，沿用创建时目录；
- * - useLiveCwd=false（双击空白）：第三参传 null → 家目录。
- * 两者都沿用 duplicateTab 的主机 / shell / SSH / 标签色继承语义。
+ * 新建子标签统一编排（加号 / 双击标签栏空白只差标题语义）：
+ * - 配置开启时先取源会话当前目录再复制；关闭时第三参省略，沿用源 tab 创建时的目录。
+ * - 标题：加号取主机默认名重新编号；双击空白沿用源 tab 的标题复制语义（useDefaultTitle=false）。
  * 源标签在 await 前捕获，期间即使用户切了标签也复制点击那一刻的活动会话。
  */
-const createSubTab = async (useLiveCwd: boolean) => {
+const createSubTab = async (useDefaultTitle: boolean) => {
   if (newSubTabPending) return;
   const prepared = prepareNewSubTab();
   if (!prepared) return;
   newSubTabPending = true;
   try {
-    let cwdOverride: string | null | undefined;
-    if (useLiveCwd) {
-      // 配置关闭 → 不传第三参（沿用源 tab 创建时 cwd）；开启 → 传 live cwd，取不到为空串（家目录）
-      cwdOverride = cfg.config.newTabInheritCwd
-        ? await store.resolveLiveCwd(prepared.source)
-        : undefined;
-    } else {
-      cwdOverride = null; // 双击空白：不指定目录 → 家目录
-    }
-    store.duplicateTab(prepared.paneId, prepared.source.id, cwdOverride);
+    // 解析不到目录时传 undefined（沿用源 tab 创建时目录），避免凭空回家目录（DEF-09）
+    const live = cfg.config.newTabInheritCwd ? await store.resolveLiveCwd(prepared.source) : "";
+    store.duplicateTab(prepared.paneId, prepared.source.id, live || undefined, useDefaultTitle);
   } finally {
     newSubTabPending = false; // 无论成败都释放，避免异常导致按钮永久失效
   }
@@ -285,7 +279,7 @@ const createSubTab = async (useLiveCwd: boolean) => {
 
 /** 点右侧「+」：按配置决定是否沿用当前激活会话的目录 */
 const onNewSubTabFromButton = () => void createSubTab(true);
-/** 双击标签栏空白：始终在家目录新建 */
+/** 双击标签栏空白：与「+」同一口径（沿用当前标签目录，受 newTabInheritCwd 控制），仅标题语义不同 */
 const onNewSubTabFromBlank = () => void createSubTab(false);
 /** 群发 / 设置视图没有对应主机，加号置灰提示不可用；空 pane 允许新建默认终端 */
 const canNewSubTab = computed(() => {
@@ -427,6 +421,33 @@ const closeFromMenu = () => {
   closeTabMenu();
 };
 
+/** 右键目标在可见子标签栏中的下标（-1 = 不在当前可见栏） */
+const menuTabBarIndex = computed(() => {
+  const id = menu.value?.tab.id;
+  return id ? barTabs.value.findIndex((t) => t.id === id) : -1;
+});
+/** 是否还有「其他」可见标签可关 */
+const menuOtherClosable = computed(
+  () => menuTabBarIndex.value >= 0 && barTabs.value.length > 1,
+);
+/** 右键目标右侧是否还有可见标签可关 */
+const menuRightClosable = computed(
+  () => menuTabBarIndex.value >= 0 && menuTabBarIndex.value < barTabs.value.length - 1,
+);
+/** 批量关闭可见子标签：others=除右键目标外全部，right=目标右侧全部。
+ *  范围限于 barTabs（本 pane 同主机的可见标签），不误关其他主机隐藏的会话；
+ *  逐个复用 closeTabAndSession，保证终端 tab 同步释放后端 PTY 会话。 */
+const closeTabsFromMenu = (scope: "others" | "right") => {
+  const idx = menuTabBarIndex.value;
+  if (idx < 0) return;
+  const targets =
+    scope === "others"
+      ? barTabs.value.filter((t) => t.id !== menu.value?.tab.id)
+      : barTabs.value.slice(idx + 1);
+  for (const tab of targets) closeTabAndSession(tab);
+  closeTabMenu();
+};
+
 // ========== tab 标签颜色（色板直接平铺在右键菜单里） ==========
 /** hover / 键盘聚焦色块：把颜色临时预览到菜单所指的 tab 上，先看效果再决定要不要点 */
 const previewSwatch = (hex: string) => {
@@ -457,10 +478,14 @@ const {
   onWheel: onTabWheel,
 } = useTabBarScroll({
   // 只在 leaf 节点有 tabbar；tab 增删或改名都会改变总宽度
-  contentKey: () =>
-    props.node.kind === "leaf"
-      ? props.node.tabs.map((t) => `${t.id}:${t.title}`).join("|")
-      : "",
+  contentKey: () => {
+    const n = props.node;
+    if (n.kind !== "leaf") return "";
+    // 子标签栏按活动主机过滤，切换主机时可见标签集合变化，须纳入内容信号
+    const active = n.tabs.find((t) => t.id === n.activeTabId);
+    const hostKey = active ? store.hostKeyOf(active) : "";
+    return `${hostKey}|${n.tabs.map((t) => `${t.id}:${t.title}`).join("|")}`;
+  },
   // 新开 / 切换的 tab 若在视口外，自动滚入可视区（VSCode 行为）
   activeKey: () => (props.node.kind === "leaf" ? props.node.activeTabId : null),
 });
@@ -716,6 +741,8 @@ onUnmounted(() => {
           @click="duplicateFromMenu"
         >{{ t("term.ctx.duplicate") }}</button>
         <button class="ctx-item" @click="closeFromMenu">{{ t("term.ctx.close") }}</button>
+        <button v-if="menuOtherClosable" class="ctx-item" @click="closeTabsFromMenu('others')">{{ t("term.ctx.closeOthers") }}</button>
+        <button v-if="menuRightClosable" class="ctx-item" @click="closeTabsFromMenu('right')">{{ t("term.ctx.closeRight") }}</button>
         <div class="ctx-sep" />
         <button class="ctx-item" @click="splitFromMenu('horizontal')">{{ t("term.ctx.splitRight") }}</button>
         <button class="ctx-item" @click="splitFromMenu('vertical')">{{ t("term.ctx.splitDown") }}</button>
