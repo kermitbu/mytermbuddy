@@ -16,11 +16,11 @@ use std::sync::MutexGuard;
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{json, Map, Value};
 use tauri::{AppHandle, State};
 
-/// 加密 KV 中存放主机凭据的命名空间
-const SECRET_NS: &str = "host_credentials";
+/// 加密 KV 中存放主机凭据的命名空间（`host_list` 与密码库导出共用）
+pub(crate) const HOST_SECRET_NS: &str = "host_credentials";
 
 /// 建表语句（IF NOT EXISTS 保证重复启动幂等；与 command_history 同库不同表）
 const SCHEMA: &str = "
@@ -346,6 +346,28 @@ fn upsert_record(conn: &Connection, r: &HostRecord) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// 把加密 KV 中按 host_id 保存的敏感字段合并回主机记录（缺失记录保持空串）。
+///
+/// `host_list` 与密码库 JSON 导出共用同一份读法，保证连接下拉与导出内容口径一致；
+/// 敏感字段只在本进程内存里存在，不写回 SQLite。
+pub(crate) fn merge_secret_fields(records: &mut [HostRecord], secrets: &Map<String, Value>) {
+    for r in records {
+        let Some(v) = secrets.get(&r.host_id) else {
+            continue;
+        };
+        let field = |key: &str| {
+            v.get(key)
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string()
+        };
+        r.password = field("password");
+        r.key_data = field("keyData");
+        r.key_passphrase = field("keyPassphrase");
+        r.x11_cookie = field("x11Cookie");
+    }
+}
+
 /// 列出全部主机配置（含解密后的凭据）。
 ///
 /// 凭据一次性从加密 KV 取出（一次读盘 + 解密），再在内存里按 host_id 查表合并；
@@ -360,31 +382,8 @@ pub fn host_list(app: AppHandle, state: State<'_, HostState>) -> Result<Vec<Host
         return Ok(records);
     }
     if let Ok(store) = crate::secrets::open(&app) {
-        let secrets = store.namespace(SECRET_NS);
-        for r in &mut records {
-            if let Some(v) = secrets.get(&r.host_id) {
-                r.password = v
-                    .get("password")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                r.key_data = v
-                    .get("keyData")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                r.key_passphrase = v
-                    .get("keyPassphrase")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                r.x11_cookie = v
-                    .get("x11Cookie")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("")
-                    .to_string();
-            }
-        }
+        let secrets = store.namespace(HOST_SECRET_NS);
+        merge_secret_fields(&mut records, &secrets);
     }
     Ok(records)
 }
@@ -411,7 +410,7 @@ pub fn host_save(
         "x11Cookie": host.x11_cookie,
     });
     crate::secrets::open(&app)?
-        .set(SECRET_NS, &id, val)
+        .set(HOST_SECRET_NS, &id, val)
         .map_err(|e| format!("保存主机凭据失败: {e}"))
 }
 
@@ -428,7 +427,7 @@ pub fn host_remove(
             .map_err(|e| format!("删除主机失败: {e}"))?;
     }
     if let Ok(store) = crate::secrets::open(&app) {
-        if let Err(e) = store.remove(SECRET_NS, &host_id) {
+        if let Err(e) = store.remove(HOST_SECRET_NS, &host_id) {
             log::warn!("hosts: 清理主机凭据失败: {e}");
         }
     }

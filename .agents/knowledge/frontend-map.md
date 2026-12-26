@@ -25,7 +25,7 @@
 | `aiStore.ts` | AI 模式：输入栏状态、流式回复（`ai-stream`）、在终端展示与执行建议 |
 | `gitAiStore.ts` | `git commit` 时 AI 提交信息气泡状态与动作 |
 | `pinnedStore.ts` | 固定连接快照；新窗口启动时按快照自动恢复 |
-| `sshKeysStore.ts` | SSH 密钥与凭据对列表、生成/导入/删除/推送 |
+| `sshKeysStore.ts` | SSH 密钥与凭据对列表、生成/导入/删除/推送、密码库 JSON 导出（`exportJson` / `saveExportJson`） |
 
 ## 组件（`frontend/src/components/`）
 
@@ -42,7 +42,7 @@
 | `TerminalCanvas.vue` 配套 | `RootWarningOverlay.vue`（root 警告遮罩）、`X11MissingDialog.vue`（X11 缺失提示）、`GitAiToast.vue`（AI 提交气泡）、`BroadcastBar.vue`（群发输入栏） |
 | `SessionPanel.vue` / `GroupTree.vue` / `NewHostDialog.vue` | 会话管理双层面板（主机列表 + 会话详情）、主机分组树、新建/编辑主机对话框（两列紧凑网格排布：IP+端口、用户名+主机名、分组+备注并排，认证/默认路径/X11/图标/颜色占整行；含 SSH 默认进入路径字段） |
 | `SftpPanel.vue` | 文件管理：本地/SFTP 目录树、文件操作、右键「插入路径到终端」与拖拽到终端插入路径（本地与远端路径都走终端侧引号规则）、远程编辑冲突提示；跟随终端 cwd：收到 `SESSION_CWD_EVENT`（detail 为终端侧已校验的绝对目录）列目录成功才切换，打开面板时记住的目录不可访问则回退会话起始目录，「重新定位」按「进程 cwd（本机 shell）→ pending → 跟踪值 → 当前目录」逐级尝试且必重新列目录（DEF-70） |
-| `SshKeysPanel.vue` | SSH 密钥与凭据对管理；密码库支持新建与二次编辑（编辑时经 `credential_get` 临时回填明文、名称只读，保存复用 `credential_create` 覆盖并保留绑定与创建时间，关闭弹窗即清空明文）、导出 XTerminal 格式（弹窗二次确认 + 明文预览，支持复制到剪贴板或保存为 .txt，关闭即清空预览）；「标识 ID」文案统一改称「名称」/「Name」 |
+| `SshKeysPanel.vue` | SSH 密钥与凭据对管理；密码库支持新建与二次编辑（编辑时经 `credential_get` 临时回填明文、名称只读，保存复用 `credential_create` 覆盖并保留绑定与创建时间，关闭弹窗即清空明文）、导出 JSON 格式（按凭据分组含绑定主机全部字段；弹窗二次确认 + 明文预览，支持复制到剪贴板或保存为默认名 `myterm-passwords.json` 的 `.json` 文件，关闭即清空预览，复制条数按凭据项计数）；「标识 ID」文案统一改称「名称」/「Name」 |
 | `SearchPanel.vue` | 终端缓冲区搜索面板；点击命中先派发可取消的 `SEARCH_LOCATE_EVENT`，画布受理（命中在折叠区时自动展开所属命令并定位）则不再发 `term_scroll_to`，否则回退后端滚动 |
 | `CommandHistoryPanel.vue` | 命令历史面板 |
 | `QuickCommandsPanel.vue` | 快速命令面板（含分组、快捷键、命令编辑弹窗） |

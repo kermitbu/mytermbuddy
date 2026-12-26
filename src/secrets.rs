@@ -410,113 +410,136 @@ pub fn credential_get(app: AppHandle, id: String) -> Result<Value, String> {
         .ok_or_else(|| format!("凭据 {id} 不存在"))
 }
 
-// --- 密码库导出（XTerminal 文本格式） ---
+// --- 密码库导出（JSON 格式） ---
 
-/// XTerminal key=value 值转义：空值或含空白/引号/反斜杠/等号时加双引号并转义内部字符。
-fn xt_value(s: &str) -> String {
-    if s.is_empty()
-        || s.chars()
-            .any(|c| c.is_whitespace() || matches!(c, '"' | '\\' | '='))
-    {
-        let mut out = String::with_capacity(s.len() + 2);
-        out.push('"');
-        for c in s.chars() {
-            if matches!(c, '"' | '\\') {
-                out.push('\\');
-            }
-            out.push(c);
+/// 导出 JSON 中的主机对象：覆盖添加/编辑主机弹窗全部可填选字段
+/// （不含 `hostId` / `createdAt` 等非表单字段）；敏感字段由加密 KV 解密后填入。
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HostExport {
+    name: String,
+    remark: String,
+    group: String,
+    address: String,
+    port: u16,
+    username: String,
+    host_type: String,
+    auth_method: String,
+    key_id: String,
+    credential_id: String,
+    password: String,
+    key_data: String,
+    key_passphrase: String,
+    default_path: String,
+    x11_forwarding: bool,
+    x11_display: String,
+    x11_cookie: String,
+    icon: Option<i64>,
+    icon_color: String,
+}
+
+/// 导出 JSON 中的凭据项：绑定主机收在 `hosts` 数组里，明文密码每条凭据只出现一次。
+#[derive(serde::Serialize)]
+struct CredentialExport {
+    name: String,
+    username: String,
+    password: String,
+    hosts: Vec<HostExport>,
+}
+
+impl From<&HostRecord> for HostExport {
+    fn from(h: &HostRecord) -> Self {
+        Self {
+            name: h.name.clone(),
+            remark: h.remark.clone(),
+            group: h.group_path.clone(),
+            address: h.address.clone(),
+            port: h.port,
+            username: h.username.clone(),
+            host_type: h.host_type.clone(),
+            auth_method: h.auth_method.clone(),
+            key_id: h.key_id.clone(),
+            credential_id: h.credential_id.clone(),
+            password: h.password.clone(),
+            key_data: h.key_data.clone(),
+            key_passphrase: h.key_passphrase.clone(),
+            default_path: h.default_path.clone(),
+            x11_forwarding: h.x11_forwarding,
+            x11_display: h.x11_display.clone(),
+            x11_cookie: h.x11_cookie.clone(),
+            icon: h.icon,
+            icon_color: h.icon_color.clone(),
         }
-        out.push('"');
-        out
-    } else {
-        s.to_string()
     }
 }
 
-/// 拼一条 XTerminal 导出行：字段顺序对齐官方导出示例，另附 `auth` 兼顾其文本导入键名。
-fn xt_line(host: Option<&HostRecord>, cred_id: &str, username: &str, password: &str) -> String {
-    let (host_str, port_part, user, title, note) = match host {
-        Some(h) => {
-            let note = match (h.group_path.is_empty(), h.remark.is_empty()) {
-                (true, true) => String::new(),
-                (true, false) => h.remark.clone(),
-                (false, true) => h.group_path.clone(),
-                (false, false) => format!("{} / {}", h.group_path, h.remark),
-            };
-            (
-                h.address.as_str(),
-                format!(" port={}", h.port),
-                if h.username.is_empty() {
-                    username
-                } else {
-                    h.username.as_str()
-                },
-                h.name.as_str(),
-                note,
-            )
-        }
-        None => ("", String::new(), username, cred_id, String::new()),
-    };
-    format!(
-        "host={}{} user={} authType=password auth=password password={} title={} note={}",
-        xt_value(host_str),
-        port_part,
-        xt_value(user),
-        xt_value(password),
-        xt_value(title),
-        xt_value(&note),
-    )
-}
-
-/// 把密码库凭据按 XTerminal 格式拼成多行文本：按凭据 id 排序，
-/// 绑定 SSH 主机的凭据按主机各输出一行，未绑定主机则输出 `host=""` 的一行。
-fn format_xterminal_export(creds: &Map<String, Value>, hosts: &[HostRecord]) -> String {
+/// 把密码库凭据与绑定主机拼成格式化 JSON（2 空格缩进）：按凭据名称（id）排序，
+/// 每条凭据一项，绑定的 SSH 主机按主机列表顺序归入 `hosts`，未绑定主机则为空数组。
+/// 密码库为空时返回空串，前端据此提示空状态并跳过预览弹窗。
+fn format_json_export(creds: &Map<String, Value>, hosts: &[HostRecord]) -> Result<String, String> {
+    if creds.is_empty() {
+        return Ok(String::new());
+    }
     let mut ids: Vec<&String> = creds.keys().collect();
     ids.sort();
-    let mut lines = Vec::new();
+    let mut out = Vec::with_capacity(ids.len());
     for id in ids {
         let v = &creds[id];
         let username = v.get("username").and_then(|x| x.as_str()).unwrap_or("");
         let password = v.get("password").and_then(|x| x.as_str()).unwrap_or("");
-        let bound: Vec<&HostRecord> = hosts
+        let bound: Vec<HostExport> = hosts
             .iter()
             .filter(|h| h.host_type == "ssh" && h.credential_id == *id)
+            .map(HostExport::from)
             .collect();
-        if bound.is_empty() {
-            lines.push(xt_line(None, id, username, password));
-        } else {
-            for h in bound {
-                lines.push(xt_line(Some(h), id, username, password));
-            }
-        }
+        out.push(CredentialExport {
+            name: id.to_string(),
+            username: username.to_string(),
+            password: password.to_string(),
+            hosts: bound,
+        });
     }
-    lines.join("\n")
+    serde_json::to_string_pretty(&out).map_err(|e| format!("序列化导出内容失败: {e}"))
 }
 
-/// 一次读盘解密并拼装 XTerminal 导出文本；明文密码只在调用方内存里短暂存在。
-fn build_xterminal_export(app: &AppHandle, state: &HostState) -> Result<String, String> {
-    let creds = open(app)?.namespace("credentials");
-    let hosts = list_host_records(state)?;
-    Ok(format_xterminal_export(&creds, &hosts))
+/// 一次读盘解密取凭据与主机敏感凭据，合并绑定主机后拼装 JSON 导出文本；
+/// 明文只在调用方内存里短暂存在，不写日志。
+fn build_json_export(app: &AppHandle, state: &HostState) -> Result<String, String> {
+    let store = open(app)?;
+    // 两个命名空间共用同一次读盘 + 解密结果，避免重复读取 secrets.bin
+    let map = store.load_map();
+    let empty = Map::new();
+    let creds = map
+        .get("credentials")
+        .and_then(|v| v.as_object())
+        .unwrap_or(&empty);
+    let host_secrets = map
+        .get(crate::hosts::HOST_SECRET_NS)
+        .and_then(|v| v.as_object())
+        .unwrap_or(&empty);
+    let mut hosts = list_host_records(state)?;
+    crate::hosts::merge_secret_fields(&mut hosts, host_secrets);
+    format_json_export(creds, &hosts)
 }
 
-/// 生成 XTerminal 格式的密码导出文本（含明文密码，供前端预览 / 复制）。
+/// 生成 JSON 格式的密码库导出文本（含凭据与主机明文，供前端预览 / 复制）；
+/// 密码库为空返回空串。
 #[tauri::command]
-pub fn credential_export_xterminal(
+pub fn credential_export_json(
     app: AppHandle,
     state: State<'_, HostState>,
 ) -> Result<String, String> {
-    build_xterminal_export(&app, &state)
+    build_json_export(&app, &state)
 }
 
-/// 把 XTerminal 格式的导出文本写入用户选定的文件（路径来自前端原生保存对话框）。
+/// 把 JSON 格式的导出内容写入用户选定的文件（路径来自前端原生保存对话框）。
 #[tauri::command]
 pub fn credential_export_save(
     app: AppHandle,
     state: State<'_, HostState>,
     path: String,
 ) -> Result<(), String> {
-    let text = build_xterminal_export(&app, &state)?;
+    let text = build_json_export(&app, &state)?;
     std::fs::write(&path, text.as_bytes()).map_err(|e| format!("写入导出文件失败: {e}"))
 }
 
@@ -524,27 +547,9 @@ pub fn credential_export_save(
 mod tests {
     use super::*;
 
-    #[test]
-    fn xt_value_quotes_and_escapes_special_chars() {
-        assert_eq!(xt_value("plain"), "plain");
-        assert_eq!(xt_value(""), "\"\"");
-        assert_eq!(xt_value("Dev Server"), "\"Dev Server\"");
-        assert_eq!(xt_value("a=b"), "\"a=b\"");
-        assert_eq!(xt_value("p\"a\\ss"), "\"p\\\"a\\\\ss\"");
-    }
-
-    #[test]
-    fn format_xterminal_export_maps_bound_hosts_and_keeps_unbound() {
-        let mut creds = Map::new();
-        creds.insert(
-            "ops".into(),
-            serde_json::json!({"username": "root", "password": "p\"a\\ss"}),
-        );
-        creds.insert(
-            "solo".into(),
-            serde_json::json!({"username": "admin", "password": "secret"}),
-        );
-        let host = |host_id: &str, name: &str, address: &str| HostRecord {
+    /// 构造一条字段齐全的绑定主机，敏感字段按 `host_list` 合并后的形态直接赋值。
+    fn bound_host(host_id: &str, name: &str, address: &str) -> HostRecord {
+        HostRecord {
             host_id: host_id.into(),
             name: name.into(),
             remark: "开发环境".into(),
@@ -554,36 +559,104 @@ mod tests {
             port: 2222,
             username: "deploy".into(),
             auth_method: "credential".into(),
-            key_id: String::new(),
+            key_id: "key-1".into(),
             credential_id: "ops".into(),
-            icon: None,
-            icon_color: String::new(),
-            x11_forwarding: false,
-            x11_display: String::new(),
-            default_path: String::new(),
-            password: String::new(),
-            key_data: String::new(),
-            key_passphrase: String::new(),
-            x11_cookie: String::new(),
-        };
-        let hosts = vec![
-            host("h1", "Web Server", "10.0.0.1"),
-            host("h2", "DB", "db.local"),
-        ];
-        let text = format_xterminal_export(&creds, &hosts);
-        let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 3);
-        assert_eq!(
-            lines[0],
-            "host=10.0.0.1 port=2222 user=deploy authType=password auth=password password=\"p\\\"a\\\\ss\" title=\"Web Server\" note=\"prod / 开发环境\""
+            icon: Some(0xf31a),
+            icon_color: "#89b4fa".into(),
+            x11_forwarding: true,
+            x11_display: "127.0.0.1:0.0".into(),
+            default_path: "~/projects".into(),
+            password: "host-pw".into(),
+            key_data: "-----BEGIN KEY-----".into(),
+            key_passphrase: "passphrase".into(),
+            x11_cookie: "cookie".into(),
+        }
+    }
+
+    #[test]
+    fn format_json_export_groups_all_host_fields_and_keeps_unbound() {
+        let mut creds = Map::new();
+        creds.insert(
+            "ops".into(),
+            serde_json::json!({"username": "root", "password": "ops-secret"}),
         );
-        assert_eq!(
-            lines[1],
-            "host=db.local port=2222 user=deploy authType=password auth=password password=\"p\\\"a\\\\ss\" title=DB note=\"prod / 开发环境\""
+        creds.insert(
+            "solo".into(),
+            serde_json::json!({"username": "admin", "password": "secret"}),
         );
-        assert_eq!(
-            lines[2],
-            "host=\"\" user=admin authType=password auth=password password=secret title=solo note=\"\""
+        let mut hosts = vec![bound_host("h1", "Web Server", "10.0.0.1")];
+        let mut second = bound_host("h2", "DB", "db.local");
+        second.port = 2200;
+        hosts.push(second);
+        // 非 SSH 主机即使带 credentialId 也不计入绑定主机
+        let mut other = bound_host("h3", "Other", "other.local");
+        other.host_type = "local".into();
+        hosts.push(other);
+
+        let text = format_json_export(&creds, &hosts).unwrap();
+        // 预览与落盘文本为格式化 JSON（2 空格缩进）
+        assert!(text.contains("\n  {\n"));
+        let parsed: Value = serde_json::from_str(&text).unwrap();
+        let arr = parsed.as_array().unwrap();
+        // 按凭据名称排序：ops 在 solo 前
+        assert_eq!(arr.len(), 2);
+        assert_eq!(arr[0]["name"], "ops");
+        assert_eq!(arr[0]["username"], "root");
+        assert_eq!(arr[0]["password"], "ops-secret");
+        let ops_hosts = arr[0]["hosts"].as_array().unwrap();
+        assert_eq!(ops_hosts.len(), 2);
+        assert_eq!(ops_hosts[0]["address"], "10.0.0.1");
+        assert_eq!(ops_hosts[1]["address"], "db.local");
+        assert_eq!(ops_hosts[1]["port"], 2200);
+        // 导出主机对象的全部 19 个字段与值
+        let h = &ops_hosts[0];
+        let obj = h.as_object().unwrap();
+        assert_eq!(obj.len(), 19);
+        assert_eq!(h["name"], "Web Server");
+        assert_eq!(h["remark"], "开发环境");
+        assert_eq!(h["group"], "prod");
+        assert_eq!(h["address"], "10.0.0.1");
+        assert_eq!(h["port"], 2222);
+        assert_eq!(h["username"], "deploy");
+        assert_eq!(h["hostType"], "ssh");
+        assert_eq!(h["authMethod"], "credential");
+        assert_eq!(h["keyId"], "key-1");
+        assert_eq!(h["credentialId"], "ops");
+        assert_eq!(h["password"], "host-pw");
+        assert_eq!(h["keyData"], "-----BEGIN KEY-----");
+        assert_eq!(h["keyPassphrase"], "passphrase");
+        assert_eq!(h["defaultPath"], "~/projects");
+        assert_eq!(h["x11Forwarding"], true);
+        assert_eq!(h["x11Display"], "127.0.0.1:0.0");
+        assert_eq!(h["x11Cookie"], "cookie");
+        assert_eq!(h["icon"], 0xf31a);
+        assert_eq!(h["iconColor"], "#89b4fa");
+        // 未绑定主机的凭据 hosts 为空数组
+        assert_eq!(arr[1]["name"], "solo");
+        assert_eq!(arr[1]["username"], "admin");
+        assert_eq!(arr[1]["password"], "secret");
+        assert_eq!(arr[1]["hosts"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn format_json_export_escapes_special_chars_and_unbound_is_empty_array() {
+        let mut creds = Map::new();
+        creds.insert(
+            "solo".into(),
+            serde_json::json!({
+                "username": "ad\"min\\中文<tag>",
+                "password": "line1\nline2\t\"quoted\"\\",
+            }),
         );
+        let text = format_json_export(&creds, &[]).unwrap();
+        let parsed: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed[0]["username"], "ad\"min\\中文<tag>");
+        assert_eq!(parsed[0]["password"], "line1\nline2\t\"quoted\"\\");
+        assert_eq!(parsed[0]["hosts"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn format_json_export_returns_empty_string_for_empty_vault() {
+        assert_eq!(format_json_export(&Map::new(), &[]).unwrap(), "");
     }
 }

@@ -362,7 +362,7 @@ fn main() {
             secrets::credential_create,
             secrets::credential_delete,
             secrets::credential_get,
-            secrets::credential_export_xterminal,
+            secrets::credential_export_json,
             secrets::credential_export_save,
             session::credential_fill_password,
             key_manager::key_generate,

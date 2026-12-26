@@ -21,10 +21,10 @@
 
 - `session_export_text(sessionId, path)`：终端右键「导出会话文字」用。后端在短锁内遍历完整 grid（历史 + 可见）拼 UTF-8 纯文本（跳过双宽字符占位格、裁行尾空白与整体尾部空行，不含 ANSI），释放锁后再写盘；写入走「同目录临时文件 + rename」，失败清理临时文件、不破坏同名旧文件。返回 `ExportTextResult { path, lines, bytes }` 供提示。前端保存对话框需 `dialog:allow-save` 权限。
 | `session/local.rs` | `detect_local_shells`、`detect_local_shells_deep`、`enable_shell_enhancement` |
-| `secrets.rs` | `secret_kv_get`、`secret_kv_set`、`secret_kv_remove`、`secret_kv_list`、`credential_list`、`credential_create`、`credential_delete`、`credential_get`、`credential_export_xterminal`、`credential_export_save` |
+| `secrets.rs` | `secret_kv_get`、`secret_kv_set`、`secret_kv_remove`、`secret_kv_list`、`credential_list`、`credential_create`、`credential_delete`、`credential_get`、`credential_export_json`、`credential_export_save` |
 
 - `credential_create(id, username, password)`：新建或按 id 覆盖已存凭据；覆盖时保留既有 `bindings` 与 `created_at`，供密码库二次编辑用户名 / 密码复用，避免主机引用与创建时间丢失。`credential_get(id)` 按需取回明文密码，仅编辑弹窗临时内存持有。
-- `credential_export_xterminal()` / `credential_export_save(path)`：按 XTerminal 文本格式（`host=... port=... user=... authType=password auth=password password="..." title="..." note="..."`）导出密码库；一次读盘解密，按凭据 id 排序，绑定 SSH 主机的凭据按主机各输出一行，未绑定主机输出 `host=""` 一行；`credential_export_save` 在后端直接写用户选定文件，明文不落日志。前端保存对话框需 `dialog:allow-save` 权限。
+- `credential_export_json()` / `credential_export_save(path)`：按 JSON 格式（2 空格缩进）导出密码库，顶层数组按凭据名称（id）排序，每项 `{ name, username, password, hosts }`；`hosts` 收集绑定该凭据的 SSH 主机（未绑定为 `[]`），每个主机对象包含添加/编辑主机弹窗全部 19 个字段：`name`、`remark`、`group`、`address`、`port`、`username`、`hostType`、`authMethod`、`keyId`、`credentialId`、`password`、`keyData`、`keyPassphrase`、`defaultPath`、`x11Forwarding`、`x11Display`、`x11Cookie`、`icon`、`iconColor`（不含 `hostId`/`createdAt`）。后端一次读盘解密 `credentials` 与 `host_credentials` 两个命名空间，主机敏感字段经 `hosts::merge_secret_fields` 合并（与 `host_list` 同口径）；密码库为空返回空串；`credential_export_save` 在后端直接写用户选定文件，明文不落日志。前端保存对话框需 `dialog:allow-save` 权限。
 | `key_manager.rs` | `key_generate`、`key_import`、`key_list`、`key_get`、`key_delete`、`key_push` |
 | `config.rs` | `get_config`、`set_config`、`reset_config`、`get_data_dir`、`set_data_dir` |
 | `hosts.rs` / `history.rs` / `quick_commands.rs` | `host_list`、`host_save`、`host_remove`、`host_set_group`；`history_list`、`history_frequent`、`history_add`、`history_clear`、`history_remove`、`history_remove_many`；`quick_command_list`、`quick_command_save` |

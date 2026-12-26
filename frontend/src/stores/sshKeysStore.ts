@@ -2,10 +2,10 @@
  * sshKeysStore —— SSH 密钥 / 凭据对管理
  *
  * 后端命令（Rust）：key_list / key_generate / key_import / key_delete / key_push、
- * credential_list / credential_create / credential_delete / credential_export_xterminal /
+ * credential_list / credential_create / credential_delete / credential_export_json /
  * credential_export_save。
  * 凭据对明文密码仅后端内存使用（连接时），列表脱敏只暴露 has_password；
- * 导出时明文仅短暂驻留预览弹窗内存，关闭即清空。
+ * 导出 JSON 时明文（凭据与绑定主机敏感字段）仅短暂驻留预览弹窗内存，关闭即清空。
  */
 import { ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
@@ -140,13 +140,13 @@ export const useSshKeysStore = defineStore("ssh-keys", () => {
     await loadCredentials();
   }
 
-  /** 生成 XTerminal 格式的密码导出文本（含明文密码，仅预览 / 复制瞬间持有） */
-  async function exportXTerminal(): Promise<string> {
-    return (await invoke<string>("credential_export_xterminal")) ?? "";
+  /** 生成 JSON 格式的密码库导出文本（按凭据分组，含明文，仅预览 / 复制瞬间持有） */
+  async function exportJson(): Promise<string> {
+    return (await invoke<string>("credential_export_json")) ?? "";
   }
 
-  /** 把 XTerminal 格式的导出文本写到用户选定的文件 */
-  async function saveExportXTerminal(path: string): Promise<void> {
+  /** 把 JSON 格式的导出文本写到用户选定的文件 */
+  async function saveExportJson(path: string): Promise<void> {
     await invoke("credential_export_save", { path });
   }
 
@@ -165,7 +165,7 @@ export const useSshKeysStore = defineStore("ssh-keys", () => {
     updateCredential,
     getCredential,
     deleteCredential,
-    exportXTerminal,
-    saveExportXTerminal,
+    exportJson,
+    saveExportJson,
   };
 });

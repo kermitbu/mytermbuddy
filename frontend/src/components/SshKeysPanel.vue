@@ -3,7 +3,7 @@
  * SshKeysPanel —— SSH 密钥管理 + 已保存密码库
  *
  * 上块：密钥（生成 ed25519·RSA / 导入任意 OpenSSH-PEM / 列表含算法徽标·指纹·绑定数 / 推送公钥 / 删除）。
- * 下块：密码（新建 / 列表脱敏 / 编辑 / 删除 / 导出 XTerminal 格式）——主机添加/编辑时密码下拉的数据源。
+ * 下块：密码（新建 / 列表脱敏 / 编辑 / 删除 / 导出 JSON 格式）——主机添加/编辑时密码下拉的数据源。
  * 推送公钥复用当前活动会话的 SSH 连接（M1b 暴露的 Handle 开 exec channel，不影响 PTY）。
  *
  * 风格与 QuickCommandsPanel 一致：分区头折叠 + 工具按钮 + 弹窗。
@@ -41,16 +41,25 @@ const credId = ref("");
 const credUser = ref("");
 const credPw = ref("");
 
-// --- 密码导出（XTerminal 格式，明文仅预览弹窗临时持有） ---
+// --- 密码导出（JSON 格式，明文仅预览弹窗临时持有） ---
 const showExport = ref(false);
 const exportText = ref("");
 const exportBusy = ref(false);
-const exportCount = computed(() => exportText.value.split("\n").filter(Boolean).length);
+/** 复制提示的条数：按顶层凭据项计数，解析失败退回 0 */
+const exportCount = computed(() => {
+  if (!exportText.value) return 0;
+  try {
+    const parsed: unknown = JSON.parse(exportText.value);
+    return Array.isArray(parsed) ? parsed.length : 0;
+  } catch {
+    return 0;
+  }
+});
 
 const openExport = async () => {
   exportBusy.value = true;
   try {
-    const text = await ks.exportXTerminal();
+    const text = await ks.exportJson();
     if (!text) {
       showTip(t("sshKeys.exportEmpty"));
       return;
@@ -83,11 +92,11 @@ const copyExport = async () => {
 const saveExport = async () => {
   try {
     const path = await saveFileDialog({
-      defaultPath: "myterm-passwords-xt.txt",
-      filters: [{ name: "Text", extensions: ["txt"] }],
+      defaultPath: "myterm-passwords.json",
+      filters: [{ name: "JSON", extensions: ["json"] }],
     });
     if (!path) return;
-    await ks.saveExportXTerminal(path);
+    await ks.saveExportJson(path);
     showTip(t("sshKeys.exportSaved", { path }));
     closeExport();
   } catch (e) {
