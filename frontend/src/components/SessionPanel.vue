@@ -7,8 +7,10 @@
  *         展开后列出该主机的会话子节点；点击会话 → 主窗体切到该会话
  */
 import { computed, reactive, ref, watch, onMounted, onUnmounted } from "vue";
+import { invoke } from "@tauri-apps/api/core";
+import { save as saveFileDialog } from "@tauri-apps/plugin-dialog";
 import { usePaneStore } from "../stores/paneStore";
-import { sessionTabLabel, useSessionStore, type Host, type Session } from "../stores/sessionStore";
+import { sessionTabLabel, useSessionStore, type Host, type HostGroup, type Session } from "../stores/sessionStore";
 import { useConfigStore } from "../stores/configStore";
 import { usePinnedStore } from "../stores/pinnedStore";
 import GroupTree from "./GroupTree.vue";
@@ -208,6 +210,90 @@ const cancelCreateGroup = () => {
   showGroupDialog.value = false;
 };
 
+// --- 主机列表导出（JSON 格式，含凭据明文；明文仅在预览弹窗内存驻留，关闭即清空） ---
+/**
+ * 是否存在远程（SSH）主机：一台都没有时不展示导出入口。
+ * 本机 shell 是后端按已安装项自动 seed 的条目，只有它们时导出没有意义；
+ * hostGroups 是分组树，需递归到子分组，不能用只扫顶层的 allHosts。
+ */
+const hasRemoteHosts = computed(() => {
+  const walk = (groups: HostGroup[]): boolean =>
+    groups.some((g) => g.hosts.some((h) => h.hostType === "ssh") || walk(g.children ?? []));
+  return walk(session.hostGroups);
+});
+const showHostExport = ref(false);
+const hostExportText = ref("");
+const hostExportBusy = ref(false);
+/** 提示条数：按顶层主机项计数，解析失败退回 0 */
+const hostExportCount = computed(() => {
+  if (!hostExportText.value) return 0;
+  try {
+    const parsed: unknown = JSON.parse(hostExportText.value);
+    return Array.isArray(parsed) ? parsed.length : 0;
+  } catch {
+    return 0;
+  }
+});
+
+/** 打开导出：后端读库并把加密存储里的凭据合并进导出文本；空列表直接提示、不弹窗 */
+const openHostExport = async () => {
+  if (hostExportBusy.value) return;
+  hostExportBusy.value = true;
+  try {
+    const text = await session.exportHostsJson();
+    if (!text) {
+      showTip(t("sessions.hostExportEmpty"));
+      return;
+    }
+    hostExportText.value = text;
+    showHostExport.value = true;
+  } catch (e) {
+    showTip(t("sessions.hostExportFailed", { msg: String(e) }));
+  } finally {
+    hostExportBusy.value = false;
+  }
+};
+
+const closeHostExport = () => {
+  showHostExport.value = false;
+  hostExportText.value = ""; // 关闭即清空明文预览，减少驻留
+};
+
+/** 写剪贴板走 Rust 原生命令，避开 WebView 剪贴板权限弹窗 */
+const copyHostExport = async () => {
+  try {
+    await invoke("write_clipboard_text", { text: hostExportText.value });
+    showTip(t("sessions.hostExportCopied", { count: hostExportCount.value }));
+    closeHostExport();
+  } catch (e) {
+    showTip(t("sessions.hostExportFailed", { msg: String(e) }));
+  }
+};
+
+const saveHostExport = async () => {
+  try {
+    const path = await saveFileDialog({
+      defaultPath: "myterm-hosts.json",
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    if (!path) return;
+    await session.saveHostsExportJson(path);
+    showTip(t("sessions.hostExportSaved", { path }));
+    closeHostExport();
+  } catch (e) {
+    showTip(t("sessions.hostExportFailed", { msg: String(e) }));
+  }
+};
+
+// --- 操作提示（导出成功 / 失败等瞬时反馈） ---
+const tip = ref("");
+let tipTimer: number | undefined;
+const showTip = (m: string) => {
+  tip.value = m;
+  window.clearTimeout(tipTimer);
+  tipTimer = window.setTimeout(() => (tip.value = ""), 3000);
+};
+
 // --- 折叠/展开所有：两种状态切换（全折叠时按钮变为「展开所有」） ---
 const allCollapsed = computed(
   () =>
@@ -263,6 +349,15 @@ const onLeaveRoot = () => {
           </button>
           <button class="sp-tool" :title="t('sessions.newGroup')" @click.stop="openGroupDialog">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3.5h4L7 5h7v7.5H1.5z" /><path d="M8 7v4M6 9h4" /></svg>
+          </button>
+          <button
+            v-if="hasRemoteHosts"
+            class="sp-tool"
+            :disabled="hostExportBusy"
+            :title="t('sessions.exportHosts')"
+            @click.stop="openHostExport"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0 0l-3-3m3 3l3-3M3 11v2a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-2" /></svg>
           </button>
         </div>
       </div>
@@ -406,6 +501,8 @@ const onLeaveRoot = () => {
         <div v-if="!connectionTree.length" class="sp-empty">{{ t("sessions.noConnectedHosts") }}</div>
       </div>
     </section>
+
+    <div v-if="tip" class="sp-tip">{{ tip }}</div>
   </div>
 
   <!-- 连接树右键菜单（Teleport 到 body，固定定位，避免被侧栏滚动容器裁剪） -->
@@ -450,6 +547,24 @@ const onLeaveRoot = () => {
         <div class="modal-actions">
           <button class="btn" @click="cancelCreateGroup">{{ t("sessions.cancel") }}</button>
           <button class="btn ok" @click="confirmCreateGroup">{{ t("sessions.ok") }}</button>
+        </div>
+      </div>
+    </div>
+  </Teleport>
+
+  <!-- 主机列表导出弹窗：JSON 明文（含凭据）仅在此临时展示，关闭即清空 -->
+  <Teleport to="body">
+    <div v-if="showHostExport" class="modal-mask" @click.self="closeHostExport" v-esc-close="closeHostExport">
+      <div class="modal export-modal">
+        <div class="modal-title">{{ t("sessions.hostExportTitle") }}</div>
+        <div class="modal-body">
+          <p class="modal-desc export-warn">{{ t("sessions.hostExportWarning") }}</p>
+          <textarea class="export-preview" :value="hostExportText" readonly rows="10" spellcheck="false"></textarea>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" @click="closeHostExport">{{ t("sessions.cancel") }}</button>
+          <button class="btn" @click="saveHostExport">{{ t("sessions.hostExportSave") }}</button>
+          <button class="btn ok" @click="copyHostExport">{{ t("sessions.hostExportCopy") }}</button>
         </div>
       </div>
     </div>
@@ -804,5 +919,36 @@ const onLeaveRoot = () => {
 .sp-tree-session .sp-ico {
   font-size: calc(var(--ui-font-size) - 1px);
   opacity: 0.9;
+}
+
+/* 导出 / 失败等瞬时提示：贴侧栏底部，不挤压上方两个分区（flex-shrink: 0） */
+.sp-tip {
+  flex-shrink: 0;
+  padding: 4px 12px 8px;
+  font-size: calc(var(--ui-font-size) - 2px);
+  color: var(--success);
+  word-break: break-all;
+}
+
+/* 导出预览弹窗：加宽以容纳格式化 JSON，警示文案用 warning 色强调含明文凭据 */
+.export-modal {
+  width: 560px;
+  max-width: 90vw;
+}
+.export-warn {
+  color: var(--warning);
+}
+.export-preview {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  background: var(--bg-base);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  color: var(--fg);
+  font-family: var(--nerd-font);
+  font-size: calc(var(--ui-font-size) - 2px);
+  padding: 8px;
+  outline: none;
 }
 </style>

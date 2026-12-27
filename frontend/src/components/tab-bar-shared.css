@@ -175,6 +175,36 @@
   border-color: transparent;
   border-radius: 8px 8px 0 0;
 }
+/*
+ * 自定义标签色：整块标签背景上色（不只是图标）。
+ * 标签色的用途是在标签条上快速区分会话，所以接近铺满——未选中 78%、悬停 90%、选中 100%，
+ * 选中态用纯色表示「当前」，未选中与标签栏底色混一点以区分层次。
+ * 前景不跟随颜色而由 PaneView 按相对亮度自动选近黑 / 近白（--tab-tag-fg），
+ * 这样用户无论选深色还是浅色都不必手动调文字。
+ */
+.t-tab.has-tag-color {
+  background: color-mix(
+    in srgb,
+    var(--tab-tag-color) 78%,
+    var(--tab-inactive-bg, var(--bg-elevated))
+  );
+  color: var(--tab-tag-fg, var(--fg-muted));
+}
+.t-tab.has-tag-color:hover {
+  background: color-mix(in srgb, var(--tab-tag-color) 90%, var(--tab-hover-bg, var(--hover)));
+}
+.t-tab.has-tag-color.is-active {
+  background: var(--tab-tag-color);
+  color: var(--tab-tag-fg, var(--fg));
+}
+/* 关闭按钮随自动前景走，否则深色底上的暗灰 × 几乎看不见 */
+.t-tab.has-tag-color .t-close {
+  color: var(--tab-tag-fg, var(--fg-dim));
+}
+.t-tab.has-tag-color .t-close:hover {
+  background: color-mix(in srgb, var(--tab-tag-fg, #fff) 22%, transparent);
+  color: var(--tab-tag-fg, var(--fg));
+}
 .t-title {
   overflow: hidden;
   text-overflow: ellipsis;

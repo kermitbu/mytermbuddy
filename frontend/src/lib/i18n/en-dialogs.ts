@@ -136,6 +136,10 @@ export const enDialogs: Record<string, string> = {
   "hostTabs.other": "Other",
   "hostTabs.terminal": "Terminal",
   "hostTabs.closeAll": "Close every session of this host",
+  "hostTabs.close": "Close",
+  "hostTabs.closeOthers": "Close other tabs",
+  "hostTabs.closeLeft": "Close tabs to the left",
+  "hostTabs.closeRight": "Close tabs to the right",
   "hostTabs.tooltip": "{label} · {count} sessions\nClick to switch; × closes every session of this host",
 
   // ===== CommandCenter =====

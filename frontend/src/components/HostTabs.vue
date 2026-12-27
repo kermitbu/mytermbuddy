@@ -11,10 +11,14 @@
  * 主机很多时标签自动变窄、文案省略。真正的会话切换由 pane 内二级子标签负责，
  * 这里只承担「按主机分类」的职责。
  *
+ * 交互：标签可左右拖拽重排（顺序仅运行期有效，见 paneStore.hostTabOrder）；
+ * 右键菜单提供关闭 / 关闭其他 / 关闭左侧 / 关闭右侧，边界项按位置隐藏。
+ *
  * 交互注意：单个标签 @mousedown.stop，避免触发标题栏的窗口拖拽；
- * 标签条的空白区域仍放行冒泡，保证窗口可以拖动。
+ * 标签条的空白区域仍放行冒泡，保证窗口可以拖动。右键菜单 Teleport 到 body，
+ * 避免落在窗口拖动区内被标题栏拦截。
  */
-import { computed } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { usePaneStore, BROADCAST_HOST_KEY, SETTINGS_HOST_KEY, FEEDBACK_HOST_KEY, DIR_COMPARE_HOST_KEY, WELCOME_HOST_KEY, OTHER_HOST_KEY, type HostTabGroup } from "../stores/paneStore";
 import { useSessionStore, type Host } from "../stores/sessionStore";
 import { glyphColor, hostGlyph, hostGlyphColor, NERD, nf } from "../theme/nerdIcons";
@@ -74,6 +78,121 @@ const shownGroups = computed<HostTabGroup[]>(() =>
     ? pane.hostTabGroups.filter((g) => g.key === WELCOME_HOST_KEY)
     : pane.hostTabGroups,
 );
+
+// --- 拖拽重排：拖起标签记录来源，经过其他标签时按鼠标落在左/右半边决定插入位置 ---
+const dragKey = ref<string | null>(null);
+/** 当前放置目标：目标标签 key + 插入到它的左侧还是右侧 */
+const dropTarget = ref<{ key: string; side: "before" | "after" } | null>(null);
+
+const onDragStart = (g: HostTabGroup, e: DragEvent) => {
+  dragKey.value = g.key;
+  // 部分平台只有写了数据才开始真正的拖拽；数据本身在本地状态里，不依赖读回
+  e.dataTransfer?.setData("text/plain", g.key);
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+};
+
+const onDragOver = (g: HostTabGroup, e: DragEvent) => {
+  // 拖到自己身上不显示指示、也不接受放置
+  if (!dragKey.value || dragKey.value === g.key) {
+    dropTarget.value = null;
+    return;
+  }
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  dropTarget.value = {
+    key: g.key,
+    side: e.clientX < rect.left + rect.width / 2 ? "before" : "after",
+  };
+};
+
+const onDrop = (e: DragEvent) => {
+  e.preventDefault();
+  const from = dragKey.value;
+  const target = dropTarget.value;
+  dragKey.value = null;
+  dropTarget.value = null;
+  if (!from || !target) return;
+  pane.moveHostTab(from, target.key, target.side);
+};
+
+/** 拖拽结束（含拖到非法区域 / Esc 取消）统一清理状态，避免残留半透明与指示线 */
+const onDragEnd = () => {
+  dragKey.value = null;
+  dropTarget.value = null;
+};
+
+const dropClass = (g: HostTabGroup): Record<string, boolean> => ({
+  "is-drag-src": dragKey.value === g.key,
+  "is-drop-before": dropTarget.value?.key === g.key && dropTarget.value.side === "before",
+  "is-drop-after": dropTarget.value?.key === g.key && dropTarget.value.side === "after",
+});
+
+// --- 右键菜单：关闭 / 关闭其他 / 关闭左侧 / 关闭右侧 ---
+const menu = ref<{ x: number; y: number; key: string } | null>(null);
+const menuEl = ref<HTMLElement | null>(null);
+const closeMenu = () => {
+  menu.value = null;
+};
+
+/** 右键目标在标签条上的下标：用于判定「左侧 / 右侧」是否有可关的标签 */
+const menuIndex = computed(() =>
+  menu.value ? shownGroups.value.findIndex((g) => g.key === menu.value!.key) : -1,
+);
+const menuHasOthers = computed(() => shownGroups.value.length > 1);
+const menuHasLeft = computed(() => menuIndex.value > 0);
+const menuHasRight = computed(
+  () => menuIndex.value >= 0 && menuIndex.value < shownGroups.value.length - 1,
+);
+
+/** 打开菜单：按视口边界裁剪，贴右/下边缘时菜单不会被截断 */
+const openMenu = (e: MouseEvent, g: HostTabGroup) => {
+  // 欢迎标签是空工作区的占位（关掉会立即补回），没有可执行的关闭语义，不弹菜单
+  if (g.key === WELCOME_HOST_KEY) return;
+  const MENU_W = 168;
+  const MENU_H = 132;
+  menu.value = {
+    x: Math.min(e.clientX, window.innerWidth - MENU_W - 8),
+    y: Math.min(e.clientY, window.innerHeight - MENU_H - 8),
+    key: g.key,
+  };
+};
+
+/** 执行菜单动作：先把目标标签激活，再按标签条实际顺序关闭对应分组 */
+const runMenuAction = (mode: "close" | "others" | "left" | "right") => {
+  const target = menu.value;
+  closeMenu();
+  if (!target) return;
+  const keys = shownGroups.value.map((g) => g.key);
+  const i = keys.indexOf(target.key);
+  if (i < 0) return;
+  if (mode === "close") {
+    pane.closeHostGroup(target.key);
+    return;
+  }
+  // 关闭其他 / 左侧 / 右侧时激活被右键的标签，避免当前激活标签被一起关掉后落到意外位置
+  pane.activateHost(target.key);
+  if (mode === "others") pane.closeHostGroups(keys.filter((k) => k !== target.key));
+  else if (mode === "left") pane.closeHostGroups(keys.slice(0, i));
+  else pane.closeHostGroups(keys.slice(i + 1));
+};
+
+/** 点击菜单外部 / Esc 关闭；捕获阶段判断菜单内部，避免菜单项 click 落空 */
+const onGlobalPointerDown = (e: PointerEvent) => {
+  if (menuEl.value && e.target instanceof Node && menuEl.value.contains(e.target)) return;
+  closeMenu();
+};
+const onGlobalKeyDown = (e: KeyboardEvent) => {
+  if (e.key === "Escape") closeMenu();
+};
+onMounted(() => {
+  window.addEventListener("pointerdown", onGlobalPointerDown, true);
+  window.addEventListener("keydown", onGlobalKeyDown);
+});
+onUnmounted(() => {
+  window.removeEventListener("pointerdown", onGlobalPointerDown, true);
+  window.removeEventListener("keydown", onGlobalKeyDown);
+});
 </script>
 
 <template>
@@ -83,13 +202,19 @@ const shownGroups = computed<HostTabGroup[]>(() =>
         v-for="g in shownGroups"
         :key="g.key"
         class="ht-tab"
-        :class="{ 'is-active': g.key === pane.activeHostKey }"
+        :class="[{ 'is-active': g.key === pane.activeHostKey }, dropClass(g)]"
         role="tab"
         :aria-selected="g.key === pane.activeHostKey"
         :title="groupTitle(g)"
+        :draggable="shownGroups.length > 1"
         @mousedown.stop
         @dblclick.stop
         @click="pane.activateHost(g.key)"
+        @dragstart="onDragStart(g, $event)"
+        @dragover="onDragOver(g, $event)"
+        @drop="onDrop($event)"
+        @dragend="onDragEnd"
+        @contextmenu.prevent.stop="openMenu($event, g)"
       >
         <span class="ht-ico" :style="{ color: groupIconColor(g) }">{{ nf(groupGlyph(g)) }}</span>
         <span class="ht-title">{{ groupLabel(g) }}</span>
@@ -106,6 +231,28 @@ const shownGroups = computed<HostTabGroup[]>(() =>
       </div>
     </div>
   </div>
+
+  <!-- 右键菜单：Teleport 到 body，避开标题栏的窗口拖动区 -->
+  <Teleport to="body">
+    <div
+      v-if="menu"
+      ref="menuEl"
+      class="ht-menu"
+      :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
+      @contextmenu.prevent
+    >
+      <button class="ht-menu-item" @click="runMenuAction('close')">{{ t("hostTabs.close") }}</button>
+      <button v-if="menuHasOthers" class="ht-menu-item" @click="runMenuAction('others')">
+        {{ t("hostTabs.closeOthers") }}
+      </button>
+      <button v-if="menuHasLeft" class="ht-menu-item" @click="runMenuAction('left')">
+        {{ t("hostTabs.closeLeft") }}
+      </button>
+      <button v-if="menuHasRight" class="ht-menu-item" @click="runMenuAction('right')">
+        {{ t("hostTabs.closeRight") }}
+      </button>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -250,6 +397,45 @@ const shownGroups = computed<HostTabGroup[]>(() =>
 }
 .ht-close:hover {
   background: var(--border-strong);
+  color: var(--fg);
+}
+
+/* 拖拽：来源标签半透明，放置目标用内阴影画一条 2px 插入线（不挤占布局） */
+.ht-tab.is-drag-src {
+  opacity: 0.45;
+}
+.ht-tab.is-drop-before {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.ht-tab.is-drop-after {
+  box-shadow: inset -2px 0 0 var(--accent);
+}
+
+/* 右键菜单：与连接树菜单同观感，position: fixed 配合视口裁剪后的坐标 */
+.ht-menu {
+  position: fixed;
+  z-index: 2000;
+  min-width: 152px;
+  padding: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+.ht-menu-item {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: calc(var(--ui-font-size) - 1px);
+  text-align: left;
+  cursor: default;
+}
+.ht-menu-item:hover {
+  background: var(--bg-panel);
   color: var(--fg);
 }
 </style>

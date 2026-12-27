@@ -433,6 +433,8 @@ fn main() {
             hosts::host_save,
             hosts::host_remove,
             hosts::host_set_group,
+            hosts::host_export_json,
+            hosts::host_export_save,
             quick_commands::quick_command_list,
             quick_commands::quick_command_save,
             layout::get_ui_layout,

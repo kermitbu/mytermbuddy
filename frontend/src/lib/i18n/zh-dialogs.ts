@@ -136,6 +136,10 @@ export const zhDialogs: Record<string, string> = {
   "hostTabs.other": "其他",
   "hostTabs.terminal": "终端",
   "hostTabs.closeAll": "关闭该主机下全部会话",
+  "hostTabs.close": "关闭",
+  "hostTabs.closeOthers": "关闭其他标签页",
+  "hostTabs.closeLeft": "关闭左侧标签页",
+  "hostTabs.closeRight": "关闭右侧标签页",
   "hostTabs.tooltip": "{label} · {count} 个会话\n点击切换；× 关闭该主机下全部会话",
 
   // ===== CommandCenter（命令中心浮层）=====

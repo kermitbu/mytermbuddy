@@ -20,7 +20,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager, State};
 
-use crate::hosts::{list_host_records, HostRecord, HostState};
+use crate::hosts::{list_host_records, HostExport, HostRecord, HostState};
 
 /// 密文文件名（整体加密的 KV JSON）
 const SECRETS_FILE: &str = "secrets.bin";
@@ -412,65 +412,14 @@ pub fn credential_get(app: AppHandle, id: String) -> Result<Value, String> {
 
 // --- 密码库导出（JSON 格式） ---
 
-/// 导出 JSON 中的主机对象：覆盖添加/编辑主机弹窗全部可填选字段
-/// （不含 `hostId` / `createdAt` 等非表单字段）；敏感字段由加密 KV 解密后填入。
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct HostExport {
-    name: String,
-    remark: String,
-    group: String,
-    address: String,
-    port: u16,
-    username: String,
-    host_type: String,
-    auth_method: String,
-    key_id: String,
-    credential_id: String,
-    password: String,
-    key_data: String,
-    key_passphrase: String,
-    default_path: String,
-    x11_forwarding: bool,
-    x11_display: String,
-    x11_cookie: String,
-    icon: Option<i64>,
-    icon_color: String,
-}
-
 /// 导出 JSON 中的凭据项：绑定主机收在 `hosts` 数组里，明文密码每条凭据只出现一次。
+/// 绑定主机对象复用 `hosts::HostExport`（与主机列表导出同一形态）。
 #[derive(serde::Serialize)]
 struct CredentialExport {
     name: String,
     username: String,
     password: String,
     hosts: Vec<HostExport>,
-}
-
-impl From<&HostRecord> for HostExport {
-    fn from(h: &HostRecord) -> Self {
-        Self {
-            name: h.name.clone(),
-            remark: h.remark.clone(),
-            group: h.group_path.clone(),
-            address: h.address.clone(),
-            port: h.port,
-            username: h.username.clone(),
-            host_type: h.host_type.clone(),
-            auth_method: h.auth_method.clone(),
-            key_id: h.key_id.clone(),
-            credential_id: h.credential_id.clone(),
-            password: h.password.clone(),
-            key_data: h.key_data.clone(),
-            key_passphrase: h.key_passphrase.clone(),
-            default_path: h.default_path.clone(),
-            x11_forwarding: h.x11_forwarding,
-            x11_display: h.x11_display.clone(),
-            x11_cookie: h.x11_cookie.clone(),
-            icon: h.icon,
-            icon_color: h.icon_color.clone(),
-        }
-    }
 }
 
 /// 把密码库凭据与绑定主机拼成格式化 JSON（2 空格缩进）：按凭据名称（id）排序，

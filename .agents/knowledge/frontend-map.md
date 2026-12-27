@@ -14,8 +14,8 @@
 
 | Store | 职责 |
 | --- | --- |
-| `paneStore.ts` | 主区 pane 树、终端 tab 与页面 tab、活动 pane/tab、分屏拆分与关闭、全局跨 pane 标签切换；`resolveLiveCwd` 按平台取当前目录（unix 现查 `/proc` 进程 cwd、Windows 仅 PEB 类 shell 采信），`openDefaultTerminal` 等新建入口按主机取 `getHostCwd` 继承起始目录 |
-| `sessionStore.ts` | 主机与会话视图模型：消费 `session-list`，主机分组、状态、当前选中主机与活动会话联动；`openHostNewTab` 为同主机新会话带上该主机上次目录（SSH 仅接受 POSIX 绝对路径） |
+| `paneStore.ts` | 主区 pane 树、终端 tab 与页面 tab、活动 pane/tab、分屏拆分与关闭、全局跨 pane 标签切换；`hostTabGroups` 先按 pane 树视觉顺序分组、再按 `hostTabOrder` 覆盖排序，`moveHostTab` / `closeHostGroups` 供标题栏主机标签拖拽与右键批量关闭使用；`resolveLiveCwd` 按平台取当前目录（unix 现查 `/proc` 进程 cwd、Windows 仅 PEB 类 shell 采信），`openDefaultTerminal` 等新建入口按主机取 `getHostCwd` 继承起始目录 |
+| `sessionStore.ts` | 主机与会话视图模型：消费 `session-list`，主机分组、状态、当前选中主机与活动会话联动；`openHostNewTab` 为同主机新会话带上该主机上次目录（SSH 仅接受 POSIX 绝对路径）；`exportHostsJson` / `saveHostsExportJson` 封装主机列表 JSON 导出（`host_export_json` / `host_export_save`） |
 | `configStore.ts` | 应用配置前端镜像：`load()` 从 `get_config` 读取，变更后 `set_config` 持久化并应用到主题、语言、字号、快捷键 |
 | `panelStore.ts` | 固定面板 dock 状态、显隐、宽度、布局快照持久化、`PANEL_SHORTCUTS` 固定映射、更新信息 |
 | `termRegistry.ts` | 终端非响应式注册表：当前可见终端的只读文本、字符标记、命令粗体段与命令组、折叠状态（按会话隔离）、cwd 等，供面板与快捷键读取；cwd 分两份：`sessionCwd`（按会话，tab 卸载即清，只由已校验存在的绝对目录写入）与 `hostCwd`（按主机，仅本次运行期、随进程保留），后者供同主机新会话继承起始目录（`getHostCwd`）；`pendingCwdTarget` 暂存面板关闭期间的 cd 目标（同样是绝对目录）；派发前端可取消定位事件 `SEARCH_LOCATE_EVENT`（`detail: { sessionId, lineNo }`，搜索点击时通知折叠画布先展开并定位） |
@@ -32,15 +32,15 @@
 | 组件 | 职责 |
 | --- | --- |
 | `App.vue` | 外壳装配、三栏布局、全局快捷键（捕获阶段）、全局事件监听与全局弹窗挂载 |
-| `TitleBar.vue` | 无边框标题栏：窗口控制按钮、应用菜单、命令中心入口、主机标签栏、布局开关（`Ctrl+B` 系列） |
+| `TitleBar.vue` | 无边框标题栏：窗口控制按钮、应用菜单、命令中心入口、主机标签栏、布局开关（`Ctrl+B` 系列）；主机标签（`HostTabs.vue`）可左右拖拽重排（顺序存 `paneStore.hostTabOrder`，仅运行期有效、重启按会话顺序重新推导），右键菜单提供关闭 / 关闭其他 / 关闭左侧 / 关闭右侧并激活被右键标签，首尾与唯一标签时隐藏对应项 |
 | `ActivityBar.vue` | 活动栏面板图标、点击切换、拖拽 dock 到另一栏 |
 | `SidePanel.vue` | 侧栏容器：标题、面板 dock 切换、宽度拖拽、面板内容插槽 |
 | `MainArea.vue` | 主区 pane 树渲染、空态欢迎页、页面型 tab 视图切换 |
-| `PaneView.vue` | 单个 pane：子标签栏、终端或页面内容、拖拽分屏、右键菜单与标签颜色色板；子标签右键菜单支持关闭当前 / 关闭其他标签页 / 关闭右侧标签页（后两项按 `barTabs` 可见同主机标签计算、无可关目标时隐藏，逐个复用 `closeTabAndSession` 同步释放后端会话）；「+」新建子标签沿用源会话目录与标签色，但标题取主机默认名重新编号（不复制自定义标题），双击空白与右键「复制标签页」仍沿用原标题；子标签条样式取自 `tab-bar-shared.css`、滚动行为取自 `lib/tabBarScroll.ts` |
+| `PaneView.vue` | 单个 pane：子标签栏、终端或页面内容、拖拽分屏、右键菜单与标签颜色色板（色板为标签专用高饱和色值，标签背景按 78%/90%/100% 掺色，前景按标签色相对亮度自动取近黑 / 近白）；子标签右键菜单支持关闭当前 / 关闭其他标签页 / 关闭右侧标签页（后两项按 `barTabs` 可见同主机标签计算、无可关目标时隐藏，逐个复用 `closeTabAndSession` 同步释放后端会话）；「+」新建子标签沿用源会话目录与标签色，但标题取主机默认名重新编号（不复制自定义标题），双击空白与右键「复制标签页」仍沿用原标题；子标签条样式取自 `tab-bar-shared.css`、滚动行为取自 `lib/tabBarScroll.ts` |
 | `SplitBar.vue` | 分屏与侧栏宽度分割条 |
 | `TerminalCanvas.vue` | 终端 Canvas 2D 渲染（右侧预留滚动条 + 换行标识空隙，仅自动折行行在空隙绘制弱化 `↪` 标识；标识为纯 Canvas 叠加不进选区/复制，且复制时自动折行续行直接拼回同一行、真实换行仍保留 `\n`；含内容智能配色：自动折行链拼成逻辑行统一匹配后按物理行裁剪（raw PTY 认 alacritty WRAPLINE，Windows 本地 ConPTY 以满行推断补标），单行/折行片段都只染默认前景/默认背景的 run，已有 ANSI 颜色保持原色，alt-screen 不生效；片段槽位按当前主题解析，切换主题即时跟随）、键盘/输入法/粘贴处理、选区与滚动（`Alt+左键拖拽` 进入列/矩形块选择，跨行固定显示列区间 `[c0,c1)` 高亮并逐行切片复制，双宽字符边界吸附、折行续行独立输出、折叠条与隐藏行不参与）、右键菜单（含复制/粘贴/清屏/搜索/导出会话文字（系统保存对话框选路径后由后端 `session_export_text` 把完整缓冲区写成 UTF-8 纯文本，结果用左下角轻提示展示、2.6s 自动消失）/折叠/展开当前与全部命令；「搜索」复用 `panelStore` + `requestPanelFocus("search")` 展开侧栏搜索面板并聚焦输入框，面板已打开时只重新聚焦不收起）、命令输出折叠虚拟视图、命令提示与 AI 提示栏（`suggestMode` 三选一：`ghost` 默认行内幽灵文字 + 下拉候选同时展示（fish 风格），`list` 仅候选列表，`off` 关闭命令历史/目录/参数建议且不影响密码候选与 cd 并列选择；本地与 SSH 远程的 cd / 路径参数补全走 Rust `completion_complete`（150ms 防抖、requestId 竞态过滤），候选带目录/文件图标与颜色区分、加载转圈与空结果态，远程命中缓存先渲染再由 `completion-updated` 事件原地刷新/分片追加；隐藏条目按末段是否以 `.` 开头判定（`cd .co`、`cd ~/config/.` 提示隐藏项，空参不列，无设置开关）；候选可见时 Tab 先补公共前缀再接受选中项，采用目录候选（替换值以 `/` 结尾，本地与 SSH 同一分支）后不收起浮层、按新前缀立刻续接下一层子目录，历史命令与文件候选仍收起，无候选时透传 shell；`suggestHiddenFiles` 控制隐藏条目；幽灵文字保留续写空格，提示可见时在提示层补画一枚与设置一致的光标，避免画布光标被续写文本盖住）、密码提示候选（订阅 `password-prompt`，候选显示唯一名称即凭据 id 而非用户名以避免重名，采用后调 `credential_fill_password` 由后端写入）、候选浮层在 Shell 增强（`shellEnhancement`，本地 bash / Git Bash）会话关闭以免与 ble.sh 重复、模糊 cd（`cdFuzzyMatch`，基准目录优先取进程真实 cwd——Linux `/proc`、Windows CMD/PowerShell PEB，其余回退按键推算；基准未知时不拼根目录、列目录失败不缓存以便重试；候选目录清单复用 cd 补全缓存（只含目录、已按 shell 翻译路径），SSH 解析等待上限放宽到 800ms、回显滞后时用「画面 + 按键缓冲」合成完整命令参与改写判断（按过 Tab 则保守放弃改写）；最高分并列时弹「选一个目录」浮层，Esc 按原文执行）、参数级补全（第二词起按「首词命令 + 参数」历史频次提示，复用同一套候选浮层与键位）、路径插入（订阅 `PATH_INSERT_EVENT` 与 `.term-body` 私有 MIME 拖放，按 shell 引号规则写到光标处、不发回车） |
 | `TerminalCanvas.vue` 配套 | `RootWarningOverlay.vue`（root 警告遮罩）、`X11MissingDialog.vue`（X11 缺失提示）、`GitAiToast.vue`（AI 提交气泡）、`BroadcastBar.vue`（群发输入栏） |
-| `SessionPanel.vue` / `GroupTree.vue` / `NewHostDialog.vue` | 会话管理双层面板（主机列表 + 会话详情）、主机分组树、新建/编辑主机对话框（两列紧凑网格排布：IP+端口、用户名+主机名、分组+备注并排，认证/默认路径/X11/图标/颜色占整行；含 SSH 默认进入路径字段） |
+| `SessionPanel.vue` / `GroupTree.vue` / `NewHostDialog.vue` | 会话管理双层面板（主机列表 + 会话详情）、主机分组树、新建/编辑主机对话框（两列紧凑网格排布：IP+端口、用户名+主机名、分组+备注并排，认证/默认路径/X11/图标/颜色占整行；含 SSH 默认进入路径字段）；主机列表分区标题栏含「导出」按钮（仅当存在远程 SSH 主机时显示）：预览弹窗展示含明文凭据的 JSON，可复制到剪贴板或保存为默认名 `myterm-hosts.json`，关闭即清空预览，空列表只提示不弹窗 |
 | `SftpPanel.vue` | 文件管理：本地/SFTP 目录树、文件操作、右键「插入路径到终端」与拖拽到终端插入路径（本地与远端路径都走终端侧引号规则）、远程编辑冲突提示；跟随终端 cwd：收到 `SESSION_CWD_EVENT`（detail 为终端侧已校验的绝对目录）列目录成功才切换，打开面板时记住的目录不可访问则回退会话起始目录，「重新定位」按「进程 cwd（本机 shell）→ pending → 跟踪值 → 当前目录」逐级尝试且必重新列目录（DEF-70） |
 | `SshKeysPanel.vue` | SSH 密钥与凭据对管理；密码库支持新建与二次编辑（编辑时经 `credential_get` 临时回填明文、名称只读，保存复用 `credential_create` 覆盖并保留绑定与创建时间，关闭弹窗即清空明文）、导出 JSON 格式（按凭据分组含绑定主机全部字段；弹窗二次确认 + 明文预览，支持复制到剪贴板或保存为默认名 `myterm-passwords.json` 的 `.json` 文件，关闭即清空预览，复制条数按凭据项计数）；「标识 ID」文案统一改称「名称」/「Name」 |
 | `SearchPanel.vue` | 终端缓冲区搜索面板；点击命中先派发可取消的 `SEARCH_LOCATE_EVENT`，画布受理（命中在折叠区时自动展开所属命令并定位）则不再发 `term_scroll_to`，否则回退后端滚动 |

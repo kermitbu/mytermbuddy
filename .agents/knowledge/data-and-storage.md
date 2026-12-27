@@ -61,6 +61,7 @@
 - 读取失败或解密失败时按空映射处理并记日志；主密钥与 `secrets.bin` 必须成对存在，缺一导致无法解密。
 - 日志与 IPC 禁止输出明文密码、私钥；前端只接收脱敏元数据，明文只在连接或使用瞬间按 id 取用。
 - 密码库导出（`credential_export_json` / `credential_export_save`）按 JSON 格式输出：顶层数组按凭据名称排序，每项 `{ name, username, password, hosts }`，绑定 SSH 主机放入 `hosts`（含主机全部表单字段，主机自身敏感字段 `password`/`keyData`/`keyPassphrase`/`x11Cookie` 解密后一并导出；未绑定为 `[]`）；仅经用户二次确认与预览后交付剪贴板或所选 `.json` 文件，不额外落盘为应用内文件。
+- 主机列表导出（`host_export_json` / `host_export_save`）输出扁平主机数组（按分组 + 名称排序，元素与密码库导出中的主机对象同形态、同样 19 个字段），`hosts` 表与加密 KV 都只是读取来源，不新增表 / 列 / 文件；同样只经预览弹窗交付剪贴板或所选 `.json` 文件。
 
 ## `config.yaml` 字段分组
 

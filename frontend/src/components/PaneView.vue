@@ -20,7 +20,7 @@ import { usePaneStore, type PaneNode, type TermTab } from "../stores/paneStore";
 import { usePinnedStore } from "../stores/pinnedStore";
 import { sessionTabLabel, useSessionStore } from "../stores/sessionStore";
 import { useConfigStore } from "../stores/configStore";
-import { ACCENT_SWATCHES, swatchLabel } from "../theme/theme";
+import { swatchLabel } from "../theme/theme";
 import TerminalCanvas from "./TerminalCanvas.vue";
 import WelcomeView from "./WelcomeView.vue";
 import BroadcastView from "./BroadcastView.vue";
@@ -69,6 +69,42 @@ function saveRecentColors() {
     /* 存储空间不足或隐私模式，静默忽略 */
   }
 }
+/**
+ * 子标签专用色板：标签色只用于在标签条上快速区分会话，所以挑高饱和、彼此色相拉开的色值，
+ * 而不是主题强调色那种柔和色阶（柔色铺在背景上区分度太弱）。
+ * 深浅两端都有，配合下方自动前景（黑/白字）保证任何色值上标题都可读。
+ */
+const TAG_SWATCHES = [
+  { hex: "#e5484d", label: "红色", labelEn: "Red" },
+  { hex: "#f76b15", label: "橙色", labelEn: "Orange" },
+  { hex: "#f5b52f", label: "黄色", labelEn: "Yellow" },
+  { hex: "#46a758", label: "绿色", labelEn: "Green" },
+  { hex: "#12a594", label: "青色", labelEn: "Teal" },
+  { hex: "#3b82f6", label: "蓝色", labelEn: "Blue" },
+  { hex: "#8e4ec6", label: "紫色", labelEn: "Purple" },
+  { hex: "#d6409f", label: "粉色", labelEn: "Pink" },
+  { hex: "#8b8d98", label: "灰色", labelEn: "Gray" },
+] as const;
+
+/** sRGB 分量线性化：算相对亮度必须先去掉 gamma，否则阈值判定会偏 */
+const srgbToLinear = (v: number): number =>
+  v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+
+/**
+ * 标签前景色：按标签色相对亮度在近黑 / 近白之间二选一（WCAG 阈值 0.179），
+ * 让铺满彩色背景的标签标题始终可读，用户选深色或浅色都不用手动调文字。
+ */
+const tagForeground = (hex: string): string => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return "#f5f7fa";
+  const n = parseInt(m[1], 16);
+  const lum =
+    0.2126 * srgbToLinear(((n >> 16) & 255) / 255) +
+    0.7152 * srgbToLinear(((n >> 8) & 255) / 255) +
+    0.0722 * srgbToLinear((n & 255) / 255);
+  return lum > 0.179 ? "#12141a" : "#f5f7fa";
+};
+
 /** 合并色板：recent 在前、预设在后（去重），截到 11 个；不在 recent 的自定义色也可能被追加到末尾 */
 const displaySwatches = computed(() => {
   const seen = new Set<string>();
@@ -77,7 +113,7 @@ const displaySwatches = computed(() => {
     seen.add(hex.toLowerCase());
     out.push({ hex, label: t("term.swatch.recent"), custom: true });
   }
-  for (const c of ACCENT_SWATCHES) {
+  for (const c of TAG_SWATCHES) {
     if (seen.has(c.hex.toLowerCase())) continue;
     seen.add(c.hex.toLowerCase());
     out.push({ hex: c.hex, label: swatchLabel(c), custom: false });
@@ -96,10 +132,13 @@ function pushRecentColor(hex: string) {
 /** tab 当前应显示的标签色：预览色优先，其次才是已保存的颜色；都没有则返回 null */
 const tabTagColor = (t: TermTab): string | null =>
   (preview.value?.tabId === t.id ? preview.value.color : null) ?? t.tagColor ?? null;
-/** 只在该 tab 有颜色时绑定 CSS 变量，未设色让样式里的 var() 回退到主题 accent */
+/**
+ * 只在该 tab 有颜色时绑定 CSS 变量，未设色让样式里的 var() 回退到主题值；
+ * `--tab-tag-fg` 是自动选出的黑 / 白前景，供标题、图标、关闭按钮共用。
+ */
 const tabStyle = (t: TermTab) => {
   const c = tabTagColor(t);
-  return c ? { "--tab-tag-color": c } : null;
+  return c ? { "--tab-tag-color": c, "--tab-tag-fg": tagForeground(c) } : null;
 };
 
 /** tab 前的 Nerd Fonts 图标：群发视图→喇叭、设置页→齿轮、反馈页→对话；其余按主机（优先用户自定义图标/颜色，反查 session 主机） */
@@ -111,10 +150,8 @@ const tabGlyph = (t: TermTab): number => {
   if (t.kind === "welcome") return NERD.robot;
   return hostGlyph(t.hostId ? (session.findHostById(t.hostId) ?? t) : t);
 };
-/** tab 图标颜色：用户给该标签单独设的颜色最优先，其次按主机品牌色；群发用喇叭色、设置/反馈/欢迎用主题强调色 */
+/** tab 类型色：群发→喇叭色、设置/反馈/文件穿梭/欢迎→主题强调色，其余按主机品牌色 */
 const tabColor = (t: TermTab): string => {
-  const own = tabTagColor(t);
-  if (own) return own;
   if (t.kind === "broadcast") return glyphColor(NERD.bullhorn);
   if (
     t.kind === "settings" ||
@@ -125,6 +162,8 @@ const tabColor = (t: TermTab): string => {
     return "var(--accent)";
   return hostGlyphColor(t.hostId ? (session.findHostById(t.hostId) ?? t) : t);
 };
+/** 图标颜色：设了标签色时跟自动前景（纯色图标压在铺满的彩色背景上会糊），否则用类型色 */
+const tabIconColor = (t: TermTab): string => (tabTagColor(t) ? "var(--tab-tag-fg)" : tabColor(t));
 
 /**
  * 子标签显示文案：标签栏只列当前主机的会话，
@@ -575,7 +614,7 @@ onUnmounted(() => {
           v-for="tab in barTabs"
           :key="tab.id"
           class="t-tab"
-          :class="{ 'is-active': tab.id === node.activeTabId, 'is-drop-target': dropTargetTabId === tab.id, 'is-dead': tab.disconnected === true }"
+          :class="{ 'is-active': tab.id === node.activeTabId, 'is-drop-target': dropTargetTabId === tab.id, 'is-dead': tab.disconnected === true, 'has-tag-color': tabTagColor(tab) !== null }"
           :style="tabStyle(tab)"
           :draggable="editingTabId !== tab.id"
           :title="isViewTab(tab) ? subTabTitle(tab) : tab.title"
@@ -599,7 +638,7 @@ onUnmounted(() => {
             @blur="commitTabRename(tab)"
           />
           <template v-else>
-            <span class="t-ico" :style="tabColor(tab) ? { color: tabColor(tab) } : null">{{ nf(tabGlyph(tab)) }}</span>
+            <span class="t-ico" :style="{ color: tabIconColor(tab) }">{{ nf(tabGlyph(tab)) }}</span>
             <span class="t-title" @dblclick="onTabTitleDblClick(tab)">{{ subTabTitle(tab) }}</span>
             <!-- SSH 断开标记：远程断线后 tab 保留（激活自动重连），红点提示状态 -->
             <span v-if="tab.disconnected" class="t-dead-dot" :title="t('term.tab.disconnected')" />

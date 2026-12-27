@@ -2,6 +2,34 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-27 子标签配色改为高对比方案（专用高饱和色板 + 铺满背景 + 自动前景）
+- 背景 / 动机：上一版把标签色按 34% 掺进背景，配合原主题柔和色板，标签之间区分度不足；标签色的用途就是在标签条上快速区分会话，需要更强的对比。
+- 关键改动点：`PaneView.vue` 新增标签专用色板 `TAG_SWATCHES`（红 / 橙 / 黄 / 绿 / 青 / 蓝 / 紫 / 粉 / 灰，高饱和、色相拉开）替换原先借用主题强调色的柔和色阶；新增 `srgbToLinear` 与 `tagForeground`，按标签色相对亮度（WCAG 阈值 0.179）自动取近黑 / 近白前景，写入 `--tab-tag-fg`；`tabStyle` 同时绑定颜色与前景，新增 `tabIconColor`（设色时图标跟随自动前景，避免纯色图标压在纯色背景上糊掉），`tabColor` 去掉已被覆盖的「自身颜色」分支；`tab-bar-shared.css` 背景掺色比例改为未选中 78%、悬停 90%、选中 100%（选中态纯色表示当前），关闭按钮颜色与悬停底也随自动前景。
+- 约束与权衡：前景自动选色是为了让任意色值（含自定义取色）都保持可读，代价是设色标签的标题不再随主题的 fg/fg-muted 变化；未选中仍与标签栏底色混 22%，保留层次；色板改为标签专用后不再与主题强调色板共用（主题色板本身不动）；不改颜色存储格式与菜单交互。
+- 知识同步：`frontend-map.md` 补 `PaneView` 标签色板与掺色比例、自动前景说明。
+- 验证：`vue-tsc` 零 error、`vite build` 通过。需实机确认：不同标签设不同色后一眼可区分；未选中 / 悬停 / 选中三态层次清楚；黄色等亮色上标题为深色、蓝紫等暗色上为浅色；自定义取色（含纯黑 / 纯白）标题仍可读；清除颜色后恢复主题配色。
+
+## 2026-12-27 修复子标签自定义颜色只染图标、不染标签背景
+- 背景 / 动机：右键给子标签设颜色后只有前置图标变色，用户预期整块标签背景换色。根因是 `PaneView` 已把颜色写成 `--tab-tag-color` 变量，但 `tab-bar-shared.css` 从未消费它，只有图标用了内联 `color`。
+- 关键改动点：`PaneView.vue` 的 `.t-tab` 增加 `has-tag-color` 类（`tabTagColor(tab) !== null` 时）；`tab-bar-shared.css` 新增三条规则，用 `color-mix` 把标签色掺进未选中 / 悬停 / 选中三态背景（34% / 42% / 30%）。
+- 约束与权衡：不直接铺纯色——纯色会让标题在深 / 浅主题下都可能失去对比，掺色同时保住前景可读性；选中态底色与未选中底色不同，比例单独设定；色板悬停预览（`preview`）随背景上色即时可见；不改颜色存储、菜单与快捷键。
+- 知识同步：无（`frontend-map.md` 对 `PaneView` 的「标签颜色色板」描述仍成立，未改结构或契约）。
+- 验证：`vue-tsc` 零 error、`vite build` 通过。需实机确认：设色后整块标签背景变色；未选中 / 悬停 / 选中三态都能看出颜色且标题清晰；清除颜色后回到主题底色；浅色主题下同样可读。
+
+## 2026-12-27 标题栏主机标签支持拖拽重排与右键关闭菜单
+- 需求要点：标题栏主机标签页可左右拖拽调整顺序，并新增右键菜单「关闭 / 关闭其他标签页 / 关闭左侧标签页 / 关闭右侧标签页」；顺序仅本次运行期有效，关闭其他 / 左 / 右包含设置、欢迎、群发等视图标签。
+- 关键改动点：`paneStore.ts` 新增 `hostTabOrder`（运行期顺序覆盖）与 `applyHostTabOrder`，`hostTabGroups` 在其后套用排序；新增 `moveHostTab(dragKey, targetKey, side)`（以当前渲染顺序重写顺序数组，未记录分组按自然顺序追加）与 `closeHostGroups(keys)`；`HostTabs.vue` 标签加 HTML5 拖拽（`draggable` 需 ≥2 个标签才开启，按鼠标落点左 / 右半边决定插入位置，来源标签半透明、目标用内阴影画 2px 插入线）、右键菜单（Teleport 到 body 避开标题栏窗口拖动区、按视口裁剪、Esc / 点击外部关闭）；菜单动作先 `activateHost` 被右键标签再批量关闭，欢迎标签不弹菜单（关掉会立即补回）；中英文案新增 `hostTabs.close` / `closeOthers` / `closeLeft` / `closeRight`。
+- 约束与权衡：不持久化标签顺序（不改 layout / IPC / 存储，重启按会话顺序重新推导），无新依赖、无快捷键变更、无 Rust 改动；关闭分组统一走 `closeHostGroup`，终端 PTY 释放复用既有路径；`hostTabOrder` 里已关闭分组的残留 key 由排序时的存在性过滤忽略，无需额外清理。
+- 知识同步：`frontend-map.md` 补 `TitleBar.vue` 主机标签交互与 `paneStore.ts` 顺序/批量关闭函数说明。
+- 验证：`vue-tsc` 零 error、`vite build` 通过（本机无 `npm`，用随附 node 运行时执行）。需实机确认：AC1 拖动标签到另一标签右侧松手顺序改变且可连续调整；AC2 拖动中有插入线提示与来源半透明，拖到自身 / 空白处不改顺序；AC3 右键菜单四项、首 / 尾 / 唯一标签时对应项消失；AC4 「关闭」关掉该主机全部会话且 PTY 释放；AC5 「关闭其他」保留并激活目标标签、视图标签一并关闭；AC6 「关闭左侧 / 右侧」按标签条实际顺序生效；AC7 标签全关后回落到欢迎页；AC8 重启后顺序回到会话打开顺序；AC9 Esc / 点击外部关闭菜单且贴边不溢出。
+
+## 2026-12-27 主机列表支持导出（JSON，含凭据明文）
+- 需求要点：主机列表分区提供「导出」，把全部主机配置导出为 JSON 文件备份 / 迁移；按用户确认含密码、内联私钥、口令等凭据明文，格式为 JSON，入口放在主机列表标题栏。
+- 关键改动点：`src/hosts.rs` 新增 `HostExport`（19 个 camelCase 表单字段，从 `secrets.rs` 迁入并改为 `pub(crate)`，密码库导出与本导出共用同一形态）、`format_host_export`（格式化 JSON，空列表返回空串）、`build_host_export`（`list_records` + `merge_secret_fields`，与 `host_list` 同口径，加密存储打不开时直接报错而非静默导出无密码备份）、命令 `host_export_json` / `host_export_save`；`src/secrets.rs` 删除本地 `HostExport` 与 `From` 实现、改引用上游；`src/main.rs` 注册两个命令；`frontend/src/stores/sessionStore.ts` 新增 `exportHostsJson` / `saveHostsExportJson`；`frontend/src/components/SessionPanel.vue` 主机列表标题栏加导出按钮（仅当存在远程 SSH 主机时显示，递归扫描分组树；只有本机 shell 条目不显示）+ 预览弹窗（明文警告、复制到剪贴板、保存为 `myterm-hosts.json`、关闭即清空预览）与底部瞬时提示；中英文案新增 9 个 `sessions.hostExport*` 键。
+- 约束与权衡：不新增依赖（复用 `plugin-dialog` 保存对话框与 `write_clipboard_text`）、不改数据库表结构 / `config.yaml`、不加新快捷键、不做导入与导出口令加密；明文仅在预览弹窗内存驻留、关闭即清空且不落日志；导出范围比密码库导出更宽（全部主机、扁平数组、按分组 + 名称排序），两者字段形态保持一致以免日后漂移。
+- 知识同步：`ipc-and-events.md` 补两个命令与 JSON 契约；`data-and-storage.md` 补主机列表导出说明；`frontend-map.md` 同步 `sessionStore.ts` 与 `SessionPanel.vue`。
+- 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings` 零告警；`cargo test hosts` 8 项、`cargo test secrets` 4 项通过（新增 `format_host_export_covers_all_fields_and_keeps_order`、`format_host_export_returns_empty_string_without_hosts`）；本机无 `npm`，改用随附 node 运行时执行 `node ./node_modules/vue-tsc/bin/vue-tsc.js`（零 error）与 `node ./node_modules/vite/bin/vite.js build`（通过）。需实机确认：AC1 点击主机列表标题栏导出按钮弹预览、标题与明文警告正确；AC2 数组长度等于主机总数、按分组 + 名称排序、19 个字段齐全；AC3 密码 / 内联私钥 / X11 cookie 分别落到 `password` / `keyData` / `x11Cookie`；AC4 保存默认名 `myterm-hosts.json` 且落盘可被 JSON 解析；AC5 复制内容与预览一致并提示条数；AC6 空列表只提示不弹窗；AC7 取消 / Esc / 点遮罩关闭后预览清空。
+
 ## 2026-12-27 删除「补全包含隐藏文件」设置项
 - 需求要点：隐藏条目改由「末段是否以 `.` 开头」决定后，该开关只剩「空参是否列点目录」这点边际作用，按用户判断删除，不再提供无意义的配置项。
 - 关键改动点：`src/config.rs` 删除 `suggest_hidden_files` 字段、默认值、注释模板行与格式化参数（旧 `config.yaml` 里的 `suggestHiddenFiles` 键按未知字段忽略，加载不报错、保存后不再写回）；`src/completion/mod.rs` 删除 `CompletionRequest.show_hidden` 与 `FallbackQuery.show_hidden`，兜底筛选改为 `include_hidden(query.query)`；`remote.rs` 的 `RankParams` 去掉该字段，排名统一用 `include_hidden(&params.query)`；`matcher::include_hidden(query)` 只按末段判定；前端删除 `configStore` 字段与默认值、`SettingsPage.vue` 设置行、中英文 i18n 两对键、`TerminalCanvas` 请求体的 `showHidden` 与 `CompletionRequest` 类型声明；`config.rs` 的模板断言同步删掉该行。

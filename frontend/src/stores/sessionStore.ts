@@ -943,6 +943,17 @@ export const useSessionStore = defineStore("session", () => {
     }
   };
 
+  /** 生成主机列表 JSON 导出文本（后端读取全部主机并合并解密后的凭据，
+   *  明文只在前端预览弹窗里短暂持有） */
+  const exportHostsJson = async (): Promise<string> => {
+    return (await invoke<string>("host_export_json")) ?? "";
+  };
+
+  /** 把主机列表 JSON 导出文本写到用户选定的文件 */
+  const saveHostsExportJson = async (path: string): Promise<void> => {
+    await invoke("host_export_save", { path });
+  };
+
   // 每个分组独立折叠（按 id 记录），供递归树组件使用
   const collapsedGroups = reactive<Record<string, boolean>>({});
   const toggleGroup = (id: string) => {
@@ -1434,5 +1445,7 @@ export const useSessionStore = defineStore("session", () => {
     broadcastCommand,
     encodingOverrides,
     setEncodingOverride,
+    exportHostsJson,
+    saveHostsExportJson,
   };
 });

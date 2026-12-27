@@ -273,8 +273,26 @@ export const usePaneStore = defineStore("pane", () => {
     !(t.hostId && hiddenHostTabs.value.has(t.hostId) && t.id !== leaf.activeTabId);
 
   /**
+   * 标题栏主机标签的自定义顺序（分组 key 数组），仅当前运行期有效、不持久化。
+   * 关闭掉的分组 key 残留在数组里无副作用：排序时只按仍存在的分组取值，未知 key 直接忽略。
+   */
+  const hostTabOrder = ref<string[]>([]);
+
+  /** 按 hostTabOrder 排序主机标签分组：记录过的按记录位置，未记录的按自然出现顺序追加到末尾 */
+  const applyHostTabOrder = (groups: HostTabGroup[]): HostTabGroup[] => {
+    if (!hostTabOrder.value.length) return groups;
+    const pos = new Map<string, number>();
+    hostTabOrder.value.forEach((key, i) => pos.set(key, i));
+    return groups
+      .map((g, i) => ({ g, i, p: pos.get(g.key) ?? Number.MAX_SAFE_INTEGER }))
+      .sort((a, b) => a.p - b.p || a.i - b.i)
+      .map((x) => x.g);
+  };
+
+  /**
    * 标题栏主机标签分组：按 pane 树视觉顺序（左→右、上→下）遍历所有标签，
-   * 同主机的会话归入一个分组，首次出现决定分组顺序（浏览器式标签页）。
+   * 同主机的会话归入一个分组，首次出现决定分组顺序（浏览器式标签页）；
+   * 再叠加用户拖拽得到的 hostTabOrder 覆盖顺序。
    */
   const hostTabGroups = computed<HostTabGroup[]>(() => {
     const out: HostTabGroup[] = [];
@@ -304,7 +322,7 @@ export const usePaneStore = defineStore("pane", () => {
         group.tabs.push({ paneId: leaf.id, tab });
       }
     }
-    return out;
+    return applyHostTabOrder(out);
   });
 
   /** 当前活动主机分组 key（活动 pane 的激活标签所属主机）；无标签时为 null */
@@ -367,6 +385,29 @@ export const usePaneStore = defineStore("pane", () => {
       }
     }
     lastHostTab.delete(key);
+  };
+
+  /**
+   * 批量关闭主机标签分组（标题栏右键菜单的「关闭其他 / 左侧 / 右侧」共用）。
+   * 调用方按当前渲染顺序自行算好要关的 key，这里只负责逐个走统一的关闭路径。
+   */
+  const closeHostGroups = (keys: string[]) => {
+    for (const key of keys) closeHostGroup(key);
+  };
+
+  /**
+   * 拖拽重排标题栏主机标签：把 `dragKey` 移到 `targetKey` 之前 / 之后。
+   *
+   * 以当前渲染顺序（已含既有自定义顺序）为基准重写整个顺序数组，
+   * 这样首次拖拽时其余标签的既有位置也会被一并固化，后续新增主机自然落到末尾。
+   */
+  const moveHostTab = (dragKey: string, targetKey: string, side: "before" | "after") => {
+    if (dragKey === targetKey) return;
+    const keys = hostTabGroups.value.map((g) => g.key).filter((k) => k !== dragKey);
+    const idx = keys.indexOf(targetKey);
+    if (idx < 0) return;
+    keys.splice(side === "before" ? idx : idx + 1, 0, dragKey);
+    hostTabOrder.value = keys;
   };
 
   /**
@@ -1450,6 +1491,8 @@ export const usePaneStore = defineStore("pane", () => {
     activeHostId,
     activateHost,
     closeHostGroup,
+    closeHostGroups,
+    moveHostTab,
     openSessionTab,
     openTerminalForHost,
     openDirectoryTab,
