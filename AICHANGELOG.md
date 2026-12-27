@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-27 cd 补全按末段是否以 `.` 开头纳入隐藏条目（本地 / SSH 一致）
+- 需求要点：设置关闭时，只要输入的末段以 `.` 开头也要能补出点目录（`cd .co`、`cd ~/config/.`）；空参与普通前缀仍只列非隐藏条目，避免 `cd ` 的候选被 `.cache`、`.config` 挤占；本地与 SSH 远程一致；不影响回车执行与历史。
+- 关键改动点：`src/completion/matcher.rs` 新增纯函数 `include_hidden(configured, query)`（设置开关打开，或末段以 `.` 开头即纳入）；`local.rs` 调用 `rank_entries` 与 `remote.rs` 构造 `RankParams.show_hidden` 时统一调用它（远程排名与 frecency 兜底共用同一取值）；`frontend/src/lib/i18n.ts` 中英文设置项描述补「末段以 `.` 开头仍会提示」；`matcher.rs` 新增单测 `include_hidden_needs_setting_or_dot_prefix`。
+- 约束与权衡：IPC 字段结构未变，只扩展 `show_hidden` 的取值来源；不改 `cd .` / `cd ..` 的前端跳过逻辑、不改排序与 frecency 记录、不改设置默认值。
+- 知识同步：`data-and-storage.md` 的 `suggestHiddenFiles` 字段含义、`architecture.md` 的 `completion/matcher.rs` 职责、`frontend-map.md` 的补全交互描述。
+- 验证：`cargo test completion::matcher` 7 项通过（含新增 1 项）；`cargo clippy --all-targets --all-features -- -D warnings` 零告警；`vue-tsc` + `vite build` 通过。需实机确认：AC1 `cd .co` + Tab 出现 `.cargo/`、`.config/` 一类候选；AC2 `cd ~/config/.` 列出该目录下隐藏条目；AC3 `cd `、`cd Work` 不含 `.` 开头条目；AC4 设置打开「补全包含隐藏文件」后 `cd ` 含隐藏条目；AC5 SSH 会话重复 AC1 现象一致。
+
 ## 2026-12-27 Tab 采用目录候选后续接下一层补全（本地 / SSH 一致）
 - 需求要点：`cd Workspace` 按 Tab 补成 `cd Workspace/` 后，浮层立刻列出该目录下的子目录候选，不再需要再敲一个字符才重新提示；本地与 SSH 远程表现一致；不按键不自动补 `/`；Esc / Alt+H 的关闭态语义与 Alt+Enter「采用并执行」不变。
 - 关键改动点：`frontend/src/components/TerminalCanvas.vue` 的 `acceptItem` 拆出续接分支——候选来自补全引擎、是目录且替换后的行以 `/` 结尾时，先清空上一层候选（防止防抖窗口内再按 Tab 用旧 token 区间重复采纳），再调用 `refreshSuggest()` 按新输入行重新请求；请求要等 150ms 防抖才发出，故先把 `engineActive`/`engineLoading` 挂上并 `updateHintPos()`，避免浮层整段消失再出现。历史命令、文件候选与 `acceptAndSubmitSuggest`（Alt+Enter / Alt+N）仍走 `dismissSuggest("accept")` 收起。后端与 IPC 未改，远程复用同一 `completion_complete` 链路。

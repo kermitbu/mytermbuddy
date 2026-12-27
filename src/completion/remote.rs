@@ -25,8 +25,8 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::{oneshot, Mutex as AsyncMutex};
 
 use super::matcher::{
-    common_prefix, join_display_path, looks_like_path, normalize_path, parse_path_query,
-    rank_entries, EntryInfo,
+    common_prefix, include_hidden, join_display_path, looks_like_path, normalize_path,
+    parse_path_query, rank_entries, EntryInfo,
 };
 use super::{
     candidates_from_ranked, fallback_candidates_from_frecency, scope_for, Completer,
@@ -509,7 +509,7 @@ impl Completer for RemoteDirCompleter {
             let freq = Arc::new(FrecencySnapshot::load(&frecency, &scope, dirs_only)?);
             let params = RankParams {
                 dirs_only,
-                show_hidden: request.show_hidden,
+                show_hidden: include_hidden(request.show_hidden, &pq.query),
                 query: pq.query,
                 display_prefix: pq.display_prefix,
                 dir_path: pq.dir_path.clone(),

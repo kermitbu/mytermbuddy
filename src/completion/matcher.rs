@@ -316,6 +316,20 @@ pub struct RankedCandidate {
     pub source: &'static str,
 }
 
+/// 判断本次补全是否纳入隐藏条目。
+///
+/// 设置开关打开时一律纳入；关闭时，只要用户正在输入的末段以 `.` 开头（`cd .co`、
+/// `cd ~/config/.`）也纳入——这类输入已经明确在敲点目录，再要求先去设置里开开关不合理。
+/// 末段为空或非点开头时仍只列非隐藏条目，避免 `cd ` 空参时列表被 `.cache`、`.config`
+/// 这类点目录挤占。
+///
+/// # 参数
+/// - `configured`：设置项 `suggestHiddenFiles` 的取值。
+/// - `query`：光标所在 token 的末段过滤词（可为空）。
+pub fn include_hidden(configured: bool, query: &str) -> bool {
+    configured || query.starts_with('.')
+}
+
 /// 对目录条目打分并排序。
 ///
 /// # 参数
@@ -498,6 +512,20 @@ pub fn common_prefix(values: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn include_hidden_needs_setting_or_dot_prefix() {
+        // 设置关闭：空参与非点开头都不列隐藏，避免 `cd ` 列表被点目录挤占
+        assert!(!include_hidden(false, ""));
+        assert!(!include_hidden(false, "Work"));
+        assert!(!include_hidden(false, "config"));
+        // 设置关闭但末段以 `.` 开头：说明用户正在敲点目录，纳入隐藏
+        assert!(include_hidden(false, "."));
+        assert!(include_hidden(false, ".co"));
+        // 设置打开：一律纳入
+        assert!(include_hidden(true, ""));
+        assert!(include_hidden(true, "Work"));
+    }
 
     #[test]
     fn split_token_handles_cursor_in_middle() {

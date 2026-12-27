@@ -181,7 +181,7 @@ const baseZh: Record<string, string> = {
   "settings.suggestMode.off": "关闭",
   "settings.suggestHiddenFiles.name": "补全包含隐藏文件",
   "settings.suggestHiddenFiles.desc":
-    "开启后，本地与 SSH 远程的目录/文件补全（cd 与路径参数）会列出以 . 开头的隐藏条目（Windows 上还包括隐藏属性条目）；默认关闭，保持候选列表清爽。",
+    "开启后，本地与 SSH 远程的目录/文件补全（cd 与路径参数）会列出以 . 开头的隐藏条目（Windows 上还包括隐藏属性条目）；关闭时保持候选列表清爽，但输入以 . 开头的末段（如 cd .co、cd ~/config/.）仍会提示隐藏条目。",
   "settings.shellEnhancement.name": "Shell 增强 (ble.sh)",
   "settings.shellEnhancement.desc":
     "为新建的 bash 会话（Windows 的 Git Bash、Linux / macOS 的 bash）自动 source ble.sh，提供语法高亮、补全增强等体验；zsh / fish 等其它 shell 不支持。开启后这些会话的补全与行内提示由 ble.sh 提供，MyTerm 自带的命令历史 / 目录候选浮层会关闭，避免两套提示重叠；密码候选不受影响。需将 blesh 放到内置资源 resources/blesh 或 ~/.local/share/blesh 等常见路径。",
@@ -516,7 +516,7 @@ const baseEn: Record<string, string> = {
   "settings.suggestMode.off": "Off",
   "settings.suggestHiddenFiles.name": "Include hidden files in completion",
   "settings.suggestHiddenFiles.desc":
-    "When enabled, local and SSH directory/file completion (cd and path arguments) includes dot-prefixed hidden entries (and Windows hidden-attribute entries). Off by default to keep the candidate list clean.",
+    "When enabled, local and SSH directory/file completion (cd and path arguments) includes dot-prefixed hidden entries (and Windows hidden-attribute entries). When off, the candidate list stays clean, yet a dot-prefixed last segment (e.g. cd .co, cd ~/config/.) still matches hidden entries.",
   "settings.shellEnhancement.name": "Shell enhancement (ble.sh)",
   "settings.shellEnhancement.desc":
     "Automatically source ble.sh for new bash sessions (Git Bash on Windows, bash on Linux / macOS) to get syntax highlighting and enhanced completion. Other shells such as zsh / fish are not supported. While enabled, completion and inline hints for these sessions come from ble.sh, so MyTerm's own command history / directory candidate overlay is turned off to avoid duplicate hints; password candidates are unaffected. Requires blesh in a common location such as the bundled resources/blesh or ~/.local/share/blesh.",
