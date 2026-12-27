@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-27 Tab 采用目录候选后续接下一层补全（本地 / SSH 一致）
+- 需求要点：`cd Workspace` 按 Tab 补成 `cd Workspace/` 后，浮层立刻列出该目录下的子目录候选，不再需要再敲一个字符才重新提示；本地与 SSH 远程表现一致；不按键不自动补 `/`；Esc / Alt+H 的关闭态语义与 Alt+Enter「采用并执行」不变。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 的 `acceptItem` 拆出续接分支——候选来自补全引擎、是目录且替换后的行以 `/` 结尾时，先清空上一层候选（防止防抖窗口内再按 Tab 用旧 token 区间重复采纳），再调用 `refreshSuggest()` 按新输入行重新请求；请求要等 150ms 防抖才发出，故先把 `engineActive`/`engineLoading` 挂上并 `updateHintPos()`，避免浮层整段消失再出现。历史命令、文件候选与 `acceptAndSubmitSuggest`（Alt+Enter / Alt+N）仍走 `dismissSuggest("accept")` 收起。后端与 IPC 未改，远程复用同一 `completion_complete` 链路。
+- 约束与权衡：不改后端引擎、不改候选来源合并与排序、不新增快捷键（沿用 Tab / →）、不触碰 16ms 渲染热路径；续接后仍不进「关闭态」，Enter 依旧原样透传给 shell，不受候选列表拦截；目录为空时沿用既有「无候选」空态。
+- 知识同步：`.agents/knowledge/frontend-map.md` 的 `TerminalCanvas` 补全交互描述补「采用目录候选后续接下一层、历史与文件候选仍收起」。
+- 验证：本机无 `npm`，改用随附 node 运行时执行 `node ./node_modules/vue-tsc/bin/vue-tsc.js`（零 error）与 `node ./node_modules/vite/bin/vite.js build`（构建通过）；Rust 未改动。需实机确认：AC1 `cd Workspace` + Tab → 行变 `cd Workspace/` 并列出 GoWork/、PythonWork/、RustWork/、ShellWork/；AC2 接着 ↓ 选中并 → 采用后行变 `cd Workspace/PythonWork/`；AC3 进入无子目录的目录按 Tab 采纳后显示「无候选」且不残留旧候选；AC4 采用历史候选（`ls` → `ls -la`）后浮层照旧收起；AC5 目录候选按 Alt+Enter 采用并执行正常、无二次弹层；AC6 SSH 远程会话同上；AC7 Enter 提交与历史登记不回归。
+
 ## 2026-12-26 新增场景感知智能提示：本地/远程目录文件补全（fish 风格）
 - 需求要点：覆盖本地与 SSH 远程的命令行上下文补全；`cd` 补目录，其它命令路径参数补文件+目录；fish 风格 ghost text + 下拉候选；远程需缓存秒回、SFTP 回源、超时降级与 cd 后预取；确认键位为「候选可见时 Tab 接管（公共前缀/采用），无候选透传 shell，Enter 保持提交」；ghost 模式同时展示幽灵与候选菜单；新增 `lru` 依赖；复用会话 russh 连接 + 常驻 SFTP 会话。
 - 关键改动点：新增 `src/completion/{mod,matcher,frecency,local,remote}.rs`（`Completer` trait + 命令→补全器注册表；统一 `CompletionRequest/Response/Update`；matcher 路径拆解、前缀/子串/子序列/Levenshtein 排序、隐藏过滤与公共前缀；frecency 表 `completion_frecency` 持久化；远程按 `host_id:path` 的 `lru` 256 容量 + 30s TTL 缓存，复用会话 russh Handle 的常驻 SFTP 会话，缓存命中秒回 + 后台回源、未命中 300ms 超时 frecency 兜底、首屏 30 + 分片流式 `completion-updated`，cd 成功 `completion_prefetch` 预取一级子项）；`main.rs` 注入 `CompletionState` 并注册 3 个命令；`local_fs.rs` 暴露 `list_dir`/`cd_list_path`；`config.rs`/`configStore.ts`/`SettingsPage.vue`/i18n 新增 `suggestHiddenFiles` 并更新 `suggestMode` 说明；`TerminalCanvas.vue` 接入 150ms 防抖、requestId 竞态过滤、事件合并、候选图标/加载/空态、公共前缀与 Tab 接管、采纳记录 frecency、cd 后预取；`nerdIcons.ts` 新增 folder/file 图标；`docs/KEYMAP.md` 同步键位。

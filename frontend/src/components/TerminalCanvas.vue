@@ -4349,14 +4349,36 @@ const recordCompletionUsage = (item: SuggestItem) => {
   }).catch(() => {});
 };
 
-/** 采用任意候选项：只把光标后缺失的后半段写入 PTY，避免重复发送已输入的字符 */
+/**
+ * 采用任意候选项：只把光标后缺失的后半段写入 PTY，避免重复发送已输入的字符。
+ *
+ * 目录候选（补全引擎给出、替换值以 `/` 结尾）采用后不收起浮层，而是按新的输入行
+ * 立刻续接下一层：`cd Workspace` 按 Tab 补成 `cd Workspace/` 后直接列出子目录，
+ * 不必再敲一个字符才重新提示。本地与 SSH 远程走同一分支（引擎两侧协议一致）。
+ * 历史命令、文件候选与「采用并执行」（acceptAndSubmitSuggest）仍按原样收起。
+ */
 const acceptItem = (item: SuggestItem | null | undefined) => {
   if (!props.sessionId || !item) return;
   onActualInput();
   const { suffix, nextLine } = suggestionApply(item);
   lineBuf = nextLine;
   recordCompletionUsage(item);
-  dismissSuggest("accept");
+  const continueDeeper = !!item.engine && !!item.isDir && nextLine.endsWith("/");
+  if (continueDeeper) {
+    // 先清掉上一层候选：防抖窗口内再按 Tab 时不能拿旧 token 区间重复采纳
+    suggestions.value = [];
+    sugIndex.value = -1;
+    ghostItem.value = null;
+    refreshSuggest();
+    // 请求要等防抖结束才发出，先把加载态挂上，避免浮层整段消失再出现
+    if (engineTimer !== null) {
+      engineActive.value = true;
+      engineLoading.value = true;
+      updateHintPos();
+    }
+  } else {
+    dismissSuggest("accept");
+  }
   if (suffix) {
     // 保存写入 Promise：紧接着的 Enter 排在其后才不会提交半截命令，
     // 但等待有上限（见 ENTER_WRITE_TIMEOUT_MS），IPC 挂起也不吞掉第一次回车
