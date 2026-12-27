@@ -51,12 +51,12 @@ const baseZh: Record<string, string> = {
   "statusBar.none": "无",
 
   // ===== 标题栏 =====
-  "titleBar.about": "关于 MyTerm",
+  "titleBar.about": "关于 MyTermBuddy",
   "titleBar.menu": "应用菜单",
   "titleBar.menu.commandPalette": "命令中心",
   "titleBar.menu.settings": "设置",
   "titleBar.menu.checkUpdate": "检查更新",
-  "titleBar.menu.quit": "退出 MyTerm",
+  "titleBar.menu.quit": "退出 MyTermBuddy",
   "titleBar.showActivityBar": "显示活动栏",
   "titleBar.hideActivityBar": "隐藏活动栏",
   "titleBar.showLeftSidebar": "显示主侧栏",
@@ -114,7 +114,7 @@ const baseZh: Record<string, string> = {
   "settings.navAria": "设置分类",
   "settings.reset": "恢复默认设置",
   "settings.saveError": "保存失败：{msg}",
-  "settings.saveHint": "配置自动保存到 ~/.myterm/config.yaml",
+  "settings.saveHint": "配置自动保存到 ~/.mytermbuddy/config.yaml",
   "settings.section.appearance": "外观",
   "settings.section.theme": "主题",
   "settings.section.terminal": "终端",
@@ -182,7 +182,7 @@ const baseZh: Record<string, string> = {
   "settings.suggestMode.off": "关闭",
   "settings.shellEnhancement.name": "Shell 增强 (ble.sh)",
   "settings.shellEnhancement.desc":
-    "为新建的 bash 会话（Windows 的 Git Bash、Linux / macOS 的 bash）自动 source ble.sh，提供语法高亮、补全增强等体验；zsh / fish 等其它 shell 不支持。开启后这些会话的补全与行内提示由 ble.sh 提供，MyTerm 自带的命令历史 / 目录候选浮层会关闭，避免两套提示重叠；密码候选不受影响。需将 blesh 放到内置资源 resources/blesh 或 ~/.local/share/blesh 等常见路径。",
+    "为新建的 bash 会话（Windows 的 Git Bash、Linux / macOS 的 bash）自动 source ble.sh，提供语法高亮、补全增强等体验；zsh / fish 等其它 shell 不支持。开启后这些会话的补全与行内提示由 ble.sh 提供，MyTermBuddy 自带的命令历史 / 目录候选浮层会关闭，避免两套提示重叠；密码候选不受影响。需将 blesh 放到内置资源 resources/blesh 或 ~/.local/share/blesh 等常见路径。",
   "settings.diagnostics.name": "诊断日志（黑匣子）",
   "settings.diagnostics.desc":
     "开启后才记录诊断事件（前端光标/缩放/快照 + 后端窗口缩放、终端数据流等埋点），用于排查光标错位、换屏渲染等问题；默认关闭，零开销。开启后终端右键菜单才会出现「标记光标异常 / 导出光标诊断日志」两项，复现问题后点「标记光标异常」即可拿到文件。",
@@ -249,7 +249,7 @@ const baseZh: Record<string, string> = {
     "0 = 不主动保活，连接是否断开由服务器的空闲策略决定；-1 = 永久保持（客户端定期发心跳，永不主动断开）；正数 = 每隔多少秒发一次心跳，连续 3 次无响应才判定连接失效。范围 -1~3600，默认 0；对新建连接生效，已连接的会话需重连。",
 
   // ===== 设置页：X11 转发 =====
-  "settings.x11.notePrefix": "MyTerm 不内置 X Server（GPL，需自行下载安装：",
+  "settings.x11.notePrefix": "MyTermBuddy 不内置 X Server（GPL，需自行下载安装：",
   "settings.x11.download": "下载 VcXsrv 21.1.16.1（noadmin）",
   "settings.x11.noteSuffix": "）。填入 vcxsrv.exe 路径后即可使用 X11 转发。",
   "settings.x11.path.name": "X Server 路径（vcxsrv.exe）",
@@ -353,7 +353,7 @@ const baseZh: Record<string, string> = {
   // ===== 设置页：系统集成 =====
   "settings.system.rightMenu.name": "资源管理器右键菜单",
   "settings.system.rightMenu.desc":
-    "在文件夹或其空白处右键显示「在此目录打开 MyTerm」；点击后在当前窗口新建终端 tab，并直接以该目录为起始工作目录。",
+    "在文件夹或其空白处右键显示「在此目录打开 MyTermBuddy」；点击后在当前窗口新建终端 tab，并直接以该目录为起始工作目录。",
   "settings.system.rightMenu.toggle": "启用/禁用右键菜单",
   // 数据目录：配置、数据库与加密机密的位置
   "settings.system.dataDir.name": "数据目录",
@@ -397,12 +397,12 @@ const baseEn: Record<string, string> = {
   "statusBar.none": "None",
 
   // ===== Title bar =====
-  "titleBar.about": "About MyTerm",
+  "titleBar.about": "About MyTermBuddy",
   "titleBar.menu": "Application menu",
   "titleBar.menu.commandPalette": "Command center",
   "titleBar.menu.settings": "Settings",
   "titleBar.menu.checkUpdate": "Check for Updates",
-  "titleBar.menu.quit": "Quit MyTerm",
+  "titleBar.menu.quit": "Quit MyTermBuddy",
   "titleBar.showActivityBar": "Show activity bar",
   "titleBar.hideActivityBar": "Hide activity bar",
   "titleBar.showLeftSidebar": "Show primary sidebar",
@@ -461,7 +461,7 @@ const baseEn: Record<string, string> = {
   "settings.navAria": "Settings categories",
   "settings.reset": "Restore defaults",
   "settings.saveError": "Save failed: {msg}",
-  "settings.saveHint": "Settings are saved automatically to ~/.myterm/config.yaml",
+  "settings.saveHint": "Settings are saved automatically to ~/.mytermbuddy/config.yaml",
   "settings.section.appearance": "Appearance",
   "settings.section.theme": "Themes",
   "settings.section.terminal": "Terminal",
@@ -536,7 +536,7 @@ const baseEn: Record<string, string> = {
   "settings.suggestMode.off": "Off",
   "settings.shellEnhancement.name": "Shell enhancement (ble.sh)",
   "settings.shellEnhancement.desc":
-    "Automatically source ble.sh for new bash sessions (Git Bash on Windows, bash on Linux / macOS) to get syntax highlighting and enhanced completion. Other shells such as zsh / fish are not supported. While enabled, completion and inline hints for these sessions come from ble.sh, so MyTerm's own command history / directory candidate overlay is turned off to avoid duplicate hints; password candidates are unaffected. Requires blesh in a common location such as the bundled resources/blesh or ~/.local/share/blesh.",
+    "Automatically source ble.sh for new bash sessions (Git Bash on Windows, bash on Linux / macOS) to get syntax highlighting and enhanced completion. Other shells such as zsh / fish are not supported. While enabled, completion and inline hints for these sessions come from ble.sh, so MyTermBuddy's own command history / directory candidate overlay is turned off to avoid duplicate hints; password candidates are unaffected. Requires blesh in a common location such as the bundled resources/blesh or ~/.local/share/blesh.",
   "settings.diagnostics.name": "Diagnostics log (black box)",
   "settings.diagnostics.desc":
     "Records diagnostic events (frontend cursor/zoom/snapshot and backend window resize, terminal data flow) to investigate cursor misalignment and screen rendering issues. Off by default and zero-cost. The terminal context menu shows \"Mark cursor issue\" and \"Export cursor diagnostics\" only while this is on; after reproducing a problem, use \"Mark cursor issue\" to get the file.",
@@ -607,7 +607,7 @@ const baseEn: Record<string, string> = {
     "0 = no client keepalive; the server's idle policy decides whether the connection is dropped. -1 = keep alive forever (the client sends heartbeats and never disconnects on its own). A positive value = send a heartbeat every N seconds; the connection is closed only after 3 unanswered heartbeats. Range -1..3600, default 0; applies to new connections, reconnect existing sessions to take effect.",
 
   // ===== Settings: X11 forwarding =====
-  "settings.x11.notePrefix": "MyTerm does not bundle an X server (GPL — install it yourself: ",
+  "settings.x11.notePrefix": "MyTermBuddy does not bundle an X server (GPL — install it yourself: ",
   "settings.x11.download": "Download VcXsrv 21.1.16.1 (noadmin)",
   "settings.x11.noteSuffix": "). Fill in the vcxsrv.exe path to enable X11 forwarding.",
   "settings.x11.path.name": "X server path (vcxsrv.exe)",
@@ -723,7 +723,7 @@ const baseEn: Record<string, string> = {
   // ===== Settings: system integration =====
   "settings.system.rightMenu.name": "Explorer context menu",
   "settings.system.rightMenu.desc":
-    "Right-click a folder or its background to see \"Open MyTerm here\"; clicking it creates a terminal tab in the current window starting in that directory.",
+    "Right-click a folder or its background to see \"Open MyTermBuddy here\"; clicking it creates a terminal tab in the current window starting in that directory.",
   "settings.system.rightMenu.toggle": "Enable/disable the context menu",
   // Data directory: where config, database and encrypted secrets live
   "settings.system.dataDir.name": "Data directory",
@@ -756,7 +756,7 @@ const enUS: Record<string, string> = {
 };
 
 /** 语言缓存键：config.yaml 是权威来源，但首帧 IPC 不可用，这里同步读上次的语言避免中文闪一下 */
-const LOCALE_CACHE_KEY = "myterm:locale";
+const LOCALE_CACHE_KEY = "mytermbuddy:locale";
 
 /**
  * 上次使用的界面语言（同步读 localStorage）。

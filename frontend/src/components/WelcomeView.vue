@@ -76,7 +76,7 @@ const newLocalTerminal = () => pane.openDefaultTerminal();
 <template>
   <div class="main-placeholder">
     <div class="welcome-head">
-      <h1>MyTerm</h1>
+      <h1>MyTermBuddy</h1>
       <p class="welcome-desc">{{ t("welcome.desc") }}</p>
     </div>
     <!-- 空态主操作：把「添加主机」提到最显眼处，避免入口藏在侧栏 hover 里 -->

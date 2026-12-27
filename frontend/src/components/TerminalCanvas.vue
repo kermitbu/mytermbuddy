@@ -112,7 +112,7 @@ const props = defineProps<{
   active: boolean;
   /** shell 种类（"powershell"/"cmd"/…），本地环境主机必有；透传给 create_session 启动正确 shell */
   shell?: string;
-  /** 本地 shell 起始工作目录（资源管理器右键「用 MyTerm 打开」传入），缺省用 shell 默认目录 */
+  /** 本地 shell 起始工作目录（资源管理器右键「用 MyTermBuddy 打开」传入），缺省用 shell 默认目录 */
   cwd?: string;
   /** 归属主机 id（如 `local-powershell`），透传给 create_session 以登记会话到对应主机 */
   hostId?: string;
@@ -6779,14 +6779,14 @@ const showActionTip = (m: string) => {
   actionTipTimer = window.setTimeout(() => (actionTip.value = ""), 2600);
 };
 
-/** 默认文件名：myterm-<会话名>-<YYYYMMDD-HHmmss>.txt；会话名里的路径非法字符替换成 - */
+/** 默认文件名：mytermbuddy-<会话名>-<YYYYMMDD-HHmmss>.txt；会话名里的路径非法字符替换成 - */
 const exportTextFileName = (): string => {
   const pad = (n: number) => String(n).padStart(2, "0");
   const d = new Date();
   const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
   const raw = (props.sessionName || shellLabel(currentShell.value) || "session").trim();
   const safe = raw.replace(/[\\/:*?"<>|\s]+/g, "-").replace(/^-+|-+$/g, "");
-  return `myterm-${safe || "session"}-${stamp}.txt`;
+  return `mytermbuddy-${safe || "session"}-${stamp}.txt`;
 };
 
 /**

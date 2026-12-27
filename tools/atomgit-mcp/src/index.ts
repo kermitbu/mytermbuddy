@@ -45,7 +45,7 @@ const server = new McpServer({ name: "atomgit-mcp", version: "0.1.0" });
 
 const repoSchema = {
   owner: z.string().optional().describe("仓库所属空间地址（如 kermitbuxk）；默认读取 ATOMGIT_OWNER"),
-  repo: z.string().optional().describe("仓库路径（如 myterm）；默认读取 ATOMGIT_REPO"),
+  repo: z.string().optional().describe("仓库路径（如 mytermbuddy）；默认读取 ATOMGIT_REPO"),
 };
 
 type ToolResult = {
@@ -256,7 +256,7 @@ server.registerTool(
   {
     title: "一键发版",
     description:
-      "组合操作：确保 Tag 存在 → 创建或更新 Release → 依次上传构建产物。适合把 MyTerm 安装包一次性发布到 AtomGit。",
+      "组合操作：确保 Tag 存在 → 创建或更新 Release → 依次上传构建产物。适合把 MyTermBuddy 安装包一次性发布到 AtomGit。",
     inputSchema: {
       ...repoSchema,
       tag_name: z.string().min(1).describe("版本标签名，如 v0.8.3"),

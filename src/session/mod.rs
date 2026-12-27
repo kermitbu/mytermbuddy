@@ -1036,7 +1036,7 @@ pub fn create_session(
             }
             None => {
                 return Err(
-                    "未找到 gsudo，无法以管理员身份启动 CMD。请将 gsudo.exe 放入应用目录/PATH，或以管理员身份运行 MyTerm。"
+                    "未找到 gsudo，无法以管理员身份启动 CMD。请将 gsudo.exe 放入应用目录/PATH，或以管理员身份运行 MyTermBuddy。"
                         .into(),
                 )
             }

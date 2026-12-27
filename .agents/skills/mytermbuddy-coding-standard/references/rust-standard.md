@@ -1,4 +1,4 @@
-# MyTerm Rust 编码规范
+# MyTermBuddy Rust 编码规范
 
 > 本文在通用 Rust 编写规范基础上，补充「AI 编码助手行为约束」：凡与本规范冲突的 AI 默认习惯，一律以本规范为准。
 > 技术栈：**Tauri 2.x** + Vue 3（前端 DOM 布局）+ Canvas 2D（终端绘制）+ Rust 后端（alacritty_terminal + russh + portable-pty + tokio）。
@@ -70,7 +70,7 @@ TerminalCanvas 组件不知道 PTY、不知道 SSH、不知道本地文件树。
 
 ### 1.7 Config 统一反序列化
 
-`Arc<Config>`（`ConfigState`）全局共享，serde 反序列化一份 `config.yaml`（可执行文件同级优先，其次 `~/.myterm/`），所有模块读同一份。**禁止**各模块自己加载配置文件副本、**禁止**硬编码配置值散落在代码里；新增可配置项须加进 `config.yaml` 字段并在设置页暴露。
+`Arc<Config>`（`ConfigState`）全局共享，serde 反序列化一份 `config.yaml`（可执行文件同级优先，其次 `~/.mytermbuddy/`），所有模块读同一份。**禁止**各模块自己加载配置文件副本、**禁止**硬编码配置值散落在代码里；新增可配置项须加进 `config.yaml` 字段并在设置页暴露。
 
 ---
 

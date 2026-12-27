@@ -2,7 +2,7 @@
 /**
  * SettingsPage —— 主区设置页面（VSCode 风格独立 Tab 页）
  *
- * 所有设置项直连 configStore（~/.myterm/config.yaml），改动即生效并防抖落盘：
+ * 所有设置项直连 configStore（~/.mytermbuddy/config.yaml），改动即生效并防抖落盘：
  * - 外观：界面语言 / 界面字号 / 终端字号 / 光标样式 / 光标闪烁 / 行号 / 时间戳
  * - 主题：配色卡片网格（界面色板 + 终端 ANSI 色条），点击即生效
  * - 终端：回滚行数 / 复制去尾随空白 / 关闭运行中会话二次确认 / 默认 shell

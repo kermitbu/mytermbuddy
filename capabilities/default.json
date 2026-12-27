@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "MyTerm 主窗口默认权限：窗口控制 + 拖拽",
+  "description": "MyTermBuddy 主窗口默认权限：窗口控制 + 拖拽",
   "windows": ["main"],
   "permissions": [
     "core:default",

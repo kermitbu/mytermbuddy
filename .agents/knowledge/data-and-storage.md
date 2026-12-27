@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | 1 | 便携（绿色）模式 | 可执行程序同级存在 `.config/` 目录；或兼容旧约定，同级存在 `config.yaml` | 设置页不可修改数据目录 |
 | 2 | 自定义目录 | `app_config_dir/data-dir.txt` 记录了一个可用目录 | 设置页「系统集成 → 数据目录」写入，下次启动生效 |
-| 3 | 默认目录 | 以上均不满足 | `~/.myterm` |
+| 3 | 默认目录 | 以上均不满足 | `~/.mytermbuddy` |
 
 `data-dir.txt` 存放在 `app_config_dir` 而非数据目录，避免数据目录无法自记录。`set_data_dir` 只写记录文件，运行中不迁移数据。
 
@@ -17,13 +17,13 @@
 | 路径（相对数据目录） | 格式 | 写入方 | 内容 |
 | --- | --- | --- | --- |
 | `config.yaml` | YAML | `config.rs` | 应用配置；写临时文件再 rename，避免半截文件；字段全部 `#[serde(default)]` |
-| `myterm.db` | SQLite | `db.rs` 共享连接 + `feedback.rs` | 业务数据，多表共存；旧文件名 `history.db` 首次打开前整体改名 |
+| `mytermbuddy.db` | SQLite | `db.rs` 共享连接 + `feedback.rs` | 业务数据，多表共存；旧文件名 `history.db` 首次打开前整体改名 |
 | `secrets/secrets.bin` | 二进制密文 | `secrets.rs` | AES-256-GCM 加密的 JSON KV 映射 |
 | `secrets/master.key` | 32 字节 | `secrets.rs` | 主密钥，与密文同目录保存 |
 | `skills/` | Markdown | 用户维护 | AI 模式技能：`<技能名>/SKILL.md` 或 `<技能名>.md`，带 frontmatter `name` / `description` |
 | `backup/data-<旧版本>-<时间戳>/` | 目录 | `config.rs` | 数据版本升级时归档的旧业务数据 |
 
-1.0.0 起版本标记从独立的 `data.version` 文件并入 `myterm.db` 的 `PRAGMA user_version`（整数编码 `major*1_000_000 + minor*1_000 + patch`，0 视为旧库无标记），固定连接从 `pinned.json` 并入 `pinned_connections` 表；升级时旧文件随其它业务数据一并进入 `backup/`，无需迁移代码。
+1.0.0 起版本标记从独立的 `data.version` 文件并入 `mytermbuddy.db` 的 `PRAGMA user_version`（整数编码 `major*1_000_000 + minor*1_000 + patch`，0 视为旧库无标记），固定连接从 `pinned.json` 并入 `pinned_connections` 表；升级时旧文件随其它业务数据一并进入 `backup/`，无需迁移代码。
 | `logs/` | 目录 | 日志/诊断 | 数据重置时保留 |
 | `cursor-trace.log` | 文本 | `cursor_trace.rs` | 只在开启诊断并导出时写入 |
 
@@ -35,7 +35,7 @@
 
 - 仅应用主版本（x）变化时触发；次版本（y）与补丁（z）变化沿用数据（各表 `ensure_schema` 会对旧库补列，配置文件有键迁移）。
 - 业务数据（主机、历史、快速命令、固定连接、配置）移入 `backup/data-<旧版本>-<时间戳>/`，不直接删除。
-- 版本标记存于 `myterm.db` 的 `PRAGMA user_version`，随业务库一并进入 `backup/`；`secrets/`、`logs/` 原地保留。
+- 版本标记存于 `mytermbuddy.db` 的 `PRAGMA user_version`，随业务库一并进入 `backup/`；`secrets/`、`logs/` 原地保留。
 - 旧库 `user_version = 0`（含 ≤0.11.x 未写过该值的库）视为需要升级。
 
 ## SQLite 表归属

@@ -167,7 +167,7 @@ mod tests {
 
     /// 每个用例独立的临时目录（与 config.rs 的单测同一策略，避免并行测试互相干扰）
     fn temp_dir(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("myterm-skills-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mytermbuddy-skills-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -233,6 +233,6 @@ mod tests {
 
     #[test]
     fn missing_dir_loads_nothing() {
-        assert!(load_skills(&std::env::temp_dir().join("myterm-skills-missing-none")).is_empty());
+        assert!(load_skills(&std::env::temp_dir().join("mytermbuddy-skills-missing-none")).is_empty());
     }
 }

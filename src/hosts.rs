@@ -1,7 +1,7 @@
 //! hosts —— 用户管理的主机连接配置持久化（SQLite）
 //!
 //! 定位：会话面板的主机清单（新建 / 编辑 / 删除 / 分组）以数据库中的 `hosts` 表为准。
-//! 与命令历史共用同一个 `myterm.db` 文件（见 `config::DB_FILE`），按模块分表；
+//! 与命令历史共用同一个 `mytermbuddy.db` 文件（见 `config::DB_FILE`），按模块分表；
 //! Rust `SessionManager` 只维护运行期的会话与连接状态，不持有主机配置。
 //!
 //! 表结构：`hosts` 存主机 id、展示名、备注、分组路径、类型、地址 / 端口 / 用户名、认证方式、
@@ -584,7 +584,7 @@ mod tests {
             icon_color: "#89b4fa".into(),
             x11_forwarding: false,
             x11_display: String::new(),
-            default_path: "~/projects/myterm".into(),
+            default_path: "~/projects/mytermbuddy".into(),
             password: "secret".into(),
             key_data: String::new(),
             key_passphrase: String::new(),
@@ -611,7 +611,7 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name, "测试机");
         assert_eq!(rows[0].remark, "华东区测试环境");
-        assert_eq!(rows[0].default_path, "~/projects/myterm");
+        assert_eq!(rows[0].default_path, "~/projects/mytermbuddy");
         assert_eq!(rows[0].group_path, "测试/华东");
         assert_eq!(rows[0].port, 2222);
         assert_eq!(rows[0].icon, Some(0xf17c));
@@ -736,7 +736,7 @@ mod tests {
         assert_eq!(arr[0]["hostType"], "ssh");
         assert_eq!(arr[0]["authMethod"], "password");
         assert_eq!(arr[0]["password"], "secret");
-        assert_eq!(arr[0]["defaultPath"], "~/projects/myterm");
+        assert_eq!(arr[0]["defaultPath"], "~/projects/mytermbuddy");
         assert_eq!(arr[0]["icon"], 0xf17c);
         assert_eq!(arr[0]["iconColor"], "#89b4fa");
         assert_eq!(arr[1]["keyData"], "-----BEGIN KEY-----");

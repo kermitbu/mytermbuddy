@@ -1,6 +1,6 @@
 # atomgit-mcp
 
-AtomGit 发版 MCP 服务（stdio）。把「打标签 → 建 Release → 上传安装包」收敛成一次工具调用，让 AI 直接帮你把 MyTerm 发布到 AtomGit。
+AtomGit 发版 MCP 服务（stdio）。把「打标签 → 建 Release → 上传安装包」收敛成一次工具调用，让 AI 直接帮你把 MyTermBuddy 发布到 AtomGit。
 
 ## 前置条件
 
@@ -26,7 +26,7 @@ npm run build     # 产物：dist/index.js
 | --- | --- | --- |
 | `ATOMGIT_TOKEN` | 写操作必填 | AtomGit 个人访问令牌，只放在 MCP 配置的环境变量里，不要写进仓库 |
 | `ATOMGIT_OWNER` | 可选 | 仓库所属空间地址，如 `kermitbuxk` |
-| `ATOMGIT_REPO` | 可选 | 仓库路径，如 `myterm` |
+| `ATOMGIT_REPO` | 可选 | 仓库路径，如 `mytermbuddy` |
 | `ATOMGIT_API_BASE` | 可选 | 默认 `https://api.atomgit.com` |
 
 `owner` / `repo` 也可以不配环境变量，改为每次工具调用时传参。
@@ -38,7 +38,7 @@ npm run build     # 产物：dist/index.js
 ```bash
 ATOMGIT_TOKEN=你的个人访问令牌
 ATOMGIT_OWNER=kermit-buxk
-ATOMGIT_REPO=myterm
+ATOMGIT_REPO=mytermbuddy
 ```
 
 这样令牌只落在本地文件里，客户端 MCP 配置中不需要出现任何密钥。
@@ -58,7 +58,7 @@ ATOMGIT_REPO=myterm
 }
 ```
 
-需要在客户端里直接传变量而不是用 `.env.local` 时，再追加 `"env": { "ATOMGIT_TOKEN": "...", "ATOMGIT_OWNER": "...", "ATOMGIT_REPO": "myterm" }`。
+需要在客户端里直接传变量而不是用 `.env.local` 时，再追加 `"env": { "ATOMGIT_TOKEN": "...", "ATOMGIT_OWNER": "...", "ATOMGIT_REPO": "mytermbuddy" }`。
 
 Windows 下把 `args` 里的路径换成 `C:/.../tools/atomgit-mcp/dist/index.js` 这样的正斜杠形式，并确认 `node` 在 PATH 中（nvm 用户建议直接写 node.exe 的绝对路径）。
 
@@ -86,7 +86,7 @@ Windows 下把 `args` 里的路径换成 `C:/.../tools/atomgit-mcp/dist/index.js
 1. 推送代码与远端：
 
    ```bash
-   git remote add atomgit https://atomgit.com/你的空间地址/myterm.git
+   git remote add atomgit https://atomgit.com/你的空间地址/mytermbuddy.git
    git push atomgit main
    ```
 
@@ -97,11 +97,11 @@ Windows 下把 `args` 里的路径换成 `C:/.../tools/atomgit-mcp/dist/index.js
    ```
    publish_release({
      tag_name: "v0.8.3",
-     name: "MyTerm 0.8.3",
+     name: "MyTermBuddy 0.8.3",
      body: "本次更新说明……",
      release_status: "latest",
      files: [
-       { path: "/home/kermit/Workspace/RustWork/myterm/target/release/bundle/nsis/MyTerm_0.8.3_x64-setup.exe" }
+       { path: "/home/kermit/Workspace/RustWork/myterm/target/release/bundle/nsis/MyTermBuddy_0.8.3_x64-setup.exe" }
      ]
    })
    ```

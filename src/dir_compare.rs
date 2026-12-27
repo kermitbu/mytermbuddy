@@ -1068,7 +1068,7 @@ async fn path_exists(
 /// 探测用的临时链接名：`进程 id + 单调序号`，避免并发探测互相踩到同一个名字。
 fn link_probe_name() -> String {
     let seq = NEXT_PROBE_ID.fetch_add(1, Ordering::Relaxed);
-    format!(".myterm-link-probe-{}-{seq}", std::process::id())
+    format!(".mytermbuddy-link-probe-{}-{seq}", std::process::id())
 }
 
 /// 探测目标端能否建链：远端在目标根下建一个临时链接后立刻删除；本机 Unix 恒支持，
@@ -1100,7 +1100,7 @@ async fn probe_link_support(
     let probe = join_child(target_root, &link_probe_name());
     // SFTP 建链的参数顺序是 (目标字符串, 链接路径)
     if sftp
-        .symlink("myterm-link-probe", probe.as_str())
+        .symlink("mytermbuddy-link-probe", probe.as_str())
         .await
         .is_err()
     {
@@ -1114,7 +1114,7 @@ async fn probe_link_support(
 #[cfg(windows)]
 fn probe_local_link(root: &str) -> bool {
     let probe = Path::new(root).join(link_probe_name());
-    if std::os::windows::fs::symlink_file("myterm-link-probe", &probe).is_err() {
+    if std::os::windows::fs::symlink_file("mytermbuddy-link-probe", &probe).is_err() {
         return false;
     }
     let _ = std::fs::remove_file(&probe);
@@ -1971,7 +1971,7 @@ mod tests {
     /// 递归展开必须收集目录下的全部层级，且隐藏项**始终**复制（隐藏开关只影响列表展示）。
     #[tokio::test]
     async fn expand_dirs_collects_nested_local_files() {
-        let root = std::env::temp_dir().join(format!("myterm-dc-expand-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("mytermbuddy-dc-expand-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("folder/sub")).unwrap();
         std::fs::create_dir_all(root.join("folder/.hidden")).unwrap();
@@ -2001,7 +2001,7 @@ mod tests {
     #[tokio::test]
     async fn expand_dirs_handles_symlinks_per_mode() {
         use std::os::unix::fs::symlink;
-        let root = std::env::temp_dir().join(format!("myterm-dc-link-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("mytermbuddy-dc-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("src/real")).unwrap();
         std::fs::write(root.join("src/a.txt"), b"a").unwrap();

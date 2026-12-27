@@ -9,8 +9,8 @@
 type FocusTarget = "search" | "command-history";
 
 const EVENTS: Record<FocusTarget, string> = {
-  search: "myterm:focus-search",
-  "command-history": "myterm:focus-history",
+  search: "mytermbuddy:focus-search",
+  "command-history": "mytermbuddy:focus-history",
 };
 
 /** 超过该时长未消费的请求视为过期，避免面板早已挂载时残留到下次打开误聚焦 */

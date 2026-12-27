@@ -552,7 +552,7 @@ fn resolve_command(shell: ShellKind, exec_override: &Option<String>) -> CommandB
 }
 
 /// 按空白切分命令行，但双引号内的空白保留（允许可执行路径含空格，如
-/// `"C:\Program Files\MyTerm\resources\gsudo.exe" cmd.exe`）。
+/// `"C:\Program Files\MyTermBuddy\resources\gsudo.exe" cmd.exe`）。
 fn split_cmd(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -731,7 +731,7 @@ pub struct LocalSessionSpec {
     pub exec_override: Option<String>,
     pub cols: u16,
     pub rows: u16,
-    /// shell 起始工作目录（资源管理器右键「用 MyTerm 打开」传入）；
+    /// shell 起始工作目录（资源管理器右键「用 MyTermBuddy 打开」传入）；
     /// 仅当路径确实存在且为目录时生效，无效路径回退 shell 默认目录，避免启动失败
     pub cwd: Option<String>,
     /// 回滚历史行数上限（来自 config.scrollbackLines）

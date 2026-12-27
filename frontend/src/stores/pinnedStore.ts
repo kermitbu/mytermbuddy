@@ -7,7 +7,7 @@
  * 会话被动结束（断线、应用退出触发的 session-ended）不删快照，留待下次启动恢复。
  *
  * 数据流：
- * - 固定：右键连接 → 按当前 tab 建快照落库（myterm.db 的 pinned_connections，经 Rust command）；
+ * - 固定：右键连接 → 按当前 tab 建快照落库（mytermbuddy.db 的 pinned_connections，经 Rust command）；
  * - 运行期同步（事件驱动）：改名由 paneStore.renameTab 派发 SESSION_META_EVENT(title)，
  *   改目录由 termRegistry.setSessionCwd（TerminalCanvas 的 cd 跟踪）派发 SESSION_META_EVENT(cwd)，
  *   本 store 单点监听后即时更新对应快照并落盘——无需各 UI 入口手动调用，改完即写盘；
@@ -17,7 +17,7 @@
  *   主机暂不可用时快照原样保留，不因一次性恢复失败而丢失收藏。
  *
  * 为什么不用 config.yaml：config.yaml 每次保存由带注释模板整体重写，高频变动的固定数据
- * 会把模板搅乱；改用 myterm.db 单行快照表 pinned_connections，与全应用共享连接（Rust 侧 pinned.rs）。
+ * 会把模板搅乱；改用 mytermbuddy.db 单行快照表 pinned_connections，与全应用共享连接（Rust 侧 pinned.rs）。
  */
 import { defineStore } from "pinia";
 import { reactive, ref } from "vue";

@@ -3,10 +3,10 @@
  *
  * 两类提示：
  * - Bash / Readline 的行编辑、历史扩展、进程控制、补全（仅在 bash 类会话下出现）；
- * - MyTerm 自身快捷键，实时取自 `configStore.config.shortcuts`，用户改键后提示跟着变。
+ * - MyTermBuddy 自身快捷键，实时取自 `configStore.config.shortcuts`，用户改键后提示跟着变。
  *
  * 准确性约定：应用已占用的组合键（默认如 Ctrl+W 关闭标签、Ctrl+L 清屏）会被
- * 动态过滤，避免提示了一个实际被 MyTerm 拦截、根本送不到 shell 的按键。
+ * 动态过滤，避免提示了一个实际被 MyTermBuddy 拦截、根本送不到 shell 的按键。
  *
  * 每条提示带三级文案（long / text，detail 用于 tooltip）；状态栏按实际
  * 可用宽度挑「能完整放下的最长一条」，让文字尽量占满又不溢出/被截断。
@@ -15,7 +15,7 @@ import { normalizeCombo, splitCombos } from "./shortcuts";
 import type { ShortcutConfig } from "../stores/configStore";
 import { t } from "./i18n";
 
-/** 当前会话的 shell 种类；"none" = 无会话（只显示 MyTerm 提示） */
+/** 当前会话的 shell 种类；"none" = 无会话（只显示 MyTermBuddy 提示） */
 export type ShellKind = "bash" | "zsh" | "powershell" | "cmd" | "fish" | "none";
 
 /** 把 host 的 shell 字段 / hostId 后缀归一化为 ShellKind；未识别（如远端 SSH）按 bash 处理 */
@@ -42,7 +42,7 @@ export interface StatusTip {
   longKey?: string;
   /**
    * 提供方：只用于内部按当前会话过滤提示池与悬停说明，不再作为胶囊前导词显示。
-   * - "MyTerm"：工具自身快捷键；
+   * - "MyTermBuddy"：工具自身快捷键；
    * - 其余为具体 shell 名（Bash / Zsh / PowerShell / CMD）。
    */
   provider: string;
@@ -176,7 +176,7 @@ const ALL_SHELL_TIPS: StatusTip[] = [
   ...CMD_TIPS,
 ];
 
-/** MyTerm 快捷键：键名 / 精简说明文案键 / 展开说明文案键 */
+/** MyTermBuddy 快捷键：键名 / 精简说明文案键 / 展开说明文案键 */
 export const APP_TIP_LABELS: ReadonlyArray<[keyof ShortcutConfig, string, string]> = [
   ["commandPalette", "tips.app.commandPalette.text", "tips.app.commandPalette.long"],
   ["search", "tips.app.search.text", "tips.app.search.long"],
@@ -197,7 +197,7 @@ export const APP_TIP_LABELS: ReadonlyArray<[keyof ShortcutConfig, string, string
 const displayCombo = (c: string): string =>
   normalizeCombo(c).replace(/\bComma\b/g, ",");
 
-/** 从配置生成 MyTerm 提示：多组合只展示首个，其余放 detail；禁用（空串）跳过 */
+/** 从配置生成 MyTermBuddy 提示：多组合只展示首个，其余放 detail；禁用（空串）跳过 */
 const buildAppTips = (shortcuts: ShortcutConfig): StatusTip[] => {
   const tips: StatusTip[] = [];
   for (const [key, textKey, longKey] of APP_TIP_LABELS) {
@@ -210,7 +210,7 @@ const buildAppTips = (shortcuts: ShortcutConfig): StatusTip[] => {
       keys: first,
       textKey,
       longKey,
-      provider: "MyTerm",
+      provider: "MyTermBuddy",
       sceneKey: "tips.app.scene",
       detailKey: others.length ? "tips.app.alsoAvailable" : undefined,
       detailParams: others.length ? { list: others.join(" / ") } : undefined,
@@ -219,7 +219,7 @@ const buildAppTips = (shortcuts: ShortcutConfig): StatusTip[] => {
   return tips;
 };
 
-/** ShellKind → 胶囊前导词（空串表示不显示 shell 提示，仅 MyTerm） */
+/** ShellKind → 胶囊前导词（空串表示不显示 shell 提示，仅 MyTermBuddy） */
 const providerOf = (kind: ShellKind): string => {
   switch (kind) {
     case "powershell": return "PowerShell";
@@ -231,10 +231,10 @@ const providerOf = (kind: ShellKind): string => {
 };
 
 /**
- * 生成当前提示池：始终含 MyTerm 快捷键；shell 提示按当前会话的 shell 种类
+ * 生成当前提示池：始终含 MyTermBuddy 快捷键；shell 提示按当前会话的 shell 种类
  * 只保留对应 provider 的条目（bash 会话只看 Bash 提示、PowerShell 会话只看
- * PowerShell 提示……），避免把某 shell 的键位用在错误的环境上；无会话时只显示 MyTerm。
- * 与应用快捷键冲突的组合（被 MyTerm 拦截、送不到 shell）会被动态过滤。
+ * PowerShell 提示……），避免把某 shell 的键位用在错误的环境上；无会话时只显示 MyTermBuddy。
+ * 与应用快捷键冲突的组合（被 MyTermBuddy 拦截、送不到 shell）会被动态过滤。
  */
 export const buildStatusTips = (
   shortcuts: ShortcutConfig,

@@ -1,4 +1,4 @@
-//! pinned —— 固定连接的持久化（myterm.db 的 `pinned_connections` 表）
+//! pinned —— 固定连接的持久化（mytermbuddy.db 的 `pinned_connections` 表）
 //!
 //! 职责：
 //! - 存储连接列表中被「固定」的连接快照：所属主机、本地 shell 种类、最近所在目录、tab 名字；
@@ -10,7 +10,7 @@
 //!   永远是最近状态，无需专门的「退出保存」钩子；
 //! - 下次启动前端读取本表，按快照逐条重开 tab 并 cd 进保存的目录。
 //!
-//! 存储位置：与 `ui_layout` 同为 `myterm.db` 的单行 JSON 快照表（见 `config::DB_FILE`）。
+//! 存储位置：与 `ui_layout` 同为 `mytermbuddy.db` 的单行 JSON 快照表（见 `config::DB_FILE`）。
 //! 固定列表整体覆盖写入，用单行 JSON 而非逐条建表：字段演进只改结构体，无需 ALTER TABLE；
 //! 与全应用共享连接，写入天然串行，不再需要独立文件与写锁。
 

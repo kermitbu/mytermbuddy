@@ -1,15 +1,21 @@
 [package]
-name = "myterm"
+name = "mytermbuddy"
 version = "1.0.0"
 edition = "2021"
-description = "MyTerm 一款基于 Tauri 的终端应用"
-authors = ["MyTerm Team"]
+description = "MyTermBuddy 一款基于 Tauri 的终端应用"
+authors = ["MyTermBuddy Team"]
+
+# 可执行程序名缩写为 mtb；应用显示名仍由 tauri.conf.json 的 productName 决定（MyTermBuddy）。
+# Tauri 2 打包产物名跟随 Cargo bin 名，不再跟随 productName。
+[[bin]]
+name = "mtb"
+path = "src/main.rs"
 
 [dependencies]
 tauri = { version = "=2.12.1", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# 应用设置改用 YAML（~/.myterm/config.yaml），保留 serde_json 供其它结构化数据使用
+# 应用设置改用 YAML（~/.mytermbuddy/config.yaml），保留 serde_json 供其它结构化数据使用
 serde_yaml = "0.9"
 log = "0.4"
 env_logger = "0.11"
@@ -28,7 +34,7 @@ ring = "0.17"
 # RSA 密钥生成的随机源：与 ssh-key 使用的 rand_core 0.10 对齐（russh 已引入该版本，不新增编译包）
 rand = { version = "0.10", features = ["thread_rng"] }
 russh-sftp = "3.0.1"
-# 资源管理器右键「用 MyTerm 打开」：第二次启动把目录参数转交给已运行实例
+# 资源管理器右键「用 MyTermBuddy 打开」：第二次启动把目录参数转交给已运行实例
 tauri-plugin-single-instance = "2"
 # 终端粘贴：由 Rust 侧直接读系统剪贴板，避免 WebView 的网页式剪贴板权限弹窗
 tauri-plugin-clipboard-manager = "2"

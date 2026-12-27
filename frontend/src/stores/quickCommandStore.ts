@@ -1,7 +1,7 @@
 /**
  * quickCommandStore —— 快速命令面板数据（SQLite 持久化）
  *
- * - 分组/命令存 myterm.db，由 quick_command_list / quick_command_save 读写；
+ * - 分组/命令存 mytermbuddy.db，由 quick_command_list / quick_command_save 读写；
  * - 不做任何预置：首次启动只把空快照落库置位，之后以库中数据为准（包括用户主动清空）；
  * - 旧版本曾写入一批 id 以 qc-seed- / qg-seed- 开头的预置命令与分组，读取时清理掉；
  * - 选中态与发送提示为纯 UI 状态，不持久化。

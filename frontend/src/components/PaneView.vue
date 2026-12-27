@@ -46,7 +46,7 @@ const isViewTab = (tab: TermTab) =>
 const preview = ref<{ tabId: string; color: string } | null>(null);
 
 // ========== 最近使用的标签颜色 ==========
-const RECENT_COLORS_KEY = "myterm.recentTagColors";
+const RECENT_COLORS_KEY = "mytermbuddy.recentTagColors";
 const MAX_RECENT_COLORS = 6;
 const MAX_DISPLAY_COLORS = 11; // 色板最多展示 11 个 + 1 个自定义按钮 = 12 格
 /** 最近使用的颜色（localStorage 持久化，最多 6 个，自定义颜色优先入列） */

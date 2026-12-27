@@ -67,7 +67,7 @@ export const enDialogs: Record<string, string> = {
   "dialog.host.errorKeyData": "Paste the private key",
 
   // ===== AboutDialog =====
-  "dialog.about.aria": "About MyTerm",
+  "dialog.about.aria": "About MyTermBuddy",
   "dialog.about.title": "About {name}",
   "dialog.about.version": "Version {version}",
   "dialog.about.browserPreview": "{version} (browser preview)",
@@ -183,7 +183,7 @@ export const enDialogs: Record<string, string> = {
   "tips.scene.edit": "Editing",
   "tips.scene.completion": "Completion",
   "tips.scene.history": "History",
-  "tips.app.scene": "MyTerm shortcuts",
+  "tips.app.scene": "MyTermBuddy shortcuts",
   "tips.textWithDetail": "{text} — {detail}",
   "tips.app.alsoAvailable": "Also available: {list}",
   "tips.tooltip": "{provider} · {scene} | {text} | Hover to pause rotation; click to open the command palette",
@@ -205,9 +205,9 @@ export const enDialogs: Record<string, string> = {
   "tips.bash.killToEnd.text": "Delete from the cursor to the line end",
   "tips.bash.killToEnd.long": "Delete to the line end; paste the text back with Ctrl+Y",
   "tips.bash.killWordBack.text": "Delete the word before the cursor",
-  "tips.bash.killWordBack.long": "Delete one word back; note MyTerm uses this combo to close tabs",
+  "tips.bash.killWordBack.long": "Delete one word back; note MyTermBuddy uses this combo to close tabs",
   "tips.bash.killWordBack.detail":
-    "MyTerm closes tabs with Ctrl+W by default, so this only works when that shortcut is free",
+    "MyTermBuddy closes tabs with Ctrl+W by default, so this only works when that shortcut is free",
   "tips.bash.killWordForward.text": "Delete the word after the cursor",
   "tips.bash.killWordForward.long": "Delete one word forward; pairs well with Alt+B",
   "tips.bash.yank.text": "Paste the most recently deleted text (yank)",
@@ -252,9 +252,9 @@ export const enDialogs: Record<string, string> = {
   "tips.bash.eof.text": "Delete the character under the cursor; exits the shell on an empty line (EOF)",
   "tips.bash.eof.long": "Delete the character under the cursor; on an empty line it is EOF and exits the shell",
   "tips.bash.clear.text": "Clear the screen (keeps the current input line)",
-  "tips.bash.clear.long": "Clear the screen but keep the input line; MyTerm also clears the scrollback",
+  "tips.bash.clear.long": "Clear the screen but keep the input line; MyTermBuddy also clears the scrollback",
   "tips.bash.clear.detail":
-    "MyTerm uses Ctrl+L to clear the screen by default and also drops the scrollback",
+    "MyTermBuddy uses Ctrl+L to clear the screen by default and also drops the scrollback",
   "tips.bash.flow.text": "Pause / resume terminal output (XON/XOFF)",
   "tips.bash.flow.long": "Pause or resume terminal output, i.e. XON/XOFF flow control",
   "tips.bash.complete.text": "Complete; press twice to list candidates",
@@ -310,7 +310,7 @@ export const enDialogs: Record<string, string> = {
   "tips.cmd.clearHistory.text": "Clear the command history",
   "tips.cmd.clearHistory.long": "Clear the DOSKEY history",
 
-  // ===== lib/statusTips.ts (MyTerm shortcuts) =====
+  // ===== lib/statusTips.ts (MyTermBuddy shortcuts) =====
   "tips.app.commandPalette.text": "Open the command palette",
   "tips.app.commandPalette.long":
     "Open the command palette (commands / hosts / sessions / history); the shortcut is configurable in Settings",
@@ -368,7 +368,7 @@ export const enDialogs: Record<string, string> = {
   "update.statusFailed": "Check failed",
   "update.notes": "Release notes",
   "update.notesEmpty": "No release notes provided for this version.",
-  "update.contribText": "MyTerm is open source — help make it better:",
+  "update.contribText": "MyTermBuddy is open source — help make it better:",
   "update.contribFeedback": "Report an issue or request a feature",
   "update.contribRepo": "Contribute code",
   "update.openRelease": "Open release page",

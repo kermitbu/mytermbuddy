@@ -1,6 +1,6 @@
 //! quick_commands —— 快速命令持久化（SQLite）
 //!
-//! 与 `command_history` / `hosts` 共用 `myterm.db`（见 `config::DB_FILE`），按模块分表：
+//! 与 `command_history` / `hosts` 共用 `mytermbuddy.db`（见 `config::DB_FILE`），按模块分表：
 //! - `quick_command_groups`：分组，按 `sort_order` 保留用户排序；
 //! - `quick_commands`：命令，`group_id` 为 null 表示未分组；
 //! - `quick_command_meta`：`initialized` 标记，区分「首次启动」与「用户主动清空」（首次启动只置位，不预置命令）。

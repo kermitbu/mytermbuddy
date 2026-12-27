@@ -1,4 +1,4 @@
-# MyTerm 知识库
+# MyTermBuddy 知识库
 
 本目录汇总 AI 编码助手完成任务所需的项目知识：模块边界、数据结构、IPC 契约、前端地图与开发流程。每篇文档对应一类问题，修改代码前先读对应篇目；文档与代码冲突时以代码为准，并回写本文档。
 
@@ -19,7 +19,7 @@
 | --- | --- |
 | `AGENTS.md` | AI 入口：任务路由与硬约束摘要 |
 | `.agents/skills/feature-delivery/` | 需求到交付流程（需求卡 → 设计 → 编码测试 → 收口） |
-| `.agents/skills/myterm-coding-standard/` | 编码规范全文（Rust、Vue/TS） |
+| `.agents/skills/mytermbuddy-coding-standard/` | 编码规范全文（Rust、Vue/TS） |
 | `docs/KEYMAP.md` | 快捷键权威清单 |
 | `AICHANGELOG.md` | 历史变更记录与决策背景 |
 | `README.md` | 面向用户的功能、构建与配置说明 |

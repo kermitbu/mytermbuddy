@@ -44,28 +44,28 @@ export interface TermSnap {
 }
 
 /** 搜索结果变化时通知所有终端画布重绘（画布自行按 sessionId 过滤） */
-export const SEARCH_HIGHLIGHT_EVENT = "myterm:search-highlight";
+export const SEARCH_HIGHLIGHT_EVENT = "mytermbuddy:search-highlight";
 
 /**
  * 搜索命中的定位请求（可取消）：由 SearchPanel 在点击结果时派发，
  * 目标会话的 TerminalCanvas 同步处理折叠展开与虚拟视口定位并 preventDefault()；
  * 未被画布受理（无折叠视图）时保持默认行为，由 SearchPanel 调 term_scroll_to 定位。
  */
-export const SEARCH_LOCATE_EVENT = "myterm:search-locate";
+export const SEARCH_LOCATE_EVENT = "mytermbuddy:search-locate";
 export interface SearchLocateDetail {
   sessionId: string;
   lineNo: number;
 }
 
 /** 字符高亮标记变化时通知画布重绘（与搜索高亮同构，画布自行按 sessionId 过滤） */
-export const CHAR_MARK_EVENT = "myterm:char-mark";
+export const CHAR_MARK_EVENT = "mytermbuddy:char-mark";
 
 /**
  * 把文件路径插入到命令行光标处：由文件管理面板 / 搜索结果派发，
  * 目标会话的 TerminalCanvas 按自己的 shell 规则加引号后写入 PTY（只写文本、不发回车）。
  * 引号规则依赖 shell 种类，故统一收在终端侧，面板不重复实现。
  */
-export const PATH_INSERT_EVENT = "myterm:path-insert";
+export const PATH_INSERT_EVENT = "mytermbuddy:path-insert";
 export interface PathInsertDetail {
   sessionId: string;
   paths: string[];
@@ -75,7 +75,7 @@ export interface PathInsertDetail {
  * 文件条目拖拽到终端时使用的私有 MIME：只认本应用自己的拖拽，
  * 普通文本 / 外部文件拖放仍按各自默认行为处理，不会被当成路径插入。
  */
-export const PATH_DRAG_MIME = "application/x-myterm-paths";
+export const PATH_DRAG_MIME = "application/x-mytermbuddy-paths";
 
 /** 一条搜索命中：列索引基于后端缓冲行文本的 JS 字符串（与画布游程文本同源） */
 export interface SearchMatch {
@@ -540,7 +540,7 @@ export const clearMarkTexts = (sessionId: string, hex?: string): void => {
 /** 终端提交 cd 类命令时通知文件面板（detail: { sessionId, target }）。
  *  target 是终端侧已折算并校验过存在性的**绝对目录**（不是用户敲的原始参数）：
  *  面板可能已被手动导航到别处，交给它按自己的当前目录二次解析会算错并回写坏值（DEF-70）。 */
-export const SESSION_CWD_EVENT = "myterm:session-cwd";
+export const SESSION_CWD_EVENT = "mytermbuddy:session-cwd";
 
 /**
  * 会话元数据变化事件（改名 / 改目录）：由修改源头在底层统一派发，订阅方据此同步自身状态。
@@ -548,7 +548,7 @@ export const SESSION_CWD_EVENT = "myterm:session-cwd";
  * 用途：固定快照需要实时跟随 tab 的名字与目录变化，不必等周期 sweep 或各 UI 入口手动调用。
  * 放在非响应式的 termRegistry 而非 store 中，避免 store 间互相 import 形成循环依赖。
  */
-export const SESSION_META_EVENT = "myterm:session-meta";
+export const SESSION_META_EVENT = "mytermbuddy:session-meta";
 export interface SessionMetaChange {
   sessionId: string;
   title?: string;

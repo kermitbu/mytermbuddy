@@ -276,7 +276,7 @@ const error = ref("");
  * 显示隐藏文件开关：默认关闭（Linux 的 `.` 文件与 Windows 隐藏文件不列出，对齐资源管理器习惯）。
  * hidden 判定收在后端条目字段，前端只做过滤；localStorage 持久化（与 PaneView 最近标签色同一套路）。
  */
-const SHOW_HIDDEN_KEY = "myterm.sftpShowHidden";
+const SHOW_HIDDEN_KEY = "mytermbuddy.sftpShowHidden";
 const showHidden = ref(localStorage.getItem(SHOW_HIDDEN_KEY) === "1");
 /** 三点菜单「显示隐藏文件」入口：切换后不关菜单，用户能当场看到勾选状态变化 */
 function toggleShowHidden() {

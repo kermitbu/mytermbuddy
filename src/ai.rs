@@ -32,7 +32,7 @@ const STREAM_FLUSH_MS: u128 = 60;
 /// 系统提示词：角色、输出格式与安全约束。
 /// 风格参考 opencode 的终端编程助手提示词，并针对「自然语言 → 可执行命令」场景收敛：
 /// 最多给三条候选命令（各自独立代码块），便于前端做成可选择的候选列表。
-const SYSTEM_PROMPT: &str = r#"你是 MyTerm 内置的 AI 终端助手（风格参考 opencode）。
+const SYSTEM_PROMPT: &str = r#"你是 MyTermBuddy 内置的 AI 终端助手（风格参考 opencode）。
 你的职责是帮助用户理解当前终端环境，并把自然语言需求转换成可以直接执行的终端命令。
 
 输出规则：

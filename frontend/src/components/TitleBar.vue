@@ -85,7 +85,7 @@ const menuOpen = ref(false);
 const menuRootEl = ref<HTMLElement | null>(null);
 const openCommandCenter = () => {
   menuOpen.value = false;
-  window.dispatchEvent(new CustomEvent("myterm:open-command-center"));
+  window.dispatchEvent(new CustomEvent("mytermbuddy:open-command-center"));
 };
 const openSettings = () => {
   menuOpen.value = false;

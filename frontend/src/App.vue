@@ -129,7 +129,7 @@ onMounted(async () => {
     bootMark("pins-restored");
   });
 
-  // config 含默认 shell + 主机列表（localShells）：资源管理器「用 MyTerm 打开」据此建 tab。
+  // config 含默认 shell + 主机列表（localShells）：资源管理器「用 MyTermBuddy 打开」据此建 tab。
   // 冷启动目录必须等两者就绪后再处理：否则 resolveDefaultShell 在 localShells 为空时
   // 回退到硬编码 powershell，若本机未安装该 shell 会 spawn 失败，表现为「开了 tab 但没进目录」。
   // take_open_directory 放在 initSessionSync 之后的同一异步块，保证 shell 列表已就绪。

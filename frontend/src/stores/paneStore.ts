@@ -39,7 +39,7 @@ export interface TermTab {
   hostId?: string;
   /** shell 种类（"powershell"/"cmd"/…），本地环境必有；透传给 create_session 启动正确 shell */
   shell?: string;
-  /** 本地 shell 起始工作目录（资源管理器右键「用 MyTerm 打开」时传入，缺省用 shell 默认目录） */
+  /** 本地 shell 起始工作目录（资源管理器右键「用 MyTermBuddy 打开」时传入，缺省用 shell 默认目录） */
   cwd?: string;
   /** SSH 连接信息：存在时为 SSH 会话，TerminalCanvas 挂载时调 create_ssh_session 建立真实连接；
    *  不含本地 shell（本地走 shell 字段）；密码仅本次连接使用，不落盘 */
@@ -105,7 +105,7 @@ export type PaneNode = PaneLeaf | PaneSplit;
 export type DropEdge = "center" | "top" | "bottom" | "left" | "right";
 
 /** tab 拖拽数据类型标记（dataTransfer 自定义 type，dragover 阶段通过 types 识别来源） */
-const TAB_MIME = "application/x-myterm-tab";
+const TAB_MIME = "application/x-mytermbuddy-tab";
 
 /** 标题栏「主机标签」分组 key：群发视图 / 设置页 / 无法解析主机归属的标签各自成组 */
 export const BROADCAST_HOST_KEY = "__broadcast__";
@@ -668,7 +668,7 @@ export const usePaneStore = defineStore("pane", () => {
     return openDefaultTerminal();
   };
 
-  /** 资源管理器右键「用 MyTerm 打开」：在活动 pane 新建本地 tab，并以指定目录为起始工作目录。
+  /** 资源管理器右键「用 MyTermBuddy 打开」：在活动 pane 新建本地 tab，并以指定目录为起始工作目录。
    *  shell 取设置项 defaultShell（与「新建终端」一致，避免两处默认值不一致）。 */
   const openDirectoryTab = (dir: string): string => {
     const shell = resolveDefaultShell();

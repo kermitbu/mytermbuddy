@@ -7,7 +7,7 @@
 //!
 //! 路径优先级：
 //! 1. 可执行程序同级 `config.yaml`（便携/绿色版，随包分发配置）；
-//! 2. 用户目录 `~/.myterm/config.yaml`（默认；首次启动自动创建目录与文件）。
+//! 2. 用户目录 `~/.mytermbuddy/config.yaml`（默认；首次启动自动创建目录与文件）。
 //!
 //! 数据文件：全应用共用的 SQLite 文件名也定义在这里（与配置文件同目录），
 //! 并负责把旧文件名整体改名，保证升级后所有表与数据完整保留。
@@ -26,11 +26,11 @@ use tauri::{AppHandle, Manager, State};
 /// 配置文件文件名（YAML）
 const CONFIG_FILE: &str = "config.yaml";
 /// 全应用共用的 SQLite 数据文件名（多张表按模块隔离，不与任何单表耦合）
-pub const DB_FILE: &str = "myterm.db";
+pub const DB_FILE: &str = "mytermbuddy.db";
 /// 旧版数据文件名（首次升级时整体改名，保留其中所有表与数据）
 const LEGACY_DB_FILE: &str = "history.db";
-/// 默认用户配置目录（`~/.myterm`）
-const APP_DIR: &str = ".myterm";
+/// 默认用户配置目录（`~/.mytermbuddy`）
+const APP_DIR: &str = ".mytermbuddy";
 /// 便携（绿色）模式数据目录名：可执行程序同级的 `.config`，
 /// 配置文件、数据库、固定列表与加密机密统一放这里，整包可随 U 盘带走。
 const PORTABLE_DIR: &str = ".config";
@@ -44,7 +44,7 @@ const LEGACY_DATA_VERSION_FILE: &str = "data.version";
 /// 旧版固定连接快照文件名（≤0.11.x 用 JSON 文件；升级 1.0.0 时随旧数据进 backup）
 const LEGACY_PINNED_FILE: &str = "pinned.json";
 /// 清空数据时保留的条目：备份 / 日志 / 机密文件（便携模式下可能与数据同目录）。
-/// 版本标记已并入 `myterm.db` 的 PRAGMA user_version，随业务库一起备份，不再单独保留。
+/// 版本标记已并入 `mytermbuddy.db` 的 PRAGMA user_version，随业务库一起备份，不再单独保留。
 const DATA_RESET_KEEP: &[&str] = &["backup", "logs", "secrets", "secrets.bin", "master.key"];
 
 /// 回滚行数默认值（与 terminal 模块的历史常量保持一致）
@@ -231,7 +231,7 @@ pub struct AppConfig {
     /// false 时保持原行为，沿用源 tab 创建时记录的 cwd（SSH 回退主机默认进入路径）。
     pub new_tab_inherit_cwd: bool,
     /// X11 转发用的本机 X Server（vcxsrv.exe）完整路径；空串表示启动时自动探测、
-    /// 未找到则留空并由 X11 运行时提示用户安装。MyTerm 不随包分发该 GPL 二进制。
+    /// 未找到则留空并由 X11 运行时提示用户安装。MyTermBuddy 不随包分发该 GPL 二进制。
     pub x11_xserver_path: String,
     /// SSH 会话处于 root 时在界面四周显示红色光晕预警（默认开启）。
     /// 关闭后不探测远端身份、不注入 shell 钩子，前端也不渲染光晕。
@@ -409,8 +409,8 @@ impl AppConfig {
     pub fn to_commented_yaml(&self) -> String {
         format!(
             r#"# ============================================================
-# MyTerm 配置文件
-# 路径优先级：可执行程序同级 .config 目录（绿色版）> 设置页指定的数据目录 > 用户目录 ~/.myterm/config.yaml
+# MyTermBuddy 配置文件
+# 路径优先级：可执行程序同级 .config 目录（绿色版）> 设置页指定的数据目录 > 用户目录 ~/.mytermbuddy/config.yaml
 # 设置页的修改会自动写回本文件并保留以下注释；手工修改后重启应用生效。
 # ============================================================
 
@@ -495,7 +495,7 @@ tabDoubleClickAction: {tab_double_click_action}
 # false=沿用源标签创建时记录的目录（SSH 回退主机默认进入路径）。
 newTabInheritCwd: {new_tab_inherit_cwd}
 
-# X11 转发使用的本机 X Server（vcxsrv.exe）完整路径；MyTerm 不内置该 GPL 程序。
+# X11 转发使用的本机 X Server（vcxsrv.exe）完整路径；MyTermBuddy 不内置该 GPL 程序。
 # 留空 = 不指定固定路径；启用 X11 的 SSH 连接若无法使用会提示安装。
 # 可在设置页「X11 转发」分组填写。
 x11XserverPath: {x11_xserver_path}
@@ -696,7 +696,7 @@ pub struct ConfigState {
 /// 解析持久化数据目录（配置文件、数据库、固定列表、加密机密共用同一策略）：
 /// 1. 便携（绿色）模式：可执行程序同级存在 `.config` 目录时优先，数据全部落在该目录；
 /// 2. 自定义目录：设置里指定过路径且可用时使用；
-/// 3. 默认：用户目录下 `~/.myterm`。
+/// 3. 默认：用户目录下 `~/.mytermbuddy`。
 pub fn resolve_data_dir(app: &AppHandle) -> PathBuf {
     if let Some(dir) = portable_data_dir() {
         return dir;
@@ -744,7 +744,7 @@ fn custom_data_dir(app: &AppHandle) -> Option<PathBuf> {
     }
 }
 
-/// 默认数据目录：`~/.myterm`
+/// 默认数据目录：`~/.mytermbuddy`
 fn default_data_dir(app: &AppHandle) -> PathBuf {
     app.path()
         .home_dir()
@@ -781,7 +781,7 @@ pub fn get_data_dir(app: AppHandle) -> DataDirInfo {
     }
 }
 
-/// 设置自定义数据目录：空字符串表示恢复默认（`~/.myterm`）。
+/// 设置自定义数据目录：空字符串表示恢复默认（`~/.mytermbuddy`）。
 /// 只写记录文件，真正的切换在下次启动生效，避免运行中迁移到一半的状态。
 #[tauri::command]
 pub fn set_data_dir(app: AppHandle, path: String) -> Result<DataDirInfo, String> {
@@ -866,7 +866,7 @@ fn decode_data_version(v: i32) -> Option<String> {
     ))
 }
 
-/// 只读打开 `myterm.db` 读取 `user_version` 作为上次运行版本。
+/// 只读打开 `mytermbuddy.db` 读取 `user_version` 作为上次运行版本。
 /// 数据库不存在、未写过标记（0）或打开失败时返回 None（均按需要升级处理）。
 /// 只读方式避免为了读版本而写盘或触发建表，读出的连接会立即关闭。
 pub(crate) fn read_data_version(dir: &Path) -> Option<String> {
@@ -890,7 +890,7 @@ fn write_data_version(conn: &rusqlite::Connection) -> Result<(), String> {
         .map_err(|e| format!("写入数据版本标记失败: {e}"))
 }
 
-/// 短暂打开 `myterm.db` 写入当前版本标记后关闭。
+/// 短暂打开 `mytermbuddy.db` 写入当前版本标记后关闭。
 /// 只在数据校验通过（兼容或清理成功）时调用：清理失败则保留旧标记，
 /// 下次启动继续尝试，避免旧库被误当成新数据使用。
 fn write_data_version_to_db(dir: &Path) -> Result<(), String> {
@@ -933,7 +933,7 @@ fn is_data_artifact(name: &str) -> bool {
         || name == LEGACY_DB_FILE
         || name == LEGACY_PINNED_FILE
         || name == LEGACY_DATA_VERSION_FILE
-        || name.starts_with("myterm.db-") // WAL / SHM / journal
+        || name.starts_with("mytermbuddy.db-") // WAL / SHM / journal
         || name.starts_with("history.db-")
         || name.starts_with("config.yaml.") // 写盘临时文件
 }
@@ -1034,7 +1034,7 @@ pub fn reset_data_if_outdated(app: &AppHandle) -> bool {
         }
     }
     // 便携模式正是靠「exe 同级存在 config.yaml」判定：清空后必须立刻补回默认模板，
-    // 否则下次启动会退回 ~/.myterm，绿色版就地失效
+    // 否则下次启动会退回 ~/.mytermbuddy，绿色版就地失效
     if portable && !dir.join(CONFIG_FILE).exists() {
         if let Err(e) = std::fs::write(
             dir.join(CONFIG_FILE),
@@ -1562,7 +1562,7 @@ mod tests {
     #[test]
     fn migrate_db_file_renames_legacy_and_keeps_content() {
         // 进程内唯一临时目录，避免与其它用例相互干扰
-        let dir = std::env::temp_dir().join(format!("myterm-db-migrate-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mytermbuddy-db-migrate-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let legacy = dir.join(LEGACY_DB_FILE);
         let current = dir.join(DB_FILE);
@@ -1587,7 +1587,7 @@ mod tests {
     #[test]
     fn clear_data_dir_moves_data_and_keeps_secrets() {
         // 版本不一致清空：业务数据（含旧版本标记与固定列表）进 backup，机密 / 日志原地保留
-        let dir = std::env::temp_dir().join(format!("myterm-data-reset-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mytermbuddy-data-reset-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(CONFIG_FILE), "theme: latte\n").unwrap();
@@ -1625,11 +1625,11 @@ mod tests {
         std::fs::create_dir_all(&portable).unwrap();
         std::fs::write(portable.join(DB_FILE), b"db").unwrap();
         std::fs::write(portable.join(LEGACY_PINNED_FILE), "[]").unwrap();
-        std::fs::write(portable.join("MyTerm.exe"), b"exe").unwrap();
+        std::fs::write(portable.join("mtb.exe"), b"exe").unwrap();
         std::fs::write(portable.join("WebView2Loader.dll"), b"dll").unwrap();
         assert_eq!(clear_data_dir(&portable, None, false).unwrap(), 2);
         assert!(!portable.join(DB_FILE).exists());
-        assert!(portable.join("MyTerm.exe").exists());
+        assert!(portable.join("mtb.exe").exists());
         assert!(portable.join("WebView2Loader.dll").exists());
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -1648,7 +1648,7 @@ mod tests {
         assert_eq!(decode_data_version(11_000).as_deref(), Some("0.11.0"));
         assert_eq!(decode_data_version(1_002_003).as_deref(), Some("1.2.3"));
 
-        let dir = std::env::temp_dir().join(format!("myterm-data-version-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mytermbuddy-data-version-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         // 无数据库 → None

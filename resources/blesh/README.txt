@@ -1,7 +1,7 @@
-MyTerm 内置 Shell 增强资源：blesh (ble.sh) 0.4.0-devel3
+MyTermBuddy 内置 Shell 增强资源：blesh (ble.sh) 0.4.0-devel3
 =========================================================
 本目录是 blesh 发行包的完整内容（ble.sh + lib/ + keymap/ + contrib/），
-由 MyTerm 打包进安装包的 resources，供「Shell 增强」功能自动 source。
+由 MyTermBuddy 打包进安装包的 resources，供「Shell 增强」功能自动 source。
 
 来源：https://github.com/akinomyoga/ble.sh/releases/download/v0.4.0-devel3/ble-0.4.0-devel3.tar.xz
 许可：BSD-3-Clause（见 blesh 源码仓库）

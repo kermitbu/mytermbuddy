@@ -41,7 +41,7 @@ const resultKey = (r: MatchResult): string =>
 /** 搜索输入框：供全局快捷键 Ctrl+Shift+F / Alt+F 打开面板后自动聚焦 */
 const searchInputEl = ref<HTMLInputElement | null>(null);
 onMounted(() => {
-  window.addEventListener("myterm:focus-search", onFocusSearchRequest);
+  window.addEventListener("mytermbuddy:focus-search", onFocusSearchRequest);
   // 异步 chunk 挂载可能晚于 requestPanelFocus 的 dispatch，这里补消费一次请求（可能带预填内容）
   const req = takePanelFocus("search");
   if (req.focus) {
@@ -50,7 +50,7 @@ onMounted(() => {
   }
 });
 onBeforeUnmount(() => {
-  window.removeEventListener("myterm:focus-search", onFocusSearchRequest);
+  window.removeEventListener("mytermbuddy:focus-search", onFocusSearchRequest);
 });
 /** 面板可能尚未挂载完成，延迟一帧再聚焦 */
 function focusSearchInput() {

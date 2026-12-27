@@ -30,7 +30,7 @@ const store = usePanelStore();
 const pane = usePaneStore();
 
 /** 仓库地址：与后端 `src/update.rs` 的 OWNER / REPO 保持一致，README 内含「参与开发」说明 */
-const REPO_URL = "https://atomgit.com/kermit-buxk/myterm";
+const REPO_URL = "https://atomgit.com/kermit-buxk/mytermbuddy";
 
 type CheckState = "idle" | "checking" | "ok" | "failed";
 const state = ref<CheckState>("idle");
@@ -92,7 +92,7 @@ let checkSeq = 0;
 const check = async () => {
   const seq = ++checkSeq;
   if (!isTauri) {
-    errText.value = "浏览器预览不支持检查更新，请在 MyTerm 应用内使用。";
+    errText.value = "浏览器预览不支持检查更新，请在 MyTermBuddy 应用内使用。";
     state.value = "failed";
     return;
   }

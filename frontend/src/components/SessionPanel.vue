@@ -273,7 +273,7 @@ const copyHostExport = async () => {
 const saveHostExport = async () => {
   try {
     const path = await saveFileDialog({
-      defaultPath: "myterm-hosts.json",
+      defaultPath: "mytermbuddy-hosts.json",
       filters: [{ name: "JSON", extensions: ["json"] }],
     });
     if (!path) return;

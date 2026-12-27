@@ -189,7 +189,7 @@ const closeBarMenu = () => {
   barMenu.value = null;
 };
 
-/** 选择停靠侧：写回 panelStore（随布局持久化到 myterm.db），随后关闭菜单 */
+/** 选择停靠侧：写回 panelStore（随布局持久化到 mytermbuddy.db），随后关闭菜单 */
 const pickDockSide = (side: "left" | "right") => {
   store.setActivityBarSide(side);
   closeBarMenu();

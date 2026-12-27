@@ -94,7 +94,7 @@ pub struct PublicKeyRef {
 
 /// 构造 SSH shell 就绪后的启动 `cd` 命令（返回 None = 路径非法，跳过注入）。
 ///
-/// - `warn=true`（主机默认进入路径）：`cd` 失败时打印一行 `[MyTerm]` 提示，连接保持可用；
+/// - `warn=true`（主机默认进入路径）：`cd` 失败时打印一行 `[MyTermBuddy]` 提示，连接保持可用；
 /// - 绝对路径按 POSIX 单引号规则转义（含 `'` 用 `'\''`），`~` / `~/...` 交给远端 shell 展开 `$HOME`；
 /// - 含控制字符（换行/回车/NUL 等）直接拒绝，防止拼接任意远端命令；前导空格在常见 shell 下避免污染历史。
 fn build_startup_cd_command(dir: &str, warn: bool) -> Option<Vec<u8>> {
@@ -114,7 +114,7 @@ fn build_startup_cd_command(dir: &str, warn: bool) -> Option<Vec<u8>> {
         quote(trimmed)
     };
     let cmd = if warn {
-        let msg = format!("[MyTerm] cannot enter default path: {trimmed}");
+        let msg = format!("[MyTermBuddy] cannot enter default path: {trimmed}");
         format!(
             " cd -- {target} 2>/dev/null || printf '%s\\r\\n' {} >&2\r",
             quote(&msg)
@@ -234,7 +234,7 @@ pub(crate) fn build_x11_config(display: &str, cookie: &str) -> Option<X11Config>
 ///
 /// 职责：X11 转发需要本地 X Server 时，先探测回环 6000 端口是否已有实例在监听；
 /// 有则复用（不重复拉起），无则从用户本机已安装的 VcXsrv 拉起，并在本对象销毁时回收本进程拉起的实例。
-/// MyTerm 不分发第三方 GPL 二进制：VcXsrv 由用户自行下载安装（见新建连接对话框的 X11 指引）。
+/// MyTermBuddy 不分发第三方 GPL 二进制：VcXsrv 由用户自行下载安装（见新建连接对话框的 X11 指引）。
 ///
 /// Linux 待办：Linux 桌面（X11 会话的 Xorg / Wayland 会话的 XWayland）自带 X Server，
 /// 无需本管理器拉起；到时按平台跳过探测/拉起，改为读取 DISPLAY + XAUTHORITY 直连既有实例。
@@ -263,12 +263,12 @@ impl XServerManager {
 
     /// 自动探测用户本机已安装的 vcxsrv.exe（不读配置，供启动后台填入配置项用）。
     ///
-    /// 探测顺序：`MYTERM_XSERVER` 环境变量（用户临时指定任意位置）→
-    /// 用户数据目录 `~/.myterm/xserver/vcxsrv.exe` → 常见系统安装目录。
-    /// MyTerm 不随包分发该 GPL 二进制，找不到返回 None。
+    /// 探测顺序：`MYTERMBUDDY_XSERVER` 环境变量（用户临时指定任意位置）→
+    /// 用户数据目录 `~/.mytermbuddy/xserver/vcxsrv.exe` → 常见系统安装目录。
+    /// MyTermBuddy 不随包分发该 GPL 二进制，找不到返回 None。
     pub fn detect_vcxsrv_path(app: &AppHandle) -> Option<std::path::PathBuf> {
         let mut candidates: Vec<std::path::PathBuf> = Vec::new();
-        if let Ok(p) = std::env::var("MYTERM_XSERVER") {
+        if let Ok(p) = std::env::var("MYTERMBUDDY_XSERVER") {
             let p = p.trim();
             if !p.is_empty() {
                 candidates.push(std::path::PathBuf::from(p));
@@ -1717,7 +1717,7 @@ mod tests {
             String::from_utf8(build_startup_cd_command("/data/my app", true).unwrap()).unwrap();
         assert!(cmd.starts_with(" cd -- '/data/my app' 2>/dev/null || printf '%s\\r\\n' "));
         assert!(cmd.ends_with(" >&2\r"));
-        assert!(cmd.contains("[MyTerm] cannot enter default path: /data/my app"));
+        assert!(cmd.contains("[MyTermBuddy] cannot enter default path: /data/my app"));
 
         let tilde =
             String::from_utf8(build_startup_cd_command("~/projects", false).unwrap()).unwrap();

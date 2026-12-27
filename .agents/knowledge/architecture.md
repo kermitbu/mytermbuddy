@@ -6,14 +6,14 @@
 | --- | --- |
 | 应用框架 | Tauri 2.12（Rust 后端 + WebView 前端） |
 | 终端内核 | `alacritty_terminal` 0.24（VT 解析与 grid）、`portable-pty` 0.8（本地 PTY）、`russh` 0.62 + `russh-sftp`（SSH / SFTP，加密后端 `ring`） |
-| 本地存储 | `rusqlite`（多表共用 `myterm.db`）、`serde_yaml`（`config.yaml`）、`ring` AEAD（机密加密） |
+| 本地存储 | `rusqlite`（多表共用 `mytermbuddy.db`）、`serde_yaml`（`config.yaml`）、`ring` AEAD（机密加密） |
 | 前端 | Vue 3.5 `<script setup>` + TypeScript 5.7 + Pinia 4 + Vite 7 |
 | 终端渲染 | Canvas 2D（`TerminalCanvas.vue`），自绘滚动条与选区（流式拖拽 + `Alt+左键拖拽` 矩形列选择） |
 | 原生能力 | 单实例、剪贴板、文件选择弹窗、系统右键菜单、外部浏览器打开链接 |
 
 ## 进程与线程模型
 
-- 进程：单个 Tauri 桌面进程，无边框主窗口（`tauri.conf.json`，标识 `com.myterm.terminal`，开发地址 `http://localhost:52173`）。
+- 进程：单个 Tauri 桌面进程，无边框主窗口（`tauri.conf.json`，标识 `com.mytermbuddy.terminal`，开发地址 `http://localhost:52173`）。
 - 异步运行时：`main` 创建一个多线程 tokio `Runtime`，以 `Arc<Runtime>` 注入 Tauri State；后台任务通过 `spawn` / `spawn_blocking` 提交。
 - 每个终端 pane 对应一个后端会话（`session_id`），持有：
   - 一套会话传输：本地 `portable-pty` 或远端 `russh` 连接；
@@ -34,7 +34,7 @@
 | 渲染桥接 | Rust 返回游程快照（连续同色/同属性 cell 合并），前端 Canvas 按行分块绘制并做离屏滚动；Rust 不接触 DOM，前端不持有 Term |
 | 命令输出折叠 | 纯前端虚拟视图：折叠只改屏幕可见行，不改后端缓冲。折叠态后端保持 `display_offset=0`，前端按命令组把隐藏区间替换成一行树形收拢提示（整屏内容左留 2 格标记区：命令行「－/＋」方框按钮、命令块输出行 `│` 竖线、收拢行 `└ 已折叠 N 行`）并按虚拟行号滚动；视口外历史行经 `term_fetch_lines` 按 1-based 绝对行号批量取回并缓存。清屏 / alt-screen / resize / 断线 / 换绑 / ring 行号复用自动取消折叠 |
 
-性能红线（规范原文见 `.agents/skills/myterm-coding-standard/references/rust-standard.md` 与 `frontend-standard.md`）：
+性能红线（规范原文见 `.agents/skills/mytermbuddy-coding-standard/references/rust-standard.md` 与 `frontend-standard.md`）：
 
 - 热路径（输出攒包、grid 遍历、16ms flush）零 clone；缓冲区预分配容量。
 - IPC 按 16ms 或 ≥4KB 批量推送，禁止逐字符 invoke；键盘输入单次 invoke。
@@ -76,7 +76,7 @@
 | `git_ai.rs` | 根据 `git commit` 暂存差异生成提交信息 |
 | `feedback.rs` | 反馈：界面截图、本地反馈记录（`feedback_records` 表）、提交到 AtomGit |
 | `update.rs` | 更新检查：读取 AtomGit Release 信息，启动后延迟检查并推送 `update-available` |
-| `shell_integration.rs` | Windows 资源管理器右键集成（HKCU 两个 `Directory\shell\MyTerm` 键）、系统原生右键菜单、启动目录参数解析；卸载态清理由 `installer/nsis-hooks.nsh` 的 NSIS 卸载钩子负责 |
+| `shell_integration.rs` | Windows 资源管理器右键集成（HKCU 两个 `Directory\shell\MyTermBuddy` 键）、系统原生右键菜单、启动目录参数解析；卸载态清理由 `installer/nsis-hooks.nsh` 的 NSIS 卸载钩子负责 |
 | `webview2_check.rs` | 启动前检查 Microsoft Edge WebView2 运行时，缺失时提示并退出 |
 | `clipboard.rs` | 系统剪贴板读写封装 |
 | `cursor_trace.rs` | 诊断黑匣子：内存环形缓冲（`enableDiagnostics` 开关控制），导出时写 `cursor-trace.log` |

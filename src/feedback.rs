@@ -7,7 +7,7 @@
 //!
 //! 令牌与仓库坐标全部固化在构建产物里，前端页面不展示、不提供配置入口：
 //! - 仓库坐标是下方常量；
-//! - 令牌由 build.rs 在编译期从 `MYTERM_ATOMGIT_TOKEN` 环境变量或仓库根目录
+//! - 令牌由 build.rs 在编译期从 `MYTERMBUDDY_ATOMGIT_TOKEN` 环境变量或仓库根目录
 //!   `.atomgit-token`（已 gitignore）读取并注入，源码与日志里都不出现明文。
 //!
 //! 截图：Windows 用 xcap 抓当前窗口（WebView2 可完整截取）；Linux 走 X11 根窗口后按窗口
@@ -31,11 +31,11 @@ const API_BASE: &str = "https://api.atomgit.com/api/v5";
 const WEB_BASE: &str = "https://atomgit.com";
 /// 仓库坐标：固定写在代码里，页面不暴露
 const OWNER: &str = "kermit-buxk";
-const REPO: &str = "myterm";
+const REPO: &str = "mytermbuddy";
 /// 讨论分类（分类不存在时 AtomGit 会返回明确错误）
 const CATEGORY: &str = "需求建议";
 /// 构建期注入的令牌（见 build.rs）；缺失时提交会给出「反馈通道未启用」
-const TOKEN: Option<&str> = option_env!("MYTERM_ATOMGIT_TOKEN");
+const TOKEN: Option<&str> = option_env!("MYTERMBUDDY_ATOMGIT_TOKEN");
 /// 单张截图上限：AtomGit 图片上传限制 20M，这里留出 base64 放大的余量
 const MAX_SHOT_BYTES: usize = 10 * 1024 * 1024;
 /// 单次反馈最多附带的截图数量
@@ -256,7 +256,7 @@ pub async fn feedback_submit(
     body.push_str(description.trim());
     body.push_str("\n\n---\n\n### 环境信息\n\n");
     body.push_str(&format!(
-        "- MyTerm：{version}（{} {}）\n",
+        "- MyTermBuddy：{version}（{} {}）\n",
         std::env::consts::OS,
         std::env::consts::ARCH
     ));
@@ -340,7 +340,7 @@ pub async fn feedback_submit(
     Ok(SubmitResult { number, url })
 }
 
-// ========== 本地记录（myterm.db） ==========
+// ========== 本地记录（mytermbuddy.db） ==========
 
 fn open_db(app: &AppHandle) -> Result<Connection, String> {
     let dir = crate::config::resolve_data_dir(app);

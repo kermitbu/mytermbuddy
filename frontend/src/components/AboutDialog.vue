@@ -1,7 +1,7 @@
-<!-- 组件职责：关于 MyTerm 弹窗（全局挂载，展示版本与运行环境，可复制诊断信息） -->
+<!-- 组件职责：关于 MyTermBuddy 弹窗（全局挂载，展示版本与运行环境，可复制诊断信息） -->
 <script setup lang="ts">
 /**
- * AboutDialog —— 「关于 MyTerm」弹窗（点击标题栏左上角 logo 打开）。
+ * AboutDialog —— 「关于 MyTermBuddy」弹窗（点击标题栏左上角 logo 打开）。
  *
  * 显隐由 panelStore.showAboutDialog 控制，在 App.vue 全局挂载一次并 Teleport 到 body，
  * 因此与侧栏显隐、当前活动面板、是否有终端会话都无关。
@@ -25,7 +25,7 @@ import { t } from "../lib/i18n";
 const store = usePanelStore();
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-const appName = ref("MyTerm");
+const appName = ref("MyTermBuddy");
 const appVersion = ref(pkgVersion);
 const tauriVersion = ref("—");
 
@@ -159,7 +159,7 @@ onUnmounted(() => {
             </div>
           </div>
           <div class="about-foot">
-            <span>© 2026 MyTerm Team</span><span>{{ t("dialog.about.escClose") }}</span>
+            <span>© 2026 MyTermBuddy Team</span><span>{{ t("dialog.about.escClose") }}</span>
           </div>
         </div>
         <div class="modal-actions">

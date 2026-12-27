@@ -92,7 +92,7 @@ const copyExport = async () => {
 const saveExport = async () => {
   try {
     const path = await saveFileDialog({
-      defaultPath: "myterm-passwords.json",
+      defaultPath: "mytermbuddy-passwords.json",
       filters: [{ name: "JSON", extensions: ["json"] }],
     });
     if (!path) return;
