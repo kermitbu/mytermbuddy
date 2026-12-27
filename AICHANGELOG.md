@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-27 删除「补全包含隐藏文件」设置项
+- 需求要点：隐藏条目改由「末段是否以 `.` 开头」决定后，该开关只剩「空参是否列点目录」这点边际作用，按用户判断删除，不再提供无意义的配置项。
+- 关键改动点：`src/config.rs` 删除 `suggest_hidden_files` 字段、默认值、注释模板行与格式化参数（旧 `config.yaml` 里的 `suggestHiddenFiles` 键按未知字段忽略，加载不报错、保存后不再写回）；`src/completion/mod.rs` 删除 `CompletionRequest.show_hidden` 与 `FallbackQuery.show_hidden`，兜底筛选改为 `include_hidden(query.query)`；`remote.rs` 的 `RankParams` 去掉该字段，排名统一用 `include_hidden(&params.query)`；`matcher::include_hidden(query)` 只按末段判定；前端删除 `configStore` 字段与默认值、`SettingsPage.vue` 设置行、中英文 i18n 两对键、`TerminalCanvas` 请求体的 `showHidden` 与 `CompletionRequest` 类型声明；`config.rs` 的模板断言同步删掉该行。
+- 约束与权衡：IPC 字段直接删除、不留兼容层（前后端同版本自洽）；`rank_entries` 的 `show_hidden` 形参保留为底层通用过滤开关，取值统一由 `include_hidden` 决定；不改 `suggestMode`、排序与 frecency 记录。
+- 知识同步：`data-and-storage.md` 去掉该字段；`architecture.md`、`frontend-map.md` 的隐藏判定描述改为「只看末段是否以 `.` 开头，无设置开关」。
+- 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零告警；`cargo test completion` 13 项通过（含 `include_hidden_follows_dot_prefix`）；`vue-tsc` + `vite build` 通过。需实机确认：AC1 设置页不再出现该项；AC2 带 `suggestHiddenFiles` 的旧 `config.yaml` 能正常加载、保存后键消失；AC3 `cd .c` 仍提示隐藏条目（本地 + SSH）；AC4 `cd ` 不含隐藏条目。
+
 ## 2026-12-27 cd 补全按末段是否以 `.` 开头纳入隐藏条目（本地 / SSH 一致）
 - 需求要点：设置关闭时，只要输入的末段以 `.` 开头也要能补出点目录（`cd .co`、`cd ~/config/.`）；空参与普通前缀仍只列非隐藏条目，避免 `cd ` 的候选被 `.cache`、`.config` 挤占；本地与 SSH 远程一致；不影响回车执行与历史。
 - 关键改动点：`src/completion/matcher.rs` 新增纯函数 `include_hidden(configured, query)`（设置开关打开，或末段以 `.` 开头即纳入）；`local.rs` 调用 `rank_entries` 与 `remote.rs` 构造 `RankParams.show_hidden` 时统一调用它（远程排名与 frecency 兜底共用同一取值）；`frontend/src/lib/i18n.ts` 中英文设置项描述补「末段以 `.` 开头仍会提示」；`matcher.rs` 新增单测 `include_hidden_needs_setting_or_dot_prefix`。

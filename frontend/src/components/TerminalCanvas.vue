@@ -68,7 +68,6 @@ interface CompletionRequest {
   hostId: string;
   shell: string;
   cwd: string;
-  showHidden: boolean;
   requestId: number;
 }
 
@@ -4077,7 +4076,6 @@ const scheduleEngineCompletion = (cdStage: boolean) => {
         hostId: props.hostId ?? "",
         shell: props.shell ?? "",
         cwd: cdBaseDir,
-        showHidden: !!cfg.config.suggestHiddenFiles,
         requestId,
       };
       try {

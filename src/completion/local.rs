@@ -80,7 +80,7 @@ impl Completer for LocalDirCompleter {
                     &infos,
                     &pq.query,
                     dirs_only,
-                    include_hidden(request.show_hidden, &pq.query),
+                    include_hidden(&pq.query),
                     &freq,
                     &pq.display_prefix,
                     MAX_CANDIDATES,

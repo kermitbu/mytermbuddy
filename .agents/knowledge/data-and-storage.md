@@ -69,7 +69,7 @@
 | 分组 | 字段 |
 | --- | --- |
 | 外观与布局 | `theme`、`language`、`uiFontSize`、`terminalFontSize`、`showLineNumbers`、`showTimestamps`、`tabDoubleClickAction` |
-| 终端行为 | `terminalFontSize`、`cursorStyle`、`cursorBlink`、`scrollbackLines`（默认 10000）、`copyTrimTrailing`、`copyOnSelect`、`confirmCloseRunning`、`followTerminalCwd`、`cdFuzzyMatch`、`shellEnhancement`、`suggestMode`（命令提示方式：`ghost` 默认行内幽灵 + 下拉候选同时展示 / `list` 仅候选列表 / `off` 关闭命令历史、目录、参数提示；非法值回落 `ghost`，不影响密码候选与 cd 并列目录选择）、`suggestHiddenFiles`（场景感知补全是否包含 `.` 开头或 Windows 隐藏属性条目，默认 false；关闭时仅在末段以 `.` 开头才纳入隐藏条目，由 `matcher::include_hidden` 统一判定）、`defaultShell`、`newTabInheritCwd`、`warnRoot`、`passwordPromptRules`（密码提示自定义正则列表，每行一条；空数组只用内置规则，会话启动时读取）、`contentHighlight`（内容高亮总开关，默认 true）、`contentHighlightRules`（内容高亮自定义规则 `{ pattern, color }` 列表，最多 32 条；颜色为色板名 `red`/`orange`/`yellow`/`green`/`cyan`/`blue`/`purple`/`pink` 或 `#rrggbb`，合法颜色在 sanitize 时转小写；非法正则前端忽略） |
+| 终端行为 | `terminalFontSize`、`cursorStyle`、`cursorBlink`、`scrollbackLines`（默认 10000）、`copyTrimTrailing`、`copyOnSelect`、`confirmCloseRunning`、`followTerminalCwd`、`cdFuzzyMatch`、`shellEnhancement`、`suggestMode`（命令提示方式：`ghost` 默认行内幽灵 + 下拉候选同时展示 / `list` 仅候选列表 / `off` 关闭命令历史、目录、参数提示；非法值回落 `ghost`，不影响密码候选与 cd 并列目录选择）、``defaultShell`、`newTabInheritCwd`、`warnRoot`、`passwordPromptRules`（密码提示自定义正则列表，每行一条；空数组只用内置规则，会话启动时读取）、`contentHighlight`（内容高亮总开关，默认 true）、`contentHighlightRules`（内容高亮自定义规则 `{ pattern, color }` 列表，最多 32 条；颜色为色板名 `red`/`orange`/`yellow`/`green`/`cyan`/`blue`/`purple`/`pink` 或 `#rrggbb`，合法颜色在 sanitize 时转小写；非法正则前端忽略） |
 | 连接 | `connectTimeoutSecs`、`keepaliveSecs` |
 | 效率功能 | `gitAiHintSeen` |
 | 诊断与更新 | `enableDiagnostics`、`autoCheckUpdate` |

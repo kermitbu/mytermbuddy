@@ -54,7 +54,7 @@
 | `session/ssh.rs` | SSH 会话（russh）：密码/密钥认证、known_hosts、保活、X11 转发、`root-alert` / `password-prompt` 与 `ssh-connect-error` 推送 |
 | `sftp.rs` | 远端文件操作、远程编辑监视与自动同步（`conflict` / `synced` / `error` 事件） |
 | `completion/mod.rs` | 场景感知补全引擎入口：`CompletionRequest` / `CompletionResponse` / `CompletionUpdate` 类型、`Completer` trait 与命令→Completer 注册表、`CompletionState`（frecency + 远程状态 + 注册表）、`completion_complete` / `completion_record_usage` / `completion_prefetch` 命令、frecency 历史兜底 |
-| `completion/matcher.rs` | 补全纯函数层：按光标拆 token、路径拆解（`~` / 相对 / 盘符 / UNC）、隐藏过滤（`include_hidden`：设置开关打开，或末段以 `.` 开头时纳入隐藏条目）、前缀/子串/子序列/Levenshtein 打分、frecency 加权、公共前缀 |
+| `completion/matcher.rs` | 补全纯函数层：按光标拆 token、路径拆解（`~` / 相对 / 盘符 / UNC）、隐藏过滤（`include_hidden`：末段以 `.` 开头时纳入隐藏条目）、前缀/子串/子序列/Levenshtein 打分、frecency 加权、公共前缀 |
 | `completion/local.rs` | 本地目录/文件补全器：复用 `local_fs` 的 shell 路径翻译与目录列举，目录 I/O 放 `spawn_blocking`；cd 只补目录，其它命令的路径参数补文件+目录 |
 | `completion/remote.rs` | 远程目录/文件补全器：复用 `SessionRegistry` 的 russh Handle，按会话懒建并复用常驻 SFTP 会话（`Arc<tokio::sync::Mutex<SftpSession>>`）；目录缓存按 `host_id:path` 用 `lru` 做 LRU + 30s TTL；缓存命中秒回 + 后台回源，未命中最多等 300ms 后 frecency 兜底，回源结果经 `completion-updated` 首屏 + 分片流式推送；cd 成功后后台预取新目录一级子项 |
 | `completion/frecency.rs` | 补全 frecency 持久化（SQLite `completion_frecency` 表，`(scope, kind, path)` 主键，`local` / `remote:<host_id>` 隔离），读取时按次数 × 时间衰减分档算分 |
