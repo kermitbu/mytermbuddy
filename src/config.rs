@@ -54,6 +54,10 @@ const DATA_RESET_KEEP: &[&str] = &[
 /// 回滚行数默认值（与 terminal 模块的历史常量保持一致）
 pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
 
+/// 外部搜索引擎默认网址模板（百度）：`{q}` 由前端替换为终端选中内容。
+/// 默认非空，保证右键「用 xxx 搜索」在用户未做任何配置时即可用。
+pub const DEFAULT_EXTERNAL_SEARCH_URL: &str = "https://www.baidu.com/s?wd={q}";
+
 /// 旧版子标签快捷键默认值（拆分主/子标签前 Ctrl+Tab 走的是这一组；
 /// 随后一度改成 Ctrl+PgDn / Ctrl+PgUp，因 WebView 里不生效再改为 Ctrl+Right / Ctrl+Left）：
 /// 加载配置时整串命中即迁移为新默认值，见 `AppConfig::sanitize`。
@@ -251,6 +255,9 @@ pub struct AppConfig {
     pub git_ai_hint_seen: bool,
     /// 启动后自动检查更新：默认开启；发现新版本时弹窗提醒，关闭后仍可手动检查。
     pub auto_check_update: bool,
+    /// 外部搜索引擎网址模板（含 `{q}` 占位符）：终端右键「用 xxx 搜索」用它拼查询地址，
+    /// 交系统浏览器打开。是否是合法 http(s) 模板由前端判定（不合法时右键不展示该项）。
+    pub external_search_url: String,
     /// AI 助手（OpenAI 兼容协议）
     pub ai: AiConfig,
     /// 快捷键配置
@@ -289,6 +296,7 @@ impl Default for AppConfig {
             content_highlight_rules: Vec::new(),
             git_ai_hint_seen: false,
             auto_check_update: true,
+            external_search_url: DEFAULT_EXTERNAL_SEARCH_URL.into(),
             ai: AiConfig::default(),
             shortcuts: ShortcutConfig::default(),
         }
@@ -322,6 +330,13 @@ impl AppConfig {
         // X Server 路径护栏：超过 1024 字符视为手改误填，清空回落到自动探测
         if self.x11_xserver_path.trim().len() > 1024 {
             self.x11_xserver_path.clear();
+        }
+        // 外部搜索引擎模板：去首尾空白；空串或超长（手改误填）回落默认百度模板，
+        // 保证右键「用 xxx 搜索」始终有可用地址。是否 http(s) / 是否含 `{q}` 由前端判定
+        // 并就地提示，后端不改写，避免用户编辑到一半的值被强制覆盖。
+        self.external_search_url = self.external_search_url.trim().to_string();
+        if self.external_search_url.is_empty() || self.external_search_url.chars().count() > 1024 {
+            self.external_search_url = DEFAULT_EXTERNAL_SEARCH_URL.into();
         }
         // 密码提示自定义规则：去首尾空白、丢弃空行；条数与单条长度设上限，
         // 避免手改 config.yaml 塞入超长正则拖慢 16ms tick 内的匹配。
@@ -520,6 +535,11 @@ gitAiHintSeen: {git_ai_hint_seen}
 # 检查失败只写日志，不影响启动与其它功能。
 autoCheckUpdate: {auto_check_update}
 
+# 外部搜索引擎网址模板：终端选中文本后右键「用 xxx 搜索」，在系统浏览器打开结果页。
+# 模板里的 {{q}} 会替换为选中内容（多行压成一行、超过 1000 字符截断）。
+# 必须是 http(s) 地址且包含 {{q}}，否则终端右键不显示该项；默认百度。
+externalSearchUrl: {external_search_url}
+
 # AI 助手（OpenAI 兼容协议）：按 AI 快捷键（默认 Alt+I）唤起底部输入栏，
 # 用自然语言描述需求，AI 返回命令后可选择执行或插入到终端。
 # API Key 不写入本文件，请在应用内「AI 设置」页填写（加密保存在本机）。
@@ -600,6 +620,7 @@ shortcuts:
             content_highlight_rules = yaml_rule_list(&self.content_highlight_rules),
             git_ai_hint_seen = self.git_ai_hint_seen,
             auto_check_update = self.auto_check_update,
+            external_search_url = yaml_quoted(&self.external_search_url),
             ai_base_url = yaml_quoted(&self.ai.base_url),
             ai_model = yaml_quoted(&self.ai.model),
             ai_temperature = self.ai.temperature,
@@ -1430,6 +1451,26 @@ mod tests {
             "root 预警默认开启，旧配置缺字段时应补默认值 true"
         );
         assert_eq!(cfg.suggest_mode, "ghost");
+        // 旧 config.yaml 缺外部搜索字段：自动补默认百度模板，右键菜单开箱可用
+        assert_eq!(cfg.external_search_url, DEFAULT_EXTERNAL_SEARCH_URL);
+    }
+
+    #[test]
+    fn sanitize_external_search_url() {
+        // 去首尾空白后保留用户模板
+        let mut c = AppConfig {
+            external_search_url: "  https://example.com/s?q={q}  ".into(),
+            ..AppConfig::default()
+        };
+        c.sanitize();
+        assert_eq!(c.external_search_url, "https://example.com/s?q={q}");
+        // 空串与超长（手改 config.yaml 误填）回落默认模板，避免右键菜单无可用地址
+        c.external_search_url.clear();
+        c.sanitize();
+        assert_eq!(c.external_search_url, DEFAULT_EXTERNAL_SEARCH_URL);
+        c.external_search_url = "x".repeat(2048);
+        c.sanitize();
+        assert_eq!(c.external_search_url, DEFAULT_EXTERNAL_SEARCH_URL);
     }
 
     #[test]
@@ -1445,6 +1486,10 @@ mod tests {
         assert!(text.contains("suggestMode: \"ghost\""));
         assert!(text.contains("cdFuzzyMatch: false"));
         assert!(text.contains("warnRoot: true"));
+        assert!(text.contains(&format!(
+            "externalSearchUrl: \"{}\"",
+            DEFAULT_EXTERNAL_SEARCH_URL
+        )));
         assert!(text.contains("baseUrl: \"\""));
         assert!(text.contains(&format!("  aiMode: \"{}\"", cfg.shortcuts.ai_mode)));
         let back: AppConfig = serde_yaml::from_str(&text).unwrap();
@@ -1455,6 +1500,7 @@ mod tests {
         assert_eq!(back.warn_root, cfg.warn_root);
         assert_eq!(back.ai.base_url, cfg.ai.base_url);
         assert_eq!(back.ai.model, cfg.ai.model);
+        assert_eq!(back.external_search_url, cfg.external_search_url);
     }
 
     #[test]

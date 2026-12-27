@@ -28,6 +28,7 @@ import { getTheme, HIGHLIGHT_SWATCHES, swatchLabel, resolveRuleColor, type Theme
 import { HL_KINDS, HL_RULE_BASE, LINK_KIND_URL, getContentRuleColors, getContentSegments, getWrappedContentSegments, getTerminalLinks, getWrappedTerminalLinks, getWrappedTerminalLinkSpan, getWrappedTerminalLinkTarget, dropContentHighlightCache, dropTerminalLinkCache, type ContentKind } from "../lib/contentHighlight";
 import { comboMatches } from "../lib/shortcuts";
 import { requestPanelFocus } from "../lib/panelFocus";
+import { buildSearchUrl, engineName, isValidSearchUrl, normalizeSearchQuery } from "../lib/externalSearch";
 import { ct, setTraceSession, markCursorIssue, dumpCursorTrace } from "../lib/cursorTrace";
 import { useAiStore } from "../stores/aiStore";
 import { useGitAiStore } from "../stores/gitAiStore";
@@ -6467,6 +6468,20 @@ const ctxHasFoldItems = computed(
     ctxCanUnfoldAll.value,
 );
 
+/**
+ * 外部搜索菜单项文案：取配置里的引擎名（预设用本地化名称、自定义用域名）。
+ * 网址模板不可用（非 http(s) / 缺 {q}）时返回空串，整项不渲染——点了只会打开丢关键词的页面，
+ * 不如不出现；无选区是否显示由 ctxCanCopy 另行控制。
+ */
+const webSearchLabel = computed(() => {
+  const url = cfg.config.externalSearchUrl;
+  if (!isValidSearchUrl(url)) return "";
+  const name = engineName(url);
+  return name
+    ? t("term.ctxMenu.webSearch", { engine: name })
+    : t("term.ctxMenu.webSearchGeneric");
+});
+
 /** 右键：阻止浏览器默认菜单，在鼠标处弹出终端菜单；无选区时「复制」置灰、剪贴板空时「粘贴」置灰。
  * 鼠标上报模式下右键已作为按钮 2 发给应用，这里只吞掉菜单；Shift+右键保留菜单作为逃逸口。 */
 const onContextMenu = (e: MouseEvent) => {
@@ -6644,6 +6659,22 @@ const ctxSearch = () => {
     target?.dockSide === "left" ? panel.showLeftSidebar : panel.showRightSidebar;
   if (!target?.active || !sideVisible) panel.selectPanel("search");
   requestPanelFocus("search", selected || undefined);
+};
+
+/**
+ * 右键菜单「用 xxx 搜索」：选区交给配置的搜索引擎，在系统浏览器里打开结果页。
+ * 与 ctxSearch（应用内搜索面板）无关；多行压成一行、超长截断，否则结果页关键词会被换行
+ * 或超长 URL 打断。配置不可用时菜单项本身就不会渲染，这里再判一次兜底。
+ */
+const ctxWebSearch = () => {
+  // 与 ctxSearch 同理：先取选区再关菜单，避免菜单关闭过程影响快照
+  const query = normalizeSearchQuery(selectedText());
+  const url = cfg.config.externalSearchUrl;
+  closeCtxMenu();
+  if (!query || !isValidSearchUrl(url)) return;
+  void openUrl(buildSearchUrl(url, query)).catch((err) =>
+    console.warn("打开外部搜索失败:", err),
+  );
 };
 
 /** 折叠菜单动作收尾：关闭菜单并把焦点还给 IME 承载层（避免按钮移除后焦点回落到 body） */
@@ -7577,6 +7608,9 @@ const onImeBlur = () => {
       <button class="ctx-item" :disabled="!ctxCanPaste" @click="ctxPaste">{{ t("term.ctxMenu.paste") }}</button>
       <button class="ctx-item" @click="ctxClear">{{ t("term.ctxMenu.clear") }}</button>
       <button class="ctx-item" @click="ctxSearch">{{ t("term.ctxMenu.search") }}</button>
+      <button v-if="ctxCanCopy && webSearchLabel" class="ctx-item" @click="ctxWebSearch">
+        {{ webSearchLabel }}
+      </button>
       <button class="ctx-item" @click="ctxExportText">{{ t("term.ctxMenu.exportText") }}</button>
       <!-- 折叠组：只渲染当前真正可执行的项；全不可用时连上方分隔线一起隐藏，
            不留空档，也不与下方分隔线连成双线 -->

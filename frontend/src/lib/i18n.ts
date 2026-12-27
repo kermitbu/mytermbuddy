@@ -118,6 +118,7 @@ const baseZh: Record<string, string> = {
   "settings.section.appearance": "外观",
   "settings.section.theme": "主题",
   "settings.section.terminal": "终端",
+  "settings.section.search": "外部搜索",
   "settings.section.connection": "连接",
   "settings.section.x11": "X11 转发",
   "settings.section.shortcuts": "快捷键",
@@ -218,6 +219,27 @@ const baseZh: Record<string, string> = {
   "settings.defaultShell.name": "默认 Shell",
   "settings.defaultShell.desc":
     "新建本地终端时使用的 shell，只列本机已安装项（资源管理器右键打开时同样使用）。",
+
+  // ===== 设置页：外部搜索 =====
+  "settings.externalSearch.note":
+    "终端选中文本后，右键菜单会多出一项「用 xxx 搜索」，在系统浏览器里打开搜索结果页。这里配置用哪个搜索引擎；与侧栏「搜索」面板（应用内按行搜索终端内容）互不影响。",
+  "settings.externalSearch.engine.name": "搜索引擎",
+  "settings.externalSearch.engine.desc":
+    "选常用引擎会自动填入下方的网址模板；也可以直接改写网址实现自定义。",
+  "settings.externalSearch.engine.baidu": "百度",
+  "settings.externalSearch.engine.google": "Google",
+  "settings.externalSearch.engine.bing": "Bing",
+  "settings.externalSearch.engine.sogou": "搜狗",
+  "settings.externalSearch.engine.so360": "360 搜索",
+  "settings.externalSearch.engine.duckduckgo": "DuckDuckGo",
+  "settings.externalSearch.engine.custom": "自定义",
+  "settings.externalSearch.url.name": "搜索网址",
+  "settings.externalSearch.url.desc":
+    "{q} 会被替换为选中的文本（多行压成一行，超过 1000 字符截断）。必须是以 http:// 或 https:// 开头且包含 {q} 的地址；不合法时终端右键不会显示该项。",
+  "settings.externalSearch.url.placeholder": "https://www.baidu.com/s?wd={q}",
+  "settings.externalSearch.url.invalid":
+    "网址无效：需以 http:// 或 https:// 开头并包含 {q}，否则终端右键不会显示外部搜索项",
+  "settings.externalSearch.preview": "右键菜单将显示「用 <{name}> 搜索」",
 
   // ===== 设置页：连接 =====
   "settings.timeout.name": "连接超时（秒）",
@@ -443,6 +465,7 @@ const baseEn: Record<string, string> = {
   "settings.section.appearance": "Appearance",
   "settings.section.theme": "Themes",
   "settings.section.terminal": "Terminal",
+  "settings.section.search": "Web Search",
   "settings.section.connection": "Connection",
   "settings.section.x11": "X11 Forwarding",
   "settings.section.shortcuts": "Shortcuts",
@@ -553,6 +576,27 @@ const baseEn: Record<string, string> = {
   "settings.defaultShell.name": "Default shell",
   "settings.defaultShell.desc":
     "Shell used for new local terminals; only installed shells are listed (also used when opening from the Explorer context menu).",
+
+  // ===== Settings: external search =====
+  "settings.externalSearch.note":
+    "After selecting text in the terminal, the context menu gains a \"Search with ...\" entry that opens the results page in your system browser. Pick the search engine here; this is independent of the sidebar Search panel (in-app, line-by-line terminal search).",
+  "settings.externalSearch.engine.name": "Search engine",
+  "settings.externalSearch.engine.desc":
+    "Choosing a common engine fills in the URL template below; you can also edit the URL directly to use a custom engine.",
+  "settings.externalSearch.engine.baidu": "Baidu",
+  "settings.externalSearch.engine.google": "Google",
+  "settings.externalSearch.engine.bing": "Bing",
+  "settings.externalSearch.engine.sogou": "Sogou",
+  "settings.externalSearch.engine.so360": "360 Search",
+  "settings.externalSearch.engine.duckduckgo": "DuckDuckGo",
+  "settings.externalSearch.engine.custom": "Custom",
+  "settings.externalSearch.url.name": "Search URL",
+  "settings.externalSearch.url.desc":
+    "{q} is replaced with the selected text (multiple lines are joined into one, truncated beyond 1000 characters). The address must start with http:// or https:// and contain {q}; otherwise the terminal context menu hides the entry.",
+  "settings.externalSearch.url.placeholder": "https://www.baidu.com/s?wd={q}",
+  "settings.externalSearch.url.invalid":
+    "Invalid URL: it must start with http:// or https:// and contain {q}, otherwise the terminal context menu hides the web search entry",
+  "settings.externalSearch.preview": "The context menu will show \"Search with <{name}>\"",
 
   // ===== Settings: connection =====
   "settings.timeout.name": "Connection timeout (s)",

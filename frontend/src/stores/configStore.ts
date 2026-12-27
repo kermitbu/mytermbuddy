@@ -114,6 +114,9 @@ export interface AppConfig {
   gitAiHintSeen: boolean;
   /** 启动后自动检查更新（默认开启）：发现新版本时弹窗提醒；关闭后仍可手动检查 */
   autoCheckUpdate: boolean;
+  /** 外部搜索引擎网址模板（含 {q} 占位符）：终端右键「用 <引擎> 搜索」用它拼查询地址，
+   *  交系统浏览器打开；默认百度 */
+  externalSearchUrl: string;
   /** AI 助手（OpenAI 兼容协议） */
   ai: AiConfig;
   shortcuts: ShortcutConfig;
@@ -150,6 +153,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   contentHighlightRules: [],
   gitAiHintSeen: false,
   autoCheckUpdate: true,
+  externalSearchUrl: "https://www.baidu.com/s?wd={q}",
   ai: {
     // 接口地址与模型默认留空：由用户按服务商填写，设置页给出示例占位
     baseUrl: "",

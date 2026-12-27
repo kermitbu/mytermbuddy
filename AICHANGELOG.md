@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-27 新增外部搜索引擎搜索（右键「用 xxx 搜索」）
+- 需求要点：选中终端内容后右键，用外部搜索引擎在系统浏览器打开结果页，与侧栏搜索面板（应用内搜索）区分；设置页配置默认搜索引擎网址，支持百度 / Google / Bing / 搜狗 / 360 / DuckDuckGo 预设或手填自定义；菜单文案随引擎变化，无选区时该项不出现。
+- 关键改动点：`src/config.rs` 新增 `externalSearchUrl`（默认 `DEFAULT_EXTERNAL_SEARCH_URL` 即百度模板，sanitize 去首尾空白、空串或超 1024 字符回落默认），注释模板与格式化参数同步；`frontend/src/lib/externalSearch.ts` 新增共享模块（预设表、`isValidSearchUrl`、`matchPreset`、`engineName` 自定义取域名、`normalizeSearchQuery` 多行压单空格 + 1000 字符截断、`buildSearchUrl` 仅对关键词编码）；`configStore` 补字段与默认值；`SettingsPage.vue` 新增「外部搜索」分区（引擎下拉与网址模板双向联动、网址不合法就地标红提示、合法时预览右键文案）；`TerminalCanvas.vue` 新增 `webSearchLabel` 计算属性（无有效配置时为空串，整项不渲染）与 `ctxWebSearch`（先取选区再关菜单，经 `openUrl` 交系统浏览器），菜单项位于「搜索」下方且受 `ctxCanCopy` 控制；中英文案补 `settings.externalSearch.*`、`settings.section.search`、`term.ctxMenu.webSearch(Generic)`。
+- 约束与权衡：只存网址模板一个字段，不另存引擎 id，避免「下拉值」与「网址」两态不同步；预设只是模板快捷项，手改即为自定义并按域名命名；合法性只在设置页提示 + 终端侧判定，后端 sanitize 不强制改写，避免用户编辑到一半被覆盖；复用已引入的 `tauri-plugin-opener`，无新依赖、无 IPC / 事件变更、无快捷键变更。
+- 知识同步：`data-and-storage.md` 补 `externalSearchUrl` 字段；`frontend-map.md` 补 `externalSearch.ts` 职责、`TerminalCanvas` 右键项与 `SettingsPage` 外部搜索分组。
+- 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零告警；`cargo test config::tests` 15 项通过（新增 `sanitize_external_search_url`，并在 `partial_yaml_fills_defaults` / `commented_yaml_is_parseable` 断言旧配置补默认与模板可回读）；本机无 `npm`，改用随附 Electron 运行时执行 `vue-tsc`（零 error）与 `vite build`（通过）。需实机确认：AC1 默认配置下有选区右键显示「用 百度 搜索」并打开 `baidu.com/s?wd=`；AC2 无选区不显示该项；AC3 多行选区关键词为单空格一行；AC4 切 Google 后无需重启文案与跳转即时变化；AC5 自定义模板显示域名并生效；AC6 网址缺 `{q}` / 非 http(s) 时设置页提示且右键不显示；AC7 重启后配置保持、旧 `config.yaml` 不报错；AC8 原「搜索」菜单项、Ctrl+Shift+F 与搜索面板行为不变。
+
 ## 2026-12-27 区分 SSH 面板的「密钥导入」与「密码导出」图标
 - 背景 / 动机：两个按钮都用「托盘 + 箭头」造型（一个向下、一个向上），14px 下过于相似，容易点错。
 - 关键改动点：`SshKeysPanel.vue` 密钥区块的「导入」改为「文件 + 向下箭头」（文档轮廓 + 折角 + 箭头入内），密码区块的「导出」改为「向上箭头 + 底线」，并移到「新建密码」右侧（与高频新建分开，减少误点）；两者形状不再对称，配合原有 tooltip 可一眼区分。
@@ -207,81 +214,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-59 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过；Node 直接加载 `historyTrie.ts` 验证 20 条同前缀条目删前 3 条后 `suggest` 返回 16 条（含第 19 条补位、无重复/无已删项）、删除不存在条目不影响候选。需实机确认：AC1 历史面板删除后输入前缀按频度补位；AC2/AC3 常规插入排序不回归。
 
-## 2026-12-25 修复 DEF-58：Shift+数字/标点快捷键永不命中
-- 背景/动机：`eventCombo` 直接使用 Shift 改写后的 `e.key`（如 `Ctrl+Shift+,` 得到 `<`），与配置归一化结果 `Ctrl+Shift+Comma` 不一致，导致此类组合键静默失效。
-- 关键改动点：`frontend/src/lib/shortcuts.ts` 新增 `CODE_BASE_KEY` 物理键位映射，在 `eventCombo` 中当 `e.shiftKey` 时按 `e.code`（`Digit*`/`Comma`/`Period` 等）还原未 Shift 主键，再复用 `normalizeKey` 统一命名空间。
-- 约束与权衡：只改事件侧主键推导，字母键与非 Shift 输入仍走 `e.key`；不新增依赖、不改配置存储格式。
-- 知识同步：`.agents/knowledge/defects.md` DEF-58 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 `Ctrl+Shift+,` / `Shift+1` 等配置按键位命中；AC2 字母组合与 `Ctrl+Shift+P` 不回归；AC3 非美式布局按键位命中。
-
-## 2026-12-25 修复 DEF-57：Ctrl+A 全选漏掉最后一列
-- 背景/动机：全选终点 `ec: cols - 1` 与选区排他列约定不符，末行最后一列字符既不高亮也不进入复制文本。
-- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 全选分支终点改为 `ec: cols`，与三击整行一致。
-- 约束与权衡：只改全选终点，不改选区映射与复制规则；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-57 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 末行最后一列字符被复制；AC2 高亮覆盖最后一列；AC3 非末行与宽字符行不回归。
-
-## 2026-12-25 修复 DEF-56：IME 上屏密码标记 passwordTyped
-- 背景/动机：`onCompositionEnd` 漏设 `passwordTyped`，紧随 `input` 被 `imeInputGuardUntil` 丢弃，密码候选出现时 IME 手输密码后按 Enter 会被已存凭据覆盖。
-- 关键改动点：`frontend/src/components/TerminalCanvas.vue` `onCompositionEnd` 有文本上屏时同步 `if (passwordCandidates.value.length) passwordTyped = true;`，与 `onImeInput` 一致。
-- 约束与权衡：只同步手输标记，不改候选筛选与 IME 输入防重；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-56 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 IME 上屏密码后 Enter 提交手输内容；AC2 未手输时采用候选不回归；AC3 普通命令 IME 输入不回归。
-
-## 2026-12-25 修复 DEF-40：v-esc-close 忽略 Esc 自动重复
-- 背景/动机：按住 Esc 自动重复时每次 keydown 都取栈顶关闭一层，导致一次按键连关多层弹窗。
-- 关键改动点：`frontend/src/lib/escClose.ts` `onKeydown` 入口增加 `e.repeat` 过滤，一次按键只关最上层。
-- 约束与权衡：只忽略重复事件，不改弹窗栈、输入法组字守卫与 `data-esc-ignore` 行为；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-40 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 两层弹窗按住 Esc 仅关最上层；AC2 松开再按才关下一层；AC3 单次 Esc 与组字守卫不回归。
-
-## 2026-12-25 修复 DEF-39：标题栏手动拖拽兜底补松手与卸载守卫
-- 背景/动机：原生 `startDragging()` 若在 mouseup 后 reject，`beginManualDrag` 仍设置 `dragging=true` 并挂永久 document 监听；组件卸载亦未清理。
-- 关键改动点：`frontend/src/components/TitleBar.vue` `beginManualDrag` 在 `e.buttons === 0` 时直接返回；`onUnmounted` 调用 `onDragEnd()` 对称清理监听与 `.dragging`。
-- 约束与权衡：只补守卫与卸载收尾，不改原生拖拽优先策略与手动拖拽坐标计算；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-39 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认（原生 reject 时序待探针）：AC1 reject 晚于松手不启动手动拖拽；AC2 拽中卸载清理监听；AC3 正常拖拽不回归。
-
-## 2026-12-25 修复 DEF-38：分屏条拖拽跟踪 pointerId/主键并清理全局监听
-- 背景/动机：分屏条拖拽未绑定 pointerId/button，右键可起拖、第二指针会跳算宽度或提前终止；App.vue 顶层注册的 window 监听无卸载清理。
-- 关键改动点：`frontend/src/App.vue` 新增 `activeSplitterPointerId` 与主键校验，仅起始指针参与 move/up；新增 `onUnmounted` 对称移除全部 window 监听。
-- 约束与权衡：只改拖拽输入守卫与生命周期清理，不改宽度收敛与 dock 高亮逻辑；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-38 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 右键不起拖；AC2 第二指针 move/up 不影响不终止拖拽；AC3 卸载后无残留监听。
-
-## 2026-12-25 修复 DEF-37：状态栏编码/语言菜单互斥
-- 背景/动机：编码与语言两个 `useStatusMenu` 实例互不感知，键盘打开一个后再打开另一个会同位置叠放。
-- 关键改动点：`frontend/src/components/StatusBar.vue` `useStatusMenu` 增加 `onBeforeOpen` 回调，编码与语言菜单分别传入关闭对方的回调。
-- 约束与权衡：只加互斥协调，不改菜单定位、外部点击与 Esc 关闭；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-37 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 编码打开后打开语言，编码关闭；AC2 反向互斥；AC3 外部点击与 Esc 关闭不回归。
-
-## 2026-12-25 修复 DEF-36：fastTooltip 目标移除后气泡残留或落在左上角
-- 背景/动机：元素被快捷键或异步刷新移除时不触发 `pointerout`，悬停气泡或延迟回调仍用脱离 DOM 的元素定位（0,0 左上角）或停留原位。
-- 关键改动点：`frontend/src/lib/fastTooltip.ts` 定时器回调校验 `target.isConnected` 否则 `hide()`；`installFastTooltip` 增加 MutationObserver 在 `current` 脱离 DOM 时收起气泡并还原 title。
-- 约束与权衡：MutationObserver 仅在 `current` 非空时做 O(1) 连接性判断，不触碰终端热路径；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-36 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 悬停不足 120ms 移除目标不出现左上角气泡；AC2 显示中移除目标气泡立即隐藏且 title 还原；AC3 正常悬停/移出不回归。
-
-## 2026-12-25 修复 DEF-55：命令群发输入框回车补 IME 组字守卫
-- 背景/动机：`@keydown.enter.exact.prevent` 无组字判断，中文输入法选词确认回车会触发群发且阻止上屏，可能把未完成拼音群发出去。
-- 关键改动点：`frontend/src/components/BroadcastBar.vue` 新增 `onEnter(e)`，在 `e.isComposing || e.keyCode === 229` 或带修饰键时直接放行，普通回车才 `preventDefault()` 并调用 `sendBroadcast()`。
-- 约束与权衡：保持原 Shift+Enter 换行与 exact 回车语义，不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-55 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认（WebView2 中文输入法待探针）：AC1 选词回车上屏不发送；AC2 非组字回车正常发送；AC3 英文输入回车不回归。
-
-## 2026-12-25 修复 DEF-54：选择即复制未覆盖双击/三击选区
-- 背景/动机：开启 `copyOnSelect` 后，双击选词与三击选行形成的选区不经过拖拽态 `selecting`，松手时不触发复制。
-- 关键改动点：`frontend/src/components/TerminalCanvas.vue` `onMouseUp` 新增 `e.detail >= 2` 且存在选区时的 `copySelection()` 分支，不复用 `selecting` 以免松手后移动鼠标误扩展选区。
-- 约束与权衡：只补选择即复制触发条件，不改选区高亮与手动复制；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-54 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 双击选词松手即复制；AC2 三击选行即复制；AC3 单击不复制、开关关闭不复制、拖拽选择不回归。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 254 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 264 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

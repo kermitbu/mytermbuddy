@@ -32,6 +32,8 @@ export const zhTerminal: Record<string, string> = {
   "term.ctxMenu.paste": "粘贴",
   "term.ctxMenu.clear": "清屏",
   "term.ctxMenu.search": "搜索",
+  "term.ctxMenu.webSearch": "用 <{engine}> 搜索",
+  "term.ctxMenu.webSearchGeneric": "用搜索引擎搜索",
   "term.ctxMenu.foldCurrent": "折叠当前命令",
   "term.ctxMenu.unfoldCurrent": "展开当前命令",
   "term.ctxMenu.foldAll": "折叠所有命令",
