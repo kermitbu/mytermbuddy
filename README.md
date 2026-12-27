@@ -12,7 +12,7 @@
 
 | 项目 | 说明 |
 | --- | --- |
-| 当前版本 | 0.11.0 |
+| 当前版本 | 1.0.0 |
 | 应用标识 | `com.myterm.terminal` |
 | 核心栈 | Tauri 2.12 · Rust 2021 · Vue 3.5 · TypeScript · Pinia · Vite 7 |
 | 终端内核 | alacritty_terminal 0.24（VT 解析）· portable-pty 0.8（本地 PTY）· russh 0.62（SSH） |
@@ -215,9 +215,8 @@ cargo clippy -- -D warnings
 | 文件 / 目录 | 内容 |
 | --- | --- |
 | `config.yaml` | 应用设置（主题、字号、快捷键、终端行为、X11 配置等） |
-| `myterm.db` | SQLite：主机、命令历史、快速命令 |
+| `myterm.db` | SQLite：主机、命令历史、快速命令、界面布局、固定连接快照、数据版本标记（`PRAGMA user_version`） |
 | `secrets/` | 加密后的密码、私钥、known_hosts |
-| `pinned.json` | 固定的连接快照 |
 | `skills/` | 用户技能（Markdown）：AI 模式每次请求自动加载并注入提示词 |
 
 首次启动会自动创建目录与默认配置。手写 `config.yaml` 越界数值会在加载时收敛到安全范围。

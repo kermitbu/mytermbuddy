@@ -20,10 +20,10 @@
 | `myterm.db` | SQLite | `db.rs` 共享连接 + `feedback.rs` | 业务数据，多表共存；旧文件名 `history.db` 首次打开前整体改名 |
 | `secrets/secrets.bin` | 二进制密文 | `secrets.rs` | AES-256-GCM 加密的 JSON KV 映射 |
 | `secrets/master.key` | 32 字节 | `secrets.rs` | 主密钥，与密文同目录保存 |
-| `pinned.json` | JSON 数组 | `pinned.rs` | 固定连接快照 |
 | `skills/` | Markdown | 用户维护 | AI 模式技能：`<技能名>/SKILL.md` 或 `<技能名>.md`，带 frontmatter `name` / `description` |
-| `data.version` | 文本 | `config.rs` | 上次运行的应用版本号 |
 | `backup/data-<旧版本>-<时间戳>/` | 目录 | `config.rs` | 数据版本升级时归档的旧业务数据 |
+
+1.0.0 起版本标记从独立的 `data.version` 文件并入 `myterm.db` 的 `PRAGMA user_version`（整数编码 `major*1_000_000 + minor*1_000 + patch`，0 视为旧库无标记），固定连接从 `pinned.json` 并入 `pinned_connections` 表；升级时旧文件随其它业务数据一并进入 `backup/`，无需迁移代码。
 | `logs/` | 目录 | 日志/诊断 | 数据重置时保留 |
 | `cursor-trace.log` | 文本 | `cursor_trace.rs` | 只在开启诊断并导出时写入 |
 
@@ -35,8 +35,8 @@
 
 - 仅应用主版本（x）变化时触发；次版本（y）与补丁（z）变化沿用数据（各表 `ensure_schema` 会对旧库补列，配置文件有键迁移）。
 - 业务数据（主机、历史、快速命令、固定连接、配置）移入 `backup/data-<旧版本>-<时间戳>/`，不直接删除。
-- 版本标记 `data.version`、`secrets/`、`logs/` 原地保留。
-- 旧版无版本标记视为需要升级。
+- 版本标记存于 `myterm.db` 的 `PRAGMA user_version`，随业务库一并进入 `backup/`；`secrets/`、`logs/` 原地保留。
+- 旧库 `user_version = 0`（含 ≤0.11.x 未写过该值的库）视为需要升级。
 
 ## SQLite 表归属
 
@@ -48,6 +48,7 @@
 | `hosts` | `hosts.rs` | 主机记录（旧库缺列时逐列 `ALTER TABLE` 补齐；含 SSH 默认进入路径 `default_path`） |
 | `quick_command_groups` / `quick_commands` / `quick_command_meta` | `quick_commands.rs` | 快速命令分组、条目与元数据 |
 | `ui_layout` | `layout.rs` | 单行界面布局快照（JSON） |
+| `pinned_connections` | `pinned.rs` | 单行固定连接快照列表（JSON） |
 | `completion_frecency` | `completion/frecency.rs` | 补全候选 frecency：`scope`（`local` / `remote:<host_id>`）、`kind`（`dir` / `file`）、`path`、`use_count`、`last_used`（毫秒时间戳），主键 `(scope, kind, path)`；读取时按次数 × 时间衰减实时算分 |
 | `feedback_records` | `feedback.rs` | 本机反馈提交记录（`feedback.rs` 自行打开连接，取最近 50 条） |
 

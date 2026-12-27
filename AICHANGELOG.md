@@ -2,6 +2,13 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-27 收拢 data.version 与 pinned.json 到 myterm.db 并升级 1.0.0
+- 需求要点：减少数据目录散落文件，把版本标记与固定连接快照并入 `myterm.db`；本次按不兼容变更处理，直接升级版本至 1.0.0，旧标记与旧快照随旧数据备份，不写迁移代码。
+- 关键改动点：`src/config.rs` 版本标记由 `data.version` 文件改为 `myterm.db` 的 `PRAGMA user_version`（`major*1_000_000 + minor*1_000 + patch`，0 视为旧库无标记）；`read_data_version` 只读打开库读取，`reset_data_if_outdated` 仅在兼容或清理成功后短暂打开写回当前版本再关闭（清理失败保留旧标记，下次继续尝试）；`DATA_RESET_KEEP` 移除 `data.version`，旧 `data.version` / `pinned.json` 归入 `is_data_artifact` 名单随业务数据进 `backup/`。`src/pinned.rs` 由 `pinned.json` 改为 `pinned_connections` 单行 JSON 快照表，仿 `layout.rs` 接入共享 `Db`（`PinnedState::load`/`in_memory`），`get_pinned_connections`/`set_pinned_connections` 仅把注入参数从 `AppHandle` 换成 `State<PinnedState>`，前端调用不变；`src/main.rs` 注册 `PinnedState`。用 `bump_version.py` 同步 8 个版本文件至 `1.0.0`。
+- 约束与权衡：`user_version` 仅 32 位（major < 2147、minor/patch < 1000），满足语义化版本；只读读版本避免为判定而写盘或建表；`reset_data_if_outdated` 保持「在业务模块打开连接之前」调用且写标记不持有跨清理连接，规避清理后连接指向被移走文件的风险；1.0.0 主版本变化触发既有清空，`≤0.11.x` 用户的 `data.version`/`pinned.json` 进 `backup/`，密码与密钥保留、固定快照不迁移。
+- 知识同步：`data-and-storage.md`（文件清单、数据版本升级、表归属增 `pinned_connections`）、`architecture.md`、`development-workflow.md`、`README.md`、`pinnedStore.ts` 注释同步；`ipc-and-events.md` 无变更（command 名与入参不变）。
+- 验证：`cargo check` 通过；待跑 `cargo clippy --all-targets --all-features -- -D warnings`、`cargo test`、`npm --prefix ./frontend run build`。需实机确认：AC1 全新安装根目录无 `data.version`/`pinned.json` 且 `user_version=1000000`；AC2 固定若干连接并刷新目录，重启后原样恢复；AC4 以 `user_version=11000`（0.11.0）的旧目录启动 1.0.0，业务数据进 `backup/` 且机密保留；AC5 次/补丁版本变化沿用数据并刷新 `user_version`。
+
 ## 2026-12-27 终端清屏同步取消选区高亮
 - 背景/动机：清屏后选区锚定的内容行已不存在，高亮会悬在空屏上或错位到新提示符旁，观感像「清屏没清干净」。
 - 关键改动点：`TerminalCanvas.vue` 的 `clearScreen` 在清远端前先本地 `selection = null` 并标脏重绘；右键「清屏」与清屏快捷键共用该入口，行为一致。

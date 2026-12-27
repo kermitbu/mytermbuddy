@@ -285,6 +285,12 @@ fn main() {
                 layout::LayoutState::in_memory().expect("内存数据库初始化失败")
             });
             app.manage(layout_state);
+            // 固定连接快照（pinned_connections 表）同样落在 myterm.db
+            let pinned_state = pinned::PinnedState::load(shared_db.clone()).unwrap_or_else(|e| {
+                log::warn!("pinned: {e}，改用内存数据库");
+                pinned::PinnedState::in_memory().expect("固定连接内存数据库初始化失败")
+            });
+            app.manage(pinned_state);
             // 场景感知补全引擎：frecency 表与 history/hosts 共用 myterm.db，远程缓存/会话池懒初始化
             let completion_state = completion::CompletionState::load(shared_db.clone())
                 .unwrap_or_else(|e| {

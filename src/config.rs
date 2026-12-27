@@ -37,19 +37,15 @@ const PORTABLE_DIR: &str = ".config";
 /// 自定义数据目录记录文件（存于 app_config_dir）：
 /// 数据目录自身不能存「数据目录在哪」，否则形成循环依赖。
 const DATA_DIR_FILE: &str = "data-dir.txt";
-/// 当前应用版本（Cargo.toml 的 version，形如 `0.8.3`）
+/// 当前应用版本（Cargo.toml 的 version，形如 `1.0.0`）
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-/// 数据版本标记文件名（内容为上次运行的应用版本，如 `0.8.3`）
-const DATA_VERSION_FILE: &str = "data.version";
-/// 清空数据时保留的条目：版本标记 / 备份 / 日志 / 机密文件（便携模式下可能与数据同目录）
-const DATA_RESET_KEEP: &[&str] = &[
-    DATA_VERSION_FILE,
-    "backup",
-    "logs",
-    "secrets",
-    "secrets.bin",
-    "master.key",
-];
+/// 旧版数据版本标记文件名（≤0.11.x 用文本文件记录版本；升级 1.0.0 时随旧数据进 backup）
+const LEGACY_DATA_VERSION_FILE: &str = "data.version";
+/// 旧版固定连接快照文件名（≤0.11.x 用 JSON 文件；升级 1.0.0 时随旧数据进 backup）
+const LEGACY_PINNED_FILE: &str = "pinned.json";
+/// 清空数据时保留的条目：备份 / 日志 / 机密文件（便携模式下可能与数据同目录）。
+/// 版本标记已并入 `myterm.db` 的 PRAGMA user_version，随业务库一起备份，不再单独保留。
+const DATA_RESET_KEEP: &[&str] = &["backup", "logs", "secrets", "secrets.bin", "master.key"];
 
 /// 回滚行数默认值（与 terminal 模块的历史常量保持一致）
 pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
@@ -844,18 +840,63 @@ pub fn migrate_database_file(app: &AppHandle) {
     }
 }
 
-/// 读取数据目录记录的上次运行版本（旧版本没有标记文件 → None）
-fn read_data_version(dir: &Path) -> Option<String> {
-    std::fs::read_to_string(dir.join(DATA_VERSION_FILE))
-        .ok()
-        .map(|text| text.trim().to_string())
-        .filter(|text| !text.is_empty())
+/// 把 `x.y.z` 编码成 SQLite `PRAGMA user_version` 的 32 位整数：
+/// `major * 1_000_000 + minor * 1_000 + patch`（三个段均 < 1000，最大不超过 2^31-1）。
+/// 解析失败返回 Ok(0)，由调用方按「无标记」处理。
+fn encode_data_version(version: &str) -> Result<i32, String> {
+    let (major, minor, patch) =
+        parse_semver(version).ok_or_else(|| format!("非法版本号: {version}"))?;
+    if major >= 2_147 || minor >= 1_000 || patch >= 1_000 {
+        return Err(format!("版本号超出 user_version 编码范围: {version}"));
+    }
+    Ok((major * 1_000_000 + minor * 1_000 + patch) as i32)
 }
 
-/// 写入当前版本标记（每次启动都刷新，仅作下次比对用）
-fn write_data_version(dir: &Path) -> Result<(), String> {
-    std::fs::write(dir.join(DATA_VERSION_FILE), format!("{APP_VERSION}\n"))
+/// 把 `PRAGMA user_version` 解码回 `x.y.z`；0 表示旧库从未写过标记。
+fn decode_data_version(v: i32) -> Option<String> {
+    if v <= 0 {
+        return None;
+    }
+    let u = v as u64;
+    Some(format!(
+        "{}.{}.{}",
+        u / 1_000_000,
+        (u / 1_000) % 1_000,
+        u % 1_000
+    ))
+}
+
+/// 只读打开 `myterm.db` 读取 `user_version` 作为上次运行版本。
+/// 数据库不存在、未写过标记（0）或打开失败时返回 None（均按需要升级处理）。
+/// 只读方式避免为了读版本而写盘或触发建表，读出的连接会立即关闭。
+pub(crate) fn read_data_version(dir: &Path) -> Option<String> {
+    let path = dir.join(DB_FILE);
+    if !path.exists() {
+        return None;
+    }
+    let conn =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .ok()?;
+    let v: i32 = conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .ok()?;
+    decode_data_version(v)
+}
+
+/// 把当前版本写入已打开数据库连接的 `user_version`。
+fn write_data_version(conn: &rusqlite::Connection) -> Result<(), String> {
+    let v = encode_data_version(APP_VERSION)?;
+    conn.pragma_update(None, "user_version", v)
         .map_err(|e| format!("写入数据版本标记失败: {e}"))
+}
+
+/// 短暂打开 `myterm.db` 写入当前版本标记后关闭。
+/// 只在数据校验通过（兼容或清理成功）时调用：清理失败则保留旧标记，
+/// 下次启动继续尝试，避免旧库被误当成新数据使用。
+fn write_data_version_to_db(dir: &Path) -> Result<(), String> {
+    let conn = rusqlite::Connection::open(dir.join(DB_FILE))
+        .map_err(|e| format!("打开数据库写入版本标记失败: {e}"))?;
+    write_data_version(&conn)
 }
 
 /// 解析 `x.y.z`（容忍 `-beta.1` / `+build` 之类的后缀），失败返回 None
@@ -890,7 +931,8 @@ fn is_data_artifact(name: &str) -> bool {
     name == CONFIG_FILE
         || name == DB_FILE
         || name == LEGACY_DB_FILE
-        || name == "pinned.json"
+        || name == LEGACY_PINNED_FILE
+        || name == LEGACY_DATA_VERSION_FILE
         || name.starts_with("myterm.db-") // WAL / SHM / journal
         || name.starts_with("history.db-")
         || name.starts_with("config.yaml.") // 写盘临时文件
@@ -954,8 +996,9 @@ fn clear_data_dir(dir: &Path, old_version: Option<&str>, owned_dir: bool) -> Res
 /// 就清空配置 / 数据库 / 固定列表等全部业务数据，只保留加密机密（密码、SSH 私钥、known_hosts）。
 /// 次版本 `y` 与补丁 `z` 变化都沿用数据，只刷新标记。
 ///
-/// 必须在 `ConfigState::load` 与打开任何数据库连接之前调用：否则旧库已被打开，
+/// 必须在 `ConfigState::load` 与业务模块打开数据库连接之前调用：否则旧库已被打开，
 /// 清理后连接仍指向被移走的文件，后续写入会落到备份里。
+/// 本函数只读读取 `user_version` 判定，写标记时短暂打开、写完立刻关闭，不持有跨清理的连接。
 /// 返回是否执行了清理。
 pub fn reset_data_if_outdated(app: &AppHandle) -> bool {
     let dir = resolve_data_dir(app);
@@ -965,7 +1008,9 @@ pub fn reset_data_if_outdated(app: &AppHandle) -> bool {
         .is_some_and(|old| data_version_compatible(old, APP_VERSION))
     {
         // 次版本/补丁差异（0.10.1 → 0.11.0）沿用数据，顺手把标记刷到当前版本
-        let _ = write_data_version(&dir);
+        if let Err(e) = write_data_version_to_db(&dir) {
+            log::warn!("{e}");
+        }
         return false;
     }
     // 数据目录可能尚未创建（全新安装）：先建目录，避免版本标记写不进去
@@ -998,7 +1043,7 @@ pub fn reset_data_if_outdated(app: &AppHandle) -> bool {
             log::warn!("便携模式补写默认配置失败: {e}");
         }
     }
-    if let Err(e) = write_data_version(&dir) {
+    if let Err(e) = write_data_version_to_db(&dir) {
         log::warn!("{e}");
     }
     true
@@ -1541,7 +1586,7 @@ mod tests {
 
     #[test]
     fn clear_data_dir_moves_data_and_keeps_secrets() {
-        // 版本不一致清空：业务数据进 backup，版本标记 / 机密 / 日志原地保留
+        // 版本不一致清空：业务数据（含旧版本标记与固定列表）进 backup，机密 / 日志原地保留
         let dir = std::env::temp_dir().join(format!("myterm-data-reset-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1549,22 +1594,22 @@ mod tests {
         std::fs::write(dir.join(DB_FILE), b"db").unwrap();
         std::fs::write(dir.join(format!("{DB_FILE}-wal")), b"wal").unwrap();
         std::fs::write(dir.join(LEGACY_DB_FILE), b"legacy").unwrap();
-        std::fs::write(dir.join("pinned.json"), "[]").unwrap();
-        std::fs::write(dir.join(DATA_VERSION_FILE), "0.7.9\n").unwrap();
+        std::fs::write(dir.join(LEGACY_PINNED_FILE), "[]").unwrap();
+        std::fs::write(dir.join(LEGACY_DATA_VERSION_FILE), "0.7.9\n").unwrap();
         std::fs::write(dir.join("secrets.bin"), b"cipher").unwrap();
         std::fs::write(dir.join("master.key"), [0u8; 32]).unwrap();
         std::fs::create_dir_all(dir.join("logs")).unwrap();
 
-        // 自有目录：除保留项外全部清走
-        assert_eq!(clear_data_dir(&dir, Some("0.7.9"), true).unwrap(), 5);
+        // 自有目录：除保留项外全部清走（含旧版 data.version 与 pinned.json）
+        assert_eq!(clear_data_dir(&dir, Some("0.7.9"), true).unwrap(), 6);
         assert!(!dir.join(CONFIG_FILE).exists());
         assert!(!dir.join(DB_FILE).exists());
-        assert!(!dir.join("pinned.json").exists());
-        assert!(dir.join(DATA_VERSION_FILE).exists());
+        assert!(!dir.join(LEGACY_PINNED_FILE).exists());
+        assert!(!dir.join(LEGACY_DATA_VERSION_FILE).exists());
         assert!(dir.join("secrets.bin").exists());
         assert!(dir.join("master.key").exists());
         assert!(dir.join("logs").exists());
-        // 旧数据可回滚：备份目录里应能找到数据库与配置
+        // 旧数据可回滚：备份目录里应能找到数据库、配置与旧版标记文件
         let backup = std::fs::read_dir(dir.join("backup"))
             .unwrap()
             .next()
@@ -1573,12 +1618,13 @@ mod tests {
             .path();
         assert!(backup.join(DB_FILE).exists());
         assert!(backup.join(CONFIG_FILE).exists());
+        assert!(backup.join(LEGACY_DATA_VERSION_FILE).exists());
 
         // 便携模式（数据目录 = 程序目录）：只清名单内的数据文件，别的东西一律不动
         let portable = dir.join("portable");
         std::fs::create_dir_all(&portable).unwrap();
         std::fs::write(portable.join(DB_FILE), b"db").unwrap();
-        std::fs::write(portable.join("pinned.json"), "[]").unwrap();
+        std::fs::write(portable.join(LEGACY_PINNED_FILE), "[]").unwrap();
         std::fs::write(portable.join("MyTerm.exe"), b"exe").unwrap();
         std::fs::write(portable.join("WebView2Loader.dll"), b"dll").unwrap();
         assert_eq!(clear_data_dir(&portable, None, false).unwrap(), 2);
@@ -1590,16 +1636,35 @@ mod tests {
     }
 
     #[test]
-    fn read_data_version_reads_marker_and_ignores_blank() {
+    fn data_version_roundtrip_via_user_version() {
+        assert_eq!(encode_data_version("1.0.0").unwrap(), 1_000_000);
+        assert_eq!(encode_data_version("0.11.0").unwrap(), 11_000);
+        assert_eq!(encode_data_version("1.2.3-beta.1").unwrap(), 1_002_003);
+        assert!(encode_data_version("garbage").is_err());
+        assert!(encode_data_version("3000.0.0").is_err());
+        assert_eq!(decode_data_version(0), None);
+        assert_eq!(decode_data_version(-1), None);
+        assert_eq!(decode_data_version(1_000_000).as_deref(), Some("1.0.0"));
+        assert_eq!(decode_data_version(11_000).as_deref(), Some("0.11.0"));
+        assert_eq!(decode_data_version(1_002_003).as_deref(), Some("1.2.3"));
+
         let dir = std::env::temp_dir().join(format!("myterm-data-version-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        // 无数据库 → None
         assert_eq!(read_data_version(&dir), None);
-        // 空内容等价于没有标记
-        std::fs::write(dir.join(DATA_VERSION_FILE), "  \n").unwrap();
+        // 数据库存在但 user_version 未写（0）→ None
+        let conn = rusqlite::Connection::open(dir.join(DB_FILE)).unwrap();
         assert_eq!(read_data_version(&dir), None);
-        std::fs::write(dir.join(DATA_VERSION_FILE), format!("{APP_VERSION}\n")).unwrap();
-        assert_eq!(read_data_version(&dir), Some(APP_VERSION.to_string()));
+        // 写当前版本后可读回
+        write_data_version(&conn).unwrap();
+        drop(conn);
+        assert_eq!(read_data_version(&dir).as_deref(), Some(APP_VERSION));
+        // 写旧版本后可读回
+        let conn = rusqlite::Connection::open(dir.join(DB_FILE)).unwrap();
+        conn.pragma_update(None, "user_version", 11_000).unwrap();
+        drop(conn);
+        assert_eq!(read_data_version(&dir).as_deref(), Some("0.11.0"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -67,7 +67,7 @@
 | `history.rs` | 命令历史持久化（SQLite `command_history` 表） |
 | `quick_commands.rs` | 快速命令分组与条目持久化（SQLite `quick_command_groups` / `quick_commands` / `quick_command_meta`） |
 | `layout.rs` | 界面布局快照持久化（SQLite `ui_layout` 单行） |
-| `pinned.rs` | 固定连接快照持久化（`pinned.json`） |
+| `pinned.rs` | 固定连接快照持久化（SQLite `pinned_connections` 单行） |
 | `monitor.rs` | 资源监控：远端 SSH 采集与本地快照 |
 | `dir_compare.rs` | 文件穿梭（双栏同步与穿梭）：边展开边传输（生产者遍历选中目录、有界队列 4096 条背压、无条目总数上限；隐藏项始终复制、软链按目标端建链能力保留或实体化）、批量/单文件流式传输（批量有界并行 4 路、冲突决策串行化）、进度与冲突事件、取消 |
 | `sftp_endpoint.rs` | 按需建立无 PTY 的 SSH 连接供文件穿梭等 SFTP 操作复用（`ep_` 前缀临时会话，用完回收） |
