@@ -2,6 +2,12 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-27 终端清屏同步取消选区高亮
+- 背景/动机：清屏后选区锚定的内容行已不存在，高亮会悬在空屏上或错位到新提示符旁，观感像「清屏没清干净」。
+- 关键改动点：`TerminalCanvas.vue` 的 `clearScreen` 在清远端前先本地 `selection = null` 并标脏重绘；右键「清屏」与清屏快捷键共用该入口，行为一致。
+- 约束与权衡：只在清屏入口取消选区，复制/搜索/滚动等其余路径保持选区不变；纯本地状态改动，不触发「选择即复制」。
+- 验证：`vue-tsc` 零 error。需实机确认：选中多行后右键清屏，高亮立即消失、无残留，提示符正常重绘。
+
 ## 2026-12-27 新增外部搜索引擎搜索（右键「用 xxx 搜索」）
 - 需求要点：选中终端内容后右键，用外部搜索引擎在系统浏览器打开结果页，与侧栏搜索面板（应用内搜索）区分；设置页配置默认搜索引擎网址，支持百度 / Google / Bing / 搜狗 / 360 / DuckDuckGo 预设或手填自定义；菜单文案随引擎变化，无选区时该项不出现。
 - 关键改动点：`src/config.rs` 新增 `externalSearchUrl`（默认 `DEFAULT_EXTERNAL_SEARCH_URL` 即百度模板，sanitize 去首尾空白、空串或超 1024 字符回落默认），注释模板与格式化参数同步；`frontend/src/lib/externalSearch.ts` 新增共享模块（预设表、`isValidSearchUrl`、`matchPreset`、`engineName` 自定义取域名、`normalizeSearchQuery` 多行压单空格 + 1000 字符截断、`buildSearchUrl` 仅对关键词编码）；`configStore` 补字段与默认值；`SettingsPage.vue` 新增「外部搜索」分区（引擎下拉与网址模板双向联动、网址不合法就地标红提示、合法时预览右键文案）；`TerminalCanvas.vue` 新增 `webSearchLabel` 计算属性（无有效配置时为空串，整项不渲染）与 `ctxWebSearch`（先取选区再关菜单，经 `openUrl` 交系统浏览器），菜单项位于「搜索」下方且受 `ctxCanCopy` 控制；中英文案补 `settings.externalSearch.*`、`settings.section.search`、`term.ctxMenu.webSearch(Generic)`。
@@ -207,18 +213,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-60 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 中文输入法选词回车不触发生成且文字正常上屏；AC2 上屏后回车触发生成；AC3 英文直接输入回车不回归。
 
-## 2026-12-25 修复 DEF-59：历史前缀树删除高频项后不回补候选
-- 背景/动机：每个节点建树时把 `hits` 截断到 `SUGGEST_CAP=16`，排名 17+ 的条目从未入树；删除靠前条目后无法补位，补全候选变少甚至漏掉仍存在的历史命令。
-- 关键改动点：`frontend/src/lib/historyTrie.ts` 节点改为保留按 `useCount` 降序的全量候选索引，`placeHit` 去掉容量截断，`suggest` 在过滤后按 `min(limit, SUGGEST_CAP)` 截断；`remove` 从全量索引中移除后，排名靠后的条目自动按序补位。
-- 约束与权衡：节点内存由每节点 16 条变为全量引用（最多 5000 条高频历史 × 命令长度），查询仍是 O(前缀长度)；不新增依赖、不改 store 接口。
-- 知识同步：`.agents/knowledge/defects.md` DEF-59 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过；Node 直接加载 `historyTrie.ts` 验证 20 条同前缀条目删前 3 条后 `suggest` 返回 16 条（含第 19 条补位、无重复/无已删项）、删除不存在条目不影响候选。需实机确认：AC1 历史面板删除后输入前缀按频度补位；AC2/AC3 常规插入排序不回归。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 264 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 265 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

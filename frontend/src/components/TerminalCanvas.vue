@@ -6428,6 +6428,12 @@ const clearRegistrationsForClear = (sid: string): void => {
 const clearScreen = async () => {
   if (!props.sessionId) return;
   const sid = props.sessionId;
+  // 选区锚定的是清屏前的内容行号，清完屏这些行已不存在，高亮会悬在空屏上或错位；
+  // 取消选择属于清屏语义的一部分，先本地擦除再动远端，用户点完立刻看到干净画面。
+  if (selection) {
+    selection = null;
+    dirty = true;
+  }
   clearRegistrationsForClear(sid);
   try {
     await invoke("clear_session", { sessionId: sid });
