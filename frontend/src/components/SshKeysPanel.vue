@@ -312,12 +312,12 @@ const onPush = async (keyId: string) => {
         </span>
         <span class="sp-head-title">{{ t("sshKeys.credsTitle") }}</span>
         <div class="sp-tools" @click.stop>
-          <button class="sp-tool" :disabled="exportBusy" :title="t('sshKeys.exportCreds')" @click="openExport">
-            <!-- 导出用「向上箭头 + 底线」：与密钥区块的「文件 + 向下箭头」形状完全不同，避免两个箭头进/出托盘的图标混淆 -->
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 11V3m0 0L5 6m3-3l3 3" /><path d="M3.5 13h9" /></svg>
-          </button>
           <button class="sp-tool" :title="t('sshKeys.newCred')" @click="openNewCred">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
+          </button>
+          <!-- 导出放最右：与高频的「新建」分开，减少误点；图标是向上箭头 + 底线，与密钥导入的文件图标区分 -->
+          <button class="sp-tool" :disabled="exportBusy" :title="t('sshKeys.exportCreds')" @click="openExport">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 11V3m0 0L5 6m3-3l3 3" /><path d="M3.5 13h9" /></svg>
           </button>
         </div>
       </div>
