@@ -43,7 +43,7 @@
 | `SessionPanel.vue` / `GroupTree.vue` / `NewHostDialog.vue` | 会话管理双层面板（主机列表 + 会话详情）、主机分组树、新建/编辑主机对话框（两列紧凑网格排布：IP+端口、用户名+主机名、分组+备注并排，认证/默认路径/X11/图标/颜色占整行；含 SSH 默认进入路径字段）；主机列表分区标题栏含「导出」按钮（仅当存在远程 SSH 主机时显示）：预览弹窗展示含明文凭据的 JSON，可复制到剪贴板或保存为默认名 `myterm-hosts.json`，关闭即清空预览，空列表只提示不弹窗 |
 | `SftpPanel.vue` | 文件管理：本地/SFTP 目录树、文件操作、右键「插入路径到终端」与拖拽到终端插入路径（本地与远端路径都走终端侧引号规则）、远程编辑冲突提示；跟随终端 cwd：收到 `SESSION_CWD_EVENT`（detail 为终端侧已校验的绝对目录）列目录成功才切换，打开面板时记住的目录不可访问则回退会话起始目录，「重新定位」按「进程 cwd（本机 shell）→ pending → 跟踪值 → 当前目录」逐级尝试且必重新列目录（DEF-70） |
 | `SshKeysPanel.vue` | SSH 密钥与凭据对管理；密码库支持新建与二次编辑（编辑时经 `credential_get` 临时回填明文、名称只读，保存复用 `credential_create` 覆盖并保留绑定与创建时间，关闭弹窗即清空明文）、导出 JSON 格式（按凭据分组含绑定主机全部字段；弹窗二次确认 + 明文预览，支持复制到剪贴板或保存为默认名 `myterm-passwords.json` 的 `.json` 文件，关闭即清空预览，复制条数按凭据项计数）；「标识 ID」文案统一改称「名称」/「Name」 |
-| `SearchPanel.vue` | 终端缓冲区搜索面板；点击命中先派发可取消的 `SEARCH_LOCATE_EVENT`，画布受理（命中在折叠区时自动展开所属命令并定位）则不再发 `term_scroll_to`，否则回退后端滚动 |
+| `SearchPanel.vue` | 终端缓冲区搜索面板；收到带 `query` 的聚焦请求时预填搜索框并触发既有防抖搜索（终端右键「搜索」带入选中文本即走这条路径）；点击命中先派发可取消的 `SEARCH_LOCATE_EVENT`，画布受理（命中在折叠区时自动展开所属命令并定位）则不再发 `term_scroll_to`，否则回退后端滚动 |
 | `CommandHistoryPanel.vue` | 命令历史面板 |
 | `QuickCommandsPanel.vue` | 快速命令面板（含分组、快捷键、命令编辑弹窗） |
 | `ResourceMonitorPanel.vue` | 资源监控面板（绑定活动会话，群发时隐藏） |
@@ -72,7 +72,7 @@
 | `shortcuts.ts` | 快捷键字符串归一化、组合匹配与环境判断 |
 | `shortcutConflicts.ts` | 快捷键冲突检测（与默认键位、shell 键位比对） |
 | `statusTips.ts` | 状态栏 / 标题栏提示轮播文案，按 shell 过滤 |
-| `panelFocus.ts` | 面板聚焦请求（打开面板后定位输入焦点） |
+| `panelFocus.ts` | 面板聚焦请求（打开面板后定位输入焦点）；`requestPanelFocus(target, query?)` 可携带预填内容，事件 detail 与 pending 记录两条路径都下发（异步挂载的面板靠 `takePanelFocus` 返回 `{ focus, query? }` 消费） |
 | `overlayScrollbar.ts` | 自绘滚动条 |
 | `tabBarScroll.ts` | 子标签栏横向滚动（溢出箭头显隐、滚轮横滚、激活标签自动滚入可视区），会话子标签栏与文件穿梭子标签栏共用 |
 | `fastTooltip.ts` | 轻量 tooltip |

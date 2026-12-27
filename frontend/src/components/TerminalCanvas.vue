@@ -5562,23 +5562,24 @@ const snapColumnToChar = (line: RowLine | null, col: number): number => {
   return col;
 };
 
-/** mouseup 时一次性拼接选区文本并写剪贴板（热路径外，仅释放时执行一次） */
-const copySelection = () => {
+/**
+ * 收集当前选区文本（列选择 / 自动折行 / 折叠态的切分规则都在这里，复制与右键搜索共用）。
+ * 无选区或快照未就绪返回空串。
+ */
+const selectedText = (): string => {
   const n = normSelection();
-  if (!n || !snapshot) return;
+  if (!n || !snapshot) return "";
   const snap = snapshot; // 固定引用，供 .find 回调闭包安全访问
   if (n.column) {
     // 列选择：按可见行顺序逐行取固定列区间，保留行内空格以维持列对齐；
-    // 自动折行续行按独立行输出，折叠条与隐藏行不进入剪贴板
+    // 自动折行续行按独立行输出，折叠条与隐藏行不进入结果
     const texts: string[] = [];
     for (const line of visibleLinesForOps(snap)) {
       const ln = line.line_no;
       if (ln < n.r0 || ln > n.r1) continue;
       texts.push(rowSubText(line.runs, n.c0, n.c1));
     }
-    const text = texts.join("\n");
-    if (text) invoke("write_clipboard_text", { text }).catch(() => {});
-    return;
+    return texts.join("\n");
   }
   const parts: string[] = [];
   const seps: string[] = [];
@@ -5634,6 +5635,12 @@ const copySelection = () => {
   }
   let text = "";
   for (let i = 0; i < parts.length; i++) text += seps[i] + parts[i];
+  return text;
+};
+
+/** mouseup 时一次性拼接选区文本并写剪贴板（热路径外，仅释放时执行一次） */
+const copySelection = () => {
+  const text = selectedText();
   // 写剪贴板同样走 Rust 原生实现，避免 WebView 的网页 clipboard 权限策略
   if (text) invoke("write_clipboard_text", { text }).catch(() => {});
 };
@@ -6619,16 +6626,24 @@ const ctxClear = () => {
   clearScreen();
   closeCtxMenu();
 };
+/**
+ * 选区文本 → 搜索框关键词：去首尾空白，多行折成单空格。
+ * 缓冲区搜索按行匹配，查询里带换行永远匹配不到，所以把选中多行压成一行短语。
+ */
+const toSearchQuery = (text: string): string => text.trim().replace(/\s*\n\s*/g, " ");
+
 /** 右键菜单「搜索」：展开侧栏搜索面板并聚焦输入框（与命令中心 openSearch 一致）。
- *  面板已打开且可见时只重新聚焦，避免 selectPanel 的 toggle 把它收起；
- *  焦点交给搜索框后不再抢回终端 IME 承载层。 */
+ *  有选区时把选中内容预填进搜索框；面板已打开且可见时只重新聚焦，
+ *  避免 selectPanel 的 toggle 把它收起；焦点交给搜索框后不再抢回终端 IME 承载层。 */
 const ctxSearch = () => {
+  // 先取选区：菜单按钮的点击不应清选区，但读到菜单关闭之后再取容易受后续交互影响
+  const selected = toSearchQuery(selectedText());
   closeCtxMenu();
   const target = panel.getPanel("search");
   const sideVisible =
     target?.dockSide === "left" ? panel.showLeftSidebar : panel.showRightSidebar;
   if (!target?.active || !sideVisible) panel.selectPanel("search");
-  requestPanelFocus("search");
+  requestPanelFocus("search", selected || undefined);
 };
 
 /** 折叠菜单动作收尾：关闭菜单并把焦点还给 IME 承载层（避免按钮移除后焦点回落到 body） */

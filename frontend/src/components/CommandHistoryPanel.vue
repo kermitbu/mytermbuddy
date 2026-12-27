@@ -337,7 +337,7 @@ const clearAll = () => {
 const focusInput = () => requestAnimationFrame(() => inputEl.value?.focus());
 onMounted(() => {
   window.addEventListener("myterm:focus-history", focusInput);
-  if (takePanelFocus("command-history")) focusInput();
+  if (takePanelFocus("command-history").focus) focusInput();
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("pointerdown", onCtxGlobalPointerDown, true);
 });

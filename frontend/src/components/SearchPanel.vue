@@ -41,16 +41,34 @@ const resultKey = (r: MatchResult): string =>
 /** 搜索输入框：供全局快捷键 Ctrl+Shift+F / Alt+F 打开面板后自动聚焦 */
 const searchInputEl = ref<HTMLInputElement | null>(null);
 onMounted(() => {
-  window.addEventListener("myterm:focus-search", focusSearchInput);
-  // 异步 chunk 挂载可能晚于 requestPanelFocus 的 dispatch，这里补消费一次聚焦请求
-  if (takePanelFocus("search")) focusSearchInput();
+  window.addEventListener("myterm:focus-search", onFocusSearchRequest);
+  // 异步 chunk 挂载可能晚于 requestPanelFocus 的 dispatch，这里补消费一次请求（可能带预填内容）
+  const req = takePanelFocus("search");
+  if (req.focus) {
+    if (req.query) applyExternalQuery(req.query);
+    focusSearchInput();
+  }
 });
 onBeforeUnmount(() => {
-  window.removeEventListener("myterm:focus-search", focusSearchInput);
+  window.removeEventListener("myterm:focus-search", onFocusSearchRequest);
 });
 /** 面板可能尚未挂载完成，延迟一帧再聚焦 */
 function focusSearchInput() {
   requestAnimationFrame(() => searchInputEl.value?.focus());
+}
+
+/**
+ * 带入外部内容（终端右键「搜索」时的选中文本）：直接赋给 query，
+ * 由下方既有的防抖 watch 触发搜索，不必另开一条重搜路径。
+ */
+function applyExternalQuery(text: string) {
+  query.value = text;
+}
+/** 已挂载的面板收到聚焦请求：detail 里可能带着要搜的内容，先预填再聚焦 */
+function onFocusSearchRequest(e: Event) {
+  const q = (e as CustomEvent<{ query?: string }>).detail?.query;
+  if (q) applyExternalQuery(q);
+  focusSearchInput();
 }
 
 const query = ref("");
