@@ -143,7 +143,7 @@ pub fn dump_cursor_trace() -> Result<String, String> {
             .unwrap_or(0)
     });
     let mut text = String::with_capacity(lines.len() * 96);
-    text.push_str("# MyTerm 光标诊断日志（前后端合并，按时间排序）\n");
+    text.push_str("# MyTermBuddy 光标诊断日志（前后端合并，按时间排序）\n");
     text.push_str("# 格式: <epoch_ms> <来源> <事件>   rust=后端 fe=前端\n");
     text.push_str("# 关注: RESIZE_CMD / RESIZE_GRID / PTY_IN / CUP_REWRITE / NORM / AFTER / SNAP / USER_MARK\n");
     if !enabled && lines.is_empty() {

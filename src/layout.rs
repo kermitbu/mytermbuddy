@@ -1,6 +1,6 @@
 //! layout —— 界面布局持久化（SQLite）
 //!
-//! 与 `command_history` / `hosts` / `quick_commands` 共用 `myterm.db`（见 `config::DB_FILE`），
+//! 与 `command_history` / `hosts` / `quick_commands` 共用 `mytermbuddy.db`（见 `config::DB_FILE`），
 //! 单独一张表 `ui_layout`：固定单行（`id = 1`），`data` 存整个布局快照的 JSON。
 //!
 //! 保存内容 = 「dock（活动栏）停靠左/右 + 三栏显隐 + 左右栏宽度 + 各侧栏面板归属与激活态」。

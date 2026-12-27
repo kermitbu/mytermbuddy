@@ -352,11 +352,11 @@ watch(
   },
 );
 onMounted(() => {
-  window.addEventListener("myterm:monitor-refresh", onTitlebarRefresh);
+  window.addEventListener("mytermbuddy:monitor-refresh", onTitlebarRefresh);
   startPoll();
 });
 onUnmounted(() => {
-  window.removeEventListener("myterm:monitor-refresh", onTitlebarRefresh);
+  window.removeEventListener("mytermbuddy:monitor-refresh", onTitlebarRefresh);
   stopPoll();
 });
 </script>

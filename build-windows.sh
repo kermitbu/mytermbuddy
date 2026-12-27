@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 构建 MyTerm Windows 发布包：先执行 tauri build 生成安装版，再组装绿色免安装压缩包。
+# 构建 MyTermBuddy Windows 发布包：先执行 tauri build 生成安装版，再组装绿色免安装压缩包。
 # 用法：在仓库根目录（或任意目录）用 Git Bash 执行 `bash build-windows.sh`。
 set -euo pipefail
 
@@ -26,7 +26,7 @@ echo "==> 目标版本：$PRODUCT $VERSION ($ARCH)"
 echo "==> 执行 npm run tauri build ..."
 npm run tauri build
 
-MAIN_EXE="$RELEASE_DIR/myterm.exe"
+MAIN_EXE="$RELEASE_DIR/mtb.exe"
 if [[ ! -f "$MAIN_EXE" ]]; then
   echo "错误：构建完成但未找到 $MAIN_EXE" >&2
   exit 1
@@ -74,9 +74,9 @@ else
 fi
 
 if [[ -n "$PY" ]]; then
-  (cd "$STAGE_DIR" && "$PY" -m zipfile -c "$ROOT_DIR/$ZIP_PATH" .config myterm.exe resources)
+  (cd "$STAGE_DIR" && "$PY" -m zipfile -c "$ROOT_DIR/$ZIP_PATH" .config mtb.exe resources)
 elif command -v zip >/dev/null 2>&1; then
-  (cd "$STAGE_DIR" && zip -q -r "$ROOT_DIR/$ZIP_PATH" .config myterm.exe resources)
+  (cd "$STAGE_DIR" && zip -q -r "$ROOT_DIR/$ZIP_PATH" .config mtb.exe resources)
 else
   echo "错误：未找到 python 或 zip，无法生成压缩包" >&2
   exit 1

@@ -8,7 +8,7 @@
  * - 隐藏的面板完全不渲染
 
  * 数据流向：
- * - 面板状态（dock 侧 / 显隐 / 宽度）前端管理，变化防抖后写入 myterm.db 的 ui_layout（下次启动读回）
+ * - 面板状态（dock 侧 / 显隐 / 宽度）前端管理，变化防抖后写入 mytermbuddy.db 的 ui_layout（下次启动读回）
  * - 会话列表/文件树等真实数据由对应 Rust event 推送
 
  * 性能注意：
@@ -73,7 +73,7 @@ interface LayoutPanelRecord {
   active: boolean;
 }
 
-/** 一份完整的界面布局快照（字段与 Rust `layout::LayoutSnapshot` 一致，存在 myterm.db 的 ui_layout 单行） */
+/** 一份完整的界面布局快照（字段与 Rust `layout::LayoutSnapshot` 一致，存在 mytermbuddy.db 的 ui_layout 单行） */
 interface LayoutSnapshot {
   activityBarSide: DockSide;
   showActivityBar: boolean;
@@ -163,7 +163,7 @@ export const usePanelStore = defineStore("panel", () => {
   /**
    * Activity Bar（dock）停靠位置：left=窗口左缘（默认，与主侧栏同卡片），
    * right=窗口右缘（与辅助侧栏同卡片）。右键 dock 空白处切换；
-   * 与其他侧栏布局一同持久化到 myterm.db（见下方 loadLayout / persistLayout）。
+   * 与其他侧栏布局一同持久化到 mytermbuddy.db（见下方 loadLayout / persistLayout）。
    */
   const activityBarSide = ref<DockSide>("left");
 
@@ -172,7 +172,7 @@ export const usePanelStore = defineStore("panel", () => {
     activityBarSide.value = side;
   };
 
-  /** 「关于 MyTerm」弹窗显隐：由标题栏 logo 点击打开，弹窗在 App.vue 全局挂载一次 */
+  /** 「关于 MyTermBuddy」弹窗显隐：由标题栏 logo 点击打开，弹窗在 App.vue 全局挂载一次 */
   const showAboutDialog = ref(false);
 
   /** 「检查更新」弹窗显隐：由标题栏应用菜单打开，弹窗在 App.vue 全局挂载一次 */
@@ -511,7 +511,7 @@ export const usePanelStore = defineStore("panel", () => {
     selectPanel(id);
   };
 
-  // ========== 布局持久化（myterm.db · ui_layout 单行快照） ==========
+  // ========== 布局持久化（mytermbuddy.db · ui_layout 单行快照） ==========
   // 启动时读回上次布局，缺失或非法值回落默认；之后任一布局变化防抖回写。
   // 与 config.yaml 的分工：这里只存纯界面布局（dock 停靠侧 / 三栏显隐 / 左右栏宽度 / 面板归属与激活），
   // 业务配置仍在 config.yaml（见 configStore）。

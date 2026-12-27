@@ -316,6 +316,18 @@ pub struct RankedCandidate {
     pub source: &'static str,
 }
 
+/// 判断本次补全是否纳入隐藏条目：只看用户正在输入的末段是否以 `.` 开头。
+///
+/// `cd .co`、`cd ~/config/.` 这类输入已经明确在敲点目录，纳入隐藏条目；末段为空或
+/// 非点开头时只列非隐藏条目，避免 `cd ` 空参时列表被 `.cache`、`.config` 这类点目录
+/// 挤占。规则只由输入本身决定，不再依赖设置开关。
+///
+/// # 参数
+/// - `query`：光标所在 token 的末段过滤词（可为空）。
+pub fn include_hidden(query: &str) -> bool {
+    query.starts_with('.')
+}
+
 /// 对目录条目打分并排序。
 ///
 /// # 参数
@@ -498,6 +510,17 @@ pub fn common_prefix(values: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn include_hidden_follows_dot_prefix() {
+        // 空参与非点开头都不列隐藏，避免 `cd ` 列表被点目录挤占
+        assert!(!include_hidden(""));
+        assert!(!include_hidden("Work"));
+        assert!(!include_hidden("config"));
+        // 末段以 `.` 开头：说明用户正在敲点目录，纳入隐藏
+        assert!(include_hidden("."));
+        assert!(include_hidden(".co"));
+    }
 
     #[test]
     fn split_token_handles_cursor_in_middle() {

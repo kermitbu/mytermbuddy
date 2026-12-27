@@ -25,8 +25,8 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::{oneshot, Mutex as AsyncMutex};
 
 use super::matcher::{
-    common_prefix, join_display_path, looks_like_path, normalize_path, parse_path_query,
-    rank_entries, EntryInfo,
+    common_prefix, include_hidden, join_display_path, looks_like_path, normalize_path,
+    parse_path_query, rank_entries, EntryInfo,
 };
 use super::{
     candidates_from_ranked, fallback_candidates_from_frecency, scope_for, Completer,
@@ -262,7 +262,6 @@ impl Default for RemoteCompletionState {
 #[derive(Clone)]
 struct RankParams {
     dirs_only: bool,
-    show_hidden: bool,
     query: String,
     display_prefix: String,
     dir_path: String,
@@ -324,7 +323,7 @@ fn build_candidates(
         entries,
         &params.query,
         params.dirs_only,
-        params.show_hidden,
+        include_hidden(&params.query),
         &freq.merged,
         &params.display_prefix,
         MAX_CANDIDATES,
@@ -432,7 +431,6 @@ fn fallback_candidates(params: &RankParams, freq: &FrecencySnapshot) -> Vec<Comp
         dir_path: &params.dir_path,
         query: &params.query,
         dirs_only: params.dirs_only,
-        show_hidden: params.show_hidden,
         display_prefix: &params.display_prefix,
         windows_style: false,
         limit: MAX_CANDIDATES,
@@ -509,7 +507,6 @@ impl Completer for RemoteDirCompleter {
             let freq = Arc::new(FrecencySnapshot::load(&frecency, &scope, dirs_only)?);
             let params = RankParams {
                 dirs_only,
-                show_hidden: request.show_hidden,
                 query: pq.query,
                 display_prefix: pq.display_prefix,
                 dir_path: pq.dir_path.clone(),

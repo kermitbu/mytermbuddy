@@ -36,8 +36,8 @@ npm --prefix ./frontend install
 1. 新功能、行为变更、交互重做先走 `.agents/skills/feature-delivery/SKILL.md`：碰撞出需求卡与可判定的验收标准，确认一次后连续完成设计、编码、测试；Bug 修复与纯文档微调直接做。
 2. 改动前完整阅读目标文件，先输出修改清单（文件、改什么、为什么）。
 3. 实现后执行上表对应验证命令，并逐条核对规范文档末尾的自检清单：
-   - Rust：`.agents/skills/myterm-coding-standard/references/rust-standard.md` 第 20 节。
-   - 前端：`.agents/skills/myterm-coding-standard/references/frontend-standard.md` 第 12 节。
+   - Rust：`.agents/skills/mytermbuddy-coding-standard/references/rust-standard.md` 第 20 节。
+   - 前端：`.agents/skills/mytermbuddy-coding-standard/references/frontend-standard.md` 第 12 节。
 4. 收口时核对设计阶段列出的 knowledge 影响清单，逐条确认已更新或确认无影响。
 5. 非平凡改动在 `AICHANGELOG.md` 顶部插入记录，四段结构：背景/动机、关键改动点、约束与权衡、验证。
 6. 纯文档改动用全文扫描核对引用路径与措辞，无需运行构建命令。
@@ -67,7 +67,7 @@ npm --prefix ./frontend install
 | 事件监听无效 | Tauri v2 事件名不允许 `.` | 事件名只用字母、数字与 `-` / `_` / `:` |
 | 修改 `config.yaml` 后配置不生效 | 旧默认值迁移逻辑或字段未加 `#[serde(default)]` | 新字段必须带默认值；盲改默认值时检查 `AppConfig::sanitize` 的迁移条件 |
 | 切换应用标识后密码丢失 | 机密存储跟随数据目录，旧标识目录需迁移 | 新标识变更时在 `secrets.rs` 增加旧目录到 `migrate_legacy_secrets` 候选来源 |
-| 数据被清空 | 仅应用主版本变化触发数据升级（次版本/补丁沿用） | 旧数据在 `backup/data-<版本>-<时间戳>/`，`data.version` 与 `secrets/` 保留 |
+| 数据被清空 | 仅应用主版本变化触发数据升级（次版本/补丁沿用） | 旧数据在 `backup/data-<版本>-<时间戳>/`，`secrets/` 保留；版本标记随旧库进 `backup/` |
 | `.claude/skills` 或 `.trae/skills` 在克隆后失效 | 它们是本地 junction，已被 `.gitignore` 忽略 | 按 `.agents/README.md` 重新创建链接 |
 | 群发或大量输出时卡顿 | 逐字符 IPC、热路径 clone、快照全量序列化 | 按性能红线使用 16ms 批量快照与游程编码，热路径零 clone |
 

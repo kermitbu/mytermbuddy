@@ -133,7 +133,7 @@
  * - 缺陷 → AtomGit Issue（自动打 bug 标签；打开本页时自动截当前页面，也可选择本地图片，最多 6 张）
  * - 需求 → AtomGit 项目讨论（固定分类）
  * - 仓库坐标与令牌全部固化在构建产物里（src/feedback.rs + build.rs），页面不提供配置入口
- * - 下方「我的反馈」只读本机提交记录（myterm.db feedback_records），不做远端缓存
+ * - 下方「我的反馈」只读本机提交记录（mytermbuddy.db feedback_records），不做远端缓存
  */
 import { onMounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";

@@ -1,10 +1,10 @@
-# MyTerm 快捷键清单
+# MyTermBuddy 快捷键清单
 
 > 用途：盘点当前所有快捷键，便于规划后续调整。按修饰键归类：`Alt+…` → `Ctrl+…` → `Ctrl+Shift+…` → 其它组合 → 面板/终端内导航 → Shell 自身键位。
 > 三类区分很重要：
 > - **可配置**：在「设置 → 快捷键」里改，存于 `configStore.shortcuts`（键名 `ShortcutConfig`）。
 > - **硬编**：写死在源码里，设置页改不了，要改需动代码。
-> - **仅提示（Shell）**：不是 MyTerm 的键，是 Bash/Zsh/PowerShell/CMD 自己的键；MyTerm 只在标题栏命令中心轮换提示里展示，应用不拦截、不可配置。
+> - **仅提示（Shell）**：不是 MyTermBuddy 的键，是 Bash/Zsh/PowerShell/CMD 自己的键；MyTermBuddy 只在标题栏命令中心轮换提示里展示，应用不拦截、不可配置。
 
 ---
 
@@ -103,7 +103,7 @@
 
 ### 终端内命令历史 / 场景感知补全提示（`suggestMode` 三选一）
 
-来源：`frontend/src/components/TerminalCanvas.vue`（终端 IME 承载层，只在提示出现时生效；命令中心输入框聚焦时不触发）。设置页「终端 → 命令提示方式」对应 `config.yaml` 的 `suggestMode`：`ghost`（默认，行内幽灵文字 + 下拉候选同时展示，fish 风格）、`list`（仅候选列表）、`off`（关闭命令历史 / 目录 / 参数提示）。输入至少 2 个字符时出现：幽灵模式绘制当前最匹配的一条并同时列出候选菜单（cd 类命令敲下空格后只显示当前目录/当前输入路径下最匹配的子目录，不回退历史；只敲 `cd` 时不显示幽灵）；列表模式仅列出候选（最多 5 条）并高亮当前选中项。本地与 SSH 远程的 cd / 路径参数补全由 Rust 补全引擎异步返回（150ms 防抖，远程先缓存秒回再事件刷新），目录/文件以图标与颜色区分，带加载态与空结果态；隐藏文件由设置项 `suggestHiddenFiles` 控制。关闭模式不拦截下表中的命令提示按键；密码候选与 cd 并列目录选择不受 `suggestMode` 影响。
+来源：`frontend/src/components/TerminalCanvas.vue`（终端 IME 承载层，只在提示出现时生效；命令中心输入框聚焦时不触发）。设置页「终端 → 命令提示方式」对应 `config.yaml` 的 `suggestMode`：`ghost`（默认，行内幽灵文字 + 下拉候选同时展示，fish 风格）、`list`（仅候选列表）、`off`（关闭命令历史 / 目录 / 参数提示）。输入至少 2 个字符时出现：幽灵模式绘制当前最匹配的一条并同时列出候选菜单（cd 类命令敲下空格后只显示当前目录/当前输入路径下最匹配的子目录，不回退历史；只敲 `cd` 时不显示幽灵）；列表模式仅列出候选（最多 5 条）并高亮当前选中项。本地与 SSH 远程的 cd / 路径参数补全由 Rust 补全引擎异步返回（150ms 防抖，远程先缓存秒回再事件刷新），目录/文件以图标与颜色区分，带加载态与空结果态；隐藏条目按末段是否以 `.` 开头判定（`cd .co`、`cd ~/config/.` 提示，空参不列）。关闭模式不拦截下表中的命令提示按键；密码候选与 cd 并列目录选择不受 `suggestMode` 影响。
 
 | 键 | 作用 |
 |----|------|
@@ -124,15 +124,15 @@
 
 ## 六、Shell 快捷键（仅提示，应用不拦截、不可配置）
 
-来源：`frontend/src/statusTips.ts`。MyTerm 只在标题栏命令中心轮换提示里，按**当前会话 shell** 展示这些键（Bash 会话只看 Bash 提示，PowerShell 会话只看 PowerShell 提示……）。显示时会**动态剔除与 MyTerm 应用快捷键冲突**的组合（例如 `Ctrl+W` 因被关标签占用，Bash 提示会注明）。
+来源：`frontend/src/statusTips.ts`。MyTermBuddy 只在标题栏命令中心轮换提示里，按**当前会话 shell** 展示这些键（Bash 会话只看 Bash 提示，PowerShell 会话只看 PowerShell 提示……）。显示时会**动态剔除与 MyTermBuddy 应用快捷键冲突**的组合（例如 `Ctrl+W` 因被关标签占用，Bash 提示会注明）。
 
 ### Bash / Readline（34 条，provider=`Bash`）
 
 **光标移动**：`Ctrl+A` 行首 · `Ctrl+E` 行尾 · `Ctrl+B`/`Ctrl+F` 左右移一字符 · `Alt+B`/`Alt+F` 左右移一单词 · `Ctrl+X Ctrl+X` 行首↔光标跳转
-**删除/剪切/粘贴**：`Ctrl+U` 删到行首（Zsh 则是删整行）· `Ctrl+K` 删到行尾 · `Ctrl+W` 删前一词（MyTerm 默认用它关标签）· `Alt+D` 删后一词 · `Ctrl+Y` 粘贴最近删除(yank) · `Ctrl+_`/`Ctrl+X Ctrl+U` 撤销 · `Ctrl+T` 交换前两个字符 · `Alt+T` 交换前两个单词
+**删除/剪切/粘贴**：`Ctrl+U` 删到行首（Zsh 则是删整行）· `Ctrl+K` 删到行尾 · `Ctrl+W` 删前一词（MyTermBuddy 默认用它关标签）· `Alt+D` 删后一词 · `Ctrl+Y` 粘贴最近删除(yank) · `Ctrl+_`/`Ctrl+X Ctrl+U` 撤销 · `Ctrl+T` 交换前两个字符 · `Alt+T` 交换前两个单词
 **历史搜索/复用**：`Ctrl+R` 反向增量搜历史 · `Ctrl+S` 正向搜（需先 `stty -ixon`）· `Ctrl+G` 退出搜索 · `Ctrl+P`/`Ctrl+N` 上/下条历史 · `Alt+.`/`Esc .` 插入上条最后参数 · `Ctrl+O` 执行并调下一条
 **历史扩展（输入即展开）**：`!!` 上条完整命令 · `!$` 上条末参数 · `!*` 上条全部参数 · `!git` 最近 git 开头命令 · `!git:p` 只打印 · `^old^new` 替换执行
-**进程/终端**：`Ctrl+C` 中断(SIGINT) · `Ctrl+Z` 挂起 · `Ctrl+D` 删字符/空行 EOF · `Ctrl+L` 清屏（MyTerm 默认用它清屏并清回滚）· `Ctrl+S`/`Ctrl+Q` 暂停/恢复输出(XON/XOFF)
+**进程/终端**：`Ctrl+C` 中断(SIGINT) · `Ctrl+Z` 挂起 · `Ctrl+D` 删字符/空行 EOF · `Ctrl+L` 清屏（MyTermBuddy 默认用它清屏并清回滚）· `Ctrl+S`/`Ctrl+Q` 暂停/恢复输出(XON/XOFF)
 **补全/杂项**：`Tab` 补全·双击列出候选 · `Alt+?` 列出补全候选 · `Ctrl+V` 原样输入下一特殊键 · `Ctrl+X Ctrl+E` 用 `$EDITOR` 编辑命令
 
 ### Zsh（4 条，provider=`Zsh`，仅 zsh 会话展示）
@@ -148,7 +148,7 @@
 
 ## 七、已知冲突与可调点（规划参考）
 
-1. **`Alt+T` 全局语义抢了 Bash 的 `Alt+T`**：终端聚焦时按 `Alt+T`，全局 `onGlobalShortcut` 在捕获阶段拦截切换时间戳；Bash 提示里的「交换两个单词」在 MyTerm 终端内实际送不到 shell。要么接受覆盖，要么把 `Alt+T` 改成别的修饰键，要么把时间戳快捷键改成可配置。
+1. **`Alt+T` 全局语义抢了 Bash 的 `Alt+T`**：终端聚焦时按 `Alt+T`，全局 `onGlobalShortcut` 在捕获阶段拦截切换时间戳；Bash 提示里的「交换两个单词」在 MyTermBuddy 终端内实际送不到 shell。要么接受覆盖，要么把 `Alt+T` 改成别的修饰键，要么把时间戳快捷键改成可配置。
 2. ~~**`Alt+L` 双语义**~~：已修复——`Alt+L` 不再全局切换行号，统一为终端「采用候选」/命令中心「执行选中项」的选择键。
 3. **`Ctrl+L` 与 `Ctrl+W` 被应用占用**：Bash 提示里这两条会动态注明/过滤，不会误导用户去用送不到的键。
 4. **`openSettings` 默认值已从 `Ctrl+,` 改为 `Alt+,`**：`Ctrl+,` 在 Windows 上常被输入法（中英标点切换等）抢占，按不出来；`Alt+,` 在本应用与系统层均无冲突。旧配置里仍等于旧默认 `Ctrl+,` 的会在加载时自动迁移，用户自定义过的组合保持原样。解析注意：逗号同时是多组合分隔符与按键本身，解析层已特判（`splitCombos` 把组合内 `+` 后的逗号改写为 `+Comma`）；改值时建议用 `Alt+,`，不要写成 `Alt+Comma`。

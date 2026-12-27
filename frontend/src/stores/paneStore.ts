@@ -39,7 +39,7 @@ export interface TermTab {
   hostId?: string;
   /** shell 种类（"powershell"/"cmd"/…），本地环境必有；透传给 create_session 启动正确 shell */
   shell?: string;
-  /** 本地 shell 起始工作目录（资源管理器右键「用 MyTerm 打开」时传入，缺省用 shell 默认目录） */
+  /** 本地 shell 起始工作目录（资源管理器右键「用 MyTermBuddy 打开」时传入，缺省用 shell 默认目录） */
   cwd?: string;
   /** SSH 连接信息：存在时为 SSH 会话，TerminalCanvas 挂载时调 create_ssh_session 建立真实连接；
    *  不含本地 shell（本地走 shell 字段）；密码仅本次连接使用，不落盘 */
@@ -105,7 +105,7 @@ export type PaneNode = PaneLeaf | PaneSplit;
 export type DropEdge = "center" | "top" | "bottom" | "left" | "right";
 
 /** tab 拖拽数据类型标记（dataTransfer 自定义 type，dragover 阶段通过 types 识别来源） */
-const TAB_MIME = "application/x-myterm-tab";
+const TAB_MIME = "application/x-mytermbuddy-tab";
 
 /** 标题栏「主机标签」分组 key：群发视图 / 设置页 / 无法解析主机归属的标签各自成组 */
 export const BROADCAST_HOST_KEY = "__broadcast__";
@@ -273,8 +273,26 @@ export const usePaneStore = defineStore("pane", () => {
     !(t.hostId && hiddenHostTabs.value.has(t.hostId) && t.id !== leaf.activeTabId);
 
   /**
+   * 标题栏主机标签的自定义顺序（分组 key 数组），仅当前运行期有效、不持久化。
+   * 关闭掉的分组 key 残留在数组里无副作用：排序时只按仍存在的分组取值，未知 key 直接忽略。
+   */
+  const hostTabOrder = ref<string[]>([]);
+
+  /** 按 hostTabOrder 排序主机标签分组：记录过的按记录位置，未记录的按自然出现顺序追加到末尾 */
+  const applyHostTabOrder = (groups: HostTabGroup[]): HostTabGroup[] => {
+    if (!hostTabOrder.value.length) return groups;
+    const pos = new Map<string, number>();
+    hostTabOrder.value.forEach((key, i) => pos.set(key, i));
+    return groups
+      .map((g, i) => ({ g, i, p: pos.get(g.key) ?? Number.MAX_SAFE_INTEGER }))
+      .sort((a, b) => a.p - b.p || a.i - b.i)
+      .map((x) => x.g);
+  };
+
+  /**
    * 标题栏主机标签分组：按 pane 树视觉顺序（左→右、上→下）遍历所有标签，
-   * 同主机的会话归入一个分组，首次出现决定分组顺序（浏览器式标签页）。
+   * 同主机的会话归入一个分组，首次出现决定分组顺序（浏览器式标签页）；
+   * 再叠加用户拖拽得到的 hostTabOrder 覆盖顺序。
    */
   const hostTabGroups = computed<HostTabGroup[]>(() => {
     const out: HostTabGroup[] = [];
@@ -304,7 +322,7 @@ export const usePaneStore = defineStore("pane", () => {
         group.tabs.push({ paneId: leaf.id, tab });
       }
     }
-    return out;
+    return applyHostTabOrder(out);
   });
 
   /** 当前活动主机分组 key（活动 pane 的激活标签所属主机）；无标签时为 null */
@@ -367,6 +385,29 @@ export const usePaneStore = defineStore("pane", () => {
       }
     }
     lastHostTab.delete(key);
+  };
+
+  /**
+   * 批量关闭主机标签分组（标题栏右键菜单的「关闭其他 / 左侧 / 右侧」共用）。
+   * 调用方按当前渲染顺序自行算好要关的 key，这里只负责逐个走统一的关闭路径。
+   */
+  const closeHostGroups = (keys: string[]) => {
+    for (const key of keys) closeHostGroup(key);
+  };
+
+  /**
+   * 拖拽重排标题栏主机标签：把 `dragKey` 移到 `targetKey` 之前 / 之后。
+   *
+   * 以当前渲染顺序（已含既有自定义顺序）为基准重写整个顺序数组，
+   * 这样首次拖拽时其余标签的既有位置也会被一并固化，后续新增主机自然落到末尾。
+   */
+  const moveHostTab = (dragKey: string, targetKey: string, side: "before" | "after") => {
+    if (dragKey === targetKey) return;
+    const keys = hostTabGroups.value.map((g) => g.key).filter((k) => k !== dragKey);
+    const idx = keys.indexOf(targetKey);
+    if (idx < 0) return;
+    keys.splice(side === "before" ? idx : idx + 1, 0, dragKey);
+    hostTabOrder.value = keys;
   };
 
   /**
@@ -627,7 +668,7 @@ export const usePaneStore = defineStore("pane", () => {
     return openDefaultTerminal();
   };
 
-  /** 资源管理器右键「用 MyTerm 打开」：在活动 pane 新建本地 tab，并以指定目录为起始工作目录。
+  /** 资源管理器右键「用 MyTermBuddy 打开」：在活动 pane 新建本地 tab，并以指定目录为起始工作目录。
    *  shell 取设置项 defaultShell（与「新建终端」一致，避免两处默认值不一致）。 */
   const openDirectoryTab = (dir: string): string => {
     const shell = resolveDefaultShell();
@@ -1450,6 +1491,8 @@ export const usePaneStore = defineStore("pane", () => {
     activeHostId,
     activateHost,
     closeHostGroup,
+    closeHostGroups,
+    moveHostTab,
     openSessionTab,
     openTerminalForHost,
     openDirectoryTab,

@@ -27,8 +27,8 @@ use tauri::{AppHandle, State};
 use crate::completion::frecency::FrecencyStore;
 use crate::completion::local::LocalDirCompleter;
 use crate::completion::matcher::{
-    command_before, is_cd_command, normalize_path, rank_entries, split_token, EntryInfo,
-    RankedCandidate, TokenSpan,
+    command_before, include_hidden, is_cd_command, normalize_path, rank_entries, split_token,
+    EntryInfo, RankedCandidate, TokenSpan,
 };
 use crate::completion::remote::{RemoteCompletionState, RemoteDirCompleter};
 use crate::db::Db;
@@ -105,9 +105,6 @@ pub struct CompletionRequest {
     /// 当前工作目录（shell 视角绝对路径，可为空）
     #[serde(default)]
     pub cwd: String,
-    /// 是否展示隐藏条目（设置项 suggestHiddenFiles）
-    #[serde(default)]
-    pub show_hidden: bool,
     /// 请求序号：事件回推时带回，前端据此丢弃过期结果（只采用最新请求）
     #[serde(default)]
     pub request_id: u64,
@@ -370,7 +367,6 @@ pub struct FallbackQuery<'a> {
     pub dir_path: &'a str,
     pub query: &'a str,
     pub dirs_only: bool,
-    pub show_hidden: bool,
     pub display_prefix: &'a str,
     pub windows_style: bool,
     pub limit: usize,
@@ -418,7 +414,7 @@ pub fn fallback_candidates_from_frecency(query: &FallbackQuery<'_>) -> Vec<Compl
         &entries,
         query.query,
         query.dirs_only,
-        query.show_hidden,
+        include_hidden(query.query),
         &merged,
         query.display_prefix,
         query.limit,
@@ -638,7 +634,6 @@ mod tests {
             dir_path: "/home/me",
             query: "pro",
             dirs_only: true,
-            show_hidden: false,
             display_prefix: "/home/me/",
             windows_style: false,
             limit: 10,

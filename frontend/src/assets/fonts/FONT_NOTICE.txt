@@ -14,7 +14,7 @@ The font description (ID 10) points to the Iosevka project by Belleve Invis:
   http://be5invis.github.io/Iosevka
 Nerd Fonts patch: https://github.com/ryanoasis/nerd-fonts
 
-The font file is redistributed unmodified with MyTerm. The copyright and license
+The font file is redistributed unmodified with MyTermBuddy. The copyright and license
 statements above are transcribed from the font's own name table; the license text
 is the official SIL OFL 1.1 document.
 

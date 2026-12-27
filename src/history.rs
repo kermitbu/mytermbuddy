@@ -1,10 +1,10 @@
 //! history —— 命令历史持久化（SQLite）
 //!
-//! 全应用共用同一个数据库文件 `myterm.db`（见 `config::DB_FILE`），按模块分表保存
+//! 全应用共用同一个数据库文件 `mytermbuddy.db`（见 `config::DB_FILE`），按模块分表保存
 //! （本模块 `command_history`、`hosts` 模块的 `hosts` 等）；文件与 `config.yaml` 同目录
 //! （见 `config::resolve_data_dir`）：
 //! 1. 可执行程序同级存在 `config.yaml`（便携模式）→ 用可执行文件所在目录；
-//! 2. 否则 → 用户目录下 `~/.myterm/myterm.db`。
+//! 2. 否则 → 用户目录下 `~/.mytermbuddy/mytermbuddy.db`。
 //!
 //! 表 `command_history`：
 //! - `id` 自增主键（前端列表 key，不参与业务）；

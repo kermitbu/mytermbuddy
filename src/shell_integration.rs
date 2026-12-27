@@ -1,8 +1,8 @@
 //! Windows 资源管理器右键菜单集成，以及应用内弹出系统原生右键菜单。
 //!
 //! 注册集成只写当前用户注册表（HKCU），无需管理员权限：
-//! - `Directory\shell\MyTerm`：在文件夹本身上右键，参数 `%1` 为目录路径；
-//! - `Directory\Background\shell\MyTerm`：在文件夹空白处右键，参数 `%V` 为当前目录。
+//! - `Directory\shell\MyTermBuddy`：在文件夹本身上右键，参数 `%1` 为目录路径；
+//! - `Directory\Background\shell\MyTermBuddy`：在文件夹空白处右键，参数 `%V` 为当前目录。
 //!
 //! 菜单项执行 `"<exe>" "<目录>"`，应用启动后由前端据此新建 tab 并切到该目录。
 //! 应用内弹菜单由文件面板调用 `show_system_context_menu`：给定本地路径与屏幕坐标，
@@ -20,10 +20,10 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 /// 文件夹本体右键的注册表键（参数 %1 为该文件夹路径）
 #[cfg(windows)]
-const KEY_DIRECTORY: &str = r"HKCU\Software\Classes\Directory\shell\MyTerm";
+const KEY_DIRECTORY: &str = r"HKCU\Software\Classes\Directory\shell\MyTermBuddy";
 /// 目录空白处右键的注册表键
 #[cfg(windows)]
-const KEY_BACKGROUND: &str = r"HKCU\Software\Classes\Directory\Background\shell\MyTerm";
+const KEY_BACKGROUND: &str = r"HKCU\Software\Classes\Directory\Background\shell\MyTermBuddy";
 
 /// 首次启动携带的目录参数：setup 阶段存入，前端挂载后调用 take_open_directory 取走
 pub struct PendingOpenDirectory(pub std::sync::Mutex<Option<String>>);
@@ -114,10 +114,10 @@ pub fn set_shell_integration(enabled: bool) -> Result<(), String> {
             .map_err(|e| format!("获取程序路径失败: {e}"))?
             .display()
             .to_string();
-        // 目录项与背景项分别用 %1 / %V 作为目标路径；菜单文字统一为「在此目录打开 MyTerm」
+        // 目录项与背景项分别用 %1 / %V 作为目标路径；菜单文字统一为「在此目录打开 MyTermBuddy」
         for (key, arg, label) in [
-            (KEY_DIRECTORY, "%1", "在此目录打开 MyTerm"),
-            (KEY_BACKGROUND, "%V", "在此目录打开 MyTerm"),
+            (KEY_DIRECTORY, "%1", "在此目录打开 MyTermBuddy"),
+            (KEY_BACKGROUND, "%V", "在此目录打开 MyTermBuddy"),
         ] {
             let command_value = format!("\"{exe}\" \"{arg}\"");
             run_reg(&["add", key, "/ve", "/d", label, "/f"])?;
@@ -387,7 +387,7 @@ mod tests {
     #[test]
     fn directory_arg_skips_flags_and_nonexistent_paths() {
         let args = vec![
-            "myterm.exe".to_string(),
+            "mtb.exe".to_string(),
             "--dev".to_string(),
             "D:\\definitely-not-exist-xyz".to_string(),
             ".".to_string(),
@@ -405,9 +405,9 @@ mod tests {
             .to_string_lossy()
             .to_string();
         let forward = cwd.replace('\\', "/");
-        let quoted = vec!["myterm.exe".to_string(), format!("\"{cwd}\"")];
+        let quoted = vec!["mtb.exe".to_string(), format!("\"{cwd}\"")];
         assert_eq!(directory_arg(&quoted), Some(cwd.clone()));
-        let uri = vec!["myterm.exe".to_string(), format!("file:///{forward}")];
+        let uri = vec!["mtb.exe".to_string(), format!("file:///{forward}")];
         assert_eq!(directory_arg(&uri), Some(cwd));
     }
 

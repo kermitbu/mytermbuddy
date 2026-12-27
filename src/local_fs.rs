@@ -660,7 +660,7 @@ mod tests {
 
     #[test]
     fn list_dir_lists_entries_directories_first() {
-        let dir = std::env::temp_dir().join(format!("myterm-local-fs-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mytermbuddy-local-fs-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("a.txt"), b"hello").unwrap();
@@ -684,7 +684,7 @@ mod tests {
 
     #[test]
     fn local_remove_recursive_deletes_non_empty_directory() {
-        let dir = std::env::temp_dir().join(format!("myterm-local-remove-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mytermbuddy-local-remove-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("tree/sub")).unwrap();
         fs::write(dir.join("tree/a.txt"), b"a").unwrap();

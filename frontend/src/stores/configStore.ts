@@ -89,8 +89,6 @@ export interface AppConfig {
   /** 命令提示方式：ghost=行内幽灵提示 + 下拉候选同时展示（默认，↑↓/Alt+J·K 仍循环切换候选）；
    *  list=仅候选列表；off=关闭命令历史/目录/参数提示（密码候选与 cd 并列选择不受影响） */
   suggestMode: "ghost" | "list" | "off";
-  /** 场景感知补全（cd / 路径参数）是否包含隐藏条目，默认关闭 */
-  suggestHiddenFiles: boolean;
   /** 前端诊断日志（光标跟踪黑匣子 ct()）：默认关闭；排查光标/渲染问题时在设置页开启 */
   enableDiagnostics: boolean;
   /** 双击 tab 标题 / 连接树会话节点的行为：none=无动作；duplicate=复制开新 tab（默认）；rename=进入重命名 */
@@ -116,6 +114,9 @@ export interface AppConfig {
   gitAiHintSeen: boolean;
   /** 启动后自动检查更新（默认开启）：发现新版本时弹窗提醒；关闭后仍可手动检查 */
   autoCheckUpdate: boolean;
+  /** 外部搜索引擎网址模板（含 {q} 占位符）：终端右键「用 <引擎> 搜索」用它拼查询地址，
+   *  交系统浏览器打开；默认百度 */
+  externalSearchUrl: string;
   /** AI 助手（OpenAI 兼容协议） */
   ai: AiConfig;
   shortcuts: ShortcutConfig;
@@ -142,7 +143,6 @@ export const DEFAULT_CONFIG: AppConfig = {
   cdFuzzyMatch: false,
   shellEnhancement: false,
   suggestMode: "ghost",
-  suggestHiddenFiles: false,
   enableDiagnostics: false,
   tabDoubleClickAction: "duplicate",
   newTabInheritCwd: true,
@@ -153,6 +153,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   contentHighlightRules: [],
   gitAiHintSeen: false,
   autoCheckUpdate: true,
+  externalSearchUrl: "https://www.baidu.com/s?wd={q}",
   ai: {
     // 接口地址与模型默认留空：由用户按服务商填写，设置页给出示例占位
     baseUrl: "",

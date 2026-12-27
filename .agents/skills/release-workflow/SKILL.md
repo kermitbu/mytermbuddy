@@ -1,6 +1,6 @@
 ---
 name: release-workflow
-description: 项目发版流程自动化。当用户说「发版」「发布版本」「打版」「开始发版」并指定版本号（如 v0.8.0 或 0.8.0）时，应使用本技能完成版本号同步、变更履历生成、合并到 master、构建安装包、打 tag 并推送，最后通过 atomgit-mcp 在 AtomGit 创建 Release 并上传安装包。已内置 MyTerm（Tauri 2 + Rust + Vue 3）项目预设，也支持适配其他项目。
+description: 项目发版流程自动化。当用户说「发版」「发布版本」「打版」「开始发版」并指定版本号（如 v0.8.0 或 0.8.0）时，应使用本技能完成版本号同步、变更履历生成、合并到 master、构建安装包、打 tag 并推送，最后通过 atomgit-mcp 在 AtomGit 创建 Release 并上传安装包。已内置 MyTermBuddy（Tauri 2 + Rust + Vue 3）项目预设，也支持适配其他项目。
 ---
 
 # 发版流程
@@ -19,10 +19,10 @@ description: 项目发版流程自动化。当用户说「发版」「发布版�
 
 ## 步骤 1：识别项目并加载配置
 
-检查当前仓库根目录是否含 `Cargo.toml` 且 `[package] name = "myterm"`，或 `tauri.conf.json` 的 identifier 为 `com.myterm.terminal`。
+检查当前仓库根目录是否含 `Cargo.toml` 且 `[package] name = "mytermbuddy"`，或 `tauri.conf.json` 的 identifier 为 `com.mytermbuddy.terminal`。
 
-- 匹配 MyTerm：使用 `scripts/bump_version.py` 的内置预设，其余参数参照 `references/project-config.md`。
-- 不匹配：读取 `references/project-config.md` 了解配置格式，向用户确认版本文件清单、构建命令、产物路径和主分支名，生成临时 JSON 配置供 `--config` 参数使用。不要在未知项目上直接套用 MyTerm 预设。
+- 匹配 MyTermBuddy：使用 `scripts/bump_version.py` 的内置预设，其余参数参照 `references/project-config.md`。
+- 不匹配：读取 `references/project-config.md` 了解配置格式，向用户确认版本文件清单、构建命令、产物路径和主分支名，生成临时 JSON 配置供 `--config` 参数使用。不要在未知项目上直接套用 MyTermBuddy 预设。
 
 确认 skill 脚本根目录：本文件所在目录。后续命令中的 `<SKILL_DIR>` 均指该目录。
 
@@ -43,7 +43,7 @@ git -C <repo> describe --tags --abbrev=0 2>/dev/null || true
 - 目标 tag 已存在时中止，提示用户换版本号或说明意图。
 - 从 `Cargo.toml` 读取当前版本，目标版本必须大于当前版本；否则中止。
 - 记录当前分支名：若不是 `master`，步骤 6 需要合并；若是 `master`，跳过合并。
-- 核对远程地址：`git -C <repo> remote get-url origin` 应指向 AtomGit（MyTerm 为 `git@atomgit.com:kermit-buxk/myterm.git` 或同名 HTTPS 地址）。不一致时中止，让用户自行执行 `git remote set-url origin <AtomGit 地址>`，不要代为修改 remote 或 git config。
+- 核对远程地址：`git -C <repo> remote get-url origin` 应指向 AtomGit（MyTermBuddy 为 `git@atomgit.com:kermit-buxk/mytermbuddy.git` 或同名 HTTPS 地址）。不一致时中止，让用户自行执行 `git remote set-url origin <AtomGit 地址>`，不要代为修改 remote 或 git config。
 - 确认 `atomgit-mcp` 可用：能成功调用 `list_tags` 或 `get_latest_release` 即视为已连接。令牌与仓库信息就在 `tools/atomgit-mcp/.env.local`（`ATOMGIT_TOKEN` / `ATOMGIT_OWNER` / `ATOMGIT_REPO`，已被 git 忽略，MCP 启动时自动加载），先查这个文件即可判断，不要默认让用户去配置，也不要索要令牌明文。
 - 当前会话未注册 `atomgit-mcp` 工具时，视为「工具未挂载」而非「未配置」：可直接用 stdio 启动 `tools/atomgit-mcp/dist/index.js`（工作目录为该目录，`dist` 缺失先 `npm run build`）调用同名工具，它读取的仍是 `.env.local`；只有当该文件缺 `ATOMGIT_TOKEN` 或调用返回 401/403 时，才需要用户处理凭据，其余情况不要因此提示用户重配 MCP 客户端。
 - 既无工具、也无法本地启动（如缺 Node）时，才询问用户：中止发版，或仅推送代码与 tag、跳过 Release 发布。
@@ -59,10 +59,10 @@ python <SKILL_DIR>/scripts/collect_changes.py --repo <repo>
 向用户展示计划摘要并等待确认：
 
 - 当前版本 → 目标版本，tag 名
-- 将修改的版本文件清单（MyTerm 为 8 个，含 `package-lock.json` 与 `frontend/package-lock.json`）
+- 将修改的版本文件清单（MyTermBuddy 为 8 个，含 `package-lock.json` 与 `frontend/package-lock.json`）
 - 自上一个 tag 以来的提交数量与分类统计（仅用于评估改动范围，最终发布说明按步骤 5 整合撰写）
 - 即将执行的操作序列：提交 → 合并 master → 构建 → 打 tag → 推送 master 与 tag → 通过 MCP 创建 Release 并上传安装包
-- 远程仓库地址与 Release 归属：`<AtomGit 空间地址>/<仓库名>`（MyTerm 为 `kermit-buxk/myterm`）
+- 远程仓库地址与 Release 归属：`<AtomGit 空间地址>/<仓库名>`（MyTermBuddy 为 `kermit-buxk/mytermbuddy`）
 
 仅当用户明确说「直接推送」「无需确认」「全自动」时，才可跳过本次确认。推送是外部可见操作，默认必须确认。
 
@@ -87,7 +87,7 @@ python <SKILL_DIR>/scripts/bump_version.py <version> --root <repo>
 
 | 占位符 | 内容 |
 | --- | --- |
-| `{{PRODUCT}}` | 产品名，MyTerm |
+| `{{PRODUCT}}` | 产品名，MyTermBuddy |
 | `{{VERSION}}` | 纯版本号，如 `0.8.0` |
 | `{{VERSION_TAG}}` | tag 名，如 `v0.8.0` |
 | `{{DATE}}` | 当天日期，格式 `YYYY-MM-DD` |
@@ -124,9 +124,9 @@ python <SKILL_DIR>/scripts/bump_version.py <version> --root <repo>
 
 | 平台 | 产物 |
 | --- | --- |
-| Windows（安装版） | `MyTerm_<version>_x64-setup.exe`（NSIS）、`MyTerm_<version>_x64_en-US.msi` |
-| Windows（免安装） | `MyTerm_<version>_x64_portable.zip`：解压即用，配置、数据库与凭据写在 exe 同级 `.config` |
-| Linux | `myterm_<version>_amd64.deb`、`myterm_<version>_amd64.rpm` |
+| Windows（安装版） | `MyTermBuddy_<version>_x64-setup.exe`（NSIS）、`MyTermBuddy_<version>_x64_en-US.msi` |
+| Windows（免安装） | `MyTermBuddy_<version>_x64_portable.zip`：解压即用，配置、数据库与凭据写在 exe 同级 `.config` |
+| Linux | `mytermbuddy_<version>_amd64.deb`、`mytermbuddy_<version>_amd64.rpm` |
 
 ## 步骤 6：提交版本变更并合并到 master
 
@@ -158,17 +158,17 @@ npm run tauri build
 
 依赖目录已存在时可跳过 `npm install`。构建后验证产物：
 
-- `target/release/myterm.exe`
+- `target/release/mtb.exe`
 - `target/release/bundle/` 下的 msi / nsis 安装包
 
-**打包免安装（绿色）版**：复制 `myterm.exe` 到临时目录，创建同级的 `.config/.keep` 占位文件（应用见到 `.config` 目录即进入便携模式，数据写在这里），再压缩为 `MyTerm_<version>_x64_portable.zip` 放入 `target/release/bundle/portable/`：
+**打包免安装（绿色）版**：复制 `mtb.exe` 到临时目录，创建同级的 `.config/.keep` 占位文件（应用见到 `.config` 目录即进入便携模式，数据写在这里），再压缩为 `MyTermBuddy_<version>_x64_portable.zip` 放入 `target/release/bundle/portable/`：
 
 ```powershell
-$stage = "target/release/bundle/portable/MyTerm_<version>"
+$stage = "target/release/bundle/portable/MyTermBuddy_<version>"
 New-Item -ItemType Directory -Force -Path "$stage/.config" | Out-Null
-Copy-Item target/release/myterm.exe "$stage/"
+Copy-Item target/release/mtb.exe "$stage/"
 Set-Content "$stage/.config/.keep" ""
-Compress-Archive -Path "$stage/*" -DestinationPath "target/release/bundle/portable/MyTerm_<version>_x64_portable.zip" -Force
+Compress-Archive -Path "$stage/*" -DestinationPath "target/release/bundle/portable/MyTermBuddy_<version>_x64_portable.zip" -Force
 ```
 
 构建失败或产物缺失时中止，不打 tag、不推送，保留本地提交并向用户报告错误原文。其他项目按 `references/project-config.md` 中确认的构建命令与产物路径执行。
@@ -176,7 +176,7 @@ Compress-Archive -Path "$stage/*" -DestinationPath "target/release/bundle/portab
 ## 步骤 8：打 tag 并推送
 
 ```bash
-git -C <repo> tag -a v<version> -m "MyTerm v<version>"
+git -C <repo> tag -a v<version> -m "MyTermBuddy v<version>"
 git -C <repo> push origin master
 git -C <repo> push origin v<version>
 ```
@@ -186,7 +186,7 @@ git -C <repo> push origin v<version>
 - 禁止 `git push --force` 及 force-with-lease 变体
 - 禁止修改 git config
 - 推送失败时保留本地 tag 与提交，报告失败原因，不要重试强制推送
-- 其他项目把 `MyTerm` 替换为实际产品名
+- 其他项目把 `MyTermBuddy` 替换为实际产品名
 
 ## 步骤 9：发布 AtomGit Release 并上传安装包
 
@@ -199,7 +199,7 @@ git -C <repo> push origin v<version>
    ```
    publish_release({
      tag_name: "v<version>",
-     name: "MyTerm v<version>",
+     name: "MyTermBuddy v<version>",
      body: <RELEASE.md 内容>,
      release_status: <带预发布后缀用 "pre"，否则用 "latest">,
      refs: "master",
@@ -248,9 +248,9 @@ git -C <repo> push origin v<version>
 
 ## 资源
 
-- `scripts/bump_version.py`：版本号同步，内置 MyTerm 预设，支持 `--dry-run` 和 `--config`
+- `scripts/bump_version.py`：版本号同步，内置 MyTermBuddy 预设，支持 `--dry-run` 和 `--config`
 - `scripts/collect_changes.py`：变更履历素材收集，按 Conventional Commits 分类，输出 JSON；结果需按步骤 5「变更履历」规则整合，不直接作为发布说明
 - `assets/RELEASE.template.md`：发布说明模板，动态部分用 `{{ }}` 占位符
-- `references/project-config.md`：MyTerm 项目预设、AtomGit 发布配置、自定义配置格式、安全红线
+- `references/project-config.md`：MyTermBuddy 项目预设、AtomGit 发布配置、自定义配置格式、安全红线
 - `tools/atomgit-mcp/.env.local`：发版 MCP 的令牌与仓库配置（`ATOMGIT_TOKEN` / `ATOMGIT_OWNER` / `ATOMGIT_REPO`），已停用 git 跟踪，改动后无需重启客户端以外的手动步骤
 - `tools/atomgit-mcp/README.md`：发版 MCP 的安装、环境变量与 MCP 客户端配置

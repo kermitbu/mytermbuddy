@@ -1,9 +1,9 @@
 ---
-name: myterm-coding-standard
-description: Enforce MyTerm repo coding standards for Rust backend and Vue/TS frontend. Use when writing, modifying, or reviewing any code in this repo, or when the user mentions 编码规范 / 代码规范 / coding standard. Do not use for docs-only edits with no code change.
+name: mytermbuddy-coding-standard
+description: Enforce MyTermBuddy repo coding standards for Rust backend and Vue/TS frontend. Use when writing, modifying, or reviewing any code in this repo, or when the user mentions 编码规范 / 代码规范 / coding standard. Do not use for docs-only edits with no code change.
 ---
 
-# MyTerm 编码规范（Rust + Vue/TS）
+# MyTermBuddy 编码规范（Rust + Vue/TS）
 
 技术栈：Tauri 2.x + Vue 3 + Canvas 2D + Rust 后端（alacritty_terminal + russh + portable-pty + tokio）。
 目标：Xshell/WindTerm 级终端渲染速度。**性能硬约束是不可违反的红线**，优先级高于可读性与交付速度。

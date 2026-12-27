@@ -2,6 +2,89 @@
 
 本文件只保留最近 30 条记录（新条目置顶）。更早的记录按月归档在 `docs/changelog/`，内容零损失；需要查历史决策时先用下方「归档索引」定位月份，再只读那一个文件，不要整文件读取本文件。
 
+## 2026-12-27 收拢 data.version 与 pinned.json 到 myterm.db 并升级 1.0.0
+- 需求要点：减少数据目录散落文件，把版本标记与固定连接快照并入 `myterm.db`；本次按不兼容变更处理，直接升级版本至 1.0.0，旧标记与旧快照随旧数据备份，不写迁移代码。
+- 关键改动点：`src/config.rs` 版本标记由 `data.version` 文件改为 `myterm.db` 的 `PRAGMA user_version`（`major*1_000_000 + minor*1_000 + patch`，0 视为旧库无标记）；`read_data_version` 只读打开库读取，`reset_data_if_outdated` 仅在兼容或清理成功后短暂打开写回当前版本再关闭（清理失败保留旧标记，下次继续尝试）；`DATA_RESET_KEEP` 移除 `data.version`，旧 `data.version` / `pinned.json` 归入 `is_data_artifact` 名单随业务数据进 `backup/`。`src/pinned.rs` 由 `pinned.json` 改为 `pinned_connections` 单行 JSON 快照表，仿 `layout.rs` 接入共享 `Db`（`PinnedState::load`/`in_memory`），`get_pinned_connections`/`set_pinned_connections` 仅把注入参数从 `AppHandle` 换成 `State<PinnedState>`，前端调用不变；`src/main.rs` 注册 `PinnedState`。用 `bump_version.py` 同步 8 个版本文件至 `1.0.0`。
+- 约束与权衡：`user_version` 仅 32 位（major < 2147、minor/patch < 1000），满足语义化版本；只读读版本避免为判定而写盘或建表；`reset_data_if_outdated` 保持「在业务模块打开连接之前」调用且写标记不持有跨清理连接，规避清理后连接指向被移走文件的风险；1.0.0 主版本变化触发既有清空，`≤0.11.x` 用户的 `data.version`/`pinned.json` 进 `backup/`，密码与密钥保留、固定快照不迁移。
+- 知识同步：`data-and-storage.md`（文件清单、数据版本升级、表归属增 `pinned_connections`）、`architecture.md`、`development-workflow.md`、`README.md`、`pinnedStore.ts` 注释同步；`ipc-and-events.md` 无变更（command 名与入参不变）。
+- 验证：`cargo check` 通过；待跑 `cargo clippy --all-targets --all-features -- -D warnings`、`cargo test`、`npm --prefix ./frontend run build`。需实机确认：AC1 全新安装根目录无 `data.version`/`pinned.json` 且 `user_version=1000000`；AC2 固定若干连接并刷新目录，重启后原样恢复；AC4 以 `user_version=11000`（0.11.0）的旧目录启动 1.0.0，业务数据进 `backup/` 且机密保留；AC5 次/补丁版本变化沿用数据并刷新 `user_version`。
+
+## 2026-12-27 终端清屏同步取消选区高亮
+- 背景/动机：清屏后选区锚定的内容行已不存在，高亮会悬在空屏上或错位到新提示符旁，观感像「清屏没清干净」。
+- 关键改动点：`TerminalCanvas.vue` 的 `clearScreen` 在清远端前先本地 `selection = null` 并标脏重绘；右键「清屏」与清屏快捷键共用该入口，行为一致。
+- 约束与权衡：只在清屏入口取消选区，复制/搜索/滚动等其余路径保持选区不变；纯本地状态改动，不触发「选择即复制」。
+- 验证：`vue-tsc` 零 error。需实机确认：选中多行后右键清屏，高亮立即消失、无残留，提示符正常重绘。
+
+## 2026-12-27 新增外部搜索引擎搜索（右键「用 xxx 搜索」）
+- 需求要点：选中终端内容后右键，用外部搜索引擎在系统浏览器打开结果页，与侧栏搜索面板（应用内搜索）区分；设置页配置默认搜索引擎网址，支持百度 / Google / Bing / 搜狗 / 360 / DuckDuckGo 预设或手填自定义；菜单文案随引擎变化，无选区时该项不出现。
+- 关键改动点：`src/config.rs` 新增 `externalSearchUrl`（默认 `DEFAULT_EXTERNAL_SEARCH_URL` 即百度模板，sanitize 去首尾空白、空串或超 1024 字符回落默认），注释模板与格式化参数同步；`frontend/src/lib/externalSearch.ts` 新增共享模块（预设表、`isValidSearchUrl`、`matchPreset`、`engineName` 自定义取域名、`normalizeSearchQuery` 多行压单空格 + 1000 字符截断、`buildSearchUrl` 仅对关键词编码）；`configStore` 补字段与默认值；`SettingsPage.vue` 新增「外部搜索」分区（引擎下拉与网址模板双向联动、网址不合法就地标红提示、合法时预览右键文案）；`TerminalCanvas.vue` 新增 `webSearchLabel` 计算属性（无有效配置时为空串，整项不渲染）与 `ctxWebSearch`（先取选区再关菜单，经 `openUrl` 交系统浏览器），菜单项位于「搜索」下方且受 `ctxCanCopy` 控制；中英文案补 `settings.externalSearch.*`、`settings.section.search`、`term.ctxMenu.webSearch(Generic)`。
+- 约束与权衡：只存网址模板一个字段，不另存引擎 id，避免「下拉值」与「网址」两态不同步；预设只是模板快捷项，手改即为自定义并按域名命名；合法性只在设置页提示 + 终端侧判定，后端 sanitize 不强制改写，避免用户编辑到一半被覆盖；复用已引入的 `tauri-plugin-opener`，无新依赖、无 IPC / 事件变更、无快捷键变更。
+- 知识同步：`data-and-storage.md` 补 `externalSearchUrl` 字段；`frontend-map.md` 补 `externalSearch.ts` 职责、`TerminalCanvas` 右键项与 `SettingsPage` 外部搜索分组。
+- 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零告警；`cargo test config::tests` 15 项通过（新增 `sanitize_external_search_url`，并在 `partial_yaml_fills_defaults` / `commented_yaml_is_parseable` 断言旧配置补默认与模板可回读）；本机无 `npm`，改用随附 Electron 运行时执行 `vue-tsc`（零 error）与 `vite build`（通过）。需实机确认：AC1 默认配置下有选区右键显示「用 百度 搜索」并打开 `baidu.com/s?wd=`；AC2 无选区不显示该项；AC3 多行选区关键词为单空格一行；AC4 切 Google 后无需重启文案与跳转即时变化；AC5 自定义模板显示域名并生效；AC6 网址缺 `{q}` / 非 http(s) 时设置页提示且右键不显示；AC7 重启后配置保持、旧 `config.yaml` 不报错；AC8 原「搜索」菜单项、Ctrl+Shift+F 与搜索面板行为不变。
+
+## 2026-12-27 区分 SSH 面板的「密钥导入」与「密码导出」图标
+- 背景 / 动机：两个按钮都用「托盘 + 箭头」造型（一个向下、一个向上），14px 下过于相似，容易点错。
+- 关键改动点：`SshKeysPanel.vue` 密钥区块的「导入」改为「文件 + 向下箭头」（文档轮廓 + 折角 + 箭头入内），密码区块的「导出」改为「向上箭头 + 底线」，并移到「新建密码」右侧（与高频新建分开，减少误点）；两者形状不再对称，配合原有 tooltip 可一眼区分。
+- 约束与权衡：仅改内联 SVG 路径，不动按钮布局、点击行为与交互逻辑；未引入图标库或新依赖；主机列表导出按钮的「托盘 + 向下箭头」与新导入图标也不再撞型。
+- 知识同步：无（`frontend-map.md` 未描述到单个按钮图标粒度）。
+- 验证：`vue-tsc` 零 error、`vite build` 通过。需实机确认：密钥区块导入按钮为文件图标、密码区块导出按钮为箭头 + 底线，二者在悬停显隐与禁用态（导出进行中）下均可辨认。
+
+## 2026-12-27 终端右键「搜索」带入选中内容
+- 背景 / 动机：选中终端内容后右键「搜索」只打开搜索面板，还需要手动粘贴一次；期望选中内容直接进搜索框并开始搜索。
+- 关键改动点：`TerminalCanvas.vue` 把 `copySelection` 里拼选区的逻辑抽成 `selectedText()`（列选择 / 自动折行 / 折叠态规则不变，复制与搜索共用），复制改为「取文本 + 写剪贴板」；新增 `toSearchQuery`（去首尾空白、多行折成单空格——缓冲区搜索按行匹配，带换行必然搜不到）；`ctxSearch` 在打开面板前取选区文本，经 `requestPanelFocus("search", query)` 传入；`panelFocus.ts` 的请求结构与事件 detail 增加可选 `query`，`takePanelFocus` 返回 `{ focus, query? }`（CommandHistoryPanel 同步适配）；`SearchPanel.vue` 新增 `applyExternalQuery` 与带 detail 的聚焦处理，已挂载与异步挂载两条路径都能预填，预填直接赋给 `query` 由既有 150ms 防抖 watch 触发搜索。
+- 约束与权衡：无选区时行为与原来完全一致（只聚焦不覆盖已有查询）；复用既有防抖搜索，不新增重搜入口；多行选区压成单空格是取舍（保留词序、不保留换行）；不改 IPC、存储、快捷键与菜单文案。
+- 知识同步：`frontend-map.md` 补 `panelFocus.ts` 的 `query` 预填契约与 `SearchPanel.vue` 的预填路径。
+- 验证：`vue-tsc` 零 error、`vite build` 通过。需实机确认：选中单行文本右键搜索 → 搜索框自动填入并出结果；未选中时右键搜索只聚焦、不覆盖已有查询；选中多行文本 → 以空格连接的短语进入搜索框；搜索面板未打开 / 已打开两种情形都能带入。
+
+## 2026-12-27 子标签配色改为高对比方案（专用高饱和色板 + 铺满背景 + 自动前景）
+- 背景 / 动机：上一版把标签色按 34% 掺进背景，配合原主题柔和色板，标签之间区分度不足；标签色的用途就是在标签条上快速区分会话，需要更强的对比。
+- 关键改动点：`PaneView.vue` 新增标签专用色板 `TAG_SWATCHES`（红 / 橙 / 黄 / 绿 / 青 / 蓝 / 紫 / 粉 / 灰，高饱和、色相拉开）替换原先借用主题强调色的柔和色阶；新增 `srgbToLinear` 与 `tagForeground`，按标签色相对亮度（WCAG 阈值 0.179）自动取近黑 / 近白前景，写入 `--tab-tag-fg`；`tabStyle` 同时绑定颜色与前景，新增 `tabIconColor`（设色时图标跟随自动前景，避免纯色图标压在纯色背景上糊掉），`tabColor` 去掉已被覆盖的「自身颜色」分支；`tab-bar-shared.css` 背景掺色比例改为未选中 78%、悬停 90%、选中 100%（选中态纯色表示当前），关闭按钮颜色与悬停底也随自动前景。
+- 约束与权衡：前景自动选色是为了让任意色值（含自定义取色）都保持可读，代价是设色标签的标题不再随主题的 fg/fg-muted 变化；未选中仍与标签栏底色混 22%，保留层次；色板改为标签专用后不再与主题强调色板共用（主题色板本身不动）；不改颜色存储格式与菜单交互。
+- 知识同步：`frontend-map.md` 补 `PaneView` 标签色板与掺色比例、自动前景说明。
+- 验证：`vue-tsc` 零 error、`vite build` 通过。需实机确认：不同标签设不同色后一眼可区分；未选中 / 悬停 / 选中三态层次清楚；黄色等亮色上标题为深色、蓝紫等暗色上为浅色；自定义取色（含纯黑 / 纯白）标题仍可读；清除颜色后恢复主题配色。
+
+## 2026-12-27 修复子标签自定义颜色只染图标、不染标签背景
+- 背景 / 动机：右键给子标签设颜色后只有前置图标变色，用户预期整块标签背景换色。根因是 `PaneView` 已把颜色写成 `--tab-tag-color` 变量，但 `tab-bar-shared.css` 从未消费它，只有图标用了内联 `color`。
+- 关键改动点：`PaneView.vue` 的 `.t-tab` 增加 `has-tag-color` 类（`tabTagColor(tab) !== null` 时）；`tab-bar-shared.css` 新增三条规则，用 `color-mix` 把标签色掺进未选中 / 悬停 / 选中三态背景（34% / 42% / 30%）。
+- 约束与权衡：不直接铺纯色——纯色会让标题在深 / 浅主题下都可能失去对比，掺色同时保住前景可读性；选中态底色与未选中底色不同，比例单独设定；色板悬停预览（`preview`）随背景上色即时可见；不改颜色存储、菜单与快捷键。
+- 知识同步：无（`frontend-map.md` 对 `PaneView` 的「标签颜色色板」描述仍成立，未改结构或契约）。
+- 验证：`vue-tsc` 零 error、`vite build` 通过。需实机确认：设色后整块标签背景变色；未选中 / 悬停 / 选中三态都能看出颜色且标题清晰；清除颜色后回到主题底色；浅色主题下同样可读。
+
+## 2026-12-27 标题栏主机标签支持拖拽重排与右键关闭菜单
+- 需求要点：标题栏主机标签页可左右拖拽调整顺序，并新增右键菜单「关闭 / 关闭其他标签页 / 关闭左侧标签页 / 关闭右侧标签页」；顺序仅本次运行期有效，关闭其他 / 左 / 右包含设置、欢迎、群发等视图标签。
+- 关键改动点：`paneStore.ts` 新增 `hostTabOrder`（运行期顺序覆盖）与 `applyHostTabOrder`，`hostTabGroups` 在其后套用排序；新增 `moveHostTab(dragKey, targetKey, side)`（以当前渲染顺序重写顺序数组，未记录分组按自然顺序追加）与 `closeHostGroups(keys)`；`HostTabs.vue` 标签加 HTML5 拖拽（`draggable` 需 ≥2 个标签才开启，按鼠标落点左 / 右半边决定插入位置，来源标签半透明、目标用内阴影画 2px 插入线）、右键菜单（Teleport 到 body 避开标题栏窗口拖动区、按视口裁剪、Esc / 点击外部关闭）；菜单动作先 `activateHost` 被右键标签再批量关闭，欢迎标签不弹菜单（关掉会立即补回）；中英文案新增 `hostTabs.close` / `closeOthers` / `closeLeft` / `closeRight`。
+- 约束与权衡：不持久化标签顺序（不改 layout / IPC / 存储，重启按会话顺序重新推导），无新依赖、无快捷键变更、无 Rust 改动；关闭分组统一走 `closeHostGroup`，终端 PTY 释放复用既有路径；`hostTabOrder` 里已关闭分组的残留 key 由排序时的存在性过滤忽略，无需额外清理。
+- 知识同步：`frontend-map.md` 补 `TitleBar.vue` 主机标签交互与 `paneStore.ts` 顺序/批量关闭函数说明。
+- 验证：`vue-tsc` 零 error、`vite build` 通过（本机无 `npm`，用随附 node 运行时执行）。需实机确认：AC1 拖动标签到另一标签右侧松手顺序改变且可连续调整；AC2 拖动中有插入线提示与来源半透明，拖到自身 / 空白处不改顺序；AC3 右键菜单四项、首 / 尾 / 唯一标签时对应项消失；AC4 「关闭」关掉该主机全部会话且 PTY 释放；AC5 「关闭其他」保留并激活目标标签、视图标签一并关闭；AC6 「关闭左侧 / 右侧」按标签条实际顺序生效；AC7 标签全关后回落到欢迎页；AC8 重启后顺序回到会话打开顺序；AC9 Esc / 点击外部关闭菜单且贴边不溢出。
+
+## 2026-12-27 主机列表支持导出（JSON，含凭据明文）
+- 需求要点：主机列表分区提供「导出」，把全部主机配置导出为 JSON 文件备份 / 迁移；按用户确认含密码、内联私钥、口令等凭据明文，格式为 JSON，入口放在主机列表标题栏。
+- 关键改动点：`src/hosts.rs` 新增 `HostExport`（19 个 camelCase 表单字段，从 `secrets.rs` 迁入并改为 `pub(crate)`，密码库导出与本导出共用同一形态）、`format_host_export`（格式化 JSON，空列表返回空串）、`build_host_export`（`list_records` + `merge_secret_fields`，与 `host_list` 同口径，加密存储打不开时直接报错而非静默导出无密码备份）、命令 `host_export_json` / `host_export_save`；`src/secrets.rs` 删除本地 `HostExport` 与 `From` 实现、改引用上游；`src/main.rs` 注册两个命令；`frontend/src/stores/sessionStore.ts` 新增 `exportHostsJson` / `saveHostsExportJson`；`frontend/src/components/SessionPanel.vue` 主机列表标题栏加导出按钮（仅当存在远程 SSH 主机时显示，递归扫描分组树；只有本机 shell 条目不显示）+ 预览弹窗（明文警告、复制到剪贴板、保存为 `myterm-hosts.json`、关闭即清空预览）与底部瞬时提示；中英文案新增 9 个 `sessions.hostExport*` 键。
+- 约束与权衡：不新增依赖（复用 `plugin-dialog` 保存对话框与 `write_clipboard_text`）、不改数据库表结构 / `config.yaml`、不加新快捷键、不做导入与导出口令加密；明文仅在预览弹窗内存驻留、关闭即清空且不落日志；导出范围比密码库导出更宽（全部主机、扁平数组、按分组 + 名称排序），两者字段形态保持一致以免日后漂移。
+- 知识同步：`ipc-and-events.md` 补两个命令与 JSON 契约；`data-and-storage.md` 补主机列表导出说明；`frontend-map.md` 同步 `sessionStore.ts` 与 `SessionPanel.vue`。
+- 验证：`cargo check`、`cargo clippy --all-targets --all-features -- -D warnings` 零告警；`cargo test hosts` 8 项、`cargo test secrets` 4 项通过（新增 `format_host_export_covers_all_fields_and_keeps_order`、`format_host_export_returns_empty_string_without_hosts`）；本机无 `npm`，改用随附 node 运行时执行 `node ./node_modules/vue-tsc/bin/vue-tsc.js`（零 error）与 `node ./node_modules/vite/bin/vite.js build`（通过）。需实机确认：AC1 点击主机列表标题栏导出按钮弹预览、标题与明文警告正确；AC2 数组长度等于主机总数、按分组 + 名称排序、19 个字段齐全；AC3 密码 / 内联私钥 / X11 cookie 分别落到 `password` / `keyData` / `x11Cookie`；AC4 保存默认名 `myterm-hosts.json` 且落盘可被 JSON 解析；AC5 复制内容与预览一致并提示条数；AC6 空列表只提示不弹窗；AC7 取消 / Esc / 点遮罩关闭后预览清空。
+
+## 2026-12-27 删除「补全包含隐藏文件」设置项
+- 需求要点：隐藏条目改由「末段是否以 `.` 开头」决定后，该开关只剩「空参是否列点目录」这点边际作用，按用户判断删除，不再提供无意义的配置项。
+- 关键改动点：`src/config.rs` 删除 `suggest_hidden_files` 字段、默认值、注释模板行与格式化参数（旧 `config.yaml` 里的 `suggestHiddenFiles` 键按未知字段忽略，加载不报错、保存后不再写回）；`src/completion/mod.rs` 删除 `CompletionRequest.show_hidden` 与 `FallbackQuery.show_hidden`，兜底筛选改为 `include_hidden(query.query)`；`remote.rs` 的 `RankParams` 去掉该字段，排名统一用 `include_hidden(&params.query)`；`matcher::include_hidden(query)` 只按末段判定；前端删除 `configStore` 字段与默认值、`SettingsPage.vue` 设置行、中英文 i18n 两对键、`TerminalCanvas` 请求体的 `showHidden` 与 `CompletionRequest` 类型声明；`config.rs` 的模板断言同步删掉该行。
+- 约束与权衡：IPC 字段直接删除、不留兼容层（前后端同版本自洽）；`rank_entries` 的 `show_hidden` 形参保留为底层通用过滤开关，取值统一由 `include_hidden` 决定；不改 `suggestMode`、排序与 frecency 记录。
+- 知识同步：`data-and-storage.md` 去掉该字段；`architecture.md`、`frontend-map.md` 的隐藏判定描述改为「只看末段是否以 `.` 开头，无设置开关」。
+- 验证：`cargo clippy --all-targets --all-features -- -D warnings` 零告警；`cargo test completion` 13 项通过（含 `include_hidden_follows_dot_prefix`）；`vue-tsc` + `vite build` 通过。需实机确认：AC1 设置页不再出现该项；AC2 带 `suggestHiddenFiles` 的旧 `config.yaml` 能正常加载、保存后键消失；AC3 `cd .c` 仍提示隐藏条目（本地 + SSH）；AC4 `cd ` 不含隐藏条目。
+
+## 2026-12-27 cd 补全按末段是否以 `.` 开头纳入隐藏条目（本地 / SSH 一致）
+- 需求要点：设置关闭时，只要输入的末段以 `.` 开头也要能补出点目录（`cd .co`、`cd ~/config/.`）；空参与普通前缀仍只列非隐藏条目，避免 `cd ` 的候选被 `.cache`、`.config` 挤占；本地与 SSH 远程一致；不影响回车执行与历史。
+- 关键改动点：`src/completion/matcher.rs` 新增纯函数 `include_hidden(configured, query)`（设置开关打开，或末段以 `.` 开头即纳入）；`local.rs` 调用 `rank_entries` 与 `remote.rs` 构造 `RankParams.show_hidden` 时统一调用它（远程排名与 frecency 兜底共用同一取值）；`frontend/src/lib/i18n.ts` 中英文设置项描述补「末段以 `.` 开头仍会提示」；`matcher.rs` 新增单测 `include_hidden_needs_setting_or_dot_prefix`。
+- 约束与权衡：IPC 字段结构未变，只扩展 `show_hidden` 的取值来源；不改 `cd .` / `cd ..` 的前端跳过逻辑、不改排序与 frecency 记录、不改设置默认值。
+- 知识同步：`data-and-storage.md` 的 `suggestHiddenFiles` 字段含义、`architecture.md` 的 `completion/matcher.rs` 职责、`frontend-map.md` 的补全交互描述。
+- 验证：`cargo test completion::matcher` 7 项通过（含新增 1 项）；`cargo clippy --all-targets --all-features -- -D warnings` 零告警；`vue-tsc` + `vite build` 通过。需实机确认：AC1 `cd .co` + Tab 出现 `.cargo/`、`.config/` 一类候选；AC2 `cd ~/config/.` 列出该目录下隐藏条目；AC3 `cd `、`cd Work` 不含 `.` 开头条目；AC4 设置打开「补全包含隐藏文件」后 `cd ` 含隐藏条目；AC5 SSH 会话重复 AC1 现象一致。
+
+## 2026-12-27 Tab 采用目录候选后续接下一层补全（本地 / SSH 一致）
+- 需求要点：`cd Workspace` 按 Tab 补成 `cd Workspace/` 后，浮层立刻列出该目录下的子目录候选，不再需要再敲一个字符才重新提示；本地与 SSH 远程表现一致；不按键不自动补 `/`；Esc / Alt+H 的关闭态语义与 Alt+Enter「采用并执行」不变。
+- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 的 `acceptItem` 拆出续接分支——候选来自补全引擎、是目录且替换后的行以 `/` 结尾时，先清空上一层候选（防止防抖窗口内再按 Tab 用旧 token 区间重复采纳），再调用 `refreshSuggest()` 按新输入行重新请求；请求要等 150ms 防抖才发出，故先把 `engineActive`/`engineLoading` 挂上并 `updateHintPos()`，避免浮层整段消失再出现。历史命令、文件候选与 `acceptAndSubmitSuggest`（Alt+Enter / Alt+N）仍走 `dismissSuggest("accept")` 收起。后端与 IPC 未改，远程复用同一 `completion_complete` 链路。
+- 约束与权衡：不改后端引擎、不改候选来源合并与排序、不新增快捷键（沿用 Tab / →）、不触碰 16ms 渲染热路径；续接后仍不进「关闭态」，Enter 依旧原样透传给 shell，不受候选列表拦截；目录为空时沿用既有「无候选」空态。
+- 知识同步：`.agents/knowledge/frontend-map.md` 的 `TerminalCanvas` 补全交互描述补「采用目录候选后续接下一层、历史与文件候选仍收起」。
+- 验证：本机无 `npm`，改用随附 node 运行时执行 `node ./node_modules/vue-tsc/bin/vue-tsc.js`（零 error）与 `node ./node_modules/vite/bin/vite.js build`（构建通过）；Rust 未改动。需实机确认：AC1 `cd Workspace` + Tab → 行变 `cd Workspace/` 并列出 GoWork/、PythonWork/、RustWork/、ShellWork/；AC2 接着 ↓ 选中并 → 采用后行变 `cd Workspace/PythonWork/`；AC3 进入无子目录的目录按 Tab 采纳后显示「无候选」且不残留旧候选；AC4 采用历史候选（`ls` → `ls -la`）后浮层照旧收起；AC5 目录候选按 Alt+Enter 采用并执行正常、无二次弹层；AC6 SSH 远程会话同上；AC7 Enter 提交与历史登记不回归。
+
 ## 2026-12-26 新增场景感知智能提示：本地/远程目录文件补全（fish 风格）
 - 需求要点：覆盖本地与 SSH 远程的命令行上下文补全；`cd` 补目录，其它命令路径参数补文件+目录；fish 风格 ghost text + 下拉候选；远程需缓存秒回、SFTP 回源、超时降级与 cd 后预取；确认键位为「候选可见时 Tab 接管（公共前缀/采用），无候选透传 shell，Enter 保持提交」；ghost 模式同时展示幽灵与候选菜单；新增 `lru` 依赖；复用会话 russh 连接 + 常驻 SFTP 会话。
 - 关键改动点：新增 `src/completion/{mod,matcher,frecency,local,remote}.rs`（`Completer` trait + 命令→补全器注册表；统一 `CompletionRequest/Response/Update`；matcher 路径拆解、前缀/子串/子序列/Levenshtein 排序、隐藏过滤与公共前缀；frecency 表 `completion_frecency` 持久化；远程按 `host_id:path` 的 `lru` 256 容量 + 30s TTL 缓存，复用会话 russh Handle 的常驻 SFTP 会话，缓存命中秒回 + 后台回源、未命中 300ms 超时 frecency 兜底、首屏 30 + 分片流式 `completion-updated`，cd 成功 `completion_prefetch` 预取一级子项）；`main.rs` 注入 `CompletionState` 并注册 3 个命令；`local_fs.rs` 暴露 `list_dir`/`cd_list_path`；`config.rs`/`configStore.ts`/`SettingsPage.vue`/i18n 新增 `suggestHiddenFiles` 并更新 `suggestMode` 说明；`TerminalCanvas.vue` 接入 150ms 防抖、requestId 竞态过滤、事件合并、候选图标/加载/空态、公共前缀与 Tab 接管、采纳记录 frecency、cd 后预取；`nerdIcons.ts` 新增 folder/file 图标；`docs/KEYMAP.md` 同步键位。
@@ -137,88 +220,11 @@
 - 知识同步：`.agents/knowledge/defects.md` DEF-60 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
 - 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 中文输入法选词回车不触发生成且文字正常上屏；AC2 上屏后回车触发生成；AC3 英文直接输入回车不回归。
 
-## 2026-12-25 修复 DEF-59：历史前缀树删除高频项后不回补候选
-- 背景/动机：每个节点建树时把 `hits` 截断到 `SUGGEST_CAP=16`，排名 17+ 的条目从未入树；删除靠前条目后无法补位，补全候选变少甚至漏掉仍存在的历史命令。
-- 关键改动点：`frontend/src/lib/historyTrie.ts` 节点改为保留按 `useCount` 降序的全量候选索引，`placeHit` 去掉容量截断，`suggest` 在过滤后按 `min(limit, SUGGEST_CAP)` 截断；`remove` 从全量索引中移除后，排名靠后的条目自动按序补位。
-- 约束与权衡：节点内存由每节点 16 条变为全量引用（最多 5000 条高频历史 × 命令长度），查询仍是 O(前缀长度)；不新增依赖、不改 store 接口。
-- 知识同步：`.agents/knowledge/defects.md` DEF-59 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过；Node 直接加载 `historyTrie.ts` 验证 20 条同前缀条目删前 3 条后 `suggest` 返回 16 条（含第 19 条补位、无重复/无已删项）、删除不存在条目不影响候选。需实机确认：AC1 历史面板删除后输入前缀按频度补位；AC2/AC3 常规插入排序不回归。
-
-## 2026-12-25 修复 DEF-58：Shift+数字/标点快捷键永不命中
-- 背景/动机：`eventCombo` 直接使用 Shift 改写后的 `e.key`（如 `Ctrl+Shift+,` 得到 `<`），与配置归一化结果 `Ctrl+Shift+Comma` 不一致，导致此类组合键静默失效。
-- 关键改动点：`frontend/src/lib/shortcuts.ts` 新增 `CODE_BASE_KEY` 物理键位映射，在 `eventCombo` 中当 `e.shiftKey` 时按 `e.code`（`Digit*`/`Comma`/`Period` 等）还原未 Shift 主键，再复用 `normalizeKey` 统一命名空间。
-- 约束与权衡：只改事件侧主键推导，字母键与非 Shift 输入仍走 `e.key`；不新增依赖、不改配置存储格式。
-- 知识同步：`.agents/knowledge/defects.md` DEF-58 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 `Ctrl+Shift+,` / `Shift+1` 等配置按键位命中；AC2 字母组合与 `Ctrl+Shift+P` 不回归；AC3 非美式布局按键位命中。
-
-## 2026-12-25 修复 DEF-57：Ctrl+A 全选漏掉最后一列
-- 背景/动机：全选终点 `ec: cols - 1` 与选区排他列约定不符，末行最后一列字符既不高亮也不进入复制文本。
-- 关键改动点：`frontend/src/components/TerminalCanvas.vue` 全选分支终点改为 `ec: cols`，与三击整行一致。
-- 约束与权衡：只改全选终点，不改选区映射与复制规则；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-57 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 末行最后一列字符被复制；AC2 高亮覆盖最后一列；AC3 非末行与宽字符行不回归。
-
-## 2026-12-25 修复 DEF-56：IME 上屏密码标记 passwordTyped
-- 背景/动机：`onCompositionEnd` 漏设 `passwordTyped`，紧随 `input` 被 `imeInputGuardUntil` 丢弃，密码候选出现时 IME 手输密码后按 Enter 会被已存凭据覆盖。
-- 关键改动点：`frontend/src/components/TerminalCanvas.vue` `onCompositionEnd` 有文本上屏时同步 `if (passwordCandidates.value.length) passwordTyped = true;`，与 `onImeInput` 一致。
-- 约束与权衡：只同步手输标记，不改候选筛选与 IME 输入防重；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-56 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 IME 上屏密码后 Enter 提交手输内容；AC2 未手输时采用候选不回归；AC3 普通命令 IME 输入不回归。
-
-## 2026-12-25 修复 DEF-40：v-esc-close 忽略 Esc 自动重复
-- 背景/动机：按住 Esc 自动重复时每次 keydown 都取栈顶关闭一层，导致一次按键连关多层弹窗。
-- 关键改动点：`frontend/src/lib/escClose.ts` `onKeydown` 入口增加 `e.repeat` 过滤，一次按键只关最上层。
-- 约束与权衡：只忽略重复事件，不改弹窗栈、输入法组字守卫与 `data-esc-ignore` 行为；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-40 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 两层弹窗按住 Esc 仅关最上层；AC2 松开再按才关下一层；AC3 单次 Esc 与组字守卫不回归。
-
-## 2026-12-25 修复 DEF-39：标题栏手动拖拽兜底补松手与卸载守卫
-- 背景/动机：原生 `startDragging()` 若在 mouseup 后 reject，`beginManualDrag` 仍设置 `dragging=true` 并挂永久 document 监听；组件卸载亦未清理。
-- 关键改动点：`frontend/src/components/TitleBar.vue` `beginManualDrag` 在 `e.buttons === 0` 时直接返回；`onUnmounted` 调用 `onDragEnd()` 对称清理监听与 `.dragging`。
-- 约束与权衡：只补守卫与卸载收尾，不改原生拖拽优先策略与手动拖拽坐标计算；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-39 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认（原生 reject 时序待探针）：AC1 reject 晚于松手不启动手动拖拽；AC2 拽中卸载清理监听；AC3 正常拖拽不回归。
-
-## 2026-12-25 修复 DEF-38：分屏条拖拽跟踪 pointerId/主键并清理全局监听
-- 背景/动机：分屏条拖拽未绑定 pointerId/button，右键可起拖、第二指针会跳算宽度或提前终止；App.vue 顶层注册的 window 监听无卸载清理。
-- 关键改动点：`frontend/src/App.vue` 新增 `activeSplitterPointerId` 与主键校验，仅起始指针参与 move/up；新增 `onUnmounted` 对称移除全部 window 监听。
-- 约束与权衡：只改拖拽输入守卫与生命周期清理，不改宽度收敛与 dock 高亮逻辑；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-38 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 右键不起拖；AC2 第二指针 move/up 不影响不终止拖拽；AC3 卸载后无残留监听。
-
-## 2026-12-25 修复 DEF-37：状态栏编码/语言菜单互斥
-- 背景/动机：编码与语言两个 `useStatusMenu` 实例互不感知，键盘打开一个后再打开另一个会同位置叠放。
-- 关键改动点：`frontend/src/components/StatusBar.vue` `useStatusMenu` 增加 `onBeforeOpen` 回调，编码与语言菜单分别传入关闭对方的回调。
-- 约束与权衡：只加互斥协调，不改菜单定位、外部点击与 Esc 关闭；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-37 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 编码打开后打开语言，编码关闭；AC2 反向互斥；AC3 外部点击与 Esc 关闭不回归。
-
-## 2026-12-25 修复 DEF-36：fastTooltip 目标移除后气泡残留或落在左上角
-- 背景/动机：元素被快捷键或异步刷新移除时不触发 `pointerout`，悬停气泡或延迟回调仍用脱离 DOM 的元素定位（0,0 左上角）或停留原位。
-- 关键改动点：`frontend/src/lib/fastTooltip.ts` 定时器回调校验 `target.isConnected` 否则 `hide()`；`installFastTooltip` 增加 MutationObserver 在 `current` 脱离 DOM 时收起气泡并还原 title。
-- 约束与权衡：MutationObserver 仅在 `current` 非空时做 O(1) 连接性判断，不触碰终端热路径；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-36 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 悬停不足 120ms 移除目标不出现左上角气泡；AC2 显示中移除目标气泡立即隐藏且 title 还原；AC3 正常悬停/移出不回归。
-
-## 2026-12-25 修复 DEF-55：命令群发输入框回车补 IME 组字守卫
-- 背景/动机：`@keydown.enter.exact.prevent` 无组字判断，中文输入法选词确认回车会触发群发且阻止上屏，可能把未完成拼音群发出去。
-- 关键改动点：`frontend/src/components/BroadcastBar.vue` 新增 `onEnter(e)`，在 `e.isComposing || e.keyCode === 229` 或带修饰键时直接放行，普通回车才 `preventDefault()` 并调用 `sendBroadcast()`。
-- 约束与权衡：保持原 Shift+Enter 换行与 exact 回车语义，不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-55 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认（WebView2 中文输入法待探针）：AC1 选词回车上屏不发送；AC2 非组字回车正常发送；AC3 英文输入回车不回归。
-
-## 2026-12-25 修复 DEF-54：选择即复制未覆盖双击/三击选区
-- 背景/动机：开启 `copyOnSelect` 后，双击选词与三击选行形成的选区不经过拖拽态 `selecting`，松手时不触发复制。
-- 关键改动点：`frontend/src/components/TerminalCanvas.vue` `onMouseUp` 新增 `e.detail >= 2` 且存在选区时的 `copySelection()` 分支，不复用 `selecting` 以免松手后移动鼠标误扩展选区。
-- 约束与权衡：只补选择即复制触发条件，不改选区高亮与手动复制；不新增 IPC / 配置 / 依赖。
-- 知识同步：`.agents/knowledge/defects.md` DEF-54 标注已修复并回填根因、落点与验证；其余知识篇目无变更。
-- 验证：`npm --prefix ./frontend run build`（vue-tsc 零 error）通过。需实机确认：AC1 双击选词松手即复制；AC2 三击选行即复制；AC3 单击不复制、开关关闭不复制、拖拽选择不回归。
-
 ## 归档索引
 
 | 月份 | 条目数 | 文件 |
 | --- | --- | --- |
-| 2026-12 | 254 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
+| 2026-12 | 265 | [docs/changelog/2026-12.md](docs/changelog/2026-12.md) |
 | 2026-11 | 288 | [docs/changelog/2026-11.md](docs/changelog/2026-11.md) |
 | 2026-10 | 174 | [docs/changelog/2026-10.md](docs/changelog/2026-10.md) |
 

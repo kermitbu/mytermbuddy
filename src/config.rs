@@ -7,7 +7,7 @@
 //!
 //! 路径优先级：
 //! 1. 可执行程序同级 `config.yaml`（便携/绿色版，随包分发配置）；
-//! 2. 用户目录 `~/.myterm/config.yaml`（默认；首次启动自动创建目录与文件）。
+//! 2. 用户目录 `~/.mytermbuddy/config.yaml`（默认；首次启动自动创建目录与文件）。
 //!
 //! 数据文件：全应用共用的 SQLite 文件名也定义在这里（与配置文件同目录），
 //! 并负责把旧文件名整体改名，保证升级后所有表与数据完整保留。
@@ -26,33 +26,33 @@ use tauri::{AppHandle, Manager, State};
 /// 配置文件文件名（YAML）
 const CONFIG_FILE: &str = "config.yaml";
 /// 全应用共用的 SQLite 数据文件名（多张表按模块隔离，不与任何单表耦合）
-pub const DB_FILE: &str = "myterm.db";
+pub const DB_FILE: &str = "mytermbuddy.db";
 /// 旧版数据文件名（首次升级时整体改名，保留其中所有表与数据）
 const LEGACY_DB_FILE: &str = "history.db";
-/// 默认用户配置目录（`~/.myterm`）
-const APP_DIR: &str = ".myterm";
+/// 默认用户配置目录（`~/.mytermbuddy`）
+const APP_DIR: &str = ".mytermbuddy";
 /// 便携（绿色）模式数据目录名：可执行程序同级的 `.config`，
 /// 配置文件、数据库、固定列表与加密机密统一放这里，整包可随 U 盘带走。
 const PORTABLE_DIR: &str = ".config";
 /// 自定义数据目录记录文件（存于 app_config_dir）：
 /// 数据目录自身不能存「数据目录在哪」，否则形成循环依赖。
 const DATA_DIR_FILE: &str = "data-dir.txt";
-/// 当前应用版本（Cargo.toml 的 version，形如 `0.8.3`）
+/// 当前应用版本（Cargo.toml 的 version，形如 `1.0.0`）
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-/// 数据版本标记文件名（内容为上次运行的应用版本，如 `0.8.3`）
-const DATA_VERSION_FILE: &str = "data.version";
-/// 清空数据时保留的条目：版本标记 / 备份 / 日志 / 机密文件（便携模式下可能与数据同目录）
-const DATA_RESET_KEEP: &[&str] = &[
-    DATA_VERSION_FILE,
-    "backup",
-    "logs",
-    "secrets",
-    "secrets.bin",
-    "master.key",
-];
+/// 旧版数据版本标记文件名（≤0.11.x 用文本文件记录版本；升级 1.0.0 时随旧数据进 backup）
+const LEGACY_DATA_VERSION_FILE: &str = "data.version";
+/// 旧版固定连接快照文件名（≤0.11.x 用 JSON 文件；升级 1.0.0 时随旧数据进 backup）
+const LEGACY_PINNED_FILE: &str = "pinned.json";
+/// 清空数据时保留的条目：备份 / 日志 / 机密文件（便携模式下可能与数据同目录）。
+/// 版本标记已并入 `mytermbuddy.db` 的 PRAGMA user_version，随业务库一起备份，不再单独保留。
+const DATA_RESET_KEEP: &[&str] = &["backup", "logs", "secrets", "secrets.bin", "master.key"];
 
 /// 回滚行数默认值（与 terminal 模块的历史常量保持一致）
 pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
+
+/// 外部搜索引擎默认网址模板（百度）：`{q}` 由前端替换为终端选中内容。
+/// 默认非空，保证右键「用 xxx 搜索」在用户未做任何配置时即可用。
+pub const DEFAULT_EXTERNAL_SEARCH_URL: &str = "https://www.baidu.com/s?wd={q}";
 
 /// 旧版子标签快捷键默认值（拆分主/子标签前 Ctrl+Tab 走的是这一组；
 /// 随后一度改成 Ctrl+PgDn / Ctrl+PgUp，因 WebView 里不生效再改为 Ctrl+Right / Ctrl+Left）：
@@ -220,8 +220,6 @@ pub struct AppConfig {
     /// 命令提示方式：ghost（行内幽灵提示 + 下拉候选同时展示，默认）/ list（仅候选列表）/
     /// off（关闭命令提示）。关闭不影响密码候选与 cd 模糊并列目录选择；非法值回落 ghost。
     pub suggest_mode: String,
-    /// 场景感知补全是否包含隐藏条目（`.` 开头或 Windows 隐藏属性），默认关闭
-    pub suggest_hidden_files: bool,
     /// 诊断日志（前后端黑匣子）：默认关闭，开启后才收集（前端 ct() 事件 + 后端
     /// 窗口缩放 / PTY 流等埋点），排查光标错位、换屏渲染等问题用
     pub enable_diagnostics: bool,
@@ -233,7 +231,7 @@ pub struct AppConfig {
     /// false 时保持原行为，沿用源 tab 创建时记录的 cwd（SSH 回退主机默认进入路径）。
     pub new_tab_inherit_cwd: bool,
     /// X11 转发用的本机 X Server（vcxsrv.exe）完整路径；空串表示启动时自动探测、
-    /// 未找到则留空并由 X11 运行时提示用户安装。MyTerm 不随包分发该 GPL 二进制。
+    /// 未找到则留空并由 X11 运行时提示用户安装。MyTermBuddy 不随包分发该 GPL 二进制。
     pub x11_xserver_path: String,
     /// SSH 会话处于 root 时在界面四周显示红色光晕预警（默认开启）。
     /// 关闭后不探测远端身份、不注入 shell 钩子，前端也不渲染光晕。
@@ -253,6 +251,9 @@ pub struct AppConfig {
     pub git_ai_hint_seen: bool,
     /// 启动后自动检查更新：默认开启；发现新版本时弹窗提醒，关闭后仍可手动检查。
     pub auto_check_update: bool,
+    /// 外部搜索引擎网址模板（含 `{q}` 占位符）：终端右键「用 xxx 搜索」用它拼查询地址，
+    /// 交系统浏览器打开。是否是合法 http(s) 模板由前端判定（不合法时右键不展示该项）。
+    pub external_search_url: String,
     /// AI 助手（OpenAI 兼容协议）
     pub ai: AiConfig,
     /// 快捷键配置
@@ -281,7 +282,6 @@ impl Default for AppConfig {
             cd_fuzzy_match: false,
             shell_enhancement: false,
             suggest_mode: "ghost".into(),
-            suggest_hidden_files: false,
             enable_diagnostics: false,
             tab_double_click_action: "duplicate".into(),
             new_tab_inherit_cwd: true,
@@ -292,6 +292,7 @@ impl Default for AppConfig {
             content_highlight_rules: Vec::new(),
             git_ai_hint_seen: false,
             auto_check_update: true,
+            external_search_url: DEFAULT_EXTERNAL_SEARCH_URL.into(),
             ai: AiConfig::default(),
             shortcuts: ShortcutConfig::default(),
         }
@@ -325,6 +326,13 @@ impl AppConfig {
         // X Server 路径护栏：超过 1024 字符视为手改误填，清空回落到自动探测
         if self.x11_xserver_path.trim().len() > 1024 {
             self.x11_xserver_path.clear();
+        }
+        // 外部搜索引擎模板：去首尾空白；空串或超长（手改误填）回落默认百度模板，
+        // 保证右键「用 xxx 搜索」始终有可用地址。是否 http(s) / 是否含 `{q}` 由前端判定
+        // 并就地提示，后端不改写，避免用户编辑到一半的值被强制覆盖。
+        self.external_search_url = self.external_search_url.trim().to_string();
+        if self.external_search_url.is_empty() || self.external_search_url.chars().count() > 1024 {
+            self.external_search_url = DEFAULT_EXTERNAL_SEARCH_URL.into();
         }
         // 密码提示自定义规则：去首尾空白、丢弃空行；条数与单条长度设上限，
         // 避免手改 config.yaml 塞入超长正则拖慢 16ms tick 内的匹配。
@@ -401,8 +409,8 @@ impl AppConfig {
     pub fn to_commented_yaml(&self) -> String {
         format!(
             r#"# ============================================================
-# MyTerm 配置文件
-# 路径优先级：可执行程序同级 .config 目录（绿色版）> 设置页指定的数据目录 > 用户目录 ~/.myterm/config.yaml
+# MyTermBuddy 配置文件
+# 路径优先级：可执行程序同级 .config 目录（绿色版）> 设置页指定的数据目录 > 用户目录 ~/.mytermbuddy/config.yaml
 # 设置页的修改会自动写回本文件并保留以下注释；手工修改后重启应用生效。
 # ============================================================
 
@@ -472,9 +480,6 @@ shellEnhancement: {shell_enhancement}
 # 幽灵模式仍可用 ↑↓ / Alt+J·K 循环切换候选，候选可见时 Tab 接受选中项；关闭后密码候选与 cd 并列目录选择不受影响；非法值回落 ghost
 suggestMode: {suggest_mode}
 
-# 场景感知补全（cd / 路径参数）是否包含隐藏条目（`.` 开头或 Windows 隐藏属性），默认 false
-suggestHiddenFiles: {suggest_hidden_files}
-
 # 诊断日志（前后端黑匣子）：false=关闭（默认，零开销，不收集任何事件）；true=记录前端事件
 # 与后端窗口缩放 / PTY 流等埋点，用于排查光标错位等渲染问题。
 # 开启后于终端右键菜单「导出光标诊断日志」获取文件。
@@ -490,7 +495,7 @@ tabDoubleClickAction: {tab_double_click_action}
 # false=沿用源标签创建时记录的目录（SSH 回退主机默认进入路径）。
 newTabInheritCwd: {new_tab_inherit_cwd}
 
-# X11 转发使用的本机 X Server（vcxsrv.exe）完整路径；MyTerm 不内置该 GPL 程序。
+# X11 转发使用的本机 X Server（vcxsrv.exe）完整路径；MyTermBuddy 不内置该 GPL 程序。
 # 留空 = 不指定固定路径；启用 X11 的 SSH 连接若无法使用会提示安装。
 # 可在设置页「X11 转发」分组填写。
 x11XserverPath: {x11_xserver_path}
@@ -525,6 +530,11 @@ gitAiHintSeen: {git_ai_hint_seen}
 # 发现新版本时弹窗提醒；false=不自动检查，仍可在应用菜单中手动「检查更新」。
 # 检查失败只写日志，不影响启动与其它功能。
 autoCheckUpdate: {auto_check_update}
+
+# 外部搜索引擎网址模板：终端选中文本后右键「用 xxx 搜索」，在系统浏览器打开结果页。
+# 模板里的 {{q}} 会替换为选中内容（多行压成一行、超过 1000 字符截断）。
+# 必须是 http(s) 地址且包含 {{q}}，否则终端右键不显示该项；默认百度。
+externalSearchUrl: {external_search_url}
 
 # AI 助手（OpenAI 兼容协议）：按 AI 快捷键（默认 Alt+I）唤起底部输入栏，
 # 用自然语言描述需求，AI 返回命令后可选择执行或插入到终端。
@@ -596,7 +606,6 @@ shortcuts:
             cd_fuzzy_match = self.cd_fuzzy_match,
             shell_enhancement = self.shell_enhancement,
             suggest_mode = yaml_quoted(&self.suggest_mode),
-            suggest_hidden_files = self.suggest_hidden_files,
             enable_diagnostics = self.enable_diagnostics,
             tab_double_click_action = yaml_quoted(&self.tab_double_click_action),
             new_tab_inherit_cwd = self.new_tab_inherit_cwd,
@@ -607,6 +616,7 @@ shortcuts:
             content_highlight_rules = yaml_rule_list(&self.content_highlight_rules),
             git_ai_hint_seen = self.git_ai_hint_seen,
             auto_check_update = self.auto_check_update,
+            external_search_url = yaml_quoted(&self.external_search_url),
             ai_base_url = yaml_quoted(&self.ai.base_url),
             ai_model = yaml_quoted(&self.ai.model),
             ai_temperature = self.ai.temperature,
@@ -686,7 +696,7 @@ pub struct ConfigState {
 /// 解析持久化数据目录（配置文件、数据库、固定列表、加密机密共用同一策略）：
 /// 1. 便携（绿色）模式：可执行程序同级存在 `.config` 目录时优先，数据全部落在该目录；
 /// 2. 自定义目录：设置里指定过路径且可用时使用；
-/// 3. 默认：用户目录下 `~/.myterm`。
+/// 3. 默认：用户目录下 `~/.mytermbuddy`。
 pub fn resolve_data_dir(app: &AppHandle) -> PathBuf {
     if let Some(dir) = portable_data_dir() {
         return dir;
@@ -734,7 +744,7 @@ fn custom_data_dir(app: &AppHandle) -> Option<PathBuf> {
     }
 }
 
-/// 默认数据目录：`~/.myterm`
+/// 默认数据目录：`~/.mytermbuddy`
 fn default_data_dir(app: &AppHandle) -> PathBuf {
     app.path()
         .home_dir()
@@ -771,7 +781,7 @@ pub fn get_data_dir(app: AppHandle) -> DataDirInfo {
     }
 }
 
-/// 设置自定义数据目录：空字符串表示恢复默认（`~/.myterm`）。
+/// 设置自定义数据目录：空字符串表示恢复默认（`~/.mytermbuddy`）。
 /// 只写记录文件，真正的切换在下次启动生效，避免运行中迁移到一半的状态。
 #[tauri::command]
 pub fn set_data_dir(app: AppHandle, path: String) -> Result<DataDirInfo, String> {
@@ -830,18 +840,63 @@ pub fn migrate_database_file(app: &AppHandle) {
     }
 }
 
-/// 读取数据目录记录的上次运行版本（旧版本没有标记文件 → None）
-fn read_data_version(dir: &Path) -> Option<String> {
-    std::fs::read_to_string(dir.join(DATA_VERSION_FILE))
-        .ok()
-        .map(|text| text.trim().to_string())
-        .filter(|text| !text.is_empty())
+/// 把 `x.y.z` 编码成 SQLite `PRAGMA user_version` 的 32 位整数：
+/// `major * 1_000_000 + minor * 1_000 + patch`（三个段均 < 1000，最大不超过 2^31-1）。
+/// 解析失败返回 Ok(0)，由调用方按「无标记」处理。
+fn encode_data_version(version: &str) -> Result<i32, String> {
+    let (major, minor, patch) =
+        parse_semver(version).ok_or_else(|| format!("非法版本号: {version}"))?;
+    if major >= 2_147 || minor >= 1_000 || patch >= 1_000 {
+        return Err(format!("版本号超出 user_version 编码范围: {version}"));
+    }
+    Ok((major * 1_000_000 + minor * 1_000 + patch) as i32)
 }
 
-/// 写入当前版本标记（每次启动都刷新，仅作下次比对用）
-fn write_data_version(dir: &Path) -> Result<(), String> {
-    std::fs::write(dir.join(DATA_VERSION_FILE), format!("{APP_VERSION}\n"))
+/// 把 `PRAGMA user_version` 解码回 `x.y.z`；0 表示旧库从未写过标记。
+fn decode_data_version(v: i32) -> Option<String> {
+    if v <= 0 {
+        return None;
+    }
+    let u = v as u64;
+    Some(format!(
+        "{}.{}.{}",
+        u / 1_000_000,
+        (u / 1_000) % 1_000,
+        u % 1_000
+    ))
+}
+
+/// 只读打开 `mytermbuddy.db` 读取 `user_version` 作为上次运行版本。
+/// 数据库不存在、未写过标记（0）或打开失败时返回 None（均按需要升级处理）。
+/// 只读方式避免为了读版本而写盘或触发建表，读出的连接会立即关闭。
+pub(crate) fn read_data_version(dir: &Path) -> Option<String> {
+    let path = dir.join(DB_FILE);
+    if !path.exists() {
+        return None;
+    }
+    let conn =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .ok()?;
+    let v: i32 = conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .ok()?;
+    decode_data_version(v)
+}
+
+/// 把当前版本写入已打开数据库连接的 `user_version`。
+fn write_data_version(conn: &rusqlite::Connection) -> Result<(), String> {
+    let v = encode_data_version(APP_VERSION)?;
+    conn.pragma_update(None, "user_version", v)
         .map_err(|e| format!("写入数据版本标记失败: {e}"))
+}
+
+/// 短暂打开 `mytermbuddy.db` 写入当前版本标记后关闭。
+/// 只在数据校验通过（兼容或清理成功）时调用：清理失败则保留旧标记，
+/// 下次启动继续尝试，避免旧库被误当成新数据使用。
+fn write_data_version_to_db(dir: &Path) -> Result<(), String> {
+    let conn = rusqlite::Connection::open(dir.join(DB_FILE))
+        .map_err(|e| format!("打开数据库写入版本标记失败: {e}"))?;
+    write_data_version(&conn)
 }
 
 /// 解析 `x.y.z`（容忍 `-beta.1` / `+build` 之类的后缀），失败返回 None
@@ -876,8 +931,9 @@ fn is_data_artifact(name: &str) -> bool {
     name == CONFIG_FILE
         || name == DB_FILE
         || name == LEGACY_DB_FILE
-        || name == "pinned.json"
-        || name.starts_with("myterm.db-") // WAL / SHM / journal
+        || name == LEGACY_PINNED_FILE
+        || name == LEGACY_DATA_VERSION_FILE
+        || name.starts_with("mytermbuddy.db-") // WAL / SHM / journal
         || name.starts_with("history.db-")
         || name.starts_with("config.yaml.") // 写盘临时文件
 }
@@ -940,8 +996,9 @@ fn clear_data_dir(dir: &Path, old_version: Option<&str>, owned_dir: bool) -> Res
 /// 就清空配置 / 数据库 / 固定列表等全部业务数据，只保留加密机密（密码、SSH 私钥、known_hosts）。
 /// 次版本 `y` 与补丁 `z` 变化都沿用数据，只刷新标记。
 ///
-/// 必须在 `ConfigState::load` 与打开任何数据库连接之前调用：否则旧库已被打开，
+/// 必须在 `ConfigState::load` 与业务模块打开数据库连接之前调用：否则旧库已被打开，
 /// 清理后连接仍指向被移走的文件，后续写入会落到备份里。
+/// 本函数只读读取 `user_version` 判定，写标记时短暂打开、写完立刻关闭，不持有跨清理的连接。
 /// 返回是否执行了清理。
 pub fn reset_data_if_outdated(app: &AppHandle) -> bool {
     let dir = resolve_data_dir(app);
@@ -951,7 +1008,9 @@ pub fn reset_data_if_outdated(app: &AppHandle) -> bool {
         .is_some_and(|old| data_version_compatible(old, APP_VERSION))
     {
         // 次版本/补丁差异（0.10.1 → 0.11.0）沿用数据，顺手把标记刷到当前版本
-        let _ = write_data_version(&dir);
+        if let Err(e) = write_data_version_to_db(&dir) {
+            log::warn!("{e}");
+        }
         return false;
     }
     // 数据目录可能尚未创建（全新安装）：先建目录，避免版本标记写不进去
@@ -975,7 +1034,7 @@ pub fn reset_data_if_outdated(app: &AppHandle) -> bool {
         }
     }
     // 便携模式正是靠「exe 同级存在 config.yaml」判定：清空后必须立刻补回默认模板，
-    // 否则下次启动会退回 ~/.myterm，绿色版就地失效
+    // 否则下次启动会退回 ~/.mytermbuddy，绿色版就地失效
     if portable && !dir.join(CONFIG_FILE).exists() {
         if let Err(e) = std::fs::write(
             dir.join(CONFIG_FILE),
@@ -984,7 +1043,7 @@ pub fn reset_data_if_outdated(app: &AppHandle) -> bool {
             log::warn!("便携模式补写默认配置失败: {e}");
         }
     }
-    if let Err(e) = write_data_version(&dir) {
+    if let Err(e) = write_data_version_to_db(&dir) {
         log::warn!("{e}");
     }
     true
@@ -1437,6 +1496,26 @@ mod tests {
             "root 预警默认开启，旧配置缺字段时应补默认值 true"
         );
         assert_eq!(cfg.suggest_mode, "ghost");
+        // 旧 config.yaml 缺外部搜索字段：自动补默认百度模板，右键菜单开箱可用
+        assert_eq!(cfg.external_search_url, DEFAULT_EXTERNAL_SEARCH_URL);
+    }
+
+    #[test]
+    fn sanitize_external_search_url() {
+        // 去首尾空白后保留用户模板
+        let mut c = AppConfig {
+            external_search_url: "  https://example.com/s?q={q}  ".into(),
+            ..AppConfig::default()
+        };
+        c.sanitize();
+        assert_eq!(c.external_search_url, "https://example.com/s?q={q}");
+        // 空串与超长（手改 config.yaml 误填）回落默认模板，避免右键菜单无可用地址
+        c.external_search_url.clear();
+        c.sanitize();
+        assert_eq!(c.external_search_url, DEFAULT_EXTERNAL_SEARCH_URL);
+        c.external_search_url = "x".repeat(2048);
+        c.sanitize();
+        assert_eq!(c.external_search_url, DEFAULT_EXTERNAL_SEARCH_URL);
     }
 
     #[test]
@@ -1450,9 +1529,12 @@ mod tests {
         assert!(text.contains(&format!("  paste: \"{}\"", cfg.shortcuts.paste)));
         assert!(text.contains("shellEnhancement: false"));
         assert!(text.contains("suggestMode: \"ghost\""));
-        assert!(text.contains("suggestHiddenFiles: false"));
         assert!(text.contains("cdFuzzyMatch: false"));
         assert!(text.contains("warnRoot: true"));
+        assert!(text.contains(&format!(
+            "externalSearchUrl: \"{}\"",
+            DEFAULT_EXTERNAL_SEARCH_URL
+        )));
         assert!(text.contains("baseUrl: \"\""));
         assert!(text.contains(&format!("  aiMode: \"{}\"", cfg.shortcuts.ai_mode)));
         let back: AppConfig = serde_yaml::from_str(&text).unwrap();
@@ -1463,6 +1545,7 @@ mod tests {
         assert_eq!(back.warn_root, cfg.warn_root);
         assert_eq!(back.ai.base_url, cfg.ai.base_url);
         assert_eq!(back.ai.model, cfg.ai.model);
+        assert_eq!(back.external_search_url, cfg.external_search_url);
     }
 
     #[test]
@@ -1479,7 +1562,7 @@ mod tests {
     #[test]
     fn migrate_db_file_renames_legacy_and_keeps_content() {
         // 进程内唯一临时目录，避免与其它用例相互干扰
-        let dir = std::env::temp_dir().join(format!("myterm-db-migrate-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mytermbuddy-db-migrate-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let legacy = dir.join(LEGACY_DB_FILE);
         let current = dir.join(DB_FILE);
@@ -1503,30 +1586,30 @@ mod tests {
 
     #[test]
     fn clear_data_dir_moves_data_and_keeps_secrets() {
-        // 版本不一致清空：业务数据进 backup，版本标记 / 机密 / 日志原地保留
-        let dir = std::env::temp_dir().join(format!("myterm-data-reset-{}", std::process::id()));
+        // 版本不一致清空：业务数据（含旧版本标记与固定列表）进 backup，机密 / 日志原地保留
+        let dir = std::env::temp_dir().join(format!("mytermbuddy-data-reset-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(CONFIG_FILE), "theme: latte\n").unwrap();
         std::fs::write(dir.join(DB_FILE), b"db").unwrap();
         std::fs::write(dir.join(format!("{DB_FILE}-wal")), b"wal").unwrap();
         std::fs::write(dir.join(LEGACY_DB_FILE), b"legacy").unwrap();
-        std::fs::write(dir.join("pinned.json"), "[]").unwrap();
-        std::fs::write(dir.join(DATA_VERSION_FILE), "0.7.9\n").unwrap();
+        std::fs::write(dir.join(LEGACY_PINNED_FILE), "[]").unwrap();
+        std::fs::write(dir.join(LEGACY_DATA_VERSION_FILE), "0.7.9\n").unwrap();
         std::fs::write(dir.join("secrets.bin"), b"cipher").unwrap();
         std::fs::write(dir.join("master.key"), [0u8; 32]).unwrap();
         std::fs::create_dir_all(dir.join("logs")).unwrap();
 
-        // 自有目录：除保留项外全部清走
-        assert_eq!(clear_data_dir(&dir, Some("0.7.9"), true).unwrap(), 5);
+        // 自有目录：除保留项外全部清走（含旧版 data.version 与 pinned.json）
+        assert_eq!(clear_data_dir(&dir, Some("0.7.9"), true).unwrap(), 6);
         assert!(!dir.join(CONFIG_FILE).exists());
         assert!(!dir.join(DB_FILE).exists());
-        assert!(!dir.join("pinned.json").exists());
-        assert!(dir.join(DATA_VERSION_FILE).exists());
+        assert!(!dir.join(LEGACY_PINNED_FILE).exists());
+        assert!(!dir.join(LEGACY_DATA_VERSION_FILE).exists());
         assert!(dir.join("secrets.bin").exists());
         assert!(dir.join("master.key").exists());
         assert!(dir.join("logs").exists());
-        // 旧数据可回滚：备份目录里应能找到数据库与配置
+        // 旧数据可回滚：备份目录里应能找到数据库、配置与旧版标记文件
         let backup = std::fs::read_dir(dir.join("backup"))
             .unwrap()
             .next()
@@ -1535,33 +1618,53 @@ mod tests {
             .path();
         assert!(backup.join(DB_FILE).exists());
         assert!(backup.join(CONFIG_FILE).exists());
+        assert!(backup.join(LEGACY_DATA_VERSION_FILE).exists());
 
         // 便携模式（数据目录 = 程序目录）：只清名单内的数据文件，别的东西一律不动
         let portable = dir.join("portable");
         std::fs::create_dir_all(&portable).unwrap();
         std::fs::write(portable.join(DB_FILE), b"db").unwrap();
-        std::fs::write(portable.join("pinned.json"), "[]").unwrap();
-        std::fs::write(portable.join("MyTerm.exe"), b"exe").unwrap();
+        std::fs::write(portable.join(LEGACY_PINNED_FILE), "[]").unwrap();
+        std::fs::write(portable.join("mtb.exe"), b"exe").unwrap();
         std::fs::write(portable.join("WebView2Loader.dll"), b"dll").unwrap();
         assert_eq!(clear_data_dir(&portable, None, false).unwrap(), 2);
         assert!(!portable.join(DB_FILE).exists());
-        assert!(portable.join("MyTerm.exe").exists());
+        assert!(portable.join("mtb.exe").exists());
         assert!(portable.join("WebView2Loader.dll").exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn read_data_version_reads_marker_and_ignores_blank() {
-        let dir = std::env::temp_dir().join(format!("myterm-data-version-{}", std::process::id()));
+    fn data_version_roundtrip_via_user_version() {
+        assert_eq!(encode_data_version("1.0.0").unwrap(), 1_000_000);
+        assert_eq!(encode_data_version("0.11.0").unwrap(), 11_000);
+        assert_eq!(encode_data_version("1.2.3-beta.1").unwrap(), 1_002_003);
+        assert!(encode_data_version("garbage").is_err());
+        assert!(encode_data_version("3000.0.0").is_err());
+        assert_eq!(decode_data_version(0), None);
+        assert_eq!(decode_data_version(-1), None);
+        assert_eq!(decode_data_version(1_000_000).as_deref(), Some("1.0.0"));
+        assert_eq!(decode_data_version(11_000).as_deref(), Some("0.11.0"));
+        assert_eq!(decode_data_version(1_002_003).as_deref(), Some("1.2.3"));
+
+        let dir = std::env::temp_dir().join(format!("mytermbuddy-data-version-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        // 无数据库 → None
         assert_eq!(read_data_version(&dir), None);
-        // 空内容等价于没有标记
-        std::fs::write(dir.join(DATA_VERSION_FILE), "  \n").unwrap();
+        // 数据库存在但 user_version 未写（0）→ None
+        let conn = rusqlite::Connection::open(dir.join(DB_FILE)).unwrap();
         assert_eq!(read_data_version(&dir), None);
-        std::fs::write(dir.join(DATA_VERSION_FILE), format!("{APP_VERSION}\n")).unwrap();
-        assert_eq!(read_data_version(&dir), Some(APP_VERSION.to_string()));
+        // 写当前版本后可读回
+        write_data_version(&conn).unwrap();
+        drop(conn);
+        assert_eq!(read_data_version(&dir).as_deref(), Some(APP_VERSION));
+        // 写旧版本后可读回
+        let conn = rusqlite::Connection::open(dir.join(DB_FILE)).unwrap();
+        conn.pragma_update(None, "user_version", 11_000).unwrap();
+        drop(conn);
+        assert_eq!(read_data_version(&dir).as_deref(), Some("0.11.0"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

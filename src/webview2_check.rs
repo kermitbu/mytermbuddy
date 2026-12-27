@@ -86,10 +86,10 @@ fn prompt_install() -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO};
 
     let text = to_wide(
-        "未检测到 Microsoft Edge WebView2 运行时，MyTerm 无法启动。\n\n\
-         是否现在打开官方下载页面安装？安装完成后请重新启动 MyTerm。",
+        "未检测到 Microsoft Edge WebView2 运行时，MyTermBuddy 无法启动。\n\n\
+         是否现在打开官方下载页面安装？安装完成后请重新启动 MyTermBuddy。",
     );
-    let caption = to_wide("MyTerm");
+    let caption = to_wide("MyTermBuddy");
     let result = unsafe {
         MessageBoxW(
             None,

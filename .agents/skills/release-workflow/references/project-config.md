@@ -1,17 +1,17 @@
-# MyTerm 项目发版配置参考
+# MyTermBuddy 项目发版配置参考
 
-本文件记录 MyTerm 项目的发版预设。发版流程本身是通用的，但每个项目的版本文件、构建命令、产物路径不同；遇到其他项目时，参照本节格式向用户确认配置。
+本文件记录 MyTermBuddy 项目的发版预设。发版流程本身是通用的，但每个项目的版本文件、构建命令、产物路径不同；遇到其他项目时，参照本节格式向用户确认配置。
 
 ## 项目标识
 
 | 项 | 值 |
 | --- | --- |
-| 仓库 | `git@atomgit.com:kermit-buxk/myterm.git`（origin，发版以此为准） |
+| 仓库 | `git@atomgit.com:kermit-buxk/mytermbuddy.git`（origin，发版以此为准） |
 | AtomGit 空间地址 | `kermit-buxk`（MCP 的 `ATOMGIT_OWNER`） |
-| AtomGit 仓库路径 | `myterm`（MCP 的 `ATOMGIT_REPO`） |
-| Release 页面 | `https://atomgit.com/kermit-buxk/myterm/releases`，单版本为 `/tags/vX.Y.Z`（`/releases/tag/vX.Y.Z` 会 404） |
-| 产品名 | MyTerm |
-| 应用标识 | `com.myterm.terminal` |
+| AtomGit 仓库路径 | `mytermbuddy`（MCP 的 `ATOMGIT_REPO`） |
+| Release 页面 | `https://atomgit.com/kermit-buxk/mytermbuddy/releases`，单版本为 `/tags/vX.Y.Z`（`/releases/tag/vX.Y.Z` 会 404） |
+| 产品名 | MyTermBuddy |
+| 应用标识 | `com.mytermbuddy.terminal` |
 | 主分支 | `master`（唯一长期分支） |
 | Tag 格式 | `v` + 语义化版本，如 `v0.8.0` |
 | 发布说明文件 | `RELEASE.md`（仓库根目录） |
@@ -29,9 +29,9 @@
 | `package-lock.json` | `"version":\s*"[^"]+"` | `"version": "{version}"` | 2 |
 | `frontend/package-lock.json` | `"version":\s*"[^"]+"` | `"version": "{version}"` | 2 |
 | `README.md` | `\|\s*当前版本\s*\|\s*[^|]+\s*\|` | `\| 当前版本 \| {version} \|` | 全部 |
-| `Cargo.lock` | `(?s)(name = "myterm"\r?\nversion = ")[^"]+(")` | `\g<1>{version}\g<2>` | 全部 |
+| `Cargo.lock` | `(?s)(name = "mytermbuddy"\r?\nversion = ")[^"]+(")` | `\g<1>{version}\g<2>` | 全部 |
 
-`Cargo.lock` 只匹配 `name = "myterm"` 后的版本，避免误改依赖版本。
+`Cargo.lock` 只匹配 `name = "mytermbuddy"` 后的版本，避免误改依赖版本。
 
 两个 npm lock 用 `count: 2` 限定替换范围：文件前两处 `version` 依次是顶层字段与 `packages[""].version`（都排在依赖清单之前），依赖自身的版本号不会被改。这两个字段属于 npm 的元数据，与 `package.json` 同步即可，不影响依赖树的解析。
 
@@ -63,9 +63,9 @@
 | 构建命令 | `npm run tauri build` |
 | 类型检查 | `npm --prefix ./frontend run build` |
 | Rust 检查 | `cargo check`、`cargo clippy -- -D warnings` |
-| 可执行文件 | `target/release/myterm.exe` |
+| 可执行文件 | `target/release/mtb.exe` |
 | 安装包目录 | `target/release/bundle/`（msi / nsis） |
-| 免安装包 | `target/release/bundle/portable/MyTerm_<version>_x64_portable.zip`（exe + 同级 `.config/.keep`，解压即用） |
+| 免安装包 | `target/release/bundle/portable/MyTermBuddy_<version>_x64_portable.zip`（exe + 同级 `.config/.keep`，解压即用） |
 
 构建环境为 Windows + Git Bash。目标机仅需 WebView2 运行时。
 
@@ -76,11 +76,11 @@
 | 项 | 值 |
 | --- | --- |
 | MCP 服务 | `tools/atomgit-mcp`（stdio），配置见 `tools/atomgit-mcp/README.md` |
-| 环境变量 | `ATOMGIT_TOKEN`、`ATOMGIT_OWNER=kermit-buxk`、`ATOMGIT_REPO=myterm` |
+| 环境变量 | `ATOMGIT_TOKEN`、`ATOMGIT_OWNER=kermit-buxk`、`ATOMGIT_REPO=mytermbuddy` |
 | 发布工具 | `publish_release`（组合：标签 → Release → 上传） |
 | 复核工具 | `get_release`，用于核对最终 `assets` |
 | 补传工具 | `upload_release_asset`，仅补传失败或缺失文件 |
-| Release 标题 | `MyTerm v<version>` |
+| Release 标题 | `MyTermBuddy v<version>` |
 | Release 说明 | 仓库根目录 `RELEASE.md` 全文（Markdown） |
 | 发布状态 | 版本号带预发布后缀用 `pre`，否则 `latest` |
 | 附件来源 | `target/release/bundle/nsis/*.exe`、`target/release/bundle/msi/*.msi`、`target/release/bundle/portable/*_portable.zip` |

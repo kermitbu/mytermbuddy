@@ -5,7 +5,7 @@
  * 行样式与命令历史面板一致：命令主体 + 右侧快捷键 + 最右执行箭头；编辑/删除收敛到右键菜单。
  * 面板标题与「新建命令 / 新建分组 / 折叠所有」按钮由 SidePanel 标题栏承载，本面板通过全局事件响应。
  * 交互：分组头折叠 / 命令行右键编辑删除 / 分组行右键删除。
- * 数据：quickCommandStore 通过 SQLite（myterm.db）持久化，启动加载、变更防抖回写。
+ * 数据：quickCommandStore 通过 SQLite（mytermbuddy.db）持久化，启动加载、变更防抖回写。
  * 发送：▶ / 全局快捷键均已接真实终端（write_session + CR 执行，见 quickCommandStore.sendCommand）。
  * 待做：快捷键与标题栏快捷键冲突收编（Phase 9）。
  */
@@ -186,10 +186,10 @@ const onPanelAction = (e: Event) => {
   else if (action === "toggle-all") toggleAllGroups();
 };
 onMounted(() =>
-  window.addEventListener("myterm:quick-command-action", onPanelAction as EventListener),
+  window.addEventListener("mytermbuddy:quick-command-action", onPanelAction as EventListener),
 );
 onUnmounted(() =>
-  window.removeEventListener("myterm:quick-command-action", onPanelAction as EventListener),
+  window.removeEventListener("mytermbuddy:quick-command-action", onPanelAction as EventListener),
 );
 
 // --- 右键菜单：命令编辑/删除、分组删除（与命令历史面板交互一致，Teleport 避免被列表裁剪） ---

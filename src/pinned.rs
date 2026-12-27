@@ -1,4 +1,4 @@
-//! pinned —— 固定连接的持久化（pinned.json）
+//! pinned —— 固定连接的持久化（mytermbuddy.db 的 `pinned_connections` 表）
 //!
 //! 职责：
 //! - 存储连接列表中被「固定」的连接快照：所属主机、本地 shell 种类、最近所在目录、tab 名字；
@@ -8,15 +8,16 @@
 //! - 固定时前端写入一条快照；运行期前端周期（10s）刷新目录与名字（CMD/PowerShell 查进程
 //!   真实 cwd，SSH 查 sftp_cwd，Git Bash/WSL 走前端 cd 跟踪），因此关闭应用时磁盘上
 //!   永远是最近状态，无需专门的「退出保存」钩子；
-//! - 下次启动前端读取本文件，按快照逐条重开 tab 并 cd 进保存的目录。
+//! - 下次启动前端读取本表，按快照逐条重开 tab 并 cd 进保存的目录。
 //!
-//! 存储位置：与 config.yaml 同目录（默认 `~/.myterm/pinned.json`，便携/自定义模式跟随数据目录）。
-//! 采用 JSON 而非并入 config.yaml：config.yaml 每次保存都由带注释模板整体重写，
-//! 放进高频变动的数据会把模板搅乱；独立文件读写互不干扰。
+//! 存储位置：与 `ui_layout` 同为 `mytermbuddy.db` 的单行 JSON 快照表（见 `config::DB_FILE`）。
+//! 固定列表整体覆盖写入，用单行 JSON 而非逐条建表：字段演进只改结构体，无需 ALTER TABLE；
+//! 与全应用共享连接，写入天然串行，不再需要独立文件与写锁。
 
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
-use tauri::AppHandle;
+use std::sync::MutexGuard;
+use tauri::State;
 
 /// 单条固定的连接快照（字段与前端 PinnedConnection 对齐，camelCase）
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -34,52 +35,119 @@ pub struct PinnedConnection {
     pub title: String,
 }
 
-/// 持久化文件名（与 config.yaml 同目录）
-const PINNED_FILE: &str = "pinned.json";
+/// 建表语句（IF NOT EXISTS 保证重复启动幂等）
+const SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS pinned_connections (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        data TEXT NOT NULL
+    );
+";
 
-/// 串行化写盘（前端防抖后仍可能并发调用，避免 tmp 文件互相踩踏）
-static WRITE_LOCK: Mutex<()> = Mutex::new(());
-
-fn resolve_path(app: &AppHandle) -> std::path::PathBuf {
-    // config::resolve_data_dir 为 pub（便携模式 exe 同级 / 默认 ~/.myterm）
-    crate::config::resolve_data_dir(app).join(PINNED_FILE)
+/// 固定连接数据库状态：复用全应用共享连接（见 `db` 模块）
+pub struct PinnedState {
+    db: std::sync::Arc<crate::db::Db>,
 }
 
-/// 读取固定的连接列表；文件缺失/损坏时返回空列表（首次启动或数据丢失不报错）
-#[tauri::command]
-pub fn get_pinned_connections(app: AppHandle) -> Result<Vec<PinnedConnection>, String> {
-    let path = resolve_path(&app);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
-        // 文件不存在是首次启动的正常路径，不算错误
-        Err(_) => return Ok(Vec::new()),
+impl PinnedState {
+    /// 建表并持有共享连接；连接由 main 统一打开
+    pub fn load(db: std::sync::Arc<crate::db::Db>) -> Result<Self, String> {
+        {
+            let conn = db
+                .conn
+                .lock()
+                .map_err(|_| "固定连接数据库锁失败".to_string())?;
+            ensure_schema(&conn).map_err(|e| format!("初始化固定连接表失败: {e}"))?;
+        }
+        Ok(Self { db })
+    }
+
+    /// 内存库降级：磁盘不可用时固定列表仍能在本次会话内保存，不阻塞启动
+    pub fn in_memory() -> Result<Self, String> {
+        let db = std::sync::Arc::new(crate::db::Db::in_memory()?);
+        let conn = db
+            .conn
+            .lock()
+            .map_err(|_| "固定连接数据库锁失败".to_string())?;
+        ensure_schema(&conn).map_err(|e| e.to_string())?;
+        drop(conn);
+        Ok(Self { db })
+    }
+}
+
+fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(SCHEMA)
+}
+
+/// 读取固定列表：库里还没有记录或 JSON 解析失败时返回空列表（首次启动或数据丢失不报错）
+fn read(conn: &Connection) -> Vec<PinnedConnection> {
+    let data = conn
+        .query_row(
+            "SELECT data FROM pinned_connections WHERE id = 1",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    let Some(data) = data else {
+        return Vec::new();
     };
-    if text.trim().is_empty() {
-        return Ok(Vec::new());
+    match serde_json::from_str::<Vec<PinnedConnection>>(&data) {
+        Ok(items) => items,
+        Err(e) => {
+            log::warn!("pinned_connections 解析失败，回落空列表: {e}");
+            Vec::new()
+        }
     }
-    serde_json::from_str(&text).map_err(|e| format!("解析 {} 失败: {e}", path.display()))
 }
 
-/// 全量覆盖写入固定的连接列表（前端持久化时整体提交，原子写避免半截文件）
-#[tauri::command]
-pub fn set_pinned_connections(app: AppHandle, items: Vec<PinnedConnection>) -> Result<(), String> {
-    let path = resolve_path(&app);
-    let text = serde_json::to_string_pretty(&items).map_err(|e| format!("序列化失败: {e}"))?;
-    let _guard = WRITE_LOCK
-        .lock()
-        .map_err(|_| "pinned 写锁损坏".to_string())?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("写入 {} 失败: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("替换 {} 失败: {e}", path.display()))?;
+/// 全量覆盖写入固定列表：固定单行 upsert，始终只保留一份最新快照
+fn write(conn: &Connection, items: &[PinnedConnection]) -> rusqlite::Result<()> {
+    let data = serde_json::to_string(items).unwrap_or_else(|_| "[]".to_string());
+    conn.execute(
+        "INSERT INTO pinned_connections (id, data) VALUES (1, ?1) \
+         ON CONFLICT(id) DO UPDATE SET data = excluded.data",
+        params![data],
+    )?;
     Ok(())
+}
+
+fn lock(state: &PinnedState) -> Result<MutexGuard<'_, Connection>, String> {
+    state
+        .db
+        .conn
+        .lock()
+        .map_err(|_| "固定连接数据库锁失败".to_string())
+}
+
+/// 读取固定的连接列表；无记录或数据损坏时返回空列表（首次启动或数据丢失不报错）
+#[tauri::command]
+pub fn get_pinned_connections(
+    state: State<'_, PinnedState>,
+) -> Result<Vec<PinnedConnection>, String> {
+    let conn = lock(&state)?;
+    Ok(read(&conn))
+}
+
+/// 全量覆盖写入固定的连接列表（前端持久化时整体提交）
+#[tauri::command]
+pub fn set_pinned_connections(
+    state: State<'_, PinnedState>,
+    items: Vec<PinnedConnection>,
+) -> Result<(), String> {
+    let conn = lock(&state)?;
+    write(&conn, &items).map_err(|e| format!("保存固定连接失败: {e}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn mem() -> Connection {
+        let conn = Connection::open_in_memory().expect("内存库");
+        ensure_schema(&conn).expect("建表");
+        conn
+    }
 
     #[test]
     fn pinned_json_roundtrip() {
@@ -104,5 +172,56 @@ mod tests {
             serde_json::from_str(r#"{"id":"p_1","hostId":"h1","title":"t"}"#).unwrap();
         assert_eq!(back.cwd, "");
         assert_eq!(back.shell, "");
+    }
+
+    #[test]
+    fn empty_database_returns_empty_vec() {
+        assert!(read(&mem()).is_empty());
+    }
+
+    #[test]
+    fn save_roundtrip_overwrites_single_row() {
+        let conn = mem();
+        let items = vec![
+            PinnedConnection {
+                id: "p_1".into(),
+                host_id: "h1".into(),
+                shell: "gitbash".into(),
+                cwd: "/work".into(),
+                title: "Git Bash".into(),
+            },
+            PinnedConnection {
+                id: "p_2".into(),
+                host_id: "h2".into(),
+                shell: String::new(),
+                cwd: "/remote".into(),
+                title: "Server".into(),
+            },
+        ];
+        write(&conn, &items).expect("写入");
+        let loaded = read(&conn);
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0].cwd, "/work");
+        assert_eq!(loaded[1].host_id, "h2");
+        // 再次覆盖只保留一行
+        write(&conn, &items[..1]).expect("覆盖");
+        assert_eq!(read(&conn).len(), 1);
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM pinned_connections", [], |row| {
+                row.get(0)
+            })
+            .expect("统计行数");
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn broken_json_falls_back_to_empty() {
+        let conn = mem();
+        conn.execute(
+            "INSERT INTO pinned_connections (id, data) VALUES (1, 'not-json')",
+            [],
+        )
+        .expect("写入脏数据");
+        assert!(read(&conn).is_empty());
     }
 }

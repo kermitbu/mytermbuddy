@@ -4,7 +4,7 @@
 用法：
     python bump_version.py <new_version> [--root <repo_root>] [--config <json>] [--dry-run]
 
-默认使用内置的 myterm 项目预设。其他项目通过 --config 传入 JSON 配置文件。
+默认使用内置的 mytermbuddy 项目预设。其他项目通过 --config 传入 JSON 配置文件。
 输出 JSON 摘要，便于调用方解析。配置文件格式见 references/project-config.md。
 """
 
@@ -14,9 +14,9 @@ import re
 import sys
 from pathlib import Path
 
-# MyTerm 项目预设：版本号散落在 8 个文件中，必须同步修改
-MYTERM_CONFIG = {
-    "project": "myterm",
+# MyTermBuddy 项目预设：版本号散落在 8 个文件中，必须同步修改
+MYTERMBUDDY_CONFIG = {
+    "project": "mytermbuddy",
     "version_files": [
         {
             "path": "Cargo.toml",
@@ -59,7 +59,7 @@ MYTERM_CONFIG = {
         },
         {
             "path": "Cargo.lock",
-            "pattern": r'(?s)(name = "myterm"\r?\nversion = ")[^"]+(")',
+            "pattern": r'(?s)(name = "mytermbuddy"\r?\nversion = ")[^"]+(")',
             "template": r"\g<1>{version}\g<2>",
         },
     ],
@@ -70,9 +70,9 @@ VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
 
 
 def load_config(config_path):
-    """加载配置：未指定时使用内置 myterm 预设。"""
+    """加载配置：未指定时使用内置 mytermbuddy 预设。"""
     if not config_path:
-        return MYTERM_CONFIG
+        return MYTERMBUDDY_CONFIG
     return json.loads(Path(config_path).read_text(encoding="utf-8"))
 
 

@@ -6,14 +6,14 @@
 | --- | --- |
 | 应用框架 | Tauri 2.12（Rust 后端 + WebView 前端） |
 | 终端内核 | `alacritty_terminal` 0.24（VT 解析与 grid）、`portable-pty` 0.8（本地 PTY）、`russh` 0.62 + `russh-sftp`（SSH / SFTP，加密后端 `ring`） |
-| 本地存储 | `rusqlite`（多表共用 `myterm.db`）、`serde_yaml`（`config.yaml`）、`ring` AEAD（机密加密） |
+| 本地存储 | `rusqlite`（多表共用 `mytermbuddy.db`）、`serde_yaml`（`config.yaml`）、`ring` AEAD（机密加密） |
 | 前端 | Vue 3.5 `<script setup>` + TypeScript 5.7 + Pinia 4 + Vite 7 |
 | 终端渲染 | Canvas 2D（`TerminalCanvas.vue`），自绘滚动条与选区（流式拖拽 + `Alt+左键拖拽` 矩形列选择） |
 | 原生能力 | 单实例、剪贴板、文件选择弹窗、系统右键菜单、外部浏览器打开链接 |
 
 ## 进程与线程模型
 
-- 进程：单个 Tauri 桌面进程，无边框主窗口（`tauri.conf.json`，标识 `com.myterm.terminal`，开发地址 `http://localhost:52173`）。
+- 进程：单个 Tauri 桌面进程，无边框主窗口（`tauri.conf.json`，标识 `com.mytermbuddy.terminal`，开发地址 `http://localhost:52173`）。
 - 异步运行时：`main` 创建一个多线程 tokio `Runtime`，以 `Arc<Runtime>` 注入 Tauri State；后台任务通过 `spawn` / `spawn_blocking` 提交。
 - 每个终端 pane 对应一个后端会话（`session_id`），持有：
   - 一套会话传输：本地 `portable-pty` 或远端 `russh` 连接；
@@ -34,7 +34,7 @@
 | 渲染桥接 | Rust 返回游程快照（连续同色/同属性 cell 合并），前端 Canvas 按行分块绘制并做离屏滚动；Rust 不接触 DOM，前端不持有 Term |
 | 命令输出折叠 | 纯前端虚拟视图：折叠只改屏幕可见行，不改后端缓冲。折叠态后端保持 `display_offset=0`，前端按命令组把隐藏区间替换成一行树形收拢提示（整屏内容左留 2 格标记区：命令行「－/＋」方框按钮、命令块输出行 `│` 竖线、收拢行 `└ 已折叠 N 行`）并按虚拟行号滚动；视口外历史行经 `term_fetch_lines` 按 1-based 绝对行号批量取回并缓存。清屏 / alt-screen / resize / 断线 / 换绑 / ring 行号复用自动取消折叠 |
 
-性能红线（规范原文见 `.agents/skills/myterm-coding-standard/references/rust-standard.md` 与 `frontend-standard.md`）：
+性能红线（规范原文见 `.agents/skills/mytermbuddy-coding-standard/references/rust-standard.md` 与 `frontend-standard.md`）：
 
 - 热路径（输出攒包、grid 遍历、16ms flush）零 clone；缓冲区预分配容量。
 - IPC 按 16ms 或 ≥4KB 批量推送，禁止逐字符 invoke；键盘输入单次 invoke。
@@ -54,7 +54,7 @@
 | `session/ssh.rs` | SSH 会话（russh）：密码/密钥认证、known_hosts、保活、X11 转发、`root-alert` / `password-prompt` 与 `ssh-connect-error` 推送 |
 | `sftp.rs` | 远端文件操作、远程编辑监视与自动同步（`conflict` / `synced` / `error` 事件） |
 | `completion/mod.rs` | 场景感知补全引擎入口：`CompletionRequest` / `CompletionResponse` / `CompletionUpdate` 类型、`Completer` trait 与命令→Completer 注册表、`CompletionState`（frecency + 远程状态 + 注册表）、`completion_complete` / `completion_record_usage` / `completion_prefetch` 命令、frecency 历史兜底 |
-| `completion/matcher.rs` | 补全纯函数层：按光标拆 token、路径拆解（`~` / 相对 / 盘符 / UNC）、隐藏过滤、前缀/子串/子序列/Levenshtein 打分、frecency 加权、公共前缀 |
+| `completion/matcher.rs` | 补全纯函数层：按光标拆 token、路径拆解（`~` / 相对 / 盘符 / UNC）、隐藏过滤（`include_hidden`：末段以 `.` 开头时纳入隐藏条目）、前缀/子串/子序列/Levenshtein 打分、frecency 加权、公共前缀 |
 | `completion/local.rs` | 本地目录/文件补全器：复用 `local_fs` 的 shell 路径翻译与目录列举，目录 I/O 放 `spawn_blocking`；cd 只补目录，其它命令的路径参数补文件+目录 |
 | `completion/remote.rs` | 远程目录/文件补全器：复用 `SessionRegistry` 的 russh Handle，按会话懒建并复用常驻 SFTP 会话（`Arc<tokio::sync::Mutex<SftpSession>>`）；目录缓存按 `host_id:path` 用 `lru` 做 LRU + 30s TTL；缓存命中秒回 + 后台回源，未命中最多等 300ms 后 frecency 兜底，回源结果经 `completion-updated` 首屏 + 分片流式推送；cd 成功后后台预取新目录一级子项 |
 | `completion/frecency.rs` | 补全 frecency 持久化（SQLite `completion_frecency` 表，`(scope, kind, path)` 主键，`local` / `remote:<host_id>` 隔离），读取时按次数 × 时间衰减分档算分 |
@@ -67,7 +67,7 @@
 | `history.rs` | 命令历史持久化（SQLite `command_history` 表） |
 | `quick_commands.rs` | 快速命令分组与条目持久化（SQLite `quick_command_groups` / `quick_commands` / `quick_command_meta`） |
 | `layout.rs` | 界面布局快照持久化（SQLite `ui_layout` 单行） |
-| `pinned.rs` | 固定连接快照持久化（`pinned.json`） |
+| `pinned.rs` | 固定连接快照持久化（SQLite `pinned_connections` 单行） |
 | `monitor.rs` | 资源监控：远端 SSH 采集与本地快照 |
 | `dir_compare.rs` | 文件穿梭（双栏同步与穿梭）：边展开边传输（生产者遍历选中目录、有界队列 4096 条背压、无条目总数上限；隐藏项始终复制、软链按目标端建链能力保留或实体化）、批量/单文件流式传输（批量有界并行 4 路、冲突决策串行化）、进度与冲突事件、取消 |
 | `sftp_endpoint.rs` | 按需建立无 PTY 的 SSH 连接供文件穿梭等 SFTP 操作复用（`ep_` 前缀临时会话，用完回收） |
@@ -76,7 +76,7 @@
 | `git_ai.rs` | 根据 `git commit` 暂存差异生成提交信息 |
 | `feedback.rs` | 反馈：界面截图、本地反馈记录（`feedback_records` 表）、提交到 AtomGit |
 | `update.rs` | 更新检查：读取 AtomGit Release 信息，启动后延迟检查并推送 `update-available` |
-| `shell_integration.rs` | Windows 资源管理器右键集成（HKCU 两个 `Directory\shell\MyTerm` 键）、系统原生右键菜单、启动目录参数解析；卸载态清理由 `installer/nsis-hooks.nsh` 的 NSIS 卸载钩子负责 |
+| `shell_integration.rs` | Windows 资源管理器右键集成（HKCU 两个 `Directory\shell\MyTermBuddy` 键）、系统原生右键菜单、启动目录参数解析；卸载态清理由 `installer/nsis-hooks.nsh` 的 NSIS 卸载钩子负责 |
 | `webview2_check.rs` | 启动前检查 Microsoft Edge WebView2 运行时，缺失时提示并退出 |
 | `clipboard.rs` | 系统剪贴板读写封装 |
 | `cursor_trace.rs` | 诊断黑匣子：内存环形缓冲（`enableDiagnostics` 开关控制），导出时写 `cursor-trace.log` |

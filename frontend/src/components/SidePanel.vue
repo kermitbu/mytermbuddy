@@ -42,12 +42,12 @@ const qc = useQuickCommandStore();
 
 /** 快速命令标题栏工具：把按钮动作转发给面板内部处理（面板按需加载，避免直接持有其方法） */
 const emitQuickAction = (action: "new-command" | "new-group" | "toggle-all") => {
-  window.dispatchEvent(new CustomEvent("myterm:quick-command-action", { detail: action }));
+  window.dispatchEvent(new CustomEvent("mytermbuddy:quick-command-action", { detail: action }));
 };
 
 /** 资源监控标题栏工具：通知面板立即刷新一次快照（同样走事件，避免直接持有面板方法） */
 const emitMonitorRefresh = () => {
-  window.dispatchEvent(new CustomEvent("myterm:monitor-refresh"));
+  window.dispatchEvent(new CustomEvent("mytermbuddy:monitor-refresh"));
 };
 
 /** 本栏当前独占显示的面板 */

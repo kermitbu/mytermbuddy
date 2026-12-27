@@ -9,7 +9,7 @@ description: 需求到交付的完整工作流。当用户提出新功能想法�
 
 把一次新需求拆成五个阶段：碰撞需求 → 确认门 → 设计 → 编码与测试 → 收口。与既有文档的关系：
 
-- 规范（怎么写）以 `.agents/skills/myterm-coding-standard/` 为准，本技能不重复其条款。
+- 规范（怎么写）以 `.agents/skills/mytermbuddy-coding-standard/` 为准，本技能不重复其条款。
 - 事实（现在什么样）以 `.agents/knowledge/` 为准，本技能负责判定它是否需要同步。
 - 入口路由在仓库根 `AGENTS.md`；变更记录仍写 `AICHANGELOG.md`。
 
@@ -72,7 +72,7 @@ description: 需求到交付的完整工作流。当用户提出新功能想法�
 
 ## 阶段 4：编码与测试
 
-1. 按 `myterm-coding-standard` 执行：先完整读目标文件、一次只做一件事、热路径零 clone、注释中文且解释「为什么」。
+1. 按 `mytermbuddy-coding-standard` 执行：先完整读目标文件、一次只做一件事、热路径零 clone、注释中文且解释「为什么」。
 2. 每完成一项改动，在心里对上调用的 AC；若某条 AC 无法覆盖，停下来回到设计而不是「顺手补」。
 3. 跑交付门槛：Rust `cargo check` + `cargo clippy --all-targets --all-features -- -D warnings`；前端 `npm --prefix ./frontend run build`（vue-tsc 零 error）；纯文档改动改为全文扫描引用与措辞。
 4. 无法自动验证的实机行为，逐条列出检查点（操作步骤 + 预期现象），交付时标注「需实机确认」。

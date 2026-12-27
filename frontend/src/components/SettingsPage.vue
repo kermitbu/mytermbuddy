@@ -2,7 +2,7 @@
 /**
  * SettingsPage —— 主区设置页面（VSCode 风格独立 Tab 页）
  *
- * 所有设置项直连 configStore（~/.myterm/config.yaml），改动即生效并防抖落盘：
+ * 所有设置项直连 configStore（~/.mytermbuddy/config.yaml），改动即生效并防抖落盘：
  * - 外观：界面语言 / 界面字号 / 终端字号 / 光标样式 / 光标闪烁 / 行号 / 时间戳
  * - 主题：配色卡片网格（界面色板 + 终端 ANSI 色条），点击即生效
  * - 终端：回滚行数 / 复制去尾随空白 / 关闭运行中会话二次确认 / 默认 shell
@@ -31,6 +31,7 @@ import {
 } from "../lib/shortcutConflicts";
 import { locale, t } from "../lib/i18n";
 import { attachOverlayScrollbar } from "../lib/overlayScrollbar";
+import { SEARCH_ENGINES, engineName, isValidSearchUrl, matchPreset } from "../lib/externalSearch";
 
 const panel = usePanelStore();
 const cfg = useConfigStore();
@@ -318,6 +319,20 @@ const chooseTheme = (id: string) => {
   if (cfg.config.theme !== id) cfg.config.theme = id;
 };
 
+/** 外部搜索下拉值：命中预设则为预设 id，手改网址后归为 custom；选预设即把模板写入配置 */
+const searchEngineId = computed<string>({
+  get: () => matchPreset(cfg.config.externalSearchUrl)?.id ?? "custom",
+  set: (id) => {
+    const preset = SEARCH_ENGINES.find((e) => e.id === id);
+    // 选「自定义」不改写网址：用户通常是在现有模板上微调，清空反而碍事
+    if (preset) cfg.config.externalSearchUrl = preset.url;
+  },
+});
+/** 网址模板是否可用（http(s) + 含 `{q}`）：不可用时终端右键不展示该项，这里就地提示 */
+const searchUrlInvalid = computed(() => !isValidSearchUrl(cfg.config.externalSearchUrl));
+/** 引擎展示名（预设用本地化名称，自定义用域名），用于预览右键菜单文案 */
+const searchEngineLabel = computed(() => engineName(cfg.config.externalSearchUrl));
+
 /** 恢复默认（后端 reset_config → 前端同步） */
 const resetting = ref(false);
 const resetAll = async () => {
@@ -335,6 +350,7 @@ const SECTIONS = [
   { id: "appearance", label: "settings.section.appearance" },
   { id: "theme", label: "settings.section.theme" },
   { id: "terminal", label: "settings.section.terminal" },
+  { id: "search", label: "settings.section.search" },
   { id: "connection", label: "settings.section.connection" },
   { id: "x11", label: "settings.section.x11" },
   { id: "system", label: "settings.section.system" },
@@ -698,19 +714,6 @@ watch(
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">{{ t("settings.suggestHiddenFiles.name") }}</div>
-            <div class="setting-desc">{{ t("settings.suggestHiddenFiles.desc") }}</div>
-          </div>
-          <div class="setting-control">
-            <label class="sp-switch">
-              <input type="checkbox" v-model="cfg.config.suggestHiddenFiles" />
-              <span class="sp-switch-track" />
-            </label>
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
             <div class="setting-name">{{ t("settings.shellEnhancement.name") }}</div>
             <div class="setting-desc">{{ t("settings.shellEnhancement.desc") }}</div>
           </div>
@@ -894,6 +897,49 @@ watch(
                 {{ shell.name }}
               </option>
             </select>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== 外部搜索 ===== -->
+      <section class="settings-group" data-section="search">
+        <h2 class="group-title">{{ t("settings.section.search") }}</h2>
+        <p class="group-note">{{ t("settings.externalSearch.note") }}</p>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.externalSearch.engine.name") }}</div>
+            <div class="setting-desc">{{ t("settings.externalSearch.engine.desc") }}</div>
+          </div>
+          <div class="setting-control">
+            <select v-model="searchEngineId">
+              <option v-for="engine in SEARCH_ENGINES" :key="engine.id" :value="engine.id">
+                {{ t(engine.label) }}
+              </option>
+              <option value="custom">{{ t("settings.externalSearch.engine.custom") }}</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="setting-row setting-row-stack">
+          <div class="setting-info">
+            <div class="setting-name">{{ t("settings.externalSearch.url.name") }}</div>
+            <div class="setting-desc">{{ t("settings.externalSearch.url.desc") }}</div>
+          </div>
+          <div class="setting-control setting-control-stack">
+            <input
+              v-model="cfg.config.externalSearchUrl"
+              type="text"
+              spellcheck="false"
+              :class="{ 'is-invalid': searchUrlInvalid }"
+              :placeholder="t('settings.externalSearch.url.placeholder')"
+            />
+            <div v-if="searchUrlInvalid" class="key-conflict">
+              {{ t("settings.externalSearch.url.invalid") }}
+            </div>
+            <div v-else-if="searchEngineLabel" class="setting-hint">
+              {{ t("settings.externalSearch.preview", { name: searchEngineLabel }) }}
+            </div>
           </div>
         </div>
       </section>
@@ -1566,6 +1612,10 @@ watch(
   border-color: var(--accent);
 }
 .rule-textarea.is-invalid {
+  border-color: var(--danger);
+}
+/* 单行输入同样支持就地标红（如外部搜索网址不合法） */
+.setting-control input.is-invalid {
   border-color: var(--danger);
 }
 

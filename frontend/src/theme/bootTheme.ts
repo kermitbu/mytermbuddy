@@ -6,7 +6,7 @@
  * localStorage，由 `index.html` 的 head 内联脚本在渲染前取出，消除启动期的黑/白闪屏。
  * 缓存只是加速与兜底，权威来源仍是 `cfg.load()` 读到的 `config.yaml`（会回写校正缓存）。
  */
-export const BOOT_THEME_KEY = "myterm:boot-theme";
+export const BOOT_THEME_KEY = "mytermbuddy:boot-theme";
 
 export interface BootTheme {
   id: string;

@@ -24,7 +24,7 @@ const API_BASE: &str = "https://api.atomgit.com/api/v5";
 const WEB_BASE: &str = "https://atomgit.com";
 /// 仓库坐标：与 feedback.rs 一致
 const OWNER: &str = "kermit-buxk";
-const REPO: &str = "myterm";
+const REPO: &str = "mytermbuddy";
 
 /// 检查结果（前端据此展示"已是最新 / 发现新版本 / 检查失败"）
 #[derive(Debug, Clone, Serialize)]

@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="icons/icon.png" width="96" height="96" alt="MyTerm" />
+  <img src="icons/icon.png" width="96" height="96" alt="MyTermBuddy" />
 </p>
 
-<h1 align="center">MyTerm</h1>
+<h1 align="center">MyTermBuddy</h1>
 
 <p align="center">基于 Tauri 2 + Rust + Vue 3 的桌面终端工作台</p>
 
@@ -12,18 +12,18 @@
 
 | 项目 | 说明 |
 | --- | --- |
-| 当前版本 | 0.11.0 |
-| 应用标识 | `com.myterm.terminal` |
+| 当前版本 | 1.0.0 |
+| 应用标识 | `com.mytermbuddy.terminal` |
 | 核心栈 | Tauri 2.12 · Rust 2021 · Vue 3.5 · TypeScript · Pinia · Vite 7 |
 | 终端内核 | alacritty_terminal 0.24（VT 解析）· portable-pty 0.8（本地 PTY）· russh 0.62（SSH） |
 | 主要平台 | Windows 10/11、Linux；macOS 可构建 |
-| 数据存储 | 完全本地：`~/.myterm/`（配置、SQLite、加密凭据） |
+| 数据存储 | 完全本地：`~/.mytermbuddy/`（配置、SQLite、加密凭据） |
 
 ---
 
 ## 简介
 
-MyTerm 是一款面向开发者与运维人员的桌面终端工具。它把「本地 Shell、SSH 远程会话、文件传输、批量运维」收敛到同一个窗口，采用 VSCode 风格的三栏布局与命令中心，终端由 Rust 后端解析 VT 序列、Vue 前端以 Canvas 2D 绘制。
+MyTermBuddy 是一款面向开发者与运维人员的桌面终端工具。它把「本地 Shell、SSH 远程会话、文件传输、批量运维」收敛到同一个窗口，采用 VSCode 风格的三栏布局与命令中心，终端由 Rust 后端解析 VT 序列、Vue 前端以 Canvas 2D 绘制。
 
 所有配置与数据保存在本机，密码、私钥、known_hosts 等敏感信息使用 ring AEAD 加密落盘，不经网络外发。
 
@@ -54,7 +54,7 @@ MyTerm 是一款面向开发者与运维人员的桌面终端工具。它把「�
 - 本地与 SFTP 双分支，界面与交互完全对称；文件面板自动跟随当前活动终端的目录。
 - 常用操作：浏览、进入路径、上传、下载、新建目录 / 文件、重命名、删除。
 - 文件列表展示修改时间与 Nerd Font 文件类型图标，长文件名横向滚动不换行。
-- Windows 下可在应用内弹出与资源管理器一致的系统右键菜单，支持「用 MyTerm 打开」目录（写入 HKCU，无需管理员权限）。
+- Windows 下可在应用内弹出与资源管理器一致的系统右键菜单，支持「用 MyTermBuddy 打开」目录（写入 HKCU，无需管理员权限）。
 
 ### 效率工具
 
@@ -87,7 +87,7 @@ MyTerm 是一款面向开发者与运维人员的桌面终端工具。它把「�
 ## 目录结构
 
 ```
-myterm/
+mytermbuddy/
 ├── src/                        Rust 后端
 │   ├── main.rs                 Tauri 入口与 command 注册
 │   ├── config.rs               配置读写、数据目录与便携模式解析
@@ -172,7 +172,7 @@ npm run tauri build
 产物位置：
 
 ```
-target/release/myterm.exe                 自包含可执行程序
+target/release/mtb.exe                 自包含可执行程序
 target/release/bundle/                    msi / nsis 安装包（Windows）
 ```
 
@@ -180,12 +180,12 @@ target/release/bundle/                    msi / nsis 安装包（Windows）
 
 ### 4. 免安装（绿色）版
 
-`target/release/myterm.exe` 本身就是免安装可执行文件。若在 exe 同级创建 `.config` 目录后再运行，应用进入便携模式：配置、数据库、固定列表与加密凭据全部写在 `.config` 内，整个目录可拷到 U 盘随身携带。
+`target/release/mtb.exe` 本身就是免安装可执行文件。若在 exe 同级创建 `.config` 目录后再运行，应用进入便携模式：配置、数据库、固定列表与加密凭据全部写在 `.config` 内，整个目录可拷到 U 盘随身携带。
 
 ```
-MyTerm/
-├── myterm.exe
-└── .config/          # 首次运行后自动生成 config.yaml、myterm.db、secrets 等
+MyTermBuddy/
+├── mtb.exe
+└── .config/          # 首次运行后自动生成 config.yaml、mytermbuddy.db、secrets 等
 ```
 
 普通安装版也可以在「设置 → 系统集成 → 数据目录」里指定自定义数据目录（重启后生效）；绿色版该选项固定为 exe 同级 `.config`，不允许修改。
@@ -210,19 +210,18 @@ cargo clippy -- -D warnings
 
 ## 配置与数据
 
-默认数据目录为 `~/.myterm/`；若可执行程序同级存在 `config.yaml`，则进入便携模式，优先使用该目录（便于绿色分发）。
+默认数据目录为 `~/.mytermbuddy/`；若可执行程序同级存在 `config.yaml`，则进入便携模式，优先使用该目录（便于绿色分发）。
 
 | 文件 / 目录 | 内容 |
 | --- | --- |
 | `config.yaml` | 应用设置（主题、字号、快捷键、终端行为、X11 配置等） |
-| `myterm.db` | SQLite：主机、命令历史、快速命令 |
+| `mytermbuddy.db` | SQLite：主机、命令历史、快速命令、界面布局、固定连接快照、数据版本标记（`PRAGMA user_version`） |
 | `secrets/` | 加密后的密码、私钥、known_hosts |
-| `pinned.json` | 固定的连接快照 |
 | `skills/` | 用户技能（Markdown）：AI 模式每次请求自动加载并注入提示词 |
 
 首次启动会自动创建目录与默认配置。手写 `config.yaml` 越界数值会在加载时收敛到安全范围。
 
-**自定义技能**：在数据目录（默认 `~/.myterm/`，便携模式为可执行程序所在目录）下建 `skills/`，放入 `<技能名>/SKILL.md` 或单文件 `<技能名>.md` 即可，无需重启：
+**自定义技能**：在数据目录（默认 `~/.mytermbuddy/`，便携模式为可执行程序所在目录）下建 `skills/`，放入 `<技能名>/SKILL.md` 或单文件 `<技能名>.md` 即可，无需重启：
 
 ```markdown
 ---
@@ -272,7 +271,7 @@ frontmatter 的 `description` 用于让 AI 判断何时套用，正文写具体�
 
 ## 致谢
 
-MyTerm 的实现建立在以下开源项目之上：
+MyTermBuddy 的实现建立在以下开源项目之上：
 
 - [Tauri](https://tauri.app/)：跨平台桌面应用框架
 - [Alacritty](https://github.com/alacritty/alacritty)：`alacritty_terminal` VT 解析与终端状态模型

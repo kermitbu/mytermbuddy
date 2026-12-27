@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use super::matcher::{looks_like_path, parse_path_query, rank_entries};
+use super::matcher::{include_hidden, looks_like_path, parse_path_query, rank_entries};
 use super::{
     candidates_from_ranked, entry_infos_from_names, scope_for, Completer, CompleterFuture,
     CompleterResult, CompletionContext, CompletionKind, CompletionSource, MAX_CANDIDATES,
@@ -80,7 +80,7 @@ impl Completer for LocalDirCompleter {
                     &infos,
                     &pq.query,
                     dirs_only,
-                    request.show_hidden,
+                    include_hidden(&pq.query),
                     &freq,
                     &pq.display_prefix,
                     MAX_CANDIDATES,

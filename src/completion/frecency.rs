@@ -1,6 +1,6 @@
 //! completion::frecency —— 补全候选的 frecency（频率 + 最近使用）持久化。
 //!
-//! 与其它模块共用 `myterm.db` 的 SQLite 连接（`crate::db::Db`），新增独立表
+//! 与其它模块共用 `mytermbuddy.db` 的 SQLite 连接（`crate::db::Db`），新增独立表
 //! `completion_frecency`，以 `(scope, kind, path)` 为主键累计访问次数与最近使用时间。
 //! scope 区分本地与远端主机（`local` / `remote:<host_id>`），避免不同机器的同名目录
 //! 互相污染排序；kind 区分目录与文件。分值在读取时按「次数 × 时间衰减」实时计算，

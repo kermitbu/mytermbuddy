@@ -66,8 +66,8 @@ export const zhDialogs: Record<string, string> = {
   "dialog.host.errorKeyName": "请填写密钥名称",
   "dialog.host.errorKeyData": "请粘贴私钥内容",
 
-  // ===== AboutDialog（关于 MyTerm）=====
-  "dialog.about.aria": "关于 MyTerm",
+  // ===== AboutDialog（关于 MyTermBuddy）=====
+  "dialog.about.aria": "关于 MyTermBuddy",
   "dialog.about.title": "关于 {name}",
   "dialog.about.version": "版本 {version}",
   "dialog.about.browserPreview": "{version}（浏览器预览）",
@@ -136,6 +136,10 @@ export const zhDialogs: Record<string, string> = {
   "hostTabs.other": "其他",
   "hostTabs.terminal": "终端",
   "hostTabs.closeAll": "关闭该主机下全部会话",
+  "hostTabs.close": "关闭",
+  "hostTabs.closeOthers": "关闭其他标签页",
+  "hostTabs.closeLeft": "关闭左侧标签页",
+  "hostTabs.closeRight": "关闭右侧标签页",
   "hostTabs.tooltip": "{label} · {count} 个会话\n点击切换；× 关闭该主机下全部会话",
 
   // ===== CommandCenter（命令中心浮层）=====
@@ -179,7 +183,7 @@ export const zhDialogs: Record<string, string> = {
   "tips.scene.edit": "编辑",
   "tips.scene.completion": "补全",
   "tips.scene.history": "历史",
-  "tips.app.scene": "MyTerm 快捷键",
+  "tips.app.scene": "MyTermBuddy 快捷键",
   "tips.textWithDetail": "{text}，{detail}",
   "tips.app.alsoAvailable": "也可用：{list}",
   "tips.tooltip": "{provider} · {scene}｜{text}｜悬停暂停轮换；点击打开命令中心",
@@ -201,8 +205,8 @@ export const zhDialogs: Record<string, string> = {
   "tips.bash.killToEnd.text": "删光标到行尾",
   "tips.bash.killToEnd.long": "删到行尾，删掉的内容可用 Ctrl+Y 粘回",
   "tips.bash.killWordBack.text": "删光标前一词",
-  "tips.bash.killWordBack.long": "删光标前一个单词，注意 MyTerm 默认用它关标签",
-  "tips.bash.killWordBack.detail": "MyTerm 默认把 Ctrl+W 用作关闭标签，未被占用时才生效",
+  "tips.bash.killWordBack.long": "删光标前一个单词，注意 MyTermBuddy 默认用它关标签",
+  "tips.bash.killWordBack.detail": "MyTermBuddy 默认把 Ctrl+W 用作关闭标签，未被占用时才生效",
   "tips.bash.killWordForward.text": "删光标后一词",
   "tips.bash.killWordForward.long": "删光标后一个单词，配合 Alt+B 改词很快",
   "tips.bash.yank.text": "粘贴最近删除的内容（yank）",
@@ -246,8 +250,8 @@ export const zhDialogs: Record<string, string> = {
   "tips.bash.eof.text": "删除光标下字符；空行时退出 shell（EOF）",
   "tips.bash.eof.long": "删除光标下字符；空行时是 EOF，会退出 shell",
   "tips.bash.clear.text": "清屏（保留当前输入行）",
-  "tips.bash.clear.long": "清屏并保留当前输入行，MyTerm 会连带清历史",
-  "tips.bash.clear.detail": "MyTerm 默认把 Ctrl+L 用作清屏，并会清空回滚历史",
+  "tips.bash.clear.long": "清屏并保留当前输入行，MyTermBuddy 会连带清历史",
+  "tips.bash.clear.detail": "MyTermBuddy 默认把 Ctrl+L 用作清屏，并会清空回滚历史",
   "tips.bash.flow.text": "暂停 / 恢复终端输出（XON/XOFF）",
   "tips.bash.flow.long": "暂停 / 恢复终端输出，也就是 XON/XOFF 流控",
   "tips.bash.complete.text": "补全；双击列出候选",
@@ -303,7 +307,7 @@ export const zhDialogs: Record<string, string> = {
   "tips.cmd.clearHistory.text": "清空命令历史",
   "tips.cmd.clearHistory.long": "清空 DOSKEY 历史记录",
 
-  // ===== lib/statusTips.ts（MyTerm 自身快捷键）=====
+  // ===== lib/statusTips.ts（MyTermBuddy 自身快捷键）=====
   "tips.app.commandPalette.text": "呼出命令中心",
   "tips.app.commandPalette.long": "呼出命令中心（搜索命令 / 主机 / 会话 / 历史），快捷键可在设置里改",
   "tips.app.search.text": "搜索终端内容",
@@ -356,7 +360,7 @@ export const zhDialogs: Record<string, string> = {
   "update.statusFailed": "检查失败",
   "update.notes": "发布说明",
   "update.notesEmpty": "该版本未提供发布说明。",
-  "update.contribText": "MyTerm 是开源项目，欢迎一起把它做得更好：",
+  "update.contribText": "MyTermBuddy 是开源项目，欢迎一起把它做得更好：",
   "update.contribFeedback": "反馈问题或提需求",
   "update.contribRepo": "参与开发",
   "update.openRelease": "前往发布页",

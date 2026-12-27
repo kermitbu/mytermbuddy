@@ -92,7 +92,7 @@ const copyExport = async () => {
 const saveExport = async () => {
   try {
     const path = await saveFileDialog({
-      defaultPath: "myterm-passwords.json",
+      defaultPath: "mytermbuddy-passwords.json",
       filters: [{ name: "JSON", extensions: ["json"] }],
     });
     if (!path) return;
@@ -276,7 +276,12 @@ const onPush = async (keyId: string) => {
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
           </button>
           <button class="sp-tool" :title="t('sshKeys.import')" @click="showImport = true">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v8M5 8l3 3 3-3M3 13h10" /></svg>
+            <!-- 导入用「文件 + 向下箭头」：与密码区块的「向上箭头」导出图标拉开形状差异，避免两个托盘箭头混淆 -->
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M9 2H5.5A1.5 1.5 0 0 0 4 3.5v9A1.5 1.5 0 0 0 5.5 14h5a1.5 1.5 0 0 0 1.5-1.5V5.5z" />
+              <path d="M9 2v3.5h3.5" />
+              <path d="M8 7.5v3.6M6.4 9.6L8 11.2l1.6-1.6" />
+            </svg>
           </button>
         </div>
       </div>
@@ -307,11 +312,12 @@ const onPush = async (keyId: string) => {
         </span>
         <span class="sp-head-title">{{ t("sshKeys.credsTitle") }}</span>
         <div class="sp-tools" @click.stop>
-          <button class="sp-tool" :disabled="exportBusy" :title="t('sshKeys.exportCreds')" @click="openExport">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0 0l-3-3m3 3l3-3M3 11v2a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-2" /></svg>
-          </button>
           <button class="sp-tool" :title="t('sshKeys.newCred')" @click="openNewCred">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
+          </button>
+          <!-- 导出放最右：与高频的「新建」分开，减少误点；图标是向上箭头 + 底线，与密钥导入的文件图标区分 -->
+          <button class="sp-tool" :disabled="exportBusy" :title="t('sshKeys.exportCreds')" @click="openExport">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 11V3m0 0L5 6m3-3l3 3" /><path d="M3.5 13h9" /></svg>
           </button>
         </div>
       </div>

@@ -1,4 +1,4 @@
-//! MyTerm —— 主入口
+//! MyTermBuddy —— 主入口
 //!
 //! 职责：在 tokio runtime 装配之上，接入终端业务模块：
 //! `channel`（每 pane 独立 channel 对、容量 256、方向性丢弃策略）、
@@ -247,10 +247,10 @@ fn main() {
                 }
             }
             app.manage(config_state);
-            // 数据文件统一为 myterm.db：打开任何连接前把已有的 history.db 整体改名，
+            // 数据文件统一为 mytermbuddy.db：打开任何连接前把已有的 history.db 整体改名，
             // command_history / hosts 等表与数据完整保留
             config::migrate_database_file(app.handle());
-            // 一个 myterm.db 由四个模块共用：统一打开一次连接后注入，
+            // 一个 mytermbuddy.db 由四个模块共用：统一打开一次连接后注入，
             // 省掉启动期重复打开文件与重复建表；磁盘不可用时整体降级为内存库
             let shared_db = {
                 let opened = db::Db::open(app.handle()).unwrap_or_else(|e| {
@@ -260,7 +260,7 @@ fn main() {
                 std::sync::Arc::new(opened)
             };
             boot_log("db-open");
-            // 命令历史与主机配置共用 myterm.db（一个文件、多张表）；建表失败时降级为内存库
+            // 命令历史与主机配置共用 mytermbuddy.db（一个文件、多张表）；建表失败时降级为内存库
             let history_state =
                 history::HistoryState::load(shared_db.clone()).unwrap_or_else(|e| {
                     log::warn!("history: {e}，改用内存数据库");
@@ -272,20 +272,26 @@ fn main() {
                 hosts::HostState::in_memory().expect("内存数据库初始化失败")
             });
             app.manage(host_state);
-            // 快速命令与历史/主机共用 myterm.db；磁盘不可用时降级内存库，不阻塞启动
+            // 快速命令与历史/主机共用 mytermbuddy.db；磁盘不可用时降级内存库，不阻塞启动
             let quick_state = quick_commands::QuickCommandState::load(shared_db.clone())
                 .unwrap_or_else(|e| {
                     log::warn!("quick_commands: {e}，改用内存数据库");
                     quick_commands::QuickCommandState::in_memory().expect("内存数据库初始化失败")
                 });
             app.manage(quick_state);
-            // 界面布局（dock 停靠侧 / 侧栏显隐与宽度 / 面板归属）同样落在 myterm.db
+            // 界面布局（dock 停靠侧 / 侧栏显隐与宽度 / 面板归属）同样落在 mytermbuddy.db
             let layout_state = layout::LayoutState::load(shared_db.clone()).unwrap_or_else(|e| {
                 log::warn!("layout: {e}，改用内存数据库");
                 layout::LayoutState::in_memory().expect("内存数据库初始化失败")
             });
             app.manage(layout_state);
-            // 场景感知补全引擎：frecency 表与 history/hosts 共用 myterm.db，远程缓存/会话池懒初始化
+            // 固定连接快照（pinned_connections 表）同样落在 mytermbuddy.db
+            let pinned_state = pinned::PinnedState::load(shared_db.clone()).unwrap_or_else(|e| {
+                log::warn!("pinned: {e}，改用内存数据库");
+                pinned::PinnedState::in_memory().expect("固定连接内存数据库初始化失败")
+            });
+            app.manage(pinned_state);
+            // 场景感知补全引擎：frecency 表与 history/hosts 共用 mytermbuddy.db，远程缓存/会话池懒初始化
             let completion_state = completion::CompletionState::load(shared_db.clone())
                 .unwrap_or_else(|e| {
                     log::warn!("completion: {e}，改用内存数据库");
@@ -433,6 +439,8 @@ fn main() {
             hosts::host_save,
             hosts::host_remove,
             hosts::host_set_group,
+            hosts::host_export_json,
+            hosts::host_export_save,
             quick_commands::quick_command_list,
             quick_commands::quick_command_save,
             layout::get_ui_layout,

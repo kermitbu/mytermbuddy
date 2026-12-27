@@ -28,6 +28,7 @@ import { getTheme, HIGHLIGHT_SWATCHES, swatchLabel, resolveRuleColor, type Theme
 import { HL_KINDS, HL_RULE_BASE, LINK_KIND_URL, getContentRuleColors, getContentSegments, getWrappedContentSegments, getTerminalLinks, getWrappedTerminalLinks, getWrappedTerminalLinkSpan, getWrappedTerminalLinkTarget, dropContentHighlightCache, dropTerminalLinkCache, type ContentKind } from "../lib/contentHighlight";
 import { comboMatches } from "../lib/shortcuts";
 import { requestPanelFocus } from "../lib/panelFocus";
+import { buildSearchUrl, engineName, isValidSearchUrl, normalizeSearchQuery } from "../lib/externalSearch";
 import { ct, setTraceSession, markCursorIssue, dumpCursorTrace } from "../lib/cursorTrace";
 import { useAiStore } from "../stores/aiStore";
 import { useGitAiStore } from "../stores/gitAiStore";
@@ -68,7 +69,6 @@ interface CompletionRequest {
   hostId: string;
   shell: string;
   cwd: string;
-  showHidden: boolean;
   requestId: number;
 }
 
@@ -112,7 +112,7 @@ const props = defineProps<{
   active: boolean;
   /** shell 种类（"powershell"/"cmd"/…），本地环境主机必有；透传给 create_session 启动正确 shell */
   shell?: string;
-  /** 本地 shell 起始工作目录（资源管理器右键「用 MyTerm 打开」传入），缺省用 shell 默认目录 */
+  /** 本地 shell 起始工作目录（资源管理器右键「用 MyTermBuddy 打开」传入），缺省用 shell 默认目录 */
   cwd?: string;
   /** 归属主机 id（如 `local-powershell`），透传给 create_session 以登记会话到对应主机 */
   hostId?: string;
@@ -4077,7 +4077,6 @@ const scheduleEngineCompletion = (cdStage: boolean) => {
         hostId: props.hostId ?? "",
         shell: props.shell ?? "",
         cwd: cdBaseDir,
-        showHidden: !!cfg.config.suggestHiddenFiles,
         requestId,
       };
       try {
@@ -4349,14 +4348,36 @@ const recordCompletionUsage = (item: SuggestItem) => {
   }).catch(() => {});
 };
 
-/** 采用任意候选项：只把光标后缺失的后半段写入 PTY，避免重复发送已输入的字符 */
+/**
+ * 采用任意候选项：只把光标后缺失的后半段写入 PTY，避免重复发送已输入的字符。
+ *
+ * 目录候选（补全引擎给出、替换值以 `/` 结尾）采用后不收起浮层，而是按新的输入行
+ * 立刻续接下一层：`cd Workspace` 按 Tab 补成 `cd Workspace/` 后直接列出子目录，
+ * 不必再敲一个字符才重新提示。本地与 SSH 远程走同一分支（引擎两侧协议一致）。
+ * 历史命令、文件候选与「采用并执行」（acceptAndSubmitSuggest）仍按原样收起。
+ */
 const acceptItem = (item: SuggestItem | null | undefined) => {
   if (!props.sessionId || !item) return;
   onActualInput();
   const { suffix, nextLine } = suggestionApply(item);
   lineBuf = nextLine;
   recordCompletionUsage(item);
-  dismissSuggest("accept");
+  const continueDeeper = !!item.engine && !!item.isDir && nextLine.endsWith("/");
+  if (continueDeeper) {
+    // 先清掉上一层候选：防抖窗口内再按 Tab 时不能拿旧 token 区间重复采纳
+    suggestions.value = [];
+    sugIndex.value = -1;
+    ghostItem.value = null;
+    refreshSuggest();
+    // 请求要等防抖结束才发出，先把加载态挂上，避免浮层整段消失再出现
+    if (engineTimer !== null) {
+      engineActive.value = true;
+      engineLoading.value = true;
+      updateHintPos();
+    }
+  } else {
+    dismissSuggest("accept");
+  }
   if (suffix) {
     // 保存写入 Promise：紧接着的 Enter 排在其后才不会提交半截命令，
     // 但等待有上限（见 ENTER_WRITE_TIMEOUT_MS），IPC 挂起也不吞掉第一次回车
@@ -5542,23 +5563,24 @@ const snapColumnToChar = (line: RowLine | null, col: number): number => {
   return col;
 };
 
-/** mouseup 时一次性拼接选区文本并写剪贴板（热路径外，仅释放时执行一次） */
-const copySelection = () => {
+/**
+ * 收集当前选区文本（列选择 / 自动折行 / 折叠态的切分规则都在这里，复制与右键搜索共用）。
+ * 无选区或快照未就绪返回空串。
+ */
+const selectedText = (): string => {
   const n = normSelection();
-  if (!n || !snapshot) return;
+  if (!n || !snapshot) return "";
   const snap = snapshot; // 固定引用，供 .find 回调闭包安全访问
   if (n.column) {
     // 列选择：按可见行顺序逐行取固定列区间，保留行内空格以维持列对齐；
-    // 自动折行续行按独立行输出，折叠条与隐藏行不进入剪贴板
+    // 自动折行续行按独立行输出，折叠条与隐藏行不进入结果
     const texts: string[] = [];
     for (const line of visibleLinesForOps(snap)) {
       const ln = line.line_no;
       if (ln < n.r0 || ln > n.r1) continue;
       texts.push(rowSubText(line.runs, n.c0, n.c1));
     }
-    const text = texts.join("\n");
-    if (text) invoke("write_clipboard_text", { text }).catch(() => {});
-    return;
+    return texts.join("\n");
   }
   const parts: string[] = [];
   const seps: string[] = [];
@@ -5614,6 +5636,12 @@ const copySelection = () => {
   }
   let text = "";
   for (let i = 0; i < parts.length; i++) text += seps[i] + parts[i];
+  return text;
+};
+
+/** mouseup 时一次性拼接选区文本并写剪贴板（热路径外，仅释放时执行一次） */
+const copySelection = () => {
+  const text = selectedText();
   // 写剪贴板同样走 Rust 原生实现，避免 WebView 的网页 clipboard 权限策略
   if (text) invoke("write_clipboard_text", { text }).catch(() => {});
 };
@@ -6400,6 +6428,12 @@ const clearRegistrationsForClear = (sid: string): void => {
 const clearScreen = async () => {
   if (!props.sessionId) return;
   const sid = props.sessionId;
+  // 选区锚定的是清屏前的内容行号，清完屏这些行已不存在，高亮会悬在空屏上或错位；
+  // 取消选择属于清屏语义的一部分，先本地擦除再动远端，用户点完立刻看到干净画面。
+  if (selection) {
+    selection = null;
+    dirty = true;
+  }
   clearRegistrationsForClear(sid);
   try {
     await invoke("clear_session", { sessionId: sid });
@@ -6439,6 +6473,20 @@ const ctxHasFoldItems = computed(
     ctxCanFoldAll.value ||
     ctxCanUnfoldAll.value,
 );
+
+/**
+ * 外部搜索菜单项文案：取配置里的引擎名（预设用本地化名称、自定义用域名）。
+ * 网址模板不可用（非 http(s) / 缺 {q}）时返回空串，整项不渲染——点了只会打开丢关键词的页面，
+ * 不如不出现；无选区是否显示由 ctxCanCopy 另行控制。
+ */
+const webSearchLabel = computed(() => {
+  const url = cfg.config.externalSearchUrl;
+  if (!isValidSearchUrl(url)) return "";
+  const name = engineName(url);
+  return name
+    ? t("term.ctxMenu.webSearch", { engine: name })
+    : t("term.ctxMenu.webSearchGeneric");
+});
 
 /** 右键：阻止浏览器默认菜单，在鼠标处弹出终端菜单；无选区时「复制」置灰、剪贴板空时「粘贴」置灰。
  * 鼠标上报模式下右键已作为按钮 2 发给应用，这里只吞掉菜单；Shift+右键保留菜单作为逃逸口。 */
@@ -6599,16 +6647,40 @@ const ctxClear = () => {
   clearScreen();
   closeCtxMenu();
 };
+/**
+ * 选区文本 → 搜索框关键词：去首尾空白，多行折成单空格。
+ * 缓冲区搜索按行匹配，查询里带换行永远匹配不到，所以把选中多行压成一行短语。
+ */
+const toSearchQuery = (text: string): string => text.trim().replace(/\s*\n\s*/g, " ");
+
 /** 右键菜单「搜索」：展开侧栏搜索面板并聚焦输入框（与命令中心 openSearch 一致）。
- *  面板已打开且可见时只重新聚焦，避免 selectPanel 的 toggle 把它收起；
- *  焦点交给搜索框后不再抢回终端 IME 承载层。 */
+ *  有选区时把选中内容预填进搜索框；面板已打开且可见时只重新聚焦，
+ *  避免 selectPanel 的 toggle 把它收起；焦点交给搜索框后不再抢回终端 IME 承载层。 */
 const ctxSearch = () => {
+  // 先取选区：菜单按钮的点击不应清选区，但读到菜单关闭之后再取容易受后续交互影响
+  const selected = toSearchQuery(selectedText());
   closeCtxMenu();
   const target = panel.getPanel("search");
   const sideVisible =
     target?.dockSide === "left" ? panel.showLeftSidebar : panel.showRightSidebar;
   if (!target?.active || !sideVisible) panel.selectPanel("search");
-  requestPanelFocus("search");
+  requestPanelFocus("search", selected || undefined);
+};
+
+/**
+ * 右键菜单「用 xxx 搜索」：选区交给配置的搜索引擎，在系统浏览器里打开结果页。
+ * 与 ctxSearch（应用内搜索面板）无关；多行压成一行、超长截断，否则结果页关键词会被换行
+ * 或超长 URL 打断。配置不可用时菜单项本身就不会渲染，这里再判一次兜底。
+ */
+const ctxWebSearch = () => {
+  // 与 ctxSearch 同理：先取选区再关菜单，避免菜单关闭过程影响快照
+  const query = normalizeSearchQuery(selectedText());
+  const url = cfg.config.externalSearchUrl;
+  closeCtxMenu();
+  if (!query || !isValidSearchUrl(url)) return;
+  void openUrl(buildSearchUrl(url, query)).catch((err) =>
+    console.warn("打开外部搜索失败:", err),
+  );
 };
 
 /** 折叠菜单动作收尾：关闭菜单并把焦点还给 IME 承载层（避免按钮移除后焦点回落到 body） */
@@ -6707,14 +6779,14 @@ const showActionTip = (m: string) => {
   actionTipTimer = window.setTimeout(() => (actionTip.value = ""), 2600);
 };
 
-/** 默认文件名：myterm-<会话名>-<YYYYMMDD-HHmmss>.txt；会话名里的路径非法字符替换成 - */
+/** 默认文件名：mytermbuddy-<会话名>-<YYYYMMDD-HHmmss>.txt；会话名里的路径非法字符替换成 - */
 const exportTextFileName = (): string => {
   const pad = (n: number) => String(n).padStart(2, "0");
   const d = new Date();
   const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
   const raw = (props.sessionName || shellLabel(currentShell.value) || "session").trim();
   const safe = raw.replace(/[\\/:*?"<>|\s]+/g, "-").replace(/^-+|-+$/g, "");
-  return `myterm-${safe || "session"}-${stamp}.txt`;
+  return `mytermbuddy-${safe || "session"}-${stamp}.txt`;
 };
 
 /**
@@ -7542,6 +7614,9 @@ const onImeBlur = () => {
       <button class="ctx-item" :disabled="!ctxCanPaste" @click="ctxPaste">{{ t("term.ctxMenu.paste") }}</button>
       <button class="ctx-item" @click="ctxClear">{{ t("term.ctxMenu.clear") }}</button>
       <button class="ctx-item" @click="ctxSearch">{{ t("term.ctxMenu.search") }}</button>
+      <button v-if="ctxCanCopy && webSearchLabel" class="ctx-item" @click="ctxWebSearch">
+        {{ webSearchLabel }}
+      </button>
       <button class="ctx-item" @click="ctxExportText">{{ t("term.ctxMenu.exportText") }}</button>
       <!-- 折叠组：只渲染当前真正可执行的项；全不可用时连上方分隔线一起隐藏，
            不留空档，也不与下方分隔线连成双线 -->

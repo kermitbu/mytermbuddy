@@ -336,13 +336,13 @@ const clearAll = () => {
 /** 聚焦搜索框 */
 const focusInput = () => requestAnimationFrame(() => inputEl.value?.focus());
 onMounted(() => {
-  window.addEventListener("myterm:focus-history", focusInput);
-  if (takePanelFocus("command-history")) focusInput();
+  window.addEventListener("mytermbuddy:focus-history", focusInput);
+  if (takePanelFocus("command-history").focus) focusInput();
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("pointerdown", onCtxGlobalPointerDown, true);
 });
 onBeforeUnmount(() => {
-  window.removeEventListener("myterm:focus-history", focusInput);
+  window.removeEventListener("mytermbuddy:focus-history", focusInput);
   window.removeEventListener("keydown", onKeyDown);
   window.removeEventListener("pointerdown", onCtxGlobalPointerDown, true);
   if (hintTimer) clearTimeout(hintTimer);

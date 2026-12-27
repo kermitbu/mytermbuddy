@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "MyTerm",
-  "version": "0.11.0",
-  "identifier": "com.myterm.terminal",
+  "productName": "MyTermBuddy",
+  "version": "1.0.0",
+  "identifier": "com.mytermbuddy.terminal",
   "build": {
     "beforeDevCommand": "npm --prefix ./frontend run dev",
     "devUrl": "http://localhost:52173",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "MyTerm",
+        "title": "MyTermBuddy",
         "width": 1400,
         "height": 820,
         "minWidth": 800,

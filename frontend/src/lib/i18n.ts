@@ -51,12 +51,12 @@ const baseZh: Record<string, string> = {
   "statusBar.none": "无",
 
   // ===== 标题栏 =====
-  "titleBar.about": "关于 MyTerm",
+  "titleBar.about": "关于 MyTermBuddy",
   "titleBar.menu": "应用菜单",
   "titleBar.menu.commandPalette": "命令中心",
   "titleBar.menu.settings": "设置",
   "titleBar.menu.checkUpdate": "检查更新",
-  "titleBar.menu.quit": "退出 MyTerm",
+  "titleBar.menu.quit": "退出 MyTermBuddy",
   "titleBar.showActivityBar": "显示活动栏",
   "titleBar.hideActivityBar": "隐藏活动栏",
   "titleBar.showLeftSidebar": "显示主侧栏",
@@ -114,10 +114,11 @@ const baseZh: Record<string, string> = {
   "settings.navAria": "设置分类",
   "settings.reset": "恢复默认设置",
   "settings.saveError": "保存失败：{msg}",
-  "settings.saveHint": "配置自动保存到 ~/.myterm/config.yaml",
+  "settings.saveHint": "配置自动保存到 ~/.mytermbuddy/config.yaml",
   "settings.section.appearance": "外观",
   "settings.section.theme": "主题",
   "settings.section.terminal": "终端",
+  "settings.section.search": "外部搜索",
   "settings.section.connection": "连接",
   "settings.section.x11": "X11 转发",
   "settings.section.shortcuts": "快捷键",
@@ -179,12 +180,9 @@ const baseZh: Record<string, string> = {
   "settings.suggestMode.ghost": "幽灵提示 + 候选菜单（默认）",
   "settings.suggestMode.list": "列表提示",
   "settings.suggestMode.off": "关闭",
-  "settings.suggestHiddenFiles.name": "补全包含隐藏文件",
-  "settings.suggestHiddenFiles.desc":
-    "开启后，本地与 SSH 远程的目录/文件补全（cd 与路径参数）会列出以 . 开头的隐藏条目（Windows 上还包括隐藏属性条目）；默认关闭，保持候选列表清爽。",
   "settings.shellEnhancement.name": "Shell 增强 (ble.sh)",
   "settings.shellEnhancement.desc":
-    "为新建的 bash 会话（Windows 的 Git Bash、Linux / macOS 的 bash）自动 source ble.sh，提供语法高亮、补全增强等体验；zsh / fish 等其它 shell 不支持。开启后这些会话的补全与行内提示由 ble.sh 提供，MyTerm 自带的命令历史 / 目录候选浮层会关闭，避免两套提示重叠；密码候选不受影响。需将 blesh 放到内置资源 resources/blesh 或 ~/.local/share/blesh 等常见路径。",
+    "为新建的 bash 会话（Windows 的 Git Bash、Linux / macOS 的 bash）自动 source ble.sh，提供语法高亮、补全增强等体验；zsh / fish 等其它 shell 不支持。开启后这些会话的补全与行内提示由 ble.sh 提供，MyTermBuddy 自带的命令历史 / 目录候选浮层会关闭，避免两套提示重叠；密码候选不受影响。需将 blesh 放到内置资源 resources/blesh 或 ~/.local/share/blesh 等常见路径。",
   "settings.diagnostics.name": "诊断日志（黑匣子）",
   "settings.diagnostics.desc":
     "开启后才记录诊断事件（前端光标/缩放/快照 + 后端窗口缩放、终端数据流等埋点），用于排查光标错位、换屏渲染等问题；默认关闭，零开销。开启后终端右键菜单才会出现「标记光标异常 / 导出光标诊断日志」两项，复现问题后点「标记光标异常」即可拿到文件。",
@@ -222,6 +220,27 @@ const baseZh: Record<string, string> = {
   "settings.defaultShell.desc":
     "新建本地终端时使用的 shell，只列本机已安装项（资源管理器右键打开时同样使用）。",
 
+  // ===== 设置页：外部搜索 =====
+  "settings.externalSearch.note":
+    "终端选中文本后，右键菜单会多出一项「用 xxx 搜索」，在系统浏览器里打开搜索结果页。这里配置用哪个搜索引擎；与侧栏「搜索」面板（应用内按行搜索终端内容）互不影响。",
+  "settings.externalSearch.engine.name": "搜索引擎",
+  "settings.externalSearch.engine.desc":
+    "选常用引擎会自动填入下方的网址模板；也可以直接改写网址实现自定义。",
+  "settings.externalSearch.engine.baidu": "百度",
+  "settings.externalSearch.engine.google": "Google",
+  "settings.externalSearch.engine.bing": "Bing",
+  "settings.externalSearch.engine.sogou": "搜狗",
+  "settings.externalSearch.engine.so360": "360 搜索",
+  "settings.externalSearch.engine.duckduckgo": "DuckDuckGo",
+  "settings.externalSearch.engine.custom": "自定义",
+  "settings.externalSearch.url.name": "搜索网址",
+  "settings.externalSearch.url.desc":
+    "{q} 会被替换为选中的文本（多行压成一行，超过 1000 字符截断）。必须是以 http:// 或 https:// 开头且包含 {q} 的地址；不合法时终端右键不会显示该项。",
+  "settings.externalSearch.url.placeholder": "https://www.baidu.com/s?wd={q}",
+  "settings.externalSearch.url.invalid":
+    "网址无效：需以 http:// 或 https:// 开头并包含 {q}，否则终端右键不会显示外部搜索项",
+  "settings.externalSearch.preview": "右键菜单将显示「用 <{name}> 搜索」",
+
   // ===== 设置页：连接 =====
   "settings.timeout.name": "连接超时（秒）",
   "settings.timeout.desc": "建立 SSH 连接的最长等待时间，超时视为连接失败（当前版本暂未生效，预留给后续接入）。",
@@ -230,7 +249,7 @@ const baseZh: Record<string, string> = {
     "0 = 不主动保活，连接是否断开由服务器的空闲策略决定；-1 = 永久保持（客户端定期发心跳，永不主动断开）；正数 = 每隔多少秒发一次心跳，连续 3 次无响应才判定连接失效。范围 -1~3600，默认 0；对新建连接生效，已连接的会话需重连。",
 
   // ===== 设置页：X11 转发 =====
-  "settings.x11.notePrefix": "MyTerm 不内置 X Server（GPL，需自行下载安装：",
+  "settings.x11.notePrefix": "MyTermBuddy 不内置 X Server（GPL，需自行下载安装：",
   "settings.x11.download": "下载 VcXsrv 21.1.16.1（noadmin）",
   "settings.x11.noteSuffix": "）。填入 vcxsrv.exe 路径后即可使用 X11 转发。",
   "settings.x11.path.name": "X Server 路径（vcxsrv.exe）",
@@ -334,7 +353,7 @@ const baseZh: Record<string, string> = {
   // ===== 设置页：系统集成 =====
   "settings.system.rightMenu.name": "资源管理器右键菜单",
   "settings.system.rightMenu.desc":
-    "在文件夹或其空白处右键显示「在此目录打开 MyTerm」；点击后在当前窗口新建终端 tab，并直接以该目录为起始工作目录。",
+    "在文件夹或其空白处右键显示「在此目录打开 MyTermBuddy」；点击后在当前窗口新建终端 tab，并直接以该目录为起始工作目录。",
   "settings.system.rightMenu.toggle": "启用/禁用右键菜单",
   // 数据目录：配置、数据库与加密机密的位置
   "settings.system.dataDir.name": "数据目录",
@@ -378,12 +397,12 @@ const baseEn: Record<string, string> = {
   "statusBar.none": "None",
 
   // ===== Title bar =====
-  "titleBar.about": "About MyTerm",
+  "titleBar.about": "About MyTermBuddy",
   "titleBar.menu": "Application menu",
   "titleBar.menu.commandPalette": "Command center",
   "titleBar.menu.settings": "Settings",
   "titleBar.menu.checkUpdate": "Check for Updates",
-  "titleBar.menu.quit": "Quit MyTerm",
+  "titleBar.menu.quit": "Quit MyTermBuddy",
   "titleBar.showActivityBar": "Show activity bar",
   "titleBar.hideActivityBar": "Hide activity bar",
   "titleBar.showLeftSidebar": "Show primary sidebar",
@@ -442,10 +461,11 @@ const baseEn: Record<string, string> = {
   "settings.navAria": "Settings categories",
   "settings.reset": "Restore defaults",
   "settings.saveError": "Save failed: {msg}",
-  "settings.saveHint": "Settings are saved automatically to ~/.myterm/config.yaml",
+  "settings.saveHint": "Settings are saved automatically to ~/.mytermbuddy/config.yaml",
   "settings.section.appearance": "Appearance",
   "settings.section.theme": "Themes",
   "settings.section.terminal": "Terminal",
+  "settings.section.search": "Web Search",
   "settings.section.connection": "Connection",
   "settings.section.x11": "X11 Forwarding",
   "settings.section.shortcuts": "Shortcuts",
@@ -514,12 +534,9 @@ const baseEn: Record<string, string> = {
   "settings.suggestMode.ghost": "Ghost + candidate menu (default)",
   "settings.suggestMode.list": "List hint",
   "settings.suggestMode.off": "Off",
-  "settings.suggestHiddenFiles.name": "Include hidden files in completion",
-  "settings.suggestHiddenFiles.desc":
-    "When enabled, local and SSH directory/file completion (cd and path arguments) includes dot-prefixed hidden entries (and Windows hidden-attribute entries). Off by default to keep the candidate list clean.",
   "settings.shellEnhancement.name": "Shell enhancement (ble.sh)",
   "settings.shellEnhancement.desc":
-    "Automatically source ble.sh for new bash sessions (Git Bash on Windows, bash on Linux / macOS) to get syntax highlighting and enhanced completion. Other shells such as zsh / fish are not supported. While enabled, completion and inline hints for these sessions come from ble.sh, so MyTerm's own command history / directory candidate overlay is turned off to avoid duplicate hints; password candidates are unaffected. Requires blesh in a common location such as the bundled resources/blesh or ~/.local/share/blesh.",
+    "Automatically source ble.sh for new bash sessions (Git Bash on Windows, bash on Linux / macOS) to get syntax highlighting and enhanced completion. Other shells such as zsh / fish are not supported. While enabled, completion and inline hints for these sessions come from ble.sh, so MyTermBuddy's own command history / directory candidate overlay is turned off to avoid duplicate hints; password candidates are unaffected. Requires blesh in a common location such as the bundled resources/blesh or ~/.local/share/blesh.",
   "settings.diagnostics.name": "Diagnostics log (black box)",
   "settings.diagnostics.desc":
     "Records diagnostic events (frontend cursor/zoom/snapshot and backend window resize, terminal data flow) to investigate cursor misalignment and screen rendering issues. Off by default and zero-cost. The terminal context menu shows \"Mark cursor issue\" and \"Export cursor diagnostics\" only while this is on; after reproducing a problem, use \"Mark cursor issue\" to get the file.",
@@ -560,6 +577,27 @@ const baseEn: Record<string, string> = {
   "settings.defaultShell.desc":
     "Shell used for new local terminals; only installed shells are listed (also used when opening from the Explorer context menu).",
 
+  // ===== Settings: external search =====
+  "settings.externalSearch.note":
+    "After selecting text in the terminal, the context menu gains a \"Search with ...\" entry that opens the results page in your system browser. Pick the search engine here; this is independent of the sidebar Search panel (in-app, line-by-line terminal search).",
+  "settings.externalSearch.engine.name": "Search engine",
+  "settings.externalSearch.engine.desc":
+    "Choosing a common engine fills in the URL template below; you can also edit the URL directly to use a custom engine.",
+  "settings.externalSearch.engine.baidu": "Baidu",
+  "settings.externalSearch.engine.google": "Google",
+  "settings.externalSearch.engine.bing": "Bing",
+  "settings.externalSearch.engine.sogou": "Sogou",
+  "settings.externalSearch.engine.so360": "360 Search",
+  "settings.externalSearch.engine.duckduckgo": "DuckDuckGo",
+  "settings.externalSearch.engine.custom": "Custom",
+  "settings.externalSearch.url.name": "Search URL",
+  "settings.externalSearch.url.desc":
+    "{q} is replaced with the selected text (multiple lines are joined into one, truncated beyond 1000 characters). The address must start with http:// or https:// and contain {q}; otherwise the terminal context menu hides the entry.",
+  "settings.externalSearch.url.placeholder": "https://www.baidu.com/s?wd={q}",
+  "settings.externalSearch.url.invalid":
+    "Invalid URL: it must start with http:// or https:// and contain {q}, otherwise the terminal context menu hides the web search entry",
+  "settings.externalSearch.preview": "The context menu will show \"Search with <{name}>\"",
+
   // ===== Settings: connection =====
   "settings.timeout.name": "Connection timeout (s)",
   "settings.timeout.desc":
@@ -569,7 +607,7 @@ const baseEn: Record<string, string> = {
     "0 = no client keepalive; the server's idle policy decides whether the connection is dropped. -1 = keep alive forever (the client sends heartbeats and never disconnects on its own). A positive value = send a heartbeat every N seconds; the connection is closed only after 3 unanswered heartbeats. Range -1..3600, default 0; applies to new connections, reconnect existing sessions to take effect.",
 
   // ===== Settings: X11 forwarding =====
-  "settings.x11.notePrefix": "MyTerm does not bundle an X server (GPL — install it yourself: ",
+  "settings.x11.notePrefix": "MyTermBuddy does not bundle an X server (GPL — install it yourself: ",
   "settings.x11.download": "Download VcXsrv 21.1.16.1 (noadmin)",
   "settings.x11.noteSuffix": "). Fill in the vcxsrv.exe path to enable X11 forwarding.",
   "settings.x11.path.name": "X server path (vcxsrv.exe)",
@@ -685,7 +723,7 @@ const baseEn: Record<string, string> = {
   // ===== Settings: system integration =====
   "settings.system.rightMenu.name": "Explorer context menu",
   "settings.system.rightMenu.desc":
-    "Right-click a folder or its background to see \"Open MyTerm here\"; clicking it creates a terminal tab in the current window starting in that directory.",
+    "Right-click a folder or its background to see \"Open MyTermBuddy here\"; clicking it creates a terminal tab in the current window starting in that directory.",
   "settings.system.rightMenu.toggle": "Enable/disable the context menu",
   // Data directory: where config, database and encrypted secrets live
   "settings.system.dataDir.name": "Data directory",
@@ -718,7 +756,7 @@ const enUS: Record<string, string> = {
 };
 
 /** 语言缓存键：config.yaml 是权威来源，但首帧 IPC 不可用，这里同步读上次的语言避免中文闪一下 */
-const LOCALE_CACHE_KEY = "myterm:locale";
+const LOCALE_CACHE_KEY = "mytermbuddy:locale";
 
 /**
  * 上次使用的界面语言（同步读 localStorage）。

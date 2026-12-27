@@ -220,13 +220,13 @@ const onOpenRequest = () => open();
 onMounted(() => {
   window.addEventListener("pointerdown", onDocPointerDown, true);
   window.addEventListener("keydown", onGlobalKeydown, true);
-  window.addEventListener("myterm:open-command-center", onOpenRequest);
+  window.addEventListener("mytermbuddy:open-command-center", onOpenRequest);
 });
 
 onUnmounted(() => {
   window.removeEventListener("pointerdown", onDocPointerDown, true);
   window.removeEventListener("keydown", onGlobalKeydown, true);
-  window.removeEventListener("myterm:open-command-center", onOpenRequest);
+  window.removeEventListener("mytermbuddy:open-command-center", onOpenRequest);
 });
 </script>
 

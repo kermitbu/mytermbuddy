@@ -1,7 +1,7 @@
 //! hosts —— 用户管理的主机连接配置持久化（SQLite）
 //!
 //! 定位：会话面板的主机清单（新建 / 编辑 / 删除 / 分组）以数据库中的 `hosts` 表为准。
-//! 与命令历史共用同一个 `myterm.db` 文件（见 `config::DB_FILE`），按模块分表；
+//! 与命令历史共用同一个 `mytermbuddy.db` 文件（见 `config::DB_FILE`），按模块分表；
 //! Rust `SessionManager` 只维护运行期的会话与连接状态，不持有主机配置。
 //!
 //! 表结构：`hosts` 存主机 id、展示名、备注、分组路径、类型、地址 / 端口 / 用户名、认证方式、
@@ -388,6 +388,105 @@ pub fn host_list(app: AppHandle, state: State<'_, HostState>) -> Result<Vec<Host
     Ok(records)
 }
 
+/// 导出 JSON 中的主机对象：覆盖添加 / 编辑主机弹窗全部可填选字段
+/// （不含 `hostId` / `createdAt` 等非表单字段）；敏感字段由加密 KV 解密后填入。
+///
+/// 主机列表导出与密码库导出（`secrets::format_json_export`）共用这一形态，
+/// 避免两处导出字段各自演化后对不上。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HostExport {
+    name: String,
+    remark: String,
+    group: String,
+    address: String,
+    port: u16,
+    username: String,
+    host_type: String,
+    auth_method: String,
+    key_id: String,
+    credential_id: String,
+    password: String,
+    key_data: String,
+    key_passphrase: String,
+    default_path: String,
+    x11_forwarding: bool,
+    x11_display: String,
+    x11_cookie: String,
+    icon: Option<i64>,
+    icon_color: String,
+}
+
+impl From<&HostRecord> for HostExport {
+    fn from(h: &HostRecord) -> Self {
+        Self {
+            name: h.name.clone(),
+            remark: h.remark.clone(),
+            group: h.group_path.clone(),
+            address: h.address.clone(),
+            port: h.port,
+            username: h.username.clone(),
+            host_type: h.host_type.clone(),
+            auth_method: h.auth_method.clone(),
+            key_id: h.key_id.clone(),
+            credential_id: h.credential_id.clone(),
+            password: h.password.clone(),
+            key_data: h.key_data.clone(),
+            key_passphrase: h.key_passphrase.clone(),
+            default_path: h.default_path.clone(),
+            x11_forwarding: h.x11_forwarding,
+            x11_display: h.x11_display.clone(),
+            x11_cookie: h.x11_cookie.clone(),
+            icon: h.icon,
+            icon_color: h.icon_color.clone(),
+        }
+    }
+}
+
+/// 把主机记录拼成格式化 JSON 导出文本（2 空格缩进）。
+///
+/// `records` 需已是 `list_records` 的顺序（分组 + 名称）且已合并解密后的凭据，
+/// 导出顺序即用户看到的列表顺序。主机列表为空时返回空串，前端据此提示空状态、不弹预览。
+pub(crate) fn format_host_export(records: &[HostRecord]) -> Result<String, String> {
+    if records.is_empty() {
+        return Ok(String::new());
+    }
+    let list: Vec<HostExport> = records.iter().map(HostExport::from).collect();
+    serde_json::to_string_pretty(&list).map_err(|e| format!("序列化导出内容失败: {e}"))
+}
+
+/// 读取全部主机并合并加密 KV 中的凭据，拼出导出文本。
+///
+/// 与 `host_list` 走同一份读法（`list_records` + `merge_secret_fields`），
+/// 保证导出内容与前端持有的连接配置口径一致；明文只在本进程内存里短暂存在。
+fn build_host_export(app: &AppHandle, state: &HostState) -> Result<String, String> {
+    let mut records = list_host_records(state)?;
+    if records.is_empty() {
+        return Ok(String::new());
+    }
+    // 导出必须拿到凭据：加密存储打不开时直接报错，而不是静默导出成一份没有密码的备份
+    let store = crate::secrets::open(app)?;
+    merge_secret_fields(&mut records, &store.namespace(HOST_SECRET_NS));
+    format_host_export(&records)
+}
+
+/// 生成主机列表 JSON 导出文本（含凭据明文，供前端预览 / 复制）；无主机返回空串。
+#[tauri::command]
+pub fn host_export_json(app: AppHandle, state: State<'_, HostState>) -> Result<String, String> {
+    build_host_export(&app, &state)
+}
+
+/// 把主机列表 JSON 导出内容写入用户选定的文件（路径来自前端原生保存对话框）。
+#[tauri::command]
+pub fn host_export_save(
+    app: AppHandle,
+    state: State<'_, HostState>,
+    path: String,
+) -> Result<(), String> {
+    let text = build_host_export(&app, &state)?;
+    std::fs::write(&path, text.as_bytes()).map_err(|e| format!("写入导出文件失败: {e}"))
+}
+
 /// 新增或更新一条主机：非敏感字段写 SQLite，敏感字段写加密 KV。
 ///
 /// 前端在「新建 / 编辑连接」确认后调用；写入失败会返回错误，由前端告警但不撤销内存态。
@@ -485,7 +584,7 @@ mod tests {
             icon_color: "#89b4fa".into(),
             x11_forwarding: false,
             x11_display: String::new(),
-            default_path: "~/projects/myterm".into(),
+            default_path: "~/projects/mytermbuddy".into(),
             password: "secret".into(),
             key_data: String::new(),
             key_passphrase: String::new(),
@@ -512,7 +611,7 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name, "测试机");
         assert_eq!(rows[0].remark, "华东区测试环境");
-        assert_eq!(rows[0].default_path, "~/projects/myterm");
+        assert_eq!(rows[0].default_path, "~/projects/mytermbuddy");
         assert_eq!(rows[0].group_path, "测试/华东");
         assert_eq!(rows[0].port, 2222);
         assert_eq!(rows[0].icon, Some(0xf17c));
@@ -607,5 +706,46 @@ mod tests {
         assert!(validate(&rec).is_err());
         let rec = sample();
         assert!(validate(&rec).is_ok());
+    }
+
+    #[test]
+    fn format_host_export_covers_all_fields_and_keeps_order() {
+        // 导出内容必须覆盖添加 / 编辑弹窗的全部字段，且顺序沿用 list_records 的分组 + 名称排序
+        let mut second = sample();
+        second.host_id = "h_2".into();
+        second.name = "生产机".into();
+        second.group_path = "生产".into();
+        second.host_type = "local".into();
+        second.auth_method = "key_inline".into();
+        second.key_data = "-----BEGIN KEY-----".into();
+        second.x11_cookie = "cookie".into();
+        let text = format_host_export(&[sample(), second]).unwrap();
+        // 与密码库导出一致：格式化 JSON（2 空格缩进）
+        assert!(text.contains("\n  {\n"));
+        let parsed: Value = serde_json::from_str(&text).unwrap();
+        let arr = parsed.as_array().unwrap();
+        assert_eq!(arr.len(), 2);
+        let obj = arr[0].as_object().unwrap();
+        assert_eq!(obj.len(), 19);
+        assert_eq!(arr[0]["name"], "测试机");
+        assert_eq!(arr[0]["remark"], "华东区测试环境");
+        // 分组字段在导出中叫 group（数据库列是 group_path）
+        assert_eq!(arr[0]["group"], "测试/华东");
+        assert_eq!(arr[0]["port"], 2222);
+        assert_eq!(arr[0]["username"], "tester");
+        assert_eq!(arr[0]["hostType"], "ssh");
+        assert_eq!(arr[0]["authMethod"], "password");
+        assert_eq!(arr[0]["password"], "secret");
+        assert_eq!(arr[0]["defaultPath"], "~/projects/mytermbuddy");
+        assert_eq!(arr[0]["icon"], 0xf17c);
+        assert_eq!(arr[0]["iconColor"], "#89b4fa");
+        assert_eq!(arr[1]["keyData"], "-----BEGIN KEY-----");
+        assert_eq!(arr[1]["x11Cookie"], "cookie");
+    }
+
+    #[test]
+    fn format_host_export_returns_empty_string_without_hosts() {
+        // 空列表返回空串：前端据此提示空状态，不弹预览弹窗
+        assert_eq!(format_host_export(&[]).unwrap(), "");
     }
 }
